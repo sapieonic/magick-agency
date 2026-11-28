@@ -37,6 +37,7 @@ const SPEC_TABLE: Record<string, string[]> = {
   ],
   inbound: ['inbound_sticky_enabled'],
   numbers: ['caller_ids', 'telephony_provider', 'telephony_credential_id'],
+  automations: ['automation_rules'],
 };
 
 // The config type names exactly the sections' fields, each as the campaign types it.
@@ -64,7 +65,7 @@ describe('campaign template sections', () => {
   });
 
   it('keep the account\'s things off an organisation template (CT5, CT15)', () => {
-    expect([...AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS]).toEqual(['numbers']);
+    expect([...AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS]).toEqual(['numbers', 'automations']);
     expect([...AGENCY_CAMPAIGN_TEMPLATE_ORGANISATION_EXCLUDED_FIELDS]).toEqual(['analysis_profile_id']);
     expect(AGENCY_CAMPAIGN_TEMPLATE_SECTIONS.recording).toContain('analysis_profile_id');
   });

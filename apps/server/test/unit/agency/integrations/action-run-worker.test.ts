@@ -1,0 +1,237 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@magick-agency/observability', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@magick-agency/observability')>()),
+  createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+}));
+
+const {
+  ACTION_RUN_MAX_TRIES,
+  ACTION_RUN_RETRY_AFTER_MAX_S,
+  ACTION_RUN_RETRY_DELAYS_S,
+  classifySendError,
+  retryDelayMs,
+} = await import('../../../../src/agency/integrations/action-run-backoff.js');
+const { ActionRunWorker } = await import('../../../../src/agency/integrations/action-run-worker.js');
+const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
+const { startAutomationWorker } = await import('../../../../src/bootstrap/agency.js');
+type ClaimedActionRun = import('../../../../src/db/repositories/agency.repository.js').ClaimedActionRun;
+type ActionRunWorkerRepo = import('../../../../src/agency/integrations/action-run-worker.js').ActionRunWorkerRepo;
+type MagickVoiceErrorCode = import('../../../../src/agency/integrations/integration-transport.js').MagickVoiceErrorCode;
+
+/**
+ * The outbox worker's rules (docs/integrations.md §8, MV36–MV39) with a repository and a transport
+ * double: the backoff schedule and its jitter, which failures are final, what each failure writes,
+ * the fence, the gate and the key, the idempotency key on every try. The same paths on real
+ * Postgres: `test/integration/agency/action-runs.test.ts`.
+ */
+
+const err = (status: number | null, code: MagickVoiceErrorCode, retryAfterSeconds: number | null = null) =>
+  new IntegrationTransportError({ code, message: `${code}!`, status, retryable: status === null || status === 429 || (status ?? 0) >= 500, retryAfterSeconds });
+
+describe('the backoff schedule (MV37)', () => {
+  it('about six tries over about an hour: 1, 3, 7, 15 and 30 minutes, then none', () => {
+    expect(ACTION_RUN_MAX_TRIES).toBe(6);
+    const mid = () => 0.5;
+    expect([1, 2, 3, 4, 5].map((n) => retryDelayMs(n, null, mid))).toEqual([60_000, 180_000, 420_000, 900_000, 1_800_000]);
+    expect(retryDelayMs(6, null, mid)).toBeNull();
+    expect(retryDelayMs(0, null, mid)).toBeNull();
+    const total = ACTION_RUN_RETRY_DELAYS_S.reduce((a, b) => a + b, 0);
+    expect(total / 60).toBeGreaterThan(50);
+    expect(total / 60).toBeLessThan(65);
+  });
+
+  it('jitter is ±20%, never more', () => {
+    for (let n = 1; n <= 5; n++) {
+      const base = ACTION_RUN_RETRY_DELAYS_S[n - 1]! * 1000;
+      expect(retryDelayMs(n, null, () => 0)).toBe(Math.round(base * 0.8));
+      expect(retryDelayMs(n, null, () => 0.999999)).toBeLessThanOrEqual(Math.round(base * 1.2));
+      expect(retryDelayMs(n, null, () => 0.999999)).toBeGreaterThan(Math.round(base * 1.19));
+    }
+  });
+
+  it('a Retry-After is honoured when it is the longer, up to an hour', () => {
+    expect(retryDelayMs(1, 600, () => 0.5)).toBe(600_000);
+    expect(retryDelayMs(1, 10, () => 0.5)).toBe(60_000);
+    expect(retryDelayMs(2, 86_400, () => 0.5)).toBe(ACTION_RUN_RETRY_AFTER_MAX_S * 1000);
+    expect(retryDelayMs(1, -5, () => 0.5)).toBe(60_000);
+    expect(retryDelayMs(6, 600, () => 0.5)).toBeNull();
+  });
+});
+
+describe('classifySendError: what is final (MV38)', () => {
+  it.each([
+    [err(400, 'invalid_request'), false, 'client_error'],
+    [err(401, 'unauthenticated'), false, 'client_error'],
+    [err(402, 'insufficient_credits'), false, 'client_error'],
+    [err(403, 'permission_denied'), false, 'client_error'],
+    [err(404, 'not_found'), false, 'client_error'],
+    [err(409, 'idempotency_key_reused'), false, 'client_error'],
+    [err(422, 'validation_failed'), false, 'client_error'],
+    [err(429, 'rate_limited', 30), true, 'rate_limited'],
+    [err(500, 'internal_error'), true, 'server_error'],
+    [err(503, 'service_unavailable'), true, 'server_error'],
+    [err(null, 'connection_error'), true, 'network'],
+    [err(null, 'timeout'), true, 'timeout'],
+    [err(null, 'unexpected_response'), true, 'unexpected'],
+    [err(200, 'unexpected_response'), false, 'unexpected'],
+    [new Error('adapter bug'), true, 'unexpected'],
+    ['a string', true, 'unexpected'],
+  ] as const)('%s → retryable %s, %s', (error, retryable, cls) => {
+    expect(classifySendError(error)).toMatchObject({ retryable, class: cls });
+  });
+
+  it('by the status, not the error\'s own flag: a 4xx marked retryable is still final, a 5xx not marked still retried', () => {
+    const lying = new IntegrationTransportError({ code: 'validation_failed', message: 'x', status: 422, retryable: true });
+    const shy = new IntegrationTransportError({ code: 'internal_error', message: 'x', status: 502, retryable: false });
+    expect(classifySendError(lying).retryable).toBe(false);
+    expect(classifySendError(shy).retryable).toBe(true);
+  });
+
+  it('keeps the code as the reason, the message as the detail, and the Retry-After', () => {
+    expect(classifySendError(err(429, 'rate_limited', 42))).toEqual({
+      retryable: true, class: 'rate_limited', reason: 'rate_limited', detail: 'rate_limited!', retryAfterSeconds: 42,
+    });
+  });
+});
+
+function claimed(over: Partial<ClaimedActionRun> = {}): ClaimedActionRun {
+  const id = over.id ?? '11111111-1111-4111-8111-111111111111';
+  return {
+    id, tenant_id: 't1', account_id: 'a1', campaign_id: 'c1', rule_id: 'r1', rule: {} as ClaimedActionRun['rule'],
+    trigger: 'call.dispositioned', call_type: 'campaign', action_kind: 'run_automation', attempt_id: 'x', transition_at: null,
+    payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { a: 'b' } },
+    status: 'sending', reason: null, detail: null, tries: 1, next_attempt_at: new Date(), claimed_at: new Date(),
+    external_id: null, idempotency_key: `run_${id}`, sent_at: null, finished_at: null, created_at: new Date(), updated_at: new Date(),
+    due_lag_seconds: 0.5, ...over,
+  };
+}
+
+function repo(runs: ClaimedActionRun[], written = true) {
+  const r = {
+    claimDue: vi.fn(async () => runs),
+    markSent: vi.fn(async () => written),
+    scheduleRetry: vi.fn(async () => written),
+    markFailed: vi.fn(async () => written),
+    markCancelled: vi.fn(async () => written),
+  } satisfies ActionRunWorkerRepo;
+  return r;
+}
+
+function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Promise<{ externalId: string; status: 'accepted' }>, o: {
+  key?: string | null; enabled?: boolean;
+} = {}) {
+  const transport = { me: vi.fn(), send: vi.fn(send) };
+  const resolveApiKey = vi.fn(async () => (o.key === undefined ? 'mv_key' : o.key));
+  const isEnabled = vi.fn(async () => o.enabled ?? true);
+  const w = new ActionRunWorker({ transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 });
+  return { w, transport, resolveApiKey, isEnabled };
+}
+
+describe('ActionRunWorker: one run (MV36–MV39)', () => {
+  it('sends the payload under the run\'s idempotency key and records MagickVoice\'s id', async () => {
+    const r = repo([claimed({ tries: 3 })]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'run_mv_1', status: 'accepted' }));
+    expect(await w.tick()).toEqual({ claimed: 1, sent: 1, retried: 0, failed: 0, cancelled: 0, fenced: 0 });
+    expect(transport.send).toHaveBeenCalledWith('mv_key', {
+      idempotencyKey: 'run_11111111-1111-4111-8111-111111111111',
+      action: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { a: 'b' } },
+    });
+    expect(r.markSent).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 3, 'run_mv_1');
+  });
+
+  it('a 4xx: failed at once, with the code and the message', async () => {
+    const r = repo([claimed()]);
+    const { w } = worker(r, async () => { throw err(422, 'validation_failed'); });
+    expect(await w.tick()).toMatchObject({ failed: 1 });
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'validation_failed', 'validation_failed!');
+    expect(r.scheduleRetry).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [err(500, 'internal_error'), 60_000],
+    [err(429, 'rate_limited', 300), 300_000],
+    [err(null, 'connection_error'), 60_000],
+    [err(null, 'timeout'), 60_000],
+  ])('%s on the first try: back to pending after the backoff', async (error, delay) => {
+    const r = repo([claimed()]);
+    const { w } = worker(r, async () => { throw error; });
+    expect(await w.tick()).toMatchObject({ retried: 1 });
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + delay), error.code, error.message);
+  });
+
+  it('a retryable failure on the last try: failed, keeping its code', async () => {
+    const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES })]);
+    const { w } = worker(r, async () => { throw err(503, 'service_unavailable'); });
+    expect(await w.tick()).toMatchObject({ failed: 1 });
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'service_unavailable', 'service_unavailable!');
+  });
+
+  it('claimed again past the last try (its sender died mid-send): failed without a send', async () => {
+    const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES + 1, reason: 'timeout' })]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }));
+    expect(await w.tick()).toMatchObject({ failed: 1 });
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES + 1, 'timeout', expect.stringContaining('claimed again'));
+  });
+
+  it('automations off for the tenant: cancelled, no key read, nothing sent', async () => {
+    const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
+    const { w, transport, resolveApiKey, isEnabled } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }), { enabled: false });
+    expect(await w.tick()).toMatchObject({ cancelled: 2 });
+    expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automations_disabled', expect.any(String));
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(resolveApiKey).not.toHaveBeenCalled();
+    // Asked once per tenant in a pass.
+    expect(isEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  it('no key linked: failed, nothing sent', async () => {
+    const r = repo([claimed()]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }), { key: null });
+    expect(await w.tick()).toMatchObject({ failed: 1 });
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'integration_not_linked', expect.any(String));
+    expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it('a write refused by the fence is counted, never retried', async () => {
+    const r = repo([claimed()], false);
+    const { w } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }));
+    expect(await w.tick()).toMatchObject({ sent: 0, fenced: 1 });
+  });
+
+  it('a claim that fails, or a run that throws, never throws out of the pass', async () => {
+    const broken = repo([]);
+    broken.claimDue.mockRejectedValueOnce(new Error('db down'));
+    expect(await worker(broken, async () => ({ externalId: 'x', status: 'accepted' })).w.tick()).toMatchObject({ claimed: 0 });
+    const r = repo([claimed()]);
+    r.markSent.mockRejectedValueOnce(new Error('db gone'));
+    expect(await worker(r, async () => ({ externalId: 'x', status: 'accepted' })).w.tick()).toMatchObject({ claimed: 1, sent: 0 });
+  });
+
+  it('one pass at a time: a tick while one runs is answered by it', async () => {
+    let release!: () => void;
+    const r = repo([claimed()]);
+    const { w } = worker(r, () => new Promise((resolve) => { release = () => resolve({ externalId: 'x', status: 'accepted' }); }));
+    const a = w.tick();
+    const b = w.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    release();
+    expect(await a).toBe(await b);
+    expect(r.claimDue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('startAutomationWorker (bootstrap)', () => {
+  it('without its injections it starts nothing', async () => {
+    const stop = startAutomationWorker(null);
+    await expect(stop()).resolves.toBeUndefined();
+  });
+
+  it('with them it runs a pass now and stops cleanly', async () => {
+    const r = repo([]);
+    const stop = startAutomationWorker({ transport: { me: vi.fn(), send: vi.fn() }, resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
+    await vi.waitFor(() => expect(r.claimDue).toHaveBeenCalled());
+    await stop();
+  });
+});

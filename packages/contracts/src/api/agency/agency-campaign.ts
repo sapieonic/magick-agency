@@ -724,6 +724,16 @@ export interface AgencyCampaign {
    */
   inbound_sticky_enabled?: boolean;
   /**
+   * Automation rules (`docs/integrations.md` §6, MV20–MV39; 0079): what MagickVoice is asked to do
+   * when a call of this campaign ends a certain way, or the campaign pauses, stops or completes.
+   * `[]` (the column default) asks for nothing. Settable on a create and replaced whole by a PATCH,
+   * at any status; inherited by a retry campaign, and held by an account template's `automations`
+   * section. Refused (`details["automation_rules[n]…"]`): a shape outside the rule model, a
+   * `call.dispositioned` code not in `disposition_catalog` (`no_disposition` excepted), and a
+   * catalog change that takes away a code a rule fires on, keyed on the rule.
+   */
+  automation_rules?: Core.AgencyAutomationRule[];
+  /**
    * Agent station (BE-2, AS6): the day's target for each agent on this campaign, in connected
    * calls (conversations: the number the floor's `calls_today` counts), from
    * {@link AGENCY_DAILY_TARGET_CALLS_MIN} to {@link AGENCY_DAILY_TARGET_CALLS_MAX}. `null` (the

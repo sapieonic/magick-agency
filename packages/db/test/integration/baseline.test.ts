@@ -89,6 +89,8 @@ const EXPECTED_TABLES = [
   'agency_campaign_templates', 'agency_campaign_template_versions',
   // the account's call settings (0071, docs/call-log.md §5)
   'agency_call_settings',
+  // the automation rules' run log and outbox (0080, docs/integrations.md §7)
+  'agency_action_runs',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [

@@ -1,0 +1,321 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS,
+  AGENCY_AUTOMATION_FACTS,
+  AGENCY_AUTOMATION_NO_DISPOSITION_CODE,
+  type AgencyAutomationCondition,
+  type AgencyAutomationRule,
+} from '@magick-agency/contracts/agency';
+import {
+  conditionHolds,
+  factValue,
+  isCallTrigger,
+  isCampaignFact,
+  renderRuleAction,
+  ruleFires,
+  rulesWithMissingCodes,
+  type AutomationCallFacts,
+  type AutomationEvent,
+} from '../../../src/automation-rules';
+
+/**
+ * The automation rules' pure rules (docs/integrations.md §6–§7, MV20–MV39): whether a rule fires,
+ * each condition op on each fact, rendering the variable map from every source, and the codes a
+ * catalog lacks. The save checks (shape, catalog) are the server's; these are the run's.
+ */
+
+const CALL: AutomationCallFacts = {
+  call_type: 'campaign',
+  campaign_name: 'March dues',
+  outcome: 'connected',
+  disposition_code: 'will_pay',
+  auto_disposition_code: null,
+  attempt_number: 2,
+  talk_seconds: 75,
+  agent_name: 'Asha Rao',
+  customer_number: '+919800000001',
+  contact: { name: 'Ravi', amount: '1500', city: ' Pune ', blank: '  ', count: 3, nested: { a: 1 }, nothing: null, flag: true },
+};
+
+const dispositioned = (call: Partial<AutomationCallFacts> = {}): AutomationEvent => ({ kind: 'call.dispositioned', call: { ...CALL, ...call } });
+const unanswered = (call: Partial<AutomationCallFacts> = {}): AutomationEvent => ({
+  kind: 'call.unanswered',
+  call: { ...CALL, outcome: 'busy', disposition_code: null, talk_seconds: 0, agent_name: null, ...call },
+});
+const paused: AutomationEvent = { kind: 'campaign.paused', campaign_name: 'March dues', transition: 'paused' };
+
+function rule(over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
+  return {
+    id: 'r1',
+    enabled: true,
+    call_types: ['campaign'],
+    trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+    action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    ...over,
+  };
+}
+
+const cond = (c: Partial<AgencyAutomationCondition> & Pick<AgencyAutomationCondition, 'op'>): AgencyAutomationCondition =>
+  ({ fact: 'contact_field', field: 'name', ...c }) as AgencyAutomationCondition;
+
+describe('ruleFires: the trigger (MV22, MV24)', () => {
+  it('a call.dispositioned rule fires on a code it names, and on no other', () => {
+    expect(ruleFires(rule(), dispositioned())).toBe(true);
+    expect(ruleFires(rule(), dispositioned({ disposition_code: 'refused' }))).toBe(false);
+    expect(ruleFires(rule(), dispositioned({ disposition_code: null }))).toBe(false);
+  });
+
+  it('fires on the automatic close when it names no_disposition (decision 5)', () => {
+    const r = rule({ trigger: { kind: 'call.dispositioned', codes: [AGENCY_AUTOMATION_NO_DISPOSITION_CODE] } });
+    expect(ruleFires(r, dispositioned({ disposition_code: 'no_disposition' }))).toBe(true);
+    expect(ruleFires(r, dispositioned())).toBe(false);
+  });
+
+  it('a call.unanswered rule fires on an outcome it names, never on a dispositioned event', () => {
+    const r = rule({ trigger: { kind: 'call.unanswered', outcomes: ['busy', 'no_answer'] } });
+    expect(ruleFires(r, unanswered())).toBe(true);
+    expect(ruleFires(r, unanswered({ outcome: 'no_answer' }))).toBe(true);
+    expect(ruleFires(r, unanswered({ outcome: 'failed' }))).toBe(false);
+    expect(ruleFires(r, unanswered({ outcome: null }))).toBe(false);
+    expect(ruleFires(r, dispositioned({ outcome: 'busy' }))).toBe(false);
+  });
+
+  it('a dispositioned rule never fires on an unanswered event that happens to carry the code', () => {
+    expect(ruleFires(rule(), unanswered({ disposition_code: 'will_pay' }))).toBe(false);
+  });
+
+  it.each(AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS)('a %s rule fires on that transition only', (kind) => {
+    const r = rule({ trigger: { kind } });
+    for (const other of AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS) {
+      expect(ruleFires(r, { kind: other, campaign_name: 'x', transition: other.slice(9) }), other).toBe(other === kind);
+    }
+    expect(ruleFires(r, dispositioned())).toBe(false);
+  });
+
+  it('a campaign rule with a condition never fires (there is no call to read)', () => {
+    expect(ruleFires(rule({ trigger: { kind: 'campaign.paused' }, conditions: [cond({ op: 'exists' })] }), paused)).toBe(false);
+    expect(ruleFires(rule({ trigger: { kind: 'campaign.paused' }, conditions: [] }), paused)).toBe(true);
+  });
+
+  it('a rule switched off never fires, nor one whose enabled is not true', () => {
+    expect(ruleFires(rule({ enabled: false }), dispositioned())).toBe(false);
+    expect(ruleFires({ ...rule(), enabled: 'yes' } as unknown as AgencyAutomationRule, dispositioned())).toBe(false);
+  });
+
+  it('the call type must be one of the rule\'s (MV21)', () => {
+    expect(ruleFires(rule({ call_types: [] }), dispositioned())).toBe(false);
+    expect(ruleFires({ ...rule(), call_types: ['inbound'] } as unknown as AgencyAutomationRule, dispositioned())).toBe(false);
+    expect(ruleFires({ ...rule(), call_types: undefined } as unknown as AgencyAutomationRule, dispositioned())).toBe(false);
+  });
+
+  it('a malformed rule does not fire', () => {
+    for (const bad of [null, 'rule', {}, { ...rule(), trigger: null }, { ...rule(), trigger: { kind: 'call.dispositioned' } }, { ...rule(), conditions: {} }]) {
+      expect(ruleFires(bad as unknown as AgencyAutomationRule, dispositioned())).toBe(false);
+    }
+  });
+
+  it('every condition must hold (an and-list)', () => {
+    const yes = cond({ op: 'eq', value: 'Ravi' });
+    const no = cond({ op: 'eq', value: 'Sita' });
+    expect(ruleFires(rule({ conditions: [yes, yes] }), dispositioned())).toBe(true);
+    expect(ruleFires(rule({ conditions: [yes, no] }), dispositioned())).toBe(false);
+    expect(ruleFires(rule({ conditions: [] }), dispositioned())).toBe(true);
+  });
+});
+
+describe('conditionHolds: number facts (MV25)', () => {
+  it.each([
+    ['attempt_number', 'eq', 2, true], ['attempt_number', 'eq', 3, false],
+    ['attempt_number', 'neq', 3, true], ['attempt_number', 'neq', 2, false],
+    ['attempt_number', 'gte', 2, true], ['attempt_number', 'gte', 3, false],
+    ['attempt_number', 'lte', 2, true], ['attempt_number', 'lte', 1, false],
+    ['attempt_number', 'in', [1, 2], true], ['attempt_number', 'in', [3, 4], false],
+    ['talk_seconds', 'gte', 60, true], ['talk_seconds', 'gte', 76, false],
+    ['talk_seconds', 'lte', 75, true], ['talk_seconds', 'lte', 74, false],
+    ['talk_seconds', 'eq', 75, true], ['talk_seconds', 'neq', 75, false],
+    ['talk_seconds', 'in', [75], true],
+  ] as const)('%s %s %j is %s', (fact, op, value, holds) => {
+    expect(conditionHolds({ fact, op, value: value as number | number[] }, CALL)).toBe(holds);
+  });
+
+  it('refuses a number fact compared with text, exists, or an in with text', () => {
+    expect(conditionHolds({ fact: 'attempt_number', op: 'eq', value: '2' }, CALL)).toBe(false);
+    expect(conditionHolds({ fact: 'attempt_number', op: 'exists' }, CALL)).toBe(false);
+    expect(conditionHolds({ fact: 'attempt_number', op: 'in', value: ['2'] }, CALL)).toBe(false);
+    expect(conditionHolds({ fact: 'talk_seconds', op: 'gte' }, CALL)).toBe(false);
+  });
+});
+
+describe('conditionHolds: contact fields (MV25)', () => {
+  it.each([
+    [{ op: 'eq', value: 'Ravi' }, true],
+    [{ op: 'eq', value: ' Ravi ' }, true],
+    [{ op: 'eq', value: 'ravi' }, false],
+    [{ op: 'neq', value: 'Sita' }, true],
+    [{ op: 'neq', value: 'Ravi' }, false],
+    [{ op: 'in', value: ['Sita', 'Ravi'] }, true],
+    [{ op: 'in', value: ['Sita'] }, false],
+    [{ op: 'exists' }, true],
+    [{ field: 'city', op: 'eq', value: 'Pune' }, true],
+    [{ field: 'blank', op: 'exists' }, false],
+    [{ field: 'missing', op: 'exists' }, false],
+    [{ field: 'missing', op: 'eq', value: '' }, false],
+    [{ field: 'missing', op: 'neq', value: 'x' }, true],
+    [{ field: 'missing', op: 'in', value: [''] }, false],
+    [{ field: 'nested', op: 'exists' }, false],
+    [{ field: 'nothing', op: 'exists' }, false],
+    [{ field: 'amount', op: 'gte', value: 1000 }, true],
+    [{ field: 'amount', op: 'gte', value: '1500' }, true],
+    [{ field: 'amount', op: 'gte', value: 1501 }, false],
+    [{ field: 'amount', op: 'lte', value: 1500 }, true],
+    [{ field: 'amount', op: 'lte', value: 1499 }, false],
+    [{ field: 'amount', op: 'eq', value: 1500 }, true],
+    [{ field: 'count', op: 'eq', value: '3' }, true],
+    [{ field: 'count', op: 'in', value: [3] }, true],
+    [{ field: 'flag', op: 'eq', value: 'true' }, true],
+    [{ field: 'name', op: 'gte', value: 1 }, false],
+    [{ field: 'blank', op: 'lte', value: 0 }, false],
+    [{ field: 'amount', op: 'gte', value: 'lots' }, false],
+  ] as const)('%j is %s', (c, holds) => {
+    expect(conditionHolds(cond(c as Partial<AgencyAutomationCondition> & { op: AgencyAutomationCondition['op'] }), CALL)).toBe(holds);
+  });
+
+  it('reads only the contact\'s own keys, never its prototype', () => {
+    expect(conditionHolds(cond({ field: 'toString', op: 'exists' }), CALL)).toBe(false);
+    expect(conditionHolds(cond({ field: '__proto__', op: 'exists' }), CALL)).toBe(false);
+  });
+
+  it('a malformed condition is false', () => {
+    for (const bad of [null, {}, { fact: 'contact_field', op: 'eq', value: 'Ravi' }, { fact: 'outcome', op: 'eq', value: 'x' }, cond({ op: 'like' as 'eq', value: 'R' })]) {
+      expect(conditionHolds(bad as AgencyAutomationCondition, CALL)).toBe(false);
+    }
+    expect(conditionHolds(cond({ op: 'eq', value: { a: 1 } as unknown as string }), CALL)).toBe(false);
+  });
+});
+
+describe('factValue (MV27)', () => {
+  it('every fact of a call, as text', () => {
+    const e = dispositioned();
+    expect(Object.fromEntries(AGENCY_AUTOMATION_FACTS.map((f) => [f, factValue(f, e)]))).toEqual({
+      campaign_name: 'March dues',
+      transition: null,
+      outcome: 'connected',
+      disposition_code: 'will_pay',
+      talk_seconds: '75',
+      attempt_number: '2',
+      agent_name: 'Asha Rao',
+      customer_number: '+919800000001',
+    });
+  });
+
+  it('the disposition code falls back to the automatic outcome of an unanswered call, then none', () => {
+    expect(factValue('disposition_code', unanswered({ auto_disposition_code: 'retry_later' }))).toBe('retry_later');
+    expect(factValue('disposition_code', unanswered())).toBeNull();
+    expect(factValue('agent_name', unanswered())).toBeNull();
+  });
+
+  it('talk seconds are whole and never negative', () => {
+    expect(factValue('talk_seconds', dispositioned({ talk_seconds: 12.6 }))).toBe('13');
+    expect(factValue('talk_seconds', dispositioned({ talk_seconds: -4 }))).toBe('0');
+  });
+
+  it('a campaign event has the campaign name and the transition, and nothing of a call', () => {
+    for (const f of AGENCY_AUTOMATION_FACTS) {
+      expect(factValue(f, paused), f).toBe(f === 'campaign_name' ? 'March dues' : f === 'transition' ? 'paused' : null);
+      expect(isCampaignFact(f), f).toBe(f === 'campaign_name' || f === 'transition');
+    }
+  });
+
+  it('isCallTrigger splits the kinds', () => {
+    expect(isCallTrigger('call.dispositioned')).toBe(true);
+    expect(isCallTrigger('call.unanswered')).toBe(true);
+    expect(isCallTrigger('campaign.paused')).toBe(false);
+  });
+});
+
+describe('renderRuleAction (MV27, MV30)', () => {
+  const whatsapp = (variables: Record<string, unknown>): AgencyAutomationRule => rule({
+    action: { kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en', variables } as AgencyAutomationRule['action'],
+  });
+
+  it('a WhatsApp template to the number dialled, every source filled in', () => {
+    const r = renderRuleAction(whatsapp({
+      '1': { source: 'contact_field', field: 'name' },
+      '2': { source: 'fact', fact: 'talk_seconds' },
+      '3': { source: 'literal', value: 'Team Magick' },
+      amount: { source: 'contact_field', field: 'count' },
+    }), dispositioned());
+    expect(r).toEqual({
+      ok: true,
+      action: {
+        kind: 'whatsapp_template', connectionId: 'conn_1', to: '+919800000001', templateName: 'payment_thanks', language: 'en',
+        variables: { '1': 'Ravi', '2': '75', '3': 'Team Magick', amount: '3' },
+      },
+    });
+  });
+
+  it('a MagickVoice automation, with the trigger as its event name', () => {
+    const r = renderRuleAction(rule({
+      trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: 'auto_9', variables: { c: { source: 'fact', fact: 'campaign_name' }, t: { source: 'fact', fact: 'transition' } } },
+    }), { kind: 'campaign.stopped', campaign_name: 'March dues', transition: 'stopped' });
+    expect(r).toEqual({ ok: true, action: { kind: 'run_automation', automationId: 'auto_9', eventName: 'campaign.stopped', variables: { c: 'March dues', t: 'stopped' } } });
+  });
+
+  it.each([
+    [{ v: { source: 'contact_field', field: 'blank' } }, 'v'],
+    [{ v: { source: 'contact_field', field: 'missing' } }, 'v'],
+    [{ v: { source: 'contact_field', field: 'nested' } }, 'v'],
+    [{ ok: { source: 'literal', value: 'x' }, agent: { source: 'fact', fact: 'agent_name' } }, 'agent'],
+  ] as const)('a variable with no value is not sent blank: %j', (variables, name) => {
+    const r = renderRuleAction(whatsapp(variables), unanswered());
+    expect(r).toEqual({ ok: false, reason: 'variable_unavailable', detail: `variable '${name}' has no value for this call` });
+  });
+
+  it('a call fact on a campaign event has no value', () => {
+    const r = renderRuleAction(rule({
+      trigger: { kind: 'campaign.paused' },
+      action: { kind: 'run_automation', automation_id: 'a', variables: { n: { source: 'fact', fact: 'customer_number' } } },
+    }), paused);
+    expect(r).toMatchObject({ ok: false, reason: 'variable_unavailable', detail: "variable 'n' has no value for this campaign" });
+  });
+
+  it('a WhatsApp message on a campaign event has nobody to go to', () => {
+    expect(renderRuleAction({ ...whatsapp({}), trigger: { kind: 'campaign.paused' } }, paused)).toMatchObject({ ok: false, reason: 'rule_invalid' });
+  });
+
+  it('a malformed action or map is rule_invalid', () => {
+    for (const action of [null, { kind: 'email', variables: {} }, { kind: 'run_automation', automation_id: 'a', variables: [] }, { kind: 'run_automation', automation_id: 'a', variables: { x: 'literal' } }, { kind: 'run_automation', automation_id: 'a', variables: { x: { source: 'env' } } }]) {
+      expect(renderRuleAction({ ...rule(), action } as unknown as AgencyAutomationRule, dispositioned()), JSON.stringify(action)).toMatchObject({ ok: false, reason: 'rule_invalid' });
+    }
+  });
+});
+
+describe('rulesWithMissingCodes (MV24, MV29)', () => {
+  const catalog = [{ code: 'will_pay', label: 'Will pay' }, { code: 'refused', label: 'Refused' }];
+
+  it('names each dispositioned rule whose codes the catalog lacks, with the codes, disabled ones too', () => {
+    const rules = [
+      rule({ id: 'a', trigger: { kind: 'call.dispositioned', codes: ['will_pay', 'gone', 'no_disposition'] } }),
+      rule({ id: 'b', trigger: { kind: 'call.unanswered', outcomes: ['busy'] } }),
+      rule({ id: 'c', enabled: false, trigger: { kind: 'call.dispositioned', codes: ['also_gone'] } }),
+      rule({ id: 'd', trigger: { kind: 'campaign.completed' } }),
+      rule({ id: 'e', trigger: { kind: 'call.dispositioned', codes: ['refused'] } }),
+    ];
+    expect(rulesWithMissingCodes(rules, catalog)).toEqual([
+      { index: 0, id: 'a', codes: ['gone'] },
+      { index: 2, id: 'c', codes: ['also_gone'] },
+    ]);
+  });
+
+  it('no_disposition is never missing, even against an empty catalog', () => {
+    expect(rulesWithMissingCodes([rule({ trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] } })], [])).toEqual([]);
+  });
+
+  it('is shape-safe on what it reads', () => {
+    expect(rulesWithMissingCodes(null, catalog)).toEqual([]);
+    expect(rulesWithMissingCodes([null, 'x', { trigger: 'x' }], catalog)).toEqual([]);
+    expect(rulesWithMissingCodes([rule()], 'not a catalog')).toEqual([{ index: 0, id: 'r1', codes: ['will_pay'] }]);
+    expect(rulesWithMissingCodes([rule()], [null, { code: 'will_pay' }])).toEqual([]);
+  });
+});

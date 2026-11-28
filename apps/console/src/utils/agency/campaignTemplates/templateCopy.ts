@@ -132,6 +132,13 @@ export function sectionSummary(
       });
       return ids.length === 0 ? `No numbers · ${carrier}` : `${plural(ids.length, 'number')} on ${carrier}`;
     }
+    case 'automations': {
+      // No editor for the rules yet (MV34): the console says how many there are and keeps them as they are.
+      const rules = (values.automation_rules as Array<{ enabled?: boolean }>) ?? [];
+      if (rules.length === 0) return 'No automations';
+      const off = rules.filter((r) => r.enabled !== true).length;
+      return `${plural(rules.length, 'automation')}${off > 0 ? `, ${off} switched off` : ''}`;
+    }
   }
 }
 
@@ -178,6 +185,8 @@ export function noteSentence(note: AgencyCampaignTemplateNote): string {
       return `${SECTION_LABELS[note.section]} is not turned on for this account, so it starts with the built-in settings.`;
     case 'outcome_overrides_off':
       return 'Contact assignment is not turned on for this account, so the outcomes start without their agent overrides.';
+    case 'automation_codes_missing':
+      return 'Some of the template’s automations fire on outcomes this campaign does not have, so they are left out.';
   }
 }
 

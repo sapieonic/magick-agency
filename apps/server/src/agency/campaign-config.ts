@@ -34,6 +34,8 @@ import {
   MIN_ABANDONMENT_GRACE_MS,
   isAllowedAbandonmentGraceMs,
 } from '@magick-agency/domain/abandonment-predicate';
+import { rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
+import { automationRulesShapeIssues } from './integrations/automation-rules-schema.js';
 import { contextDisplayIssues } from './customer-facts.js';
 import { agentScriptIssues } from './agent-script.js';
 import { stationTileIssues } from './station-tiles.js';
@@ -247,6 +249,11 @@ export interface CampaignConfigBase {
    */
   disposition_catalog?: unknown;
   outcome_dispositions?: unknown;
+  /**
+   * MV29: the stored automation rules (a PATCH's row, a retry's parent), so a catalog edit that
+   * takes away a code a rule fires on is refused. Absent on a create: none.
+   */
+  automation_rules?: unknown;
   /**
    * AS19: the stored display and script (a PATCH's row, a retry's parent), so a body that changes
    * one is checked against the other (`agentScriptIssues`): the script's `{key}`s against the
@@ -815,6 +822,8 @@ export function validateAgencyCampaignConfig(
     ));
   }
   issues.push(...validateOutcomeDispositions(record, base));
+  // Automation rules (MV20–MV29): their shape, and their codes against the effective catalog.
+  issues.push(...validateAutomationRules(record, base));
   if (record['retry_policy'] !== undefined) {
     issues.push(...validateRetryPolicy(record['retry_policy']));
   }
@@ -939,6 +948,51 @@ export function validateOutcomeDispositions(
     issues.push({ field: `outcome_dispositions.${outcome}`, message });
   }
   return issues;
+}
+
+/**
+ * A campaign's automation rules (`automation_rules`, 0079; `docs/integrations.md` §6, MV20–MV29).
+ *
+ * The shape, whenever the body carries the rules (`automationRulesShapeIssues`, zod: the rule
+ * model, its limits, ids unique, what a campaign trigger may hold). Then the cross-field rule
+ * (MV24, MV29), whenever the body carries the rules or the catalog, on the EFFECTIVE pair (the body
+ * over `base`), as {@link validateOutcomeDispositions} does for the automatic outcomes: every code a
+ * `call.dispositioned` rule names is in the outcome list (`rulesWithMissingCodes`, the domain's
+ * rule, the template fill-in's too), `no_disposition` always accepted (decision 5: the automatic
+ * close fires rules). The catalog side is what refuses an edit that takes away a code a rule fires
+ * on, keyed on the rule so the operator sees which one; a rule switched off counts too.
+ *
+ * `base` follows the same convention: an ABSENT value is unknown, and the cross-field check is
+ * skipped unless the body carries both. The internal handler passes the column defaults on a
+ * create, the stored campaign on a PATCH and the parent on a retry; the public API layer passes
+ * none; a template's check passes no catalog when the template leaves the outcomes to the chain
+ * (its fill-in leaves such rules out instead, MV35). Exported for them: same rules, same messages.
+ */
+export function validateAutomationRules(
+  record: Record<string, unknown>,
+  base: CampaignConfigBase = {},
+): CampaignConfigIssue[] {
+  const hasRules = record['automation_rules'] !== undefined;
+  const hasCatalog = record['disposition_catalog'] !== undefined;
+  if (!hasRules && !hasCatalog) return [];
+  if (hasRules) {
+    const shape = automationRulesShapeIssues(record['automation_rules']);
+    if (shape.length > 0) return shape;
+  }
+  const rules = hasRules ? record['automation_rules'] : base.automation_rules;
+  const catalog = hasCatalog ? record['disposition_catalog'] : base.disposition_catalog;
+  // Unknown (no base), or a malformed catalog: that is the catalog validator's refusal.
+  if (rules === undefined || !Array.isArray(catalog)) return [];
+  return rulesWithMissingCodes(rules, catalog).map(({ index, id, codes }) => {
+    const named = codes.map((c) => `'${c}'`).join(', ');
+    return {
+      field: `automation_rules[${index}].trigger.codes`,
+      // Worded for the edit that caused it: rules naming a missing code, or a catalog edit that took one away.
+      message: hasRules
+        ? `${named} ${codes.length === 1 ? 'is' : 'are'} not in this campaign's outcome list. Automation rule '${id}' can fire only on its outcomes (or no_disposition).`
+        : `The outcome list no longer has ${named}, which automation rule '${id}' fires on. Change or remove the rule first.`,
+    };
+  });
 }
 
 /** Why each reserved break code is reserved, as the refusal tells the operator. */

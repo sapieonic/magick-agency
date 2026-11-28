@@ -1,0 +1,286 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+
+/**
+ * A campaign's automation rules (docs/integrations.md §6, MV20–MV35), through the REAL app
+ * (`buildApp`) on real Postgres, the way an API caller sends them: the public
+ * `/proxy/agency/campaigns` and `/campaign-templates` routes, session middleware (Firebase's token
+ * check is the one stub), tenancy, RBAC, `callCore`, the internal handlers and the repositories.
+ *
+ * Pinned here:
+ *  - a create stores the rules and serves them; none sent is `[]`;
+ *  - the save refuses, naming the field and writing nothing: a code not in the outcome list, a call
+ *    type other than `campaign` (MV21), a WhatsApp message on a campaign trigger (MV26), a shape
+ *    outside the model; `no_disposition` is always accepted (decision 5);
+ *  - MV29: a PATCH of the outcome list that takes away a code a rule fires on is refused, keyed on
+ *    the rule, and nothing is written; the rule's own PATCH replaces the list and is audited;
+ *  - MV33: a retry campaign inherits the rules;
+ *  - the template round trip (MV34, MV35): an account template's `automations` section fills in a
+ *    new campaign (effective config and create), an organisation template may not hold it, and a
+ *    rule the filled-in outcomes cannot fire is left out with a note.
+ */
+
+const mocks = vi.hoisted(() => ({ verifyIdToken: vi.fn() }));
+
+vi.mock('../../../src/auth/firebase.js', () => ({
+  initFirebase: vi.fn(),
+  verifyIdToken: mocks.verifyIdToken,
+}));
+
+import { closePool, initDbPool } from '@magick-agency/db';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
+import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
+import {
+  insertAccount,
+  insertMembership,
+  insertTenant,
+  insertUser,
+} from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { insertAgencyCampaign, insertAgencyContact } from '../agency/agency-factories.js';
+import { buildApp } from '../../../src/app.js';
+import { platformAuditLogger } from '../../../src/audit/platform/audit-logger.js';
+import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
+
+initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 4 });
+
+const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
+
+let app: FastifyInstance;
+let w: { tenant: string; account: string; uid: string; orgUid: string };
+
+async function setFlag(flag: string, on: boolean): Promise<void> {
+  await q(`DELETE FROM feature_flag_overrides WHERE flag_key = $1 AND tenant_id = $2`, [flag, w.tenant]);
+  await q(`INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, value) VALUES ($1, 'tenant', $2, $3::jsonb)`,
+    [flag, w.tenant, on ? 'true' : 'false']);
+  await getFeatureFlagService().invalidate({ tenantId: w.tenant });
+}
+
+beforeAll(async () => {
+  mocks.verifyIdToken.mockImplementation(async (token: string) => {
+    if (token.startsWith('tok:')) return { uid: token.slice(4), email: `${token.slice(4)}@example.com`, email_verified: true };
+    throw new Error('bad token');
+  });
+  app = await buildApp({ ctx: null });
+  await app.ready();
+});
+
+beforeEach(async () => {
+  await truncateAll();
+  await q(`INSERT INTO telephony_providers (name, display_name) VALUES ('voicelink', 'VoiceLink') ON CONFLICT (name) DO NOTHING`);
+  const tenant = await insertTenant();
+  const account = await insertAccount({ tenant_id: tenant.id });
+  const user = await insertUser({ display_name: 'Sam Supervisor' });
+  await insertMembership({ user_id: user.id, tenant_id: tenant.id, account_id: account.id, role: 'account_admin' });
+  const org = await insertUser({ display_name: 'Olga Admin' });
+  await insertMembership({ user_id: org.id, tenant_id: tenant.id, account_id: null, role: 'tenant_admin' });
+  w = { tenant: tenant.id, account: account.id, uid: user.firebase_uid, orgUid: org.firebase_uid };
+  await setFlag('agency_dialer_enabled', true);
+});
+
+afterAll(async () => {
+  await app?.close();
+  await closePool();
+  await closeTestPool();
+});
+
+const headers = (uid = w.uid, account: string | null = w.account) => ({
+  authorization: `Bearer tok:${uid}`, 'x-tenant-id': w.tenant, ...(account ? { 'x-account-id': account } : {}),
+});
+const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: unknown, uid = w.uid, account: string | null = w.account) =>
+  app.inject({ method, url: `/proxy/agency${url}`, headers: headers(uid, account), ...(payload !== undefined ? { payload: payload as object } : {}) });
+
+const CATALOG = [{ code: 'will_pay', label: 'Will pay', is_success: true }, { code: 'refused', label: 'Refused' }];
+
+function rule(over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
+  return {
+    id: 'thanks',
+    name: 'Thank payers',
+    enabled: true,
+    call_types: ['campaign'],
+    trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+    conditions: [{ fact: 'talk_seconds', op: 'gte', value: 30 }],
+    action: {
+      kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en',
+      variables: { '1': { source: 'contact_field', field: 'name' }, '2': { source: 'fact', fact: 'agent_name' } },
+    },
+    ...over,
+  };
+}
+
+function create(payload: Record<string, unknown>) {
+  return call('POST', '/campaigns', { name: 'Diwali dues', caller_ids: ['+919000000001'], disposition_catalog: CATALOG, ...payload });
+}
+
+async function stored(id: string): Promise<{ rules: unknown; catalog: unknown }> {
+  const { rows } = await q('SELECT automation_rules AS rules, disposition_catalog AS catalog FROM agency_campaigns WHERE id = $1', [id]);
+  return rows[0];
+}
+
+async function campaignCount(): Promise<number> {
+  const { rows } = await q('SELECT count(*)::int AS n FROM agency_campaigns WHERE tenant_id = $1', [w.tenant]);
+  return rows[0].n;
+}
+
+describe('POST /proxy/agency/campaigns — automation_rules', () => {
+  it('stores and serves the rules; none sent is []', async () => {
+    const rules = [rule(), rule({ id: 'lapsed', trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] }, conditions: [] }),
+      rule({
+        id: 'stopped', trigger: { kind: 'campaign.stopped' }, conditions: [],
+        action: { kind: 'run_automation', automation_id: 'auto_1', variables: { c: { source: 'fact', fact: 'campaign_name' } } },
+      })];
+    const res = await create({ automation_rules: rules });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().automation_rules).toEqual(rules);
+    expect((await stored(res.json().id)).rules).toEqual(rules);
+
+    const none = await create({});
+    expect(none.statusCode, none.body).toBe(201);
+    expect(none.json().automation_rules).toEqual([]);
+  });
+
+  it.each([
+    ['a code not in the outcome list', [rule({ trigger: { kind: 'call.dispositioned', codes: ['paid'] } })], 'automation_rules[0].trigger.codes', /'paid' is not in this campaign's outcome list/],
+    ['an inbound call type (phase 1: campaign calls only)', [{ ...rule(), call_types: ['inbound'] }], 'automation_rules[0].call_types[0]', /only campaign calls/],
+    ['no call type', [rule({ call_types: [] })], 'automation_rules[0].call_types', /at least one call type/],
+    ['a WhatsApp message on a campaign trigger', [rule({ trigger: { kind: 'campaign.paused' }, conditions: [] })], 'automation_rules[0].action.kind', /no customer/],
+    ['an unanswered outcome that is not one', [rule({ trigger: { kind: 'call.unanswered', outcomes: ['connected' as 'busy'] } })], 'automation_rules[0].trigger.outcomes[0]', /unanswered outcome/],
+    ['two rules with one id', [rule(), rule()], 'automation_rules[1].id', /another rule/],
+    ['a rule with no enabled', [{ ...rule(), enabled: undefined }], 'automation_rules[0].enabled', /true or false/],
+    ['a list that is not one', { thanks: rule() }, 'automation_rules', /list of automation rules/],
+  ] as const)('refuses %s with a 400 naming the field, and creates nothing', async (_label, rules, field, message) => {
+    const res = await create({ automation_rules: rules });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json().details[field]).toMatch(message);
+    expect(await campaignCount()).toBe(0);
+  });
+});
+
+describe('PATCH /proxy/agency/campaigns/:id — automation_rules and the outcome list (MV29)', () => {
+  async function campaign(rules: AgencyAutomationRule[] = [rule()]): Promise<string> {
+    const row = await insertAgencyCampaign({
+      tenant_id: w.tenant, account_id: w.account, status: 'running',
+      disposition_catalog: JSON.stringify(CATALOG), automation_rules: JSON.stringify(rules),
+    });
+    return row.id as string;
+  }
+
+  it('refuses an outcome list that takes away a code a rule fires on, keyed on the rule, and writes nothing', async () => {
+    const id = await campaign([rule(), { ...rule({ id: 'off', trigger: { kind: 'call.dispositioned', codes: ['refused'] } }), enabled: false }]);
+    for (const [catalog, field, code] of [
+      [[CATALOG[1]], 'automation_rules[0].trigger.codes', 'will_pay'],
+      // A rule switched off still names the code: it cannot be left naming one that is gone.
+      [[CATALOG[0]], 'automation_rules[1].trigger.codes', 'refused'],
+    ] as const) {
+      const res = await call('PATCH', `/campaigns/${id}`, { disposition_catalog: catalog });
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.json().details[field]).toBe(`The outcome list no longer has '${code}', which automation rule '${field.endsWith('[0].trigger.codes') ? 'thanks' : 'off'}' fires on. Change or remove the rule first.`);
+    }
+    expect((await stored(id)).catalog).toEqual(CATALOG);
+  });
+
+  it('takes the outcome list and the rules together when they agree', async () => {
+    const id = await campaign();
+    const rules = [rule({ trigger: { kind: 'call.dispositioned', codes: ['paid'] } })];
+    const catalog = [{ code: 'paid', label: 'Paid' }];
+    const res = await call('PATCH', `/campaigns/${id}`, { disposition_catalog: catalog, automation_rules: rules });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await stored(id)).toEqual({ rules, catalog });
+  });
+
+  it('refuses rules naming a code the stored list lacks, and writes nothing', async () => {
+    const id = await campaign();
+    const res = await call('PATCH', `/campaigns/${id}`, { automation_rules: [rule({ trigger: { kind: 'call.dispositioned', codes: ['paid', 'will_pay'] } })] });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json().details['automation_rules[0].trigger.codes']).toMatch(/'paid' is not in this campaign's outcome list/);
+    expect((await stored(id)).rules).toEqual([rule()]);
+  });
+
+  it('replaces the rules on a running campaign and files the change by name', async () => {
+    const id = await campaign();
+    const res = await call('PATCH', `/campaigns/${id}`, { automation_rules: [] });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ automation_rules: [], status: 'running' });
+    await platformAuditLogger.shutdown();
+    const { rows } = await q(`SELECT details FROM platform_audit_log WHERE action = 'agency_campaign.config_changed' AND campaign_id = $1`, [id]);
+    expect(rows.map((r) => r.details)).toEqual([{ campaign_id: id, fields: ['automation_rules'], changes: {} }]);
+  });
+});
+
+describe('retry campaigns inherit the rules (MV33)', () => {
+  it('a retry of a campaign with rules has them', async () => {
+    const rules = [rule()];
+    const parent = (await insertAgencyCampaign({
+      tenant_id: w.tenant, account_id: w.account, status: 'completed',
+      disposition_catalog: JSON.stringify(CATALOG), automation_rules: JSON.stringify(rules),
+    })).id as string;
+    await insertAgencyContact(parent, {
+      tenant_id: w.tenant, account_id: w.account, phone_e164: '+919000000002',
+      state: 'completed', last_outcome: 'no_answer', attempt_count: 1,
+    });
+    const res = await call('POST', `/campaigns/${parent}/retry`, { selector: { last_outcome: ['no_answer'] } });
+    expect(res.statusCode, res.body).toBe(201);
+    const child = (res.json() as { campaign: { id: string } }).campaign.id;
+    expect((await stored(child)).rules).toEqual(rules);
+  });
+});
+
+describe('campaign templates: the automations section (MV34, MV35)', () => {
+  beforeEach(async () => { await setFlag('agency_campaign_templates_enabled', true); });
+
+  it('an account template\'s rules fill in a new campaign: the effective config, then the create', async () => {
+    const rules = [rule()];
+    const saved = await call('POST', '/campaign-templates', {
+      scope: 'account', name: 'Collections', make_default: true,
+      sections: { outcomes: { disposition_catalog: CATALOG }, automations: { automation_rules: rules } },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json().sections.automations).toEqual({ automation_rules: rules });
+
+    const effective = await call('GET', '/campaign-templates/effective');
+    expect(effective.statusCode, effective.body).toBe(200);
+    expect(effective.json().config.automation_rules).toEqual(rules);
+    expect(effective.json().sources.automations).toBe('account');
+
+    const created = await call('POST', '/campaigns', { name: 'From the template', caller_ids: ['+919000000001'] });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json().automation_rules).toEqual(rules);
+    expect(created.json().template_source.sections.automations).toBe('account');
+  });
+
+  it('a template whose rules name codes its own outcomes lack is refused, keyed by the field', async () => {
+    const res = await call('POST', '/campaign-templates', {
+      scope: 'account', name: 'Bad', sections: {
+        outcomes: { disposition_catalog: CATALOG },
+        automations: { automation_rules: [rule({ trigger: { kind: 'call.dispositioned', codes: ['paid'] } })] },
+      },
+    });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'campaign_template_section_invalid' });
+    expect(JSON.stringify(res.json())).toContain('automation_rules[0].trigger.codes');
+  });
+
+  it('an organisation template may not hold automations (they name an account\'s MagickVoice)', async () => {
+    const res = await call('POST', '/campaign-templates', {
+      scope: 'organisation', name: 'Org', sections: { automations: { automation_rules: [] } },
+    }, w.orgUid, null);
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'campaign_template_scope_invalid' });
+  });
+
+  it('rules the filled-in outcomes cannot fire are left out, with a note naming them', async () => {
+    // The template leaves the outcomes to the chain (built-in), so its rule on `will_pay` is saved
+    // (no catalog to judge it by) and left out at the fill-in.
+    const saved = await call('POST', '/campaign-templates', {
+      scope: 'account', name: 'Rules only', make_default: true,
+      sections: { automations: { automation_rules: [rule(), rule({ id: 'lapsed', trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] }, conditions: [] })] } },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const effective = await call('GET', '/campaign-templates/effective');
+    expect(effective.json().config.automation_rules.map((r: AgencyAutomationRule) => r.id)).toEqual(['lapsed']);
+    expect(effective.json().notes).toContainEqual({ code: 'automation_codes_missing', section: 'automations', rules: ['thanks'] });
+
+    const created = await call('POST', '/campaigns', { name: 'From the template', caller_ids: ['+919000000001'] });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json().automation_rules.map((r: AgencyAutomationRule) => r.id)).toEqual(['lapsed']);
+  });
+});

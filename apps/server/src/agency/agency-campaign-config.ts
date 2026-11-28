@@ -12,6 +12,7 @@ import {
   validateBreakReasons,
   validateDailyTargetCalls,
   validateOutcomeDispositions,
+  validateAutomationRules,
 } from './campaign-config.js';
 import { contextDisplayIssues } from './customer-facts.js';
 import { agentScriptIssues } from './agent-script.js';
@@ -670,6 +671,9 @@ export function validateAgencyCampaignConfig(body: unknown): ConfigIssue[] {
   // a catalog only when the body carries both (the console's save always does); the
   // internal handler checks every body against the stored pair.
   issues.push(...validateOutcomeDispositions(record));
+  // Automation rules (MV20–MV29): the internal handler's rule, imported. No base here either, so
+  // the codes are checked against a catalog only when the body carries both.
+  issues.push(...validateAutomationRules(record));
   // Wrap-up redial (0008): a `BOOLEAN NOT NULL` column, so anything but a JSON
   // boolean is refused here as the internal handler refuses it, with its message.
   const allowRedial = record['allow_wrapup_redial'];

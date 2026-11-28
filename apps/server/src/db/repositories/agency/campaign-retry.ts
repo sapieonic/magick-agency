@@ -402,7 +402,8 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
              (${CAMPAIGN_INSERT_COLUMNS_SQL},
               parent_campaign_id, root_campaign_id, retry_generation, retry_selector,
               retry_idempotency_key,
-              daily_target_calls, phone_display, agent_script)
+              daily_target_calls, phone_display, agent_script,
+              automation_rules)
            VALUES ($1,$2,$3,$4,$5,
                    $6,$7,$8,$9,
                    $10,$11,$12::jsonb,$13::jsonb,
@@ -411,7 +412,8 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
                    $22,$23,$24,$25,$26,$27,$28,$29,$30::jsonb,$31,$32,
                    $33,$34,$35,$36::jsonb,
                    $37,
-                   $38,$39,$40::jsonb)
+                   $38,$39,$40::jsonb,
+                   $41::jsonb)
            RETURNING *`,
         [
           input.parent.tenant_id, input.parent.account_id, input.name,
@@ -458,6 +460,9 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
           input.parent.daily_target_calls ?? null,
           input.parent.phone_display ?? 'full',
           JSON.stringify(input.parent.agent_script ?? {}),
+          // Automation rules (0079, MV33): the merged config's (the parent's, or the override, checked
+          // against the catalog the child gets). Outside the shared column list, as the station's are.
+          JSON.stringify(input.config.automation_rules ?? []),
         ],
       );
       const campaign = created.rows[0]!;

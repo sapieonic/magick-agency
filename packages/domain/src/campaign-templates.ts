@@ -4,7 +4,8 @@
  * sections, the difference between two sets of sections, and where each section of a created
  * campaign came from. The server's routes and create path and the console's New campaign and
  * template editor all call these, so the two sides cannot disagree. A LEAF: it imports only the
- * contract and one other leaf, `abandonment-predicate.ts`, for the abandonment grace's default.
+ * contract and two other leaves: `abandonment-predicate.ts`, for the abandonment grace's default,
+ * and `automation-rules.ts`, for the automation rules a filled-in catalog cannot fire (MV35).
  *
  *  - {@link builtinTemplateSections}: every section as a campaign create stores it when the field
  *    is omitted, from the contract's constants (`AGENCY_CAMPAIGN_COLUMN_DEFAULTS` and its
@@ -66,6 +67,7 @@ import {
 } from '@magick-agency/contracts/agency';
 import type { AgencyCampaign } from '@magick-agency/contracts/api/agency/agency-campaign';
 import { DEFAULT_ABANDONMENT_GRACE_MS } from './abandonment-predicate';
+import { rulesWithMissingCodes } from './automation-rules';
 import type { AgencyCampaignTemplateScope } from '@magick-agency/contracts/api/agency/campaign-templates';
 
 type Key = AgencyCampaignTemplateSectionKey;
@@ -177,6 +179,8 @@ const BUILTIN: CompleteTemplateSections = deepFreeze({
     telephony_provider: AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider,
     telephony_credential_id: null,
   },
+  // No rules: the column default (0079).
+  automations: { automation_rules: [] },
 });
 
 /** The built-in settings: one frozen object, the same on every call. Copy before editing. */
@@ -340,7 +344,8 @@ function organisationSafe(sections: AgencyCampaignTemplateSections): AgencyCampa
  * leaves out are built-in, never the next level's). Then: a flag-gated section whose feature is off
  * is built-in (`section_flag_off`, when a template had set it); without contact assignment the
  * outcomes lose their agent overrides (`outcome_overrides_off`, when one had any); `record_calls` is
- * off where the account cannot record (`recording_not_allowed`, when it was on). An organisation template's
+ * off where the account cannot record (`recording_not_allowed`, when it was on); automation rules
+ * firing on codes the filled-in outcomes lack are left out (`automation_codes_missing`, MV35). An organisation template's
  * `numbers` and `analysis_profile_id` are never read (CT5). The server adds its own notes after
  * this (numbers and carrier no longer usable, a profile gone).
  */
@@ -391,6 +396,17 @@ export function resolveTemplateSections(input: {
       });
       notes.push({ code: 'outcome_overrides_off', section: 'outcomes' });
     }
+  }
+  // MV35: the automations section is won whole like any other (CT2), but its `call.dispositioned`
+  // rules name outcome codes, and the outcomes may have come from another level of the chain (or
+  // the built-in list). A rule naming a code the filled-in catalog lacks would make the create
+  // refuse the whole campaign, so it is left out here, with a note naming it; the rest stay.
+  const rules = sections.automations!.automation_rules;
+  const missing = rulesWithMissingCodes(rules, sections.outcomes!.disposition_catalog);
+  if (Array.isArray(rules) && missing.length > 0) {
+    const dropped = new Set(missing.map((m) => m.index));
+    sections.automations!.automation_rules = rules.filter((_, i) => !dropped.has(i));
+    notes.push({ code: 'automation_codes_missing', section: 'automations', rules: missing.map((m) => m.id) });
   }
   if (sections.recording!.record_calls === true && !can.record) {
     sections.recording!.record_calls = false;

@@ -168,6 +168,7 @@ export const CONFIG_FIELD_LABEL: Readonly<Record<string, string>> = {
   retry_policy: 'retry policy',
   disposition_catalog: 'call outcomes',
   outcome_dispositions: 'automatic outcomes for unanswered calls',
+  automation_rules: 'automations',
   // The contact details' layout and the customer card (agent station BE-6, AS19): which column is
   // the name and the line under it, the facts on the card (their names, script keys and
   // highlight), and how each column is read.

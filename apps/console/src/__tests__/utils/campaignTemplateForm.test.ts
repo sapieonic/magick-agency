@@ -47,7 +47,7 @@ describe('the form round trip', () => {
       .toEqual([{ section: 'wrapup', change: 'changed', fields: ['wrapup_seconds'] }]);
   });
 
-  it('round-trips every one of the 11 sections set to values other than the built-in ones', () => {
+  it('round-trips every one of the 12 sections set to values other than the built-in ones', () => {
     const sections = {
       outcomes: {
         disposition_catalog: [
@@ -74,6 +74,13 @@ describe('the form round trip', () => {
       inbound: { inbound_sticky_enabled: false },
       // Several numbers, in their order, on a carrier account of the tenant's own.
       numbers: { caller_ids: ['+912200000003', '+912200000001', '+912200000002'], telephony_provider: 'plivo', telephony_credential_id: 'cred-9' },
+      // No editor yet (MV34): carried through the form as they are.
+      automations: {
+        automation_rules: [{
+          id: 'thanks', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+          action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+        }],
+      },
     } as const;
     const keys = AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS;
     expect(Object.keys(sections).sort()).toEqual([...keys].sort());

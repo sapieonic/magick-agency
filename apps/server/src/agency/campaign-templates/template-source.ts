@@ -227,7 +227,9 @@ function noteIssue(value: unknown): boolean {
     || !(AGENCY_CAMPAIGN_TEMPLATE_NOTE_CODES as readonly unknown[]).includes(value['code'])
     || !(AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS as readonly unknown[]).includes(value['section'])
     || (value['numbers'] !== undefined
-      && !(Array.isArray(value['numbers']) && value['numbers'].every((n) => typeof n === 'string')));
+      && !(Array.isArray(value['numbers']) && value['numbers'].every((n) => typeof n === 'string')))
+    || (value['rules'] !== undefined
+      && !(Array.isArray(value['rules']) && value['rules'].every((r) => typeof r === 'string')));
 }
 
 /** Why `value` is not an `AgencyCampaignTemplateSource`, or null when it is one. */
@@ -245,7 +247,7 @@ export function templateSourceIssue(value: unknown): string | null {
   }
   const notes = value['notes'];
   if (notes !== undefined && (!Array.isArray(notes) || notes.some(noteIssue))) {
-    return 'template_source.notes must be a list of notes (code, section, numbers)';
+    return 'template_source.notes must be a list of notes (code, section, numbers, rules)';
   }
   return null;
 }
