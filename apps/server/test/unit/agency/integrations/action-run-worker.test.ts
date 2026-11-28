@@ -132,7 +132,7 @@ function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Pro
 } = {}) {
   const transport = { me: vi.fn(), send: vi.fn(send) };
   const resolveApiKey = vi.fn(async () => (o.key === undefined ? 'mv_key' : o.key));
-  const isEnabled = vi.fn(async () => o.enabled ?? true);
+  const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
   const w = new ActionRunWorker({ transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 });
   return { w, transport, resolveApiKey, isEnabled };
 }
