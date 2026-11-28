@@ -485,6 +485,15 @@
     "attributes": []
   },
   {
+    "name": "agency_integration_checks_total",
+    "kind": "Counter",
+    "description": "MagickVoice key checks (GET /integrations/v1/me through the transport port), by kind (connect, verify, rotate) and outcome (ok, refused, unavailable, mismatch, unreadable)",
+    "attributes": [
+      "kind",
+      "outcome"
+    ]
+  },
+  {
     "name": "agency_listen_grants_total",
     "kind": "Counter",
     "description": "Listen grants asked for, by result: granted, or the refusal (listen_call_not_live, listen_recording_off, listen_limit_call, listen_limit_server, listen_own_call, listen_unavailable)",

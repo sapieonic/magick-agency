@@ -239,6 +239,10 @@ describe('connect', () => {
     expect(res.json()).toEqual({ error: expect.any(String), code, message, reason, retryable });
     expect(await linkRows()).toEqual([]);
     expect(await audits('agency_integration.connected')).toEqual([]);
+    const [refusedRow] = await audits('agency_integration.connect_refused');
+    expect(refusedRow).toMatchObject({ user_id: admin().id, resource_type: 'agency_integration_link', resource_id: null,
+      details: { provider: 'magickvoice', outcome: 'refused', code, reason } });
+    expect(JSON.stringify(refusedRow)).not.toContain(KEY_A);
   });
 
   it('is 503 integration_store_unavailable with no keyring, and asks MagickVoice nothing', async () => {
@@ -305,6 +309,9 @@ describe('replace key', () => {
     expect(res.json().message).toContain('Agency link');
     expect((await getIntegrationLinkService().openKey({ tenantId: floor.tenant, accountId: floor.account }))?.apiKey).toBe(KEY_A);
     expect((await linkRows())[0]).toMatchObject({ key_version: 1, key_prefix: 'mvk_live_a1a1a1' });
+    const [refusedRow] = await audits('agency_integration.key_replace_refused');
+    expect(refusedRow).toMatchObject({ resource_id: (await linkRows())[0]!['id'], details: { outcome: 'refused', code: 'integration_mismatch' } });
+    expect(JSON.stringify(refusedRow)).not.toContain(KEY_OTHER);
   });
 
   it('refuses a key for another MagickVoice account of the same integration', async () => {

@@ -187,6 +187,8 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_integration.checked', label: 'MagickVoice link checked', group: 'Calls', product: 'agency' },
   { value: 'agency_integration.key_replaced', label: 'MagickVoice key replaced', group: 'Calls', product: 'agency' },
   { value: 'agency_integration.disconnected', label: 'MagickVoice disconnected', group: 'Calls', product: 'agency' },
+  { value: 'agency_integration.connect_refused', label: 'MagickVoice connect refused', group: 'Calls', product: 'agency' },
+  { value: 'agency_integration.key_replace_refused', label: 'MagickVoice key replace refused', group: 'Calls', product: 'agency' },
   { value: 'agency_customer_history.searched', label: 'Customer history searched', group: 'Calls', product: 'agency' },
   { value: 'agency_customer_history.exported', label: 'Customer history exported', group: 'Calls', product: 'agency' },
 

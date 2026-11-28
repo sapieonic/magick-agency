@@ -40,7 +40,8 @@ import { parseOr400 } from './helpers/parse-or-400.js';
  *
  * Every write is scoped by tenant and account in its own statement (the repository), so a link of
  * another tenant or account is the same 404 as none. Every write is audited (`agency_integration.*`,
- * MV14). The key is never logged, audited or answered: only its prefix.
+ * MV14), and so is every refused connect and Replace key (`.connect_refused`, `.key_replace_refused`:
+ * the code and MagickVoice's reason). The key is never logged, audited or answered: only its prefix.
  */
 
 const keySchema = z.object({ api_key: z.string().max(200) }).strip();
@@ -104,6 +105,24 @@ function audit(request: FastifyRequest, action: PlatformAuditAction, row: Agency
   });
 }
 
+/** A refused connect or Replace key: who tried, why, and the link when there is one. Never the key. */
+function auditRefusal(request: FastifyRequest, action: PlatformAuditAction, refusal: IntegrationRefusal): void {
+  platformAuditLogger.log({
+    tenant_id: request.tenantId!,
+    account_id: request.accountId!,
+    ...requestAuditActor(request),
+    action,
+    resource_type: 'agency_integration_link',
+    ...(refusal.linkId ? { resource_id: refusal.linkId } : {}),
+    details: {
+      provider: MAGICKVOICE_PROVIDER,
+      outcome: 'refused',
+      code: refusal.code,
+      ...(refusal.reason !== undefined ? { reason: refusal.reason } : {}),
+    },
+  });
+}
+
 const linkBody = (row: AgencyIntegrationLinkRecord | null): AgencyIntegrationLinkResponse => ({ link: row ? toWireLink(row) : null });
 
 export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promise<void> {
@@ -123,8 +142,11 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     const parsed = parseOr400(keySchema, request.body, reply, 'agency');
     if (!parsed) return reply;
     const result = await service().connect(actor, parsed.data.api_key);
-    if (!result.ok) return sendRefusal(reply, result.refusal);
-    audit(request, 'agency_integration.connected', result.value, { scopes: result.value.scopes });
+    if (!result.ok) {
+      auditRefusal(request, 'agency_integration.connect_refused', result.refusal);
+      return sendRefusal(reply, result.refusal);
+    }
+    audit(request, 'agency_integration.connected', result.value, { outcome: 'ok', scopes: result.value.scopes });
     return reply.code(201).send(linkBody(result.value));
   });
 
@@ -146,8 +168,11 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     const parsed = parseOr400(keySchema, request.body, reply, 'agency');
     if (!parsed) return reply;
     const result = await service().rotate(actor, parsed.data.api_key);
-    if (!result.ok) return sendRefusal(reply, result.refusal);
-    audit(request, 'agency_integration.key_replaced', result.value.row, { previous_key_prefix: result.value.previousPrefix });
+    if (!result.ok) {
+      auditRefusal(request, 'agency_integration.key_replace_refused', result.refusal);
+      return sendRefusal(reply, result.refusal);
+    }
+    audit(request, 'agency_integration.key_replaced', result.value.row, { outcome: 'ok', previous_key_prefix: result.value.previousPrefix });
     return reply.send(linkBody(result.value.row));
   });
 

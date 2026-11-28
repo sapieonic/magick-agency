@@ -90,7 +90,12 @@ Rulings MV1–MV19 are below, by section. They are this build's rulings for Mana
 - **MV14. Every write is audited.** `agency_integration.connected`, `.checked`, `.key_replaced`,
   `.disconnected` in `platform_audit_log`, filed under the link (`agency_integration_link`), with the
   provider, MagickVoice's integration and account ids, the key's prefix and version (a check adds its
-  status and error code; a replace the previous prefix). Account-wide, never campaign-scoped.
+  status and error code; a replace the previous prefix). A refused connect or Replace key is audited
+  too (`.connect_refused`, `.key_replace_refused`: `outcome: 'refused'`, the code and MagickVoice's
+  reason, under the link when there is one). Account-wide, never campaign-scoped. Every key check
+  is counted (`agency_integration_checks_total{kind, outcome}`: connect, verify or rotate; ok,
+  refused, unavailable, mismatch or unreadable), and every transport failure is logged at warn with
+  its code, status, request id, the link, the tenant and the account, never the key.
 
 ## 3. The transport port
 

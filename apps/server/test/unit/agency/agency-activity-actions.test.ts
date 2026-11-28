@@ -46,6 +46,8 @@ const ACCOUNT_WIDE: ReadonlySet<string> = new Set([
   'agency_integration.checked',
   'agency_integration.key_replaced',
   'agency_integration.disconnected',
+  'agency_integration.connect_refused',
+  'agency_integration.key_replace_refused',
   'agency_report.requested',
   'agency_report.downloaded',
   'agency_report_subscription.created',

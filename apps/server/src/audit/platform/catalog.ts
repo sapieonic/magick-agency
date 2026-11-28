@@ -146,6 +146,10 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'agency_integration.checked',
   'agency_integration.key_replaced',
   'agency_integration.disconnected',
+  // A connect or a Replace key refused (`details.outcome: 'refused'`, `details.code`, and
+  // `details.reason` when MagickVoice's answer decided it), filed under the link when there is one.
+  'agency_integration.connect_refused',
+  'agency_integration.key_replace_refused',
   // ── Customer history (docs/customer-history.md CH10) ─────────────────────────
   // One row per search and per export of one number's history, zero results included.
   // `resource_id` is the search id; `details` carry the E.164 searched, the result count, the

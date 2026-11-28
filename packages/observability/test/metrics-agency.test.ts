@@ -230,3 +230,9 @@ describe('agency_listen_* (docs/listening.md)', () => {
     expect(collect()).toEqual([0]);
   });
 });
+
+describe('agency_integration_checks_total (docs/integrations.md)', () => {
+  it('is labelled by its two closed sets only', () => {
+    expect(declaredLabels('agency_integration_checks_total')).toEqual(['kind', 'outcome']);
+  });
+});

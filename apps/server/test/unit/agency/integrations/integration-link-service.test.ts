@@ -1,0 +1,131 @@
+import { randomBytes } from 'node:crypto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * `IntegrationLinkService`'s observability (docs/integrations.md §2, MV14): every key check
+ * counted by kind and outcome (`agency_integration_checks_total`), and every transport failure
+ * logged at warn with its code, status, request id, the link and the tenant, never the key.
+ * The repository is an in-memory stand-in; its SQL is the integration suite's.
+ */
+
+const mocks = vi.hoisted(() => ({ warn: vi.fn(), track: vi.fn() }));
+vi.mock('@magick-agency/observability', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  createChildLogger: () => ({ warn: mocks.warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+}));
+vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  trackIntegrationCheck: mocks.track,
+}));
+
+import { IntegrationLinkService } from '../../../../src/agency/integrations/integration-link-service.js';
+import { FakeIntegrationTransport, fakeTransportError } from '../../../../src/agency/integrations/fake-integration-transport.js';
+import { CredentialSealer, EnvKeyringWrapper } from '../../../../src/telephony/credentials/credential-sealer.js';
+import type { AgencyIntegrationLinkRecord } from '../../../../src/db/repositories/agency.repository.js';
+
+const KEY = `mvk_live_${'a1'.repeat(20)}`;
+const OTHER = `mvk_live_${'b2'.repeat(20)}`;
+const actor = { tenantId: '00000000-0000-4000-8000-000000000001', accountId: '00000000-0000-4000-8000-000000000002', userId: '00000000-0000-4000-8000-000000000003' };
+
+function memoryRepo() {
+  let row: AgencyIntegrationLinkRecord | null = null;
+  return {
+    findLive: vi.fn(async () => row),
+    insert: vi.fn(async (i: { id: string; identity: { externalIntegrationId: string; externalAccountId: string; keyPrefix: string }; sealed: { kekId: string; wrappedDek: Buffer; ciphertext: Buffer } }) => {
+      row = {
+        id: i.id, tenant_id: actor.tenantId, account_id: actor.accountId, provider: 'magickvoice', status: 'connected',
+        external_integration_id: i.identity.externalIntegrationId, external_integration_name: 'Agency link',
+        external_account_id: i.identity.externalAccountId, external_account_name: 'Collections', external_tenant_id: 't',
+        external_tenant_name: 'T', external_key_id: 'k', key_prefix: i.identity.keyPrefix, key_version: 1,
+        key_ciphertext: i.sealed.ciphertext, key_wrapped_dek: i.sealed.wrappedDek, key_kek_id: i.sealed.kekId,
+        scopes: [], capabilities: {}, last_verified_at: new Date(), last_checked_at: new Date(), last_error_code: null,
+        created_by: actor.userId, updated_by: actor.userId, created_at: new Date(), updated_at: new Date(),
+        disconnected_at: null, disconnected_by: null,
+      };
+      return { ok: true as const, row };
+    }),
+    recordCheck: vi.fn(async () => ({ ok: true as const, row: row! })),
+    replaceKey: vi.fn(async () => ({ ok: true as const, row: row! })),
+    disconnect: vi.fn(async () => row),
+  };
+}
+
+let fake: FakeIntegrationTransport;
+let service: IntegrationLinkService;
+let sealerOn: CredentialSealer | null;
+
+beforeEach(() => {
+  mocks.warn.mockReset();
+  mocks.track.mockReset();
+  fake = new FakeIntegrationTransport();
+  sealerOn = new CredentialSealer(new EnvKeyringWrapper(`u1:${randomBytes(32).toString('base64')}`, 'u1'));
+  service = new IntegrationLinkService({ repo: memoryRepo() as never, sealer: () => sealerOn, transport: () => fake });
+});
+
+describe('IntegrationLinkService: what it counts and logs', () => {
+  it('counts a good connect as ok and logs nothing', async () => {
+    expect((await service.connect(actor, KEY)).ok).toBe(true);
+    expect(mocks.track.mock.calls).toEqual([['connect', 'ok']]);
+    expect(mocks.warn).not.toHaveBeenCalled();
+  });
+
+  it('logs a refused connect at warn with its code, status, request id and tenant, never the key', async () => {
+    fake.failKey(KEY, 'unauthenticated');
+    await service.connect(actor, KEY);
+    expect(mocks.track.mock.calls).toEqual([['connect', 'refused']]);
+    expect(mocks.warn).toHaveBeenCalledTimes(1);
+    const [fields, message] = mocks.warn.mock.calls[0]!;
+    expect(fields).toEqual({
+      kind: 'connect', code: 'unauthenticated', status: 401, requestId: 'req_fake', retryable: false,
+      linkId: null, tenantId: actor.tenantId, accountId: actor.accountId,
+    });
+    expect(message).toBe('MagickVoice key check failed');
+    expect(JSON.stringify(mocks.warn.mock.calls)).not.toContain(KEY.slice(9));
+  });
+
+  it('counts a passing failure as unavailable', async () => {
+    fake.failKey(KEY, 'timeout');
+    await service.connect(actor, KEY);
+    expect(mocks.track.mock.calls).toEqual([['connect', 'unavailable']]);
+    fake.clearKey(KEY);
+    fake.failNext(fakeTransportError('unexpected_response', { status: 200 }));
+    await service.connect(actor, KEY);
+    expect(mocks.track.mock.calls.at(-1)).toEqual(['connect', 'unavailable']);
+  });
+
+  it('counts each re-check outcome, and logs the link it was about', async () => {
+    await service.connect(actor, KEY);
+    const link = (await service.get(actor))!;
+    mocks.track.mockReset();
+    await service.verify(actor);
+    fake.failKey(KEY, 'permission_denied');
+    await service.verify(actor);
+    fake.failKey(KEY, 'service_unavailable');
+    await service.verify(actor);
+    fake.setIdentity(KEY, { integration: { id: 'int_other', name: 'Other' } });
+    await service.verify(actor);
+    expect(mocks.track.mock.calls).toEqual([['verify', 'ok'], ['verify', 'refused'], ['verify', 'unavailable'], ['verify', 'mismatch']]);
+    expect(mocks.warn.mock.calls.map(([f]) => [f.code, f.linkId])).toEqual([['permission_denied', link.id], ['service_unavailable', link.id]]);
+  });
+
+  it('counts a key that no longer opens as unreadable, and logs it without the key', async () => {
+    await service.connect(actor, KEY);
+    sealerOn = new CredentialSealer(new EnvKeyringWrapper(`u2:${randomBytes(32).toString('base64')}`, 'u2'));
+    mocks.track.mockReset();
+    await service.verify(actor);
+    expect(mocks.track.mock.calls).toEqual([['verify', 'unreadable']]);
+    expect(mocks.warn.mock.calls[0]![0]).toMatchObject({ kind: 'verify', tenantId: actor.tenantId });
+  });
+
+  it('counts Replace key: ok, refused, mismatch', async () => {
+    await service.connect(actor, KEY);
+    mocks.track.mockReset();
+    await service.rotate(actor, KEY);
+    fake.failKey(OTHER, 'unauthenticated');
+    const refused = await service.rotate(actor, OTHER);
+    expect(!refused.ok && refused.refusal.linkId).toBe((await service.get(actor))!.id);
+    fake.setIdentity(OTHER, { integration: { id: 'int_other', name: 'Other' } });
+    await service.rotate(actor, OTHER);
+    expect(mocks.track.mock.calls).toEqual([['rotate', 'ok'], ['rotate', 'refused'], ['rotate', 'mismatch']]);
+  });
+});

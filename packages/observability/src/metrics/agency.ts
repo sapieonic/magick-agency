@@ -1410,3 +1410,25 @@ export function trackStationReconnect(clientKind: StationDropClientKind, seconds
   agencyStationReconnectSeconds.observe({ client_kind: clientKind }, Math.max(0, seconds));
 }
 
+// ─── The MagickVoice link (docs/integrations.md §2, MV14) ─────────────────────
+//
+// One check of a MagickVoice integration key through the transport port: a connect, a re-check or
+// a replace. Both labels are closed sets, so the series stay bounded whatever MagickVoice answers.
+
+/** Which check. */
+export type IntegrationCheckKind = 'connect' | 'verify' | 'rotate';
+/**
+ * Its outcome: ok; refused (MagickVoice said no: a final transport code); unavailable (unreachable,
+ * too slow, busy or an unreadable reply); mismatch (the key is for another integration or account);
+ * unreadable (the sealed key did not open here).
+ */
+export type IntegrationCheckOutcome = 'ok' | 'refused' | 'unavailable' | 'mismatch' | 'unreadable';
+
+export const agencyIntegrationChecksTotal = counter<'kind' | 'outcome'>(meter, 'agency_integration_checks_total', {
+  description: 'MagickVoice key checks (GET /integrations/v1/me through the transport port), by kind (connect, verify, rotate) and outcome (ok, refused, unavailable, mismatch, unreadable)',
+});
+
+/** One key check finished. */
+export function trackIntegrationCheck(kind: IntegrationCheckKind, outcome: IntegrationCheckOutcome): void {
+  agencyIntegrationChecksTotal.inc({ kind, outcome });
+}

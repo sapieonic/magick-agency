@@ -23,10 +23,19 @@ import type {
   IntegrationLinkIdentityColumns,
   IntegrationLinkScope,
 } from '../../db/repositories/agency.repository.js';
+import { createChildLogger } from '@magick-agency/observability';
+import { trackIntegrationCheck as trackCheck, type IntegrationCheckKind } from '@magick-agency/observability/metrics/agency';
 import { IntegrationTransportError, type IntegrationIdentity, type IntegrationTransport } from './integration-transport.js';
 import { INTEGRATION_KEY_SHAPE_MESSAGE, integrationCheckMessage, isRetryableCheckCode } from './integration-messages.js';
 
 export const MAGICKVOICE_PROVIDER = 'magickvoice' as const;
+
+const log = createChildLogger({ component: 'integration-link' });
+
+/** A metric is never worth the answer. */
+function trackIntegrationCheck(...args: Parameters<typeof trackCheck>): void {
+  try { trackCheck(...args); } catch { /* never worth the answer */ }
+}
 
 /** A refusal, in the wire's terms. */
 export interface IntegrationRefusal {
@@ -35,6 +44,8 @@ export interface IntegrationRefusal {
   /** The transport's code, on `integration_key_refused` and `integration_unavailable`. */
   reason?: AgencyIntegrationCheckErrorCode;
   retryable?: boolean;
+  /** The link the refused request was about, when there is one (a refused Replace key). */
+  linkId?: string;
 }
 
 export type IntegrationResult<T> = { ok: true; value: T } | { ok: false; refusal: IntegrationRefusal };
@@ -107,8 +118,13 @@ export function toWireLink(row: AgencyIntegrationLinkRecord): AgencyIntegrationL
 }
 
 /** A transport failure, as a refusal of a key that was pasted (connect, replace). */
+/** A passing failure: MagickVoice unreachable, slow, busy or unreadable; it says nothing about the key. */
+function isPassing(err: IntegrationTransportError): boolean {
+  return err.retryable || err.code === 'unexpected_response';
+}
+
 function keyRefusal<T>(err: IntegrationTransportError): IntegrationResult<T> {
-  const passing = err.retryable || err.code === 'unexpected_response';
+  const passing = isPassing(err);
   return refuse(passing ? 'integration_unavailable' : 'integration_key_refused', integrationCheckMessage(err.code), {
     reason: err.code,
     retryable: passing,
@@ -130,13 +146,30 @@ export class IntegrationLinkService {
     return { tenantId, credentialId: linkId, provider: MAGICKVOICE_PROVIDER, secretVersion: version };
   }
 
-  /** Asks MagickVoice who the key is. Any other throw is a bug and propagates. */
-  private async identify(apiKey: string): Promise<{ ok: true; identity: IntegrationIdentity } | { ok: false; error: IntegrationTransportError }> {
+  /**
+   * Asks MagickVoice who the key is. A transport failure is logged at warn with its code, status,
+   * request id, the link (when there is one) and the tenant and account, never the key. Any other
+   * throw is a bug and propagates.
+   */
+  private async identify(
+    apiKey: string,
+    context: { kind: IntegrationCheckKind; tenantId: string; accountId: string; linkId: string | null },
+  ): Promise<{ ok: true; identity: IntegrationIdentity } | { ok: false; error: IntegrationTransportError }> {
     try {
       return { ok: true, identity: await this.deps.transport().me(apiKey) };
     } catch (err) {
-      if (err instanceof IntegrationTransportError) return { ok: false, error: err };
-      throw err;
+      if (!(err instanceof IntegrationTransportError)) throw err;
+      log.warn({
+        kind: context.kind,
+        code: err.code,
+        status: err.status,
+        requestId: err.requestId,
+        retryable: err.retryable,
+        linkId: context.linkId,
+        tenantId: context.tenantId,
+        accountId: context.accountId,
+      }, 'MagickVoice key check failed');
+      return { ok: false, error: err };
     }
   }
 
@@ -153,8 +186,12 @@ export class IntegrationLinkService {
     // Cheap early answer; the unique index is the real guard (two connects at once).
     if (await this.deps.repo.findLive(this.scope(actor))) return refuse('integration_already_connected', ALREADY);
 
-    const checked = await this.identify(apiKey);
-    if (!checked.ok) return keyRefusal(checked.error);
+    const checked = await this.identify(apiKey, { kind: 'connect', tenantId: actor.tenantId, accountId: actor.accountId, linkId: null });
+    if (!checked.ok) {
+      trackIntegrationCheck('connect', isPassing(checked.error) ? 'unavailable' : 'refused');
+      return keyRefusal(checked.error);
+    }
+    trackIntegrationCheck('connect', 'ok');
 
     const id = randomUUID();
     const sealed = await sealer.seal({ api_key: apiKey }, this.sealContext(actor.tenantId, id, 1));
@@ -186,15 +223,20 @@ export class IntegrationLinkService {
     if (opened === 'no_store') {
       return refuse('integration_store_unavailable', STORE_UNAVAILABLE);
     } else if (opened === 'unreadable') {
+      log.warn({ kind: 'verify', linkId: link.id, tenantId: actor.tenantId, accountId: actor.accountId }, 'MagickVoice key could not be opened (its master key is not in the keyring)');
+      trackIntegrationCheck('verify', 'unreadable');
       result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: 'key_unreadable', final: true });
     } else {
-      const checked = await this.identify(opened);
+      const checked = await this.identify(opened, { kind: 'verify', tenantId: actor.tenantId, accountId: actor.accountId, linkId: link.id });
       if (!checked.ok) {
-        const passing = checked.error.retryable || checked.error.code === 'unexpected_response';
+        const passing = isPassing(checked.error);
+        trackIntegrationCheck('verify', passing ? 'unavailable' : 'refused');
         result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: checked.error.code, final: !passing });
       } else if (checked.identity.integration.id !== link.external_integration_id || checked.identity.account.id !== link.external_account_id) {
+        trackIntegrationCheck('verify', 'mismatch');
         result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: 'integration_mismatch', final: true });
       } else {
+        trackIntegrationCheck('verify', 'ok');
         result = await this.deps.repo.recordCheck(write, { ok: true, identity: identityColumns(opened, checked.identity) });
       }
     }
@@ -216,15 +258,22 @@ export class IntegrationLinkService {
     const link = await this.deps.repo.findLive(this.scope(actor));
     if (!link) return refuse('integration_not_found', NOT_FOUND);
 
-    const checked = await this.identify(apiKey);
-    if (!checked.ok) return keyRefusal(checked.error);
+    const checked = await this.identify(apiKey, { kind: 'rotate', tenantId: actor.tenantId, accountId: actor.accountId, linkId: link.id });
+    if (!checked.ok) {
+      trackIntegrationCheck('rotate', isPassing(checked.error) ? 'unavailable' : 'refused');
+      const refused = keyRefusal<{ row: AgencyIntegrationLinkRecord; previousPrefix: string }>(checked.error);
+      return refused.ok ? refused : { ok: false, refusal: { ...refused.refusal, linkId: link.id } };
+    }
     if (checked.identity.integration.id !== link.external_integration_id || checked.identity.account.id !== link.external_account_id) {
+      trackIntegrationCheck('rotate', 'mismatch');
       return refuse(
         'integration_mismatch',
         `This key is for a different MagickVoice integration or account. Paste a key made for ${link.external_integration_name} `
           + `on ${link.external_account_name}, or disconnect and connect again.`,
+        { linkId: link.id },
       );
     }
+    trackIntegrationCheck('rotate', 'ok');
 
     const version = link.key_version + 1;
     const sealed = await sealer.seal({ api_key: apiKey }, this.sealContext(actor.tenantId, link.id, version));
@@ -233,7 +282,7 @@ export class IntegrationLinkService {
       identityColumns(apiKey, checked.identity),
       sealed,
     );
-    if (!replaced.ok) return refuse('integration_changed', CHANGED);
+    if (!replaced.ok) return refuse('integration_changed', CHANGED, { linkId: link.id });
     return { ok: true, value: { row: replaced.row, previousPrefix: link.key_prefix } };
   }
 
