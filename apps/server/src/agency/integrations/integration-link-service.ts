@@ -61,10 +61,13 @@ const NOT_FOUND = 'This account is not connected to MagickVoice.';
 const ALREADY = 'This account is already connected to MagickVoice. Replace the key or disconnect first.';
 const CHANGED = 'The MagickVoice link was changed while this was being saved. Open the page again and retry.';
 
-/** The key's prefix: MagickVoice's, when it is the key's own start, else the key's first characters. */
-function keyPrefix(apiKey: string, identity: IntegrationIdentity): string {
-  const own = identity.key.prefix;
-  return own.length > 0 && own.length <= 32 && apiKey.startsWith(own) ? own : apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH);
+/**
+ * The key's prefix: always the first {@link MAGICKVOICE_KEY_PREFIX_LENGTH} characters of the
+ * key that was checked (`mvk_live_` and six hex), whatever `/me` says its prefix is, so a reply
+ * can never make the server store or show more of the key.
+ */
+function keyPrefix(apiKey: string): string {
+  return apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH);
 }
 
 function identityColumns(apiKey: string, identity: IntegrationIdentity): IntegrationLinkIdentityColumns {
@@ -76,7 +79,7 @@ function identityColumns(apiKey: string, identity: IntegrationIdentity): Integra
     externalTenantId: identity.tenant.id,
     externalTenantName: identity.tenant.name,
     externalKeyId: identity.key.id,
-    keyPrefix: keyPrefix(apiKey, identity),
+    keyPrefix: keyPrefix(apiKey),
     scopes: identity.scopes,
     capabilities: identity.capabilities,
   };

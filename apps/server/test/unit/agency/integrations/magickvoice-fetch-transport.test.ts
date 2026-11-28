@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createMagickVoiceFetchTransport } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
+import { createMagickVoiceFetchTransport, MAX_BODY_BYTES } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
 import {
   IntegrationTransportError,
   MAGICKVOICE_API_ERROR_CODES,
@@ -180,6 +180,63 @@ describe('the MagickVoice fetch adapter: me()', () => {
     handler = reply(503, envelope('service_unavailable'));
     await failure(transport().me(KEY));
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('the MagickVoice fetch adapter: as the SDK raises it', () => {
+  it.each([301, 302, 307, 308])('a %i is unexpected_response, not retryable, and is never followed', async (status) => {
+    handler = (req, res) => {
+      if (req.url === '/elsewhere') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(ME)); return; }
+      res.writeHead(status, { location: `${baseUrl}/elsewhere`, 'x-request-id': 'req_redirect' });
+      res.end();
+    };
+    const err = await failure(transport().me(KEY));
+    expect([err.code, err.status, err.retryable, err.requestId]).toEqual(['unexpected_response', status, false, 'req_redirect']);
+    expect(seen.map((r) => r.url)).toEqual(['/integrations/v1/me']);
+  });
+
+  it('reads Retry-After on 503, and not on another status', async () => {
+    handler = reply(503, envelope('service_unavailable'), { 'retry-after': '30' });
+    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBe(30);
+    handler = reply(500, envelope('internal_error'), { 'retry-after': '30' });
+    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBeNull();
+    handler = reply(401, envelope('unauthenticated'), { 'retry-after': '30' });
+    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBeNull();
+  });
+
+  it('cuts a body over 64 KiB: unexpected_response, retryable only for 429 and 5xx', async () => {
+    const big = JSON.stringify({ ...ME, padding: 'x'.repeat(MAX_BODY_BYTES) });
+    handler = reply(200, big);
+    const ok = await failure(transport().me(KEY));
+    expect([ok.code, ok.status, ok.retryable]).toEqual(['unexpected_response', 200, false]);
+    handler = reply(500, big);
+    const five = await failure(transport().me(KEY));
+    expect([five.code, five.retryable]).toEqual(['unexpected_response', true]);
+    // Just under the cap is read.
+    handler = reply(200, JSON.stringify(ME).padEnd(MAX_BODY_BYTES, ' '));
+    await expect(transport().me(KEY)).resolves.toEqual(ME);
+  });
+
+  it.each([
+    ['an id over 128 characters', { ...ME, integration: { id: 'i'.repeat(129), name: 'x' } }],
+    ['a name over 200 characters', { ...ME, account: { id: 'acc_1', name: 'n'.repeat(201) } }],
+    ['more than 32 scopes', { ...ME, scopes: Array.from({ length: 33 }, (_, i) => `scope.${i}`) }],
+    ['more than 200 capabilities', { ...ME, capabilities: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`c${i}`, true])) }],
+  ])('refuses a /me body with %s as unexpected_response', async (_why, body) => {
+    handler = reply(200, body);
+    const err = await failure(transport().me(KEY));
+    expect([err.code, err.retryable]).toEqual(['unexpected_response', false]);
+  });
+
+  it('accepts the bounds themselves', async () => {
+    const edge = {
+      ...ME,
+      integration: { id: 'i'.repeat(128), name: 'n'.repeat(200) },
+      scopes: Array.from({ length: 32 }, (_, i) => `scope.${i}`),
+      capabilities: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`c${i}`, true])),
+    };
+    handler = reply(200, edge);
+    await expect(transport().me(KEY)).resolves.toEqual(edge);
   });
 });
 

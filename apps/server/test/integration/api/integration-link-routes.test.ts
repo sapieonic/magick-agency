@@ -209,6 +209,14 @@ describe('connect', () => {
     expect((await request('GET', PATH, admin())).json().link).toMatchObject({ id: link.id, status: 'connected' });
   });
 
+  it('stores and shows the key\'s first 15 characters only, whatever MagickVoice says its prefix is', async () => {
+    fake.setIdentity(KEY_A, { integration: { id: 'int_1', name: 'Agency link' }, account: { id: 'acc_1', name: 'Collections' }, key: { id: 'key_a', prefix: KEY_A } });
+    const res = await connect(KEY_A);
+    expect(res.json().link.key_prefix).toBe('mvk_live_a1a1a1');
+    expect(res.body).not.toContain(KEY_A);
+    expect((await linkRows())[0]).toMatchObject({ key_prefix: 'mvk_live_a1a1a1' });
+  });
+
   it('one live link per account: a second connect is 409 and asks MagickVoice nothing', async () => {
     await connect(KEY_A);
     fake.calls.length = 0;
