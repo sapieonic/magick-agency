@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import { getErrorMessage } from '@magick-agency/web-ui/errors';
+import { errorCode, errorStatus } from '../../utils/agencyErrors';
 import { PageDescription } from '../../components/common/PageDescription';
 import { useTenant } from '../../contexts/TenantContext';
 import { usePermission } from '../../hooks/usePermission';
@@ -24,6 +25,8 @@ import {
   INTEGRATIONS_COPY as COPY,
   capabilityLabels,
   cleanKey,
+  finalRefusalMessage,
+  finalRefusalOf,
   formatCheckedAt,
   keyLooksRight,
   scopeLabel,
@@ -84,6 +87,8 @@ export default function IntegrationsSettingsPage() {
   const [link, setLink] = useState<AgencyIntegrationLink | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** A read refused for a reason retrying cannot fix: its words, with no Try again. */
+  const [loadFinal, setLoadFinal] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [key, setKey] = useState('');
   const [keyError, setKeyError] = useState<string | null>(null);
@@ -97,10 +102,13 @@ export default function IntegrationsSettingsPage() {
     if (!tenantId || !accountId || !canManage) return;
     setLoading(true);
     setLoadError(null);
+    setLoadFinal(null);
     try {
       setLink((await getIntegrationLink(tenantId, accountId)).link);
     } catch (err) {
-      setLoadError(getErrorMessage(err, COPY.loadFailed));
+      const final = finalRefusalMessage(finalRefusalOf(errorStatus(err), errorCode(err)));
+      if (final) setLoadFinal(final);
+      else setLoadError(getErrorMessage(err, COPY.loadFailed));
     } finally {
       setLoading(false);
     }
@@ -180,6 +188,14 @@ export default function IntegrationsSettingsPage() {
       </div>
     );
   }
+  if (loadFinal) {
+    return (
+      <div className={styles.page}>
+        <PageHeader title={COPY.title} />
+        <EmptyState icon={<Plug size={22} />} title={COPY.title} description={loadFinal} />
+      </div>
+    );
+  }
   if (loading && !link && !loadError) return <LoadingSpinner />;
   if (loadError) {
     return (
@@ -206,7 +222,7 @@ export default function IntegrationsSettingsPage() {
             <h2 className={styles.name} id="integration-magickvoice">{COPY.mvName}</h2>
             <p className={styles.blurb}>{COPY.mvBlurb}</p>
           </div>
-          <p className={styles.status} data-state={link ? link.status : 'none'} data-testid="integration-status">
+          <p className={styles.status} data-state={link ? link.status : 'none'} role="status" aria-live="polite" data-testid="integration-status">
             {link && !failed && <Check size={14} aria-hidden />}
             {failed && <AlertTriangle size={14} aria-hidden />}
             {statusLabel(link)}

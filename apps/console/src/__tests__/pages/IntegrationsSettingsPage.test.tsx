@@ -267,6 +267,39 @@ describe('Settings › Integrations: not working', () => {
   });
 });
 
+describe('Settings › Integrations: refusals retrying cannot fix', () => {
+  const refusedWith = (statusCode: number, details: Record<string, unknown>) =>
+    Object.assign(new Error('Insufficient permissions'), { statusCode, details });
+
+  it.each([
+    [403, { error: 'Forbidden', message: 'Insufficient permissions' }, 'Only account admins can connect integrations. Ask an account admin to do this.'],
+    [403, { code: 'feature_disabled', message: 'x' }, 'Integrations are not switched on for this account. Contact support to switch them on.'],
+    [400, { code: 'account_scope_required', message: 'x' }, 'Integrations belong to one account. Choose an account first.'],
+  ])('a read refused %i %j says why, with no Try again', async (status, details, words) => {
+    mocks.getIntegrationLink.mockRejectedValue(refusedWith(status, details));
+    render(<MemoryRouter><IntegrationsSettingsPage /></MemoryRouter>);
+    await act(async () => {});
+    expect(document.body.textContent).toContain(words);
+    expect(screen.queryByRole('button', { name: /try again|retry/i })).toBeNull();
+  });
+
+  it('a write refused because the flag went off shows the page’s words', async () => {
+    mocks.connectIntegration.mockResolvedValue({
+      ok: false, refusal: { code: 'feature_disabled', status: 403, message: 'Integrations are not switched on for this account. Contact support to switch them on.' },
+    });
+    await renderPage();
+    await typeAndSubmit(KEY, 'integration-connect');
+    expect(screen.getByRole('alert').textContent).toBe('Integrations are not switched on for this account. Contact support to switch them on.');
+  });
+
+  it('announces the status line politely', async () => {
+    await renderPage(LINK);
+    const status = screen.getByTestId('integration-status');
+    expect(status.getAttribute('role')).toBe('status');
+    expect(status.getAttribute('aria-live')).toBe('polite');
+  });
+});
+
 describe('Settings › Integrations: who and failures', () => {
   it.each(['operator', 'viewer', 'agent'])('a %s is told only account admins connect, and nothing is read', async (role) => {
     mocks.role = role;

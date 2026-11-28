@@ -1,6 +1,7 @@
 import { API_BASE } from '../config';
 import { apiFetch } from './client';
-import { errorStatus } from '../utils/agencyErrors';
+import { errorCode, errorStatus } from '../utils/agencyErrors';
+import { finalRefusalMessage, finalRefusalOf, type FinalRefusal } from '../utils/integrations/integrationsCopy';
 import {
   AGENCY_INTEGRATION_ERROR_CODES,
   type AgencyIntegrationErrorCode,
@@ -25,8 +26,11 @@ import {
 const LINK = `${API_BASE}/proxy/agency/integrations/magickvoice`;
 
 export interface IntegrationRefusal {
-  /** One of the link's codes, or `unknown` (a network failure, a masked 5xx, an RBAC 403). */
-  code: AgencyIntegrationErrorCode | 'unknown';
+  /**
+   * One of the link's codes; `forbidden`, `feature_disabled` or `account_scope_required` (retrying
+   * cannot help: the page says why and offers no retry); or `unknown` (a network failure, a masked 5xx).
+   */
+  code: AgencyIntegrationErrorCode | FinalRefusal | 'unknown';
   status: number | null;
   /** The server's sentence, or the fallback when there is none. */
   message: string;
@@ -38,6 +42,8 @@ const CODES = new Set<string>(AGENCY_INTEGRATION_ERROR_CODES);
 const FALLBACK = 'That didn’t go through. Try again in a moment.';
 
 function parseRefusal(err: unknown): IntegrationRefusal {
+  const final = finalRefusalOf(errorStatus(err), errorCode(err));
+  if (final) return { code: final, status: errorStatus(err), message: finalRefusalMessage(final)! };
   const raw = err && typeof err === 'object' ? (err as { details?: unknown }).details : undefined;
   const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const code = typeof body['code'] === 'string' && CODES.has(body['code']) ? (body['code'] as AgencyIntegrationErrorCode) : 'unknown';
