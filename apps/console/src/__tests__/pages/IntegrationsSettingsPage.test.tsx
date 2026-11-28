@@ -104,6 +104,21 @@ describe('Settings › Integrations: not connected', () => {
     expect((screen.getByTestId('integration-connect') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('keeps the card and the key field out of PostHog\'s capture', async () => {
+    await renderPage();
+    expect(screen.getByTestId('integration-magickvoice').classList.contains('ph-no-capture')).toBe(true);
+    expect(keyInput().classList.contains('ph-no-capture')).toBe(true);
+    expect(keyInput().classList.contains('ph-sensitive')).toBe(true);
+    expect(keyInput().parentElement?.closest('.ph-no-capture')).toBe(screen.getByTestId('integration-magickvoice'));
+  });
+
+  it('keeps the Replace key field out of capture too', async () => {
+    await renderPage(LINK);
+    fireEvent.click(screen.getByTestId('integration-replace'));
+    expect(keyInput().classList.contains('ph-sensitive')).toBe(true);
+    expect(keyInput().closest('.ph-no-capture')).not.toBeNull();
+  });
+
   it('checks the shape before sending anything', async () => {
     await renderPage();
     await typeAndSubmit('mvk_live_123', 'integration-connect');

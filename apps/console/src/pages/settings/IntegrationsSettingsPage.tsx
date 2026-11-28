@@ -58,7 +58,7 @@ function KeyField({ id, value, onChange, disabled, error }: {
       <input
         id={id}
         type="password"
-        className={styles.input}
+        className={`${styles.input} ph-no-capture ph-sensitive`}
         autoComplete="off"
         spellCheck={false}
         value={value}
@@ -197,7 +197,10 @@ export default function IntegrationsSettingsPage() {
     <div className={styles.page}>
       <PageHeader title={COPY.title} />
       <PageDescription pageKey="integrations-settings" description={COPY.description} />
-      <section className="card" aria-labelledby="integration-magickvoice" data-testid="integration-magickvoice">
+      {/* `ph-no-capture`: the card holds the key field while a key is pasted, and the link's ids and
+          prefix after; PostHog's session capture must not record any of it. The key fields are
+          also `ph-sensitive`, so autocapture never reads their value. */}
+      <section className="card ph-no-capture" aria-labelledby="integration-magickvoice" data-testid="integration-magickvoice">
         <div className={styles.head}>
           <div>
             <h2 className={styles.name} id="integration-magickvoice">{COPY.mvName}</h2>
