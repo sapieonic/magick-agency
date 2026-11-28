@@ -102,7 +102,7 @@ export async function startCredentialHousekeeping(
       const missing = await credentials.missingKeyIds();
       trackTelephonyCredentialMissingKeyIds(missing.length);
       if (missing.length > 0) {
-        logger.error({ kekIds: missing }, 'Telephony credential secrets are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS — those credentials cannot dial');
+        logger.error({ kekIds: missing }, 'Telephony credential secrets or MagickVoice keys are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS — those credentials cannot dial and those links cannot be checked');
       }
     } catch (err) {
       logger.warn({ err }, 'Telephony credential keyring check failed');

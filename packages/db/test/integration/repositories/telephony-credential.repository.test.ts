@@ -129,6 +129,23 @@ describe('telephony credentials (integration)', () => {
       expect(await repo.distinctKekIds()).toEqual(['env:v1']);
     });
 
+    it('lists the master keys of the live MagickVoice links too, once each, and not a disconnected link\'s', async () => {
+      await create({ label: 'Main' });
+      const link = (kek: string | null, status = 'connected') => getTestPool().query(
+        `INSERT INTO agency_integration_links (tenant_id, account_id, provider, status, external_integration_id,
+           external_integration_name, external_account_id, external_account_name, external_tenant_id, external_tenant_name,
+           external_key_id, key_prefix, key_ciphertext, key_wrapped_dek, key_kek_id, created_by, updated_by, disconnected_at)
+         VALUES ($1, $2, 'magickvoice', $3, 'int', 'I', 'acc', 'A', 'ten', 'T', 'key', 'mvk_live_000000',
+           $4, $5, $6, $7, $7, $8)`,
+        [tenantA, randomUUID(), status, kek ? Buffer.from('ct') : null, kek ? Buffer.from('dek') : null, kek, randomUUID(),
+          status === 'disconnected' ? new Date() : null]);
+      await link('env:v1');
+      await link('env:v7');
+      await link('env:v7', 'failed');
+      await link(null, 'disconnected');
+      expect(await repo.distinctKekIds()).toEqual(['env:v1', 'env:v7']);
+    });
+
     it('refuses a second live registration of one carrier account, in any tenant', async () => {
       await create({ account: 'MAAAAAAAAAAAAAAAAAAA' });
       const err = await pgError(create({ tenant: tenantB, account: 'MAAAAAAAAAAAAAAAAAAA' }));
