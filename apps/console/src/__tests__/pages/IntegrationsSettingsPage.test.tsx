@@ -216,7 +216,7 @@ describe('Settings › Integrations: connected', () => {
     fireEvent.click(screen.getByTestId('integration-disconnect'));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Disconnect MagickVoice?')).toBeTruthy();
-    expect(dialog.textContent).toContain('It does not delete the key on MagickVoice: revoke it there if you no longer need it.');
+    expect(dialog.textContent).toContain('It does not delete the key on MagickVoice. Revoke it there if you no longer need it.');
     expect(mocks.disconnectIntegration).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));

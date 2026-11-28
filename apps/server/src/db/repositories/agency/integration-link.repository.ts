@@ -1,6 +1,6 @@
 /**
  * `AgencyIntegrationLinkRepository`: `agency_integration_links` (0078, docs/integrations.md §2), an
- * account's link to MagickVoice: its sealed key and what MagickVoice said at the last check.
+ * account's link to MagickVoice, with its sealed key and what MagickVoice said at the last check.
  *
  * ── What it guarantees ─────────────────────────────────────────────────────────
  *  - **Tenant and account in every statement**, reads and writes alike (MV13): a link of another

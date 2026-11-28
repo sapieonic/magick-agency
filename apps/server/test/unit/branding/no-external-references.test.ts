@@ -6,7 +6,7 @@ import {
   ALLOWED_INTEGRATION_NAME_SAMPLES,
   REFUSED_INTEGRATION_NAME_SAMPLES,
   maskAllowedIntegrationNames,
-} from './integration-name-allowance.js';
+} from '../../../../../tooling/brand-allowance.mjs';
 
 /**
  * Magick Agency is a self-contained application: no file in the repository — code,
@@ -16,7 +16,7 @@ import {
  *
  * One exception, B17 as amended 2026-11-28 (Manas): MagickVoice is an integration and a
  * dependency, so it may be named as one, with its SDK package and its public v1 API host. The
- * product-name pattern masks exactly those forms first (`integration-name-allowance.ts`); every
+ * product-name pattern masks exactly those forms first (`tooling/brand-allowance.mjs`, the one statement all three guards import); every
  * other spelling, host or link of that name, and every other pattern below, is refused as before.
  */
 
@@ -111,7 +111,7 @@ const ALLOWED = new Set([
   join('apps', 'console', 'src', '__tests__', 'branding', 'noParentBrand.test.ts'),
   join('apps', 'super-admin', 'src', '__tests__', 'branding', 'noParentBrand.test.ts'),
   join('packages', 'web-ui', 'test', 'noParentBrand.test.ts'),
-  join('apps', 'server', 'test', 'unit', 'branding', 'integration-name-allowance.ts'),
+  join('tooling', 'brand-allowance.mjs'),
   join('apps', 'console', 'src', '__tests__', 'helpers', 'parentBrand.ts'),
 ]);
 

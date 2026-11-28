@@ -30,8 +30,8 @@ import { shippedFiles, stripComments } from './sourceScan';
  * package's own `test/noParentBrand.test.ts` scans them.
  *
  * Amended 2026-11-28 (Manas): MagickVoice may be named as an integration (Settings ›
- * Integrations says "MagickVoice"). The scan masks exactly the forms `helpers/parentBrand.ts`
- * lists before it looks; every other spelling, link, host or address of that name still fails.
+ * Integrations says "MagickVoice"). The scan masks exactly the forms `tooling/brand-allowance.mjs`
+ * lists (the one statement the server's, this and web-ui's guards import) before it looks; every other spelling, link, host or address of that name still fails.
  */
 
 const srcRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));

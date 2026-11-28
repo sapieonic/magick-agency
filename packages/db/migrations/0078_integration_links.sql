@@ -105,7 +105,7 @@ CREATE UNIQUE INDEX uq_agency_integration_links_live
   WHERE status <> 'disconnected';
 
 COMMENT ON TABLE agency_integration_links IS
-  'An account''s link to MagickVoice: the integration key, sealed, and what MagickVoice said about it at the last check (docs/integrations.md §2).';
+  'An account''s link to MagickVoice, with the integration key sealed and what MagickVoice said about it at the last check (docs/integrations.md §2).';
 COMMENT ON COLUMN agency_integration_links.key_ciphertext IS
   'The key sealed by the credential sealer, bound to tenant_id, id, provider and key_version. NULL once disconnected.';
 COMMENT ON COLUMN agency_integration_links.key_prefix IS

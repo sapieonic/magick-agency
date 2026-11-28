@@ -175,7 +175,7 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     GEMINI_API_KEY: 'e2e-gemini-key',
     GOOGLE_GEMINI_BASE_URL: `${sim}/gemini`,
 
-    // MagickVoice: the in-process fake transport (docs/integrations.md §3); nothing leaves the stack.
+    // MagickVoice through the in-process fake transport (docs/integrations.md §3); nothing leaves the stack.
     AGENCY_MAGICKVOICE_TRANSPORT: 'fake',
 
     // Every feature on, so each spec reaches what it tests.

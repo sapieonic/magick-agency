@@ -19,8 +19,10 @@ Rulings MV1–MV19 are below, by section. They are this build's rulings for Mana
   console's Settings › Integrations page says "MagickVoice", the server's messages about the link
   name it, and the server may depend on `@magickvoice/sdk` and call its public v1 API at
   `https://api.magickvoice.com`. Nothing links to MagickVoice's site, and no other spelling, host or
-  package of the name is used; the brand guards mask exactly these forms
-  (`apps/server/test/unit/branding/integration-name-allowance.ts`). This doc cites MagickVoice's
+  package of the name is used; the brand guards mask exactly these forms, stated once in
+  `tooling/brand-allowance.mjs`: the bare name as a whole word, a listed set of in-repo
+  identifiers, file names and config keys, `@magickvoice/sdk` (and `/testing`), and the API host
+  with at most `/integrations/v1/me`. This doc cites MagickVoice's
   public v1 API only, never its repositories or their documents.
 - **MV2. One link per account.** A link belongs to one account of a tenant (the request's context
   account), not to the tenant: two accounts of one tenant may link to two MagickVoice accounts, or
@@ -77,7 +79,7 @@ Rulings MV1–MV19 are below, by section. They are this build's rulings for Mana
   key is sealed under it and the link is `connected`. Two replaces from one read: one wins, the other
   is `409 integration_changed`. A link to another integration is made by Disconnect, then Connect.
 - **MV12. Disconnect forgets the key here.** It ends the link and erases its sealed key in the same
-  statement; the account can connect again (a new link). It does not revoke the key on MagickVoice:
+  statement; the account can connect again (a new link). It does not revoke the key on MagickVoice;
   the confirm dialog says so.
 - **MV13. Account admins, in their own account.** `agency.integrations.manage`, floored at
   `account_admin` (`packages/contracts/src/rbac.ts`): an agent, viewer or operator is refused (the RBAC

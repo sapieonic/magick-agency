@@ -12,7 +12,7 @@ import {
   ALLOWED_INTEGRATION_NAME_SAMPLES,
   REFUSED_INTEGRATION_NAME_SAMPLES,
   maskAllowedIntegrationNames,
-} from './integration-name-allowance.js';
+} from '../../../../../tooling/brand-allowance.mjs';
 
 /**
  * The server sends nobody the parent product's name or link (decision B17: no
@@ -28,7 +28,7 @@ import {
  *
  * Amended 2026-11-28 (Manas): MagickVoice may be named as an integration and as a dependency
  * (Settings › Integrations, the link's server code, `@magickvoice/sdk`). The scan masks exactly
- * the forms `integration-name-allowance.ts` lists before it looks; every other spelling, link,
+ * the forms `tooling/brand-allowance.mjs` lists before it looks; every other spelling, link,
  * host or address of that name is still refused.
  */
 

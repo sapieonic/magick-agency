@@ -32,7 +32,7 @@ export const INTEGRATIONS_COPY = {
   disconnectTitle: 'Disconnect MagickVoice?',
   disconnectMessage:
     'This removes the key from this account, and nothing more will be sent to MagickVoice from here. '
-    + 'It does not delete the key on MagickVoice: revoke it there if you no longer need it.',
+    + 'It does not delete the key on MagickVoice. Revoke it there if you no longer need it.',
   connectedToast: 'MagickVoice is connected.',
   replacedToast: 'The new key is saved.',
   disconnectedToast: 'MagickVoice is disconnected.',
