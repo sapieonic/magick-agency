@@ -135,7 +135,7 @@ Rulings MV1–MV19 are below, by section. They are this build's rulings for Mana
   `http:` only for `localhost`, no query or fragment; a trailing slash dropped), `timeoutMs`
   (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 10 s, 1–60 s) and `transport`
   (`AGENCY_MAGICKVOICE_TRANSPORT`, `fetch` by default, `fake` for tests and the e2e stack, which sets
-  it). The keys are sealed with the voice block's keyring (MV5); no key of its own.
+  it; refused at load with `NODE_ENV=production`, as a missing VoiceLink credential is). The keys are sealed with the voice block's keyring (MV5); no key of its own.
 - **MV19. One flag for the page, the routes and the automations.** `agency_automations_enabled`
   (off by default; global, tenant, account; client-exposed; `FF_AGENCY_AUTOMATIONS`). Off, every
   `/proxy/agency/integrations/*` route answers `403 feature_disabled` (after the permission and the

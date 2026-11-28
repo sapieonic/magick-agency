@@ -236,7 +236,9 @@ const listenSchema = z.object({
  *  - `timeoutMs` (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 10 s, 1–60 s): one call's whole budget,
  *    the body read included. There are no retries: the caller decides.
  *  - `transport` (`AGENCY_MAGICKVOICE_TRANSPORT`, default `fetch`): `fetch` calls MagickVoice;
- *    `fake` answers in process and calls nobody (tests and the e2e stack).
+ *    `fake` answers in process and calls nobody (tests and the e2e stack). With
+ *    `NODE_ENV=production` the fake is refused at load (`production`, set by the env reader), as a
+ *    missing VoiceLink credential is.
  */
 export const MAGICKVOICE_DEFAULT_BASE_URL = 'https://api.magickvoice.com';
 
@@ -260,6 +262,17 @@ const magickvoiceSchema = z.object({
   }).transform((value) => value.replace(/\/+$/, '')),
   timeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(10_000)),
   transport: z.preprocess(blankAsUnset, z.enum(['fetch', 'fake']).default('fetch')),
+  /** Set by the env reader when `NODE_ENV=production`: the fake transport is then refused at boot. */
+  production: z.boolean().default(false),
+}).superRefine((data, ctx) => {
+  if (data.production && data.transport === 'fake') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['transport'],
+      message: 'AGENCY_MAGICKVOICE_TRANSPORT=fake is for tests and the e2e stack: it checks no key and sends nothing. '
+        + 'Unset it (fetch) in production',
+    });
+  }
 });
 
 const agencySchema = z.object({
@@ -320,6 +333,7 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         baseUrl: env['AGENCY_MAGICKVOICE_BASE_URL'],
         timeoutMs: env['AGENCY_MAGICKVOICE_TIMEOUT_MS'],
         transport: env['AGENCY_MAGICKVOICE_TRANSPORT'],
+        production: env['NODE_ENV'] === 'production',
       },
     },
   };
