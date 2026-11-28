@@ -110,7 +110,7 @@
   {
     "name": "agency_action_runs_sent_total",
     "kind": "Counter",
-    "description": "Automation runs MagickVoice accepted, by action",
+    "description": "Automation runs the integration accepted, by action",
     "attributes": [
       "action"
     ]

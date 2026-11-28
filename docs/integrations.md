@@ -7,7 +7,7 @@ worker that sends them, and what phase 2 adds. -->
 
 ## 6. Rules
 
-A campaign's **automation rules** (`agency_campaigns.automation_rules`, migration 0079) say what
+A campaign's **automation rules** (`agency_campaigns.automation_rules`, `0079_campaign_automation_rules.sql`) say what
 MagickVoice is asked to do when one of the campaign's calls ends a certain way, or when the campaign
 itself pauses, stops or completes. One declaration of the model:
 `packages/contracts/src/agency/automation-rules.ts` (types and `as const` lists). The shape check is
@@ -98,7 +98,7 @@ override them in `config_overrides` (MV33). An account template's `automations` 
 
 ## 7. The run log and outbox
 
-`agency_action_runs` (migration 0080) holds one row per time a rule fired: for one call
+`agency_action_runs` (`0080_agency_action_runs.sql`) holds one row per time a rule fired: for one call
 (`attempt_id`) or one transition of the campaign (`transition_at`). It is the run log (what was
 asked, rendered, sent, refused) and the outbox the worker sends from.
 

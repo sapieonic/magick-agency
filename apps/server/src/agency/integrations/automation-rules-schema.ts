@@ -45,7 +45,7 @@ const TEMPLATE_NAME_RE = new RegExp(`^[a-z0-9_]{1,${L.template_name_chars}}$`);
 const LANGUAGE_RE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
 
 const text = z.string().min(1, 'must not be empty').max(L.text_chars, `must be at most ${L.text_chars} characters`);
-const externalId = z.string().regex(EXTERNAL_ID_RE, `must be a MagickVoice id: letters, digits, _ and -, at most ${L.external_id_chars}`);
+const externalId = z.string().regex(EXTERNAL_ID_RE, `must be an id of the linked integration: letters, digits, _ and -, at most ${L.external_id_chars}`);
 
 const callTypes = z.array(z.enum(AGENCY_AUTOMATION_CALL_TYPES, {
   errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_CALL_TYPES.join(', ')} (only campaign calls for now)` }),

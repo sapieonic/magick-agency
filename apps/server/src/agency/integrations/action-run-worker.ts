@@ -181,7 +181,7 @@ export class ActionRunWorker {
     if (!apiKey) {
       trackActionRunFailed(action, 'not_linked');
       return fenced(await this.repo.markFailed(run.id, run.tries, 'integration_not_linked',
-        'no MagickVoice key is linked for this account'), 'failed');
+        'no integration key is linked for this account'), 'failed');
     }
 
     const request: IntegrationSendRequest = {

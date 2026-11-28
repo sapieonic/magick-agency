@@ -133,7 +133,7 @@ describe('POST / no longer hands sip_connection_id to the repository', () => {
     expect(Object.keys(input).sort()).toEqual([
       'abandon_announcement_id', 'abandonment_ceiling_pct', 'abandonment_grace_ms', 'account_id', 'agent_retry_cooldown_minutes',
       'agent_retry_rounds', 'agent_script', 'allow_agent_retry', 'allow_wrapup_redial',
-      'analysis_profile_id', 'assignment_mode', 'break_reasons', 'callback_fallback', 'callback_owner_grace_minutes',
+      'analysis_profile_id', 'assignment_mode', 'automation_rules', 'break_reasons', 'callback_fallback', 'callback_owner_grace_minutes',
       'caller_ids', 'calling_days', 'calling_window_end', 'calling_window_start', 'context_display',
       'created_by', 'daily_target_calls', 'default_timezone', 'disposition_catalog', 'inbound_sticky_enabled', 'name', 'on_unstaff',
       'outcome_dispositions', 'phone_display',

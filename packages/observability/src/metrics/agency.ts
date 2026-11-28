@@ -1441,7 +1441,7 @@ export const agencyActionRunsClaimedTotal = counter(meter, 'agency_action_runs_c
 });
 
 export const agencyActionRunsSentTotal = counter<'action'>(meter, 'agency_action_runs_sent_total', {
-  description: 'Automation runs MagickVoice accepted, by action',
+  description: 'Automation runs the integration accepted, by action',
 });
 
 export const agencyActionRunsFailedTotal = counter<'action' | 'reason'>(meter, 'agency_action_runs_failed_total', {
