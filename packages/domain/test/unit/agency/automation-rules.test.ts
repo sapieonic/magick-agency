@@ -180,6 +180,32 @@ describe('conditionHolds: contact fields (MV25)', () => {
     expect(conditionHolds(cond(c as Partial<AgencyAutomationCondition> & { op: AgencyAutomationCondition['op'] }), CALL)).toBe(holds);
   });
 
+  it.each([
+    ['₹1,25,000', 'gte', 100000, true],
+    ['₹1,25,000', 'lte', 125000, true],
+    ['₹1,25,000', 'gte', 125001, false],
+    ['1,25,000', 'gte', '125000', true],
+    ['125,000', 'eq', 125000, true],
+    ['125000.50', 'gte', 125000.5, true],
+    ['125000.50', 'lte', 125000.49, false],
+    ['Rs. 12,500/-', 'lte', 12500, true],
+    ['₹1,25,000', 'eq', 125000, true],
+    ['₹1,25,000', 'eq', '125000', true],
+    ['₹1,25,000', 'neq', 125000, false],
+    ['₹1,25,000', 'neq', 99, true],
+    ['-5', 'lte', 0, true],
+    ['twelve', 'gte', 1, false],
+  ] as const)('an amount as the roster writes it: %s %s %j is %s (MV25)', (amount, op, value, holds) => {
+    const call = { ...CALL, contact: { ...CALL.contact, amount } };
+    expect(conditionHolds(cond({ field: 'amount', op, value }), call)).toBe(holds);
+  });
+
+  it('eq on text never reads as an amount when the condition\'s value is not a number', () => {
+    const call = { ...CALL, contact: { ...CALL.contact, plan: '1,000' } };
+    expect(conditionHolds(cond({ field: 'plan', op: 'eq', value: '1,000' }), call)).toBe(true);
+    expect(conditionHolds(cond({ field: 'plan', op: 'eq', value: 'gold' }), call)).toBe(false);
+  });
+
   it('reads only the contact\'s own keys, never its prototype', () => {
     expect(conditionHolds(cond({ field: 'toString', op: 'exists' }), CALL)).toBe(false);
     expect(conditionHolds(cond({ field: '__proto__', op: 'exists' }), CALL)).toBe(false);

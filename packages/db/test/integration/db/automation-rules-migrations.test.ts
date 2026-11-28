@@ -144,6 +144,8 @@ describe('0080 — the automation run log and outbox', () => {
     expect(await indexDef('uq_agency_action_runs_attempt')).toMatch(/UNIQUE INDEX .* \(rule_id, attempt_id\) WHERE \(attempt_id IS NOT NULL\)/);
     expect(await indexDef('uq_agency_action_runs_transition')).toMatch(/UNIQUE INDEX .* \(campaign_id, rule_id, transition_at\) WHERE \(transition_at IS NOT NULL\)/);
     expect(await indexDef('idx_agency_action_runs_campaign')).toMatch(/\(campaign_id, created_at\)/);
+    // The retention purge's walk (MV39): finished runs only.
+    expect(await indexDef('idx_agency_action_runs_finished')).toMatch(/\(finished_at\) WHERE \(\(status\)::text = ANY/);
   });
 
   it('a campaign\'s runs go with it (the FK cascades)', async () => {

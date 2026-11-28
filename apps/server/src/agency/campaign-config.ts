@@ -983,14 +983,19 @@ export function validateAutomationRules(
   const catalog = hasCatalog ? record['disposition_catalog'] : base.disposition_catalog;
   // Unknown (no base), or a malformed catalog: that is the catalog validator's refusal.
   if (rules === undefined || !Array.isArray(catalog)) return [];
+  const list = rules as unknown[];
   return rulesWithMissingCodes(rules, catalog).map(({ index, id, codes }) => {
     const named = codes.map((c) => `'${c}'`).join(', ');
+    const rule = list[index] as { name?: unknown } | undefined;
+    const label = typeof rule?.name === 'string' && rule.name.trim() !== '' ? `“${rule.name.trim()}” (${id})` : `'${id}'`;
     return {
       field: `automation_rules[${index}].trigger.codes`,
-      // Worded for the edit that caused it: rules naming a missing code, or a catalog edit that took one away.
+      // Worded for the edit that caused it: rules naming a missing code, or a catalog edit that took
+      // one away. MV29: no screen edits the rules in this release, so the catalog refusal says where
+      // they are changed.
       message: hasRules
-        ? `${named} ${codes.length === 1 ? 'is' : 'are'} not in this campaign's outcome list. Automation rule '${id}' can fire only on its outcomes (or no_disposition).`
-        : `The outcome list no longer has ${named}, which automation rule '${id}' fires on. Change or remove the rule first.`,
+        ? `${named} ${codes.length === 1 ? 'is' : 'are'} not in this campaign's outcome list. Automation rule ${label} can fire only on its outcomes (or no_disposition).`
+        : `The outcome list no longer has ${named}, which automation rule ${label} fires on. Remove the rule or change its outcomes first. In this release automation rules are changed through the API (automation_rules on the campaign), not on this screen.`,
     };
   });
 }

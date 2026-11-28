@@ -41,6 +41,7 @@
 -- `idx_agency_action_runs_lease` (claimed_at) WHERE status = 'sending': the two halves of the claim's
 -- OR, each a partial index holding only the rows it can pick. `idx_agency_action_runs_campaign`
 -- (campaign_id, created_at): a campaign's runs, newest last, and the FK's cascade.
+-- `idx_agency_action_runs_finished` (finished_at) WHERE finished: the retention purge's walk (MV39).
 --
 -- ── Locking ───────────────────────────────────────────────────────────────────
 -- A new, empty table. Its FK takes SHARE ROW EXCLUSIVE on agency_campaigns until commit (a short
@@ -106,6 +107,9 @@ CREATE INDEX idx_agency_action_runs_lease
   ON agency_action_runs (claimed_at) WHERE status = 'sending';
 CREATE INDEX idx_agency_action_runs_campaign
   ON agency_action_runs (campaign_id, created_at);
+CREATE INDEX idx_agency_action_runs_finished
+  ON agency_action_runs (finished_at)
+  WHERE status IN ('sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled');
 
 COMMENT ON TABLE agency_action_runs IS
   'MV30-MV39: one row per firing of a campaign automation rule (one call or one transition): the rendered action, its sends (tries, lease, backoff) and MagickVoice''s id. The outbox the automation worker claims FOR UPDATE SKIP LOCKED.';

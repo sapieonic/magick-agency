@@ -105,6 +105,8 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
     ['no field on a contact field', { conditions: [{ fact: 'contact_field', op: 'exists' }] }, 'automation_rules[0].conditions[0].field'],
     ['exists with a value', { conditions: [{ fact: 'contact_field', field: 'x', op: 'exists', value: 'y' }] }, 'automation_rules[0].conditions[0].value'],
     ['gte with text', { conditions: [{ fact: 'contact_field', field: 'x', op: 'gte', value: 'lots' }] }, 'automation_rules[0].conditions[0].value'],
+    ['gte with a formatted amount (a saved value is plain number text)', { conditions: [{ fact: 'contact_field', field: 'x', op: 'gte', value: '1,25,000' }] }, 'automation_rules[0].conditions[0].value'],
+    ['gte with a hex number', { conditions: [{ fact: 'contact_field', field: 'x', op: 'gte', value: '0x10' }] }, 'automation_rules[0].conditions[0].value'],
     ['eq with a list', { conditions: [{ fact: 'contact_field', field: 'x', op: 'eq', value: ['a'] }] }, 'automation_rules[0].conditions[0].value'],
     ['in with no list', { conditions: [{ fact: 'contact_field', field: 'x', op: 'in', value: 'a' }] }, 'automation_rules[0].conditions[0].value'],
     ['an unknown op', { conditions: [{ fact: 'contact_field', field: 'x', op: 'like', value: 'a' }] }, 'automation_rules[0].conditions[0].op'],
@@ -167,9 +169,12 @@ describe('validateAutomationRules: the codes against the outcome list (MV24, MV2
     const stored = { disposition_catalog: CATALOG, automation_rules: [rule(), rule({ id: 'r2', enabled: false, trigger: { kind: 'call.dispositioned', codes: ['refused'] } })] };
     expect(validateStored({ disposition_catalog: [CATALOG[1]] }, stored)).toEqual([{
       field: 'automation_rules[0].trigger.codes',
-      message: "The outcome list no longer has 'will_pay', which automation rule 'r1' fires on. Change or remove the rule first.",
+      message: "The outcome list no longer has 'will_pay', which automation rule 'r1' fires on. Remove the rule or change its outcomes first. In this release automation rules are changed through the API (automation_rules on the campaign), not on this screen.",
     }]);
     expect(validateStored({ disposition_catalog: [CATALOG[0]] }, stored).map((i) => i.field)).toEqual(['automation_rules[1].trigger.codes']);
+    // A named rule is named, its id beside the name (MV29).
+    const named = { ...stored, automation_rules: [rule({ name: '  Thank payers ' })] };
+    expect(validateStored({ disposition_catalog: [CATALOG[1]] }, named)[0]!.message).toMatch(/^The outcome list no longer has 'will_pay', which automation rule “Thank payers” \(r1\) fires on\./);
     expect(validateStored({ disposition_catalog: [...CATALOG, { code: 'paid', label: 'Paid' }] }, stored)).toEqual([]);
   });
 

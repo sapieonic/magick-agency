@@ -18,11 +18,13 @@
  *  4. The send, with the run's `idempotency_key` (`run_<id>`, the same on every try): accepted →
  *     `sent` with MagickVoice's id; a failure → classified (`classifySendError`): final, or the
  *     last try → `failed`; else back to `pending` after the backoff (`retryDelayMs`).
+ *  The lease is renewed (fenced) right before the send, and the send has a deadline
+ *  (`sendTimeoutMs`, a retryable `timeout` past it).
  *  Every write is fenced on the claim's `tries`: a write refused means the run was claimed again
- *  (this pass stalled past its lease), and this pass leaves it alone.
+ *  (this pass stalled past its lease), and this pass leaves it alone. When the gate, the key or a
+ *  write throws, the run goes back to `pending` after the backoff (class `internal`).
  *
- * Never throws out of a pass: a run whose handling fails is logged and is claimed again when its
- * lease lapses.
+ * Never throws out of a pass. `stop()` waits a bounded time (`stopWaitMs`) for the pass in flight.
  */
 import { createChildLogger } from '@magick-agency/observability';
 import {
@@ -36,7 +38,7 @@ import {
 import type { ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { actionRunRepository } from '../../db/repositories/agency.repository.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs } from './action-run-backoff.js';
-import type { IntegrationSendRequest, IntegrationTransport } from './integration-transport.js';
+import { IntegrationTransportError, type IntegrationSendRequest, type IntegrationSendResult, type IntegrationTransport } from './integration-transport.js';
 
 const log = createChildLogger({ component: 'agency-action-run-worker' });
 
@@ -50,9 +52,20 @@ export const ACTION_RUN_WORKER_BATCH = 25;
  */
 export const ACTION_RUN_LEASE_MS = 2 * 60_000;
 
+/**
+ * How long one send may take before the worker gives up on it (MV36): the run is then a `timeout`,
+ * tried again after the backoff under the same idempotency key. Well under the lease, which is
+ * renewed right before each send, so a send that is still running is never claimed by another pass.
+ */
+export const ACTION_RUN_SEND_TIMEOUT_MS = 15_000;
+/** How long `stop()` waits for the pass in flight before it returns; a run left `sending` lapses to its lease. */
+export const ACTION_RUN_STOP_WAIT_MS = 10_000;
+
 /** The statements the worker runs (the repository; a double in unit tests). */
 export interface ActionRunWorkerRepo {
   claimDue(limit: number, leaseMs: number): Promise<ClaimedActionRun[]>;
+  /** Renew the claim (`claimed_at = now()`), fenced; false when the run was claimed again. */
+  renewLease(id: string, tries: number): Promise<boolean>;
   markSent(id: string, tries: number, externalId: string): Promise<boolean>;
   scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null): Promise<boolean>;
   markFailed(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
@@ -76,6 +89,10 @@ export interface ActionRunWorkerOptions {
   batch?: number;
   leaseMs?: number;
   maxTries?: number;
+  /** {@link ACTION_RUN_SEND_TIMEOUT_MS}. */
+  sendTimeoutMs?: number;
+  /** {@link ACTION_RUN_STOP_WAIT_MS}. */
+  stopWaitMs?: number;
 }
 
 /** What one pass did, for its log line and the tests. */
@@ -98,6 +115,8 @@ export class ActionRunWorker {
   private readonly batch: number;
   private readonly leaseMs: number;
   private readonly maxTries: number;
+  private readonly sendTimeoutMs: number;
+  private readonly stopWaitMs: number;
 
   constructor(private readonly deps: ActionRunWorkerDeps, options: ActionRunWorkerOptions = {}) {
     this.repo = deps.repo ?? actionRunRepository;
@@ -106,6 +125,8 @@ export class ActionRunWorker {
     this.batch = options.batch ?? ACTION_RUN_WORKER_BATCH;
     this.leaseMs = options.leaseMs ?? ACTION_RUN_LEASE_MS;
     this.maxTries = options.maxTries ?? ACTION_RUN_MAX_TRIES;
+    this.sendTimeoutMs = options.sendTimeoutMs ?? ACTION_RUN_SEND_TIMEOUT_MS;
+    this.stopWaitMs = options.stopWaitMs ?? ACTION_RUN_STOP_WAIT_MS;
   }
 
   /** One pass. A pass already running is answered by that pass, so two never overlap. Never throws. */
@@ -120,11 +141,21 @@ export class ActionRunWorker {
     this.timer.unref?.();
   }
 
-  /** No new pass from here; resolves when the pass in flight, if any, has finished. */
+  /**
+   * No new pass from here; resolves when the pass in flight has finished, or after `stopWaitMs`
+   * (each send is bounded by `sendTimeoutMs`, but a batch of them is not): a run the pass had not
+   * finished stays `sending` and is claimed again when its lease lapses.
+   */
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    await this.inFlight;
+    const inFlight = this.inFlight;
+    if (!inFlight) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<'waited'>((resolve) => { timer = setTimeout(() => resolve('waited'), this.stopWaitMs); });
+    const how = await Promise.race([inFlight.then(() => 'done' as const), waited]);
+    clearTimeout(timer);
+    if (how === 'waited') log.warn({ waitedMs: this.stopWaitMs }, 'Automation worker stopped with a pass still in flight; its unfinished runs lapse to their lease');
   }
 
   private async pass(): Promise<ActionRunPassSummary> {
@@ -147,7 +178,12 @@ export class ActionRunWorker {
         if (outcome === 'fenced') summary.fenced += 1;
         else summary[outcome] += 1;
       } catch (err) {
-        log.warn({ err, runId: run.id }, 'Automation worker could not handle a run; it is claimed again when its lease lapses');
+        // MV36: the gate, the key or a write threw. Not the send's fault, so the run goes back to
+        // `pending` after the backoff (fenced, class `internal`) rather than waiting out its lease;
+        // when even that write fails, the lease is the last resort.
+        const outcome = await this.retryAfterInternal(run, err);
+        if (outcome === 'fenced') summary.fenced += 1;
+        else summary[outcome] += 1;
       }
     }
     if (runs.length > 0) log.info(summary, 'Automation worker pass');
@@ -168,7 +204,12 @@ export class ActionRunWorker {
         `claimed again after its last send (${this.maxTries}) did not finish`), 'failed');
     }
 
-    if (!enabled.has(run.tenant_id)) enabled.set(run.tenant_id, this.deps.isEnabled(run.tenant_id));
+    if (!enabled.has(run.tenant_id)) {
+      // A gate that failed is asked again by the next run of the tenant, never answered from the cache.
+      const asked = this.deps.isEnabled(run.tenant_id);
+      enabled.set(run.tenant_id, asked);
+      asked.catch(() => { if (enabled.get(run.tenant_id) === asked) enabled.delete(run.tenant_id); });
+    }
     if (!(await enabled.get(run.tenant_id))) {
       trackActionRunCancelled('automations_disabled');
       return fenced(await this.repo.markCancelled(run.id, run.tries, 'automations_disabled',
@@ -176,7 +217,11 @@ export class ActionRunWorker {
     }
 
     const keyOf = `${run.tenant_id}:${run.account_id}`;
-    if (!keys.has(keyOf)) keys.set(keyOf, this.deps.resolveApiKey(run.tenant_id, run.account_id));
+    if (!keys.has(keyOf)) {
+      const asked = this.deps.resolveApiKey(run.tenant_id, run.account_id);
+      keys.set(keyOf, asked);
+      asked.catch(() => { if (keys.get(keyOf) === asked) keys.delete(keyOf); });
+    }
     const apiKey = await keys.get(keyOf);
     if (!apiKey) {
       trackActionRunFailed(action, 'not_linked');
@@ -188,10 +233,12 @@ export class ActionRunWorker {
       idempotencyKey: run.idempotency_key,
       action: run.payload as unknown as IntegrationSendRequest['action'],
     };
+    // MV36: the claim is renewed right before the send, so the lease covers this send, not the
+    // whole batch before it; a run claimed again meanwhile is left to its new claimer.
+    if (!(await this.repo.renewLease(run.id, run.tries))) return 'fenced';
+    let result: IntegrationSendResult;
     try {
-      const result = await this.deps.transport.send(apiKey, request);
-      trackActionRunSent(action);
-      return fenced(await this.repo.markSent(run.id, run.tries, result.externalId), 'sent');
+      result = await this.sendWithin(apiKey, request);
     } catch (err) {
       const failure = classifySendError(err);
       const delay = failure.retryable ? retryDelayMs(Math.min(run.tries, this.maxTries), failure.retryAfterSeconds, this.random) : null;
@@ -201,6 +248,42 @@ export class ActionRunWorker {
       }
       trackActionRunRetried(action, failure.class);
       return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), failure.reason, failure.detail), 'retried');
+    }
+    // Outside the send's try: a write that throws here is the worker's, not the send's (internal).
+    trackActionRunSent(action);
+    return fenced(await this.repo.markSent(run.id, run.tries, result.externalId), 'sent');
+  }
+
+  /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */
+  private async sendWithin(apiKey: string, request: IntegrationSendRequest): Promise<IntegrationSendResult> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new IntegrationTransportError({
+        code: 'timeout', message: `the send took longer than ${this.sendTimeoutMs} ms`, retryable: true,
+      })), this.sendTimeoutMs);
+    });
+    try {
+      return await Promise.race([this.deps.transport.send(apiKey, request), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** A run whose handling threw (module note): back to `pending` after the backoff, fenced; or failed on its last try. */
+  private async retryAfterInternal(run: ClaimedActionRun, err: unknown): Promise<'retried' | 'failed' | 'fenced'> {
+    const action = run.action_kind as ActionRunActionLabel;
+    const detail = err instanceof Error ? err.message : String(err);
+    try {
+      const delay = retryDelayMs(Math.min(run.tries, this.maxTries), null, this.random);
+      if (delay === null || run.tries >= this.maxTries) {
+        trackActionRunFailed(action, 'internal');
+        return (await this.repo.markFailed(run.id, run.tries, 'internal_error', detail)) ? 'failed' : 'fenced';
+      }
+      trackActionRunRetried(action, 'internal');
+      return (await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), 'internal_error', detail)) ? 'retried' : 'fenced';
+    } catch (writeErr) {
+      log.warn({ err, writeErr, runId: run.id }, 'Automation worker could not handle a run nor put it back; it is claimed again when its lease lapses');
+      return 'fenced';
     }
   }
 }

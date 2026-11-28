@@ -11,11 +11,13 @@
  * class: the last failure's code stays the run's `reason`).
  *
  * ── What is final (MV38) ─────────────────────────────────────────────────────
- * By the HTTP status when there is one: 429 and 5xx try again, any other 4xx is final (the request
- * itself is wrong: a template that does not exist, a scope the key lacks, a bad number), as is a
- * 2xx or 3xx that is not the v1 envelope. With no status: a connection error and a timeout try
- * again; an unexpected answer tries again (a proxy's page is not MagickVoice's refusal). An error
- * that is not the port's (a bug in an adapter) tries again too: it says nothing about the request.
+ * The port's own judgement (`IntegrationTransportError.retryable`: network errors, timeouts, 429
+ * and 5xx try again) is the base. Two codes are decided here whatever the flag says: MagickVoice's
+ * 409 `conflict` tries again (the same idempotent request is still being worked on there, so a
+ * later try gets its answer), and `idempotency_key_reused` is final (the key was used for another
+ * request: trying again cannot change that). Every other 4xx is final as the port says: the request
+ * itself is wrong (a template that does not exist, a scope the key lacks, a bad number). An error
+ * that is not the port's (a bug in an adapter) tries again: it says nothing about the request.
  */
 import { IntegrationTransportError } from './integration-transport.js';
 import type { ActionRunFailureClass } from '@magick-agency/observability/metrics/agency';
@@ -59,14 +61,24 @@ export function classifySendError(error: unknown): ActionRunFailure {
   }
   const base = { reason: error.code, detail: error.message, retryAfterSeconds: error.retryAfterSeconds };
   const status = error.status;
-  if (status !== null) {
-    if (status === 429) return { ...base, retryable: true, class: 'rate_limited' };
-    if (status >= 500) return { ...base, retryable: true, class: 'server_error' };
-    return { ...base, retryable: false, class: status >= 400 ? 'client_error' : 'unexpected' };
-  }
-  if (error.code === 'timeout') return { ...base, retryable: true, class: 'timeout' };
-  if (error.code === 'connection_error') return { ...base, retryable: true, class: 'network' };
-  return { ...base, retryable: true, class: 'unexpected' };
+  const retryable = error.code === 'idempotency_key_reused'
+    ? false
+    : error.code === 'conflict' && status === 409
+      ? true
+      : error.retryable;
+  return { ...base, retryable, class: failureClass(error) };
+}
+
+/** The metric's class of a port error, by its status, else its code. */
+function failureClass(error: IntegrationTransportError): ActionRunFailureClass {
+  const status = error.status;
+  if (status === 429) return 'rate_limited';
+  if (status !== null && status >= 500) return 'server_error';
+  if (status === 409 && error.code === 'conflict') return 'conflict';
+  if (status !== null && status >= 400) return 'client_error';
+  if (error.code === 'timeout') return 'timeout';
+  if (error.code === 'connection_error') return 'network';
+  return 'unexpected';
 }
 
 /**

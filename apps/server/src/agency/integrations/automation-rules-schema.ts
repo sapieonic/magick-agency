@@ -79,7 +79,8 @@ const triggerSchema = z.discriminatedUnion('kind', [
 
 const scalar = z.union([z.string().max(L.text_chars, `must be at most ${L.text_chars} characters`), z.number().finite()]);
 
-const isNumberText = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v));
+/** Plain number text (`125000`, `-5`, `12.5`): what a saved condition holds; the roster's side may be formatted. */
+const isNumberText = (v: unknown): boolean => typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim());
 const isWhole = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
 /**
@@ -114,7 +115,7 @@ const conditionSchema = z.object({
     : c.op === 'in'
       ? (list ? null : 'must be a list for in')
       : c.op === 'gte' || c.op === 'lte'
-        ? (typeof c.value === 'number' || isNumberText(c.value) ? null : 'must be a number')
+        ? (typeof c.value === 'number' || isNumberText(c.value) ? null : 'must be a plain number, such as 125000')
         : (c.value !== undefined && !list ? null : 'must be one text or number');
   if (message) issue('value', message);
 });

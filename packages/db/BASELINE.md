@@ -2112,7 +2112,7 @@ payload and rule are objects. **Unique indexes that carry invariants**: `uq_agen
 `(campaign_id, rule_id, transition_at) WHERE transition_at IS NOT NULL`, the de-dup keys the enqueue's
 `ON CONFLICT DO NOTHING` relies on. The claim reads `idx_agency_action_runs_due` `(next_attempt_at, id)
 WHERE status = 'pending'` and `idx_agency_action_runs_lease` `(claimed_at) WHERE status = 'sending'`;
-`idx_agency_action_runs_campaign` `(campaign_id, created_at)` serves a campaign's runs and the cascade. A
+`idx_agency_action_runs_campaign` `(campaign_id, created_at)` serves a campaign's runs and the cascade. `idx_agency_action_runs_finished` `(finished_at) WHERE status IN (the finished statuses)` is the retention purge's walk (MV39). A
 new, empty table; its FK takes SHARE ROW EXCLUSIVE on `agency_campaigns` for the moment it takes, under
 `SET LOCAL lock_timeout = '10s'`. No `updated_at` trigger: every write sets it. **Down** drops the table.
 **Tests**: `test/integration/db/automation-rules-migrations.test.ts` (defaults and the generated key, the

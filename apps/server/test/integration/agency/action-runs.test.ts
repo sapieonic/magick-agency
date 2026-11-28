@@ -184,6 +184,20 @@ describe('enqueueRunsForTransition (MV30, MV31)', () => {
   });
 });
 
+describe('the transition instant, to the millisecond (MV31)', () => {
+  it('a row\'s microsecond timestamp and the Date read from it are one transition', async () => {
+    const w = await world([rule({ id: 'paused', trigger: { kind: 'campaign.paused' }, action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
+    await q(`UPDATE agency_campaigns SET paused_at = '2026-11-28 10:00:00.123456+00' WHERE id = $1`, [w.campaignId]);
+    const { rows } = await q('SELECT paused_at, paused_at::text AS text FROM agency_campaigns WHERE id = $1', [w.campaignId]);
+    expect(rows[0].text).toContain('.123456');
+    const first = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].text as string });
+    const again = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].paused_at as Date });
+    expect([first.pending, again.duplicates]).toEqual([1, 1]);
+    const { rows: stored } = await q(`SELECT transition_at::text AS t FROM agency_action_runs`);
+    expect(stored.map((r) => r.t)).toEqual(['2026-11-28 10:00:00.123+00']);
+  });
+});
+
 describe('the claim (MV36)', () => {
   it('two claimers take disjoint runs: one holding its claim open never blocks the other (SKIP LOCKED)', async () => {
     const ids = await pendingRuns(6);
@@ -239,6 +253,17 @@ describe('the claim (MV36)', () => {
     expect(await actionRunRepository.markSent(id!, first!.tries, 'msg_1')).toBe(false);
     expect(await actionRunRepository.markSent(id!, again!.tries, 'msg_2')).toBe(true);
     expect(await actionRunRepository.findById(id!)).toMatchObject({ status: 'sent', external_id: 'msg_2', tries: 2 });
+  });
+
+  it('renewLease moves the claim on under its fence only', async () => {
+    const [id] = await pendingRuns(1);
+    const [claimed] = await actionRunRepository.claimDue(1, 60_000);
+    await q(`UPDATE agency_action_runs SET claimed_at = now() - interval '50 seconds' WHERE id = $1`, [id]);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1)).toBe(false);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries)).toBe(true);
+    // Renewed: no longer past a 60 s lease.
+    await q(`UPDATE agency_action_runs SET claimed_at = claimed_at - interval '30 seconds' WHERE id = $1`, [id]);
+    expect(await actionRunRepository.claimDue(1, 60_000)).toEqual([]);
   });
 
   it('never claims more than its batch, even on the plan that re-runs the pick', async () => {

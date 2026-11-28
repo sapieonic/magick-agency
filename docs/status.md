@@ -2989,11 +2989,12 @@ the hooks at the outcome-save sites and the campaign's transitions (§9). The te
 |---|---|
 | Wire | `agency/automation-rules.ts` (the rule model, its closed lists and limits; `campaign` the only call type, MV21); the campaign's `automation_rules`; the account-only `automations` template section and the `automation_codes_missing` note |
 | Data | 0079 `agency_campaigns.automation_rules`; 0080 `agency_action_runs` (the de-dup keys, the generated `run_<id>` idempotency key, the claim's indexes) |
-| Server | the rules' shape (zod) and their codes against the outcome list on create, PATCH, retry and template saves, an outcome-list edit that orphans a rule's code refused (MV29); `enqueueRunsForAttempt` / `enqueueRunsForTransition`; the worker (SKIP LOCKED claim, 2 min lease, 6 tries over about an hour, 4xx final), started by `bootstrap/agency.ts` in the primary once its transport, key and gate are wired (they are not yet: the MagickVoice link's change brings them); metrics `agency_action_run*` |
+| Server | the rules' shape (zod) and their codes against the outcome list on create, PATCH, retry and template saves, an outcome-list edit that orphans a rule's code refused (MV29); `enqueueRunsForAttempt` / `enqueueRunsForTransition`; the worker (SKIP LOCKED claim, 2 min lease, 6 tries over about an hour, 4xx final), a per-send deadline and a lease renewed before each send, the retention purge of finished runs after 90 days, started by `bootstrap/agency.ts` in the primary once its transport, key and gate are wired (they are not yet: the MagickVoice link's change brings them); metrics `agency_action_run*` |
 | Console | No rule editor (phase 2): the template editor hides the section and keeps it on a save, its summary and the note's words |
 
 Not built: the save-site hooks, the wiring of the transport, the key and the `agency_automations_enabled`
-gate, a rule editor, a read of the run log and its retention, other call types, the delivery events
+gate, a rule editor (until then an outcome-list edit a rule blocks is refused, naming the rule, MV29), a
+read of the run log, other call types, the delivery events
 (phase 3). Not verified: a send through the real MagickVoice API (phase 1 sends through the port's fake
 only, and the worker is not started until it is wired).
 

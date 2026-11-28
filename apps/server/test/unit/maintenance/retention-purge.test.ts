@@ -67,7 +67,10 @@ function mockQueries(opts: {
   messageBatches?: number[];
   /** Makes the messages step's batch statement throw. */
   messageError?: Error;
+  /** The run-log step's batches (MV39): rows each one deletes. Then none. */
+  runBatches?: number[];
 } = {}) {
+  const runBatches = [...(opts.runBatches ?? [])];
   const messageBatches = [...(opts.messageBatches ?? [])];
   const deleteRowCounts = [...(opts.deleteRowCounts ?? [])];
   const recordingBatches = [...(opts.recordingBatches ?? [])];
@@ -96,6 +99,9 @@ function mockQueries(opts: {
     }
     if (sql.trimStart().startsWith('UPDATE agency_calls')) {
       return { rows: [], rowCount: opts.updateRowCount ?? 0 };
+    }
+    if (sql.trimStart().startsWith('WITH old_runs AS MATERIALIZED')) {
+      return { rows: [], rowCount: runBatches.shift() ?? 0 };
     }
     if (sql.trimStart().startsWith('WITH old_messages AS MATERIALIZED')) {
       if (opts.messageError) throw opts.messageError;
@@ -266,6 +272,21 @@ describe('runRetentionPurge (agency slice)', () => {
     expect(payload.text).toContain('one step failed');
     expect(payload.text).toContain('recording links step FAILED');
     expect(payload.text).toContain('statement timeout');
+  });
+
+  it('deletes automation runs finished past their retention on every run, in batches until a short one, never a pending one (MV39)', async () => {
+    mocks.config.retention.agencyRetentionDays = undefined;
+    mocks.config.retention.agencyActionRunRetentionDays = 30;
+    mockQueries({ runBatches: [5000, 12] });
+    const report = await runRetentionPurge();
+    const runs = mocks.query.mock.calls.filter((c) => (c[0] as string).trimStart().startsWith('WITH old_runs'));
+    expect(runs).toHaveLength(2);
+    expect((runs[0]![0] as string).replace(/\s+/g, ' ')).toContain("WHERE status IN ('sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled') AND finished_at < $1");
+    // The cutoff is the retention's days before now.
+    expect((runs[0]![1] as unknown[])[0]).toEqual(new Date(new Date('2026-06-12T00:00:00Z').getTime() - 30 * DAY));
+    expect(report.action_runs_deleted).toBe(5012);
+    expect(report.action_runs_error).toBeUndefined();
+    delete mocks.config.retention.agencyActionRunRetentionDays;
   });
 
   it('deletes supervisor messages past 90 days on every run, whatever the windows, in batches until a short one (LF5)', async () => {

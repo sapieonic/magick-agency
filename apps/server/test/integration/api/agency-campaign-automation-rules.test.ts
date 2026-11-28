@@ -173,7 +173,9 @@ describe('PATCH /proxy/agency/campaigns/:id — automation_rules and the outcome
     ] as const) {
       const res = await call('PATCH', `/campaigns/${id}`, { disposition_catalog: catalog });
       expect(res.statusCode, res.body).toBe(400);
-      expect(res.json().details[field]).toBe(`The outcome list no longer has '${code}', which automation rule '${field.endsWith('[0].trigger.codes') ? 'thanks' : 'off'}' fires on. Change or remove the rule first.`);
+      const ruleId = field.endsWith('[0].trigger.codes') ? 'thanks' : 'off';
+      // MV29: the rule by its name and id, and where rules are changed in this release.
+      expect(res.json().details[field]).toBe(`The outcome list no longer has '${code}', which automation rule “Thank payers” (${ruleId}) fires on. Remove the rule or change its outcomes first. In this release automation rules are changed through the API (automation_rules on the campaign), not on this screen.`);
     }
     expect((await stored(id)).catalog).toEqual(CATALOG);
   });
@@ -265,6 +267,33 @@ describe('campaign templates: the automations section (MV34, MV35)', () => {
     }, w.orgUid, null);
     expect(res.statusCode, res.body).toBe(400);
     expect(res.json()).toMatchObject({ code: 'campaign_template_scope_invalid' });
+  });
+
+  it('a create that sends its own outcomes but not the automations: rules its outcomes cannot fire are left out, never refused (MV35)', async () => {
+    const saved = await call('POST', '/campaign-templates', {
+      scope: 'account', name: 'Collections', make_default: true,
+      sections: {
+        outcomes: { disposition_catalog: CATALOG },
+        automations: { automation_rules: [rule(), rule({ id: 'refusals', trigger: { kind: 'call.dispositioned', codes: ['refused'] }, conditions: [] })] },
+      },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    // The caller's own list has no will_pay: the template's `thanks` cannot fire on this campaign.
+    const created = await call('POST', '/campaigns', {
+      name: 'Own outcomes', caller_ids: ['+919000000001'], disposition_catalog: [{ code: 'refused', label: 'Refused' }],
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json().automation_rules.map((r: AgencyAutomationRule) => r.id)).toEqual(['refusals']);
+    expect(created.json().template_source.notes).toContainEqual({ code: 'automation_codes_missing', section: 'automations', rules: ['thanks'] });
+    expect(created.json().template_source.sections.automations).toBe('account');
+
+    // Rules the caller sends are its own: judged as sent, so a code its list lacks is refused.
+    const own = await call('POST', '/campaigns', {
+      name: 'Own rules', caller_ids: ['+919000000001'], disposition_catalog: [{ code: 'refused', label: 'Refused' }],
+      automation_rules: [rule()],
+    });
+    expect(own.statusCode, own.body).toBe(400);
+    expect(own.json().details['automation_rules[0].trigger.codes']).toMatch(/'will_pay' is not in this campaign's outcome list/);
   });
 
   it('rules the filled-in outcomes cannot fire are left out, with a note naming them', async () => {

@@ -80,7 +80,11 @@ export interface ActionRunInsert {
   call_type: AgencyAutomationCallType;
   action_kind: AgencyAutomationActionKind;
   attempt_id: string | null;
-  transition_at: Date | null;
+  /**
+   * The transition's instant, stored to the millisecond (MV31): the campaign row's timestamp holds
+   * microseconds, a JS `Date` only milliseconds, so the two spellings of one transition are one key.
+   */
+  transition_at: Date | string | null;
   payload: Record<string, unknown>;
   status: 'pending' | 'skipped';
   reason?: string | null;
@@ -199,7 +203,7 @@ export class ActionRunRepository {
          (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
           attempt_id, transition_at, payload, status, reason, detail, finished_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::jsonb, $6, $7, $8,
-               $9::uuid, $10::timestamptz, $11::jsonb, $12::varchar, $13, $14,
+               $9::uuid, date_trunc('milliseconds', $10::timestamptz), $11::jsonb, $12::varchar, $13, $14,
                CASE WHEN $12::varchar = 'skipped' THEN now() END)
        ON CONFLICT DO NOTHING
        RETURNING ${ACTION_RUN_COLUMNS}`,
@@ -216,6 +220,15 @@ export class ActionRunRepository {
   async claimDue(limit: number, leaseMs: number, opts: { client?: Queryable } = {}): Promise<ClaimedActionRun[]> {
     const { rows } = await (opts.client ?? getPool()).query<ClaimedActionRun>(ACTION_RUN_CLAIM_SQL, [limit, leaseMs]);
     return rows;
+  }
+
+  /** Renew the claim's lease right before a send (MV36). False when fenced. */
+  async renewLease(id: string, tries: number): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs SET claimed_at = now(), updated_at = now() WHERE ${FENCE}`,
+      [id, tries],
+    );
+    return (rowCount ?? 0) > 0;
   }
 
   /** MagickVoice accepted it. False when the claim was lost (fenced). */

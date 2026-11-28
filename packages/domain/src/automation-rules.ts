@@ -1,7 +1,8 @@
 /**
  * ─── AUTOMATION RULES — THE PURE RULES (docs/integrations.md §6–§7, MV20–MV39) ──
  *
- * A LEAF module: imports only the contract. Whether a campaign's rule fires for an event
+ * A LEAF module: imports only the contract and one other leaf, `context-facts.ts`, for an amount as
+ * a roster writes it (`parseMoneyFact`, MV25). Whether a campaign's rule fires for an event
  * ({@link ruleFires}), what one condition says of a call ({@link conditionHolds}), the action a
  * firing rule asks MagickVoice for, with every variable filled in ({@link renderRuleAction}), and
  * which rules name outcome codes a catalog lacks ({@link rulesWithMissingCodes}). The server's
@@ -25,6 +26,7 @@ import {
   type AgencyAutomationRule,
   type AgencyAutomationVariableMap,
 } from '@magick-agency/contracts/agency';
+import { parseMoneyFact } from './context-facts';
 
 /** What a call trigger knows of the call (MV27): the facts, and the customer's roster row. */
 export interface AutomationCallFacts {
@@ -68,10 +70,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** A number read from text or a number: finite, else null. Blank text is not 0. */
+/**
+ * A number read from a number or text: an amount as a roster writes it (`₹1,25,000`, `1,25,000`,
+ * `125000.50`, Indian or western grouping, the domain's `parseMoneyFact`, MV25), else plain number
+ * text (`-5`, `10.375`), else null. Blank text is not 0.
+ */
 function numberOf(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value !== 'string' || value.trim() === '') return null;
+  const money = parseMoneyFact(value);
+  if (money !== null) return Number(money);
   const n = Number(value.trim());
   return Number.isFinite(n) ? n : null;
 }
@@ -85,9 +93,22 @@ function textOf(value: unknown): string | null {
 }
 
 /**
+ * Whether a roster value and a condition's value are the same: the same trimmed text, or, when the
+ * condition's value is a number (or plain number text), the same amount (`₹1,25,000` eq `125000`).
+ */
+function sameValue(text: string, value: string | number): boolean {
+  if (text === String(value).trim()) return true;
+  const wanted = typeof value === 'number' ? value : /^-?\d+(\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : null;
+  if (wanted === null) return false;
+  const actual = numberOf(text);
+  return actual !== null && actual === wanted;
+}
+
+/**
  * What condition `condition` says of `call` (MV25). A number fact compares as a number; a contact
- * field as trimmed text (`eq`, `neq`, `in`; case kept), as a number (`gte`, `lte`: both sides must
- * read as numbers, else false), or `exists` (a non-blank value). A contact field that is absent is
+ * field as trimmed text (`eq`, `neq`, `in`; case kept; `eq` and `neq` also as an amount when the
+ * condition's value is a number), as a number (`gte`, `lte`: both sides must read as numbers, an
+ * Indian-formatted amount included, else false), or `exists` (a non-blank value). A contact field that is absent is
  * `neq` anything and fails every other op. A malformed condition is false.
  */
 export function conditionHolds(condition: AgencyAutomationCondition, call: AutomationCallFacts): boolean {
@@ -109,8 +130,8 @@ export function conditionHolds(condition: AgencyAutomationCondition, call: Autom
   const text = textOf(raw);
   switch (op) {
     case 'exists': return text !== null && text !== '';
-    case 'eq': return text !== null && (typeof value === 'string' || typeof value === 'number') && text === String(value).trim();
-    case 'neq': return (typeof value === 'string' || typeof value === 'number') && text !== String(value).trim();
+    case 'eq': return text !== null && (typeof value === 'string' || typeof value === 'number') && sameValue(text, value);
+    case 'neq': return (typeof value === 'string' || typeof value === 'number') && (text === null || !sameValue(text, value));
     case 'in': return text !== null && Array.isArray(value) && value.some((v) => String(v).trim() === text);
     case 'gte':
     case 'lte': {

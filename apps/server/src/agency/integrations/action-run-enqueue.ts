@@ -74,7 +74,7 @@ interface Subject {
   account_id: string;
   campaign_id: string;
   attempt_id: string | null;
-  transition_at: Date | null;
+  transition_at: Date | string | null;
 }
 
 /** Judge every rule against every event, insert a run per firing rule. */
@@ -157,12 +157,15 @@ export async function enqueueRunsForAttempt(
 /**
  * The runs of campaign `campaignId` reaching `status` at `transitionAt` (MV30): a
  * `campaign.paused`, `.stopped` or `.completed` event. `transitionAt` is the transition's own
- * instant as the campaign row records it (`paused_at`, `ended_at`, `completed_at`), so a second call
- * for the same transition names the same instant and the de-dup key holds it to one run per rule.
+ * instant as the campaign row records it (`paused_at`, `ended_at`, `completed_at`; a `Date` read from
+ * the row, or its text), so a second call for the same transition names the same instant and the
+ * de-dup key holds it to one run per rule. The instant is stored to the millisecond (MV31): the row's
+ * microseconds and a `Date`'s milliseconds name one transition. Never `new Date()`: a call made later
+ * for the same transition would be another run.
  * Unknown campaign: nothing.
  */
 export async function enqueueRunsForTransition(
-  input: { campaignId: string; status: AutomationTransitionStatus; transitionAt: Date },
+  input: { campaignId: string; status: AutomationTransitionStatus; transitionAt: Date | string },
   opts: { client?: Queryable } = {},
 ): Promise<ActionRunEnqueueSummary> {
   const facts = await actionRunRepository.readCampaignFacts(input.campaignId, opts);

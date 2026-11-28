@@ -1427,8 +1427,8 @@ export type ActionRunEnqueueResult = 'pending' | 'skipped' | 'duplicate';
 export type ActionRunActionLabel = 'whatsapp_template' | 'run_automation';
 /** Why a send did not land: the transport's error class, or the worker's own. */
 export type ActionRunFailureClass =
-  | 'client_error' | 'rate_limited' | 'server_error' | 'network' | 'timeout' | 'unexpected'
-  | 'not_linked' | 'tries_exhausted';
+  | 'client_error' | 'rate_limited' | 'server_error' | 'conflict' | 'network' | 'timeout' | 'unexpected'
+  | 'not_linked' | 'tries_exhausted' | 'internal';
 /** Why a run was dropped before a send. */
 export type ActionRunCancelReason = 'automations_disabled';
 
