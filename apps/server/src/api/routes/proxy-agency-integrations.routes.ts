@@ -30,7 +30,8 @@ import { parseOr400 } from './helpers/parse-or-400.js';
  * layer of B16, served from SQL and the integration port (no `callCore`). The session and the
  * tenant context (the hooks below), then `agency.integrations.manage` (account admin, MV13), then
  * the account scope (`400 account_scope_required`), then the `agency_automations_enabled` flag
- * (`403 feature_disabled`, MV19), before any body is read.
+ * (`403 feature_disabled`, MV19), all as preHandlers: Fastify has parsed the body by then, but no
+ * handler uses it (and so no key reaches MagickVoice) until every gate has passed.
  *
  *  - `GET    /integrations/magickvoice`: the live link, or `{ link: null }`.
  *  - `POST   /integrations/magickvoice` `{ api_key }`: connect. 201.
@@ -53,7 +54,7 @@ const FEATURE_DISABLED = {
 const automationsOn = (tenantId: string, accountId: string): Promise<boolean> =>
   getFeatureFlagService().isEnabled(FLAGS.agency_automations_enabled, { tenantId, accountId }).catch(() => false);
 
-/** The account scope, then the flag. Runs after the permission, before any body is read. */
+/** The account scope, then the flag. Runs after the permission, before the handler uses the body. */
 const accountAndFlag: preHandlerAsyncHookHandler = async (request, reply) => {
   const accountId = accountOrRefuse(request.accountId, reply, 'The MagickVoice link belongs to one account. Send X-Account-Id.');
   if (!accountId) return reply;

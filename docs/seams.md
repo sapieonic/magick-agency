@@ -124,7 +124,8 @@ A module that needs S3 reads `config.s3` rather than declaring its own key.
 §2) is the same kind: `GET`, `POST` and `DELETE /proxy/agency/integrations/magickvoice` and `POST
 …/verify` and `…/rotate`, no path params, its hooks the session, the tenant context and
 `Cache-Control: no-store`, then each route's own preHandlers (`agency.integrations.manage`, then the
-account scope and the `agency_automations_enabled` flag, before any body is read), served from SQL
+account scope and the `agency_automations_enabled` flag; Fastify has parsed the body by then, but no
+handler uses it until they pass), served from SQL
 and the integration port by `agency/integrations/` (no `callCore`). It adds the agency block's
 `agency.magickvoice` keys (`baseUrl`, `timeoutMs`, `transport`; `AGENCY_MAGICKVOICE_*`, MV18) under the
 block's one top-level key, so no top-level key; no bootstrap or seam is added. Every call to
