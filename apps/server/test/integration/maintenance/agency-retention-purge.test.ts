@@ -255,6 +255,9 @@ describe('agency retention purge (integration)', () => {
     await insert('sent', 89);
     await insert('pending', null);
     await insert('sending', null);
+    // Made long ago and never finished: still never deleted (the status decides, not the age).
+    await pool.query(`UPDATE agency_action_runs SET created_at = now() - interval '200 days', next_attempt_at = now() - interval '200 days'
+                       WHERE status IN ('pending', 'sending')`);
     const dry = await runRetentionPurge({ dryRun: true });
     expect(dry.action_runs_deleted).toBe(6);
     expect((await pool.query('SELECT count(*)::int AS n FROM agency_action_runs')).rows[0]).toEqual({ n: 9 });
