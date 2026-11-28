@@ -1,0 +1,212 @@
+/**
+ * The shape of a campaign's automation rules (`agency_campaigns.automation_rules`, 0079;
+ * `docs/integrations.md` §6, MV20–MV29), as zod, and its issues keyed by the campaign's own field
+ * paths (`automation_rules[2].trigger.codes[0]`), the way every campaign setting's refusal is
+ * keyed (`CampaignConfigIssue`).
+ *
+ * Shape only, plus the rules that need nothing but the rule itself: ids unique in the list, codes
+ * and outcomes each once, what a campaign trigger may hold (no conditions, no WhatsApp message, no
+ * call facts), and that a call trigger never reads `transition`. Whether a `call.dispositioned`
+ * code is in the campaign's outcome list is the cross-field rule of `campaign-config.ts`
+ * (`validateAutomationRules`), which runs this first.
+ *
+ * Here rather than in the contract (MV28): the contract is types and `as const` lists with no
+ * runtime dependency, and both web UIs import it; the lists and limits this reads are the
+ * contract's, so the two cannot drift.
+ */
+import { z } from 'zod';
+import {
+  AGENCY_AUTO_DISPOSITION_OUTCOMES,
+  AGENCY_AUTOMATION_CALL_TYPES,
+  AGENCY_AUTOMATION_CONDITION_FACTS,
+  AGENCY_AUTOMATION_CONDITION_OPS,
+  AGENCY_AUTOMATION_FACTS,
+  AGENCY_AUTOMATION_LIMITS as L,
+} from '@magick-agency/contracts/agency';
+import { isCallTrigger, isCampaignFact } from '@magick-agency/domain/automation-rules';
+
+/** A campaign config issue: the field path and the message (`campaign-config.ts`'s shape). */
+export interface AutomationRuleIssue {
+  field: string;
+  message: string;
+}
+
+/** A rule id (MV20): lowercase letters, digits, `_` and `-`, so a uuid fits. */
+export const AUTOMATION_RULE_ID_RE = new RegExp(`^[a-z0-9_-]{1,${L.rule_id_chars}}$`);
+/** An outcome code, as the catalog's (`DISPOSITION_CODE_RE` in `campaign-config.ts`). */
+const CODE_RE = /^[a-z0-9_]{1,50}$/;
+/** A template's or automation's variable name: `1`, `first_name`. */
+const VARIABLE_NAME_RE = new RegExp(`^[A-Za-z0-9_]{1,${L.variable_name_chars}}$`);
+/** A MagickVoice id. */
+const EXTERNAL_ID_RE = new RegExp(`^[A-Za-z0-9_-]{1,${L.external_id_chars}}$`);
+/** A WhatsApp template's name, as Meta allows it. */
+const TEMPLATE_NAME_RE = new RegExp(`^[a-z0-9_]{1,${L.template_name_chars}}$`);
+/** A WhatsApp language code: `en`, `en_US`, `hi`, `pt_BR`. */
+const LANGUAGE_RE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
+
+const text = z.string().min(1, 'must not be empty').max(L.text_chars, `must be at most ${L.text_chars} characters`);
+const externalId = z.string().regex(EXTERNAL_ID_RE, `must be an id of the linked integration: letters, digits, _ and -, at most ${L.external_id_chars}`);
+
+const callTypes = z.array(z.enum(AGENCY_AUTOMATION_CALL_TYPES, {
+  errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_CALL_TYPES.join(', ')} (only campaign calls for now)` }),
+})).min(1, 'must name at least one call type');
+
+const unique = <T>(list: readonly T[]): boolean => new Set(list).size === list.length;
+
+const triggerSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('call.dispositioned'),
+    codes: z.array(z.string().regex(CODE_RE, 'must be an outcome code'))
+      .min(1, 'must name at least one outcome code')
+      .max(L.codes_per_trigger, `at most ${L.codes_per_trigger} codes`)
+      .refine(unique, 'each code once'),
+  }).strict(),
+  z.object({
+    kind: z.literal('call.unanswered'),
+    outcomes: z.array(z.enum(AGENCY_AUTO_DISPOSITION_OUTCOMES, {
+      errorMap: () => ({ message: `must be an unanswered outcome: ${AGENCY_AUTO_DISPOSITION_OUTCOMES.join(', ')}` }),
+    })).min(1, 'must name at least one outcome').refine(unique, 'each outcome once'),
+  }).strict(),
+  // The campaign triggers (`AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS`; a unit test holds the two equal).
+  z.object({ kind: z.literal('campaign.paused') }).strict(),
+  z.object({ kind: z.literal('campaign.stopped') }).strict(),
+  z.object({ kind: z.literal('campaign.completed') }).strict(),
+], {
+  errorMap: (issue, ctx) => issue.code === 'invalid_union_discriminator'
+    ? { message: 'must be call.dispositioned, call.unanswered, campaign.paused, campaign.stopped or campaign.completed' }
+    : { message: ctx.defaultError },
+});
+
+const scalar = z.union([z.string().max(L.text_chars, `must be at most ${L.text_chars} characters`), z.number().finite()]);
+
+/** Plain number text (`125000`, `-5`, `12.5`): what a saved condition holds; the roster's side may be formatted. */
+const isNumberText = (v: unknown): boolean => typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim());
+const isWhole = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+/**
+ * One condition (MV25). A number fact (`attempt_number`, `talk_seconds`) takes `eq`, `neq`, `gte`,
+ * `lte` with one whole number, or `in` with a list of them; never `exists` nor a `field`. A
+ * `contact_field` names its `field` and takes `exists` (no value), `in` (a list), `gte` / `lte` (a
+ * number, or text that reads as one) or `eq` / `neq` (one text or number).
+ */
+const conditionSchema = z.object({
+  fact: z.enum(AGENCY_AUTOMATION_CONDITION_FACTS, {
+    errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_CONDITION_FACTS.join(', ')}` }),
+  }),
+  field: text.optional(),
+  op: z.enum(AGENCY_AUTOMATION_CONDITION_OPS, {
+    errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_CONDITION_OPS.join(', ')}` }),
+  }),
+  value: z.union([scalar, z.array(scalar).min(1, 'must list at least one value').max(L.values_per_in, `at most ${L.values_per_in} values`)]).optional(),
+}).strict().superRefine((c, ctx) => {
+  const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  const list = Array.isArray(c.value);
+  if (c.fact !== 'contact_field') {
+    if (c.field !== undefined) issue('field', `must be left out: ${c.fact} is a fact of the call, not a roster column`);
+    if (c.op === 'exists') issue('op', `cannot be exists: ${c.fact} is always there`);
+    else if (c.op === 'in' ? !(list && (c.value as unknown[]).every(isWhole)) : !isWhole(c.value)) {
+      issue('value', c.op === 'in' ? 'must be a list of whole numbers' : 'must be a whole number, 0 or more');
+    }
+    return;
+  }
+  if (c.field === undefined) issue('field', 'must name the roster column');
+  const message = c.op === 'exists'
+    ? (c.value === undefined ? null : 'must be left out for exists')
+    : c.op === 'in'
+      ? (list ? null : 'must be a list for in')
+      : c.op === 'gte' || c.op === 'lte'
+        ? (typeof c.value === 'number' || isNumberText(c.value) ? null : 'must be a plain number, such as 125000')
+        : (c.value !== undefined && !list ? null : 'must be one text or number');
+  if (message) issue('value', message);
+});
+
+const sourceSchema = z.discriminatedUnion('source', [
+  z.object({ source: z.literal('contact_field'), field: text }).strict(),
+  z.object({
+    source: z.literal('fact'),
+    fact: z.enum(AGENCY_AUTOMATION_FACTS, { errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_FACTS.join(', ')}` }) }),
+  }).strict(),
+  z.object({ source: z.literal('literal'), value: text }).strict(),
+], { errorMap: (issue, ctx) => issue.code === 'invalid_union_discriminator' ? { message: 'must be contact_field, fact or literal' } : { message: ctx.defaultError } });
+
+const variablesSchema = z.record(z.string(), sourceSchema).superRefine((map, ctx) => {
+  const names = Object.keys(map);
+  if (names.length > L.variables_per_action) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `at most ${L.variables_per_action} variables` });
+  }
+  for (const name of names) {
+    if (!VARIABLE_NAME_RE.test(name)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [name], message: `is not a variable name: letters, digits and _, at most ${L.variable_name_chars}` });
+    }
+  }
+});
+
+const actionSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('whatsapp_template'),
+    connection_id: externalId,
+    template_name: z.string().regex(TEMPLATE_NAME_RE, 'must be a WhatsApp template name: lowercase letters, digits and _'),
+    language: z.string().regex(LANGUAGE_RE, 'must be a language code such as en, en_US or hi'),
+    variables: variablesSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('run_automation'),
+    automation_id: externalId,
+    variables: variablesSchema,
+  }).strict(),
+], { errorMap: (issue, ctx) => issue.code === 'invalid_union_discriminator' ? { message: 'must be whatsapp_template or run_automation' } : { message: ctx.defaultError } });
+
+const ruleSchema = z.object({
+  id: z.string().regex(AUTOMATION_RULE_ID_RE, `must be an id: lowercase letters, digits, _ and -, at most ${L.rule_id_chars}`),
+  name: z.string().min(1, 'must not be empty').max(L.rule_name_chars, `must be at most ${L.rule_name_chars} characters`).optional(),
+  enabled: z.boolean({ errorMap: () => ({ message: 'must be true or false' }) }),
+  call_types: callTypes,
+  trigger: triggerSchema,
+  conditions: z.array(conditionSchema).max(L.conditions_per_rule, `at most ${L.conditions_per_rule} conditions`).optional(),
+  action: actionSchema,
+}).strict().superRefine((rule, ctx) => {
+  const callTrigger = isCallTrigger(rule.trigger.kind);
+  if (!callTrigger) {
+    // MV26: a campaign event has no call and no customer.
+    if ((rule.conditions ?? []).length > 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['conditions'], message: 'must be empty on a campaign trigger: there is no call to read' });
+    }
+    if (rule.action.kind === 'whatsapp_template') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['action', 'kind'], message: 'a campaign trigger cannot send a WhatsApp message: there is no customer to send it to. Use run_automation' });
+    }
+  }
+  for (const [name, source] of Object.entries(rule.action.variables)) {
+    const path = ['action', 'variables', name];
+    if (!callTrigger && source.source === 'contact_field') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: 'a campaign trigger has no customer: use campaign_name, transition or a literal' });
+    } else if (source.source === 'fact' && callTrigger && source.fact === 'transition') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: "'transition' is a campaign trigger's: a call has no transition" });
+    } else if (source.source === 'fact' && !callTrigger && !isCampaignFact(source.fact)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a call's: a campaign trigger has campaign_name and transition` });
+    }
+  }
+});
+
+export const automationRulesSchema = z.array(ruleSchema, { errorMap: () => ({ message: 'must be a list of automation rules' }) })
+  .max(L.rules_per_campaign, `at most ${L.rules_per_campaign} rules`)
+  .superRefine((rules, ctx) => {
+    const seen = new Set<string>();
+    rules.forEach((rule, i) => {
+      if (seen.has(rule.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, 'id'], message: `'${rule.id}' is used by another rule: each rule needs its own id` });
+      seen.add(rule.id);
+    });
+  });
+
+/** `automation_rules[2].trigger.codes[0]` from zod's path. */
+function fieldOf(path: ReadonlyArray<string | number>): string {
+  let out = 'automation_rules';
+  for (const part of path) out += typeof part === 'number' ? `[${part}]` : `.${part}`;
+  return out;
+}
+
+/** The shape issues of `value` as `automation_rules`, keyed by field path; empty when well-formed. */
+export function automationRulesShapeIssues(value: unknown): AutomationRuleIssue[] {
+  const result = automationRulesSchema.safeParse(value);
+  if (result.success) return [];
+  return result.error.issues.map((issue) => ({ field: fieldOf(issue.path), message: issue.message }));
+}

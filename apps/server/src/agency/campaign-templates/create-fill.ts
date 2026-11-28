@@ -20,6 +20,8 @@
  * The body is the caller's; it is never mutated (a new object is returned).
  */
 import { builtinTemplateSections, sectionSent, withBuiltinFields, type CompleteTemplateSections } from '@magick-agency/domain/campaign-templates';
+import { rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
+import type { AgencyCampaignTemplateNote } from '@magick-agency/contracts/agency';
 import {
   AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS,
   AGENCY_CAMPAIGN_TEMPLATE_SECTIONS,
@@ -66,6 +68,36 @@ export function filledCreateBody(
   return out;
 }
 
+/**
+ * MV35 at the create: the filled-in automation rules judged against the body's FINAL outcome list.
+ * The fill-in (`resolveTemplateSections`) drops the rules its own filled-in catalog cannot fire,
+ * but a body that sends its own outcomes and not the automations keeps the template's rules beside
+ * an outcome list they were never judged against, and the create would refuse rules the caller never
+ * wrote. So, when the body did not send `automation_rules`, the rules naming a code the final list
+ * lacks are left out here, and their ids returned for the `automation_codes_missing` note. Rules the
+ * body sent are its own and are judged by the create's checks as sent. Pure; `body` is not mutated.
+ */
+export function withFireableTemplateRules(
+  sent: Record<string, unknown>,
+  body: Record<string, unknown>,
+): { body: Record<string, unknown>; dropped: string[] } {
+  if (sectionSent('automations', sent)) return { body, dropped: [] };
+  const rules = body['automation_rules'];
+  const missing = rulesWithMissingCodes(rules, body['disposition_catalog']);
+  if (!Array.isArray(rules) || missing.length === 0) return { body, dropped: [] };
+  const drop = new Set(missing.map((m) => m.index));
+  return { body: { ...body, automation_rules: rules.filter((_, i) => !drop.has(i)) }, dropped: missing.map((m) => m.id) };
+}
+
+/** `notes` with `rules` added to the `automation_codes_missing` note (one note, its ids once each). */
+export function withDroppedRulesNote(notes: readonly AgencyCampaignTemplateNote[], rules: readonly string[]): AgencyCampaignTemplateNote[] {
+  if (rules.length === 0) return [...notes];
+  const at = notes.findIndex((n) => n.code === 'automation_codes_missing');
+  if (at < 0) return [...notes, { code: 'automation_codes_missing', section: 'automations', rules: [...rules] }];
+  const merged = [...new Set([...(notes[at]!.rules ?? []), ...rules])];
+  return notes.map((n, i) => (i === at ? { ...n, rules: merged } : n));
+}
+
 export type TemplateCreateFill =
   | { ok: true; body: Record<string, unknown>; template_source: AgencyCampaignTemplateSource }
   | { ok: false; reason: 'invalid' | 'not_found' | 'archived' };
@@ -92,9 +124,17 @@ export async function fillCreateFromTemplate(scope: TemplateAccountScope, raw: u
   if (!found.ok) return found;
   const { wire, resolved } = found.effective;
   const sent = withoutTemplateKeys(record) as Record<string, unknown>;
-  const body = storedSettingValues(filledCreateBody(sent, resolved.config));
+  const fireable = withFireableTemplateRules(sent, storedSettingValues(filledCreateBody(sent, resolved.config)));
+  const body = fireable.body;
   const refs = { template: wire.template, based_on: wire.based_on };
-  // The fill-in just made is of these very versions, so it is passed, never read again.
-  const template_source = (await templateSourceFor(scope, body, refs, { ...refs, resolved }))!;
+  // The fill-in just made is of these very versions, so it is passed, never read again; the rules
+  // the body's own outcomes cannot fire are named in its notes (MV35).
+  // The fill-in's own config as the body now holds it, so the section still reads as the
+  // template's (the note says what was left out), as the domain's fill-in does.
+  const notes = withDroppedRulesNote(resolved.notes, fireable.dropped);
+  const config = fireable.dropped.length === 0
+    ? resolved.config
+    : { ...resolved.config, automation_rules: body['automation_rules'] as typeof resolved.config.automation_rules };
+  const template_source = (await templateSourceFor(scope, body, refs, { ...refs, resolved: { ...resolved, config, notes } }))!;
   return { ok: true, body: { ...body, template_source }, template_source };
 }

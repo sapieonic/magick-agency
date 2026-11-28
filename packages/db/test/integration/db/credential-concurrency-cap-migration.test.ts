@@ -72,7 +72,7 @@ describe('0077 — a concurrency cap per carrier account (CR13)', () => {
 
   it('down drops the column and its CHECK; up brings them back, an existing row with no cap', async () => {
     await credential(null);
-    // Down to and through this file: later migrations come off first.
+    // Down to just before 0077, whatever came after it.
     const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
     await migrate('down', files.length - files.indexOf(FILE));
     expect(await column()).toBeUndefined();

@@ -107,6 +107,14 @@ organisation template writes (CT3), and `campaign-template-refusal.ts` (the temp
 its words and status per code) by the template routes and the campaign create, whose `template_id`
 can be refused (CT8). No config key, bootstrap or seam is added.
 
+The automation rules' outbox (`docs/integrations.md` §8, MV36) adds background work to the agency
+area: `bootstrap/agency.ts` starts the worker (`agency/integrations/action-run-worker.ts`) in the
+primary only, beside the sweeps, and stops it with them, once its three injections are set by
+`configureAutomationWorker` (the `IntegrationTransport`, the account's key, the tenant's gate;
+unset, it is not started). Its metrics are the agency area's (`agency_action_run*`). No route, config
+key or seam is added; the port it sends through is the MagickVoice link's
+(`agency/integrations/integration-transport.ts`).
+
 Config blocks must declare **disjoint top-level keys** (enforced at load by `config/schema.ts` and
 by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
 

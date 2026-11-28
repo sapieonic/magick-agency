@@ -238,6 +238,7 @@ production.
 | `MEDIA_WORKER_DB_POOL_MAX` | `10` | Each media worker's own pg pool (a worker writes only its own calls' rows; pacing, the sweeps and the API stay on the primary's `DB_POOL_MAX`) |
 | `ANALYSIS_WORKERS` | `0` (0-32) | Separate analysis processes, each with its own slots and budget; 0 keeps the slots in the server process. See "Sizing the analysis worker" |
 | `AGENCY_TRANSCRIPT_RETENTION_DAYS` | `30` (falls back to `DIALER_TRANSCRIPT_RETENTION_DAYS`) | Transcripts nulled after this |
+| `AGENCY_ACTION_RUN_RETENTION_DAYS` | `90` | Automation runs (`agency_action_runs`) that finished longer ago are deleted; pending and sending runs never (`docs/integrations.md` MV39) |
 | `AGENCY_RETENTION_DAYS` | unset | Call and analysis rows deleted after this; unset = kept. Must be ≥ `RETENTION_MIN_DAYS` (30) |
 | `RETENTION_PURGE_INTERVAL_MS` | 1 day | Purge cadence (also runs 60 s after boot) |
 | `AUDIT_RETENTION_DAYS` | `85` (min 30) | Audit partitions older than this are dropped, and listen sessions (`agency_listen_sessions`) go with their month's audit partition: a session is deleted once it started before the first instant (UTC) of the cutoff's month, so it can outlive the cutoff by up to a month (`docs/listening.md` §6, LS16 s); a pass in which a partition drop failed deletes none, and the next pass does both |

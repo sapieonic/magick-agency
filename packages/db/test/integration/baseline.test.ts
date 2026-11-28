@@ -91,6 +91,8 @@ const EXPECTED_TABLES = [
   'agency_call_settings',
   // an account's link to MagickVoice (0078, docs/integrations.md §2)
   'agency_integration_links',
+  // the automation rules' run log and outbox (0080, docs/integrations.md §7)
+  'agency_action_runs',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [

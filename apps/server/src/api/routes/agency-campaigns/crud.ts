@@ -275,6 +275,8 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       disposition_catalog: body?.disposition_catalog,
       // Automatic outcomes (0022). Omitted ⇒ `{}`; checked against the catalog by `configRejected`.
       outcome_dispositions: body?.outcome_dispositions,
+      // Automation rules (0079, MV33). Omitted ⇒ `[]`; shape and codes checked by `configRejected`.
+      automation_rules: body?.automation_rules,
       // Inbound sticky routing (0024). Omitted ⇒ `true`; shape-checked by `configRejected`.
       inbound_sticky_enabled: body?.inbound_sticky_enabled as boolean | undefined,
       // The agent station's settings (0056), each shape-checked by `configRejected`: the daily

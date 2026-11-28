@@ -69,6 +69,7 @@ const CONFIG: AgencyCampaignConfigColumns = {
   retry_policy: PARENT.retry_policy, disposition_catalog: PARENT.disposition_catalog,
   context_display: PARENT.context_display, break_reasons: PARENT.break_reasons,
   outcome_dispositions: PARENT.outcome_dispositions,
+  automation_rules: [],
   record_calls: false, analysis_profile_id: null, abandon_announcement_id: null,
   abandonment_ceiling_pct: 3,
   abandonment_grace_ms: 4000,

@@ -69,6 +69,11 @@ export interface TemplateForm {
   station: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; script: ScriptForm };
   callerIds: string[];
   carrier: CarrierChoice;
+  /**
+   * The automation rules (MV34), carried as they are: the console has no editor for them yet, so a
+   * template or campaign saved here keeps whatever rules it holds.
+   */
+  automationRules: NonNullable<AgencyCampaign['automation_rules']>;
 }
 
 /** What every section is named on screen, in `AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS` order. */
@@ -84,7 +89,11 @@ export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, s
   assignment: 'Contact assignment',
   inbound: 'Customers who ring in',
   numbers: 'Numbers to call from',
+  automations: 'Automations',
 };
+
+/** Sections the console has no editor for yet (MV34): never shown, never set by a copy, kept on a save. */
+const NOT_EDITED_HERE: ReadonlySet<AgencyCampaignTemplateSectionKey> = new Set(['automations']);
 
 /**
  * The sections a template of `scope` can show and hold here: without the account-only ones on an
@@ -98,7 +107,9 @@ export function templateSectionKeys(
 ): AgencyCampaignTemplateSectionKey[] {
   const accountOnly: readonly AgencyCampaignTemplateSectionKey[] = AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS;
   return AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS.filter(
-    (key) => !(scope === 'organisation' && accountOnly.includes(key)) && !(key in on && !on[key as keyof typeof on]),
+    (key) => !(scope === 'organisation' && accountOnly.includes(key)) && !(key in on && !on[key as keyof typeof on])
+      // No editor for the automations yet (MV34): a template that sets them keeps them on a save.
+      && !NOT_EDITED_HERE.has(key),
   );
 }
 
@@ -133,6 +144,7 @@ export const FIELD_LABELS: Readonly<Record<string, string>> = {
   caller_ids: 'the numbers',
   telephony_provider: 'the carrier',
   telephony_credential_id: 'the carrier account',
+  automation_rules: 'the automations',
 };
 
 /** A template's script editor has no customer card (no facts to name a key by). */
@@ -204,6 +216,7 @@ export function formOfConfig(config: AgencyCampaignTemplateConfig | Partial<Agen
     station: { dailyTarget: station.dailyTarget, phoneDisplay: station.phoneDisplay, script: station.script },
     callerIds: [...(campaign.caller_ids ?? [])],
     carrier: carrierOfCampaign(campaign),
+    automationRules: [...(campaign.automation_rules ?? [])],
   };
 }
 
@@ -246,6 +259,7 @@ export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign
     caller_ids: [...form.callerIds],
     telephony_provider: form.carrier.telephony_provider,
     telephony_credential_id: form.carrier.telephony_credential_id,
+    automation_rules: form.automationRules,
   };
 }
 
@@ -307,6 +321,8 @@ export function withSectionFrom(target: TemplateForm, source: TemplateForm, key:
       return { ...target, station: { ...source.station, script: { ...source.station.script, steps: [...source.station.script.steps] } } };
     case 'numbers':
       return { ...target, callerIds: [...source.callerIds], carrier: { ...source.carrier } };
+    case 'automations':
+      return { ...target, automationRules: [...source.automationRules] };
   }
 }
 

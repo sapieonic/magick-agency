@@ -69,6 +69,7 @@ campaign fields belong to which section. Nothing else lists them.
 | `assignment` | `assignment_mode`, `on_unstaff`, `callback_owner_grace_minutes`, `callback_fallback`, `allow_agent_retry`, `agent_retry_rounds`, `agent_retry_cooldown_minutes` | yes | yes | Only where contact assignment is on |
 | `inbound` | `inbound_sticky_enabled` | yes | yes | Only where inbound is on |
 | `numbers` | `caller_ids`, `telephony_provider`, `telephony_credential_id` | no | yes | CT15 |
+| `automations` | `automation_rules` | no | yes | MagickVoice automation rules ([`integrations.md`](integrations.md) MV34, MV35): account-only (a rule names the account's MagickVoice connection or automation); no editor in the console yet, so it is not shown and a save keeps it; a rule naming a code the filled-in outcomes lack is left out (note `automation_codes_missing`) |
 
 Not in any section: `name`, the roster, `context_display` (it names CSV columns), lifecycle and
 retry-lineage columns.
@@ -173,6 +174,11 @@ Build notes (step 1, the calls the rulings left open):
   filling in, apply and the soft phone all go through this, so none refuses a field its caller
   never sent). The server adds `analysis_profile_unavailable`,
   `numbers_unavailable` and `carrier_unavailable`.
+- `automation_codes_missing` (MV35) when the `automations` section holds `call.dispositioned` rules
+  naming a code the filled-in catalog lacks (the outcomes came from another level of the chain, or
+  are built-in): those rules are left out, the rest stay, and the note's `rules` names them by id.
+  A template that sets its own outcomes has its rules' codes checked against them at its save (CT4);
+  one that leaves them to the chain is checked for the rules' shape only.
 - Extra helpers: `normaliseSection`, `sameTemplateValue`, `accountOnlyPartsIn` (what an
   organisation template may not hold, for the scope refusal) and `sectionKeysSet`.
 - The rules the server reuses rather than restating them (D13): `withBuiltinFields` (a set

@@ -48,7 +48,7 @@ describe('sectionSourcesOf', () => {
     expect(sectionSourcesOf(false, sourceProps)).toBeUndefined();
     const pieces = sectionSourcesOf(true, sourceProps)!;
     expect(Object.keys(pieces).sort()).toEqual(
-      ['agent_screen', 'assignment', 'breaks', 'hours', 'inbound', 'numbers', 'outcomes', 'recording', 'retries', 'safety', 'wrapup'],
+      ['agent_screen', 'assignment', 'automations', 'breaks', 'hours', 'inbound', 'numbers', 'outcomes', 'recording', 'retries', 'safety', 'wrapup'],
     );
     render(<>{pieces.retries}</>);
     expect(screen.getByTestId('section-source-retries')).toBeTruthy();

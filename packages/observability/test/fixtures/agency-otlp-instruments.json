@@ -46,6 +46,76 @@
     ]
   },
   {
+    "name": "agency_action_run_claim_lag_seconds",
+    "kind": "Histogram",
+    "description": "Seconds from when an automation run was due to when the worker claimed it",
+    "unit": "s",
+    "advice": {
+      "explicitBucketBoundaries": [
+        1,
+        2,
+        5,
+        10,
+        30,
+        60,
+        120,
+        300,
+        900,
+        3600
+      ]
+    },
+    "attributes": []
+  },
+  {
+    "name": "agency_action_runs_cancelled_total",
+    "kind": "Counter",
+    "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off)",
+    "attributes": [
+      "reason"
+    ]
+  },
+  {
+    "name": "agency_action_runs_claimed_total",
+    "kind": "Counter",
+    "description": "Automation runs the worker claimed to send (FOR UPDATE SKIP LOCKED), a lease re-claim included",
+    "attributes": []
+  },
+  {
+    "name": "agency_action_runs_enqueued_total",
+    "kind": "Counter",
+    "description": "Automation rules that fired, by trigger and what the enqueue did: pending (to send), skipped (a variable had no value) or duplicate (the de-dup key already held a run)",
+    "attributes": [
+      "result",
+      "trigger"
+    ]
+  },
+  {
+    "name": "agency_action_runs_failed_total",
+    "kind": "Counter",
+    "description": "Automation runs that failed for good, by action and failure class (a refusal, no linked key, or every try used)",
+    "attributes": [
+      "action",
+      "reason"
+    ]
+  },
+  {
+    "name": "agency_action_runs_retried_total",
+    "kind": "Counter",
+    "description": "Automation sends that failed and were scheduled to try again, by action and failure class",
+    "attributes": [
+      "action",
+      "reason"
+    ]
+  },
+  {
+    "name": "agency_action_runs_sent_total",
+    "kind": "Counter",
+    "description": "Automation runs the integration accepted, by action",
+    "attributes": [
+      "action"
+    ]
+  },
+  {
     "name": "agency_answer_latency_seconds",
     "kind": "Histogram",
     "description": "Seconds from dial to the carrier answer, for attempts that answered",

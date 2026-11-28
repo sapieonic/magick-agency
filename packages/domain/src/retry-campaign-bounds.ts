@@ -132,6 +132,9 @@ export const RETRY_INHERITED_CONFIG_KEYS = [
   // Inbound calls (0024, docs/inbound.md §4.1): whether the campaign's customers who ring in are
   // put through to their own agent. The child's customers are the parent's.
   'inbound_sticky_enabled',
+  // Automation rules (0079, MV33): they name codes of the catalog the child inherits beside
+  // them, and fire for the child's calls as for the parent's.
+  'automation_rules',
 ] as const;
 
 /**

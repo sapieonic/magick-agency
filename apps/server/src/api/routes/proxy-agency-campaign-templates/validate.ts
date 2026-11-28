@@ -201,10 +201,16 @@ export function sectionConfigIssues(sections: AgencyCampaignTemplateSections): S
   const nulls = issuesOf(sectionNullIssues(sections));
   if (nulls) return nulls;
   const body = sectionsAsCampaignBody(sections);
+  // A template that leaves the outcomes to the chain has no catalog to judge its automation rules'
+  // codes by: the fill-in leaves out a rule the filled-in catalog cannot fire (MV35), so the check
+  // here is the rules' shape alone. With the outcomes set, the codes are checked against them.
+  const base = sections.outcomes === undefined
+    ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, disposition_catalog: undefined }
+    : CAMPAIGN_CONFIG_COLUMN_DEFAULTS;
   // The public layer's first (the console's wording), then the internal handler's; first per field wins.
   return issuesOf(issuesToDetails([
     ...validatePublicConfig(body),
-    ...validateStoredConfig(body, CAMPAIGN_CONFIG_COLUMN_DEFAULTS),
+    ...validateStoredConfig(body, base),
   ]));
 }
 

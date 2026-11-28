@@ -50,6 +50,8 @@ export const AGENCY_CAMPAIGN_TEMPLATE_SECTIONS = {
   inbound: ['inbound_sticky_enabled'],
   // Account templates only (CT15).
   numbers: ['caller_ids', 'telephony_provider', 'telephony_credential_id'],
+  // Account templates only (MV34): a rule names the account's MagickVoice connection or automation.
+  automations: ['automation_rules'],
 } as const satisfies Record<string, readonly (keyof AgencyCampaign)[]>;
 
 /** A section of a campaign template. */
@@ -68,6 +70,7 @@ export const AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS = [
   'assignment',
   'inbound',
   'numbers',
+  'automations',
 ] as const satisfies readonly AgencyCampaignTemplateSectionKey[];
 
 /** The fields of section `K`. */
@@ -78,10 +81,11 @@ export type AgencyCampaignTemplateSectionField<K extends AgencyCampaignTemplateS
 export type AgencyCampaignTemplateField = AgencyCampaignTemplateSectionField;
 
 /**
- * Sections an organisation template never holds (CT5, CT15): an account's caller IDs and carrier
- * account mean nothing in another account.
+ * Sections an organisation template never holds (CT5, CT15, MV34): an account's caller IDs and
+ * carrier account, and its automation rules (each names the account's MagickVoice connection or
+ * automation), mean nothing in another account.
  */
-export const AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS = ['numbers'] as const satisfies readonly AgencyCampaignTemplateSectionKey[];
+export const AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS = ['numbers', 'automations'] as const satisfies readonly AgencyCampaignTemplateSectionKey[];
 
 /**
  * Fields an organisation template never holds inside a section it does hold (CT5): the call
@@ -171,6 +175,9 @@ export type AgencyCampaignTemplateFilledSource = Exclude<AgencyCampaignTemplateS
  *    (`AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS`), so it is built-in.
  *  - `outcome_overrides_off`: the template's outcomes carry agent overrides, which need contact
  *    assignment; it is off for the account, so the overrides were left out (the outcomes stay).
+ *  - `automation_codes_missing`: some of the template's automation rules fire on outcome codes the
+ *    filled-in outcomes do not have (the outcomes came from another level of the chain), so those
+ *    rules were left out (MV35; `rules` names them by id).
  */
 export type AgencyCampaignTemplateNoteCode =
   | 'recording_not_allowed'
@@ -178,7 +185,8 @@ export type AgencyCampaignTemplateNoteCode =
   | 'numbers_unavailable'
   | 'carrier_unavailable'
   | 'section_flag_off'
-  | 'outcome_overrides_off';
+  | 'outcome_overrides_off'
+  | 'automation_codes_missing';
 
 export const AGENCY_CAMPAIGN_TEMPLATE_NOTE_CODES = [
   'recording_not_allowed',
@@ -187,13 +195,18 @@ export const AGENCY_CAMPAIGN_TEMPLATE_NOTE_CODES = [
   'carrier_unavailable',
   'section_flag_off',
   'outcome_overrides_off',
+  'automation_codes_missing',
 ] as const satisfies readonly AgencyCampaignTemplateNoteCode[];
 
-/** One note on a filled-in template: its code, the section it is about, and the numbers dropped (`numbers_unavailable` only). */
+/**
+ * One note on a filled-in template: its code, the section it is about, the numbers dropped
+ * (`numbers_unavailable` only) and the rules dropped (`automation_codes_missing` only, by id).
+ */
 export interface AgencyCampaignTemplateNote {
   code: AgencyCampaignTemplateNoteCode;
   section: AgencyCampaignTemplateSectionKey;
   numbers?: string[];
+  rules?: string[];
 }
 
 // ── Guards (type level; `pnpm lint`) ─────────────────────────────────────────

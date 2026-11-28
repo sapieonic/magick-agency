@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENCY_CAMPAIGN_COLUMN_DEFAULTS,
   AGENCY_NEW_CAMPAIGN_TIMEZONE,
+  AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS,
   AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS,
   AGENCY_CAMPAIGN_TEMPLATE_SECTIONS,
   AGENCY_CONTACT_ASSIGNMENT_DEFAULTS,
@@ -10,6 +11,7 @@ import {
   AGENCY_PHONE_DISPLAY_DEFAULT,
   type AgencyCampaignTemplateSectionKey as Key,
   type AgencyCampaignTemplateSections,
+  type AgencyAutomationRule,
 } from '@magick-agency/contracts/agency';
 import type { AgencyCampaign } from '@magick-agency/contracts/api/agency/agency-campaign';
 import {
@@ -39,6 +41,16 @@ import {
 const BUILTIN = builtinTemplateSections();
 const ALL: TemplateCapabilities = { record: true, assignment: true, inbound: true };
 const KEYS = [...AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS];
+/** The sections an organisation template never holds (CT5, CT15, MV34). */
+const ACCOUNT_ONLY: ReadonlySet<Key> = new Set(AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS);
+
+/** A `call.dispositioned` rule on `codes` that runs a MagickVoice automation. */
+function rule(id: string, codes: string[]): AgencyAutomationRule {
+  return {
+    id, enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes },
+    action: { kind: 'run_automation', automation_id: `auto_${id}`, variables: {} },
+  };
+}
 
 /** A value for every section, each differing from built-in in every field. */
 const ORG_VALUES: Required<AgencyCampaignTemplateSections> = {
@@ -59,6 +71,7 @@ const ORG_VALUES: Required<AgencyCampaignTemplateSections> = {
   },
   inbound: { inbound_sticky_enabled: false },
   numbers: { caller_ids: ['+918000000001'], telephony_provider: 'plivo', telephony_credential_id: '22222222-2222-4222-8222-222222222222' },
+  automations: { automation_rules: [rule('org_lapsed', ['no_disposition'])] },
 };
 
 /** Another value for every section, differing from both built-in and {@link ORG_VALUES}. */
@@ -80,6 +93,16 @@ const ACCOUNT_VALUES: Required<AgencyCampaignTemplateSections> = {
   },
   inbound: { inbound_sticky_enabled: false },
   numbers: { caller_ids: ['+918000000002', '+918000000003'], telephony_provider: 'voicelink', telephony_credential_id: null },
+  // Rules that fire whatever the catalog: the automatic close, and an unanswered call.
+  automations: {
+    automation_rules: [
+      rule('acct_lapsed', ['no_disposition']),
+      {
+        id: 'acct_busy', enabled: false, call_types: ['campaign'], trigger: { kind: 'call.unanswered', outcomes: ['busy'] },
+        action: { kind: 'run_automation', automation_id: 'auto_busy', variables: {} },
+      },
+    ],
+  },
 };
 
 /** Outcomes whose first entry grants an agent override (CA9: needs contact assignment). */
@@ -124,6 +147,7 @@ describe('builtinTemplateSections', () => {
       assignment: { ...AGENCY_CONTACT_ASSIGNMENT_DEFAULTS },
       inbound: { inbound_sticky_enabled: true },
       numbers: { caller_ids: [], telephony_provider: 'voicelink', telephony_credential_id: null },
+      automations: { automation_rules: [] },
     });
     for (const key of KEYS) expect(Object.keys(BUILTIN[key])).toEqual([...AGENCY_CAMPAIGN_TEMPLATE_SECTIONS[key]]);
   });
@@ -157,14 +181,14 @@ describe('resolveTemplateSections: the chain (CT2)', () => {
     }
   });
 
-  it.each(KEYS.filter((k) => k !== 'numbers'))('an organisation template alone sets %s for the organisation', (key) => {
+  it.each(KEYS.filter((k) => !ACCOUNT_ONLY.has(k)))('an organisation template alone sets %s for the organisation', (key) => {
     const r = resolve(organisation(only(ORG_VALUES, key)));
     expect(r.sources[key]).toBe('organisation');
     const expected = key === 'recording' ? { ...ORG_VALUES.recording, analysis_profile_id: null } : ORG_VALUES[key];
     expect(r.sections[key]).toEqual(expected);
   });
 
-  it.each(KEYS.filter((k) => k !== 'numbers'))('an account template that leaves %s unset follows its organisation template there', (key) => {
+  it.each(KEYS.filter((k) => !ACCOUNT_ONLY.has(k)))('an account template that leaves %s unset follows its organisation template there', (key) => {
     const r = resolve(account({}), only(ORG_VALUES, key));
     expect(r.sources[key]).toBe('organisation');
     for (const k of KEYS.filter((x) => x !== key)) expect(r.sources[k], k).toBe('builtin');
@@ -174,9 +198,9 @@ describe('resolveTemplateSections: the chain (CT2)', () => {
     const r = resolve(account(only(ACCOUNT_VALUES, key)), ORG_VALUES);
     expect(r.sources[key]).toBe('account');
     expect(r.sections[key]).toEqual(ACCOUNT_VALUES[key]);
-    for (const k of KEYS.filter((x) => x !== key && x !== 'numbers')) expect(r.sources[k], k).toBe('organisation');
-    // The organisation template's numbers are never read (CT5).
-    if (key !== 'numbers') expect(r.sources.numbers).toBe('builtin');
+    for (const k of KEYS.filter((x) => x !== key && !ACCOUNT_ONLY.has(x))) expect(r.sources[k], k).toBe('organisation');
+    // The organisation template's numbers and automations are never read (CT5, MV34).
+    for (const k of ACCOUNT_ONLY) if (k !== key) expect(r.sources[k], k).toBe('builtin');
   });
 
   it('a section is won whole: a field the winner leaves out is built-in, never the organisation\'s', () => {
@@ -265,6 +289,47 @@ describe('resolveTemplateSections: the account\'s limits (CT5, CT15)', () => {
 
   it('outcomes with no override ask nothing of an account without contact assignment: no note', () => {
     expect(resolve(account({ outcomes: ACCOUNT_VALUES.outcomes }), null, { ...ALL, assignment: false }).notes).toEqual([]);
+  });
+
+  it('an organisation template\'s automations are never read (MV34)', () => {
+    expect(resolve(organisation(ORG_VALUES)).sections.automations).toEqual(BUILTIN.automations);
+    expect(resolve(account({}), ORG_VALUES).sources.automations).toBe('builtin');
+  });
+
+  describe('automation rules the filled-in outcomes cannot fire (MV35)', () => {
+    const rules = [
+      rule('kept_will_pay', ['will_pay']),
+      rule('dropped_paid', ['will_pay', 'paid']),
+      rule('kept_lapsed', ['no_disposition']),
+      { ...rule('dropped_off', ['paid']), enabled: false },
+    ];
+    const chosen = account({ automations: { automation_rules: rules } });
+
+    it('are left out, with a note naming them, when the outcomes come from another level', () => {
+      const r = resolve(account({ automations: { automation_rules: rules }, outcomes: ACCOUNT_VALUES.outcomes }));
+      expect(r.config.automation_rules.map((x) => x.id)).toEqual(['kept_will_pay', 'kept_lapsed']);
+      expect(r.notes).toEqual([{ code: 'automation_codes_missing', section: 'automations', rules: ['dropped_paid', 'dropped_off'] }]);
+      expect(r.sources.automations).toBe('account');
+      // The template's own rules are not changed.
+      expect(rules).toHaveLength(4);
+    });
+
+    it('the organisation\'s outcomes or the built-in list judge them as the campaign would get them', () => {
+      // ORG_VALUES' catalog is `paid` alone: a rule naming any other code goes, the rest stay.
+      const org = resolve(chosen, only(ORG_VALUES, 'outcomes'));
+      expect(org.config.automation_rules.map((x) => x.id)).toEqual(['kept_lapsed', 'dropped_off']);
+      expect(org.notes).toEqual([{ code: 'automation_codes_missing', section: 'automations', rules: ['kept_will_pay', 'dropped_paid'] }]);
+      // Built-in outcomes have neither code.
+      const builtin = resolve(chosen);
+      expect(builtin.config.automation_rules.map((x) => x.id)).toEqual(['kept_lapsed']);
+      expect(builtin.notes[0]?.rules).toEqual(['kept_will_pay', 'dropped_paid', 'dropped_off']);
+    });
+
+    it('every rule fireable: nothing to say', () => {
+      const r = resolve(account({ automations: { automation_rules: [rules[0]!, rules[2]!] }, outcomes: ACCOUNT_VALUES.outcomes }));
+      expect(r.notes).toEqual([]);
+      expect(r.config.automation_rules).toHaveLength(2);
+    });
   });
 
   it('every limit at once: each note once, flags in section order, then overrides, then recording', () => {
@@ -398,8 +463,8 @@ describe('sectionSourcesForCreate (CT9)', () => {
 });
 
 describe('the small helpers', () => {
-  it('accountOnlyPartsIn names the numbers section and the summary profile, nothing else', () => {
-    expect(accountOnlyPartsIn(ACCOUNT_VALUES)).toEqual(['analysis_profile_id', 'numbers']);
+  it('accountOnlyPartsIn names the numbers and automations sections and the summary profile, nothing else', () => {
+    expect(accountOnlyPartsIn(ACCOUNT_VALUES)).toEqual(['analysis_profile_id', 'numbers', 'automations']);
     expect(accountOnlyPartsIn({ recording: { record_calls: true } })).toEqual([]);
     expect(accountOnlyPartsIn({})).toEqual([]);
   });

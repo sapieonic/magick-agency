@@ -18,7 +18,8 @@ export type TemplateTabId = Exclude<SetupStepId, 'contacts'>;
 export const TEMPLATE_TAB_SECTIONS: Readonly<Record<TemplateTabId, readonly AgencyCampaignTemplateSectionKey[]>> = {
   basics: ['numbers'],
   purpose: ['outcomes', 'agent_screen'],
-  agents: ['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'inbound'],
+  // `automations` has no editor yet (MV34, never shown), listed so every section has a tab.
+  agents: ['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'inbound', 'automations'],
 };
 
 /** The tab that edits section `key`. */

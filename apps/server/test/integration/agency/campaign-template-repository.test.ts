@@ -360,6 +360,7 @@ describe('the campaign side', () => {
       sections: {
         outcomes: 'account', retries: 'organisation', hours: 'campaign', wrapup: 'builtin', breaks: 'builtin', recording: 'builtin',
         agent_screen: 'builtin', safety: 'builtin', assignment: 'builtin', inbound: 'builtin', numbers: 'campaign',
+        automations: 'builtin',
       },
     };
     const c = await agencyCampaignRepository.create({ ...minimal, template_source: source, break_reasons: [{ code: 'tea', label: 'Tea' }] });
