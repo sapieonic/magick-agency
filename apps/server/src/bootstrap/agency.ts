@@ -66,11 +66,11 @@ export function configureAgencyRuntime(options: AgencyRuntimeOptions): void {
  * The automation worker's injections (`docs/integrations.md` §8, MV36): the IntegrationTransport,
  * the account's key and the tenant's gate. Unset, {@link startAgency} does not start the worker.
  *
- * TODO(lead, at the merge with the MagickVoice link): set these from the app context before
- * `startAgency` runs: `transport` the configured adapter (the fake in phase 1,
- * `fake-integration-transport.ts`), `resolveApiKey` the link table's unsealed key for the tenant and
- * account, `isEnabled` the `agency_automations_enabled` flag for the tenant. Until then no run is
- * enqueued either (phase 2 adds the save-site hooks), so nothing waits on it.
+ * `index.ts` sets them from `defaultAutomationWorkerDeps()` (`agency/integrations/index.ts`) before
+ * `startAgency` runs, on the process that runs `startAgency` only (the primary, or the one process):
+ * the configured transport, the link table's unsealed key for the run's tenant and account, and the
+ * `agency_automations_enabled` flag for that tenant and account. Phase 1 enqueues no run (phase 2
+ * adds the save-site hooks), so the worker finds nothing to send.
  */
 let automationWorkerDeps: ActionRunWorkerDeps | null = null;
 

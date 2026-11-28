@@ -13,6 +13,8 @@ import { FakeIntegrationTransport } from './fake-integration-transport.js';
 import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.js';
 import type { IntegrationTransport } from './integration-transport.js';
 import { IntegrationLinkService } from './integration-link-service.js';
+import type { ActionRunWorkerDeps } from './action-run-worker.js';
+import { FLAGS, getFeatureFlagService } from '../../feature-flags/index.js';
 
 let transport: IntegrationTransport | null = null;
 let sealer: CredentialSealer | null | undefined;
@@ -43,6 +45,23 @@ export function getIntegrationLinkService(): IntegrationLinkService {
     });
   }
   return service;
+}
+
+/**
+ * The automation worker's injections for this process (docs/integrations.md §8, MV36), set by
+ * `index.ts` before `startAgency`: the configured transport (in phase 1 its `send` is the fake's,
+ * or the fetch transport's refusal, MV13), the account's unsealed key from its live link (null with
+ * no link or a key that will not open: the run fails `integration_not_linked`), and the
+ * `agency_automations_enabled` flag for the run's tenant and account.
+ */
+export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
+  return {
+    transport: getIntegrationTransport(),
+    resolveApiKey: async (tenantId, accountId) =>
+      (await getIntegrationLinkService().openKey({ tenantId, accountId }))?.apiKey ?? null,
+    isEnabled: (tenantId, accountId) =>
+      getFeatureFlagService().isEnabled(FLAGS.agency_automations_enabled, { tenantId, accountId }),
+  };
 }
 
 /** Tests: the transport every later call uses (null: back to the configured one). */

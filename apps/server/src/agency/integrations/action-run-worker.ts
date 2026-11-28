@@ -77,8 +77,8 @@ export interface ActionRunWorkerDeps {
   transport: IntegrationTransport;
   /** The account's MagickVoice API key, unsealed, or null when none is linked. */
   resolveApiKey(tenantId: string, accountId: string): Promise<string | null>;
-  /** Whether the tenant's automations are on (`agency_automations_enabled`). */
-  isEnabled(tenantId: string): Promise<boolean>;
+  /** Whether automations are on for the run's tenant and account (`agency_automations_enabled`). */
+  isEnabled(tenantId: string, accountId: string): Promise<boolean>;
   repo?: ActionRunWorkerRepo;
   /** `Math.random`'s, for the backoff's jitter. */
   random?: () => number;
@@ -204,16 +204,17 @@ export class ActionRunWorker {
         `claimed again after its last send (${this.maxTries}) did not finish`), 'failed');
     }
 
-    if (!enabled.has(run.tenant_id)) {
-      // A gate that failed is asked again by the next run of the tenant, never answered from the cache.
-      const asked = this.deps.isEnabled(run.tenant_id);
-      enabled.set(run.tenant_id, asked);
-      asked.catch(() => { if (enabled.get(run.tenant_id) === asked) enabled.delete(run.tenant_id); });
+    const gateOf = `${run.tenant_id}:${run.account_id}`;
+    if (!enabled.has(gateOf)) {
+      // A gate that failed is asked again by the next run of the account, never answered from the cache.
+      const asked = this.deps.isEnabled(run.tenant_id, run.account_id);
+      enabled.set(gateOf, asked);
+      asked.catch(() => { if (enabled.get(gateOf) === asked) enabled.delete(gateOf); });
     }
-    if (!(await enabled.get(run.tenant_id))) {
+    if (!(await enabled.get(gateOf))) {
       trackActionRunCancelled('automations_disabled');
       return fenced(await this.repo.markCancelled(run.id, run.tries, 'automations_disabled',
-        'automations are switched off for this organisation'), 'cancelled');
+        'automations are switched off for this account'), 'cancelled');
     }
 
     const keyOf = `${run.tenant_id}:${run.account_id}`;

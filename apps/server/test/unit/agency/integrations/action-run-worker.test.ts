@@ -195,6 +195,17 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     expect(isEnabled).toHaveBeenCalledTimes(1);
   });
 
+  it('the gate is per tenant AND account: an account the flag is off for is cancelled, its neighbour sends', async () => {
+    const off = claimed({ id: '22222222-2222-4222-8222-222222222222', account_id: 'acct-off' });
+    const r = repo([claimed(), off]);
+    const { w, transport, isEnabled } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }));
+    isEnabled.mockImplementation(async (_tenantId: string, accountId: string) => accountId !== 'acct-off');
+    expect(await w.tick()).toMatchObject({ sent: 1, cancelled: 1 });
+    expect(isEnabled).toHaveBeenCalledWith(off.tenant_id, 'acct-off');
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(r.markCancelled).toHaveBeenCalledWith(off.id, 1, 'automations_disabled', expect.any(String));
+  });
+
   it('no key linked: failed, nothing sent', async () => {
     const r = repo([claimed()]);
     const { w, transport } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }), { key: null });
