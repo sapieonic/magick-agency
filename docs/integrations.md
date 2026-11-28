@@ -297,14 +297,15 @@ a pass claims at most 25 due runs and sends them one by one through the `Integra
 (`integration-transport.ts`). The schedule and the failure classes are pure
 (`action-run-backoff.ts`).
 
-**Injection points** the lead wires at the merge (`configureAutomationWorker(deps)` in
-`bootstrap/agency.ts`; unset, the worker is not started):
+**Injection points.** `index.ts` calls `configureAutomationWorker(defaultAutomationWorkerDeps())`
+(`agency/integrations/index.ts`) before `startAgency`, so the worker runs on the process that runs
+`startAgency` (the primary, or the one process); unset (tests), it is not started:
 
 | Dependency | Wired to |
 |---|---|
-| `transport: IntegrationTransport` | the configured adapter: the fake (`fake-integration-transport.ts`) in phase 1 |
-| `resolveApiKey(tenantId, accountId): Promise<string \| null>` | the MagickVoice link's sealed key, unsealed; null when none is linked |
-| `isEnabled(tenantId): Promise<boolean>` | the `agency_automations_enabled` flag |
+| `transport: IntegrationTransport` | the configured adapter (`AGENCY_MAGICKVOICE_TRANSPORT`): the fake in tests and the e2e stack; the fetch transport, whose `send` refuses in phase 1 (MV13) |
+| `resolveApiKey(tenantId, accountId): Promise<string \| null>` | the account's live link, its key unsealed (`openKey`); null with no link or a key that will not open |
+| `isEnabled(tenantId, accountId): Promise<boolean>` | the `agency_automations_enabled` flag for the run's tenant and account (the flag has an account scope) |
 
 Metrics (`packages/observability/src/metrics/agency.ts`, bounded labels only):
 `agency_action_runs_enqueued_total{trigger,result}` (`pending`, `skipped`, `duplicate`),

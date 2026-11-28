@@ -3013,11 +3013,11 @@ the hooks at the outcome-save sites and the campaign's transitions (§9). The te
 | Server | the rules' shape (zod) and their codes against the outcome list on create, PATCH, retry and template saves, an outcome-list edit that orphans a rule's code refused (MV29); `enqueueRunsForAttempt` / `enqueueRunsForTransition`; the worker (SKIP LOCKED claim, 2 min lease, 6 tries over about an hour, 4xx final), a per-send deadline and a lease renewed before each send, the retention purge of finished runs after 90 days, started by `bootstrap/agency.ts` in the primary once its transport, key and gate are wired (they are not yet: the MagickVoice link's change brings them); metrics `agency_action_run*` |
 | Console | No rule editor (phase 2): the template editor hides the section and keeps it on a save, its summary and the note's words |
 
-Not built: the save-site hooks, the wiring of the transport, the key and the `agency_automations_enabled`
-gate, a rule editor (until then an outcome-list edit a rule blocks is refused, naming the rule, MV29), a
+The worker is wired (the configured transport, the link's key, the `agency_automations_enabled`
+flag per tenant and account) and starts with the agency area. Not built: the save-site hooks, a rule editor (until then an outcome-list edit a rule blocks is refused, naming the rule, MV29), a
 read of the run log, other call types, the delivery events
 (phase 3). Not verified: a send through the real MagickVoice API (phase 1 sends through the port's fake
-only, and the worker is not started until it is wired).
+only; nothing enqueues a run until phase 2's hooks).
 
 ## Not built
 
