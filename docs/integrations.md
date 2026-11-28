@@ -5,7 +5,7 @@ The server checks the key with MagickVoice's public v1 API, seals it and keeps o
 account. Automations that act on MagickVoice after a call (sending a WhatsApp template, starting a
 MagickVoice automation) are built on this link; they have their own sections (MV20 onwards).
 
-Status (2026-11-28): phase 1 built on the contracts, the database (migration 0078), the server and
+Status (2026-11-28): phase 1 built on the contracts, the database (`0078_integration_links.sql`), the server and
 the console, behind `agency_automations_enabled` (off by default). Checking a key is real (the fetch
 transport calls `GET https://api.magickvoice.com/integrations/v1/me`); sending is not: phase 1
 sends only through the fake transport. Not yet run against a real MagickVoice account. Test counts
@@ -168,5 +168,5 @@ on the two that come from MagickVoice's answer.
 | `apps/server/test/unit/config/magickvoice-config.test.ts` | The config keys: defaults, env, blank as unset, `http:` only for localhost, refusals at boot, bounds |
 | `apps/server/test/integration/agency/integration-link-repository.test.ts` | The repository on real Postgres: one live link per account (also racing), tenant and account in every read and write, checks and replaces only over the version read, Disconnect erasing the key |
 | `apps/server/test/integration/api/integration-link-routes.test.ts` | The routes end to end on the fake transport: the gates in order, the shape check, each MagickVoice refusal's code and words, the key never in a response, row or audit, re-check's three outcomes, Replace key's same-integration rule, Disconnect, tenant isolation |
-| `packages/db/test/integration/db/integration-links-migration.test.ts` | Migration 0078 |
+| `packages/db/test/integration/db/integration-links-migration.test.ts` | `0078_integration_links.sql`: columns, every CHECK both ways, the unique index and its plan, down then up |
 | `apps/console/src/__tests__/pages/IntegrationsSettingsPage.test.tsx` | The page's states, the shape check, the words, the confirm, who sees it |
