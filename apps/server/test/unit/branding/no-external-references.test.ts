@@ -2,17 +2,30 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import {
+  ALLOWED_INTEGRATION_NAME_SAMPLES,
+  REFUSED_INTEGRATION_NAME_SAMPLES,
+  maskAllowedIntegrationNames,
+} from './integration-name-allowance.js';
 
 /**
  * Magick Agency is a self-contained application: no file in the repository — code,
  * comments, tests, docs or config — names another system or points at a document
  * outside the repository. This scans every text file in the tree (comments included)
  * for the names and references that would break that.
+ *
+ * One exception, B17 as amended 2026-11-28 (Manas): MagickVoice is an integration and a
+ * dependency, so it may be named as one, with its SDK package and its public v1 API host. The
+ * product-name pattern masks exactly those forms first (`integration-name-allowance.ts`); every
+ * other spelling, host or link of that name, and every other pattern below, is refused as before.
  */
 
-const FORBIDDEN: Array<[label: string, pattern: RegExp]> = [
+/** What a pattern looks at: the line itself, or the line with the allowed forms masked. */
+const AS_WRITTEN = (line: string): string => line;
+
+const FORBIDDEN: Array<[label: string, pattern: RegExp, seen?: (line: string) => string]> = [
   ['another repository name', /magic-voice-core|magick-master|magick-comms-cusui|\bcusui\b/i],
-  ['the previous product name', /magick[\s_-]?voice|magic[\s_-]?voice/i],
+  ['the previous product name', /magick[\s_-]?voice|magic[\s_-]?voice/i, maskAllowedIntegrationNames],
   ['a pinned source commit', /\b(4850d1d9|a1f0756a|ee5beb44)\b/],
   ['a porting ledger reference', /PORTING\.md|PORT NOTE|\bported from\b/i],
   ['an external design doc', /docs\/reference\/|docs\/history\/|\bservice-map\.md\b|(?<![\w/-])agency\.md\b/],
@@ -35,8 +48,9 @@ const SELF_TEST: Record<string, { hits: string[]; misses: string[] }> = {
     misses: ['magick-agency', 'the console'],
   },
   'the previous product name': {
-    hits: ['MagickVoice', 'Magick Voice', 'magic_voice', 'magic-voice'],
-    misses: ['Magick Agency', 'voice engine'],
+    hits: ['Magick Voice', 'magic_voice', 'magic-voice', 'MagicVoice', 'see docs.magickvoice.com'],
+    // The last two: allowed by the 2026-11-28 amendment (the integration, its SDK).
+    misses: ['Magick Agency', 'voice engine', 'Connect MagickVoice', '@magickvoice/sdk'],
   },
   'a pinned source commit': { hits: ['core@4850d1d9', 'a1f0756a', 'ee5beb44'], misses: ['4850d1d90abc'] },
   'a porting ledger reference': {
@@ -97,6 +111,8 @@ const ALLOWED = new Set([
   join('apps', 'console', 'src', '__tests__', 'branding', 'noParentBrand.test.ts'),
   join('apps', 'super-admin', 'src', '__tests__', 'branding', 'noParentBrand.test.ts'),
   join('packages', 'web-ui', 'test', 'noParentBrand.test.ts'),
+  join('apps', 'server', 'test', 'unit', 'branding', 'integration-name-allowance.ts'),
+  join('apps', 'console', 'src', '__tests__', 'helpers', 'parentBrand.ts'),
 ]);
 
 /**
@@ -140,14 +156,14 @@ describe('the repository is self-contained', () => {
     }
   });
 
-  it.each(FORBIDDEN)('no file contains %s', (_label, pattern) => {
+  it.each(FORBIDDEN)('no file contains %s', (_label, pattern, seen = AS_WRITTEN) => {
     const hits: string[] = [];
     for (const file of files) {
       const rel = relative(repoRoot, file);
       if (ALLOWED.has(rel)) continue;
       const lines = readFileSync(file, 'utf8').split('\n');
       lines.forEach((line, i) => {
-        if (pattern.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
+        if (pattern.test(seen(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
       });
     }
     expect(hits).toEqual([]);
@@ -157,9 +173,17 @@ describe('the repository is self-contained', () => {
     expect(Object.keys(SELF_TEST).sort()).toEqual(FORBIDDEN.map(([label]) => label).sort());
   });
 
-  it.each(FORBIDDEN)('the pattern for %s catches what it should and nothing else (self-test)', (label, pattern) => {
+  it.each(FORBIDDEN)('the pattern for %s catches what it should and nothing else (self-test)', (label, pattern, seen = AS_WRITTEN) => {
     const { hits, misses } = SELF_TEST[label]!;
-    for (const s of hits) expect(pattern.test(s), s).toBe(true);
-    for (const s of misses) expect(pattern.test(s), s).toBe(false);
+    for (const s of hits) expect(pattern.test(seen(s)), s).toBe(true);
+    for (const s of misses) expect(pattern.test(seen(s)), s).toBe(false);
+  });
+
+  it('masks only the integration forms B17 allows, and only for the product name (self-test)', () => {
+    const [, productName, seen] = FORBIDDEN.find(([label]) => label === 'the previous product name')!;
+    for (const s of ALLOWED_INTEGRATION_NAME_SAMPLES) expect(productName.test(seen!(s)), s).toBe(false);
+    for (const s of REFUSED_INTEGRATION_NAME_SAMPLES) expect(productName.test(seen!(s)), s).toBe(true);
+    // Only the product name is masked: every other pattern reads the line as written.
+    expect(FORBIDDEN.filter(([, , mask]) => mask !== undefined).map(([label]) => label)).toEqual(['the previous product name']);
   });
 });
