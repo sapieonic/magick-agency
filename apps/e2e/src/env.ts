@@ -175,6 +175,9 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     GEMINI_API_KEY: 'e2e-gemini-key',
     GOOGLE_GEMINI_BASE_URL: `${sim}/gemini`,
 
+    // MagickVoice: the in-process fake transport (docs/integrations.md §3); nothing leaves the stack.
+    AGENCY_MAGICKVOICE_TRANSPORT: 'fake',
+
     // Every feature on, so each spec reaches what it tests.
     FF_AGENCY_DIALER: 'true',
     FF_AGENCY_SOFTPHONE: 'true',
@@ -184,6 +187,7 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     FF_AGENCY_FLOOR_ASSIST: 'true',
     FF_AGENCY_COMPARE: 'true',
     FF_AGENCY_CAMPAIGN_TEMPLATES: 'true',
+    FF_AGENCY_AUTOMATIONS: 'true',
     FF_AGENCY_CALL_ANALYSIS: 'true',
 
     // Every request comes from 127.0.0.1: the per-IP buckets would throttle the suite.

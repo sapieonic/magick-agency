@@ -6,6 +6,7 @@ import { SOFTPHONE_FLAG } from './softphone/softphoneFlag';
 import { LIVE_LISTEN_FLAG } from './listen/liveListenFlag';
 import { COMPARE_FLAG, COMPARE_PATH } from './agency/compare/compareFlag';
 import { TEAM_PERFORMANCE_FLAG, TEAM_PERFORMANCE_PATH } from './agency/team/teamPerformanceFlag';
+import { AUTOMATIONS_FLAG } from './integrations/automationsFlag';
 import { CAMPAIGNS_LANDING_PATH, agencyPersona, isDedicatedAgent } from './agencyPersona';
 import { campaignLandingPath } from './agencyCampaignTabs';
 import type { Role } from '../types/auth';
@@ -668,6 +669,15 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     path: '/settings/listening',
     scope: 'account',
     gate: settingsGate({ permission: 'agency.supervise', capabilities: ['agency'] }),
+  },
+  /* `docs/integrations.md` §4 (MV13, MV19): the account's link to MagickVoice. Account admins
+     (`agency.integrations.manage`, which the page checks), behind `agency_automations_enabled`. */
+  {
+    id: 'integrations',
+    label: 'Integrations',
+    path: '/settings/integrations',
+    scope: 'account',
+    gate: settingsGate({ permission: 'agency.integrations.manage', flags: [AUTOMATIONS_FLAG], capabilities: ['agency'] }),
   },
   { id: 'team', label: 'Team', path: '/settings/team', scope: 'tenant', gate: settingsGate({ permission: 'user.invite' }) },
   /* The roles that can create accounts (decision AA1); everyone else uses the switcher. */

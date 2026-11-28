@@ -81,6 +81,8 @@ const FLOORS: ReadonlyArray<{
   { permission: 'agency.calls.manage', floor: 'account_admin', masterName: null, masterLine: null },
   // Campaign templates (docs/campaign-templates.md, CT3): a supervisor's setting, at account_admin.
   { permission: 'agency.campaign_templates.manage', floor: 'account_admin', masterName: null, masterLine: null },
+  // The account's MagickVoice link (docs/integrations.md, MV13): a supervisor's setting, at account_admin.
+  { permission: 'agency.integrations.manage', floor: 'account_admin', masterName: null, masterLine: null },
 ];
 
 describe('permission floors', () => {

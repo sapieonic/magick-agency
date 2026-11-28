@@ -41,7 +41,7 @@ describe('feature-flag registry', () => {
       }
     });
 
-    it('declares exactly agency_call_analysis, agency_dialer_enabled, agency_late_binding, agency_softphone_enabled, agency_console_alaw8, agency_contact_assignment_enabled, agency_reports_enabled, agency_inbound_enabled, agency_inbound_ring_enabled, agency_live_listen_enabled, agency_live_listen_unrecorded, agency_floor_assist_enabled, agency_compare_enabled, agency_team_performance_enabled, agency_campaign_templates_enabled', () => {
+    it('declares exactly agency_call_analysis, agency_dialer_enabled, agency_late_binding, agency_softphone_enabled, agency_console_alaw8, agency_contact_assignment_enabled, agency_reports_enabled, agency_inbound_enabled, agency_inbound_ring_enabled, agency_live_listen_enabled, agency_live_listen_unrecorded, agency_floor_assist_enabled, agency_compare_enabled, agency_team_performance_enabled, agency_campaign_templates_enabled, agency_automations_enabled', () => {
       expect(getFlag('agency_call_analysis')).toBeDefined();
       expect(getFlag('agency_dialer_enabled')).toBeDefined();
       expect(getFlag('agency_late_binding')).toBeDefined();
@@ -57,12 +57,13 @@ describe('feature-flag registry', () => {
       expect(getFlag('agency_compare_enabled')).toBeDefined();
       expect(getFlag('agency_team_performance_enabled')).toBeDefined();
       expect(getFlag('agency_campaign_templates_enabled')).toBeDefined();
+      expect(getFlag('agency_automations_enabled')).toBeDefined();
       expect(allFlags().map((f) => f.key)).toEqual([
         'agency_call_analysis', 'agency_dialer_enabled', 'agency_late_binding', 'agency_softphone_enabled',
         'agency_console_alaw8', 'agency_contact_assignment_enabled', 'agency_reports_enabled', 'agency_inbound_enabled',
         'agency_inbound_ring_enabled', 'agency_live_listen_enabled', 'agency_live_listen_unrecorded',
         'agency_floor_assist_enabled', 'agency_compare_enabled', 'agency_team_performance_enabled',
-        'agency_campaign_templates_enabled',
+        'agency_campaign_templates_enabled', 'agency_automations_enabled',
       ]);
     });
 
@@ -223,6 +224,18 @@ describe('feature-flag registry', () => {
       expect(f.envVar).toBe('FF_AGENCY_CAMPAIGN_TEMPLATES');
       expect(f.policy).toBeUndefined();
     });
+
+    it('agency_automations_enabled is boolean, default OFF, tri-scoped, client-exposed, with no handling policy', () => {
+      const f = getFlag('agency_automations_enabled')!;
+      expect(f.type).toBe('boolean');
+      // Off until a super admin turns it on (docs/integrations.md, MV19).
+      expect(f.default).toBe(false);
+      expect(f.scopes).toEqual(['global', 'tenant', 'account']);
+      // The console shows or hides Settings › Integrations.
+      expect(f.clientExposed).toBe(true);
+      expect(f.envVar).toBe('FF_AGENCY_AUTOMATIONS');
+      expect(f.policy).toBeUndefined();
+    });
   });
 
   describe('defineFlag', () => {
@@ -308,6 +321,7 @@ describe('feature-flag registry', () => {
       expect(keys).toContain('agency_compare_enabled');
       expect(keys).toContain('agency_team_performance_enabled');
       expect(keys).toContain('agency_campaign_templates_enabled');
+      expect(keys).toContain('agency_automations_enabled');
       expect(keys).not.toContain('agency_late_binding');
       expect(keys).not.toContain('agency_inbound_ring_enabled');
     });

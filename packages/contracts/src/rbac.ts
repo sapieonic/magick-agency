@@ -137,7 +137,10 @@ export type Permission =
   | 'agency.calls.manage'
   // Campaign templates (docs/campaign-templates.md, CT3): write the account's and the
   // organisation's templates.
-  | 'agency.campaign_templates.manage';
+  | 'agency.campaign_templates.manage'
+  // The account's MagickVoice link (docs/integrations.md, MV13): connect, re-check, replace the
+  // key, disconnect.
+  | 'agency.integrations.manage';
 
 /** Minimum role required for each permission */
 export const PERMISSION_MATRIX: Record<Permission, MembershipRole> = {
@@ -339,6 +342,12 @@ export const PERMISSION_MATRIX: Record<Permission, MembershipRole> = {
   // template to draft campaigns (CT16) needs both. Every route also requires the
   // `agency_campaign_templates_enabled` flag.
   'agency.campaign_templates.manage': 'account_admin',
+  // ── The account's MagickVoice link (docs/integrations.md §2, MV13) ───────
+  // Floors at `account_admin`: the link holds a key that lets this account act on a MagickVoice
+  // account (send messages, start automations), an account-wide setting like the call settings
+  // and the inbound routes. Its own permission, so who may hold the key can later move without
+  // touching the routes. Every route also requires the `agency_automations_enabled` flag (MV19).
+  'agency.integrations.manage': 'account_admin',
 };
 
 /** Every permission, for enumeration (tests, route tables, admin screens). */

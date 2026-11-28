@@ -1,0 +1,270 @@
+/*
+ * The account's link to MagickVoice (docs/integrations.md §2, MV4–MV12): connect, re-check,
+ * replace the key, disconnect, and open the key for whoever sends (the automations' outbox).
+ *
+ * Every check goes through the `IntegrationTransport` port (`me`), never an HTTP client. The key
+ * is checked for shape before anything is sent (MV7), checked with MagickVoice before anything is
+ * stored (MV8), sealed with the server's credential sealer under a context of the tenant, the
+ * link's id, `magickvoice` and the key version (MV5), and never logged or returned: callers see
+ * its prefix only. Refusals are values, not throws: the routes turn them into the wire's codes.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  MAGICKVOICE_KEY_PATTERN,
+  MAGICKVOICE_KEY_PREFIX_LENGTH,
+  type AgencyIntegrationCheckErrorCode,
+  type AgencyIntegrationErrorCode,
+  type AgencyIntegrationLink,
+} from '@magick-agency/contracts/api/agency/integrations';
+import type { CredentialSealer, SealContext } from '../../telephony/credentials/credential-sealer.js';
+import type {
+  AgencyIntegrationLinkRecord,
+  AgencyIntegrationLinkRepository,
+  IntegrationLinkIdentityColumns,
+  IntegrationLinkScope,
+} from '../../db/repositories/agency.repository.js';
+import { IntegrationTransportError, type IntegrationIdentity, type IntegrationTransport } from './integration-transport.js';
+import { INTEGRATION_KEY_SHAPE_MESSAGE, integrationCheckMessage, isRetryableCheckCode } from './integration-messages.js';
+
+export const MAGICKVOICE_PROVIDER = 'magickvoice' as const;
+
+/** A refusal, in the wire's terms. */
+export interface IntegrationRefusal {
+  code: AgencyIntegrationErrorCode;
+  message: string;
+  /** The transport's code, on `integration_key_refused` and `integration_unavailable`. */
+  reason?: AgencyIntegrationCheckErrorCode;
+  retryable?: boolean;
+}
+
+export type IntegrationResult<T> = { ok: true; value: T } | { ok: false; refusal: IntegrationRefusal };
+
+export interface IntegrationActor {
+  tenantId: string;
+  accountId: string;
+  userId: string;
+}
+
+export interface IntegrationLinkServiceDeps {
+  repo: Pick<AgencyIntegrationLinkRepository, 'findLive' | 'insert' | 'recordCheck' | 'replaceKey' | 'disconnect'>;
+  /** Null when no credential keyring is configured: nothing can be sealed or opened. */
+  sealer: () => CredentialSealer | null;
+  transport: () => IntegrationTransport;
+  now?: () => Date;
+}
+
+const refuse = <T>(code: AgencyIntegrationErrorCode, message: string, extra: Partial<IntegrationRefusal> = {}): IntegrationResult<T> =>
+  ({ ok: false, refusal: { code, message, ...extra } });
+
+const STORE_UNAVAILABLE = 'Keys cannot be saved on this server yet. Contact support.';
+const NOT_FOUND = 'This account is not connected to MagickVoice.';
+const ALREADY = 'This account is already connected to MagickVoice. Replace the key or disconnect first.';
+const CHANGED = 'The MagickVoice link was changed while this was being saved. Open the page again and retry.';
+
+/** The key's prefix: MagickVoice's, when it is the key's own start, else the key's first characters. */
+function keyPrefix(apiKey: string, identity: IntegrationIdentity): string {
+  const own = identity.key.prefix;
+  return own.length > 0 && own.length <= 32 && apiKey.startsWith(own) ? own : apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH);
+}
+
+function identityColumns(apiKey: string, identity: IntegrationIdentity): IntegrationLinkIdentityColumns {
+  return {
+    externalIntegrationId: identity.integration.id,
+    externalIntegrationName: identity.integration.name,
+    externalAccountId: identity.account.id,
+    externalAccountName: identity.account.name,
+    externalTenantId: identity.tenant.id,
+    externalTenantName: identity.tenant.name,
+    externalKeyId: identity.key.id,
+    keyPrefix: keyPrefix(apiKey, identity),
+    scopes: identity.scopes,
+    capabilities: identity.capabilities,
+  };
+}
+
+/** The link as the wire shows it. A disconnected link is never shown. */
+export function toWireLink(row: AgencyIntegrationLinkRecord): AgencyIntegrationLink {
+  const code = row.last_error_code as AgencyIntegrationCheckErrorCode | null;
+  return {
+    id: row.id,
+    provider: row.provider,
+    status: row.status === 'failed' ? 'failed' : 'connected',
+    integration: { id: row.external_integration_id, name: row.external_integration_name },
+    account: { id: row.external_account_id, name: row.external_account_name },
+    key_prefix: row.key_prefix,
+    key_version: row.key_version,
+    scopes: row.scopes,
+    capabilities: row.capabilities,
+    last_verified_at: row.last_verified_at ? row.last_verified_at.toISOString() : null,
+    last_checked_at: row.last_checked_at.toISOString(),
+    last_error: code ? { code, message: integrationCheckMessage(code), retryable: isRetryableCheckCode(code) } : null,
+    connected_at: row.created_at.toISOString(),
+    updated_at: row.updated_at.toISOString(),
+  };
+}
+
+/** A transport failure, as a refusal of a key that was pasted (connect, replace). */
+function keyRefusal<T>(err: IntegrationTransportError): IntegrationResult<T> {
+  const passing = err.retryable || err.code === 'unexpected_response';
+  return refuse(passing ? 'integration_unavailable' : 'integration_key_refused', integrationCheckMessage(err.code), {
+    reason: err.code,
+    retryable: passing,
+  });
+}
+
+export class IntegrationLinkService {
+  private readonly now: () => Date;
+
+  constructor(private readonly deps: IntegrationLinkServiceDeps) {
+    this.now = deps.now ?? (() => new Date());
+  }
+
+  private scope(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): IntegrationLinkScope {
+    return { tenantId: actor.tenantId, accountId: actor.accountId, provider: MAGICKVOICE_PROVIDER };
+  }
+
+  private sealContext(tenantId: string, linkId: string, version: number): SealContext {
+    return { tenantId, credentialId: linkId, provider: MAGICKVOICE_PROVIDER, secretVersion: version };
+  }
+
+  /** Asks MagickVoice who the key is. Any other throw is a bug and propagates. */
+  private async identify(apiKey: string): Promise<{ ok: true; identity: IntegrationIdentity } | { ok: false; error: IntegrationTransportError }> {
+    try {
+      return { ok: true, identity: await this.deps.transport().me(apiKey) };
+    } catch (err) {
+      if (err instanceof IntegrationTransportError) return { ok: false, error: err };
+      throw err;
+    }
+  }
+
+  /** The account's live link, or null. */
+  async get(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<AgencyIntegrationLinkRecord | null> {
+    return this.deps.repo.findLive(this.scope(actor));
+  }
+
+  /** Connect: check the key's shape, then with MagickVoice, then seal and store it (MV7, MV8). */
+  async connect(actor: IntegrationActor, apiKey: string): Promise<IntegrationResult<AgencyIntegrationLinkRecord>> {
+    if (!MAGICKVOICE_KEY_PATTERN.test(apiKey)) return refuse('integration_key_invalid', INTEGRATION_KEY_SHAPE_MESSAGE);
+    const sealer = this.deps.sealer();
+    if (!sealer) return refuse('integration_store_unavailable', STORE_UNAVAILABLE);
+    // Cheap early answer; the unique index is the real guard (two connects at once).
+    if (await this.deps.repo.findLive(this.scope(actor))) return refuse('integration_already_connected', ALREADY);
+
+    const checked = await this.identify(apiKey);
+    if (!checked.ok) return keyRefusal(checked.error);
+
+    const id = randomUUID();
+    const sealed = await sealer.seal({ api_key: apiKey }, this.sealContext(actor.tenantId, id, 1));
+    const inserted = await this.deps.repo.insert({
+      id,
+      ...this.scope(actor),
+      identity: identityColumns(apiKey, checked.identity),
+      sealed,
+      userId: actor.userId,
+      checkedAt: this.now(),
+    });
+    if (!inserted.ok) return refuse('integration_already_connected', ALREADY);
+    return { ok: true, value: inserted.row };
+  }
+
+  /**
+   * Re-check: the stored key with MagickVoice, the result written onto the link (MV10). Success:
+   * `connected`, what MagickVoice said refreshed. MagickVoice refused, or the key is now for
+   * another integration or account: `failed`. Unreachable, slow or busy: the status is kept and
+   * the error recorded. Always answers the link as it now stands.
+   */
+  async verify(actor: IntegrationActor): Promise<IntegrationResult<AgencyIntegrationLinkRecord>> {
+    const link = await this.deps.repo.findLive(this.scope(actor));
+    if (!link) return refuse('integration_not_found', NOT_FOUND);
+    const write = { ...this.scope(actor), linkId: link.id, expectedVersion: link.key_version, userId: actor.userId, checkedAt: this.now() };
+
+    const opened = await this.openSealed(link);
+    let result;
+    if (opened === 'no_store') {
+      return refuse('integration_store_unavailable', STORE_UNAVAILABLE);
+    } else if (opened === 'unreadable') {
+      result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: 'key_unreadable', final: true });
+    } else {
+      const checked = await this.identify(opened);
+      if (!checked.ok) {
+        const passing = checked.error.retryable || checked.error.code === 'unexpected_response';
+        result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: checked.error.code, final: !passing });
+      } else if (checked.identity.integration.id !== link.external_integration_id || checked.identity.account.id !== link.external_account_id) {
+        result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: 'integration_mismatch', final: true });
+      } else {
+        result = await this.deps.repo.recordCheck(write, { ok: true, identity: identityColumns(opened, checked.identity) });
+      }
+    }
+    if (result.ok) return { ok: true, value: result.row };
+    // Replaced or disconnected meanwhile: what stands now is the answer.
+    const now = await this.deps.repo.findLive(this.scope(actor));
+    return now ? { ok: true, value: now } : refuse('integration_not_found', NOT_FOUND);
+  }
+
+  /**
+   * Replace key: the new key is checked first and must be for the SAME MagickVoice integration
+   * and account as the link (MV11); then it is sealed under the next version and replaces the
+   * old one. A refused key changes nothing: the old key stays.
+   */
+  async rotate(actor: IntegrationActor, apiKey: string): Promise<IntegrationResult<{ row: AgencyIntegrationLinkRecord; previousPrefix: string }>> {
+    if (!MAGICKVOICE_KEY_PATTERN.test(apiKey)) return refuse('integration_key_invalid', INTEGRATION_KEY_SHAPE_MESSAGE);
+    const sealer = this.deps.sealer();
+    if (!sealer) return refuse('integration_store_unavailable', STORE_UNAVAILABLE);
+    const link = await this.deps.repo.findLive(this.scope(actor));
+    if (!link) return refuse('integration_not_found', NOT_FOUND);
+
+    const checked = await this.identify(apiKey);
+    if (!checked.ok) return keyRefusal(checked.error);
+    if (checked.identity.integration.id !== link.external_integration_id || checked.identity.account.id !== link.external_account_id) {
+      return refuse(
+        'integration_mismatch',
+        `This key is for a different MagickVoice integration or account. Paste a key made for ${link.external_integration_name} `
+          + `on ${link.external_account_name}, or disconnect and connect again.`,
+      );
+    }
+
+    const version = link.key_version + 1;
+    const sealed = await sealer.seal({ api_key: apiKey }, this.sealContext(actor.tenantId, link.id, version));
+    const replaced = await this.deps.repo.replaceKey(
+      { ...this.scope(actor), linkId: link.id, expectedVersion: link.key_version, userId: actor.userId, checkedAt: this.now() },
+      identityColumns(apiKey, checked.identity),
+      sealed,
+    );
+    if (!replaced.ok) return refuse('integration_changed', CHANGED);
+    return { ok: true, value: { row: replaced.row, previousPrefix: link.key_prefix } };
+  }
+
+  /** Disconnect: ends the link and erases its key here. It does not revoke the key on MagickVoice (MV12). */
+  async disconnect(actor: IntegrationActor): Promise<IntegrationResult<AgencyIntegrationLinkRecord>> {
+    const ended = await this.deps.repo.disconnect({ ...this.scope(actor), userId: actor.userId });
+    return ended ? { ok: true, value: ended } : refuse('integration_not_found', NOT_FOUND);
+  }
+
+  /**
+   * The live, connected link and its key in the clear, for whoever sends to MagickVoice (the
+   * automations' outbox). Null when the account has no connected link, or the key cannot be
+   * opened. The key must not be logged or stored by the caller.
+   */
+  async openKey(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<{ link: AgencyIntegrationLinkRecord; apiKey: string } | null> {
+    const link = await this.deps.repo.findLive(this.scope(actor));
+    if (!link || link.status !== 'connected') return null;
+    const opened = await this.openSealed(link);
+    return typeof opened === 'string' && opened !== 'no_store' && opened !== 'unreadable' ? { link, apiKey: opened } : null;
+  }
+
+  private async openSealed(link: AgencyIntegrationLinkRecord): Promise<string | 'no_store' | 'unreadable'> {
+    const sealer = this.deps.sealer();
+    if (!sealer) return 'no_store';
+    if (!link.key_ciphertext || !link.key_wrapped_dek || !link.key_kek_id) return 'unreadable';
+    try {
+      const secret = await sealer.open(
+        { kekId: link.key_kek_id, wrappedDek: link.key_wrapped_dek, ciphertext: link.key_ciphertext },
+        this.sealContext(link.tenant_id, link.id, link.key_version),
+      );
+      const apiKey = secret['api_key'];
+      return typeof apiKey === 'string' && MAGICKVOICE_KEY_PATTERN.test(apiKey) ? apiKey : 'unreadable';
+    } catch {
+      return 'unreadable';
+    }
+  }
+}

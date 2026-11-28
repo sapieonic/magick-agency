@@ -10,6 +10,7 @@ import { proxyAgencyLiveCallsRoutes } from './routes/proxy-agency-live-calls.rou
 import { proxyAgencyFloorRoutes } from './routes/proxy-agency-floor.routes.js';
 import { proxyAgencyCallbacksRoutes } from './routes/proxy-agency-callbacks.routes.js';
 import { proxyAgencyCallSettingsRoutes } from './routes/proxy-agency-call-settings.routes.js';
+import { proxyAgencyIntegrationsRoutes } from './routes/proxy-agency-integrations.routes.js';
 import { proxyAgencyMyDayRoutes } from './routes/proxy-agency-my-day.routes.js';
 import { proxyAgencyCallListsRoutes } from './routes/proxy-agency-call-lists.routes.js';
 import { proxyAgencyFloorAssistRoutes } from './routes/proxy-agency-floor-assist.routes.js';
@@ -266,6 +267,13 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
   // campaign. Its one path param (`/campaigns/:id/inbound-default-routes`) is checked by the route (404).
   await app.register(async (scope) => {
     await scope.register(proxyAgencyCallSettingsRoutes, { prefix: P.proxyAgency });
+  });
+
+  // ── The account's MagickVoice link (`proxy-agency-integrations.routes.ts`, docs/integrations.md ──
+  // §2): connect, re-check, replace the key, disconnect. No path params; behind
+  // `agency_automations_enabled` (each route's own preHandlers, after the permission).
+  await app.register(async (scope) => {
+    await scope.register(proxyAgencyIntegrationsRoutes, { prefix: P.proxyAgency });
   });
 
   // ── The agent's own day (`proxy-agency-my-day.routes.ts`, agent station BE-1 to BE-3): My day ──

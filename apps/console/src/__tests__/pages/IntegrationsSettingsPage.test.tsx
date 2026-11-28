@@ -1,0 +1,274 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, act, fireEvent, cleanup, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+/**
+ * Settings › Integrations (`docs/integrations.md` §4): the account's link to MagickVoice. Not
+ * connected: a key form (a password field; the shape is checked before anything is sent).
+ * Connected: what MagickVoice said about the key, in plain words, with Re-check, Replace key and
+ * Disconnect (asked first). Not working: the server's words and Try again. Account admins only.
+ */
+
+const mocks = vi.hoisted(() => ({
+  role: 'account_admin' as string,
+  getIntegrationLink: vi.fn(),
+  connectIntegration: vi.fn(),
+  verifyIntegration: vi.fn(),
+  rotateIntegrationKey: vi.fn(),
+  disconnectIntegration: vi.fn(),
+  showToast: vi.fn(),
+}));
+
+vi.mock('../../contexts/TenantContext', () => ({
+  useTenant: () => ({ tenantId: 't-1', accountId: 'a-1', role: mocks.role }),
+}));
+vi.mock('../../components/common/PageDescription', () => ({ PageDescription: () => null }));
+vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
+  useToast: () => ({ showToast: mocks.showToast, showErrorToast: vi.fn() }),
+}));
+vi.mock('../../api/integrations', () => ({
+  getIntegrationLink: mocks.getIntegrationLink,
+  connectIntegration: mocks.connectIntegration,
+  verifyIntegration: mocks.verifyIntegration,
+  rotateIntegrationKey: mocks.rotateIntegrationKey,
+  disconnectIntegration: mocks.disconnectIntegration,
+}));
+
+import IntegrationsSettingsPage from '../../pages/settings/IntegrationsSettingsPage';
+import type { AgencyIntegrationLink } from '../../types/integrations';
+import { formatCheckedAt } from '../../utils/integrations/integrationsCopy';
+
+const KEY = `mvk_live_${'a1'.repeat(20)}`;
+const NEW_KEY = `mvk_live_${'b2'.repeat(20)}`;
+
+const LINK: AgencyIntegrationLink = {
+  id: 'l-1',
+  provider: 'magickvoice',
+  status: 'connected',
+  integration: { id: 'int_1', name: 'Agency link' },
+  account: { id: 'acc_1', name: 'Collections' },
+  key_prefix: 'mvk_live_a1a1a1',
+  key_version: 1,
+  scopes: ['messaging.send', 'automations.trigger', 'future.scope'],
+  capabilities: { integrations: true, whatsapp: true, voice: false },
+  last_verified_at: '2026-11-20T09:30:00.000Z',
+  last_checked_at: '2026-11-20T09:30:00.000Z',
+  last_error: null,
+  connected_at: '2026-11-20T09:30:00.000Z',
+  updated_at: '2026-11-20T09:30:00.000Z',
+};
+
+const FAILED: AgencyIntegrationLink = {
+  ...LINK,
+  status: 'failed',
+  last_checked_at: '2026-11-21T10:00:00.000Z',
+  last_error: { code: 'unauthenticated', retryable: false, message: 'MagickVoice did not accept this key. Check that you copied all of it, and that it has not been revoked.' },
+};
+
+async function renderPage(link: AgencyIntegrationLink | null = null) {
+  mocks.getIntegrationLink.mockResolvedValue({ link });
+  render(
+    <MemoryRouter>
+      <IntegrationsSettingsPage />
+    </MemoryRouter>,
+  );
+  await act(async () => {});
+}
+
+const keyInput = () => screen.getByTestId('integration-key-input') as HTMLInputElement;
+
+async function typeAndSubmit(value: string, button: string) {
+  fireEvent.change(keyInput(), { target: { value } });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId(button));
+  });
+}
+
+beforeEach(() => {
+  mocks.role = 'account_admin';
+  for (const fn of [mocks.getIntegrationLink, mocks.connectIntegration, mocks.verifyIntegration, mocks.rotateIntegrationKey, mocks.disconnectIntegration, mocks.showToast]) {
+    fn.mockReset();
+  }
+});
+afterEach(cleanup);
+
+describe('Settings › Integrations: not connected', () => {
+  it('offers a password field and Connect, and says what the key is', async () => {
+    await renderPage();
+    expect(screen.getByRole('heading', { level: 1, name: 'Integrations' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'MagickVoice' })).toBeTruthy();
+    expect(screen.getByTestId('integration-status').textContent).toBe('Not connected');
+    expect(keyInput().type).toBe('password');
+    expect(screen.getByLabelText('MagickVoice integration key')).toBe(keyInput());
+    expect(document.body.textContent).toContain('It starts with mvk_live_. The key is saved securely and is never shown again.');
+    expect((screen.getByTestId('integration-connect') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('checks the shape before sending anything', async () => {
+    await renderPage();
+    await typeAndSubmit('mvk_live_123', 'integration-connect');
+    expect(mocks.connectIntegration).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'This does not look like a MagickVoice key. A key starts with mvk_live_ followed by 40 characters (0 to 9 and a to f).',
+    );
+    expect(keyInput().getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('connects with the trimmed key, clears the field and shows the link', async () => {
+    mocks.connectIntegration.mockResolvedValue({ ok: true, link: LINK });
+    await renderPage();
+    await typeAndSubmit(`  ${KEY}\n`, 'integration-connect');
+    expect(mocks.connectIntegration).toHaveBeenCalledWith(KEY, 't-1', 'a-1');
+    expect(mocks.showToast).toHaveBeenCalledWith('MagickVoice is connected.', 'success');
+    expect(screen.getByTestId('integration-status').textContent).toBe('Connected');
+    expect(screen.queryByTestId('integration-key-input')).toBeNull();
+    expect(document.body.textContent).not.toContain(KEY);
+  });
+
+  it('says "Checking the key…" while MagickVoice is asked', async () => {
+    let finish: (v: unknown) => void = () => {};
+    mocks.connectIntegration.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await renderPage();
+    await typeAndSubmit(KEY, 'integration-connect');
+    expect(screen.getByTestId('integration-connect').textContent).toBe('Checking the key…');
+    expect((screen.getByTestId('integration-connect') as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => finish({ ok: true, link: LINK }));
+  });
+
+  it('shows the server’s words when MagickVoice refuses the key, and keeps the field', async () => {
+    mocks.connectIntegration.mockResolvedValue({
+      ok: false,
+      refusal: { code: 'integration_key_refused', status: 422, message: 'Integrations are not switched on for this MagickVoice account. Ask MagickVoice to switch them on, then try again.' },
+    });
+    await renderPage();
+    await typeAndSubmit(KEY, 'integration-connect');
+    expect(screen.getByRole('alert').textContent).toContain('Integrations are not switched on for this MagickVoice account.');
+    expect(keyInput().value).toBe(KEY);
+  });
+});
+
+describe('Settings › Integrations: connected', () => {
+  it('shows the account, integration, key prefix, scopes in plain words, capabilities and when it was checked', async () => {
+    await renderPage(LINK);
+    const facts = within(screen.getByTestId('integration-facts'));
+    expect(facts.getByText('Collections')).toBeTruthy();
+    expect(facts.getByText('Agency link')).toBeTruthy();
+    expect(facts.getByText('mvk_live_a1a1a1…')).toBeTruthy();
+    expect(within(screen.getByTestId('integration-scopes')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Send WhatsApp and other messages', 'Start automations', 'future.scope',
+    ]);
+    expect(screen.getByTestId('integration-capabilities').textContent).toBe('Integrations, WhatsApp');
+    expect(screen.getByTestId('integration-checked').textContent).toBe(formatCheckedAt(LINK.last_checked_at));
+  });
+
+  it('writes the time as "20 Nov, 9:30 AM"', () => {
+    // The suite runs in UTC (vite.config.ts).
+    expect(formatCheckedAt('2026-11-20T09:30:00.000Z')).toBe('20 Nov, 9:30 AM');
+    expect(formatCheckedAt('2026-11-20T15:00:00.000Z')).toBe('20 Nov, 3:00 PM');
+  });
+
+  it('Re-check asks MagickVoice and shows the result', async () => {
+    mocks.verifyIntegration.mockResolvedValue({ ok: true, link: { ...LINK, account: { id: 'acc_1', name: 'Collections North' } } });
+    await renderPage(LINK);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('integration-recheck'));
+    });
+    expect(mocks.verifyIntegration).toHaveBeenCalledWith('t-1', 'a-1');
+    expect(screen.getByText('Collections North')).toBeTruthy();
+    expect(mocks.showToast).toHaveBeenCalledWith('MagickVoice accepted the key.', 'success');
+  });
+
+  it('a check that did not reach MagickVoice says so, the link still connected', async () => {
+    await renderPage({ ...LINK, last_error: { code: 'timeout', retryable: true, message: 'Could not reach MagickVoice. Try again in a minute.' } });
+    expect(screen.getByTestId('integration-status').textContent).toBe('Connected');
+    expect(screen.getByTestId('integration-passing').textContent).toBe(
+      'The last check did not reach MagickVoice. The link still uses the saved key. Could not reach MagickVoice. Try again in a minute.',
+    );
+  });
+
+  it('Replace key opens a password field and sends the new key', async () => {
+    mocks.rotateIntegrationKey.mockResolvedValue({ ok: true, link: { ...LINK, key_prefix: 'mvk_live_b2b2b2', key_version: 2 } });
+    await renderPage(LINK);
+    fireEvent.click(screen.getByTestId('integration-replace'));
+    expect(keyInput().type).toBe('password');
+    await typeAndSubmit(NEW_KEY, 'integration-save-key');
+    expect(mocks.rotateIntegrationKey).toHaveBeenCalledWith(NEW_KEY, 't-1', 'a-1');
+    expect(screen.getByText('mvk_live_b2b2b2…')).toBeTruthy();
+    expect(mocks.showToast).toHaveBeenCalledWith('The new key is saved.', 'success');
+    expect(screen.queryByTestId('integration-key-input')).toBeNull();
+  });
+
+  it('a key for another integration is refused with the server’s words, the old key kept', async () => {
+    mocks.rotateIntegrationKey.mockResolvedValue({
+      ok: false,
+      refusal: { code: 'integration_mismatch', status: 409, message: 'This key is for a different MagickVoice integration or account. Paste a key made for Agency link on Collections, or disconnect and connect again.' },
+    });
+    await renderPage(LINK);
+    fireEvent.click(screen.getByTestId('integration-replace'));
+    await typeAndSubmit(NEW_KEY, 'integration-save-key');
+    expect(screen.getByRole('alert').textContent).toContain('Paste a key made for Agency link on Collections');
+    expect(screen.getByText('mvk_live_a1a1a1…')).toBeTruthy();
+  });
+
+  it('Disconnect asks first, then disconnects', async () => {
+    mocks.disconnectIntegration.mockResolvedValue({ ok: true, link: null });
+    await renderPage(LINK);
+    fireEvent.click(screen.getByTestId('integration-disconnect'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Disconnect MagickVoice?')).toBeTruthy();
+    expect(dialog.textContent).toContain('It does not delete the key on MagickVoice: revoke it there if you no longer need it.');
+    expect(mocks.disconnectIntegration).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    });
+    expect(mocks.disconnectIntegration).toHaveBeenCalledWith('t-1', 'a-1');
+    expect(screen.getByTestId('integration-status').textContent).toBe('Not connected');
+    expect(mocks.showToast).toHaveBeenCalledWith('MagickVoice is disconnected.', 'success');
+  });
+
+  it('Cancel in the dialog keeps the link', async () => {
+    await renderPage(LINK);
+    fireEvent.click(screen.getByTestId('integration-disconnect'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(mocks.disconnectIntegration).not.toHaveBeenCalled();
+    expect(screen.getByTestId('integration-status').textContent).toBe('Connected');
+  });
+});
+
+describe('Settings › Integrations: not working', () => {
+  it('shows why, with Try again, Replace key and Disconnect', async () => {
+    mocks.verifyIntegration.mockResolvedValue({ ok: true, link: LINK });
+    await renderPage(FAILED);
+    expect(screen.getByTestId('integration-status').textContent).toBe('Not working');
+    expect(screen.getByTestId('integration-problem').textContent).toContain('MagickVoice did not accept this key.');
+    expect(screen.queryByTestId('integration-recheck')).toBeNull();
+    expect(screen.getByTestId('integration-replace')).toBeTruthy();
+    expect(screen.getByTestId('integration-disconnect')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('integration-try-again'));
+    });
+    expect(mocks.verifyIntegration).toHaveBeenCalled();
+    expect(screen.getByTestId('integration-status').textContent).toBe('Connected');
+  });
+});
+
+describe('Settings › Integrations: who and failures', () => {
+  it.each(['operator', 'viewer', 'agent'])('a %s is told only account admins connect, and nothing is read', async (role) => {
+    mocks.role = role;
+    await renderPage(LINK);
+    expect(document.body.textContent).toContain('Only account admins can connect integrations.');
+    expect(mocks.getIntegrationLink).not.toHaveBeenCalled();
+  });
+
+  it('a failed read offers to try again', async () => {
+    mocks.getIntegrationLink.mockRejectedValue(new Error('Network down'));
+    render(<MemoryRouter><IntegrationsSettingsPage /></MemoryRouter>);
+    await act(async () => {});
+    expect(document.body.textContent).toContain('Network down');
+    mocks.getIntegrationLink.mockResolvedValue({ link: null });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /try again|retry/i }));
+    });
+    expect(screen.getByTestId('integration-status').textContent).toBe('Not connected');
+  });
+});

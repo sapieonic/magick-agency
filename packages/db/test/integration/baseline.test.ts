@@ -89,6 +89,8 @@ const EXPECTED_TABLES = [
   'agency_campaign_templates', 'agency_campaign_template_versions',
   // the account's call settings (0071, docs/call-log.md §5)
   'agency_call_settings',
+  // an account's link to MagickVoice (0078, docs/integrations.md §2)
+  'agency_integration_links',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [

@@ -169,7 +169,7 @@ describe('super-admin feature-flags routes', () => {
         'agency_console_alaw8', 'agency_contact_assignment_enabled', 'agency_reports_enabled', 'agency_inbound_enabled',
         'agency_inbound_ring_enabled', 'agency_live_listen_enabled', 'agency_live_listen_unrecorded',
         'agency_floor_assist_enabled', 'agency_compare_enabled', 'agency_team_performance_enabled',
-        'agency_campaign_templates_enabled',
+        'agency_campaign_templates_enabled', 'agency_automations_enabled',
       ]);
     });
 

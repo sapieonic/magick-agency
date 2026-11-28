@@ -864,6 +864,29 @@ read once per question.
 
 To turn it off: Off for the tenant or account. Nothing is stored; the tab and its route go.
 
+## Enabling automations and the MagickVoice link for a tenant
+
+`agency_automations_enabled` (off by default; global, tenant, account; client-exposed; MV19) gates
+Settings › Integrations, every `/proxy/agency/integrations/*` route (`403 feature_disabled` while
+off) and the automations built on the link ([`integrations.md`](integrations.md)). An ordinary flag:
+no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (dev and staging).
+
+1. **The keyring.** Keys are sealed with `TELEPHONY_CREDENTIAL_KEYS`: without it Connect answers
+   `503 integration_store_unavailable`. Rotating the keyring follows the carrier credentials'
+   steps; a link whose master key left the keyring re-checks as `key_unreadable` and needs Replace key.
+2. **The API.** `AGENCY_MAGICKVOICE_BASE_URL` (default `https://api.magickvoice.com`) must be
+   reachable from the server; `AGENCY_MAGICKVOICE_TRANSPORT` stays `fetch` (`fake` is for tests and
+   the e2e stack only and checks nothing).
+3. **Turn it on.** Super-admin console → the tenant → Feature flags → `agency_automations_enabled` →
+   On, at tenant or account scope.
+4. **Check it.** An account admin opens Settings › Integrations, pastes a MagickVoice integration
+   key and presses Connect: the page shows the MagickVoice account, the integration and the key's
+   prefix, and the Audit Log shows `agency_integration.connected`. Re-check shows the time it was
+   last checked.
+
+To turn it off: Off for the tenant or account. The links stay as they are (their keys sealed);
+Disconnect erases a key.
+
 ## Enabling campaign templates for a tenant
 
 `agency_campaign_templates_enabled` (off by default; global, tenant; client-exposed; CT17) gates

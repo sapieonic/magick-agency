@@ -12,40 +12,22 @@
  * spelt exactly as the SDK spells them, so the swap changes no caller.
  */
 
-/** The v1 API's closed list of error codes (the `error.code` of its envelope). */
-export const MAGICKVOICE_API_ERROR_CODES = [
-  'invalid_request',
-  'unauthenticated',
-  'insufficient_credits',
-  'permission_denied',
-  'capability_disabled',
-  'not_found',
-  'conflict',
-  'idempotency_key_reused',
-  'validation_failed',
-  'rate_limited',
-  'internal_error',
-  'service_unavailable',
-] as const;
+import type { MagickVoiceErrorCode } from '@magick-agency/contracts/api/agency/integrations';
 
-/** Codes the client itself produces: no response, too slow, or a body that is not v1's. */
-export const MAGICKVOICE_CLIENT_ERROR_CODES = [
-  'connection_error',
-  'timeout',
-  'unexpected_response',
-] as const;
-
-export type MagickVoiceApiErrorCode = (typeof MAGICKVOICE_API_ERROR_CODES)[number];
-export type MagickVoiceClientErrorCode = (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number];
-export type MagickVoiceErrorCode = MagickVoiceApiErrorCode | MagickVoiceClientErrorCode;
-
-export const MAGICKVOICE_SCOPES = [
-  'messaging.send',
-  'messaging.read',
-  'automations.trigger',
-  'events.read',
-] as const;
-export type MagickVoiceScope = (typeof MAGICKVOICE_SCOPES)[number];
+/*
+ * The v1 API's closed list of error codes, the client's three, and the scopes are the wire
+ * contract's (`packages/contracts/src/api/agency/integrations.ts`), so the console's link page
+ * and this port read one list. Re-exported here under the same names.
+ */
+export {
+  MAGICKVOICE_API_ERROR_CODES,
+  MAGICKVOICE_CLIENT_ERROR_CODES,
+  MAGICKVOICE_SCOPES,
+  type MagickVoiceApiErrorCode,
+  type MagickVoiceClientErrorCode,
+  type MagickVoiceErrorCode,
+  type MagickVoiceScope,
+} from '@magick-agency/contracts/api/agency/integrations';
 
 /** What `GET /integrations/v1/me` says about a key. */
 export interface IntegrationIdentity {

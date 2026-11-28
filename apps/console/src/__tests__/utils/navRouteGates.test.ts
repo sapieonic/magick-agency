@@ -46,6 +46,8 @@ const FLAGS = [
 ] as const;
 /** Swept apart from {@link FLAGS}, both ways only where it can change an offer (`teamFlagFor`). */
 const TEAM_FLAG = 'agency_team_performance_enabled';
+/** Swept apart from {@link FLAGS}, both ways only where it can change an offer (`automationsFlagFor`). */
+const AUTOMATIONS_FLAG = 'agency_automations_enabled';
 const CAPABILITIES = ['agency', 'agency.analytics'] as const;
 const ROLES: (Role | undefined)[] = ['tenant_owner', 'tenant_admin', 'account_admin', 'operator', 'viewer', 'agent', undefined];
 
@@ -88,13 +90,22 @@ function teamFlagFor(role: Role | undefined, flags: readonly string[], caps: rea
   return reachable ? [true, false] : [true];
 }
 
+/**
+ * The automations flag's values a reader is swept with: both only where its one gate, Settings ›
+ * Integrations (an account admin's, with the agency capability), can pass; elsewhere it is held
+ * on, so a reader with every flag still has it.
+ */
+function automationsFlagFor(role: Role | undefined, caps: readonly string[]): boolean[] {
+  return hasPermission(role, 'agency.integrations.manage') && caps.includes('agency') ? [true, false] : [true];
+}
+
 const READERS: Reader[] = ROLES.flatMap((role) =>
   subsets(FLAGS).flatMap((swept) =>
     subsets(CAPABILITIES).flatMap((caps) =>
-      // The Team performance flag is read by one gate only: varied only where it can pass, so the
-      // sweep does not do every other reader's work twice.
-      teamFlagFor(role, swept, caps).flatMap((team) => {
-        const flags = team ? [...swept, TEAM_FLAG] : swept;
+      // The Team performance and automations flags are each read by one gate only: varied only
+      // where it can pass, so the sweep does not do every other reader's work twice.
+      teamFlagFor(role, swept, caps).flatMap((team) => automationsFlagFor(role, caps).flatMap((automations) => {
+        const flags = [...swept, ...(team ? [TEAM_FLAG] : []), ...(automations ? [AUTOMATIONS_FLAG] : [])];
         return [true, false].flatMap((missed) =>
           // Whether the seat is organisation-wide matters only from tenant admin up, and only to the
           // organisation's campaign templates (CT3), the one gate that reads it: varied only there,
@@ -103,7 +114,7 @@ const READERS: Reader[] = ROLES.flatMap((role) =>
             role, flags: new Set(flags), caps: new Set(caps), missed, organisationWide,
           })),
         );
-      }),
+      })),
     ),
   ),
 );
@@ -159,6 +170,8 @@ const ROUTES: RouteRule[] = [
   [/^\/settings\/inbound$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_inbound_enabled') && can(r, 'agency.inbound.write')],
   // Read-only, so shown whether listening is on or off (it says which).
   [/^\/settings\/listening$/, (r) => keptInShell(r) && r.caps.has('agency') && can(r, 'agency.supervise')],
+  // `IntegrationsSettingsPage` checks `agency.integrations.manage` under `agency_automations_enabled` (MV13, MV19).
+  [/^\/settings\/integrations$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_automations_enabled') && can(r, 'agency.integrations.manage')],
   // The pages check `agency.campaign_templates.manage`; the organisation's, an organisation-wide seat of tenant admin or above.
   [/^\/settings\/campaign-templates$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_campaign_templates_enabled') && can(r, 'agency.campaign_templates.manage')],
   [/^\/settings\/organisation-campaign-templates$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_campaign_templates_enabled')
@@ -293,7 +306,7 @@ describe('every offer passes the gate of the route it opens', () => {
   });
 
   it('offers the dialler to whoever takes calls but does not supervise', () => {
-    const everything = (role: Role) => READERS.find((r) => r.role === role && r.missed && r.flags.size === FLAGS.length + 1 && r.caps.size === CAPABILITIES.length)!;
+    const everything = (role: Role) => READERS.find((r) => r.role === role && r.missed && r.flags.size === FLAGS.length + 2 && r.caps.size === CAPABILITIES.length)!;
     for (const role of ['viewer', 'operator', 'agent'] as const) {
       expect(offers(everything(role)).map((o) => o.to), role).toContain('/dialer');
     }
@@ -303,7 +316,7 @@ describe('every offer passes the gate of the route it opens', () => {
   });
 
   it('covers every route search and the sidebar can offer', () => {
-    const all = READERS.filter((r) => r.role === 'tenant_owner' && r.missed && r.organisationWide && r.flags.size === FLAGS.length + 1 && r.caps.size === CAPABILITIES.length);
+    const all = READERS.filter((r) => r.role === 'tenant_owner' && r.missed && r.organisationWide && r.flags.size === FLAGS.length + 2 && r.caps.size === CAPABILITIES.length);
     const targets = new Set(all.flatMap((r) => offers(r).map((o) => o.to.split('#')[0])));
     for (const path of [
       '/agency/home', '/agency/callbacks', '/agency/campaigns', '/agency/campaigns/new', '/agency/campaigns/archived', '/agency/calls', '/agency/inbound/missed',
@@ -311,7 +324,7 @@ describe('every offer passes the gate of the route it opens', () => {
       '/agency/campaigns/c-1/attempts', '/agency/campaigns/c-1/activity', '/agency/campaigns/c-1/attempts?type=soft_phone',
       '/agency/campaigns/c-1/settings', '/agency/live', '/agency/listening-history', '/agency/campaigns/c-1/calls/live', '/settings', '/settings/profile', '/settings/softphone', '/settings/inbound',
       '/settings/call-summaries', '/settings/listening', '/settings/team', '/settings/accounts',
-      '/settings/campaign-templates', '/settings/organisation-campaign-templates',
+      '/settings/campaign-templates', '/settings/organisation-campaign-templates', '/settings/integrations',
     ]) {
       expect(targets, path).toContain(path);
     }
@@ -340,6 +353,7 @@ describe('every offer passes the gate of the route it opens', () => {
       '/agency/home', '/agency/callbacks', '/agency/calls', '/agency/listening-history', '/agency/live', '/agency/inbound/missed',
       '/agency/inbound/summary', '/agency/team-performance', '/agency/analytics', '/agency/compare', '/agency/reports', '/agency/dnc', '/agency/customers',
       '/agency/campaigns/c-1/manual-calls', '/agency/softphone', '/dialer', '/settings/calls', '/settings/listening',
+      '/settings/integrations',
     ]) {
       expect(isDeclared(path, declared), path).toBe(true);
     }

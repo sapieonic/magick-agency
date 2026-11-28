@@ -406,3 +406,17 @@ export type {
   PinnedCallerIdRemoval,
   ServiceCampaignPinnedCallerIds,
 } from './agency/service-pinned-caller-ids.repository.js';
+export {
+  AgencyIntegrationLinkRepository,
+  agencyIntegrationLinkRepository,
+} from './agency/integration-link.repository.js';
+export type {
+  AgencyIntegrationLinkRecord,
+  IntegrationLinkCheck,
+  IntegrationLinkIdentityColumns,
+  IntegrationLinkInsert,
+  IntegrationLinkInsertResult,
+  IntegrationLinkScope,
+  IntegrationLinkWriteResult,
+  SealedKeyColumns,
+} from './agency/integration-link.repository.js';

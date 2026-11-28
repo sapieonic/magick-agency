@@ -31,6 +31,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY = [
   { value: 'agency_manual_call', label: 'Soft-phone call' },
   { value: 'agency_softphone_settings', label: 'Soft-phone settings' },
   { value: 'agency_call_settings', label: 'Call settings' },
+  // An account's link to MagickVoice (docs/integrations.md §2).
+  { value: 'agency_integration_link', label: 'MagickVoice link' },
   { value: 'customer_history', label: 'Customer history search' },
   { value: 'agency_report', label: 'Report' },
   { value: 'agency_report_subscription', label: 'Scheduled report' },

@@ -2977,6 +2977,27 @@ follow-up (`team-performance.md` §4, §7). Every TP ruling is decided
 review on 2026-11-28, for Manas to confirm. Turning it on and what to watch:
 [`operations.md`](operations.md), "Team performance".
 
+### Integrations: the MagickVoice link 2026-11-28 (MV1–MV19, [`integrations.md`](integrations.md))
+
+B17 amended by Manas (2026-11-28): MagickVoice may be named as an integration and a dependency; the
+four brand guards mask exactly its forms and still refuse every other spelling, host and link. An
+account admin links the account to MagickVoice with an integration key: checked for shape, checked
+with MagickVoice's `GET /integrations/v1/me`, sealed with the credential sealer, one live link per
+account. Built on the contracts, the database, the server and the console behind
+`agency_automations_enabled` (off by default; global, tenant, account); the test counts are in the PR.
+
+| Part | What |
+|---|---|
+| Wire | `api/agency/integrations.ts` (the link, the key's shape, the v1 codes and scopes), the link codes in `errors.ts` §11, `agency.integrations.manage` (account admin), the flag |
+| Database | 0078 `agency_integration_links` |
+| Server | `/proxy/agency/integrations/magickvoice` (get, connect, verify, rotate, disconnect), the service and repository, the transport port with the fetch transport (the one file that calls MagickVoice) and the fake (tests, e2e); config `agency.magickvoice.*`; audit `agency_integration.*` |
+| Console | Settings › Integrations ("This account"), its search entry |
+
+Not built: sending to MagickVoice (the fetch transport's `send` refuses; the automations' outbox sends
+through the fake, MV20 onwards). Not verified: no call to a real MagickVoice account yet; the
+`dart test` of `agency_wire` ran outside the Flutter workspace (the platform fixture gains one flag
+key). The MV rulings are this build's, for Manas to confirm.
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon

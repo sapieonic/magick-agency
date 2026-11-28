@@ -2084,6 +2084,30 @@ lost. **Tests**: `test/integration/db/credential-concurrency-cap-migration.test.
 both ways, the lock timeout, down then up), `repositories/telephony-credential.repository.test.ts` (create,
 set, clear, the revoked refusal, the read) and the down → up inventory suite.
 
+### 0078 — `migrations/0078_integration_links.sql`
+
+An account's link to MagickVoice (docs/integrations.md §2, MV4–MV12). **`agency_integration_links`**: one
+row per link an account admin made; `tenant_id` (FK `tenants` ON DELETE CASCADE), `account_id` (no FK,
+the request's context account), `provider` (`magickvoice` only, `ck_agency_integration_links_provider`),
+`status` (`connected`, `failed`, `disconnected`, `ck_agency_integration_links_status`), MagickVoice's ids
+and names for the integration, account, tenant and key as `GET /integrations/v1/me` returned them
+(`external_*`, TEXT), `key_prefix` (the only part of the key ever shown), `key_version` (1, then one more
+per Replace key, `ck_agency_integration_links_key_version`), the key sealed by the server's credential
+sealer (`key_ciphertext`, `key_wrapped_dek`, `key_kek_id`; bound to tenant, row id, provider and version),
+`scopes` (JSONB array) and `capabilities` (JSONB object) at the last successful check
+(`ck_agency_integration_links_scopes` / `_capabilities`), `last_verified_at`, `last_checked_at`,
+`last_error_code`, the actors (`created_by`, `updated_by`, `disconnected_by`; no FK) and `disconnected_at`.
+**`ck_agency_integration_links_sealed`**: all three sealed parts while live, none once disconnected
+(Disconnect erases the key). **`ck_agency_integration_links_disconnected`**: `disconnected_at` set exactly
+when disconnected, `disconnected_by` only with it. **`uq_agency_integration_links_live`** (tenant_id,
+account_id, provider) WHERE status <> 'disconnected': one live link per account and provider, and the
+index the live link's reads and writes use. `updated_at` has no trigger (the repository sets it). A new,
+empty table under `SET LOCAL lock_timeout = '10s'` (its tenant FK locks `tenants`). **Down** drops the
+table: every link and sealed key is lost. **Tests**: `test/integration/db/integration-links-migration.test.ts`
+(columns, every CHECK both ways, the unique index and its plan, the tenant cascade, the lock timeout, down
+then up), the server's `test/integration/agency/integration-link-repository.test.ts` and the down → up
+inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
