@@ -37,12 +37,12 @@ describe('the MagickVoice link client', () => {
     mocks.fetch.mockResolvedValue(respond(201, { link: null }));
     await connectIntegration(KEY, 't-1', 'a-1');
     expect(lastRequest()).toMatchObject({ method: 'POST', body: { api_key: KEY } });
-    expect(lastRequest().url).toMatch(/\/proxy\/agency\/integrations\/magickvoice$/);
+    expect(lastRequest().url.endsWith('/proxy/agency/integrations/magickvoice')).toBe(true);
     await rotateIntegrationKey(KEY, 't-1', 'a-1');
-    expect(lastRequest().url).toMatch(/\/magickvoice\/rotate$/);
+    expect(lastRequest().url.endsWith('/proxy/agency/integrations/magickvoice/rotate')).toBe(true);
     await verifyIntegration('t-1', 'a-1');
     expect(lastRequest()).toMatchObject({ method: 'POST', body: undefined });
-    expect(lastRequest().url).toMatch(/\/magickvoice\/verify$/);
+    expect(lastRequest().url.endsWith('/proxy/agency/integrations/magickvoice/verify')).toBe(true);
   });
 
   it('keeps the server’s words for the link’s own refusals', async () => {
