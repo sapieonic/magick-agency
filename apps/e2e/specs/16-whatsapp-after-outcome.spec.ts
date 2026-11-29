@@ -10,11 +10,15 @@
  * the Do Not Call list, and the customer's calling hours closed (a wait, not a skip). None of
  * them sends anything.
  *
- * The rule is seeded through the campaign API (its settings PATCH) in a step of its own
- * (`addRule`): the console's rule editor can take that step's place once it ships.
+ * In the first test a supervisor (the world's account admin) adds the rule in the console's rule
+ * editor, campaign Settings › Purpose & buttons › "Then send WhatsApp" (MV85–MV94): the number and
+ * the template picked from what the server read from MagickVoice (the browser never calls it,
+ * MV94), each parameter mapped, saved. The three safety-check tests seed the rule through the
+ * campaign's settings PATCH (`addRuleThroughApi`): they are about the skips, not the editor.
  */
 import { randomBytes } from 'node:crypto';
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
+import { urls } from '../src/env.js';
 import { test, expect, scoped, signIn } from '../src/fixtures/test.js';
 import { DEFAULT_OUTCOMES, phoneWithPersona, type ConsoleApi } from '../src/fixtures/console-api.js';
 import { sim } from '../src/fixtures/sim-client.js';
@@ -26,6 +30,7 @@ const TEMPLATE = 'payment_followup';
 const OUTCOMES = [...DEFAULT_OUTCOMES, { code: 'interested', label: 'Interested' }];
 const OFFER = '10% off this week';
 const ZONE = 'Asia/Kolkata';
+const RULE_NAME = 'Thank interested customers';
 
 interface RunRow {
   id: string;
@@ -62,11 +67,11 @@ async function linkAccount(api: ConsoleApi): Promise<string> {
   return key;
 }
 
-/** The rule, as the rule editor will write it: on Interested, the template with a variable for each kind of source. */
+/** The rule, as the rule editor writes it: on Interested, the template with a variable for each kind of source. */
 function followUpRule(codes: string[]) {
   return {
     id: 'thank-interested',
-    name: 'Thank interested customers',
+    name: RULE_NAME,
     enabled: true,
     call_types: ['campaign'],
     trigger: { kind: 'call.dispositioned', codes },
@@ -86,24 +91,82 @@ function followUpRule(codes: string[]) {
   };
 }
 
-/** A supervisor adds the rule to the campaign's settings. The rule editor replaces this step later. */
-async function addRule(api: ConsoleApi, campaignId: string, codes: string[]): Promise<void> {
-  await test.step('a supervisor adds the WhatsApp rule to the campaign', async () => {
-    await api.req('PATCH', `/proxy/agency/campaigns/${campaignId}`, { automation_rules: [followUpRule(codes)] });
+/** The safety checks' rule, seeded through the campaign's settings PATCH: those tests are about the skips. */
+const addRuleThroughApi = (api: ConsoleApi, codes: string[]) => async (campaignId: string): Promise<void> => {
+  await api.req('PATCH', `/proxy/agency/campaigns/${campaignId}`, { automation_rules: [followUpRule(codes)] });
+};
+
+/**
+ * A supervisor adds the rule in campaign Settings › Purpose & buttons: "Then send WhatsApp" on the
+ * Interested button, the number and the template picked, each of the template's parameters mapped
+ * (a roster column, the agent's name, the outcome, a fixed text, when the call ended), named, saved.
+ * The pickers list what the server read from MagickVoice (`GET /proxy/agency/integrations/
+ * magickvoice/connections`, `…/templates`, which the simulator saw under the key); the browser
+ * never calls the simulator's MagickVoice API itself (MV94).
+ */
+async function addRuleInEditor(page: Page, world: World, campaignId: string, key: string): Promise<void> {
+  await test.step('a supervisor adds the WhatsApp rule in campaign Settings › Purpose & buttons', async () => {
+    const straightToSim: string[] = [];
+    const watch = (request: Request) => {
+      const url = request.url();
+      if (url.startsWith(urls.sim) || url.includes('/integrations/v1/') || url.includes('/mv/')) straightToSim.push(url);
+    };
+    page.on('request', watch);
+
+    await page.goto(scoped(world, `/agency/campaigns/${campaignId}/settings`));
+    await page.getByRole('tab', { name: /^Purpose & buttons/ }).click();
+    await page.getByRole('button', { name: 'Edit Interested', exact: true }).click();
+
+    const read = (what: 'connections' | 'templates') => page.waitForResponse((res) =>
+      new URL(res.url()).pathname.endsWith(`/proxy/agency/integrations/magickvoice/${what}`) && res.request().method() === 'GET');
+    const reads = Promise.all([read('connections'), read('templates')]);
+    await page.getByRole('button', { name: 'Then send WhatsApp after Interested', exact: true }).click();
+    for (const res of await reads) expect(res.status(), res.url()).toBe(200);
+
+    const editor = page.getByRole('group', { name: 'WhatsApp message after Interested', exact: true });
+    await expect(editor).toBeVisible();
+    await editor.getByLabel('Name in the Automations log').fill(RULE_NAME);
+    // Both pickers wait for their options: what the server read from MagickVoice.
+    await editor.getByLabel('WhatsApp number to send from').selectOption({
+      label: `${SIM_DEFAULT_CONNECTION.name} · ${SIM_DEFAULT_CONNECTION.phone_number}`,
+    });
+    await editor.getByLabel('Template', { exact: true }).selectOption({ label: `${TEMPLATE} (English)` });
+
+    // One row per parameter, labelled as MagickVoice labels it.
+    const part = (variable: string) => editor.getByLabel(`Body {{${variable}}}`, { exact: true });
+    await part('customer_city').selectOption({ label: 'A column of the customer’s roster row' });
+    await editor.getByLabel('Column for Body {{customer_city}}', { exact: true }).selectOption({ label: 'city' });
+    await part('agent_name').selectOption({ label: 'Agent’s name' });
+    await part('outcome').selectOption({ label: 'Outcome' });
+    await part('offer').selectOption({ label: 'Fixed text' });
+    await editor.getByLabel('Text for Body {{offer}}', { exact: true }).fill(OFFER);
+    await part('called_at').selectOption({ label: 'When the call ended' });
+
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(page.getByText('Campaign settings saved.')).toBeVisible({ timeout: 15_000 });
+    page.off('request', watch);
+
+    // The pickers' lists came from the server, which read them from MagickVoice under the key.
+    expect(straightToSim).toEqual([]);
+    const prefix = key.slice(0, 15);
+    const asked = (await sim.integrationRequests()).filter((r) => r.keyPrefix === prefix && r.method === 'GET');
+    for (const path of ['/integrations/v1/connections', '/integrations/v1/templates']) {
+      expect(asked.some((r) => r.path.startsWith(path) && r.status === 200), path).toBe(true);
+    }
   });
 }
 
-/** A campaign with the rule, started, and the agent on the call with its one customer, ending it. */
+/** A campaign with the rule (added by `addRule`), started, and the agent on the call with its one customer, ending it. */
 async function callToWrapUp(
   page: Page,
   world: World,
   api: ConsoleApi,
   name: string,
   contact: { name: string; phone: string; city: string },
-  codes: string[],
+  addRule: (campaignId: string) => Promise<void>,
 ): Promise<{ id: string; station: Station }> {
   const campaign = await api.createCampaign(world, { name, contacts: [contact], agents: [world.agents[0]], outcomes: OUTCOMES, start: false });
-  await addRule(api, campaign.id, codes);
+  await addRule(campaign.id);
   await api.req('POST', `/proxy/agency/campaigns/${campaign.id}/start`);
 
   const station = new Station(page);
@@ -130,6 +193,14 @@ async function expectRunInLog(page: Page, world: World, campaignId: string, stat
   for (const t of texts) await expect(rows.first()).toContainText(t);
 }
 
+/** "20 Nov, 3:00 PM" for `at` in `zone`: the run log's times (the console's `formatCheckedAt`). */
+function houseTime(at: Date, zone: string): string {
+  const day = new Intl.DateTimeFormat('en-IN', { timeZone: zone, day: 'numeric', month: 'short' }).format(at);
+  const clock = new Intl.DateTimeFormat('en-IN', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(at)
+    .replace(/\b([ap])\.?m\b\.?/gi, (_m, letter: string) => `${letter.toUpperCase()}M`);
+  return `${day}, ${clock}`;
+}
+
 /** "29 Nov" for now in `zone`: the house style's day (MV64). */
 const todayIn = (zone: string) =>
   new Intl.DateTimeFormat('en-GB', { timeZone: zone, day: 'numeric', month: 'short' }).format(new Date());
@@ -139,8 +210,14 @@ test('an agent\'s outcome sends the WhatsApp template, and the run log follows i
   test.setTimeout(300_000);
   const phone = phoneWithPersona('01');
   const key = await linkAccount(supervisorApi);
+  const sup = await newUserPage(world.supervisor);
   const { id: campaignId, station } = await callToWrapUp(page, world, supervisorApi, 'WhatsApp follow-up',
-    { name: 'Anil Kumar', phone, city: 'Pune' }, ['interested']);
+    { name: 'Anil Kumar', phone, city: 'Pune' }, (id) => addRuleInEditor(sup, world, id, key));
+  // The editor wrote the model's rule: one outcome, the number, the template and every part mapped.
+  const { automation_rules: saved } = await supervisorApi.req<{ automation_rules: unknown[] }>('GET', `/proxy/agency/campaigns/${campaignId}`);
+  const { id: _id, ...expected } = followUpRule(['interested']);
+  void _id;
+  expect(saved).toEqual([{ ...expected, id: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
   await station.fileOutcome('Interested', 'break');
 
   // MagickVoice received one send, with the values rendered in house style and the run's key.
@@ -171,8 +248,7 @@ test('an agent\'s outcome sends the WhatsApp template, and the run log follows i
   expect(send!.idempotencyKey).toBe(`run_${runs[0]!.id}`);
 
   // The supervisor sees it Sent on the campaign's Automations tab.
-  const sup = await newUserPage(world.supervisor);
-  await expectRunInLog(sup, world, campaignId, 'Sent', ['Thank interested customers', 'Anil Kumar', `WhatsApp: ${TEMPLATE} (en)`]);
+  await expectRunInLog(sup, world, campaignId, 'Sent', [RULE_NAME, 'Anil Kumar', `WhatsApp: ${TEMPLATE} (en)`]);
 
   // WhatsApp delivers it; the status check reads that and the log says Delivered.
   await sim.setIntegrationMessageStatus(send!.messageId!, 'delivered');
@@ -187,7 +263,7 @@ test('an agent\'s outcome sends the WhatsApp template, and the run log follows i
 test('an outcome set to suppress the customer is skipped, and nothing is sent', async ({ page, world, supervisorApi, newUserPage }) => {
   const key = await linkAccount(supervisorApi);
   const { id: campaignId, station } = await callToWrapUp(page, world, supervisorApi, 'WhatsApp suppressed',
-    { name: 'Bina Rao', phone: phoneWithPersona('01'), city: 'Nagpur' }, ['do_not_call']);
+    { name: 'Bina Rao', phone: phoneWithPersona('01'), city: 'Nagpur' }, addRuleThroughApi(supervisorApi, ['do_not_call']));
   await station.fileOutcome('Do not call', 'break', { confirm: 'Yes, stop calls' });
 
   const sup = await newUserPage(world.supervisor);
@@ -200,7 +276,7 @@ test('a number put on the Do Not Call list during the call is skipped, and nothi
   const key = await linkAccount(supervisorApi);
   const phone = phoneWithPersona('01');
   const { id: campaignId, station } = await callToWrapUp(page, world, supervisorApi, 'WhatsApp DNC',
-    { name: 'Chetan Shah', phone, city: 'Surat' }, ['interested']);
+    { name: 'Chetan Shah', phone, city: 'Surat' }, addRuleThroughApi(supervisorApi, ['interested']));
   // The customer asked not to be contacted; a supervisor lists the number while the agent wraps up.
   await supervisorApi.req('POST', '/dnc', { phone_numbers: [`+91${phone}`], scope: 'account', account_id: world.accountId });
   await station.fileOutcome('Interested', 'break');
@@ -214,7 +290,7 @@ test('a number put on the Do Not Call list during the call is skipped, and nothi
 test('a message due outside the customer\'s calling hours waits for them to open, and is not sent', async ({ page, world, supervisorApi, newUserPage }) => {
   const key = await linkAccount(supervisorApi);
   const { id: campaignId, station } = await callToWrapUp(page, world, supervisorApi, 'WhatsApp quiet hours',
-    { name: 'Deepa Nair', phone: phoneWithPersona('01'), city: 'Kochi' }, ['interested']);
+    { name: 'Deepa Nair', phone: phoneWithPersona('01'), city: 'Kochi' }, addRuleThroughApi(supervisorApi, ['interested']));
   // The calling days close while the agent wraps up: today and tomorrow (ISO 1 Mon … 7 Sun, in
   // the campaign's zone) are taken out, so the next opening is the day after tomorrow at 00:00.
   const isoToday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -226,12 +302,16 @@ test('a message due outside the customer\'s calling hours waits for them to open
   await station.fileOutcome('Interested', 'break');
 
   const sup = await newUserPage(world.supervisor);
-  await expectRunInLog(sup, world, campaignId, 'Waiting', ['Deepa Nair', "Waiting for the customer's calling hours to open."]);
+  await expectRunInLog(sup, world, campaignId, 'Waiting', ['Deepa Nair', "Waiting for the customer's calling hours to open. It will be tried again at "]);
   const [run] = await runsOf(supervisorApi, campaignId);
   expect(run).toMatchObject({ status: 'pending', reason: 'outside_calling_hours', tries: 0 });
   // Due at the next opening: 00:00 in Kolkata (18:30 UTC), more than a day away.
   const due = new Date(run!.next_attempt_at);
   expect(due.getTime() - Date.now()).toBeGreaterThan(24 * 3600 * 1000);
   expect(due.toISOString().slice(11, 16)).toBe('18:30');
+  // The line says that time, in house style on the viewer's clock, as the log's other times.
+  const viewerZone = await sup.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await expect(sup.getByTestId('automation-run-row').first())
+    .toContainText(`Waiting for the customer's calling hours to open. It will be tried again at ${houseTime(due, viewerZone)}.`);
   expect(await sim.integrationSends(key.slice(0, 15))).toEqual([]);
 });
