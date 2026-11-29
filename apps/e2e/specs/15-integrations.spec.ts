@@ -7,7 +7,6 @@
 import { randomBytes } from 'node:crypto';
 import { test, expect, scoped, signIn } from '../src/fixtures/test.js';
 import { sim } from '../src/fixtures/sim-client.js';
-import { SIM_CAPABILITIES } from '../src/sim/integrations.js';
 
 const newKey = () => `mvk_live_${randomBytes(20).toString('hex')}`;
 
@@ -17,7 +16,8 @@ test('an account admin connects MagickVoice with a key and sees it connected', a
     integration: { id: 'int_e2e', name: 'Agency link' },
     account: { id: 'acc_e2e', name: 'Collections North' },
     scopes: ['messaging.send', 'automations.trigger'],
-    capabilities: { ...SIM_CAPABILITIES, automations: false },
+    // The rest of MagickVoice's catalogue as the simulator answers it (`SIM_CAPABILITIES`).
+    capabilities: { automations: false },
   });
 
   await signIn(page, world.supervisor);
