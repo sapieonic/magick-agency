@@ -96,7 +96,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
       claimStatusChecks: vi.fn(async () => runs),
       recordStatusCheck: vi.fn(async (id: string, checks: number, move: ActionRunStatusMove) => { writes.push({ id, checks, move }); return o.written ?? true; }),
     };
-    const retrieveMessage = vi.fn(async () => ({ data: await answer(), requestId: 'req_r' }));
+    const retrieveMessage = vi.fn(async (_key: string, _id: string) => ({ data: await answer(), requestId: 'req_r' }));
     const transport = { me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), sendMessage: vi.fn(), retrieveMessage };
     const check = new ActionRunStatusCheck({
       transport: transport as never, repo, now: () => NOW,

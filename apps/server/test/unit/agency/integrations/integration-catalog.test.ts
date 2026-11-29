@@ -17,11 +17,11 @@ import { FakeIntegrationTransport, fakeTemplate, fakeTransportError } from '../.
 const KEY = `mvk_live_${'ab'.repeat(20)}`;
 const scope = (n = 0) => ({ tenantId: `t${n}`, accountId: 'a' });
 
-function catalog(fake: FakeIntegrationTransport, now = () => 0, ref = { current: 'link_1:1' as string | null }) {
+function catalog(fake: FakeIntegrationTransport, ref = { current: 'link_1:1' as string | null }) {
   return new IntegrationCatalog({
     linkRef: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'ok', keyRef: ref.current }),
     openKey: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'key', apiKey: KEY, keyRef: ref.current }),
-    transport: () => fake, now,
+    transport: () => fake,
   });
 }
 
@@ -48,16 +48,30 @@ describe('IntegrationCatalog', () => {
   });
 
   it('a minute\'s cache: answered from it within the minute, asked again after it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(0);
+      const fake = new FakeIntegrationTransport();
+      const c = catalog(fake);
+      await c.connections(scope());
+      vi.setSystemTime(CATALOG_CACHE_TTL_MS - 1);
+      await c.connections(scope());
+      expect(fake.calls).toHaveLength(1);
+      vi.setSystemTime(CATALOG_CACHE_TTL_MS);
+      await c.connections(scope());
+      expect(fake.calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('one read for callers asking at once (single flight), its answer frozen and shared', async () => {
     const fake = new FakeIntegrationTransport();
-    let t = 0;
-    const c = catalog(fake, () => t);
-    await c.connections(scope());
-    t = CATALOG_CACHE_TTL_MS - 1;
-    await c.connections(scope());
+    const c = catalog(fake);
+    const [a, b] = await Promise.all([c.connections(scope()), c.connections(scope())]);
     expect(fake.calls).toHaveLength(1);
-    t = CATALOG_CACHE_TTL_MS;
-    await c.connections(scope());
-    expect(fake.calls).toHaveLength(2);
+    expect(a.ok && b.ok && a.value === b.value).toBe(true);
+    expect(a.ok && Object.isFrozen(a.value) && Object.isFrozen(a.value.connections)).toBe(true);
   });
 
   it('the cache holds at most its bound, the oldest dropped first; a failure is never kept', async () => {
@@ -96,7 +110,7 @@ describe('IntegrationCatalog', () => {
   it('the cache is the link\'s: a disconnect, a reconnect or a Replace key is never answered from it (MV80)', async () => {
     const fake = new FakeIntegrationTransport();
     const ref = { current: 'link_1:1' as string | null };
-    const c = catalog(fake, () => 0, ref);
+    const c = catalog(fake, ref);
     await c.connections(scope());
     await c.connections(scope());
     expect(fake.calls).toHaveLength(1);

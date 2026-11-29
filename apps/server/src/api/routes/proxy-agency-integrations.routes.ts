@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
 import { z } from 'zod';
+import { forwardAllowedQuery, unknownQueryParamsError } from '../../agency/agency-spine.js';
 import {
   AGENCY_INTEGRATION_ERROR_STATUS,
   AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS,
@@ -94,10 +95,10 @@ const flagFreeGuards = { preHandler: [requirePermission('agency.integrations.man
  */
 const editorGuards = { preHandler: [requirePermission('agency.campaigns.write'), accountAndFlag] };
 
-/** `?language=`: a WhatsApp language code (`en`, `en_US`, `hi`); no other key. */
+/** `?language=`: a WhatsApp language code (`en`, `en_US`, `hi`); any other key is refused before it. */
 const templatesQuerySchema = z.object({
   language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, 'must be a language code such as en, en_US or hi').optional(),
-}).strict();
+});
 
 function sendIntegrationRefusal(reply: FastifyReply, refusal: IntegrationRefusal): FastifyReply {
   const status = AGENCY_INTEGRATION_ERROR_STATUS[refusal.code];
@@ -221,10 +222,10 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
   });
 
   app.get(`${path}/templates`, editorGuards, async (request, reply) => {
-    const unknown = Object.keys((request.query ?? {}) as Record<string, unknown>)
-      .filter((k) => !(AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS as readonly string[]).includes(k));
-    if (unknown.length > 0) return sendRefusal(reply, 400, 'unknown_query_params', `Unknown query parameters: ${unknown.join(', ')}`);
-    const parsed = parseOr400(templatesQuerySchema, request.query ?? {}, reply, 'agency');
+    // Unknown keys refused as every proxy route refuses them, then the language's own shape.
+    const forwarded = forwardAllowedQuery(request.query, AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS);
+    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    const parsed = parseOr400(templatesQuerySchema, forwarded.query, reply, 'agency');
     if (!parsed) return reply;
     const result = await getIntegrationCatalog().templates({ tenantId: request.tenantId!, accountId: request.accountId! }, parsed.data.language);
     if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);

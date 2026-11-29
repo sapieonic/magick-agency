@@ -41,7 +41,8 @@ import {
   type IntegrationTemplateParameter,
   type IntegrationTransport,
 } from './integration-transport.js';
-import type { IntegrationRefusal, OpenedIntegrationKey } from './integration-link-service.js';
+import { TtlCache } from '@magick-agency/db/utils/ttl-cache';
+import { transportRefusal, type IntegrationRefusal, type OpenedIntegrationKey } from './integration-link-service.js';
 
 export const CATALOG_PAGE_SIZE = 20;
 export const CATALOG_MAX_PAGES = 10;
@@ -55,7 +56,6 @@ export interface IntegrationCatalogDeps {
   linkRef(actor: { tenantId: string; accountId: string }): Promise<{ kind: 'ok'; keyRef: string } | { kind: 'not_linked' } | { kind: 'link_failed' }>;
   openKey(actor: { tenantId: string; accountId: string }): Promise<OpenedIntegrationKey>;
   transport(): IntegrationTransport;
-  now?: () => number;
 }
 
 type Scope = { tenantId: string; accountId: string };
@@ -100,25 +100,35 @@ export function toWireConnection(c: IntegrationConnection): AgencyIntegrationCon
   return { id: c.id, name: c.name, channel: c.channel, status: c.status, active: c.status === 'active', phone_number: c.phone_number };
 }
 
-/** MagickVoice's refusal in the link routes' codes and words (module note). */
-export function refusalOf(err: unknown): IntegrationRefusal {
-  const code = err instanceof IntegrationTransportError ? err.code : 'unexpected_response';
-  const passing = isRetryableCheckCode(code);
-  return {
-    code: passing ? 'integration_unavailable' : 'integration_key_refused',
-    message: integrationCheckMessage(code),
-    reason: code,
-    retryable: passing,
-  };
+/** MagickVoice's refusal in the link routes' codes and words (module note): the link service's one mapping. */
+export const refusalOf = (err: unknown): IntegrationRefusal => transportRefusal(err);
+
+/** Why a link's key cannot be used for a read, in the link routes' codes. */
+const LINK_REFUSALS: Record<Exclude<OpenedIntegrationKey['kind'], 'key'>, IntegrationRefusal> = {
+  not_linked: NOT_LINKED,
+  link_failed: LINK_FAILED,
+  key_unreadable: KEY_UNREADABLE,
+};
+
+/** A refusal met inside a cached read: thrown so nothing is kept (`TtlCache` never keeps an error). */
+class Refused extends Error {
+  constructor(readonly refusal: IntegrationRefusal) { super(refusal.code); }
+}
+
+/** `value` frozen to the bottom: a cached answer is shared by every caller, so none may change it. */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+  }
+  return value;
 }
 
 export class IntegrationCatalog {
-  private readonly cache = new Map<string, { at: number; value: unknown }>();
-  private readonly now: () => number;
+  /** Single flight: callers asking for one key at once share its one read. */
+  private readonly cache = new TtlCache<unknown>({ ttlMs: CATALOG_CACHE_TTL_MS, maxEntries: CATALOG_CACHE_MAX, name: 'integration-catalog' });
 
-  constructor(private readonly deps: IntegrationCatalogDeps) {
-    this.now = deps.now ?? Date.now;
-  }
+  constructor(private readonly deps: IntegrationCatalogDeps) {}
 
   /** The account's WhatsApp Business numbers. */
   connections(scope: Scope): Promise<CatalogResult<AgencyIntegrationConnectionsResponse>> {
@@ -145,26 +155,20 @@ export class IntegrationCatalog {
 
   private async cached<T>(scope: Scope, what: string, read: (t: IntegrationTransport, apiKey: string) => Promise<T>): Promise<CatalogResult<T>> {
     const ref = await this.deps.linkRef(scope);
-    if (ref.kind === 'not_linked') return { ok: false, refusal: NOT_LINKED };
-    if (ref.kind === 'link_failed') return { ok: false, refusal: LINK_FAILED };
-    const hit = this.cache.get(`${scope.tenantId}:${scope.accountId}:${ref.keyRef}:${what}`);
-    if (hit && this.now() - hit.at < CATALOG_CACHE_TTL_MS) return { ok: true, value: structuredClone(hit.value) as T };
-    const opened = await this.deps.openKey(scope);
-    if (opened.kind === 'not_linked') return { ok: false, refusal: NOT_LINKED };
-    if (opened.kind === 'link_failed') return { ok: false, refusal: LINK_FAILED };
-    if (opened.kind === 'key_unreadable') return { ok: false, refusal: KEY_UNREADABLE };
-    // Kept under the key actually opened: a Replace key between the two reads files it under the new one.
-    const cacheKey = `${scope.tenantId}:${scope.accountId}:${opened.keyRef}:${what}`;
-    let value: T;
+    if (ref.kind !== 'ok') return { ok: false, refusal: LINK_REFUSALS[ref.kind] };
+    // Keyed by the live link and its key version: after a disconnect, a reconnect or a Replace key
+    // the old answer is never served (MV80).
+    const cacheKey = `${scope.tenantId}:${scope.accountId}:${ref.keyRef}:${what}`;
     try {
-      value = await read(this.deps.transport(), opened.apiKey);
+      const value = await this.cache.getOrLoad(cacheKey, async () => {
+        const opened = await this.deps.openKey(scope);
+        if (opened.kind !== 'key') throw new Refused(LINK_REFUSALS[opened.kind]);
+        return deepFreeze(await read(this.deps.transport(), opened.apiKey));
+      });
+      return { ok: true, value: value as T };
     } catch (err) {
-      return { ok: false, refusal: refusalOf(err) };
+      return { ok: false, refusal: err instanceof Refused ? err.refusal : refusalOf(err) };
     }
-    this.cache.delete(cacheKey);
-    this.cache.set(cacheKey, { at: this.now(), value });
-    if (this.cache.size > CATALOG_CACHE_MAX) this.cache.delete(this.cache.keys().next().value!);
-    return { ok: true, value: structuredClone(value) };
   }
 }
 
