@@ -3,7 +3,9 @@ import { screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { act } from '@testing-library/react';
 import { automationVariableCatalogue } from '@magick-agency/domain/automation-rules';
 import {
+  ANALYSIS,
   applied,
+  dropCsv,
   fillBasics,
   goToStep,
   renderPage,
@@ -29,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   getIntegrationLink: vi.fn(),
   getIntegrationConnections: vi.fn(),
   getIntegrationTemplates: vi.fn(),
+  uploadCustomerFile: vi.fn(),
+  analyzeRosterColumns: vi.fn(),
 }));
 vi.mock('../../contexts/FeatureFlagsContext', () => ({
   useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flags.has(flag) }),
@@ -77,8 +81,8 @@ vi.mock('../../hooks/useCampaignStaffing', async (importOriginal) => ({
 }));
 vi.mock('../../api/agencyCampaigns', () => ({
   getIngestLimits: mocks.getIngestLimits,
-  uploadCustomerFile: vi.fn(),
-  analyzeRosterColumns: vi.fn(),
+  uploadCustomerFile: mocks.uploadCustomerFile,
+  analyzeRosterColumns: mocks.analyzeRosterColumns,
   startRosterIngest: vi.fn(),
   getIngestJob: vi.fn(),
   cancelIngestJob: vi.fn(),
@@ -167,6 +171,26 @@ describe('New campaign’s rule editor', () => {
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(sent().automation_rules).toEqual([]);
     expect(mocks.getIntegrationConnections).not.toHaveBeenCalled();
+  });
+
+  it('offers the roster’s kept columns for a customer value: not the phone column', async () => {
+    mocks.uploadCustomerFile.mockResolvedValue({ s3_key: 'k', file_name: 'collections_aug.csv', dedupe_columns: [], file_size_bytes: 10 });
+    mocks.analyzeRosterColumns.mockResolvedValue(ANALYSIS);
+    await renderPage();
+    fillBasics();
+    goToStep('Customers');
+    dropCsv();
+    await waitFor(() => expect(mocks.analyzeRosterColumns).toHaveBeenCalled());
+    await act(async () => {});
+    goToStep('Purpose & buttons');
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId('button-edit-0'));
+    fireEvent.click(screen.getByRole('button', { name: 'Then send WhatsApp after Voicemail' }));
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText('Template'), { target: { value: 'payment_thanks\u0000en' } });
+    fireEvent.change(screen.getByLabelText('Body {{1}}'), { target: { value: 'contact' } });
+    const column = screen.getByLabelText('Column for Body {{1}}') as HTMLSelectElement;
+    expect(Array.from(column.options).map((o) => o.value)).toEqual(['', 'Full Name', 'TZ', 'Internal Score']);
   });
 
   it('sends no rules, and offers none, with the flag off', async () => {

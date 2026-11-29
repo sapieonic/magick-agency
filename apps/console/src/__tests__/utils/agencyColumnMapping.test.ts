@@ -27,6 +27,7 @@ import {
   phoneUniquenessLine,
   MAPPING_BLOCK_COPY,
   MAX_HERO_FIELDS,
+  keptRosterColumns,
 } from '../../utils/agencyColumnMapping';
 import { AGENCY_MAX_DEDUPE_COLUMNS, type AgencyColumnAnalysis, type AgencyColumnStat } from '../../types/agency-campaign';
 
@@ -730,5 +731,13 @@ describe('the pre-ingest validity line', () => {
   it('does not divide by zero on a header-only file', () => {
     const line = phoneValidityLine(analysis({ rows_sampled: 0 }), 'Cust Mobile');
     expect(line).toBe('This file has no data rows to check.');
+  });
+});
+
+describe('keptRosterColumns (MV89: what a rule’s customer value can name)', () => {
+  it('keeps every column but the phone and the ignored ones, in the file’s order', () => {
+    expect(keptRosterColumns(['Mobile', 'Name', 'TZ', 'Score', 'City'], { Mobile: 'phone', TZ: 'timezone', Score: 'ignore', Name: 'hero', City: 'detail' }))
+      .toEqual(['Name', 'TZ', 'City']);
+    expect(keptRosterColumns(['A', 'B'], undefined)).toEqual(['A', 'B']);
   });
 });

@@ -30,7 +30,7 @@ import {
   transitionAgencyCampaign,
   updateAgencyCampaign,
 } from '../../../api/agencyCampaigns';
-import { buildContextDisplay } from '../../../utils/agencyColumnMapping';
+import { buildContextDisplay, keptRosterColumns } from '../../../utils/agencyColumnMapping';
 import { useRosterIngest } from '../../../hooks/useRosterIngest';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import { useCampaignStaffing, staffingFailureMessage, type StaffingApplyResult } from '../../../hooks/useCampaignStaffing';
@@ -530,8 +530,14 @@ export default function CampaignBuilderPage() {
     the daily target's, and each break limit's. Each is shown live on its field by its step.
   */
   const configErrors = useMemo(() => validateConfig(config, { automationRules: rulesShown, automationTemplates: ruleTemplates }), [config, rulesShown, ruleTemplates]);
-  // The roster's columns, once a file is read: what a `contact.*` value is picked from.
-  const rosterColumns = rosterIngest.analysis?.headers ?? null;
+  // The roster's columns the import keeps (not the phone, not the ignored), once a file is read:
+  // what a `contact.*` value is picked from, as Settings offers the imports' `context_columns`.
+  const rosterHeaders = rosterIngest.analysis?.headers ?? null;
+  const rosterRoles = rosterIngest.mapping?.roles;
+  const rosterColumns = useMemo(
+    () => (rosterHeaders ? keptRosterColumns(rosterHeaders, rosterRoles) : null),
+    [rosterHeaders, rosterRoles],
+  );
   const automationEditor = useMemo(() => ({ ...automationGate, columns: rosterColumns }), [automationGate, rosterColumns]);
   const dailyTargetFinding = dailyTargetError(agentScreen.dailyTarget);
   const breakErrors = useMemo(() => breakReasonsErrors(breakReasons), [breakReasons]);

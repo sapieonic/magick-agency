@@ -52,6 +52,15 @@ export const ROLE_LABELS: Record<ColumnRole, string> = {
 /** `column name → role`. Every analysed column has an entry. */
 export type ColumnMapping = Record<string, ColumnRole>;
 
+/**
+ * The columns the import keeps on each contact, as the server's `context_columns` are: every
+ * header but the phone column and the ignored ones. What a WhatsApp rule's `contact.*` value can
+ * name on New campaign (MV89), as campaign Settings offers the imports' `context_columns`.
+ */
+export function keptRosterColumns(headers: readonly string[], roles: ColumnMapping | null | undefined): string[] {
+  return headers.filter((header) => roles?.[header] !== 'phone' && roles?.[header] !== 'ignore');
+}
+
 export interface MappingState {
   roles: ColumnMapping;
   /**
