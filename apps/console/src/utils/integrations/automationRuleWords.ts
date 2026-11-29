@@ -1,16 +1,11 @@
 import { AGENCY_AUTOMATION_NO_DISPOSITION_CODE, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import type { AgencyDispositionEntry } from '../../types/agency-campaign';
 import { OUTCOME_LABELS, joinAnd } from '../agencyCampaignConfigForm';
+import { AUTOMATION_TRIGGER_LABELS } from './automationRunsCopy';
 
 /** The console's words for MV75: a `run_automation` rule is kept, and nothing is sent for it yet. */
 export const RUN_AUTOMATION_NOT_AVAILABLE =
   'Starting a MagickVoice automation is not available yet, so nothing is sent for this rule. It is kept as it is.';
-
-const CAMPAIGN_TRIGGER_WORDS: Readonly<Record<string, string>> = {
-  'campaign.paused': 'When the campaign is paused',
-  'campaign.stopped': 'When the campaign is stopped',
-  'campaign.completed': 'When the campaign is completed',
-};
 
 /**
  * A rule the editor does not edit, in plain words (MV86): when it fires and what it does, and, for
@@ -32,7 +27,7 @@ export function automationRuleWords(
   } else if (t.kind === 'call.unanswered') {
     when = `When a call is not answered (${joinAnd(t.outcomes.map((o) => OUTCOME_LABELS[o] ?? o))})`;
   } else {
-    when = CAMPAIGN_TRIGGER_WORDS[t.kind] ?? t.kind;
+    when = AUTOMATION_TRIGGER_LABELS[t.kind] ?? t.kind;
   }
   const conditions = rule.conditions?.length ?? 0;
   const iff = conditions > 0 ? `, if ${conditions === 1 ? 'its condition holds' : `its ${conditions} conditions hold`}` : '';

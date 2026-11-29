@@ -68,13 +68,16 @@ export function automationRunTone(status: AgencyActionRunStatus): AutomationRunT
   }
 }
 
-/** What made the rule fire. */
+/**
+ * What made the rule fire, one word set for the run log and for a rule the editor does not edit
+ * (`automationRuleWords`, which spells out a call trigger's outcomes itself).
+ */
 export const AUTOMATION_TRIGGER_LABELS: Readonly<Record<AgencyAutomationTriggerKind, string>> = {
   'call.dispositioned': 'After an outcome',
   'call.unanswered': 'After an unanswered call',
-  'campaign.paused': 'When the campaign paused',
-  'campaign.stopped': 'When the campaign stopped',
-  'campaign.completed': 'When the campaign completed',
+  'campaign.paused': 'When the campaign is paused',
+  'campaign.stopped': 'When the campaign is stopped',
+  'campaign.completed': 'When the campaign is completed',
 };
 
 /**

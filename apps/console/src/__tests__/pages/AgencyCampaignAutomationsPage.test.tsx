@@ -106,7 +106,7 @@ describe('the Automations tab', () => {
     expect(waiting.textContent).toContain(`MagickVoice asked us to slow down. It will be tried again at ${formatRunWhen(WAITING.next_attempt_at)}.`);
     expect(within(waiting).queryByTestId('automation-run-detail')).toBeNull();
     expect(campaignRun.textContent).toContain('The campaign');
-    expect(campaignRun.textContent).toContain('When the campaign completed');
+    expect(campaignRun.textContent).toContain('When the campaign is completed');
     expect(campaignRun.textContent).toContain('MagickVoice automation auto_1');
     expect(campaignRun.textContent).toContain('A value the message needs was missing for this customer.');
     expect(within(campaignRun).getByTestId('automation-run-status').textContent).toBe('Skipped');

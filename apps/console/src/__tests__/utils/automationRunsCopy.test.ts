@@ -3,14 +3,17 @@ import {
   AGENCY_ACTION_RUN_REASONS,
   AGENCY_ACTION_RUN_DETAIL_REASONS,
 } from '@magick-agency/contracts/api/agency/automation-runs';
+import { AGENCY_AUTOMATION_TRIGGER_KINDS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
   AUTOMATION_RUN_REASON_WORDS,
   AUTOMATION_RUN_UNKNOWN_FINAL,
   AUTOMATION_RUN_UNKNOWN_RETRYING,
+  AUTOMATION_TRIGGER_LABELS,
   automationRunDetailLine,
   automationRunReasonLine,
   formatRunWhen,
 } from '../../utils/integrations/automationRunsCopy';
+import { automationRuleWords } from '../../utils/integrations/automationRuleWords';
 
 /**
  * A run's reason line (`docs/integrations.md` MV62): always the page's own words for the reason,
@@ -84,5 +87,22 @@ describe('the details line', () => {
 
   it('the reasons that may carry a line are reasons with words', () => {
     for (const reason of AGENCY_ACTION_RUN_DETAIL_REASONS) expect(AUTOMATION_RUN_REASON_WORDS[reason]).toBeTruthy();
+  });
+});
+
+/** One word set for what made a rule fire: the run log's Rule column and a kept rule's words. */
+describe('AUTOMATION_TRIGGER_LABELS', () => {
+  it('has words for every trigger kind', () => {
+    for (const kind of AGENCY_AUTOMATION_TRIGGER_KINDS) expect(AUTOMATION_TRIGGER_LABELS[kind]?.trim()).toBeTruthy();
+  });
+
+  it('is what a kept campaign-trigger rule says too', () => {
+    for (const kind of ['campaign.paused', 'campaign.stopped', 'campaign.completed'] as const) {
+      const rule: AgencyAutomationRule = {
+        id: 'kept', enabled: true, call_types: ['campaign'], trigger: { kind },
+        action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+      };
+      expect(automationRuleWords(rule, []).what.startsWith(`${AUTOMATION_TRIGGER_LABELS[kind]}:`)).toBe(true);
+    }
   });
 });
