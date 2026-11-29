@@ -3034,7 +3034,7 @@ counts are in the PR.
 
 | Part | What |
 |---|---|
-| Data | 0081 the cap's and the pace's indexes on `agency_action_runs` |
+| Data | 0082 the cap's and the pace's indexes on `agency_action_runs` |
 | Server | `outcome-hook.ts`, `gate.ts`, `action-run-safety.ts`, `action-run-send-safety.ts`; the hooks in the disposition and DNC routes, the reaper and the settle; Stop's cancel in `transitionStatus`; config `agency.automations.*` (`AGENCY_AUTOMATION_*`); metrics `agency_action_runs_skipped_total`, `…_deferred_total`, `agency_action_run_hook_failures_total`, `campaign_stopped` on the cancelled count |
 
 Not built: the SDK swap and a real send (next), the rule editor, a read of the run log, the campaign

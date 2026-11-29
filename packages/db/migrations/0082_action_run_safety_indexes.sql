@@ -1,4 +1,4 @@
--- 0081_action_run_safety_indexes.sql — the two reads the automation runs' safety checks make on
+-- 0082_action_run_safety_indexes.sql — the two reads the automation runs' safety checks make on
 -- agency_action_runs (docs/integrations.md §8, rulings MV53, MV54).
 --
 -- ── idx_agency_action_runs_contact_cap ───────────────────────────────────────

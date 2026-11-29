@@ -157,7 +157,7 @@ describe('0080 — the automation run log and outbox', () => {
 
   it('down drops the table, then the column; up brings both back', async () => {
     await insertRun(await insertCampaign());
-    // Down to before 0079, whatever later migrations there are (0081 indexes this table).
+    // Down to before 0079, whatever later migrations there are (0082 indexes this table).
     const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
     await migrate('down', files.length - files.indexOf('0079_campaign_automation_rules.sql'));
     const { rowCount } = await pool().query(`SELECT 1 FROM pg_tables WHERE tablename = 'agency_action_runs'`);

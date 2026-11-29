@@ -24,7 +24,7 @@ type IntegrationSendRequest = import('../../../src/agency/integrations/integrati
  * just before the send (the worker with the real `createActionRunSendSafety`: `skipped`,
  * `cancelled`, or back to `pending` with its try given back). Do Not Call (listed, and the list
  * unreadable: fail closed), a suppress outcome, quiet hours (deferred to the window's next opening,
- * not a try), the per-contact cap (and the 0081 index it reads), the pace per linked account
+ * not a try), the per-contact cap (and the 0082 index it reads), the pace per linked account
  * (worker only), and a campaign stopped after the run was written.
  *
  * Mutation-checked (each check removed from `action-run-safety.ts` in turn): the DNC, suppress,

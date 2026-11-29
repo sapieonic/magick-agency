@@ -2144,7 +2144,7 @@ de-dup keys, every CHECK, the indexes, the cascade, down then up), the server's
 `test/integration/agency/action-runs.test.ts` (the enqueue, the claim under two claimers, the lease and
 the fence, the worker end to end) and the down → up inventory suite.
 
-### 0081 — `migrations/0081_action_run_safety_indexes.sql`
+### 0082 — `migrations/0082_action_run_safety_indexes.sql`
 
 The two reads of the automation runs' safety checks (`docs/integrations.md` §8, MV53, MV54).
 **`idx_agency_action_runs_contact_cap`** `(tenant_id, account_id, (payload->>'to'), (payload->>'templateName'))

@@ -1,4 +1,4 @@
-// Real Postgres: migrations/0081_action_run_safety_indexes.sql (docs/integrations.md §8, MV53,
+// Real Postgres: migrations/0082_action_run_safety_indexes.sql (docs/integrations.md §8, MV53,
 // MV54). globalSetup has applied every migration. Pins the two indexes the automation runs' safety
 // checks read, by their definitions, that the per-contact cap's count and the pace's count can use
 // them (the statements the server's action-run repository makes), the lock timeout, and down then up.
@@ -16,7 +16,7 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0081_action_run_safety_indexes.sql';
+const FILE = '0082_action_run_safety_indexes.sql';
 const CAP = 'idx_agency_action_runs_contact_cap';
 const PACE = 'idx_agency_action_runs_pace';
 const TENANT = '00000000-0000-0000-0000-000000000001';
@@ -49,7 +49,7 @@ async function plan(sql: string, values: unknown[]): Promise<string> {
   }
 }
 
-describe('0081 — the automation runs\' safety indexes', () => {
+describe('0082 — the automation runs\' safety indexes', () => {
   it('Up and Down start with the lock timeout', () => {
     expect(statements('up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
     expect(statements('down')[0]).toBe("SET LOCAL lock_timeout = '10s'");
