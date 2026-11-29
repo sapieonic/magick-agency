@@ -25,7 +25,9 @@
  *  (this pass stalled past its lease), and this pass leaves it alone. When the gate, the key or a
  *  write throws, the run goes back to `pending` after the backoff (class `internal`).
  *
- * Never throws out of a pass. `stop()` waits a bounded time (`stopWaitMs`) for the pass in flight.
+ * Never throws out of a pass: every metric goes through `safeEmit` (a metrics fault loses a count,
+ * never a run), and a sent run is counted only once `markSent` has landed. `stop()` waits a
+ * bounded time (`stopWaitMs`) for the pass in flight.
  */
 import { createChildLogger } from '@magick-agency/observability';
 import {
@@ -40,10 +42,20 @@ import type { ClaimedActionRun } from '../../db/repositories/agency.repository.j
 import { actionRunRepository } from '../../db/repositories/agency.repository.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs } from './action-run-backoff.js';
 import type { RenderedAutomationAction } from '@magick-agency/domain/automation-rules';
+import { safeEmit } from '../../utils/safe-emit.js';
 import { withTimeoutOr } from '../../utils/with-timeout.js';
 import { IntegrationTransportError, type IntegrationSendRequest, type IntegrationSendResult, type IntegrationTransport } from './integration-transport.js';
 
 const log = createChildLogger({ component: 'agency-action-run-worker' });
+
+/**
+ * A metric, best-effort (`safeEmit`): a throw from the metrics layer is logged once and dropped, so
+ * it can never reject a pass, leave the runs claimed after it `sending` until their lease lapses,
+ * or send an accepted run down the retry path.
+ */
+function emit(fn: () => void): void {
+  safeEmit('agency-action-run-worker', fn);
+}
 
 /** What a bounded send answers once its bound has passed (`withTimeoutOr`). */
 const TIMED_OUT: unique symbol = Symbol('timed out');
@@ -161,7 +173,10 @@ export class ActionRunWorker {
 
   start(intervalMs: number = ACTION_RUN_WORKER_INTERVAL_MS): void {
     if (this.timer) return;
-    this.timer = setInterval(() => { void this.tick(); }, intervalMs);
+    // A pass never throws; the catch is the last resort, so a bug can never be an unhandled rejection.
+    this.timer = setInterval(() => {
+      this.tick().catch((err: unknown) => log.error({ err }, 'Automation worker pass threw; the next pass runs as usual'));
+    }, intervalMs);
     this.timer.unref?.();
   }
 
@@ -193,7 +208,7 @@ export class ActionRunWorker {
     const enabled = new Map<string, Promise<boolean>>();
     const keys = new Map<string, Promise<string | null>>();
     for (const run of runs) {
-      trackActionRunClaimed(Number(run.due_lag_seconds) || 0);
+      emit(() => trackActionRunClaimed(Number(run.due_lag_seconds) || 0));
       try {
         const outcome = await this.handle(run, enabled, keys);
         if (outcome === 'fenced') summary.fenced += 1;
@@ -219,7 +234,7 @@ export class ActionRunWorker {
     const action = run.action_kind as ActionRunActionLabel;
 
     if (run.tries > this.maxTries) {
-      trackActionRunFailed(action, 'tries_exhausted');
+      emit(() => trackActionRunFailed(action, 'tries_exhausted'));
       return fenced(await this.repo.markFailed(run.id, run.tries, run.reason ?? 'tries_exhausted',
         `claimed again after its last send (${this.maxTries}) did not finish`), 'failed');
     }
@@ -227,14 +242,14 @@ export class ActionRunWorker {
     // The key is read only once the gate is on: no key is opened for an account whose automations are off.
     const account = `${run.tenant_id}:${run.account_id}`;
     if (!(await askOnce(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id)))) {
-      trackActionRunCancelled('automations_disabled');
+      emit(() => trackActionRunCancelled('automations_disabled'));
       return fenced(await this.repo.markCancelled(run.id, run.tries, 'automations_disabled',
         'automations are switched off for this account'), 'cancelled');
     }
 
     const apiKey = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
     if (!apiKey) {
-      trackActionRunFailed(action, 'not_linked');
+      emit(() => trackActionRunFailed(action, 'not_linked'));
       return fenced(await this.repo.markFailed(run.id, run.tries, 'integration_not_linked',
         'no integration key is linked for this account'), 'failed');
     }
@@ -253,15 +268,17 @@ export class ActionRunWorker {
       const failure = classifySendError(err);
       const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
       if (delay === null) {
-        trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class);
+        emit(() => trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class));
         return fenced(await this.repo.markFailed(run.id, run.tries, failure.reason, failure.detail), 'failed');
       }
-      trackActionRunRetried(action, failure.class);
+      emit(() => trackActionRunRetried(action, failure.class));
       return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), failure.reason, failure.detail), 'retried');
     }
     // Outside the send's try: a write that throws here is the worker's, not the send's (internal).
-    trackActionRunSent(action);
-    return fenced(await this.repo.markSent(run.id, run.tries, result.externalId), 'sent');
+    // Counted once the write has landed, so a run that is not recorded sent is never counted sent.
+    const written = await this.repo.markSent(run.id, run.tries, result.externalId);
+    if (written) emit(() => trackActionRunSent(action));
+    return fenced(written, 'sent');
   }
 
   /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */
@@ -282,10 +299,10 @@ export class ActionRunWorker {
     try {
       const delay = retryDelayMs(run.tries, null, this.random, this.maxTries);
       if (delay === null) {
-        trackActionRunFailed(action, 'internal');
+        emit(() => trackActionRunFailed(action, 'internal'));
         return fenced(await this.repo.markFailed(run.id, run.tries, 'internal_error', detail), 'failed');
       }
-      trackActionRunRetried(action, 'internal');
+      emit(() => trackActionRunRetried(action, 'internal'));
       return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), 'internal_error', detail), 'retried');
     } catch (writeErr) {
       log.warn({ err, writeErr, runId: run.id }, 'Automation worker could not handle a run nor put it back; it is claimed again when its lease lapses');

@@ -1,9 +1,30 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@magick-agency/observability')>()),
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
+
+/** The worker's metrics, each made to throw while its name is in `faults` (MV36: a metric never costs a run). */
+const metrics = vi.hoisted(() => ({ faults: new Set<string>(), sent: [] as string[] }));
+vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@magick-agency/observability/metrics/agency')>();
+  const faulty = <A extends unknown[]>(name: string, fn: (...args: A) => void) => (...args: A): void => {
+    if (metrics.faults.has(name)) throw new Error(`${name} is broken`);
+    fn(...args);
+  };
+  return {
+    ...real,
+    trackActionRunClaimed: faulty('claimed', real.trackActionRunClaimed),
+    trackActionRunSent: faulty('sent', (action: Parameters<typeof real.trackActionRunSent>[0]) => {
+      metrics.sent.push(action);
+      real.trackActionRunSent(action);
+    }),
+    trackActionRunFailed: faulty('failed', real.trackActionRunFailed),
+    trackActionRunRetried: faulty('retried', real.trackActionRunRetried),
+    trackActionRunCancelled: faulty('cancelled', real.trackActionRunCancelled),
+  };
+});
 
 const {
   ACTION_RUN_MAX_TRIES,
@@ -366,6 +387,58 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     release();
     expect(await a).toBe(await b);
     expect(r.claimDue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ActionRunWorker: a metric that throws (MV36)', () => {
+  afterEach(() => { metrics.faults.clear(); metrics.sent.length = 0; });
+
+  it('a claim metric that throws does not reject the pass, and every run claimed is still handled', async () => {
+    metrics.faults.add('claimed');
+    const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+    await expect(w.tick()).resolves.toEqual({ claimed: 2, sent: 2, retried: 0, failed: 0, cancelled: 0, fenced: 0 });
+    expect(transport.send).toHaveBeenCalledTimes(2);
+    expect(r.markSent).toHaveBeenCalledTimes(2);
+  });
+
+  it('a sent metric that throws leaves an accepted run sent: no retry, no second send', async () => {
+    metrics.faults.add('sent');
+    const r = repo([claimed()]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'run_mv_1' }));
+    expect(await w.tick()).toMatchObject({ sent: 1, retried: 0, failed: 0 });
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'run_mv_1');
+    expect(r.scheduleRetry).not.toHaveBeenCalled();
+    expect(r.markFailed).not.toHaveBeenCalled();
+    expect(transport.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('the sent metric counts only a run whose markSent landed', async () => {
+    const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
+    r.markSent.mockResolvedValueOnce(false);
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
+    expect(await w.tick()).toMatchObject({ sent: 1, fenced: 1 });
+    expect(metrics.sent).toEqual(['run_automation']);
+  });
+
+  it.each([
+    ['failed', () => { throw err(422, 'validation_failed'); }, { failed: 1 }],
+    ['retried', () => { throw err(503, 'service_unavailable'); }, { retried: 1 }],
+  ] as const)('a %s metric that throws does not change the run\'s outcome', async (name, send, outcome) => {
+    metrics.faults.add(name);
+    const r = repo([claimed()]);
+    const { w } = worker(r, async () => send());
+    await expect(w.tick()).resolves.toMatchObject(outcome);
+    // The send's own failure is written, not an internal retry over it.
+    expect(r.scheduleRetry).not.toHaveBeenCalledWith(expect.any(String), expect.any(Number), expect.any(Date), 'internal_error', expect.anything());
+  });
+
+  it('a cancelled metric that throws still cancels the run', async () => {
+    metrics.faults.add('cancelled');
+    const r = repo([claimed()]);
+    const { w } = worker(r, async () => ({ externalId: 'x' }), { enabled: false });
+    await expect(w.tick()).resolves.toMatchObject({ cancelled: 1 });
+    expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automations_disabled', expect.any(String));
   });
 });
 
