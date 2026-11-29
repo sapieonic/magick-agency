@@ -16,7 +16,10 @@ import { insertAttempt, insertCampaign, insertContact } from '../../../../../pac
 const cfg = vi.hoisted(() => ({
   config: {
     server: { env: 'test' },
-    retention: { minDays: 30, agencyRetentionDays: undefined as number | undefined, agencyTranscriptRetentionDays: undefined as number | undefined },
+    retention: {
+      minDays: 30, agencyRetentionDays: undefined as number | undefined, agencyTranscriptRetentionDays: undefined as number | undefined,
+      agencyActionRunRetentionDays: 90,
+    },
   },
 }));
 vi.mock('../../../src/config/index.js', () => cfg);

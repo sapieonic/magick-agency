@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
       minDays: 30,
       agencyRetentionDays: 85 as number | undefined,
       agencyTranscriptRetentionDays: undefined as number | undefined,
+      // The config schema's default (`AGENCY_ACTION_RUN_RETENTION_DAYS`).
+      agencyActionRunRetentionDays: 90,
     },
   } as Record<string, any>,
   logMock: {
@@ -286,14 +288,14 @@ describe('runRetentionPurge (agency slice)', () => {
     expect((runs[0]![1] as unknown[])[0]).toEqual(new Date(new Date('2026-06-12T00:00:00Z').getTime() - 30 * DAY));
     expect(report.action_runs_deleted).toBe(5012);
     expect(report.action_runs_error).toBeUndefined();
-    delete mocks.config.retention.agencyActionRunRetentionDays;
+    mocks.config.retention.agencyActionRunRetentionDays = 90;
   });
 
   it('keeps runs no longer than the call data: the smaller of the run log\'s window and AGENCY_RETENTION_DAYS (MV39)', async () => {
-    expect(actionRunRetentionDays({})).toBe(90);
+    expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 90 })).toBe(90);
     expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 120 })).toBe(120);
     expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 120, agencyRetentionDays: 45 })).toBe(45);
-    expect(actionRunRetentionDays({ agencyRetentionDays: 60 })).toBe(60);
+    expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 90, agencyRetentionDays: 60 })).toBe(60);
     expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 30, agencyRetentionDays: 60 })).toBe(30);
 
     mocks.config.retention.agencyRetentionDays = 45;
@@ -303,7 +305,7 @@ describe('runRetentionPurge (agency slice)', () => {
     const runs = mocks.query.mock.calls.filter((c) => (c[0] as string).trimStart().startsWith('WITH old_runs'));
     expect((runs[0]![1] as unknown[])[0]).toEqual(new Date(new Date('2026-06-12T00:00:00Z').getTime() - 45 * DAY));
     expect(report.action_run_retention_days).toBe(45);
-    delete mocks.config.retention.agencyActionRunRetentionDays;
+    mocks.config.retention.agencyActionRunRetentionDays = 90;
   });
 
   it('deletes supervisor messages past 90 days on every run, whatever the windows, in batches until a short one (LF5)', async () => {

@@ -460,9 +460,6 @@ const ACTION_RUNS_TARGET: PurgeTarget = {
   deleteSql: DELETE_OLD_ACTION_RUNS_SQL,
 };
 
-/** `AGENCY_ACTION_RUN_RETENTION_DAYS`'s default. */
-export const DEFAULT_ACTION_RUN_RETENTION_DAYS = 90;
-
 /**
  * How many days a finished automation run is kept (MV39): the run log's own window
  * (`AGENCY_ACTION_RUN_RETENTION_DAYS`, default 90) or the call-data window
@@ -470,8 +467,8 @@ export const DEFAULT_ACTION_RUN_RETENTION_DAYS = 90;
  * customer's number and roster fields, which are call data and go when the call goes. With the
  * call-data window unset (calls are kept), the run log's own window alone.
  */
-export function actionRunRetentionDays(retention: { agencyActionRunRetentionDays?: number; agencyRetentionDays?: number }): number {
-  const own = retention.agencyActionRunRetentionDays ?? DEFAULT_ACTION_RUN_RETENTION_DAYS;
+export function actionRunRetentionDays(retention: { agencyActionRunRetentionDays: number; agencyRetentionDays?: number }): number {
+  const own = retention.agencyActionRunRetentionDays;
   return retention.agencyRetentionDays === undefined ? own : Math.min(own, retention.agencyRetentionDays);
 }
 
