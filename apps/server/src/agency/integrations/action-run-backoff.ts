@@ -30,14 +30,14 @@
  * (the SDK marks 402 final, and the link's check keeps that, MV8), and `failed` with
  * `insufficient_credits` when the tries run out.
  */
-import { IntegrationTransportError, MAGICKVOICE_ERROR_TABLE, type MagickVoiceValidationReason } from './integration-transport.js';
+import { IntegrationTransportError, MAGICKVOICE_ERROR_TABLE, type IntegrationValidationReason } from './integration-transport.js';
 
 /**
  * The run's line for each of MagickVoice's `422 validation_failed` reasons (MV68): the server's
  * own words, so `detail` may be sent (`AGENCY_ACTION_RUN_DETAIL_REASONS`). Each is final: the
  * message as the rule renders it will be refused the same way however often it is sent.
  */
-const VALIDATION_DETAIL: Readonly<Record<MagickVoiceValidationReason, string>> = {
+const VALIDATION_DETAIL: Readonly<Record<IntegrationValidationReason, string>> = {
   template_not_found: 'MagickVoice has no approved template of this name and language on the account',
   template_not_approved: 'The template is not approved on WhatsApp yet',
   missing_variables: 'The template needs values the rule does not give',

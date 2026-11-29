@@ -16,7 +16,7 @@ const {
 const { ActionRunStatusCheck } = await import('../../../../src/agency/integrations/action-run-status-check.js');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { AGENCY_ACTION_RUN_REASONS } = await import('@magick-agency/contracts/api/agency/automation-runs');
-const { MAGICKVOICE_MESSAGE_FAILURE_CODES } = await import('@magick-agency/contracts/api/agency/integrations');
+const { INTEGRATION_MESSAGE_FAILURE_CODES } = await import('@magick-agency/contracts/api/agency/integrations');
 type ClaimedStatusCheck = import('../../../../src/db/repositories/agency.repository.js').ClaimedStatusCheck;
 type ActionRunStatusMove = import('../../../../src/db/repositories/agency.repository.js').ActionRunStatusMove;
 type OpenedIntegrationKey = import('../../../../src/agency/integrations/integration-link-service.js').OpenedIntegrationKey;
@@ -36,7 +36,7 @@ describe('the run status of a message (MV70, MV71)', () => {
     expect(failureReasonOf('recipient_unavailable')).toBe('message_recipient_unavailable');
     expect(failureReasonOf('brand_new')).toBe('message_unknown');
     expect(failureReasonOf(null)).toBe('message_unknown');
-    for (const code of MAGICKVOICE_MESSAGE_FAILURE_CODES) expect(AGENCY_ACTION_RUN_REASONS).toContain(failureReasonOf(code));
+    for (const code of INTEGRATION_MESSAGE_FAILURE_CODES) expect(AGENCY_ACTION_RUN_REASONS).toContain(failureReasonOf(code));
   });
 });
 

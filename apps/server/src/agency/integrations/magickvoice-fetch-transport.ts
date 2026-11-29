@@ -27,7 +27,7 @@
  *    port's closed list has no room for a raw code, so the swap maps that case to
  *    `unexpected_response` with the same `retryable`. The one deliberate difference.)
  *  - a `422 validation_failed` envelope's `details.reason`, when it is one of the closed list
- *    (`MAGICKVOICE_VALIDATION_REASONS`, MV68), is the error's `validationReason`, and its
+ *    (`INTEGRATION_VALIDATION_REASONS`, MV68), is the error's `validationReason`, and its
  *    `details.variables` (template keys, never values) its `variables`;
  *  - a body that is not an envelope, a 2xx that is not the operation's body, or a body over the cap:
  *    `unexpected_response`, retryable iff the status is 429 or 5xx; a 2xx never, but on a send
@@ -60,7 +60,7 @@ import { z } from 'zod';
 import {
   MAGICKVOICE_API_ERROR_CODES,
   MAGICKVOICE_ERROR_TABLE,
-  MAGICKVOICE_VALIDATION_REASONS,
+  INTEGRATION_VALIDATION_REASONS,
   IntegrationTransportError,
   type IntegrationConnection,
   type IntegrationIdentity,
@@ -72,7 +72,7 @@ import {
   type IntegrationTemplate,
   type IntegrationTransport,
   type MagickVoiceApiErrorCode,
-  type MagickVoiceValidationReason,
+  type IntegrationValidationReason,
 } from './integration-transport.js';
 
 export interface MagickVoiceFetchTransportOptions {
@@ -149,7 +149,7 @@ const messageSchema = z.object({
 });
 const pageOf = <T extends z.ZodTypeAny>(item: T) => z.object({ data: z.array(item).max(100), next_cursor: nullish(z.string().max(2048)) });
 
-const VALIDATION_REASONS = new Set<string>(MAGICKVOICE_VALIDATION_REASONS);
+const VALIDATION_REASONS = new Set<string>(INTEGRATION_VALIDATION_REASONS);
 /** A template key as `details.variables` names one: kept only in this shape, at most 20 (never a value). */
 const VARIABLE_KEY = /^[A-Za-z0-9_.]{1,64}$/;
 
@@ -241,9 +241,9 @@ function parseEnvelope(text: string): ParsedEnvelope | null {
 }
 
 /** A `422 validation_failed`'s `details.reason` (MV68) when it is one of the closed list, and the keys it names. */
-function validationDetails(code: string, details: Record<string, unknown> | null): { validationReason: MagickVoiceValidationReason | null; variables: string[] | null } {
+function validationDetails(code: string, details: Record<string, unknown> | null): { validationReason: IntegrationValidationReason | null; variables: string[] | null } {
   if (code !== 'validation_failed' || details === null) return { validationReason: null, variables: null };
-  const reason = typeof details.reason === 'string' && VALIDATION_REASONS.has(details.reason) ? details.reason as MagickVoiceValidationReason : null;
+  const reason = typeof details.reason === 'string' && VALIDATION_REASONS.has(details.reason) ? details.reason as IntegrationValidationReason : null;
   const variables = Array.isArray(details.variables)
     ? details.variables.filter((v): v is string => typeof v === 'string' && VARIABLE_KEY.test(v)).slice(0, 20)
     : null;

@@ -5,7 +5,7 @@ import type {
   AgencyAutomationTriggerKind,
 } from '../../agency/automation-rules';
 import type { AgencyKeysetPage } from '../../agency/spine';
-import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES, MAGICKVOICE_VALIDATION_REASONS } from './integrations';
+import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES, INTEGRATION_VALIDATION_REASONS } from './integrations';
 
 /**
  * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", rulings
@@ -63,7 +63,7 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
 
 /**
  * Why MagickVoice says a message it accepted then failed (`Message.failure.code`, MV71): the
- * status check's reasons, `message_` and the code (`MAGICKVOICE_MESSAGE_FAILURE_CODES`), so a
+ * status check's reasons, `message_` and the code (`INTEGRATION_MESSAGE_FAILURE_CODES`), so a
  * delivery failure never reads as the API error of the same name (`rate_limited`).
  */
 export const AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS = [
@@ -86,7 +86,7 @@ export const AGENCY_ACTION_RUN_REASONS = [
     ...AGENCY_ACTION_RUN_SERVER_REASONS,
     ...MAGICKVOICE_API_ERROR_CODES,
     ...MAGICKVOICE_CLIENT_ERROR_CODES,
-    ...MAGICKVOICE_VALIDATION_REASONS,
+    ...INTEGRATION_VALIDATION_REASONS,
     ...AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
   ]),
 ] as readonly AgencyActionRunReason[];
@@ -94,7 +94,7 @@ export type AgencyActionRunReason =
   | (typeof AGENCY_ACTION_RUN_SERVER_REASONS)[number]
   | (typeof MAGICKVOICE_API_ERROR_CODES)[number]
   | (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number]
-  | (typeof MAGICKVOICE_VALIDATION_REASONS)[number]
+  | (typeof INTEGRATION_VALIDATION_REASONS)[number]
   | (typeof AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS)[number];
 
 /**
@@ -127,7 +127,7 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'key_rotated_after_unclear_send',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
-  ...MAGICKVOICE_VALIDATION_REASONS,
+  ...INTEGRATION_VALIDATION_REASONS,
   ...AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
 ] as const satisfies readonly AgencyActionRunReason[];
 

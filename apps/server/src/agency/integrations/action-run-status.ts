@@ -27,7 +27,7 @@
 import {
   AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
 } from '@magick-agency/contracts/api/agency/automation-runs';
-import { MAGICKVOICE_MESSAGE_FAILURE_CODES } from './integration-transport.js';
+import { INTEGRATION_MESSAGE_FAILURE_CODES } from './integration-transport.js';
 
 /** The run statuses a message MagickVoice accepted can hold. */
 export type TrackedRunStatus = 'sent' | 'delivered' | 'read' | 'failed';
@@ -58,7 +58,7 @@ export function isStillTracked(status: TrackedRunStatus): boolean {
   return status === 'sent' || status === 'delivered';
 }
 
-const FAILURE_CODES: ReadonlySet<string> = new Set(MAGICKVOICE_MESSAGE_FAILURE_CODES);
+const FAILURE_CODES: ReadonlySet<string> = new Set(INTEGRATION_MESSAGE_FAILURE_CODES);
 
 /** The run's reason for a message's failure code (MV71): `message_<code>`, `message_unknown` for a code not on the list. */
 export function failureReasonOf(code: string | null | undefined): (typeof AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS)[number] {

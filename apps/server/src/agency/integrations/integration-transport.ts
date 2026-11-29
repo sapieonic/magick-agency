@@ -19,7 +19,7 @@
 
 import type {
   MagickVoiceErrorCode,
-  MagickVoiceValidationReason,
+  IntegrationValidationReason,
 } from '@magick-agency/contracts/api/agency/integrations';
 
 /*
@@ -32,17 +32,17 @@ export {
   MAGICKVOICE_API_ERROR_CODES,
   MAGICKVOICE_CLIENT_ERROR_CODES,
   MAGICKVOICE_ERROR_TABLE,
-  MAGICKVOICE_MESSAGE_FAILURE_CODES,
-  MAGICKVOICE_MESSAGE_STATUSES,
+  INTEGRATION_MESSAGE_FAILURE_CODES,
+  INTEGRATION_MESSAGE_STATUSES,
   MAGICKVOICE_SCOPES,
-  MAGICKVOICE_VALIDATION_REASONS,
+  INTEGRATION_VALIDATION_REASONS,
   type MagickVoiceApiErrorCode,
   type MagickVoiceClientErrorCode,
   type MagickVoiceErrorCode,
-  type MagickVoiceMessageFailureCode,
-  type MagickVoiceMessageStatus,
+  type IntegrationMessageFailureCode,
+  type IntegrationMessageStatus,
   type MagickVoiceScope,
-  type MagickVoiceValidationReason,
+  type IntegrationValidationReason,
 } from '@magick-agency/contracts/api/agency/integrations';
 
 /** What `GET /integrations/v1/me` says about a key. */
@@ -68,10 +68,10 @@ export class IntegrationTransportError extends Error {
   readonly requestId: string | null;
   readonly retryable: boolean;
   readonly retryAfterSeconds: number | null;
-  readonly validationReason: MagickVoiceValidationReason | null;
+  readonly validationReason: IntegrationValidationReason | null;
   readonly variables: readonly string[] | null;
   /**
-   * Whether the request reached MagickVoice: `false` only when it is known not to have (the
+   * Whether the request reached MagickVoice. `false` only when it is known not to have (the
    * connection was never made: DNS, refused, unreachable, the TLS handshake), so nothing can have
    * been sent (MV97); `true` when an answer came; null when it cannot be told (a timeout, a reset).
    */
@@ -84,7 +84,7 @@ export class IntegrationTransportError extends Error {
     requestId?: string | null;
     retryable: boolean;
     retryAfterSeconds?: number | null;
-    validationReason?: MagickVoiceValidationReason | null;
+    validationReason?: IntegrationValidationReason | null;
     variables?: readonly string[] | null;
     requestSent?: boolean | null;
   }) {
@@ -168,7 +168,7 @@ export interface IntegrationMessage {
   to: string;
   type: string;
   template: { name: string; language: string } | null;
-  /** One of `MAGICKVOICE_MESSAGE_STATUSES`, or a later status as MagickVoice spells it. */
+  /** One of `INTEGRATION_MESSAGE_STATUSES`, or a later status as MagickVoice spells it. */
   status: string;
   failure: { code: string; message: string } | null;
   created_at: string;

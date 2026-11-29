@@ -51,8 +51,8 @@ import {
   type IntegrationTemplateParameter,
   type IntegrationTransport,
   type MagickVoiceErrorCode,
-  type MagickVoiceMessageStatus,
-  type MagickVoiceValidationReason,
+  type IntegrationMessageStatus,
+  type IntegrationValidationReason,
 } from './integration-transport.js';
 
 /** The port's operations, as the fake records them. */
@@ -140,7 +140,7 @@ export const FAKE_RETRY_AFTER_S = 30;
 export function fakeTransportError(code: MagickVoiceErrorCode, extra: {
   status?: number | null;
   retryAfterSeconds?: number | null;
-  validationReason?: MagickVoiceValidationReason | null;
+  validationReason?: IntegrationValidationReason | null;
   variables?: string[] | null;
 } = {}): IntegrationTransportError {
   const status = extra.status !== undefined ? extra.status : fakeStatus(code);
@@ -161,7 +161,7 @@ export function fakeTransportError(code: MagickVoiceErrorCode, extra: {
 }
 
 /** A `422 validation_failed` with `details.reason` (MV68), as the fetch adapter raises it. */
-export function fakeValidationError(reason: MagickVoiceValidationReason, variables: string[] | null = null): IntegrationTransportError {
+export function fakeValidationError(reason: IntegrationValidationReason, variables: string[] | null = null): IntegrationTransportError {
   return fakeTransportError('validation_failed', { validationReason: reason, variables });
 }
 
@@ -177,7 +177,7 @@ export interface FakeIntegrationTransportOptions {
 }
 
 /** The order a message's status moves in; `failed` is reached from `queued` or `sent` only. */
-const STATUS_RANK: Readonly<Record<MagickVoiceMessageStatus, number>> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+const STATUS_RANK: Readonly<Record<IntegrationMessageStatus, number>> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
 
 /**
  * One claimed idempotency key's stored answer (MV76): the message made, or the refusal stored
@@ -214,7 +214,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   private readonly templates = new Map<string, IntegrationTemplate[]>();
   private defaultConnections: IntegrationConnection[] = [];
   private defaultTemplates: IntegrationTemplate[] = [];
-  private acceptStatus: MagickVoiceMessageStatus = 'queued';
+  private acceptStatus: IntegrationMessageStatus = 'queued';
   private defaultIdentity: IntegrationIdentity = fakeIdentity();
   private refuseUnknown = false;
   /** Keys whose account has its messaging channel switched off (`403 capability_disabled`). */
@@ -273,7 +273,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   }
 
   /** The status a new message is accepted with (MagickVoice answers `queued`). */
-  acceptAs(status: MagickVoiceMessageStatus): void {
+  acceptAs(status: IntegrationMessageStatus): void {
     this.acceptStatus = status;
   }
 
@@ -301,12 +301,12 @@ export class FakeIntegrationTransport implements IntegrationTransport {
    * Move message `id` to `status`, as MagickVoice's provider callbacks would: forward only, so a
    * move back (or out of `read` or `failed`) is ignored. `failed` takes its failure.
    */
-  moveMessage(id: string, status: MagickVoiceMessageStatus, failure: { code: string; message: string } | null = null): IntegrationMessage | null {
+  moveMessage(id: string, status: IntegrationMessageStatus, failure: { code: string; message: string } | null = null): IntegrationMessage | null {
     const key = this.byId.get(id);
     const stored = key === undefined ? undefined : this.byKey.get(key);
     if (!stored?.message) return null;
     const m = stored.message;
-    const from = m.status as MagickVoiceMessageStatus;
+    const from = m.status as IntegrationMessageStatus;
     const forward = from !== 'read' && from !== 'failed'
       && (status === 'failed' ? STATUS_RANK[from] <= STATUS_RANK.sent : STATUS_RANK[status] > STATUS_RANK[from]);
     if (!forward) return structuredClone(m);
