@@ -31,6 +31,10 @@ aim for; the content, limits and wording follow what this repo supports.
 | CS19 | **A template's script on Purpose & buttons.** A script a template brings shows on Purpose & buttons, under the buttons, as Settings shows it. A script whose keys the uploaded card cannot fill (CT22, CTC10) is held back there with the fix, and Save and Start wait for it, as Review did | **Default, pending Manas** |
 | CS20 | **Starting points and templates are different things.** A template is a whole campaign's settings; step 3's starting points (CS2) only fill the buttons. Step 3 calls its cards "What is this campaign for?", never "template" | **Default, pending Manas** |
 | CS21 | **The template editor looks like the steps.** Settings › Campaign templates' editor groups its sections under the same step cards (Name & number for the numbers, where an account template has them; Purpose & buttons; Agents & timing), with the same parts as New campaign and Settings. Each section keeps its "Use …" or "Set in this template" choice | **Default, pending Manas** |
+| CS22 | **"Then send WhatsApp" on each button.** With `agency_automations_enabled` on and the account linked to MagickVoice, each button's row on Purpose & buttons (New campaign and Settings, any status) offers "Then send WhatsApp" under its sentence: the WhatsApp number, the template (its language shown; one that cannot be sent marked with why, in words), one row per part of the message the template needs, each filled from the server's list of values for that kind of outcome, a column of the customer's row or fixed text, and an example of what is filled in when the template gives examples. A row's line under its name says what it sends. Without a link, one line points to Settings › Integrations (linked for those who may connect). The model, the gates and the rulings are `integrations.md` MV81–MV91 | **Default, pending Manas** |
+| CS23 | **WhatsApp after an unanswered call, under Advanced.** Step 3 already shows the unanswered outcomes under Advanced, in "When a call is not answered" (the automatic outcomes, OD1–OD8), so their messages are there too: "WhatsApp after an unanswered call", one "Then send WhatsApp" per outcome of the unanswered set (No answer, Busy, Failed, Abandoned, Invalid number), each a `call.unanswered` rule naming that one outcome, offered only the values such a call has (MV65). Not on Agents & timing's "doesn't pick up" rule: that is about calling again, and step 4 has no outcomes. A finding in one opens Advanced, as the automatic outcomes' do | **Default, pending Manas** |
+| CS24 | **Other rules under the buttons.** Rules the editor does not edit (a MagickVoice automation, which is not available yet; a rule over several outcomes; a campaign trigger; the automatic close; an outcome no button has) are listed under the buttons, read-only and in words, and saved as they are; each has its own Remove. Shown with the flag on, linked or not | **Default, pending Manas** |
+| CS25 | **Messages follow their button.** A new button's code follows its name, so a rename that moves the code moves its messages; removing a button removes its messages, and the open row says so beside Remove first; a starting point that replaces the buttons asks first, and says its messages go with them. A rule the editor does not edit is never changed this way (MV86) | **Default, pending Manas** |
 
 ## 2. Shared parts
 
@@ -78,6 +82,15 @@ campaign, then Settings.
   Script under the buttons; Agents & timing stages the ticked agents with the save bar and applies
   them after the PATCH, a failed tick staying unsaved (CS10).
 - **The template editor** (CS21): built; its tabs and section editors are in `docs/campaign-templates.md` §7.
+- **The rule editor** (CS22–CS25, `integrations.md` MV81–MV91): built (2026-11-29). One rule's
+  editor is `components/agency/automations/WhatsAppRuleEditor.tsx`; "Then send WhatsApp" for one
+  outcome `OutcomeWhatsAppRules.tsx` (with the gate's line and the other rules), the unanswered
+  outcomes `UnansweredWhatsAppRules.tsx` and a template's section `TemplateAutomationsSection.tsx`.
+  The gate and the two reads are `AutomationEditorContext.tsx` (`useAutomationEditor`), which each
+  page provides around Purpose & buttons; the step reads it, so the step stays controlled and knows
+  nothing of the reads. The rules are `config.automationRules`; their form rules are
+  `utils/integrations/automationRuleForm.ts`. `validateConfig` and `buildConfigPayload` take the
+  rules only where the editor is shown (MV89).
 - **Excel upload** (CS7): built. The picker's list, its label, the sheet notice's words, the busy
   line, the size refusal's words and the download name live once in `utils/agencyCustomerFile.ts`;
   taking a file (drop or picker, one at a time, the picker cleared after each pick so the same

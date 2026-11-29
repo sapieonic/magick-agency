@@ -3059,11 +3059,31 @@ is rendered in the house style; a recording link is left out (MV66). The rule ed
 | Server | the port's messaging surface on the fetch adapter and the fake; `automation-values.ts` (domain); the worker's send; `action-run-status.ts`, `action-run-status-check.ts`; `integration-catalog.ts` and the two routes |
 | Console | the new reasons' words; a sent run whose delivery checks stopped says so |
 
-Not built: the SDK swap (one file, once `@magickvoice/sdk` 0.2 is published), the rule editor (Track
-A4), the campaign triggers and `run_automation` (phase 3), MagickVoice's delivery events (phase 3),
+Not built: the SDK swap (one file, once `@magickvoice/sdk` 0.2 is published), the campaign triggers and `run_automation` (phase 3), MagickVoice's delivery events (phase 3),
 other call types; the e2e simulator answers `/me` only. Not verified: a send through the real
 MagickVoice API. Open for Manas: a safe, expiring recording link (MV66); 402 retried for an hour
-(MV76).
+(MV76). The rule editor followed (next entry).
+
+### MagickVoice automations, phase 2 part 3: the rule editor 2026-11-29 (MV81–MV91, CS22–CS25, CT24–CT26)
+
+The console edits a campaign's automation rules: "Then send WhatsApp" on each outcome button of New
+campaign and campaign Settings, on each unanswered outcome under Purpose & buttons' Advanced, and in
+an account template's Automations section, behind `agency_automations_enabled` and a MagickVoice
+link (else a line pointing to Settings › Integrations). A message is one rule naming one outcome in
+the existing model, with a client UUID kept on every edit; the number, the template (its language,
+and why one cannot be sent) and each part's value come from the server's reads; a part left unmapped
+holds the save; rules the editor does not edit (a `run_automation` above all) are shown read-only
+and saved unchanged. The rules are checked and sent only where the editor is shown. The test counts
+are in the PR.
+
+| Part | What |
+|---|---|
+| Console | `components/agency/automations/` (the editor, the gate and reads, the unanswered outcomes, a template's section), `utils/integrations/automationRuleForm.ts`; the rules in the config form, Purpose & buttons, Settings, New campaign and the template editor |
+| Server | the outcome-list refusal's words (MV91); the two reads moved from server-only to the console's paths in the route table |
+
+Not built: conditions in the editor (rules with conditions keep them), `run_automation` (phase 3),
+the campaign triggers (phase 3). Not verified: against a real MagickVoice account, in a real browser.
+Open for Manas: CS22–CS25, CT24–CT26 and MV81–MV91 (defaults).
 
 ## Not built
 
