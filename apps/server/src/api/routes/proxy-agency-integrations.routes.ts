@@ -30,15 +30,17 @@ import { sendRefusal, STATUS_TITLES } from './helpers/refusal.js';
  * `api/agency/integrations.ts`), served under `/proxy/agency/integrations/magickvoice`. The public
  * layer of B16, served from SQL and the integration port (no `callCore`). The session and the
  * tenant context (the hooks below), then `agency.integrations.manage` (account admin, MV13), then
- * the account scope (`400 account_scope_required`), then the `agency_automations_enabled` flag
- * (`403 feature_disabled`, MV19), all as preHandlers: Fastify has parsed the body by then, but no
- * handler uses it (and so no key reaches MagickVoice) until every gate has passed.
+ * the account scope (`400 account_scope_required`), then, on the routes that talk to MagickVoice,
+ * the `agency_automations_enabled` flag (`403 feature_disabled`, MV19), all as preHandlers:
+ * Fastify has parsed the body by then, but no handler uses it (and so no key reaches MagickVoice)
+ * until every gate has passed. Reading the link and disconnecting skip the flag (MV19): erasing a
+ * stored key never depends on the feature being on, and neither sends anything to MagickVoice.
  *
- *  - `GET    /integrations/magickvoice`: the live link, or `{ link: null }`.
+ *  - `GET    /integrations/magickvoice`: the live link, or `{ link: null }`. Not flag-gated.
  *  - `POST   /integrations/magickvoice` `{ api_key }`: connect. 201.
  *  - `POST   /integrations/magickvoice/verify`: re-check the stored key; the result is on the link.
  *  - `POST   /integrations/magickvoice/rotate` `{ api_key }`: replace the key (same integration and account, MV11).
- *  - `DELETE /integrations/magickvoice`: disconnect. 204.
+ *  - `DELETE /integrations/magickvoice`: disconnect. 204. Not flag-gated.
  *
  * Every write is scoped by tenant and account in its own statement (the repository), so a link of
  * another tenant or account is the same 404 as none. Every write is audited (`agency_integration.*`,
@@ -55,14 +57,27 @@ const FEATURE_DISABLED = {
 const automationsOn = (tenantId: string, accountId: string): Promise<boolean> =>
   getFeatureFlagService().isEnabled(FLAGS.agency_automations_enabled, { tenantId, accountId }).catch(() => false);
 
+const ACCOUNT_REQUIRED = 'The MagickVoice link belongs to one account. Send X-Account-Id.';
+
+/** The account scope alone. Runs after the permission. */
+const accountScope: preHandlerAsyncHookHandler = async (request, reply) => {
+  if (!accountOrRefuse(request.accountId, reply, ACCOUNT_REQUIRED)) return reply;
+};
+
 /** The account scope, then the flag. Runs after the permission, before the handler uses the body. */
 const accountAndFlag: preHandlerAsyncHookHandler = async (request, reply) => {
-  const accountId = accountOrRefuse(request.accountId, reply, 'The MagickVoice link belongs to one account. Send X-Account-Id.');
+  const accountId = accountOrRefuse(request.accountId, reply, ACCOUNT_REQUIRED);
   if (!accountId) return reply;
   if (!(await automationsOn(request.tenantId!, accountId))) return reply.code(403).send(FEATURE_DISABLED);
 };
 
+/** Connect, re-check and Replace key: they ask MagickVoice, so only with automations on (MV19). */
 const guards = { preHandler: [requirePermission('agency.integrations.manage'), accountAndFlag] };
+/**
+ * Reading the link and Disconnect: whatever the flag says (MV19), so an admin can always see a
+ * stored key and erase it. Neither sends anything to MagickVoice.
+ */
+const flagFreeGuards = { preHandler: [requirePermission('agency.integrations.manage'), accountScope] };
 
 function sendIntegrationRefusal(reply: FastifyReply, refusal: IntegrationRefusal): FastifyReply {
   const status = AGENCY_INTEGRATION_ERROR_STATUS[refusal.code];
@@ -134,7 +149,7 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
   const service = () => getIntegrationLinkService();
   const path = `/integrations/${MAGICKVOICE_PROVIDER}`;
 
-  app.get(path, guards, async (request, reply) => {
+  app.get(path, flagFreeGuards, async (request, reply) => {
     return reply.send(linkBody(await service().get({ tenantId: request.tenantId!, accountId: request.accountId! })));
   });
 
@@ -178,7 +193,7 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     return reply.send(linkBody(result.value.row));
   });
 
-  app.delete(path, guards, async (request, reply) => {
+  app.delete(path, flagFreeGuards, async (request, reply) => {
     const actor = actorOf(request, reply);
     if (!actor) return reply;
     const result = await service().disconnect(actor);

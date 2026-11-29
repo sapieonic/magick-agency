@@ -8,14 +8,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
  *
  * What it pins:
  *  1. the gates, in order: the permission (`agency.integrations.manage`, account admin: an agent
- *     and an operator are refused), the account scope, the `agency_automations_enabled` flag;
+ *     and an operator are refused), the account scope, the `agency_automations_enabled` flag on
+ *     connect, re-check and Replace key only (GET and DELETE skip it, MV19);
  *  2. connect: the key's shape is checked before anything is sent; MagickVoice's refusals become
  *     clear refusals and store nothing; a good key is sealed (never in the row, the response or
  *     the audit), one live link per account;
  *  3. re-check: success, a refusal (`failed`) and a passing failure (status kept);
  *  4. replace key: the new key must be for the same MagickVoice integration and account, else
  *     409 and the old key stays; on success the version moves and the next check uses the new key;
- *  5. disconnect: the key is erased and the account can connect again;
+ *  5. disconnect: the key is erased and the account can connect again, with the flag off too;
  *  6. another tenant never reads or writes this tenant's link.
  */
 
@@ -151,11 +152,29 @@ describe('the gates', () => {
     expect(res.json().code).toBe('account_scope_required');
   });
 
-  it.each(routes)('%s %s is 403 feature_disabled while agency_automations_enabled is off', async (method, url, body) => {
+  /** MV19: the routes that ask MagickVoice are behind the flag; reading the link and Disconnect are not. */
+  const flagGated = routes.filter(([method]) => method === 'POST');
+  const flagFree = routes.filter(([method]) => method !== 'POST');
+
+  it('pins which routes skip the flag: GET and DELETE only', () => {
+    expect(flagFree.map(([method, url]) => `${method} ${url}`)).toEqual([`GET ${PATH}`, `DELETE ${PATH}`]);
+    expect(flagGated.map(([method, url]) => `${method} ${url}`)).toEqual([`POST ${PATH}`, `POST ${PATH}/verify`, `POST ${PATH}/rotate`]);
+  });
+
+  it.each(flagGated)('%s %s is 403 feature_disabled while agency_automations_enabled is off', async (method, url, body) => {
     await setFlag(floor, false);
     const res = await request(method, url, admin(), body);
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ code: 'feature_disabled' });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it.each(flagFree)('%s %s answers while agency_automations_enabled is off', async (method, url, body) => {
+    await setFlag(floor, false);
+    const res = await request(method, url, admin(), body);
+    expect(res.json().code).not.toBe('feature_disabled');
+    // No link yet: GET reads none, DELETE finds none.
+    expect(res.statusCode).toBe(method === 'GET' ? 200 : 404);
     expect(fake.calls).toEqual([]);
   });
 
@@ -388,6 +407,35 @@ describe('disconnect', () => {
     expect((await audits('agency_integration.disconnected'))[0]).toMatchObject({ resource_id: link.id });
     expect((await request('DELETE', PATH, admin())).statusCode).toBe(404);
     expect((await connect(KEY_A)).statusCode).toBe(201);
+  });
+
+  it('with automations switched off, the link is still shown and Disconnect still erases its key (MV19)', async () => {
+    const { link } = (await connect(KEY_A)).json();
+    await setFlag(floor, false);
+    fake.reset();
+    expect((await request('GET', PATH, admin())).json().link).toMatchObject({ id: link.id, status: 'connected', key_prefix: 'mvk_live_a1a1a1' });
+    expect((await request('POST', `${PATH}/verify`, admin())).json()).toMatchObject({ code: 'feature_disabled' });
+    const res = await request('DELETE', PATH, admin());
+    expect(res.statusCode).toBe(204);
+    const [row] = await linkRows();
+    expect(row).toMatchObject({ id: link.id, status: 'disconnected', key_ciphertext: null, key_wrapped_dek: null, key_kek_id: null });
+    expect((await audits('agency_integration.disconnected'))[0]).toMatchObject({ resource_id: link.id, user_id: admin().id });
+    expect((await request('GET', PATH, admin())).json()).toEqual({ link: null });
+    // Nothing was sent to MagickVoice to read or erase it.
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('with automations switched off, an agent or operator still cannot read or disconnect', async () => {
+    await connect(KEY_A);
+    await setFlag(floor, false);
+    for (const actor of [agent(), operator]) {
+      for (const method of ['GET', 'DELETE'] as const) {
+        const res = await request(method, PATH, actor);
+        expect(res.statusCode, `${actor.uid} ${method}`).toBe(403);
+        expect(res.json().code).not.toBe('feature_disabled');
+      }
+    }
+    expect(await linkRows()).toEqual([expect.objectContaining({ status: 'connected' })]);
   });
 });
 

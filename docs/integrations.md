@@ -148,8 +148,9 @@ Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the r
 ## 4. Settings › Integrations
 
 - **MV17. The page.** `/settings/integrations`, in the hub's "This account" group, offered to
-  whoever holds `agency.integrations.manage` with the agency capability and the flag on (the route
-  reads the same gate); search finds it by "integrations", "MagickVoice", "API key", "WhatsApp".
+  whoever holds `agency.integrations.manage` with the agency capability, whatever the flag says (the
+  route reads the same gate; the page reads the flag itself, MV19); search finds it by
+  "integrations", "MagickVoice", "API key", "WhatsApp".
   Not connected: what MagickVoice does here and a password field for the key with Connect ("Checking
   the key…" while it is asked). Connected: the MagickVoice account, the integration, the key's prefix,
   what the key can do in plain words (Send WhatsApp and other messages; Read messages and their
@@ -161,8 +162,11 @@ Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the r
   Disconnect (asked first). "Connected" is the last check's result, never a capability: with
   MagickVoice's governance off, `integrations` can read false for a key that works. A passing
   failure shows a line that the link still uses the saved key.
-  Not working: the server's words for why, with Try again, Replace key and Disconnect. Anyone else
-  is told only account admins connect integrations, and nothing is read.
+  Not working: the server's words for why, with Try again, Replace key and Disconnect. With the
+  flag off: nothing linked, the page says integrations are not switched on for this account and
+  offers no key field; a link already made is shown as above with a line that nothing is sent to
+  MagickVoice and Disconnect only (no Re-check, Try again or Replace key). Anyone else is told only
+  account admins connect integrations, and nothing is read.
 
 ## 5. Config and flag
 
@@ -172,13 +176,17 @@ Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the r
   (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 10 s, 1–60 s) and `transport`
   (`AGENCY_MAGICKVOICE_TRANSPORT`, `fetch` by default, `fake` for tests; the e2e stack runs `fetch`
   against the simulator's copy of the v1 API, `docs/e2e.md`; `fake` refused at load with `NODE_ENV=production`, as a missing VoiceLink credential is). The keys are sealed with the voice block's keyring (MV5); no key of its own.
-- **MV19. One flag for the page, the routes and the automations.** `agency_automations_enabled`
-  (off by default; global, tenant, account; client-exposed; `FF_AGENCY_AUTOMATIONS`). Off, every
-  `/proxy/agency/integrations/*` route answers `403 feature_disabled` (after the permission and the
-  account scope) and the page is hidden. A link already made stays as it is (its key sealed), so
-  turning the flag back on finds it; nothing is sent to MagickVoice while it is off. The page has no
-  flag of its own: a link is only worth making where the automations are on, and one flag is one
-  thing for a super-admin to turn on.
+- **MV19. One flag for making a link and the automations; never for erasing one.**
+  `agency_automations_enabled` (off by default; global, tenant, account; client-exposed;
+  `FF_AGENCY_AUTOMATIONS`). Off, the routes that ask MagickVoice (Connect, Re-check, Replace key)
+  answer `403 feature_disabled` (after the permission and the account scope), and nothing is sent to
+  MagickVoice. Reading the link (`GET`) and Disconnect (`DELETE`) keep only the permission and the
+  account scope: erasing a stored secret never depends on the feature being on, and neither route
+  sends anything to MagickVoice. So the page is offered whatever the flag says and reads the flag
+  itself (MV17): off, with nothing linked it says so; with a link already made it shows the link with
+  Disconnect only. A link left in place stays as it is (its key sealed), so turning the flag back on
+  finds it. The page has no flag of its own: a link is only worth making where the automations are
+  on, and one flag is one thing for a super-admin to turn on.
 
 ## 6. Rules
 
@@ -387,7 +395,7 @@ flag (MV40); retention (MV39).
 
 `packages/contracts/src/api/agency/integrations.ts`; refusals in `packages/contracts/src/errors.ts`
 §11. Every route: the session, the tenant context, `agency.integrations.manage`, the account scope,
-the flag, `Cache-Control: no-store`.
+`Cache-Control: no-store`; the three `POST`s also the flag (MV19), `GET` and `DELETE` not.
 
 | Route | Body | Answer |
 |---|---|---|
@@ -412,6 +420,6 @@ on the two that come from MagickVoice's answer.
 | `apps/e2e/specs/15-integrations.spec.ts` | Golden: an account admin connects with a key (Connected, the account, scopes, the three features); a revoked key refused with the server's words |
 | `apps/server/test/unit/config/magickvoice-config.test.ts` | The config keys: defaults, env, blank as unset, `http:` only for localhost, refusals at boot, bounds |
 | `apps/server/test/integration/agency/integration-link-repository.test.ts` | The repository on real Postgres: one live link per account (also racing), tenant and account in every read and write, checks and replaces only over the version read, Disconnect erasing the key |
-| `apps/server/test/integration/api/integration-link-routes.test.ts` | The routes end to end on the fake transport: the gates in order, the shape check, each MagickVoice refusal's code and words, the key never in a response, row or audit, re-check's three outcomes, Replace key's same-integration rule, Disconnect, tenant isolation |
+| `apps/server/test/integration/api/integration-link-routes.test.ts` | The routes end to end on the fake transport: the gates in order (which routes skip the flag pinned: `GET` and `DELETE`), Disconnect with the flag off, the shape check, each MagickVoice refusal's code and words, the key never in a response, row or audit, re-check's three outcomes, Replace key's same-integration rule, Disconnect, tenant isolation |
 | `packages/db/test/integration/db/integration-links-migration.test.ts` | `0078_integration_links.sql`: columns, every CHECK both ways, the unique index and its plan, down then up |
-| `apps/console/src/__tests__/pages/IntegrationsSettingsPage.test.tsx` | The page's states, the shape check, the words, the confirm, who sees it |
+| `apps/console/src/__tests__/pages/IntegrationsSettingsPage.test.tsx` | The page's states, the shape check, the words, the confirm, who sees it, the flag off (Disconnect only) |

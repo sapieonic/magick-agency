@@ -868,8 +868,10 @@ To turn it off: Off for the tenant or account. Nothing is stored; the tab and it
 ## Enabling automations and the MagickVoice link for a tenant
 
 `agency_automations_enabled` (off by default; global, tenant, account; client-exposed; MV19) gates
-Settings › Integrations, every `/proxy/agency/integrations/*` route (`403 feature_disabled` while
-off) and the automations built on the link ([`integrations.md`](integrations.md)). An ordinary flag:
+making a link (Connect, Re-check and Replace key answer `403 feature_disabled` while it is off) and
+the automations built on it ([`integrations.md`](integrations.md)). Settings › Integrations is
+offered to account admins either way: off, it says so, and shows a link already made with
+Disconnect only, so a key can always be erased. An ordinary flag:
 no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (dev and staging).
 
 1. **The keyring.** Keys are sealed with `TELEPHONY_CREDENTIAL_KEYS`: without it Connect answers
@@ -886,7 +888,7 @@ no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (d
    last checked.
 
 To turn it off: Off for the tenant or account. The links stay as they are (their keys sealed);
-Disconnect erases a key.
+Disconnect, still offered, erases a key.
 
 ## Enabling campaign templates for a tenant
 
