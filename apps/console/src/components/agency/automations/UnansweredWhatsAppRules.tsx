@@ -2,7 +2,8 @@ import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import { AGENCY_AUTO_DISPOSITION_OUTCOMES } from '../../../types/agency-campaign';
 import { OUTCOME_LABELS } from '../../../utils/agencyCampaignConfigForm';
 import { automationRulesListed, useAutomationEditorContext } from './AutomationEditorContext';
-import { GateLine, OutcomeWhatsAppRules } from './OutcomeWhatsAppRules';
+import { GateLine } from './OutcomeWhatsAppRules';
+import { OutcomeRulesList } from './OutcomeRulesList';
 import { rulesFor } from '../../../utils/integrations/automationRuleForm';
 import styles from './AutomationRules.module.css';
 
@@ -35,23 +36,15 @@ export function UnansweredWhatsAppRules({ rules, onRulesChange, live, server, ga
         Send the customer a WhatsApp message when a call ends this way. It is sent once per call, within the campaign’s calling hours.
       </p>
       {gateLine ? <GateLine gate={ctx.gate} /> : null}
-      <ul className={styles.unanswered}>
-        {listed.map((outcome) => (
-          <li key={outcome} className={styles.unansweredRow}>
-            <span className={styles.otherName}>{OUTCOME_LABELS[outcome]}</span>
-            <OutcomeWhatsAppRules
-              target={{ kind: 'unanswered', outcome }}
-              what={OUTCOME_LABELS[outcome]}
-              rules={rules}
-              onRulesChange={onRulesChange}
-              live={live}
-              server={server}
-              testId={`unanswered-whatsapp-${outcome}`}
-              gateLine={false}
-            />
-          </li>
-        ))}
-      </ul>
+      <OutcomeRulesList
+        items={listed.map((outcome) => ({
+          key: outcome, label: OUTCOME_LABELS[outcome], target: { kind: 'unanswered', outcome }, testId: `unanswered-whatsapp-${outcome}`,
+        }))}
+        rules={rules}
+        onRulesChange={onRulesChange}
+        live={live}
+        server={server}
+      />
     </div>
   );
 }

@@ -61,7 +61,7 @@ export function validateConfig(
   opts: ConfigCheckOptions = {},
 ): Record<string, string> {
   const errors: Record<string, string> = opts.automationRules
-    ? automationRuleFindings(state.automationRules ?? [], state.dispositions, opts.automationTemplates ?? null)
+    ? automationRuleFindings(state.automationRules, state.dispositions, opts.automationTemplates ?? null)
     : {};
   const seen = new Set<string>();
 

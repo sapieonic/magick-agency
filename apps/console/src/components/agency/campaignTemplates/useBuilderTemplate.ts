@@ -229,7 +229,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
       // The template's rules that the buttons now on the form cannot fire are left out, as the server's fill-in leaves them out (MV35).
       next = {
         ...next,
-        config: { ...next.config, automationRules: rulesTheCatalogCanFire(next.config.automationRules ?? [], next.config.dispositions) },
+        config: { ...next.config, automationRules: rulesTheCatalogCanFire(next.config.automationRules, next.config.dispositions) },
       };
       const templateNumbers = numbersOf(effective, filled);
       const numbers = how.keepNumbers ? { callerIds: now.callerIds, chosenCarrier: now.chosenCarrier } : templateNumbers;

@@ -445,7 +445,7 @@ export function configFromCampaign(campaign: AgencyCampaign): CampaignConfigStat
 }
 
 /** A deep copy of the rules (JSON), so the form never shares an object with what it was read from. */
-function copyRules(rules: readonly AgencyAutomationRule[]): AgencyAutomationRule[] {
+export function copyRules(rules: readonly AgencyAutomationRule[]): AgencyAutomationRule[] {
   return JSON.parse(JSON.stringify(rules)) as AgencyAutomationRule[];
 }
 
@@ -521,7 +521,7 @@ export interface MappingFollowState {
 }
 
 /** Where row `row` is after `edit`, or `null` when the edit removed it. */
-function rowAfterEdit(row: number, edit: CatalogEdit): number | null {
+export function rowAfterEdit(row: number, edit: CatalogEdit): number | null {
   if (edit.type === 'remove') {
     if (row === edit.index) return null;
     return row > edit.index ? row - 1 : row;
@@ -776,6 +776,6 @@ export function buildConfigPayload(
       replaces the list, MV33): a rule the editor does not edit goes back as it came (MV86). Hidden
       (the flag off, the account not linked), they are not sent, so the stored rules stand.
     */
-    ...(opts.automationRules ? { automation_rules: copyRules(state.automationRules ?? []) } : {}),
+    ...(opts.automationRules ? { automation_rules: copyRules(state.automationRules) } : {}),
   };
 }

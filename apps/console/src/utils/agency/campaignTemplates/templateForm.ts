@@ -19,6 +19,7 @@ import type { AgencyCampaign } from '../../../types/agency-campaign';
 import {
   buildConfigPayload,
   configFromCampaign,
+  copyRules,
   validateConfig,
   type CampaignConfigState,
 } from '../../agencyCampaignConfigForm';
@@ -319,7 +320,7 @@ export function withSectionFrom(target: TemplateForm, source: TemplateForm, key:
     case 'numbers':
       return { ...target, callerIds: [...source.callerIds], carrier: { ...source.carrier } };
     case 'automations':
-      return { ...target, config: { ...target.config, automationRules: JSON.parse(JSON.stringify(c.automationRules ?? [])) } };
+      return { ...target, config: { ...target.config, automationRules: copyRules(c.automationRules) } };
   }
 }
 

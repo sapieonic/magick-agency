@@ -38,7 +38,10 @@ import {
 import { OtherAutomationRules, OutcomeWhatsAppRules } from '../../../../components/agency/automations/OutcomeWhatsAppRules';
 import { UnansweredWhatsAppRules } from '../../../../components/agency/automations/UnansweredWhatsAppRules';
 import {
+  firstOfCode,
   followCatalogEditRuleRows,
+  isRulePath,
+  onlyRuleErrors,
   refusalForRulesNow,
   type RuleRows,
   isEditableRule,
@@ -165,7 +168,7 @@ export function PurposeButtonsStep({
   const editorOn = automations && automationEditorShown(automation);
   /** The flag is on (linked or not): the rules the editor does not edit are listed (MV86). */
   const rulesListed = automations && automationRulesListed(automation);
-  const rules: AgencyAutomationRule[] = config.automationRules ?? [];
+  const rules: AgencyAutomationRule[] = config.automationRules;
   /*
     The server's refusal names rules by index, as they were when it came: a rule edited or removed
     since loses its refusal, and one moved by a removal keeps it under its new index (MV92). The
@@ -268,8 +271,8 @@ export function PurposeButtonsStep({
     if (!editorOn) return [];
     const code = dispositions[index]?.code;
     if (code === undefined || dispositions.findIndex((d) => d.code === code) !== index) return [];
-    const at = new Set(rulesFor(rules, { kind: 'code', code }).map(({ index: i }) => `automation_rules[${i}]`));
-    return Object.keys(listMessages).filter((field) => [...at].some((prefix) => field === prefix || field.startsWith(`${prefix}.`)));
+    const mine = rulesFor(rules, { kind: 'code', code }).map(({ index: i }) => i);
+    return Object.keys(listMessages).filter((field) => mine.some((i) => isRulePath(field, i)));
   };
 
   // Open when one needs fixing, and stay open once it is fixed (a fold that shuts under the
@@ -297,15 +300,13 @@ export function PurposeButtonsStep({
     });
     mappedRows.current = followed.rows;
     // A rule's outcome is a button's code: the messages follow their button's row (MV90).
-    const rulesFollowed = config.automationRules
-      ? followCatalogEditRuleRows(config.automationRules, dispositions, next, edit, ruleRows.current)
-      : null;
-    if (rulesFollowed) ruleRows.current = rulesFollowed.rows;
+    const rulesFollowed = followCatalogEditRuleRows(config.automationRules, dispositions, next, edit, ruleRows.current);
+    ruleRows.current = rulesFollowed.rows;
     onChange({
       ...config,
       dispositions: next,
       outcomeDispositions: followed.mapping,
-      ...(rulesFollowed ? { automationRules: rulesFollowed.rules } : {}),
+      automationRules: rulesFollowed.rules,
     });
   }
 
@@ -335,11 +336,7 @@ export function PurposeButtonsStep({
 
   function applyPreset(id: PurposePresetId) {
     const next = withPreset(config, id);
-    onChange(
-      config.automationRules
-        ? { ...next, automationRules: rulesAfterButtonsReplaced(config.automationRules, dispositions, next.dispositions) }
-        : next,
-    );
+    onChange({ ...next, automationRules: rulesAfterButtonsReplaced(config.automationRules, dispositions, next.dispositions) });
     autoCodeRows.current = new Set();
     mappedRows.current = {};
     ruleRows.current = {};
@@ -368,7 +365,7 @@ export function PurposeButtonsStep({
   const setRules = (automationRules: AgencyAutomationRule[]) => onChange({ ...config, automationRules });
   /** The server's refusal of the rules, kept apart from the live findings it wins over. */
   const ruleServer = useMemo(
-    () => Object.fromEntries(Object.entries(fieldErrors).filter(([field]) => field.startsWith('automation_rules'))),
+    () => onlyRuleErrors(fieldErrors),
     [fieldErrors],
   );
   const ruleLive = useMemo(
@@ -438,31 +435,28 @@ export function PurposeButtonsStep({
                 focusFoldRow.current = index;
                 setAdvancedOpen(true);
               }}
-              ruleFields={rowRuleFields}
-              ruleSummaries={(index) => {
-                const code = dispositions[index]?.code;
-                if (!rulesListed || code === undefined) return [];
-                return rulesFor(rules, { kind: 'code', code }).map(({ rule }) => ruleSummary(rule));
+              automationRow={(index, entry) => {
+                // A code's first button holds its messages, as the station files the code.
+                const first = firstOfCode(dispositions).includes(entry);
+                return {
+                  fields: rowRuleFields(index),
+                  summaries: rulesListed ? rulesFor(rules, { kind: 'code', code: entry.code }).map(({ rule }) => ruleSummary(rule)) : [],
+                  messagesOnRemove: rulesListed && dispositions.filter((d) => d.code === entry.code).length === 1
+                    ? messagesAfter(rules, dispositions, entry.code)
+                    : 0,
+                  whatsapp: automations && first ? (
+                    <OutcomeWhatsAppRules
+                      target={{ kind: 'code', code: entry.code }}
+                      what={entry.label.trim() || `Button ${index + 1}`}
+                      rules={rules}
+                      onRulesChange={setRules}
+                      live={ruleLive}
+                      server={ruleServer}
+                      testId={`button-whatsapp-${index}`}
+                    />
+                  ) : null,
+                };
               }}
-              messagesOnRemove={(index) => {
-                const code = dispositions[index]?.code;
-                return rulesListed && code !== undefined && dispositions.filter((d) => d.code === code).length === 1
-                  ? messagesAfter(rules, dispositions, code)
-                  : 0;
-              }}
-              whatsapp={(index, entry) => (
-                automations && dispositions.findIndex((d) => d.code === entry.code) === index ? (
-                  <OutcomeWhatsAppRules
-                    target={{ kind: 'code', code: entry.code }}
-                    what={entry.label.trim() || `Button ${index + 1}`}
-                    rules={rules}
-                    onRulesChange={setRules}
-                    live={ruleLive}
-                    server={ruleServer}
-                    testId={`button-whatsapp-${index}`}
-                  />
-                ) : null
-              )}
             />
             {automations ? (
               <OtherAutomationRules

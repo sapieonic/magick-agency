@@ -11,7 +11,7 @@ import type {
   AgencyIntegrationTemplate,
   AgencyIntegrationTemplateUnsendableReason,
 } from '../../types/integrations';
-import type { CatalogEdit } from '../agencyCampaignConfigForm';
+import { rowAfterEdit, type CatalogEdit } from '../agencyCampaignConfigForm';
 import { factAllowedOn, rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
 
 /**
@@ -182,20 +182,6 @@ export function sourceOfChoice(choice: SourceChoice, before: AgencyAutomationVar
  */
 export type RuleRows = Readonly<Record<string, number>>;
 
-/** Where row `row` is after `edit`, or `null` when the edit removed it. */
-function rowAfterEdit(row: number, edit: CatalogEdit): number | null {
-  if (edit.type === 'remove') {
-    if (row === edit.index) return null;
-    return row > edit.index ? row - 1 : row;
-  }
-  if (edit.type === 'move') {
-    const target = edit.index + edit.delta;
-    if (row === edit.index) return target;
-    if (row === target) return edit.index;
-  }
-  return row;
-}
-
 /**
  * The rules after the buttons went from `before` to `after` by `edit` (MV90), and the row each
  * editable rule now follows. A rule's outcome is a button's code, and a new button's code follows
@@ -321,6 +307,26 @@ export function ruleAt(index: number): string {
 }
 
 /**
+ * Whether `path` is about the rules (`automation_rules…`), or with `index` about that one rule
+ * (`automation_rules[2]`, `automation_rules[2].action…`, `automation_rules[2][…]`).
+ */
+export function isRulePath(path: string, index?: number): boolean {
+  if (index === undefined) return path.startsWith('automation_rules');
+  const at = ruleAt(index);
+  return path === at || path.startsWith(`${at}.`) || path.startsWith(`${at}[`);
+}
+
+/** The messages about the rules only. */
+export function onlyRuleErrors(errors: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(Object.entries(errors).filter(([path]) => isRulePath(path)));
+}
+
+/** Each code's first button, as the station files a code (the first entry with it). */
+export function firstOfCode<T extends { code: string }>(dispositions: readonly T[]): T[] {
+  return dispositions.filter((d, i) => dispositions.findIndex((e) => e.code === d.code) === i);
+}
+
+/**
  * What holds a save in the rules, keyed by body path as the server keys its refusal (MV89, MV91):
  * an outcome no button has, a WhatsApp rule with no number or no template, a parameter not mapped
  * (or mapped to an empty text or no column), a value an unanswered call does not have (MV65), and
@@ -428,7 +434,7 @@ export function ruleFieldMessages(
     out[field] = out[field] && out[field] !== message ? `${out[field]} ${message}` : message;
   };
   for (const [path, message] of Object.entries(messages)) {
-    if (path !== at && !path.startsWith(`${at}.`) && !path.startsWith(`${at}[`)) continue;
+    if (!isRulePath(path, index)) continue;
     const rest = path.slice(at.length);
     if (rest.startsWith('.action.variables.')) {
       const tail = rest.slice('.action.variables.'.length);

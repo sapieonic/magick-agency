@@ -2,9 +2,10 @@ import { useMemo } from 'react';
 import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import type { AgencyDispositionEntry } from '../../../types/agency-campaign';
 import { useAutomationEditorContext } from './AutomationEditorContext';
-import { GateLine, OtherAutomationRules, OutcomeWhatsAppRules } from './OutcomeWhatsAppRules';
+import { GateLine, OtherAutomationRules } from './OutcomeWhatsAppRules';
+import { OutcomeRulesList } from './OutcomeRulesList';
 import { UnansweredWhatsAppRules } from './UnansweredWhatsAppRules';
-import { rulesFor } from '../../../utils/integrations/automationRuleForm';
+import { firstOfCode, onlyRuleErrors, rulesFor } from '../../../utils/integrations/automationRuleForm';
 import styles from './AutomationRules.module.css';
 
 /**
@@ -22,13 +23,13 @@ export function TemplateAutomationsSection({ dispositions, rules, onRulesChange,
   serverErrors: Readonly<Record<string, string>>;
 }) {
   const ctx = useAutomationEditorContext();
-  const live = useMemo(() => onlyRules(liveErrors), [liveErrors]);
-  const server = useMemo(() => onlyRules(serverErrors), [serverErrors]);
+  const live = useMemo(() => onlyRuleErrors(liveErrors), [liveErrors]);
+  const server = useMemo(() => onlyRuleErrors(serverErrors), [serverErrors]);
   if (!ctx || ctx.gate.state === 'off') return null;
   if (ctx.gate.state === 'checking') return <p className={styles.status} role="status">Checking the link to MagickVoice…</p>;
   const ready = ctx.gate.state === 'ready';
   // One row per code, as the station files it (the first entry with it).
-  const buttons = dispositions.filter((d, i) => dispositions.findIndex((e) => e.code === d.code) === i);
+  const buttons = firstOfCode(dispositions);
   const shown = ready ? buttons : buttons.filter((d) => rulesFor(rules, { kind: 'code', code: d.code }).length > 0);
   return (
     <div className={styles.block} data-testid="template-automations">
@@ -36,31 +37,17 @@ export function TemplateAutomationsSection({ dispositions, rules, onRulesChange,
         A WhatsApp message to the customer after the outcomes below. Every campaign made from this template starts with them.
       </p>
       {ready ? null : <GateLine gate={ctx.gate} />}
-      {shown.length > 0 ? (
-        <ul className={styles.unanswered}>
-          {shown.map((entry) => (
-            <li key={entry.code} className={styles.unansweredRow}>
-              <span className={styles.otherName}>{entry.label.trim() || entry.code}</span>
-              <OutcomeWhatsAppRules
-                target={{ kind: 'code', code: entry.code }}
-                what={entry.label.trim() || entry.code}
-                rules={rules}
-                onRulesChange={onRulesChange}
-                live={live}
-                server={server}
-                testId={`template-whatsapp-${entry.code}`}
-                gateLine={false}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <OutcomeRulesList
+        items={shown.map((entry) => ({
+          key: entry.code, label: entry.label.trim() || entry.code, target: { kind: 'code', code: entry.code }, testId: `template-whatsapp-${entry.code}`,
+        }))}
+        rules={rules}
+        onRulesChange={onRulesChange}
+        live={live}
+        server={server}
+      />
       <UnansweredWhatsAppRules rules={rules} onRulesChange={onRulesChange} live={live} server={server} gateLine={false} />
       <OtherAutomationRules rules={rules} dispositions={dispositions} onRulesChange={onRulesChange} live={live} server={server} />
     </div>
   );
-}
-
-function onlyRules(errors: Readonly<Record<string, string>>): Record<string, string> {
-  return Object.fromEntries(Object.entries(errors).filter(([field]) => field.startsWith('automation_rules')));
 }

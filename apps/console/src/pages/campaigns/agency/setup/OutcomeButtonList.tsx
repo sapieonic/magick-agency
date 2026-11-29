@@ -9,6 +9,18 @@ import type { ConfigFieldErrors } from '../configFieldErrors';
 import { OutcomeRuleEditor, rowEditorFields } from './OutcomeRuleEditor';
 import styles from './PurposeButtonsStep.module.css';
 
+/** A button row's WhatsApp messages, as the list shows them. */
+export interface AutomationRow {
+  /** The row's rule fields with a message: said on the row while closed, and named by its Edit. */
+  fields: string[];
+  /** What the row's WhatsApp messages send, a line each, under its summary. */
+  summaries: string[];
+  /** How many WhatsApp messages go with the button if it is removed: said beside Remove. */
+  messagesOnRemove: number;
+  /** "Then send WhatsApp" for the open row; null where the row has none. */
+  whatsapp: ReactNode;
+}
+
 /**
  * "Buttons agents will see after each call" (CS3): one row per button in number-key order, each
  * with its key, its picture on the station's tint, its name and a grey line saying what it does.
@@ -24,10 +36,7 @@ export function OutcomeButtonList({
   onExpand,
   focusNameOf,
   onMoreOptions,
-  whatsapp,
-  ruleFields,
-  ruleSummaries,
-  messagesOnRemove,
+  automationRow,
 }: {
   dispositions: readonly AgencyDispositionEntry[];
   onEdit: (edit: CatalogEdit) => void;
@@ -41,14 +50,8 @@ export function OutcomeButtonList({
   /** The row whose name takes focus as its editor opens (a button just added). */
   focusNameOf: number | null;
   onMoreOptions: (index: number) => void;
-  /** "Then send WhatsApp" for an open row (the rule editor, MV85); nothing without it. */
-  whatsapp?: (index: number, entry: AgencyDispositionEntry) => ReactNode;
-  /** The row's rule fields with a message: said on the row while closed, and named by its Edit. */
-  ruleFields?: (index: number) => string[];
-  /** What the row's WhatsApp messages send, a line each, under its summary. */
-  ruleSummaries?: (index: number) => string[];
-  /** How many WhatsApp messages go with the button if it is removed: said beside Remove. */
-  messagesOnRemove?: (index: number) => number;
+  /** A row's WhatsApp messages (the rule editor, MV85); nothing without it. */
+  automationRow?: (index: number, entry: AgencyDispositionEntry) => AutomationRow;
 }) {
   return (
     <>
@@ -59,8 +62,9 @@ export function OutcomeButtonList({
           const named = name || `Button ${index + 1}`;
           const editorId = `button-editor-${index}`;
           const needsFixing = findingRows.has(index);
-          const rowRules = ruleFields?.(index) ?? [];
-          const summaries = ruleSummaries?.(index) ?? [];
+          const automation = automationRow?.(index, entry);
+          const rowRules = automation?.fields ?? [];
+          const summaries = automation?.summaries ?? [];
           return (
             // Keyed by position, as the full editor is: a code follows its label while it is typed.
             <li
@@ -140,8 +144,8 @@ export function OutcomeButtonList({
                     onMoreOptions={() => onMoreOptions(index)}
                     errors={errors}
                     focusName={focusNameOf === index}
-                    whatsapp={whatsapp?.(index, entry)}
-                    messagesOnRemove={messagesOnRemove?.(index) ?? 0}
+                    whatsapp={automation?.whatsapp ?? null}
+                    messagesOnRemove={automation?.messagesOnRemove ?? 0}
                   />
                 </div>
               ) : null}

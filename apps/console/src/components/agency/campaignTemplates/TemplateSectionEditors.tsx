@@ -106,7 +106,7 @@ export function TemplateSectionEditors({
       return (
         <TemplateAutomationsSection
           dispositions={config.dispositions}
-          rules={config.automationRules ?? []}
+          rules={config.automationRules}
           onRulesChange={(automationRules) => setConfig({ ...config, automationRules })}
           liveErrors={liveErrors}
           serverErrors={serverErrors}

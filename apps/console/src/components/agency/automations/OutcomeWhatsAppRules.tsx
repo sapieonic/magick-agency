@@ -5,7 +5,9 @@ import { AGENCY_AUTOMATION_LIMITS, type AgencyAutomationRule } from '@magick-age
 import type { AgencyDispositionEntry } from '../../../types/agency-campaign';
 import { FieldError } from '../../common/FieldError';
 import {
+  isRulePath,
   newWhatsappRule,
+  RULE_COPY,
   otherRules,
   ruleAt,
   rulesFor,
@@ -117,7 +119,7 @@ export function OutcomeWhatsAppRules({
       </button>
       {full ? (
         <p className={styles.note} id={`${testId ?? 'rules'}-full`}>
-          A campaign can have up to {AGENCY_AUTOMATION_LIMITS.rules_per_campaign} automation rules.
+          {RULE_COPY.tooMany}
         </p>
       ) : null}
     </div>
@@ -171,7 +173,7 @@ export function OtherAutomationRules({ rules, dispositions, onRulesChange, live,
         {others.map(({ rule, index }) => {
           const words = automationRuleWords(rule, dispositions);
           const at = ruleAt(index);
-          const said = Object.entries(messages).filter(([path]) => path === at || path.startsWith(`${at}.`) || path.startsWith(`${at}[`));
+          const said = Object.entries(messages).filter(([path]) => isRulePath(path, index));
           const errorId = `${at}-errors`;
           return (
             <li key={`${rule.id}-${index}`} className={styles.other} data-testid={`other-rule-${index}`}>
