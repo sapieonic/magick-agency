@@ -132,6 +132,9 @@ export function fakeTemplate(overrides: Partial<IntegrationTemplate> = {}): Inte
   };
 }
 
+/** The `Retry-After` the fake's `rate_limited` carries, as MagickVoice's 429 always carries one. */
+export const FAKE_RETRY_AFTER_S = 30;
+
 /** An `IntegrationTransportError` as the fetch adapter would raise it for `code`. */
 export function fakeTransportError(code: MagickVoiceErrorCode, extra: {
   status?: number | null;
@@ -149,7 +152,8 @@ export function fakeTransportError(code: MagickVoiceErrorCode, extra: {
     retryable: code === 'unexpected_response'
       ? status !== null && (status >= 500 || status === 429)
       : MAGICKVOICE_ERROR_TABLE[code].retryable,
-    retryAfterSeconds: extra.retryAfterSeconds ?? null,
+    // MagickVoice's 429 always carries `Retry-After` (MV76): the fake's says 30 s unless told otherwise.
+    retryAfterSeconds: extra.retryAfterSeconds !== undefined ? extra.retryAfterSeconds : code === 'rate_limited' ? FAKE_RETRY_AFTER_S : null,
     validationReason: extra.validationReason ?? null,
     variables: extra.variables ?? null,
   });

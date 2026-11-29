@@ -155,6 +155,56 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(await only()).toMatchObject({ status: 'failed', reason: 'insufficient_credits', tries: ACTION_RUN_MAX_TRIES });
   });
 
+  it('a 429 waits out its Retry-After (up to an hour, MV37), then sends under the same key', async () => {
+    await world();
+    const f = fake();
+    f.failNext(fakeTransportError('rate_limited', { retryAfterSeconds: 600 }), 'sendMessage');
+    const before = Date.now();
+    expect(await worker(f).tick()).toMatchObject({ retried: 1 });
+    const run = await only();
+    expect(run).toMatchObject({ status: 'pending', reason: 'rate_limited', retryable: true });
+    expect(run.next_attempt_at.getTime() - before).toBeGreaterThanOrEqual(599_000);
+    // The fake's 429 carries a Retry-After by default, as MagickVoice's always does.
+    expect(fakeTransportError('rate_limited').retryAfterSeconds).toBe(30);
+    await dueAgain();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    expect(new Set(sends(f).map((c) => c.request!.idempotencyKey)).size).toBe(1);
+  });
+
+  it('a 409 conflict is tried again under the same key; idempotency_key_reused is final (MV38, MV76)', async () => {
+    await world();
+    const f = fake();
+    f.failNext(fakeTransportError('conflict'), 'sendMessage');
+    expect(await worker(f).tick()).toMatchObject({ retried: 1 });
+    await dueAgain();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    await truncateAll();
+    await world();
+    const g = fake();
+    g.failNext(fakeTransportError('idempotency_key_reused'), 'sendMessage');
+    expect(await worker(g).tick()).toMatchObject({ failed: 1 });
+    expect(await only()).toMatchObject({ status: 'failed', reason: 'idempotency_key_reused', retryable: false });
+  });
+
+  it('an inactive connection (MagickVoice\'s 422 connection_inactive, once Core\'s 409) is final', async () => {
+    await world();
+    const f = fake();
+    f.setConnections(KEY, [fakeConnection({ status: 'inactive' })]);
+    expect(await worker(f).tick()).toMatchObject({ failed: 1 });
+    expect(await only()).toMatchObject({ status: 'failed', reason: 'connection_inactive', error_code: 'validation_failed', retryable: false });
+  });
+
+  it('a send under a key MagickVoice already used is the original message, replayed: accepted with its id', async () => {
+    await world();
+    const f = fake();
+    const runId = (await q('SELECT id::text FROM agency_action_runs')).rows[0].id as string;
+    const first = await f.sendMessage(KEY, { idempotencyKey: `run_${runId}`, connectionId: CONN, to: '+919800000001', template: { name: 'payment_thanks', language: 'en', variables: { '1': 'Ravi' } } });
+    f.moveMessage(first.data.id, 'delivered');
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    expect(await only()).toMatchObject({ status: 'delivered', external_id: first.data.id, request_id: 'req_fake_original' });
+    expect(f.messages()).toHaveLength(1);
+  });
+
   it('a run re-claimed after its accepted send lost its write is replayed under its key: one message (MV32)', async () => {
     await world();
     const f = fake();
