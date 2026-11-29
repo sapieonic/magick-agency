@@ -33,7 +33,7 @@
  */
 
 /** (b) Code and env names, each a whole token. */
-export const ALLOWED_CODE_IDENTIFIERS = [
+const ALLOWED_CODE_IDENTIFIERS = [
   'AGENCY_MAGICKVOICE_BASE_URL',
   'AGENCY_MAGICKVOICE_TIMEOUT_MS',
   'AGENCY_MAGICKVOICE_TRANSPORT',
@@ -59,7 +59,7 @@ export const ALLOWED_CODE_IDENTIFIERS = [
 ];
 
 /** (b) File names, with their extension. */
-export const ALLOWED_FILE_NAMES = [
+const ALLOWED_FILE_NAMES = [
   'magickvoice-fetch-transport.ts',
   'magickvoice-fetch-transport.js',
   'magickvoice-fetch-transport.test.ts',
@@ -67,7 +67,7 @@ export const ALLOWED_FILE_NAMES = [
 ];
 
 /** (b) The config block's path, bare or with one of its keys. */
-export const ALLOWED_CONFIG_PATHS = [
+const ALLOWED_CONFIG_PATHS = [
   'agency.magickvoice.baseUrl',
   'agency.magickvoice.timeoutMs',
   'agency.magickvoice.transport',
@@ -76,21 +76,16 @@ export const ALLOWED_CONFIG_PATHS = [
 ];
 
 /** (b) The link's routes. */
-export const ALLOWED_ROUTE_PATHS = [
+const ALLOWED_ROUTE_PATHS = [
   'integrations/magickvoice/verify',
   'integrations/magickvoice/rotate',
   'integrations/magickvoice',
 ];
 
 /** (b) The block's key in code, only where it opens the block. */
-export const ALLOWED_CONFIG_KEYS = [
+const ALLOWED_CONFIG_KEYS = [
   'magickvoice: {',
   'magickvoice: magickvoiceSchema.default({})',
-];
-
-/** @deprecated The union of the lists above, for a reader that wants one. */
-export const ALLOWED_IDENTIFIERS = [
-  ...ALLOWED_CODE_IDENTIFIERS, ...ALLOWED_FILE_NAMES, ...ALLOWED_CONFIG_PATHS, ...ALLOWED_ROUTE_PATHS, ...ALLOWED_CONFIG_KEYS,
 ];
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
