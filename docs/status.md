@@ -3061,7 +3061,7 @@ is rendered in the house style; a recording link is left out (MV66). The rule ed
 
 Not built: the SDK swap (one file, once `@magickvoice/sdk` 0.2 is published), the rule editor (Track
 A4), the campaign triggers and `run_automation` (phase 3), MagickVoice's delivery events (phase 3),
-other call types; the e2e simulator answers `/me` only. Not verified: a send through the real
+other call types; the e2e simulator answers `/me` only. Review fixes (MV81–MV84): a send never repeated under a replaced key after an unclear outcome, a status claim fair across accounts with a thinned schedule, the editor's cache keyed by the link, placeholders never sent, longer transport and send timeouts. Not verified: a send through the real
 MagickVoice API. Open for Manas: a safe, expiring recording link (MV66); 402 retried for an hour
 (MV76).
 
