@@ -124,7 +124,8 @@ Rulings MV1–MV40 are below, by section (MV1–MV19 the link, MV20–MV40 the r
   whether it is retryable once, `MAGICKVOICE_ERROR_TABLE`), its status, request id, `retryable` and
   `retryAfterSeconds`. `fake-integration-transport.ts` answers in process (tests and the e2e stack:
   scriptable identities and failures per key or for the next call, every call recorded by key
-  prefix, `send` answering `fake_<n>` and the same id for a repeated idempotency key);
+  prefix, `send` answering `fake_<n>` and the same id for a repeated idempotency key; both records
+  bounded, the latest 1000 calls and keys by default);
   `magickvoice-fetch-transport.ts` calls MagickVoice. `AGENCY_MAGICKVOICE_TRANSPORT` picks one.
 - **MV16. The fetch transport is the one file that calls MagickVoice.** `GET
   {baseUrl}/integrations/v1/me` over the global `fetch`, the key as a bearer token, no redirects, no
