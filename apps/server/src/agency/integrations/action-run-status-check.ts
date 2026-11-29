@@ -188,7 +188,9 @@ export class ActionRunStatusCheck {
     } catch (err) {
       // MagickVoice does not have the message (another account's key now, or gone): stop.
       if (err instanceof IntegrationTransportError && err.code === 'not_found') return this.stopChecks(run, err.requestId);
-      const written = await this.repo.recordStatusCheck(run.id, run.checks, this.unchanged(run, now, sentAt, null));
+      // Any other failure (a 5xx, a 429, a timeout): looked at again later, MagickVoice's request id kept (MV69).
+      const requestId = err instanceof IntegrationTransportError ? err.requestId : null;
+      const written = await this.repo.recordStatusCheck(run.id, run.checks, this.unchanged(run, now, sentAt, requestId));
       return written ? 'error' : 'fenced';
     }
 

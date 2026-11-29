@@ -192,9 +192,18 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     const gone = setup([claim()], async () => { throw new IntegrationTransportError({ code: 'not_found', message: 'x', status: 404, requestId: 'req_g', retryable: false }); });
     expect(await gone.check.tick()).toMatchObject({ stopped: 1 });
     expect(gone.writes[0]!.move).toMatchObject({ nextCheckAt: null, requestId: 'req_g' });
-    const busy = setup([claim()], async () => { throw new IntegrationTransportError({ code: 'rate_limited', message: 'x', status: 429, retryable: true }); });
+    const busy = setup([claim()], async () => { throw new IntegrationTransportError({ code: 'rate_limited', message: 'x', status: 429, requestId: 'req_429', retryable: true }); });
     expect(await busy.check.tick()).toMatchObject({ error: 1 });
-    expect(busy.writes[0]!.move).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 240_000) });
+    expect(busy.writes[0]!.move).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 240_000), requestId: 'req_429' });
+  });
+
+  it('a failed read keeps MagickVoice\'s request id (a 5xx, a 429; MV69); an error that is not the port\'s has none', async () => {
+    const down = setup([claim()], async () => { throw new IntegrationTransportError({ code: 'service_unavailable', message: 'x', status: 503, requestId: 'req_503', retryable: true }); });
+    expect(await down.check.tick()).toMatchObject({ error: 1 });
+    expect(down.writes[0]!.move).toMatchObject({ status: 'sent', requestId: 'req_503' });
+    const odd = setup([claim()], async () => { throw new Error('boom'); });
+    expect(await odd.check.tick()).toMatchObject({ error: 1 });
+    expect(odd.writes[0]!.move).toMatchObject({ status: 'sent', requestId: null });
   });
 
   it('a write refused by the fence is counted fenced; a pass never throws', async () => {
