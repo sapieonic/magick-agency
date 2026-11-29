@@ -23,6 +23,7 @@ import type { AgencyIntegrationLinkRecord } from '../../db/repositories/agency.r
 import { accountOrRefuse } from './helpers/account-scope.js';
 import { noStoreHook } from './helpers/no-store.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
+import { sendRefusal, STATUS_TITLES } from './helpers/refusal.js';
 
 /*
  * The account's link to MagickVoice (docs/integrations.md §2, §4; contracts
@@ -63,10 +64,10 @@ const accountAndFlag: preHandlerAsyncHookHandler = async (request, reply) => {
 
 const guards = { preHandler: [requirePermission('agency.integrations.manage'), accountAndFlag] };
 
-function sendRefusal(reply: FastifyReply, refusal: IntegrationRefusal): FastifyReply {
+function sendIntegrationRefusal(reply: FastifyReply, refusal: IntegrationRefusal): FastifyReply {
   const status = AGENCY_INTEGRATION_ERROR_STATUS[refusal.code];
   const body: AgencyIntegrationRefusalBody = {
-    error: status === 404 ? 'Not Found' : status === 409 ? 'Conflict' : status >= 500 ? 'Service Unavailable' : status === 422 ? 'Unprocessable Entity' : 'Bad Request',
+    error: STATUS_TITLES[status] ?? 'Error',
     code: refusal.code,
     message: refusal.message,
     ...(refusal.reason !== undefined ? { reason: refusal.reason } : {}),
@@ -81,7 +82,7 @@ function sendRefusal(reply: FastifyReply, refusal: IntegrationRefusal): FastifyR
 function actorOf(request: FastifyRequest, reply: FastifyReply): IntegrationActor | null {
   const userId = request.user?.id;
   if (!userId) {
-    void reply.code(400).send({ error: 'Bad Request', code: 'missing_actor', message: 'This action must be attributed to a user.' });
+    void sendRefusal(reply, 400, 'missing_actor', 'This action must be attributed to a user.');
     return null;
   }
   return { tenantId: request.tenantId!, accountId: request.accountId!, userId };
@@ -145,7 +146,7 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     const result = await service().connect(actor, parsed.data.api_key);
     if (!result.ok) {
       auditRefusal(request, 'agency_integration.connect_refused', result.refusal);
-      return sendRefusal(reply, result.refusal);
+      return sendIntegrationRefusal(reply, result.refusal);
     }
     audit(request, 'agency_integration.connected', result.value, { outcome: 'ok', scopes: result.value.scopes });
     return reply.code(201).send(linkBody(result.value));
@@ -155,7 +156,7 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     const actor = actorOf(request, reply);
     if (!actor) return reply;
     const result = await service().verify(actor);
-    if (!result.ok) return sendRefusal(reply, result.refusal);
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
     audit(request, 'agency_integration.checked', result.value, {
       status: result.value.status,
       error_code: result.value.last_error_code,
@@ -171,7 +172,7 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     const result = await service().rotate(actor, parsed.data.api_key);
     if (!result.ok) {
       auditRefusal(request, 'agency_integration.key_replace_refused', result.refusal);
-      return sendRefusal(reply, result.refusal);
+      return sendIntegrationRefusal(reply, result.refusal);
     }
     audit(request, 'agency_integration.key_replaced', result.value.row, { outcome: 'ok', previous_key_prefix: result.value.previousPrefix });
     return reply.send(linkBody(result.value.row));
@@ -181,7 +182,7 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     const actor = actorOf(request, reply);
     if (!actor) return reply;
     const result = await service().disconnect(actor);
-    if (!result.ok) return sendRefusal(reply, result.refusal);
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
     audit(request, 'agency_integration.disconnected', result.value);
     return reply.code(204).send();
   });

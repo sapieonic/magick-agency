@@ -6,11 +6,12 @@
 import type { FastifyReply } from 'fastify';
 
 /** The `error` title of each refusal status. */
-const STATUS_TITLES: Readonly<Record<number, string>> = {
+export const STATUS_TITLES: Readonly<Record<number, string>> = {
   400: 'Bad Request',
   403: 'Forbidden',
   404: 'Not Found',
   409: 'Conflict',
+  422: 'Unprocessable Entity',
   429: 'Too Many Requests',
   502: 'Bad Gateway',
   503: 'Service Unavailable',
