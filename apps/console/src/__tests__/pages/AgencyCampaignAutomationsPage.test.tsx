@@ -1,0 +1,205 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, act, fireEvent, cleanup, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ReactNode } from 'react';
+
+/**
+ * A campaign's Automations tab (`docs/integrations.md` §7, MV-RL7): the run log newest first, each
+ * status a chip in plain words (never colour alone), the reason line, the customer, the rule and the
+ * time in house style; filters for status and rule; Show more on the server's cursor; the empty
+ * states; with the automations flag off, a line that nothing new is sent and the list still shown.
+ */
+
+const mocks = vi.hoisted(() => ({
+  getCampaignAutomationRuns: vi.fn(),
+  flagOn: true,
+  campaign: null as unknown,
+}));
+
+vi.mock('../../contexts/TenantContext', () => ({
+  useTenant: () => ({ tenantId: 't-1', accountId: 'a-1', role: 'account_admin' }),
+}));
+vi.mock('../../contexts/FeatureFlagsContext', () => ({
+  useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flagOn && flag === 'agency_automations_enabled' }),
+}));
+vi.mock('../../hooks/useCampaignCrumbs', () => ({ useCampaignCrumbs: vi.fn() }));
+vi.mock('../../api/automationRuns', () => ({ getCampaignAutomationRuns: mocks.getCampaignAutomationRuns }));
+vi.mock('../../pages/agency/campaign-detail/CampaignWorkspace', () => ({
+  CampaignWorkspace: ({ children }: { children: (campaign: unknown) => ReactNode }) => <div>{children(mocks.campaign)}</div>,
+}));
+
+import AgencyCampaignAutomationsPage, { ruleFilterOptions } from '../../pages/agency/AgencyCampaignAutomationsPage';
+import type { AgencyAutomationRunRow } from '../../types/automation-runs';
+import { formatRunWhen } from '../../utils/integrations/automationRunsCopy';
+
+function run(over: Partial<AgencyAutomationRunRow> = {}): AgencyAutomationRunRow {
+  return {
+    id: 'r-1', rule_id: 'thanks', rule_name: 'Thank payers', trigger: 'call.dispositioned', action_kind: 'whatsapp_template',
+    call_type: 'campaign', status: 'sent', reason: null, detail: null, tries: 1,
+    next_attempt_at: '2026-11-20T09:30:00.000Z', sent_at: '2026-11-20T09:30:05.000Z', finished_at: '2026-11-20T09:30:05.000Z',
+    created_at: '2026-11-20T09:30:00.000Z', external_id: 'msg_1', attempt_id: 'att-1', transition_at: null,
+    contact: { contact_id: 'k-1', name: 'Meera Iyer', phone_e164: '+919811122233' },
+    whatsapp: { template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1' },
+    automation: null,
+    ...over,
+  };
+}
+
+const FAILED = run({
+  id: 'r-2', status: 'failed', reason: 'integration_not_linked', detail: 'This account is not connected to MagickVoice.',
+  created_at: '2026-11-20T10:00:00.000Z',
+});
+const WAITING = run({
+  id: 'r-3', status: 'pending', tries: 2, reason: 'rate_limited', detail: null, next_attempt_at: '2026-11-20T11:15:00.000Z',
+  rule_id: 'remind', rule_name: null, contact: { contact_id: 'k-2', name: null, phone_e164: '+919800000002' },
+});
+const CAMPAIGN_RUN = run({
+  id: 'r-4', trigger: 'campaign.completed', action_kind: 'run_automation', attempt_id: null, transition_at: '2026-11-20T12:00:00.000Z',
+  contact: null, whatsapp: null, automation: { automation_id: 'auto_1' }, status: 'skipped', reason: 'variable_unavailable', detail: null,
+});
+
+async function renderPage() {
+  render(
+    <MemoryRouter initialEntries={['/agency/campaigns/c-1/automations']}>
+      <Routes>
+        <Route path="/agency/campaigns/:id/automations" element={<AgencyCampaignAutomationsPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await act(async () => {});
+}
+
+const lastCall = () => mocks.getCampaignAutomationRuns.mock.calls.at(-1)!;
+
+beforeEach(() => {
+  mocks.flagOn = true;
+  mocks.campaign = { id: 'c-1', name: 'Diwali dues', automation_rules: [{ id: 'thanks', name: 'Thank payers' }, { id: 'remind' }] };
+  mocks.getCampaignAutomationRuns.mockReset();
+});
+afterEach(cleanup);
+
+describe('the Automations tab', () => {
+  it('lists the runs: status in words, the reason, the customer, the rule, the time', async () => {
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [FAILED, run(), WAITING, CAMPAIGN_RUN], next_cursor: null, limit: 50 });
+    await renderPage();
+    expect(lastCall()[0]).toBe('c-1');
+    expect(lastCall()[1]).toMatchObject({ statuses: [], limit: 50 });
+
+    const rows = screen.getAllByTestId('automation-run-row');
+    expect(rows).toHaveLength(4);
+    const [failed, sent, waiting, campaignRun] = rows as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    expect(within(failed).getByTestId('automation-run-status').textContent).toBe('Failed');
+    expect(failed.textContent).toContain('This account is not connected to MagickVoice.');
+    expect(failed.textContent).toContain(formatRunWhen(FAILED.created_at));
+    expect(formatRunWhen(FAILED.created_at)).toMatch(/^\d{1,2} Nov, \d{1,2}:\d{2} (AM|PM)$/);
+    expect(sent.textContent).toContain('Meera Iyer');
+    expect(sent.textContent).toContain('+919811122233');
+    expect(sent.textContent).toContain('Thank payers');
+    expect(sent.textContent).toContain('After an outcome');
+    expect(sent.textContent).toContain('WhatsApp: payment_thanks (en)');
+    expect(within(sent).getByTestId('automation-run-status').textContent).toBe('Sent');
+    expect(within(waiting).getByTestId('automation-run-status').textContent).toBe('Waiting');
+    expect(waiting.textContent).toContain('remind');
+    expect(waiting.textContent).toContain('No name');
+    expect(waiting.textContent).toContain(`Trying again at ${formatRunWhen(WAITING.next_attempt_at)}.`);
+    expect(campaignRun.textContent).toContain('The campaign');
+    expect(campaignRun.textContent).toContain('When the campaign completed');
+    expect(campaignRun.textContent).toContain('MagickVoice automation auto_1');
+    expect(campaignRun.textContent).toContain('A value the message needs was missing for this customer.');
+    expect(within(campaignRun).getByTestId('automation-run-status').textContent).toBe('Skipped');
+  });
+
+  it('every status chip carries its word and an icon, not colour alone', async () => {
+    const statuses = ['pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled'] as const;
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: statuses.map((status, i) => run({ id: `r-${i}`, status })), next_cursor: null, limit: 50 });
+    await renderPage();
+    const chips = screen.getAllByTestId('automation-run-status');
+    expect(chips.map((c) => c.textContent)).toEqual(['Waiting', 'Sending', 'Sent', 'Delivered', 'Read', 'Failed', 'Skipped', 'Cancelled']);
+    for (const chip of chips) expect(chip.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it('a table with a caption and column headers', async () => {
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [run()], next_cursor: null, limit: 50 });
+    await renderPage();
+    const table = screen.getByRole('table', { name: 'Automations' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Status', 'Rule', 'Customer', 'What it does', 'Why']);
+    expect(screen.getByRole('heading', { level: 2, name: 'Automations' })).toBeTruthy();
+  });
+
+  it('filters by status and by rule, and reads again for each', async () => {
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [run()], next_cursor: null, limit: 50 });
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /Status/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('Failed'));
+    });
+    expect(lastCall()[1]).toMatchObject({ statuses: ['failed'] });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('Skipped'));
+    });
+    expect(lastCall()[1]).toMatchObject({ statuses: ['failed', 'skipped'] });
+
+    const select = screen.getByLabelText('Rule') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Every rule', 'Thank payers', 'remind']);
+    await act(async () => {
+      fireEvent.change(select, { target: { value: 'remind' } });
+    });
+    expect(lastCall()[1]).toMatchObject({ statuses: ['failed', 'skipped'], ruleId: 'remind' });
+  });
+
+  it('pages on the cursor with Show more', async () => {
+    mocks.getCampaignAutomationRuns
+      .mockResolvedValueOnce({ rows: [run()], next_cursor: 'cur-1', limit: 50 })
+      .mockResolvedValueOnce({ rows: [FAILED], next_cursor: null, limit: 50 });
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    });
+    expect(lastCall()[1]).toMatchObject({ cursor: 'cur-1' });
+    expect(screen.getAllByTestId('automation-run-row')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
+  it('says when nothing was sent, and offers Clear when the filters match nothing', async () => {
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [], next_cursor: null, limit: 50 });
+    await renderPage();
+    expect(screen.getByText('Nothing has been sent yet')).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Rule'), { target: { value: 'thanks' } });
+    });
+    expect(screen.getByText('Nothing matches those filters')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    });
+    expect(lastCall()[1]).not.toHaveProperty('ruleId');
+    expect(screen.getByText('Nothing has been sent yet')).toBeTruthy();
+  });
+
+  it('with the automations off, still lists what was sent and says nothing new is', async () => {
+    mocks.flagOn = false;
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [run()], next_cursor: null, limit: 50 });
+    await renderPage();
+    expect(screen.getByTestId('automations-flag-off').textContent).toContain('Nothing new is sent');
+    expect(screen.getAllByTestId('automation-run-row')).toHaveLength(1);
+  });
+
+  it('a failed read says so, with Try again', async () => {
+    mocks.getCampaignAutomationRuns.mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ rows: [run()], next_cursor: null, limit: 50 });
+    await renderPage();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Try again|Retry/ }));
+    });
+    expect(screen.getAllByTestId('automation-run-row')).toHaveLength(1);
+  });
+});
+
+describe('ruleFilterOptions', () => {
+  it("the campaign's rules first, then a removed rule its runs still name", () => {
+    expect(ruleFilterOptions(
+      { automation_rules: [{ id: 'thanks', name: ' Thank payers ' }] } as never,
+      [run({ rule_id: 'old_rule', rule_name: 'Old rule' }), run()],
+    )).toEqual([{ value: 'thanks', label: 'Thank payers' }, { value: 'old_rule', label: 'Old rule' }]);
+    expect(ruleFilterOptions(null, [])).toEqual([]);
+  });
+});

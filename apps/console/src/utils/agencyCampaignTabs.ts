@@ -2,6 +2,7 @@ import type { Permission } from './permissions';
 import { hasPermission } from './permissions';
 import { SOFTPHONE_FLAG } from './softphone/softphoneFlag';
 import { LIVE_LISTEN_FLAG } from './listen/liveListenFlag';
+import { AUTOMATIONS_FLAG } from './integrations/automationsFlag';
 import { campaignCallLogPath } from './agency/callLog';
 import type { Role } from '../types/auth';
 
@@ -43,7 +44,7 @@ import type { Role } from '../types/auth';
  *
  * ── Grouped, still flat (decision IN14) ───────────────────────────────────────
  * The bar reads as three labelled groups: Monitor (Overview, Calls, Agents,
- * Callbacks, Health), Data (Contacts, Call log) and Set up (Settings). The
+ * Callbacks, Health), Data (Contacts, Call log, and Automations where it is shown) and Set up (Settings). The
  * groups are labels, never menus (each label above its tabs, NV1): every tab is still one click
  * and one question. Two screens left the bar to make room for the grouping:
  * Soft-phone calls went into Call log, and Activity is the campaign header's
@@ -69,6 +70,7 @@ export type CampaignTabId =
   | 'health'
   | 'contacts'
   | 'attempts'
+  | 'automations'
   | 'manual'
   | 'live'
   | 'activity'
@@ -111,6 +113,12 @@ export interface CampaignTabDefinition {
   path: (campaignId: string) => string;
   /** A client-exposed flag that must also be on (the soft phone's tab). */
   flag?: string;
+  /**
+   * A bar tab whose flag may be off and still be shown, when the campaign holds what the tab
+   * lists: Automations, with the campaign's automation runs (MV-RL7). The host reads it
+   * (`useCampaignAutomationsShown`) and hands it to {@link visibleCampaignTabs}.
+   */
+  shownWithRuns?: true;
   /**
    * The bar tab marked current while this screen shows, when it is not the screen itself (absent):
    * the tab a view belongs to, or `null` for a screen with none ({@link barTabFor}).
@@ -179,6 +187,18 @@ export const CAMPAIGN_TABS: CampaignTabDefinition[] = [
     hint: 'Every call on this campaign: dialled and made from the soft phone',
     permission: 'agency.supervise',
     path: (id) => `/agency/campaigns/${id}/attempts`,
+  },
+  {
+    id: 'automations',
+    group: 'data',
+    label: 'Automations',
+    hint: 'What the automation rules sent after calls, and what did not go',
+    // The run log's floor is the Call log's (MV-RL1). Shown in the bar with the automations flag on,
+    // or with it off on a campaign that has runs (MV-RL2, MV-RL7); the page itself is not behind it.
+    permission: 'agency.supervise',
+    path: (id) => `/agency/campaigns/${id}/automations`,
+    flag: AUTOMATIONS_FLAG,
+    shownWithRuns: true,
   },
   {
     id: 'manual',
@@ -261,9 +281,23 @@ export function canOpenCampaignScreen(
     && (!tab.flag || isFlagEnabled(tab.flag));
 }
 
-/** The bar's tabs a given role may actually reach, in tab order. No tab in the bar has a flag. */
-export function visibleCampaignTabs(role: Role | undefined): CampaignTabDefinition[] {
-  return CAMPAIGN_TABS.filter((tab) => tab.group !== null && canOpenCampaignScreen(tab.id, role));
+/**
+ * What the host knows beside the role: the client-exposed flags, and whether the campaign has
+ * automation runs (`useCampaignAutomationsShown`, which reads the flag itself).
+ */
+export interface CampaignBarContext {
+  isFlagEnabled?: (flag: string) => boolean;
+  automationsShown?: boolean;
+}
+
+/**
+ * The bar's tabs a given role may actually reach, in tab order. One bar tab has a flag,
+ * Automations, shown with the flag on or, off, on a campaign that has runs (`automationsShown`).
+ */
+export function visibleCampaignTabs(role: Role | undefined, context: CampaignBarContext = {}): CampaignTabDefinition[] {
+  return CAMPAIGN_TABS.filter((tab) => tab.group !== null
+    && (canOpenCampaignScreen(tab.id, role, context.isFlagEnabled)
+      || (tab.shownWithRuns === true && context.automationsShown === true && canOpenCampaignScreen(tab.id, role, () => true))));
 }
 
 export interface CampaignTabGroup {
@@ -277,8 +311,8 @@ export interface CampaignTabGroup {
  * order, and a group left with none dropped (a viewer gets Monitor with Agents
  * alone, not two empty labels).
  */
-export function visibleCampaignTabGroups(role: Role | undefined): CampaignTabGroup[] {
-  const tabs = visibleCampaignTabs(role);
+export function visibleCampaignTabGroups(role: Role | undefined, context: CampaignBarContext = {}): CampaignTabGroup[] {
+  const tabs = visibleCampaignTabs(role, context);
   return CAMPAIGN_TAB_GROUPS
     .map((group) => ({ ...group, tabs: tabs.filter((tab) => tab.group === group.id) }))
     .filter((group) => group.tabs.length > 0);

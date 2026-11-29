@@ -183,6 +183,18 @@ The mobile app does not read this route, so its Dart wire types are unchanged
   still finds a campaign's "Soft-phone calls" (the `manual` row of `CAMPAIGN_TABS`, now that
   chip's URL), and `agency_campaign_tab_viewed` keeps its name.
 
+### A call's automation runs (2026-11-29)
+
+What the campaign's automation rules sent after a dialler call (`docs/integrations.md` §7, MV-RL6) is
+shown on the call's own page, never on the Call log's rows: the attempt's Call page
+(`/agency/campaigns/:id/attempts/:attemptId`) reads `GET /proxy/agency/campaigns/:id/automation-runs
+?attempt_id=` and lists them under "Automations after this call", without a customer column (the page
+names the customer). The Call log's list read, its export and its counts are unchanged: no join, no
+subquery and no summary column, so a campaign with no rules pays nothing. The read is one index range
+(`0081_agency_action_runs_attempt_index.sql`). Shown where the campaign's Automations tab is (the
+automations flag on, or the campaign has runs, MV-RL7); a call with no run shows nothing. Phase 1 fires
+rules for dialler calls only (MV21), so a soft-phone or inbound row has none to show.
+
 ### What P1 left as it was
 
 - The account's **Soft-phone calls** list (`/agency/softphone`) and the agent's My calls were

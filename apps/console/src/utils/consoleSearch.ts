@@ -423,6 +423,7 @@ export const CAMPAIGN_TAB_KEYWORDS: Record<CampaignTabId, readonly string[]> = {
   health: ['health', 'abandonment', 'stalls', 'carrier failures'],
   contacts: ['contacts', 'roster', 'contact list'],
   attempts: ['call log', 'call attempts', 'attempts', 'dials', 'dialler calls', 'inbound calls', 'missed calls', 'to follow up'],
+  automations: ['automations', 'automation runs', 'whatsapp', 'messages sent', 'magickvoice'],
   manual: ['soft phone calls', 'softphone calls', 'manual calls'],
   live: ['live calls', 'in progress', 'listen', 'listen in', 'monitor'],
   activity: ['activity', 'history', 'audit', 'audit trail', 'who did what', 'changes'],

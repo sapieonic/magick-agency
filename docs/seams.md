@@ -5,7 +5,7 @@ each module area owns, which config keys each declares, where shared infrastruct
 cross-module seams. Read it before moving a file, adding a config key, route plugin or
 bootstrap, or changing anything under `apps/server/src/seams/`. Source comments cite this file.
 Checked against the tree on 2026-10-09; §3.1 on 2026-10-30; §3.1, §3.4, §4 and §5 on 2026-11-07
-(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22; §2's integrations family and `agency.magickvoice` keys on 2026-11-28.
+(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22; §2's integrations family and `agency.magickvoice` keys on 2026-11-28; §2's automation run log on 2026-11-29.
 
 The rule for the seams below: change the interface deliberately, in one commit with its consumers
 and its pinning test, never by adapting one side to the other.
@@ -139,6 +139,13 @@ and the integration port by `agency/integrations/` (no `callCore`). It adds the 
 block's one top-level key, so no top-level key; no bootstrap or seam is added. Every call to
 MagickVoice goes through the `IntegrationTransport` port; `agency/integrations/magickvoice-fetch-transport.ts`
 is the one file that calls it (MV15, MV16).
+`api/routes/proxy-agency-automation-runs.routes.ts` (a campaign's automation run log, docs/integrations.md
+§7, MV-RL1–MV-RL8) is the same kind: `GET /proxy/agency/campaigns/:id/automation-runs`, its hooks the
+session, the tenant context and `Cache-Control: no-store`, `agency.supervise` then the account scope and
+the dialer's flag (not `agency_automations_enabled`, MV-RL2), its one path id checked by the route
+(`accountCampaignOrRefuse`: the uniform 404; no wrapper id guard), served from SQL by
+`ActionRunLogRepository` (no `callCore`), its query validated with its own 400. It adds one index
+(`0081`); no config key, bootstrap or seam.
 
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on

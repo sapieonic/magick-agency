@@ -1,0 +1,96 @@
+import type {
+  AgencyActionRunStatus,
+  AgencyAutomationActionKind,
+  AgencyAutomationCallType,
+  AgencyAutomationTriggerKind,
+} from '../../agency/automation-rules';
+import type { AgencyKeysetPage } from '../../agency/spine';
+
+/**
+ * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", rulings
+ * MV-RL1–MV-RL8): one row per time one of its automation rules fired, newest first.
+ *
+ *  - `GET /proxy/agency/campaigns/:id/automation-runs` → {@link AgencyAutomationRunsPage}
+ *
+ * The campaign Call log's floor and scope (`agency.supervise`, the account scope, the dialer's
+ * flag; another tenant's or account's campaign is a 404), whatever `agency_automations_enabled`
+ * says (MV-RL2). The query: `status` (one or more of `AGENCY_ACTION_RUN_STATUSES`, repeated or
+ * comma-separated), `rule_id`, `from` and `to` (inclusive, on when the run was written), `attempt_id`
+ * (one call's runs: what the call's own page reads, MV-RL6), `cursor`, `limit`. An unknown key or
+ * value is a 400.
+ *
+ * **What a row never carries (MV-RL4):** the rendered `payload` (its variables are the customer's
+ * roster fields and number), the stored rule's conditions and variable map, and the idempotency key.
+ * The action's names are picked out one by one ({@link AgencyAutomationRunWhatsapp},
+ * {@link AgencyAutomationRunAutomation}).
+ */
+
+/** The query keys the route takes. */
+export const AGENCY_AUTOMATION_RUNS_QUERY_PARAMS = ['status', 'rule_id', 'from', 'to', 'attempt_id', 'cursor', 'limit'] as const;
+
+/** The WhatsApp template a `whatsapp_template` run sends (as rendered, else as the rule says). */
+export interface AgencyAutomationRunWhatsapp {
+  template_name: string | null;
+  /** The template's language code (`en`, `en_US`, `hi`). */
+  language: string | null;
+  /** The MagickVoice WhatsApp connection it is sent from. */
+  connection_id: string | null;
+}
+
+/** The MagickVoice automation a `run_automation` run starts. */
+export interface AgencyAutomationRunAutomation {
+  automation_id: string | null;
+}
+
+/**
+ * The customer of the call a run is about, as the campaign Call log shows them to the same reader
+ * (MV-RL5): the roster contact's name by the station card's rule (AS19 S1) and the number in full,
+ * as the Call log sends it at `agency.supervise` (AS9 hides numbers from agents only; no agent reads
+ * this route). Null on a campaign trigger's run (no call), and when the call or its contact is gone
+ * (the run log outlives the call's purge, MV39).
+ */
+export interface AgencyAutomationRunContact {
+  contact_id: string;
+  /** Null: the roster row has no name column. */
+  name: string | null;
+  phone_e164: string;
+}
+
+/** One run of the log. */
+export interface AgencyAutomationRunRow {
+  id: string;
+  rule_id: string;
+  /** The rule's name as it fired (the run's copy of the rule); null when it had none. */
+  rule_name: string | null;
+  trigger: AgencyAutomationTriggerKind;
+  action_kind: AgencyAutomationActionKind;
+  call_type: AgencyAutomationCallType;
+  status: AgencyActionRunStatus;
+  /** The last failure's or skip's code (`variable_unavailable`, `integration_not_linked`, a MagickVoice code, ...). */
+  reason: string | null;
+  /** A line for people about `reason`: never a key, a message body or a variable's value. */
+  detail: string | null;
+  /** Sends begun. */
+  tries: number;
+  /** ISO-8601: when the worker next takes it; meaningful while `pending`. */
+  next_attempt_at: string;
+  /** ISO-8601: when MagickVoice accepted it. */
+  sent_at: string | null;
+  /** ISO-8601: when it reached a final status. */
+  finished_at: string | null;
+  /** ISO-8601: when the rule fired (the run was written). The list's order. */
+  created_at: string;
+  /** MagickVoice's id for what it did. */
+  external_id: string | null;
+  /** The call the run is about (a call trigger), else null. */
+  attempt_id: string | null;
+  /** ISO-8601: the campaign transition the run is about (a campaign trigger), else null. */
+  transition_at: string | null;
+  contact: AgencyAutomationRunContact | null;
+  /** Set on a `whatsapp_template` run, null otherwise. */
+  whatsapp: AgencyAutomationRunWhatsapp | null;
+  /** Set on a `run_automation` run, null otherwise. */
+  automation: AgencyAutomationRunAutomation | null;
+}
+
+export type AgencyAutomationRunsPage = AgencyKeysetPage<AgencyAutomationRunRow>;
