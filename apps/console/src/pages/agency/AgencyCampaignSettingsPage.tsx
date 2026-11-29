@@ -100,6 +100,11 @@ import { CampaignTabs } from '../../components/agency/CampaignTabs';
 import { SetupCard, StepCards } from '../../components/campaign-setup';
 import { NameNumberStep } from '../campaigns/agency/setup/NameNumberStep';
 import { PurposeButtonsStep } from '../campaigns/agency/setup/PurposeButtonsStep';
+import {
+  AutomationEditorContext,
+  automationEditorShown,
+  useAutomationEditor,
+} from '../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from '../campaigns/agency/setup/AgentsTimingStep';
 import { staffingFailureMessage, useCampaignStaffing } from '../../hooks/useCampaignStaffing';
 import { SETUP_STEPS, setupStepOfField, type SetupStepId } from '../../utils/campaignSetup/setupSteps';
@@ -414,6 +419,12 @@ export function AgencyCampaignSettingsPage() {
     [hidden, imported.latest, selectColumns, cardWaiting],
   );
   knownColumnsRef.current = imported.ready ? imported.columns : null;
+  /*
+    The rule editor on Purpose & buttons (MV81, MV90): shown with the automations flag on and the
+    account linked, to whoever edits the campaign. Only then are the rules checked and sent (MV89).
+  */
+  const automationEditor = useAutomationEditor({ enabled: canEdit, columns: imported.ready ? imported.columns : null });
+  const rulesShown = automationEditorShown(automationEditor);
 
   /*
     AS19: a campaign still on the old model opens its card with what its agents see today, which
@@ -516,7 +527,7 @@ export function AgencyCampaignSettingsPage() {
 
   const onSave = useCallback(async () => {
     if (!id || !config || !recording) return;
-    if (configBlockReason(config) !== null) {
+    if (configBlockReason(config, { automationRules: rulesShown }) !== null) {
       /*
         The Save control is already disabled while this is non-null, so reaching
         here means a keyboard or programmatic submit. The findings are already on
@@ -524,7 +535,7 @@ export function AgencyCampaignSettingsPage() {
         into `fieldErrors`, which holds the server's answer and wins over a live
         finding, so a copy would keep a field red after it was fixed.
       */
-      const errors = validateConfig(config);
+      const errors = validateConfig(config, { automationRules: rulesShown });
       trackAgencyCampaignConfigBlocked({
         source: 'settings',
         field_error_count: Object.keys(errors).length,
@@ -623,7 +634,7 @@ export function AgencyCampaignSettingsPage() {
       const updated = await updateAgencyCampaign(
         id,
         {
-          ...buildConfigPayload(config, assignmentScope),
+          ...buildConfigPayload(config, assignmentScope, { automationRules: rulesShown }),
           ...recordingFields,
           ...(sendName ? { name: trimmedName } : {}),
           ...(sendBreakReasons ? { break_reasons: breakReasonsPayload(breakReasons) } : {}),
@@ -755,6 +766,7 @@ export function AgencyCampaignSettingsPage() {
     id, config, name, callerIds, carrier, recording, recordingEnabled, analyticsEnabled,
     tenantId, accountId, showToast, assignmentEnabled, campaign, saved, assignmentResetPending, seedForm, commitCampaign,
     breakReasons, station, factsContext, selectColumns, imported.latest, staffing, staffingChanged, staffingTicks, goToFinding,
+    rulesShown,
   ]);
 
   /** Put back what is saved: every field and tick, and no error left from the edits. */
@@ -886,7 +898,7 @@ export function AgencyCampaignSettingsPage() {
   if (loadError && !campaign) return <ErrorAlert message={loadError} onRetry={() => void load()} />;
   if (!campaign || !config || !recording || !station) return null;
 
-  const block = configBlockReason(config);
+  const block = configBlockReason(config, { automationRules: rulesShown });
   // A name or caller ID taken away is said on its field as soon as it happens, and holds Save,
   // as a calling-hours mistake does.
   const missing = canEdit ? missingBasics(name, callerIds) : {};
@@ -897,7 +909,7 @@ export function AgencyCampaignSettingsPage() {
   const saveBlock = block ?? (Object.keys(missing).length > 0 || breakLimitsInvalid || stationInvalid ? 'invalid_fields' : null);
   /** What holds Save now, by field: where "Show me" goes. */
   const holding = [
-    ...Object.keys(canEdit ? validateConfig(config) : {}),
+    ...Object.keys(canEdit ? validateConfig(config, { automationRules: rulesShown }) : {}),
     ...Object.keys(missing),
     ...Object.keys(stationLive),
     ...(breakLimitsInvalid ? ['break_reasons'] : []),
@@ -1056,18 +1068,20 @@ export function AgencyCampaignSettingsPage() {
 
           <div {...panel('purpose')}>
             <div id="wrap-up" className={styles.anchor}>
-              <PurposeButtonsStep
-                mode="edit"
-                config={config}
-                onChange={setConfig}
-                fieldErrors={fieldErrors}
-                overrides={assignmentEnabled}
-                // A new starting point replaces the buttons: it is not a reorder of the old ones.
-                onPresetApplied={(presetId) => {
-                  if (!isPurposePresetId(presetId)) return;
-                  dispositionOrderRef.current = withPreset(config, presetId).dispositions.map((d) => d.code);
-                }}
-              />
+              <AutomationEditorContext.Provider value={automationEditor}>
+                <PurposeButtonsStep
+                  mode="edit"
+                  config={config}
+                  onChange={setConfig}
+                  fieldErrors={fieldErrors}
+                  overrides={assignmentEnabled}
+                  // A new starting point replaces the buttons: it is not a reorder of the old ones.
+                  onPresetApplied={(presetId) => {
+                    if (!isPurposePresetId(presetId)) return;
+                    dispositionOrderRef.current = withPreset(config, presetId).dispositions.map((d) => d.code);
+                  }}
+                />
+              </AutomationEditorContext.Provider>
             </div>
             <SetupCard
               id="script"

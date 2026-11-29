@@ -1,0 +1,229 @@
+import { describe, expect, it } from 'vitest';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
+import {
+  automationRuleFindings,
+  followCatalogEditRules,
+  isEditableRule,
+  newWhatsappRule,
+  otherRules,
+  ruleFieldMessages,
+  rulesAfterButtonsReplaced,
+  rulesTheCatalogCanFire,
+  targetOf,
+  withTemplate,
+} from '../../utils/integrations/automationRuleForm';
+import { automationRuleWords } from '../../utils/integrations/automationRuleWords';
+import { buildConfigPayload, configFromCampaign, emptyCampaignConfig } from '../../utils/agencyCampaignConfigForm';
+import type { AgencyCampaign, AgencyDispositionEntry } from '../../types/agency-campaign';
+import { changedSettings } from '../../utils/campaignSettingsChanges';
+import { settingsTabOfChange } from '../../utils/campaignSettingsSections';
+import { setupStepOfField } from '../../utils/campaignSetup/setupSteps';
+
+/**
+ * The rule editor's form rules (`docs/integrations.md` MV81–MV89): which rules it edits, a new
+ * rule, a template picked, the rules following the buttons, what holds a save, and where a
+ * refusal's key lands.
+ */
+
+const BUTTONS: AgencyDispositionEntry[] = [
+  { code: 'will_pay', label: 'Will pay' },
+  { code: 'callback', label: 'Callback', requires_datetime: true },
+];
+
+function wa(id: string, codes: string[], over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
+  return {
+    id,
+    enabled: true,
+    call_types: ['campaign'],
+    trigger: { kind: 'call.dispositioned', codes },
+    action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: { 1: { source: 'fact', fact: 'agent_name' } } },
+    ...over,
+  };
+}
+
+const RUN: AgencyAutomationRule = {
+  id: 'run',
+  enabled: true,
+  call_types: ['campaign'],
+  trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+  action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+};
+
+describe('which rules the editor edits (MV81, MV82)', () => {
+  it('edits a WhatsApp message after one button or one unanswered outcome, and nothing else', () => {
+    expect(targetOf(wa('a', ['will_pay']))).toEqual({ kind: 'code', code: 'will_pay' });
+    expect(targetOf(wa('b', ['will_pay', 'callback']))).toBeNull();
+    expect(targetOf(wa('c', [], { trigger: { kind: 'call.unanswered', outcomes: ['busy'] } }))).toEqual({ kind: 'unanswered', outcome: 'busy' });
+    expect(targetOf(RUN)).toBeNull();
+    expect(isEditableRule(wa('d', ['gone']), BUTTONS)).toBe(false);
+    expect(isEditableRule(wa('e', ['no_disposition']), BUTTONS)).toBe(false);
+    expect(otherRules([wa('a', ['will_pay']), RUN, wa('b', ['will_pay', 'callback'])], BUTTONS).map((r) => r.index)).toEqual([1, 2]);
+  });
+});
+
+describe('a new rule and a template (MV83, MV85)', () => {
+  it('is on, a campaign call, the one outcome, nothing picked, with a UUID id', () => {
+    const rule = newWhatsappRule({ kind: 'code', code: 'will_pay' }, 'Will pay');
+    expect(rule.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(rule).toMatchObject({ name: 'WhatsApp after Will pay', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['will_pay'] } });
+    expect(newWhatsappRule({ kind: 'unanswered', outcome: 'no_answer' }, 'x'.repeat(200)).name).toHaveLength(80);
+  });
+
+  it('a template keeps what each of its keys was mapped to, starts the rest unmapped and drops keys it lacks', () => {
+    const rule = wa('a', ['will_pay'], {
+      action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 'old', language: 'en', variables: { 1: { source: 'fact', fact: 'agent_name' }, gone: { source: 'literal', value: 'x' } } },
+    });
+    const next = withTemplate(rule, {
+      id: 't', name: 'fresh', language: 'hi', category: null, status: 'approved', sendable: true, unsendable_reason: null,
+      parameters: [
+        { variable: '1', label: 'Body {{1}}', component: 'body', type: 'text', example: null },
+        { variable: 'header.name', label: 'Header {{name}}', component: 'header', type: 'text', example: null },
+        { variable: null, label: 'Header image', component: 'header', type: 'image', example: null },
+      ],
+    });
+    expect(next.id).toBe('a');
+    expect(next.action).toEqual({
+      kind: 'whatsapp_template', connection_id: 'c', template_name: 'fresh', language: 'hi',
+      variables: { 1: { source: 'fact', fact: 'agent_name' }, 'header.name': { source: 'literal', value: '' } },
+    });
+  });
+});
+
+describe('the rules follow the buttons (MV86)', () => {
+  const after = (label: string) => [{ ...BUTTONS[0]!, code: label }, BUTTONS[1]!];
+
+  it('a code moved by a rename moves its WhatsApp messages, never a run_automation', () => {
+    const rules = [wa('a', ['will_pay']), RUN];
+    const next = followCatalogEditRules(rules, BUTTONS, after('will_pay_soon'), { type: 'rename', index: 0, label: 'Will pay soon' });
+    expect(next[0]!.trigger).toEqual({ kind: 'call.dispositioned', codes: ['will_pay_soon'] });
+    expect(next[0]!.id).toBe('a');
+    expect(next[1]).toBe(RUN);
+  });
+
+  it('a hand-typed code moves them too, unless another button still has the old code', () => {
+    const rules = [wa('a', ['will_pay'])];
+    expect(followCatalogEditRules(rules, BUTTONS, after('paid'), { type: 'setCode', index: 0, code: 'paid' })[0]!.trigger)
+      .toEqual({ kind: 'call.dispositioned', codes: ['paid'] });
+    const twice = [...BUTTONS, { code: 'will_pay', label: 'Again' }];
+    const renamed = [{ ...twice[0]!, code: 'paid' }, twice[1]!, twice[2]!];
+    expect(followCatalogEditRules(rules, twice, renamed, { type: 'setCode', index: 0, code: 'paid' })).toBe(rules);
+  });
+
+  it('a button removed takes its WhatsApp messages, and leaves every other rule', () => {
+    const rules = [wa('a', ['will_pay']), wa('b', ['callback']), RUN, wa('c', ['will_pay', 'callback'])];
+    const next = followCatalogEditRules(rules, BUTTONS, [BUTTONS[1]!], { type: 'remove', index: 0 });
+    expect(next.map((r) => r.id)).toEqual(['b', 'run', 'c']);
+  });
+
+  it('a move changes nothing', () => {
+    const rules = [wa('a', ['will_pay'])];
+    expect(followCatalogEditRules(rules, BUTTONS, [BUTTONS[1]!, BUTTONS[0]!], { type: 'move', index: 0, delta: 1 })).toBe(rules);
+  });
+
+  it('buttons replaced whole drop the editable messages of buttons that are gone, and keep the rest', () => {
+    const rules = [wa('a', ['will_pay']), wa('b', ['callback']), RUN, wa('u', [], { trigger: { kind: 'call.unanswered', outcomes: ['busy'] } })];
+    expect(rulesAfterButtonsReplaced(rules, BUTTONS, [BUTTONS[1]!]).map((r) => r.id)).toEqual(['b', 'run', 'u']);
+  });
+
+  it('a template’s rules its buttons cannot fire are left out, as the server’s fill-in does (MV35)', () => {
+    expect(rulesTheCatalogCanFire([wa('a', ['will_pay']), RUN, wa('n', ['no_disposition']), wa('g', ['gone'])], [BUTTONS[1]!]).map((r) => r.id))
+      .toEqual(['n']);
+  });
+});
+
+describe('what holds a save (MV85, MV87)', () => {
+  it('an outcome no button has, on any rule; the rest on the rules the editor edits', () => {
+    const rules: AgencyAutomationRule[] = [
+      wa('a', ['will_pay'], {
+        action: {
+          kind: 'whatsapp_template', connection_id: '', template_name: '', language: '',
+          variables: {
+            1: { source: 'literal', value: '  ' },
+            2: { source: 'contact_field', field: '' },
+            3: { source: 'literal', value: 'x'.repeat(501) },
+            4: { source: 'fact', fact: 'notes' },
+          },
+        },
+      }),
+      { ...RUN, trigger: { kind: 'call.dispositioned', codes: ['gone'] } },
+      wa('u', [], {
+        trigger: { kind: 'call.unanswered', outcomes: ['busy'] },
+        action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: { 1: { source: 'fact', fact: 'promise_amount' } } },
+      }),
+    ];
+    expect(automationRuleFindings(rules, BUTTONS)).toEqual({
+      'automation_rules[0].action.connection_id': 'Pick the WhatsApp number to send from.',
+      'automation_rules[0].action.template_name': 'Pick a template.',
+      'automation_rules[0].action.variables.1': 'Pick what goes here, or type the text to send.',
+      'automation_rules[0].action.variables.2': 'Pick the column of the customer’s row.',
+      'automation_rules[0].action.variables.3': 'Keep the text to 500 characters.',
+      'automation_rules[1].trigger.codes': 'This rule fires on ‘gone’, which this campaign’s buttons no longer have. Remove the rule, or add the button back.',
+      'automation_rules[2].action.variables.1': 'This is not known when a call is not answered. Pick something else.',
+    });
+  });
+
+  it('more rules than a campaign holds', () => {
+    const many = Array.from({ length: 21 }, (_, i) => wa(`r${i}`, ['will_pay']));
+    expect(automationRuleFindings(many, BUTTONS)['automation_rules']).toBe('A campaign can have up to 20 automation rules.');
+  });
+});
+
+describe('where a refusal lands (MV88)', () => {
+  it('each key on the field that fixes it, the longest variable key first', () => {
+    expect(ruleFieldMessages({
+      'automation_rules[1].action.variables.header.name.fact': 'a',
+      'automation_rules[1].action.variables.header.source': 'b',
+      'automation_rules[1].action.language': 'c',
+      'automation_rules[1].action.template_name': 'd',
+      'automation_rules[1].trigger.codes[0]': 'e',
+      'automation_rules[1].id': 'f',
+      'automation_rules[1].call_types[0]': 'g',
+      'automation_rules[10].action.connection_id': 'not this rule',
+      'automation_rules[1].action.connection_id': 'h',
+    }, 1, ['header', 'header.name'])).toEqual({
+      'automation_rules[1].action.variables.header.name': 'a',
+      'automation_rules[1].action.variables.header': 'b',
+      'automation_rules[1].action.template_name': 'c d',
+      'automation_rules[1].trigger': 'e',
+      'automation_rules[1]': 'f g',
+      'automation_rules[1].action.connection_id': 'h',
+    });
+  });
+
+  it('a rule field is on Purpose & buttons, and a rules change too', () => {
+    expect(setupStepOfField('automation_rules[0].action.connection_id')).toBe('purpose');
+    expect(settingsTabOfChange('automationRules')).toBe('purpose');
+  });
+});
+
+describe('the rules on the wire (MV89)', () => {
+  const campaign = { disposition_catalog: BUTTONS, automation_rules: [wa('a', ['will_pay']), RUN] } as unknown as AgencyCampaign;
+
+  it('loads them whole and sends them back exactly, only when asked', () => {
+    const config = configFromCampaign(campaign);
+    expect(config.automationRules).toEqual(campaign.automation_rules);
+    expect(config.automationRules).not.toBe(campaign.automation_rules);
+    expect('automation_rules' in buildConfigPayload(config)).toBe(false);
+    expect(buildConfigPayload(config, 'all', { automationRules: true }).automation_rules).toEqual(campaign.automation_rules);
+    expect(buildConfigPayload(emptyCampaignConfig(), 'all', { automationRules: true }).automation_rules).toEqual([]);
+  });
+
+  it('a changed rule is one unsaved change', () => {
+    const saved = configFromCampaign(campaign);
+    const now = { ...saved, automationRules: [{ ...saved.automationRules![0]!, enabled: false }, saved.automationRules![1]!] };
+    const form = { name: 'x', callerIds: [], carrier: { telephony_provider: 'voicelink', telephony_credential_id: null }, recording: { record: false, profileId: '' } } as never;
+    expect(changedSettings({ ...(form as object), config: saved } as never, { ...(form as object), config: now } as never)).toEqual(['automationRules']);
+  });
+});
+
+describe('a rule the editor does not edit, in words (MV82, MV75)', () => {
+  it('says when it fires and what it does, and that an automation is not available yet', () => {
+    expect(automationRuleWords(RUN, BUTTONS)).toEqual({
+      what: 'After ‘Will pay’: start the MagickVoice automation ‘auto_1’.',
+      notAvailable: 'Starting a MagickVoice automation is not available yet, so nothing is sent for this rule. It is kept as it is.',
+    });
+    expect(automationRuleWords(wa('b', ['will_pay', 'no_disposition', 'gone'], { conditions: [{ fact: 'talk_seconds', op: 'gte', value: 1 }] }), BUTTONS).what)
+      .toBe('After ‘Will pay’, no outcome saved (the wrap-up ran out) and ‘gone’ (no button has it), if its condition holds: send WhatsApp ‘t’.');
+    expect(automationRuleWords({ ...RUN, trigger: { kind: 'campaign.paused' } }, BUTTONS).what).toBe('When the campaign is paused: start the MagickVoice automation ‘auto_1’.');
+  });
+});

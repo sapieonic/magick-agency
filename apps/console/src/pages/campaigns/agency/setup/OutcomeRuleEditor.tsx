@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Settings2, Trash2 } from 'lucide-react';
 import { Sentence, SentenceSelect, type SentenceSelectOption } from '../../../../components/campaign-setup';
 import { TileIconPicker } from '../../../../components/agency/TileIconPicker';
@@ -66,6 +66,8 @@ export function OutcomeRuleEditor({
   onMoreOptions,
   errors,
   focusName,
+  whatsapp = null,
+  messagesOnRemove = 0,
 }: {
   entry: AgencyDispositionEntry;
   index: number;
@@ -77,7 +79,12 @@ export function OutcomeRuleEditor({
   errors: ConfigFieldErrors;
   /** Put focus on the name as the editor opens (a button just added). */
   focusName: boolean;
+  /** "Then send WhatsApp" (the rule editor, MV81), under the sentence. */
+  whatsapp?: ReactNode;
+  /** How many WhatsApp messages go with the button if it is removed (MV86): said beside Remove. */
+  messagesOnRemove?: number;
 }) {
+  const removeNoteId = useId();
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (focusName) nameRef.current?.focus();
@@ -189,6 +196,14 @@ export function OutcomeRuleEditor({
         </p>
       ) : null}
 
+      {whatsapp}
+
+      {messagesOnRemove > 0 && locked === null ? (
+        <p className={styles.lockNote} id={removeNoteId} data-testid={`button-remove-note-${index}`}>
+          Removing this button also removes its {messagesOnRemove === 1 ? 'WhatsApp message' : `${messagesOnRemove} WhatsApp messages`}.
+        </p>
+      ) : null}
+
       <div className={styles.editorActions}>
         <button type="button" className="btn-secondary" onClick={onMoreOptions} data-testid={`button-more-${index}`}>
           <Settings2 size={14} aria-hidden="true" /> More options
@@ -199,6 +214,7 @@ export function OutcomeRuleEditor({
           onClick={onRemove}
           disabled={locked !== null}
           title={locked !== null ? 'Built in. It cannot be removed.' : undefined}
+          aria-describedby={messagesOnRemove > 0 && locked === null ? removeNoteId : undefined}
           data-testid={`button-remove-${index}`}
         >
           <Trash2 size={14} aria-hidden="true" /> Remove button

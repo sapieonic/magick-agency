@@ -70,6 +70,11 @@ import { StepCards } from '../../../components/campaign-setup';
 import { NameNumberStep } from './setup/NameNumberStep';
 import { CustomersStep } from './setup/CustomersStep';
 import { PurposeButtonsStep } from './setup/PurposeButtonsStep';
+import {
+  AutomationEditorContext,
+  automationEditorShown,
+  useAutomationEditor,
+} from '../../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from './setup/AgentsTimingStep';
 import { BreakLimitsEditor } from './BreakLimitsEditor';
 import {
@@ -358,7 +363,14 @@ export default function CampaignBuilderPage() {
     it; the create names the template (`template_id`, CT8). With the flag off, or either read
     failing, nothing of it runs and the page is as it was before templates.
   */
+  /*
+    The rule editor on Purpose & buttons (MV81, MV90): shown with the automations flag on and the
+    account linked. Only then are the rules checked and sent, on the create and on Save (MV89).
+  */
+  const automationGate = useAutomationEditor();
+  const rulesShown = automationEditorShown(automationGate);
   const template = useBuilderTemplate({
+    automationRules: rulesShown,
     campaignId,
     config,
     recording,
@@ -510,7 +522,10 @@ export default function CampaignBuilderPage() {
     Every finding that holds the save, keyed by body path: the config's own (`validateConfig`),
     the daily target's, and each break limit's. Each is shown live on its field by its step.
   */
-  const configErrors = useMemo(() => validateConfig(config), [config]);
+  const configErrors = useMemo(() => validateConfig(config, { automationRules: rulesShown }), [config, rulesShown]);
+  // The roster's columns, once a file is read: what a `contact.*` value is picked from.
+  const rosterColumns = rosterIngest.analysis?.headers ?? null;
+  const automationEditor = useMemo(() => ({ ...automationGate, columns: rosterColumns }), [automationGate, rosterColumns]);
   const dailyTargetFinding = dailyTargetError(agentScreen.dailyTarget);
   const breakErrors = useMemo(() => breakReasonsErrors(breakReasons), [breakReasons]);
   const breakLimitsInvalid = Object.keys(breakErrors).length > 0;
@@ -580,7 +595,7 @@ export default function CampaignBuilderPage() {
         await updateAgencyCampaign(
           id,
           {
-            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none'),
+            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: rulesShown }),
             ...recordingFields,
             ...(sendName ? { name: trimmedName } : {}),
             ...(sendCallerIds ? { caller_ids: callerIds } : {}),
@@ -695,7 +710,7 @@ export default function CampaignBuilderPage() {
   }, [
     findings, config, recording, recordingEnabled, analyticsEnabled, assignmentEnabled, ensureCampaign, tenantId, accountId,
     goTo, setError, name, callerIds, carrier, chosenCarrier, goToFinding, agentScreen, savedAgentScreen, breakReasons,
-    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked,
+    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, rulesShown,
   ]);
 
   /**
@@ -983,26 +998,28 @@ export default function CampaignBuilderPage() {
         ) : null}
 
         {step === 'purpose' ? (
-          <PurposeButtonsStep
-            mode="create"
-            config={config}
-            onChange={(next) => {
-              setConfig(next);
-              markDirty();
-            }}
-            fieldErrors={fieldErrors}
-            onPresetApplied={(presetId) => {
-              // The save's `reordered` compares with the preset as applied, not the buttons it replaced.
-              if (isPurposePresetId(presetId)) {
-                initialDispositionOrderRef.current = withPreset(config, presetId).dispositions.map((d) => d.code);
-              }
-              markDirty();
-            }}
-            overrides={assignmentEnabled}
-            forceAdvancedOpen={refusedInAdvanced.purpose}
-            buttonsReplaced={buttonsReplaced}
-            sectionSources={sectionSources}
-          />
+          <AutomationEditorContext.Provider value={automationEditor}>
+            <PurposeButtonsStep
+              mode="create"
+              config={config}
+              onChange={(next) => {
+                setConfig(next);
+                markDirty();
+              }}
+              fieldErrors={fieldErrors}
+              onPresetApplied={(presetId) => {
+                // The save's `reordered` compares with the preset as applied, not the buttons it replaced.
+                if (isPurposePresetId(presetId)) {
+                  initialDispositionOrderRef.current = withPreset(config, presetId).dispositions.map((d) => d.code);
+                }
+                markDirty();
+              }}
+              overrides={assignmentEnabled}
+              forceAdvancedOpen={refusedInAdvanced.purpose}
+              buttonsReplaced={buttonsReplaced}
+              sectionSources={sectionSources}
+            />
+          </AutomationEditorContext.Provider>
         ) : null}
 
         {step === 'purpose' && template.script ? (

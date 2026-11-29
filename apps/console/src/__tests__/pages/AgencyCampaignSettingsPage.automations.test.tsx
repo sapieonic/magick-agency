@@ -1,0 +1,354 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
+import type { AgencyCampaign } from '../../types/agency-campaign';
+import type { TenantMember } from '../../types/team';
+
+/**
+ * Campaign settings › Purpose & buttons › the rule editor (`docs/integrations.md` MV81–MV90), at
+ * the PAGE level: what the save sends, what holds it, and where its refusal lands.
+ *
+ * (The harness is the page test's.) Campaign settings, at the PAGE level.
+ *
+ * The point of this page is the round trip: `configFromCampaign` was written and
+ * tested for a lossless load, then had no production caller for the whole life
+ * of the feature. A unit test of that helper stayed green the entire time and
+ * proved nothing about an operator's ability to change a calling window. So
+ * every assertion here goes through the page.
+ *
+ * The page is the four setup steps as tabs (CS1): a test opens the tab a field is on, and
+ * Agents & timing's Advanced fold for one inside it, before it reads the field by its role.
+ */
+
+const mocks = vi.hoisted(() => ({
+  transitionAgencyCampaign: vi.fn(),
+  useTenant: vi.fn(),
+  getAgencyCampaign: vi.fn(),
+  updateAgencyCampaign: vi.fn(),
+  showToast: vi.fn(),
+  isCapabilityEnabled: vi.fn(),
+  useCallAnalysisProfiles: vi.fn(),
+  getInsightsSummary: vi.fn(),
+  getInsightsUploads: vi.fn(),
+  getInsightsAllocation: vi.fn(),
+  listCampaignAgents: vi.fn(),
+  assignAgent: vi.fn(),
+  unassignAgent: vi.fn(),
+  listTenantMembers: vi.fn(),
+  flags: new Set<string>(),
+  getIntegrationLink: vi.fn(),
+  getIntegrationConnections: vi.fn(),
+  getIntegrationTemplates: vi.fn(),
+}));
+vi.mock('../../api/integrations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/integrations')>()),
+  getIntegrationLink: mocks.getIntegrationLink,
+  getIntegrationConnections: mocks.getIntegrationConnections,
+  getIntegrationTemplates: mocks.getIntegrationTemplates,
+}));
+vi.mock('../../contexts/FeatureFlagsContext', () => ({
+  useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flags.has(flag) }),
+}));
+
+vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
+vi.mock('../../contexts/GovernanceContext', () => ({
+  useGovernance: () => ({
+    isEnabled: mocks.isCapabilityEnabled,
+    map: {},
+    loading: false,
+    refresh: vi.fn(),
+  }),
+}));
+vi.mock('../../hooks/useCallAnalysisProfiles', () => ({
+  useCallAnalysisProfiles: mocks.useCallAnalysisProfiles,
+}));
+vi.mock('../../hooks/usePhoneNumbers', () => ({
+  usePhoneNumbers: () => ({
+    phoneNumbers: [
+      {
+        phone_number_id: 'pn-1',
+        phone_number: '+912200000001',
+        provider_name: 'voicelink',
+        provider_display_name: 'VoiceLink',
+        label: null,
+        is_default: true,
+      },
+    ],
+    loading: false,
+    error: null,
+    reload: vi.fn(),
+    defaultNumber: '+912200000001',
+  }),
+}));
+// One carrier account (the service's own): the carrier choice stays hidden here; its
+// cases are in `AgencyCampaignSettingsPage.carrier.test.tsx`.
+vi.mock('../../hooks/useAgencyCarriers', () => ({
+  useAgencyCarriers: () => ({
+    carriers: [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' }],
+    error: null,
+  }),
+}));
+vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
+  useToast: () => ({ showToast: mocks.showToast, showErrorToast: vi.fn() }),
+}));
+vi.mock('../../api/agencyCampaigns', () => ({
+  getAgencyCampaign: mocks.getAgencyCampaign,
+  updateAgencyCampaign: mocks.updateAgencyCampaign,
+  // The campaign header above the form: its lifecycle controls and lineage strip.
+  transitionAgencyCampaign: mocks.transitionAgencyCampaign,
+  campaignLineage: async () => ({ root_campaign_id: 'camp-1', campaigns: [] }),
+}));
+// Who calls (CS10): the campaign's staffing and the team it is picked from.
+vi.mock('../../api/agency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/agency')>()),
+  listCampaignAgents: mocks.listCampaignAgents,
+  assignAgent: mocks.assignAgent,
+  unassignAgent: mocks.unassignAgent,
+}));
+vi.mock('../../api/tenants', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/tenants')>()),
+  listTenantMembers: mocks.listTenantMembers,
+}));
+// The lifecycle and upload history (IN13), and the tab bar's overdue-callbacks badge.
+vi.mock('../../api/agencyInsights', () => ({
+  getInsightsSummary: mocks.getInsightsSummary,
+  getInsightsUploads: mocks.getInsightsUploads,
+  getInsightsAllocation: mocks.getInsightsAllocation,
+}));
+
+function campaign(over: Partial<AgencyCampaign> = {}): AgencyCampaign {
+  return {
+    id: 'camp-1',
+    name: 'Collections — August',
+    status: 'paused',
+    calling_window_start: '10:00',
+    calling_window_end: '18:00',
+    calling_days: [1, 2, 3],
+    default_timezone: 'Asia/Kolkata',
+    wrapup_seconds: 45,
+    wrapup_auto_return: false,
+    caller_ids: ['+912200000001'],
+    disposition_catalog: [
+      { code: 'voicemail', label: 'Voicemail' },
+      { code: 'callback', label: 'Callback', requires_datetime: true },
+      { code: 'do_not_call', label: 'Do not call', suppress: true },
+    ],
+    retry_policy: {},
+    ...over,
+  };
+}
+
+/** Stands in for search: a push navigation from outside the page. */
+function JumpTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(to)}>Jump</button>;
+}
+
+function HashProbe() {
+  return <span data-testid="location-hash">{useLocation().hash}</span>;
+}
+
+function renderPage(path = '/agency/campaigns/camp-1/settings') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/agency/campaigns/:id/settings" element={<><SettingsPage /><HashProbe /></>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+import SettingsPage from '../../pages/agency/AgencyCampaignSettingsPage';
+import {
+  agentsAdvanced,
+  callerIdBox,
+  currentTab,
+  openAgentsAdvanced,
+  openTab,
+  saveSettings,
+  settingsTab,
+  tabPanel,
+} from '../helpers/settingsForm';
+import { CAMPAIGN_SETTINGS_SECTIONS } from '../../utils/campaignSettingsSections';
+import * as insightsSamples from '../helpers/insights';
+import { resetCampaignTabBadgesForTests } from '../../hooks/useCampaignTabBadges';
+import { automationVariableCatalogue } from '@magick-agency/domain/automation-rules';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.useTenant.mockReturnValue({
+    tenantId: 'tenant-1',
+    accountId: 'account-1',
+    role: 'tenant_owner',
+  });
+  mocks.getAgencyCampaign.mockResolvedValue(campaign());
+  mocks.updateAgencyCampaign.mockImplementation(async (_id, body) => campaign(body));
+  mocks.flags = new Set();
+  mocks.getInsightsSummary.mockResolvedValue(insightsSamples.summary('running'));
+  mocks.getInsightsUploads.mockResolvedValue(insightsSamples.uploads());
+  mocks.getInsightsAllocation.mockResolvedValue(insightsSamples.allocation());
+  mocks.listCampaignAgents.mockResolvedValue({ agents: [] });
+  mocks.listTenantMembers.mockResolvedValue([]);
+  mocks.assignAgent.mockResolvedValue(undefined);
+  mocks.unassignAgent.mockResolvedValue(undefined);
+  // The bar's badge counts are shared for 30 s; each test reads its own.
+  resetCampaignTabBadgesForTests();
+  mocks.getIntegrationLink.mockResolvedValue({ link: { id: 'l-1', provider: 'magickvoice', status: 'connected' } });
+  mocks.getIntegrationConnections.mockResolvedValue({ connections: [
+    { id: 'conn_1', name: 'Collections', channel: 'whatsapp', status: 'active', active: true, phone_number: '+919800000001' },
+  ] });
+  mocks.getIntegrationTemplates.mockResolvedValue({ templates: [
+    {
+      id: 't1', name: 'payment_thanks', language: 'en', category: 'utility', status: 'approved', sendable: true, unsendable_reason: null,
+      parameters: [
+        { variable: '1', label: 'Body {{1}}', component: 'body', type: 'text', example: 'Ravi' },
+        { variable: '2', label: 'Body {{2}}', component: 'body', type: 'text', example: '20 Nov' },
+      ],
+    },
+  ], variables: automationVariableCatalogue() });
+  // Governance fails OPEN, so the default posture here is every capability on —
+  // matching a tenant whose map simply doesn't mention these keys.
+  mocks.isCapabilityEnabled.mockReturnValue(true);
+  mocks.useCallAnalysisProfiles.mockReturnValue({
+    profiles: [
+      { id: 'prof-1', name: 'Collections QA', is_default: true },
+      { id: 'prof-2', name: 'Compliance spot-check', is_default: false },
+    ],
+    total: 2,
+    defaultProfile: { id: 'prof-1', name: 'Collections QA', is_default: true },
+    loading: false,
+    error: null,
+    reload: vi.fn(),
+    remove: vi.fn(),
+  });
+});
+
+/** Turn a named set of capabilities off; everything else stays fail-open. */
+function capabilitiesOff(...off: string[]) {
+  mocks.isCapabilityEnabled.mockImplementation((key: string) => !off.includes(key));
+}
+
+/** Shaped like the `ApiError` the client throws. */
+function apiError(statusCode: number, details: unknown) {
+  return Object.assign(new Error('ignored'), { statusCode, details });
+}
+
+afterEach(cleanup);
+
+const AUTOMATIONS = 'agency_automations_enabled';
+
+const THANK: AgencyAutomationRule = {
+  id: 'thank_payers',
+  name: 'Thank payers',
+  enabled: true,
+  call_types: ['campaign'],
+  trigger: { kind: 'call.dispositioned', codes: ['voicemail'] },
+  action: {
+    kind: 'whatsapp_template',
+    connection_id: 'conn_1',
+    template_name: 'payment_thanks',
+    language: 'en',
+    variables: { 1: { source: 'contact_field', field: 'name' }, 2: { source: 'fact', fact: 'agent_name' } },
+  },
+};
+
+const RUN_AUTOMATION: AgencyAutomationRule = {
+  id: 'start_flow',
+  name: 'Start the dues flow',
+  enabled: true,
+  call_types: ['campaign'],
+  trigger: { kind: 'call.dispositioned', codes: ['callback'] },
+  action: { kind: 'run_automation', automation_id: 'auto_42', variables: {} },
+};
+
+async function openPurpose() {
+  await screen.findByLabelText(/campaign name/i);
+  openTab('purpose');
+  await act(async () => {});
+}
+
+const purpose = () => within(tabPanel('purpose'));
+
+describe('campaign settings — the rule editor', () => {
+  it('sends the rules whole with the flag on and the account linked, the edited rule keeping its id and the run_automation rule unchanged', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, RUN_AUTOMATION] }));
+    renderPage();
+    await openPurpose();
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    await act(async () => {});
+    fireEvent.change(purpose().getByLabelText('Body {{2}} (example: 20 Nov)'), { target: { value: 'fact:campaign_name' } });
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    const body = mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: AgencyAutomationRule[] };
+    expect(body.automation_rules).toEqual([
+      { ...THANK, action: { ...THANK.action, variables: { 1: { source: 'contact_field', field: 'name' }, 2: { source: 'fact', fact: 'campaign_name' } } } },
+      RUN_AUTOMATION,
+    ]);
+  });
+
+  it('sends no rules with the flag off, and does not read the link', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK] }));
+    renderPage();
+    await openPurpose();
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect('automation_rules' in (mocks.updateAgencyCampaign.mock.calls[0]![1] as object)).toBe(false);
+    expect(mocks.getIntegrationLink).not.toHaveBeenCalled();
+  });
+
+  it('sends no rules when the account is not linked', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.getIntegrationLink.mockResolvedValue({ link: null });
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK] }));
+    renderPage();
+    await openPurpose();
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect('automation_rules' in (mocks.updateAgencyCampaign.mock.calls[0]![1] as object)).toBe(false);
+  });
+
+  it('holds Save while a parameter is unmapped, and says so on the field', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    renderPage();
+    await openPurpose();
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    fireEvent.click(purpose().getByRole('button', { name: 'Then send WhatsApp after Voicemail' }));
+    await act(async () => {});
+    fireEvent.change(purpose().getByLabelText('WhatsApp number to send from'), { target: { value: 'conn_1' } });
+    fireEvent.change(purpose().getByLabelText('Template'), { target: { value: 'payment_thanks\u0000en' } });
+    fireEvent.change(purpose().getByLabelText('Body {{1}} (example: Ravi)'), { target: { value: 'fact:agent_name' } });
+    const save = screen.getByRole('button', { name: /save changes/i }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(mocks.updateAgencyCampaign).not.toHaveBeenCalled();
+    const unmapped = purpose().getByLabelText('Body {{2}} (example: 20 Nov)');
+    expect(document.getElementById(unmapped.getAttribute('aria-describedby')!)!.textContent).toBe('Pick what goes here, or type the text to send.');
+    expect(settingsTab('purpose').textContent).toMatch(/Purpose & buttons/);
+
+    fireEvent.change(unmapped, { target: { value: 'fact:campaign_name' } });
+    expect((screen.getByRole('button', { name: /save changes/i }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('puts the server’s refusal keys on the rule’s fields and brings Purpose & buttons forward', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK] }));
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(apiError(400, {
+      error: 'Validation Error',
+      details: { 'automation_rules[0].action.connection_id': 'must be a MagickVoice id: letters, digits, _ and -' },
+    }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    saveSettings();
+    await waitFor(() => expect(currentTab()).toBe('purpose'));
+    expect(purpose().getByTestId('button-fix-0')).toBeTruthy();
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    await act(async () => {});
+    const number = purpose().getByLabelText('WhatsApp number to send from');
+    expect(number.getAttribute('aria-invalid')).toBe('true');
+    const said = document.getElementById(number.getAttribute('aria-describedby')!)!;
+    expect(said.textContent).toBe('must be a MagickVoice id: letters, digits, _ and -');
+    expect(said.getAttribute('role')).toBe('alert');
+  });
+});

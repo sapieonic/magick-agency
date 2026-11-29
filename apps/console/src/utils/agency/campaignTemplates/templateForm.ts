@@ -61,7 +61,7 @@ import { carrierOfCampaign, type CarrierChoice } from '../../agencyCarriers';
 
 /** Every section's editors' state: what the template editor, New campaign's chips and Reset read. */
 export interface TemplateForm {
-  /** Outcomes, retries, hours, wrap-up, the abandonment limit, assignment and inbound. */
+  /** Outcomes, retries, hours, wrap-up, the abandonment limit, assignment, inbound and the automation rules (`automationRules`, CT24). */
   config: CampaignConfigState;
   recording: CampaignRecordingState;
   breakReasons: BreakReasonsForm;
@@ -69,11 +69,6 @@ export interface TemplateForm {
   station: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; script: ScriptForm };
   callerIds: string[];
   carrier: CarrierChoice;
-  /**
-   * The automation rules (MV34), carried as they are: the console has no editor for them yet, so a
-   * template or campaign saved here keeps whatever rules it holds.
-   */
-  automationRules: NonNullable<AgencyCampaign['automation_rules']>;
 }
 
 /** What every section is named on screen, in `AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS` order. */
@@ -92,9 +87,6 @@ export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, s
   automations: 'Automations',
 };
 
-/** Sections the console has no editor for yet (MV34): never shown, never set by a copy, kept on a save. */
-const NOT_EDITED_HERE: ReadonlySet<AgencyCampaignTemplateSectionKey> = new Set(['automations']);
-
 /**
  * The sections a template of `scope` can show and hold here: without the account-only ones on an
  * organisation template (CT5, CT15), and without those whose feature is off (`on`, by the gated
@@ -104,12 +96,17 @@ const NOT_EDITED_HERE: ReadonlySet<AgencyCampaignTemplateSectionKey> = new Set([
 export function templateSectionKeys(
   scope: AgencyCampaignTemplateScope,
   on: Readonly<Record<keyof typeof AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS, boolean>>,
+  automations = false,
 ): AgencyCampaignTemplateSectionKey[] {
   const accountOnly: readonly AgencyCampaignTemplateSectionKey[] = AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS;
   return AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS.filter(
     (key) => !(scope === 'organisation' && accountOnly.includes(key)) && !(key in on && !on[key as keyof typeof on])
-      // No editor for the automations yet (MV34): a template that sets them keeps them on a save.
-      && !NOT_EDITED_HERE.has(key),
+      /*
+        The automations (account-only, MV34) only with `agency_automations_enabled` on (CT24): the
+        flag is not one of the contract's gated sections (MV40, the rules stay writable with it
+        off), so it is its own argument. Hidden, a template that sets them keeps them on a save.
+      */
+      && !(key === 'automations' && !automations),
   );
 }
 
@@ -216,7 +213,6 @@ export function formOfConfig(config: AgencyCampaignTemplateConfig | Partial<Agen
     station: { dailyTarget: station.dailyTarget, phoneDisplay: station.phoneDisplay, script: station.script },
     callerIds: [...(campaign.caller_ids ?? [])],
     carrier: carrierOfCampaign(campaign),
-    automationRules: [...(campaign.automation_rules ?? [])],
   };
 }
 
@@ -249,7 +245,8 @@ function breakReasonsValue(form: BreakReasonsForm): AgencyCampaign['break_reason
 /** The form as campaign fields: every section's, as campaign Settings would save them. */
 export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign> {
   return {
-    ...buildConfigPayload(form.config, 'all'),
+    // The automation rules always: a section holds them whole, whether or not its editor is shown (CT24).
+    ...buildConfigPayload(form.config, 'all', { automationRules: true }),
     record_calls: form.recording.record,
     analysis_profile_id: resolveProfileId(form.recording.profileId),
     break_reasons: breakReasonsValue(form.breakReasons),
@@ -259,7 +256,6 @@ export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign
     caller_ids: [...form.callerIds],
     telephony_provider: form.carrier.telephony_provider,
     telephony_credential_id: form.carrier.telephony_credential_id,
-    automation_rules: form.automationRules,
   };
 }
 
@@ -322,7 +318,7 @@ export function withSectionFrom(target: TemplateForm, source: TemplateForm, key:
     case 'numbers':
       return { ...target, callerIds: [...source.callerIds], carrier: { ...source.carrier } };
     case 'automations':
-      return { ...target, automationRules: [...source.automationRules] };
+      return { ...target, config: { ...target.config, automationRules: JSON.parse(JSON.stringify(c.automationRules ?? [])) } };
   }
 }
 
@@ -338,10 +334,13 @@ export function organisationRecording(recording: CampaignRecordingState): Campai
 export function templateFormErrors(
   form: TemplateForm,
   setKeys: readonly AgencyCampaignTemplateSectionKey[],
+  opts: { automations?: boolean } = {},
 ): Record<string, string> {
   const set = new Set(setKeys);
   const errors: Record<string, string> = {};
-  for (const [path, message] of Object.entries(validateConfig(form.config))) {
+  // The rules are checked where their editor is shown (CT24, MV89), as on a campaign.
+  const checks = { automationRules: opts.automations === true && set.has('automations') };
+  for (const [path, message] of Object.entries(validateConfig(form.config, checks))) {
     const key = sectionOfPath(path);
     if (key !== null && set.has(key)) errors[path] = message;
   }

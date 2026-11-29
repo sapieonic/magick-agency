@@ -5,8 +5,10 @@ import { finalRefusalMessage, finalRefusalOf, type FinalRefusal } from '../utils
 import {
   AGENCY_INTEGRATION_ERROR_CODES,
   type AgencyIntegrationErrorCode,
+  type AgencyIntegrationConnectionsResponse,
   type AgencyIntegrationLink,
   type AgencyIntegrationLinkResponse,
+  type AgencyIntegrationTemplatesResponse,
 } from '../types/integrations';
 
 /**
@@ -17,6 +19,12 @@ import {
  *   POST   /proxy/agency/integrations/magickvoice/verify   → AgencyIntegrationLinkResponse
  *   POST   /proxy/agency/integrations/magickvoice/rotate   { api_key } → AgencyIntegrationLinkResponse
  *   DELETE /proxy/agency/integrations/magickvoice          → 204
+ *
+ * The rule editor's reads of the linked account (MV77–MV80), made by the server with the account's
+ * key (the browser never calls MagickVoice):
+ *
+ *   GET    /proxy/agency/integrations/magickvoice/connections        → AgencyIntegrationConnectionsResponse
+ *   GET    /proxy/agency/integrations/magickvoice/templates          → AgencyIntegrationTemplatesResponse
  *
  * The read throws like the rest of the console's clients (its failure is a page state). The
  * writes resolve to a result: a refused key is something the admin acts on, so it is a value the
@@ -84,4 +92,19 @@ export function rotateIntegrationKey(apiKey: string, tenantId?: string, accountI
 /** Disconnect: the key is erased here (not revoked on MagickVoice). */
 export function disconnectIntegration(tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {
   return write(LINK, 'DELETE', undefined, tenantId, accountId);
+}
+
+/** The linked account's WhatsApp Business numbers a rule can send from (MV78). Throws on a refusal. */
+export function getIntegrationConnections(tenantId?: string, accountId?: string): Promise<AgencyIntegrationConnectionsResponse> {
+  return apiFetch<AgencyIntegrationConnectionsResponse>(`${LINK}/connections`, {}, tenantId, accountId);
+}
+
+/** The linked account's WhatsApp templates, with the variable catalogue (MV79). Throws on a refusal. */
+export function getIntegrationTemplates(tenantId?: string, accountId?: string): Promise<AgencyIntegrationTemplatesResponse> {
+  return apiFetch<AgencyIntegrationTemplatesResponse>(`${LINK}/templates`, {}, tenantId, accountId);
+}
+
+/** A read's refusal in the server's words (MV80), or the fallback. */
+export function integrationReadMessage(err: unknown): string {
+  return parseRefusal(err).message;
 }

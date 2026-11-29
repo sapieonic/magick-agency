@@ -2739,6 +2739,20 @@
     },
     {
       "method": "GET",
+      "path": "/proxy/agency/integrations/magickvoice/connections",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the rule editor’s WhatsApp numbers of the linked MagickVoice account (Purpose & buttons, an account template’s Automations), served by the public API layer at the console path (docs/integrations.md MV77, MV78, decision B16)"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/integrations/magickvoice/templates",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the rule editor’s WhatsApp templates and variable catalogue of the linked MagickVoice account, served by the public API layer at the console path (docs/integrations.md MV77, MV79, decision B16)"
+    },
+    {
+      "method": "GET",
       "path": "/proxy/agency/campaigns/:id/automation-runs",
       "source": "apps/console/src/api/automationRuns.ts",
       "status": "served",

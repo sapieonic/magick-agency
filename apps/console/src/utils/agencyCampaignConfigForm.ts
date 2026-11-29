@@ -8,7 +8,7 @@ import {
   type AgencyRetryRule,
 } from '../types/agency-campaign';
 import { hhmm } from './format/weekdays';
-import { AGENCY_NEW_CAMPAIGN_TIMEZONE, type AgencyDispositionOverride } from '@magick-agency/contracts/agency';
+import { AGENCY_NEW_CAMPAIGN_TIMEZONE, type AgencyAutomationRule, type AgencyDispositionOverride } from '@magick-agency/contracts/agency';
 import { ASSIGNMENT_MODE_COPY } from './agencyAssignmentCopy';
 import { DEFAULT_ABANDONMENT_CEILING_PCT } from './agency/abandonmentCeiling';
 import { DEFAULT_ABANDONMENT_GRACE_MS } from './agency/abandonmentGrace';
@@ -211,6 +211,7 @@ export const EMPTY_CAMPAIGN_CONFIG: CampaignConfigState = {
   abandonmentGraceMs: DEFAULT_ABANDONMENT_GRACE_MS,
   assignment: { ...DEFAULT_ASSIGNMENT_CONFIG },
   outcomeDispositions: {},
+  automationRules: [],
 };
 
 /**
@@ -399,6 +400,7 @@ export function emptyCampaignConfig(): CampaignConfigState {
     window: { ...EMPTY_CAMPAIGN_CONFIG.window, days: [...EMPTY_CAMPAIGN_CONFIG.window.days] },
     assignment: { ...EMPTY_CAMPAIGN_CONFIG.assignment },
     outcomeDispositions: { ...EMPTY_CAMPAIGN_CONFIG.outcomeDispositions },
+    automationRules: [],
   };
 }
 
@@ -437,7 +439,14 @@ export function configFromCampaign(campaign: AgencyCampaign): CampaignConfigStat
     assignment: assignmentFromCampaign(campaign),
     // Absent on a campaign read from a server that predates the setting: maps nothing.
     outcomeDispositions: { ...(campaign.outcome_dispositions ?? {}) },
+    // Kept whole, as stored (MV82): a rule the editor does not edit goes back exactly as it came.
+    automationRules: copyRules(campaign.automation_rules ?? []),
   };
+}
+
+/** A deep copy of the rules (JSON), so the form never shares an object with what it was read from. */
+function copyRules(rules: readonly AgencyAutomationRule[]): AgencyAutomationRule[] {
+  return JSON.parse(JSON.stringify(rules)) as AgencyAutomationRule[];
 }
 
 /**
@@ -724,6 +733,7 @@ function assignmentPayload(
 export function buildConfigPayload(
   state: CampaignConfigState,
   scope: AssignmentPayloadScope = 'all',
+  opts: { automationRules?: boolean } = {},
 ): Partial<AgencyCampaign> {
   const retryPolicy = { ...state.retryPolicy };
   for (const key of NEVER_SENT_RETRY_OUTCOMES) delete retryPolicy[key];
@@ -761,5 +771,11 @@ export function buildConfigPayload(
     // Sent on every save, whatever the assignment scope: it is not an assignment
     // setting, and the whole map is sent because a PATCH replaces it.
     outcome_dispositions: outcomeDispositionsPayload(state.outcomeDispositions),
+    /*
+      The automation rules only where the rule editor is shown (MV89), and then whole (a PATCH
+      replaces the list, MV33): a rule the editor does not edit goes back as it came (MV82). Hidden
+      (the flag off, the account not linked), they are not sent, so the stored rules stand.
+    */
+    ...(opts.automationRules ? { automation_rules: copyRules(state.automationRules ?? []) } : {}),
   };
 }

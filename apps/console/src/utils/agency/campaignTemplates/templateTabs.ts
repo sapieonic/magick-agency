@@ -11,15 +11,16 @@ export type TemplateTabId = Exclude<SetupStepId, 'contacts'>;
  * Which tab each section is edited on, in the order the tab shows them. A section is one Use/Set
  * choice, so it sits whole on one tab. Numbers on Name & number, as on step 1. The agent screen
  * (the script, how the number is shown and the daily target) on Purpose & buttons with the
- * buttons: its script is most of it, and both campaign pages show the script there (CS19).
+ * buttons: its script is most of it, and both campaign pages show the script there (CS19). The
+ * automations (an account template's WhatsApp messages after each outcome, CT24) right after the
+ * outcomes they follow, as campaign pages show them on the buttons.
  * Everything else on Agents & timing, in the order the step shows it: its main blocks, then what
  * it keeps under Advanced.
  */
 export const TEMPLATE_TAB_SECTIONS: Readonly<Record<TemplateTabId, readonly AgencyCampaignTemplateSectionKey[]>> = {
   basics: ['numbers'],
-  purpose: ['outcomes', 'agent_screen'],
-  // `automations` has no editor yet (MV34, never shown), listed so every section has a tab.
-  agents: ['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'inbound', 'automations'],
+  purpose: ['outcomes', 'automations', 'agent_screen'],
+  agents: ['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'inbound'],
 };
 
 /** The tab that edits section `key`. */

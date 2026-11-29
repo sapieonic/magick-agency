@@ -192,7 +192,7 @@ describe('validateAutomationRules: the codes against the outcome list (MV24, MV2
     const stored = { disposition_catalog: CATALOG, automation_rules: [rule(), rule({ id: 'r2', enabled: false, trigger: { kind: 'call.dispositioned', codes: ['refused'] } })] };
     expect(validateStored({ disposition_catalog: [CATALOG[1]] }, stored)).toEqual([{
       field: 'automation_rules[0].trigger.codes',
-      message: "The outcome list no longer has 'will_pay', which automation rule 'r1' fires on. Remove the rule or change its outcomes first. In this release automation rules are changed through the API (automation_rules on the campaign), not on this screen.",
+      message: "The outcome list no longer has 'will_pay', which automation rule 'r1' fires on. Remove the rule or change its outcomes first: on Purpose & buttons, a WhatsApp message is removed from its button, and other rules are listed under the buttons (with automations on for the account).",
     }]);
     expect(validateStored({ disposition_catalog: [CATALOG[0]] }, stored).map((i) => i.field)).toEqual(['automation_rules[1].trigger.codes']);
     // A named rule is named, its id beside the name (MV29).
