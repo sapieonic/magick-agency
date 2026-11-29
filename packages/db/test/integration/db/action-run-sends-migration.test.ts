@@ -21,8 +21,8 @@ const migrate = (direction: 'up' | 'down', count = Infinity) =>
 
 const FILE = '0083_action_run_sends.sql';
 const DUE = 'idx_agency_action_runs_check_due';
-const COLUMNS = ['request_id', 'error_code', 'retryable', 'key_ref', 'send_unclear', 'external_status', 'delivered_at', 'read_at', 'next_check_at', 'checks'];
-const CHECKS = ['ck_agency_action_runs_external_status', 'ck_agency_action_runs_checks', 'ck_agency_action_runs_next_check'];
+const COLUMNS = ['request_id', 'error_code', 'retryable', 'key_ref', 'send_unclear', 'delivered_at', 'read_at', 'next_check_at', 'checks'];
+const CHECKS = ['ck_agency_action_runs_checks', 'ck_agency_action_runs_next_check'];
 const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
 
 function statements(part: 'up' | 'down'): string[] {
@@ -93,11 +93,6 @@ describe('0083 — what a run\'s send and its status checks keep', () => {
     for (const name of CHECKS) expect(text, name).toContain(`VALIDATE CONSTRAINT ${name}`);
     const { rows } = await q(`SELECT conname, convalidated FROM pg_constraint WHERE conname = ANY($1::text[]) ORDER BY conname`, [CHECKS]);
     expect(rows).toEqual([...CHECKS].sort().map((conname) => ({ conname, convalidated: true })));
-  });
-
-  it('external_status: one of v1\'s five, or none', async () => {
-    for (const s of ['queued', 'sent', 'delivered', 'read', 'failed']) expect(await insertRun({ status: 'sent', external_status: s }), s).toBeNull();
-    expect(await insertRun({ status: 'sent', external_status: 'bounced' })).toBe('ck_agency_action_runs_external_status');
   });
 
   it('checks: 0 to 1000', async () => {

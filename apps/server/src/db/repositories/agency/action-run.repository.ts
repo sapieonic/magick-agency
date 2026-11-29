@@ -77,8 +77,7 @@ export interface ActionRunRecord {
   request_id: string | null;
   error_code: string | null;
   retryable: boolean | null;
-  /** MagickVoice's status for the message and the status check's schedule (MV70–MV74). */
-  external_status: string | null;
+  /** When MagickVoice says the message was delivered and read, and the status check's schedule (MV70–MV74). */
   delivered_at: Date | null;
   read_at: Date | null;
   next_check_at: Date | null;
@@ -116,8 +115,6 @@ export interface ActionRunTransportAnswer {
 /** A send MagickVoice accepted (MV70): the run's status for the message's, and when to look at it next. */
 export interface ActionRunAccepted {
   requestId: string | null;
-  /** MagickVoice's status for the message (one of v1's five), else null. */
-  externalStatus: string | null;
   status: 'sent' | 'delivered' | 'read';
   /** When the status check first reads it; null: not followed (read already). */
   nextCheckAt: Date | null;
@@ -140,7 +137,6 @@ export interface ClaimedStatusCheck {
 /** What one status check writes (MV72, MV73): never a move backwards (the SQL holds it too). */
 export interface ActionRunStatusMove {
   status: 'sent' | 'delivered' | 'read' | 'failed';
-  externalStatus: string | null;
   reason: string | null;
   detail: string | null;
   deliveredAt: Date | null;
@@ -201,7 +197,7 @@ export const ACTION_RUN_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant
   r.campaign_id::text AS campaign_id, r.rule_id, r.rule, r.trigger, r.call_type, r.action_kind,
   r.attempt_id::text AS attempt_id, r.transition_at, r.payload, r.status, r.reason, r.detail, r.tries,
   r.next_attempt_at, r.claimed_at, r.external_id, r.idempotency_key, r.sent_at, r.finished_at, r.created_at,
-  r.updated_at, r.request_id, r.error_code, r.retryable, r.external_status, r.delivered_at, r.read_at, r.next_check_at,
+  r.updated_at, r.request_id, r.error_code, r.retryable, r.delivered_at, r.read_at, r.next_check_at,
   r.checks, r.key_ref, r.send_unclear`;
 
 /**
@@ -521,18 +517,18 @@ export class ActionRunRepository {
 
   /**
    * MagickVoice accepted it (MV70): `sent` (or the message's `delivered` / `read`), its id, the
-   * answer's request id, MagickVoice's status for it and when the status check first reads it; the
+   * answer's request id and when the status check first reads it; the
    * last failure's code cleared. Without `accepted`: `sent`, not followed. False when fenced.
    */
   async markSent(id: string, tries: number, externalId: string, accepted?: ActionRunAccepted): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
           SET status = $4, external_id = $3, reason = NULL, detail = NULL, error_code = NULL, retryable = NULL, send_unclear = false,
-              request_id = $5, external_status = $6, next_check_at = $7::timestamptz, delivered_at = $8::timestamptz,
-              read_at = $9::timestamptz, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
+              request_id = $5, next_check_at = $6::timestamptz, delivered_at = $7::timestamptz,
+              read_at = $8::timestamptz, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
         WHERE ${FENCE}`,
       [id, tries, externalId.slice(0, 128), accepted?.status ?? 'sent', clip(accepted?.requestId, 128),
-        accepted?.externalStatus ?? null, accepted?.nextCheckAt ?? null, accepted?.deliveredAt ?? null, accepted?.readAt ?? null],
+        accepted?.nextCheckAt ?? null, accepted?.deliveredAt ?? null, accepted?.readAt ?? null],
     );
     return (rowCount ?? 0) > 0;
   }
@@ -547,7 +543,7 @@ export class ActionRunRepository {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
           SET status = 'sent', external_id = NULL, reason = 'unexpected_response', detail = $3, error_code = 'unexpected_response',
-              retryable = false, send_unclear = false, request_id = COALESCE($4, request_id), external_status = NULL,
+              retryable = false, send_unclear = false, request_id = COALESCE($4, request_id),
               next_check_at = NULL, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
         WHERE ${FENCE}`,
       [id, tries, clip(detail, 500), clip(requestId, 128)],
@@ -590,13 +586,13 @@ export class ActionRunRepository {
   async recordStatusCheck(id: string, checks: number, move: ActionRunStatusMove): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
-          SET status = $3, external_status = COALESCE($4, external_status), reason = $5, detail = $6,
-              delivered_at = COALESCE(delivered_at, $7::timestamptz), read_at = COALESCE(read_at, $8::timestamptz),
-              next_check_at = $9::timestamptz, request_id = COALESCE($10, request_id),
+          SET status = $3, reason = $4, detail = $5,
+              delivered_at = COALESCE(delivered_at, $6::timestamptz), read_at = COALESCE(read_at, $7::timestamptz),
+              next_check_at = $8::timestamptz, request_id = COALESCE($9, request_id),
               finished_at = CASE WHEN $3 = 'failed' THEN now() ELSE finished_at END, updated_at = now()
         WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status IN ('sent', 'delivered')
           AND ($3 = status OR $3 = 'read' OR ($3 = 'delivered' AND status = 'sent') OR ($3 = 'failed' AND status = 'sent'))`,
-      [id, checks, move.status, move.externalStatus, clip(move.reason, 64), clip(move.detail, 500), move.deliveredAt,
+      [id, checks, move.status, clip(move.reason, 64), clip(move.detail, 500), move.deliveredAt,
         move.readAt, move.nextCheckAt, clip(move.requestId, 128)],
     );
     return (rowCount ?? 0) > 0;

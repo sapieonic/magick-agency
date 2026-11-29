@@ -379,7 +379,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     expect(sent[0]!.apiKey).toBe('mv_key');
     expect(sent[0]!.request).toMatchObject({ connectionId: 'conn_1', to: '+919800000001', template: { name: 'payment_thanks', variables: { '1': 'Ravi', '2': 'Asha Rao' } } });
     // The answer's request id is kept, and the failure's code cleared once a try is accepted (MV69).
-    expect(await actionRunRepository.findById(run.id)).toMatchObject({ request_id: 'req_msg_42', error_code: null, retryable: null, external_status: 'queued' });
+    expect(await actionRunRepository.findById(run.id)).toMatchObject({ request_id: 'req_msg_42', error_code: null, retryable: null });
   });
 
   it('a 4xx is final at once; a run never sent past its last try', async () => {

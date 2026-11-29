@@ -2,11 +2,9 @@
  * What the automation worker (`action-run-worker.ts`) and the status check
  * (`action-run-status-check.ts`) share: a periodic pass that never overlaps itself and stops within
  * a bound, one ask per key in a pass, the accounts run side by side with each account's runs in
- * order, a deadline that becomes the port's own `timeout`, and the small readers of MagickVoice's
- * answers.
+ * order, a deadline that becomes the port's own `timeout`, and a reader of MagickVoice's times.
  */
 import { withTimeoutOr } from '../../utils/with-timeout.js';
-import { MAGICKVOICE_MESSAGE_STATUSES, type MagickVoiceMessageStatus } from './integration-transport.js';
 
 /**
  * `ask()` once per `key` in a pass, its promise shared by every run of that key. One that rejects
@@ -26,11 +24,6 @@ export function dateOrNull(iso: string | null | undefined): Date | null {
   if (typeof iso !== 'string') return null;
   const d = new Date(iso);
   return Number.isFinite(d.getTime()) ? d : null;
-}
-
-/** MagickVoice's word for a message when it is one of v1's, else null (a newer word is not stored). */
-export function knownStatus(status: string): MagickVoiceMessageStatus | null {
-  return (MAGICKVOICE_MESSAGE_STATUSES as readonly string[]).includes(status) ? status as MagickVoiceMessageStatus : null;
 }
 
 /** What a pass logs with (a child logger). */

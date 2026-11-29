@@ -6,7 +6,7 @@
  * ── The run's status for a message's (MV70) ──────────────────────────────────
  * `queued` and `sent` at MagickVoice are both the run's `sent`: from Agency's side the message is
  * handed over, and the queue at MagickVoice (credits, its own pace, the provider) is MagickVoice's
- * to work through. The remote word is kept on the run (`external_status`) and the status check
+ * to work through. The status check reads the remote word and
  * follows it. `delivered` and `read` are the run's own; `failed` is the run's `failed`, its reason
  * the failure's code (`message_<code>`, MV71). A status this build does not know moves nothing.
  *

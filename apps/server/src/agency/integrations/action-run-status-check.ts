@@ -36,7 +36,7 @@ import {
 } from '@magick-agency/observability/metrics/agency';
 import { ACTION_RUN_CHECKS_STOP_AT, actionRunRepository, type ActionRunStatusMove, type ClaimedStatusCheck } from '../../db/repositories/agency.repository.js';
 import { safeEmit } from '../../utils/safe-emit.js';
-import { askOnce, dateOrNull, eachByGroup, knownStatus, PeriodicPass, withinOrThrow } from './pass-kit.js';
+import { askOnce, dateOrNull, eachByGroup, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import {
   MESSAGE_FAILURE_DETAIL,
   STATUS_CHECK_CEILING_MS,
@@ -196,14 +196,12 @@ export class ActionRunStatusCheck {
     // MV72: forward only. A word this build does not know, or one behind the run's, moves nothing.
     const target: TrackedRunStatus = remote !== null && movesForward(run.status, remote) ? remote : run.status;
     const moved = target !== run.status;
-    const external = knownStatus(message.status);
     const followed = isStillTracked(target);
     const next = followed ? nextCheckAt(run.checks, sentAt, now) : null;
     const failure = target === 'failed' ? failureReasonOf(message.failure?.code) : null;
     const written = await this.repo.recordStatusCheck(run.id, run.checks, {
       ...lookedAt(target, next, requestId),
       ...(failure ? { reason: failure, detail: MESSAGE_FAILURE_DETAIL[failure as keyof typeof MESSAGE_FAILURE_DETAIL] } : {}),
-      externalStatus: external,
       deliveredAt: dateOrNull(message.delivered_at),
       readAt: dateOrNull(message.read_at),
     });
@@ -239,7 +237,7 @@ export class ActionRunStatusCheck {
 function lookedAt(status: TrackedRunStatus, next: Date | null, requestId: string | null): ActionRunStatusMove {
   const unchecked = next === null && status === 'sent';
   return {
-    status, externalStatus: null,
+    status,
     reason: unchecked ? 'delivery_status_unchecked' : null, detail: unchecked ? STATUS_UNCHECKED_DETAIL : null,
     deliveredAt: null, readAt: null, nextCheckAt: next, requestId,
   };

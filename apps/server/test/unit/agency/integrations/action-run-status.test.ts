@@ -136,7 +136,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     expect(await check.tick()).toMatchObject({ moved: 1 });
     expect(retrieveMessage).toHaveBeenCalledWith('k', 'msg_1');
     expect(writes[0]).toEqual({ id: 'r1', checks: 2, move: {
-      status: 'delivered', externalStatus: 'delivered', reason: null, detail: null,
+      status: 'delivered', reason: null, detail: null,
       deliveredAt: new Date('2026-11-29T10:00:00.000Z'), readAt: null, nextCheckAt: new Date(NOW + 1_500_000), requestId: 'req_r',
     } });
   });

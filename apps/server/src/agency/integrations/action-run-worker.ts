@@ -68,7 +68,7 @@ import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
 import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
-import { askOnce, dateOrNull, eachByGroup, knownStatus, PeriodicPass, withinOrThrow } from './pass-kit.js';
+import { askOnce, dateOrNull, eachByGroup, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import {
   IntegrationTransportError,
   type IntegrationSendMessageRequest,
@@ -467,7 +467,6 @@ export class ActionRunWorker {
     }
     const written = await this.repo.markSent(run.id, run.tries, message.id, {
       requestId: result.requestId,
-      externalStatus: knownStatus(message.status),
       status,
       // MV73: the first status check about a minute after the send; a read message is not followed.
       nextCheckAt: status === 'read' ? null : new Date(this.now() + STATUS_CHECK_FIRST_S * 1000),

@@ -1,4 +1,4 @@
--- 0084_action_run_sends_validate.sql — validates the three CHECKs 0083 added NOT VALID on
+-- 0084_action_run_sends_validate.sql — validates the two CHECKs 0083 added NOT VALID on
 -- agency_action_runs (docs/integrations.md §8; db-hygiene.md's pattern, as 0076 validates 0075's).
 --
 -- ── Locking ───────────────────────────────────────────────────────────────────
@@ -17,7 +17,6 @@
 
 SET LOCAL lock_timeout = '10s';
 
-ALTER TABLE agency_action_runs VALIDATE CONSTRAINT ck_agency_action_runs_external_status;
 ALTER TABLE agency_action_runs VALIDATE CONSTRAINT ck_agency_action_runs_checks;
 ALTER TABLE agency_action_runs VALIDATE CONSTRAINT ck_agency_action_runs_next_check;
 

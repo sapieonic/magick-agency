@@ -105,7 +105,7 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
       template: { name: 'payment_thanks', language: 'en', variables: { '1': 'Ravi' } },
     }) })]);
     expect(run).toMatchObject({
-      status: 'sent', external_id: 'fake_1', request_id: 'req_fake_1', external_status: 'queued', error_code: null, retryable: null, checks: 0,
+      status: 'sent', external_id: 'fake_1', request_id: 'req_fake_1', error_code: null, retryable: null, checks: 0,
     });
     const lead = run.next_check_at!.getTime() - run.sent_at!.getTime();
     expect(lead).toBeGreaterThan(50_000);
@@ -406,7 +406,7 @@ describe('the status check (MV70–MV74)', () => {
     f.moveMessage(run.external_id!, 'delivered');
     await checkDue();
     expect(await statusCheck(f).tick()).toMatchObject({ moved: 1 });
-    expect(await only()).toMatchObject({ status: 'delivered', external_status: 'delivered', delivered_at: expect.any(Date), checks: 2 });
+    expect(await only()).toMatchObject({ status: 'delivered', delivered_at: expect.any(Date), checks: 2 });
     f.moveMessage(run.external_id!, 'read');
     await checkDue();
     expect(await statusCheck(f).tick()).toMatchObject({ moved: 1 });
@@ -432,7 +432,7 @@ describe('the status check (MV70–MV74)', () => {
     const run = await sent(f);
     await q(`UPDATE agency_action_runs SET status = 'delivered', next_check_at = now() - interval '1 second'`);
     const [claimed] = await actionRunRepository.claimStatusChecks(10, 10, 120_000);
-    const back = { status: 'sent' as const, externalStatus: 'sent', reason: null, detail: null, deliveredAt: null, readAt: null, nextCheckAt: new Date(Date.now() + 60_000), requestId: null };
+    const back = { status: 'sent' as const, reason: null, detail: null, deliveredAt: null, readAt: null, nextCheckAt: new Date(Date.now() + 60_000), requestId: null };
     expect(await actionRunRepository.recordStatusCheck(claimed!.id, claimed!.checks, back)).toBe(false);
     expect(await actionRunRepository.recordStatusCheck(claimed!.id, claimed!.checks, { ...back, status: 'failed' })).toBe(false);
     expect((await only()).status).toBe('delivered');
@@ -450,7 +450,7 @@ describe('the status check (MV70–MV74)', () => {
     await checkDue();
     const [second] = await actionRunRepository.claimStatusChecks(10, 10, 120_000);
     expect(second!.checks).toBe(first!.checks + 1);
-    const move = { status: 'read' as const, externalStatus: 'read', reason: null, detail: null, deliveredAt: null, readAt: new Date(), nextCheckAt: null, requestId: null };
+    const move = { status: 'read' as const, reason: null, detail: null, deliveredAt: null, readAt: new Date(), nextCheckAt: null, requestId: null };
     expect(await actionRunRepository.recordStatusCheck(first!.id, first!.checks, move)).toBe(false);
     expect(await actionRunRepository.recordStatusCheck(second!.id, second!.checks, move)).toBe(true);
   });

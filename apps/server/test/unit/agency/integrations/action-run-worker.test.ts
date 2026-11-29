@@ -327,7 +327,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     });
     // Queued at MagickVoice is the run's sent, followed by the status check a minute later.
     expect(r.markSent).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 3, 'run_mv_1', {
-      requestId: 'req_send_1', externalStatus: 'queued', status: 'sent', nextCheckAt: new Date(1_000_000 + 60_000),
+      requestId: 'req_send_1', status: 'sent', nextCheckAt: new Date(1_000_000 + 60_000),
       deliveredAt: null, readAt: null,
     });
   });
@@ -335,7 +335,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
   it('a message MagickVoice answers delivered or read is the run\'s own status; read is not followed (MV70)', async () => {
     const r = repo([claimed()]);
     await worker(r, async () => ({ externalId: 'm1', status: 'delivered' })).w.tick();
-    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ status: 'delivered', externalStatus: 'delivered', nextCheckAt: expect.any(Date) }));
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ status: 'delivered', nextCheckAt: expect.any(Date) }));
     const read = repo([claimed()]);
     await worker(read, async () => ({ externalId: 'm2', status: 'read' })).w.tick();
     expect(read.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm2', expect.objectContaining({ status: 'read', nextCheckAt: null }));
