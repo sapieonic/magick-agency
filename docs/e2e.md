@@ -21,7 +21,8 @@ On GitHub, run the **E2E (golden)** workflow (`.github/workflows/e2e.yml`) from 
 `gh workflow run e2e.yml --ref <branch> -f grep="..."`. The HTML report, the traces and videos of
 failed specs and the server log are uploaded as an artifact; the run's summary has the counts.
 
-A full run takes about 2½ minutes on a laptop-class machine (the specs about 2 minutes). Ports:
+A full run takes about 5 minutes on a laptop-class machine (the specs about 4½, of which about
+1½ is `16-whatsapp-after-outcome` waiting for the status check, §2). Ports:
 server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
 `E2E_<NAME>_PORT`), on the project's Postgres (5436, database `magick_agency_e2e`) and Redis
 (6383, db 15). The dev stack (3021, 5175, 5176) can stay up beside it.
@@ -93,15 +94,37 @@ So a spec checks that audio really flowed both ways.
 The control API is `http://127.0.0.1:3041/_sim/*` (`src/sim/index.ts`); specs use it through
 `src/fixtures/sim-client.ts`.
 
-**MagickVoice.** `src/sim/integrations.ts` serves `GET /mv/integrations/v1/me` in MagickVoice's
-shape: the whole governance catalogue as `capabilities` (dotted keys), `X-Request-Id` on every
-answer, the v1 error envelope on a refusal. The server reaches it with its real fetch transport
-(`AGENCY_MAGICKVOICE_TRANSPORT=fetch`, `AGENCY_MAGICKVOICE_BASE_URL=http://127.0.0.1:3041/mv`;
-`http:` is allowed for a loopback base URL), never the in-process fake. A spec registers each key
-it will paste with `sim.registerIntegrationKey(key, { account, scopes, capabilities })`, or with
-`{ refusal }` (`revoked`, `disabled`, `access_changed`, `capability_disabled`, `rate_limited`,
-`unavailable`: each with MagickVoice's status, code and message); any other key is `401
-unauthenticated`. `sim.integrationRequests()` lists what reached it, each key by its prefix only.
+**MagickVoice.** `src/sim/integrations.ts` serves MagickVoice's v1 API under `/mv`: `GET /me`,
+the messaging reads (`GET /connections`, `/connections/:id`, `/templates`, `/templates/:id`,
+`/messages`, `/messages/:id`) and the send (`POST /messages`), in MagickVoice's shapes and order
+(ported from the SDK fake's logic, `src/sim/integrations-messaging.ts`): the key first on every
+path; then the key's scope (`messaging.read`, `messaging.send`); for a send the body's shape (a
+`400` with the failing fields, before the `Idempotency-Key` is claimed), then the claim (missing
+`400`; a stored answer replayed with `Idempotent-Replayed: true`; another request under it `409
+idempotency_key_reused`), then the connection, the channel's capability, each 422 reason
+(`connection_inactive`, `template_not_found`, `template_not_approved`, `components_required`,
+`missing_variables`, `unknown_variables`, …) and the credits (`402`, not stored, so the same key
+sends after a top-up). Every answer after the claim but 402, 409, 429 and 5xx is stored under the
+key. An accepted message is `queued`, and moves only when a spec moves it. Every answer carries
+`X-Request-Id`, a refusal the v1 error envelope. The server reaches it with its real fetch
+transport (`AGENCY_MAGICKVOICE_TRANSPORT=fetch`,
+`AGENCY_MAGICKVOICE_BASE_URL=http://127.0.0.1:3041/mv`; `http:` is allowed for a loopback base
+URL), never the in-process fake.
+
+Each key a spec registers is its own MagickVoice account, so specs never see each other's
+connections, templates or messages. Through `sim-client.ts`:
+
+| Call | Control endpoint | What |
+|---|---|---|
+| `sim.registerIntegrationKey(key, { account, scopes, capabilities, connections, templates, credits })` | `POST /_sim/integrations/keys` | what `/me` answers (`capabilities` is what differs from the whole catalogue, `SIM_CAPABILITIES`), the account's connections (default one active WhatsApp Business number, `SIM_DEFAULT_CONNECTION`), its templates (default none) and credits (default unlimited); or `{ refusal }` (`revoked`, `disabled`, `access_changed`, `capability_disabled`, `rate_limited`, `unavailable`: each with MagickVoice's status, code and message, on every route). Any other key is `401 unauthenticated` |
+| `sim.addIntegrationConnection(key, connection)`, `sim.addIntegrationTemplate(key, template)`, `sim.setIntegrationCredits(key, n)` | `POST /_sim/integrations/connections`, `…/templates`, `…/credits` | script that account after it is registered |
+| `sim.integrationRequests()` | `GET /_sim/integrations/requests` | every request that reached the API: method, path, status, the key by its prefix only |
+| `sim.integrationSends(keyPrefix?)` | `GET /_sim/integrations/sends?keyPrefix=` | every `POST /messages` past the key: the body as sent (`to`, the template, its variables), the `Idempotency-Key`, the status, the code and 422 reason of a refusal, the message id, whether it was a replay; never the key |
+| `sim.integrationMessage(id)`, `sim.setIntegrationMessageStatus(id, status, failure?)` | `GET /_sim/integrations/messages/:id`, `POST …/:id/status` | read a message; move it on as WhatsApp's callbacks would (`sent`, `delivered`, `read`, or `failed` with a failure code from `queued` or `sent`), forward only |
+
+The automation worker's pass (5 s) and the status check's schedule have no settings: the first
+status check is about a minute after the send and a check pass runs every 30 s (MV73, MV74), so a
+spec waits up to about 90 s on the run log for a move it made in the simulator.
 
 ## 3. Seeding
 
@@ -145,6 +168,7 @@ db 15 while another client is on it; the integration runs stop at db 14 (`toolin
 | `13-live-floor` | the supervisor's Live floor follows the agent: ready while the customer rings, on a call, choosing an outcome, on break |
 | `14-two-agents` | two agents get different customers at the same time, each with their own audio |
 | `15-integrations` | an account admin pastes a MagickVoice key in Settings › Integrations and sees Connected with the MagickVoice account, the key's scopes and three features in plain words, checked by the real fetch transport; a revoked key is refused with the server's words and nothing is connected |
+| `16-whatsapp-after-outcome` | an account linked to MagickVoice, a campaign rule (seeded through the campaign's settings API, the rule editor's step later): the agent saves Interested in the station; MagickVoice receives one send through the real fetch transport with the rendered values (a roster column, the agent's name, the outcome's label, a fixed text, the call's end as "29 Nov, 3:00 PM") and `run_<id>` as its `Idempotency-Key`; the campaign's Automations tab shows it Sent, then Delivered after the simulated delivery and the status check. A suppress outcome (Do not call) and a number put on the Do Not Call list during the call are Skipped with their reason, and closed calling hours leave it Waiting until the next opening; none of the three sends anything |
 
 **Not covered yet** (the simulator has the pieces for some): inbound calls and Plivo (the preload
 already sends `api.plivo.com` to the simulator; it needs the server's Plivo mock mounted on it and
@@ -174,5 +198,5 @@ same pull request; the suite is the agreed description of how the product behave
 Regular CI never runs the browser suite. Because `apps/e2e` imports the server's carrier mock, a
 change to the server (or a package it depends on) lints the e2e package and runs its unit tests
 (`apps/e2e/test/`: the fake Firebase against `firebase-admin`'s emulator mode, the fake S3 through
-the AWS SDK, the personas, the preload's redirects and refusal, the target guards), which takes
+the AWS SDK, the simulated MagickVoice API through the server's fetch transport, the personas, the preload's redirects and refusal, the target guards), which takes
 seconds and keeps the suite compiling (`tooling/ci-scope.test.mjs` pins this).
