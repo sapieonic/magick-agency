@@ -456,6 +456,39 @@ export function ruleFieldMessages(
   return out;
 }
 
+/**
+ * The server's refusal as it stands for the rules now (MV92): its keys name rules by index, as the
+ * rules were when it came (`rulesThen`). A rule edited or removed since (no longer the same object)
+ * loses its refusal; a rule only moved by a removal before it keeps its refusal under its new
+ * index, so a stale refusal never lands on another rule. Every other key is kept as it is. The
+ * same object when nothing changed.
+ */
+export function refusalForRulesNow(
+  errors: Readonly<Record<string, string>>,
+  rulesThen: readonly AgencyAutomationRule[],
+  rulesNow: readonly AgencyAutomationRule[],
+): Record<string, string> {
+  if (rulesThen === rulesNow) return errors as Record<string, string>;
+  let changed = false;
+  const out: Record<string, string> = {};
+  for (const [path, message] of Object.entries(errors)) {
+    const index = ruleIndexOf(path);
+    if (index === null) {
+      out[path] = message;
+      continue;
+    }
+    const rule = rulesThen[index];
+    const now = rule === undefined ? -1 : rulesNow.indexOf(rule);
+    if (now === index) {
+      out[path] = message;
+      continue;
+    }
+    changed = true;
+    if (now !== -1) out[`${ruleAt(now)}${path.slice(ruleAt(index).length)}`] = message;
+  }
+  return changed ? out : (errors as Record<string, string>);
+}
+
 /** Whether any message is about rule `index`. */
 export function hasRuleMessage(messages: Readonly<Record<string, string>>, index: number): boolean {
   const at = ruleAt(index);

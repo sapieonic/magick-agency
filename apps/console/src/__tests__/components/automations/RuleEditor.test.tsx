@@ -568,6 +568,24 @@ describe('the rule editor: the server’s refusal on its fields (MV92)', () => {
     expect(within(editor).getByText('only campaign calls').closest('[role="alert"]')).toBeTruthy();
   });
 
+  it('a refusal follows its rule: removing the rule it was about never leaves it on the next one', async () => {
+    const second = thankRule({ id: 'second', name: 'Second', conditions: undefined, trigger: { kind: 'call.dispositioned', codes: ['callback'] } });
+    await renderPage(withRules([thankRule({ conditions: undefined }), second]), {
+      'automation_rules[0].action.connection_id': 'must be a MagickVoice id',
+    });
+    rowEdit(1);
+    await act(async () => {});
+    expect(screen.getByTestId('button-fix-0')).toBeTruthy();
+    // The refused rule removed: the Callback rule, now rule 0, is not marked with its refusal.
+    rowEdit(0);
+    await act(async () => {});
+    fireEvent.click(within(screen.getByTestId('rule-editor-0')).getByTestId('rule-remove-0'));
+    await act(async () => {});
+    expect(latest.automationRules!.map((r) => r.id)).toEqual(['second']);
+    expect(screen.queryByText('must be a MagickVoice id')).toBeNull();
+    expect(screen.queryByTestId('button-fix-1')).toBeNull();
+  });
+
   it('says a refusal of the rules when the editor is not shown, on the step', async () => {
     mocks.flags = new Set();
     await renderPage(withRules([thankRule()]), {

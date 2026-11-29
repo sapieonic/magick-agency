@@ -7,6 +7,7 @@ import {
   isEditableRule,
   newWhatsappRule,
   otherRules,
+  refusalForRulesNow,
   ruleFieldMessages,
   rulesAfterButtonsReplaced,
   rulesTheCatalogCanFire,
@@ -242,6 +243,17 @@ describe('where a refusal lands (MV92)', () => {
       'automation_rules[1]': 'f g',
       'automation_rules[1].action.connection_id': 'h',
     });
+  });
+
+  it('a refusal follows its rule: gone when the rule is edited or removed, moved with a rule a removal moves', () => {
+    const a = wa('a', ['will_pay']);
+    const b = wa('b', ['callback']);
+    const refusal = { 'automation_rules[0].action.connection_id': 'A', 'automation_rules[1].action.template_name': 'B', name: 'N' };
+    expect(refusalForRulesNow(refusal, [a, b], [a, b])).toBe(refusal);
+    // a edited: its refusal goes; b's stays.
+    expect(refusalForRulesNow(refusal, [a, b], [{ ...a }, b])).toEqual({ 'automation_rules[1].action.template_name': 'B', name: 'N' });
+    // a removed: b is now rule 0 and keeps its own refusal, never a's.
+    expect(refusalForRulesNow(refusal, [a, b], [b])).toEqual({ 'automation_rules[0].action.template_name': 'B', name: 'N' });
   });
 
   it('a rule field is on Purpose & buttons, and a rules change too', () => {

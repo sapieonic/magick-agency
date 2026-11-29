@@ -39,6 +39,7 @@ import { OtherAutomationRules, OutcomeWhatsAppRules } from '../../../../componen
 import { UnansweredWhatsAppRules } from '../../../../components/agency/automations/UnansweredWhatsAppRules';
 import {
   followCatalogEditRuleRows,
+  refusalForRulesNow,
   type RuleRows,
   isEditableRule,
   messagesAfter,
@@ -149,7 +150,7 @@ const ROW_FIELD = /^disposition_catalog\[(\d+)\]/;
 export function PurposeButtonsStep({
   config,
   onChange,
-  fieldErrors,
+  fieldErrors: refusal,
   mode,
   onPresetApplied,
   forceAdvancedOpen = false,
@@ -165,6 +166,17 @@ export function PurposeButtonsStep({
   /** The flag is on (linked or not): the rules the editor does not edit are listed (MV86). */
   const rulesListed = automations && automation !== null && automation.gate.state !== 'off' && automation.gate.state !== 'checking';
   const rules: AgencyAutomationRule[] = config.automationRules ?? [];
+  /*
+    The server's refusal names rules by index, as they were when it came: a rule edited or removed
+    since loses its refusal, and one moved by a removal keeps it under its new index (MV92). The
+    rules are noted as each refusal arrives (while rendering, so no render pairs it with other rules).
+  */
+  const [refusedRules, setRefusedRules] = useState({ refusal, rules });
+  if (refusedRules.refusal !== refusal) setRefusedRules({ refusal, rules });
+  const fieldErrors = useMemo(
+    () => refusalForRulesNow(refusal, refusedRules.refusal === refusal ? refusedRules.rules : rules, rules),
+    [refusal, refusedRules, rules],
+  );
   /** The templates read, once loaded: the rules' parts are checked against them. */
   const ruleTemplates = loadedAutomationTemplates(automation);
   const autoCodeRows = useRef<ReadonlySet<number>>(new Set());
