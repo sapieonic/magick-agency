@@ -435,3 +435,32 @@ describe('the variable catalogue\'s facts (MV64–MV67)', () => {
     for (const e of cat) expect(e.fact === null || (AGENCY_AUTOMATION_FACTS as readonly string[]).includes(e.fact), e.key).toBe(true);
   });
 });
+
+describe('placeholders and invisible values are no value (MV83)', async () => {
+  const { isMeaningfulValue } = await import('../../../src/automation-rules');
+  const wa = (variables: AgencyAutomationRule['action']['variables']) => ({
+    id: 'r', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+    action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables },
+  }) as AgencyAutomationRule;
+  const named = (value: unknown) => renderRuleAction(wa({ '1': { source: 'contact_field', field: 'name' } }), dispositioned({ contact: { name: value } }));
+
+  it.each(['null', 'NULL', 'Null', 'undefined', 'NaN', '#N/A', '#n/a', ' null ', '​', '​‌﻿', ' ⁠ ', '​null​'])(
+    'a roster cell of %j skips the run, never sent', (value) => {
+      expect(named(value)).toMatchObject({ ok: false, reason: 'variable_unavailable' });
+    });
+
+  it('plain N/A and real text around a placeholder word are sent', () => {
+    expect(named('N/A')).toMatchObject({ ok: true, action: { variables: { '1': 'N/A' } } });
+    expect(named('Nullah Ravi')).toMatchObject({ ok: true });
+    expect(named('null value')).toMatchObject({ ok: true });
+  });
+
+  it('a fact that is a placeholder (the agent\'s notes) is no value too; a literal is the operator\'s, taken as typed', () => {
+    const notes = renderRuleAction(wa({ '1': { source: 'fact', fact: 'notes' } }), dispositioned({ notes: 'undefined' }));
+    expect(notes).toMatchObject({ ok: false, reason: 'variable_unavailable' });
+    const literal = renderRuleAction(wa({ '1': { source: 'literal', value: 'N/A' } }), dispositioned());
+    expect(literal).toMatchObject({ ok: true });
+    expect(isMeaningfulValue('Ravi')).toBe(true);
+    expect(isMeaningfulValue('​ ​')).toBe(false);
+  });
+});

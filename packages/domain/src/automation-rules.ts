@@ -286,6 +286,24 @@ export type AutomationRenderResult =
   | { ok: true; action: RenderedAutomationAction }
   | { ok: false; reason: AutomationRenderRefusal; detail: string };
 
+/** Zero-width characters: invisible, so a cell holding only them is blank (MV83). */
+const ZERO_WIDTH = /[\u200B\u200C\u200D\u2060\uFEFF]/g;
+/**
+ * Placeholders a spreadsheet, a database export or a script leaves in a cell for "no value" (MV83):
+ * never sent as the value ("Dear null"). Plain `N/A` is not one of them: it is a real answer in some
+ * columns ("Pending documents: N/A"), and stays text.
+ */
+const PLACEHOLDERS: ReadonlySet<string> = new Set(['null', 'undefined', 'nan', '#n/a']);
+
+/**
+ * Whether a roster value or a fact is worth sending (MV27, MV83): not blank once zero-width
+ * characters and white space are stripped, and not a placeholder ({@link PLACEHOLDERS}, any case).
+ */
+export function isMeaningfulValue(value: string): boolean {
+  const visible = value.replace(ZERO_WIDTH, '').trim();
+  return visible !== '' && !PLACEHOLDERS.has(visible.toLowerCase());
+}
+
 /** Each variable's value, or the name of the first one that has none (or one too long to send, MV67). */
 function renderVariables(
   map: unknown,
@@ -307,7 +325,9 @@ function renderVariables(
     } else {
       return null;
     }
-    if (value === null || value.trim() === '') return { ok: false, variable: name };
+    // MV27, MV83: never blank, and never a placeholder a spreadsheet or an export left in a cell.
+    // A literal is the operator's own text and is taken as typed.
+    if (value === null || (source.source === 'literal' ? value.trim() === '' : !isMeaningfulValue(value))) return { ok: false, variable: name };
     if (value.length > AGENCY_AUTOMATION_LIMITS.variable_value_chars) return { ok: false, variable: name, tooLong: true };
     values[name] = value;
   }
