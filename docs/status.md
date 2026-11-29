@@ -3042,6 +3042,29 @@ triggers (phase 3), other call types. Not verified: a send through the real Magi
 gap (MV45): an unanswered call's `ended` row commits before its stamp and runs, so a process that dies
 in between sends nothing for that call.
 
+### MagickVoice automations, phase 2 part 2: the send, the catalogue and the status check 2026-11-29 (MV64–MV80, [`integrations.md`](integrations.md) §8, §9)
+
+Runs are sent for real through MagickVoice's v1 messages API under the run's idempotency key; a 422's
+reason is the run's, final; a 402 is tried again under the same key; a `run_automation` run is skipped
+(phase 3's). A bounded, backed-off status check follows each accepted message to delivered, read or
+failed, never backwards, for at most 48 hours. The variable catalogue (roster columns, the outcome
+and its label, notes, call-back, promise date and amount, talk time, end of call, agent and campaign)
+is rendered in the house style; a recording link is left out (MV66). The rule editor's server reads
+(connections, templates, the catalogue) are served. The test counts are in the PR.
+
+| Part | What |
+|---|---|
+| Wire | the six catalogue facts and `AGENCY_AUTOMATION_VARIABLE_CATALOGUE`; MagickVoice's 422 reasons, message statuses and failure codes; the new run reasons; the rule editor's response types |
+| Data | 0083 the send's answer and the status check's columns and due index on `agency_action_runs` |
+| Server | the port's messaging surface on the fetch adapter and the fake; `automation-values.ts` (domain); the worker's send; `action-run-status.ts`, `action-run-status-check.ts`; `integration-catalog.ts` and the two routes |
+| Console | the new reasons' words; a sent run whose delivery checks stopped says so |
+
+Not built: the SDK swap (one file, once `@magickvoice/sdk` 0.2 is published), the rule editor (Track
+A4), the campaign triggers and `run_automation` (phase 3), MagickVoice's delivery events (phase 3),
+other call types; the e2e simulator answers `/me` only. Not verified: a send through the real
+MagickVoice API. Open for Manas: a safe, expiring recording link (MV66); 402 retried for an hour
+(MV76).
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon

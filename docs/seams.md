@@ -113,7 +113,11 @@ primary only, beside the sweeps, and stops it with them, once its three injectio
 `configureAutomationWorker` (the `IntegrationTransport`, the account's key, the tenant's gate;
 unset, it is not started). Its metrics are the agency area's (`agency_action_run*`). No route, config
 key or seam is added; the port it sends through is the MagickVoice link's
-(`agency/integrations/integration-transport.ts`).
+(`agency/integrations/integration-transport.ts`). Phase 2 (MV74) starts the messages' status check
+(`agency/integrations/action-run-status-check.ts`) by the same call (`startAutomationWorker`), with
+the worker's injections, in the primary only, and stops it with the worker. It adds two routes to the
+link's plugin (`api/routes/proxy-agency-integrations.routes.ts`: `GET /proxy/agency/integrations/magickvoice/connections` and
+`/proxy/agency/integrations/magickvoice/templates`, MV77) and `0083_action_run_sends.sql`; no config key, plugin or seam.
 
 Config blocks must declare **disjoint top-level keys** (enforced at load by `config/schema.ts` and
 by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
