@@ -23,10 +23,10 @@ Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the r
   `tooling/brand-allowance.mjs`: the bare name as a whole word; each in-repo name in its exact
   full form (code and env names as whole tokens, file names with their extension, the config path
   `agency.magickvoice` with one of its keys, the routes `integrations/magickvoice` with `/verify`
-  or `/rotate` and nothing after, and the block's key `magickvoice:` only where it opens the
-  block); `@magickvoice/sdk` (and `/testing`); and the API host with at most
-  `/integrations/v1/me`. Anything that stretches one of them (`agency.magickvoice.evil`, a
-  `magickvoice://` scheme, `integrations/magickvoice/../x`) is refused, and each guard runs the
+  or `/rotate` and nothing after, and the config block's key only where it opens the block);
+  `@magickvoice/sdk` (and `/testing`); and the API host with at most `/integrations/v1/me`.
+  Anything that stretches one of them (another key after the config path, a URL scheme, a path
+  after a route) is refused, and each guard runs the
   module's refused samples. This doc cites MagickVoice's
   public v1 API only, never its repositories or their documents.
 - **MV2. One link per account.** A link belongs to one account of a tenant (the request's context
