@@ -426,7 +426,7 @@ export const AGENCY_FLAGS = Object.freeze({
     scopes: ['global', 'tenant', 'account'],
     clientExposed: true, // the console shows/hides Settings › Integrations
     owner: 'voice',
-    description: 'Agency automations: an account links its MagickVoice account (Settings › Integrations) and acts on it after calls',
+    description: 'Agency automations: an account links its automations integration (Settings › Integrations) and acts on it after calls',
   },
 } satisfies Record<string, FlagDefinition<boolean>>);
 

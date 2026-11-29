@@ -8,6 +8,7 @@ import {
   renderAgentInviteEmail,
 } from '../../../src/notifications/templates/agent-invite.template.js';
 import { maskedErrorBody } from '../../../src/api/middleware/error-mask.middleware.js';
+import { FLAGS } from '../../../src/feature-flags/registry.js';
 import {
   ALLOWED_INTEGRATION_NAME_SAMPLES,
   REFUSED_INTEGRATION_NAME_SAMPLES,
@@ -156,6 +157,13 @@ describe('no parent-product branding in what the server sends (B17)', () => {
   it('lets through only the forms the 2026-11-28 amendment allows (self-test)', () => {
     for (const line of ALLOWED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(false);
     for (const line of REFUSED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(true);
+  });
+
+  // The super-admin console renders every flag's description (TenantFeatureFlags), and B17's
+  // amendment keeps the parent product's name out of that console altogether: no allowance here.
+  it('names no product in a feature flag\'s description, which the super-admin console shows', () => {
+    const named = Object.values(FLAGS).filter((flag) => PARENT_BRAND.test(flag.description)).map((flag) => flag.key);
+    expect(named).toEqual([]);
   });
 
   it('masks errors without a support address', () => {
