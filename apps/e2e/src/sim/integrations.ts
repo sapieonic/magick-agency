@@ -14,36 +14,21 @@
  * Every answer carries `X-Request-Id`. Each request is recorded with its key's prefix only.
  */
 import type { ServerResponse } from 'node:http';
+import { FAKE_CAPABILITIES } from '../../../server/src/agency/integrations/fake-integration-transport.js';
 
 /** Where the simulator mounts the API: the server's base URL is `<sim>` + this. */
 export const INTEGRATIONS_API_PREFIX = '/mv';
 
+// MagickVoice's key format (the contract's MAGICKVOICE_KEY_PATTERN and MAGICKVOICE_KEY_PREFIX_LENGTH),
+// stated here: this package reaches the server's sources, not the contract's.
 const KEY = /^mvk_live_[0-9a-f]{40}$/;
 const PREFIX_LENGTH = 15;
 
-/** The governance catalogue as MagickVoice answers it for a tenant with integrations on. */
-export const SIM_CAPABILITIES: Readonly<Record<string, boolean>> = Object.freeze({
-  calls: true,
-  'calls.analytics': true,
-  'calls.recording': true,
-  'calls.dialer': false,
-  'calls.dialer.analytics': false,
-  sip: false,
-  messaging: true,
-  'messaging.whatsapp': true,
-  'messaging.telegram': true,
-  'messaging.email': true,
-  'messaging.whatsapp_personal': false,
-  'messaging.whatsapp_personal_groups': false,
-  ivr: true,
-  campaigns: true,
-  scheduling: true,
-  automations: true,
-  'automations.branching': false,
-  knowledge_bases: false,
-  escalation: false,
-  integrations: true,
-});
+/**
+ * The governance catalogue as MagickVoice answers it for a tenant with integrations on: the
+ * server's fake transport's, so the two simulations of `/me` answer one catalogue.
+ */
+export const SIM_CAPABILITIES: Readonly<Record<string, boolean>> = FAKE_CAPABILITIES;
 
 /** The v1 refusals a spec can script, with the status and message MagickVoice sends. */
 export const SIM_REFUSALS = {
