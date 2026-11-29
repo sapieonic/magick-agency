@@ -70,6 +70,12 @@ export class IntegrationTransportError extends Error {
   readonly retryAfterSeconds: number | null;
   readonly validationReason: MagickVoiceValidationReason | null;
   readonly variables: readonly string[] | null;
+  /**
+   * Whether the request reached MagickVoice: `false` only when it is known not to have (the
+   * connection was never made: DNS, refused, unreachable, the TLS handshake), so nothing can have
+   * been sent (MV97); `true` when an answer came; null when it cannot be told (a timeout, a reset).
+   */
+  readonly requestSent: boolean | null;
 
   constructor(args: {
     code: MagickVoiceErrorCode;
@@ -80,6 +86,7 @@ export class IntegrationTransportError extends Error {
     retryAfterSeconds?: number | null;
     validationReason?: MagickVoiceValidationReason | null;
     variables?: readonly string[] | null;
+    requestSent?: boolean | null;
   }) {
     super(args.message);
     this.name = 'IntegrationTransportError';
@@ -90,6 +97,7 @@ export class IntegrationTransportError extends Error {
     this.retryAfterSeconds = args.retryAfterSeconds ?? null;
     this.validationReason = args.validationReason ?? null;
     this.variables = args.variables ?? null;
+    this.requestSent = args.requestSent ?? (args.status !== null && args.status !== undefined ? true : null);
   }
 }
 

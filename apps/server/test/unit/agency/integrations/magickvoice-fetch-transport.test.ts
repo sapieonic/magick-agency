@@ -5,6 +5,7 @@ import {
   createMagickVoiceFetchTransport,
   MAX_BODY_BYTES,
   MAX_NAME_LENGTH,
+  neverSent,
   parseRetryAfter,
 } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
 import {
@@ -261,7 +262,23 @@ describe('the MagickVoice fetch adapter: me()', () => {
     await new Promise<void>((resolve) => closed.close(() => resolve()));
     const err = await failure(createMagickVoiceFetchTransport({ baseUrl: `http://127.0.0.1:${port}`, timeoutMs: 2000 }).me(KEY));
     expect([err.code, err.status, err.retryable]).toEqual(['connection_error', null, true]);
+    // Refused: the request never left (MV97).
+    expect(err.requestSent).toBe(false);
     expect(err.message).not.toContain(KEY);
+  });
+
+  it('a connection reset after the request went is connection_error with the request maybe sent (MV97)', async () => {
+    handler = (req) => { req.socket.destroy(); };
+    const err = await failure(transport().sendMessage(KEY, SEND));
+    expect([err.code, err.requestSent]).toEqual(['connection_error', null]);
+  });
+
+  it('neverSent reads the connect-phase codes on the error or its causes, and nothing else', () => {
+    expect(neverSent(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }))).toBe(true);
+    expect(neverSent(Object.assign(new TypeError('fetch failed'), { cause: { cause: { code: 'ENOTFOUND' } } }))).toBe(true);
+    expect(neverSent(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }))).toBe(false);
+    expect(neverSent(Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } }))).toBe(false);
+    expect(neverSent(new Error('x'))).toBe(false);
   });
 
   it('never retries: one request per call, whatever the failure', async () => {
@@ -505,9 +522,37 @@ describe('the MagickVoice fetch adapter: every operation as the SDK raises it (M
     expect(await failure(call())).toMatchObject({ code: 'unexpected_response', status: 503, retryable: true });
   });
 
-  it.each(OPERATIONS)('%s: a 2xx that is not the operation\'s body is unexpected_response, not retryable', async (_name, call) => {
+  it.each(OPERATIONS.filter(([name]) => name !== 'sendMessage'))('%s: a 2xx that is not the operation\'s body is unexpected_response, not retryable', async (_name, call) => {
     handler = reply(200, { data: 'nope' });
     expect(await failure(call())).toMatchObject({ code: 'unexpected_response', retryable: false });
+  });
+
+  it('a send answered 2xx whose body cannot be read is unexpected_response, retryable: accepted, asked again under its key (MV96)', async () => {
+    for (const body of ['not json', { data: 'nope' }, { ...MESSAGE, id: 42 }]) {
+      handler = reply(201, body);
+      expect(await failure(transport().sendMessage(KEY, SEND))).toMatchObject({ code: 'unexpected_response', status: 201, retryable: true, requestSent: true });
+    }
+    handler = reply(201, { ...MESSAGE, template: { name: 'x'.repeat(MAX_BODY_BYTES), language: 'en' } });
+    expect(await failure(transport().sendMessage(KEY, SEND))).toMatchObject({ code: 'unexpected_response', status: 201, retryable: true });
+  });
+
+  it('a nullable field left out of a 2xx reads as null: a 201 without failed_at is the message (MV96)', async () => {
+    const { failed_at: _f, failure: _x, sent_at: _s, template: _t, ...lean } = MESSAGE;
+    void _f; void _x; void _s; void _t;
+    handler = reply(201, lean);
+    const sent = await transport().sendMessage(KEY, SEND);
+    expect(sent.data).toEqual({ ...MESSAGE, failed_at: null, failure: null, sent_at: null, template: null });
+    const { phone_number: _p, ...bareConnection } = CONNECTION;
+    void _p;
+    handler = reply(200, { data: [bareConnection] });
+    expect((await transport().listConnections(KEY)).data).toEqual([{ ...CONNECTION, phone_number: null }]);
+    const { category: _c, header_format: _h, ...bareTemplate } = TEMPLATE;
+    void _c; void _h;
+    handler = reply(200, { ...bareTemplate, parameters: [{ component: 'body', type: 'text', variable: '1' }] });
+    expect((await transport().getTemplate(KEY, 'tpl_1')).data).toMatchObject({
+      category: null, header_format: null,
+      parameters: [{ component: 'body', type: 'text', variable: '1', position: null, name: null, example: null, button_index: null, button_sub_type: null }],
+    });
   });
 
   it.each(OPERATIONS)('%s: its own 2xx body is read', async (_name, call, body) => {
@@ -532,8 +577,8 @@ describe('the MagickVoice fetch adapter: every operation as the SDK raises it (M
     expect(await failure(transport().listTemplates(KEY))).toMatchObject({ code: 'unexpected_response', retryable: false });
   });
 
-  it('a send that is not answered in time is a timeout, retryable', async () => {
+  it('a send that is not answered in time is a timeout, retryable, maybe sent', async () => {
     handler = () => { /* never answers */ };
-    expect(await failure(transport(50).sendMessage(KEY, SEND))).toMatchObject({ code: 'timeout', retryable: true });
+    expect(await failure(transport(50).sendMessage(KEY, SEND))).toMatchObject({ code: 'timeout', retryable: true, requestSent: null });
   });
 });

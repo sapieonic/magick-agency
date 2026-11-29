@@ -30,9 +30,12 @@
  *    (`MAGICKVOICE_VALIDATION_REASONS`, MV68), is the error's `validationReason`, and its
  *    `details.variables` (template keys, never values) its `variables`;
  *  - a body that is not an envelope, a 2xx that is not the operation's body, or a body over the cap:
- *    `unexpected_response`, retryable iff the status is 429 or 5xx (a 2xx never);
+ *    `unexpected_response`, retryable iff the status is 429 or 5xx; a 2xx never, but on a send
+ *    (MV96: MagickVoice accepted it, the answer was lost here; asked again under the same
+ *    `Idempotency-Key`, it is replayed). A nullable field left out of a body reads as null;
  *  - a redirect (any 3xx; redirects are never followed): `unexpected_response`, not retryable;
- *  - no response (DNS, refused, reset): `connection_error`, retryable;
+ *  - no response (DNS, refused, reset): `connection_error`, retryable; `requestSent: false` when
+ *    the connection was never made (the error's cause, `neverSent`, MV97), so nothing was sent;
  *  - no answer within `timeoutMs`: `timeout`, retryable.
  *
  * The request id is the `X-Request-Id` header, else the envelope's `request_id`. `Retry-After`
@@ -109,10 +112,15 @@ const meSchema = z.object({
   capabilities: z.record(z.string().max(128), z.boolean()).refine((c) => Object.keys(c).length <= 200, 'too many capabilities'),
 });
 
+/**
+ * A field the spec gives as nullable: absent reads as null (MV96). MagickVoice may leave a null out
+ * of a body; a 2xx it sent must never fail to parse over a key it chose not to write.
+ */
+const nullish = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transform((v): z.output<T> | null => v ?? null);
 const iso = z.string().max(64);
-const isoOrNull = iso.nullable();
+const isoOrNull = nullish(iso);
 const text = (max: number) => z.string().max(max);
-const textOrNull = (max: number) => z.string().max(max).nullable();
+const textOrNull = (max: number) => nullish(z.string().max(max));
 
 /** `Connection` (open: unknown fields are dropped, never refused). */
 const connectionSchema = z.object({
@@ -120,8 +128,8 @@ const connectionSchema = z.object({
   created_at: iso, updated_at: iso,
 });
 const parameterSchema = z.object({
-  component: text(32), type: text(32), position: z.number().int().nullable(), name: textOrNull(512),
-  example: textOrNull(2048), variable: textOrNull(256), button_index: z.number().int().nullable(), button_sub_type: textOrNull(64),
+  component: text(32), type: text(32), position: nullish(z.number().int()), name: textOrNull(512),
+  example: textOrNull(2048), variable: textOrNull(256), button_index: nullish(z.number().int()), button_sub_type: textOrNull(64),
 });
 /** `Template`. */
 const templateSchema = z.object({
@@ -132,12 +140,12 @@ const templateSchema = z.object({
 /** `Message`. */
 const messageSchema = z.object({
   id, connection_id: text(128), channel: text(64), to: text(32), type: text(32),
-  template: z.object({ name: text(512), language: text(16) }).nullable(),
+  template: nullish(z.object({ name: text(512), language: text(16) })),
   status: text(32),
-  failure: z.object({ code: text(64), message: text(2048) }).nullable(),
+  failure: nullish(z.object({ code: text(64), message: text(2048) })),
   created_at: iso, updated_at: iso, sent_at: isoOrNull, delivered_at: isoOrNull, read_at: isoOrNull, failed_at: isoOrNull,
 });
-const pageOf = <T extends z.ZodTypeAny>(item: T) => z.object({ data: z.array(item).max(100), next_cursor: z.string().max(2048).nullable() });
+const pageOf = <T extends z.ZodTypeAny>(item: T) => z.object({ data: z.array(item).max(100), next_cursor: nullish(z.string().max(2048)) });
 
 const VALIDATION_REASONS = new Set<string>(MAGICKVOICE_VALIDATION_REASONS);
 /** A template key as `details.variables` names one: kept only in this shape, at most 20 (never a value). */
@@ -314,6 +322,34 @@ interface Call {
   idempotencyKey?: string;
   /** What the operation's 2xx body is, for the error's words. */
   what: string;
+  /**
+   * A 2xx whose body cannot be read is retryable (MV96): a send MagickVoice accepted, whose answer
+   * was lost here, is asked again under the same `Idempotency-Key`, and MagickVoice replays it.
+   */
+  unreadableOkRetryable?: boolean;
+}
+
+/**
+ * The `code` of a connect-phase failure, when the request never left (MV97): the host not
+ * resolved, the connection refused or unreachable, the TLS handshake refused. Undici puts it on
+ * the `TypeError`'s `cause` (or the cause's cause).
+ */
+const NOT_SENT_CODES = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_INVALID_ARG',
+  'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN',
+  'ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_SSL_WRONG_VERSION_NUMBER',
+]);
+
+/** Whether a fetch error says the request was never sent (a connect-phase failure, {@link NOT_SENT_CODES}). */
+export function neverSent(err: unknown): boolean {
+  let cause: unknown = err;
+  for (let depth = 0; depth < 4 && cause !== null && typeof cause === 'object'; depth += 1) {
+    const code = (cause as { code?: unknown }).code;
+    if (typeof code === 'string' && NOT_SENT_CODES.has(code)) return true;
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 /** A 2xx answer: its parsed body (the operation's schema), its request id and whether it was a replay. */
@@ -341,7 +377,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
    * call (the body read included) bounded by `timeoutMs`, the body cut at {@link MAX_BODY_BYTES};
    * a non-2xx is the SDK's error, a 2xx the operation's body or `unexpected_response`.
    */
-  async function request<T>(apiKey: string, call: Call, schema: z.ZodType<T>): Promise<Answer<T>> {
+  async function request<T>(apiKey: string, call: Call, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<Answer<T>> {
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -372,7 +408,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
         if (err instanceof IntegrationTransportError) throw err;
         if (err instanceof BodyTooLarge && response) {
           throw unexpected(response.status, response.headers.get('x-request-id'), `a body over ${MAX_BODY_BYTES} bytes`,
-            response.ok ? false : statusRetryable(response.status),
+            response.ok ? call.unreadableOkRetryable === true : statusRetryable(response.status),
             response.ok ? null : parseRetryAfter(response.headers.get('retry-after')));
         }
         // Deliberately not the cause: a fetch error can echo the request, and the request holds the key.
@@ -383,12 +419,16 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
             retryable: true,
           });
         }
-        throw new IntegrationTransportError({ code: 'connection_error', message: 'Could not connect to MagickVoice', retryable: true });
+        // A body read cut short after an answer began, or a reset: the request may have been taken.
+        throw new IntegrationTransportError({
+          code: 'connection_error', message: 'Could not connect to MagickVoice', retryable: true,
+          requestSent: response === null && neverSent(err) ? false : null,
+        });
       }
       const requestId = response.headers.get('x-request-id');
       if (!response.ok) throw errorFromResponse(response.status, raw, response.headers, apiKey);
       const parsed = schema.safeParse(parseJson(raw));
-      if (!parsed.success) throw unexpected(response.status, requestId, `a body that is not ${call.what}`, false, null);
+      if (!parsed.success) throw unexpected(response.status, requestId, `a body that is not ${call.what}`, call.unreadableOkRetryable === true, null);
       return { data: parsed.data, requestId, replayed: response.headers.get('idempotent-replayed')?.trim().toLowerCase() === 'true' };
     } finally {
       clearTimeout(timer);
@@ -426,7 +466,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
     async sendMessage(apiKey, req: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult> {
       const variables = Object.keys(req.template.variables).length > 0 ? { variables: req.template.variables } : {};
       const answer = await request(apiKey, {
-        method: 'POST', path: '/messages', what: 'a message', idempotencyKey: req.idempotencyKey,
+        method: 'POST', path: '/messages', what: 'a message', idempotencyKey: req.idempotencyKey, unreadableOkRetryable: true,
         body: { connection_id: req.connectionId, to: req.to, template: { name: req.template.name, language: req.template.language, ...variables } },
       }, messageSchema);
       return { data: answer.data as IntegrationMessage, requestId: answer.requestId, replayed: answer.replayed };

@@ -19,6 +19,9 @@ const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integratio
 const {
   FakeIntegrationTransport, fakeConnection, fakeTemplate, fakeTransportError,
 } = await import('../../../src/agency/integrations/fake-integration-transport.js');
+const { createActionRunSendSafety } = await import('../../../src/agency/integrations/action-run-send-safety.js');
+const { agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { IntegrationTransportError } = await import('../../../src/agency/integrations/integration-transport.js');
 const { IntegrationLinkService } = await import('../../../src/agency/integrations/integration-link-service.js');
 const { agencyIntegrationLinkRepository } = await import('../../../src/db/repositories/agency.repository.js');
 const { CredentialSealer, EnvKeyringWrapper } = await import('../../../src/telephony/credentials/credential-sealer.js');
@@ -228,6 +231,47 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(await only()).toMatchObject({ status: 'failed', reason: 'message_unknown', external_id: 'fake_1', send_unclear: false });
   });
 
+  it('a 201 MagickVoice sent with an unreadable answer is tried again under its key and sent with the replayed id (MV96)', async () => {
+    await world();
+    const f = fake();
+    const real = f.sendMessage.bind(f);
+    f.sendMessage = async (key, req) => {
+      await real(key, req);
+      throw new IntegrationTransportError({ code: 'unexpected_response', message: 'MagickVoice answered 201 with a body that is not a message', status: 201, retryable: true });
+    };
+    expect(await worker(f).tick()).toMatchObject({ retried: 1, failed: 0 });
+    expect(await only()).toMatchObject({ status: 'pending', reason: 'unexpected_response', send_unclear: true });
+    f.sendMessage = real;
+    await dueAgain();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    expect(f.messages()).toHaveLength(1);
+    expect(await only()).toMatchObject({ status: 'sent', external_id: f.messages()[0]!.id });
+  });
+
+  it('unreadable on every try: sent with no id and not followed, never failed (MV96)', async () => {
+    await world();
+    const f = fake();
+    f.sendMessage = async () => {
+      throw new IntegrationTransportError({ code: 'unexpected_response', message: 'x', status: 201, requestId: 'req_u', retryable: true });
+    };
+    await q(`UPDATE agency_action_runs SET tries = $1`, [ACTION_RUN_MAX_TRIES - 1]);
+    expect(await worker(f).tick()).toMatchObject({ sent: 1, failed: 0 });
+    expect(await only()).toMatchObject({
+      status: 'sent', external_id: null, next_check_at: null, reason: 'unexpected_response', request_id: 'req_u', send_unclear: false,
+    });
+  });
+
+  it('a deferral gives the try back, but not to a run whose last send is unclear (its tries stay bounded)', async () => {
+    await world();
+    const [claimed] = await actionRunRepository.claimDue(1, 120_000);
+    expect(await actionRunRepository.defer(claimed!.id, 1, new Date(Date.now() + 60_000), 'outside_calling_hours', null)).toBe(true);
+    expect(await only()).toMatchObject({ status: 'pending', tries: 0 });
+    await q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '1 second', send_unclear = true`);
+    const [again] = await actionRunRepository.claimDue(1, 120_000);
+    expect(await actionRunRepository.defer(again!.id, 1, new Date(Date.now() + 60_000), 'outside_calling_hours', null)).toBe(true);
+    expect(await only()).toMatchObject({ status: 'pending', tries: 1 });
+  });
+
   it('a run_automation run is skipped automations_not_available, nothing sent (MV75)', async () => {
     await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
     const f = fake();
@@ -285,6 +329,33 @@ describe('a key replaced while a send was unclear (MV81)', () => {
     // One message, and no send under the new key at all.
     expect(f.messages()).toHaveLength(1);
     expect(sends(f).filter((c) => c.keyPrefix === NEW_KEY.slice(0, 15))).toEqual([]);
+  });
+
+  it('the campaign stopped while a send was unclear: Stop leaves it, the worker sends it again under its key and gets the original (MV48)', async () => {
+    const w = await world();
+    const f = fake();
+    const { service } = await linked(w, f);
+    const real = f.sendMessage.bind(f);
+    f.sendMessage = async (key, req) => {
+      const answer = await real(key, req);
+      await new Promise((r) => setTimeout(r, 200));
+      return answer;
+    };
+    expect(await linkedWorker(f, service).tick()).toMatchObject({ retried: 1 });
+    // Its worker died mid-send instead: a lapsed `sending` run whose send is unclear.
+    await q(`UPDATE agency_action_runs SET status = 'sending', claimed_at = now() - interval '10 minutes'`);
+    const { rows: [campaign] } = await q('SELECT campaign_id::text AS id FROM agency_action_runs');
+    expect(await agencyCampaignRepository.transitionStatus(campaign.id as string, ['running'], 'stopping')).toMatchObject({ status: 'stopping' });
+    expect(await only()).toMatchObject({ status: 'sending', send_unclear: true });
+    f.sendMessage = real;
+    const resolving = new ActionRunWorker({
+      safety: createActionRunSendSafety(), transport: f, resolveApiKey: (tenantId, accountId) => service.openKey({ tenantId, accountId }),
+      isEnabled: async () => true, random: () => 0.5,
+    });
+    expect(await resolving.tick()).toMatchObject({ sent: 1, cancelled: 0 });
+    // The original message, replayed: one message, and the run says it was sent.
+    expect(f.messages()).toHaveLength(1);
+    expect(await only()).toMatchObject({ status: 'sent', external_id: f.messages()[0]!.id, send_unclear: false });
   });
 
   it('a definite refusal before the key was replaced: the new key sends it', async () => {

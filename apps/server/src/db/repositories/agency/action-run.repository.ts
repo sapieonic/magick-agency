@@ -513,6 +513,24 @@ export class ActionRunRepository {
   }
 
   /**
+   * MagickVoice accepted the send but no try could read its answer (MV96): `sent`, its id unknown
+   * (`external_id` NULL), not followed (`next_check_at` NULL), `reason` `unexpected_response` with
+   * the server's line, the answer's request id kept. Counted sent for the pace and the cap
+   * (`sent_at`). False when fenced.
+   */
+  async markAcceptedUnread(id: string, tries: number, requestId: string | null, detail: string): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = 'sent', external_id = NULL, reason = 'unexpected_response', detail = $3, error_code = 'unexpected_response',
+              retryable = false, send_unclear = false, request_id = COALESCE($4, request_id), external_status = NULL,
+              next_check_at = NULL, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
+        WHERE ${FENCE}`,
+      [id, tries, clip(detail, 500), clip(requestId, 128)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
    * A retryable failure: back to `pending`, due at `nextAttemptAt`. With `answer`, MagickVoice's
    * request id, the transport's code and `retryable` are kept on the run (MV69). False when fenced.
    */
@@ -641,12 +659,15 @@ export class ActionRunRepository {
 
   /**
    * Hold a claimed run for later without counting the claim as a try (MV52, MV54): back to
-   * `pending`, due at `until`, `tries` given back. False when fenced.
+   * `pending`, due at `until`, `tries` given back. Not given back when the run's last send is
+   * unclear (`send_unclear`: a lapsed `sending` run reclaimed after a send began, or a retry after a
+   * timeout), so such a run's tries stay bounded however often it is deferred. False when fenced.
    */
   async defer(id: string, tries: number, until: Date, reason: string, detail: string | null): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
-          SET status = 'pending', tries = tries - 1, next_attempt_at = $3::timestamptz, reason = $4, detail = $5,
+          SET status = 'pending', tries = CASE WHEN send_unclear THEN tries ELSE tries - 1 END,
+              next_attempt_at = $3::timestamptz, reason = $4, detail = $5,
               updated_at = now()
         WHERE ${FENCE}`,
       [id, tries, until, clip(reason, 64), clip(detail, 500)],

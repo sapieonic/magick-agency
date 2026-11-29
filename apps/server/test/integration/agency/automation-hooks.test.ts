@@ -274,6 +274,14 @@ describe('Stop cancels the waiting runs (MV48)', () => {
     expect(await actionRunRepository.findById(w.ids['pending']!)).toMatchObject({ detail: 'Campaign stopped' });
   });
 
+  it('a run whose last send is unclear is left to the worker, lapsed or pending (MV48, amended)', async () => {
+    const w = await campaignWithRuns();
+    await q(`UPDATE agency_action_runs SET send_unclear = true, key_ref = 'link_1:1' WHERE id = ANY($1::uuid[])`, [[w.ids['lapsed'], w.ids['pending']]]);
+    expect(await agencyCampaignRepository.transitionStatus(w.campaignId, ['running'], 'stopping')).toMatchObject({ status: 'stopping' });
+    expect((await statuses(w.ids))['lapsed']).toEqual(['sending', null]);
+    expect((await statuses(w.ids))['pending']).toEqual(['pending', null]);
+  });
+
   it('stopping → stopped cancels what was written while it drained', async () => {
     const w = await campaignWithRuns();
     await agencyCampaignRepository.transitionStatus(w.campaignId, ['running'], 'stopping');

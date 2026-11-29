@@ -103,11 +103,14 @@ export function classifySendError(error: unknown): ActionRunFailure {
   // MV38: these two are the contract's table's (conflict retryable, idempotency_key_reused final),
   // whatever the adapter's flag says.
   const decidedByCode = error.code === 'idempotency_key_reused' || (error.code === 'conflict' && status === 409);
+  // MV96: a 2xx whose body could not be read is a send MagickVoice accepted; asked again under the
+  // same key it is replayed with its id, so it is tried again, whatever an adapter marks it.
+  const acceptedUnread = error.code === 'unexpected_response' && status !== null && status >= 200 && status < 300;
   // MV68: a 422's reason is final, whatever an adapter marks it. MV76: a 402 is not stored for the
   // key at MagickVoice, so it is tried again under the same key, whatever the SDK's flag says.
   const retryable = validation !== null
     ? false
-    : error.code === 'insufficient_credits'
+    : error.code === 'insufficient_credits' || acceptedUnread
       ? true
       : decidedByCode ? MAGICKVOICE_ERROR_TABLE[error.code].retryable : error.retryable;
   return { ...base, retryable, class: failureClass(error) };

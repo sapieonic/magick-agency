@@ -6,11 +6,12 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 }));
 
 /** The worker's metrics, each made to throw while its name is in `faults` (MV36: a metric never costs a run). */
-const metrics = vi.hoisted(() => ({ faults: new Set<string>(), sent: [] as string[] }));
+const metrics = vi.hoisted(() => ({ faults: new Set<string>(), sent: [] as string[], emitted: [] as string[] }));
 vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) => {
   const real = await importOriginal<typeof import('@magick-agency/observability/metrics/agency')>();
   const faulty = <A extends unknown[]>(name: string, fn: (...args: A) => void) => (...args: A): void => {
     if (metrics.faults.has(name)) throw new Error(`${name} is broken`);
+    metrics.emitted.push(name);
     fn(...args);
   };
   return {
@@ -23,6 +24,8 @@ vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) =>
     trackActionRunFailed: faulty('failed', real.trackActionRunFailed),
     trackActionRunRetried: faulty('retried', real.trackActionRunRetried),
     trackActionRunCancelled: faulty('cancelled', real.trackActionRunCancelled),
+    trackActionRunSkipped: faulty('skipped', real.trackActionRunSkipped),
+    trackActionRunDeferred: faulty('deferred', real.trackActionRunDeferred),
   };
 });
 
@@ -33,7 +36,7 @@ const {
   classifySendError,
   retryDelayMs,
 } = await import('../../../../src/agency/integrations/action-run-backoff.js');
-const { ActionRunWorker, sendMayHaveLanded } = await import('../../../../src/agency/integrations/action-run-worker.js');
+const { ACCEPTED_UNREAD_DETAIL, ActionRunWorker, sendMayHaveLanded } = await import('../../../../src/agency/integrations/action-run-worker.js');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { startAutomationWorker } = await import('../../../../src/bootstrap/agency.js');
 type ClaimedActionRun = import('../../../../src/db/repositories/agency.repository.js').ClaimedActionRun;
@@ -109,7 +112,8 @@ describe('classifySendError: what is final (MV38)', () => {
     [err(null, 'connection_error'), true, 'network'],
     [err(null, 'timeout'), true, 'timeout'],
     [err(null, 'unexpected_response'), true, 'unexpected'],
-    [err(200, 'unexpected_response'), false, 'unexpected'],
+    // MV96: a 2xx whose body could not be read is a send MagickVoice accepted: asked again under its key.
+    [err(200, 'unexpected_response'), true, 'unexpected'],
     [new Error('adapter bug'), true, 'unexpected'],
     ['a string', true, 'unexpected'],
   ] as const)('%s → retryable %s, %s', (error, retryable, cls) => {
@@ -173,6 +177,7 @@ function repo(runs: ClaimedActionRun[], written = true) {
     scheduleRetry: vi.fn(async () => written),
     markFailed: vi.fn(async () => written),
     markCancelled: vi.fn(async () => written),
+    markAcceptedUnread: vi.fn(async () => written),
     markSkipped: vi.fn(async () => written),
     defer: vi.fn(async () => written),
   } satisfies ActionRunWorkerRepo;
@@ -242,6 +247,15 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     expect(await w.tick()).toMatchObject({ cancelled: 1 });
     expect(r.markCancelled).toHaveBeenCalledWith(RUN_ID, 1, 'campaign_stopped', 'Campaign stopped');
     expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('the campaign stopped while the last send was unclear: sent again under the same key to resolve it, never cancelled (MV48)', async () => {
+    const r = repo([claimed({ tries: 3, send_unclear: true, key_ref: 'link_1:1' })]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'msg_replayed' }), { safety: answer({ kind: 'cancel', reason: 'campaign_stopped', detail: 'Campaign stopped' }) });
+    expect(await w.tick()).toMatchObject({ sent: 1, cancelled: 0 });
+    expect(r.markCancelled).not.toHaveBeenCalled();
+    expect(transport.sendMessage).toHaveBeenCalledTimes(1);
+    expect(r.markSent).toHaveBeenCalledWith(RUN_ID, 3, 'msg_replayed', expect.anything());
   });
 
   it('a deferral puts the run back at its time, the try given back (the repository\'s defer)', async () => {
@@ -430,7 +444,10 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(definite.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:2');
   });
 
-  it('which failures leave a send unclear (MV81)', () => {
+  it('which failures leave a send unclear (MV81, MV97)', () => {
+    // MV97: a connection never made sent nothing; one whose fate is unknown may have.
+    expect(sendMayHaveLanded(new IntegrationTransportError({ code: 'connection_error', message: 'x', retryable: true, requestSent: false }))).toBe(false);
+    expect(sendMayHaveLanded(new IntegrationTransportError({ code: 'connection_error', message: 'x', retryable: true, requestSent: null }))).toBe(true);
     expect(sendMayHaveLanded(err(null, 'timeout'))).toBe(true);
     expect(sendMayHaveLanded(err(null, 'connection_error'))).toBe(true);
     expect(sendMayHaveLanded(err(503, 'service_unavailable'))).toBe(true);
@@ -439,6 +456,27 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     for (const [status, code] of [[402, 'insufficient_credits'], [429, 'rate_limited'], [422, 'validation_failed'], [404, 'not_found'], [409, 'idempotency_key_reused'], [401, 'unauthenticated']] as const) {
       expect(sendMayHaveLanded(err(status, code)), code).toBe(false);
     }
+  });
+
+  it('a 2xx whose answer cannot be read is accepted: tried again under the same key, never failed (MV96)', async () => {
+    const unread = new IntegrationTransportError({ code: 'unexpected_response', message: 'MagickVoice answered 201 with a body that is not a message', status: 201, requestId: 'req_u', retryable: true });
+    const r = repo([claimed()]);
+    const { w, transport } = worker(r, async () => { throw unread; });
+    expect(await w.tick()).toMatchObject({ retried: 1, failed: 0 });
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'unexpected_response', unread.message,
+      { requestId: 'req_u', code: 'unexpected_response', retryable: true, unclear: true });
+    expect((transport.sendMessage.mock.calls[0]![1] as { idempotencyKey: string }).idempotencyKey).toBe('run_11111111-1111-4111-8111-111111111111');
+    // Marked final by an adapter, it is still tried again: the decision is the worker's.
+    expect(classifySendError(new IntegrationTransportError({ code: 'unexpected_response', message: 'x', status: 200, retryable: false })).retryable).toBe(true);
+    // The replay on the next try reads, and the run is sent with its id.
+    const next = repo([claimed({ tries: 2, send_unclear: true, key_ref: 'link_1:1' })]);
+    expect(await worker(next, async () => ({ externalId: 'msg_replayed' })).w.tick()).toMatchObject({ sent: 1 });
+    expect(next.markSent).toHaveBeenCalledWith(expect.any(String), 2, 'msg_replayed', expect.anything());
+    // Unreadable on the last try too: sent, its id unknown, not followed; never failed.
+    const last = repo([claimed({ tries: ACTION_RUN_MAX_TRIES })]);
+    expect(await worker(last, async () => { throw unread; }).w.tick()).toMatchObject({ sent: 1, failed: 0 });
+    expect(last.markAcceptedUnread).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'req_u', ACCEPTED_UNREAD_DETAIL);
+    expect(last.markFailed).not.toHaveBeenCalled();
   });
 
   it('a retryable failure on the last try: failed, keeping its code', async () => {
@@ -697,6 +735,30 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
     // The send's own failure is written, not an internal retry over it.
     expect(r.scheduleRetry).not.toHaveBeenCalledWith(expect.any(String), expect.any(Number), expect.any(Date), 'internal_error', expect.anything());
     expect(r.scheduleRetry).not.toHaveBeenCalledWith(expect.any(String), expect.any(Number), expect.any(Date), 'internal_error', expect.anything(), expect.anything());
+  });
+
+  it.each([
+    ['skipped', { kind: 'skip', reason: 'dnc_listed', detail: 'x' }],
+    ['cancelled', { kind: 'cancel', reason: 'campaign_stopped', detail: 'x' }],
+    ['deferred', { kind: 'defer', reason: 'outside_calling_hours', until: new Date(2_000_000), detail: 'x' }],
+  ] as const)('a %s write refused by the fence counts no metric; one that lands counts one', async (name, verdict) => {
+    metrics.emitted.length = 0;
+    const safety: ActionRunSendSafety = { beforeSend: async () => verdict as never };
+    await worker(repo([claimed()], false), async () => ({ externalId: 'x' }), { safety }).w.tick();
+    expect(metrics.emitted.filter((m) => m === name)).toEqual([]);
+    await worker(repo([claimed()]), async () => ({ externalId: 'x' }), { safety }).w.tick();
+    expect(metrics.emitted.filter((m) => m === name)).toEqual([name]);
+  });
+
+  it.each([
+    ['run_automation skipped', claimed({ action_kind: 'run_automation' }), async () => ({ externalId: 'x' }), 'skipped'],
+    ['accepted then failed', claimed(), async () => ({ externalId: 'm', status: 'failed', failure: { code: 'recipient_unavailable', message: 'x' } }), 'failed'],
+    ['a final 4xx', claimed(), async () => { throw err(404, 'not_found'); }, 'failed'],
+    ['a retry', claimed(), async () => { throw err(503, 'service_unavailable'); }, 'retried'],
+  ] as const)('%s: no metric while the write is fenced', async (_what, run, send, name) => {
+    metrics.emitted.length = 0;
+    await worker(repo([run], false), send as Send).w.tick();
+    expect(metrics.emitted.filter((m) => m === name)).toEqual([]);
   });
 
   it('a cancelled metric that throws still cancels the run', async () => {

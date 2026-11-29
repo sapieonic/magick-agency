@@ -46,7 +46,7 @@
  *  write throws, the run goes back to `pending` after the backoff (class `internal`).
  *
  * Never throws out of a pass: every metric goes through `safeEmit` (a metrics fault loses a count,
- * never a run), and a sent run is counted only once `markSent` has landed. `stop()` waits a
+ * never a run), and every outcome is counted only once its fenced write has landed (`counted`). `stop()` waits a
  * bounded time (`stopWaitMs`) for the pass in flight.
  */
 import { createChildLogger } from '@magick-agency/observability';
@@ -130,10 +130,26 @@ function answerOf(err: unknown, failure: ActionRunFailure): ActionRunTransportAn
  * definite answer: MagickVoice sent nothing for it.
  */
 export function sendMayHaveLanded(err: IntegrationTransportError): boolean {
+  // MV97: the connection was never made (DNS, refused, unreachable, TLS): nothing left here.
+  if (err.requestSent === false) return false;
   if (err.code === 'conflict') return true;
   if (err.status === null) return true;
   return err.status >= 500 || err.code === 'unexpected_response';
 }
+
+/**
+ * MagickVoice answered the send 2xx, but its body could not be read (MV96): accepted, its id lost
+ * here. Tried again under the same `Idempotency-Key`, which MagickVoice answers with the original
+ * message; never `failed`.
+ */
+export function acceptedButUnread(err: unknown): err is IntegrationTransportError {
+  return err instanceof IntegrationTransportError && err.code === 'unexpected_response'
+    && err.status !== null && err.status >= 200 && err.status < 300;
+}
+
+/** The line of a run MagickVoice accepted whose answer could not be read on any try (MV96). */
+export const ACCEPTED_UNREAD_DETAIL =
+  'MagickVoice accepted the message, but its answer could not be read, so its delivery is not followed';
 
 /** The line of a run whose key was replaced while its send was unclear (MV81). */
 export const KEY_ROTATED_DETAIL =
@@ -152,6 +168,16 @@ type RunOutcome = 'sent' | 'retried' | 'failed' | 'cancelled' | 'skipped' | 'def
 
 /** A write's outcome: `as` when it was written, `fenced` when the run was claimed again meanwhile. */
 const fenced = <T extends RunOutcome>(written: boolean, as: T): T | 'fenced' => (written ? as : 'fenced');
+
+/**
+ * {@link fenced}, with the outcome's metric emitted only once the write has landed: a run claimed
+ * again meanwhile is the new claimer's to count, so nothing is counted twice or for a write that
+ * did not happen.
+ */
+const counted = <T extends RunOutcome>(written: boolean, as: T, metric: () => void): T | 'fenced' => {
+  if (written) emit(metric);
+  return fenced(written, as);
+};
 
 /**
  * A key the account has but cannot use now (MV41): the run's reason, its metric class and its line
@@ -216,6 +242,11 @@ export interface ActionRunWorkerRepo {
   scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
   markFailed(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
   markCancelled(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
+  /**
+   * MagickVoice accepted the send but no try could read its answer (MV96): `sent` with no id, not
+   * followed, `reason` `unexpected_response`; fenced.
+   */
+  markAcceptedUnread(id: string, tries: number, requestId: string | null, detail: string): Promise<boolean>;
   /** A safety check said never (MV49): `skipped`, fenced. */
   markSkipped(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
   /** A safety check said later (MV52, MV54): `pending` at `until`, the claim's try given back, fenced. */
@@ -360,24 +391,22 @@ export class ActionRunWorker {
     const action = run.action_kind as ActionRunActionLabel;
 
     if (run.tries > this.maxTries) {
-      emit(() => trackActionRunFailed(action, 'tries_exhausted'));
-      return fenced(await this.repo.markFailed(run.id, run.tries, run.reason ?? 'tries_exhausted',
-        `claimed again after its last send (${this.maxTries}) did not finish`), 'failed');
+      return counted(await this.repo.markFailed(run.id, run.tries, run.reason ?? 'tries_exhausted',
+        `claimed again after its last send (${this.maxTries}) did not finish`), 'failed', () => trackActionRunFailed(action, 'tries_exhausted'));
     }
 
     // MV75: starting a MagickVoice automation is phase 3's. The model keeps the action valid, the
     // console does not offer it, and a run of one is never sent: skipped, whatever the gate says.
     if (run.action_kind === 'run_automation') {
-      emit(() => trackActionRunSkipped('send', 'automations_not_available'));
-      return fenced(await this.repo.markSkipped(run.id, run.tries, 'automations_not_available', 'Automations are not available yet'), 'skipped');
+      return counted(await this.repo.markSkipped(run.id, run.tries, 'automations_not_available', 'Automations are not available yet'), 'skipped',
+        () => trackActionRunSkipped('send', 'automations_not_available'));
     }
 
     // The key is read only once the gate is on: no key is opened for an account whose automations are off.
     const account = `${run.tenant_id}:${run.account_id}`;
     if (!(await askOnce(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id)))) {
-      emit(() => trackActionRunCancelled('automations_disabled'));
-      return fenced(await this.repo.markCancelled(run.id, run.tries, 'automations_disabled',
-        'automations are switched off for this account'), 'cancelled');
+      return counted(await this.repo.markCancelled(run.id, run.tries, 'automations_disabled',
+        'automations are switched off for this account'), 'cancelled', () => trackActionRunCancelled('automations_disabled'));
     }
 
     // MV49–MV55: judged again just before the send, by the enqueue's definition. A read that throws
@@ -385,16 +414,19 @@ export class ActionRunWorker {
     // check's answer (`retry`), so a send is never made on a list that could not be read.
     const verdict = await this.deps.safety.beforeSend(run, new Date(this.now()));
     if (verdict.kind === 'skip') {
-      emit(() => trackActionRunSkipped('send', verdict.reason));
-      return fenced(await this.repo.markSkipped(run.id, run.tries, verdict.reason, verdict.detail), 'skipped');
+      return counted(await this.repo.markSkipped(run.id, run.tries, verdict.reason, verdict.detail), 'skipped',
+        () => trackActionRunSkipped('send', verdict.reason));
     }
-    if (verdict.kind === 'cancel') {
-      emit(() => trackActionRunCancelled(verdict.reason));
-      return fenced(await this.repo.markCancelled(run.id, run.tries, verdict.reason, verdict.detail), 'cancelled');
+    // MV48 (amended): a run whose last send is unclear (it may have landed) is not cancelled by the
+    // Stop; it is sent again under the same key, which MagickVoice answers with the original message
+    // when it did land, so the log says what happened rather than "cancelled" over a sent message.
+    if (verdict.kind === 'cancel' && !(run.send_unclear && verdict.reason === 'campaign_stopped')) {
+      return counted(await this.repo.markCancelled(run.id, run.tries, verdict.reason, verdict.detail), 'cancelled',
+        () => trackActionRunCancelled(verdict.reason));
     }
     if (verdict.kind === 'defer') {
-      emit(() => trackActionRunDeferred('send', verdict.reason));
-      return fenced(await this.repo.defer(run.id, run.tries, verdict.until, verdict.reason, verdict.detail), 'deferred');
+      return counted(await this.repo.defer(run.id, run.tries, verdict.until, verdict.reason, verdict.detail), 'deferred',
+        () => trackActionRunDeferred('send', verdict.reason));
     }
     if (verdict.kind === 'retry') {
       return this.retryWithoutSend(run, action, { reason: verdict.reason, class: 'dnc_unavailable', detail: verdict.detail });
@@ -402,9 +434,8 @@ export class ActionRunWorker {
 
     const opened = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
     if (opened.kind === 'not_linked') {
-      emit(() => trackActionRunFailed(action, 'not_linked'));
-      return fenced(await this.repo.markFailed(run.id, run.tries, 'integration_not_linked',
-        'this account is not connected to MagickVoice'), 'failed');
+      return counted(await this.repo.markFailed(run.id, run.tries, 'integration_not_linked',
+        'this account is not connected to MagickVoice'), 'failed', () => trackActionRunFailed(action, 'not_linked'));
     }
     if (opened.kind !== 'key') return this.retryWithoutSend(run, action, KEY_UNAVAILABLE[opened.kind]);
     const apiKey = opened.apiKey;
@@ -413,15 +444,15 @@ export class ActionRunWorker {
     // key would be a fresh send. A previous try whose outcome is still unclear (it may have sent)
     // is never followed by one under another key: failed, final, nothing sent.
     if (run.send_unclear && run.key_ref !== null && run.key_ref !== opened.keyRef) {
-      emit(() => trackActionRunFailed(action, 'key_rotated'));
-      return fenced(await this.repo.markFailed(run.id, run.tries, 'key_rotated_after_unclear_send', KEY_ROTATED_DETAIL), 'failed');
+      return counted(await this.repo.markFailed(run.id, run.tries, 'key_rotated_after_unclear_send', KEY_ROTATED_DETAIL), 'failed',
+        () => trackActionRunFailed(action, 'key_rotated'));
     }
 
     const request = messageRequestOf(run);
     if (request === null) {
       // A payload the enqueue would never write (a hand fix): nothing to send, and no try cures it.
-      emit(() => trackActionRunFailed(action, 'client_error'));
-      return fenced(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', 'the stored message is not a WhatsApp template message'), 'failed');
+      return counted(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', 'the stored message is not a WhatsApp template message'), 'failed',
+        () => trackActionRunFailed(action, 'client_error'));
     }
     // MV36: the claim is renewed right before the send, so the lease covers this send, not the
     // whole batch before it; a run claimed again meanwhile is left to its new claimer.
@@ -433,12 +464,17 @@ export class ActionRunWorker {
       const failure = classifySendError(err);
       const answer = answerOf(err, failure);
       const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
-      if (delay === null) {
-        emit(() => trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class));
-        return fenced(await this.repo.markFailed(run.id, run.tries, failure.reason, failure.detail, answer), 'failed');
+      if (delay === null && acceptedButUnread(err)) {
+        // MV96: accepted on every try that answered, its answer never read: sent, its id unknown, not followed.
+        return counted(await this.repo.markAcceptedUnread(run.id, run.tries, err.requestId, ACCEPTED_UNREAD_DETAIL), 'sent',
+          () => trackActionRunSent(action));
       }
-      emit(() => trackActionRunRetried(action, failure.class));
-      return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), failure.reason, failure.detail, answer), 'retried');
+      if (delay === null) {
+        return counted(await this.repo.markFailed(run.id, run.tries, failure.reason, failure.detail, answer), 'failed',
+          () => trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class));
+      }
+      return counted(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), failure.reason, failure.detail, answer), 'retried',
+        () => trackActionRunRetried(action, failure.class));
     }
     // Outside the send's try: a write that throws here is the worker's, not the send's (internal).
     // Counted once the write has landed, so a run that is not recorded sent is never counted sent.
@@ -447,9 +483,9 @@ export class ActionRunWorker {
     if (status === 'failed') {
       // Accepted and failed at once (MV71): what MagickVoice says the failure was, final.
       const reason = failureReasonOf(message.failure?.code);
-      emit(() => trackActionRunFailed(action, 'client_error'));
-      return fenced(await this.repo.markFailed(run.id, run.tries, reason, MESSAGE_FAILURE_DETAIL[reason],
-        { requestId: result.requestId, code: null, retryable: false, externalId: message.id }), 'failed');
+      return counted(await this.repo.markFailed(run.id, run.tries, reason, MESSAGE_FAILURE_DETAIL[reason],
+        { requestId: result.requestId, code: null, retryable: false, externalId: message.id }), 'failed',
+        () => trackActionRunFailed(action, 'client_error'));
     }
     const written = await this.repo.markSent(run.id, run.tries, message.id, {
       requestId: result.requestId,
@@ -460,8 +496,7 @@ export class ActionRunWorker {
       deliveredAt: dateOrNull(message.delivered_at),
       readAt: dateOrNull(message.read_at),
     });
-    if (written) emit(() => trackActionRunSent(action));
-    return fenced(written, 'sent');
+    return counted(written, 'sent', () => trackActionRunSent(action));
   }
 
   /**
@@ -475,11 +510,10 @@ export class ActionRunWorker {
   ): Promise<'retried' | 'failed' | 'fenced'> {
     const delay = retryDelayMs(run.tries, null, this.random, this.maxTries);
     if (delay === null) {
-      emit(() => trackActionRunFailed(action, why.class));
-      return fenced(await this.repo.markFailed(run.id, run.tries, why.reason, why.detail), 'failed');
+      return counted(await this.repo.markFailed(run.id, run.tries, why.reason, why.detail), 'failed', () => trackActionRunFailed(action, why.class));
     }
-    emit(() => trackActionRunRetried(action, why.class));
-    return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), why.reason, why.detail), 'retried');
+    return counted(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), why.reason, why.detail), 'retried',
+      () => trackActionRunRetried(action, why.class));
   }
 
   /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */
@@ -500,11 +534,10 @@ export class ActionRunWorker {
     try {
       const delay = retryDelayMs(run.tries, null, this.random, this.maxTries);
       if (delay === null) {
-        emit(() => trackActionRunFailed(action, 'internal'));
-        return fenced(await this.repo.markFailed(run.id, run.tries, 'internal_error', detail), 'failed');
+        return counted(await this.repo.markFailed(run.id, run.tries, 'internal_error', detail), 'failed', () => trackActionRunFailed(action, 'internal'));
       }
-      emit(() => trackActionRunRetried(action, 'internal'));
-      return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), 'internal_error', detail), 'retried');
+      return counted(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), 'internal_error', detail), 'retried',
+        () => trackActionRunRetried(action, 'internal'));
     } catch (writeErr) {
       log.warn({ err, writeErr, runId: run.id }, 'Automation worker could not handle a run nor put it back; it is claimed again when its lease lapses');
       return 'fenced';
