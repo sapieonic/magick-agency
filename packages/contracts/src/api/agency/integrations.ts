@@ -208,3 +208,98 @@ export interface AgencyIntegrationRefusalBody {
   reason?: AgencyIntegrationCheckErrorCode;
   retryable?: boolean;
 }
+
+// ── The rule editor's reads of the linked account (docs/integrations.md MV77–MV80) ──────────────
+//
+//  - `GET /integrations/magickvoice/connections`            → {@link AgencyIntegrationConnectionsResponse}
+//  - `GET /integrations/magickvoice/templates?language=en`  → {@link AgencyIntegrationTemplatesResponse}
+//
+// Read live from the account's linked MagickVoice account through the server (the browser never
+// calls MagickVoice and never sees the key), at most a minute old. `agency.campaigns.write` (whoever
+// edits a campaign's settings), the account scope, then `agency_automations_enabled` (`403
+// feature_disabled`); `Cache-Control: no-store`. Refusals: `404 integration_not_found` (no live
+// link), `422 integration_key_refused` (MagickVoice refused the read for good, or the link's last
+// check failed), `503 integration_unavailable` (unreachable, slow or busy; `retryable`),
+// `503 integration_store_unavailable` (the saved key cannot be read on this server), each with the
+// server's words ({@link AgencyIntegrationRefusalBody}).
+
+/** The query keys the templates route takes. */
+export const AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS = ['language'] as const;
+
+/** One of the linked account's WhatsApp Business numbers a rule can send from. */
+export interface AgencyIntegrationConnection {
+  /** The `connection_id` a `whatsapp_template` action names. */
+  id: string;
+  name: string;
+  /** `whatsapp` (a Business number, which sends templates). */
+  channel: string;
+  /** As MagickVoice says it (`active`, `inactive`). */
+  status: string;
+  /** True when it can send now (`active`). */
+  active: boolean;
+  /** The number messages come from. */
+  phone_number: string | null;
+}
+
+export interface AgencyIntegrationConnectionsResponse {
+  connections: AgencyIntegrationConnection[];
+}
+
+/** One parameter a template needs, and the key a rule's variable map gives its value under. */
+export interface AgencyIntegrationTemplateParameter {
+  /**
+   * The key in the action's `variables` (`1`, `customer_name`, `header.name`, `button.0.code`);
+   * null for a media or location parameter, which rules cannot fill.
+   */
+  variable: string | null;
+  /** For people: "Body {{1}}", "Header {{name}}", "Button 1 {{code}}", "Header image". */
+  label: string;
+  /** `header`, `body` or `button`. */
+  component: string;
+  /** `text`, `image`, `video`, `document`, `location`, `currency`, `date_time`. */
+  type: string;
+  /** MagickVoice's example value, when the template has one. */
+  example: string | null;
+}
+
+/** Why a template cannot be sent by a rule, when it cannot. */
+export const AGENCY_INTEGRATION_TEMPLATE_UNSENDABLE_REASONS = ['not_approved', 'media_required'] as const;
+export type AgencyIntegrationTemplateUnsendableReason = (typeof AGENCY_INTEGRATION_TEMPLATE_UNSENDABLE_REASONS)[number];
+
+/** One of the linked account's WhatsApp templates. */
+export interface AgencyIntegrationTemplate {
+  id: string;
+  /** The action's `template_name`. */
+  name: string;
+  /** The action's `language` (`en`, `en_US`, `hi`). */
+  language: string;
+  category: string | null;
+  /** As MagickVoice says it (`approved`, `pending`, `rejected`, `disabled`, `draft`). */
+  status: string;
+  /** True when a rule can send it: approved, and every parameter text (a variable key). */
+  sendable: boolean;
+  /** Why not, when not. */
+  unsendable_reason: AgencyIntegrationTemplateUnsendableReason | null;
+  /** Every parameter it needs, in send order (header, body, buttons). */
+  parameters: AgencyIntegrationTemplateParameter[];
+}
+
+/**
+ * One entry of the variable catalogue a rule's variable map is built from (MV64): its key as the
+ * editor names it, a label, where the value comes from in the model (`contact_field`: the editor
+ * names a roster column; `fact`: the fact named), an example, and the triggers it is valid on.
+ */
+export interface AgencyAutomationVariableCatalogueEntry {
+  key: string;
+  label: string;
+  source: 'contact_field' | 'fact';
+  fact: string | null;
+  example: string;
+  triggers: string[];
+}
+
+export interface AgencyIntegrationTemplatesResponse {
+  templates: AgencyIntegrationTemplate[];
+  /** The server's own variable catalogue, so the editor maps parameters from one list. */
+  variables: AgencyAutomationVariableCatalogueEntry[];
+}

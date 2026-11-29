@@ -61,6 +61,10 @@ const PENDING: ReadonlyMap<string, string> = new Map([]);
  */
 const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['GET /healthz', 'liveness probe'],
+  // The rule editor's live reads of the linked MagickVoice account (docs/integrations.md MV77): served
+  // ahead of the editor that calls them (phase 2's next track). Move them to console-paths.json then.
+  ['GET /proxy/agency/integrations/magickvoice/connections', 'the rule editor\'s connections read (no console caller until the rule editor ships)'],
+  ['GET /proxy/agency/integrations/magickvoice/templates', 'the rule editor\'s templates read (no console caller until the rule editor ships)'],
   ['GET /readyz', 'readiness probe'],
   // The console's Overview/Performance tabs were its only caller; the Insights tab replaced them
   // (docs/insights.md, IN1). Kept: its types live in `contracts/src/agency/performance.ts`, beside

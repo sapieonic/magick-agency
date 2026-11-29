@@ -13,6 +13,7 @@ import { FakeIntegrationTransport } from './fake-integration-transport.js';
 import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.js';
 import type { IntegrationTransport } from './integration-transport.js';
 import { IntegrationLinkService } from './integration-link-service.js';
+import { IntegrationCatalog } from './integration-catalog.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
 import { automationsEnabled } from './gate.js';
 import { createActionRunSendSafety } from './action-run-send-safety.js';
@@ -21,6 +22,7 @@ import { actionRunSafetyLimits } from './action-run-safety.js';
 let transport: IntegrationTransport | null = null;
 let sealer: CredentialSealer | null | undefined;
 let service: IntegrationLinkService | null = null;
+let catalog: IntegrationCatalog | null = null;
 
 /** The configured transport. */
 export function getIntegrationTransport(): IntegrationTransport {
@@ -68,9 +70,24 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
   };
 }
 
-/** Tests: the transport every later call uses (null: back to the configured one). */
+/**
+ * The rule editor's live reads of the linked account (MV77–MV80): the account's key from its live
+ * link, the configured transport read per call (so a test's swap reaches it), a minute's cache.
+ */
+export function getIntegrationCatalog(): IntegrationCatalog {
+  if (!catalog) {
+    catalog = new IntegrationCatalog({
+      openKey: (scope) => getIntegrationLinkService().openKey(scope),
+      transport: getIntegrationTransport,
+    });
+  }
+  return catalog;
+}
+
+/** Tests: the transport every later call uses (null: back to the configured one). The catalogue's cache is cleared. */
 export function setIntegrationTransportForTests(t: IntegrationTransport | null): void {
   transport = t;
+  catalog?.clear();
 }
 
 /** Tests: the sealer (null: no keyring; undefined: back to the configured one). */
