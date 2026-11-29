@@ -24,6 +24,7 @@ import type {
   IntegrationLinkScope,
 } from '../../db/repositories/agency.repository.js';
 import { createChildLogger } from '@magick-agency/observability';
+import { safeEmit } from '../../utils/safe-emit.js';
 import { trackIntegrationCheck as trackCheck, type IntegrationCheckKind } from '@magick-agency/observability/metrics/agency';
 import { IntegrationTransportError, type IntegrationIdentity, type IntegrationTransport } from './integration-transport.js';
 import { INTEGRATION_KEY_SHAPE_MESSAGE, integrationCheckMessage, isRetryableCheckCode } from './integration-messages.js';
@@ -34,7 +35,7 @@ const log = createChildLogger({ component: 'integration-link' });
 
 /** A metric is never worth the answer. */
 function trackIntegrationCheck(...args: Parameters<typeof trackCheck>): void {
-  try { trackCheck(...args); } catch { /* never worth the answer */ }
+  safeEmit('integration-link', () => trackCheck(...args));
 }
 
 /** A refusal, in the wire's terms. */
@@ -64,8 +65,10 @@ export interface IntegrationLinkServiceDeps {
   now?: () => Date;
 }
 
-const refuse = <T>(code: AgencyIntegrationErrorCode, message: string, extra: Partial<IntegrationRefusal> = {}): IntegrationResult<T> =>
+const refusal = (code: AgencyIntegrationErrorCode, message: string, extra: Partial<IntegrationRefusal> = {}): { ok: false; refusal: IntegrationRefusal } =>
   ({ ok: false, refusal: { code, message, ...extra } });
+const refuse = <T>(code: AgencyIntegrationErrorCode, message: string, extra: Partial<IntegrationRefusal> = {}): IntegrationResult<T> =>
+  refusal(code, message, extra);
 
 const STORE_UNAVAILABLE = 'Keys cannot be saved on this server yet. Contact support.';
 const NOT_FOUND = 'This account is not connected to MagickVoice.';
@@ -141,12 +144,18 @@ function isPassing(err: IntegrationTransportError): boolean {
 }
 
 /** A transport failure, as a refusal of a key that was pasted (connect, replace). */
-function keyRefusal<T>(err: IntegrationTransportError): IntegrationResult<T> {
+function keyRefusal(err: IntegrationTransportError, extra: Pick<IntegrationRefusal, 'linkId'> = {}): { ok: false; refusal: IntegrationRefusal } {
   const passing = isPassing(err);
-  return refuse(passing ? 'integration_unavailable' : 'integration_key_refused', integrationCheckMessage(err.code), {
+  return refusal(passing ? 'integration_unavailable' : 'integration_key_refused', integrationCheckMessage(err.code), {
     reason: err.code,
     retryable: passing,
+    ...extra,
   });
+}
+
+/** Whether MagickVoice places the key on the link's own integration and account (MV10, MV11). */
+function sameLink(identity: IntegrationIdentity, link: AgencyIntegrationLinkRecord): boolean {
+  return identity.integration.id === link.external_integration_id && identity.account.id === link.external_account_id;
 }
 
 export class IntegrationLinkService {
@@ -250,7 +259,7 @@ export class IntegrationLinkService {
         const passing = isPassing(checked.error);
         trackIntegrationCheck('verify', passing ? 'unavailable' : 'refused');
         result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: checked.error.code, final: !passing });
-      } else if (checked.identity.integration.id !== link.external_integration_id || checked.identity.account.id !== link.external_account_id) {
+      } else if (!sameLink(checked.identity, link)) {
         trackIntegrationCheck('verify', 'mismatch');
         result = await this.deps.repo.recordCheck(write, { ok: false, errorCode: 'integration_mismatch', final: true });
       } else {
@@ -279,10 +288,9 @@ export class IntegrationLinkService {
     const checked = await this.identify(apiKey, { kind: 'rotate', tenantId: actor.tenantId, accountId: actor.accountId, linkId: link.id });
     if (!checked.ok) {
       trackIntegrationCheck('rotate', isPassing(checked.error) ? 'unavailable' : 'refused');
-      const refused = keyRefusal<{ row: AgencyIntegrationLinkRecord; previousPrefix: string }>(checked.error);
-      return refused.ok ? refused : { ok: false, refusal: { ...refused.refusal, linkId: link.id } };
+      return keyRefusal(checked.error, { linkId: link.id });
     }
-    if (checked.identity.integration.id !== link.external_integration_id || checked.identity.account.id !== link.external_account_id) {
+    if (!sameLink(checked.identity, link)) {
       trackIntegrationCheck('rotate', 'mismatch');
       return refuse(
         'integration_mismatch',
@@ -311,15 +319,15 @@ export class IntegrationLinkService {
   }
 
   /**
-   * The live, connected link and its key in the clear, for whoever sends to MagickVoice (the
+   * The live, connected link's key in the clear, for whoever sends to MagickVoice (the
    * automations' outbox). Null when the account has no connected link, or the key cannot be
    * opened. The key must not be logged or stored by the caller.
    */
-  async openKey(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<{ link: AgencyIntegrationLinkRecord; apiKey: string } | null> {
+  async openKey(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<string | null> {
     const link = await this.deps.repo.findLive(this.scope(actor));
     if (!link || link.status !== 'connected') return null;
     const opened = await this.openSealed(link);
-    return typeof opened === 'string' && opened !== 'no_store' && opened !== 'unreadable' ? { link, apiKey: opened } : null;
+    return opened === 'no_store' || opened === 'unreadable' ? null : opened;
   }
 
   private async openSealed(link: AgencyIntegrationLinkRecord): Promise<string | 'no_store' | 'unreadable'> {

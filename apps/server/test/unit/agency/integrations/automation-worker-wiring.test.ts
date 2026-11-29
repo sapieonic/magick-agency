@@ -37,7 +37,7 @@ describe('defaultAutomationWorkerDeps', () => {
   });
 
   it('resolves the key from the live link, and null when there is none', async () => {
-    openKey.mockResolvedValueOnce({ link: {}, apiKey: 'mvk_live_' + 'a'.repeat(40) }).mockResolvedValueOnce(null);
+    openKey.mockResolvedValueOnce('mvk_live_' + 'a'.repeat(40)).mockResolvedValueOnce(null);
     const deps = defaultAutomationWorkerDeps();
     expect(await deps.resolveApiKey('t1', 'a1')).toBe('mvk_live_' + 'a'.repeat(40));
     expect(openKey).toHaveBeenCalledWith({ tenantId: 't1', accountId: 'a1' });

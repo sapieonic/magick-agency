@@ -200,7 +200,7 @@ describe('connect', () => {
     expect(row).toMatchObject({ id: link.id, account_id: floor.account, created_by: admin().id, status: 'connected' });
     expect(Buffer.from(row!['key_ciphertext'] as Buffer).toString('utf8')).not.toContain(KEY_A.slice(9));
     // The sealed key opens to the key, under this link's context only.
-    expect((await getIntegrationLinkService().openKey({ tenantId: floor.tenant, accountId: floor.account }))?.apiKey).toBe(KEY_A);
+    expect(await getIntegrationLinkService().openKey({ tenantId: floor.tenant, accountId: floor.account })).toBe(KEY_A);
 
     const [audit] = await audits('agency_integration.connected');
     expect(audit).toMatchObject({ user_id: admin().id, resource_type: 'agency_integration_link', resource_id: link.id });
@@ -333,7 +333,7 @@ describe('replace key', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: 'integration_mismatch' });
     expect(res.json().message).toContain('Agency link');
-    expect((await getIntegrationLinkService().openKey({ tenantId: floor.tenant, accountId: floor.account }))?.apiKey).toBe(KEY_A);
+    expect(await getIntegrationLinkService().openKey({ tenantId: floor.tenant, accountId: floor.account })).toBe(KEY_A);
     expect((await linkRows())[0]).toMatchObject({ key_version: 1, key_prefix: 'mvk_live_a1a1a1' });
     const [refusedRow] = await audits('agency_integration.key_replace_refused');
     expect(refusedRow).toMatchObject({ resource_id: (await linkRows())[0]!['id'], details: { outcome: 'refused', code: 'integration_mismatch' } });

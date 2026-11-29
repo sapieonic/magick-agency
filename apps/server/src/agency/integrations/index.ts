@@ -57,8 +57,7 @@ export function getIntegrationLinkService(): IntegrationLinkService {
 export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
   return {
     transport: getIntegrationTransport(),
-    resolveApiKey: async (tenantId, accountId) =>
-      (await getIntegrationLinkService().openKey({ tenantId, accountId }))?.apiKey ?? null,
+    resolveApiKey: (tenantId, accountId) => getIntegrationLinkService().openKey({ tenantId, accountId }),
     isEnabled: (tenantId, accountId) =>
       getFeatureFlagService().isEnabled(FLAGS.agency_automations_enabled, { tenantId, accountId }),
   };
