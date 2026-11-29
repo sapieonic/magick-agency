@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
   automationRuleFindings,
+  followCatalogEditRuleRows,
   followCatalogEditRules,
   isEditableRule,
   newWhatsappRule,
@@ -13,7 +14,7 @@ import {
   withTemplate,
 } from '../../utils/integrations/automationRuleForm';
 import { automationRuleWords } from '../../utils/integrations/automationRuleWords';
-import { buildConfigPayload, configFromCampaign, emptyCampaignConfig } from '../../utils/agencyCampaignConfigForm';
+import { buildConfigPayload, configFromCampaign, editCatalog, emptyCampaignConfig } from '../../utils/agencyCampaignConfigForm';
 import type { AgencyCampaign, AgencyDispositionEntry } from '../../types/agency-campaign';
 import { changedSettings } from '../../utils/campaignSettingsChanges';
 import { settingsTabOfChange } from '../../utils/campaignSettingsSections';
@@ -113,6 +114,32 @@ describe('the rules follow the buttons (MV90)', () => {
     const rules = [wa('a', ['will_pay']), wa('b', ['callback']), RUN, wa('c', ['will_pay', 'callback'])];
     const next = followCatalogEditRules(rules, BUTTONS, [BUTTONS[1]!], { type: 'remove', index: 0 });
     expect(next.map((r) => r.id)).toEqual(['b', 'run', 'c']);
+  });
+
+  it('a message follows its row key by key, past a code another button has (typing "Paid later" over "Will pay" with "Paid" there)', () => {
+    // "Paid" first, then a new button "Will pay" whose code follows its name.
+    let state = { dispositions: [{ code: 'paid', label: 'Paid' }, { code: 'will_pay', label: 'Will pay' }] as AgencyDispositionEntry[], autoCodeRows: new Set([1]) as ReadonlySet<number> };
+    let rules: AgencyAutomationRule[] = [wa('a', ['will_pay'])];
+    let rows = {};
+    const typed = 'Paid later';
+    for (let i = 1; i <= typed.length; i++) {
+      const edit = { type: 'rename' as const, index: 1, label: typed.slice(0, i) };
+      const next = editCatalog(state, edit);
+      const followed = followCatalogEditRuleRows(rules, state.dispositions, next.dispositions, edit, rows);
+      state = next;
+      rules = followed.rules;
+      rows = followed.rows;
+    }
+    expect(state.dispositions.map((d) => d.code)).toEqual(['paid', 'paid_later']);
+    expect(rules).toEqual([{ ...wa('a', ['paid_later']) }]);
+    expect(rows).toEqual({ a: 1 });
+  });
+
+  it('without a row held, a rule on a code two buttons share stays on the first', () => {
+    const twice = [{ code: 'paid', label: 'Paid' }, { code: 'paid', label: 'Paid' }];
+    const rules = [wa('a', ['paid'])];
+    const renamed = [twice[0]!, { code: 'paid_l', label: 'Paid l' }];
+    expect(followCatalogEditRuleRows(rules, twice, renamed, { type: 'rename', index: 1, label: 'Paid l' })).toEqual({ rules, rows: { a: 0 } });
   });
 
   it('a move changes nothing', () => {

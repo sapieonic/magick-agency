@@ -37,7 +37,8 @@ import {
 import { OtherAutomationRules, OutcomeWhatsAppRules } from '../../../../components/agency/automations/OutcomeWhatsAppRules';
 import { UnansweredWhatsAppRules } from '../../../../components/agency/automations/UnansweredWhatsAppRules';
 import {
-  followCatalogEditRules,
+  followCatalogEditRuleRows,
+  type RuleRows,
   isEditableRule,
   messagesAfter,
   ruleIndexOf,
@@ -165,6 +166,8 @@ export function PurposeButtonsStep({
   const rules: AgencyAutomationRule[] = config.automationRules ?? [];
   const autoCodeRows = useRef<ReadonlySet<number>>(new Set());
   const mappedRows = useRef<MappedRows>({});
+  /** The button row each WhatsApp message follows, by rule id (MV90): a message follows its row, not a code. */
+  const ruleRows = useRef<RuleRows>({});
   const [editorEpoch, setEditorEpoch] = useState(0);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [focusNameOf, setFocusNameOf] = useState<number | null>(null);
@@ -182,6 +185,7 @@ export function PurposeButtonsStep({
     setSeenReplaced(buttonsReplaced);
     autoCodeRows.current = new Set();
     mappedRows.current = {};
+    ruleRows.current = {};
     setEditorEpoch((n) => n + 1);
     setExpanded(null);
     setFocusNameOf(null);
@@ -279,12 +283,16 @@ export function PurposeButtonsStep({
       rows: mappedRows.current,
     });
     mappedRows.current = followed.rows;
+    // A rule's outcome is a button's code: the messages follow their button's row (MV90).
+    const rulesFollowed = config.automationRules
+      ? followCatalogEditRuleRows(config.automationRules, dispositions, next, edit, ruleRows.current)
+      : null;
+    if (rulesFollowed) ruleRows.current = rulesFollowed.rows;
     onChange({
       ...config,
       dispositions: next,
       outcomeDispositions: followed.mapping,
-      // A rule's outcome is a button's code: the messages follow their button (MV90).
-      ...(config.automationRules ? { automationRules: followCatalogEditRules(config.automationRules, dispositions, next, edit) } : {}),
+      ...(rulesFollowed ? { automationRules: rulesFollowed.rules } : {}),
     });
   }
 
@@ -321,6 +329,7 @@ export function PurposeButtonsStep({
     );
     autoCodeRows.current = new Set();
     mappedRows.current = {};
+    ruleRows.current = {};
     setEditorEpoch((n) => n + 1);
     setExpanded(null);
     setFocusNameOf(null);

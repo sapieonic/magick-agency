@@ -478,6 +478,28 @@ describe('the rule editor: a stored rule (MV88)', () => {
   });
 });
 
+describe('the rule editor: a message follows its own button (MV90)', () => {
+  it('keeps a message on its button when the name, typed key by key, passes through another button’s code', async () => {
+    await renderPage(withRules([], [...BUTTONS, { code: 'paid', label: 'Paid' }]));
+    fireEvent.click(screen.getByTestId('button-add'));
+    const name = screen.getByLabelText('Button name');
+    fireEvent.change(name, { target: { value: 'Promise' } });
+    addMessage('Promise');
+    await act(async () => {});
+    const id = latest.automationRules![0]!.id;
+    expect(latest.automationRules![0]!.trigger).toEqual({ kind: 'call.dispositioned', codes: ['promise'] });
+    // Retyped from empty: "Paid" is on the way to "Paid later", and Paid is a button.
+    fireEvent.change(name, { target: { value: '' } });
+    const typed = 'Paid later';
+    for (let i = 1; i <= typed.length; i++) fireEvent.change(name, { target: { value: typed.slice(0, i) } });
+    expect(latest.dispositions[4]).toMatchObject({ label: 'Paid later', code: 'paid_later' });
+    expect(latest.automationRules).toHaveLength(1);
+    expect(latest.automationRules![0]).toMatchObject({ id, trigger: { kind: 'call.dispositioned', codes: ['paid_later'] } });
+    // The Paid button has no message; the new one keeps its own.
+    expect(screen.queryAllByTestId('button-whatsapp-summary-3')).toHaveLength(0);
+  });
+});
+
 describe('the rule editor: a run_automation rule (MV75, MV86)', () => {
   it('is shown read-only, says it is not available yet, and is kept unchanged through edits', async () => {
     await renderPage(withRules([RUN_AUTOMATION, thankRule()]));

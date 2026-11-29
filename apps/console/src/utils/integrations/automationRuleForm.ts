@@ -177,39 +177,99 @@ export function sourceOfChoice(choice: SourceChoice, before: AgencyAutomationVar
 // ── The rules following the buttons ──────────────────────────────────────────
 
 /**
- * The rules after the buttons went from `before` to `after` by `edit` (MV90). A rule's outcome is a
- * button's code, and a new button's code follows its name: a rename that moves a code moves the
- * editable rules naming it with it, so a message never stays behind on a code no button has. A
- * button removed takes its editable rules with it (it is said on the button before it goes). Every
- * other rule is left exactly as it is, a `run_automation` above all (MV75): when its outcome goes,
- * the save is held on it, and the supervisor removes it or puts the button back.
+ * The row each WhatsApp rule follows, by rule id: positions, kept in step through removals and
+ * moves, as the automatic-outcome mapping's rows are (`followCatalogEdit`'s `MappedRows`).
  */
+export type RuleRows = Readonly<Record<string, number>>;
+
+/** Where row `row` is after `edit`, or `null` when the edit removed it. */
+function rowAfterEdit(row: number, edit: CatalogEdit): number | null {
+  if (edit.type === 'remove') {
+    if (row === edit.index) return null;
+    return row > edit.index ? row - 1 : row;
+  }
+  if (edit.type === 'move') {
+    const target = edit.index + edit.delta;
+    if (row === edit.index) return target;
+    if (row === target) return edit.index;
+  }
+  return row;
+}
+
+/**
+ * The rules after the buttons went from `before` to `after` by `edit` (MV90), and the row each
+ * editable rule now follows. A rule's outcome is a button's code, and a new button's code follows
+ * its name: a rename that moves a code moves the editable rules of THAT row with it, so a message
+ * never stays behind on a code no button has. The row is the identity, not the code, so a rule
+ * follows its row through every keystroke, even past a code another button has: typing "Paid
+ * later" into "Will pay" while a "Paid" button exists passes through `paid` and carries the message
+ * on to `paid_later`, never leaving it on "Paid". A rule follows the row it followed last while that
+ * row still holds its code, otherwise the first row with it (a rule just loaded or added); one whose
+ * row is not known for sure (no row held) and whose code another button still has after the edit
+ * stays where it is. A button removed takes its editable rules with it (said on the button before it
+ * goes), unless another button still has the code. Every other rule is left exactly as it is, a
+ * `run_automation` above all (MV75): when its outcome goes, the save is held on it, and the
+ * supervisor removes it or puts the button back.
+ */
+export function followCatalogEditRuleRows(
+  rules: readonly AgencyAutomationRule[],
+  before: readonly AgencyDispositionEntry[],
+  after: readonly AgencyDispositionEntry[],
+  edit: CatalogEdit,
+  rows: RuleRows = {},
+): { rules: AgencyAutomationRule[]; rows: RuleRows } {
+  const nextRows: Record<string, number> = {};
+  if (rules.length === 0) return { rules: rules as AgencyAutomationRule[], rows: nextRows };
+  const has = (code: string) => after.some((d) => d.code === code);
+  let changed = false;
+  const next: AgencyAutomationRule[] = [];
+  for (const rule of rules) {
+    const target = targetOf(rule);
+    if (target === null || target.kind !== 'code') {
+      next.push(rule);
+      continue;
+    }
+    const code = target.code;
+    const held = Object.hasOwn(rows, rule.id) ? rows[rule.id] : undefined;
+    const known = held !== undefined && before[held]?.code === code;
+    const row = known ? held : before.findIndex((d) => d.code === code);
+    if (row === -1) {
+      // A code no button has: not the editor's, kept as it is.
+      next.push(rule);
+      continue;
+    }
+    const moved = rowAfterEdit(row, edit);
+    if (moved === null) {
+      // Its button removed: it goes with it, unless another button still has the code.
+      if (has(code)) {
+        next.push(rule);
+        nextRows[rule.id] = after.findIndex((d) => d.code === code);
+      } else {
+        changed = true;
+      }
+      continue;
+    }
+    const entry = after[moved];
+    if (!entry || entry.code === code || (!known && has(code))) {
+      next.push(rule);
+      nextRows[rule.id] = entry && entry.code === code ? moved : after.findIndex((d) => d.code === code);
+      continue;
+    }
+    changed = true;
+    next.push({ ...rule, trigger: { kind: 'call.dispositioned' as const, codes: [entry.code] } });
+    nextRows[rule.id] = moved;
+  }
+  return { rules: changed ? next : (rules as AgencyAutomationRule[]), rows: nextRows };
+}
+
+/** {@link followCatalogEditRuleRows} with no rows held: each rule's row read from its code. */
 export function followCatalogEditRules(
   rules: readonly AgencyAutomationRule[],
   before: readonly AgencyDispositionEntry[],
   after: readonly AgencyDispositionEntry[],
   edit: CatalogEdit,
 ): AgencyAutomationRule[] {
-  if (rules.length === 0) return rules as AgencyAutomationRule[];
-  const has = (code: string) => after.some((d) => d.code === code);
-  if (edit.type === 'remove') {
-    const code = before[edit.index]?.code;
-    if (code === undefined || has(code)) return rules as AgencyAutomationRule[];
-    return rules.filter((rule) => !(isEditableRule(rule, before) && codeOf(rule) === code));
-  }
-  if (edit.type === 'rename' || edit.type === 'update' || edit.type === 'setCode') {
-    const from = before[edit.index]?.code;
-    const to = after[edit.index]?.code;
-    if (from === undefined || to === undefined || from === to || has(from)) return rules as AgencyAutomationRule[];
-    let changed = false;
-    const next = rules.map((rule) => {
-      if (!isEditableRule(rule, before) || codeOf(rule) !== from) return rule;
-      changed = true;
-      return { ...rule, trigger: { kind: 'call.dispositioned' as const, codes: [to] } };
-    });
-    return changed ? next : (rules as AgencyAutomationRule[]);
-  }
-  return rules as AgencyAutomationRule[];
+  return followCatalogEditRuleRows(rules, before, after, edit).rules;
 }
 
 /**
