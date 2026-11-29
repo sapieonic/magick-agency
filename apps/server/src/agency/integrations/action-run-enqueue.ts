@@ -62,10 +62,9 @@ import { DncRegistry, type DncCheck } from '../dnc-registry.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import {
   actionRunSafetyLimits,
-  contactWindow,
   judgeActionRun,
+  safetySubjectOf,
   type ActionRunSafetyReads,
-  type ActionRunSafetySubject,
 } from './action-run-safety.js';
 
 const log = createChildLogger({ component: 'agency-action-run-enqueue' });
@@ -99,14 +98,17 @@ interface Subject {
   transition_at: Date | string | null;
 }
 
-const SKIP_REASONS: ReadonlySet<string> = new Set<ActionRunSkipReason>([
-  'dnc_listed', 'dnc_unavailable', 'number_unverifiable', 'outcome_suppressed', 'contact_cap_reached',
-  'no_calling_window', 'campaign_stopped', 'call_not_found',
-]);
-const DEFER_REASONS: ReadonlySet<string> = new Set<ActionRunDeferReason>(['outside_calling_hours', 'pace_limited']);
+/** A safety verdict on a run about to be written, counted once its row is (a duplicate writes nothing). */
+type Verdict = { kind: 'skip'; reason: ActionRunSkipReason } | { kind: 'defer'; reason: ActionRunDeferReason };
 
-/** Rewrites the runs about to be written (the safety checks), or leaves them. */
-type Screen = (runs: ActionRunInsert[]) => Promise<void>;
+/** A run's key within one enqueue: a rule fires at most once per event. */
+const runKey = (run: { rule_id: string; trigger: string }) => `${run.rule_id}\u0000${run.trigger}`;
+
+/** Rewrites the runs about to be written (the safety checks), noting each verdict, or leaves them. */
+type Screen = (runs: ActionRunInsert[], verdicts: Map<string, Verdict>) => Promise<void>;
+
+/** The line of a `run_automation` run, written skipped at the enqueue (MV75). */
+const AUTOMATIONS_NOT_AVAILABLE_DETAIL = 'Automations are not available yet';
 
 /** Judge every rule against every event, insert a run per firing rule (one statement). */
 async function enqueue(
@@ -119,6 +121,7 @@ async function enqueue(
   const summary: ActionRunEnqueueSummary = { pending: 0, skipped: 0, duplicates: 0 };
   if (!Array.isArray(rules) || rules.length === 0 || events.length === 0) return summary;
   const runs: ActionRunInsert[] = [];
+  const verdicts = new Map<string, Verdict>();
   for (const event of events) {
     for (const rule of rules as AgencyAutomationRule[]) {
       if (!ruleFires(rule, event)) continue;
@@ -127,6 +130,16 @@ async function enqueue(
       if (!ACTION_KINDS.has(actionKind)) {
         // A stored rule the save would refuse (a hand fix): nothing to record it as.
         log.warn({ campaignId: subject.campaign_id, ruleId: rule.id }, 'An automation rule with no known action fired; nothing was enqueued');
+        continue;
+      }
+      // MV75 (amended): starting a MagickVoice automation is phase 3's. A run of one is written
+      // `skipped` here, never `pending`, so the worker never holds one.
+      if (actionKind === 'run_automation') {
+        verdicts.set(runKey({ rule_id: rule.id, trigger: event.kind }), { kind: 'skip', reason: 'automations_not_available' });
+        runs.push({
+          ...subject, rule, trigger: event.kind, call_type: 'call' in event ? event.call.call_type : 'campaign',
+          action_kind: actionKind, payload: {}, status: 'skipped', reason: 'automations_not_available', detail: AUTOMATIONS_NOT_AVAILABLE_DETAIL,
+        });
         continue;
       }
       runs.push({
@@ -142,7 +155,7 @@ async function enqueue(
       });
     }
   }
-  if (screen && runs.some((run) => run.status === 'pending')) await screen(runs);
+  if (screen && runs.some((run) => run.status === 'pending')) await screen(runs, verdicts);
   const inserted = await actionRunRepository.insertMany(runs, client ? { client } : {});
   // Per trigger: the rows written, by status; every firing rule not written was a duplicate.
   const asked = new Map<AgencyAutomationTriggerKind, number>();
@@ -152,12 +165,9 @@ async function enqueue(
     asked.set(row.trigger, (asked.get(row.trigger) ?? 0) - 1);
     trackActionRunEnqueued(row.trigger, row.status);
     // A safety check's verdict, counted once the row is written (a duplicate wrote nothing).
-    const reason = row.reason;
-    if (reason !== null && row.status === 'skipped' && SKIP_REASONS.has(reason)) {
-      safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', reason as ActionRunSkipReason));
-    } else if (reason !== null && row.status === 'pending' && DEFER_REASONS.has(reason)) {
-      safeEmit('agency-action-run-enqueue', () => trackActionRunDeferred('enqueue', reason as ActionRunDeferReason));
-    }
+    const verdict = verdicts.get(runKey(row));
+    if (verdict?.kind === 'skip') safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', verdict.reason));
+    else if (verdict?.kind === 'defer') safeEmit('agency-action-run-enqueue', () => trackActionRunDeferred('enqueue', verdict.reason));
   }
   for (const [trigger, duplicates] of asked) {
     summary.duplicates += duplicates;
@@ -208,7 +218,7 @@ export async function enqueueRunsForAttempt(
     campaign_id: facts.campaign_id,
     attempt_id: facts.attempt_id,
     transition_at: null,
-  }, opts.client, (runs) => screenAttemptRuns(runs, facts, opts.client));
+  }, opts.client, (runs, verdicts) => screenAttemptRuns(runs, verdicts, facts, opts.client));
 }
 
 /**
@@ -235,7 +245,12 @@ export async function underSavepoint<T>(client: Queryable, name: string, read: (
  * One DNC read per enqueue (one number), on `client` when given. Two runs of one call that name the
  * same template count each other against the cap, in order.
  */
-async function screenAttemptRuns(runs: ActionRunInsert[], facts: ActionRunAttemptFacts, client: Queryable | undefined): Promise<void> {
+async function screenAttemptRuns(
+  runs: ActionRunInsert[],
+  verdicts: Map<string, Verdict>,
+  facts: ActionRunAttemptFacts,
+  client: Queryable | undefined,
+): Promise<void> {
   const limits = actionRunSafetyLimits();
   // On the save's transaction the read runs under its own savepoint (MV50): a Postgres error there
   // aborts the transaction, so without one the registry's `unavailable` answer would be followed
@@ -253,7 +268,6 @@ async function screenAttemptRuns(runs: ActionRunInsert[], facts: ActionRunAttemp
       windowHours, stage: 'enqueue',
     }, client ? { client } : {}),
   };
-  const window = contactWindow(facts, facts.contact_timezone);
   const written = new Map<string, number>();
   // The database's clock (MV52): the claim compares `next_attempt_at` with `now()` there, so a window
   // judged by an app clock that runs behind would defer to an opening the claim already sees as past.
@@ -264,20 +278,10 @@ async function screenAttemptRuns(runs: ActionRunInsert[], facts: ActionRunAttemp
     const cap = run.action_kind === 'whatsapp_template' && typeof payload.to === 'string' && typeof payload.templateName === 'string'
       ? { to: payload.to, templateName: payload.templateName }
       : null;
-    const subject: ActionRunSafetySubject = {
-      tenantId: facts.tenant_id,
-      accountId: facts.account_id,
-      campaignId: facts.campaign_id,
-      isCall: true,
-      campaignStatus: facts.campaign_status,
-      catalog: facts.disposition_catalog,
-      outcomeCode: facts.disposition_code ?? facts.auto_disposition_code,
-      phone: cap?.to ?? facts.phone_e164,
-      cap,
-      window,
-    };
+    const subject = safetySubjectOf(facts, cap);
     const capKey = cap ? `${cap.to}\u0000${cap.templateName}` : null;
     const verdict = await judgeActionRun('enqueue', subject, reads, limits, now, capKey ? (written.get(capKey) ?? 0) : 0);
+    if (verdict.kind === 'skip' || verdict.kind === 'defer') verdicts.set(runKey({ rule_id: run.rule.id, trigger: run.trigger }), verdict);
     if (verdict.kind === 'skip') {
       run.status = 'skipped';
       run.payload = {};

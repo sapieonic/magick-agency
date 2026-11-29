@@ -387,15 +387,13 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(classifySendError(err(402, 'insufficient_credits'))).toMatchObject({ retryable: true, class: 'insufficient_credits' });
   });
 
-  it('a run_automation run is skipped, never sent, whatever the gate (MV75)', async () => {
+  it('a stored run_automation run (the enqueue writes none pending, MV75) is never sent: rule_invalid', async () => {
     const auto = claimed({ action_kind: 'run_automation', payload: { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: {} } });
     const r = repo([auto]);
-    const { w, transport, isEnabled, resolveApiKey } = worker(r, async () => ({ externalId: 'x' }), { enabled: false });
-    expect(await w.tick()).toMatchObject({ skipped: 1, cancelled: 0, sent: 0 });
-    expect(r.markSkipped).toHaveBeenCalledWith(auto.id, 1, 'automations_not_available', 'Automations are not available yet');
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+    expect(await w.tick()).toMatchObject({ failed: 1, sent: 0 });
+    expect(r.markFailed).toHaveBeenCalledWith(auto.id, 1, 'rule_invalid', expect.any(String));
     expect(transport.sendMessage).not.toHaveBeenCalled();
-    expect(isEnabled).not.toHaveBeenCalled();
-    expect(resolveApiKey).not.toHaveBeenCalled();
   });
 
   it('a stored payload that is not a whole WhatsApp message, or holds a blank value, is never sent (MV27)', async () => {
@@ -663,6 +661,44 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
+  it('asks the safety checks for the whole batch once, and counts each send it made on (forPass, noteSent)', async () => {
+    const runs = [claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })];
+    const noteSent = vi.fn();
+    const beforeSend = vi.fn(async () => ({ kind: 'clear' as const }));
+    const forPass = vi.fn(async () => ({ beforeSend, noteSent }));
+    const r = repo(runs);
+    const { w } = worker(r, async () => ({ externalId: 'x' }), { safety: { beforeSend: async () => { throw new Error('not per run'); }, forPass } });
+    expect(await w.tick()).toMatchObject({ sent: 2 });
+    expect(forPass).toHaveBeenCalledTimes(1);
+    expect(forPass).toHaveBeenCalledWith(runs);
+    expect(beforeSend).toHaveBeenCalledTimes(2);
+    expect(noteSent).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the accounts side by side and each account\'s runs in order: a slow account holds up only its own', async () => {
+    const slowA1 = claimed({ id: 'a1a1a1a1-0000-4000-8000-000000000001' });
+    const nextA1 = claimed({ id: 'a1a1a1a1-0000-4000-8000-000000000002' });
+    const a2 = claimed({ id: 'a2a2a2a2-0000-4000-8000-000000000001', account_id: 'a2' });
+    const order: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const r = repo([slowA1, nextA1, a2]);
+    const { w } = worker(r, async (_key, req) => {
+      const id = (req as { idempotencyKey: string }).idempotencyKey.slice(4);
+      order.push(`start ${id}`);
+      if (id === slowA1.id) await held;
+      order.push(`end ${id}`);
+      return { externalId: id };
+    });
+    const pass = w.tick();
+    await vi.waitFor(() => expect(order).toContain(`end ${a2.id}`));
+    // The other account sent while the first's send was held; the first's next run waited for it.
+    expect(order).not.toContain(`start ${nextA1.id}`);
+    release();
+    expect(await pass).toMatchObject({ sent: 3 });
+    expect(order.indexOf(`end ${slowA1.id}`)).toBeLessThan(order.indexOf(`start ${nextA1.id}`));
+  });
+
   it('a write refused by the fence is counted, never retried', async () => {
     const r = repo([claimed()], false);
     const { w } = worker(r, async () => ({ externalId: 'x' }));
@@ -751,7 +787,6 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
   });
 
   it.each([
-    ['run_automation skipped', claimed({ action_kind: 'run_automation' }), async () => ({ externalId: 'x' }), 'skipped'],
     ['accepted then failed', claimed(), async () => ({ externalId: 'm', status: 'failed', failure: { code: 'recipient_unavailable', message: 'x' } }), 'failed'],
     ['a final 4xx', claimed(), async () => { throw err(404, 'not_found'); }, 'failed'],
     ['a retry', claimed(), async () => { throw err(503, 'service_unavailable'); }, 'retried'],

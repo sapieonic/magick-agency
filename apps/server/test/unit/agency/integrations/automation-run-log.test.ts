@@ -155,6 +155,7 @@ describe('the reasons the server writes', () => {
       for (const m of text.matchAll(/(?:markFailed|markCancelled|markSkipped|scheduleRetry)\([^)]*?'([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/\?\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/reason = '([a-z_]+)'/g)) found.add(m[1]!);
+      for (const m of text.matchAll(/reason:\s*\w+\s*\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
     }
     // Not vacuous: the worker's own reasons were read.
     expect([...found]).toEqual(expect.arrayContaining(['automations_not_available', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));

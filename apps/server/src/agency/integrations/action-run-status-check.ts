@@ -36,7 +36,7 @@ import {
 } from '@magick-agency/observability/metrics/agency';
 import { ACTION_RUN_CHECKS_STOP_AT, actionRunRepository, type ActionRunStatusMove, type ClaimedStatusCheck } from '../../db/repositories/agency.repository.js';
 import { safeEmit } from '../../utils/safe-emit.js';
-import { withTimeoutOr } from '../../utils/with-timeout.js';
+import { askOnce, dateOrNull, eachByGroup, knownStatus, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import {
   MESSAGE_FAILURE_DETAIL,
   STATUS_CHECK_CEILING_MS,
@@ -48,7 +48,7 @@ import {
   runStatusOf,
   type TrackedRunStatus,
 } from './action-run-status.js';
-import { IntegrationTransportError, MAGICKVOICE_MESSAGE_STATUSES, type IntegrationMessage } from './integration-transport.js';
+import { IntegrationTransportError, type IntegrationMessage } from './integration-transport.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
 import type { OpenedIntegrationKey } from './integration-link-service.js';
 
@@ -92,28 +92,19 @@ export interface ActionRunStatusCheckOptions {
 /** What one pass did. */
 export type StatusCheckPassSummary = Record<ActionRunStatusCheckResult | 'claimed' | 'fenced', number>;
 
-const TIMED_OUT: unique symbol = Symbol('timed out');
-
 function emit(fn: () => void): void {
   safeEmit('agency-action-run-status-check', fn);
 }
 
-function dateOrNull(iso: string | null | undefined): Date | null {
-  if (typeof iso !== 'string') return null;
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d : null;
-}
 
 export class ActionRunStatusCheck {
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private inFlight: Promise<StatusCheckPassSummary> | null = null;
+  private readonly loop: PeriodicPass<StatusCheckPassSummary>;
   private readonly repo: ActionRunStatusCheckRepo;
   private readonly now: () => number;
   private readonly batch: number;
   private readonly perAccount: number;
   private readonly leaseMs: number;
   private readonly timeoutMs: number;
-  private readonly stopWaitMs: number;
 
   constructor(private readonly deps: ActionRunStatusCheckDeps, options: ActionRunStatusCheckOptions = {}) {
     this.repo = deps.repo ?? actionRunRepository;
@@ -122,29 +113,22 @@ export class ActionRunStatusCheck {
     this.perAccount = options.perAccount ?? STATUS_CHECK_PER_ACCOUNT;
     this.leaseMs = options.leaseMs ?? STATUS_CHECK_LEASE_MS;
     this.timeoutMs = options.timeoutMs ?? STATUS_CHECK_TIMEOUT_MS;
-    this.stopWaitMs = options.stopWaitMs ?? STATUS_CHECK_STOP_WAIT_MS;
+    this.loop = new PeriodicPass(() => this.pass(), {
+      name: 'Automation status check', log, stopWaitMs: options.stopWaitMs ?? STATUS_CHECK_STOP_WAIT_MS,
+    });
   }
 
   /** One pass; a pass already running is answered by that pass. Never throws. */
   tick(): Promise<StatusCheckPassSummary> {
-    this.inFlight ??= this.pass().finally(() => { this.inFlight = null; });
-    return this.inFlight;
+    return this.loop.tick();
   }
 
   start(intervalMs: number = STATUS_CHECK_INTERVAL_MS): void {
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      this.tick().catch((err: unknown) => log.error({ err }, 'Automation status check pass threw; the next pass runs as usual'));
-    }, intervalMs);
-    this.timer.unref?.();
+    this.loop.start(intervalMs);
   }
 
-  async stop(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    const inFlight = this.inFlight;
-    if (!inFlight) return;
-    await withTimeoutOr(inFlight.then(() => 'done' as const), this.stopWaitMs, 'waited' as const);
+  stop(): Promise<void> {
+    return this.loop.stop();
   }
 
   private async pass(): Promise<StatusCheckPassSummary> {
@@ -159,7 +143,8 @@ export class ActionRunStatusCheck {
     summary.claimed = runs.length;
     const enabled = new Map<string, Promise<boolean>>();
     const keys = new Map<string, Promise<OpenedIntegrationKey>>();
-    for (const run of runs) {
+    // The accounts side by side, each account's runs one after another (its read pace, its fences).
+    await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}`, async (run) => {
       let result: ActionRunStatusCheckResult | 'fenced';
       try {
         result = await this.check(run, enabled, keys);
@@ -170,7 +155,7 @@ export class ActionRunStatusCheck {
       }
       summary[result] += 1;
       if (result !== 'fenced') emit(() => trackActionRunStatusCheck(result as ActionRunStatusCheckResult));
-    }
+    });
     if (runs.length > 0) log.info(summary, 'Automation status check pass');
     return summary;
   }
@@ -187,17 +172,17 @@ export class ActionRunStatusCheck {
     if (now >= sentAt + STATUS_CHECK_CEILING_MS || run.checks >= ACTION_RUN_CHECKS_STOP_AT) return this.stopChecks(run, null);
 
     const account = `${run.tenant_id}:${run.account_id}`;
-    const on = await cached(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id));
+    const on = await askOnce(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id));
     if (!on) return this.hold(run, now, sentAt);
-    const opened = await cached(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
+    const opened = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
     if (opened.kind === 'not_linked') return this.stopChecks(run, null);
     if (opened.kind !== 'key') return this.hold(run, now, sentAt);
 
     let message: IntegrationMessage;
     let requestId: string | null;
     try {
-      const answer = await withTimeoutOr(this.deps.transport.retrieveMessage(opened.apiKey, run.external_id), this.timeoutMs, TIMED_OUT);
-      if (answer === TIMED_OUT) throw new IntegrationTransportError({ code: 'timeout', message: 'the status read took too long', retryable: true });
+      const answer = await withinOrThrow(this.deps.transport.retrieveMessage(opened.apiKey, run.external_id), this.timeoutMs,
+        () => new IntegrationTransportError({ code: 'timeout', message: 'the status read took too long', retryable: true }));
       message = answer.data;
       requestId = answer.requestId;
     } catch (err) {
@@ -211,27 +196,16 @@ export class ActionRunStatusCheck {
     // MV72: forward only. A word this build does not know, or one behind the run's, moves nothing.
     const target: TrackedRunStatus = remote !== null && movesForward(run.status, remote) ? remote : run.status;
     const moved = target !== run.status;
-    const external = (MAGICKVOICE_MESSAGE_STATUSES as readonly string[]).includes(message.status) ? message.status : null;
+    const external = knownStatus(message.status);
     const followed = isStillTracked(target);
     const next = followed ? nextCheckAt(run.checks, sentAt, now) : null;
-    let reason: string | null = null;
-    let detail: string | null = null;
-    if (target === 'failed') {
-      reason = failureReasonOf(message.failure?.code);
-      detail = MESSAGE_FAILURE_DETAIL[reason as keyof typeof MESSAGE_FAILURE_DETAIL];
-    } else if (followed && next === null && target === 'sent') {
-      reason = 'delivery_status_unchecked';
-      detail = STATUS_UNCHECKED_DETAIL;
-    }
+    const failure = target === 'failed' ? failureReasonOf(message.failure?.code) : null;
     const written = await this.repo.recordStatusCheck(run.id, run.checks, {
-      status: target,
+      ...lookedAt(target, next, requestId),
+      ...(failure ? { reason: failure, detail: MESSAGE_FAILURE_DETAIL[failure as keyof typeof MESSAGE_FAILURE_DETAIL] } : {}),
       externalStatus: external,
-      reason,
-      detail,
       deliveredAt: dateOrNull(message.delivered_at),
       readAt: dateOrNull(message.read_at),
-      nextCheckAt: next,
-      requestId,
     });
     if (!written) return 'fenced';
     if (moved) emit(() => trackActionRunStatusMoved(target as 'delivered' | 'read' | 'failed'));
@@ -240,13 +214,7 @@ export class ActionRunStatusCheck {
 
   /** The run as it stands, looked at again after the next wait (or not, past the ceiling). */
   private unchanged(run: ClaimedStatusCheck, now: number, sentAt: number, requestId: string | null): ActionRunStatusMove {
-    const next = nextCheckAt(run.checks, sentAt, now);
-    const unchecked = next === null && run.status === 'sent';
-    return {
-      status: run.status, externalStatus: null,
-      reason: unchecked ? 'delivery_status_unchecked' : null, detail: unchecked ? STATUS_UNCHECKED_DETAIL : null,
-      deliveredAt: null, readAt: null, nextCheckAt: next, requestId,
-    };
+    return lookedAt(run.status, nextCheckAt(run.checks, sentAt, now), requestId);
   }
 
   /** Nothing asked now: looked at again after the next wait. */
@@ -259,22 +227,20 @@ export class ActionRunStatusCheck {
 
   /** The checks end here; a run still `sent` says so (MV73). */
   private async stopChecks(run: ClaimedStatusCheck, requestId: string | null): Promise<'stopped' | 'fenced'> {
-    const sent = run.status === 'sent';
-    const written = await this.repo.recordStatusCheck(run.id, run.checks, {
-      status: run.status, externalStatus: null,
-      reason: sent ? 'delivery_status_unchecked' : null, detail: sent ? STATUS_UNCHECKED_DETAIL : null,
-      deliveredAt: null, readAt: null, nextCheckAt: null, requestId,
-    });
-    return written ? 'stopped' : 'fenced';
+    return (await this.repo.recordStatusCheck(run.id, run.checks, lookedAt(run.status, null, requestId))) ? 'stopped' : 'fenced';
   }
 }
 
-/** `ask()` once per key in a pass; one that rejects is dropped so the next run asks again. */
-function cached<T>(cache: Map<string, Promise<T>>, key: string, ask: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const asked = ask();
-  cache.set(key, asked);
-  asked.catch(() => { if (cache.get(key) === asked) cache.delete(key); });
-  return asked;
+/**
+ * A look's write with nothing new read: the run left at `status`, looked at again at `next`. The
+ * one place the MV73 rule is written: a run still `sent` whose checks end (`next` null) says its
+ * delivery was not checked (`delivery_status_unchecked`).
+ */
+function lookedAt(status: TrackedRunStatus, next: Date | null, requestId: string | null): ActionRunStatusMove {
+  const unchecked = next === null && status === 'sent';
+  return {
+    status, externalStatus: null,
+    reason: unchecked ? 'delivery_status_unchecked' : null, detail: unchecked ? STATUS_UNCHECKED_DETAIL : null,
+    deliveredAt: null, readAt: null, nextCheckAt: next, requestId,
+  };
 }

@@ -3,7 +3,7 @@ import {
   ACTION_RUN_SAFETY_DETAIL,
   contactCapDetail,
   judgeActionRun,
-  type ActionRunSafetyReads,
+  type ActionRunSendSafetyReads,
   type ActionRunSafetySubject,
 } from '../../../../src/agency/integrations/action-run-safety.js';
 import type { DncCheck } from '../../../../src/agency/dnc-registry.js';
@@ -30,7 +30,7 @@ function reads(o: { dnc?: DncCheck; cap?: number; sent?: number; oldest?: Date |
     dnc: vi.fn(async () => o.dnc ?? 'clear'),
     capCount: vi.fn(async () => o.cap ?? 0),
     recentSends: vi.fn(async () => ({ sent: o.sent ?? 0, oldest: o.oldest ?? null })),
-  } satisfies ActionRunSafetyReads;
+  } satisfies ActionRunSendSafetyReads;
 }
 
 describe('judgeActionRun (MV49)', () => {

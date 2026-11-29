@@ -143,7 +143,7 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
   it('a rule whose conditions fail writes nothing; a firing rule that cannot be rendered is written skipped', async () => {
     const w = await world([
       rule({ id: 'long_calls', conditions: [{ fact: 'talk_seconds', op: 'gte', value: 120 }] }),
-      rule({ id: 'city', action: { kind: 'run_automation', automation_id: 'a', variables: { city: { source: 'contact_field', field: 'city' } } } }),
+      rule({ id: 'city', action: { ...rule().action, variables: { city: { source: 'contact_field', field: 'city' } } } as AgencyAutomationRule['action'] }),
       rule({ id: 'second_try', conditions: [{ fact: 'attempt_number', op: 'eq', value: 2 }, { fact: 'contact_field', field: 'name', op: 'exists' }] }),
     ]);
     expect(await enqueueRunsForAttempt(w.attemptId)).toEqual({ pending: 1, skipped: 1, duplicates: 0 });
@@ -157,14 +157,14 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
   });
 
   it('fires on the automatic no_disposition close (decision 5) and on an unanswered call', async () => {
-    const lapsed = await world([rule({ trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] }, action: { kind: 'run_automation', automation_id: 'a', variables: {} } })],
+    const lapsed = await world([rule({ trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] } })],
       { disposition_code: 'no_disposition' });
     expect((await enqueueRunsForAttempt(lapsed.attemptId)).pending).toBe(1);
     await truncateAll();
-    const busy = await world([rule({ trigger: { kind: 'call.unanswered', outcomes: ['busy'] }, action: { kind: 'run_automation', automation_id: 'a', variables: { o: { source: 'fact', fact: 'outcome' } } } })],
+    const busy = await world([rule({ trigger: { kind: 'call.unanswered', outcomes: ['busy'] }, action: { ...rule().action, variables: { o: { source: 'fact', fact: 'outcome' } } } as AgencyAutomationRule['action'] })],
       { outcome: 'busy', disposition_code: null, talk_seconds: null, reserved_agent_id: null });
     expect((await enqueueRunsForAttempt(busy.attemptId)).pending).toBe(1);
-    expect((await runs())[0]).toMatchObject({ trigger: 'call.unanswered', payload: { eventName: 'call.unanswered', variables: { o: 'busy' } } });
+    expect((await runs())[0]).toMatchObject({ trigger: 'call.unanswered', payload: { kind: 'whatsapp_template', variables: { o: 'busy' } } });
   });
 
   it('a call still live, a rule switched off, an unknown attempt: nothing', async () => {
@@ -178,7 +178,7 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
   });
 
   it('the de-dup key holds under concurrent enqueues of one call: one run per rule', async () => {
-    const w = await world([rule(), rule({ id: 'two', action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
+    const w = await world([rule(), rule({ id: 'two', action: { ...rule().action, template_name: 'second' } as AgencyAutomationRule['action'] })]);
     const all = await Promise.all(Array.from({ length: 8 }, () => enqueueRunsForAttempt(w.attemptId)));
     expect(all.reduce((n, s) => n + s.pending, 0)).toBe(2);
     expect(all.reduce((n, s) => n + s.duplicates, 0)).toBe(14);
@@ -209,11 +209,12 @@ describe('enqueueRunsForTransition (MV30, MV31)', () => {
     const w = await world([stopped, rule({ id: 'paused', trigger: { kind: 'campaign.paused' }, action: stopped.action })]);
     const at = new Date('2026-11-28T10:00:00Z');
     const all = await Promise.all(Array.from({ length: 6 }, () => enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: at })));
-    expect(all.reduce((n, s) => n + s.pending, 0)).toBe(1);
+    // MV75 (amended): a run_automation run is written skipped at the enqueue, never pending.
+    expect(all.reduce((n, s) => n + s.skipped, 0)).toBe(1);
     expect(all.reduce((n, s) => n + s.duplicates, 0)).toBe(5);
     expect((await runs())[0]).toMatchObject({
       rule_id: 'stopped', trigger: 'campaign.stopped', attempt_id: null, transition_at: at,
-      payload: { kind: 'run_automation', automationId: 'auto_9', eventName: 'campaign.stopped', variables: { c: 'Diwali dues', t: 'stopped' } },
+      status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet', payload: {},
     });
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: new Date('2026-11-28T11:00:00Z') });
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'completed', transitionAt: at });
@@ -229,7 +230,7 @@ describe('the transition instant, to the millisecond (MV31)', () => {
     expect(rows[0].text).toContain('.123456');
     const first = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].text as string });
     const again = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].paused_at as Date });
-    expect([first.pending, again.duplicates]).toEqual([1, 1]);
+    expect([first.skipped, again.duplicates]).toEqual([1, 1]);
     const { rows: stored } = await q(`SELECT transition_at::text AS t FROM agency_action_runs`);
     expect(stored.map((r) => r.t)).toEqual(['2026-11-28 10:00:00.123+00']);
   });
@@ -410,8 +411,8 @@ describe('the worker end to end (MV36–MV41)', () => {
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([]);
     const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async (tenant) => tenant !== w.tenantId });
-    // The run_automation run is skipped before the gate (MV75); the WhatsApp one is cancelled by it.
-    expect(await off.tick()).toMatchObject({ cancelled: 1, skipped: 1 });
+    // The run_automation run was written skipped at the enqueue (MV75); the WhatsApp one is cancelled by the gate.
+    expect(await off.tick()).toMatchObject({ claimed: 1, cancelled: 1, skipped: 0 });
     expect((await runs()).map((r) => [r.rule_id, r.status, r.reason])).toEqual([
       ['thanks', 'cancelled', 'automations_disabled'], ['two', 'skipped', 'automations_not_available'],
     ]);

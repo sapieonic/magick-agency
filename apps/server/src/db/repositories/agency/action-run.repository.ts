@@ -264,32 +264,46 @@ export const ACTION_RUN_STATUS_CLAIM_SQL = `
             r.sent_at, r.checks`;
 
 /**
+ * "A send in the last minute" (MV54), the one definition the claim's room and the pace's read
+ * (`recentSends`) share: a run MagickVoice accepted (`sent_at`) less than a minute ago,
+ * `idx_agency_action_runs_pace`. `alias` the table's, with its dot.
+ */
+const sentInTheLastMinute = (alias = '') => `${alias}sent_at > now() - interval '1 minute'`;
+const SENT_IN_THE_LAST_MINUTE = sentInTheLastMinute();
+
+/** A run the claim may take: due `pending`, or `sending` whose lease (`$2`, ms) lapsed. */
+const CLAIMABLE = (alias: string) => `((${alias}.status = 'pending' AND ${alias}.next_attempt_at <= now())
+        OR (${alias}.status = 'sending' AND ${alias}.claimed_at < now() - make_interval(secs => $2::double precision / 1000)))`;
+
+/**
  * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace (sends per
- * linked account per minute, MV54; null: no pace). Due pending rows and lapsed leases, oldest due
- * first, **of the accounts not already at their pace**: `paced` is the accounts whose sends in the
- * last minute reach `$3` (read on `idx_agency_action_runs_finished`, since a sent run's
- * `finished_at` is its `sent_at`: a handful of rows, whatever the table's size), and their runs are
- * left unclaimed, so one saturated account's backlog never takes the batch's slots from the
- * others (no claim, no deferral written back, every pass). The worker's own pace check before each
- * send stays the backstop for the sends a pass makes after its claim.
+ * linked account per minute, MV54; null: no pace). Per account with work due, as the status check's
+ * claim is: at most its room, the pace less its sends in the last minute (`sentInTheLastMinute`,
+ * the pace's own definition), of its due `pending` rows and lapsed leases, oldest due first; then
+ * the batch's oldest of those. An account at its pace has none claimed, and one busy account never
+ * takes another's turn (no claim, no deferral written back, every pass). The worker's own pace
+ * check before each send stays a backstop: a second process claiming at the same moment.
  */
 export const ACTION_RUN_CLAIM_SQL = `
-  WITH paced AS MATERIALIZED (
-    SELECT tenant_id, account_id FROM agency_action_runs
-     WHERE $3::int IS NOT NULL
-       AND status IN ('sent', 'delivered', 'read')
-       AND finished_at > now() - interval '1 minute'
-       AND sent_at > now() - interval '1 minute'
-     GROUP BY tenant_id, account_id
-    HAVING count(*) >= $3::int
+  WITH due_accounts AS MATERIALIZED (
+    SELECT DISTINCT r.tenant_id, r.account_id FROM agency_action_runs r
+     WHERE ${CLAIMABLE('r')}
+  ), per_account AS MATERIALIZED (
+    SELECT p.id, p.next_attempt_at FROM due_accounts a
+     CROSS JOIN LATERAL (
+       SELECT CASE WHEN $3::int IS NULL THEN $1::int
+                   ELSE GREATEST(0, $3::int - (SELECT count(*)::int FROM agency_action_runs s
+                                                WHERE s.tenant_id = a.tenant_id AND s.account_id = a.account_id
+                                                  AND ${sentInTheLastMinute('s.')}))
+              END AS room) room
+     CROSS JOIN LATERAL (
+       SELECT r.id, r.next_attempt_at FROM agency_action_runs r
+        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id AND ${CLAIMABLE('r')}
+        ORDER BY r.next_attempt_at, r.id
+        LIMIT room.room
+        FOR UPDATE OF r SKIP LOCKED) p
   ), picked AS MATERIALIZED (
-    SELECT r.id FROM agency_action_runs r
-     WHERE ((r.status = 'pending' AND r.next_attempt_at <= now())
-        OR (r.status = 'sending' AND r.claimed_at < now() - make_interval(secs => $2::double precision / 1000)))
-       AND NOT EXISTS (SELECT 1 FROM paced p WHERE p.tenant_id = r.tenant_id AND p.account_id = r.account_id)
-     ORDER BY r.next_attempt_at, r.id
-     LIMIT $1
-     FOR UPDATE OF r SKIP LOCKED
+    SELECT id FROM per_account ORDER BY next_attempt_at, id LIMIT $1::int
   )
   UPDATE agency_action_runs r
      SET status = 'sending', claimed_at = now(), tries = r.tries + 1, updated_at = now()
@@ -642,14 +656,15 @@ export class ActionRunRepository {
   async recentSends(tenantId: string, accountId: string): Promise<{ sent: number; oldest: Date | null }> {
     const { rows } = await getPool().query<{ sent: number; oldest: Date | null }>(
       `SELECT count(*)::int AS sent, min(sent_at) AS oldest FROM agency_action_runs
-        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND sent_at > now() - interval '1 minute'`,
+        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND ${SENT_IN_THE_LAST_MINUTE}`,
       [tenantId, accountId],
     );
     return { sent: rows[0]?.sent ?? 0, oldest: rows[0]?.oldest ?? null };
   }
 
-  /** {@link ActionRunSendFacts} of one run. Null when there is no such run. */
-  async readSendFacts(runId: string): Promise<ActionRunSendFacts | null> {
+  /** {@link ActionRunSendFacts} of the runs `runIds`, in one read, by run id; a run that is gone is missing. */
+  async readSendFactsMany(runIds: readonly string[]): Promise<Map<string, ActionRunSendFacts>> {
+    if (runIds.length === 0) return new Map();
     const { rows } = await getPool().query<ActionRunSendFacts>(
       `SELECT r.id::text AS run_id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id,
               r.campaign_id::text AS campaign_id, r.trigger, r.action_kind, r.attempt_id::text AS attempt_id,
@@ -662,10 +677,10 @@ export class ActionRunRepository {
          JOIN agency_campaigns k ON k.id = r.campaign_id
          LEFT JOIN agency_call_attempts a ON a.id = r.attempt_id
          LEFT JOIN agency_contacts c ON c.id = a.contact_id
-        WHERE r.id = $1::uuid`,
-      [runId],
+        WHERE r.id = ANY($1::uuid[])`,
+      [runIds],
     );
-    return rows[0] ?? null;
+    return new Map(rows.map((row) => [row.run_id, row]));
   }
 
   /**

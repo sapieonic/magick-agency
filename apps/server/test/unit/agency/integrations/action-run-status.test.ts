@@ -106,6 +106,25 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     return { check, repo, writes, retrieveMessage };
   }
 
+  it('checks the accounts side by side, each account\'s runs in order: a slow read holds up only its own account', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const order: string[] = [];
+    const runs = [claim({ id: 'a1', external_id: 'slow' }), claim({ id: 'a2' }), claim({ id: 'b1', account_id: 'b' })];
+    const { check, retrieveMessage } = setup(runs, async () => message('sent'));
+    retrieveMessage.mockImplementation(async (_key: string, id: string) => {
+      order.push(`start ${id}`);
+      if (id === 'slow') await held;
+      order.push(`end ${id}`);
+      return { data: message('sent'), requestId: 'req_r' };
+    });
+    const pass = check.tick();
+    await vi.waitFor(() => expect(order).toEqual(['start slow', 'start msg_1', 'end msg_1']));
+    release();
+    expect(await pass).toMatchObject({ unchanged: 3 });
+    expect(order).toEqual(['start slow', 'start msg_1', 'end msg_1', 'end slow', 'start msg_1', 'end msg_1']);
+  });
+
   it('claims a bounded batch with a per-account cap and a lease', async () => {
     const { check, repo } = setup([], async () => message('sent'));
     await check.tick();

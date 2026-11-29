@@ -209,10 +209,11 @@ describe('quiet hours (MV52)', () => {
     // A one-hour window open now in Auckland, closed now in UTC (the campaign's default zone).
     const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Pacific/Auckland', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
     const hh = (n: number) => `${String(n).padStart(2, '0')}:00:00`;
+    // Two calls to one number: the per-contact cap out of the way.
+    config.agency.automations.contactCap = 20;
     const w = await world({
       calls: 2,
       campaign: { calling_window_start: hh(hour), calling_window_end: hour === 23 ? '24:00:00' : hh(hour + 1), default_timezone: 'UTC' },
-      rules: [rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })],
     });
     await q(`UPDATE agency_contacts SET timezone = 'Pacific/Auckland' WHERE id = (SELECT contact_id FROM agency_call_attempts WHERE id = $1)`, [w.attempts[0]]);
     for (const a of w.attempts) await enqueueRunsForAttempt(a);
@@ -318,20 +319,35 @@ describe('the per-contact cap and a send whose markSent was lost (MV53)', () => 
 });
 
 describe('the pace per linked account (MV54)', () => {
-  it('send: past the sends per minute the rest wait, not counted as tries, never skipped', async () => {
+  it('claim: an account takes at most its room under the pace; the rest stay due, untouched, never skipped', async () => {
     config.agency.automations.sendsPerMinute = 2;
     // A WhatsApp run (MV75: a run_automation run is never sent), the per-contact cap out of the way.
     config.agency.automations.contactCap = 20;
     const w = await world({ calls: 3 });
     for (const a of w.attempts) await enqueueRunsForAttempt(a);
     const { worker, sent } = sender();
-    expect(await worker.tick()).toMatchObject({ claimed: 3, sent: 2, deferred: 1 });
+    expect(await worker.tick()).toMatchObject({ claimed: 2, sent: 2, deferred: 0 });
     const waiting = (await runs()).find((r) => r.status === 'pending');
-    expect(waiting).toMatchObject({ reason: 'pace_limited', tries: 0, detail: "Waiting to keep this account's steady sending pace" });
-    // The next slot opens a minute after the oldest send.
-    const { rows: [oldest] } = await q(`SELECT min(sent_at) AS at FROM agency_action_runs`);
-    expect((waiting!.next_attempt_at as Date).getTime()).toBe((oldest.at as Date).getTime() + 60_000);
-    expect(sent).toHaveLength(2);
+    expect(waiting).toMatchObject({ reason: null, tries: 0 });
+    // At its pace now: the next pass takes nothing until a send is a minute old.
+    expect(await worker.tick()).toMatchObject({ claimed: 0 });
+    await q(`UPDATE agency_action_runs SET sent_at = now() - interval '61 seconds' WHERE sent_at IS NOT NULL`);
+    expect(await worker.tick()).toMatchObject({ claimed: 1, sent: 1 });
+    expect(sent).toHaveLength(3);
+  });
+
+  it('send: the pace check before each send stays the backstop (a second claimer): past it the run waits, not a try', async () => {
+    config.agency.automations.sendsPerMinute = 2;
+    config.agency.automations.contactCap = 20;
+    const w = await world({ calls: 1 });
+    await enqueueRunsForAttempt(w.attempts[0]!);
+    // Two sends another process made after this pass's claim took its room.
+    const [claimed] = await actionRunRepository.claimDue(10, 120_000, { paceLimit: 2 });
+    const other = await world({ calls: 2, campaign: { tenant_id: w.tenantId, account_id: w.accountId } });
+    for (const a of other.attempts) await enqueueRunsForAttempt(a);
+    await q(`UPDATE agency_action_runs SET status = 'sent', sent_at = now(), finished_at = now() WHERE attempt_id = ANY($1::uuid[])`, [other.attempts]);
+    const verdict = await createActionRunSendSafety().beforeSend(claimed!, new Date());
+    expect(verdict).toMatchObject({ kind: 'defer', reason: 'pace_limited' });
   });
 
   it('claim: an account at its pace takes no slots, so another account\'s run due later is sent in the first pass', async () => {
@@ -363,7 +379,8 @@ describe('the pace per linked account (MV54)', () => {
 
   it('enqueue: the pace is not checked (nothing is sent there)', async () => {
     config.agency.automations.sendsPerMinute = 1;
-    const w = await world({ calls: 3, rules: [rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })] });
+    config.agency.automations.contactCap = 20;
+    const w = await world({ calls: 3 });
     for (const a of w.attempts) await enqueueRunsForAttempt(a);
     expect((await runs()).map((r) => [r.status, r.reason])).toEqual([['pending', null], ['pending', null], ['pending', null]]);
   });

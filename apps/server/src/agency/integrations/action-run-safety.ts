@@ -82,8 +82,58 @@ export interface ActionRunSafetyReads {
   dnc(tenantId: string, phone: string, scope: DncCheckScope): Promise<DncCheck>;
   /** Runs already counted against the cap for this key (MV53). */
   capCount(subject: ActionRunSafetySubject & { cap: { to: string; templateName: string } }, windowHours: number): Promise<number>;
-  /** The account's sends in the last minute (MV54); just before a send only. */
-  recentSends?(tenantId: string, accountId: string): Promise<{ sent: number; oldest: Date | null }>;
+}
+
+/** Just before a send, the pace's read too (MV54): the account's sends in the last minute. */
+export interface ActionRunSendSafetyReads extends ActionRunSafetyReads {
+  recentSends(tenantId: string, accountId: string): Promise<{ sent: number; oldest: Date | null }>;
+}
+
+/** The reads a stage makes: the send's include the pace's. */
+export type ActionRunSafetyReadsAt<S extends ActionRunSafetyStage> = S extends 'send' ? ActionRunSendSafetyReads : ActionRunSafetyReads;
+
+/** What the checks read of a call's run, as the enqueue's and the send's reads both answer it. */
+export interface ActionRunSafetyFacts {
+  tenant_id: string;
+  account_id: string;
+  campaign_id: string;
+  campaign_status: string;
+  disposition_catalog: unknown;
+  disposition_code: string | null;
+  auto_disposition_code: string | null;
+  /** Null when the call's contact (or the call) is gone. */
+  contact_id: string | null;
+  phone_e164: string | null;
+  contact_timezone: string | null;
+  calling_window_start: string;
+  calling_window_end: string;
+  calling_days: number[];
+  default_timezone: string;
+}
+
+/**
+ * The checks' subject for a run of `facts`: `cap` its WhatsApp cap key (null for any other), the
+ * number it acts on the message's `to`, else the contact's; the contact's calling window in the
+ * contact's zone, else the campaign's. A call whose contact is gone has neither.
+ */
+export function safetySubjectOf(
+  facts: ActionRunSafetyFacts,
+  cap: { to: string; templateName: string } | null,
+  isCall = true,
+): ActionRunSafetySubject {
+  const gone = facts.contact_id === null;
+  return {
+    tenantId: facts.tenant_id,
+    accountId: facts.account_id,
+    campaignId: facts.campaign_id,
+    isCall,
+    campaignStatus: facts.campaign_status,
+    catalog: facts.disposition_catalog,
+    outcomeCode: facts.disposition_code ?? facts.auto_disposition_code,
+    phone: gone ? null : (cap?.to ?? facts.phone_e164),
+    cap,
+    window: gone ? null : resolveCallingWindow(facts, { timezone: facts.contact_timezone }),
+  };
 }
 
 /** The lines for people (simple Indian English, British spelling). */
@@ -108,23 +158,15 @@ export function contactCapDetail(hours: number): string {
 /** The campaign statuses after Stop was pressed. */
 const STOPPED: ReadonlySet<string> = new Set(['stopping', 'stopped']);
 
-/** The contact's window from the campaign's columns and the contact's zone. */
-export function contactWindow(
-  campaign: { calling_window_start: string; calling_window_end: string; calling_days: number[]; default_timezone: string },
-  contactTimezone: string | null,
-): CallingWindow {
-  return resolveCallingWindow(campaign, { timezone: contactTimezone });
-}
-
 /**
  * Judge `subject` at `stage` (module note). `alsoCounted`: runs of the same cap key written earlier
  * in this one enqueue (two rules of one call naming one template), which the database cannot see yet.
  * Throws only when a read throws (the DNC read never does: it answers `unavailable`).
  */
-export async function judgeActionRun(
-  stage: ActionRunSafetyStage,
+export async function judgeActionRun<S extends ActionRunSafetyStage>(
+  stage: S,
   subject: ActionRunSafetySubject,
-  reads: ActionRunSafetyReads,
+  reads: ActionRunSafetyReadsAt<S>,
   limits: ActionRunSafetyLimits,
   now: Date,
   alsoCounted = 0,
@@ -162,8 +204,8 @@ export async function judgeActionRun(
       return { kind: 'defer', reason: 'outside_calling_hours', until: opens, detail: ACTION_RUN_SAFETY_DETAIL.outside_calling_hours };
     }
   }
-  if (stage === 'send' && reads.recentSends) {
-    const recent = await reads.recentSends(subject.tenantId, subject.accountId);
+  if (stage === 'send') {
+    const recent = await (reads as ActionRunSendSafetyReads).recentSends(subject.tenantId, subject.accountId);
     if (recent.sent >= limits.sendsPerMinute) {
       const base = recent.oldest ? recent.oldest.getTime() : now.getTime();
       const until = new Date(Math.max(base + 60_000, now.getTime() + 1_000));

@@ -3,15 +3,16 @@
  * `agency_action_runs` and sends each through the IntegrationTransport port.
  *
  * Once per deployment, in the primary process (`bootstrap/agency.ts`), as the other sweeps run.
- * One pass at a time ({@link ActionRunWorker.tick}); each claims at most `batch` runs
- * (`FOR UPDATE SKIP LOCKED`, so a second worker, a second process by mistake, or a pass that
- * overlaps a slow one, takes other rows), and sends them one by one.
+ * One pass at a time ({@link ActionRunWorker.tick}); each claims at most `batch` runs, at most each
+ * account's room under its pace (`FOR UPDATE SKIP LOCKED`, so a second worker, a second process by
+ * mistake, or a pass that overlaps a slow one, takes other rows), reads their safety facts once
+ * for the batch (`safety.forPass`), and sends them account by account side by side, each account's
+ * runs one after another in their claimed order.
  *
  * ── One run ──────────────────────────────────────────────────────────────────
  *  1. A run claimed past {@link ACTION_RUN_MAX_TRIES} (its last send's worker died mid-send, the
- *     lease lapsed) is `failed` without a send. A `run_automation` run is `skipped`
- *     (`automations_not_available`, MV75): starting a MagickVoice automation is phase 3's, so the
- *     model keeps the action valid and the console does not offer it, and a run of one is never sent.
+ *     lease lapsed) is `failed` without a send. (A `run_automation` run is written `skipped` at the
+ *     enqueue, MV75, so the worker never holds one; a stored one is not a message, `rule_invalid`.)
  *  2. The tenant's automations off (`isEnabled`: the `agency_automations_enabled` flag for the
  *     run's tenant and account, `defaultAutomationWorkerDeps` in `index.ts`) → `cancelled`
  *     (`automations_disabled`, MV39): switching them off is a stop, never a pause that sends a
@@ -63,14 +64,13 @@ import {
 } from '@magick-agency/observability/metrics/agency';
 import type { ActionRunAccepted, ActionRunTransportAnswer, ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
-import type { ActionRunSendSafety } from './action-run-send-safety.js';
+import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
 import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
-import { withTimeoutOr } from '../../utils/with-timeout.js';
+import { askOnce, dateOrNull, eachByGroup, knownStatus, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import {
   IntegrationTransportError,
-  MAGICKVOICE_MESSAGE_STATUSES,
   type IntegrationSendMessageRequest,
   type IntegrationSendMessageResult,
   type IntegrationTransport,
@@ -96,7 +96,7 @@ function emit(fn: () => void): void {
  * enqueue and never re-rendered, MV32), with the run's idempotency key; null when the payload is
  * not one (a hand fix). Only the action's own fields are read, so nothing else in the payload is sent.
  */
-export function messageRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempotency_key'>): IntegrationSendMessageRequest | null {
+function messageRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempotency_key'>): IntegrationSendMessageRequest | null {
   const p = run.payload as Record<string, unknown>;
   const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
   if (p['kind'] !== 'whatsapp_template' || !str(p['connectionId']) || !str(p['to']) || !str(p['templateName']) || !str(p['language'])) return null;
@@ -152,17 +152,10 @@ export const ACCEPTED_UNREAD_DETAIL =
   'MagickVoice accepted the message, but its answer could not be read, so its delivery is not followed';
 
 /** The line of a run whose key was replaced while its send was unclear (MV81). */
-export const KEY_ROTATED_DETAIL =
+const KEY_ROTATED_DETAIL =
   "The MagickVoice key was replaced while this message's send was unclear, so it was not sent again to avoid a duplicate";
 
-function dateOrNull(iso: string | null | undefined): Date | null {
-  if (typeof iso !== 'string') return null;
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d : null;
-}
 
-/** What a bounded send answers once its bound has passed (`withTimeoutOr`). */
-const TIMED_OUT: unique symbol = Symbol('timed out');
 
 type RunOutcome = 'sent' | 'retried' | 'failed' | 'cancelled' | 'skipped' | 'deferred';
 
@@ -196,29 +189,11 @@ const KEY_UNAVAILABLE = {
   },
 } as const satisfies Record<Exclude<OpenedIntegrationKey['kind'], 'key' | 'not_linked'>, { reason: string; class: ActionRunFailureClass; detail: string }>;
 
-/**
- * `ask()` once per `key` in a pass, its promise shared by every run of that key. One that rejects
- * is dropped, so the next run asks again rather than being answered from the cache (MV36).
- */
-function askOnce<T>(cache: Map<string, Promise<T>>, key: string, ask: () => Promise<T>): Promise<T> {
-  const cached = cache.get(key);
-  if (cached) return cached;
-  const asked = ask();
-  cache.set(key, asked);
-  asked.catch(() => { if (cache.get(key) === asked) cache.delete(key); });
-  return asked;
-}
 
 /** How often a pass runs. */
 export const ACTION_RUN_WORKER_INTERVAL_MS = 5_000;
 /** At most this many runs per pass; the rest wait for the next. */
 export const ACTION_RUN_WORKER_BATCH = 25;
-/**
- * How long a claim holds a run (the repository's, where the campaign's Stop reads it too). A send is
- * bounded well under it (the port's timeout); past it, the run is claimed again and sent again under
- * the same idempotency key.
- */
-export { ACTION_RUN_LEASE_MS };
 
 /** How far the worker's per-send deadline sits above the transport's send budget (MV84). */
 export const ACTION_RUN_SEND_DEADLINE_MARGIN_MS = 5_000;
@@ -309,8 +284,7 @@ export interface ActionRunPassSummary {
 }
 
 export class ActionRunWorker {
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private inFlight: Promise<ActionRunPassSummary> | null = null;
+  private readonly loop: PeriodicPass<ActionRunPassSummary>;
   private readonly repo: ActionRunWorkerRepo;
   private readonly random: () => number;
   private readonly now: () => number;
@@ -318,7 +292,6 @@ export class ActionRunWorker {
   private readonly leaseMs: number;
   private readonly maxTries: number;
   private readonly sendTimeoutMs: number;
-  private readonly stopWaitMs: number;
 
   constructor(private readonly deps: ActionRunWorkerDeps, options: ActionRunWorkerOptions = {}) {
     this.repo = deps.repo ?? actionRunRepository;
@@ -328,36 +301,25 @@ export class ActionRunWorker {
     this.leaseMs = options.leaseMs ?? ACTION_RUN_LEASE_MS;
     this.maxTries = options.maxTries ?? ACTION_RUN_MAX_TRIES;
     this.sendTimeoutMs = options.sendTimeoutMs ?? ACTION_RUN_SEND_TIMEOUT_MS;
-    this.stopWaitMs = options.stopWaitMs ?? ACTION_RUN_STOP_WAIT_MS;
+    // Each send is bounded by `sendTimeoutMs`, but a batch of them is not: `stop()` waits a bound,
+    // and a run the pass had not finished stays `sending` until its lease lapses.
+    this.loop = new PeriodicPass(() => this.pass(), {
+      name: 'Automation worker', log, stopWaitMs: options.stopWaitMs ?? ACTION_RUN_STOP_WAIT_MS,
+    });
   }
 
   /** One pass. A pass already running is answered by that pass, so two never overlap. Never throws. */
   tick(): Promise<ActionRunPassSummary> {
-    this.inFlight ??= this.pass().finally(() => { this.inFlight = null; });
-    return this.inFlight;
+    return this.loop.tick();
   }
 
   start(intervalMs: number = ACTION_RUN_WORKER_INTERVAL_MS): void {
-    if (this.timer) return;
-    // A pass never throws; the catch is the last resort, so a bug can never be an unhandled rejection.
-    this.timer = setInterval(() => {
-      this.tick().catch((err: unknown) => log.error({ err }, 'Automation worker pass threw; the next pass runs as usual'));
-    }, intervalMs);
-    this.timer.unref?.();
+    this.loop.start(intervalMs);
   }
 
-  /**
-   * No new pass from here; resolves when the pass in flight has finished, or after `stopWaitMs`
-   * (each send is bounded by `sendTimeoutMs`, but a batch of them is not): a run the pass had not
-   * finished stays `sending` and is claimed again when its lease lapses.
-   */
-  async stop(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    const inFlight = this.inFlight;
-    if (!inFlight) return;
-    const how = await withTimeoutOr(inFlight.then(() => 'done' as const), this.stopWaitMs, 'waited' as const);
-    if (how === 'waited') log.warn({ waitedMs: this.stopWaitMs }, 'Automation worker stopped with a pass still in flight; its unfinished runs lapse to their lease');
+  /** No new pass from here; resolves when the pass in flight has finished, or after `stopWaitMs`. */
+  stop(): Promise<void> {
+    return this.loop.stop();
   }
 
   private async pass(): Promise<ActionRunPassSummary> {
@@ -370,30 +332,43 @@ export class ActionRunWorker {
       return summary;
     }
     summary.claimed = runs.length;
+    if (runs.length === 0) return summary;
+    // The safety checks' reads, once for the batch (one facts read, one DNC read per scope, the
+    // pace's read per account). A batch read that throws falls back to each run's own reads.
+    let safety: ActionRunPassSafety = this.deps.safety;
+    if (this.deps.safety.forPass) {
+      try {
+        safety = await this.deps.safety.forPass(runs);
+      } catch (err) {
+        log.warn({ err }, 'Automation worker could not read the batch\'s safety facts; each run reads its own');
+      }
+    }
     // Asked once per tenant and per account in a pass, however many runs share them.
     const enabled = new Map<string, Promise<boolean>>();
     const keys = new Map<string, Promise<OpenedIntegrationKey>>();
-    for (const run of runs) {
+    // The accounts side by side, each account's runs in their claimed order (its pace, its fences).
+    await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}`, async (run) => {
       emit(() => trackActionRunClaimed(Number(run.due_lag_seconds) || 0));
+      let outcome: RunOutcome | 'fenced';
       try {
-        const outcome = await this.handle(run, enabled, keys);
-        if (outcome === 'fenced') summary.fenced += 1;
-        else summary[outcome] += 1;
+        outcome = await this.handle(run, safety, enabled, keys);
       } catch (err) {
         // MV36: the gate, the key or a write threw. Not the send's fault, so the run goes back to
         // `pending` after the backoff (fenced, class `internal`) rather than waiting out its lease;
         // when even that write fails, the lease is the last resort.
-        const outcome = await this.retryAfterInternal(run, err);
-        if (outcome === 'fenced') summary.fenced += 1;
-        else summary[outcome] += 1;
+        outcome = await this.retryAfterInternal(run, err);
       }
-    }
+      if (outcome === 'fenced') summary.fenced += 1;
+      else summary[outcome] += 1;
+      if (outcome === 'sent') safety.noteSent?.(run);
+    });
     if (runs.length > 0) log.info(summary, 'Automation worker pass');
     return summary;
   }
 
   private async handle(
     run: ClaimedActionRun,
+    safety: ActionRunPassSafety,
     enabled: Map<string, Promise<boolean>>,
     keys: Map<string, Promise<OpenedIntegrationKey>>,
   ): Promise<RunOutcome | 'fenced'> {
@@ -404,12 +379,6 @@ export class ActionRunWorker {
         `claimed again after its last send (${this.maxTries}) did not finish`), 'failed', () => trackActionRunFailed(action, 'tries_exhausted'));
     }
 
-    // MV75: starting a MagickVoice automation is phase 3's. The model keeps the action valid, the
-    // console does not offer it, and a run of one is never sent: skipped, whatever the gate says.
-    if (run.action_kind === 'run_automation') {
-      return counted(await this.repo.markSkipped(run.id, run.tries, 'automations_not_available', 'Automations are not available yet'), 'skipped',
-        () => trackActionRunSkipped('send', 'automations_not_available'));
-    }
 
     // The key is read only once the gate is on: no key is opened for an account whose automations are off.
     const account = `${run.tenant_id}:${run.account_id}`;
@@ -421,7 +390,7 @@ export class ActionRunWorker {
     // MV49–MV55: judged again just before the send, by the enqueue's definition. A read that throws
     // is the worker's own failure (`internal`, the pass's catch); the DNC list unreadable is the
     // check's answer (`retry`), so a send is never made on a list that could not be read.
-    const verdict = await this.deps.safety.beforeSend(run, new Date(this.now()));
+    const verdict = await safety.beforeSend(run, new Date(this.now()));
     if (verdict.kind === 'skip') {
       return counted(await this.repo.markSkipped(run.id, run.tries, verdict.reason, verdict.detail), 'skipped',
         () => trackActionRunSkipped('send', verdict.reason));
@@ -498,7 +467,7 @@ export class ActionRunWorker {
     }
     const written = await this.repo.markSent(run.id, run.tries, message.id, {
       requestId: result.requestId,
-      externalStatus: (MAGICKVOICE_MESSAGE_STATUSES as readonly string[]).includes(message.status) ? message.status : null,
+      externalStatus: knownStatus(message.status),
       status,
       // MV73: the first status check about a minute after the send; a read message is not followed.
       nextCheckAt: status === 'read' ? null : new Date(this.now() + STATUS_CHECK_FIRST_S * 1000),
@@ -526,14 +495,10 @@ export class ActionRunWorker {
   }
 
   /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */
-  private async sendWithin(apiKey: string, request: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult> {
-    const result = await withTimeoutOr(this.deps.transport.sendMessage(apiKey, request), this.sendTimeoutMs, TIMED_OUT);
-    if (result === TIMED_OUT) {
-      throw new IntegrationTransportError({
-        code: 'timeout', message: `the send took longer than ${this.sendTimeoutMs} ms`, retryable: true,
-      });
-    }
-    return result;
+  private sendWithin(apiKey: string, request: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult> {
+    return withinOrThrow(this.deps.transport.sendMessage(apiKey, request), this.sendTimeoutMs, () => new IntegrationTransportError({
+      code: 'timeout', message: `the send took longer than ${this.sendTimeoutMs} ms`, retryable: true,
+    }));
   }
 
   /** A run whose handling threw (module note): back to `pending` after the backoff, fenced; or failed on its last try. */

@@ -47,7 +47,10 @@ const CATALOG = [{ code: 'will_pay', label: 'Will pay', is_success: true }, { co
 function rule(trigger: AgencyAutomationRule['trigger'], id = 'r1'): AgencyAutomationRule {
   return {
     id, enabled: true, call_types: ['campaign'], trigger,
-    action: { kind: 'run_automation', automation_id: 'auto_1', variables: { code: { source: 'fact', fact: 'disposition_code' } } },
+    action: {
+      kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en',
+      variables: { code: { source: 'fact', fact: 'disposition_code' } },
+    },
   };
 }
 

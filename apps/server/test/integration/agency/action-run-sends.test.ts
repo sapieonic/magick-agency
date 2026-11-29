@@ -33,7 +33,7 @@ type Fake = InstanceType<typeof FakeIntegrationTransport>;
  * Phase 2's send and the messages' status check on real Postgres (docs/integrations.md §8,
  * MV68–MV76), through the port's fake as MagickVoice answers: the run's idempotency key on every
  * try, MagickVoice's id and request id kept, a 422 reason final, a 5xx and a 402 tried again under
- * the same key, a `run_automation` run skipped; then the status check moving runs forward only,
+ * the same key, a `run_automation` run written skipped at the enqueue; then the status check moving runs forward only,
  * its ceiling, its per-account bound and its fence.
  */
 
@@ -272,11 +272,11 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(await only()).toMatchObject({ status: 'pending', tries: 1 });
   });
 
-  it('a run_automation run is skipped automations_not_available, nothing sent (MV75)', async () => {
+  it('a run_automation run is written skipped automations_not_available at the enqueue, never pending; nothing sent (MV75)', async () => {
     await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+    expect(await only()).toMatchObject({ status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet', tries: 0 });
     const f = fake();
-    expect(await worker(f).tick()).toMatchObject({ skipped: 1 });
-    expect(await only()).toMatchObject({ status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet' });
+    expect(await worker(f).tick()).toMatchObject({ claimed: 0 });
     expect(f.calls).toEqual([]);
   });
 });
