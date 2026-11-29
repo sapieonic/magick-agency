@@ -95,6 +95,8 @@ export function OutcomeWhatsAppRules({
           live={live}
           server={server}
           autoFocus={rule.id === added}
+          // Focus is put on a message once, as it is added: an editor opened again later does not take it.
+          onAutoFocused={() => setAdded(null)}
         />
       ))}
       <button

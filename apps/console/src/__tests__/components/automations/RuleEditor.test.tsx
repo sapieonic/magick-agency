@@ -595,6 +595,32 @@ describe('the rule editor: the server’s refusal on its fields (MV92)', () => {
   });
 });
 
+describe('the rule editor: its name and its focus', () => {
+  it('ties the name’s message to the name field, outside its label', async () => {
+    await renderPage(withRules([thankRule()]), { 'automation_rules[0].name': 'Keep the name to 80 characters.' });
+    rowEdit(0);
+    await act(async () => {});
+    const name = within(screen.getByTestId('rule-editor-0')).getByLabelText('Name in the Automations log');
+    const said = document.getElementById(name.getAttribute('aria-describedby')!.split(' ')[0]!)!;
+    expect(said.textContent).toBe('Keep the name to 80 characters.');
+    expect(said.closest('label')).toBeNull();
+    expect((name as HTMLInputElement).labels?.[0]?.textContent).toBe('Name in the Automations log');
+  });
+
+  it('puts focus on a new message once: opened again later, it does not take it', async () => {
+    await renderPage();
+    rowEdit(0);
+    addMessage();
+    await act(async () => {});
+    const number = () => within(screen.getByTestId('rule-editor-0')).getByLabelText('WhatsApp number to send from');
+    expect(document.activeElement).toBe(number());
+    rowEdit(0);
+    rowEdit(0);
+    await act(async () => {});
+    expect(document.activeElement).not.toBe(number());
+  });
+});
+
 describe('the rule editor: by keyboard', () => {
   it('labels every control, opens a new message on its first control, and gives focus back on Remove', async () => {
     await renderPage();

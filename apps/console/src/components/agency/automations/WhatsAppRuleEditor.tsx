@@ -36,6 +36,8 @@ export interface WhatsAppRuleEditorProps {
   server: Readonly<Record<string, string>>;
   /** Put focus on the first control as it opens (a message just added). */
   autoFocus?: boolean;
+  /** Focus was put there: the owner stops asking, so an editor opened again later does not take it. */
+  onAutoFocused?: () => void;
 }
 
 /**
@@ -47,13 +49,17 @@ export interface WhatsAppRuleEditorProps {
  * id, name, trigger and any conditions are kept on every edit (MV88). Every control is a native,
  * labelled one, so it works by keyboard alone, and each finding is tied to its control.
  */
-export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live, server, autoFocus = false }: WhatsAppRuleEditorProps) {
+export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live, server, autoFocus = false, onAutoFocused }: WhatsAppRuleEditorProps) {
   const ctx = useAutomationEditorContext();
   useEffect(() => { ctx?.load(); }, [ctx]);
   const idBase = useId();
   const firstRef = useRef<HTMLSelectElement>(null);
   useEffect(() => {
-    if (autoFocus) firstRef.current?.focus();
+    if (!autoFocus) return;
+    firstRef.current?.focus();
+    onAutoFocused?.();
+    // Once, as it opens: a new `onAutoFocused` each render asks nothing again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFocus]);
   /** Rows set to "Fixed text" whose text is still empty: shown as fixed text, not as "Choose". */
   const [literalRows, setLiteralRows] = useState<ReadonlySet<string>>(new Set());
@@ -280,9 +286,10 @@ export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live
           />
           Send this message
         </label>
-        <label className={styles.field}>
-          Name in the Automations log
+        <div className={styles.field}>
+          <label htmlFor={`${idBase}-name`}>Name in the Automations log</label>
           <input
+            id={`${idBase}-name`}
             type="text"
             value={rule.name ?? ''}
             maxLength={AGENCY_AUTOMATION_LIMITS.rule_name_chars}
@@ -298,7 +305,7 @@ export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live
             data-testid={`rule-name-${index}`}
           />
           {errors.render(keys.name)}
-        </label>
+        </div>
       </div>
       {errors.render(keys.enabled)}
       <div className={styles.row}>
