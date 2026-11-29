@@ -65,3 +65,15 @@ describe('outcomeSuppresses (docs/integrations.md MV51)', () => {
     expect(outcomeSuppresses([{ code: 'x', suppress: 'yes' }], 'x')).toBe(false);
   });
 });
+
+describe('outcomeLabel (the automation rules\' disposition_label fact, MV64)', async () => {
+  const { outcomeLabel } = await import('../../../src/auto-disposition');
+  it('the first entry\'s label, trimmed; none for no code, a missing code or a blank label', () => {
+    const catalog = [{ code: 'will_pay', label: ' Will pay ' }, { code: 'will_pay', label: 'Second' }, { code: 'blank', label: ' ' }];
+    expect(outcomeLabel(catalog, 'will_pay')).toBe('Will pay');
+    expect(outcomeLabel(catalog, 'gone')).toBeNull();
+    expect(outcomeLabel(catalog, 'blank')).toBeNull();
+    expect(outcomeLabel(catalog, null)).toBeNull();
+    expect(outcomeLabel('not a list', 'will_pay')).toBeNull();
+  });
+});

@@ -133,7 +133,7 @@ export function sectionSummary(
       return ids.length === 0 ? `No numbers · ${carrier}` : `${plural(ids.length, 'number')} on ${carrier}`;
     }
     case 'automations': {
-      // No editor for the rules yet (MV34): the console says how many there are and keeps them as they are.
+      // The section's line: how many rules, and how many are switched off (the rules are edited in the section, CT24).
       const rules = (values.automation_rules as Array<{ enabled?: boolean }>) ?? [];
       if (rules.length === 0) return 'No automations';
       const off = rules.filter((r) => r.enabled !== true).length;

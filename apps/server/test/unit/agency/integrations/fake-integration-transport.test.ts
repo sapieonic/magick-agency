@@ -1,16 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { FakeIntegrationTransport, fakeTransportError } from '../../../../src/agency/integrations/fake-integration-transport.js';
+import {
+  FakeIntegrationTransport,
+  fakeConnection,
+  fakeTemplate,
+  fakeTransportError,
+} from '../../../../src/agency/integrations/fake-integration-transport.js';
 import { IntegrationTransportError, MAGICKVOICE_API_ERROR_CODES } from '../../../../src/agency/integrations/integration-transport.js';
 
 /**
  * The fake MagickVoice transport (docs/integrations.md §3, MV15): what tests and the e2e stack
- * script. Identities per key or a default, failures per key or for the next call, every call
- * recorded by key prefix only, `send` answering one external id per idempotency key.
+ * script. Identities per key or a default, failures per key or for the next call (of one method),
+ * every call recorded by key prefix only; connections and templates per key, filtered and paged;
+ * `sendMessage` keeping MagickVoice's idempotency (a replay, or `idempotency_key_reused`) and its
+ * 422 reasons where templates were scripted; messages moving forward only (MV68–MV72).
  */
 
 const KEY = `mvk_live_${'ab'.repeat(20)}`;
 const OTHER = `mvk_live_${'cd'.repeat(20)}`;
-const SEND = { idempotencyKey: 'run_1', action: { kind: 'run_automation' as const, automationId: 'a_1', eventName: 'call.ended', variables: {} } };
+const SEND = {
+  idempotencyKey: 'run_1', connectionId: '7b1c2d3e-0000-4000-8000-000000000001', to: '+919800000001',
+  template: { name: 'payment_thanks', language: 'en', variables: { '1': 'Ravi' } },
+};
 
 /**
  * Each v1 code's status and `retryable` as `@magickvoice/sdk` marks it, copied as data, with
@@ -66,27 +76,131 @@ describe('FakeIntegrationTransport', () => {
   it('records every call by key prefix, never the key', async () => {
     const fake = new FakeIntegrationTransport();
     await fake.me(KEY);
-    await fake.send(KEY, SEND);
-    expect(fake.calls).toEqual([{ method: 'me', keyPrefix: 'mvk_live_ababab' }, { method: 'send', keyPrefix: 'mvk_live_ababab', request: SEND }]);
+    await fake.sendMessage(KEY, SEND);
+    await fake.listTemplates(KEY, { language: 'en' });
+    expect(fake.calls).toEqual([
+      { method: 'me', keyPrefix: 'mvk_live_ababab' },
+      { method: 'sendMessage', keyPrefix: 'mvk_live_ababab', request: SEND },
+      { method: 'listTemplates', keyPrefix: 'mvk_live_ababab', query: { language: 'en' } },
+    ]);
     expect(JSON.stringify(fake.calls)).not.toContain(KEY);
   });
 
-  it('send answers a fake external id, the same one for a repeated idempotency key', async () => {
+  it('sendMessage: a queued message; the same key and request replayed, another request under it refused (MV32)', async () => {
     const fake = new FakeIntegrationTransport();
-    const first = await fake.send(KEY, SEND);
-    expect(first).toEqual({ externalId: 'fake_1' });
-    expect(await fake.send(KEY, SEND)).toEqual(first);
-    expect((await fake.send(KEY, { ...SEND, idempotencyKey: 'run_2' })).externalId).toBe('fake_2');
+    const first = await fake.sendMessage(KEY, SEND);
+    expect(first).toMatchObject({ data: { id: 'fake_1', status: 'queued', to: '+919800000001', template: { name: 'payment_thanks' } }, replayed: false });
+    expect(await fake.sendMessage(KEY, SEND)).toMatchObject({ data: { id: 'fake_1' }, replayed: true });
+    await expect(fake.sendMessage(KEY, { ...SEND, to: '+919800000002' })).rejects.toMatchObject({ code: 'idempotency_key_reused', status: 409, retryable: false });
+    expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_2' })).data.id).toBe('fake_2');
   });
 
-  it('keeps only the latest calls and idempotency keys it was told to, and never repeats an external id', async () => {
+  it('keeps only the latest calls and idempotency keys it was told to, and never repeats a message id', async () => {
     const fake = new FakeIntegrationTransport({ maxRecordedCalls: 2, maxIdempotencyKeys: 2 });
-    for (const key of ['run_1', 'run_2', 'run_3']) await fake.send(KEY, { ...SEND, idempotencyKey: key });
+    for (const key of ['run_1', 'run_2', 'run_3']) await fake.sendMessage(KEY, { ...SEND, idempotencyKey: key });
     expect(fake.calls.map((c) => c.request?.idempotencyKey)).toEqual(['run_2', 'run_3']);
     // run_1 is forgotten: a repeat of it is a new send; run_3 is still replayed.
-    expect((await fake.send(KEY, { ...SEND, idempotencyKey: 'run_3' })).externalId).toBe('fake_3');
-    expect((await fake.send(KEY, { ...SEND, idempotencyKey: 'run_1' })).externalId).toBe('fake_4');
+    expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_3' })).data.id).toBe('fake_3');
+    expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_1' })).data.id).toBe('fake_4');
     expect(fake.calls).toHaveLength(2);
+    await expect(fake.retrieveMessage(KEY, 'fake_1')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('a message moves forward only: sent, delivered, read; failed from sent; never back (MV72)', async () => {
+    const fake = new FakeIntegrationTransport();
+    const { data } = await fake.sendMessage(KEY, SEND);
+    expect(fake.moveMessage(data.id, 'delivered')).toMatchObject({ status: 'delivered', delivered_at: expect.any(String), sent_at: expect.any(String) });
+    expect(fake.moveMessage(data.id, 'sent')).toMatchObject({ status: 'delivered' });
+    expect(fake.moveMessage(data.id, 'failed')).toMatchObject({ status: 'delivered', failure: null });
+    expect(fake.moveMessage(data.id, 'read')).toMatchObject({ status: 'read', read_at: expect.any(String) });
+    expect((await fake.retrieveMessage(KEY, data.id)).data.status).toBe('read');
+    const other = (await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_2' })).data;
+    expect(fake.moveMessage(other.id, 'failed', { code: 'recipient_unavailable', message: 'x' })).toMatchObject({ status: 'failed', failure: { code: 'recipient_unavailable' } });
+    expect(fake.moveMessage(other.id, 'read')).toMatchObject({ status: 'failed' });
+    // Another key of the same MagickVoice account reads it (a replaced key follows its messages); another account's does not.
+    await expect(fake.retrieveMessage(OTHER, data.id)).resolves.toMatchObject({ data: { id: data.id } });
+    fake.setIdentity(OTHER, { account: { id: 'acc_elsewhere', name: 'Elsewhere' } });
+    await expect(fake.retrieveMessage(OTHER, data.id)).rejects.toMatchObject({ code: 'not_found' });
+    fake.acceptAs('sent');
+    expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_3' })).data.status).toBe('sent');
+  });
+
+  it('connections and templates per key, filtered and paged; an unknown id is not_found', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setConnections(KEY, [fakeConnection(), fakeConnection({ id: 'c2', channel: 'whatsapp_personal' })]);
+    fake.setTemplates(KEY, [fakeTemplate(), fakeTemplate({ id: 't2', name: 'reminder', language: 'hi' }), fakeTemplate({ id: 't3', name: 'draft_one', status: 'draft' })]);
+    expect((await fake.listConnections(KEY, { channel: 'whatsapp' })).data.map((c) => c.id)).toEqual([fakeConnection().id]);
+    expect((await fake.listTemplates(KEY, { language: 'hi' })).data.map((t) => t.id)).toEqual(['t2']);
+    expect((await fake.listTemplates(KEY, { status: 'approved' })).data).toHaveLength(2);
+    const p1 = await fake.listTemplates(KEY, { limit: 2 });
+    expect(p1.data).toHaveLength(2);
+    expect(p1.next_cursor).not.toBeNull();
+    const p2 = await fake.listTemplates(KEY, { limit: 2, cursor: p1.next_cursor! });
+    expect(p2).toMatchObject({ data: [{ id: 't3' }], next_cursor: null });
+    expect((await fake.getTemplate(KEY, 't2')).data.name).toBe('reminder');
+    await expect(fake.getConnection(KEY, 'nope')).rejects.toMatchObject({ code: 'not_found', status: 404 });
+    // A key told nothing has none.
+    expect((await fake.listConnections(OTHER)).data).toEqual([]);
+  });
+
+  it('a message is checked as the API checks it, in its order: each refusal (MV68, MV76)', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setConnections(KEY, [fakeConnection(), fakeConnection({ id: 'off', status: 'inactive' }), fakeConnection({ id: 'personal', channel: 'whatsapp_personal' })]);
+    fake.setTemplates(KEY, [fakeTemplate(), fakeTemplate({ id: 't2', name: 'pending_one', status: 'pending' }),
+      fakeTemplate({ id: 't3', name: 'with_image', parameters: [{ component: 'header', type: 'image', position: null, name: null, example: null, variable: null, button_index: null, button_sub_type: null }] })]);
+    let n = 0;
+    const send = (over: Record<string, unknown>, template: Record<string, unknown> = {}) =>
+      fake.sendMessage(KEY, { ...SEND, idempotencyKey: `k${++n}`, ...over, template: { ...SEND.template, ...template } });
+    await expect(send({ connectionId: 'missing' })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(send({ connectionId: 'off' })).rejects.toMatchObject({ code: 'validation_failed', validationReason: 'connection_inactive' });
+    await expect(send({ connectionId: 'personal' })).rejects.toMatchObject({ validationReason: 'template_not_supported' });
+    await expect(send({}, { name: 'nope' })).rejects.toMatchObject({ validationReason: 'template_not_found' });
+    await expect(send({}, { name: 'pending_one' })).rejects.toMatchObject({ validationReason: 'template_not_approved' });
+    await expect(send({}, { name: 'with_image', variables: {} })).rejects.toMatchObject({ validationReason: 'components_required' });
+    await expect(send({}, { variables: {} })).rejects.toMatchObject({ validationReason: 'missing_variables', variables: ['1'] });
+    // Missing is judged before unknown, as MagickVoice judges it.
+    await expect(send({}, { variables: { extra: 'b' } })).rejects.toMatchObject({ validationReason: 'missing_variables' });
+    await expect(send({}, { variables: { '1': 'a', zz: 'b', extra: 'c' } })).rejects.toMatchObject({ validationReason: 'unknown_variables', variables: ['extra', 'zz'] });
+    await expect(send({})).resolves.toMatchObject({ data: { status: 'queued' } });
+    // The channel switched off comes after the connection is found and before it is judged inactive.
+    fake.disableMessaging(KEY);
+    await expect(send({ connectionId: 'off' })).rejects.toMatchObject({ code: 'capability_disabled', status: 403 });
+    await expect(send({ connectionId: 'missing' })).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('a stored refusal replays for its key; the same key with a changed request is idempotency_key_reused (MV76)', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setTemplates(KEY, [fakeTemplate()]);
+    const refused = { ...SEND, template: { ...SEND.template, variables: {} } };
+    await expect(fake.sendMessage(KEY, refused)).rejects.toMatchObject({ validationReason: 'missing_variables' });
+    // The template is fixed meanwhile: the same request under the same key still gets the stored answer.
+    fake.setTemplates(KEY, [fakeTemplate({ parameters: [] })]);
+    await expect(fake.sendMessage(KEY, refused)).rejects.toMatchObject({ validationReason: 'missing_variables' });
+    // Changing the payload under the key is refused: a key is one request, whatever it answered.
+    await expect(fake.sendMessage(KEY, SEND)).rejects.toMatchObject({ code: 'idempotency_key_reused', status: 409 });
+    expect(fake.messages()).toEqual([]);
+  });
+
+  it('a 402 is not stored: the same key sends once the account is topped up (MV76)', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setTemplates(KEY, [fakeTemplate()]);
+    fake.setOutOfCredits(KEY);
+    await expect(fake.sendMessage(KEY, SEND)).rejects.toMatchObject({ code: 'insufficient_credits', status: 402 });
+    await expect(fake.sendMessage(KEY, SEND)).rejects.toMatchObject({ code: 'insufficient_credits' });
+    fake.setOutOfCredits(KEY, false);
+    await expect(fake.sendMessage(KEY, SEND)).resolves.toMatchObject({ data: { id: 'fake_1' }, replayed: false });
+    // The credits are judged last: a message the checks refuse is refused for that, and stored.
+    fake.setOutOfCredits(KEY);
+    await expect(fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_9', template: { ...SEND.template, name: 'nope' } }))
+      .rejects.toMatchObject({ validationReason: 'template_not_found' });
+  });
+
+  it('failNext of one method leaves the others alone', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.failNext('rate_limited', 'sendMessage');
+    await expect(fake.me(KEY)).resolves.toBeDefined();
+    await expect(fake.sendMessage(KEY, SEND)).rejects.toMatchObject({ code: 'rate_limited' });
+    await expect(fake.sendMessage(KEY, SEND)).resolves.toBeDefined();
   });
 
   it('reset forgets everything it was told and every call', async () => {

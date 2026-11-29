@@ -33,7 +33,7 @@ const {
   classifySendError,
   retryDelayMs,
 } = await import('../../../../src/agency/integrations/action-run-backoff.js');
-const { ActionRunWorker } = await import('../../../../src/agency/integrations/action-run-worker.js');
+const { ActionRunWorker, sendMayHaveLanded } = await import('../../../../src/agency/integrations/action-run-worker.js');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { startAutomationWorker } = await import('../../../../src/bootstrap/agency.js');
 type ClaimedActionRun = import('../../../../src/db/repositories/agency.repository.js').ClaimedActionRun;
@@ -96,7 +96,8 @@ describe('classifySendError: what is final (MV38)', () => {
   it.each([
     [err(400, 'invalid_request'), false, 'client_error'],
     [err(401, 'unauthenticated'), false, 'client_error'],
-    [err(402, 'insufficient_credits'), false, 'client_error'],
+    // MV76: MagickVoice does not store a 402 for the key, so the same key sends after a top-up.
+    [err(402, 'insufficient_credits'), true, 'insufficient_credits'],
     [err(403, 'permission_denied'), false, 'client_error'],
     [err(404, 'not_found'), false, 'client_error'],
     [err(409, 'idempotency_key_reused'), false, 'client_error'],
@@ -133,7 +134,8 @@ describe('classifySendError: what is final (MV38)', () => {
     };
     for (const [code, [status, retryable]] of Object.entries(sdk)) {
       const e = new IntegrationTransportError({ code: code as MagickVoiceErrorCode, message: 'x', status, retryable });
-      expect(classifySendError(e).retryable, code).toBe(retryable);
+      // MV76: the one difference, a 402 on a send (not stored by MagickVoice for its key).
+      expect(classifySendError(e).retryable, code).toBe(code === 'insufficient_credits' ? true : retryable);
     }
   });
 
@@ -154,9 +156,12 @@ describe('classifySendError: what is final (MV38)', () => {
 function claimed(over: Partial<ClaimedActionRun> = {}): ClaimedActionRun {
   const id = over.id ?? '11111111-1111-4111-8111-111111111111';
   return {
-    id, tenant_id: 't1', account_id: 'a1', action_kind: 'run_automation',
-    payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { a: 'b' } },
-    status: 'sending', reason: null, tries: 1, idempotency_key: `run_${id}`, due_lag_seconds: 0.5, ...over,
+    id, tenant_id: 't1', account_id: 'a1', action_kind: 'whatsapp_template',
+    payload: {
+      kind: 'whatsapp_template', connectionId: 'conn_1', to: '+919800000001', templateName: 'payment_thanks', language: 'en',
+      variables: { '1': 'Ravi' },
+    },
+    status: 'sending', reason: null, tries: 1, idempotency_key: `run_${id}`, key_ref: null, send_unclear: false, due_lag_seconds: 0.5, ...over,
   };
 }
 
@@ -178,13 +183,37 @@ function repo(runs: ClaimedActionRun[], written = true) {
 const CLEAR: ActionRunSendSafety = { beforeSend: async () => ({ kind: 'clear' }) };
 
 /** The account's key, as `openKey` answers it. */
-const KEY: OpenedIntegrationKey = { kind: 'key', apiKey: 'k' };
+const KEY: OpenedIntegrationKey = { kind: 'key', apiKey: 'k', keyRef: 'link_1:1' };
 
-function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Promise<{ externalId: string }>, o: {
+/** MagickVoice's answer to a send: the message `id`, as `status` (queued by default). */
+function message(id: string, status = 'queued', failure: { code: string; message: string } | null = null) {
+  return {
+    id, connection_id: 'conn_1', channel: 'whatsapp', to: '+919800000001', type: 'template',
+    template: { name: 'payment_thanks', language: 'en' }, status, failure,
+    created_at: '2026-11-29T10:00:00.000Z', updated_at: '2026-11-29T10:00:00.000Z',
+    sent_at: null, delivered_at: status === 'delivered' || status === 'read' ? '2026-11-29T10:00:01.000Z' : null,
+    read_at: status === 'read' ? '2026-11-29T10:00:02.000Z' : null, failed_at: null,
+  };
+}
+
+type Send = (key: string, req: unknown) => Promise<{ externalId: string; status?: string; failure?: { code: string; message: string } }>;
+
+/** A port double whose `sendMessage` answers what `send` does as MagickVoice's message. */
+function port(send: Send = async () => ({ externalId: 'x' })) {
+  return {
+    me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), retrieveMessage: vi.fn(),
+    sendMessage: vi.fn(async (key: string, req: unknown) => {
+      const a = await send(key, req);
+      return { data: message(a.externalId, a.status, a.failure ?? null), requestId: 'req_send_1', replayed: false };
+    }),
+  };
+}
+
+function worker(r: ActionRunWorkerRepo, send: Send, o: {
   key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety;
 } = {}) {
-  const transport = { me: vi.fn(), send: vi.fn(send) };
-  const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key' });
+  const transport = port(send);
+  const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
   const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 },
     o.maxTries === undefined ? {} : { maxTries: o.maxTries });
@@ -203,7 +232,7 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     expect(await w.tick()).toMatchObject({ claimed: 1, skipped: 1, sent: 0 });
     expect(r.markSkipped).toHaveBeenCalledWith(RUN_ID, 1, 'dnc_listed', 'The number is on the do-not-call list');
     expect(resolveApiKey).not.toHaveBeenCalled();
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
     expect(safety.beforeSend).toHaveBeenCalledWith(expect.objectContaining({ id: RUN_ID }), new Date(1_000_000));
   });
 
@@ -212,7 +241,7 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { safety: answer({ kind: 'cancel', reason: 'campaign_stopped', detail: 'Campaign stopped' }) });
     expect(await w.tick()).toMatchObject({ cancelled: 1 });
     expect(r.markCancelled).toHaveBeenCalledWith(RUN_ID, 1, 'campaign_stopped', 'Campaign stopped');
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it('a deferral puts the run back at its time, the try given back (the repository\'s defer)', async () => {
@@ -224,7 +253,7 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     expect(await w.tick()).toMatchObject({ deferred: 1, retried: 0 });
     expect(r.defer).toHaveBeenCalledWith(RUN_ID, 2, until, 'outside_calling_hours', "Waiting for the contact's calling hours to open");
     expect(r.scheduleRetry).not.toHaveBeenCalled();
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it('the DNC list unreadable: back with the backoff (a try counted), failed on the last try; never sent', async () => {
@@ -236,14 +265,14 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     const last = repo([claimed({ tries: 6 })]);
     expect(await worker(last, async () => ({ externalId: 'x' }), { safety: retry }).w.tick()).toMatchObject({ failed: 1 });
     expect(last.markFailed).toHaveBeenCalledWith(RUN_ID, 6, 'dnc_unavailable', 'x');
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it('the claim is asked to keep the pace, read per pass; with none it keeps none (MV54)', async () => {
     const r = repo([]);
     let pace = 7;
     const w = new ActionRunWorker({
-      safety: CLEAR, transport: { me: vi.fn(), send: vi.fn() }, resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r, paceLimit: () => pace,
+      safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r, paceLimit: () => pace,
     });
     await w.tick();
     pace = 3;
@@ -268,54 +297,162 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { safety });
     expect(await w.tick()).toMatchObject({ retried: 1 });
     expect(r.scheduleRetry).toHaveBeenCalledWith(RUN_ID, 1, expect.any(Date), 'internal_error', 'read failed');
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 });
 
 describe('ActionRunWorker: one run (MV36–MV41)', () => {
-  it('sends the payload under the run\'s idempotency key and records MagickVoice\'s id', async () => {
+  it('sends the payload as a message under the run\'s idempotency key and records MagickVoice\'s id (MV32, MV69, MV70)', async () => {
     const r = repo([claimed({ tries: 3 })]);
     const { w, transport } = worker(r, async () => ({ externalId: 'run_mv_1' }));
     expect(await w.tick()).toEqual({ claimed: 1, sent: 1, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 });
-    expect(transport.send).toHaveBeenCalledWith('mv_key', {
+    expect(transport.sendMessage).toHaveBeenCalledWith('mv_key', {
       idempotencyKey: 'run_11111111-1111-4111-8111-111111111111',
-      action: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { a: 'b' } },
+      connectionId: 'conn_1', to: '+919800000001',
+      template: { name: 'payment_thanks', language: 'en', variables: { '1': 'Ravi' } },
     });
-    expect(r.markSent).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 3, 'run_mv_1');
+    // Queued at MagickVoice is the run's sent, followed by the status check a minute later.
+    expect(r.markSent).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 3, 'run_mv_1', {
+      requestId: 'req_send_1', externalStatus: 'queued', status: 'sent', nextCheckAt: new Date(1_000_000 + 60_000),
+      deliveredAt: null, readAt: null,
+    });
   });
 
-  it('a 4xx: failed at once, with the code and the message', async () => {
+  it('a message MagickVoice answers delivered or read is the run\'s own status; read is not followed (MV70)', async () => {
+    const r = repo([claimed()]);
+    await worker(r, async () => ({ externalId: 'm1', status: 'delivered' })).w.tick();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ status: 'delivered', externalStatus: 'delivered', nextCheckAt: expect.any(Date) }));
+    const read = repo([claimed()]);
+    await worker(read, async () => ({ externalId: 'm2', status: 'read' })).w.tick();
+    expect(read.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm2', expect.objectContaining({ status: 'read', nextCheckAt: null }));
+  });
+
+  it('a message accepted as failed is failed with the failure\'s reason (MV71)', async () => {
+    const r = repo([claimed()]);
+    const { w } = worker(r, async () => ({ externalId: 'm1', status: 'failed', failure: { code: 'template_paused', message: 'x' } }));
+    expect(await w.tick()).toMatchObject({ failed: 1, sent: 0 });
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'message_template_paused', 'WhatsApp has paused this template',
+      { requestId: 'req_send_1', code: null, retryable: false, externalId: 'm1' });
+  });
+
+  it('a 4xx: failed at once, with the code and the message, the answer kept on the run (MV69)', async () => {
     const r = repo([claimed()]);
     const { w } = worker(r, async () => { throw err(422, 'validation_failed'); });
     expect(await w.tick()).toMatchObject({ failed: 1 });
-    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'validation_failed', 'validation_failed!');
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'validation_failed', 'validation_failed!', { requestId: null, code: 'validation_failed', retryable: false, unclear: false });
     expect(r.scheduleRetry).not.toHaveBeenCalled();
   });
 
+  it('a 422 with details.reason: that reason, final, the server\'s own line naming the keys (MV68)', async () => {
+    const r = repo([claimed()]);
+    const refused = new IntegrationTransportError({
+      code: 'validation_failed', message: 'MagickVoice text', status: 422, requestId: 'req_9', retryable: true,
+      validationReason: 'missing_variables', variables: ['2', 'header.name'],
+    });
+    const { w } = worker(r, async () => { throw refused; });
+    expect(await w.tick()).toMatchObject({ failed: 1, retried: 0 });
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'missing_variables',
+      'The template needs values the rule does not give: 2, header.name', { requestId: 'req_9', code: 'validation_failed', retryable: false, unclear: false });
+  });
+
+  it('a 402 is tried again under the same key (MagickVoice does not store it), failed on the last try (MV76)', async () => {
+    const r = repo([claimed()]);
+    const { w } = worker(r, async () => { throw err(402, 'insufficient_credits'); });
+    expect(await w.tick()).toMatchObject({ retried: 1, failed: 0 });
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'insufficient_credits', expect.any(String),
+      { requestId: null, code: 'insufficient_credits', retryable: true, unclear: false });
+    const last = repo([claimed({ tries: ACTION_RUN_MAX_TRIES })]);
+    expect(await worker(last, async () => { throw err(402, 'insufficient_credits'); }).w.tick()).toMatchObject({ failed: 1 });
+    expect(last.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'insufficient_credits', expect.any(String), expect.anything());
+  });
+
+  it('every other stored 4xx is final: the key is spent and the payload is never changed under it (MV76)', () => {
+    for (const [status, code] of [[400, 'invalid_request'], [401, 'unauthenticated'], [403, 'permission_denied'], [403, 'capability_disabled'], [404, 'not_found'], [422, 'validation_failed']] as const) {
+      expect(classifySendError(err(status, code)).retryable, code).toBe(false);
+    }
+    expect(classifySendError(err(402, 'insufficient_credits'))).toMatchObject({ retryable: true, class: 'insufficient_credits' });
+  });
+
+  it('a run_automation run is skipped, never sent, whatever the gate (MV75)', async () => {
+    const auto = claimed({ action_kind: 'run_automation', payload: { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: {} } });
+    const r = repo([auto]);
+    const { w, transport, isEnabled, resolveApiKey } = worker(r, async () => ({ externalId: 'x' }), { enabled: false });
+    expect(await w.tick()).toMatchObject({ skipped: 1, cancelled: 0, sent: 0 });
+    expect(r.markSkipped).toHaveBeenCalledWith(auto.id, 1, 'automations_not_available', 'Automations are not available yet');
+    expect(transport.sendMessage).not.toHaveBeenCalled();
+    expect(isEnabled).not.toHaveBeenCalled();
+    expect(resolveApiKey).not.toHaveBeenCalled();
+  });
+
+  it('a stored payload that is not a whole WhatsApp message, or holds a blank value, is never sent (MV27)', async () => {
+    for (const payload of [
+      { kind: 'whatsapp_template', connectionId: 'c', to: '+919800000001', templateName: 't', language: 'en', variables: { '1': '  ' } },
+      { kind: 'whatsapp_template', connectionId: 'c', to: '', templateName: 't', language: 'en', variables: {} },
+      {},
+    ]) {
+      const r = repo([claimed({ payload })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick(), JSON.stringify(payload)).toMatchObject({ failed: 1 });
+      expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'rule_invalid', expect.any(String));
+      expect(transport.sendMessage).not.toHaveBeenCalled();
+    }
+  });
+
   it.each([
-    [err(500, 'internal_error'), 60_000],
-    [err(429, 'rate_limited', 300), 300_000],
-    [err(null, 'connection_error'), 60_000],
-    [err(null, 'timeout'), 60_000],
-  ])('%s on the first try: back to pending after the backoff', async (error, delay) => {
+    // MV81: a 5xx, no connection or a timeout leaves the send unclear (it may have landed); a 429 does not.
+    [err(500, 'internal_error'), 60_000, true],
+    [err(429, 'rate_limited', 300), 300_000, false],
+    [err(null, 'connection_error'), 60_000, true],
+    [err(null, 'timeout'), 60_000, true],
+  ])('%s on the first try: back to pending after the backoff', async (error, delay, unclear) => {
     const r = repo([claimed()]);
     const { w } = worker(r, async () => { throw error; });
     expect(await w.tick()).toMatchObject({ retried: 1 });
-    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + delay), error.code, error.message);
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + delay), error.code, error.message,
+      { requestId: null, code: error.code, retryable: true, unclear });
+  });
+
+  it('a send whose outcome was unclear is never made again under a replaced key (MV81)', async () => {
+    const run = claimed({ tries: 2, send_unclear: true, key_ref: 'link_1:1' });
+    const r = repo([run]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind: 'key', apiKey: 'new_key', keyRef: 'link_1:2' } });
+    expect(await w.tick()).toMatchObject({ failed: 1, sent: 0 });
+    expect(r.markFailed).toHaveBeenCalledWith(run.id, 2, 'key_rotated_after_unclear_send',
+      "The MagickVoice key was replaced while this message's send was unclear, so it was not sent again to avoid a duplicate");
+    expect(transport.sendMessage).not.toHaveBeenCalled();
+    expect(r.renewLease).not.toHaveBeenCalled();
+    // The same key: sent again under the same Idempotency-Key, which MagickVoice replays.
+    const same = repo([claimed({ tries: 2, send_unclear: true, key_ref: 'link_1:1' })]);
+    expect(await worker(same, async () => ({ externalId: 'x' })).w.tick()).toMatchObject({ sent: 1 });
+    // A definite previous answer under the old key: the new key may send (nothing was sent before).
+    const definite = repo([claimed({ tries: 2, send_unclear: false, key_ref: 'link_1:1' })]);
+    expect(await worker(definite, async () => ({ externalId: 'x' }), { key: { kind: 'key', apiKey: 'new_key', keyRef: 'link_1:2' } }).w.tick()).toMatchObject({ sent: 1 });
+    expect(definite.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:2');
+  });
+
+  it('which failures leave a send unclear (MV81)', () => {
+    expect(sendMayHaveLanded(err(null, 'timeout'))).toBe(true);
+    expect(sendMayHaveLanded(err(null, 'connection_error'))).toBe(true);
+    expect(sendMayHaveLanded(err(503, 'service_unavailable'))).toBe(true);
+    expect(sendMayHaveLanded(err(409, 'conflict'))).toBe(true);
+    expect(sendMayHaveLanded(err(200, 'unexpected_response'))).toBe(true);
+    for (const [status, code] of [[402, 'insufficient_credits'], [429, 'rate_limited'], [422, 'validation_failed'], [404, 'not_found'], [409, 'idempotency_key_reused'], [401, 'unauthenticated']] as const) {
+      expect(sendMayHaveLanded(err(status, code)), code).toBe(false);
+    }
   });
 
   it('a retryable failure on the last try: failed, keeping its code', async () => {
     const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES })]);
     const { w } = worker(r, async () => { throw err(503, 'service_unavailable'); });
     expect(await w.tick()).toMatchObject({ failed: 1 });
-    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'service_unavailable', 'service_unavailable!');
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'service_unavailable', 'service_unavailable!', expect.objectContaining({ code: 'service_unavailable' }));
   });
 
   it('claimed again past the last try (its sender died mid-send): failed without a send', async () => {
     const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES + 1, reason: 'timeout' })]);
     const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
     expect(await w.tick()).toMatchObject({ failed: 1 });
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES + 1, 'timeout', expect.stringContaining('claimed again'));
   });
 
@@ -324,7 +461,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     const { w, transport, resolveApiKey, isEnabled } = worker(r, async () => ({ externalId: 'x' }), { enabled: false });
     expect(await w.tick()).toMatchObject({ cancelled: 2 });
     expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automations_disabled', expect.any(String));
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
     expect(resolveApiKey).not.toHaveBeenCalled();
     // Asked once per tenant in a pass.
     expect(isEnabled).toHaveBeenCalledTimes(1);
@@ -337,7 +474,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     isEnabled.mockImplementation(async (_tenantId: string, accountId: string) => accountId !== 'acct-off');
     expect(await w.tick()).toMatchObject({ sent: 1, cancelled: 1 });
     expect(isEnabled).toHaveBeenCalledWith(off.tenant_id, 'acct-off');
-    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(transport.sendMessage).toHaveBeenCalledTimes(1);
     expect(r.markCancelled).toHaveBeenCalledWith(off.id, 1, 'automations_disabled', expect.any(String));
   });
 
@@ -347,7 +484,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(await w.tick()).toMatchObject({ failed: 1 });
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'integration_not_linked', 'this account is not connected to MagickVoice');
     expect(r.scheduleRetry).not.toHaveBeenCalled();
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -359,7 +496,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(await w.tick()).toMatchObject({ retried: 1, failed: 0 });
     expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), reason, expect.stringContaining(words));
     expect(r.markFailed).not.toHaveBeenCalled();
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -370,7 +507,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind } });
     expect(await w.tick()).toMatchObject({ failed: 1, retried: 0 });
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, reason, expect.any(String));
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it('a run retried while its link is failed sends once the link is connected again (MV41)', async () => {
@@ -378,19 +515,19 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     const { w, transport, resolveApiKey } = worker(r, async () => ({ externalId: 'run_mv_9' }));
     resolveApiKey.mockResolvedValueOnce({ kind: 'link_failed' });
     expect(await w.tick()).toMatchObject({ retried: 1 });
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
     // The admin fixes MagickVoice and re-checks the link: the next claim (try 2) sends.
     r.claimDue.mockResolvedValueOnce([claimed({ tries: 2 })]);
     expect(await w.tick()).toMatchObject({ sent: 1 });
-    expect(transport.send).toHaveBeenCalledWith('mv_key', expect.objectContaining({ idempotencyKey: 'run_11111111-1111-4111-8111-111111111111' }));
-    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 2, 'run_mv_9');
+    expect(transport.sendMessage).toHaveBeenCalledWith('mv_key', expect.objectContaining({ idempotencyKey: 'run_11111111-1111-4111-8111-111111111111' }));
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 2, 'run_mv_9', expect.objectContaining({ status: 'sent' }));
   });
 
   it('a worker given more tries than six keeps trying past the sixth (its maxTries, not the default)', async () => {
     const r = repo([claimed({ tries: 6 })]);
     const { w } = worker(r, async () => { throw err(503, 'service_unavailable'); }, { maxTries: 8 });
     expect(await w.tick()).toMatchObject({ retried: 1, failed: 0 });
-    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 6, new Date(1_000_000 + 1_800_000), 'service_unavailable', 'service_unavailable!');
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 6, new Date(1_000_000 + 1_800_000), 'service_unavailable', 'service_unavailable!', expect.anything());
 
     const last = repo([claimed({ tries: 8 })]);
     const { w: w2 } = worker(last, async () => { throw err(503, 'service_unavailable'); }, { maxTries: 8 });
@@ -405,7 +542,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     const r = repo([claimed()]);
     const { w } = worker(r, async () => { throw err(409, 'conflict'); });
     expect(await w.tick()).toMatchObject({ retried: 1 });
-    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'conflict', 'conflict!');
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'conflict', 'conflict!', expect.anything());
   });
 
   it('renews the lease right before the send; a run claimed again meanwhile is not sent (MV36)', async () => {
@@ -415,24 +552,24 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     const { w } = worker(r, async () => { order.push('send'); return { externalId: 'x' }; });
     await w.tick();
     expect(order).toEqual(['renew', 'send']);
-    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2);
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:1');
 
     const lost = repo([claimed()]);
     lost.renewLease.mockResolvedValue(false);
     const { w: w2, transport } = worker(lost, async () => ({ externalId: 'x' }));
     expect(await w2.tick()).toMatchObject({ fenced: 1, sent: 0 });
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it('a send past its deadline is a timeout, tried again; the pass does not hang on it', async () => {
     const r = repo([claimed()]);
-    const transport = { me: vi.fn(), send: vi.fn(() => new Promise<never>(() => {})) };
+    const transport = port(() => new Promise<never>(() => {}));
     const w = new ActionRunWorker(
       { safety: CLEAR, transport, resolveApiKey: async () => KEY, isEnabled: async () => true, repo: r, random: () => 0.5, now: () => 1_000_000 },
       { sendTimeoutMs: 20 },
     );
     expect(await w.tick()).toMatchObject({ retried: 1 });
-    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'timeout', expect.stringContaining('20 ms'));
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'timeout', expect.stringContaining('20 ms'), expect.anything());
   });
 
   it.each([
@@ -440,13 +577,13 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     ['the key', { resolveApiKey: async () => { throw new Error('vault down'); } }],
   ])('%s throwing puts the run back after the backoff, class internal, fenced (MV36)', async (_label, over) => {
     const r = repo([claimed()]);
-    const transport = { me: vi.fn(), send: vi.fn() };
+    const transport = port();
     const w = new ActionRunWorker({
       safety: CLEAR, transport, resolveApiKey: async () => KEY, isEnabled: async () => true, repo: r, random: () => 0.5, now: () => 1_000_000, ...over,
     });
     expect(await w.tick()).toMatchObject({ retried: 1 });
     expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'internal_error', expect.any(String));
-    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
   it('markSent throwing after a send puts the run back (the next try sends under the same key)', async () => {
@@ -468,7 +605,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
   it('a gate that failed is asked again for the tenant\'s next run, not answered from the cache', async () => {
     const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
     const isEnabled = vi.fn().mockRejectedValueOnce(new Error('flags down')).mockResolvedValue(true);
-    const transport = { me: vi.fn(), send: vi.fn(async () => ({ externalId: 'x' })) };
+    const transport = port();
     const w = new ActionRunWorker({ safety: CLEAR, transport, resolveApiKey: async () => KEY, isEnabled, repo: r });
     expect(await w.tick()).toMatchObject({ retried: 1, sent: 1 });
     expect(isEnabled).toHaveBeenCalledTimes(2);
@@ -476,13 +613,13 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
 
   it('stop() waits at most its bound for a pass in flight', async () => {
     const r = repo([claimed()]);
-    const transport = { me: vi.fn(), send: vi.fn(() => new Promise<never>(() => {})) };
+    const transport = port(() => new Promise<never>(() => {}));
     const w = new ActionRunWorker(
       { safety: CLEAR, transport, resolveApiKey: async () => KEY, isEnabled: async () => true, repo: r },
       { sendTimeoutMs: 60_000, stopWaitMs: 30 },
     );
     void w.tick();
-    await vi.waitFor(() => expect(transport.send).toHaveBeenCalled());
+    await vi.waitFor(() => expect(transport.sendMessage).toHaveBeenCalled());
     const started = Date.now();
     await w.stop();
     expect(Date.now() - started).toBeLessThan(2_000);
@@ -526,7 +663,7 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
     const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
     const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
     await expect(w.tick()).resolves.toEqual({ claimed: 2, sent: 2, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 });
-    expect(transport.send).toHaveBeenCalledTimes(2);
+    expect(transport.sendMessage).toHaveBeenCalledTimes(2);
     expect(r.markSent).toHaveBeenCalledTimes(2);
   });
 
@@ -535,10 +672,10 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
     const r = repo([claimed()]);
     const { w, transport } = worker(r, async () => ({ externalId: 'run_mv_1' }));
     expect(await w.tick()).toMatchObject({ sent: 1, retried: 0, failed: 0 });
-    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'run_mv_1');
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'run_mv_1', expect.anything());
     expect(r.scheduleRetry).not.toHaveBeenCalled();
     expect(r.markFailed).not.toHaveBeenCalled();
-    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(transport.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it('the sent metric counts only a run whose markSent landed', async () => {
@@ -546,7 +683,7 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
     r.markSent.mockResolvedValueOnce(false);
     const { w } = worker(r, async () => ({ externalId: 'x' }));
     expect(await w.tick()).toMatchObject({ sent: 1, fenced: 1 });
-    expect(metrics.sent).toEqual(['run_automation']);
+    expect(metrics.sent).toEqual(['whatsapp_template']);
   });
 
   it.each([
@@ -559,6 +696,7 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
     await expect(w.tick()).resolves.toMatchObject(outcome);
     // The send's own failure is written, not an internal retry over it.
     expect(r.scheduleRetry).not.toHaveBeenCalledWith(expect.any(String), expect.any(Number), expect.any(Date), 'internal_error', expect.anything());
+    expect(r.scheduleRetry).not.toHaveBeenCalledWith(expect.any(String), expect.any(Number), expect.any(Date), 'internal_error', expect.anything(), expect.anything());
   });
 
   it('a cancelled metric that throws still cancels the run', async () => {
@@ -578,7 +716,7 @@ describe('startAutomationWorker (bootstrap)', () => {
 
   it('with them it runs a pass now and stops cleanly', async () => {
     const r = repo([]);
-    const stop = startAutomationWorker({ safety: CLEAR, transport: { me: vi.fn(), send: vi.fn() }, resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
+    const stop = startAutomationWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
     await vi.waitFor(() => expect(r.claimDue).toHaveBeenCalled());
     await stop();
   });

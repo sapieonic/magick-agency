@@ -16,6 +16,7 @@ import { AWAY_RING_RECONCILE_MS } from '../agency/away-ring.js';
 import { IdleSessionSweep } from '../agency/idle-session-sweep.js';
 import { onMembershipChanged } from '../rbac/membership-changed.js';
 import { ActionRunWorker, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
+import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-check.js';
 
 /**
  * The agency background work, and the agency runtime's process-wide singleton.
@@ -45,9 +46,9 @@ import { ActionRunWorker, type ActionRunWorkerDeps } from '../agency/integration
  * stop runs it beside the rollup job's and the runtime's (idempotent: the same promise). Both report loops start whatever the `agency_reports_enabled` flag says: the flag
  * gates requests.
  *
- * Also the automation rules' outbox worker (`agency/integrations/action-run-worker.ts`, MV36),
- * started once its injections are configured ({@link configureAutomationWorker}) and stopped with
- * the sweeps.
+ * Also the automation rules' outbox worker (`agency/integrations/action-run-worker.ts`, MV36) and
+ * its messages' status check (`action-run-status-check.ts`, MV74), started once their injections
+ * are configured ({@link configureAutomationWorker}) and stopped with the sweeps.
  */
 
 let runtime: AgencyRuntime | null = null;
@@ -69,8 +70,8 @@ export function configureAgencyRuntime(options: AgencyRuntimeOptions): void {
  * `index.ts` sets them from `defaultAutomationWorkerDeps()` (`agency/integrations/index.ts`) before
  * `startAgency` runs, on the process that runs `startAgency` only (the primary, or the one process):
  * the configured transport, the link table's unsealed key for the run's tenant and account, and the
- * `agency_automations_enabled` flag for that tenant and account. Phase 1 enqueues no run (phase 2
- * adds the save-site hooks), so the worker finds nothing to send.
+ * `agency_automations_enabled` flag for that tenant and account. The outcome-save hooks enqueue the
+ * runs (MV42–MV48); the worker sends them and the status check follows what MagickVoice accepted.
  */
 let automationWorkerDeps: ActionRunWorkerDeps | null = null;
 
@@ -91,7 +92,13 @@ export function startAutomationWorker(deps: ActionRunWorkerDeps | null): () => P
   const worker = new ActionRunWorker(deps);
   void worker.tick();
   worker.start();
-  return () => worker.stop();
+  // MV74: the messages' status check, beside the worker with its injections (the port, the key, the
+  // gate), so in the primary only. Its first pass waits for its interval: nothing it reads is urgent.
+  const statusCheck = new ActionRunStatusCheck({ transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled });
+  statusCheck.start();
+  return async () => {
+    await Promise.all([worker.stop(), statusCheck.stop()]);
+  };
 }
 
 /** The stop {@link startAgency} returned while it has not yet run; null otherwise. */

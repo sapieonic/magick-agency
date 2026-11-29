@@ -11,7 +11,8 @@
  *                 │                     │ ──markSkipped──► skipped (a safety check said never, MV49)
  *   insert ──► skipped (a variable had no value, or a safety check said never; never claimed)
  *   pending ──cancelWaitingForCampaign──► cancelled (the campaign stopped, MV48)
- *   `delivered` and `read` are phase 3's (MagickVoice's delivery events), never written here.
+ *   sent ──claimStatusChecks / recordStatusCheck──► delivered ──► read ; sent ──► failed
+ *        (the status check, MV70–MV75: MagickVoice's word for the message, forward only)
  *
  * ── The claim and its fence ─────────────────────────────────────────────────
  * {@link ActionRunRepository.claimDue} picks with `WITH picked AS MATERIALIZED (SELECT … FOR UPDATE
@@ -72,6 +73,19 @@ export interface ActionRunRecord {
   finished_at: Date | null;
   created_at: Date;
   updated_at: Date;
+  /** The send's last answer (0083, MV69). */
+  request_id: string | null;
+  error_code: string | null;
+  retryable: boolean | null;
+  /** MagickVoice's status for the message and the status check's schedule (MV70–MV74). */
+  external_status: string | null;
+  delivered_at: Date | null;
+  read_at: Date | null;
+  next_check_at: Date | null;
+  checks: number;
+  /** The key the last send went under, `<link id>:<key version>`, and whether its outcome is unclear (MV81). */
+  key_ref: string | null;
+  send_unclear: boolean;
 }
 
 /**
@@ -81,11 +95,65 @@ export interface ActionRunRecord {
 export type ClaimedActionRun = Pick<
   ActionRunRecord,
   'id' | 'tenant_id' | 'account_id' | 'action_kind' | 'payload' | 'status' | 'reason' | 'tries' | 'idempotency_key'
+  | 'key_ref' | 'send_unclear'
 > & { due_lag_seconds: number };
+
+/** What one try's answer from MagickVoice leaves on a run (0083, MV69): kept so support can name it. */
+export interface ActionRunTransportAnswer {
+  requestId: string | null;
+  /** The transport's code of the failure (`validation_failed`, `timeout`, ...). */
+  code: string | null;
+  retryable: boolean | null;
+  /**
+   * Whether MagickVoice may have sent the message all the same (MV81): a timeout, no connection, a
+   * 5xx, a 409 `conflict`. Absent: false, a definite answer. Kept as `send_unclear`.
+   */
+  unclear?: boolean;
+  /** MagickVoice's id for a message it accepted and then failed (MV71): kept as `external_id`. */
+  externalId?: string | null;
+}
+
+/** A send MagickVoice accepted (MV70): the run's status for the message's, and when to look at it next. */
+export interface ActionRunAccepted {
+  requestId: string | null;
+  /** MagickVoice's status for the message (one of v1's five), else null. */
+  externalStatus: string | null;
+  status: 'sent' | 'delivered' | 'read';
+  /** When the status check first reads it; null: not followed (read already). */
+  nextCheckAt: Date | null;
+  deliveredAt: Date | null;
+  readAt: Date | null;
+}
+
+/** A run the status check claimed (MV74): what it reads to ask MagickVoice and to fence its write. */
+export interface ClaimedStatusCheck {
+  id: string;
+  tenant_id: string;
+  account_id: string;
+  external_id: string;
+  status: 'sent' | 'delivered';
+  sent_at: Date;
+  /** The status reads made, this one included: the fence. */
+  checks: number;
+}
+
+/** What one status check writes (MV72, MV73): never a move backwards (the SQL holds it too). */
+export interface ActionRunStatusMove {
+  status: 'sent' | 'delivered' | 'read' | 'failed';
+  externalStatus: string | null;
+  reason: string | null;
+  detail: string | null;
+  deliveredAt: Date | null;
+  readAt: Date | null;
+  /** Null: the checks stop (a final status, or the ceiling). */
+  nextCheckAt: Date | null;
+  /** The answer's request id, when MagickVoice was asked. */
+  requestId: string | null;
+}
 
 /** {@link ClaimedActionRun}'s columns, from alias `r`. */
 const CLAIMED_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id,
-  r.action_kind, r.payload, r.status, r.reason, r.tries, r.idempotency_key`;
+  r.action_kind, r.payload, r.status, r.reason, r.tries, r.idempotency_key, r.key_ref, r.send_unclear`;
 
 /** What an enqueue inserts: a run to send (`pending`) or one never sendable (`skipped`). */
 export interface ActionRunInsert {
@@ -133,7 +201,56 @@ export const ACTION_RUN_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant
   r.campaign_id::text AS campaign_id, r.rule_id, r.rule, r.trigger, r.call_type, r.action_kind,
   r.attempt_id::text AS attempt_id, r.transition_at, r.payload, r.status, r.reason, r.detail, r.tries,
   r.next_attempt_at, r.claimed_at, r.external_id, r.idempotency_key, r.sent_at, r.finished_at, r.created_at,
-  r.updated_at`;
+  r.updated_at, r.request_id, r.error_code, r.retryable, r.external_status, r.delivered_at, r.read_at, r.next_check_at,
+  r.checks, r.key_ref, r.send_unclear`;
+
+/**
+ * The status check's claim (MV74, MV82). `$1` the batch, `$2` at most this many runs of one linked
+ * account (tenant and account) in a pass, its own pace, `$3` the lease in milliseconds.
+ *
+ * Per account over ALL its due runs, never inside a global window: `accounts` walks the distinct
+ * accounts with followed runs by a loose index scan of `idx_agency_action_runs_check_due`
+ * (tenant_id, account_id, next_check_at, id) — one index probe per account, whatever each holds —
+ * and `picked` takes each account's `$2` oldest due runs from the same index (a LATERAL range read
+ * per account, `FOR UPDATE SKIP LOCKED`), then the batch's `$1` oldest of those. So one account's
+ * backlog, however large, costs `$2` rows and never hides another account's due run.
+ *
+ * The claim moves `next_check_at` on by the lease (a check whose process died is picked again once
+ * it lapses) and bumps `checks`, which fences the check's write.
+ */
+export const ACTION_RUN_STATUS_CLAIM_SQL = `
+  WITH RECURSIVE accounts AS (
+    (SELECT r.tenant_id, r.account_id FROM agency_action_runs r
+      WHERE r.next_check_at IS NOT NULL AND r.status IN ('sent', 'delivered')
+      ORDER BY r.tenant_id, r.account_id
+      LIMIT 1)
+    UNION ALL
+    SELECT n.tenant_id, n.account_id FROM accounts a
+     CROSS JOIN LATERAL (
+       SELECT r.tenant_id, r.account_id FROM agency_action_runs r
+        WHERE r.next_check_at IS NOT NULL AND r.status IN ('sent', 'delivered')
+          AND (r.tenant_id, r.account_id) > (a.tenant_id, a.account_id)
+        ORDER BY r.tenant_id, r.account_id
+        LIMIT 1) n
+  ), per_account AS MATERIALIZED (
+    SELECT p.id, p.next_check_at FROM accounts a
+     CROSS JOIN LATERAL (
+       SELECT r.id, r.next_check_at FROM agency_action_runs r
+        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id
+          AND r.next_check_at IS NOT NULL AND r.status IN ('sent', 'delivered') AND r.next_check_at <= now()
+        ORDER BY r.next_check_at, r.id
+        LIMIT $2::int
+        FOR UPDATE OF r SKIP LOCKED) p
+  ), picked AS MATERIALIZED (
+    SELECT id FROM per_account ORDER BY next_check_at, id LIMIT $1::int
+  )
+  UPDATE agency_action_runs r
+     SET next_check_at = now() + make_interval(secs => $3::double precision / 1000),
+         checks = LEAST(r.checks + 1, 1000), updated_at = now()
+    FROM picked
+   WHERE r.id = picked.id
+  RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.status,
+            r.sent_at, r.checks`;
 
 /**
  * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace (sends per
@@ -173,6 +290,24 @@ export const ACTION_RUN_CLAIM_SQL = `
 /** The fence every write after a claim carries: the run is still `sending` under the claimed `tries`. */
 const FENCE = `id = $1::uuid AND status = 'sending' AND tries = $2::smallint`;
 
+/**
+ * The send's answer columns (0083, MV69, MV81), parameters `$6`–`$11` of a fenced write: `$6` whether
+ * an answer was given (else the columns keep what they hold), then its request id, code,
+ * `retryable`, whether the send's outcome is still unclear (`send_unclear`), and MagickVoice's id for
+ * a message it accepted and then failed (`external_id`, kept when absent).
+ */
+const ANSWER_SET = `request_id = CASE WHEN $6::boolean THEN $7 ELSE request_id END,
+              error_code = CASE WHEN $6::boolean THEN $8 ELSE error_code END,
+              retryable = CASE WHEN $6::boolean THEN $9::boolean ELSE retryable END,
+              send_unclear = CASE WHEN $6::boolean THEN $10::boolean ELSE send_unclear END,
+              external_id = COALESCE($11, external_id)`;
+
+function answerParams(answer: ActionRunTransportAnswer | undefined): unknown[] {
+  return answer
+    ? [true, clip(answer.requestId, 128), clip(answer.code, 64), answer.retryable, answer.unclear === true, clip(answer.externalId, 128)]
+    : [false, null, null, null, null, null];
+}
+
 /** What the enqueue reads of one attempt, its contact, its campaign and its agent. */
 export interface ActionRunAttemptFacts {
   attempt_id: string;
@@ -190,6 +325,13 @@ export interface ActionRunAttemptFacts {
   phone_e164: string;
   context: Record<string, unknown> | null;
   agent_name: string | null;
+  /** The variable catalogue's call facts (MV64): the outcome's notes, call-back and promise, and the call's end. */
+  notes: string | null;
+  callback_at: Date | null;
+  ended_at: Date | null;
+  /** `YYYY-MM-DD` and a decimal string, as the columns' text. */
+  promise_date: string | null;
+  promise_amount: string | null;
   /** The safety checks' inputs (MV49): the contact, its zone, the campaign's status, catalogue and calling window. */
   contact_id: string;
   contact_timezone: string | null;
@@ -266,6 +408,7 @@ export class ActionRunRepository {
       `SELECT a.id::text AS attempt_id, a.tenant_id::text AS tenant_id, a.account_id::text AS account_id,
               a.campaign_id::text AS campaign_id, k.name AS campaign_name, k.automation_rules,
               a.state, a.outcome, a.disposition_code, a.auto_disposition_code, a.attempt_number,
+              a.notes, a.callback_at, a.ended_at, a.promise_date::text AS promise_date, a.promise_amount::text AS promise_amount,
               COALESCE(a.talk_seconds,
                        GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at))))::int,
                        0) AS talk_seconds,
@@ -339,41 +482,81 @@ export class ActionRunRepository {
     return rows;
   }
 
-  /** Renew the claim's lease right before a send (MV36). False when fenced. */
-  async renewLease(id: string, tries: number): Promise<boolean> {
+  /**
+   * Renew the claim's lease right before a send (MV36), and record the key it goes under (MV81):
+   * `key_ref`, and `send_unclear` set until MagickVoice's answer clears it. False when fenced.
+   */
+  async renewLease(id: string, tries: number, keyRef: string): Promise<boolean> {
     const { rowCount } = await getPool().query(
-      `UPDATE agency_action_runs SET claimed_at = now(), updated_at = now() WHERE ${FENCE}`,
-      [id, tries],
+      `UPDATE agency_action_runs SET claimed_at = now(), key_ref = $3, send_unclear = true, updated_at = now() WHERE ${FENCE}`,
+      [id, tries, keyRef.slice(0, 80)],
     );
     return (rowCount ?? 0) > 0;
   }
 
-  /** MagickVoice accepted it. False when the claim was lost (fenced). */
-  async markSent(id: string, tries: number, externalId: string): Promise<boolean> {
-    const { rowCount } = await getPool().query(
-      `UPDATE agency_action_runs
-          SET status = 'sent', external_id = $3, reason = NULL, detail = NULL,
-              sent_at = now(), finished_at = now(), updated_at = now()
-        WHERE ${FENCE}`,
-      [id, tries, externalId.slice(0, 128)],
-    );
-    return (rowCount ?? 0) > 0;
-  }
-
-  /** A retryable failure: back to `pending`, due at `nextAttemptAt`. False when fenced. */
-  async scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null): Promise<boolean> {
+  /**
+   * MagickVoice accepted it (MV70): `sent` (or the message's `delivered` / `read`), its id, the
+   * answer's request id, MagickVoice's status for it and when the status check first reads it; the
+   * last failure's code cleared. Without `accepted`: `sent`, not followed. False when fenced.
+   */
+  async markSent(id: string, tries: number, externalId: string, accepted?: ActionRunAccepted): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
-          SET status = 'pending', next_attempt_at = $3::timestamptz, reason = $4, detail = $5, updated_at = now()
+          SET status = $4, external_id = $3, reason = NULL, detail = NULL, error_code = NULL, retryable = NULL, send_unclear = false,
+              request_id = $5, external_status = $6, next_check_at = $7::timestamptz, delivered_at = $8::timestamptz,
+              read_at = $9::timestamptz, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
         WHERE ${FENCE}`,
-      [id, tries, nextAttemptAt, clip(reason, 64), clip(detail, 500)],
+      [id, tries, externalId.slice(0, 128), accepted?.status ?? 'sent', clip(accepted?.requestId, 128),
+        accepted?.externalStatus ?? null, accepted?.nextCheckAt ?? null, accepted?.deliveredAt ?? null, accepted?.readAt ?? null],
     );
     return (rowCount ?? 0) > 0;
   }
 
-  /** Failed for good. False when fenced. */
-  async markFailed(id: string, tries: number, reason: string, detail: string | null): Promise<boolean> {
-    return this.finish(id, tries, 'failed', reason, detail);
+  /**
+   * A retryable failure: back to `pending`, due at `nextAttemptAt`. With `answer`, MagickVoice's
+   * request id, the transport's code and `retryable` are kept on the run (MV69). False when fenced.
+   */
+  async scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = 'pending', next_attempt_at = $3::timestamptz, reason = $4, detail = $5,
+              ${ANSWER_SET}, updated_at = now()
+        WHERE ${FENCE}`,
+      [id, tries, nextAttemptAt, clip(reason, 64), clip(detail, 500), ...answerParams(answer)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /** Failed for good; with `answer`, MagickVoice's request id, code and `retryable` kept (MV69). False when fenced. */
+  async markFailed(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean> {
+    return this.finish(id, tries, 'failed', reason, detail, answer);
+  }
+
+  /** The status check's claim ({@link ACTION_RUN_STATUS_CLAIM_SQL}, MV74). */
+  async claimStatusChecks(limit: number, perAccount: number, leaseMs: number): Promise<ClaimedStatusCheck[]> {
+    const { rows } = await getPool().query<ClaimedStatusCheck>(ACTION_RUN_STATUS_CLAIM_SQL, [limit, perAccount, leaseMs]);
+    return rows;
+  }
+
+  /**
+   * One status check's write (MV72–MV74), fenced on its claim's `checks` and on the run still being
+   * followed, and never backwards in SQL as well as in the caller: the status may stay, or go
+   * `sent → delivered`, `→ read`, or `sent → failed` (a failure sets `finished_at`). A delivered or
+   * read time is kept once known. False when fenced or refused.
+   */
+  async recordStatusCheck(id: string, checks: number, move: ActionRunStatusMove): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = $3, external_status = COALESCE($4, external_status), reason = $5, detail = $6,
+              delivered_at = COALESCE(delivered_at, $7::timestamptz), read_at = COALESCE(read_at, $8::timestamptz),
+              next_check_at = $9::timestamptz, request_id = COALESCE($10, request_id),
+              finished_at = CASE WHEN $3 = 'failed' THEN now() ELSE finished_at END, updated_at = now()
+        WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status IN ('sent', 'delivered')
+          AND ($3 = status OR $3 = 'read' OR ($3 = 'delivered' AND status = 'sent') OR ($3 = 'failed' AND status = 'sent'))`,
+      [id, checks, move.status, move.externalStatus, clip(move.reason, 64), clip(move.detail, 500), move.deliveredAt,
+        move.readAt, move.nextCheckAt, clip(move.requestId, 128)],
+    );
+    return (rowCount ?? 0) > 0;
   }
 
   /** Dropped before a send. False when fenced. */
@@ -495,12 +678,15 @@ export class ActionRunRepository {
     return rows[0] ?? null;
   }
 
-  private async finish(id: string, tries: number, status: 'failed' | 'cancelled' | 'skipped', reason: string, detail: string | null): Promise<boolean> {
+  private async finish(
+    id: string, tries: number, status: 'failed' | 'cancelled' | 'skipped', reason: string, detail: string | null, answer?: ActionRunTransportAnswer,
+  ): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
-          SET status = $3, reason = $4, detail = $5, finished_at = now(), updated_at = now()
+          SET status = $3, reason = $4, detail = $5, finished_at = now(), ${ANSWER_SET},
+              updated_at = now()
         WHERE ${FENCE}`,
-      [id, tries, status, clip(reason, 64), clip(detail, 500)],
+      [id, tries, status, clip(reason, 64), clip(detail, 500), ...answerParams(answer)],
     );
     return (rowCount ?? 0) > 0;
   }

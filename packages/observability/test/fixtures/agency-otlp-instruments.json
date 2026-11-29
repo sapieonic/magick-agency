@@ -75,6 +75,14 @@
     ]
   },
   {
+    "name": "agency_action_run_status_checks_total",
+    "kind": "Counter",
+    "description": "Status checks of automation messages MagickVoice accepted, by result (moved, unchanged, held, error, stopped)",
+    "attributes": [
+      "result"
+    ]
+  },
+  {
     "name": "agency_action_runs_cancelled_total",
     "kind": "Counter",
     "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off, or the campaign stopped)",
@@ -139,6 +147,14 @@
     "attributes": [
       "stage",
       "reason"
+    ]
+  },
+  {
+    "name": "agency_action_runs_status_moved_total",
+    "kind": "Counter",
+    "description": "Automation runs a status check moved forward, by the status reached (delivered, read, failed)",
+    "attributes": [
+      "status"
     ]
   },
   {

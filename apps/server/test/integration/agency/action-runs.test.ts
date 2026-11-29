@@ -24,7 +24,7 @@ const { agencyIntegrationLinkRepository } = await import('../../../src/db/reposi
 const { CredentialSealer, EnvKeyringWrapper } = await import('../../../src/telephony/credentials/credential-sealer.js');
 const { randomBytes } = await import('node:crypto');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
-type IntegrationSendRequest = import('../../../src/agency/integrations/integration-transport.js').IntegrationSendRequest;
+type IntegrationSendMessageRequest = import('../../../src/agency/integrations/integration-transport.js').IntegrationSendMessageRequest;
 type IntegrationTransport = import('../../../src/agency/integrations/integration-transport.js').IntegrationTransport;
 
 /**
@@ -109,6 +109,35 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
       },
     });
     expect(run.idempotency_key).toBe(`run_${run.id}`);
+  });
+
+  it('the catalogue\'s facts read from the call and written in the house style, in the contact\'s zone (MV64)', async () => {
+    const v = (fact: string) => ({ source: 'fact' as const, fact: fact as 'notes' });
+    const w = await world([rule({
+      action: {
+        kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en',
+        variables: {
+          '1': v('disposition_label'), '2': v('notes'), '3': v('callback_at'), '4': v('promise_date'),
+          '5': v('promise_amount'), '6': v('ended_at'), 'header.name': { source: 'contact_field', field: 'name' },
+        },
+      },
+    })], {
+      notes: '  After salary  ', callback_at: '2026-11-20T09:30:00Z', promise_date: '2026-11-25', promise_amount: '125000.00',
+      ended_at: '2026-11-19T12:05:00Z',
+    });
+    await q(`UPDATE agency_contacts SET timezone = 'Asia/Kolkata'`);
+    expect(await enqueueRunsForAttempt(w.attemptId)).toMatchObject({ pending: 1 });
+    expect((await runs())[0]!.payload.variables).toEqual({
+      '1': 'Will pay', '2': 'After salary', '3': '20 Nov, 3:00 PM', '4': '25 Nov', '5': '1,25,000', '6': '19 Nov, 5:35 PM', 'header.name': 'Ravi',
+    });
+  });
+
+  it('a catalogue fact the call does not carry skips the run, never sent blank (MV27, MV64)', async () => {
+    const w = await world([rule({
+      action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: { '1': { source: 'fact', fact: 'promise_amount' } } },
+    })]);
+    expect(await enqueueRunsForAttempt(w.attemptId)).toEqual({ pending: 0, skipped: 1, duplicates: 0 });
+    expect((await runs())[0]).toMatchObject({ status: 'skipped', reason: 'variable_unavailable', payload: {} });
   });
 
   it('a rule whose conditions fail writes nothing; a firing rule that cannot be rendered is written skipped', async () => {
@@ -267,8 +296,9 @@ describe('the claim (MV36)', () => {
     const [id] = await pendingRuns(1);
     const [claimed] = await actionRunRepository.claimDue(1, 60_000);
     await q(`UPDATE agency_action_runs SET claimed_at = now() - interval '50 seconds' WHERE id = $1`, [id]);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1)).toBe(false);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries)).toBe(true);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1, 'link_1:1')).toBe(false);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries, 'link_1:1')).toBe(true);
+    expect(await actionRunRepository.findById(id!)).toMatchObject({ key_ref: 'link_1:1', send_unclear: true });
     // Renewed: no longer past a 60 s lease.
     await q(`UPDATE agency_action_runs SET claimed_at = claimed_at - interval '30 seconds' WHERE id = $1`, [id]);
     expect(await actionRunRepository.claimDue(1, 60_000)).toEqual([]);
@@ -295,16 +325,25 @@ describe('the claim (MV36)', () => {
 
 describe('the worker end to end (MV36–MV41)', () => {
   function transport(answers: Array<() => Promise<{ externalId: string }>>) {
-    const sent: Array<{ apiKey: string; request: IntegrationSendRequest }> = [];
-    const t: IntegrationTransport = {
-      me: vi.fn(),
-      send: vi.fn(async (apiKey: string, request: IntegrationSendRequest) => {
+    const sent: Array<{ apiKey: string; request: IntegrationSendMessageRequest }> = [];
+    const fake = new FakeIntegrationTransport();
+    const t: IntegrationTransport = Object.assign(Object.create(fake) as InstanceType<typeof FakeIntegrationTransport>, {
+      sendMessage: vi.fn(async (apiKey: string, request: IntegrationSendMessageRequest) => {
         sent.push({ apiKey, request });
         const next = answers.shift();
         if (!next) throw new Error('no more answers');
-        return next();
+        const { externalId } = await next();
+        const at = new Date().toISOString();
+        return {
+          data: {
+            id: externalId, connection_id: request.connectionId, channel: 'whatsapp', to: request.to, type: 'template',
+            template: { name: request.template.name, language: request.template.language }, status: 'queued', failure: null,
+            created_at: at, updated_at: at, sent_at: null, delivered_at: null, read_at: null, failed_at: null,
+          },
+          requestId: `req_${externalId}`, replayed: false,
+        };
       }),
-    };
+    });
     return { t, sent };
   }
   const fail = (status: number | null, code: 'internal_error' | 'validation_failed' | 'rate_limited' | 'connection_error', retryAfterSeconds?: number) => async () => {
@@ -320,7 +359,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([fail(503, 'internal_error'), ok('msg_42')]);
-    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }), isEnabled: async () => true, random: () => 0.5 });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, random: () => 0.5 });
 
     const before = Date.now();
     expect(await worker.tick()).toMatchObject({ claimed: 1, retried: 1 });
@@ -337,13 +376,15 @@ describe('the worker end to end (MV36–MV41)', () => {
     expect(await actionRunRepository.findById(run.id)).toMatchObject({ status: 'sent', external_id: 'msg_42', tries: 2, reason: null });
     expect(sent.map((s) => s.request.idempotencyKey)).toEqual([`run_${run.id}`, `run_${run.id}`]);
     expect(sent[0]!.apiKey).toBe('mv_key');
-    expect(sent[0]!.request.action).toMatchObject({ kind: 'whatsapp_template', to: '+919800000001' });
+    expect(sent[0]!.request).toMatchObject({ connectionId: 'conn_1', to: '+919800000001', template: { name: 'payment_thanks', variables: { '1': 'Ravi', '2': 'Asha Rao' } } });
+    // The answer's request id is kept, and the failure's code cleared once a try is accepted (MV69).
+    expect(await actionRunRepository.findById(run.id)).toMatchObject({ request_id: 'req_msg_42', error_code: null, retryable: null, external_status: 'queued' });
   });
 
   it('a 4xx is final at once; a run never sent past its last try', async () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
-    const worker = new ActionRunWorker({ safety: CLEAR, transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async () => true });
     expect(await worker.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', tries: 1, reason: 'validation_failed' });
   });
@@ -353,7 +394,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     await enqueueRunsForAttempt(w.attemptId);
     const answers = Array.from({ length: ACTION_RUN_MAX_TRIES }, () => fail(null, 'connection_error'));
     const { t, sent } = transport(answers);
-    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async () => true });
     for (let i = 1; i <= ACTION_RUN_MAX_TRIES; i++) {
       const [run] = await runs();
       await dueAgain(run.id);
@@ -368,9 +409,12 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule(), rule({ id: 'two', action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([]);
-    const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async (tenant) => tenant !== w.tenantId });
-    expect(await off.tick()).toMatchObject({ cancelled: 2 });
-    expect((await runs()).map((r) => [r.status, r.reason])).toEqual([['cancelled', 'automations_disabled'], ['cancelled', 'automations_disabled']]);
+    const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async (tenant) => tenant !== w.tenantId });
+    // The run_automation run is skipped before the gate (MV75); the WhatsApp one is cancelled by it.
+    expect(await off.tick()).toMatchObject({ cancelled: 1, skipped: 1 });
+    expect((await runs()).map((r) => [r.rule_id, r.status, r.reason])).toEqual([
+      ['thanks', 'cancelled', 'automations_disabled'], ['two', 'skipped', 'automations_not_available'],
+    ]);
 
     await truncateAll();
     const v = await world([rule()]);
@@ -406,7 +450,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     let [run] = await runs();
     expect(run).toMatchObject({ status: 'pending', tries: 1, reason: 'integration_link_failed' });
     expect(run.detail).toContain('Settings › Integrations');
-    expect(fake.calls.filter((c) => c.method === 'send')).toEqual([]);
+    expect(fake.calls.filter((c) => c.method === 'sendMessage')).toEqual([]);
 
     // Fixed on MagickVoice and re-checked: connected again, and the run sends on its next try.
     expect(await service.verify(actor)).toMatchObject({ ok: true, value: { status: 'connected' } });
@@ -414,7 +458,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     expect(await worker.tick()).toMatchObject({ claimed: 1, sent: 1 });
     [run] = await runs();
     expect(await actionRunRepository.findById(run.id)).toMatchObject({ status: 'sent', tries: 2, reason: null, external_id: 'fake_1' });
-    expect(fake.calls.filter((c) => c.method === 'send')).toEqual([
+    expect(fake.calls.filter((c) => c.method === 'sendMessage')).toEqual([
       expect.objectContaining({ keyPrefix: key.slice(0, 15), request: expect.objectContaining({ idempotencyKey: `run_${run.id}` }) }),
     ]);
   });

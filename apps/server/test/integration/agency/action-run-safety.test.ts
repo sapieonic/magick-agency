@@ -17,7 +17,8 @@ const { createActionRunSendSafety } = await import('../../../src/agency/integrat
 const { dncRepository } = await import('../../../src/dnc/dnc.repository.js');
 const { config } = await import('../../../src/config/index.js');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
-type IntegrationSendRequest = import('../../../src/agency/integrations/integration-transport.js').IntegrationSendRequest;
+type IntegrationSendMessageRequest = import('../../../src/agency/integrations/integration-transport.js').IntegrationSendMessageRequest;
+const { FakeIntegrationTransport } = await import('../../../src/agency/integrations/fake-integration-transport.js');
 
 /**
  * The automation runs' safety checks on real Postgres (docs/integrations.md §8, MV49–MV55), each at
@@ -100,11 +101,13 @@ async function listDnc(tenantId: string, campaignId: string | null, phone = PHON
 
 /** A worker whose transport records every send, with the real safety checks. */
 function sender() {
-  const sent: IntegrationSendRequest[] = [];
-  let n = 0;
+  const fake = new FakeIntegrationTransport();
+  const sent: IntegrationSendMessageRequest[] = [];
+  const send = fake.sendMessage.bind(fake);
+  fake.sendMessage = vi.fn(async (key: string, request: IntegrationSendMessageRequest) => { sent.push(request); return send(key, request); });
   const worker = new ActionRunWorker({
-    transport: { me: vi.fn(), send: vi.fn(async (_key: string, request: IntegrationSendRequest) => { sent.push(request); n += 1; return { externalId: `msg_${n}` }; }) },
-    resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }),
+    transport: fake,
+    resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }),
     isEnabled: async () => true,
     safety: createActionRunSendSafety(),
     // As production wires it (`defaultAutomationWorkerDeps`): the claim keeps the configured pace.
@@ -317,7 +320,9 @@ describe('the per-contact cap and a send whose markSent was lost (MV53)', () => 
 describe('the pace per linked account (MV54)', () => {
   it('send: past the sends per minute the rest wait, not counted as tries, never skipped', async () => {
     config.agency.automations.sendsPerMinute = 2;
-    const w = await world({ calls: 3, rules: [rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })] });
+    // A WhatsApp run (MV75: a run_automation run is never sent), the per-contact cap out of the way.
+    config.agency.automations.contactCap = 20;
+    const w = await world({ calls: 3 });
     for (const a of w.attempts) await enqueueRunsForAttempt(a);
     const { worker, sent } = sender();
     expect(await worker.tick()).toMatchObject({ claimed: 3, sent: 2, deferred: 1 });
@@ -331,7 +336,9 @@ describe('the pace per linked account (MV54)', () => {
 
   it('claim: an account at its pace takes no slots, so another account\'s run due later is sent in the first pass', async () => {
     config.agency.automations.sendsPerMinute = 2;
-    const automation = [rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })];
+    // A WhatsApp run (MV75: a run_automation run is never sent), the per-contact cap out of the way.
+    config.agency.automations.contactCap = 100;
+    const automation = [rule()];
     // A: two sends in the last minute (at its pace) and a backlog well past the batch, long overdue.
     const a = await world({ calls: 32, rules: automation });
     for (const id of a.attempts) await enqueueRunsForAttempt(id);
@@ -387,6 +394,6 @@ describe('the clear path', () => {
     const { worker, sent } = sender();
     expect(await worker.tick()).toMatchObject({ sent: 1 });
     expect(await actionRunRepository.findById((await runs())[0].id)).toMatchObject({ status: 'sent', tries: 1 });
-    expect(sent[0]!.action).toMatchObject({ kind: 'whatsapp_template', to: PHONE });
+    expect(sent[0]!).toMatchObject({ to: PHONE });
   });
 });

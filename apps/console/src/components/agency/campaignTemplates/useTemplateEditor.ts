@@ -62,7 +62,10 @@ export function useTemplateEditor({
   enabled,
   start,
   visible,
+  automations = false,
 }: {
+  /** The rule editor is shown (the flag on and the account linked): the automations are checked as typed (CT24). */
+  automations?: boolean;
   scope: AgencyCampaignTemplateScope;
   id: string;
   enabled: boolean;
@@ -156,7 +159,7 @@ export function useTemplateEditor({
     || changedSections.size > 0
   );
 
-  const liveErrors = useMemo(() => (form ? templateFormErrors(form, setKeys) : {}), [form, setKeys]);
+  const liveErrors = useMemo(() => (form ? templateFormErrors(form, setKeys, { automations }) : {}), [form, setKeys, automations]);
   const invalidSections = useMemo(() => {
     const out = new Set<AgencyCampaignTemplateSectionKey>();
     for (const path of [...Object.keys(liveErrors), ...Object.keys(fieldErrors)]) {

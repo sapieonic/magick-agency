@@ -139,6 +139,8 @@ describe('the reasons the server writes', () => {
     'action-run-enqueue.ts',
     'action-run-safety.ts',
     'action-run-send-safety.ts',
+    'action-run-status.ts',
+    'action-run-status-check.ts',
     'outcome-hook.ts',
     '../../db/repositories/agency/action-run-cancel-sql.ts',
   ];
@@ -150,12 +152,12 @@ describe('the reasons the server writes', () => {
     for (const file of WRITERS) {
       const text = source(file);
       for (const m of text.matchAll(/reason:\s*'([a-z_]+)'/g)) found.add(m[1]!);
-      for (const m of text.matchAll(/(?:markFailed|markCancelled|scheduleRetry)\([^)]*?'([a-z_]+)'/g)) found.add(m[1]!);
+      for (const m of text.matchAll(/(?:markFailed|markCancelled|markSkipped|scheduleRetry)\([^)]*?'([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/\?\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/reason = '([a-z_]+)'/g)) found.add(m[1]!);
     }
     // Not vacuous: the worker's own reasons were read.
-    expect([...found]).toEqual(expect.arrayContaining(['automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));
+    expect([...found]).toEqual(expect.arrayContaining(['automations_not_available', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));
     const known = new Set<string>(AGENCY_ACTION_RUN_REASONS);
     expect([...found].filter((r) => !known.has(r))).toEqual([]);
   });

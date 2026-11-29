@@ -6,6 +6,7 @@ import {
 } from '@magick-agency/contracts/api/agency/campaign-templates';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import { templateSectionKeys } from '../../../utils/agency/campaignTemplates/templateForm';
+import { AUTOMATIONS_FLAG } from '../../../utils/integrations/automationsFlag';
 
 /**
  * The sections a `scope` template shows and may set for this reader (`templateSectionKeys`, with
@@ -14,5 +15,6 @@ import { templateSectionKeys } from '../../../utils/agency/campaignTemplates/tem
 export function useTemplateSectionKeys(scope: AgencyCampaignTemplateScope): AgencyCampaignTemplateSectionKey[] {
   const assignment = useFeatureFlagEnabled(AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS.assignment);
   const inbound = useFeatureFlagEnabled(AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS.inbound);
-  return useMemo(() => templateSectionKeys(scope, { assignment, inbound }), [scope, assignment, inbound]);
+  const automations = useFeatureFlagEnabled(AUTOMATIONS_FLAG);
+  return useMemo(() => templateSectionKeys(scope, { assignment, inbound }, automations), [scope, assignment, inbound, automations]);
 }

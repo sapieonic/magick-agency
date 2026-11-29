@@ -43,6 +43,8 @@ import {
   type AutomationCallFacts,
   type AutomationEvent,
 } from '@magick-agency/domain/automation-rules';
+import { automationZone } from '@magick-agency/domain/automation-values';
+import { outcomeLabel } from '@magick-agency/domain/auto-disposition';
 import type { PoolClient } from 'pg';
 import {
   trackActionRunDeferred,
@@ -188,6 +190,14 @@ export async function enqueueRunsForAttempt(
     agent_name: facts.agent_name,
     customer_number: facts.phone_e164,
     contact: facts.context ?? {},
+    // The variable catalogue's call facts (MV64), written in the customer's zone (the contact's, else the campaign's).
+    disposition_label: outcomeLabel(facts.disposition_catalog, facts.disposition_code ?? facts.auto_disposition_code),
+    notes: facts.notes,
+    callback_at: facts.callback_at,
+    promise_date: facts.promise_date,
+    promise_amount: facts.promise_amount,
+    ended_at: facts.ended_at,
+    timezone: automationZone(facts.contact_timezone, facts.default_timezone),
   };
   const events: AutomationEvent[] = [];
   if (facts.disposition_code !== null) events.push({ kind: 'call.dispositioned', call });

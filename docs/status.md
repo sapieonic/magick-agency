@@ -3042,6 +3042,50 @@ triggers (phase 3), other call types. Not verified: a send through the real Magi
 gap (MV45): an unanswered call's `ended` row commits before its stamp and runs, so a process that dies
 in between sends nothing for that call.
 
+### MagickVoice automations, phase 2 part 2: the send, the catalogue and the status check 2026-11-29 (MV64–MV80, [`integrations.md`](integrations.md) §8, §9)
+
+Runs are sent for real through MagickVoice's v1 messages API under the run's idempotency key; a 422's
+reason is the run's, final; a 402 is tried again under the same key; a `run_automation` run is skipped
+(phase 3's). A bounded, backed-off status check follows each accepted message to delivered, read or
+failed, never backwards, for at most 48 hours. The variable catalogue (roster columns, the outcome
+and its label, notes, call-back, promise date and amount, talk time, end of call, agent and campaign)
+is rendered in the house style; a recording link is left out (MV66). The rule editor's server reads
+(connections, templates, the catalogue) are served. The test counts are in the PR.
+
+| Part | What |
+|---|---|
+| Wire | the six catalogue facts and `AGENCY_AUTOMATION_VARIABLE_CATALOGUE`; MagickVoice's 422 reasons, message statuses and failure codes; the new run reasons; the rule editor's response types |
+| Data | 0083 the send's answer and the status check's columns and due index on `agency_action_runs` |
+| Server | the port's messaging surface on the fetch adapter and the fake; `automation-values.ts` (domain); the worker's send; `action-run-status.ts`, `action-run-status-check.ts`; `integration-catalog.ts` and the two routes |
+| Console | the new reasons' words; a sent run whose delivery checks stopped says so |
+
+Not built: the SDK swap (one file, once `@magickvoice/sdk` 0.2 is published), the campaign triggers
+and `run_automation` (phase 3), MagickVoice's delivery events (phase 3), other call types; the e2e
+simulator answers `/me` only. Review fixes (MV81–MV84): a send never repeated under a replaced key after an unclear outcome, a status claim fair across accounts with a thinned schedule, the editor's cache keyed by the link, placeholders never sent, longer transport and send timeouts. Not verified: a send through the real
+MagickVoice API. Open for Manas: a safe, expiring recording link (MV66); 402 retried for an hour
+(MV76). The rule editor followed (next entry).
+
+### MagickVoice automations, phase 2 part 3: the rule editor 2026-11-29 (MV85–MV95, CS22–CS25, CT24–CT26)
+
+The console edits a campaign's automation rules: "Then send WhatsApp" on each outcome button of New
+campaign and campaign Settings, on each unanswered outcome under Purpose & buttons' Advanced, and in
+an account template's Automations section, behind `agency_automations_enabled` and a MagickVoice
+link (else a line pointing to Settings › Integrations). A message is one rule naming one outcome in
+the existing model, with a client UUID kept on every edit; the number, the template (its language,
+and why one cannot be sent) and each part's value come from the server's reads; a part left unmapped
+holds the save; rules the editor does not edit (a `run_automation` above all) are shown read-only
+and saved unchanged. The rules are checked and sent only where the editor is shown. The test counts
+are in the PR.
+
+| Part | What |
+|---|---|
+| Console | `components/agency/automations/` (the editor, the gate and reads, the unanswered outcomes, a template's section), `utils/integrations/automationRuleForm.ts`; the rules in the config form, Purpose & buttons, Settings, New campaign and the template editor |
+| Server | the outcome-list refusal's words (MV95); the two reads moved from server-only to the console's paths in the route table |
+
+Not built: conditions in the editor (rules with conditions keep them), `run_automation` (phase 3),
+the campaign triggers (phase 3). Not verified: against a real MagickVoice account, in a real browser.
+Open for Manas: CS22–CS25, CT24–CT26 and MV85–MV95 (defaults).
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon

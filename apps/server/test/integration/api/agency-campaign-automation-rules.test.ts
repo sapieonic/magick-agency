@@ -175,7 +175,7 @@ describe('PATCH /proxy/agency/campaigns/:id — automation_rules and the outcome
       expect(res.statusCode, res.body).toBe(400);
       const ruleId = field.endsWith('[0].trigger.codes') ? 'thanks' : 'off';
       // MV29: the rule by its name and id, and where rules are changed in this release.
-      expect(res.json().details[field]).toBe(`The outcome list no longer has '${code}', which automation rule “Thank payers” (${ruleId}) fires on. Remove the rule or change its outcomes first. In this release automation rules are changed through the API (automation_rules on the campaign), not on this screen.`);
+      expect(res.json().details[field]).toBe(`The outcome list no longer has '${code}', which automation rule “Thank payers” (${ruleId}) fires on. Remove the rule or change its outcomes first: on Purpose & buttons, a WhatsApp message is removed from its button, and other rules are listed under the buttons (with automations on for the account).`);
     }
     expect((await stored(id)).catalog).toEqual(CATALOG);
   });

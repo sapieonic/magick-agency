@@ -7,7 +7,9 @@ import {
   type AgencyAutomationRule,
 } from '@magick-agency/contracts/agency';
 import {
+  automationVariableCatalogue,
   conditionHolds,
+  factAllowedOn,
   factValue,
   isCallTrigger,
   isCampaignFact,
@@ -231,6 +233,13 @@ describe('factValue (MV27)', () => {
       attempt_number: '2',
       agent_name: 'Asha Rao',
       customer_number: '+919800000001',
+      // The catalogue's facts (MV64): none on a call that carries none of them.
+      disposition_label: null,
+      notes: null,
+      callback_at: null,
+      promise_date: null,
+      promise_amount: null,
+      ended_at: null,
     });
   });
 
@@ -343,5 +352,115 @@ describe('rulesWithMissingCodes (MV24, MV29)', () => {
     expect(rulesWithMissingCodes([null, 'x', { trigger: 'x' }], catalog)).toEqual([]);
     expect(rulesWithMissingCodes([rule()], 'not a catalog')).toEqual([{ index: 0, id: 'r1', codes: ['will_pay'] }]);
     expect(rulesWithMissingCodes([rule()], [null, { code: 'will_pay' }])).toEqual([]);
+  });
+});
+
+describe('the variable catalogue\'s facts (MV64–MV67)', () => {
+  const full = dispositioned({
+    disposition_label: ' Will pay ',
+    notes: '  After salary on the 5th ',
+    callback_at: '2026-11-20T09:30:00Z',
+    ended_at: new Date('2026-11-19T12:05:00Z'),
+    promise_date: '2026-11-25',
+    promise_amount: '125000.00',
+    timezone: 'Asia/Kolkata',
+  });
+
+  it('each written in the house style: "20 Nov, 3:00 PM" in the customer\'s zone, "25 Nov", "1,25,000" with no ₹', () => {
+    expect(factValue('disposition_label', full)).toBe('Will pay');
+    expect(factValue('notes', full)).toBe('After salary on the 5th');
+    expect(factValue('callback_at', full)).toBe('20 Nov, 3:00 PM');
+    expect(factValue('ended_at', full)).toBe('19 Nov, 5:35 PM');
+    expect(factValue('promise_date', full)).toBe('25 Nov');
+    expect(factValue('promise_amount', full)).toBe('1,25,000');
+    expect(factValue('promise_amount', dispositioned({ promise_amount: '12500.5' }))).toBe('12,500.50');
+  });
+
+  it('times in UTC when the call carries no zone; blank notes and labels are none', () => {
+    expect(factValue('callback_at', dispositioned({ callback_at: '2026-11-20T09:30:00Z' }))).toBe('20 Nov, 9:30 AM');
+    expect(factValue('notes', dispositioned({ notes: '   ' }))).toBeNull();
+    expect(factValue('disposition_label', dispositioned({ disposition_label: '' }))).toBeNull();
+    expect(factValue('promise_date', dispositioned({ promise_date: '2026-02-30' }))).toBeNull();
+  });
+
+  it('a required value that is empty skips the run, never sends it blank (MV27, MV30)', () => {
+    const r = rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {
+      '1': { source: 'fact', fact: 'promise_amount' },
+      'header.name': { source: 'contact_field', field: 'name' },
+    } } });
+    expect(renderRuleAction(r, dispositioned())).toEqual({
+      ok: false, reason: 'variable_unavailable', detail: "variable '1' has no value for this call",
+    });
+    expect(renderRuleAction(r, dispositioned({ contact: { name: '   ' }, promise_amount: '500' }))).toMatchObject({ ok: false, reason: 'variable_unavailable' });
+    expect(renderRuleAction(r, dispositioned({ promise_amount: '500' }))).toMatchObject({
+      ok: true, action: { variables: { '1': '500', 'header.name': 'Ravi' } },
+    });
+  });
+
+  it('a value longer than MagickVoice takes is not sent cut: the run is skipped, the variable named', () => {
+    const r = rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {
+      note: { source: 'contact_field', field: 'long' },
+    } } });
+    expect(renderRuleAction(r, dispositioned({ contact: { long: 'x'.repeat(1025) } }))).toEqual({
+      ok: false, reason: 'variable_unavailable', detail: "variable 'note' is longer than 1024 characters",
+    });
+    expect(renderRuleAction(r, dispositioned({ contact: { long: 'x'.repeat(1024) } }))).toMatchObject({ ok: true });
+  });
+
+  it('factAllowedOn: the outcome\'s own facts on call.dispositioned only, a call\'s on call triggers, the campaign name everywhere', () => {
+    for (const f of ['notes', 'callback_at', 'promise_date', 'promise_amount']) {
+      expect(factAllowedOn(f, 'call.dispositioned'), f).toBe(true);
+      expect(factAllowedOn(f, 'call.unanswered'), f).toBe(false);
+      expect(factAllowedOn(f, 'campaign.paused'), f).toBe(false);
+    }
+    for (const f of ['disposition_label', 'ended_at', 'talk_seconds', 'agent_name']) {
+      expect(factAllowedOn(f, 'call.unanswered'), f).toBe(true);
+      expect(factAllowedOn(f, 'campaign.stopped'), f).toBe(false);
+    }
+    expect(factAllowedOn('transition', 'call.dispositioned')).toBe(false);
+    expect(factAllowedOn('transition', 'campaign.completed')).toBe(true);
+    expect(factAllowedOn('campaign_name', 'campaign.paused')).toBe(true);
+  });
+
+  it('the catalogue: every entry with its triggers, no recording link (MV66)', () => {
+    const cat = automationVariableCatalogue();
+    expect(cat.map((e) => e.key)).toEqual([
+      'contact.*', 'call.disposition', 'call.disposition_label', 'call.notes', 'call.talk_seconds', 'call.callback_at',
+      'call.promise_date', 'call.promise_amount', 'call.ended_at', 'agent.name', 'campaign.name',
+    ]);
+    expect(cat.find((e) => e.key === 'contact.*')!.triggers).toEqual(['call.dispositioned', 'call.unanswered']);
+    expect(cat.find((e) => e.key === 'call.notes')!.triggers).toEqual(['call.dispositioned']);
+    expect(cat.find((e) => e.key === 'campaign.name')!.triggers).toHaveLength(5);
+    expect(cat.some((e) => e.key.includes('recording'))).toBe(false);
+    for (const e of cat) expect(e.fact === null || (AGENCY_AUTOMATION_FACTS as readonly string[]).includes(e.fact), e.key).toBe(true);
+  });
+});
+
+describe('placeholders and invisible values are no value (MV83)', async () => {
+  const { isMeaningfulValue } = await import('../../../src/automation-rules');
+  const wa = (variables: AgencyAutomationRule['action']['variables']) => ({
+    id: 'r', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+    action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables },
+  }) as AgencyAutomationRule;
+  const named = (value: unknown) => renderRuleAction(wa({ '1': { source: 'contact_field', field: 'name' } }), dispositioned({ contact: { name: value } }));
+
+  it.each(['null', 'NULL', 'Null', 'undefined', 'NaN', '#N/A', '#n/a', ' null ', '​', '​‌﻿', ' ⁠ ', '​null​'])(
+    'a roster cell of %j skips the run, never sent', (value) => {
+      expect(named(value)).toMatchObject({ ok: false, reason: 'variable_unavailable' });
+    });
+
+  it('plain N/A and real text around a placeholder word are sent', () => {
+    expect(named('N/A')).toMatchObject({ ok: true, action: { variables: { '1': 'N/A' } } });
+    expect(named('Nullah Ravi')).toMatchObject({ ok: true });
+    expect(named('null value')).toMatchObject({ ok: true });
+  });
+
+  it('a fact that is a placeholder (the agent\'s notes) is no value too; a literal is the operator\'s, taken as typed', () => {
+    const notes = renderRuleAction(wa({ '1': { source: 'fact', fact: 'notes' } }), dispositioned({ notes: 'undefined' }));
+    expect(notes).toMatchObject({ ok: false, reason: 'variable_unavailable' });
+    const literal = renderRuleAction(wa({ '1': { source: 'literal', value: 'N/A' } }), dispositioned());
+    expect(literal).toMatchObject({ ok: true });
+    expect(isMeaningfulValue('Ravi')).toBe(true);
+    expect(isMeaningfulValue('​ ​')).toBe(false);
   });
 });

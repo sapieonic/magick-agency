@@ -2,6 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHook
 import { z } from 'zod';
 import {
   AGENCY_INTEGRATION_ERROR_STATUS,
+  AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS,
+  type AgencyIntegrationConnectionsResponse,
+  type AgencyIntegrationTemplatesResponse,
   type AgencyIntegrationLinkResponse,
   type AgencyIntegrationRefusalBody,
 } from '@magick-agency/contracts/api/agency/integrations';
@@ -13,6 +16,7 @@ import { requestAuditActor } from '../../audit/platform/audit-actor.js';
 import type { PlatformAuditAction } from '../../audit/platform/catalog.js';
 import { getFeatureFlagService, FLAGS } from '../../feature-flags/index.js';
 import {
+  getIntegrationCatalog,
   getIntegrationLinkService,
   MAGICKVOICE_PROVIDER,
   toWireLink,
@@ -41,6 +45,12 @@ import { sendRefusal, STATUS_TITLES } from './helpers/refusal.js';
  *  - `POST   /integrations/magickvoice/verify`: re-check the stored key; the result is on the link.
  *  - `POST   /integrations/magickvoice/rotate` `{ api_key }`: replace the key (same integration and account, MV11).
  *  - `DELETE /integrations/magickvoice`: disconnect. 204. Not flag-gated.
+ *  - `GET    /integrations/magickvoice/connections`: the linked account's WhatsApp Business numbers,
+ *    read live (MV77–MV80), for the rule editor.
+ *  - `GET    /integrations/magickvoice/templates?language=`: its templates with each parameter's
+ *    variable key, and the variable catalogue. These two need `agency.campaigns.write` (whoever
+ *    edits a campaign's settings, where the rules are written), not the link's permission, then the
+ *    account scope and the flag; they ask MagickVoice with the stored key, which never leaves.
  *
  * Every write is scoped by tenant and account in its own statement (the repository), so a link of
  * another tenant or account is the same 404 as none. Every write is audited (`agency_integration.*`,
@@ -78,6 +88,16 @@ const guards = { preHandler: [requirePermission('agency.integrations.manage'), a
  * stored key and erase it. Neither sends anything to MagickVoice.
  */
 const flagFreeGuards = { preHandler: [requirePermission('agency.integrations.manage'), accountScope] };
+/**
+ * The rule editor's reads (MV77): whoever edits a campaign's settings, the account scope and the
+ * flag. They ask MagickVoice, so only with automations on (MV19).
+ */
+const editorGuards = { preHandler: [requirePermission('agency.campaigns.write'), accountAndFlag] };
+
+/** `?language=`: a WhatsApp language code (`en`, `en_US`, `hi`); no other key. */
+const templatesQuerySchema = z.object({
+  language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, 'must be a language code such as en, en_US or hi').optional(),
+}).strict();
 
 function sendIntegrationRefusal(reply: FastifyReply, refusal: IntegrationRefusal): FastifyReply {
   const status = AGENCY_INTEGRATION_ERROR_STATUS[refusal.code];
@@ -191,6 +211,25 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     }
     audit(request, 'agency_integration.key_replaced', result.value.row, { outcome: 'ok', previous_key_prefix: result.value.previousPrefix });
     return reply.send(linkBody(result.value.row));
+  });
+
+  app.get(`${path}/connections`, editorGuards, async (request, reply) => {
+    const result = await getIntegrationCatalog().connections({ tenantId: request.tenantId!, accountId: request.accountId! });
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    const body: AgencyIntegrationConnectionsResponse = result.value;
+    return reply.send(body);
+  });
+
+  app.get(`${path}/templates`, editorGuards, async (request, reply) => {
+    const unknown = Object.keys((request.query ?? {}) as Record<string, unknown>)
+      .filter((k) => !(AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS as readonly string[]).includes(k));
+    if (unknown.length > 0) return sendRefusal(reply, 400, 'unknown_query_params', `Unknown query parameters: ${unknown.join(', ')}`);
+    const parsed = parseOr400(templatesQuerySchema, request.query ?? {}, reply, 'agency');
+    if (!parsed) return reply;
+    const result = await getIntegrationCatalog().templates({ tenantId: request.tenantId!, accountId: request.accountId! }, parsed.data.language);
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    const body: AgencyIntegrationTemplatesResponse = result.value;
+    return reply.send(body);
   });
 
   app.delete(path, flagFreeGuards, async (request, reply) => {

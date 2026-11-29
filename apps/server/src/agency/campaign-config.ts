@@ -986,11 +986,10 @@ export function validateAutomationRules(
     return {
       field: `automation_rules[${index}].trigger.codes`,
       // Worded for the edit that caused it: rules naming a missing code, or a catalog edit that took
-      // one away. MV29: no screen edits the rules in this release, so the catalog refusal says where
-      // they are changed.
+      // one away. MV29, MV95: the catalog refusal says where the console changes the rules.
       message: hasRules
         ? `${named} ${codes.length === 1 ? 'is' : 'are'} not in this campaign's outcome list. Automation rule ${label} can fire only on its outcomes (or no_disposition).`
-        : `The outcome list no longer has ${named}, which automation rule ${label} fires on. Remove the rule or change its outcomes first. In this release automation rules are changed through the API (automation_rules on the campaign), not on this screen.`,
+        : `The outcome list no longer has ${named}, which automation rule ${label} fires on. Remove the rule or change its outcomes first: on Purpose & buttons, a WhatsApp message is removed from its button, and other rules are listed under the buttons (with automations on for the account).`,
     };
   });
 }

@@ -26,7 +26,7 @@ import {
   AGENCY_AUTOMATION_TRIGGER_KINDS,
   AGENCY_AUTOMATION_VARIABLE_SOURCES,
 } from '@magick-agency/contracts/agency';
-import { isCallTrigger, isCampaignFact } from '@magick-agency/domain/automation-rules';
+import { factAllowedOn, isCallTrigger, isCampaignFact } from '@magick-agency/domain/automation-rules';
 import { DISPOSITION_CODE_RE } from '../disposition-code.js';
 
 /** A campaign config issue: the field path and the message (`campaign-config.ts`'s shape). */
@@ -37,8 +37,12 @@ export interface AutomationRuleIssue {
 
 /** A rule id (MV20): lowercase letters, digits, `_` and `-`, so a uuid fits. */
 export const AUTOMATION_RULE_ID_RE = new RegExp(`^[a-z0-9_-]{1,${L.rule_id_chars}}$`);
-/** A template's or automation's variable name: `1`, `first_name`. */
-const VARIABLE_NAME_RE = new RegExp(`^[A-Za-z0-9_]{1,${L.variable_name_chars}}$`);
+/**
+ * A template's or automation's variable name: `1`, `first_name`, and (MV67) a template parameter's
+ * `variable` key as MagickVoice lists it, `header.<key>` and `button.<index>.<key>`: up to three
+ * dot-separated parts of letters, digits and `_`, at most {@link L.variable_name_chars} in all.
+ */
+export const VARIABLE_NAME_RE = new RegExp(`^(?=.{1,${L.variable_name_chars}}$)[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+){0,2}$`);
 /** A MagickVoice id. */
 const EXTERNAL_ID_RE = new RegExp(`^[A-Za-z0-9_-]{1,${L.external_id_chars}}$`);
 /** A WhatsApp template's name, as Meta allows it. */
@@ -143,7 +147,7 @@ const variablesSchema = z.record(z.string(), sourceSchema).superRefine((map, ctx
   }
   for (const name of names) {
     if (!VARIABLE_NAME_RE.test(name)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [name], message: `is not a variable name: letters, digits and _, at most ${L.variable_name_chars}` });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [name], message: `is not a variable name: letters, digits and _ (or a template key such as header.name or button.0.code), at most ${L.variable_name_chars}` });
     }
   }
 });
@@ -190,6 +194,9 @@ const ruleSchema = z.object({
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: "'transition' is a campaign trigger's: a call has no transition" });
     } else if (source.source === 'fact' && !callTrigger && !isCampaignFact(source.fact)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a call's: a campaign trigger has campaign_name and transition` });
+    } else if (source.source === 'fact' && !factAllowedOn(source.fact, rule.trigger.kind)) {
+      // MV65: an unanswered call has no notes, call-back or promise.
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is an outcome's: an unanswered call has none. Use it on a call.dispositioned rule` });
     }
   }
 });

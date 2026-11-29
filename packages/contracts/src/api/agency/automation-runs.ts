@@ -5,7 +5,7 @@ import type {
   AgencyAutomationTriggerKind,
 } from '../../agency/automation-rules';
 import type { AgencyKeysetPage } from '../../agency/spine';
-import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES } from './integrations';
+import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES, MAGICKVOICE_VALIDATION_REASONS } from './integrations';
 
 /**
  * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", rulings
@@ -54,16 +54,48 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   'no_calling_window',
   'outside_calling_hours',
   'pace_limited',
+  // Phase 2's send (MV69, MV72): a `run_automation` run (phase 3's), and the delivery check's ceiling.
+  'automations_not_available',
+  'delivery_status_unchecked',
+  // MV81: the key replaced while a send's outcome was unclear; never sent again.
+  'key_rotated_after_unclear_send',
 ] as const;
 
-/** Every reason a run can carry: the server's own and MagickVoice's error codes (`internal_error` is both). */
+/**
+ * Why MagickVoice says a message it accepted then failed (`Message.failure.code`, MV71): the
+ * status check's reasons, `message_` and the code (`MAGICKVOICE_MESSAGE_FAILURE_CODES`), so a
+ * delivery failure never reads as the API error of the same name (`rate_limited`).
+ */
+export const AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS = [
+  'message_outside_service_window',
+  'message_recipient_unavailable',
+  'message_template_invalid',
+  'message_template_paused',
+  'message_rate_limited',
+  'message_connection_unavailable',
+  'message_provider_error',
+  'message_unknown',
+] as const;
+
+/**
+ * Every reason a run can carry: the server's own, MagickVoice's error codes (`internal_error` is
+ * both), its `422 validation_failed` reasons (MV68) and its delivery failures (MV71).
+ */
 export const AGENCY_ACTION_RUN_REASONS = [
-  ...new Set([...AGENCY_ACTION_RUN_SERVER_REASONS, ...MAGICKVOICE_API_ERROR_CODES, ...MAGICKVOICE_CLIENT_ERROR_CODES]),
+  ...new Set([
+    ...AGENCY_ACTION_RUN_SERVER_REASONS,
+    ...MAGICKVOICE_API_ERROR_CODES,
+    ...MAGICKVOICE_CLIENT_ERROR_CODES,
+    ...MAGICKVOICE_VALIDATION_REASONS,
+    ...AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
+  ]),
 ] as readonly AgencyActionRunReason[];
 export type AgencyActionRunReason =
   | (typeof AGENCY_ACTION_RUN_SERVER_REASONS)[number]
   | (typeof MAGICKVOICE_API_ERROR_CODES)[number]
-  | (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number];
+  | (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number]
+  | (typeof MAGICKVOICE_VALIDATION_REASONS)[number]
+  | (typeof AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS)[number];
 
 /**
  * The reasons whose `detail` the server writes itself, a fixed line (MV59, MV62): only these
@@ -90,6 +122,13 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'no_calling_window',
   'outside_calling_hours',
   'pace_limited',
+  'automations_not_available',
+  'delivery_status_unchecked',
+  'key_rotated_after_unclear_send',
+  // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
+  // (MV68, MV71), never MagickVoice's message.
+  ...MAGICKVOICE_VALIDATION_REASONS,
+  ...AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
 ] as const satisfies readonly AgencyActionRunReason[];
 
 /** The longest `detail` the route sends (the column holds 500). */
