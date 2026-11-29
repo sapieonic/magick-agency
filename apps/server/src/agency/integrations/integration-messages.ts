@@ -13,7 +13,11 @@
  *  - `not_found`: `/me` always exists, so it can only mean a path MagickVoice does not have (a
  *    wrong base URL or a proxy in between): generic words, nothing about the integration.
  */
-import type { AgencyIntegrationCheckErrorCode } from '@magick-agency/contracts/api/agency/integrations';
+import {
+  MAGICKVOICE_ERROR_TABLE,
+  type AgencyIntegrationCheckErrorCode,
+  type MagickVoiceErrorCode,
+} from '@magick-agency/contracts/api/agency/integrations';
 
 const UNREACHABLE = 'Could not reach MagickVoice. Try again in a minute.';
 const REFUSED_REQUEST = 'MagickVoice did not accept the request. Try again, and contact support if it keeps happening.';
@@ -49,23 +53,16 @@ export function integrationCheckMessage(code: AgencyIntegrationCheckErrorCode): 
   return INTEGRATION_CHECK_MESSAGES[code];
 }
 
-/** The codes a later try may cure: MagickVoice unreachable, slow or busy. Every other is final. */
-const RETRYABLE: ReadonlySet<AgencyIntegrationCheckErrorCode> = new Set([
-  'conflict',
-  'rate_limited',
-  'internal_error',
-  'service_unavailable',
-  'connection_error',
-  'timeout',
-  'unexpected_response',
-]);
-
 /**
- * Whether a stored check code is a passing failure. `unexpected_response` counts as one here: a
- * reply that could not be read says nothing about the key, so the link keeps its status (MV10).
+ * Whether a stored check code is a passing failure: a code a later try may cure (MagickVoice
+ * unreachable, slow or busy; the contract's MAGICKVOICE_ERROR_TABLE), or `unexpected_response`,
+ * which counts as one here whatever its status: a reply that could not be read says nothing about
+ * the key, so the link keeps its status (MV10). The server's own codes (`integration_mismatch`,
+ * `key_unreadable`) are final.
  */
 export function isRetryableCheckCode(code: AgencyIntegrationCheckErrorCode): boolean {
-  return RETRYABLE.has(code);
+  if (code === 'unexpected_response') return true;
+  return Object.hasOwn(MAGICKVOICE_ERROR_TABLE, code) && MAGICKVOICE_ERROR_TABLE[code as MagickVoiceErrorCode].retryable;
 }
 
 export const INTEGRATION_KEY_SHAPE_MESSAGE =

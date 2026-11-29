@@ -20,7 +20,7 @@
  * itself is wrong (a template that does not exist, a scope the key lacks, a bad number). An error
  * that is not the port's (a bug in an adapter) tries again: it says nothing about the request.
  */
-import { IntegrationTransportError } from './integration-transport.js';
+import { IntegrationTransportError, MAGICKVOICE_ERROR_TABLE } from './integration-transport.js';
 import type { ActionRunFailureClass } from '@magick-agency/observability/metrics/agency';
 
 /** Sends at most (MV37). */
@@ -62,11 +62,10 @@ export function classifySendError(error: unknown): ActionRunFailure {
   }
   const base = { reason: error.code, detail: error.message, retryAfterSeconds: error.retryAfterSeconds };
   const status = error.status;
-  const retryable = error.code === 'idempotency_key_reused'
-    ? false
-    : error.code === 'conflict' && status === 409
-      ? true
-      : error.retryable;
+  // MV38: these two are the contract's table's (conflict retryable, idempotency_key_reused final),
+  // whatever the adapter's flag says.
+  const decidedByCode = error.code === 'idempotency_key_reused' || (error.code === 'conflict' && status === 409);
+  const retryable = decidedByCode ? MAGICKVOICE_ERROR_TABLE[error.code].retryable : error.retryable;
   return { ...base, retryable, class: failureClass(error) };
 }
 

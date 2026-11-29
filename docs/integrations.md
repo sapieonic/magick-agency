@@ -118,7 +118,8 @@ Rulings MV1–MV40 are below, by section (MV1–MV19 the link, MV20–MV40 the r
   (`agency/integrations/integration-transport.ts`): `me(key)` and `send(key, request)`, each one try,
   throwing `IntegrationTransportError` with a code from the closed list (the v1 API's twelve and the
   client's `connection_error`, `timeout`, `unexpected_response`, shared with the wire contract in
-  `packages/contracts/src/api/agency/integrations.ts`), its status, request id, `retryable` and
+  `packages/contracts/src/api/agency/integrations.ts`, which also states each code's status and
+  whether it is retryable once, `MAGICKVOICE_ERROR_TABLE`), its status, request id, `retryable` and
   `retryAfterSeconds`. `fake-integration-transport.ts` answers in process (tests and the e2e stack:
   scriptable identities and failures per key or for the next call, every call recorded by key
   prefix, `send` answering `fake_<n>` and the same id for a repeated idempotency key);

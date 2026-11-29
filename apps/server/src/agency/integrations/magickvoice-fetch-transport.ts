@@ -47,6 +47,7 @@
 import { z } from 'zod';
 import {
   MAGICKVOICE_API_ERROR_CODES,
+  MAGICKVOICE_ERROR_TABLE,
   IntegrationTransportError,
   type IntegrationIdentity,
   type IntegrationSendRequest,
@@ -67,16 +68,6 @@ export interface MagickVoiceFetchTransportOptions {
 /** The most of a response body the adapter reads: a `/me` body is well under 4 KiB. */
 export const MAX_BODY_BYTES = 64 * 1024;
 
-/**
- * API codes a retry may cure, as the SDK's `ERROR_CODES` table marks them. Every other API code
- * is final.
- */
-export const RETRYABLE_API_CODES: ReadonlySet<MagickVoiceApiErrorCode> = new Set<MagickVoiceApiErrorCode>([
-  'conflict',
-  'rate_limited',
-  'internal_error',
-  'service_unavailable',
-]);
 const API_CODES = new Set<string>(MAGICKVOICE_API_ERROR_CODES);
 
 /** What the key is replaced with in an error body, as the SDK writes it. */
@@ -243,7 +234,8 @@ function errorFromResponse(status: number, text: string, headers: Headers, apiKe
     message: envelope.message,
     status,
     requestId,
-    retryable: RETRYABLE_API_CODES.has(code),
+    // As the SDK's `ERROR_CODES` marks it (the contract's MAGICKVOICE_ERROR_TABLE).
+    retryable: MAGICKVOICE_ERROR_TABLE[code].retryable,
     retryAfterSeconds,
   });
 }

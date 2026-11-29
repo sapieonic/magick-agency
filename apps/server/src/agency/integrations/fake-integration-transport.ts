@@ -15,6 +15,7 @@
  */
 import { MAGICKVOICE_KEY_PREFIX_LENGTH } from '@magick-agency/contracts/api/agency/integrations';
 import {
+  MAGICKVOICE_ERROR_TABLE,
   IntegrationTransportError,
   type IntegrationIdentity,
   type IntegrationSendRequest,
@@ -71,37 +72,23 @@ export function fakeIdentity(overrides: Partial<IntegrationIdentity> = {}, apiKe
 
 /** An `IntegrationTransportError` as the fetch adapter would raise it for `code`. */
 export function fakeTransportError(code: MagickVoiceErrorCode, extra: { status?: number | null; retryAfterSeconds?: number | null } = {}): IntegrationTransportError {
-  const status = extra.status !== undefined ? extra.status : FAKE_STATUS[code];
+  const status = extra.status !== undefined ? extra.status : fakeStatus(code);
   return new IntegrationTransportError({
     code,
     message: `fake ${code}`,
     status,
     requestId: status === null ? null : 'req_fake',
-    retryable: FAKE_RETRYABLE.has(code) || (code === 'unexpected_response' && status !== null && (status >= 500 || status === 429)),
+    // As the fetch adapter and the SDK mark them (the contract's table); `unexpected_response` by its status.
+    retryable: code === 'unexpected_response'
+      ? status !== null && (status >= 500 || status === 429)
+      : MAGICKVOICE_ERROR_TABLE[code].retryable,
     retryAfterSeconds: extra.retryAfterSeconds ?? null,
   });
 }
 
-const FAKE_STATUS: Record<MagickVoiceErrorCode, number | null> = {
-  invalid_request: 400,
-  unauthenticated: 401,
-  insufficient_credits: 402,
-  permission_denied: 403,
-  capability_disabled: 403,
-  not_found: 404,
-  conflict: 409,
-  idempotency_key_reused: 409,
-  validation_failed: 422,
-  rate_limited: 429,
-  internal_error: 500,
-  service_unavailable: 503,
-  connection_error: null,
-  timeout: null,
-  unexpected_response: 502,
-};
-
-/** As the fetch adapter and the SDK mark them: `conflict` (contract §4), 429, 5xx and no answer. */
-const FAKE_RETRYABLE = new Set<MagickVoiceErrorCode>(['conflict', 'rate_limited', 'internal_error', 'service_unavailable', 'connection_error', 'timeout']);
+/** The contract's statuses; `unexpected_response`, which has none of its own, as a gateway's 502. */
+const fakeStatus = (code: MagickVoiceErrorCode): number | null =>
+  code === 'unexpected_response' ? 502 : MAGICKVOICE_ERROR_TABLE[code].status;
 
 export class FakeIntegrationTransport implements IntegrationTransport {
   readonly calls: FakeTransportCall[] = [];

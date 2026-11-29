@@ -15,13 +15,15 @@
 import type { MagickVoiceErrorCode } from '@magick-agency/contracts/api/agency/integrations';
 
 /*
- * The v1 API's closed list of error codes, the client's three, and the scopes are the wire
+ * The v1 API's closed list of error codes, the client's three, each code's status and retryability
+ * (MAGICKVOICE_ERROR_TABLE), and the scopes are the wire
  * contract's (`packages/contracts/src/api/agency/integrations.ts`), so the console's link page
  * and this port read one list. Re-exported here under the same names.
  */
 export {
   MAGICKVOICE_API_ERROR_CODES,
   MAGICKVOICE_CLIENT_ERROR_CODES,
+  MAGICKVOICE_ERROR_TABLE,
   MAGICKVOICE_SCOPES,
   type MagickVoiceApiErrorCode,
   type MagickVoiceClientErrorCode,

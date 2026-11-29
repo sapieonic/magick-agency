@@ -62,6 +62,34 @@ export type MagickVoiceApiErrorCode = (typeof MAGICKVOICE_API_ERROR_CODES)[numbe
 export type MagickVoiceClientErrorCode = (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number];
 export type MagickVoiceErrorCode = MagickVoiceApiErrorCode | MagickVoiceClientErrorCode;
 
+/**
+ * Each code's HTTP status and whether a later try may cure it: the one statement of both, read by
+ * the fetch transport, the fake, the link's words and the automation worker's backoff
+ * (docs/integrations.md MV16, MV38). The API codes are as `@magickvoice/sdk`'s `ERROR_CODES` marks
+ * them, with `conflict` retryable (the same idempotent request is still in flight) and
+ * `idempotency_key_reused` final. The client's codes have no status: no answer (`connection_error`,
+ * `timeout`) tries again; `unexpected_response` is not retryable by its code, because its answer
+ * can carry any status: the fetch transport marks it by that status (429 and 5xx try again), and
+ * the link reads it as a passing failure (MV10), each saying so where it does.
+ */
+export const MAGICKVOICE_ERROR_TABLE: Readonly<Record<MagickVoiceErrorCode, { status: number | null; retryable: boolean }>> = {
+  invalid_request: { status: 400, retryable: false },
+  unauthenticated: { status: 401, retryable: false },
+  insufficient_credits: { status: 402, retryable: false },
+  permission_denied: { status: 403, retryable: false },
+  capability_disabled: { status: 403, retryable: false },
+  not_found: { status: 404, retryable: false },
+  conflict: { status: 409, retryable: true },
+  idempotency_key_reused: { status: 409, retryable: false },
+  validation_failed: { status: 422, retryable: false },
+  rate_limited: { status: 429, retryable: true },
+  internal_error: { status: 500, retryable: true },
+  service_unavailable: { status: 503, retryable: true },
+  connection_error: { status: null, retryable: true },
+  timeout: { status: null, retryable: true },
+  unexpected_response: { status: null, retryable: false },
+};
+
 /** The scopes a MagickVoice integration key can carry. */
 export const MAGICKVOICE_SCOPES = [
   'messaging.send',

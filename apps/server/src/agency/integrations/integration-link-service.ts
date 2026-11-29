@@ -131,12 +131,16 @@ export function toWireLink(row: AgencyIntegrationLinkRecord): AgencyIntegrationL
   };
 }
 
-/** A transport failure, as a refusal of a key that was pasted (connect, replace). */
-/** A passing failure: MagickVoice unreachable, slow, busy or unreadable; it says nothing about the key. */
+/**
+ * A passing failure: MagickVoice unreachable, slow, busy or unreadable; it says nothing about the
+ * key. The error's own `retryable`, and `unexpected_response` whatever its status (as
+ * `isRetryableCheckCode` reads a stored code, MV10).
+ */
 function isPassing(err: IntegrationTransportError): boolean {
   return err.retryable || err.code === 'unexpected_response';
 }
 
+/** A transport failure, as a refusal of a key that was pasted (connect, replace). */
 function keyRefusal<T>(err: IntegrationTransportError): IntegrationResult<T> {
   const passing = isPassing(err);
   return refuse(passing ? 'integration_unavailable' : 'integration_key_refused', integrationCheckMessage(err.code), {
