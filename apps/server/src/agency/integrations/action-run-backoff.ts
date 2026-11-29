@@ -37,7 +37,7 @@ import { IntegrationTransportError, MAGICKVOICE_ERROR_TABLE, type MagickVoiceVal
  * own words, so `detail` may be sent (`AGENCY_ACTION_RUN_DETAIL_REASONS`). Each is final: the
  * message as the rule renders it will be refused the same way however often it is sent.
  */
-export const VALIDATION_DETAIL: Readonly<Record<MagickVoiceValidationReason, string>> = {
+const VALIDATION_DETAIL: Readonly<Record<MagickVoiceValidationReason, string>> = {
   template_not_found: 'MagickVoice has no approved template of this name and language on the account',
   template_not_approved: 'The template is not approved on WhatsApp yet',
   missing_variables: 'The template needs values the rule does not give',

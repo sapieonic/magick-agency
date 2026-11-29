@@ -26,7 +26,6 @@
  */
 import {
   AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
-  type AgencyActionRunReason,
 } from '@magick-agency/contracts/api/agency/automation-runs';
 import { MAGICKVOICE_MESSAGE_FAILURE_CODES } from './integration-transport.js';
 
@@ -88,7 +87,7 @@ export const MESSAGE_FAILURE_DETAIL: Readonly<Record<(typeof AGENCY_ACTION_RUN_M
  */
 export const STATUS_CHECK_DELAYS_S = [240, 1500, 9000, 32400, 43200, 86340] as const;
 /** The wait after the list runs out: past the ceiling, so the checks stop. */
-export const STATUS_CHECK_LATER_S = 86400;
+const STATUS_CHECK_LATER_S = 86400;
 /** The first look, after the send. */
 export const STATUS_CHECK_FIRST_S = 60;
 /** No look past this long after `sent_at` (MV73). */
@@ -107,5 +106,3 @@ export function nextCheckAt(checks: number, sentAt: number, now: number): Date |
 /** The ceiling's line on a run still `sent` (MV73). */
 export const STATUS_UNCHECKED_DETAIL = 'Stopped checking delivery 48 hours after it was sent';
 
-/** Each reason a status write may leave on a run (the server reason test reads them). */
-export const STATUS_REASONS: readonly AgencyActionRunReason[] = ['delivery_status_unchecked', ...AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS];

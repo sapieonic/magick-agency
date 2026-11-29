@@ -10,7 +10,7 @@
  *                 │                     │            the pace; `tries` given back, MV52, MV54)
  *                 │                     │ ──markSkipped──► skipped (a safety check said never, MV49)
  *   insert ──► skipped (a variable had no value, or a safety check said never; never claimed)
- *   pending ──cancelWaitingForCampaign──► cancelled (the campaign stopped, MV48)
+ *   pending ──cancelWaitingRunsForCampaign (the campaign's status change)──► cancelled (the campaign stopped, MV48)
  *   sent ──claimStatusChecks / recordStatusCheck──► delivered ──► read ; sent ──► failed
  *        (the status check, MV70–MV75: MagickVoice's word for the message, forward only)
  *
@@ -31,7 +31,7 @@
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
 import { getPool } from '@magick-agency/db';
-import { ACTION_RUN_LEASE_MS, cancelWaitingRunsForCampaign } from './action-run-cancel-sql.js';
+import { ACTION_RUN_LEASE_MS } from './action-run-cancel-sql.js';
 import type { PoolClient } from 'pg';
 import type {
   AgencyActionRunStatus,
@@ -704,17 +704,6 @@ export class ActionRunRepository {
   /** A safety check said never to send it (MV49): `skipped`. False when fenced. */
   async markSkipped(id: string, tries: number, reason: string, detail: string | null): Promise<boolean> {
     return this.finish(id, tries, 'skipped', reason, detail);
-  }
-
-  /**
-   * The campaign stopped (MV48): its call runs still waiting are `cancelled` (`campaign_stopped`),
-   * on the caller's transaction (the status change's). Waiting: `pending`, and `sending` whose lease
-   * lapsed (its worker died; no send is in flight, MV36); never a `sending` run inside its lease
-   * (mid-send). A campaign trigger's run is left alone: it is about the transition itself. Answers
-   * how many were cancelled.
-   */
-  async cancelWaitingForCampaign(campaignId: string, opts: { client?: Queryable } = {}): Promise<number> {
-    return cancelWaitingRunsForCampaign(opts.client ?? getPool(), campaignId);
   }
 
   async findById(id: string): Promise<ActionRunRecord | null> {

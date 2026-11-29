@@ -182,7 +182,6 @@ export const AGENCY_AUTOMATION_VARIABLE_CATALOGUE = [
   fact: AgencyAutomationFact | null;
   example: string;
 }>;
-export type AgencyAutomationCatalogueKey = (typeof AGENCY_AUTOMATION_VARIABLE_CATALOGUE)[number]['key'];
 
 /** Where one variable's value comes from (MV27). */
 export type AgencyAutomationVariableSource =

@@ -22,9 +22,8 @@ import type { ActionRunLogFilters, ActionRunLogRow } from '../../db/repositories
 import { multiParam, parseFilterDate, singleParam, validateEnum, type FilterIssue } from '../spine-filters.js';
 import { matchName } from '../inbound/match-name.js';
 import { UUID_RE } from '../../utils/uuid.js';
+import { AUTOMATION_RULE_ID_RE } from './automation-rules-schema.js';
 
-/** A rule id as the rules allow one (MV20): lowercase letters, digits, `_` and `-`. */
-const RULE_ID_RE = new RegExp(`^[a-z0-9_-]{1,${AGENCY_AUTOMATION_LIMITS.rule_id_chars}}$`);
 
 /** The run log's filters (`cursor` and `limit` are the route's). */
 export function parseAutomationRunsQuery(
@@ -33,8 +32,9 @@ export function parseAutomationRunsQuery(
   const issues: FilterIssue[] = [];
   const statuses = validateEnum<AgencyActionRunStatus>('status', multiParam(query['status']), AGENCY_ACTION_RUN_STATUSES, issues);
   const ruleId = singleParam(query['rule_id']);
-  if (ruleId !== undefined && !RULE_ID_RE.test(ruleId)) {
-    issues.push({ param: 'rule_id', message: 'must be a rule id (lowercase letters, digits, _ and -, at most 40)' });
+  // A rule id as the rules allow one (MV20), the rules' own pattern.
+  if (ruleId !== undefined && !AUTOMATION_RULE_ID_RE.test(ruleId)) {
+    issues.push({ param: 'rule_id', message: `must be a rule id (lowercase letters, digits, _ and -, at most ${AGENCY_AUTOMATION_LIMITS.rule_id_chars})` });
   }
   const attemptId = singleParam(query['attempt_id']);
   if (attemptId !== undefined && !UUID_RE.test(attemptId)) {

@@ -3,7 +3,6 @@ import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
   automationRuleFindings,
   followCatalogEditRuleRows,
-  followCatalogEditRules,
   isEditableRule,
   newWhatsappRule,
   otherRules,
@@ -91,12 +90,15 @@ describe('a new rule and a template (MV87, MV89)', () => {
   });
 });
 
+/** The rules after one edit with no rows held: each rule's row read from its code. */
+const followRows = (...args: Parameters<typeof followCatalogEditRuleRows>) => followCatalogEditRuleRows(...args).rules;
+
 describe('the rules follow the buttons (MV90)', () => {
   const after = (label: string) => [{ ...BUTTONS[0]!, code: label }, BUTTONS[1]!];
 
   it('a code moved by a rename moves its WhatsApp messages, never a run_automation', () => {
     const rules = [wa('a', ['will_pay']), RUN];
-    const next = followCatalogEditRules(rules, BUTTONS, after('will_pay_soon'), { type: 'rename', index: 0, label: 'Will pay soon' });
+    const next = followRows(rules, BUTTONS, after('will_pay_soon'), { type: 'rename', index: 0, label: 'Will pay soon' });
     expect(next[0]!.trigger).toEqual({ kind: 'call.dispositioned', codes: ['will_pay_soon'] });
     expect(next[0]!.id).toBe('a');
     expect(next[1]).toBe(RUN);
@@ -104,16 +106,16 @@ describe('the rules follow the buttons (MV90)', () => {
 
   it('a hand-typed code moves them too, unless another button still has the old code', () => {
     const rules = [wa('a', ['will_pay'])];
-    expect(followCatalogEditRules(rules, BUTTONS, after('paid'), { type: 'setCode', index: 0, code: 'paid' })[0]!.trigger)
+    expect(followRows(rules, BUTTONS, after('paid'), { type: 'setCode', index: 0, code: 'paid' })[0]!.trigger)
       .toEqual({ kind: 'call.dispositioned', codes: ['paid'] });
     const twice = [...BUTTONS, { code: 'will_pay', label: 'Again' }];
     const renamed = [{ ...twice[0]!, code: 'paid' }, twice[1]!, twice[2]!];
-    expect(followCatalogEditRules(rules, twice, renamed, { type: 'setCode', index: 0, code: 'paid' })).toBe(rules);
+    expect(followRows(rules, twice, renamed, { type: 'setCode', index: 0, code: 'paid' })).toBe(rules);
   });
 
   it('a button removed takes its WhatsApp messages, and leaves every other rule', () => {
     const rules = [wa('a', ['will_pay']), wa('b', ['callback']), RUN, wa('c', ['will_pay', 'callback'])];
-    const next = followCatalogEditRules(rules, BUTTONS, [BUTTONS[1]!], { type: 'remove', index: 0 });
+    const next = followRows(rules, BUTTONS, [BUTTONS[1]!], { type: 'remove', index: 0 });
     expect(next.map((r) => r.id)).toEqual(['b', 'run', 'c']);
   });
 
@@ -145,7 +147,7 @@ describe('the rules follow the buttons (MV90)', () => {
 
   it('a move changes nothing', () => {
     const rules = [wa('a', ['will_pay'])];
-    expect(followCatalogEditRules(rules, BUTTONS, [BUTTONS[1]!, BUTTONS[0]!], { type: 'move', index: 0, delta: 1 })).toBe(rules);
+    expect(followRows(rules, BUTTONS, [BUTTONS[1]!, BUTTONS[0]!], { type: 'move', index: 0, delta: 1 })).toBe(rules);
   });
 
   it('buttons replaced whole drop the editable messages of buttons that are gone, and keep the rest', () => {

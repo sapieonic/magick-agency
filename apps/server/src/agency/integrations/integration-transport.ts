@@ -196,6 +196,7 @@ export interface IntegrationSendMessageRequest {
 
 /** A message MagickVoice accepted (201), or the stored answer replayed for the same key (`Idempotent-Replayed: true`). */
 export interface IntegrationSendMessageResult extends IntegrationResponse<IntegrationMessage> {
+  /** Kept though nothing reads it yet: the port mirrors the SDK's surface on purpose. */
   replayed: boolean;
 }
 
@@ -204,11 +205,11 @@ export interface IntegrationTransport {
   me(apiKey: string): Promise<IntegrationIdentity>;
   /** `GET /connections`: one page of the account's connections, filtered by channel. */
   listConnections(apiKey: string, query?: IntegrationPageQuery & { channel?: string }): Promise<IntegrationPage<IntegrationConnection>>;
-  /** `GET /connections/{id}`. Another account's id is `not_found`. */
+  /** `GET /connections/{id}`. Another account's id is `not_found`. Unused for now: the port mirrors the SDK on purpose. */
   getConnection(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationConnection>>;
   /** `GET /templates`: one page of the account's templates, filtered by language and status. */
   listTemplates(apiKey: string, query?: IntegrationPageQuery & { language?: string; status?: string }): Promise<IntegrationPage<IntegrationTemplate>>;
-  /** `GET /templates/{id}`. */
+  /** `GET /templates/{id}`. Unused for now: the port mirrors the SDK on purpose. */
   getTemplate(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationTemplate>>;
   /** `POST /messages` with the request's `Idempotency-Key`. Throws `IntegrationTransportError`; never retries. */
   sendMessage(apiKey: string, request: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult>;

@@ -72,7 +72,7 @@ export function otherRules(rules: readonly AgencyAutomationRule[], dispositions:
 }
 
 /** A new rule's id (MV20): a UUID, which fits `[a-z0-9_-]{1,40}`. Made once, and kept on every edit. */
-export function newRuleId(): string {
+function newRuleId(): string {
   const c = globalThis.crypto as Crypto | undefined;
   if (c && typeof c.randomUUID === 'function') return c.randomUUID();
   // No `randomUUID` (an old browser): 32 random hex digits, still unique enough for one campaign's 20.
@@ -82,7 +82,7 @@ export function newRuleId(): string {
 }
 
 /** "WhatsApp after Will pay": the rule's name in the run log, at most 80 characters. */
-export function defaultRuleName(what: string): string {
+function defaultRuleName(what: string): string {
   return `WhatsApp after ${what.trim() || 'this outcome'}`.slice(0, AGENCY_AUTOMATION_LIMITS.rule_name_chars);
 }
 
@@ -116,10 +116,10 @@ export function withAction(rule: AgencyAutomationRule, patch: Partial<AgencyAuto
  * no "unset" source, and a key left out of the map would let a save through that MagickVoice then
  * refuses (`missing_variables`); held as an empty text, the save is held instead.
  */
-export const UNMAPPED: AgencyAutomationVariableSource = Object.freeze({ source: 'literal', value: '' }) as AgencyAutomationVariableSource;
+const UNMAPPED: AgencyAutomationVariableSource = Object.freeze({ source: 'literal', value: '' }) as AgencyAutomationVariableSource;
 
 /** The keys of the template's parameters a rule fills: the text ones (a media parameter has none). */
-export function parameterKeys(template: AgencyIntegrationTemplate): string[] {
+function parameterKeys(template: AgencyIntegrationTemplate): string[] {
   return template.parameters.map((p) => p.variable).filter((v): v is string => v !== null);
 }
 
@@ -260,16 +260,6 @@ export function followCatalogEditRuleRows(
     nextRows[rule.id] = moved;
   }
   return { rules: changed ? next : (rules as AgencyAutomationRule[]), rows: nextRows };
-}
-
-/** {@link followCatalogEditRuleRows} with no rows held: each rule's row read from its code. */
-export function followCatalogEditRules(
-  rules: readonly AgencyAutomationRule[],
-  before: readonly AgencyDispositionEntry[],
-  after: readonly AgencyDispositionEntry[],
-  edit: CatalogEdit,
-): AgencyAutomationRule[] {
-  return followCatalogEditRuleRows(rules, before, after, edit).rules;
 }
 
 /**
@@ -489,12 +479,6 @@ export function refusalForRulesNow(
   return changed ? out : (errors as Record<string, string>);
 }
 
-/** Whether any message is about rule `index`. */
-export function hasRuleMessage(messages: Readonly<Record<string, string>>, index: number): boolean {
-  const at = ruleAt(index);
-  return Object.keys(messages).some((path) => path === at || path.startsWith(`${at}.`));
-}
-
 /** The rule index a body path names (`automation_rules[3].action…` → 3), or null. */
 export function ruleIndexOf(path: string): number | null {
   const m = /^automation_rules\[(\d+)\]/.exec(path);
@@ -533,7 +517,7 @@ const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   ur: 'Urdu',
 };
 
-export function languageName(code: string): string {
+function languageName(code: string): string {
   return LANGUAGE_NAMES[code] ?? code;
 }
 

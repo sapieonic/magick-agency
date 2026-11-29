@@ -16,9 +16,6 @@ export interface AutomationRunsOptions {
   ruleId?: string;
   /** One call's runs (the attempt's Call page). */
   attemptId?: string;
-  /** Inclusive, ISO-8601, on when the rule fired. */
-  from?: string;
-  to?: string;
   cursor?: string;
   limit?: number;
 }
@@ -33,8 +30,6 @@ export function getCampaignAutomationRuns(
   for (const status of options.statuses ?? []) qs.append('status', status);
   if (options.ruleId) qs.set('rule_id', options.ruleId);
   if (options.attemptId) qs.set('attempt_id', options.attemptId);
-  if (options.from) qs.set('from', options.from);
-  if (options.to) qs.set('to', options.to);
   if (options.cursor) qs.set('cursor', options.cursor);
   if (options.limit !== undefined) qs.set('limit', String(options.limit));
   const text = qs.toString();
