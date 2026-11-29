@@ -76,11 +76,11 @@ async function pendingRuns(n: number, campaignId?: string): Promise<string[]> {
   const { rows: c } = await q('SELECT tenant_id::text, account_id::text FROM agency_campaigns WHERE id = $1', [campaign]);
   const ids: string[] = [];
   for (let i = 0; i < n; i++) {
-    const run = await actionRunRepository.insert({
+    const [run] = await actionRunRepository.insertMany([{
       tenant_id: c[0].tenant_id, account_id: c[0].account_id, campaign_id: campaign, rule: rule(), trigger: 'call.dispositioned',
       call_type: 'campaign', action_kind: 'run_automation', attempt_id: randomUUID(), transition_at: null,
       payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: {} }, status: 'pending',
-    });
+    }]);
     ids.push(run!.id);
   }
   // Due a moment ago, oldest first.

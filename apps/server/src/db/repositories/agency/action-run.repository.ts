@@ -18,9 +18,10 @@
  * stalled past its lease, and whose run was claimed again, finds its writes refused (`false`).
  *
  * ── The insert ───────────────────────────────────────────────────────────────
- * `ON CONFLICT DO NOTHING` on every unique key, the two de-dup keys among them
- * (`uq_agency_action_runs_attempt`, `uq_agency_action_runs_transition`): a second enqueue of the
- * same rule for the same call or transition writes nothing and says so (`null`).
+ * One multi-row statement per enqueue (`jsonb_to_recordset`), `ON CONFLICT DO NOTHING` on every
+ * unique key, the two de-dup keys among them (`uq_agency_action_runs_attempt`,
+ * `uq_agency_action_runs_transition`): a second enqueue of the same rule for the same call or
+ * transition writes nothing, and the answer leaves it out.
  *
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
@@ -65,10 +66,18 @@ export interface ActionRunRecord {
   updated_at: Date;
 }
 
-/** A claimed run, with how long after it was due the claim took it. */
-export interface ClaimedActionRun extends ActionRunRecord {
-  due_lag_seconds: number;
-}
+/**
+ * A claimed run: what the worker reads of it (not the stored rule, nor the timestamps), with how
+ * long after it was due the claim took it.
+ */
+export type ClaimedActionRun = Pick<
+  ActionRunRecord,
+  'id' | 'tenant_id' | 'account_id' | 'action_kind' | 'payload' | 'status' | 'reason' | 'tries' | 'idempotency_key'
+> & { due_lag_seconds: number };
+
+/** {@link ClaimedActionRun}'s columns, from alias `r`. */
+const CLAIMED_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id,
+  r.action_kind, r.payload, r.status, r.reason, r.tries, r.idempotency_key`;
 
 /** What an enqueue inserts: a run to send (`pending`) or one never sendable (`skipped`). */
 export interface ActionRunInsert {
@@ -89,6 +98,14 @@ export interface ActionRunInsert {
   status: 'pending' | 'skipped';
   reason?: string | null;
   detail?: string | null;
+}
+
+/** A run {@link ActionRunRepository.insertMany} wrote. */
+export interface InsertedActionRun {
+  id: string;
+  rule_id: string;
+  trigger: AgencyAutomationTriggerKind;
+  status: 'pending' | 'skipped';
 }
 
 /** `reason` / `detail` as the columns hold them (64 and 500 characters). */
@@ -120,7 +137,7 @@ export const ACTION_RUN_CLAIM_SQL = `
      SET status = 'sending', claimed_at = now(), tries = r.tries + 1, updated_at = now()
     FROM picked
    WHERE r.id = picked.id
-  RETURNING ${ACTION_RUN_COLUMNS},
+  RETURNING ${CLAIMED_COLUMNS},
             GREATEST(0, EXTRACT(EPOCH FROM (now() - r.next_attempt_at)))::float8 AS due_lag_seconds`;
 
 /** The fence every write after a claim carries: the run is still `sending` under the claimed `tries`. */
@@ -159,7 +176,8 @@ export class ActionRunRepository {
    * One attempt with what its rules read (MV27): its contact's number and roster row, its campaign's
    * name and rules, and the name of the agent whose call it was (the session's agent: display name
    * trimmed, else email; none for a deleted user). Talk seconds are the column, else the agent's leg
-   * (`ended_at - bridged_at`), else 0. Null when there is no such attempt.
+   * (`ended_at - bridged_at`), else 0. Null when there is no such attempt, or its campaign has no
+   * rules (nothing can fire, so the contact and the agent are not read).
    */
   async readAttemptFacts(attemptId: string, opts: { client?: Queryable } = {}): Promise<ActionRunAttemptFacts | null> {
     const { rows } = await (opts.client ?? getPool()).query<ActionRunAttemptFacts>(
@@ -176,7 +194,7 @@ export class ActionRunRepository {
          FROM agency_call_attempts a
          JOIN agency_contacts c ON c.id = a.contact_id
          JOIN agency_campaigns k ON k.id = a.campaign_id
-        WHERE a.id = $1::uuid`,
+        WHERE a.id = $1::uuid AND jsonb_array_length(k.automation_rules) > 0`,
       [attemptId],
     );
     return rows[0] ?? null;
@@ -194,26 +212,35 @@ export class ActionRunRepository {
   }
 
   /**
-   * Insert one run, or nothing when a de-dup key already holds one (`null`). With `client`, on the
-   * caller's transaction (phase 2's save sites write the run with the outcome).
+   * Insert the runs in one statement, each `ON CONFLICT DO NOTHING`: a run a de-dup key already
+   * holds (or a repeat within `runs`) writes nothing and is missing from the answer, so the
+   * duplicates are `runs.length` less the rows answered. With `client`, on the caller's
+   * transaction (phase 2's save sites write the runs with the outcome).
    */
-  async insert(run: ActionRunInsert, opts: { client?: Queryable } = {}): Promise<ActionRunRecord | null> {
-    const { rows } = await (opts.client ?? getPool()).query<ActionRunRecord>(
+  async insertMany(runs: readonly ActionRunInsert[], opts: { client?: Queryable } = {}): Promise<InsertedActionRun[]> {
+    if (runs.length === 0) return [];
+    const rows = runs.map((run) => ({
+      tenant_id: run.tenant_id, account_id: run.account_id, campaign_id: run.campaign_id, rule_id: run.rule.id, rule: run.rule,
+      trigger: run.trigger, call_type: run.call_type, action_kind: run.action_kind, attempt_id: run.attempt_id,
+      transition_at: run.transition_at instanceof Date ? run.transition_at.toISOString() : run.transition_at,
+      payload: run.payload, status: run.status, reason: clip(run.reason, 64), detail: clip(run.detail, 500),
+    }));
+    const { rows: inserted } = await (opts.client ?? getPool()).query<InsertedActionRun>(
       `INSERT INTO agency_action_runs AS r
          (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
           attempt_id, transition_at, payload, status, reason, detail, finished_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::jsonb, $6, $7, $8,
-               $9::uuid, date_trunc('milliseconds', $10::timestamptz), $11::jsonb, $12::varchar, $13, $14,
-               CASE WHEN $12::varchar = 'skipped' THEN now() END)
+       SELECT x.tenant_id, x.account_id, x.campaign_id, x.rule_id, x.rule, x.trigger, x.call_type, x.action_kind,
+              x.attempt_id, date_trunc('milliseconds', x.transition_at), x.payload, x.status, x.reason, x.detail,
+              CASE WHEN x.status = 'skipped' THEN now() END
+         FROM jsonb_to_recordset($1::jsonb) AS x(
+                tenant_id uuid, account_id uuid, campaign_id uuid, rule_id varchar, rule jsonb, trigger varchar,
+                call_type varchar, action_kind varchar, attempt_id uuid, transition_at timestamptz, payload jsonb,
+                status varchar, reason varchar, detail varchar)
        ON CONFLICT DO NOTHING
-       RETURNING ${ACTION_RUN_COLUMNS}`,
-      [
-        run.tenant_id, run.account_id, run.campaign_id, run.rule.id, JSON.stringify(run.rule), run.trigger,
-        run.call_type, run.action_kind, run.attempt_id, run.transition_at, JSON.stringify(run.payload),
-        run.status, clip(run.reason, 64), clip(run.detail, 500),
-      ],
+       RETURNING r.id::text AS id, r.rule_id, r.trigger, r.status`,
+      [JSON.stringify(rows)],
     );
-    return rows[0] ?? null;
+    return inserted;
   }
 
   /** Claim up to `limit` due runs (module note): each comes back `sending`, its `tries` bumped. */

@@ -301,7 +301,8 @@ enqueueRunsForTransition(
 
 Each reads the campaign's rules from its row, judges every rule against the event (the domain's
 `ruleFires`), renders the action of each that fires (`renderRuleAction`) and inserts one run per
-firing rule, `ON CONFLICT DO NOTHING`. A call with an outcome code is a `call.dispositioned` event,
+firing rule, in one statement, `ON CONFLICT DO NOTHING` (the attempt's contact and agent are not
+read when its campaign has no rules). A call with an outcome code is a `call.dispositioned` event,
 one that ended with an unanswered outcome a `call.unanswered` event. With `client`, the runs are
 written on the caller's transaction, so a save site that writes the outcome and its runs together has
 a true outbox.

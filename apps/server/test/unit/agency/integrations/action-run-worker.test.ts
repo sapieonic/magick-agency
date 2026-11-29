@@ -131,12 +131,9 @@ describe('classifySendError: what is final (MV38)', () => {
 function claimed(over: Partial<ClaimedActionRun> = {}): ClaimedActionRun {
   const id = over.id ?? '11111111-1111-4111-8111-111111111111';
   return {
-    id, tenant_id: 't1', account_id: 'a1', campaign_id: 'c1', rule_id: 'r1', rule: {} as ClaimedActionRun['rule'],
-    trigger: 'call.dispositioned', call_type: 'campaign', action_kind: 'run_automation', attempt_id: 'x', transition_at: null,
+    id, tenant_id: 't1', account_id: 'a1', action_kind: 'run_automation',
     payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { a: 'b' } },
-    status: 'sending', reason: null, detail: null, tries: 1, next_attempt_at: new Date(), claimed_at: new Date(),
-    external_id: null, idempotency_key: `run_${id}`, sent_at: null, finished_at: null, created_at: new Date(), updated_at: new Date(),
-    due_lag_seconds: 0.5, ...over,
+    status: 'sending', reason: null, tries: 1, idempotency_key: `run_${id}`, due_lag_seconds: 0.5, ...over,
   };
 }
 

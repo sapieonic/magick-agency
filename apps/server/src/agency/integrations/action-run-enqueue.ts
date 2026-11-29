@@ -6,8 +6,8 @@
  *
  * Each reads the campaign's rules where they are stored (the campaign row, not a cache), asks the
  * domain's {@link ruleFires} of every rule, renders the action of each that fires
- * ({@link renderRuleAction}) and inserts one run per firing rule, `ON CONFLICT DO NOTHING` on the
- * de-dup keys, so calling either twice for one call or one transition writes once (MV31).
+ * ({@link renderRuleAction}) and inserts one run per firing rule, in one statement, `ON CONFLICT DO
+ * NOTHING` on the de-dup keys, so calling either twice for one call or one transition writes once (MV31).
  *
  *  - **A rule whose trigger or conditions do not hold writes nothing (MV30).** Conditions are a
  *    filter, and every call of a busy campaign is judged against every rule: a row per miss would be
@@ -29,6 +29,7 @@ import {
   AGENCY_AUTOMATION_ACTION_KINDS,
   type AgencyAutomationCampaignTriggerKind,
   type AgencyAutomationRule,
+  type AgencyAutomationTriggerKind,
 } from '@magick-agency/contracts/agency';
 import {
   renderRuleAction,
@@ -70,7 +71,7 @@ interface Subject {
   transition_at: Date | string | null;
 }
 
-/** Judge every rule against every event, insert a run per firing rule. */
+/** Judge every rule against every event, insert a run per firing rule (one statement). */
 async function enqueue(
   rules: unknown,
   events: readonly AutomationEvent[],
@@ -79,6 +80,7 @@ async function enqueue(
 ): Promise<ActionRunEnqueueSummary> {
   const summary: ActionRunEnqueueSummary = { pending: 0, skipped: 0, duplicates: 0 };
   if (!Array.isArray(rules) || rules.length === 0 || events.length === 0) return summary;
+  const runs: ActionRunInsert[] = [];
   for (const event of events) {
     for (const rule of rules as AgencyAutomationRule[]) {
       if (!ruleFires(rule, event)) continue;
@@ -89,7 +91,7 @@ async function enqueue(
         log.warn({ campaignId: subject.campaign_id, ruleId: rule.id }, 'An automation rule with no known action fired; nothing was enqueued');
         continue;
       }
-      const run: ActionRunInsert = {
+      runs.push({
         ...subject,
         rule,
         trigger: event.kind,
@@ -99,13 +101,21 @@ async function enqueue(
         status: rendered.ok ? 'pending' : 'skipped',
         reason: rendered.ok ? null : rendered.reason,
         detail: rendered.ok ? null : rendered.detail,
-      };
-      const inserted = await actionRunRepository.insert(run, client ? { client } : {});
-      const result = inserted === null ? 'duplicate' : run.status;
-      if (result === 'duplicate') summary.duplicates += 1;
-      else summary[result] += 1;
-      trackActionRunEnqueued(event.kind, result);
+      });
     }
+  }
+  const inserted = await actionRunRepository.insertMany(runs, client ? { client } : {});
+  // Per trigger: the rows written, by status; every firing rule not written was a duplicate.
+  const asked = new Map<AgencyAutomationTriggerKind, number>();
+  for (const run of runs) asked.set(run.trigger, (asked.get(run.trigger) ?? 0) + 1);
+  for (const row of inserted) {
+    summary[row.status] += 1;
+    asked.set(row.trigger, (asked.get(row.trigger) ?? 0) - 1);
+    trackActionRunEnqueued(row.trigger, row.status);
+  }
+  for (const [trigger, duplicates] of asked) {
+    summary.duplicates += duplicates;
+    for (let i = 0; i < duplicates; i++) trackActionRunEnqueued(trigger, 'duplicate');
   }
   return summary;
 }
