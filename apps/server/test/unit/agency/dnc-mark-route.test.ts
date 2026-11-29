@@ -172,8 +172,8 @@ vi.mock('@magick-agency/db', async (importOriginal) => ({
 // Postgres (`test/integration/agency/automation-hooks.test.ts`).
 const { hook } = vi.hoisted(() => ({
   hook: {
-    campaignHasRules: (c: { automation_rules?: unknown } | null) => Array.isArray(c?.automation_rules) && c.automation_rules.length > 0,
-    readAutomationGate: vi.fn(async () => true),
+    // The gate as the hook answers it with the flag on: yes when the campaign has rules.
+    automationGateFor: vi.fn(async (c: { automation_rules?: unknown } | null) => Array.isArray(c?.automation_rules) && c.automation_rules.length > 0),
     enqueueOutcomeRuns: vi.fn(async () => null),
   },
 }));

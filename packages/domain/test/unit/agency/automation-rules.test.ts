@@ -15,6 +15,7 @@ import {
   isCampaignFact,
   renderRuleAction,
   ruleFires,
+  rulesMayFire,
   rulesWithMissingCodes,
   type AutomationCallFacts,
   type AutomationEvent,
@@ -462,5 +463,38 @@ describe('placeholders and invisible values are no value (MV83)', async () => {
     expect(literal).toMatchObject({ ok: true });
     expect(isMeaningfulValue('Ravi')).toBe(true);
     expect(isMeaningfulValue('​ ​')).toBe(false);
+  });
+});
+
+describe('rulesMayFire: whether a save site runs the hook at all', () => {
+  const on = (trigger: AgencyAutomationRule['trigger'], over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule => ({
+    id: 'r', enabled: true, call_types: ['campaign'], trigger,
+    action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {} },
+    ...over,
+  });
+
+  it('a rule on code X: yes for X, no for Y; a rule on an unanswered outcome by that outcome', () => {
+    const rules = [on({ kind: 'call.dispositioned', codes: ['will_pay'] }), on({ kind: 'call.unanswered', outcomes: ['busy'] })];
+    expect(rulesMayFire(rules, { code: 'will_pay' })).toBe(true);
+    expect(rulesMayFire(rules, { code: 'refused' })).toBe(false);
+    expect(rulesMayFire(rules, { code: null, outcome: 'busy' })).toBe(true);
+    expect(rulesMayFire(rules, { code: 'refused', outcome: 'no_answer' })).toBe(false);
+  });
+
+  it('never for a rule switched off, one not for campaign calls, a campaign trigger, or no list', () => {
+    expect(rulesMayFire([on({ kind: 'call.dispositioned', codes: ['will_pay'] }, { enabled: false })], { code: 'will_pay' })).toBe(false);
+    expect(rulesMayFire([on({ kind: 'call.dispositioned', codes: ['will_pay'] }, { call_types: [] as never })], { code: 'will_pay' })).toBe(false);
+    expect(rulesMayFire([on({ kind: 'campaign.paused' })], { code: 'will_pay', outcome: 'busy' })).toBe(false);
+    expect(rulesMayFire(null, { code: 'will_pay' })).toBe(false);
+    expect(rulesMayFire([], { code: 'will_pay' })).toBe(false);
+  });
+
+  it('never says no where ruleFires says yes: conditions left out', () => {
+    const conditioned = on({ kind: 'call.dispositioned', codes: ['will_pay'] }, { conditions: [{ fact: 'talk_seconds', op: 'gte', value: 30 }] });
+    expect(ruleFires(conditioned, { kind: 'call.dispositioned', call: CALL })).toBe(true);
+    expect(rulesMayFire([conditioned], { code: 'will_pay' })).toBe(true);
+    const failing = on({ kind: 'call.dispositioned', codes: ['will_pay'] }, { conditions: [{ fact: 'talk_seconds', op: 'gte', value: 600 }] });
+    expect(ruleFires(failing, { kind: 'call.dispositioned', call: CALL })).toBe(false);
+    expect(rulesMayFire([failing], { code: 'will_pay' })).toBe(true);
   });
 });

@@ -696,8 +696,8 @@ export interface AgencyCallAttemptRecord {
 export interface AgencyLapsedWrapupRow extends AgencyCallAttemptRecord {
   campaign_disposition_catalog: AgencyDisposition[] | null;
   campaign_retry_policy: AgencyRetryPolicy | null;
-  /** The campaign's automation rules: the sweep's hook runs only when there are some (MV44). */
-  campaign_automation_rules: unknown;
+  /** Whether the campaign has any automation rules: the sweep's hook runs only when it has (MV44). */
+  campaign_has_rules: boolean;
   /**
    * The CONTACT's retry budget (`agency_contacts.attempt_count`), which is what the
    * outcome policy is evaluated against — never the attempt's own `attempt_number`.

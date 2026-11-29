@@ -14,7 +14,7 @@ import { resolveAutoDisposition } from '../auto-disposition.js';
 import { isAutoDispositionOutcome } from '@magick-agency/domain/auto-disposition';
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
-import { campaignHasRules, enqueueOutcomeRuns, readAutomationGate } from '../integrations/outcome-hook.js';
+import { automationGateFor, enqueueOutcomeRuns } from '../integrations/outcome-hook.js';
 import type { DialCommand } from '../dial-dispatcher.js';
 import {
   OUR_FAULT_RETIRED_STATE,
@@ -294,9 +294,10 @@ export async function settleContact(
  * `disposition_code`. Never throws.
  *
  * ── The automation hook (MV45) ───────────────────────────────────────────────────
- * Only when the campaign the dial was placed with has rules (`cmd.campaign`, the pacing leader's
- * copy, refreshed on every settings save): an unanswered call of a campaign with none costs no flag
- * read and no transaction, on the dialer's hottest settle path. Then the flag (failing open, MV47),
+ * Only when a rule of the campaign the dial was placed with could fire on this outcome
+ * (`automationGateFor`, `cmd.campaign`, the pacing leader's copy, refreshed on every settings
+ * save): an unanswered call of a campaign with none costs no flag read and no transaction, on the
+ * dialer's hottest settle path. Then the flag (failing open, MV47),
  * and one transaction for the stamp and the runs, the runs behind a savepoint. The attempt's
  * `ended` row was written before this by the dialer's lifecycle (`recordEndedAttempt`), before the
  * routing that decides whether the call is the customer's own unanswered outcome is known, so it is
@@ -307,15 +308,15 @@ export async function settleContact(
  */
 async function stampAutoDispositionAndEnqueue(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<void> {
   const code = resolveAutoDisposition(cmd.campaign, outcome);
-  if (campaignHasRules(cmd.campaign) && isAutoDispositionOutcome(outcome)) {
-    const gate = await readAutomationGate(cmd.tenantId, cmd.accountId);
+  if (isAutoDispositionOutcome(outcome)) {
+    const gate = await automationGateFor(cmd.campaign, cmd.tenantId, cmd.accountId, { code, outcome });
     if (gate) {
       try {
         const stamped = await withTransaction(async (client) => {
           const landed = code === null
             ? false
             : await agencyAttemptRepository.stampAutoDisposition(cmd.attemptId, outcome, code, { client });
-          await enqueueOutcomeRuns(client, cmd.attemptId, true, 'unanswered');
+          await enqueueOutcomeRuns(client, cmd.attemptId, 'unanswered');
           return landed;
         }, { pool: getPool() });
         if (code !== null) logStamp(cmd, outcome, code, stamped);

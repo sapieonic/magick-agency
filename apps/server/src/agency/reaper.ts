@@ -9,7 +9,7 @@ import type { AgencyCallAttemptRecord, AgencyManualCallRecord } from '../db/mode
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS, dialOutcomeUnknownNotBefore } from '../telephony/carrier-errors.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { AUTO_DISPOSITION_CODE } from './disposition.js';
-import { campaignHasRules, enqueueOutcomeRuns, readAutomationGate } from './integrations/outcome-hook.js';
+import { enqueueOutcomeRuns, readAutomationGate } from './integrations/outcome-hook.js';
 import { requiresDisposition } from './outcome-classifier.js';
 import { OUR_FAULT_RETIRED_STATE, ourFaultRedialBound, resolveRetryDecision } from './retry-policy.js';
 import {
@@ -482,6 +482,7 @@ export class AgencyReaper {
     if (rows.length === 0) return 0;
     const now = new Date();
     let closed = 0;
+    const gates = new Map<string, Promise<boolean>>();
 
     for (const row of rows) {
       // Explicitly the campaign's own catalog. `?? undefined` would flip an
@@ -526,12 +527,14 @@ export class AgencyReaper {
         nextAttemptAt: decision.nextAttemptAt ?? null,
         suppressedReason: decision.suppressedReason ?? null,
       };
-      const automationGate = owed && campaignHasRules({ automation_rules: row.campaign_automation_rules })
-        ? await readAutomationGate(row.tenant_id, row.account_id)
+      // The flag is read once per account in a sweep, however many of its wrap-ups lapsed.
+      const account = `${row.tenant_id}:${row.account_id}`;
+      const automationGate = owed && row.campaign_has_rules
+        ? await (gates.get(account) ?? gates.set(account, readAutomationGate(row.tenant_id, row.account_id)).get(account)!)
         : false;
       const landed = await (automationGate
         ? agencyAttemptRepository.closeLapsedWrapup(close, {
-          onClosed: async (client) => { await enqueueOutcomeRuns(client, row.id, true, 'lapsed_wrapup'); },
+          onClosed: async (client) => { await enqueueOutcomeRuns(client, row.id, 'lapsed_wrapup'); },
         })
         : agencyAttemptRepository.closeLapsedWrapup(close))
         .catch((err) => {

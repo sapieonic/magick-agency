@@ -5,7 +5,8 @@
  *
  * Two halves, because they belong at different moments:
  *
- *  - {@link readAutomationGate}, BEFORE the site opens its transaction: the
+ *  - {@link automationGateFor}, BEFORE the site opens its transaction: nothing when no rule could
+ *    fire on the outcome; else the
  *    `agency_automations_enabled` flag for the call's tenant and account, read as the worker reads it
  *    (`automationsEnabled`, `index.ts`). **Fail open (MV47):** a read that throws answers `true` and is
  *    logged, so a flag blip never loses a customer's message; the worker reads the flag again just
@@ -23,22 +24,13 @@
  */
 import { createChildLogger } from '@magick-agency/observability';
 import { trackActionRunHookFailure, type ActionRunHookSite } from '@magick-agency/observability/metrics/agency';
+import { rulesMayFire } from '@magick-agency/domain/automation-rules';
 import type { PoolClient } from 'pg';
 import { safeEmit } from '../../utils/safe-emit.js';
-import { enqueueRunsForAttempt, type ActionRunEnqueueSummary } from './action-run-enqueue.js';
+import { enqueueRunsForAttempt, underSavepoint, type ActionRunEnqueueSummary } from './action-run-enqueue.js';
 import { automationsEnabled } from './gate.js';
 
 const log = createChildLogger({ component: 'agency-automation-hook' });
-
-/**
- * Whether `campaign` has any automation rules (the row as the site read it). A site whose campaign
- * has none skips the hook entirely: no flag read, no transaction or savepoint, its write the one
- * statement it always was (MV42–MV45). A rule saved after the site read the row reaches the next
- * call.
- */
-export function campaignHasRules(campaign: { automation_rules?: unknown } | null | undefined): boolean {
-  return Array.isArray(campaign?.automation_rules) && campaign.automation_rules.length > 0;
-}
 
 /** The flag for the call's account, failing open (module note). Never throws. */
 export async function readAutomationGate(tenantId: string, accountId: string): Promise<boolean> {
@@ -51,27 +43,36 @@ export async function readAutomationGate(tenantId: string, accountId: string): P
 }
 
 /**
- * Enqueue the runs of `attemptId` on `client`'s open transaction, behind a savepoint (module note).
- * `gate` is {@link readAutomationGate}'s answer: false enqueues nothing. Answers the enqueue's
- * summary, or null when gated off or when the enqueue failed (rolled back to the savepoint). Never
- * throws but for a failure of the savepoint statements themselves (the connection is gone, and the
- * outcome's own transaction with it).
+ * Whether a save site runs the hook (MV42–MV45): false at once, with no flag read, when none of the
+ * campaign's rules (the row as the site read it) could fire on this outcome (`rulesMayFire`: an
+ * enabled rule whose trigger names the code or the unanswered outcome, conditions left out), so a
+ * campaign with no rule for it keeps its write the one statement it always was; else the flag,
+ * failing open ({@link readAutomationGate}). A rule saved after the site read the row reaches the
+ * next call.
+ */
+export async function automationGateFor(
+  campaign: { automation_rules?: unknown } | null | undefined,
+  tenantId: string,
+  accountId: string,
+  event: { code?: string | null; outcome?: string | null },
+): Promise<boolean> {
+  if (!rulesMayFire(campaign?.automation_rules, event)) return false;
+  return readAutomationGate(tenantId, accountId);
+}
+
+/**
+ * Enqueue the runs of `attemptId` on `client`'s open transaction, behind a savepoint (module note):
+ * called only where {@link automationGateFor} said yes. Answers the enqueue's summary, or null when
+ * the enqueue failed (rolled back to the savepoint, logged and counted).
  */
 export async function enqueueOutcomeRuns(
   client: Pick<PoolClient, 'query'>,
   attemptId: string,
-  gate: boolean,
   site: ActionRunHookSite,
 ): Promise<ActionRunEnqueueSummary | null> {
-  if (!gate) return null;
-  await client.query('SAVEPOINT automation_enqueue');
   try {
-    const summary = await enqueueRunsForAttempt(attemptId, { client });
-    await client.query('RELEASE SAVEPOINT automation_enqueue');
-    return summary;
+    return await underSavepoint(client, 'automation_enqueue', () => enqueueRunsForAttempt(attemptId, { client }));
   } catch (err) {
-    await client.query('ROLLBACK TO SAVEPOINT automation_enqueue');
-    await client.query('RELEASE SAVEPOINT automation_enqueue');
     log.error({ err, attemptId, site }, 'Automation enqueue failed at an outcome save; the outcome is kept, its runs are not written');
     safeEmit('agency-automation-hook', () => trackActionRunHookFailure(site));
     return null;

@@ -211,8 +211,11 @@ export async function enqueueRunsForAttempt(
   }, opts.client, (runs) => screenAttemptRuns(runs, facts, opts.client));
 }
 
-/** `read` on `client` behind `SAVEPOINT name`: rolled back to it when it throws (and rethrown), released when not. */
-async function underSavepoint<T>(client: Queryable, name: string, read: () => Promise<T>): Promise<T> {
+/**
+ * `read` on `client` behind `SAVEPOINT name`: rolled back to it when it throws (and rethrown),
+ * released when not. The one SAVEPOINT sequence: the DNC read here and the outcome hook's enqueue.
+ */
+export async function underSavepoint<T>(client: Queryable, name: string, read: () => Promise<T>): Promise<T> {
   await client.query(`SAVEPOINT ${name}`);
   try {
     const out = await read();

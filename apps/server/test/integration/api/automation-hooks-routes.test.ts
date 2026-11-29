@@ -32,6 +32,7 @@ vi.mock('../../../src/auth/firebase.js', () => ({
 
 import type { FastifyInstance } from 'fastify';
 import { closePool, getPool, initDbPool } from '@magick-agency/db';
+import pg from 'pg';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import {
   insertAccount,
@@ -308,6 +309,33 @@ describe('the runs commit only with the outcome (MV42)', () => {
     } finally {
       await getTestPool().query(`DROP TRIGGER IF EXISTS test_fail_at_commit ON agency_call_attempts`);
     }
+  });
+});
+
+describe('a campaign whose rules cannot fire on the outcome keeps its old path (rulesMayFire)', () => {
+  it('a rule on will_pay: an outcome of refused reads no flag and opens no transaction', async () => {
+    await setFlag(true);
+    const onlyWillPay = [{ ...RULES[0]!, trigger: { kind: 'call.dispositioned', codes: ['will_pay'] } }];
+    const flags = vi.spyOn(getFeatureFlagService(), 'isEnabled');
+    // A transaction is a BEGIN on a client of the pool; a plain write is one pooled query.
+    const statements = vi.spyOn(pg.Client.prototype, 'query');
+    const begins = () => statements.mock.calls.filter(([sql]) => typeof sql === 'string' && sql.trim().toUpperCase() === 'BEGIN').length;
+    try {
+      const c = await parked({ rules: onlyWillPay });
+      expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'not_interested' })).statusCode).toBe(200);
+      expect(flags.mock.calls.filter(([flag]) => flag === FLAGS.agency_automations_enabled)).toEqual([]);
+      // What the save opened besides the hook (the request's own work, if any).
+      const plain = begins();
+      // The same call, its outcome cleared, saved will_pay: the hook's one transaction more.
+      await getTestPool().query(`UPDATE agency_call_attempts SET disposition_code = NULL WHERE id = $1`, [c.attempt]);
+      await getTestPool().query(`UPDATE agency_agent_sessions SET state = 'wrapup' WHERE agent_user_id = $1`, [agent.id]);
+      expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+      expect(begins() - plain).toBe(plain + 1);
+    } finally {
+      flags.mockRestore();
+      statements.mockRestore();
+    }
+    expect(await runs()).toEqual([expect.objectContaining({ rule_id: 'thanks', status: 'pending' })]);
   });
 });
 

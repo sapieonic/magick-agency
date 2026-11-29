@@ -496,6 +496,18 @@ function projectCallLogRow(row: AgencyCallAttemptRecord & {
   return projectSoftphoneLogRow(row as unknown as SoftphoneLogRaw);
 }
 
+/** One lapsed wrap-up's close (`closeLapsedWrapup`): what is stamped on the attempt and its contact. */
+export interface LapsedWrapupClose {
+  attemptId: string;
+  contactId: string;
+  /** The auto-close code to stamp, or null when none was owed. */
+  dispositionCode: string | null;
+  contactState: string;
+  lastOutcome: string | null;
+  nextAttemptAt: Date | null;
+  suppressedReason: string | null;
+}
+
 export class AgencyAttemptRepository {
   /**
    * Create the attempt row for a claimed contact.
@@ -1978,7 +1990,8 @@ export class AgencyAttemptRepository {
       `SELECT a.*,
               c.disposition_catalog AS campaign_disposition_catalog,
               c.retry_policy        AS campaign_retry_policy,
-              c.automation_rules    AS campaign_automation_rules,
+              -- Whether the campaign has rules, not the rules: the sweep only asks (MV44).
+              (jsonb_typeof(c.automation_rules) = 'array' AND jsonb_array_length(c.automation_rules) > 0) AS campaign_has_rules,
               -- The contact's retry BUDGET, not the attempt's own
               -- attempt_number. The two are deliberately decoupled,
               -- and the policy is evaluated against the budget. This path does NOT
@@ -2045,42 +2058,26 @@ export class AgencyAttemptRepository {
    * Returns the contact state that landed, or null when either row had moved on and
    * nothing was written.
    */
-  async closeLapsedWrapup(opts: {
-    attemptId: string;
-    contactId: string;
-    /** The auto-close code to stamp, or null when none was owed. */
-    dispositionCode: string | null;
-    contactState: string;
-    lastOutcome: string | null;
-    nextAttemptAt: Date | null;
-    suppressedReason: string | null;
-  },
-  /**
-   * `onClosed`: run on the same transaction once the close landed with a code stamped (the
-   * reaper's automation hook, docs/integrations.md MV44), so the `no_disposition` and the call's
-   * runs commit together. Absent: one statement on the pool, as before.
-   */
-  deps: { onClosed?: (client: PoolClient) => Promise<void> } = {},
+  async closeLapsedWrapup(
+    opts: LapsedWrapupClose,
+    /**
+     * `onClosed`: run on the same transaction once the close landed (the reaper's automation hook,
+     * docs/integrations.md MV44, given only with a code stamped), so the `no_disposition` and the
+     * call's runs commit together. Absent: one statement on the pool, as before.
+     */
+    deps: { onClosed?: (client: PoolClient) => Promise<void> } = {},
   ): Promise<{ state: AgencyContactState; suppressed_reason: string | null } | null> {
     const onClosed = deps.onClosed;
     if (!onClosed) return this.closeLapsedWrapupOn(getPool(), opts);
     return withTransaction(async (client) => {
       const landed = await this.closeLapsedWrapupOn(client, opts);
-      if (landed && opts.dispositionCode !== null) await onClosed(client);
+      if (landed) await onClosed(client);
       return landed;
     }, { pool: getPool() });
   }
 
   /** {@link closeLapsedWrapup}'s one statement, on `db`. */
-  private async closeLapsedWrapupOn(db: Pick<PoolClient, 'query'>, opts: {
-    attemptId: string;
-    contactId: string;
-    dispositionCode: string | null;
-    contactState: string;
-    lastOutcome: string | null;
-    nextAttemptAt: Date | null;
-    suppressedReason: string | null;
-  }): Promise<{ state: AgencyContactState; suppressed_reason: string | null } | null> {
+  private async closeLapsedWrapupOn(db: Pick<PoolClient, 'query'>, opts: LapsedWrapupClose): Promise<{ state: AgencyContactState; suppressed_reason: string | null } | null> {
     const { rows } = await db.query<{ state: AgencyContactState; suppressed_reason: string | null }>(
       `WITH target AS (
          SELECT a.id AS attempt_id, ct.id AS contact_id

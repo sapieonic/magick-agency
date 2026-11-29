@@ -229,6 +229,27 @@ export function ruleFires(rule: AgencyAutomationRule, event: AutomationEvent): b
   return conditions.every((c) => conditionHolds(c as AgencyAutomationCondition, call));
 }
 
+/**
+ * Whether any of `rules` could fire on a call event with this outcome: an enabled rule for campaign
+ * calls whose trigger names `code` (`call.dispositioned`) or `outcome` (`call.unanswered`). The
+ * trigger tests of {@link ruleFires} only, its conditions left out, so it never says no where
+ * `ruleFires` would say yes: a save site that gets false skips the hook altogether (no flag read, no
+ * transaction, no savepoint), on the dialer's hottest paths. Anything not a list of rules is none.
+ */
+export function rulesMayFire(rules: unknown, event: { code?: string | null; outcome?: string | null }): boolean {
+  if (!Array.isArray(rules)) return false;
+  const code = event.code ?? null;
+  const outcome = event.outcome ?? null;
+  return rules.some((rule: unknown) => {
+    if (!isRecord(rule) || rule['enabled'] !== true || !isRecord(rule['trigger'])) return false;
+    if (!Array.isArray(rule['call_types']) || !rule['call_types'].includes('campaign')) return false;
+    const trigger = rule['trigger'];
+    if (trigger['kind'] === 'call.dispositioned') return code !== null && Array.isArray(trigger['codes']) && trigger['codes'].includes(code);
+    if (trigger['kind'] === 'call.unanswered') return outcome !== null && Array.isArray(trigger['outcomes']) && trigger['outcomes'].includes(outcome);
+    return false;
+  });
+}
+
 /** The value of `fact` for `event` as text, or null when the event has none (MV27). */
 export function factValue(fact: AgencyAutomationFact, event: AutomationEvent): string | null {
   if (!('call' in event)) {
