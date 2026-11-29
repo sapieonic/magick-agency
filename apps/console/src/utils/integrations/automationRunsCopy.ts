@@ -157,10 +157,21 @@ const RETRYING: ReadonlySet<AgencyActionRunStatus> = new Set(['pending', 'sendin
 const UNSENT: ReadonlySet<AgencyActionRunStatus> = new Set(['failed', 'skipped', 'cancelled']);
 
 /**
+ * When a waiting run is taken next, if the row says: a `pending` run's `next_attempt_at`, whether
+ * or not it has tried (a run deferred at the enqueue, such as one outside the customer's calling
+ * hours, has `tries` 0 and its time set), and a run in a try after an earlier one. Null otherwise.
+ */
+function nextTryAt(run: Pick<AgencyAutomationRunRow, 'status' | 'tries' | 'next_attempt_at'>): string | null {
+  if (!run.next_attempt_at || Number.isNaN(Date.parse(run.next_attempt_at))) return null;
+  return run.status === 'pending' || run.tries > 0 ? run.next_attempt_at : null;
+}
+
+/**
  * The line under a run, always in the page's words for its `reason` (MV62): what happened, then
- * for a run waiting for a try that it will be tried again (and when, after a try: "It will be tried
- * again at 20 Nov, 3:00 PM."). A reason with no words reads as the generic line.
- * None for a run that went, or one with no reason.
+ * for a run waiting for a try that it will be tried again, and when whenever the row says ("It
+ * will be tried again at 20 Nov, 3:00 PM.", on the reader's clock as the log's other times; a
+ * pending run's `next_attempt_at`, its first try included). A reason with no words reads as the
+ * generic line. None for a run that went, or one with no reason.
  */
 export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at'>): string | null {
   if (!run.reason) return null;
@@ -169,8 +180,9 @@ export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'statu
   if (run.status === 'sent') return run.reason === 'delivery_status_unchecked' ? (words ?? null) : null;
   if (!(RETRYING.has(run.status) || UNSENT.has(run.status))) return null;
   if (RETRYING.has(run.status)) {
-    const next = run.tries > 0 ? ` It will be tried again at ${formatCheckedAt(run.next_attempt_at)}.` : ' It will be tried again.';
-    return words ? `${words}${next}` : (run.tries > 0 ? `Something went wrong.${next}` : AUTOMATION_RUN_UNKNOWN_RETRYING);
+    const at = nextTryAt(run);
+    const next = at ? ` It will be tried again at ${formatCheckedAt(at)}.` : ' It will be tried again.';
+    return words ? `${words}${next}` : (at ? `Something went wrong.${next}` : AUTOMATION_RUN_UNKNOWN_RETRYING);
   }
   // The chip already says Failed, Skipped or Cancelled: the words say why.
   return words ?? AUTOMATION_RUN_UNKNOWN_FINAL;

@@ -42,8 +42,27 @@ describe('the reason words', () => {
       .toBe(`Something went wrong on our side. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
   });
 
+  it('a run deferred before its first try says when it is tried (the calling hours, the pace)', () => {
+    expect(automationRunReasonLine({ ...base, tries: 0, status: 'pending', reason: 'outside_calling_hours' }))
+      .toBe(`Waiting for the customer's calling hours to open. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+    expect(automationRunReasonLine({ ...base, tries: 0, status: 'pending', reason: 'pace_limited' }))
+      .toBe(`Waiting to keep this account's steady sending pace. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+    expect(formatRunWhen(base.next_attempt_at)).toMatch(/^\d{1,2} Nov, \d{1,2}:\d{2} (AM|PM)$/);
+  });
+
+  it('a waiting run with no time to say, or a send under way for the first time, says only that it will be tried', () => {
+    expect(automationRunReasonLine({ tries: 0, next_attempt_at: '', status: 'pending', reason: 'outside_calling_hours' }))
+      .toBe("Waiting for the customer's calling hours to open. It will be tried again.");
+    expect(automationRunReasonLine({ ...base, tries: 0, status: 'sending', reason: 'rate_limited' }))
+      .toBe('MagickVoice asked us to slow down. It will be tried again.');
+    expect(automationRunReasonLine({ ...base, tries: 1, status: 'sending', reason: 'rate_limited' }))
+      .toBe(`MagickVoice asked us to slow down. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+  });
+
   it('a reason this build does not know reads as the generic line', () => {
-    expect(automationRunReasonLine({ ...base, status: 'pending', reason: 'quiet_hours_new' })).toBe(AUTOMATION_RUN_UNKNOWN_RETRYING);
+    expect(automationRunReasonLine({ ...base, status: 'sending', reason: 'quiet_hours_new' })).toBe(AUTOMATION_RUN_UNKNOWN_RETRYING);
+    expect(automationRunReasonLine({ ...base, status: 'pending', reason: 'quiet_hours_new' }))
+      .toBe(`Something went wrong. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
     expect(automationRunReasonLine({ ...base, status: 'failed', reason: 'quiet_hours_new' })).toBe(AUTOMATION_RUN_UNKNOWN_FINAL);
     expect(automationRunReasonLine({ ...base, status: 'skipped', reason: 'toString' })).toBe(AUTOMATION_RUN_UNKNOWN_FINAL);
   });
