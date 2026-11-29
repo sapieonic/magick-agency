@@ -100,9 +100,10 @@ const addRuleThroughApi = (api: ConsoleApi, codes: string[]) => async (campaignI
  * A supervisor adds the rule in campaign Settings › Purpose & buttons: "Then send WhatsApp" on the
  * Interested button, the number and the template picked, each of the template's parameters mapped
  * (a roster column, the agent's name, the outcome, a fixed text, when the call ended), named, saved.
- * The pickers list what the server read from MagickVoice (`GET /proxy/agency/integrations/
- * magickvoice/connections`, `…/templates`, which the simulator saw under the key); the browser
- * never calls the simulator's MagickVoice API itself (MV94).
+ * The pickers list what the server read from MagickVoice (the console's
+ * `GET /proxy/agency/integrations/magickvoice/connections` and
+ * `/proxy/agency/integrations/magickvoice/templates`, which the simulator saw under the key); the
+ * browser never calls the simulator's MagickVoice API itself (MV94).
  */
 async function addRuleInEditor(page: Page, world: World, campaignId: string, key: string): Promise<void> {
   await test.step('a supervisor adds the WhatsApp rule in campaign Settings › Purpose & buttons', async () => {
@@ -117,9 +118,12 @@ async function addRuleInEditor(page: Page, world: World, campaignId: string, key
     await page.getByRole('tab', { name: /^Purpose & buttons/ }).click();
     await page.getByRole('button', { name: 'Edit Interested', exact: true }).click();
 
-    const read = (what: 'connections' | 'templates') => page.waitForResponse((res) =>
-      new URL(res.url()).pathname.endsWith(`/proxy/agency/integrations/magickvoice/${what}`) && res.request().method() === 'GET');
-    const reads = Promise.all([read('connections'), read('templates')]);
+    const read = (path: string) => page.waitForResponse((res) =>
+      new URL(res.url()).pathname.endsWith(path) && res.request().method() === 'GET');
+    const reads = Promise.all([
+      read('/proxy/agency/integrations/magickvoice/connections'),
+      read('/proxy/agency/integrations/magickvoice/templates'),
+    ]);
     await page.getByRole('button', { name: 'Then send WhatsApp after Interested', exact: true }).click();
     for (const res of await reads) expect(res.status(), res.url()).toBe(200);
 
