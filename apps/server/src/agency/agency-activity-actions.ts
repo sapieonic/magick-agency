@@ -36,9 +36,10 @@ import { type AuditActionGroup, type AuditActionOption } from '../audit/platform
  * differ by a typo. `Scheduling` is the one this screen does not have, for the
  * same reason it carries no `schedule.*` actions: nothing scheduler-shaped
  * belongs to a single campaign. Adding a group to `AuditActionGroup` therefore
- * makes it available here too — narrow it out below if it should not be.
+ * makes it available here too — narrow it out below if it should not be. `Settings` (an
+ * account's integration links) is narrowed out: no link belongs to one campaign.
  */
-export type ActivityActionGroup = Exclude<AuditActionGroup, 'Scheduling'>;
+export type ActivityActionGroup = Exclude<AuditActionGroup, 'Scheduling' | 'Settings'>;
 
 /**
  * One shape for both filters — the fields come from `AuditActionOption`, this
