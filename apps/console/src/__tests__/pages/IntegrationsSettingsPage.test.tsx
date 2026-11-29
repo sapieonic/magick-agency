@@ -36,10 +36,19 @@ vi.mock('../../api/integrations', () => ({
 
 import IntegrationsSettingsPage from '../../pages/settings/IntegrationsSettingsPage';
 import type { AgencyIntegrationLink } from '../../types/integrations';
-import { formatCheckedAt } from '../../utils/integrations/integrationsCopy';
+import { INTEGRATIONS_COPY as COPY, formatCheckedAt } from '../../utils/integrations/integrationsCopy';
 
 const KEY = `mvk_live_${'a1'.repeat(20)}`;
 const NEW_KEY = `mvk_live_${'b2'.repeat(20)}`;
+
+/** MagickVoice's `/me` capabilities: its whole governance catalogue, dotted keys (contract §4). */
+const CAPABILITIES: Record<string, boolean> = {
+  calls: true, 'calls.analytics': true, 'calls.recording': true, 'calls.dialer': false, 'calls.dialer.analytics': false,
+  sip: false, messaging: true, 'messaging.whatsapp': true, 'messaging.telegram': true, 'messaging.email': true,
+  'messaging.whatsapp_personal': false, 'messaging.whatsapp_personal_groups': false, ivr: true, campaigns: true,
+  scheduling: true, automations: false, 'automations.branching': false, knowledge_bases: false, escalation: false,
+  integrations: true,
+};
 
 const LINK: AgencyIntegrationLink = {
   id: 'l-1',
@@ -50,7 +59,7 @@ const LINK: AgencyIntegrationLink = {
   key_prefix: 'mvk_live_a1a1a1',
   key_version: 1,
   scopes: ['messaging.send', 'automations.trigger', 'future.scope'],
-  capabilities: { integrations: true, whatsapp: true, voice: false },
+  capabilities: CAPABILITIES,
   last_verified_at: '2026-11-20T09:30:00.000Z',
   last_checked_at: '2026-11-20T09:30:00.000Z',
   last_error: null,
@@ -62,7 +71,7 @@ const FAILED: AgencyIntegrationLink = {
   ...LINK,
   status: 'failed',
   last_checked_at: '2026-11-21T10:00:00.000Z',
-  last_error: { code: 'unauthenticated', retryable: false, message: 'MagickVoice did not accept this key. Check that you copied all of it, and that it has not been revoked.' },
+  last_error: { code: 'unauthenticated', retryable: false, message: 'MagickVoice did not accept this key. Check that you copied all of it, that it has not been revoked, and that its integration has not been disabled or deleted on MagickVoice.' },
 };
 
 async function renderPage(link: AgencyIntegrationLink | null = null) {
@@ -172,8 +181,24 @@ describe('Settings › Integrations: connected', () => {
     expect(within(screen.getByTestId('integration-scopes')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Send WhatsApp and other messages', 'Start automations', 'future.scope',
     ]);
-    expect(screen.getByTestId('integration-capabilities').textContent).toBe('Integrations, WhatsApp');
+    expect(within(screen.getByTestId('integration-capabilities')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Integrations: On', 'WhatsApp messages: On', 'Automations: Off',
+    ]);
     expect(screen.getByTestId('integration-checked').textContent).toBe(formatCheckedAt(LINK.last_checked_at));
+  });
+
+  it('shows only the three features that matter to the link, off when MagickVoice does not say true', async () => {
+    await renderPage({ ...LINK, capabilities: { 'calls.dialer': true, 'messaging.telegram': true, 'messaging.whatsapp': true } });
+    const items = within(screen.getByTestId('integration-capabilities')).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['Integrations: Off', 'WhatsApp messages: On', 'Automations: Off']);
+    expect(screen.getByTestId('integration-facts').textContent).not.toMatch(/calls\.dialer|telegram|Softphone/i);
+  });
+
+  it('says Connected from the check, never from a capability: integrations off still reads Connected', async () => {
+    await renderPage({ ...LINK, capabilities: { ...CAPABILITIES, integrations: false } });
+    expect(screen.getByText(COPY.connected)).toBeTruthy();
+    expect(screen.queryByTestId('integration-problem')).toBeNull();
+    expect(within(screen.getByTestId('integration-capabilities')).getAllByRole('listitem')[0]!.textContent).toBe('Integrations: Off');
   });
 
   it('writes the time as "20 Nov, 9:30 AM"', () => {

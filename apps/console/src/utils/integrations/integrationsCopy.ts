@@ -42,8 +42,9 @@ export const INTEGRATIONS_COPY = {
   key: 'Key',
   scopes: 'What this key can do',
   noScopes: 'Nothing yet',
-  capabilities: 'Switched on for the account',
-  noCapabilities: 'Nothing switched on',
+  capabilities: 'Features on the MagickVoice account',
+  capabilityOn: 'On',
+  capabilityOff: 'Off',
   lastChecked: 'Last checked',
   lastWorked: 'Last worked',
   passingProblem: 'The last check did not reach MagickVoice. The link still uses the saved key.',
@@ -71,7 +72,7 @@ export function finalRefusalOf(status: number | null, code: string | null): Fina
   return null;
 }
 
-/** The scopes in plain words (contract notes §3), the page's list of what a key can do. */
+/** The scopes in plain words (`docs/integrations.md` MV17), the page's list of what a key can do. */
 export const SCOPE_LABELS: Record<MagickVoiceScope, string> = {
   'messaging.send': 'Send WhatsApp and other messages',
   'messaging.read': 'Read messages and their delivery status',
@@ -84,16 +85,24 @@ export function scopeLabel(scope: string): string {
   return (SCOPE_LABELS as Record<string, string>)[scope] ?? scope;
 }
 
-/** Capabilities in plain words; any other is shown as MagickVoice spelt it. */
-const CAPABILITY_LABELS: Record<string, string> = {
-  integrations: 'Integrations',
-  whatsapp: 'WhatsApp',
-  automations: 'Automations',
-};
+/**
+ * The MagickVoice features that matter to this link, in plain words and in this order
+ * (`docs/integrations.md` MV17). MagickVoice's `/me` answers its whole governance catalogue by
+ * dotted key (`calls.dialer`, `messaging.telegram`, …); every other key is not shown.
+ */
+export const SHOWN_CAPABILITIES = [
+  { key: 'integrations', label: 'Integrations' },
+  { key: 'messaging.whatsapp', label: 'WhatsApp messages' },
+  { key: 'automations', label: 'Automations' },
+] as const;
 
-/** The capabilities switched on, in words. */
-export function capabilityLabels(capabilities: Record<string, boolean>): string[] {
-  return Object.entries(capabilities).filter(([, on]) => on).map(([key]) => CAPABILITY_LABELS[key] ?? key);
+/**
+ * Each shown feature, on or off: on only when MagickVoice says `true`. These are shown, never
+ * acted on: whether the link works is the check's result (`link.status`), not a capability (with
+ * MagickVoice's governance off, `integrations` can read false for a key that works).
+ */
+export function capabilityStates(capabilities: Record<string, boolean>): Array<{ key: string; label: string; on: boolean }> {
+  return SHOWN_CAPABILITIES.map(({ key, label }) => ({ key, label, on: Object.hasOwn(capabilities, key) && capabilities[key] === true }));
 }
 
 const CLOCK: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' };

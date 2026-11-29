@@ -23,7 +23,7 @@ import {
 import type { AgencyIntegrationLink } from '../../types/integrations';
 import {
   INTEGRATIONS_COPY as COPY,
-  capabilityLabels,
+  capabilityStates,
   cleanKey,
   finalRefusalMessage,
   finalRefusalOf,
@@ -269,7 +269,13 @@ export default function IntegrationsSettingsPage() {
               </div>
               <div>
                 <dt>{COPY.capabilities}</dt>
-                <dd data-testid="integration-capabilities">{capabilityLabels(link.capabilities).join(', ') || COPY.noCapabilities}</dd>
+                <dd>
+                  <ul className={styles.list} data-testid="integration-capabilities">
+                    {capabilityStates(link.capabilities).map((c) => (
+                      <li key={c.key} data-on={c.on}>{c.label}: {c.on ? COPY.capabilityOn : COPY.capabilityOff}</li>
+                    ))}
+                  </ul>
+                </dd>
               </div>
               <div><dt>{COPY.lastChecked}</dt><dd data-testid="integration-checked">{formatCheckedAt(link.last_checked_at)}</dd></div>
               {link.last_verified_at && link.last_verified_at !== link.last_checked_at && (

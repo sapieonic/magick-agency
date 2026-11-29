@@ -33,6 +33,7 @@ import {
 import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { CredentialSealer, EnvKeyringWrapper } from '../../../src/telephony/credentials/credential-sealer.js';
 import {
+  FAKE_CAPABILITIES,
   FakeIntegrationTransport,
   getIntegrationLinkService,
   setIntegrationSealerForTests,
@@ -190,7 +191,7 @@ describe('connect', () => {
     expect(link).toMatchObject({
       provider: 'magickvoice', status: 'connected', integration: { id: 'int_1', name: 'Agency link' },
       account: { id: 'acc_1', name: 'Collections' }, key_prefix: 'mvk_live_a1a1a1', key_version: 1,
-      scopes: ['messaging.send', 'messaging.read'], capabilities: { integrations: true, whatsapp: true }, last_error: null,
+      scopes: ['messaging.send', 'messaging.read'], capabilities: { ...FAKE_CAPABILITIES }, last_error: null,
     });
     expect(res.body).not.toContain(KEY_A);
     expect(fake.calls).toEqual([{ method: 'me', keyPrefix: 'mvk_live_a1a1a1' }]);
@@ -227,7 +228,9 @@ describe('connect', () => {
   });
 
   it.each([
-    ['unauthenticated', 422, 'integration_key_refused', 'MagickVoice did not accept this key. Check that you copied all of it, and that it has not been revoked.', false],
+    ['unauthenticated', 422, 'integration_key_refused', 'MagickVoice did not accept this key. Check that you copied all of it, that it has not been revoked, and that its integration has not been disabled or deleted on MagickVoice.', false],
+    ['permission_denied', 422, 'integration_key_refused', "MagickVoice did not let this integration act in its account. The MagickVoice account may not be active, or the integration may have lost its access there. Check the integration's account and settings on MagickVoice, then try again.", false],
+    ['not_found', 422, 'integration_key_refused', 'MagickVoice could not find what was asked for. Try again, and contact support if it keeps happening.', false],
     ['capability_disabled', 422, 'integration_key_refused', 'Integrations are not switched on for this MagickVoice account. Ask MagickVoice to switch them on, then try again.', false],
     ['timeout', 503, 'integration_unavailable', 'Could not reach MagickVoice. Try again in a minute.', true],
     ['connection_error', 503, 'integration_unavailable', 'Could not reach MagickVoice. Try again in a minute.', true],
@@ -270,6 +273,29 @@ describe('re-check', () => {
     expect(res.json().link).toMatchObject({ status: 'connected', account: { name: 'Collections North' }, scopes: ['messaging.send', 'events.read'], last_error: null });
     expect(fake.calls).toEqual([{ method: 'me', keyPrefix: 'mvk_live_a1a1a1' }]);
     expect((await audits('agency_integration.checked'))[0]!.details).toMatchObject({ status: 'connected', error_code: null });
+  });
+
+  it('is connected whatever the capabilities say: integrations off (MagickVoice\'s governance off) is a working key', async () => {
+    // With governance switched off MagickVoice still answers /me, and `integrations` can read false
+    // there for a key that works. "Connected" is the check's result, never a capability.
+    const off = { ...FAKE_CAPABILITIES, integrations: false, 'messaging.whatsapp': false, automations: false };
+    fake.setIdentity(KEY_A, { integration: { id: 'int_1', name: 'Agency link' }, account: { id: 'acc_1', name: 'Collections' }, capabilities: off });
+    const connected = await connect(KEY_A);
+    expect(connected.statusCode).toBe(201);
+    expect(connected.json().link).toMatchObject({ status: 'connected', capabilities: off, last_error: null });
+    const checked = await request('POST', `${PATH}/verify`, admin());
+    expect(checked.json().link).toMatchObject({ status: 'connected', capabilities: off, last_error: null });
+  });
+
+  it('keeps a long MagickVoice name, cut to 200 characters for the page', async () => {
+    const long = 'Northern Region Collections and Recoveries '.repeat(20);
+    fake.setIdentity(KEY_A, { integration: { id: 'int_1', name: 'Agency link' }, account: { id: 'acc_1', name: long }, tenant: { id: 't', name: long } });
+    const res = await connect(KEY_A);
+    expect(res.statusCode).toBe(201);
+    const name: string = res.json().link.account.name;
+    expect(Array.from(name)).toHaveLength(200);
+    expect(name.endsWith('…')).toBe(true);
+    expect((await linkRows())[0]).toMatchObject({ external_account_name: name });
   });
 
   it('a revoked key makes the link failed, with words to act on', async () => {

@@ -81,14 +81,28 @@ function keyPrefix(apiKey: string): string {
   return apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH);
 }
 
+/** The longest a MagickVoice name is kept and shown here; a longer one is cut with an ellipsis. */
+export const DISPLAY_NAME_MAX = 200;
+
+/**
+ * A name as MagickVoice sent it (an integration's, an account's, a tenant's), cut to
+ * {@link DISPLAY_NAME_MAX} characters with an ellipsis for storage and display. MagickVoice
+ * allows longer names than a page can show; a long one is never a reason to refuse a key (the
+ * adapter refuses only past `MAX_NAME_LENGTH`). Cut by code point, so no half surrogate pair is kept.
+ */
+export function displayName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length <= DISPLAY_NAME_MAX ? name : `${chars.slice(0, DISPLAY_NAME_MAX - 1).join('').trimEnd()}…`;
+}
+
 function identityColumns(apiKey: string, identity: IntegrationIdentity): IntegrationLinkIdentityColumns {
   return {
     externalIntegrationId: identity.integration.id,
-    externalIntegrationName: identity.integration.name,
+    externalIntegrationName: displayName(identity.integration.name),
     externalAccountId: identity.account.id,
-    externalAccountName: identity.account.name,
+    externalAccountName: displayName(identity.account.name),
     externalTenantId: identity.tenant.id,
-    externalTenantName: identity.tenant.name,
+    externalTenantName: displayName(identity.tenant.name),
     externalKeyId: identity.key.id,
     keyPrefix: keyPrefix(apiKey),
     scopes: identity.scopes,

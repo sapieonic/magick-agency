@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FakeIntegrationTransport, fakeTransportError } from '../../../../src/agency/integrations/fake-integration-transport.js';
-import { IntegrationTransportError } from '../../../../src/agency/integrations/integration-transport.js';
+import { IntegrationTransportError, MAGICKVOICE_API_ERROR_CODES } from '../../../../src/agency/integrations/integration-transport.js';
 
 /**
  * The fake MagickVoice transport (docs/integrations.md §3, MV15): what tests and the e2e stack
@@ -12,7 +12,31 @@ const KEY = `mvk_live_${'ab'.repeat(20)}`;
 const OTHER = `mvk_live_${'cd'.repeat(20)}`;
 const SEND = { idempotencyKey: 'run_1', action: { kind: 'run_automation' as const, automationId: 'a_1', eventName: 'call.ended', variables: {} } };
 
+/**
+ * The SDK's code table, copied as data: `@magickvoice/sdk`, `packages/node/src/errors.ts`,
+ * `ERROR_CODES` (status and `retryable`), with contract §4's `conflict` retryable. The fake must
+ * raise each code as the fetch adapter (and so the SDK) would.
+ */
+const SDK_ERROR_CODES: Record<(typeof MAGICKVOICE_API_ERROR_CODES)[number], [number, boolean]> = {
+  invalid_request: [400, false], unauthenticated: [401, false], insufficient_credits: [402, false],
+  permission_denied: [403, false], capability_disabled: [403, false], not_found: [404, false],
+  conflict: [409, true], idempotency_key_reused: [409, false], validation_failed: [422, false],
+  rate_limited: [429, true], internal_error: [500, true], service_unavailable: [503, true],
+};
+
 describe('FakeIntegrationTransport', () => {
+  it.each(MAGICKVOICE_API_ERROR_CODES)('raises %s with the SDK\'s status and retryable', (code) => {
+    const [status, retryable] = SDK_ERROR_CODES[code];
+    expect(fakeTransportError(code)).toMatchObject({ code, status, retryable });
+  });
+
+  it('answers the dotted capability keys of MagickVoice\'s catalogue', async () => {
+    const me = await new FakeIntegrationTransport().me(KEY);
+    expect(Object.keys(me.capabilities)).toHaveLength(20);
+    expect(me.capabilities).toMatchObject({ integrations: true, 'messaging.whatsapp': true, automations: true });
+    expect(me.capabilities).not.toHaveProperty('whatsapp');
+  });
+
   it('answers the default identity for any key, with that key\'s prefix', async () => {
     const fake = new FakeIntegrationTransport();
     const me = await fake.me(KEY);

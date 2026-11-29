@@ -1,7 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createMagickVoiceFetchTransport, MAX_BODY_BYTES } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
+import {
+  createMagickVoiceFetchTransport,
+  MAX_BODY_BYTES,
+  MAX_NAME_LENGTH,
+  parseRetryAfter,
+} from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
 import {
   IntegrationTransportError,
   MAGICKVOICE_API_ERROR_CODES,
@@ -22,7 +27,14 @@ const ME = {
   scopes: ['messaging.send', 'messaging.read'],
   account: { id: 'acc_1', name: 'Collections' },
   tenant: { id: 'ten_1', name: 'Acme' },
-  capabilities: { integrations: true, whatsapp: true },
+  // Master's `/me` answers its whole governance catalogue, dotted keys (contract §4).
+  capabilities: {
+    calls: true, 'calls.analytics': true, 'calls.recording': true, 'calls.dialer': false, 'calls.dialer.analytics': false,
+    sip: false, messaging: true, 'messaging.whatsapp': true, 'messaging.telegram': true, 'messaging.email': true,
+    'messaging.whatsapp_personal': false, 'messaging.whatsapp_personal_groups': false, ivr: true, campaigns: true,
+    scheduling: true, automations: true, 'automations.branching': false, knowledge_bases: false, escalation: false,
+    integrations: true,
+  },
 };
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
@@ -73,22 +85,26 @@ async function failure(promise: Promise<unknown>): Promise<IntegrationTransportE
   throw new Error('expected a failure');
 }
 
-/** The v1 contract's table: status and retryable per code. */
-const TABLE: Record<(typeof MAGICKVOICE_API_ERROR_CODES)[number], { status: number; retryable: boolean }> = {
+/**
+ * The SDK's code table, copied as data (not imported: Agency does not depend on the SDK in phase 1).
+ * Source: `@magickvoice/sdk`, `packages/node/src/errors.ts`, `ERROR_CODES` (status and `retryable`
+ * per code), with contract §4's amendment: `conflict` (409) is retryable. Phase 2 swaps the SDK in;
+ * until then the adapter must answer exactly this for every code.
+ */
+const SDK_ERROR_CODES: Record<(typeof MAGICKVOICE_API_ERROR_CODES)[number], { status: number; retryable: boolean }> = {
   invalid_request: { status: 400, retryable: false },
   unauthenticated: { status: 401, retryable: false },
   insufficient_credits: { status: 402, retryable: false },
   permission_denied: { status: 403, retryable: false },
   capability_disabled: { status: 403, retryable: false },
   not_found: { status: 404, retryable: false },
-  conflict: { status: 409, retryable: false },
+  conflict: { status: 409, retryable: true },
   idempotency_key_reused: { status: 409, retryable: false },
   validation_failed: { status: 422, retryable: false },
   rate_limited: { status: 429, retryable: true },
   internal_error: { status: 500, retryable: true },
   service_unavailable: { status: 503, retryable: true },
 };
-
 describe('the MagickVoice fetch adapter: me()', () => {
   it('sends GET /integrations/v1/me with the key as a bearer token and returns the identity', async () => {
     handler = reply(200, ME);
@@ -96,33 +112,105 @@ describe('the MagickVoice fetch adapter: me()', () => {
     expect(seen).toEqual([{ method: 'GET', url: '/integrations/v1/me', authorization: `Bearer ${KEY}` }]);
   });
 
-  it('covers every code of the closed list in its table', () => {
-    expect(Object.keys(TABLE).sort()).toEqual([...MAGICKVOICE_API_ERROR_CODES].sort());
+  it('covers every code of the closed list in the SDK\'s table', () => {
+    expect(Object.keys(SDK_ERROR_CODES).sort()).toEqual([...MAGICKVOICE_API_ERROR_CODES].sort());
   });
 
-  it.each(MAGICKVOICE_API_ERROR_CODES)('maps the envelope code %s with its status and retryable', async (code) => {
-    const { status, retryable } = TABLE[code];
+  it.each(MAGICKVOICE_API_ERROR_CODES)('maps the envelope code %s with the SDK\'s status and retryable', async (code) => {
+    const { status, retryable } = SDK_ERROR_CODES[code];
     handler = reply(status, envelope(code));
     const err = await failure(transport().me(KEY));
     expect({ code: err.code, status: err.status, retryable: err.retryable, requestId: err.requestId, message: err.message })
-      .toEqual({ code, status, retryable, requestId: 'req_env', message: `msg ${code}` });
+      .toEqual({ code, status, retryable, requestId: 'req_hdr', message: `msg ${code}` });
     expect(err.message).not.toContain(KEY);
   });
 
-  it('reads Retry-After seconds on rate_limited', async () => {
-    handler = reply(429, envelope('rate_limited'), { 'retry-after': '17' });
+  it('keeps a known code whatever the length of the message, and reads the message whole', async () => {
+    const long = 'm'.repeat(20_000);
+    handler = reply(403, { error: { code: 'capability_disabled', message: long, request_id: 'req_env' } });
     const err = await failure(transport().me(KEY));
-    expect([err.code, err.retryable, err.retryAfterSeconds]).toEqual(['rate_limited', true, 17]);
+    expect([err.code, err.retryable, err.message.length]).toEqual(['capability_disabled', false, 20_000]);
   });
 
-  it('ignores a Retry-After that is not whole seconds', async () => {
-    handler = reply(429, envelope('rate_limited'), { 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' });
-    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBeNull();
+  it('ignores a request_id that is not a string, and reads the envelope still', async () => {
+    handler = (_req, res) => {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'unauthenticated', message: 'no', request_id: 42 } }));
+    };
+    const err = await failure(transport().me(KEY));
+    expect([err.code, err.requestId]).toEqual(['unauthenticated', null]);
+  });
+
+  it.each([
+    ['an empty code', { error: { code: '', message: 'x' } }],
+    ['a code that is not a string', { error: { code: 401, message: 'x' } }],
+    ['no message', { error: { code: 'unauthenticated' } }],
+    ['an error that is an array', { error: ['unauthenticated'] }],
+  ])('is not an envelope with %s: unexpected_response by status', async (_why, body) => {
+    handler = reply(401, body);
+    const err = await failure(transport().me(KEY));
+    expect([err.code, err.retryable]).toEqual(['unexpected_response', false]);
+  });
+
+  it('prefers the X-Request-Id header to the envelope\'s request_id, and falls back to the envelope\'s', async () => {
+    handler = reply(401, envelope('unauthenticated'));
+    expect((await failure(transport().me(KEY))).requestId).toBe('req_hdr');
+    handler = (_req, res) => {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(envelope('unauthenticated')));
+    };
+    expect((await failure(transport().me(KEY))).requestId).toBe('req_env');
   });
 
   it('takes the request id from the header when the envelope has none', async () => {
     handler = reply(401, { error: { code: 'unauthenticated', message: 'no' } });
     expect((await failure(transport().me(KEY))).requestId).toBe('req_hdr');
+  });
+
+  it('cuts the key out of an error body before it is read, so no message carries it', async () => {
+    handler = reply(400, { error: { code: 'invalid_request', message: `bad key ${KEY} here, and ${KEY} again` } });
+    const err = await failure(transport().me(KEY));
+    expect(err.code).toBe('invalid_request');
+    expect(err.message).toBe('bad key [redacted] here, and [redacted] again');
+    expect(JSON.stringify({ ...err, message: err.message })).not.toContain(KEY);
+  });
+
+  it.each([
+    ['17', 17],
+    ['1.5', 1.5],
+    [' 30 ', 30],
+    ['0', 0],
+    ['-1', null],
+    ['+5', null],
+    ['3,4', null],
+    ['foo 1', null],
+    ['', null],
+  ] as const)('reads Retry-After %j as the SDK does (%s)', async (header, seconds) => {
+    handler = reply(429, envelope('rate_limited'), { 'retry-after': header });
+    const err = await failure(transport().me(KEY));
+    expect([err.code, err.retryable, err.retryAfterSeconds]).toEqual(['rate_limited', true, seconds]);
+  });
+
+  it('reads a Retry-After HTTP date as the seconds until it, by the SDK\'s strict forms', async () => {
+    const at = new Date(Date.now() + 120_000);
+    handler = reply(503, envelope('service_unavailable'), { 'retry-after': at.toUTCString() });
+    const seconds = (await failure(transport().me(KEY))).retryAfterSeconds;
+    expect(seconds).toBeGreaterThanOrEqual(118);
+    expect(seconds).toBeLessThanOrEqual(121);
+  });
+
+  it('parses Retry-After exactly as the SDK\'s parseRetryAfter', () => {
+    const now = Date.UTC(2026, 10, 29, 8, 0, 0);
+    expect(parseRetryAfter('Sun, 29 Nov 2026 08:01:00 GMT', now)).toBe(60);
+    expect(parseRetryAfter('Sunday, 29-Nov-26 08:00:30 GMT', now)).toBe(30);
+    expect(parseRetryAfter('Sun Nov 29 08:00:10 2026', now)).toBe(10);
+    expect(parseRetryAfter('Sun, 29 Nov 2026 07:00:00 GMT', now)).toBe(0);
+    expect(parseRetryAfter('Sun, 31 Feb 2026 08:00:00 GMT', now)).toBeNull();
+    expect(parseRetryAfter('29 Nov 2026 08:01:00 GMT', now)).toBeNull();
+    expect(parseRetryAfter('Sun, 29 Nov 2026 08:01:00 UTC', now)).toBeNull();
+    expect(parseRetryAfter('Sun, 29 Nov 2026 25:00:00 GMT', now)).toBeNull();
+    expect(parseRetryAfter(null, now)).toBeNull();
+    expect(parseRetryAfter(undefined, now)).toBeNull();
   });
 
   it.each([
@@ -143,7 +231,7 @@ describe('the MagickVoice fetch adapter: me()', () => {
     expect([err4xx.code, err4xx.retryable]).toEqual(['unexpected_response', false]);
     handler = reply(504, envelope('gateway_slow'));
     const err5xx = await failure(transport().me(KEY));
-    expect([err5xx.code, err5xx.retryable, err5xx.requestId]).toEqual(['unexpected_response', true, 'req_env']);
+    expect([err5xx.code, err5xx.retryable, err5xx.requestId]).toEqual(['unexpected_response', true, 'req_hdr']);
   });
 
   it('maps a 200 whose body is not a /me body to unexpected_response, not retryable', async () => {
@@ -195,12 +283,18 @@ describe('the MagickVoice fetch adapter: as the SDK raises it', () => {
     expect(seen.map((r) => r.url)).toEqual(['/integrations/v1/me']);
   });
 
-  it('reads Retry-After on 503, and not on another status', async () => {
+  it('reads Retry-After on every error answer, as the SDK does, and never on a redirect or a 200', async () => {
     handler = reply(503, envelope('service_unavailable'), { 'retry-after': '30' });
     expect((await failure(transport().me(KEY))).retryAfterSeconds).toBe(30);
     handler = reply(500, envelope('internal_error'), { 'retry-after': '30' });
-    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBeNull();
+    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBe(30);
     handler = reply(401, envelope('unauthenticated'), { 'retry-after': '30' });
+    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBe(30);
+    handler = reply(502, '<html>Bad gateway</html>', { 'content-type': 'text/html', 'retry-after': '5' });
+    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBe(5);
+    handler = reply(200, { nope: true }, { 'retry-after': '30' });
+    expect((await failure(transport().me(KEY))).retryAfterSeconds).toBeNull();
+    handler = (_req, res) => { res.writeHead(302, { location: '/x', 'retry-after': '30' }); res.end(); };
     expect((await failure(transport().me(KEY))).retryAfterSeconds).toBeNull();
   });
 
@@ -219,7 +313,7 @@ describe('the MagickVoice fetch adapter: as the SDK raises it', () => {
 
   it.each([
     ['an id over 128 characters', { ...ME, integration: { id: 'i'.repeat(129), name: 'x' } }],
-    ['a name over 200 characters', { ...ME, account: { id: 'acc_1', name: 'n'.repeat(201) } }],
+    ['a name over 1000 characters', { ...ME, account: { id: 'acc_1', name: 'n'.repeat(MAX_NAME_LENGTH + 1) } }],
     ['more than 32 scopes', { ...ME, scopes: Array.from({ length: 33 }, (_, i) => `scope.${i}`) }],
     ['more than 200 capabilities', { ...ME, capabilities: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`c${i}`, true])) }],
   ])('refuses a /me body with %s as unexpected_response', async (_why, body) => {
@@ -231,7 +325,8 @@ describe('the MagickVoice fetch adapter: as the SDK raises it', () => {
   it('accepts the bounds themselves', async () => {
     const edge = {
       ...ME,
-      integration: { id: 'i'.repeat(128), name: 'n'.repeat(200) },
+      integration: { id: 'i'.repeat(128), name: 'n'.repeat(MAX_NAME_LENGTH) },
+      tenant: { id: 'ten_1', name: 'A tenant with a long name '.repeat(30).slice(0, 700) },
       scopes: Array.from({ length: 32 }, (_, i) => `scope.${i}`),
       capabilities: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`c${i}`, true])),
     };

@@ -3,6 +3,15 @@
  * plain sentence or two per code, in simple Indian English with British spelling (AS15). The
  * server owns the words, so the console and every later reader of the link say the same thing.
  * Transport messages (MagickVoice's own) are never shown: they are for the logs.
+ *
+ * Each says what MagickVoice means by the code on `/integrations/v1`:
+ *  - `unauthenticated`: the key is malformed, unknown or revoked, OR its integration is disabled or
+ *    deleted (MagickVoice answers all of these 401);
+ *  - `permission_denied`: the key is good but the integration cannot act in its account: the
+ *    MagickVoice tenant or account is not active, or the integration's service user lost its
+ *    role there. A new key would not help; the admin looks at the account and the integration;
+ *  - `not_found`: `/me` always exists, so it can only mean a path MagickVoice does not have (a
+ *    wrong base URL or a proxy in between): generic words, nothing about the integration.
  */
 import type { AgencyIntegrationCheckErrorCode } from '@magick-agency/contracts/api/agency/integrations';
 
@@ -10,16 +19,20 @@ const UNREACHABLE = 'Could not reach MagickVoice. Try again in a minute.';
 const REFUSED_REQUEST = 'MagickVoice did not accept the request. Try again, and contact support if it keeps happening.';
 
 export const INTEGRATION_CHECK_MESSAGES: Record<AgencyIntegrationCheckErrorCode, string> = {
-  unauthenticated: 'MagickVoice did not accept this key. Check that you copied all of it, and that it has not been revoked.',
-  permission_denied: 'MagickVoice did not allow this key to be checked. Make a new key for the integration on MagickVoice and try again.',
+  unauthenticated:
+    'MagickVoice did not accept this key. Check that you copied all of it, that it has not been revoked, and that its '
+    + 'integration has not been disabled or deleted on MagickVoice.',
+  permission_denied:
+    'MagickVoice did not let this integration act in its account. The MagickVoice account may not be active, or the '
+    + 'integration may have lost its access there. Check the integration\'s account and settings on MagickVoice, then try again.',
   capability_disabled:
     'Integrations are not switched on for this MagickVoice account. Ask MagickVoice to switch them on, then try again.',
   insufficient_credits: 'The MagickVoice account has run out of credits. Add credits on MagickVoice, then try again.',
-  not_found: 'MagickVoice could not find this integration. It may have been deleted. Make a new integration and key on MagickVoice.',
+  not_found: 'MagickVoice could not find what was asked for. Try again, and contact support if it keeps happening.',
   rate_limited: 'MagickVoice is getting too many requests from this key. Wait a minute and try again.',
   invalid_request: REFUSED_REQUEST,
   validation_failed: REFUSED_REQUEST,
-  conflict: REFUSED_REQUEST,
+  conflict: 'MagickVoice is still working on an earlier request. Try again in a minute.',
   idempotency_key_reused: REFUSED_REQUEST,
   internal_error: UNREACHABLE,
   service_unavailable: UNREACHABLE,
@@ -38,6 +51,7 @@ export function integrationCheckMessage(code: AgencyIntegrationCheckErrorCode): 
 
 /** The codes a later try may cure: MagickVoice unreachable, slow or busy. Every other is final. */
 const RETRYABLE: ReadonlySet<AgencyIntegrationCheckErrorCode> = new Set([
+  'conflict',
   'rate_limited',
   'internal_error',
   'service_unavailable',

@@ -18,7 +18,7 @@ vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) =>
   trackIntegrationCheck: mocks.track,
 }));
 
-import { IntegrationLinkService } from '../../../../src/agency/integrations/integration-link-service.js';
+import { DISPLAY_NAME_MAX, IntegrationLinkService, displayName } from '../../../../src/agency/integrations/integration-link-service.js';
 import { FakeIntegrationTransport, fakeTransportError } from '../../../../src/agency/integrations/fake-integration-transport.js';
 import { CredentialSealer, EnvKeyringWrapper } from '../../../../src/telephony/credentials/credential-sealer.js';
 import type { AgencyIntegrationLinkRecord } from '../../../../src/db/repositories/agency.repository.js';
@@ -51,6 +51,7 @@ function memoryRepo() {
 }
 
 let fake: FakeIntegrationTransport;
+let repo: ReturnType<typeof memoryRepo>;
 let service: IntegrationLinkService;
 let sealerOn: CredentialSealer | null;
 
@@ -59,7 +60,8 @@ beforeEach(() => {
   mocks.track.mockReset();
   fake = new FakeIntegrationTransport();
   sealerOn = new CredentialSealer(new EnvKeyringWrapper(`u1:${randomBytes(32).toString('base64')}`, 'u1'));
-  service = new IntegrationLinkService({ repo: memoryRepo() as never, sealer: () => sealerOn, transport: () => fake });
+  repo = memoryRepo();
+  service = new IntegrationLinkService({ repo: repo as never, sealer: () => sealerOn, transport: () => fake });
 });
 
 describe('IntegrationLinkService: what it counts and logs', () => {
@@ -127,5 +129,33 @@ describe('IntegrationLinkService: what it counts and logs', () => {
     fake.setIdentity(OTHER, { integration: { id: 'int_other', name: 'Other' } });
     await service.rotate(actor, OTHER);
     expect(mocks.track.mock.calls).toEqual([['rotate', 'ok'], ['rotate', 'refused'], ['rotate', 'mismatch']]);
+  });
+});
+
+describe('IntegrationLinkService: long MagickVoice names (MV4)', () => {
+  it('cuts a name past 200 characters with an ellipsis, and leaves a shorter one as it is', () => {
+    expect(displayName('Collections')).toBe('Collections');
+    expect(displayName('n'.repeat(DISPLAY_NAME_MAX))).toBe('n'.repeat(DISPLAY_NAME_MAX));
+    const cut = displayName('n'.repeat(DISPLAY_NAME_MAX + 1));
+    expect(Array.from(cut)).toHaveLength(DISPLAY_NAME_MAX);
+    expect(cut.endsWith('…')).toBe(true);
+    // By code point: an emoji at the cut is kept whole or left out, never halved.
+    const emoji = displayName(`${'a'.repeat(DISPLAY_NAME_MAX - 2)}😀😀😀`);
+    expect(emoji).toBe(`${'a'.repeat(DISPLAY_NAME_MAX - 2)}😀…`);
+  });
+
+  it('connects a key whose tenant, account and integration have long names, storing them cut', async () => {
+    const long = (what: string) => `${what} `.repeat(200).slice(0, 900);
+    fake.setIdentity(KEY, {
+      integration: { id: 'int_1', name: long('Integration') },
+      account: { id: 'acc_1', name: long('Account') },
+      tenant: { id: 'ten_1', name: long('Tenant') },
+    });
+    expect((await service.connect(actor, KEY)).ok).toBe(true);
+    const identity = repo.insert.mock.calls[0]![0].identity as unknown as Record<string, string>;
+    for (const key of ['externalIntegrationName', 'externalAccountName', 'externalTenantName']) {
+      expect(Array.from(identity[key]!).length, key).toBeLessThanOrEqual(DISPLAY_NAME_MAX);
+      expect(identity[key]!.endsWith('…'), key).toBe(true);
+    }
   });
 });

@@ -29,6 +29,33 @@ export interface FakeTransportCall {
   request?: IntegrationSendRequest;
 }
 
+/**
+ * The capabilities MagickVoice's `/me` answers: its whole governance catalogue, by dotted key
+ * (contract §4), as a newly made tenant with integrations switched on has them.
+ */
+export const FAKE_CAPABILITIES: Readonly<Record<string, boolean>> = Object.freeze({
+  calls: true,
+  'calls.analytics': true,
+  'calls.recording': true,
+  'calls.dialer': false,
+  'calls.dialer.analytics': false,
+  sip: false,
+  messaging: true,
+  'messaging.whatsapp': true,
+  'messaging.telegram': true,
+  'messaging.email': true,
+  'messaging.whatsapp_personal': false,
+  'messaging.whatsapp_personal_groups': false,
+  ivr: true,
+  campaigns: true,
+  scheduling: true,
+  automations: true,
+  'automations.branching': false,
+  knowledge_bases: false,
+  escalation: false,
+  integrations: true,
+});
+
 /** A default identity, the one the fake answers for a key it was told nothing about. */
 export function fakeIdentity(overrides: Partial<IntegrationIdentity> = {}, apiKey = 'mvk_live_000000'): IntegrationIdentity {
   return {
@@ -37,7 +64,7 @@ export function fakeIdentity(overrides: Partial<IntegrationIdentity> = {}, apiKe
     scopes: ['messaging.send', 'messaging.read'],
     account: { id: 'acc_fake_1', name: 'Collections' },
     tenant: { id: 'ten_fake_1', name: 'Acme' },
-    capabilities: { integrations: true, whatsapp: true },
+    capabilities: { ...FAKE_CAPABILITIES },
     ...overrides,
   };
 }
@@ -73,7 +100,8 @@ const FAKE_STATUS: Record<MagickVoiceErrorCode, number | null> = {
   unexpected_response: 502,
 };
 
-const FAKE_RETRYABLE = new Set<MagickVoiceErrorCode>(['rate_limited', 'internal_error', 'service_unavailable', 'connection_error', 'timeout']);
+/** As the fetch adapter and the SDK mark them: `conflict` (contract §4), 429, 5xx and no answer. */
+const FAKE_RETRYABLE = new Set<MagickVoiceErrorCode>(['conflict', 'rate_limited', 'internal_error', 'service_unavailable', 'connection_error', 'timeout']);
 
 export class FakeIntegrationTransport implements IntegrationTransport {
   readonly calls: FakeTransportCall[] = [];

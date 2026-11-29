@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 
 import { closePool, initDbPool } from '@magick-agency/db';
 import { closeTestPool, getTestPool, TEST_DB_URL, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
+import { FAKE_CAPABILITIES } from '../../../src/agency/integrations/fake-integration-transport.js';
 import {
   agencyIntegrationLinkRepository as repo,
   type IntegrationLinkIdentityColumns,
@@ -34,7 +35,7 @@ const identity = (o: Partial<IntegrationLinkIdentityColumns> = {}): IntegrationL
   externalKeyId: 'key_1',
   keyPrefix: 'mvk_live_3fa9c1',
   scopes: ['messaging.send'],
-  capabilities: { integrations: true },
+  capabilities: { ...FAKE_CAPABILITIES },
   ...o,
 });
 
@@ -79,7 +80,7 @@ describe('insert and read', () => {
     expect(row).toMatchObject({
       tenant_id: tenant, account_id: account, provider: 'magickvoice', status: 'connected', key_version: 1,
       external_integration_id: 'int_1', external_account_name: 'Collections', key_prefix: 'mvk_live_3fa9c1',
-      scopes: ['messaging.send'], capabilities: { integrations: true }, last_error_code: null,
+      scopes: ['messaging.send'], capabilities: { ...FAKE_CAPABILITIES }, last_error_code: null,
       created_by: admin, updated_by: admin, disconnected_at: null,
     });
     expect(row.key_ciphertext).toEqual(Buffer.from('ct-one'));

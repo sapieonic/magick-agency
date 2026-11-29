@@ -74,7 +74,7 @@ export function setIntegrationSealerForTests(s: CredentialSealer | null | undefi
   sealer = s;
 }
 
-export { FakeIntegrationTransport, fakeIdentity, fakeTransportError } from './fake-integration-transport.js';
+export { FAKE_CAPABILITIES, FakeIntegrationTransport, fakeIdentity, fakeTransportError } from './fake-integration-transport.js';
 export { IntegrationLinkService, MAGICKVOICE_PROVIDER, toWireLink } from './integration-link-service.js';
 export type { IntegrationActor, IntegrationRefusal, IntegrationResult } from './integration-link-service.js';
 export { IntegrationTransportError } from './integration-transport.js';
