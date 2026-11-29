@@ -345,6 +345,22 @@ describe('New campaign starts from a template (CS17)', () => {
     expect((screen.getByLabelText(/Campaign name/) as HTMLInputElement).value).toBe('Diwali');
   });
 
+  it('leaves out a template’s rules its outcomes cannot fire, and that is not a change of the operator’s (MV35)', async () => {
+    const rule = {
+      id: 'gone_rule', enabled: true, call_types: ['campaign'],
+      trigger: { kind: 'call.dispositioned', codes: ['no_such_button'] },
+      action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {} },
+    };
+    const withRule = { ...FROM_ACCOUNT, config: { ...FROM_ACCOUNT.config, automation_rules: [rule] } } as AgencyCampaignTemplateEffective;
+    mocks.getEffectiveCampaignTemplate.mockImplementation(async (id: string | null) => (id === 'org-1' ? FROM_ORG : withRule));
+    await renderPage();
+    expect(screen.getByTestId('start-from-banner').textContent).toContain('Pune collections');
+    // Nothing of the operator's changed: another template fills in without asking.
+    await pickStart('org-1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('start-from-banner').textContent).toContain('Filled in from Standard (version 2');
+  });
+
   it('names the template on the create, with the sections as on the form', async () => {
     await renderPage();
     typeName();

@@ -209,6 +209,16 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
       how: { keep: readonly AgencyCampaignTemplateSectionKey[]; keepNumbers: boolean; preselected: boolean },
     ) => {
       const now = inputRef.current;
+      // The template's rules that its own buttons cannot fire are left out, as the server's fill-in
+      // leaves them out (MV35). That is the starting point: the baseline and the start the sections
+      // are compared with leave them out too, so the rules dropped never read as the operator's change.
+      effective = {
+        ...effective,
+        config: {
+          ...effective.config,
+          automation_rules: rulesTheCatalogCanFire(effective.config.automation_rules ?? [], effective.config.disposition_catalog),
+        },
+      };
       const filled = formOfConfig(effective.config);
       const typed = typedForm(filled, now);
       let next: TemplateForm = {
