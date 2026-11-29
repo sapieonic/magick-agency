@@ -5,13 +5,13 @@ The server checks the key with MagickVoice's public v1 API, seals it and keeps o
 account. Automations that act on MagickVoice after a call (sending a WhatsApp template, starting a
 MagickVoice automation) are built on this link; they have their own sections (MV20 onwards).
 
-Status (2026-11-28): phase 1 built on the contracts, the database (`0078_integration_links.sql`), the server and
-the console, behind `agency_automations_enabled` (off by default). Checking a key is real (the fetch
-transport calls `GET https://api.magickvoice.com/integrations/v1/me`); sending is not: phase 1
-sends only through the fake transport. Not yet run against a real MagickVoice account. Test counts
-are in the PR.
+Status (2026-11-29): phase 1 built on the contracts, the database (`0078_integration_links.sql`), the server and
+the console, behind `agency_automations_enabled` (off by default), and reviewed. Checking a key is real (the fetch
+transport calls `GET https://api.magickvoice.com/integrations/v1/me`; the e2e stack runs it against
+the simulator's copy of that API); sending is not: phase 1 sends only through the fake transport.
+Not yet run against a real MagickVoice account. Test counts are in the PR.
 
-Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the rules and their outbox). They are this build's rulings for Manas to confirm.
+Rulings MV1–MV40 are below, by section (MV1–MV19 the link, MV20–MV40 the rules and their outbox). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
@@ -66,14 +66,23 @@ Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the r
   `me(key)` first. A refusal stores and changes nothing: a final one (MagickVoice said no) is
   `422 integration_key_refused`, a passing one (unreachable, too slow, busy, an unreadable reply) is
   `503 integration_unavailable`, each with `reason` (the transport's code), `retryable` and the words
-  of MV9.
+  of MV9. Names MagickVoice sends (the integration's, the account's, the tenant's) are accepted up
+  to 1000 characters and kept cut to 200 with an ellipsis: a long name never refuses a key.
 - **MV9. The server owns the words.** Each transport code maps to one or two plain sentences
-  (`agency/integrations/integration-messages.ts`): `unauthenticated` "MagickVoice did not accept this
-  key. Check that you copied all of it, and that it has not been revoked."; `capability_disabled`
-  "Integrations are not switched on for this MagickVoice account. Ask MagickVoice to switch them on,
-  then try again."; `timeout`, `connection_error`, `internal_error`, `service_unavailable` "Could not
-  reach MagickVoice. Try again in a minute."; the rest as the table says. MagickVoice's own message is
-  never shown.
+  (`agency/integrations/integration-messages.ts`), held to what MagickVoice means by the code on
+  `/integrations/v1`: `unauthenticated` (a malformed, unknown or revoked key, or a disabled or
+  deleted integration) "MagickVoice did not accept this key. Check that you copied all of it, that
+  it has not been revoked, and that its integration has not been disabled or deleted on
+  MagickVoice."; `permission_denied` (the key is good but the MagickVoice tenant or account is not
+  active, or the integration's service user lost its role: a new key would not help) "MagickVoice
+  did not let this integration act in its account. The MagickVoice account may not be active, or
+  the integration may have lost its access there. Check the integration's account and settings on
+  MagickVoice, then try again."; `not_found` (`/me` always exists: a wrong base URL or something in
+  between) generic words; `capability_disabled` "Integrations are not switched on for this
+  MagickVoice account. Ask MagickVoice to switch them on, then try again."; `timeout`,
+  `connection_error`, `internal_error`, `service_unavailable` "Could not reach MagickVoice. Try
+  again in a minute."; `conflict` (retryable) "MagickVoice is still working on an earlier request.
+  Try again in a minute."; the rest as the table says. MagickVoice's own message is never shown.
 - **MV10. Re-check writes its result onto the link.** Success: `connected`, MagickVoice's names,
   scopes and capabilities refreshed, the error cleared. A final refusal, a key MagickVoice now places
   on another integration or account (`integration_mismatch`) or a key that no longer opens here
@@ -97,7 +106,8 @@ Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the r
   provider, MagickVoice's integration and account ids, the key's prefix and version (a check adds its
   status and error code; a replace the previous prefix). A refused connect or Replace key is audited
   too (`.connect_refused`, `.key_replace_refused`: `outcome: 'refused'`, the code and MagickVoice's
-  reason, under the link when there is one). Account-wide, never campaign-scoped. Every key check
+  reason, under the link when there is one). Account-wide, never campaign-scoped: the tenant-wide
+  audit filter files them under its Settings group, and the campaign Activity filter has none of them. Every key check
   is counted (`agency_integration_checks_total{kind, outcome}`: connect, verify or rotate; ok,
   refused, unavailable, mismatch or unreadable), and every transport failure is logged at warn with
   its code, status, request id, the link, the tenant and the account, never the key.
@@ -115,13 +125,21 @@ Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the r
   `magickvoice-fetch-transport.ts` calls MagickVoice. `AGENCY_MAGICKVOICE_TRANSPORT` picks one.
 - **MV16. The fetch transport is the one file that calls MagickVoice.** `GET
   {baseUrl}/integrations/v1/me` over the global `fetch`, the key as a bearer token, no redirects, no
-  retries, aborted after `timeoutMs` with the body read included. A v1 error envelope with a known
-  code is that code (retryable for `rate_limited`, `internal_error`, `service_unavailable`, with
-  `Retry-After` read as seconds); an unknown code, a body that is not the envelope, or a 200 that is
-  not a `/me` body is `unexpected_response` (retryable for 429 and 5xx); no response is
-  `connection_error`; too slow is `timeout`. Its `send` throws `invalid_request` (not retryable) in
-  phase 1. Phase 2 swaps `@magickvoice/sdk` in by changing only this file: the SDK's errors carry the
-  same codes and `createMagickVoiceFetchTransport` keeps its signature.
+  retries, aborted after `timeoutMs` with the body read included, the body cut at 64 KiB. An error
+  answer is read as `@magickvoice/sdk` reads it, rule by rule: the key cut out of the raw body
+  before it is parsed (so no message, detail or run `detail` carries it); an envelope is `code` a
+  non-empty string and `message` a string, whatever their length, a `request_id` that is not a
+  string ignored; a known code is that code, retryable as the SDK's table says (`conflict`,
+  `rate_limited`, `internal_error`, `service_unavailable`); the request id is the `X-Request-Id`
+  header, else the envelope's; `Retry-After` is read on every error answer by the SDK's rules
+  (delta seconds with decimals, or a strict HTTP date; anything else is none). An unknown code, a
+  body that is not the envelope, or a 200 that is not a `/me` body is `unexpected_response`
+  (retryable for 429 and 5xx; the SDK keeps an unknown code raw and classes it by status, the one
+  documented difference); a redirect is `unexpected_response`, not retryable; no response is
+  `connection_error`; too slow is `timeout`. Its unit test copies the SDK's code table as data and
+  holds every code to it. Its `send` throws `invalid_request` (not retryable) in phase 1. Phase 2
+  swaps `@magickvoice/sdk` in by changing only this file: the SDK's errors carry the same codes and
+  `createMagickVoiceFetchTransport` keeps its signature.
 
 ## 4. Settings › Integrations
 
@@ -132,9 +150,13 @@ Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the r
   the key…" while it is asked). Connected: the MagickVoice account, the integration, the key's prefix,
   what the key can do in plain words (Send WhatsApp and other messages; Read messages and their
   delivery status; Start automations; Read events (delivery updates, automation results); a scope
-  this console does not know as MagickVoice spells it), the capabilities switched on, and when it
-  was last checked ("20 Nov, 3:00 PM"), with Re-check, Replace key (a second password field) and
-  Disconnect (asked first). A passing failure shows a line that the link still uses the saved key.
+  this console does not know as MagickVoice spells it), three of the MagickVoice account's
+  features, each On or Off (Integrations, WhatsApp messages, Automations: the catalogue keys
+  `integrations`, `messaging.whatsapp`, `automations`; `/me` answers MagickVoice's whole catalogue
+  by dotted key, and the rest are not shown), and when it was last checked ("20 Nov, 3:00 PM"), with Re-check, Replace key (a second password field) and
+  Disconnect (asked first). "Connected" is the last check's result, never a capability: with
+  MagickVoice's governance off, `integrations` can read false for a key that works. A passing
+  failure shows a line that the link still uses the saved key.
   Not working: the server's words for why, with Try again, Replace key and Disconnect. Anyone else
   is told only account admins connect integrations, and nothing is read.
 
@@ -142,10 +164,10 @@ Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the r
 
 - **MV18. Config.** The agency block's `magickvoice` keys (`config/blocks/agency.ts`, `docs/seams.md`
   §2): `baseUrl` (`AGENCY_MAGICKVOICE_BASE_URL`, default `https://api.magickvoice.com`; `https:` only,
-  `http:` only for `localhost`, no query or fragment; a trailing slash dropped), `timeoutMs`
+  `http:` only for `localhost` and `127.0.0.1`, no query or fragment; a path kept, a trailing slash dropped), `timeoutMs`
   (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 10 s, 1–60 s) and `transport`
-  (`AGENCY_MAGICKVOICE_TRANSPORT`, `fetch` by default, `fake` for tests and the e2e stack, which sets
-  it; refused at load with `NODE_ENV=production`, as a missing VoiceLink credential is). The keys are sealed with the voice block's keyring (MV5); no key of its own.
+  (`AGENCY_MAGICKVOICE_TRANSPORT`, `fetch` by default, `fake` for tests; the e2e stack runs `fetch`
+  against the simulator's copy of the v1 API, `docs/e2e.md`; `fake` refused at load with `NODE_ENV=production`, as a missing VoiceLink credential is). The keys are sealed with the voice block's keyring (MV5); no key of its own.
 - **MV19. One flag for the page, the routes and the automations.** `agency_automations_enabled`
   (off by default; global, tenant, account; client-exposed; `FF_AGENCY_AUTOMATIONS`). Off, every
   `/proxy/agency/integrations/*` route answers `403 feature_disabled` (after the permission and the
@@ -308,7 +330,7 @@ a pass claims at most 25 due runs and sends them one by one through the `Integra
 
 | Dependency | Wired to |
 |---|---|
-| `transport: IntegrationTransport` | the configured adapter (`AGENCY_MAGICKVOICE_TRANSPORT`): the fake in tests and the e2e stack; the fetch transport, whose `send` refuses in phase 1 (MV13) |
+| `transport: IntegrationTransport` | the configured adapter (`AGENCY_MAGICKVOICE_TRANSPORT`): the fake in tests; the fetch transport in production and the e2e stack, whose `send` refuses in phase 1 (MV3, MV16) |
 | `resolveApiKey(tenantId, accountId): Promise<string \| null>` | the account's live link, its key unsealed (`openKey`); null with no link or a key that will not open |
 | `isEnabled(tenantId, accountId): Promise<boolean>` | the `agency_automations_enabled` flag for the run's tenant and account (the flag has an account scope) |
 
@@ -321,29 +343,36 @@ Metrics (`packages/observability/src/metrics/agency.ts`, bounded labels only):
 `client_error`, `rate_limited`, `server_error`, `network`, `timeout`, `unexpected`, `not_linked`,
 `tries_exhausted`, `conflict`, `internal`. No alert rule or panel yet.
 
-### Rulings MV36–MV39
+### Rulings MV36–MV40
 
 | ID | Topic | Rule |
 |---|---|---|
 | MV36 | The claim | `WITH picked AS MATERIALIZED (… FOR UPDATE SKIP LOCKED LIMIT n)` over the due `pending` runs and the `sending` runs whose lease (2 min) has lapsed, oldest due first; the claim sets `sending`, `claimed_at` and bumps `tries`. Every later write is fenced on that `tries` (`WHERE status = 'sending' AND tries = $n`), so a pass that stalled past its lease and was re-claimed writes nothing. Two workers, or a second process by mistake, take disjoint rows. The lease is renewed (fenced) right before each send, so it covers that send, not the batch before it; a run claimed again meanwhile is not sent. Each send has a deadline (15 s, `sendTimeoutMs`), after which it is a retryable `timeout`. When the gate, the key or a write throws, the run is put back to `pending` after the backoff (class `internal`, reason `internal_error`), never left to its lease; a gate or key read that failed is asked again for the next run rather than answered from the pass's cache. `stop()` waits at most 10 s (`stopWaitMs`) for the pass in flight; a run it leaves `sending` lapses to its lease |
-| MV37 | Backoff | At most 6 sends. After a retryable failure of send 1–5 the next waits 1, 3, 7, 15 or 30 minutes, ±20% at random (the sixth send about 56 minutes after the first); a `Retry-After` is honoured when longer, up to an hour. A run re-claimed past its sixth send (its sender died mid-send) is `failed` without a send |
-| MV38 | What is final | The port's own `retryable` is the base (network errors, timeouts, 429 and 5xx try again; other 4xx are final: the request itself is wrong). Two codes are decided whatever the flag says: a 409 `conflict` tries again with the backoff (the same idempotent request is still in flight at MagickVoice), and `idempotency_key_reused` is final. An error that is not the port's tries again. The metric's class is by the status, else the code. The last try's failure is `failed` with its code as the reason |
-| MV39 | Gate, key, statuses, retention | The tenant's automations off when a run comes up: `cancelled` (`automations_disabled`), never held, so switching them off stops the sends rather than queueing a backlog of stale messages for when they come back. No key linked: `failed` (`integration_not_linked`). Accepted: `sent`, with MagickVoice's id. `delivered` and `read` are phase 3's (MagickVoice's events). **Retention:** the daily retention purge (`maintenance/retention-purge.ts`) deletes runs that finished (sent, delivered, read, failed, skipped, cancelled) more than `AGENCY_ACTION_RUN_RETENTION_DAYS` days ago (default 90), in batches on `idx_agency_action_runs_finished`, whatever the call-data windows; a run still pending or sending is never deleted |
+| MV37 | Backoff | At most 6 sends (the worker's `maxTries`). After a retryable failure of send 1–5 the next waits 1, 3, 7, 15 or 30 minutes, ±20% at random (the sixth send about 56 minutes after the first); a worker given more sends waits 30 minutes after each later one, and one given fewer stops at its last. A `Retry-After` is honoured when longer, up to an hour: it is MagickVoice's whole window, waited out between two sends, never inside one. A run re-claimed past its last send (its sender died mid-send) is `failed` without a send |
+| MV38 | What is final | The port's own `retryable` is the base, as the SDK marks it (network errors, timeouts, 409 `conflict`, 429 and 5xx try again; other 4xx are final: the request itself is wrong). Two codes are decided whatever the flag says: a 409 `conflict` tries again with the backoff (the same idempotent request is still in flight at MagickVoice), and `idempotency_key_reused` is final. An error that is not the port's tries again. The metric's class is by the status, else the code. The last try's failure is `failed` with its code as the reason |
+| MV39 | Gate, key, statuses, retention | The tenant's automations off when a run comes up: `cancelled` (`automations_disabled`), never held, so switching them off stops the sends rather than queueing a backlog of stale messages for when they come back. No key linked: `failed` (`integration_not_linked`). Accepted: `sent`, with MagickVoice's id. `delivered` and `read` are phase 3's (MagickVoice's events). **Retention:** the daily retention purge (`maintenance/retention-purge.ts`, `actionRunRetentionDays`) deletes runs that finished (sent, delivered, read, failed, skipped, cancelled) more than the smaller of `AGENCY_ACTION_RUN_RETENTION_DAYS` (default 90) and the call-data window `AGENCY_RETENTION_DAYS` (when set) days ago, in batches on `idx_agency_action_runs_finished`: a run's payload is the message as sent, the customer's number and roster fields, which must not outlive the call. With the call-data window unset, the run log's own window alone. A run still pending or sending is never deleted |
+| MV40 | Rules and the flag | Phase 1 keeps `automation_rules` (and the template's `automations` section) writable with `agency_automations_enabled` off: nothing fires while it is off (no hook enqueues in phase 1, phase 2's hooks are gated on the flag, and the worker cancels any run that comes up with it off, MV39). Writable so that templates and campaigns can be prepared before the switch is turned on for a tenant, and so that turning it off never makes a campaign's settings PATCH refuse a body it accepted the day before. The template section is not in `AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS` either: no console editor shows it in phase 1; phase 2's rule editor shows it, and the rule fields of campaign Settings and New campaign, only with the flag on |
 
 ## 9. What phase 2 adds
+
+Done in phase 1, so not phase 2's: the wiring of section 8's three injections (the configured
+transport, the link's key, the flag per tenant and account) and the flag itself; the rules and the
+flag (MV40); retention (MV39).
 
 - **The hooks.** `enqueueRunsForAttempt` at the outcome-save sites (a person's outcome on a call;
   the reaper's `no_disposition` close; the settle of an unanswered call, after its automatic
   outcome is stamped), ideally on their transactions; `enqueueRunsForTransition` in the campaign's
   `transitionStatus` (paused, stopped, completed), with the transition's recorded instant. Each
   gated on `agency_automations_enabled` as well, so nothing is enqueued while it is off.
-- **The wiring** of section 8's three injections, and whether the `automations` template section is
-  gated on the same flag (`AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS`; phase 1 cannot name a
-  flag it does not yet declare).
+- **The SDK swap.** `@magickvoice/sdk` replaces the fetch calls inside
+  `magickvoice-fetch-transport.ts` and nowhere else. The client is constructed with
+  `maxRetries: 0`: the worker owns retries (MV37), and the SDK's own retries would multiply the
+  worker's six sends. MagickVoice's `Retry-After` is the whole window to wait before the next send,
+  so it reaches the worker as the error's `retryAfter` (`retryAfterSeconds` on the port), never as a
+  wait inside one call; `send` passes the run's `idempotency_key` as the SDK's `idempotencyKey`.
 - **A rule editor** in campaign Settings, New campaign and the template editor (MV34), and the
   refusal keys (`automation_rules[n]…`) marked on its fields.
-- **Reading the run log**: a campaign's runs (`idx_agency_action_runs_campaign`). (Retention is
-  built: MV39.)
+- **Reading the run log**: a campaign's runs (`idx_agency_action_runs_campaign`).
 - **More call types** (MV21): the soft phone's tagged calls and inbound calls, each with its own
   enqueue entry point and a new member of `AGENCY_AUTOMATION_CALL_TYPES` and the run log's CHECK.
 - **Phase 3**: MagickVoice's delivery events moving runs to `delivered` and `read`.
@@ -372,7 +401,9 @@ on the two that come from MagickVoice's answer.
 
 | Test file | What |
 |---|---|
-| `apps/server/test/unit/agency/integrations/magickvoice-fetch-transport.test.ts` | The adapter against a local `node:http` server: the request, the identity, every envelope code with its status and `retryable`, `Retry-After`, the request id, non-envelope bodies by status, an unknown code, a bad 200, the timeout (headers and body), a refused connection, one request per call, `send` refusing |
+| `apps/server/test/unit/agency/integrations/magickvoice-fetch-transport.test.ts` | The adapter against a local `node:http` server: the request, the identity, every envelope code against the SDK's table (copied as data), the envelope read as the SDK reads it, the key cut from an error body, `Retry-After` by the SDK's rules, the header's request id first, non-envelope bodies by status, an unknown code, a bad 200, the bounds, the timeout (headers and body), a refused connection, one request per call, `send` refusing |
+| `apps/server/test/unit/agency/integrations/integration-messages.test.ts` | The words per code against what MagickVoice means by it |
+| `apps/e2e/specs/15-integrations.spec.ts` | Golden: an account admin connects with a key (Connected, the account, scopes, the three features); a revoked key refused with the server's words |
 | `apps/server/test/unit/config/magickvoice-config.test.ts` | The config keys: defaults, env, blank as unset, `http:` only for localhost, refusals at boot, bounds |
 | `apps/server/test/integration/agency/integration-link-repository.test.ts` | The repository on real Postgres: one live link per account (also racing), tenant and account in every read and write, checks and replaces only over the version read, Disconnect erasing the key |
 | `apps/server/test/integration/api/integration-link-routes.test.ts` | The routes end to end on the fake transport: the gates in order, the shape check, each MagickVoice refusal's code and words, the key never in a response, row or audit, re-check's three outcomes, Replace key's same-integration rule, Disconnect, tenant isolation |

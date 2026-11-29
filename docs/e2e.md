@@ -2,7 +2,8 @@
 
 `apps/e2e` drives the whole product in a real browser (Playwright, Chromium) against the real
 server, the built console and super-admin, Postgres and Redis. Everything outside the repository
-is simulated: the carrier, Firebase sign-in, mail, S3, the AI providers and the recording host.
+is simulated: the carrier, Firebase sign-in, mail, S3, the AI providers, the recording host and
+MagickVoice's v1 API.
 No vendor account and no service-code change is needed. It is the golden set: before a feature
 merges, the suite shows it works end to end and that nothing else broke.
 
@@ -43,6 +44,7 @@ server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
    ├─ AWS_ENDPOINT_URL_S3 ───────────────► simulator: S3
    ├─ api.mailjet.com (preload) ──────────► simulator: mailbox
    ├─ POST_CALL_ANALYSIS_BASE_URL, GOOGLE_GEMINI_BASE_URL ► simulator: AI
+   ├─ AGENCY_MAGICKVOICE_BASE_URL (fetch transport) ───► simulator: MagickVoice's v1 API (/mv)
    └─ recording.e2e.invalid (preload) ────► simulator: recordings
 ```
 
@@ -91,6 +93,16 @@ So a spec checks that audio really flowed both ways.
 The control API is `http://127.0.0.1:3041/_sim/*` (`src/sim/index.ts`); specs use it through
 `src/fixtures/sim-client.ts`.
 
+**MagickVoice.** `src/sim/integrations.ts` serves `GET /mv/integrations/v1/me` in MagickVoice's
+shape: the whole governance catalogue as `capabilities` (dotted keys), `X-Request-Id` on every
+answer, the v1 error envelope on a refusal. The server reaches it with its real fetch transport
+(`AGENCY_MAGICKVOICE_TRANSPORT=fetch`, `AGENCY_MAGICKVOICE_BASE_URL=http://127.0.0.1:3041/mv`;
+`http:` is allowed for a loopback base URL), never the in-process fake. A spec registers each key
+it will paste with `sim.registerIntegrationKey(key, { account, scopes, capabilities })`, or with
+`{ refusal }` (`revoked`, `disabled`, `access_changed`, `capability_disabled`, `rate_limited`,
+`unavailable`: each with MagickVoice's status, code and message); any other key is `401
+unauthenticated`. `sim.integrationRequests()` lists what reached it, each key by its prefix only.
+
 ## 3. Seeding
 
 Each test gets a fresh tenant (`world` fixture, `src/fixtures/world.ts`) made through the product's
@@ -132,6 +144,7 @@ db 15 while another client is on it; the integration runs stop at db 14 (`toolin
 | `12-access` | an agent is kept to their screens (UI and API); a supervisor cannot open another organisation (UI and API) |
 | `13-live-floor` | the supervisor's Live floor follows the agent: ready while the customer rings, on a call, choosing an outcome, on break |
 | `14-two-agents` | two agents get different customers at the same time, each with their own audio |
+| `15-integrations` | an account admin pastes a MagickVoice key in Settings › Integrations and sees Connected with the MagickVoice account, the key's scopes and three features in plain words, checked by the real fetch transport; a revoked key is refused with the server's words and nothing is connected |
 
 **Not covered yet** (the simulator has the pieces for some): inbound calls and Plivo (the preload
 already sends `api.plivo.com` to the simulator; it needs the server's Plivo mock mounted on it and

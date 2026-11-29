@@ -50,7 +50,7 @@ export function getIntegrationLinkService(): IntegrationLinkService {
 /**
  * The automation worker's injections for this process (docs/integrations.md §8, MV36), set by
  * `index.ts` before `startAgency`: the configured transport (in phase 1 its `send` is the fake's,
- * or the fetch transport's refusal, MV13), the account's unsealed key from its live link (null with
+ * or the fetch transport's refusal, MV3, MV16), the account's unsealed key from its live link (null with
  * no link or a key that will not open: the run fails `integration_not_linked`), and the
  * `agency_automations_enabled` flag for the run's tenant and account.
  */

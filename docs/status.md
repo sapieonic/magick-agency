@@ -2994,11 +2994,12 @@ account. Built on the contracts, the database, the server and the console behind
 | Console | Settings › Integrations ("This account"), its search entry |
 
 Not built: sending to MagickVoice (the fetch transport's `send` refuses; the automations' outbox sends
-through the fake, MV20 onwards). Not verified: no call to a real MagickVoice account yet; the
+through the fake, MV20 onwards). The e2e stack checks keys with the real fetch transport against the
+simulator's copy of the v1 API (spec 15). Not verified: no call to a real MagickVoice account yet; the
 `dart test` of `agency_wire` ran outside the Flutter workspace (the platform fixture gains one flag
 key). The MV rulings are this build's, for Manas to confirm.
 
-### MagickVoice automation rules, run log and outbox, phase 1 2026-11-28 (MV20–MV39, [`integrations.md`](integrations.md) §6–§9)
+### MagickVoice automation rules, run log and outbox, phase 1 2026-11-28 (MV20–MV40, [`integrations.md`](integrations.md) §6–§9)
 
 A campaign's automation rules (what MagickVoice is asked to do when a call ends with chosen outcome
 codes, ends unanswered, or the campaign pauses, stops or completes: a WhatsApp template to the
@@ -3010,7 +3011,7 @@ the hooks at the outcome-save sites and the campaign's transitions (§9). The te
 |---|---|
 | Wire | `agency/automation-rules.ts` (the rule model, its closed lists and limits; `campaign` the only call type, MV21); the campaign's `automation_rules`; the account-only `automations` template section and the `automation_codes_missing` note |
 | Data | 0079 `agency_campaigns.automation_rules`; 0080 `agency_action_runs` (the de-dup keys, the generated `run_<id>` idempotency key, the claim's indexes) |
-| Server | the rules' shape (zod) and their codes against the outcome list on create, PATCH, retry and template saves, an outcome-list edit that orphans a rule's code refused (MV29); `enqueueRunsForAttempt` / `enqueueRunsForTransition`; the worker (SKIP LOCKED claim, 2 min lease, 6 tries over about an hour, 4xx final), a per-send deadline and a lease renewed before each send, the retention purge of finished runs after 90 days, started by `bootstrap/agency.ts` in the primary once its transport, key and gate are wired (they are not yet: the MagickVoice link's change brings them); metrics `agency_action_run*` |
+| Server | the rules' shape (zod) and their codes against the outcome list on create, PATCH, retry and template saves, an outcome-list edit that orphans a rule's code refused (MV29); `enqueueRunsForAttempt` / `enqueueRunsForTransition`; the worker (SKIP LOCKED claim, 2 min lease, 6 tries over about an hour; a 4xx final except a 409 `conflict`, retried, MV38), a per-send deadline and a lease renewed before each send, the retention purge of finished runs after 90 days or the call-data window when shorter (MV39), started by `bootstrap/agency.ts` in the primary with its transport, key and gate wired; metrics `agency_action_run*`; the rules writable with the flag off, nothing fired (MV40) |
 | Console | No rule editor (phase 2): the template editor hides the section and keeps it on a save, its summary and the note's words |
 
 The worker is wired (the configured transport, the link's key, the `agency_automations_enabled`
