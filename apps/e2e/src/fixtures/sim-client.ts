@@ -7,7 +7,7 @@ import type { PersonaName, SimCall } from '../sim/voicelink.js';
 import type { SentMail } from '../sim/vendors.js';
 import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimSend } from '../sim/integrations.js';
 import type {
-  SimConnection, SimConnectionInput, SimMessage, SimMessageFailureCode, SimMessageStatus, SimTemplate, SimTemplateInput,
+  SimConnection, SimConnectionInput, SimMessage, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplate, SimTemplateInput,
 } from '../sim/integrations-messaging.js';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -61,6 +61,12 @@ export const sim = {
   /** Sends left on that account before `402 insufficient_credits` (null: unlimited). */
   setIntegrationCredits: (apiKey: string, credits: number | null) =>
     call<{ ok: true }>('POST', '/_sim/integrations/credits', { apiKey, credits }),
+  /**
+   * Answer the next send on that account `failure` instead, once: a 429 `rate_limited` (with
+   * `Retry-After`), a 503 or a 500 (none stored under the key), or a stored 422 `rejected_by_provider`.
+   */
+  failNextIntegrationSend: (apiKey: string, failure: SimSendFailure) =>
+    call<{ ok: true }>('POST', '/_sim/integrations/send-failures', { apiKey, failure }),
   /** Every `POST /messages` MagickVoice received (optionally one key's, by its 15-character prefix): body, `Idempotency-Key`, answer. */
   integrationSends: async (keyPrefix?: string) =>
     (await call<{ sends: SimSend[] }>('GET', `/_sim/integrations/sends${keyPrefix ? `?keyPrefix=${encodeURIComponent(keyPrefix)}` : ''}`)).sends,

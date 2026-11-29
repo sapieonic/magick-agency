@@ -160,6 +160,26 @@ export function refusal(status: number, code: string, message: string, details?:
 /** MagickVoice's 400 for a request that fails its schema: the failing field paths, never the values. */
 const invalidFields = (fields: string[], message = 'The request is not valid.'): SimApiRefusal =>
   refusal(400, 'invalid_request', message, { fields: [...new Set(fields)] });
+/** How long a 429 asks the caller to wait: `Retry-After` and `details.retry_after_seconds`, as MagickVoice's rate limit says. */
+export const SIM_RETRY_AFTER_SECONDS = 30;
+
+/** MagickVoice's per-key rate limit: 429 `rate_limited`, with how long to wait. */
+export const rateLimited = (): SimApiRefusal =>
+  refusal(429, 'rate_limited', 'Too many requests for this key. Try again later.', { retry_after_seconds: SIM_RETRY_AFTER_SECONDS });
+
+/** What a spec can script for one send, answered in place of the next send's own answer. */
+export const SIM_SEND_FAILURES = ['rate_limited', 'service_unavailable', 'internal_error', 'rejected_by_provider'] as const;
+export type SimSendFailure = (typeof SIM_SEND_FAILURES)[number];
+
+function scriptedFailure(failure: SimSendFailure): SimApiRefusal {
+  switch (failure) {
+    case 'rate_limited': return rateLimited();
+    case 'service_unavailable': return refusal(503, 'service_unavailable', 'The service is temporarily unavailable. Try again shortly.');
+    case 'internal_error': return refusal(500, 'internal_error', 'Something went wrong on our side.');
+    case 'rejected_by_provider': return unprocessable('rejected_by_provider');
+  }
+}
+
 const unprocessable = (reason: SimValidationReason, extra: Record<string, unknown> = {}): SimApiRefusal =>
   refusal(422, 'validation_failed', SIM_VALIDATION_MESSAGES[reason], { reason, ...extra });
 
@@ -293,6 +313,14 @@ export class SimMessaging {
   readonly messages: SimMessage[] = [];
   /** Sends left before 402 `insufficient_credits`; null is unlimited. */
   credits: number | null = null;
+  /** Failures scripted for the next sends, one each, in order (`failNextSend`). */
+  private readonly sendFailures: SimSendFailure[] = [];
+
+  /** The next send that gets past the body's shape is answered `failure` instead, once. */
+  failNextSend(failure: SimSendFailure): void {
+    if (!SIM_SEND_FAILURES.includes(failure)) throw new Error(`e2e sim: unknown send failure ${String(failure)}`);
+    this.sendFailures.push(failure);
+  }
   /** The messaging service's de-duplication (never expires): send key -> message id. */
   private readonly bindings = new Map<string, string>();
   constructor(private readonly nextId: () => number, private readonly now: () => Date = () => new Date()) {}
@@ -426,6 +454,8 @@ export class SimMessaging {
   send(body: unknown, capabilities: Record<string, boolean>, sendKey: string): SimOutcome<SimMessage> {
     const shape = validateSendBody(body);
     if (shape !== null) return shape;
+    const failure = this.sendFailures.shift();
+    if (failure !== undefined) return scriptedFailure(failure);
     const req = body as {
       connection_id: string;
       to: string;

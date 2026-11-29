@@ -184,6 +184,36 @@ describe('the simulated MagickVoice v1 API: messaging', () => {
     await expect(transport().listTemplates(sendOnly)).rejects.toMatchObject({ code: 'permission_denied', status: 403 });
   });
 
+  it('answers a scripted failure for one send: a 429 with how long to wait and a 5xx not stored, a provider refusal stored', async () => {
+    sim.account(k).failNextSend('rate_limited');
+    const limited = await fetch(`${baseUrl}/integrations/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${k}`, 'content-type': 'application/json', 'idempotency-key': 'run_1' },
+      body: JSON.stringify({ connection_id: CONNECTION, to: '+919876543210', template: { name: REMINDER.name, language: 'en', variables: { customer_name: 'Asha', amount: '1,250' } } }),
+    });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('30');
+    expect(((await limited.json()) as { error: { code: string; details: unknown } }).error).toMatchObject({ code: 'rate_limited', details: { retry_after_seconds: 30 } });
+    // Not stored: the same key sends.
+    sim.account(k).failNextSend('service_unavailable');
+    await expect(send(k)).rejects.toMatchObject({ code: 'service_unavailable', status: 503 });
+    await expect(send(k)).resolves.toMatchObject({ replayed: false, data: { status: 'queued' } });
+    // A provider's refusal is stored under its key, and replayed.
+    sim.account(k).failNextSend('rejected_by_provider');
+    await expect(send(k, { idempotencyKey: 'run_2' })).rejects.toMatchObject({ code: 'validation_failed', status: 422 });
+    await expect(send(k, { idempotencyKey: 'run_2' })).rejects.toMatchObject({ code: 'validation_failed', status: 422 });
+    expect(sim.sends.filter((s) => s.idempotencyKey === 'run_2').map((s) => [s.reason, s.replayed])).toEqual([['rejected_by_provider', false], ['rejected_by_provider', true]]);
+  });
+
+  it('a key refused as rate limited says how long to wait on every path', async () => {
+    const limited = key('9a');
+    sim.register(limited, { refusal: 'rate_limited' });
+    const res = await fetch(`${baseUrl}/integrations/v1/me`, { headers: { authorization: `Bearer ${limited}` } });
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('30');
+    expect(((await res.json()) as { error: { details: unknown } }).error.details).toEqual({ retry_after_seconds: 30 });
+  });
+
   it('answers 402 without storing it, so the same key sends once credits are there', async () => {
     sim.account(k).credits = 0;
     await expect(send(k)).rejects.toMatchObject({ code: 'insufficient_credits', status: 402 });

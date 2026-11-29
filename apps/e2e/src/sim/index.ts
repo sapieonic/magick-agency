@@ -23,7 +23,7 @@ import { FakeFirebaseAuth } from './firebase-auth.js';
 import { FakeS3 } from './s3.js';
 import { Mailbox, handleChatCompletion, handleGemini, recordingWav } from './vendors.js';
 import { INTEGRATIONS_API_PREFIX, IntegrationsApiSim, type SimRefusal } from './integrations.js';
-import type { SimConnectionInput, SimMessageFailureCode, SimMessageStatus, SimTemplateInput } from './integrations-messaging.js';
+import type { SimConnectionInput, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplateInput } from './integrations-messaging.js';
 import { VoicelinkSim, type PersonaName, PERSONA_BY_SUFFIX, normaliseNumber } from './voicelink.js';
 
 export interface SimOptions {
@@ -201,14 +201,18 @@ export class Simulator {
     if (path === '/_sim/integrations/requests' && method === 'GET') {
       return json(200, { requests: this.integrations.requests });
     }
-    // A registered key's MagickVoice account: add a connection or a template, set its credits.
-    const scripted = /^\/_sim\/integrations\/(connections|templates|credits)$/.exec(path);
+    // A registered key's MagickVoice account: add a connection or a template, set its credits, fail its next send.
+    const scripted = /^\/_sim\/integrations\/(connections|templates|credits|send-failures)$/.exec(path);
     if (scripted && method === 'POST') {
       const b = bodyJson();
       const { apiKey, ...rest } = b;
       try {
         if (scripted[1] === 'connections') return json(200, { connection: this.integrations.addConnection(String(apiKey), rest as SimConnectionInput) });
         if (scripted[1] === 'templates') return json(200, { template: this.integrations.addTemplate(String(apiKey), rest as SimTemplateInput) });
+        if (scripted[1] === 'send-failures') {
+          this.integrations.account(String(apiKey)).failNextSend(rest['failure'] as SimSendFailure);
+          return json(200, { ok: true });
+        }
         const credits = rest['credits'];
         if (!(credits === null || (Number.isInteger(credits) && (credits as number) >= 0))) return json(400, { error: 'credits is a whole number or null' });
         this.integrations.account(String(apiKey)).credits = credits as number | null;

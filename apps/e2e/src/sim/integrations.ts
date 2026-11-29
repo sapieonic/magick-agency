@@ -33,6 +33,7 @@ import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import {
   SIM_DEFAULT_CONNECTION,
   SimMessaging,
+  rateLimited,
   type SimConnection,
   type SimConnectionInput,
   type SimMessage,
@@ -264,8 +265,11 @@ export class IntegrationsApiSim {
     };
     const envelope = (code: string, message: string, details?: Record<string, unknown>) =>
       ({ error: { code, message, request_id: requestId, ...(details ? { details } : {}) } });
+    // A 429 says how long to wait, in `Retry-After` and in `details.retry_after_seconds`, as MagickVoice's rate limit does.
+    const waitHeaders = (details?: Record<string, unknown>): Record<string, string> =>
+      typeof details?.['retry_after_seconds'] === 'number' ? { 'retry-after': String(details['retry_after_seconds']) } : {};
     const refuse = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
-      answer(status, envelope(code, message, details));
+      answer(status, envelope(code, message, details), waitHeaders(details));
     const reply = <T>(outcome: SimOutcome<T>, status = 200) =>
       outcome.ok
         ? answer(status, outcome.value, outcome.replayed ? { 'idempotent-replayed': 'true' } : {})
@@ -278,6 +282,10 @@ export class IntegrationsApiSim {
     const known = this.keys.get(bearer);
     if (!known) return refuse(401, 'unauthenticated', 'A valid integration key is required.');
     if (known.refusal) {
+      if (known.refusal === 'rate_limited') {
+        const limited = rateLimited();
+        return refuse(limited.status, limited.code, limited.message, limited.details);
+      }
       const { status, code, message } = SIM_REFUSALS[known.refusal];
       return refuse(status, code, message);
     }
@@ -363,6 +371,6 @@ export class IntegrationsApiSim {
     record(status, outcome.ok
       ? { messageId: outcome.value.id, replayed: outcome.replayed ?? false }
       : { code: outcome.code, reason: typeof outcome.details?.['reason'] === 'string' ? outcome.details['reason'] as string : null });
-    answer(status, null, outcome.ok && outcome.replayed ? { 'idempotent-replayed': 'true' } : {}, payload);
+    answer(status, null, outcome.ok ? (outcome.replayed ? { 'idempotent-replayed': 'true' } : {}) : waitHeaders(outcome.details), payload);
   }
 }
