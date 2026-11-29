@@ -47,6 +47,7 @@ import {
   type ScriptForm,
 } from '../stationSettings';
 import { carrierOfCampaign, type CarrierChoice } from '../../agencyCarriers';
+import type { AgencyIntegrationTemplate } from '../../../types/integrations';
 
 /**
  * Campaign templates' one wire ↔ form mapping (`docs/campaign-templates.md` §7). A template's
@@ -334,12 +335,12 @@ export function organisationRecording(recording: CampaignRecordingState): Campai
 export function templateFormErrors(
   form: TemplateForm,
   setKeys: readonly AgencyCampaignTemplateSectionKey[],
-  opts: { automations?: boolean } = {},
+  opts: { automations?: boolean; automationTemplates?: readonly AgencyIntegrationTemplate[] | null } = {},
 ): Record<string, string> {
   const set = new Set(setKeys);
   const errors: Record<string, string> = {};
   // The rules are checked where their editor is shown (CT24, MV93), as on a campaign.
-  const checks = { automationRules: opts.automations === true && set.has('automations') };
+  const checks = { automationRules: opts.automations === true && set.has('automations'), automationTemplates: opts.automationTemplates ?? null };
   for (const [path, message] of Object.entries(validateConfig(form.config, checks))) {
     const key = sectionOfPath(path);
     if (key !== null && set.has(key)) errors[path] = message;

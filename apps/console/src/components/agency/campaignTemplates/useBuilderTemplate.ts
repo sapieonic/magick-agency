@@ -38,6 +38,7 @@ import { unknownPlaceholdersIn } from '@magick-agency/domain/fact-fields';
 import { sameTemplateValue } from '@magick-agency/domain/campaign-templates';
 import { BUILT_IN_START, useStartFrom } from './useStartFrom';
 import { rulesTheCatalogCanFire } from '../../../utils/integrations/automationRuleForm';
+import type { AgencyIntegrationTemplate } from '../../../types/integrations';
 import { useTemplatesAccess } from './useTemplatesAccess';
 
 /** What New campaign's own steps hold of a template's sections. */
@@ -83,6 +84,8 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
    * the template's (leaving out any its outcomes cannot fire, MV35). Defaults to `automationRules`.
    */
   sendAutomationRules?: boolean;
+  /** The templates the editor read, once loaded: the rules' parts are checked against them. */
+  automationTemplates?: readonly AgencyIntegrationTemplate[] | null;
   /**
    * Put values on the form. `baseline` is set when they are what a template fills in, the
    * starting point rather than an edit (the page's unsaved-input baseline and its analytics);
@@ -109,6 +112,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     automationRules = false,
   } = input;
   const sendAutomationRules = input.sendAutomationRules ?? automationRules;
+  const automationTemplates = input.automationTemplates ?? null;
   const inputRef = useRef(input);
   inputRef.current = input;
 
@@ -167,7 +171,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
   const scriptNow = builderForm?.station.script ?? null;
   const createFields = useMemo(() => {
     if (!startFrom || !builderFields) return {};
-    const fixing = Object.keys(validateConfig(config, { automationRules })).length > 0
+    const fixing = Object.keys(validateConfig(config, { automationRules, automationTemplates })).length > 0
       || Object.keys(breakReasonsErrors(breakReasons)).length > 0
       || dailyTargetError(agentScreen.dailyTarget) !== null
       // Before the import saves a card the script takes the keys a script with no card takes.
@@ -184,7 +188,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
       phone_display: builderFields.phone_display,
       daily_target_calls: builderFields.daily_target_calls,
     };
-  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, automationRules, sendAutomationRules]);
+  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, automationRules, sendAutomationRules, automationTemplates]);
 
   /**
    * The numbers the last filling-in put on Basics (the template's, or none when it leaves them

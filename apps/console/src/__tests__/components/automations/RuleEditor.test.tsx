@@ -358,6 +358,17 @@ describe('the rule editor: building a rule (MV87–MV89)', () => {
     });
   });
 
+  it('checks a stored rule against its template once read: a part it needs is held on its row, one it no longer has is said on the rule', async () => {
+    await renderPage(withRules([thankRule({ conditions: undefined, action: { ...thankRule().action, variables: { 1: { source: 'fact', fact: 'agent_name' }, old: { source: 'literal', value: 'x' } } } as never })]));
+    rowEdit(0);
+    await act(async () => {});
+    const editor = screen.getByTestId('rule-editor-0');
+    const row2 = within(editor).getByLabelText('Body {{2}} (example: 20 Nov)');
+    expect(document.getElementById(row2.getAttribute('aria-describedby')!.split(' ')[0]!)!.textContent).toBe('Pick what goes here, or type the text to send.');
+    expect(editor.textContent).toContain('This message still fills {{old}}, which the template no longer has');
+    expect(validateConfig(latest, { automationRules: true })).toEqual({});
+  });
+
   it('takes fixed text', async () => {
     await renderPage();
     rowEdit(0);

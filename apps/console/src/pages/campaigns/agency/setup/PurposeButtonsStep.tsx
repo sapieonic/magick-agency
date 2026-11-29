@@ -32,6 +32,7 @@ import { useConfigFieldErrors } from '../configFieldErrors';
 import { FieldError } from '../../../../components/common/FieldError';
 import {
   automationEditorShown,
+  loadedAutomationTemplates,
   useAutomationEditorContext,
 } from '../../../../components/agency/automations/AutomationEditorContext';
 import { OtherAutomationRules, OutcomeWhatsAppRules } from '../../../../components/agency/automations/OutcomeWhatsAppRules';
@@ -164,6 +165,8 @@ export function PurposeButtonsStep({
   /** The flag is on (linked or not): the rules the editor does not edit are listed (MV86). */
   const rulesListed = automations && automation !== null && automation.gate.state !== 'off' && automation.gate.state !== 'checking';
   const rules: AgencyAutomationRule[] = config.automationRules ?? [];
+  /** The templates read, once loaded: the rules' parts are checked against them. */
+  const ruleTemplates = loadedAutomationTemplates(automation);
   const autoCodeRows = useRef<ReadonlySet<number>>(new Set());
   const mappedRows = useRef<MappedRows>({});
   /** The button row each WhatsApp message follows, by rule id (MV90): a message follows its row, not a code. */
@@ -197,9 +200,9 @@ export function PurposeButtonsStep({
 
   // ── Findings ────────────────────────────────────────────────────────────────
   const live = useMemo(() => {
-    const all = validateConfig(config, { automationRules: editorOn });
+    const all = validateConfig(config, { automationRules: editorOn, automationTemplates: ruleTemplates });
     return Object.fromEntries(Object.entries(all).filter(([field]) => isStepField(field)));
-  }, [config, editorOn]);
+  }, [config, editorOn, ruleTemplates]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
     () => new Set(Object.keys(live).filter((field) => !(field in fieldErrors))),

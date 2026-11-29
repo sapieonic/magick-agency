@@ -320,6 +320,8 @@ export const RULE_COPY = {
   pickColumn: 'Pick the column of the customer’s row.',
   textTooLong: `Keep the text to ${AGENCY_AUTOMATION_LIMITS.text_chars} characters.`,
   notOnTrigger: 'This is not known when a call is not answered. Pick something else.',
+  staleParts: (parts: readonly string[]) =>
+    `This message still fills ${parts.map((p) => `{{${p}}}`).join(', ')}, which the template no longer has, so MagickVoice would not send it. Pick another template and then this one again to update what goes in the message.`,
   tooMany: `A campaign can have up to ${AGENCY_AUTOMATION_LIMITS.rules_per_campaign} automation rules.`,
 } as const;
 
@@ -334,10 +336,18 @@ export function ruleAt(index: number): string {
  * (or mapped to an empty text or no column), a value an unanswered call does not have (MV65), and
  * more rules than a campaign may hold. A rule the editor does not edit is checked for its outcomes
  * only: the rest of it is the server's, as sent.
+ *
+ * With the templates read (`templates`, the editor's list once loaded), a rule whose template is
+ * listed is checked against the TEMPLATE's parameters, not only the keys it stores: a parameter the
+ * template needs that the rule does not map holds the save on its row, and a stored key the
+ * template no longer has is said on the rule as a whole (`automation_rules[n]`, so it is seen, not
+ * left on a row the editor does not show). Without the list, or a template not listed, the stored
+ * keys are checked as before.
  */
 export function automationRuleFindings(
   rules: readonly AgencyAutomationRule[],
   dispositions: readonly AgencyDispositionEntry[],
+  templates: readonly AgencyIntegrationTemplate[] | null = null,
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   if (rules.length > AGENCY_AUTOMATION_LIMITS.rules_per_campaign) errors['automation_rules'] = RULE_COPY.tooMany;
@@ -350,7 +360,17 @@ export function automationRuleFindings(
     const action = whatsappAction(rule);
     if (action.connection_id.trim() === '') errors[`${at}.action.connection_id`] = RULE_COPY.pickConnection;
     if (action.template_name.trim() === '') errors[`${at}.action.template_name`] = RULE_COPY.pickTemplate;
+    const template = templates && action.template_name !== '' ? templateOf(rule, templates) : undefined;
+    if (template) {
+      const needed = parameterKeys(template);
+      for (const key of needed) {
+        if (!Object.hasOwn(action.variables, key)) errors[`${at}.action.variables.${key}`] = RULE_COPY.unmapped;
+      }
+      const stale = Object.keys(action.variables).filter((key) => !needed.includes(key));
+      if (stale.length > 0) errors[at] = RULE_COPY.staleParts(stale);
+    }
     for (const [key, source] of Object.entries(action.variables)) {
+      if (template && !parameterKeys(template).includes(key)) continue;
       const field = `${at}.action.variables.${key}`;
       if (source.source === 'literal') {
         if (source.value.trim() === '') errors[field] = RULE_COPY.unmapped;
@@ -422,9 +442,10 @@ export function ruleFieldMessages(
     const rest = path.slice(at.length);
     if (rest.startsWith('.action.variables.')) {
       const tail = rest.slice('.action.variables.'.length);
-      const key = byLength.find((k) => tail === k || tail.startsWith(`${k}.`))
-        ?? tail.replace(/\.(source|fact|field|value)$/, '');
-      put(keys.variable(key), message);
+      const key = byLength.find((k) => tail === k || tail.startsWith(`${k}.`));
+      // A part the editor shows no row for (one the template no longer has) is said on the rule.
+      if (key === undefined) put(keys.rule, message);
+      else put(keys.variable(key), message);
     } else if (rest === '.action.connection_id') put(keys.connection, message);
     else if (rest === '.action.template_name' || rest === '.action.language') put(keys.template, message);
     else if (rest.startsWith('.trigger')) put(keys.trigger, message);

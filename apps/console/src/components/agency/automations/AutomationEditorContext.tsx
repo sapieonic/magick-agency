@@ -5,6 +5,7 @@ import { getIntegrationConnections, getIntegrationLink, getIntegrationTemplates,
 import type {
   AgencyIntegrationConnection,
   AgencyIntegrationLink,
+  AgencyIntegrationTemplate,
   AgencyIntegrationTemplatesResponse,
 } from '../../../types/integrations';
 import { AUTOMATIONS_FLAG } from '../../../utils/integrations/automationsFlag';
@@ -76,6 +77,14 @@ export function automationEditorShown(value: AutomationEditorValue | null): bool
  */
 export function automationRulesListed(value: AutomationEditorValue | null): boolean {
   return value !== null && value.gate.state !== 'off' && value.gate.state !== 'checking';
+}
+
+/**
+ * The templates the editor read, once the read is in (null before, or refused): what the rules'
+ * parts are checked against as they are typed (`validateConfig`'s `automationTemplates`).
+ */
+export function loadedAutomationTemplates(value: AutomationEditorValue | null): readonly AgencyIntegrationTemplate[] | null {
+  return value?.templates.status === 'ready' ? (value.templates.data?.templates ?? null) : null;
 }
 
 /** What the integration's link answered. */

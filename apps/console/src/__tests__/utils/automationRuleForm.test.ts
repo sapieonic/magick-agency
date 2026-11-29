@@ -189,6 +189,33 @@ describe('what holds a save (MV89, MV91)', () => {
     });
   });
 
+  it('with the templates read, the template’s parameters: one it needs and the rule does not map holds its row, one it no longer has is said on the rule', () => {
+    const template = {
+      id: 't1', name: 't', language: 'en', category: 'utility', status: 'approved', sendable: true, unsendable_reason: null,
+      parameters: [
+        { variable: '1', label: 'Body {{1}}', component: 'body', type: 'text', example: null },
+        { variable: '2', label: 'Body {{2}}', component: 'body', type: 'text', example: null },
+      ],
+    } as const;
+    const rule = wa('a', ['will_pay'], {
+      action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: { 1: { source: 'fact', fact: 'agent_name' }, old: { source: 'literal', value: '' } } },
+    });
+    const found = automationRuleFindings([rule], BUTTONS, [template as never]);
+    expect(found).toEqual({
+      'automation_rules[0].action.variables.2': 'Pick what goes here, or type the text to send.',
+      'automation_rules[0]': expect.stringContaining('still fills {{old}}, which the template no longer has'),
+    });
+    // The stale part is said on the rule as a whole, where the editor shows it (no row of its own).
+    expect(ruleFieldMessages(found, 0, ['1', '2'])['automation_rules[0]']).toContain('{{old}}');
+    // Without the list (or a template not listed), the stored keys only, as before.
+    expect(automationRuleFindings([rule], BUTTONS)).toEqual({ 'automation_rules[0].action.variables.old': 'Pick what goes here, or type the text to send.' });
+    expect(automationRuleFindings([rule], BUTTONS, [])).toEqual({ 'automation_rules[0].action.variables.old': 'Pick what goes here, or type the text to send.' });
+  });
+
+  it('a refusal on a part the editor shows no row for is said on the rule', () => {
+    expect(ruleFieldMessages({ 'automation_rules[0].action.variables.gone.source': 'unknown' }, 0, ['1'])).toEqual({ 'automation_rules[0]': 'unknown' });
+  });
+
   it('more rules than a campaign holds', () => {
     const many = Array.from({ length: 21 }, (_, i) => wa(`r${i}`, ['will_pay']));
     expect(automationRuleFindings(many, BUTTONS)['automation_rules']).toBe('A campaign can have up to 20 automation rules.');

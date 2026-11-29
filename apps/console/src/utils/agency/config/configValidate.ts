@@ -24,6 +24,7 @@ import { ceilingFieldError } from '../abandonmentCeiling';
 import { abandonmentGraceError } from '../abandonmentGrace';
 import { dispositionLabel } from '../../agencySpineCopy';
 import { automationRuleFindings } from '../../integrations/automationRuleForm';
+import type { AgencyIntegrationTemplate } from '../../../types/integrations';
 
 /*
   The campaign builder's validation: the client half of the rules the API
@@ -42,6 +43,11 @@ export interface ConfigCheckOptions {
    * can hold a save the supervisor cannot see.
    */
   automationRules?: boolean;
+  /**
+   * The templates the editor read, once loaded (null until then): a rule's parts are then checked
+   * against its template's parameters (`automationRuleFindings`).
+   */
+  automationTemplates?: readonly AgencyIntegrationTemplate[] | null;
 }
 
 /**
@@ -55,7 +61,7 @@ export function validateConfig(
   opts: ConfigCheckOptions = {},
 ): Record<string, string> {
   const errors: Record<string, string> = opts.automationRules
-    ? automationRuleFindings(state.automationRules ?? [], state.dispositions)
+    ? automationRuleFindings(state.automationRules ?? [], state.dispositions, opts.automationTemplates ?? null)
     : {};
   const seen = new Set<string>();
 

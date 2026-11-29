@@ -74,6 +74,7 @@ import {
   AutomationEditorContext,
   automationEditorShown,
   automationRulesListed,
+  loadedAutomationTemplates,
   useAutomationEditor,
 } from '../../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from './setup/AgentsTimingStep';
@@ -372,8 +373,10 @@ export default function CampaignBuilderPage() {
   const rulesShown = automationEditorShown(automationGate);
   /** The rules listed (the flag on, linked or not): what a save and the create send (MV93). */
   const rulesListed = automationRulesListed(automationGate);
+  const ruleTemplates = loadedAutomationTemplates(automationGate);
   const template = useBuilderTemplate({
     automationRules: rulesShown,
+    automationTemplates: ruleTemplates,
     sendAutomationRules: rulesListed,
     campaignId,
     config,
@@ -526,7 +529,7 @@ export default function CampaignBuilderPage() {
     Every finding that holds the save, keyed by body path: the config's own (`validateConfig`),
     the daily target's, and each break limit's. Each is shown live on its field by its step.
   */
-  const configErrors = useMemo(() => validateConfig(config, { automationRules: rulesShown }), [config, rulesShown]);
+  const configErrors = useMemo(() => validateConfig(config, { automationRules: rulesShown, automationTemplates: ruleTemplates }), [config, rulesShown, ruleTemplates]);
   // The roster's columns, once a file is read: what a `contact.*` value is picked from.
   const rosterColumns = rosterIngest.analysis?.headers ?? null;
   const automationEditor = useMemo(() => ({ ...automationGate, columns: rosterColumns }), [automationGate, rosterColumns]);
