@@ -114,6 +114,17 @@ export interface AgencyAutomationCondition {
  *  - `talk_seconds`, `attempt_number`: whole numbers, as text.
  *  - `agent_name`: the name of the agent whose call it was (the session's agent), else none.
  *  - `customer_number`: the number dialled, E.164.
+ *
+ * Added for the variable catalogue (MV64, phase 2; additive, so a stored rule keeps its meaning):
+ *
+ *  - `disposition_label`: the catalogue's label for `disposition_code`'s code (its first entry with
+ *    that code), else none (`no_disposition`, a code the catalogue no longer has).
+ *  - `notes`: the agent's notes on the outcome, trimmed, else none.
+ *  - `callback_at`: the call-back time the agent booked, as "20 Nov, 3:00 PM" in the customer's
+ *    zone (the contact's, else the campaign's), else none.
+ *  - `promise_date`: the promised payment day (PT1), as "20 Nov", else none.
+ *  - `promise_amount`: the promised amount, grouped as "1,25,000", no currency symbol (PT5), else none.
+ *  - `ended_at`: when the call ended, as "20 Nov, 3:00 PM" in the customer's zone, else none.
  */
 export const AGENCY_AUTOMATION_FACTS = [
   'campaign_name',
@@ -124,11 +135,54 @@ export const AGENCY_AUTOMATION_FACTS = [
   'attempt_number',
   'agent_name',
   'customer_number',
+  'disposition_label',
+  'notes',
+  'callback_at',
+  'promise_date',
+  'promise_amount',
+  'ended_at',
 ] as const;
 export type AgencyAutomationFact = (typeof AGENCY_AUTOMATION_FACTS)[number];
 
 /** The facts a campaign trigger has. Every other fact is a call's. */
 export const AGENCY_AUTOMATION_CAMPAIGN_FACTS = ['campaign_name', 'transition'] as const satisfies readonly AgencyAutomationFact[];
+
+/**
+ * The facts only an outcome a person saved carries (MV65): an unanswered call has no notes, no
+ * call-back and no promise, so a `call.unanswered` rule naming one is refused at the save rather
+ * than skipped on every call.
+ */
+export const AGENCY_AUTOMATION_DISPOSITIONED_FACTS = ['notes', 'callback_at', 'promise_date', 'promise_amount'] as const satisfies readonly AgencyAutomationFact[];
+
+/**
+ * The variable catalogue the rule editor offers (MV64): each entry's key as the editor names it,
+ * a label for people, and where its value comes from in the model (MV27): a roster column
+ * (`contact.*`: the editor names the column, `{ source: 'contact_field', field }`) or a fact. The
+ * server serves it with the templates (`GET /proxy/agency/integrations/magickvoice/templates`),
+ * each entry with the triggers it is valid on, so the console builds the map from this one list.
+ * `call.recording_url` is deliberately absent (MV66): no expiring link to a recording can be put in
+ * a message.
+ */
+export const AGENCY_AUTOMATION_VARIABLE_CATALOGUE = [
+  { key: 'contact.*', label: 'A column of the customer’s roster row', source: 'contact_field', fact: null, example: 'Ravi Kumar' },
+  { key: 'call.disposition', label: 'Outcome code', source: 'fact', fact: 'disposition_code', example: 'will_pay' },
+  { key: 'call.disposition_label', label: 'Outcome', source: 'fact', fact: 'disposition_label', example: 'Will pay' },
+  { key: 'call.notes', label: 'Agent’s notes', source: 'fact', fact: 'notes', example: 'Will pay after salary' },
+  { key: 'call.talk_seconds', label: 'Talk time in seconds', source: 'fact', fact: 'talk_seconds', example: '75' },
+  { key: 'call.callback_at', label: 'Call-back time', source: 'fact', fact: 'callback_at', example: '20 Nov, 3:00 PM' },
+  { key: 'call.promise_date', label: 'Promised payment date', source: 'fact', fact: 'promise_date', example: '20 Nov' },
+  { key: 'call.promise_amount', label: 'Promised amount', source: 'fact', fact: 'promise_amount', example: '1,25,000' },
+  { key: 'call.ended_at', label: 'When the call ended', source: 'fact', fact: 'ended_at', example: '20 Nov, 3:00 PM' },
+  { key: 'agent.name', label: 'Agent’s name', source: 'fact', fact: 'agent_name', example: 'Asha Rao' },
+  { key: 'campaign.name', label: 'Campaign name', source: 'fact', fact: 'campaign_name', example: 'Diwali dues' },
+] as const satisfies ReadonlyArray<{
+  key: string;
+  label: string;
+  source: 'contact_field' | 'fact';
+  fact: AgencyAutomationFact | null;
+  example: string;
+}>;
+export type AgencyAutomationCatalogueKey = (typeof AGENCY_AUTOMATION_VARIABLE_CATALOGUE)[number]['key'];
 
 /** Where one variable's value comes from (MV27). */
 export type AgencyAutomationVariableSource =
@@ -198,8 +252,13 @@ export const AGENCY_AUTOMATION_LIMITS = {
   rule_name_chars: 80,
   /** A condition's text value, a contact field's name, a literal. */
   text_chars: 500,
-  /** A variable's name in the template or automation. */
+  /**
+   * A variable's name in the template or automation: a template parameter's `variable` key as
+   * MagickVoice lists it (`1`, `customer_name`, `header.name`, `button.0.code`), MV67.
+   */
   variable_name_chars: 64,
+  /** A rendered variable's value: MagickVoice takes at most this many characters (MV67). */
+  variable_value_chars: 1024,
   /** A MagickVoice id (connection, automation). */
   external_id_chars: 128,
   template_name_chars: 512,

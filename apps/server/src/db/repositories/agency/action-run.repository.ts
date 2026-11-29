@@ -190,6 +190,13 @@ export interface ActionRunAttemptFacts {
   phone_e164: string;
   context: Record<string, unknown> | null;
   agent_name: string | null;
+  /** The variable catalogue's call facts (MV64): the outcome's notes, call-back and promise, and the call's end. */
+  notes: string | null;
+  callback_at: Date | null;
+  ended_at: Date | null;
+  /** `YYYY-MM-DD` and a decimal string, as the columns' text. */
+  promise_date: string | null;
+  promise_amount: string | null;
   /** The safety checks' inputs (MV49): the contact, its zone, the campaign's status, catalogue and calling window. */
   contact_id: string;
   contact_timezone: string | null;
@@ -266,6 +273,7 @@ export class ActionRunRepository {
       `SELECT a.id::text AS attempt_id, a.tenant_id::text AS tenant_id, a.account_id::text AS account_id,
               a.campaign_id::text AS campaign_id, k.name AS campaign_name, k.automation_rules,
               a.state, a.outcome, a.disposition_code, a.auto_disposition_code, a.attempt_number,
+              a.notes, a.callback_at, a.ended_at, a.promise_date::text AS promise_date, a.promise_amount::text AS promise_amount,
               COALESCE(a.talk_seconds,
                        GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at))))::int,
                        0) AS talk_seconds,

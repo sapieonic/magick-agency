@@ -142,6 +142,29 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
     expect(issues([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { c: { source: 'fact', fact: 'campaign_name' }, t: { source: 'fact', fact: 'transition' } } } })])).toEqual([]);
   });
 
+  it('a template parameter\'s variable key is a variable name: header.<key> and button.<index>.<key> (MV67)', () => {
+    const wa = (variables: Record<string, unknown>) => rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables } });
+    const lit = { source: 'literal', value: 'x' };
+    expect(issues([wa({ '1': lit, customer_name: lit, 'header.name': lit, 'button.0.code': lit, 'header.1': lit })])).toEqual([]);
+    for (const bad of ['header.', '.name', 'a.b.c.d', 'header name', 'header..x', 'button.0.code!', 'x'.repeat(65)]) {
+      expect(fields([wa({ [bad]: lit })]), bad).toEqual([`automation_rules[0].action.variables.${bad}`]);
+    }
+    expect(issues([wa({ ['x'.repeat(64)]: lit })])).toEqual([]);
+  });
+
+  it('the outcome\'s own facts on a call.dispositioned rule only: an unanswered call has no notes, call-back or promise (MV65)', () => {
+    const unanswered = (fact: string) => rule({
+      trigger: { kind: 'call.unanswered', outcomes: ['busy'] },
+      action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'fact', fact } } },
+    });
+    for (const fact of ['notes', 'callback_at', 'promise_date', 'promise_amount']) {
+      expect(fields([unanswered(fact)]), fact).toEqual(['automation_rules[0].action.variables.v.fact']);
+      expect(issues([rule({ action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'fact', fact } } } })]), fact).toEqual([]);
+    }
+    for (const fact of ['disposition_label', 'ended_at', 'agent_name', 'talk_seconds']) expect(issues([unanswered(fact)]), fact).toEqual([]);
+    expect(issues([unanswered('notes')])[0]!.message).toContain('an unanswered call has none');
+  });
+
   it('the list: at most 20, each id once, a list at all', () => {
     expect(issues(Array.from({ length: 20 }, (_, i) => rule({ id: `r${i}` })))).toEqual([]);
     expect(fields(Array.from({ length: 21 }, (_, i) => rule({ id: `r${i}` })))).toEqual(['automation_rules']);

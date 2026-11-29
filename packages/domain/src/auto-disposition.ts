@@ -64,3 +64,14 @@ export function outcomeSuppresses(catalog: unknown, code: string | null): boolea
   if (code === null) return false;
   return catalogEntryOf(catalog, code)?.suppress === true;
 }
+
+/**
+ * The label of the outcome `code` in `catalog` (its first entry with that code), trimmed, or null
+ * for no code, a code the catalog lacks, or an entry with no label: the automation rules'
+ * `disposition_label` fact (docs/integrations.md MV64).
+ */
+export function outcomeLabel(catalog: unknown, code: string | null): string | null {
+  if (code === null) return null;
+  const label = (catalogEntryOf(catalog, code) as { label?: unknown } | null)?.label;
+  return typeof label === 'string' && label.trim() !== '' ? label.trim() : null;
+}

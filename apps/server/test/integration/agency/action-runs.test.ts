@@ -111,6 +111,35 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
     expect(run.idempotency_key).toBe(`run_${run.id}`);
   });
 
+  it('the catalogue\'s facts read from the call and written in the house style, in the contact\'s zone (MV64)', async () => {
+    const v = (fact: string) => ({ source: 'fact' as const, fact: fact as 'notes' });
+    const w = await world([rule({
+      action: {
+        kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en',
+        variables: {
+          '1': v('disposition_label'), '2': v('notes'), '3': v('callback_at'), '4': v('promise_date'),
+          '5': v('promise_amount'), '6': v('ended_at'), 'header.name': { source: 'contact_field', field: 'name' },
+        },
+      },
+    })], {
+      notes: '  After salary  ', callback_at: '2026-11-20T09:30:00Z', promise_date: '2026-11-25', promise_amount: '125000.00',
+      ended_at: '2026-11-19T12:05:00Z',
+    });
+    await q(`UPDATE agency_contacts SET timezone = 'Asia/Kolkata'`);
+    expect(await enqueueRunsForAttempt(w.attemptId)).toMatchObject({ pending: 1 });
+    expect((await runs())[0]!.payload.variables).toEqual({
+      '1': 'Will pay', '2': 'After salary', '3': '20 Nov, 3:00 PM', '4': '25 Nov', '5': '1,25,000', '6': '19 Nov, 5:35 PM', 'header.name': 'Ravi',
+    });
+  });
+
+  it('a catalogue fact the call does not carry skips the run, never sent blank (MV27, MV64)', async () => {
+    const w = await world([rule({
+      action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: { '1': { source: 'fact', fact: 'promise_amount' } } },
+    })]);
+    expect(await enqueueRunsForAttempt(w.attemptId)).toEqual({ pending: 0, skipped: 1, duplicates: 0 });
+    expect((await runs())[0]).toMatchObject({ status: 'skipped', reason: 'variable_unavailable', payload: {} });
+  });
+
   it('a rule whose conditions fail writes nothing; a firing rule that cannot be rendered is written skipped', async () => {
     const w = await world([
       rule({ id: 'long_calls', conditions: [{ fact: 'talk_seconds', op: 'gte', value: 120 }] }),
