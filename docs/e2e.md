@@ -97,7 +97,10 @@ The control API is `http://127.0.0.1:3041/_sim/*` (`src/sim/index.ts`); specs us
 **MagickVoice.** `src/sim/integrations.ts` serves MagickVoice's v1 API under `/mv`: `GET /me`,
 the messaging reads (`GET /connections`, `/connections/:id`, `/templates`, `/templates/:id`,
 `/messages`, `/messages/:id`) and the send (`POST /messages`), in MagickVoice's shapes and order
-(following the SDK fake's logic, `src/sim/integrations-messaging.ts`): the key first on every
+(`src/sim/integrations-messaging.ts`, which takes the server's fake transport's rules for a
+message's status moves, a send's variables and what is stored under a key, and the contract's
+statuses, failure codes and 422 reasons; what the specs import at run time is in the import-free
+`src/sim/integrations-wire.ts`, since Playwright cannot load the server's sources): the key first on every
 path; then the key's scope (`messaging.read`, `messaging.send`); for a send the body's shape (a
 `400` with the failing fields, before the `Idempotency-Key` is claimed), then the claim (missing
 `400`; a stored answer replayed with `Idempotent-Replayed: true`; another request under it `409

@@ -177,7 +177,42 @@ export interface FakeIntegrationTransportOptions {
 }
 
 /** The order a message's status moves in; `failed` is reached from `queued` or `sent` only. */
-const STATUS_RANK: Readonly<Record<IntegrationMessageStatus, number>> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+export const MESSAGE_STATUS_RANK: Readonly<Record<IntegrationMessageStatus, number>> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+
+/**
+ * Whether MagickVoice moves a message from `from` to `to`: forward only (`queued → sent → delivered
+ * → read`, a step may be skipped), or `failed` from `queued` or `sent`; nothing leaves `read` or `failed`.
+ * The e2e simulator moves its messages by this rule too.
+ */
+export function movesForward(from: IntegrationMessageStatus, to: IntegrationMessageStatus): boolean {
+  if (from === 'read' || from === 'failed') return false;
+  return to === 'failed' ? MESSAGE_STATUS_RANK[from] <= MESSAGE_STATUS_RANK.sent : MESSAGE_STATUS_RANK[to] > MESSAGE_STATUS_RANK[from];
+}
+
+/** What MagickVoice's 422 names when a send's `template.variables` do not fit the template's parameters. */
+export interface TemplateVariablesProblem {
+  reason: Extract<IntegrationValidationReason, 'components_required' | 'missing_variables' | 'unknown_variables'>;
+  /** The keys named (missing, or unknown and sorted), never values; null for `components_required`. */
+  variables: string[] | null;
+}
+
+/**
+ * MagickVoice's check of `template.variables` against a template's parameters, in its order: a
+ * media or location parameter needs `components`, then the missing keys, then the unknown ones.
+ * Null when they fit. The e2e simulator checks its sends by this rule too.
+ */
+export function templateVariablesProblem(
+  parameters: readonly Pick<IntegrationTemplateParameter, 'variable'>[],
+  variables: Readonly<Record<string, string>>,
+): TemplateVariablesProblem | null {
+  if (parameters.some((p) => p.variable === null)) return { reason: 'components_required', variables: null };
+  const wanted = new Set(parameters.map((p) => p.variable!));
+  const missing = [...wanted].filter((k) => !Object.hasOwn(variables, k));
+  if (missing.length > 0) return { reason: 'missing_variables', variables: missing };
+  const unknown = Object.keys(variables).filter((k) => !wanted.has(k)).sort();
+  if (unknown.length > 0) return { reason: 'unknown_variables', variables: unknown };
+  return null;
+}
 
 /**
  * One claimed idempotency key's stored answer (MV76): the message made, or the refusal stored
@@ -306,10 +341,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     const stored = key === undefined ? undefined : this.byKey.get(key);
     if (!stored?.message) return null;
     const m = stored.message;
-    const from = m.status as IntegrationMessageStatus;
-    const forward = from !== 'read' && from !== 'failed'
-      && (status === 'failed' ? STATUS_RANK[from] <= STATUS_RANK.sent : STATUS_RANK[status] > STATUS_RANK[from]);
-    if (!forward) return structuredClone(m);
+    if (!movesForward(m.status as IntegrationMessageStatus, status)) return structuredClone(m);
     const at = new Date().toISOString();
     m.status = status;
     m.updated_at = at;
@@ -485,12 +517,8 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     const template = templates.find((t) => t.name === request.template.name && t.language === request.template.language);
     if (!template) throw fakeValidationError('template_not_found');
     if (template.status !== 'approved') throw fakeValidationError('template_not_approved');
-    if (template.parameters.some((p) => p.variable === null)) throw fakeValidationError('components_required');
-    const wanted = new Set(template.parameters.map((p) => p.variable!));
-    const missing = [...wanted].filter((k) => !Object.hasOwn(request.template.variables, k));
-    if (missing.length > 0) throw fakeValidationError('missing_variables', missing);
-    const unknown = Object.keys(request.template.variables).filter((k) => !wanted.has(k)).sort();
-    if (unknown.length > 0) throw fakeValidationError('unknown_variables', unknown);
+    const problem = templateVariablesProblem(template.parameters, request.template.variables);
+    if (problem) throw fakeValidationError(problem.reason, problem.variables);
   }
 
   private record(call: FakeTransportCall): void {

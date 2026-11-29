@@ -3,45 +3,31 @@
  * MagickVoice account's connections, templates and messages, with MagickVoice's rules for listing,
  * checking a send body, refusing a send and moving a message's status.
  *
- * Follows the logic of the SDK's fake (its `testing/messaging.ts`), which mirrors MagickVoice's
- * own route (`POST /integrations/v1/messages`) closely; the shapes are the v1 contract's
- * (`Connection`, `Template`, `Message`), stated here because this package may not depend on the
- * unpublished SDK. The refusals carry MagickVoice's fixed copy, never a value the caller sent.
+ * The rules the server's fake transport also keeps are the fake's (`fake-integration-transport.ts`):
+ * how a message's status moves (`movesForward`) and how a send's variables are checked
+ * (`templateVariablesProblem`); the statuses, failure codes and 422 reasons are the contract's
+ * lists. What only a wire answer has stays here: the body's 400 fields, the keyset cursor, the
+ * filters' checks, the UUID ids, text sends and each channel's capability. The refusals carry
+ * MagickVoice's fixed copy, never a value the caller sent.
  */
 
-/**
- * Where the simulator mounts MagickVoice's API: the server's base URL is `<sim>` + this. Here, not
- * in `integrations.ts`, because the Playwright side (`env.ts`, the specs) must not load that file:
- * it imports the server's fake transport for its catalogue, and Playwright's loader cannot follow
- * the server's own `.js` imports (the server is not an ES module package), so the suite would not
- * load. This file imports nothing.
- */
-export const INTEGRATIONS_API_PREFIX = '/mv';
+import {
+  INTEGRATION_MESSAGE_FAILURE_CODES,
+  INTEGRATION_MESSAGE_STATUSES,
+  type IntegrationMessageFailureCode,
+  type IntegrationMessageStatus,
+  type IntegrationValidationReason,
+} from '../../../server/src/agency/integrations/integration-transport.js';
+import { movesForward, templateVariablesProblem } from '../../../server/src/agency/integrations/fake-integration-transport.js';
+import { SIM_DEFAULT_CONNECTION, simUuid, type SimChannel, type SimConnection } from './integrations-wire.js';
 
-export type SimChannel = 'whatsapp' | 'whatsapp_personal';
-export type SimMessageStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
-export const SIM_MESSAGE_STATUSES: readonly SimMessageStatus[] = ['queued', 'sent', 'delivered', 'read', 'failed'];
-export const SIM_MESSAGE_FAILURE_CODES = [
-  'outside_service_window',
-  'recipient_unavailable',
-  'template_invalid',
-  'template_paused',
-  'rate_limited',
-  'connection_unavailable',
-  'provider_error',
-  'unknown',
-] as const;
-export type SimMessageFailureCode = (typeof SIM_MESSAGE_FAILURE_CODES)[number];
+export { INTEGRATIONS_API_PREFIX, SIM_DEFAULT_CONNECTION, simUuid, type SimChannel, type SimConnection } from './integrations-wire.js';
 
-export interface SimConnection {
-  id: string;
-  channel: SimChannel;
-  name: string;
-  status: 'active' | 'inactive';
-  phone_number: string | null;
-  created_at: string;
-  updated_at: string;
-}
+/** A message's statuses and failure codes: the contract's lists, which the server's transport reads. */
+export type SimMessageStatus = IntegrationMessageStatus;
+export const SIM_MESSAGE_STATUSES: readonly SimMessageStatus[] = INTEGRATION_MESSAGE_STATUSES;
+export const SIM_MESSAGE_FAILURE_CODES: readonly IntegrationMessageFailureCode[] = INTEGRATION_MESSAGE_FAILURE_CODES;
+export type SimMessageFailureCode = IntegrationMessageFailureCode;
 
 export interface SimTemplateParameter {
   component: 'header' | 'body' | 'button';
@@ -101,17 +87,8 @@ export interface SimApiRefusal {
 }
 export type SimOutcome<T> = { ok: true; value: T; replayed?: boolean } | SimApiRefusal;
 
-/** MagickVoice's 422 reasons on a send. */
-export type SimValidationReason =
-  | 'template_not_found'
-  | 'template_not_approved'
-  | 'missing_variables'
-  | 'unknown_variables'
-  | 'components_required'
-  | 'template_not_supported'
-  | 'text_not_supported'
-  | 'connection_inactive'
-  | 'rejected_by_provider';
+/** MagickVoice's 422 reasons on a send: the contract's list, so a new reason needs its copy below to compile. */
+export type SimValidationReason = IntegrationValidationReason;
 
 /** MagickVoice's fixed copy for each 422 reason (its `messaging.routes.ts`). */
 export const SIM_VALIDATION_MESSAGES: Readonly<Record<SimValidationReason, string>> = {
@@ -143,7 +120,6 @@ const E164 = /^\+[1-9]\d{6,14}$/;
 const CHANNELS: readonly string[] = ['whatsapp', 'whatsapp_personal'];
 const TEMPLATE_STATUSES: readonly string[] = ['approved', 'pending', 'rejected', 'disabled', 'draft'];
 const PARAMETER_TYPES: readonly string[] = ['text', 'image', 'video', 'document', 'location', 'currency', 'date_time'];
-const RANK: Record<SimMessageStatus, number> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
 /** The capability each channel needs on top of `messaging` (MagickVoice's `PROVIDER_CAPABILITY`). */
 const CHANNEL_CAPABILITY: Record<string, string> = { whatsapp: 'messaging.whatsapp', whatsapp_personal: 'messaging.whatsapp_personal' };
 
@@ -272,30 +248,14 @@ export function validateSendBody(body: unknown): SimApiRefusal | null {
   return fields.length > 0 ? invalidFields(fields) : null;
 }
 
-/** MagickVoice's check of `template.variables` against a template's parameters (names only, never values). */
+/** MagickVoice's check of `template.variables` (the server fake's rule), as its 422: the keys named, never values. */
 function variablesProblem(parameters: SimTemplateParameter[], variables: Record<string, string>): SimApiRefusal | null {
-  if (parameters.some((p) => p.variable === null)) return unprocessable('components_required', { field: 'template.components' });
-  const expected = new Set(parameters.map((p) => p.variable as string));
-  const missing = [...expected].filter((v) => !Object.hasOwn(variables, v));
-  if (missing.length > 0) return unprocessable('missing_variables', { field: 'template.variables', variables: missing });
-  const unknown = Object.keys(variables).filter((v) => !expected.has(v)).sort();
-  if (unknown.length > 0) return unprocessable('unknown_variables', { field: 'template.variables', variables: unknown });
-  return null;
+  const problem = templateVariablesProblem(parameters, variables);
+  if (problem === null) return null;
+  return problem.reason === 'components_required'
+    ? unprocessable('components_required', { field: 'template.components' })
+    : unprocessable(problem.reason, { field: 'template.variables', variables: problem.variables });
 }
-
-/** A UUID-shaped id from a prefix and a number (`c0000000-0000-4000-8000-000000000001`). */
-export const simUuid = (prefix: string, n: number): string => `${prefix}-0000-4000-8000-${String(n).padStart(12, '0')}`;
-
-/** The connection a key starts with unless the spec scripts its own: one active WhatsApp Business number. */
-export const SIM_DEFAULT_CONNECTION: Readonly<SimConnection> = Object.freeze({
-  id: simUuid('c0000000', 1),
-  channel: 'whatsapp',
-  name: 'Collections WhatsApp',
-  status: 'active',
-  phone_number: '+919800000001',
-  created_at: '2026-01-01T00:00:01.000Z',
-  updated_at: '2026-01-01T00:00:01.000Z',
-});
 
 export type SimConnectionInput = Partial<SimConnection> & { id: string };
 export type SimTemplateInput = Partial<Omit<SimTemplate, 'parameters'>> & {
@@ -376,8 +336,10 @@ export class SimMessaging {
     if (!SIM_MESSAGE_STATUSES.includes(status)) throw new Error(`e2e sim: unknown message status ${String(status)}`);
     const from = message.status;
     const at = this.iso();
+    if (!movesForward(from, status)) {
+      throw new Error(status === 'failed' ? `e2e sim: a ${from} message cannot become failed` : `e2e sim: a ${from} message cannot move to ${status}`);
+    }
     if (status === 'failed') {
-      if (from !== 'queued' && from !== 'sent') throw new Error(`e2e sim: a ${from} message cannot become failed`);
       const code = failure ?? 'unknown';
       if (!SIM_MESSAGE_FAILURE_CODES.includes(code)) throw new Error(`e2e sim: unknown failure code ${String(code)}`);
       message.status = 'failed';
@@ -385,10 +347,9 @@ export class SimMessaging {
       message.failed_at = at;
     } else {
       if (failure !== undefined) throw new Error('e2e sim: a failure goes only with status failed');
-      if (from === 'failed' || RANK[status] <= RANK[from]) throw new Error(`e2e sim: a ${from} message cannot move to ${status}`);
       message.status = status;
       message.sent_at ??= at;
-      if (RANK[status] >= RANK.delivered) message.delivered_at ??= at;
+      if (status === 'delivered' || status === 'read') message.delivered_at ??= at;
       if (status === 'read') message.read_at ??= at;
     }
     message.updated_at = at;

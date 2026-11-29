@@ -23,7 +23,7 @@ import { test, expect, scoped, signIn } from '../src/fixtures/test.js';
 import { DEFAULT_OUTCOMES, phoneWithPersona, type ConsoleApi } from '../src/fixtures/console-api.js';
 import { sim } from '../src/fixtures/sim-client.js';
 import type { World } from '../src/fixtures/world.js';
-import { SIM_DEFAULT_CONNECTION } from '../src/sim/integrations-messaging.js';
+import { SIM_DEFAULT_CONNECTION } from '../src/sim/integrations-wire.js';
 import { Station } from '../src/pages/station.js';
 
 const TEMPLATE = 'payment_followup';

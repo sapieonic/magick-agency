@@ -24,7 +24,7 @@ import type {
 
 /*
  * The v1 API's closed list of error codes, the client's three, each code's status and retryability
- * (MAGICKVOICE_ERROR_TABLE), and the scopes are the wire
+ * (MAGICKVOICE_ERROR_TABLE), the scopes and the key's format are the wire
  * contract's (`packages/contracts/src/api/agency/integrations.ts`), so the console's link page
  * and this port read one list. Re-exported here under the same names.
  */
@@ -36,6 +36,8 @@ export {
   INTEGRATION_MESSAGE_STATUSES,
   MAGICKVOICE_SCOPES,
   INTEGRATION_VALIDATION_REASONS,
+  MAGICKVOICE_KEY_PATTERN,
+  MAGICKVOICE_KEY_PREFIX_LENGTH,
   type MagickVoiceApiErrorCode,
   type MagickVoiceClientErrorCode,
   type MagickVoiceErrorCode,

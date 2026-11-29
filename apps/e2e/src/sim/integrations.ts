@@ -44,14 +44,13 @@ import {
   type SimTemplateInput,
   validateSendBody,
 } from './integrations-messaging.js';
-import { FAKE_CAPABILITIES } from '../../../server/src/agency/integrations/fake-integration-transport.js';
+import { FAKE_CAPABILITIES, storedForReplay } from '../../../server/src/agency/integrations/fake-integration-transport.js';
+import {
+  MAGICKVOICE_KEY_PATTERN as KEY,
+  MAGICKVOICE_KEY_PREFIX_LENGTH as PREFIX_LENGTH,
+} from '../../../server/src/agency/integrations/integration-transport.js';
 
-export { INTEGRATIONS_API_PREFIX } from './integrations-messaging.js';
-
-// MagickVoice's key format (the contract's MAGICKVOICE_KEY_PATTERN and MAGICKVOICE_KEY_PREFIX_LENGTH),
-// stated here: this package reaches the server's sources, not the contract's.
-const KEY = /^mvk_live_[0-9a-f]{40}$/;
-const PREFIX_LENGTH = 15;
+export { INTEGRATIONS_API_PREFIX } from './integrations-wire.js';
 
 /**
  * The governance catalogue as MagickVoice answers it for a tenant with integrations on: the
@@ -130,8 +129,11 @@ const IDEMPOTENCY_KEY = /^[\x20-\x7e]{1,255}$/;
 /** How long MagickVoice keeps an answer under its key. */
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
-/** Answers MagickVoice does not store under the key: "this did not happen" (or, 402, "top up and run it again"). */
-const releasesClaim = (status: number): boolean => status >= 500 || status === 402 || status === 409 || status === 429;
+/**
+ * Answers MagickVoice does not store under the key, the server fake's rule (`storedForReplay`):
+ * 5xx, 402, 409 and 429, "this did not happen" (or, 402, "top up and run it again").
+ */
+const releasesClaim = (status: number): boolean => !storedForReplay(status);
 
 /** JSON with object keys sorted at every depth, as MagickVoice hashes a request body. */
 function canonicalJson(value: unknown): string {
