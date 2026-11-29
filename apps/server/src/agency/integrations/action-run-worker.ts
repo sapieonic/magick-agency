@@ -220,14 +220,23 @@ export const ACTION_RUN_WORKER_BATCH = 25;
  */
 export { ACTION_RUN_LEASE_MS };
 
+/** How far the worker's per-send deadline sits above the transport's send budget (MV84). */
+export const ACTION_RUN_SEND_DEADLINE_MARGIN_MS = 5_000;
+
 /**
- * How long one send may take before the worker gives up on it (MV36, MV84): the run is then a
- * `timeout`, tried again after the backoff under the same idempotency key. Above the transport's own
- * budget (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, 25 s by default), so the transport answers first, and well
- * under the 2-minute lease, which is renewed right before each send, so a send that is still running
- * is never claimed by another pass.
+ * How long one send may take before the worker gives up on it (MV36, MV84), from the transport's
+ * send budget (`AGENCY_MAGICKVOICE_TIMEOUT_MS`): that plus {@link ACTION_RUN_SEND_DEADLINE_MARGIN_MS},
+ * so the transport always answers first, whatever the budget is set to. The run is then a `timeout`,
+ * tried again after the backoff under the same idempotency key. At most 65 s, well under the
+ * 2-minute lease, which is renewed right before each send, so a send still running is never claimed
+ * by another pass.
  */
-export const ACTION_RUN_SEND_TIMEOUT_MS = 30_000;
+export function deadlineAboveBudgetMs(sendBudgetMs: number): number {
+  return sendBudgetMs + ACTION_RUN_SEND_DEADLINE_MARGIN_MS;
+}
+
+/** The deadline for the default 25 s send budget: the worker's when it is given none. */
+export const ACTION_RUN_SEND_TIMEOUT_MS = deadlineAboveBudgetMs(25_000);
 /** How long `stop()` waits for the pass in flight before it returns; a run left `sending` lapses to its lease. */
 export const ACTION_RUN_STOP_WAIT_MS = 10_000;
 

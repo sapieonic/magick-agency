@@ -30,7 +30,7 @@ export function getIntegrationTransport(): IntegrationTransport {
     const mv = config.agency.magickvoice;
     transport = mv.transport === 'fake'
       ? new FakeIntegrationTransport()
-      : createMagickVoiceFetchTransport({ baseUrl: mv.baseUrl, timeoutMs: mv.timeoutMs });
+      : createMagickVoiceFetchTransport({ baseUrl: mv.baseUrl, timeoutMs: mv.readTimeoutMs, sendTimeoutMs: mv.sendTimeoutMs });
   }
   return transport;
 }

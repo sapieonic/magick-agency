@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseConfig } from '../../../src/config/load.js';
 import { agencyConfigSchema, readAgencyEnv } from '../../../src/config/blocks/agency.js';
+import { ACTION_RUN_SEND_TIMEOUT_MS, deadlineAboveBudgetMs } from '../../../src/agency/integrations/action-run-worker.js';
+import { ACTION_RUN_LEASE_MS } from '../../../src/db/repositories/agency/action-run-cancel-sql.js';
 
 // The agency block's `magickvoice` keys (`AGENCY_MAGICKVOICE_*`, config/blocks/agency.ts;
 // docs/integrations.md §5, MV18): where the v1 API is, one call's time budget, and which
@@ -18,18 +20,19 @@ function magickvoice(env: Record<string, string> = {}) {
 }
 
 describe('agency.magickvoice config', () => {
-  it('defaults to the public API, a 10 s budget and the fetch transport', () => {
-    expect(magickvoice()).toEqual({ baseUrl: 'https://api.magickvoice.com', timeoutMs: 25_000, transport: 'fetch', production: false });
+  it('defaults to the public API, a 25 s send budget, a 10 s read budget and the fetch transport', () => {
+    expect(magickvoice()).toEqual({ baseUrl: 'https://api.magickvoice.com', sendTimeoutMs: 25_000, readTimeoutMs: 10_000, transport: 'fetch', production: false });
   });
 
   it('reads the env, drops a trailing slash, and reads blank as unset', () => {
     expect(magickvoice({
       AGENCY_MAGICKVOICE_BASE_URL: 'https://mv.example.com/',
       AGENCY_MAGICKVOICE_TIMEOUT_MS: '2500',
+      AGENCY_MAGICKVOICE_READ_TIMEOUT_MS: '1500',
       AGENCY_MAGICKVOICE_TRANSPORT: 'fake',
-    })).toEqual({ baseUrl: 'https://mv.example.com', timeoutMs: 2500, transport: 'fake', production: false });
-    expect(magickvoice({ AGENCY_MAGICKVOICE_BASE_URL: '', AGENCY_MAGICKVOICE_TIMEOUT_MS: '', AGENCY_MAGICKVOICE_TRANSPORT: '' }))
-      .toEqual({ baseUrl: 'https://api.magickvoice.com', timeoutMs: 25_000, transport: 'fetch', production: false });
+    })).toEqual({ baseUrl: 'https://mv.example.com', sendTimeoutMs: 2500, readTimeoutMs: 1500, transport: 'fake', production: false });
+    expect(magickvoice({ AGENCY_MAGICKVOICE_BASE_URL: '', AGENCY_MAGICKVOICE_TIMEOUT_MS: '', AGENCY_MAGICKVOICE_READ_TIMEOUT_MS: '', AGENCY_MAGICKVOICE_TRANSPORT: '' }))
+      .toEqual({ baseUrl: 'https://api.magickvoice.com', sendTimeoutMs: 25_000, readTimeoutMs: 10_000, transport: 'fetch', production: false });
   });
 
   it('allows http: only for a local stand-in', () => {
@@ -48,7 +51,17 @@ describe('agency.magickvoice config', () => {
   it('bounds the time budget and the transport', () => {
     expect(() => magickvoice({ AGENCY_MAGICKVOICE_TIMEOUT_MS: '999' })).toThrow();
     expect(() => magickvoice({ AGENCY_MAGICKVOICE_TIMEOUT_MS: '60001' })).toThrow();
+    expect(() => magickvoice({ AGENCY_MAGICKVOICE_READ_TIMEOUT_MS: '999' })).toThrow();
+    expect(() => magickvoice({ AGENCY_MAGICKVOICE_READ_TIMEOUT_MS: '30001' })).toThrow();
     expect(() => magickvoice({ AGENCY_MAGICKVOICE_TRANSPORT: 'sdk' })).toThrow();
+  });
+
+  it('the worker\'s deadlines sit above the transport\'s budgets, whatever they are set to, inside the lease (MV84)', () => {
+    for (const ms of [1_000, 25_000, 60_000]) {
+      expect(deadlineAboveBudgetMs(ms)).toBeGreaterThan(ms);
+      expect(deadlineAboveBudgetMs(ms)).toBeLessThan(ACTION_RUN_LEASE_MS);
+    }
+    expect(ACTION_RUN_SEND_TIMEOUT_MS).toBe(deadlineAboveBudgetMs(magickvoice().sendTimeoutMs));
   });
 
   it('refuses the fake transport in production, at load', () => {

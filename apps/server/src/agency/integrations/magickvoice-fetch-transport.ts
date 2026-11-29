@@ -78,8 +78,10 @@ import {
 export interface MagickVoiceFetchTransportOptions {
   /** `https://api.magickvoice.com`, no trailing slash needed. */
   baseUrl: string;
-  /** The whole call, body read included. */
+  /** The whole call, body read included: every read (`me`, the lists, a message's status). */
   timeoutMs: number;
+  /** A send's whole call (`sendMessage`); `timeoutMs` when absent. */
+  sendTimeoutMs?: number;
   /** Defaults to the global `fetch`. */
   fetch?: typeof fetch;
 }
@@ -327,6 +329,8 @@ interface Call {
    * was lost here, is asked again under the same `Idempotency-Key`, and MagickVoice replays it.
    */
   unreadableOkRetryable?: boolean;
+  /** This call's budget, when not the reads' `timeoutMs` (a send's). */
+  timeoutMs?: number;
 }
 
 /**
@@ -379,11 +383,12 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
    */
   async function request<T>(apiKey: string, call: Call, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<Answer<T>> {
     const controller = new AbortController();
+    const budgetMs = call.timeoutMs ?? options.timeoutMs;
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, options.timeoutMs);
+    }, budgetMs);
     let response: Response | null = null;
     try {
       let raw: string;
@@ -415,7 +420,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
         if (timedOut) {
           throw new IntegrationTransportError({
             code: 'timeout',
-            message: `MagickVoice did not answer within ${options.timeoutMs} ms`,
+            message: `MagickVoice did not answer within ${budgetMs} ms`,
             retryable: true,
           });
         }
@@ -467,6 +472,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
       const variables = Object.keys(req.template.variables).length > 0 ? { variables: req.template.variables } : {};
       const answer = await request(apiKey, {
         method: 'POST', path: '/messages', what: 'a message', idempotencyKey: req.idempotencyKey, unreadableOkRetryable: true,
+        timeoutMs: options.sendTimeoutMs ?? options.timeoutMs,
         body: { connection_id: req.connectionId, to: req.to, template: { name: req.template.name, language: req.template.language, ...variables } },
       }, messageSchema);
       return { data: answer.data as IntegrationMessage, requestId: answer.requestId, replayed: answer.replayed };

@@ -233,11 +233,15 @@ const listenSchema = z.object({
  *    public v1 API is; the fetch transport calls `${baseUrl}/integrations/v1/me`. An absolute
  *    `https:` URL with no query or fragment; `http:` only for `localhost` and `127.0.0.1` (a
  *    local stand-in). A trailing slash is dropped.
- *  - `timeoutMs` (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 25 s, 1–60 s): one call's whole budget,
+ *  - `sendTimeoutMs` (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 25 s, 1–60 s): a send's whole budget,
  *    the body read included. There are no retries: the caller decides. 25 s by default (MV84):
  *    MagickVoice's own send can take its 15 s provider bound plus its template read and credit hold,
- *    and a slow send that succeeded must not read as a timeout here; inside the automation worker's
- *    30 s per-send deadline (`ACTION_RUN_SEND_TIMEOUT_MS`) and its 2-minute lease (MV36).
+ *    and a slow send that succeeded must not read as a timeout here. The automation worker's per-send
+ *    deadline is derived from it (this plus a 5 s margin, `deadlineAboveBudgetMs`), so the
+ *    transport always answers first, well inside the worker's 2-minute lease (MV36).
+ *  - `readTimeoutMs` (`AGENCY_MAGICKVOICE_READ_TIMEOUT_MS`, default 10 s, 1–30 s): every other call's
+ *    budget (the link's check, the rule editor's reads, the status check's read): interactive reads
+ *    a person waits on, which need not wait out a send's provider bound.
  *  - `transport` (`AGENCY_MAGICKVOICE_TRANSPORT`, default `fetch`): `fetch` calls MagickVoice;
  *    `fake` answers in process and calls nobody (tests and the e2e stack). With
  *    `NODE_ENV=production` the fake is refused at load (`production`, set by the env reader), as a
@@ -263,7 +267,8 @@ const magickvoiceSchema = z.object({
       });
     }
   }).transform((value) => value.replace(/\/+$/, '')),
-  timeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(25_000)),
+  sendTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(25_000)),
+  readTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(30_000).default(10_000)),
   transport: z.preprocess(blankAsUnset, z.enum(['fetch', 'fake']).default('fetch')),
   /** Set by the env reader when `NODE_ENV=production`: the fake transport is then refused at boot. */
   production: z.boolean().default(false),
@@ -352,7 +357,8 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
       },
       magickvoice: {
         baseUrl: env['AGENCY_MAGICKVOICE_BASE_URL'],
-        timeoutMs: env['AGENCY_MAGICKVOICE_TIMEOUT_MS'],
+        sendTimeoutMs: env['AGENCY_MAGICKVOICE_TIMEOUT_MS'],
+        readTimeoutMs: env['AGENCY_MAGICKVOICE_READ_TIMEOUT_MS'],
         transport: env['AGENCY_MAGICKVOICE_TRANSPORT'],
         production: env['NODE_ENV'] === 'production',
       },

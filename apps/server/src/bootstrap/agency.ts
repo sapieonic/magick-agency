@@ -15,7 +15,7 @@ import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
 import { AWAY_RING_RECONCILE_MS } from '../agency/away-ring.js';
 import { IdleSessionSweep } from '../agency/idle-session-sweep.js';
 import { onMembershipChanged } from '../rbac/membership-changed.js';
-import { ActionRunWorker, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
+import { ActionRunWorker, deadlineAboveBudgetMs, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
 import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-check.js';
 
 /**
@@ -84,17 +84,24 @@ export function configureAutomationWorker(deps: ActionRunWorkerDeps | null): voi
  * The automation worker {@link startAgency} starts when it has its injections, its first pass now
  * (runs left due by a restart go out), then every few seconds. Returns its stop.
  */
-export function startAutomationWorker(deps: ActionRunWorkerDeps | null): () => Promise<void> {
+export function startAutomationWorker(
+  deps: ActionRunWorkerDeps | null,
+  budgets: { sendTimeoutMs: number; readTimeoutMs: number } | null = null,
+): () => Promise<void> {
   if (!deps) {
     logger.info('Automation worker not started: no IntegrationTransport is configured');
     return async () => {};
   }
-  const worker = new ActionRunWorker(deps);
+  // MV84: each deadline sits above the transport's own budget for that call, so the transport answers first.
+  const worker = new ActionRunWorker(deps, budgets ? { sendTimeoutMs: deadlineAboveBudgetMs(budgets.sendTimeoutMs) } : {});
   void worker.tick();
   worker.start();
   // MV74: the messages' status check, beside the worker with its injections (the port, the key, the
   // gate), so in the primary only. Its first pass waits for its interval: nothing it reads is urgent.
-  const statusCheck = new ActionRunStatusCheck({ transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled });
+  const statusCheck = new ActionRunStatusCheck(
+    { transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled },
+    budgets ? { timeoutMs: deadlineAboveBudgetMs(budgets.readTimeoutMs) } : {},
+  );
   statusCheck.start();
   return async () => {
     await Promise.all([worker.stop(), statusCheck.stop()]);
@@ -215,7 +222,7 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
   // The automation rules' outbox (MV36): claims due runs and sends them through the
   // IntegrationTransport, here in the primary only (once per deployment), as the sweeps above run.
   // The claim is SKIP LOCKED, so a second sender would take other rows, never the same one.
-  const stopAutomationWorker = startAutomationWorker(automationWorkerDeps);
+  const stopAutomationWorker = startAutomationWorker(automationWorkerDeps, ctx.config.agency.magickvoice);
 
   // Main process only (this bootstrap never runs in a worker), so once per deployment.
   const insightsRollup = startInsightsRollupJob(ctx.config.agency.insightsRollup);
