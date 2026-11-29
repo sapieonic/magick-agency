@@ -296,8 +296,9 @@ describe('the claim (MV36)', () => {
     const [id] = await pendingRuns(1);
     const [claimed] = await actionRunRepository.claimDue(1, 60_000);
     await q(`UPDATE agency_action_runs SET claimed_at = now() - interval '50 seconds' WHERE id = $1`, [id]);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1)).toBe(false);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries)).toBe(true);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1, 'link_1:1')).toBe(false);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries, 'link_1:1')).toBe(true);
+    expect(await actionRunRepository.findById(id!)).toMatchObject({ key_ref: 'link_1:1', send_unclear: true });
     // Renewed: no longer past a 60 s lease.
     await q(`UPDATE agency_action_runs SET claimed_at = claimed_at - interval '30 seconds' WHERE id = $1`, [id]);
     expect(await actionRunRepository.claimDue(1, 60_000)).toEqual([]);
@@ -358,7 +359,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([fail(503, 'internal_error'), ok('msg_42')]);
-    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }), isEnabled: async () => true, random: () => 0.5 });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, random: () => 0.5 });
 
     const before = Date.now();
     expect(await worker.tick()).toMatchObject({ claimed: 1, retried: 1 });
@@ -383,7 +384,7 @@ describe('the worker end to end (MV36–MV41)', () => {
   it('a 4xx is final at once; a run never sent past its last try', async () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
-    const worker = new ActionRunWorker({ safety: CLEAR, transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async () => true });
     expect(await worker.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', tries: 1, reason: 'validation_failed' });
   });
@@ -393,7 +394,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     await enqueueRunsForAttempt(w.attemptId);
     const answers = Array.from({ length: ACTION_RUN_MAX_TRIES }, () => fail(null, 'connection_error'));
     const { t, sent } = transport(answers);
-    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async () => true });
     for (let i = 1; i <= ACTION_RUN_MAX_TRIES; i++) {
       const [run] = await runs();
       await dueAgain(run.id);
@@ -408,7 +409,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule(), rule({ id: 'two', action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([]);
-    const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async (tenant) => tenant !== w.tenantId });
+    const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async (tenant) => tenant !== w.tenantId });
     // The run_automation run is skipped before the gate (MV75); the WhatsApp one is cancelled by it.
     expect(await off.tick()).toMatchObject({ cancelled: 1, skipped: 1 });
     expect((await runs()).map((r) => [r.rule_id, r.status, r.reason])).toEqual([

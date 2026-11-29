@@ -57,13 +57,26 @@ describe('never backwards (MV72)', () => {
 
 describe('when to look again (MV73)', () => {
   const sent = 0;
-  it('1, 2, 5, 15 and 30 minutes after each look, then hourly', () => {
-    const waits = [1, 2, 3, 4, 5, 6, 7].map((n) => nextCheckAt(n, sent, 10_000)!.getTime() - 10_000);
-    expect(waits).toEqual([60_000, 120_000, 300_000, 900_000, 1_800_000, 3_600_000, 3_600_000]);
+  it('seven looks at most: about 1 and 5 minutes, 30 minutes, 3, 12 and 24 hours, and just before 48 hours (MV73, MV82)', () => {
+    // Each look on time: the next is due when the schedule says, counted from the send.
+    let at = 60_000;
+    const looks = [at];
+    for (let n = 1; ; n++) {
+      const next = nextCheckAt(n, sent, at);
+      if (next === null) break;
+      at = next.getTime();
+      looks.push(at);
+    }
+    expect(looks.map((ms) => Math.round(ms / 60_000))).toEqual([1, 5, 30, 180, 720, 1440, 2879]);
   });
   it('never past 48 hours after the send', () => {
-    expect(nextCheckAt(20, sent, STATUS_CHECK_CEILING_MS - 3_600_000)).toEqual(new Date(STATUS_CHECK_CEILING_MS));
-    expect(nextCheckAt(20, sent, STATUS_CHECK_CEILING_MS - 3_599_000)).toBeNull();
+    expect(nextCheckAt(6, sent, STATUS_CHECK_CEILING_MS - 86_340_000)).toEqual(new Date(STATUS_CHECK_CEILING_MS));
+    expect(nextCheckAt(6, sent, STATUS_CHECK_CEILING_MS - 86_339_000)).toBeNull();
+    expect(nextCheckAt(7, sent, 1_000)).toEqual(new Date(86_401_000));
+  });
+  it('an account at its full sending pace needs fewer reads a minute than the check allows (MV82)', () => {
+    // 20 sends a minute (MV54) × at most 7 looks each, against 50 per 15 s pass.
+    expect(20 * 7).toBeLessThan(50 * (60_000 / 15_000));
   });
 });
 
@@ -87,7 +100,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     const transport = { me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), sendMessage: vi.fn(), retrieveMessage };
     const check = new ActionRunStatusCheck({
       transport: transport as never, repo, now: () => NOW,
-      resolveApiKey: async () => o.key ?? { kind: 'key', apiKey: 'k' },
+      resolveApiKey: async () => o.key ?? { kind: 'key', apiKey: 'k', keyRef: 'link_1:1' },
       isEnabled: async () => o.enabled ?? true,
     });
     return { check, repo, writes, retrieveMessage };
@@ -96,7 +109,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
   it('claims a bounded batch with a per-account cap and a lease', async () => {
     const { check, repo } = setup([], async () => message('sent'));
     await check.tick();
-    expect(repo.claimStatusChecks).toHaveBeenCalledWith(50, 10, 120_000);
+    expect(repo.claimStatusChecks).toHaveBeenCalledWith(200, 50, 120_000);
   });
 
   it('a delivered message moves the run, its time kept, the next look after the backoff', async () => {
@@ -105,7 +118,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     expect(retrieveMessage).toHaveBeenCalledWith('k', 'msg_1');
     expect(writes[0]).toEqual({ id: 'r1', checks: 2, move: {
       status: 'delivered', externalStatus: 'delivered', reason: null, detail: null,
-      deliveredAt: new Date('2026-11-29T10:00:00.000Z'), readAt: null, nextCheckAt: new Date(NOW + 120_000), requestId: 'req_r',
+      deliveredAt: new Date('2026-11-29T10:00:00.000Z'), readAt: null, nextCheckAt: new Date(NOW + 1_500_000), requestId: 'req_r',
     } });
   });
 
@@ -162,7 +175,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     expect(gone.writes[0]!.move).toMatchObject({ nextCheckAt: null, requestId: 'req_g' });
     const busy = setup([claim()], async () => { throw new IntegrationTransportError({ code: 'rate_limited', message: 'x', status: 429, retryable: true }); });
     expect(await busy.check.tick()).toMatchObject({ error: 1 });
-    expect(busy.writes[0]!.move).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 60_000) });
+    expect(busy.writes[0]!.move).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 240_000) });
   });
 
   it('a write refused by the fence is counted fenced; a pass never throws', async () => {

@@ -124,6 +124,7 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   // Phase 2's send and its delivery checks (MV68–MV76).
   automations_not_available: 'Starting a MagickVoice automation is not available yet, so nothing was sent.',
   delivery_status_unchecked: 'Sent. Delivery was not checked after 48 hours.',
+  key_rotated_after_unclear_send: 'The MagickVoice key was replaced while this message’s send was unclear, so it was not sent again to avoid a duplicate.',
   // MagickVoice refused the message (its 422 reasons).
   template_not_found: 'MagickVoice has no approved template of this name and language.',
   template_not_approved: 'The template is not approved on WhatsApp yet.',

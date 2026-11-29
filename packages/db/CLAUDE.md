@@ -48,7 +48,7 @@ before writing a repository or a migration.
   attempt (`bridge_grace_ms`), 0076 validates 0075's attempt CHECK, 0077 a concurrency cap per carrier
   account (`telephony_credentials.max_concurrent_calls`, CR13), 0078 an account's link to MagickVoice
   (`agency_integration_links`, docs/integrations.md §2), 0079 a campaign's automation rules
-  (`automation_rules`, MV20–MV29), 0080 their run log and outbox (`agency_action_runs`, MV30–MV39), 0082 the run log's per-contact cap and per-account pace indexes (MV53, MV54), 0083 a run's send answer and its messages' status checks (MV69–MV74)).
+  (`automation_rules`, MV20–MV29), 0080 their run log and outbox (`agency_action_runs`, MV30–MV39), 0082 the run log's per-contact cap and per-account pace indexes (MV53, MV54), 0083 a run's send answer, the key it went under and its messages' status checks (MV69–MV74, MV81, MV82), 0084 validates 0083's CHECKs).
   node-pg-migrate,
 
   one file per migration, one transaction, exactly one `-- up migration` and one

@@ -2174,16 +2174,27 @@ table). **Down** drops both. **Tests**: `test/integration/db/action-run-safety-i
 
 What a run's send and its status checks keep (`docs/integrations.md` §8, MV69–MV74), on
 `agency_action_runs`: the last try's answer (`request_id`, `error_code` the transport's code beside
-`reason`, `retryable`), MagickVoice's word for the message (`external_status`, CHECKed to v1's five:
+`reason`, `retryable`), the key the last send went under (`key_ref`, `<link id>:<key version>`) and
+whether its outcome is still unclear (`send_unclear BOOLEAN NOT NULL DEFAULT false`, MV81), MagickVoice's word for the message (`external_status`, CHECKed to v1's five:
 `queued`, `sent`, `delivered`, `read`, `failed`), `delivered_at`, `read_at`, and the status check's
 schedule (`next_check_at`, NULL when not followed; `checks SMALLINT NOT NULL DEFAULT 0`, 0–1000, the
 check's fence). `ck_agency_action_runs_next_check`: only a `sent` or `delivered` run with an
-`external_id` is followed. **`idx_agency_action_runs_check_due`** `(next_check_at, id) WHERE
-next_check_at IS NOT NULL AND status IN ('sent', 'delivered')`: the check's due read. Catalogue-only
-column adds under `SET LOCAL lock_timeout = '10s'`; the index `IF NOT EXISTS` and empty when built.
+`external_id` is followed. The three CHECKs are added `NOT VALID` (0084 validates them).
+**`idx_agency_action_runs_check_due`** `(tenant_id, account_id, next_check_at, id) WHERE
+next_check_at IS NOT NULL AND status IN ('sent', 'delivered')`: the check's claim, a loose index scan
+of the accounts with followed runs and each account's oldest due runs (MV82). Catalogue-only column
+adds under `SET LOCAL lock_timeout = '10s'`; the index is on columns 0083 adds, so it cannot be built
+beforehand, and is empty when built.
 **Down** drops the index and the columns. **Tests**: `test/integration/db/action-run-sends-migration.test.ts`
 (the columns, every CHECK both ways, the index and the due read's plan, the lock timeout, down then
 up), the server's `test/integration/agency/action-run-sends.test.ts` and the down → up inventory suite.
+
+### 0084 — `migrations/0084_action_run_sends_validate.sql`
+
+Validates 0083's three CHECKs (`ck_agency_action_runs_external_status`, `_checks`, `_next_check`)
+under SHARE UPDATE EXCLUSIVE, as 0076 validates 0075's. **Down** is a no-op (`SELECT 1`): 0083's Down
+drops them. **Tests**: `test/integration/db/action-run-sends-migration.test.ts` (each CHECK added NOT
+VALID by 0083, validated by 0084) and the down → up inventory suite.
 
 ## Tests
 

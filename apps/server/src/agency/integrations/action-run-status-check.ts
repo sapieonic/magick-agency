@@ -10,9 +10,10 @@
  *
  * ── One pass (every {@link STATUS_CHECK_INTERVAL_MS}) ─────────────────────────
  * Claims at most {@link STATUS_CHECK_BATCH} due runs, at most {@link STATUS_CHECK_PER_ACCOUNT} of
- * one linked account (its own small pace: at most 20 reads a minute per account, beside the
- * sends' 20), oldest due first (`claimStatusChecks`: the claim moves `next_check_at` on by a lease
- * and bumps `checks`, the write's fence, MV74). Then, one by one:
+ * one linked account (its own pace: at most 200 reads a minute per account, above the 140 a full
+ * sending pace needs, MV82), each account's oldest due first over all its due runs, so one
+ * account's backlog never hides another's (`claimStatusChecks`: the claim moves `next_check_at` on
+ * by a lease and bumps `checks`, the write's fence, MV74). Then, one by one:
  *  1. Past the ceiling (48 h after `sent_at`, MV73): the checks stop; a run still `sent` keeps
  *     `sent` with `delivery_status_unchecked` and a line saying so. Nothing is asked.
  *  2. The automations off for the account, or a link that cannot be used now (its last check
@@ -21,7 +22,7 @@
  *  3. `retrieveMessage`: the run moves to the run status of MagickVoice's word, forward only
  *     (`movesForward`, MV72: read beats delivered beats sent; `failed` from `sent` only, its reason
  *     `message_<code>`); a final status ends the checks, otherwise the next look is due after the
- *     backoff (1, 2, 5, 15, 30 minutes, then hourly, `nextCheckAt`). A message MagickVoice does not
+ *     schedule (`nextCheckAt`, MV73). A message MagickVoice does not
  *     have (`not_found`): the checks stop. Any other failure: asked again after the next wait.
  * Every write is fenced on the claim's `checks`, and the SQL refuses a move backwards too.
  *
@@ -54,15 +55,18 @@ import type { OpenedIntegrationKey } from './integration-link-service.js';
 const log = createChildLogger({ component: 'agency-action-run-status-check' });
 
 /** How often a pass runs. */
-export const STATUS_CHECK_INTERVAL_MS = 30_000;
+export const STATUS_CHECK_INTERVAL_MS = 15_000;
 /** At most this many runs per pass. */
-export const STATUS_CHECK_BATCH = 50;
-/** At most this many runs of one linked account per pass: 20 reads a minute at the pass interval. */
-export const STATUS_CHECK_PER_ACCOUNT = 10;
+export const STATUS_CHECK_BATCH = 200;
+/**
+ * At most this many runs of one linked account per pass: 200 reads a minute at the pass interval,
+ * above the 140 an account sending at its full pace needs (MV82), so no account falls behind.
+ */
+export const STATUS_CHECK_PER_ACCOUNT = 50;
 /** How long a claimed check holds its run (`next_check_at` moved on by it). */
 export const STATUS_CHECK_LEASE_MS = 120_000;
 /** One read's deadline. */
-export const STATUS_CHECK_TIMEOUT_MS = 15_000;
+export const STATUS_CHECK_TIMEOUT_MS = 30_000;
 /** How long `stop()` waits for the pass in flight. */
 export const STATUS_CHECK_STOP_WAIT_MS = 10_000;
 

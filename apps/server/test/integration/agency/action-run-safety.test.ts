@@ -107,7 +107,7 @@ function sender() {
   fake.sendMessage = vi.fn(async (key: string, request: IntegrationSendMessageRequest) => { sent.push(request); return send(key, request); });
   const worker = new ActionRunWorker({
     transport: fake,
-    resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }),
+    resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }),
     isEnabled: async () => true,
     safety: createActionRunSendSafety(),
     // As production wires it (`defaultAutomationWorkerDeps`): the claim keeps the configured pace.
