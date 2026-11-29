@@ -283,7 +283,7 @@ describe('the claim (MV36)', () => {
 });
 
 describe('the worker end to end (MV36–MV39)', () => {
-  function transport(answers: Array<() => Promise<{ externalId: string; status: 'accepted' }>>) {
+  function transport(answers: Array<() => Promise<{ externalId: string }>>) {
     const sent: Array<{ apiKey: string; request: IntegrationSendRequest }> = [];
     const t: IntegrationTransport = {
       me: vi.fn(),
@@ -299,7 +299,7 @@ describe('the worker end to end (MV36–MV39)', () => {
   const fail = (status: number | null, code: 'internal_error' | 'validation_failed' | 'rate_limited' | 'connection_error', retryAfterSeconds?: number) => async () => {
     throw new IntegrationTransportError({ code, message: code, status, retryable: status === null || status === 429 || status >= 500, retryAfterSeconds: retryAfterSeconds ?? null });
   };
-  const ok = (id: string) => async () => ({ externalId: id, status: 'accepted' as const });
+  const ok = (id: string) => async () => ({ externalId: id });
 
   async function dueAgain(id: string) {
     await q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '1 second' WHERE id = $1`, [id]);

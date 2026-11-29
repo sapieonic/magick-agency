@@ -13,6 +13,7 @@
  */
 
 import type { MagickVoiceErrorCode } from '@magick-agency/contracts/api/agency/integrations';
+import type { RenderedAutomationAction } from '@magick-agency/domain/automation-rules';
 
 /*
  * The v1 API's closed list of error codes, the client's three, each code's status and retryability
@@ -74,27 +75,13 @@ export class IntegrationTransportError extends Error {
 export interface IntegrationSendRequest {
   /** `run_<id>`: the same key on every try, so MagickVoice never acts twice. */
   idempotencyKey: string;
-  action:
-    | {
-        kind: 'whatsapp_template';
-        connectionId: string;
-        to: string;
-        templateName: string;
-        language: string;
-        variables: Record<string, string>;
-      }
-    | {
-        kind: 'run_automation';
-        automationId: string;
-        eventName: string;
-        variables: Record<string, string>;
-      };
+  /** The action as the domain rendered it at the enqueue: the run's `payload`, sent as stored. */
+  action: RenderedAutomationAction;
 }
 
 export interface IntegrationSendResult {
   /** MagickVoice's id for what it did (a message id or an automation run id). */
   externalId: string;
-  status: 'accepted' | 'sent';
 }
 
 export interface IntegrationTransport {

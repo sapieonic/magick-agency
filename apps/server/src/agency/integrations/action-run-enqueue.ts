@@ -38,15 +38,8 @@ import {
 } from '@magick-agency/domain/automation-rules';
 import type { PoolClient } from 'pg';
 import { actionRunRepository, type ActionRunInsert } from '../../db/repositories/agency.repository.js';
-import type { IntegrationSendRequest } from './integration-transport.js';
-import type { RenderedAutomationAction } from '@magick-agency/domain/automation-rules';
 
 const log = createChildLogger({ component: 'agency-action-run-enqueue' });
-
-// The domain renders exactly the port's action (one shape for the outbox's payload and the send).
-type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
-const _renderedIsThePortsAction: Equals<RenderedAutomationAction, IntegrationSendRequest['action']> = true;
-void _renderedIsThePortsAction;
 
 type Queryable = Pick<PoolClient, 'query'>;
 

@@ -7,7 +7,7 @@
  *    integration, "Agency link" on the "Collections" account, whatever the key), unless the key
  *    was told to fail (`failKey`), the next call was (`failNext`), or unknown keys are refused
  *    (`refuseUnknownKeys`, `unauthenticated`).
- *  - `send(key, request)`: `{ externalId: 'fake_<n>', status: 'accepted' }`, unless told to fail.
+ *  - `send(key, request)`: `{ externalId: 'fake_<n>' }`, unless told to fail.
  *    The same idempotency key answers the same external id, as MagickVoice's replay would.
  *
  * Every call is kept in `calls`, the key as its prefix only, so a test can assert what reached
@@ -156,7 +156,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.throwIfScripted(apiKey);
     const replay = this.sent.get(request.idempotencyKey);
     if (replay) return { ...replay };
-    const result: IntegrationSendResult = { externalId: `fake_${this.sent.size + 1}`, status: 'accepted' };
+    const result: IntegrationSendResult = { externalId: `fake_${this.sent.size + 1}` };
     this.sent.set(request.idempotencyKey, result);
     return { ...result };
   }

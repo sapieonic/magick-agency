@@ -74,7 +74,7 @@ describe('FakeIntegrationTransport', () => {
   it('send answers a fake external id, the same one for a repeated idempotency key', async () => {
     const fake = new FakeIntegrationTransport();
     const first = await fake.send(KEY, SEND);
-    expect(first).toEqual({ externalId: 'fake_1', status: 'accepted' });
+    expect(first).toEqual({ externalId: 'fake_1' });
     expect(await fake.send(KEY, SEND)).toEqual(first);
     expect((await fake.send(KEY, { ...SEND, idempotencyKey: 'run_2' })).externalId).toBe('fake_2');
   });

@@ -280,7 +280,7 @@ asked, rendered, sent, refused) and the outbox the worker sends from.
 | `rule_id`, `rule` | the rule's id and a copy of it as it fired |
 | `trigger`, `call_type`, `action_kind` | the rule's, copied; CHECKed against the contract's lists |
 | `attempt_id` / `transition_at` | the subject: exactly one is set, by trigger (`ck_agency_action_runs_subject`) |
-| `payload` | the action with every variable filled in: exactly what is sent (the port's `IntegrationSendRequest['action']`); `{}` on a skipped run |
+| `payload` | the action with every variable filled in: exactly what is sent (the domain's `RenderedAutomationAction`, the port's send `action`); `{}` on a skipped run |
 | `status` | `pending`, `sending`, `sent`, `delivered`, `read`, `failed`, `skipped`, `cancelled` |
 | `reason`, `detail` | the last failure's or skip's code, and a line for people (never a key or a body) |
 | `tries`, `next_attempt_at`, `claimed_at` | sends begun (bumped at the claim), when it is next due, the claim's lease |

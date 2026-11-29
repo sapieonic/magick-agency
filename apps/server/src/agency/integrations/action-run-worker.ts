@@ -39,6 +39,7 @@ import {
 import type { ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { actionRunRepository } from '../../db/repositories/agency.repository.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs } from './action-run-backoff.js';
+import type { RenderedAutomationAction } from '@magick-agency/domain/automation-rules';
 import { withTimeoutOr } from '../../utils/with-timeout.js';
 import { IntegrationTransportError, type IntegrationSendRequest, type IntegrationSendResult, type IntegrationTransport } from './integration-transport.js';
 
@@ -240,7 +241,7 @@ export class ActionRunWorker {
 
     const request: IntegrationSendRequest = {
       idempotencyKey: run.idempotency_key,
-      action: run.payload as unknown as IntegrationSendRequest['action'],
+      action: run.payload as unknown as RenderedAutomationAction,
     };
     // MV36: the claim is renewed right before the send, so the lease covers this send, not the
     // whole batch before it; a run claimed again meanwhile is left to its new claimer.

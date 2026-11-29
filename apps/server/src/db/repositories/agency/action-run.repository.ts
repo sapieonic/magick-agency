@@ -49,7 +49,7 @@ export interface ActionRunRecord {
   action_kind: AgencyAutomationActionKind;
   attempt_id: string | null;
   transition_at: Date | null;
-  /** The rendered action, the port's `IntegrationSendRequest['action']`; `{}` on a skipped run. */
+  /** The rendered action, the domain's `RenderedAutomationAction` (the port's send request's `action`); `{}` on a skipped run. */
   payload: Record<string, unknown>;
   status: AgencyActionRunStatus;
   reason: string | null;

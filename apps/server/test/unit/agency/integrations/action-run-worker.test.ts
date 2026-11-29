@@ -152,7 +152,7 @@ function repo(runs: ClaimedActionRun[], written = true) {
   return r;
 }
 
-function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Promise<{ externalId: string; status: 'accepted' }>, o: {
+function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Promise<{ externalId: string }>, o: {
   key?: string | null; enabled?: boolean; maxTries?: number;
 } = {}) {
   const transport = { me: vi.fn(), send: vi.fn(send) };
@@ -166,7 +166,7 @@ function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Pro
 describe('ActionRunWorker: one run (MV36–MV39)', () => {
   it('sends the payload under the run\'s idempotency key and records MagickVoice\'s id', async () => {
     const r = repo([claimed({ tries: 3 })]);
-    const { w, transport } = worker(r, async () => ({ externalId: 'run_mv_1', status: 'accepted' }));
+    const { w, transport } = worker(r, async () => ({ externalId: 'run_mv_1' }));
     expect(await w.tick()).toEqual({ claimed: 1, sent: 1, retried: 0, failed: 0, cancelled: 0, fenced: 0 });
     expect(transport.send).toHaveBeenCalledWith('mv_key', {
       idempotencyKey: 'run_11111111-1111-4111-8111-111111111111',
@@ -204,7 +204,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
 
   it('claimed again past the last try (its sender died mid-send): failed without a send', async () => {
     const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES + 1, reason: 'timeout' })]);
-    const { w, transport } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }));
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
     expect(await w.tick()).toMatchObject({ failed: 1 });
     expect(transport.send).not.toHaveBeenCalled();
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES + 1, 'timeout', expect.stringContaining('claimed again'));
@@ -212,7 +212,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
 
   it('automations off for the tenant: cancelled, no key read, nothing sent', async () => {
     const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
-    const { w, transport, resolveApiKey, isEnabled } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }), { enabled: false });
+    const { w, transport, resolveApiKey, isEnabled } = worker(r, async () => ({ externalId: 'x' }), { enabled: false });
     expect(await w.tick()).toMatchObject({ cancelled: 2 });
     expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automations_disabled', expect.any(String));
     expect(transport.send).not.toHaveBeenCalled();
@@ -224,7 +224,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
   it('the gate is per tenant AND account: an account the flag is off for is cancelled, its neighbour sends', async () => {
     const off = claimed({ id: '22222222-2222-4222-8222-222222222222', account_id: 'acct-off' });
     const r = repo([claimed(), off]);
-    const { w, transport, isEnabled } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }));
+    const { w, transport, isEnabled } = worker(r, async () => ({ externalId: 'x' }));
     isEnabled.mockImplementation(async (_tenantId: string, accountId: string) => accountId !== 'acct-off');
     expect(await w.tick()).toMatchObject({ sent: 1, cancelled: 1 });
     expect(isEnabled).toHaveBeenCalledWith(off.tenant_id, 'acct-off');
@@ -234,7 +234,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
 
   it('no key linked: failed, nothing sent', async () => {
     const r = repo([claimed()]);
-    const { w, transport } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }), { key: null });
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: null });
     expect(await w.tick()).toMatchObject({ failed: 1 });
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'integration_not_linked', expect.any(String));
     expect(transport.send).not.toHaveBeenCalled();
@@ -266,14 +266,14 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     const r = repo([claimed({ tries: 2 })]);
     const order: string[] = [];
     r.renewLease.mockImplementation(async () => { order.push('renew'); return true; });
-    const { w } = worker(r, async () => { order.push('send'); return { externalId: 'x', status: 'accepted' }; });
+    const { w } = worker(r, async () => { order.push('send'); return { externalId: 'x' }; });
     await w.tick();
     expect(order).toEqual(['renew', 'send']);
     expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2);
 
     const lost = repo([claimed()]);
     lost.renewLease.mockResolvedValue(false);
-    const { w: w2, transport } = worker(lost, async () => ({ externalId: 'x', status: 'accepted' }));
+    const { w: w2, transport } = worker(lost, async () => ({ externalId: 'x' }));
     expect(await w2.tick()).toMatchObject({ fenced: 1, sent: 0 });
     expect(transport.send).not.toHaveBeenCalled();
   });
@@ -306,14 +306,14 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
   it('markSent throwing after a send puts the run back (the next try sends under the same key)', async () => {
     const r = repo([claimed()]);
     r.markSent.mockRejectedValueOnce(new Error('db gone'));
-    const { w } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }));
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
     expect(await w.tick()).toMatchObject({ retried: 1, sent: 0 });
     expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, expect.any(Date), 'internal_error', 'db gone');
   });
 
   it('an internal failure on the last try fails the run', async () => {
     const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES })]);
-    const { w } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }), {});
+    const { w } = worker(r, async () => ({ externalId: 'x' }), {});
     r.renewLease.mockRejectedValueOnce(new Error('db gone'));
     expect(await w.tick()).toMatchObject({ failed: 1 });
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'internal_error', 'db gone');
@@ -322,7 +322,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
   it('a gate that failed is asked again for the tenant\'s next run, not answered from the cache', async () => {
     const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
     const isEnabled = vi.fn().mockRejectedValueOnce(new Error('flags down')).mockResolvedValue(true);
-    const transport = { me: vi.fn(), send: vi.fn(async () => ({ externalId: 'x', status: 'accepted' as const })) };
+    const transport = { me: vi.fn(), send: vi.fn(async () => ({ externalId: 'x' })) };
     const w = new ActionRunWorker({ transport, resolveApiKey: async () => 'k', isEnabled, repo: r });
     expect(await w.tick()).toMatchObject({ retried: 1, sent: 1 });
     expect(isEnabled).toHaveBeenCalledTimes(2);
@@ -344,25 +344,25 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
 
   it('a write refused by the fence is counted, never retried', async () => {
     const r = repo([claimed()], false);
-    const { w } = worker(r, async () => ({ externalId: 'x', status: 'accepted' }));
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
     expect(await w.tick()).toMatchObject({ sent: 0, fenced: 1 });
   });
 
   it('a claim that fails, or a run that throws, never throws out of the pass', async () => {
     const broken = repo([]);
     broken.claimDue.mockRejectedValueOnce(new Error('db down'));
-    expect(await worker(broken, async () => ({ externalId: 'x', status: 'accepted' })).w.tick()).toMatchObject({ claimed: 0 });
+    expect(await worker(broken, async () => ({ externalId: 'x' })).w.tick()).toMatchObject({ claimed: 0 });
     const r = repo([claimed()]);
     r.markSent.mockRejectedValueOnce(new Error('db gone'));
     r.scheduleRetry.mockRejectedValueOnce(new Error('still gone'));
     // Neither write lands: the pass still answers, and the lease is the last resort.
-    expect(await worker(r, async () => ({ externalId: 'x', status: 'accepted' })).w.tick()).toMatchObject({ claimed: 1, sent: 0, fenced: 1 });
+    expect(await worker(r, async () => ({ externalId: 'x' })).w.tick()).toMatchObject({ claimed: 1, sent: 0, fenced: 1 });
   });
 
   it('one pass at a time: a tick while one runs is answered by it', async () => {
     let release!: () => void;
     const r = repo([claimed()]);
-    const { w } = worker(r, () => new Promise((resolve) => { release = () => resolve({ externalId: 'x', status: 'accepted' }); }));
+    const { w } = worker(r, () => new Promise((resolve) => { release = () => resolve({ externalId: 'x' }); }));
     const a = w.tick();
     const b = w.tick();
     await vi.waitFor(() => expect(release).toBeDefined());
