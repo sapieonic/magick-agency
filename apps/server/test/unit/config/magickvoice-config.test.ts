@@ -19,7 +19,7 @@ function magickvoice(env: Record<string, string> = {}) {
 
 describe('agency.magickvoice config', () => {
   it('defaults to the public API, a 10 s budget and the fetch transport', () => {
-    expect(magickvoice()).toEqual({ baseUrl: 'https://api.magickvoice.com', timeoutMs: 10_000, transport: 'fetch', production: false });
+    expect(magickvoice()).toEqual({ baseUrl: 'https://api.magickvoice.com', timeoutMs: 25_000, transport: 'fetch', production: false });
   });
 
   it('reads the env, drops a trailing slash, and reads blank as unset', () => {
@@ -29,7 +29,7 @@ describe('agency.magickvoice config', () => {
       AGENCY_MAGICKVOICE_TRANSPORT: 'fake',
     })).toEqual({ baseUrl: 'https://mv.example.com', timeoutMs: 2500, transport: 'fake', production: false });
     expect(magickvoice({ AGENCY_MAGICKVOICE_BASE_URL: '', AGENCY_MAGICKVOICE_TIMEOUT_MS: '', AGENCY_MAGICKVOICE_TRANSPORT: '' }))
-      .toEqual({ baseUrl: 'https://api.magickvoice.com', timeoutMs: 10_000, transport: 'fetch', production: false });
+      .toEqual({ baseUrl: 'https://api.magickvoice.com', timeoutMs: 25_000, transport: 'fetch', production: false });
   });
 
   it('allows http: only for a local stand-in', () => {

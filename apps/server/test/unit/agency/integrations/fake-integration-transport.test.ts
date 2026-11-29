@@ -117,7 +117,9 @@ describe('FakeIntegrationTransport', () => {
     const other = (await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_2' })).data;
     expect(fake.moveMessage(other.id, 'failed', { code: 'recipient_unavailable', message: 'x' })).toMatchObject({ status: 'failed', failure: { code: 'recipient_unavailable' } });
     expect(fake.moveMessage(other.id, 'read')).toMatchObject({ status: 'failed' });
-    // Another key's message is not this key's to read.
+    // Another key of the same MagickVoice account reads it (a replaced key follows its messages); another account's does not.
+    await expect(fake.retrieveMessage(OTHER, data.id)).resolves.toMatchObject({ data: { id: data.id } });
+    fake.setIdentity(OTHER, { account: { id: 'acc_elsewhere', name: 'Elsewhere' } });
     await expect(fake.retrieveMessage(OTHER, data.id)).rejects.toMatchObject({ code: 'not_found' });
     fake.acceptAs('sent');
     expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_3' })).data.status).toBe('sent');

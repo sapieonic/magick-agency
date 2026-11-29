@@ -23,9 +23,10 @@
  *    parameter `components_required`, a missing then an unknown variable (the keys named), each a
  *    `422 validation_failed` with `details.reason`; out of credits (`setOutOfCredits`) `402
  *    insufficient_credits`, not stored.
- *  - `retrieveMessage(key, id)`: the message as it stands; `moveMessage(id, status, failure?)`
- *    moves it, forward only (`queued → sent → delivered → read`, or `failed`), as MagickVoice's
- *    does. An unknown id, or another key's message, is `not_found`.
+ *  - `retrieveMessage(key, id)`: the message as it stands, to any key of the account that sent it
+ *    (its identity's account); `moveMessage(id, status, failure?)` moves it, forward only (`queued →
+ *    sent → delivered → read`, or `failed`), as MagickVoice's does. An unknown id, or another
+ *    account's message, is `not_found`.
  *  - Failures: `failKey` (every call with a key), `failNext` (the next call, or the next call of
  *    one method), queued in order.
  *
@@ -434,8 +435,15 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.throwIfScripted(apiKey, 'retrieveMessage');
     const key = this.byId.get(id);
     const stored = key === undefined ? undefined : this.byKey.get(key);
-    if (!stored?.message || stored.apiKey !== apiKey) throw fakeTransportError('not_found');
+    // Any key of the message's MagickVoice account reads it, as MagickVoice answers (a key replaced on
+    // the same integration still follows its messages); another account's key does not.
+    if (!stored?.message || this.accountOf(stored.apiKey) !== this.accountOf(apiKey)) throw fakeTransportError('not_found');
     return { data: structuredClone(stored.message), requestId: 'req_fake' };
+  }
+
+  /** The MagickVoice account a key acts on: its identity's, else the default identity's. */
+  private accountOf(apiKey: string): string {
+    return (this.identities.get(apiKey) ?? this.defaultIdentity).account.id;
   }
 
   /** Keep `entry` for its key, the oldest key forgotten past `maxIdempotencyKeys` (a Map keeps insertion order). */
