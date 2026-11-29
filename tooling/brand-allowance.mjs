@@ -12,21 +12,32 @@
  *      or `:`) and not followed by `/`, `:`, `@`, a letter, digit or `_`, or `.` / `-` and a
  *      letter or digit: so `MagickVoice.` ends a sentence, but `magickvoice.tech`,
  *      `magickvoice-api` and `magickvoice/docs` are refused;
- *  (b) the in-repo identifiers, file names and config keys listed in {@link ALLOWED_IDENTIFIERS},
- *      each as a whole token (nothing joined before or after it but `.`, `/` or punctuation);
+ *  (b) each in-repo name in its exact full form, listed below by kind:
+ *      - {@link ALLOWED_CODE_IDENTIFIERS}: code and env names, each a whole token (a property
+ *        read after it, `MAGICKVOICE_KEY_PATTERN.test`, is code; `NAME://` is not);
+ *      - {@link ALLOWED_FILE_NAMES}: file names with their extension, in any directory, followed
+ *        by nothing that continues a name or a path;
+ *      - {@link ALLOWED_CONFIG_PATHS}: the config block's path, `agency.magickvoice`, bare or with
+ *        one of its three keys (or `.*`), and nothing after;
+ *      - {@link ALLOWED_ROUTE_PATHS}: the link's routes, `integrations/magickvoice` and its
+ *        `/verify` and `/rotate`, and nothing after (no `/..`, no other segment);
+ *      - {@link ALLOWED_CONFIG_KEYS}: the block's key in code, `magickvoice:` only where it opens
+ *        the block's object (`magickvoice: {`) or its schema (`magickvoice: magickvoiceSchema.default({})`);
  *  (c) the SDK package, `@magickvoice/sdk` (optionally `/testing`);
  *  (d) the public v1 API host, `https://api.magickvoice.com` or `api.magickvoice.com`, optionally
  *      followed by `/integrations/v1` and then optionally `/me`, and nothing more.
  *
  * Every other spelling, casing, URL, host, path, address or package of that name is refused.
+ * Add a name here deliberately, in its exact form, with a refused sample beside it when the
+ * form could be stretched.
  */
 
-/** (b) The identifiers, file names and config keys the repository uses. Add a name here deliberately. */
-export const ALLOWED_IDENTIFIERS = [
+/** (b) Code and env names, each a whole token. */
+export const ALLOWED_CODE_IDENTIFIERS = [
   'AGENCY_MAGICKVOICE_BASE_URL',
   'AGENCY_MAGICKVOICE_TIMEOUT_MS',
   'AGENCY_MAGICKVOICE_TRANSPORT',
-  'AGENCY_MAGICKVOICE_',
+  'AGENCY_MAGICKVOICE_*',
   'MAGICKVOICE_API_ERROR_CODES',
   'MAGICKVOICE_CLIENT_ERROR_CODES',
   'MAGICKVOICE_SCOPES',
@@ -40,26 +51,59 @@ export const ALLOWED_IDENTIFIERS = [
   'MagickVoiceScope',
   'MagickVoiceFetchTransportOptions',
   'createMagickVoiceFetchTransport',
-  'magickvoice-fetch-transport',
-  'magickvoice-config',
   'magickvoiceSchema',
   'magickvoice_account_id',
   'integration-magickvoice',
+];
+
+/** (b) File names, with their extension. */
+export const ALLOWED_FILE_NAMES = [
+  'magickvoice-fetch-transport.ts',
+  'magickvoice-fetch-transport.js',
+  'magickvoice-fetch-transport.test.ts',
+  'magickvoice-config.test.ts',
+];
+
+/** (b) The config block's path, bare or with one of its keys. */
+export const ALLOWED_CONFIG_PATHS = [
+  'agency.magickvoice.baseUrl',
+  'agency.magickvoice.timeoutMs',
+  'agency.magickvoice.transport',
+  'agency.magickvoice.*',
   'agency.magickvoice',
-  'magickvoice:',
+];
+
+/** (b) The link's routes. */
+export const ALLOWED_ROUTE_PATHS = [
   'integrations/magickvoice/verify',
   'integrations/magickvoice/rotate',
   'integrations/magickvoice',
 ];
 
+/** (b) The block's key in code, only where it opens the block. */
+export const ALLOWED_CONFIG_KEYS = [
+  'magickvoice: {',
+  'magickvoice: magickvoiceSchema.default({})',
+];
+
+/** @deprecated The union of the lists above, for a reader that wants one. */
+export const ALLOWED_IDENTIFIERS = [
+  ...ALLOWED_CODE_IDENTIFIERS, ...ALLOWED_FILE_NAMES, ...ALLOWED_CONFIG_PATHS, ...ALLOWED_ROUTE_PATHS, ...ALLOWED_CONFIG_KEYS,
+];
+
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+const alternation = (list) => [...list].sort((a, b) => b.length - a.length).map(esc).join('|');
+
+/** Nothing that continues a name, a path or a host: no letter, digit, `_`, `/`, `:`, `@`, `-`, nor `.`/`-` and an alphanumeric. */
+const ENDS = '(?![\\w/:@-]|[.-][A-Za-z0-9*])';
 
 const HOST = /(?<![\w.@/:-])(?:https:\/\/)?api\.magickvoice\.com(?:\/integrations\/v1(?:\/me)?)?(?![\w/:@-]|\.[A-Za-z0-9])/g;
 const SDK = /(?<![\w.@/:-])@magickvoice\/sdk(?:\/testing)?(?![\w/:@-]|\.[A-Za-z0-9])/g;
-const IDENTIFIER = new RegExp(
-  `(?<![\\w-])(?:${[...ALLOWED_IDENTIFIERS].sort((a, b) => b.length - a.length).map(esc).join('|')})(?![\\w-])`,
-  'g',
-);
+const CODE = new RegExp(`(?<![\\w-])(?:${alternation(ALLOWED_CODE_IDENTIFIERS)})(?![\\w-]|:\\/\\/)`, 'g');
+const FILES = new RegExp(`(?<![\\w.@:-])(?:${alternation(ALLOWED_FILE_NAMES)})${ENDS}`, 'g');
+const CONFIG_PATHS = new RegExp(`(?<![\\w-])(?:${alternation(ALLOWED_CONFIG_PATHS)})${ENDS}`, 'g');
+const ROUTES = new RegExp(`(?<![\\w.@:-])(?:${alternation(ALLOWED_ROUTE_PATHS)})${ENDS}`, 'g');
+const CONFIG_KEYS = new RegExp(`(?<![\\w.@/:-])(?:${alternation(ALLOWED_CONFIG_KEYS)})`, 'g');
 const BARE = /(?<![\w.@/:-])(?:MagickVoice|magickvoice|MAGICKVOICE)(?![\w/:@]|[.-][A-Za-z0-9])/g;
 
 const mask = (m) => '#'.repeat(m.length);
@@ -69,7 +113,15 @@ const mask = (m) => '#'.repeat(m.length);
  * else the line says, a refused spelling beside an allowed one included.
  */
 export function maskAllowedIntegrationNames(line) {
-  return line.replace(HOST, mask).replace(SDK, mask).replace(IDENTIFIER, mask).replace(BARE, mask);
+  return line
+    .replace(HOST, mask)
+    .replace(SDK, mask)
+    .replace(CONFIG_KEYS, mask)
+    .replace(FILES, mask)
+    .replace(ROUTES, mask)
+    .replace(CONFIG_PATHS, mask)
+    .replace(CODE, mask)
+    .replace(BARE, mask);
 }
 
 /** Forms the amendment allows: every guard must pass each of them. */
@@ -88,6 +140,17 @@ export const ALLOWED_INTEGRATION_NAME_SAMPLES = [
   'type MagickVoiceErrorCode = string;',
   'POST /proxy/agency/integrations/magickvoice/verify',
   'magickvoice: magickvoiceSchema.default({}),',
+  '    magickvoice: {',
+  'const mv = config.agency.magickvoice;',
+  "describe('agency.magickvoice config', () => {",
+  '`agency.magickvoice.*`',
+  "import { x } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';",
+  '| `apps/server/test/unit/config/magickvoice-config.test.ts` |',
+  "const LINK = `${API_BASE}/proxy/agency/integrations/magickvoice`;",
+  "const PATH = '/integrations/magickvoice';",
+  'MAGICKVOICE_KEY_PATTERN.test(apiKey)',
+  '(`AGENCY_MAGICKVOICE_*`, MV18)',
+  'data-testid="integration-magickvoice"',
 ];
 
 /** Forms that stay forbidden: every guard must still fail on each of them. */
@@ -120,4 +183,16 @@ export const REFUSED_INTEGRATION_NAME_SAMPLES = [
   'https://api.magickvoice.com/integrations/v1/me/keys',
   'MagickVoice: the internal admin',
   'MAGICKVOICE_INTERNAL_TOKEN',
+  'magickvoice://evil.host/x',
+  'agency.magickvoice.evil',
+  'integrations/magickvoice/../../x',
+  'magickvoice: the internal admin',
+  'integrations/magickvoice/admin',
+  'magickvoice-fetch-transport.ts.evil.com',
+  'evil/magickvoice-fetch-transport/x',
+  'magickvoice-fetch-transport',
+  'AGENCY_MAGICKVOICE_SECRET',
+  'MAGICKVOICE_PROVIDER://evil.host',
+  'agency.magickvoice/x',
+  'magickvoice: "https://evil.host"',
 ];

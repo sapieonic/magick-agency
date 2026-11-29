@@ -20,9 +20,14 @@ Rulings MV1–MV39 are below, by section (MV1–MV19 the link, MV20–MV39 the r
   name it, and the server may depend on `@magickvoice/sdk` and call its public v1 API at
   `https://api.magickvoice.com`. Nothing links to MagickVoice's site, and no other spelling, host or
   package of the name is used; the brand guards mask exactly these forms, stated once in
-  `tooling/brand-allowance.mjs`: the bare name as a whole word, a listed set of in-repo
-  identifiers, file names and config keys, `@magickvoice/sdk` (and `/testing`), and the API host
-  with at most `/integrations/v1/me`. This doc cites MagickVoice's
+  `tooling/brand-allowance.mjs`: the bare name as a whole word; each in-repo name in its exact
+  full form (code and env names as whole tokens, file names with their extension, the config path
+  `agency.magickvoice` with one of its keys, the routes `integrations/magickvoice` with `/verify`
+  or `/rotate` and nothing after, and the block's key `magickvoice:` only where it opens the
+  block); `@magickvoice/sdk` (and `/testing`); and the API host with at most
+  `/integrations/v1/me`. Anything that stretches one of them (`agency.magickvoice.evil`, a
+  `magickvoice://` scheme, `integrations/magickvoice/../x`) is refused, and each guard runs the
+  module's refused samples. This doc cites MagickVoice's
   public v1 API only, never its repositories or their documents.
 - **MV2. One link per account.** A link belongs to one account of a tenant (the request's context
   account), not to the tenant: two accounts of one tenant may link to two MagickVoice accounts, or

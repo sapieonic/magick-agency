@@ -32,13 +32,13 @@ describe('integration check messages', () => {
 
   it('says a refused key may be one whose integration was disabled or deleted', () => {
     expect(integrationCheckMessage('unauthenticated')).toMatch(/revoked/);
-    expect(integrationCheckMessage('unauthenticated')).toMatch(/disabled or deleted on MagickVoice/);
+    expect(integrationCheckMessage('unauthenticated')).toContain('disabled or deleted on MagickVoice');
   });
 
   it('points a permission refusal at the integration\'s account and settings, never at a new key', () => {
     const words = integrationCheckMessage('permission_denied');
     expect(words).toMatch(/account may not be active/);
-    expect(words).toMatch(/account and settings on MagickVoice/);
+    expect(words).toContain('account and settings on MagickVoice');
     expect(words).not.toMatch(/new key/i);
   });
 
