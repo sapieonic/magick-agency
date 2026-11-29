@@ -17,6 +17,7 @@
  */
 import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
+import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import type { AgencyIntegrationProvider, AgencyIntegrationLinkStatus } from '@magick-agency/contracts/api/agency/integrations';
 
 type Db = Pick<PoolClient, 'query'>;
@@ -154,10 +155,7 @@ export class AgencyIntegrationLinkRepository {
       );
       return { ok: true, row: rows[0]! };
     } catch (err) {
-      if ((err as { code?: string; constraint?: string }).code === '23505'
-        && (err as { constraint?: string }).constraint === 'uq_agency_integration_links_live') {
-        return { ok: false, reason: 'already_connected' };
-      }
+      if (isUniqueViolation(err, 'uq_agency_integration_links_live')) return { ok: false, reason: 'already_connected' };
       throw err;
     }
   }
