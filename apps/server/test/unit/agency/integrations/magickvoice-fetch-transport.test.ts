@@ -335,13 +335,205 @@ describe('the MagickVoice fetch adapter: as the SDK raises it', () => {
   });
 });
 
-describe('the MagickVoice fetch adapter: send()', () => {
-  it('is not built in phase 1: invalid_request, not retryable, nothing sent', async () => {
-    const err = await failure(transport().send(KEY, {
-      idempotencyKey: 'run_1',
-      action: { kind: 'run_automation', automationId: 'a_1', eventName: 'call.ended', variables: {} },
-    }));
-    expect([err.code, err.retryable]).toEqual(['invalid_request' satisfies MagickVoiceErrorCode, false]);
-    expect(seen).toHaveLength(0);
+// ── The messaging surface (MV68): every route, its request, its answer and its refusals ─────────
+
+const CONNECTION = {
+  id: '7b1c2d3e-0000-4000-8000-000000000001', channel: 'whatsapp', name: 'Collections WhatsApp', status: 'active',
+  phone_number: '+919800000099', created_at: '2026-11-01T10:00:00.000Z', updated_at: '2026-11-01T10:00:00.000Z',
+};
+const TEMPLATE = {
+  id: 'tpl_1', channel: 'whatsapp', name: 'payment_thanks', language: 'en', category: 'utility', status: 'approved',
+  header_format: 'text', requires_media_header: false,
+  parameters: [
+    { component: 'header', type: 'text', position: null, name: 'name', example: 'Ravi', variable: 'header.name', button_index: null, button_sub_type: null },
+    { component: 'body', type: 'text', position: 1, name: null, example: '12,500', variable: '1', button_index: null, button_sub_type: null },
+    { component: 'button', type: 'text', position: null, name: 'code', example: 'X1', variable: 'button.0.code', button_index: 0, button_sub_type: 'copy_code' },
+  ],
+  created_at: '2026-11-01T10:00:00.000Z', updated_at: '2026-11-01T10:00:00.000Z',
+};
+const MESSAGE = {
+  id: 'msg_1', connection_id: CONNECTION.id, channel: 'whatsapp', to: '+919800000001', type: 'template',
+  template: { name: 'payment_thanks', language: 'en' }, status: 'queued', failure: null,
+  created_at: '2026-11-29T10:00:00.000Z', updated_at: '2026-11-29T10:00:00.000Z',
+  sent_at: null, delivered_at: null, read_at: null, failed_at: null,
+};
+const SEND = {
+  idempotencyKey: 'run_8f2c',
+  connectionId: CONNECTION.id,
+  to: '+919800000001',
+  template: { name: 'payment_thanks', language: 'en', variables: { '1': '12,500', 'header.name': 'Ravi' } },
+};
+
+/** One request as the server read it: its headers and body. */
+interface Got { method?: string; url?: string; headers: IncomingMessage['headers']; body: string }
+
+/** Answer with `status` and `body`, keeping what was asked. */
+function capture(status: number, body: unknown, headers: Record<string, string> = {}): { got: Got[]; handler: Handler } {
+  const got: Got[] = [];
+  return {
+    got,
+    handler: (req, res) => {
+      let raw = '';
+      req.on('data', (c: Buffer) => { raw += c.toString('utf8'); });
+      req.on('end', () => {
+        got.push({ method: req.method, url: req.url, headers: req.headers, body: raw });
+        res.writeHead(status, { 'content-type': 'application/json', 'x-request-id': 'req_hdr', ...headers });
+        res.end(typeof body === 'string' ? body : JSON.stringify(body));
+      });
+    },
+  };
+}
+
+/** Each operation of the port, called, with the body its 2xx answers. */
+const OPERATIONS = [
+  ['listConnections', () => transport().listConnections(KEY), { data: [CONNECTION], next_cursor: null }],
+  ['getConnection', () => transport().getConnection(KEY, CONNECTION.id), CONNECTION],
+  ['listTemplates', () => transport().listTemplates(KEY), { data: [TEMPLATE], next_cursor: null }],
+  ['getTemplate', () => transport().getTemplate(KEY, 'tpl_1'), TEMPLATE],
+  ['sendMessage', () => transport().sendMessage(KEY, SEND), MESSAGE],
+  ['retrieveMessage', () => transport().retrieveMessage(KEY, 'msg_1'), MESSAGE],
+] as const;
+
+describe('the MagickVoice fetch adapter: connections and templates', () => {
+  it('listConnections: GET /connections with its filters, the key as a bearer token, a page and its request id', async () => {
+    const c = capture(200, { data: [{ ...CONNECTION, extra_field: 'ignored' }], next_cursor: 'cur_2' });
+    handler = c.handler;
+    const page = await transport().listConnections(KEY, { channel: 'whatsapp', limit: 20, cursor: 'cur_1' });
+    expect(page).toEqual({ data: [CONNECTION], next_cursor: 'cur_2', requestId: 'req_hdr' });
+    expect(c.got[0]).toMatchObject({ method: 'GET', url: '/integrations/v1/connections?channel=whatsapp&cursor=cur_1&limit=20', body: '' });
+    expect(c.got[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(c.got[0]!.headers['idempotency-key']).toBeUndefined();
+  });
+
+  it('getConnection: GET /connections/{id}, the id one path segment whatever it holds', async () => {
+    const c = capture(200, CONNECTION);
+    handler = c.handler;
+    expect(await transport().getConnection(KEY, CONNECTION.id)).toEqual({ data: CONNECTION, requestId: 'req_hdr' });
+    await transport().getConnection(KEY, '../me?x=1');
+    expect(c.got.map((g) => g.url)).toEqual([`/integrations/v1/connections/${CONNECTION.id}`, '/integrations/v1/connections/..%2Fme%3Fx%3D1']);
+  });
+
+  it('listTemplates: GET /templates with language and status; each parameter with its variable key', async () => {
+    const c = capture(200, { data: [TEMPLATE], next_cursor: null });
+    handler = c.handler;
+    const page = await transport().listTemplates(KEY, { language: 'en', status: 'approved' });
+    expect(page.data[0]!.parameters.map((p) => p.variable)).toEqual(['header.name', '1', 'button.0.code']);
+    expect(c.got[0]!.url).toBe('/integrations/v1/templates?language=en&status=approved');
+  });
+
+  it('getTemplate: GET /templates/{id}', async () => {
+    const c = capture(200, TEMPLATE);
+    handler = c.handler;
+    expect((await transport().getTemplate(KEY, 'tpl_1')).data).toEqual(TEMPLATE);
+    expect(c.got[0]!.url).toBe('/integrations/v1/templates/tpl_1');
+  });
+});
+
+describe('the MagickVoice fetch adapter: messages', () => {
+  it('sendMessage: POST /messages with the run\'s Idempotency-Key and the template\'s variables; 201 is the message', async () => {
+    const c = capture(201, MESSAGE);
+    handler = c.handler;
+    expect(await transport().sendMessage(KEY, SEND)).toEqual({ data: MESSAGE, requestId: 'req_hdr', replayed: false });
+    const g = c.got[0]!;
+    expect(g).toMatchObject({ method: 'POST', url: '/integrations/v1/messages' });
+    expect(g.headers['idempotency-key']).toBe('run_8f2c');
+    expect(g.headers['content-type']).toBe('application/json');
+    expect(g.headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(JSON.parse(g.body)).toEqual({
+      connection_id: CONNECTION.id, to: '+919800000001',
+      template: { name: 'payment_thanks', language: 'en', variables: { '1': '12,500', 'header.name': 'Ravi' } },
+    });
+  });
+
+  it('a template with no variables is sent without the key; a replay answers Idempotent-Replayed', async () => {
+    const c = capture(201, MESSAGE, { 'idempotent-replayed': 'true' });
+    handler = c.handler;
+    const answer = await transport().sendMessage(KEY, { ...SEND, template: { ...SEND.template, variables: {} } });
+    expect(answer.replayed).toBe(true);
+    expect(JSON.parse(c.got[0]!.body).template).toEqual({ name: 'payment_thanks', language: 'en' });
+  });
+
+  it('retrieveMessage: GET /messages/{id}, the message and its status', async () => {
+    const delivered = { ...MESSAGE, status: 'delivered', delivered_at: '2026-11-29T10:01:00.000Z' };
+    const c = capture(200, delivered);
+    handler = c.handler;
+    expect(await transport().retrieveMessage(KEY, 'msg_1')).toEqual({ data: delivered, requestId: 'req_hdr' });
+    expect(c.got[0]!.url).toBe('/integrations/v1/messages/msg_1');
+  });
+
+  it('a 422 validation_failed: its details.reason when on the closed list, the keys it names, never a value (MV68)', async () => {
+    handler = reply(422, { error: {
+      code: 'validation_failed', message: `bad ${KEY}`, request_id: 'req_env',
+      details: { reason: 'missing_variables', variables: ['2', 'header.name', 'not a key!', 42, `${'x'.repeat(65)}`] },
+    } });
+    const err = await failure(transport().sendMessage(KEY, SEND));
+    expect(err).toMatchObject({ code: 'validation_failed', status: 422, retryable: false, validationReason: 'missing_variables', variables: ['2', 'header.name'] });
+    expect(err.message).not.toContain(KEY);
+  });
+
+  it.each([
+    'template_not_found', 'template_not_approved', 'missing_variables', 'unknown_variables', 'components_required',
+    'template_not_supported', 'text_not_supported', 'connection_inactive', 'rejected_by_provider',
+  ])('reads the 422 reason %s', async (reason) => {
+    handler = reply(422, { error: { code: 'validation_failed', message: 'm', request_id: 'r', details: { reason } } });
+    expect((await failure(transport().sendMessage(KEY, SEND))).validationReason).toBe(reason);
+  });
+
+  it('a reason off the list, details that are not an object, or another code: no reason', async () => {
+    handler = reply(422, { error: { code: 'validation_failed', message: 'm', request_id: 'r', details: { reason: 'new_reason' } } });
+    expect(await failure(transport().sendMessage(KEY, SEND))).toMatchObject({ code: 'validation_failed', validationReason: null, variables: null });
+    handler = reply(422, { error: { code: 'validation_failed', message: 'm', request_id: 'r', details: ['missing_variables'] } });
+    expect((await failure(transport().sendMessage(KEY, SEND))).validationReason).toBeNull();
+    handler = reply(400, { error: { code: 'invalid_request', message: 'm', request_id: 'r', details: { reason: 'missing_variables' } } });
+    expect(await failure(transport().sendMessage(KEY, SEND))).toMatchObject({ code: 'invalid_request', validationReason: null });
+  });
+
+  it('cuts the key out of an error body\'s details too', async () => {
+    handler = reply(422, { error: { code: 'validation_failed', message: 'm', request_id: 'r', details: { reason: 'unknown_variables', variables: [KEY] } } });
+    const err = await failure(transport().sendMessage(KEY, SEND));
+    expect(JSON.stringify(err.variables)).not.toContain(KEY);
+  });
+});
+
+describe('the MagickVoice fetch adapter: every operation as the SDK raises it (MV16)', () => {
+  it.each(OPERATIONS)('%s: the error envelope by the SDK\'s table, Retry-After and the header\'s request id', async (_name, call) => {
+    handler = reply(429, envelope('rate_limited'), { 'retry-after': '7' });
+    expect(await failure(call())).toMatchObject({ code: 'rate_limited', status: 429, retryable: true, retryAfterSeconds: 7, requestId: 'req_hdr' });
+    handler = reply(404, envelope('not_found'));
+    expect(await failure(call())).toMatchObject({ code: 'not_found', status: 404, retryable: false });
+    handler = reply(503, '<html>gateway</html>');
+    expect(await failure(call())).toMatchObject({ code: 'unexpected_response', status: 503, retryable: true });
+  });
+
+  it.each(OPERATIONS)('%s: a 2xx that is not the operation\'s body is unexpected_response, not retryable', async (_name, call) => {
+    handler = reply(200, { data: 'nope' });
+    expect(await failure(call())).toMatchObject({ code: 'unexpected_response', retryable: false });
+  });
+
+  it.each(OPERATIONS)('%s: its own 2xx body is read', async (_name, call, body) => {
+    handler = reply(200, body);
+    await expect(call()).resolves.toBeDefined();
+  });
+
+  it.each(OPERATIONS)('%s: a redirect is never followed (the key stays here), one request, not retryable', async (_name, call) => {
+    handler = reply(307, {}, { location: 'https://elsewhere.example/steal' });
+    expect(await failure(call())).toMatchObject({ code: 'unexpected_response', status: 307, retryable: false });
+    expect(seen).toHaveLength(1);
+  });
+
+  it.each(OPERATIONS)('%s: no retries, one request per call', async (_name, call) => {
+    handler = reply(500, envelope('internal_error'));
+    await failure(call());
+    expect(seen).toHaveLength(1);
+  });
+
+  it('a list page over 64 KiB is cut: unexpected_response', async () => {
+    handler = reply(200, { data: [{ ...TEMPLATE, name: 'x'.repeat(MAX_BODY_BYTES) }], next_cursor: null });
+    expect(await failure(transport().listTemplates(KEY))).toMatchObject({ code: 'unexpected_response', retryable: false });
+  });
+
+  it('a send that is not answered in time is a timeout, retryable', async () => {
+    handler = () => { /* never answers */ };
+    expect(await failure(transport(50).sendMessage(KEY, SEND))).toMatchObject({ code: 'timeout', retryable: true });
   });
 });

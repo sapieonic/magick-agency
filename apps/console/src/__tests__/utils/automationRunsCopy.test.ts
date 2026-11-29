@@ -50,6 +50,8 @@ describe('the reason words', () => {
 
   it('no line for a run that went, or one with no reason', () => {
     expect(automationRunReasonLine({ ...base, status: 'sent', reason: 'rate_limited' })).toBeNull();
+    // A sent run whose delivery checks stopped at the ceiling says so (MV73).
+    expect(automationRunReasonLine({ ...base, status: 'sent', reason: 'delivery_status_unchecked' })).toBe('Sent. Delivery was not checked after 48 hours.');
     expect(automationRunReasonLine({ ...base, status: 'failed', reason: null })).toBeNull();
   });
 });

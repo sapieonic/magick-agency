@@ -1,0 +1,268 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
+
+vi.mock('@magick-agency/db', () => ({ getPool: () => getTestPool() }));
+vi.mock('@magick-agency/db/connection', () => ({ getPool: () => getTestPool() }));
+vi.mock('@magick-agency/observability', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@magick-agency/observability')>()),
+  createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+}));
+
+const { insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt } = await import('./agency-factories.js');
+const { actionRunRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
+const { ActionRunWorker } = await import('../../../src/agency/integrations/action-run-worker.js');
+const { ActionRunStatusCheck } = await import('../../../src/agency/integrations/action-run-status-check.js');
+const { ACTION_RUN_MAX_TRIES } = await import('../../../src/agency/integrations/action-run-backoff.js');
+const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integrations/action-run-status.js');
+const {
+  FakeIntegrationTransport, fakeConnection, fakeTemplate, fakeTransportError,
+} = await import('../../../src/agency/integrations/fake-integration-transport.js');
+type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
+type Fake = InstanceType<typeof FakeIntegrationTransport>;
+
+/**
+ * Phase 2's send and the messages' status check on real Postgres (docs/integrations.md §8,
+ * MV68–MV76), through the port's fake as MagickVoice answers: the run's idempotency key on every
+ * try, MagickVoice's id and request id kept, a 422 reason final, a 5xx and a 402 tried again under
+ * the same key, a `run_automation` run skipped; then the status check moving runs forward only,
+ * its ceiling, its per-account bound and its fence.
+ */
+
+beforeEach(async () => { await truncateAll(); phones = 0; });
+afterAll(closeTestPool);
+
+const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
+const KEY = `mvk_live_${'a1'.repeat(20)}`;
+const CLEAR = { beforeSend: async () => ({ kind: 'clear' as const }) };
+const CONN = fakeConnection().id;
+
+function rule(over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
+  return {
+    id: 'thanks', enabled: true, call_types: ['campaign'],
+    trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+    action: {
+      kind: 'whatsapp_template', connection_id: CONN, template_name: 'payment_thanks', language: 'en',
+      variables: { '1': { source: 'contact_field', field: 'name' } },
+    },
+    ...over,
+  };
+}
+
+let phones = 0;
+async function world(rules: AgencyAutomationRule[] = [rule()], account?: { tenant_id: string; account_id: string }) {
+  phones += 1;
+  const campaign = await insertAgencyCampaign({
+    status: 'running', name: 'Diwali dues', ...(account ?? {}),
+    disposition_catalog: JSON.stringify([{ code: 'will_pay', label: 'Will pay' }]), automation_rules: JSON.stringify(rules),
+  });
+  const contact = await insertAgencyContact(campaign.id as string, { phone_e164: `+9198000${String(phones).padStart(5, '0')}`, context: JSON.stringify({ name: 'Ravi' }), ...(account ?? {}) });
+  const attempt = await insertAgencyAttempt(campaign.id as string, contact.id as string, { state: 'ended', outcome: 'connected', disposition_code: 'will_pay', ...(account ?? {}) });
+  await enqueueRunsForAttempt(attempt.id as string);
+  return { tenant_id: campaign.tenant_id as string, account_id: campaign.account_id as string };
+}
+
+function fake(): Fake {
+  const f = new FakeIntegrationTransport();
+  f.setConnections(KEY, [fakeConnection()]);
+  f.setTemplates(KEY, [fakeTemplate()]);
+  return f;
+}
+
+const worker = (f: Fake) => new ActionRunWorker({
+  safety: CLEAR, transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY }), isEnabled: async () => true, random: () => 0.5,
+});
+const statusCheck = (f: Fake, o: { now?: () => number; perAccount?: number } = {}) => new ActionRunStatusCheck(
+  { transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY }), isEnabled: async () => true, ...(o.now ? { now: o.now } : {}) },
+  o.perAccount ? { perAccount: o.perAccount } : {},
+);
+
+async function only() {
+  const { rows } = await q('SELECT id::text FROM agency_action_runs');
+  expect(rows).toHaveLength(1);
+  return (await actionRunRepository.findById(rows[0].id as string))!;
+}
+const dueAgain = () => q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'`);
+const checkDue = () => q(`UPDATE agency_action_runs SET next_check_at = now() - interval '1 second' WHERE next_check_at IS NOT NULL`);
+const sends = (f: Fake) => f.calls.filter((c) => c.method === 'sendMessage');
+
+describe('the send through the port (MV68–MV70, MV76)', () => {
+  it('passes the run\'s idempotency key, keeps MagickVoice\'s id, request id and status, and is followed', async () => {
+    await world();
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ claimed: 1, sent: 1 });
+    const run = await only();
+    expect(sends(f)).toEqual([expect.objectContaining({ request: expect.objectContaining({
+      idempotencyKey: `run_${run.id}`, connectionId: CONN, to: '+919800000001',
+      template: { name: 'payment_thanks', language: 'en', variables: { '1': 'Ravi' } },
+    }) })]);
+    expect(run).toMatchObject({
+      status: 'sent', external_id: 'fake_1', request_id: 'req_fake_1', external_status: 'queued', error_code: null, retryable: null, checks: 0,
+    });
+    const lead = run.next_check_at!.getTime() - run.sent_at!.getTime();
+    expect(lead).toBeGreaterThan(50_000);
+    expect(lead).toBeLessThan(70_000);
+  });
+
+  it('a 422 reason is final: the run failed with it, the code and the request id kept, never sent again', async () => {
+    await world([rule({ action: { kind: 'whatsapp_template', connection_id: CONN, template_name: 'not_there', language: 'en', variables: {} } })]);
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ failed: 1 });
+    expect(await only()).toMatchObject({
+      status: 'failed', reason: 'template_not_found', error_code: 'validation_failed', retryable: false,
+      detail: 'MagickVoice has no approved template of this name and language on the account',
+    });
+    await dueAgain();
+    expect(await worker(f).tick()).toMatchObject({ claimed: 0 });
+    expect(sends(f)).toHaveLength(1);
+  });
+
+  it('a 5xx is tried again under the same key, then sent once', async () => {
+    await world();
+    const f = fake();
+    f.failNext(fakeTransportError('service_unavailable'), 'sendMessage');
+    expect(await worker(f).tick()).toMatchObject({ retried: 1 });
+    expect(await only()).toMatchObject({ status: 'pending', reason: 'service_unavailable', error_code: 'service_unavailable', retryable: true, request_id: 'req_fake' });
+    await dueAgain();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    const run = await only();
+    expect(new Set(sends(f).map((c) => c.request!.idempotencyKey))).toEqual(new Set([`run_${run.id}`]));
+    expect(sends(f)).toHaveLength(2);
+    expect(f.messages()).toHaveLength(1);
+  });
+
+  it('a 402 is tried again under the same key and sends after the top-up (MagickVoice did not store it, MV76)', async () => {
+    await world();
+    const f = fake();
+    f.setOutOfCredits(KEY);
+    expect(await worker(f).tick()).toMatchObject({ retried: 1 });
+    expect(await only()).toMatchObject({ status: 'pending', reason: 'insufficient_credits', retryable: true });
+    f.setOutOfCredits(KEY, false);
+    await dueAgain();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    expect(await only()).toMatchObject({ status: 'sent', external_id: 'fake_1', reason: null, error_code: null });
+  });
+
+  it('a 402 to the last try: failed insufficient_credits', async () => {
+    await world();
+    const f = fake();
+    f.setOutOfCredits(KEY);
+    for (let i = 1; i <= ACTION_RUN_MAX_TRIES; i++) {
+      await dueAgain();
+      await worker(f).tick();
+    }
+    expect(await only()).toMatchObject({ status: 'failed', reason: 'insufficient_credits', tries: ACTION_RUN_MAX_TRIES });
+  });
+
+  it('a run re-claimed after its accepted send lost its write is replayed under its key: one message (MV32)', async () => {
+    await world();
+    const f = fake();
+    const run0 = (await q('SELECT id::text FROM agency_action_runs')).rows[0].id as string;
+    // MagickVoice accepted the first send, the worker died before markSent: the lease lapses.
+    await f.sendMessage(KEY, { idempotencyKey: `run_${run0}`, connectionId: CONN, to: '+919800000001', template: { name: 'payment_thanks', language: 'en', variables: { '1': 'Ravi' } } });
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    expect(await only()).toMatchObject({ status: 'sent', external_id: 'fake_1' });
+    expect(f.messages()).toHaveLength(1);
+  });
+
+  it('a run_automation run is skipped automations_not_available, nothing sent (MV75)', async () => {
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ skipped: 1 });
+    expect(await only()).toMatchObject({ status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet' });
+    expect(f.calls).toEqual([]);
+  });
+});
+
+describe('the status check (MV70–MV74)', () => {
+  async function sent(f: Fake) {
+    await world();
+    await worker(f).tick();
+    return only();
+  }
+
+  it('moves a run sent → delivered → read, each when due, then stops following it', async () => {
+    const f = fake();
+    const run = await sent(f);
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, unchanged: 1 });
+    f.moveMessage(run.external_id!, 'delivered');
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ moved: 1 });
+    expect(await only()).toMatchObject({ status: 'delivered', external_status: 'delivered', delivered_at: expect.any(Date), checks: 2 });
+    f.moveMessage(run.external_id!, 'read');
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ moved: 1 });
+    expect(await only()).toMatchObject({ status: 'read', read_at: expect.any(Date), next_check_at: null });
+    await q(`UPDATE agency_action_runs SET next_check_at = NULL`);
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+  });
+
+  it('a delivery failure is the run\'s failed with its reason, finished', async () => {
+    const f = fake();
+    const run = await sent(f);
+    f.moveMessage(run.external_id!, 'failed', { code: 'recipient_unavailable', message: 'MagickVoice words' });
+    await checkDue();
+    await statusCheck(f).tick();
+    const after = await only();
+    expect(after).toMatchObject({ status: 'failed', reason: 'message_recipient_unavailable', next_check_at: null });
+    expect(after.detail).not.toContain('MagickVoice words');
+    expect(after.finished_at!.getTime()).toBeGreaterThanOrEqual(run.finished_at!.getTime());
+  });
+
+  it('never backwards, in SQL too: a stale write that would move a delivered run back is refused', async () => {
+    const f = fake();
+    const run = await sent(f);
+    await q(`UPDATE agency_action_runs SET status = 'delivered', next_check_at = now() - interval '1 second'`);
+    const [claimed] = await actionRunRepository.claimStatusChecks(10, 10, 120_000);
+    const back = { status: 'sent' as const, externalStatus: 'sent', reason: null, detail: null, deliveredAt: null, readAt: null, nextCheckAt: new Date(Date.now() + 60_000), requestId: null };
+    expect(await actionRunRepository.recordStatusCheck(claimed!.id, claimed!.checks, back)).toBe(false);
+    expect(await actionRunRepository.recordStatusCheck(claimed!.id, claimed!.checks, { ...back, status: 'failed' })).toBe(false);
+    expect((await only()).status).toBe('delivered');
+    // The fake says sent (older than the run): the check keeps delivered and looks again.
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ unchanged: 1 });
+    expect(await only()).toMatchObject({ status: 'delivered', external_id: run.external_id });
+  });
+
+  it('the fence: a write under an older claim\'s checks is refused', async () => {
+    const f = fake();
+    await sent(f);
+    await checkDue();
+    const [first] = await actionRunRepository.claimStatusChecks(10, 10, 0);
+    await checkDue();
+    const [second] = await actionRunRepository.claimStatusChecks(10, 10, 120_000);
+    expect(second!.checks).toBe(first!.checks + 1);
+    const move = { status: 'read' as const, externalStatus: 'read', reason: null, detail: null, deliveredAt: null, readAt: new Date(), nextCheckAt: null, requestId: null };
+    expect(await actionRunRepository.recordStatusCheck(first!.id, first!.checks, move)).toBe(false);
+    expect(await actionRunRepository.recordStatusCheck(second!.id, second!.checks, move)).toBe(true);
+  });
+
+  it('the ceiling: 48 hours after the send it stops, leaving the run sent with a note; nothing asked', async () => {
+    const f = fake();
+    const run = await sent(f);
+    await checkDue();
+    const later = run.sent_at!.getTime() + STATUS_CHECK_CEILING_MS + 1_000;
+    expect(await statusCheck(f, { now: () => later }).tick()).toMatchObject({ stopped: 1 });
+    expect(await only()).toMatchObject({ status: 'sent', reason: 'delivery_status_unchecked', next_check_at: null,
+      detail: 'Stopped checking delivery 48 hours after it was sent' });
+    expect(f.calls.filter((c) => c.method === 'retrieveMessage')).toEqual([]);
+  });
+
+  it('at most its per-account bound per pass: one busy account never takes another\'s turn', async () => {
+    const f = fake();
+    const busy = { tenant_id: randomUUID(), account_id: randomUUID() };
+    for (let i = 0; i < 4; i++) await world([rule({ id: `r${i}` })], busy);
+    const quiet = await world([rule({ id: 'q' })]);
+    await worker(f).tick();
+    // The busy account's runs are oldest due: without the bound they would fill the batch.
+    expect((await q(`SELECT count(*)::int AS n FROM agency_action_runs WHERE status = 'sent'`)).rows[0].n).toBe(5);
+    await q(`UPDATE agency_action_runs SET next_check_at = now() - interval '1 hour' WHERE tenant_id = $1`, [busy.tenant_id]);
+    await q(`UPDATE agency_action_runs SET next_check_at = now() - interval '1 minute' WHERE tenant_id = $1`, [quiet.tenant_id]);
+    const claimed = await actionRunRepository.claimStatusChecks(3, 2, 120_000);
+    expect(claimed.filter((c) => c.tenant_id === busy.tenant_id)).toHaveLength(2);
+    expect(claimed.filter((c) => c.tenant_id === quiet.tenant_id)).toHaveLength(1);
+  });
+});

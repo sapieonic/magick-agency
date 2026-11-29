@@ -2170,6 +2170,21 @@ table). **Down** drops both. **Tests**: `test/integration/db/action-run-safety-i
 (both definitions, the plans that read them, the lock timeout, down then up), the server's
 `test/integration/agency/action-run-safety.test.ts` and the down → up inventory suite.
 
+### 0083 — `migrations/0083_action_run_sends.sql`
+
+What a run's send and its status checks keep (`docs/integrations.md` §8, MV69–MV74), on
+`agency_action_runs`: the last try's answer (`request_id`, `error_code` the transport's code beside
+`reason`, `retryable`), MagickVoice's word for the message (`external_status`, CHECKed to v1's five:
+`queued`, `sent`, `delivered`, `read`, `failed`), `delivered_at`, `read_at`, and the status check's
+schedule (`next_check_at`, NULL when not followed; `checks SMALLINT NOT NULL DEFAULT 0`, 0–1000, the
+check's fence). `ck_agency_action_runs_next_check`: only a `sent` or `delivered` run with an
+`external_id` is followed. **`idx_agency_action_runs_check_due`** `(next_check_at, id) WHERE
+next_check_at IS NOT NULL AND status IN ('sent', 'delivered')`: the check's due read. Catalogue-only
+column adds under `SET LOCAL lock_timeout = '10s'`; the index `IF NOT EXISTS` and empty when built.
+**Down** drops the index and the columns. **Tests**: `test/integration/db/action-run-sends-migration.test.ts`
+(the columns, every CHECK both ways, the index and the due read's plan, the lock timeout, down then
+up), the server's `test/integration/agency/action-run-sends.test.ts` and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

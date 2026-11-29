@@ -3,9 +3,13 @@
  * the server that sends a request to MagickVoice's public v1 API; everything else reaches it
  * through the `IntegrationTransport` port (`integration-transport.ts`).
  *
- * Phase 1: `me(key)` is `GET {baseUrl}/integrations/v1/me` over the global `fetch`, with the key
+ * Every operation of the port (`me`, `listConnections`, `getConnection`, `listTemplates`,
+ * `getTemplate`, `sendMessage`, `retrieveMessage`: `{baseUrl}/integrations/v1/…`, the v1 API's
+ * paths) goes through one request routine ({@link request}) over the global `fetch`, with the key
  * as a bearer token, one try, no retries (the caller decides), aborted after `timeoutMs` (the
- * body read included), the body read as a stream and cut at {@link MAX_BODY_BYTES}. Every failure
+ * body read included), the body read as a stream and cut at {@link MAX_BODY_BYTES}. `sendMessage`
+ * sends the caller's `Idempotency-Key` (the run's `run_<id>`, MV32) and reads
+ * `Idempotent-Replayed: true` as a replay. Every failure
  * is an `IntegrationTransportError` with a code from the port's closed list, raised as
  * `@magickvoice/sdk` raises it, rule by rule (`docs/integrations.md` MV16; pinned by this file's
  * unit test):
@@ -22,7 +26,10 @@
  *    is 429 or 5xx. (The SDK keeps the raw code on its `APIError` and classes it by status; the
  *    port's closed list has no room for a raw code, so the swap maps that case to
  *    `unexpected_response` with the same `retryable`. The one deliberate difference.)
- *  - a body that is not an envelope, a 200 that is not a `/me` body, or a body over the cap:
+ *  - a `422 validation_failed` envelope's `details.reason`, when it is one of the closed list
+ *    (`MAGICKVOICE_VALIDATION_REASONS`, MV68), is the error's `validationReason`, and its
+ *    `details.variables` (template keys, never values) its `variables`;
+ *  - a body that is not an envelope, a 2xx that is not the operation's body, or a body over the cap:
  *    `unexpected_response`, retryable iff the status is 429 or 5xx (a 2xx never);
  *  - a redirect (any 3xx; redirects are never followed): `unexpected_response`, not retryable;
  *  - no response (DNS, refused, reset): `connection_error`, retryable;
@@ -33,11 +40,13 @@
  * ({@link parseRetryAfter}): delta seconds (decimals accepted) or a strict HTTP date; anything
  * else is null.
  *
- * `send` is not built in phase 1: it throws `invalid_request` (not retryable), and phase 1 sends
- * only through the fake (`fake-integration-transport.ts`).
+ * The request id of a success is its `X-Request-Id` header. A success body is read by the
+ * operation's schema, open as the spec's responses are (unknown fields ignored, never refused).
  *
- * Phase 2 swaps in `@magickvoice/sdk` by changing only this file: the SDK's error classes carry
- * the same codes, so `createMagickVoiceFetchTransport` keeps its signature and no caller changes.
+ * `@magickvoice/sdk` 0.2 has the same surface; it is not yet published (no npm org or token), so
+ * this file mirrors it, and the swap stays a one-file follow-up (§9): the SDK's error classes carry
+ * the same codes and `details`, so `createMagickVoiceFetchTransport` keeps its signature and no
+ * caller changes.
  * The client is built with `maxRetries: 0`: the automation worker owns retries (MV37), and a
  * `Retry-After` from MagickVoice is the whole window to wait, not a hint to retry inside one call.
  *
@@ -48,12 +57,19 @@ import { z } from 'zod';
 import {
   MAGICKVOICE_API_ERROR_CODES,
   MAGICKVOICE_ERROR_TABLE,
+  MAGICKVOICE_VALIDATION_REASONS,
   IntegrationTransportError,
+  type IntegrationConnection,
   type IntegrationIdentity,
-  type IntegrationSendRequest,
-  type IntegrationSendResult,
+  type IntegrationMessage,
+  type IntegrationPage,
+  type IntegrationResponse,
+  type IntegrationSendMessageRequest,
+  type IntegrationSendMessageResult,
+  type IntegrationTemplate,
   type IntegrationTransport,
   type MagickVoiceApiErrorCode,
+  type MagickVoiceValidationReason,
 } from './integration-transport.js';
 
 export interface MagickVoiceFetchTransportOptions {
@@ -65,7 +81,10 @@ export interface MagickVoiceFetchTransportOptions {
   fetch?: typeof fetch;
 }
 
-/** The most of a response body the adapter reads: a `/me` body is well under 4 KiB. */
+/**
+ * The most of a response body the adapter reads: a `/me` body is well under 4 KiB, a message under
+ * 2 KiB; a list page is asked for at a size that fits (the routes' `limit`).
+ */
 export const MAX_BODY_BYTES = 64 * 1024;
 
 const API_CODES = new Set<string>(MAGICKVOICE_API_ERROR_CODES);
@@ -89,6 +108,40 @@ const meSchema = z.object({
   tenant: z.object({ id, name }),
   capabilities: z.record(z.string().max(128), z.boolean()).refine((c) => Object.keys(c).length <= 200, 'too many capabilities'),
 });
+
+const iso = z.string().max(64);
+const isoOrNull = iso.nullable();
+const text = (max: number) => z.string().max(max);
+const textOrNull = (max: number) => z.string().max(max).nullable();
+
+/** `Connection` (open: unknown fields are dropped, never refused). */
+const connectionSchema = z.object({
+  id, channel: text(64), name: text(MAX_NAME_LENGTH), status: text(32), phone_number: textOrNull(64),
+  created_at: iso, updated_at: iso,
+});
+const parameterSchema = z.object({
+  component: text(32), type: text(32), position: z.number().int().nullable(), name: textOrNull(512),
+  example: textOrNull(2048), variable: textOrNull(256), button_index: z.number().int().nullable(), button_sub_type: textOrNull(64),
+});
+/** `Template`. */
+const templateSchema = z.object({
+  id, channel: text(64), name: text(512), language: text(16), category: textOrNull(64), status: text(32),
+  header_format: textOrNull(32), requires_media_header: z.boolean(), parameters: z.array(parameterSchema).max(100),
+  created_at: iso, updated_at: iso,
+});
+/** `Message`. */
+const messageSchema = z.object({
+  id, connection_id: text(128), channel: text(64), to: text(32), type: text(32),
+  template: z.object({ name: text(512), language: text(16) }).nullable(),
+  status: text(32),
+  failure: z.object({ code: text(64), message: text(2048) }).nullable(),
+  created_at: iso, updated_at: iso, sent_at: isoOrNull, delivered_at: isoOrNull, read_at: isoOrNull, failed_at: isoOrNull,
+});
+const pageOf = <T extends z.ZodTypeAny>(item: T) => z.object({ data: z.array(item).max(100), next_cursor: z.string().max(2048).nullable() });
+
+const VALIDATION_REASONS = new Set<string>(MAGICKVOICE_VALIDATION_REASONS);
+/** A template key as `details.variables` names one: kept only in this shape, at most 20 (never a value). */
+const VARIABLE_KEY = /^[A-Za-z0-9_.]{1,64}$/;
 
 const statusRetryable = (status: number): boolean => status >= 500 || status === 429;
 
@@ -165,15 +218,26 @@ interface ParsedEnvelope {
   code: string;
   message: string;
   request_id: string | null;
+  details: Record<string, unknown> | null;
 }
 
-/** The v1 error envelope, as the SDK reads it (its `parseEnvelope`), or null. */
+/** The v1 error envelope, as the SDK reads it (its `parseEnvelope`, `details` kept when an object), or null. */
 function parseEnvelope(text: string): ParsedEnvelope | null {
   const parsed = parseJson(text);
   if (!isObject(parsed) || !isObject(parsed.error)) return null;
-  const { code, message, request_id } = parsed.error;
+  const { code, message, request_id, details } = parsed.error;
   if (typeof code !== 'string' || code === '' || typeof message !== 'string') return null;
-  return { code, message, request_id: typeof request_id === 'string' ? request_id : null };
+  return { code, message, request_id: typeof request_id === 'string' ? request_id : null, details: isObject(details) ? details : null };
+}
+
+/** A `422 validation_failed`'s `details.reason` (MV68) when it is one of the closed list, and the keys it names. */
+function validationDetails(code: string, details: Record<string, unknown> | null): { validationReason: MagickVoiceValidationReason | null; variables: string[] | null } {
+  if (code !== 'validation_failed' || details === null) return { validationReason: null, variables: null };
+  const reason = typeof details.reason === 'string' && VALIDATION_REASONS.has(details.reason) ? details.reason as MagickVoiceValidationReason : null;
+  const variables = Array.isArray(details.variables)
+    ? details.variables.filter((v): v is string => typeof v === 'string' && VARIABLE_KEY.test(v)).slice(0, 20)
+    : null;
+  return { validationReason: reason, variables: variables && variables.length > 0 ? variables : null };
 }
 
 class BodyTooLarge extends Error {}
@@ -237,14 +301,47 @@ function errorFromResponse(status: number, text: string, headers: Headers, apiKe
     // As the SDK marks the code (MV16): the contract's MAGICKVOICE_ERROR_TABLE.
     retryable: MAGICKVOICE_ERROR_TABLE[code].retryable,
     retryAfterSeconds,
+    ...validationDetails(code, envelope.details),
   });
+}
+
+/** One call: the method, the path under `/integrations/v1`, the query, a JSON body and an idempotency key. */
+interface Call {
+  method: 'GET' | 'POST';
+  path: string;
+  query?: Record<string, string | number | undefined>;
+  body?: unknown;
+  idempotencyKey?: string;
+  /** What the operation's 2xx body is, for the error's words. */
+  what: string;
+}
+
+/** A 2xx answer: its parsed body (the operation's schema), its request id and whether it was a replay. */
+interface Answer<T> {
+  data: T;
+  requestId: string | null;
+  replayed: boolean;
 }
 
 export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTransportOptions): IntegrationTransport {
   const baseUrl = options.baseUrl.replace(/\/+$/, '');
   const doFetch = options.fetch ?? fetch;
 
-  async function me(apiKey: string): Promise<IntegrationIdentity> {
+  function urlOf(call: Call): string {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(call.query ?? {})) {
+      if (value !== undefined && value !== '') params.set(name, String(value));
+    }
+    const qs = params.toString();
+    return `${baseUrl}/integrations/v1${call.path}${qs ? `?${qs}` : ''}`;
+  }
+
+  /**
+   * One try of `call` (module note): the key as a bearer token, no redirect followed, the whole
+   * call (the body read included) bounded by `timeoutMs`, the body cut at {@link MAX_BODY_BYTES};
+   * a non-2xx is the SDK's error, a 2xx the operation's body or `unexpected_response`.
+   */
+  async function request<T>(apiKey: string, call: Call, schema: z.ZodType<T>): Promise<Answer<T>> {
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -253,11 +350,15 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
     }, options.timeoutMs);
     let response: Response | null = null;
     try {
-      let text: string;
+      let raw: string;
       try {
-        response = await doFetch(`${baseUrl}/integrations/v1/me`, {
-          method: 'GET',
-          headers: { authorization: `Bearer ${apiKey}`, accept: 'application/json' },
+        const headers: Record<string, string> = { authorization: `Bearer ${apiKey}`, accept: 'application/json' };
+        if (call.body !== undefined) headers['content-type'] = 'application/json';
+        if (call.idempotencyKey !== undefined) headers['idempotency-key'] = call.idempotencyKey;
+        response = await doFetch(urlOf(call), {
+          method: call.method,
+          headers,
+          ...(call.body !== undefined ? { body: JSON.stringify(call.body) } : {}),
           signal: controller.signal,
           // Never followed: the key must not be sent on to another host.
           redirect: 'manual',
@@ -266,7 +367,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
           await response.body?.cancel().catch(() => {});
           throw unexpected(response.status, response.headers.get('x-request-id'), 'a redirect', false, null);
         }
-        text = await readCapped(response);
+        raw = await readCapped(response);
       } catch (err) {
         if (err instanceof IntegrationTransportError) throw err;
         if (err instanceof BodyTooLarge && response) {
@@ -284,22 +385,54 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
         }
         throw new IntegrationTransportError({ code: 'connection_error', message: 'Could not connect to MagickVoice', retryable: true });
       }
-      if (!response.ok) throw errorFromResponse(response.status, text, response.headers, apiKey);
-      const parsed = meSchema.safeParse(parseJson(text));
-      if (!parsed.success) throw unexpected(response.status, response.headers.get('x-request-id'), 'a body that is not a /me body', false, null);
-      return parsed.data;
+      const requestId = response.headers.get('x-request-id');
+      if (!response.ok) throw errorFromResponse(response.status, raw, response.headers, apiKey);
+      const parsed = schema.safeParse(parseJson(raw));
+      if (!parsed.success) throw unexpected(response.status, requestId, `a body that is not ${call.what}`, false, null);
+      return { data: parsed.data, requestId, replayed: response.headers.get('idempotent-replayed')?.trim().toLowerCase() === 'true' };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  async function send(_apiKey: string, _request: IntegrationSendRequest): Promise<IntegrationSendResult> {
-    throw new IntegrationTransportError({
-      code: 'invalid_request',
-      message: 'Sending to MagickVoice is not built yet: phase 1 sends only through the fake transport',
-      retryable: false,
-    });
-  }
+  const one = <T>(answer: Answer<T>): IntegrationResponse<T> => ({ data: answer.data, requestId: answer.requestId });
+  const page = <T>(answer: Answer<{ data: T[]; next_cursor: string | null }>): IntegrationPage<T> =>
+    ({ data: answer.data.data, next_cursor: answer.data.next_cursor, requestId: answer.requestId });
+  /** An id in a path: one segment, whatever it holds. */
+  const seg = (value: string) => encodeURIComponent(value);
 
-  return { me, send };
+  return {
+    async me(apiKey) {
+      return (await request(apiKey, { method: 'GET', path: '/me', what: 'a /me body' }, meSchema)).data;
+    },
+    async listConnections(apiKey, query = {}) {
+      return page(await request(apiKey, {
+        method: 'GET', path: '/connections', what: 'a page of connections',
+        query: { channel: query.channel, cursor: query.cursor, limit: query.limit },
+      }, pageOf(connectionSchema))) as IntegrationPage<IntegrationConnection>;
+    },
+    async getConnection(apiKey, connectionId) {
+      return one(await request(apiKey, { method: 'GET', path: `/connections/${seg(connectionId)}`, what: 'a connection' }, connectionSchema));
+    },
+    async listTemplates(apiKey, query = {}) {
+      return page(await request(apiKey, {
+        method: 'GET', path: '/templates', what: 'a page of templates',
+        query: { language: query.language, status: query.status, cursor: query.cursor, limit: query.limit },
+      }, pageOf(templateSchema))) as IntegrationPage<IntegrationTemplate>;
+    },
+    async getTemplate(apiKey, templateId) {
+      return one(await request(apiKey, { method: 'GET', path: `/templates/${seg(templateId)}`, what: 'a template' }, templateSchema));
+    },
+    async sendMessage(apiKey, req: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult> {
+      const variables = Object.keys(req.template.variables).length > 0 ? { variables: req.template.variables } : {};
+      const answer = await request(apiKey, {
+        method: 'POST', path: '/messages', what: 'a message', idempotencyKey: req.idempotencyKey,
+        body: { connection_id: req.connectionId, to: req.to, template: { name: req.template.name, language: req.template.language, ...variables } },
+      }, messageSchema);
+      return { data: answer.data as IntegrationMessage, requestId: answer.requestId, replayed: answer.replayed };
+    },
+    async retrieveMessage(apiKey, messageId) {
+      return one(await request(apiKey, { method: 'GET', path: `/messages/${seg(messageId)}`, what: 'a message' }, messageSchema)) as IntegrationResponse<IntegrationMessage>;
+    },
+  };
 }

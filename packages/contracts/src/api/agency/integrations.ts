@@ -95,6 +95,43 @@ export const MAGICKVOICE_ERROR_TABLE: Readonly<Record<MagickVoiceErrorCode, { st
   unexpected_response: { status: null, retryable: false },
 };
 
+/**
+ * Why MagickVoice refused a message as `422 validation_failed`: the envelope's `details.reason`
+ * on `POST /integrations/v1/messages`, a closed list (docs/integrations.md MV68). The transport
+ * reads it into the port's error (`validationReason`), and the automation worker makes it the run's
+ * reason, final. A reason this list does not hold reads as none (the run's reason is then
+ * `validation_failed`).
+ */
+export const MAGICKVOICE_VALIDATION_REASONS = [
+  'template_not_found',
+  'template_not_approved',
+  'missing_variables',
+  'unknown_variables',
+  'components_required',
+  'template_not_supported',
+  'text_not_supported',
+  'connection_inactive',
+  'rejected_by_provider',
+] as const;
+export type MagickVoiceValidationReason = (typeof MAGICKVOICE_VALIDATION_REASONS)[number];
+
+/** A message's status at MagickVoice, `queued → sent → delivered → read`, or `failed`. Only moves forward. */
+export const MAGICKVOICE_MESSAGE_STATUSES = ['queued', 'sent', 'delivered', 'read', 'failed'] as const;
+export type MagickVoiceMessageStatus = (typeof MAGICKVOICE_MESSAGE_STATUSES)[number];
+
+/** Why MagickVoice says a message failed (`Message.failure.code`), a closed list; another reads as `unknown`. */
+export const MAGICKVOICE_MESSAGE_FAILURE_CODES = [
+  'outside_service_window',
+  'recipient_unavailable',
+  'template_invalid',
+  'template_paused',
+  'rate_limited',
+  'connection_unavailable',
+  'provider_error',
+  'unknown',
+] as const;
+export type MagickVoiceMessageFailureCode = (typeof MAGICKVOICE_MESSAGE_FAILURE_CODES)[number];
+
 /** The scopes a MagickVoice integration key can carry. */
 export const MAGICKVOICE_SCOPES = [
   'messaging.send',

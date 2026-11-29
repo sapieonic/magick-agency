@@ -78,8 +78,26 @@ export function setIntegrationSealerForTests(s: CredentialSealer | null | undefi
   sealer = s;
 }
 
-export { FAKE_CAPABILITIES, FakeIntegrationTransport, fakeIdentity, fakeTransportError } from './fake-integration-transport.js';
+export {
+  FAKE_CAPABILITIES,
+  FakeIntegrationTransport,
+  fakeBodyParameter,
+  fakeConnection,
+  fakeIdentity,
+  fakeTemplate,
+  fakeTransportError,
+  fakeValidationError,
+} from './fake-integration-transport.js';
 export { IntegrationLinkService, MAGICKVOICE_PROVIDER, toWireLink } from './integration-link-service.js';
 export type { IntegrationActor, IntegrationRefusal, IntegrationResult, OpenedIntegrationKey } from './integration-link-service.js';
 export { IntegrationTransportError } from './integration-transport.js';
-export type { IntegrationIdentity, IntegrationSendRequest, IntegrationSendResult, IntegrationTransport } from './integration-transport.js';
+export type {
+  IntegrationConnection,
+  IntegrationIdentity,
+  IntegrationMessage,
+  IntegrationPage,
+  IntegrationSendMessageRequest,
+  IntegrationSendMessageResult,
+  IntegrationTemplate,
+  IntegrationTransport,
+} from './integration-transport.js';

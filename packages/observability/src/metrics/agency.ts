@@ -1453,7 +1453,9 @@ export type ActionRunActionLabel = 'whatsapp_template' | 'run_automation';
  */
 export type ActionRunFailureClass =
   | 'client_error' | 'rate_limited' | 'server_error' | 'conflict' | 'network' | 'timeout' | 'unexpected'
-  | 'not_linked' | 'link_failed' | 'key_unreadable' | 'tries_exhausted' | 'internal' | 'dnc_unavailable';
+  | 'not_linked' | 'link_failed' | 'key_unreadable' | 'tries_exhausted' | 'internal' | 'dnc_unavailable'
+  // MV76: a 402, tried again under the same key.
+  | 'insufficient_credits';
 /**
  * Why a run was dropped before a send: the account's automations switched off (MV39), or its
  * campaign stopped (MV48, MV55).
@@ -1464,7 +1466,18 @@ export type ActionRunSafetyStage = 'enqueue' | 'send';
 /** Why a safety check skipped a run (MV49–MV55): a closed list, the run's `reason`. */
 export type ActionRunSkipReason =
   | 'dnc_listed' | 'dnc_unavailable' | 'number_unverifiable' | 'outcome_suppressed' | 'contact_cap_reached'
-  | 'no_calling_window' | 'campaign_stopped' | 'call_not_found';
+  | 'no_calling_window' | 'campaign_stopped' | 'call_not_found'
+  // MV75: a `run_automation` run, never sent in phase 2.
+  | 'automations_not_available';
+/**
+ * What one status check did (MV70–MV74): `moved` (the run's status went forward), `unchanged`
+ * (asked, no move), `held` (not asked: the automations off, a link or key that cannot be used now),
+ * `error` (MagickVoice did not answer usefully; asked again later), `stopped` (the checks ended:
+ * the ceiling, a message MagickVoice no longer has, or no live link).
+ */
+export type ActionRunStatusCheckResult = 'moved' | 'unchanged' | 'held' | 'error' | 'stopped';
+/** The status a check moved a run to. */
+export type ActionRunStatusMoveLabel = 'delivered' | 'read' | 'failed';
 /** Why a safety check held a run for later without counting a try (MV52, MV54). */
 export type ActionRunDeferReason = 'outside_calling_hours' | 'pace_limited';
 /** The outcome-save site whose enqueue failed and was rolled back to its savepoint (MV47). */
@@ -1556,4 +1569,22 @@ export function trackActionRunDeferred(stage: ActionRunSafetyStage, reason: Acti
 /** One outcome save whose enqueue failed (the outcome kept). */
 export function trackActionRunHookFailure(site: ActionRunHookSite): void {
   agencyActionRunHookFailuresTotal.inc({ site });
+}
+
+export const agencyActionRunStatusChecksTotal = counter<'result'>(meter, 'agency_action_run_status_checks_total', {
+  description: 'Status checks of automation messages MagickVoice accepted, by result (moved, unchanged, held, error, stopped)',
+});
+
+export const agencyActionRunsStatusMovedTotal = counter<'status'>(meter, 'agency_action_runs_status_moved_total', {
+  description: 'Automation runs a status check moved forward, by the status reached (delivered, read, failed)',
+});
+
+/** One status check made (or held). */
+export function trackActionRunStatusCheck(result: ActionRunStatusCheckResult): void {
+  agencyActionRunStatusChecksTotal.inc({ result });
+}
+
+/** One run moved forward by a status check. */
+export function trackActionRunStatusMoved(status: ActionRunStatusMoveLabel): void {
+  agencyActionRunsStatusMovedTotal.inc({ status });
 }

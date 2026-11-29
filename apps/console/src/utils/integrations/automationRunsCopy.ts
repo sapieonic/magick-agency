@@ -121,6 +121,28 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   connection_error: 'MagickVoice could not be reached.',
   timeout: 'MagickVoice took too long to answer.',
   unexpected_response: 'MagickVoice sent an answer we could not read.',
+  // Phase 2's send and its delivery checks (MV68–MV76).
+  automations_not_available: 'Starting a MagickVoice automation is not available yet, so nothing was sent.',
+  delivery_status_unchecked: 'Sent. Delivery was not checked after 48 hours.',
+  // MagickVoice refused the message (its 422 reasons).
+  template_not_found: 'MagickVoice has no approved template of this name and language.',
+  template_not_approved: 'The template is not approved on WhatsApp yet.',
+  missing_variables: 'The template needs values the rule does not give.',
+  unknown_variables: 'The rule gives values the template does not take.',
+  components_required: 'The template needs an image, video, document or location, which rules cannot send.',
+  template_not_supported: 'This WhatsApp number does not send templates.',
+  text_not_supported: 'This WhatsApp number sends templates only.',
+  connection_inactive: 'The WhatsApp number the rule sends from is not active.',
+  rejected_by_provider: 'WhatsApp refused the message.',
+  // MagickVoice accepted the message, then WhatsApp could not deliver it.
+  message_outside_service_window: 'WhatsApp would not deliver it: the customer has not messaged this number recently enough.',
+  message_recipient_unavailable: 'WhatsApp could not deliver it to this number.',
+  message_template_invalid: 'WhatsApp did not accept the template with these values.',
+  message_template_paused: 'WhatsApp has paused this template.',
+  message_rate_limited: 'WhatsApp refused it for sending too fast.',
+  message_connection_unavailable: 'The WhatsApp number it was sent from was not available.',
+  message_provider_error: 'WhatsApp could not send it.',
+  message_unknown: 'MagickVoice said the message failed.',
 };
 
 /** For a reason this build has no words for (a newer server's). */
@@ -140,8 +162,11 @@ const UNSENT: ReadonlySet<AgencyActionRunStatus> = new Set(['failed', 'skipped',
  * None for a run that went, or one with no reason.
  */
 export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at'>): string | null {
-  if (!run.reason || !(RETRYING.has(run.status) || UNSENT.has(run.status))) return null;
+  if (!run.reason) return null;
   const words = Object.hasOwn(REASON_WORDS, run.reason) ? REASON_WORDS[run.reason] : undefined;
+  // A sent run says one thing only: that its delivery checks stopped (MV73).
+  if (run.status === 'sent') return run.reason === 'delivery_status_unchecked' ? (words ?? null) : null;
+  if (!(RETRYING.has(run.status) || UNSENT.has(run.status))) return null;
   if (RETRYING.has(run.status)) {
     const next = run.tries > 0 ? ` It will be tried again at ${formatCheckedAt(run.next_attempt_at)}.` : ' It will be tried again.';
     return words ? `${words}${next}` : (run.tries > 0 ? `Something went wrong.${next}` : AUTOMATION_RUN_UNKNOWN_RETRYING);
