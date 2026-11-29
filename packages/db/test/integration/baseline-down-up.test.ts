@@ -121,6 +121,7 @@ const ALL_MIGRATIONS = [
   '0079_campaign_automation_rules',
   '0080_agency_action_runs',
   '0081_agency_action_runs_attempt_index',
+  '0082_action_run_safety_indexes',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

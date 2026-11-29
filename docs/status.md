@@ -3015,10 +3015,32 @@ the hooks at the outcome-save sites and the campaign's transitions (§9). The te
 | Console | No rule editor (phase 2): the template editor hides the section and keeps it on a save, its summary and the note's words |
 
 The worker is wired (the configured transport, the link's key, the `agency_automations_enabled`
-flag per tenant and account) and starts with the agency area. Not built: the save-site hooks, a rule editor (until then an outcome-list edit a rule blocks is refused, naming the rule, MV29), a
+flag per tenant and account) and starts with the agency area. Not built: the save-site hooks (built 2026-11-29, below), a rule editor (until then an outcome-list edit a rule blocks is refused, naming the rule, MV29), a
 read of the run log, other call types, the delivery events
 (phase 3). Not verified: a send through the real MagickVoice API (phase 1 sends through the port's fake
 only; nothing enqueues a run until phase 2's hooks).
+
+### MagickVoice automations, phase 2 part 1: the hooks and the safety checks 2026-11-29 (MV42–MV55, [`integrations.md`](integrations.md) §9)
+
+Every campaign outcome-save site enqueues the call's runs on the outcome's own transaction, behind a
+savepoint, gated on `agency_automations_enabled` (failing open: the worker checks it again): the
+agent's outcome and a supervisor's on their behalf, an outcome saved with a DNC mark, the reaper's
+`no_disposition` close, and the settle of an unanswered call after its automatic outcome. Inbound and
+soft-phone calls have no hook yet (MV46). Stop cancels the campaign's waiting runs in the status
+change's transaction (MV48). Each run is judged at the enqueue and again just before its send: DNC
+(fails closed), a suppress outcome, quiet hours (deferred to the window's next opening, not a try),
+one template per number per account in 24 hours, 20 sends a minute per account (MV49–MV55). The test
+counts are in the PR.
+
+| Part | What |
+|---|---|
+| Data | 0082 the cap's and the pace's indexes on `agency_action_runs` |
+| Server | `outcome-hook.ts`, `gate.ts`, `action-run-safety.ts`, `action-run-send-safety.ts`; the hooks in the disposition and DNC routes, the reaper and the settle; Stop's cancel in `transitionStatus`; config `agency.automations.*` (`AGENCY_AUTOMATION_*`); metrics `agency_action_runs_skipped_total`, `…_deferred_total`, `agency_action_run_hook_failures_total`, `campaign_stopped` on the cancelled count |
+
+Not built: the SDK swap and a real send (next), the rule editor, a read of the run log, the campaign
+triggers (phase 3), other call types. Not verified: a send through the real MagickVoice API. Known
+gap (MV45): an unanswered call's `ended` row commits before its stamp and runs, so a process that dies
+in between sends nothing for that call.
 
 ## Not built
 

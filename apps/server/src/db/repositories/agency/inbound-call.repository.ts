@@ -1268,6 +1268,7 @@ export class AgencyInboundCallRepository {
 }
 
 /** What closing an owed outcome writes (the lapse sweep, a supervisor's close): `no_disposition`, by nobody, settled. */
+// No automation hook on this close: inbound calls are not a campaign call type yet (docs/integrations.md MV46).
 const LAPSE_SET_SQL = `settled_at = now(),
               disposition_code = '${AUTO_DISPOSITION_CODE}',
               disposition_source = CASE WHEN c.matched_campaign_id IS NULL THEN 'route' ELSE 'campaign' END,

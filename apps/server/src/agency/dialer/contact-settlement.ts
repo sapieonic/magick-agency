@@ -11,6 +11,10 @@ import type { AgencyAttemptOutcome } from '@magick-agency/contracts/agency';
 import { countOurFaultRetirement } from '../pacing/pacing-history.js';
 import { agencyAttemptRepository, agencyContactRepository } from '../../db/repositories/agency.repository.js';
 import { resolveAutoDisposition } from '../auto-disposition.js';
+import { isAutoDispositionOutcome } from '@magick-agency/domain/auto-disposition';
+import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
+import { campaignHasRules, enqueueOutcomeRuns, readAutomationGate } from '../integrations/outcome-hook.js';
 import type { DialCommand } from '../dial-dispatcher.js';
 import {
   OUR_FAULT_RETIRED_STATE,
@@ -115,6 +119,8 @@ export async function settleContact(
    */
   const ourFaultBeforeBridge = (outcome === 'agent_disconnected' || outcome === 'canceled')
     && bridgedAt === null;
+  // The automation hook is on the customer's own unanswered branch only (the stamp's, below): a
+  // redial's own end, the our-fault branch and an outcome-unknown hold fire nothing (MV45, MV46).
   if (cmd.redial && needsDisposition) {
     // A wrap-up redial: the customer stays held for the outcome owed on the
     // conversation, whatever this dial's own outcome. Neither ledger is charged: the
@@ -222,8 +228,12 @@ export async function settleContact(
     // Charge the budget and decide on what Postgres returns. The policy is
     // defined on attempts INCLUDING this one, and passing the pre-bump count would
     // grant every contact one dial more than the operator configured.
+    //
+    // The automation hook (docs/integrations.md MV45) rides the stamp: the automatic outcome and the
+    // call's `call.unanswered` runs are one transaction, written after the stamp so a rule's
+    // `disposition_code` fact reads it.
     const [, attemptsUsed] = await Promise.all([
-      stampAutoDisposition(cmd, outcome),
+      stampAutoDispositionAndEnqueue(cmd, outcome),
       agencyContactRepository.chargeAttempt(cmd.contactId, outcome),
     ]);
     const decision = resolveRetryDecision(
@@ -279,20 +289,60 @@ export async function settleContact(
 
 /**
  * Stamp the campaign's automatic outcome for `outcome` on the attempt, when the campaign
- * maps one (`resolveAutoDisposition`). A label only: it touches neither the contact nor
+ * maps one (`resolveAutoDisposition`), and enqueue the call's automation runs with it
+ * (docs/integrations.md MV45). A label only: it touches neither the contact nor
  * `disposition_code`. Never throws.
+ *
+ * ── The automation hook (MV45) ───────────────────────────────────────────────────
+ * Only when the campaign the dial was placed with has rules (`cmd.campaign`, the pacing leader's
+ * copy, refreshed on every settings save): an unanswered call of a campaign with none costs no flag
+ * read and no transaction, on the dialer's hottest settle path. Then the flag (failing open, MV47),
+ * and one transaction for the stamp and the runs, the runs behind a savepoint. The attempt's
+ * `ended` row was written before this by the dialer's lifecycle (`recordEndedAttempt`), before the
+ * routing that decides whether the call is the customer's own unanswered outcome is known, so it is
+ * not in this transaction: a process that dies between the two loses the stamp and the runs alike
+ * (as it loses the contact's settlement, which the stranded-contact sweep repairs). Accepted: the
+ * failure is towards not messaging, never towards a second message. A transaction that fails is
+ * logged and the stamp written alone, as before the hook.
  */
-async function stampAutoDisposition(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<void> {
+async function stampAutoDispositionAndEnqueue(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<void> {
   const code = resolveAutoDisposition(cmd.campaign, outcome);
+  if (campaignHasRules(cmd.campaign) && isAutoDispositionOutcome(outcome)) {
+    const gate = await readAutomationGate(cmd.tenantId, cmd.accountId);
+    if (gate) {
+      try {
+        const stamped = await withTransaction(async (client) => {
+          const landed = code === null
+            ? false
+            : await agencyAttemptRepository.stampAutoDisposition(cmd.attemptId, outcome, code, { client });
+          await enqueueOutcomeRuns(client, cmd.attemptId, true, 'unanswered');
+          return landed;
+        }, { pool: getPool() });
+        if (code !== null) logStamp(cmd, outcome, code, stamped);
+        return;
+      } catch (err) {
+        log.error({ err, attemptId: cmd.attemptId, outcome }, 'Could not stamp the automatic outcome with its automation runs — stamping it alone');
+      }
+    }
+  }
   if (code === null) return;
+  await stampAutoDisposition(cmd, outcome, code);
+}
+
+function logStamp(cmd: DialCommand, outcome: AgencyAttemptOutcome, code: string, stamped: boolean): void {
+  log.info(
+    { contactId: cmd.contactId, attemptId: cmd.attemptId, outcome, autoDispositionCode: code, stamped },
+    stamped
+      ? 'Automatic outcome filed on the unanswered attempt'
+      : 'Automatic outcome not filed — the attempt already has one, or is not this ended outcome',
+  );
+}
+
+/** The stamp alone (no automation runs). Never throws. */
+async function stampAutoDisposition(cmd: DialCommand, outcome: AgencyAttemptOutcome, code: string): Promise<void> {
   try {
     const stamped = await agencyAttemptRepository.stampAutoDisposition(cmd.attemptId, outcome, code);
-    log.info(
-      { contactId: cmd.contactId, attemptId: cmd.attemptId, outcome, autoDispositionCode: code, stamped },
-      stamped
-        ? 'Automatic outcome filed on the unanswered attempt'
-        : 'Automatic outcome not filed — the attempt already has one, or is not this ended outcome',
-    );
+    logStamp(cmd, outcome, code, stamped);
   } catch (err) {
     log.error(
       { err, contactId: cmd.contactId, attemptId: cmd.attemptId, outcome, autoDispositionCode: code },

@@ -82,6 +82,15 @@ const paramsOf = (): unknown[] => (pool.query.mock.calls[0]?.[1] ?? []) as unkno
 beforeEach(() => {
   pool.query.mockReset();
   pool.query.mockResolvedValue({ rows: [] });
+  // A move to `stopping` or `stopped` runs the same statement on a transaction's client, with the
+  // cancel of the campaign's waiting automation runs after it (docs/integrations.md MV48): the
+  // client hands the statements to `pool.query`, so `sqlOf()` still reads the status change.
+  pool.connect.mockReset();
+  pool.connect.mockResolvedValue({
+    query: async (sql: string, params?: unknown[]) =>
+      (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql) ? { rows: [] } : pool.query(sql, params)),
+    release: vi.fn(),
+  });
 });
 
 // ─── the statement ──────────────────────────────────────────────────────────

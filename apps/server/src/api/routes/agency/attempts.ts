@@ -22,6 +22,8 @@ import {
   overrideGrantOf,
 } from '../../../agency/contact-overrides.js';
 import { markDnc } from '../../../agency/dnc-mark.js';
+import { campaignHasRules, enqueueOutcomeRuns, readAutomationGate } from '../../../agency/integrations/outcome-hook.js';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { ownerModeOf } from '../../../agency/pacing/agent-queue.js';
 import type { AgencyRuntime } from '../../../agency/runtime.js';
 import type {
@@ -185,6 +187,16 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
     const dncPhone = resolved.entry.suppress === true && attempt.disposition_code === null
       ? (contactRow?.phone_e164 ?? (await agencyContactRepository.findById(attempt.contact_id))?.phone_e164 ?? null)
       : null;
+    // ── The automation hook (docs/integrations.md MV42, MV47) ──────────────────
+    // The campaign's rules for this call are enqueued in the SAME transaction as the outcome, after
+    // it (and after its DNC entry, so the run is judged against it), behind a savepoint: an enqueue
+    // that fails is rolled back alone and the outcome commits. The flag is read first, outside the
+    // transaction, and fails open (the worker checks it again before any send). A supervisor saving
+    // on an agent's behalf comes through this same route (`onBehalf`), so it is the same hook. A
+    // same-code replay enqueues again and writes nothing (the de-dup key, MV31). A campaign with no
+    // rules skips it all: no flag read, and the plain path keeps its one statement on the pool.
+    const hasRules = campaignHasRules(campaign);
+    const automationGate = hasRules ? await readAutomationGate(attempt.tenant_id, attempt.account_id) : false;
     let updated: Awaited<ReturnType<typeof agencyAttemptRepository.recordDisposition>>;
     let dncMark: Awaited<ReturnType<typeof markDnc>> | null = null;
     if (dncPhone) {
@@ -205,6 +217,7 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
             addedBy: actor.actorUserId,
           }, { client });
         }
+        if (updated) await enqueueOutcomeRuns(client, attempt.id, automationGate, 'disposition');
         await client.query('COMMIT');
       } catch (err) {
         failure = err instanceof Error ? err : new Error(String(err));
@@ -214,8 +227,16 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
         // A failed transaction's connection is discarded, never handed back to the pool.
         client.release(failure);
       }
-    } else {
+    } else if (!automationGate) {
       updated = await agencyAttemptRepository.recordDisposition(dispositionWrite);
+    } else {
+      // One transaction for the outcome and its runs (MV42): without the hook this is the guarded
+      // UPDATE alone, on the pool (above); the statement is unchanged.
+      updated = await withTransaction(async (client) => {
+        const written = await agencyAttemptRepository.recordDisposition(dispositionWrite, { client });
+        if (written) await enqueueOutcomeRuns(client, attempt.id, automationGate, 'disposition');
+        return written;
+      }, { pool: getPool() });
     }
     if (!updated) {
       // The predicate only fails on a DIFFERENT code — a same-code replay is a
@@ -568,6 +589,12 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
     let suppressedContactIds: string[] = [];
     let forwarded!: Awaited<ReturnType<typeof markDnc>>;
     let noteDispositionFor: string | null = null;
+    // The automation hook (MV43): only when an outcome is saved with the mark. Read before the
+    // transaction, failing open; enqueued after the `dnc_entries` row, so the run is judged against it.
+    const automationGate = disposition && campaignHasRules(campaign)
+      ? await readAutomationGate(attempt.tenant_id, attempt.account_id)
+      : false;
+    let dispositionSaved = false;
     const client = await getPool().connect();
     let failure: Error | undefined;
     try {
@@ -630,6 +657,7 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
             'Attempt already carries a different disposition — the DNC suppression still stands',
           );
         } else {
+          dispositionSaved = true;
           // An outcome on the contact: an earlier promise to pay is followed up when this call
           // qualifies (PT7), in this transaction.
           await agencyContactRepository.notePromiseFollowUp(
@@ -687,6 +715,7 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
             ? { addedBy: body.agent_user_id }
             : {})),
       }, { client });
+      if (dispositionSaved) await enqueueOutcomeRuns(client, attempt.id, automationGate, 'dnc_mark');
       await client.query('COMMIT');
     } catch (err) {
       failure = err instanceof Error ? err : new Error(String(err));

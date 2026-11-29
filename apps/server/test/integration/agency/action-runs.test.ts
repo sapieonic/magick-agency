@@ -40,6 +40,9 @@ afterAll(closeTestPool);
 
 const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
 
+/** The safety checks passing: their own tests are action-run-safety.test.ts. */
+const CLEAR = { beforeSend: async () => ({ kind: 'clear' as const }) };
+
 const CATALOG = [{ code: 'will_pay', label: 'Will pay', is_success: true }, { code: 'refused', label: 'Refused' }];
 
 function rule(over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
@@ -278,8 +281,11 @@ describe('the claim (MV36)', () => {
     const client = await getTestPool().connect();
     try {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`SET ${s} = off`);
-      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000]);
+      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, null]);
       expect(rows).toHaveLength(3);
+      // With the pace's anti-join too (MV54): still never more than the batch.
+      const { rows: paced } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, 20]);
+      expect(paced).toHaveLength(3);
     } finally {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`RESET ${s}`);
       client.release();
@@ -314,7 +320,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([fail(503, 'internal_error'), ok('msg_42')]);
-    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }), isEnabled: async () => true, random: () => 0.5 });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }), isEnabled: async () => true, random: () => 0.5 });
 
     const before = Date.now();
     expect(await worker.tick()).toMatchObject({ claimed: 1, retried: 1 });
@@ -337,7 +343,7 @@ describe('the worker end to end (MV36–MV41)', () => {
   it('a 4xx is final at once; a run never sent past its last try', async () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
-    const worker = new ActionRunWorker({ transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
     expect(await worker.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', tries: 1, reason: 'validation_failed' });
   });
@@ -347,7 +353,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     await enqueueRunsForAttempt(w.attemptId);
     const answers = Array.from({ length: ACTION_RUN_MAX_TRIES }, () => fail(null, 'connection_error'));
     const { t, sent } = transport(answers);
-    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
     for (let i = 1; i <= ACTION_RUN_MAX_TRIES; i++) {
       const [run] = await runs();
       await dueAgain(run.id);
@@ -362,14 +368,14 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule(), rule({ id: 'two', action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([]);
-    const off = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async (tenant) => tenant !== w.tenantId });
+    const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async (tenant) => tenant !== w.tenantId });
     expect(await off.tick()).toMatchObject({ cancelled: 2 });
     expect((await runs()).map((r) => [r.status, r.reason])).toEqual([['cancelled', 'automations_disabled'], ['cancelled', 'automations_disabled']]);
 
     await truncateAll();
     const v = await world([rule()]);
     await enqueueRunsForAttempt(v.attemptId);
-    const unlinked = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'not_linked' }), isEnabled: async () => true });
+    const unlinked = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'not_linked' }), isEnabled: async () => true });
     expect(await unlinked.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', reason: 'integration_not_linked' });
     expect(sent).toEqual([]);
@@ -391,7 +397,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     expect(await service.verify(actor)).toMatchObject({ ok: true, value: { status: 'failed', last_error_code: 'insufficient_credits' } });
 
     const worker = new ActionRunWorker({
-      transport: fake,
+      safety: CLEAR, transport: fake,
       resolveApiKey: (tenantId, accountId) => service.openKey({ tenantId, accountId }),
       isEnabled: async () => true,
       random: () => 0.5,

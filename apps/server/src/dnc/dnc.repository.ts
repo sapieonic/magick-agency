@@ -350,11 +350,19 @@ export class DncRepository {
    * Returns a Set of the *matched* numbers, never a per-number boolean map: a
    * map invites `map[phone]` on a number that was not queried, which is
    * `undefined` and therefore falsy — a fail-open read of a fail-closed answer.
+   *
+   * With `client`, on the caller's transaction: the automation enqueue (docs/integrations.md MV50)
+   * reads it inside an outcome save, so an entry the same transaction wrote (the DNC mark saved with
+   * an outcome) is seen.
    */
-  async findSuppressed(scope: DncLookupScope, phones: readonly string[]): Promise<Set<string>> {
+  async findSuppressed(
+    scope: DncLookupScope,
+    phones: readonly string[],
+    opts: { client?: Pick<PoolClient, 'query'> } = {},
+  ): Promise<Set<string>> {
     if (phones.length === 0) return new Set();
 
-    const pool = getPool();
+    const pool = opts.client ?? getPool();
     const result = await pool.query<{ phone_e164: string }>(
       `SELECT DISTINCT phone_e164 FROM dnc_entries
         WHERE tenant_id = $1

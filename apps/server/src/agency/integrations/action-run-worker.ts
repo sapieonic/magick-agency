@@ -14,12 +14,18 @@
  *     run's tenant and account, `defaultAutomationWorkerDeps` in `index.ts`) → `cancelled`
  *     (`automations_disabled`, MV39): switching them off is a stop, never a pause that sends a
  *     backlog of stale messages when it is switched on again.
- *  3. The account's key (`resolveApiKey`: the MagickVoice link's sealed key, opened, MV41). No live
+ *  3. The safety checks (`safety.beforeSend`, MV49–MV55, `action-run-send-safety.ts`), judged again
+ *     just before the send by the enqueue's definition: the campaign stopped → `cancelled`
+ *     (`campaign_stopped`); a suppress outcome, Do Not Call, the per-contact cap, a calling window
+ *     with no opening → `skipped`; outside the contact's calling hours, or past the account's pace →
+ *     back to `pending`, due later, the claim's try given back (`defer`); the DNC list unreadable →
+ *     back to `pending` after the backoff, a try counted, `failed` after the last (fail closed).
+ *  4. The account's key (`resolveApiKey`: the MagickVoice link's sealed key, opened, MV41). No live
  *     link → `failed` (`integration_not_linked`). A link whose last check failed, or a key that
  *     does not open here, is not the run's fault and is fixed outside it (a re-check in Settings ›
  *     Integrations; the keyring): back to `pending` after the backoff, and on the last try `failed`
  *     (`integration_link_failed`, `integration_key_unreadable`).
- *  4. The send, with the run's `idempotency_key` (`run_<id>`, the same on every try): accepted →
+ *  5. The send, with the run's `idempotency_key` (`run_<id>`, the same on every try): accepted →
  *     `sent` with MagickVoice's id; a failure → classified (`classifySendError`): final, or the
  *     last try → `failed`; else back to `pending` after the backoff (`retryDelayMs`).
  *  The lease is renewed (fenced) right before the send, and the send has a deadline
@@ -36,14 +42,17 @@ import { createChildLogger } from '@magick-agency/observability';
 import {
   trackActionRunCancelled,
   trackActionRunClaimed,
+  trackActionRunDeferred,
   trackActionRunFailed,
   trackActionRunRetried,
   trackActionRunSent,
+  trackActionRunSkipped,
   type ActionRunActionLabel,
   type ActionRunFailureClass,
 } from '@magick-agency/observability/metrics/agency';
 import type { ClaimedActionRun } from '../../db/repositories/agency.repository.js';
-import { actionRunRepository } from '../../db/repositories/agency.repository.js';
+import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
+import type { ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs } from './action-run-backoff.js';
 import type { RenderedAutomationAction } from '@magick-agency/domain/automation-rules';
 import { safeEmit } from '../../utils/safe-emit.js';
@@ -65,7 +74,7 @@ function emit(fn: () => void): void {
 /** What a bounded send answers once its bound has passed (`withTimeoutOr`). */
 const TIMED_OUT: unique symbol = Symbol('timed out');
 
-type RunOutcome = 'sent' | 'retried' | 'failed' | 'cancelled';
+type RunOutcome = 'sent' | 'retried' | 'failed' | 'cancelled' | 'skipped' | 'deferred';
 
 /** A write's outcome: `as` when it was written, `fenced` when the run was claimed again meanwhile. */
 const fenced = <T extends RunOutcome>(written: boolean, as: T): T | 'fenced' => (written ? as : 'fenced');
@@ -105,10 +114,11 @@ export const ACTION_RUN_WORKER_INTERVAL_MS = 5_000;
 /** At most this many runs per pass; the rest wait for the next. */
 export const ACTION_RUN_WORKER_BATCH = 25;
 /**
- * How long a claim holds a run. A send is bounded well under it (the port's timeout); past it, the
- * run is claimed again and sent again under the same idempotency key.
+ * How long a claim holds a run (the repository's, where the campaign's Stop reads it too). A send is
+ * bounded well under it (the port's timeout); past it, the run is claimed again and sent again under
+ * the same idempotency key.
  */
-export const ACTION_RUN_LEASE_MS = 2 * 60_000;
+export { ACTION_RUN_LEASE_MS };
 
 /**
  * How long one send may take before the worker gives up on it (MV36): the run is then a `timeout`,
@@ -121,13 +131,18 @@ export const ACTION_RUN_STOP_WAIT_MS = 10_000;
 
 /** The statements the worker runs (the repository; a double in unit tests). */
 export interface ActionRunWorkerRepo {
-  claimDue(limit: number, leaseMs: number): Promise<ClaimedActionRun[]>;
+  /** `paceLimit`: the sends per account per minute; an account at it has none claimed (MV54). */
+  claimDue(limit: number, leaseMs: number, opts?: { paceLimit?: number | null }): Promise<ClaimedActionRun[]>;
   /** Renew the claim (`claimed_at = now()`), fenced; false when the run was claimed again. */
   renewLease(id: string, tries: number): Promise<boolean>;
   markSent(id: string, tries: number, externalId: string): Promise<boolean>;
   scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null): Promise<boolean>;
   markFailed(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
   markCancelled(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
+  /** A safety check said never (MV49): `skipped`, fenced. */
+  markSkipped(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
+  /** A safety check said later (MV52, MV54): `pending` at `until`, the claim's try given back, fenced. */
+  defer(id: string, tries: number, until: Date, reason: string, detail: string | null): Promise<boolean>;
 }
 
 /** What the worker is given (MV36): the port, the key and the gate (`defaultAutomationWorkerDeps`, `index.ts`). */
@@ -137,6 +152,14 @@ export interface ActionRunWorkerDeps {
   resolveApiKey(tenantId: string, accountId: string): Promise<OpenedIntegrationKey>;
   /** Whether automations are on for the run's tenant and account (`agency_automations_enabled`). */
   isEnabled(tenantId: string, accountId: string): Promise<boolean>;
+  /** The safety checks just before each send (MV49–MV55, `createActionRunSendSafety`). Required: no send skips them. */
+  safety: ActionRunSendSafety;
+  /**
+   * The sends per linked account per minute the claim keeps to (MV54: an account at its pace has
+   * no runs claimed), read per pass. Absent: the claim keeps no pace and the check before each send
+   * is the only one.
+   */
+  paceLimit?: () => number;
   repo?: ActionRunWorkerRepo;
   /** `Math.random`'s, for the backoff's jitter. */
   random?: () => number;
@@ -160,6 +183,10 @@ export interface ActionRunPassSummary {
   retried: number;
   failed: number;
   cancelled: number;
+  /** A safety check said never (MV49). */
+  skipped: number;
+  /** A safety check said later: calling hours, the pace (MV52, MV54). */
+  deferred: number;
   /** Writes refused by the fence: the run was claimed again meanwhile. */
   fenced: number;
 }
@@ -217,10 +244,10 @@ export class ActionRunWorker {
   }
 
   private async pass(): Promise<ActionRunPassSummary> {
-    const summary: ActionRunPassSummary = { claimed: 0, sent: 0, retried: 0, failed: 0, cancelled: 0, fenced: 0 };
+    const summary: ActionRunPassSummary = { claimed: 0, sent: 0, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 };
     let runs: ClaimedActionRun[];
     try {
-      runs = await this.repo.claimDue(this.batch, this.leaseMs);
+      runs = await this.repo.claimDue(this.batch, this.leaseMs, { paceLimit: this.deps.paceLimit?.() ?? null });
     } catch (err) {
       log.warn({ err }, 'Automation worker could not claim runs; the next pass will retry');
       return summary;
@@ -269,6 +296,26 @@ export class ActionRunWorker {
         'automations are switched off for this account'), 'cancelled');
     }
 
+    // MV49–MV55: judged again just before the send, by the enqueue's definition. A read that throws
+    // is the worker's own failure (`internal`, the pass's catch); the DNC list unreadable is the
+    // check's answer (`retry`), so a send is never made on a list that could not be read.
+    const verdict = await this.deps.safety.beforeSend(run, new Date(this.now()));
+    if (verdict.kind === 'skip') {
+      emit(() => trackActionRunSkipped('send', verdict.reason));
+      return fenced(await this.repo.markSkipped(run.id, run.tries, verdict.reason, verdict.detail), 'skipped');
+    }
+    if (verdict.kind === 'cancel') {
+      emit(() => trackActionRunCancelled(verdict.reason));
+      return fenced(await this.repo.markCancelled(run.id, run.tries, verdict.reason, verdict.detail), 'cancelled');
+    }
+    if (verdict.kind === 'defer') {
+      emit(() => trackActionRunDeferred('send', verdict.reason));
+      return fenced(await this.repo.defer(run.id, run.tries, verdict.until, verdict.reason, verdict.detail), 'deferred');
+    }
+    if (verdict.kind === 'retry') {
+      return this.retryWithoutSend(run, action, { reason: verdict.reason, class: 'dnc_unavailable', detail: verdict.detail });
+    }
+
     const opened = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
     if (opened.kind === 'not_linked') {
       emit(() => trackActionRunFailed(action, 'not_linked'));
@@ -312,7 +359,7 @@ export class ActionRunWorker {
   private async retryWithoutSend(
     run: ClaimedActionRun,
     action: ActionRunActionLabel,
-    why: (typeof KEY_UNAVAILABLE)[keyof typeof KEY_UNAVAILABLE],
+    why: { reason: string; class: ActionRunFailureClass; detail: string },
   ): Promise<'retried' | 'failed' | 'fenced'> {
     const delay = retryDelayMs(run.tries, null, this.random, this.maxTries);
     if (delay === null) {

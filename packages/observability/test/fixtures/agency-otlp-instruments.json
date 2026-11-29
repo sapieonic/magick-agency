@@ -67,9 +67,17 @@
     "attributes": []
   },
   {
+    "name": "agency_action_run_hook_failures_total",
+    "kind": "Counter",
+    "description": "Outcome saves whose automation enqueue failed and was rolled back to its savepoint (the outcome kept, the runs not written), by save site",
+    "attributes": [
+      "site"
+    ]
+  },
+  {
     "name": "agency_action_runs_cancelled_total",
     "kind": "Counter",
-    "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off)",
+    "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off, or the campaign stopped)",
     "attributes": [
       "reason"
     ]
@@ -79,6 +87,15 @@
     "kind": "Counter",
     "description": "Automation runs the worker claimed to send (FOR UPDATE SKIP LOCKED), a lease re-claim included",
     "attributes": []
+  },
+  {
+    "name": "agency_action_runs_deferred_total",
+    "kind": "Counter",
+    "description": "Automation runs a safety check held for later without counting a try, by stage (enqueue, send) and reason (outside the contact's calling hours, the account's sending pace)",
+    "attributes": [
+      "stage",
+      "reason"
+    ]
   },
   {
     "name": "agency_action_runs_enqueued_total",
@@ -113,6 +130,15 @@
     "description": "Automation runs the integration accepted, by action",
     "attributes": [
       "action"
+    ]
+  },
+  {
+    "name": "agency_action_runs_skipped_total",
+    "kind": "Counter",
+    "description": "Automation runs a safety check skipped, by stage (enqueue, send) and reason (DNC, a suppress outcome, the per-contact cap, no calling window, the campaign stopped)",
+    "attributes": [
+      "stage",
+      "reason"
     ]
   },
   {

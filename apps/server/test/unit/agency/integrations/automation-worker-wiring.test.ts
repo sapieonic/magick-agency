@@ -55,4 +55,8 @@ describe('defaultAutomationWorkerDeps', () => {
   it('sends through the configured transport (the fake, here)', () => {
     expect(defaultAutomationWorkerDeps().transport).toBeInstanceOf(FakeIntegrationTransport);
   });
+
+  it('wires the safety checks before each send (MV49), building them reads nothing', () => {
+    expect(defaultAutomationWorkerDeps().safety.beforeSend).toBeTypeOf('function');
+  });
 });
