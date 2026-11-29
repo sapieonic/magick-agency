@@ -261,15 +261,43 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     });
   });
 
-  it('a deferral gives the try back, but not to a run whose last send is unclear (its tries stay bounded)', async () => {
+  it('a deferral gives the try back to every run, one whose last send is unclear included (a deferral never sends)', async () => {
     await world();
     const [claimed] = await actionRunRepository.claimDue(1, 120_000);
     expect(await actionRunRepository.defer(claimed!.id, 1, new Date(Date.now() + 60_000), 'outside_calling_hours', null)).toBe(true);
     expect(await only()).toMatchObject({ status: 'pending', tries: 0 });
-    await q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '1 second', send_unclear = true`);
+    // Its fifth send timed out (unclear); the sixth's claim falls outside the calling hours.
+    await q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '1 second', send_unclear = true, tries = $1`, [ACTION_RUN_MAX_TRIES - 1]);
     const [again] = await actionRunRepository.claimDue(1, 120_000);
-    expect(await actionRunRepository.defer(again!.id, 1, new Date(Date.now() + 60_000), 'outside_calling_hours', null)).toBe(true);
-    expect(await only()).toMatchObject({ status: 'pending', tries: 1 });
+    expect(again).toMatchObject({ tries: ACTION_RUN_MAX_TRIES, send_unclear: true });
+    expect(await actionRunRepository.defer(again!.id, ACTION_RUN_MAX_TRIES, new Date(Date.now() + 60_000), 'outside_calling_hours', 'x')).toBe(true);
+    expect(await only()).toMatchObject({ status: 'pending', tries: ACTION_RUN_MAX_TRIES - 1, send_unclear: true, reason: 'outside_calling_hours' });
+    // Tomorrow's claim is the sixth send, not past the last: it is sent under the same key.
+    await dueAgain();
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1, failed: 0 });
+    expect(await only()).toMatchObject({ status: 'sent', tries: ACTION_RUN_MAX_TRIES, send_unclear: false });
+    expect(sends(f)).toHaveLength(1);
+  });
+
+  it('a deferral is fenced: a stale claim\'s defer writes nothing, the tries untouched', async () => {
+    await world();
+    const [claimed] = await actionRunRepository.claimDue(1, 120_000);
+    expect(await actionRunRepository.defer(claimed!.id, 2, new Date(Date.now() + 60_000), 'pace_limited', null)).toBe(false);
+    expect(await only()).toMatchObject({ status: 'sending', tries: 1 });
+  });
+
+  it('a run claimed past its last send (its worker died mid-send) fails tries_exhausted, never with the deferral\'s reason it carries', async () => {
+    await world();
+    await q(`UPDATE agency_action_runs SET status = 'sending', claimed_at = now() - interval '10 minutes', tries = $1,
+                    send_unclear = true, reason = 'outside_calling_hours', detail = 'x'`, [ACTION_RUN_MAX_TRIES]);
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ failed: 1, sent: 0 });
+    expect(await only()).toMatchObject({
+      status: 'failed', reason: 'tries_exhausted', tries: ACTION_RUN_MAX_TRIES + 1,
+      detail: `Its last send (${ACTION_RUN_MAX_TRIES}) did not finish, so it may or may not have gone through; it is not sent again`,
+    });
+    expect(sends(f)).toEqual([]);
   });
 
   it('a run_automation run is written skipped automations_not_available at the enqueue, never pending; nothing sent (MV75)', async () => {

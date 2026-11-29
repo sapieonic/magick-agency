@@ -30,7 +30,10 @@ const { FakeIntegrationTransport } = await import('../../../src/agency/integrati
  * (worker only), and a campaign stopped after the run was written.
  *
  * Mutation-checked (each check removed from `action-run-safety.ts` in turn): the DNC, suppress,
- * quiet-hours, cap and pace cases go red at the stage the check guards.
+ * quiet-hours, cap and pace cases go red at the stage the check guards. A run whose last send is
+ * unclear passes the Stop and meets every other check (MV48): mutation-checked by letting it pass
+ * the whole judgement (the DNC and quiet-hours cases go red) and by cancelling it again (the
+ * resend case goes red).
  */
 
 beforeEach(truncateAll);
@@ -401,6 +404,43 @@ describe('the campaign stopped (MV55)', () => {
     expect(await worker.tick()).toMatchObject({ cancelled: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'cancelled', reason: 'campaign_stopped' });
     expect(sent).toEqual([]);
+  });
+
+  /** A run whose last send timed out (unclear, MV81), then the campaign stopped: due again now. */
+  async function unclearAfterStop(campaign: Record<string, unknown> = {}) {
+    const w = await world({ campaign });
+    await enqueueRunsForAttempt(w.attempts[0]!);
+    await q(`UPDATE agency_action_runs SET tries = 2, send_unclear = true, reason = 'timeout', next_attempt_at = now() - interval '1 second'`);
+    await q(`UPDATE agency_campaigns SET status = 'stopped' WHERE id = $1`, [w.campaignId]);
+    return w;
+  }
+
+  it('send: a run whose last send is unclear passes the Stop, and only the Stop: a DNC number after it is skipped, never resent (MV48)', async () => {
+    const w = await unclearAfterStop();
+    await listDnc(w.tenantId, w.campaignId);
+    const { worker, sent } = sender();
+    expect(await worker.tick()).toMatchObject({ skipped: 1, cancelled: 0, sent: 0 });
+    expect((await runs())[0]).toMatchObject({
+      status: 'skipped', reason: 'dnc_listed',
+      detail: 'The number is on the do-not-call list. An earlier try may already have sent this message.',
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it('send: a run whose last send is unclear, after the Stop and outside calling hours, waits for the window (MV48, MV52)', async () => {
+    await unclearAfterStop(closedWindow());
+    const { worker, sent } = sender();
+    expect(await worker.tick()).toMatchObject({ deferred: 1, cancelled: 0, sent: 0 });
+    expect((await runs())[0]).toMatchObject({ status: 'pending', reason: 'outside_calling_hours', tries: 2 });
+    expect(sent).toEqual([]);
+  });
+
+  it('send: a run whose last send is unclear, after the Stop, with every other check clear, is sent again under its key (MV48)', async () => {
+    await unclearAfterStop();
+    const { worker, sent } = sender();
+    expect(await worker.tick()).toMatchObject({ sent: 1, cancelled: 0 });
+    expect((await runs())[0]).toMatchObject({ status: 'sent', tries: 3 });
+    expect(sent).toHaveLength(1);
   });
 });
 

@@ -11,7 +11,8 @@
  *
  * ── One run ──────────────────────────────────────────────────────────────────
  *  1. A run claimed past {@link ACTION_RUN_MAX_TRIES} (its last send's worker died mid-send, the
- *     lease lapsed) is `failed` without a send. (A `run_automation` run is written `skipped` at the
+ *     lease lapsed) is `failed` without a send, always `tries_exhausted` (never the reason an earlier
+ *     try left, such as a deferral's), its line saying that last send may have gone through. (A `run_automation` run is written `skipped` at the
  *     enqueue, MV75, so the worker never holds one; a stored one is not a message, `rule_invalid`.)
  *  2. The tenant's automations off (`isEnabled`: the `agency_automations_enabled` flag for the
  *     run's tenant and account, `defaultAutomationWorkerDeps` in `index.ts`) → `cancelled`
@@ -21,13 +22,18 @@
  *     just before the send by the enqueue's definition: the campaign stopped → `cancelled`
  *     (`campaign_stopped`); a suppress outcome, Do Not Call, the per-contact cap, a calling window
  *     with no opening → `skipped`; outside the contact's calling hours, or past the account's pace →
- *     back to `pending`, due later, the claim's try given back (`defer`); the DNC list unreadable →
+ *     back to `pending`, due later, the claim's try given back (`defer`, every run: a deferral
+ *     never sends); the DNC list unreadable →
  *     back to `pending` after the backoff, a try counted, `failed` after the last (fail closed).
  *  4. The account's key (`resolveApiKey`: the MagickVoice link's sealed key, opened, MV41). No live
  *     link → `failed` (`integration_not_linked`). A link whose last check failed, or a key that
  *     does not open here, is not the run's fault and is fixed outside it (a re-check in Settings ›
  *     Integrations; the keyring): back to `pending` after the backoff, and on the last try `failed`
  *     (`integration_link_failed`, `integration_key_unreadable`).
+ *  A run whose last send is unclear (`send_unclear`) passes the Stop, and only the Stop (MV48
+ *  amended, the send's judge): it meets every other check. Closed `skipped` or `cancelled` without
+ *  a resend (Do Not Call, automations off, ...), its line says the earlier send may have gone through
+ *  ({@link closingDetail}).
  *  4b. MV81: a run whose previous send's outcome is unclear (`send_unclear`: a timeout, no
  *     connection, a 5xx, a 409 `conflict`, a crash mid-send) and whose link's key has been replaced
  *     since (`key_ref`) is `failed` (`key_rotated_after_unclear_send`), never sent under the new key:
@@ -150,6 +156,25 @@ export function acceptedButUnread(err: unknown): err is IntegrationTransportErro
 /** The line of a run MagickVoice accepted whose answer could not be read on any try (MV96). */
 export const ACCEPTED_UNREAD_DETAIL =
   'MagickVoice accepted the message, but its answer could not be read, so its delivery is not followed';
+
+/** What a run's line adds when it is closed without a resend while its last send is unclear (MV48, MV81). */
+export const EARLIER_SEND_MAY_HAVE_GONE = 'An earlier try may already have sent this message.';
+
+/**
+ * The line of a run closed `skipped` or `cancelled` without a send: `detail`, and, when its last
+ * send is unclear (`send_unclear`), that the earlier send may have reached the customer, so the log
+ * never says nothing was sent over a message that may have been.
+ */
+export function closingDetail(run: Pick<ClaimedActionRun, 'send_unclear'>, detail: string): string {
+  if (!run.send_unclear) return detail;
+  const line = detail.trim().replace(/[.\s]+$/, '');
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}. ${EARLIER_SEND_MAY_HAVE_GONE}`;
+}
+
+/** The line of a run claimed past its last try (MV37): that send's worker died mid-send. */
+export function triesExhaustedDetail(maxTries: number): string {
+  return `Its last send (${maxTries}) did not finish, so it may or may not have gone through; it is not sent again`;
+}
 
 /** The line of a run whose key was replaced while its send was unclear (MV81). */
 const KEY_ROTATED_DETAIL =
@@ -375,8 +400,9 @@ export class ActionRunWorker {
     const action = run.action_kind as ActionRunActionLabel;
 
     if (run.tries > this.maxTries) {
-      return counted(await this.repo.markFailed(run.id, run.tries, run.reason ?? 'tries_exhausted',
-        `claimed again after its last send (${this.maxTries}) did not finish`), 'failed', () => trackActionRunFailed(action, 'tries_exhausted'));
+      // Always `tries_exhausted`: `run.reason` is whatever the try before left, a deferral's included.
+      return counted(await this.repo.markFailed(run.id, run.tries, 'tries_exhausted', triesExhaustedDetail(this.maxTries)), 'failed',
+        () => trackActionRunFailed(action, 'tries_exhausted'));
     }
 
 
@@ -384,22 +410,20 @@ export class ActionRunWorker {
     const account = `${run.tenant_id}:${run.account_id}`;
     if (!(await askOnce(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id)))) {
       return counted(await this.repo.markCancelled(run.id, run.tries, 'automations_disabled',
-        'automations are switched off for this account'), 'cancelled', () => trackActionRunCancelled('automations_disabled'));
+        closingDetail(run, 'automations are switched off for this account')), 'cancelled', () => trackActionRunCancelled('automations_disabled'));
     }
 
     // MV49–MV55: judged again just before the send, by the enqueue's definition. A read that throws
     // is the worker's own failure (`internal`, the pass's catch); the DNC list unreadable is the
-    // check's answer (`retry`), so a send is never made on a list that could not be read.
+    // check's answer (`retry`), so a send is never made on a list that could not be read. A run whose
+    // last send is unclear passes the Stop there and meets every other check (MV48 amended).
     const verdict = await safety.beforeSend(run, new Date(this.now()));
     if (verdict.kind === 'skip') {
-      return counted(await this.repo.markSkipped(run.id, run.tries, verdict.reason, verdict.detail), 'skipped',
+      return counted(await this.repo.markSkipped(run.id, run.tries, verdict.reason, closingDetail(run, verdict.detail)), 'skipped',
         () => trackActionRunSkipped('send', verdict.reason));
     }
-    // MV48 (amended): a run whose last send is unclear (it may have landed) is not cancelled by the
-    // Stop; it is sent again under the same key, which MagickVoice answers with the original message
-    // when it did land, so the log says what happened rather than "cancelled" over a sent message.
-    if (verdict.kind === 'cancel' && !(run.send_unclear && verdict.reason === 'campaign_stopped')) {
-      return counted(await this.repo.markCancelled(run.id, run.tries, verdict.reason, verdict.detail), 'cancelled',
+    if (verdict.kind === 'cancel') {
+      return counted(await this.repo.markCancelled(run.id, run.tries, verdict.reason, closingDetail(run, verdict.detail)), 'cancelled',
         () => trackActionRunCancelled(verdict.reason));
     }
     if (verdict.kind === 'defer') {

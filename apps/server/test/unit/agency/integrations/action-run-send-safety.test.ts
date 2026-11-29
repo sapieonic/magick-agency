@@ -73,6 +73,15 @@ describe('the send\'s safety checks, per pass', () => {
     expect(repo.recentSends).toHaveBeenCalledTimes(1);
   });
 
+  it('the run\'s send_unclear reaches the judge: such a run passes the Stop and meets the other checks (MV48)', async () => {
+    const stopped = { ...facts('r1', '+919800000001'), campaign_status: 'stopped' };
+    const { safety } = doubles([stopped], { suppressed: ['+919800000001'] });
+    expect(await safety.beforeSend(run('r1'), NOW)).toMatchObject({ kind: 'cancel', reason: 'campaign_stopped' });
+    expect(await safety.beforeSend({ ...run('r1'), send_unclear: true }, NOW)).toMatchObject({ kind: 'skip', reason: 'dnc_listed' });
+    const { safety: clear } = doubles([stopped]);
+    expect(await clear.beforeSend({ ...run('r1'), send_unclear: true }, NOW)).toEqual({ kind: 'clear' });
+  });
+
   it('a run whose row is gone is clear (its fenced writes find nothing)', async () => {
     const { safety } = doubles([]);
     expect(await safety.beforeSend(run('gone'), NOW)).toEqual({ kind: 'clear' });

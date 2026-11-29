@@ -36,7 +36,11 @@ const {
   classifySendError,
   retryDelayMs,
 } = await import('../../../../src/agency/integrations/action-run-backoff.js');
-const { ACCEPTED_UNREAD_DETAIL, ActionRunWorker, sendMayHaveLanded } = await import('../../../../src/agency/integrations/action-run-worker.js');
+const {
+  ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, closingDetail, sendMayHaveLanded, triesExhaustedDetail,
+} = await import('../../../../src/agency/integrations/action-run-worker.js');
+const { ACTION_RUN_SAFETY_DETAIL, contactCapDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
+const { AGENCY_ACTION_RUN_DETAIL_MAX } = await import('@magick-agency/contracts/api/agency/automation-runs');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { startAutomationWorker } = await import('../../../../src/bootstrap/agency.js');
 type ClaimedActionRun = import('../../../../src/db/repositories/agency.repository.js').ClaimedActionRun;
@@ -249,13 +253,33 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     expect(transport.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('the campaign stopped while the last send was unclear: sent again under the same key to resolve it, never cancelled (MV48)', async () => {
+  it('acts on the verdict for a run whose last send is unclear too: the Stop is passed by the judge, never bypassed here (MV48)', async () => {
+    // The judge passes such a run past the Stop and judges the rest (action-run-safety.test.ts); a
+    // cancel it still gives is acted on, never overridden into a send with the other checks unread.
     const r = repo([claimed({ tries: 3, send_unclear: true, key_ref: 'link_1:1' })]);
     const { w, transport } = worker(r, async () => ({ externalId: 'msg_replayed' }), { safety: answer({ kind: 'cancel', reason: 'campaign_stopped', detail: 'Campaign stopped' }) });
-    expect(await w.tick()).toMatchObject({ sent: 1, cancelled: 0 });
-    expect(r.markCancelled).not.toHaveBeenCalled();
-    expect(transport.sendMessage).toHaveBeenCalledTimes(1);
-    expect(r.markSent).toHaveBeenCalledWith(RUN_ID, 3, 'msg_replayed', expect.anything());
+    expect(await w.tick()).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(r.markCancelled).toHaveBeenCalledWith(RUN_ID, 3, 'campaign_stopped', `Campaign stopped. ${EARLIER_SEND_MAY_HAVE_GONE}`);
+    expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('a skip of a run whose last send is unclear: skipped, never resent, its line saying the earlier send may have gone through', async () => {
+    const r = repo([claimed({ tries: 3, send_unclear: true, key_ref: 'link_1:1' })]);
+    const safety = answer({ kind: 'skip', reason: 'dnc_listed', detail: 'The number is on the do-not-call list' });
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { safety });
+    expect(await w.tick()).toMatchObject({ skipped: 1, sent: 0 });
+    expect(r.markSkipped).toHaveBeenCalledWith(RUN_ID, 3, 'dnc_listed', 'The number is on the do-not-call list. An earlier try may already have sent this message.');
+    expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('closingDetail: the line as it is for a definite run; for an unclear one, a sentence added, within the wire\'s cap', () => {
+    expect(closingDetail({ send_unclear: false }, 'automations are switched off for this account')).toBe('automations are switched off for this account');
+    expect(closingDetail({ send_unclear: true }, "The contact's calling hours have no next opening, so nothing was sent."))
+      .toBe(`The contact's calling hours have no next opening, so nothing was sent. ${EARLIER_SEND_MAY_HAVE_GONE}`);
+    for (const line of Object.values(ACTION_RUN_SAFETY_DETAIL)) {
+      expect(closingDetail({ send_unclear: true }, line).length).toBeLessThanOrEqual(AGENCY_ACTION_RUN_DETAIL_MAX);
+    }
+    expect(closingDetail({ send_unclear: true }, contactCapDetail(720)).length).toBeLessThanOrEqual(AGENCY_ACTION_RUN_DETAIL_MAX);
   });
 
   it('a deferral puts the run back at its time, the try given back (the repository\'s defer)', async () => {
@@ -484,12 +508,24 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'service_unavailable', 'service_unavailable!', expect.objectContaining({ code: 'service_unavailable' }));
   });
 
-  it('claimed again past the last try (its sender died mid-send): failed without a send', async () => {
-    const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES + 1, reason: 'timeout' })]);
-    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
-    expect(await w.tick()).toMatchObject({ failed: 1 });
+  it('claimed again past the last try (its sender died mid-send): failed tries_exhausted without a send, never the reason it carries', async () => {
+    for (const reason of ['timeout', 'outside_calling_hours', 'pace_limited', null]) {
+      const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES + 1, reason, send_unclear: true })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick()).toMatchObject({ failed: 1 });
+      expect(transport.sendMessage).not.toHaveBeenCalled();
+      expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES + 1, 'tries_exhausted', triesExhaustedDetail(ACTION_RUN_MAX_TRIES));
+    }
+    expect(triesExhaustedDetail(6)).toBe('Its last send (6) did not finish, so it may or may not have gone through; it is not sent again');
+  });
+
+  it('automations off for a run whose last send is unclear: cancelled, its line saying the earlier send may have gone through', async () => {
+    const r = repo([claimed({ send_unclear: true })]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { enabled: false });
+    expect(await w.tick()).toMatchObject({ cancelled: 1 });
+    expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automations_disabled',
+      'Automations are switched off for this account. An earlier try may already have sent this message.');
     expect(transport.sendMessage).not.toHaveBeenCalled();
-    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES + 1, 'timeout', expect.stringContaining('claimed again'));
   });
 
   it('automations off for the tenant: cancelled, no key read, nothing sent', async () => {

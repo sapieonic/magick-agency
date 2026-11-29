@@ -8,7 +8,9 @@
  * In order, the first that holds decides:
  *  1. **The campaign stopped** (MV55): `stopping` or `stopped`. At the enqueue the run is written
  *     `skipped`; just before the send it is `cancelled` (`campaign_stopped`), as Stop cancels the
- *     runs already waiting (MV48).
+ *     runs already waiting (MV48). Not for a run whose last send is unclear (`sendUnclear`, MV48
+ *     amended): the Stop is the one check it passes, and it meets every other check below, so a
+ *     resend after the Stop is still never made to a DNC number or outside calling hours.
  *  2. **A suppress outcome** (MV51): the call's outcome is a catalogue entry with `suppress: true`
  *     (`outcomeSuppresses`, read as the automatic outcomes read it) → `skipped`.
  *  3. **Do Not Call** (MV50): the number the run acts on, checked as the dial is (`DncRegistry.check`,
@@ -67,6 +69,12 @@ export interface ActionRunSafetySubject {
   cap: { to: string; templateName: string } | null;
   /** The contact's calling window, resolved; null when the call's contact is gone. */
   window: CallingWindow | null;
+  /**
+   * Just before the send: the run's last send is unclear (`send_unclear`, MV81), so it may have
+   * reached the customer. The Stop does not cancel such a run (MV48 amended); every other check
+   * still holds. Absent: false.
+   */
+  sendUnclear?: boolean;
 }
 
 /** What the checks decided. */
@@ -172,7 +180,7 @@ export async function judgeActionRun<S extends ActionRunSafetyStage>(
   alsoCounted = 0,
 ): Promise<ActionRunSafetyVerdict> {
   if (subject.isCall) {
-    if (STOPPED.has(subject.campaignStatus)) {
+    if (STOPPED.has(subject.campaignStatus) && !(stage === 'send' && subject.sendUnclear === true)) {
       return stage === 'enqueue'
         ? { kind: 'skip', reason: 'campaign_stopped', detail: ACTION_RUN_SAFETY_DETAIL.campaign_stopped }
         : { kind: 'cancel', reason: 'campaign_stopped', detail: ACTION_RUN_SAFETY_DETAIL.campaign_stopped };

@@ -681,14 +681,17 @@ export class ActionRunRepository {
 
   /**
    * Hold a claimed run for later without counting the claim as a try (MV52, MV54): back to
-   * `pending`, due at `until`, `tries` given back. Not given back when the run's last send is
-   * unclear (`send_unclear`: a lapsed `sending` run reclaimed after a send began, or a retry after a
-   * timeout), so such a run's tries stay bounded however often it is deferred. False when fenced.
+   * `pending`, due at `until`, `tries` given back, for every run, one whose last send is unclear
+   * (`send_unclear`) included: a deferral never sends, so it never spends a try. The tries stay
+   * bounded all the same (MV37): only a claim adds one, and every claim that is not deferred ends
+   * in a send begun (its try kept), a final status or a retry with the backoff (a try kept); a
+   * worker that dies mid-send leaves its claim's try counted, and the claim that takes the lapsed
+   * lease adds another. False when fenced.
    */
   async defer(id: string, tries: number, until: Date, reason: string, detail: string | null): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
-          SET status = 'pending', tries = CASE WHEN send_unclear THEN tries ELSE tries - 1 END,
+          SET status = 'pending', tries = tries - 1,
               next_attempt_at = $3::timestamptz, reason = $4, detail = $5,
               updated_at = now()
         WHERE ${FENCE}`,

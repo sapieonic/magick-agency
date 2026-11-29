@@ -52,6 +52,25 @@ describe('judgeActionRun (MV49)', () => {
     expect((await judgeActionRun('send', subject({ campaignStatus: 'paused' }), reads(), LIMITS, NOW)).kind).toBe('clear');
   });
 
+  it('a run whose last send is unclear passes the Stop at the send, and only the Stop: every other check still holds (MV48)', async () => {
+    const stopped = (over: Partial<ActionRunSafetySubject> = {}) => subject({ campaignStatus: 'stopped', sendUnclear: true, ...over });
+    expect(await judgeActionRun('send', stopped(), reads(), LIMITS, NOW)).toEqual({ kind: 'clear' });
+    expect(await judgeActionRun('send', stopped(), reads({ dnc: 'suppressed' }), LIMITS, NOW))
+      .toEqual({ kind: 'skip', reason: 'dnc_listed', detail: ACTION_RUN_SAFETY_DETAIL.dnc_listed });
+    expect((await judgeActionRun('send', stopped({ outcomeCode: 'do_not_call' }), reads(), LIMITS, NOW)).kind).toBe('skip');
+    expect((await judgeActionRun('send', stopped(), reads({ cap: 1 }), LIMITS, NOW)).kind).toBe('skip');
+    expect((await judgeActionRun('send', stopped(), reads({ dnc: 'unavailable' }), LIMITS, NOW)).kind).toBe('retry');
+    const night = { ...OPEN, start: '09:00:00', end: '10:00:00' };
+    expect(await judgeActionRun('send', stopped({ window: night }), reads(), LIMITS, NOW)).toMatchObject({ kind: 'defer', reason: 'outside_calling_hours' });
+    expect(await judgeActionRun('send', stopped(), reads({ sent: 2, oldest: new Date(NOW.getTime() - 10_000) }), LIMITS, NOW))
+      .toMatchObject({ kind: 'defer', reason: 'pace_limited' });
+    // The enqueue is never about an unclear send: a call saved after Stop is skipped whatever the flag says.
+    expect(await judgeActionRun('enqueue', stopped(), reads(), LIMITS, NOW))
+      .toEqual({ kind: 'skip', reason: 'campaign_stopped', detail: 'Campaign stopped' });
+    expect(await judgeActionRun('send', subject({ campaignStatus: 'stopped', sendUnclear: false }), reads(), LIMITS, NOW))
+      .toEqual({ kind: 'cancel', reason: 'campaign_stopped', detail: 'Campaign stopped' });
+  });
+
   it('a suppress outcome is skipped before the DNC read', async () => {
     const r = reads();
     expect(await judgeActionRun('send', subject({ outcomeCode: 'do_not_call' }), r, LIMITS, NOW))
