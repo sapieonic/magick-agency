@@ -50,7 +50,7 @@ vi.mock('../../../src/utils/retry.js', () => ({
   withRetry: async (fn: () => Promise<unknown>) => fn(),
 }));
 
-import { runRetentionPurge, isPurgeRunning } from '../../../src/maintenance/retention-purge.js';
+import { actionRunRetentionDays, runRetentionPurge, isPurgeRunning } from '../../../src/maintenance/retention-purge.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -286,6 +286,23 @@ describe('runRetentionPurge (agency slice)', () => {
     expect((runs[0]![1] as unknown[])[0]).toEqual(new Date(new Date('2026-06-12T00:00:00Z').getTime() - 30 * DAY));
     expect(report.action_runs_deleted).toBe(5012);
     expect(report.action_runs_error).toBeUndefined();
+    delete mocks.config.retention.agencyActionRunRetentionDays;
+  });
+
+  it('keeps runs no longer than the call data: the smaller of the run log\'s window and AGENCY_RETENTION_DAYS (MV39)', async () => {
+    expect(actionRunRetentionDays({})).toBe(90);
+    expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 120 })).toBe(120);
+    expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 120, agencyRetentionDays: 45 })).toBe(45);
+    expect(actionRunRetentionDays({ agencyRetentionDays: 60 })).toBe(60);
+    expect(actionRunRetentionDays({ agencyActionRunRetentionDays: 30, agencyRetentionDays: 60 })).toBe(30);
+
+    mocks.config.retention.agencyRetentionDays = 45;
+    mocks.config.retention.agencyActionRunRetentionDays = 90;
+    mockQueries({ runBatches: [3] });
+    const report = await runRetentionPurge();
+    const runs = mocks.query.mock.calls.filter((c) => (c[0] as string).trimStart().startsWith('WITH old_runs'));
+    expect((runs[0]![1] as unknown[])[0]).toEqual(new Date(new Date('2026-06-12T00:00:00Z').getTime() - 45 * DAY));
+    expect(report.action_run_retention_days).toBe(45);
     delete mocks.config.retention.agencyActionRunRetentionDays;
   });
 
