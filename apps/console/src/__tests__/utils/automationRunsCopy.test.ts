@@ -1,0 +1,67 @@
+import { describe, it, expect } from 'vitest';
+import {
+  AGENCY_ACTION_RUN_REASONS,
+  AGENCY_ACTION_RUN_DETAIL_REASONS,
+} from '@magick-agency/contracts/api/agency/automation-runs';
+import {
+  AUTOMATION_RUN_REASON_WORDS,
+  AUTOMATION_RUN_UNKNOWN_FINAL,
+  AUTOMATION_RUN_UNKNOWN_RETRYING,
+  automationRunDetailLine,
+  automationRunReasonLine,
+  formatRunWhen,
+} from '../../utils/integrations/automationRunsCopy';
+
+/**
+ * A run's reason line (`docs/integrations.md` MV-RL7): always the page's own words for the reason,
+ * never the server's `detail`; every reason the server can write has words; an unknown one reads as
+ * the generic line; the server's line is only the muted Details line.
+ */
+
+const base = { tries: 0, next_attempt_at: '2026-11-20T11:15:00.000Z' };
+
+describe('the reason words', () => {
+  it('every reason in the contract has a sentence, and nothing else does', () => {
+    for (const reason of AGENCY_ACTION_RUN_REASONS) {
+      expect(AUTOMATION_RUN_REASON_WORDS[reason], reason).toMatch(/^[A-Z].*\.$/);
+    }
+    expect(Object.keys(AUTOMATION_RUN_REASON_WORDS).sort()).toEqual([...AGENCY_ACTION_RUN_REASONS].sort());
+  });
+
+  it('a failed or skipped run says why in the page words, whatever detail the server sent', () => {
+    expect(automationRunReasonLine({ ...base, status: 'skipped', reason: 'variable_unavailable' }))
+      .toBe('A value the message needs was missing for this customer.');
+    expect(automationRunReasonLine({ ...base, status: 'failed', reason: 'unexpected_error' }))
+      .toBe('Something went wrong while sending.');
+    expect(automationRunReasonLine({ ...base, status: 'cancelled', reason: 'automations_disabled' }))
+      .toBe('Automations were switched off before it was sent.');
+  });
+
+  it('a run waiting after a try says when it is tried next', () => {
+    expect(automationRunReasonLine({ ...base, tries: 2, status: 'pending', reason: 'internal_error' }))
+      .toBe(`Something went wrong on our side. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+  });
+
+  it('a reason this build does not know reads as the generic line', () => {
+    expect(automationRunReasonLine({ ...base, status: 'pending', reason: 'quiet_hours_new' })).toBe(AUTOMATION_RUN_UNKNOWN_RETRYING);
+    expect(automationRunReasonLine({ ...base, status: 'failed', reason: 'quiet_hours_new' })).toBe(AUTOMATION_RUN_UNKNOWN_FINAL);
+    expect(automationRunReasonLine({ ...base, status: 'skipped', reason: 'toString' })).toBe(AUTOMATION_RUN_UNKNOWN_FINAL);
+  });
+
+  it('no line for a run that went, or one with no reason', () => {
+    expect(automationRunReasonLine({ ...base, status: 'sent', reason: 'rate_limited' })).toBeNull();
+    expect(automationRunReasonLine({ ...base, status: 'failed', reason: null })).toBeNull();
+  });
+});
+
+describe('the details line', () => {
+  it("is the server's line, marked as details, and only when sent", () => {
+    expect(automationRunDetailLine({ detail: "variable '1' has no value for this call" })).toBe("Details: variable '1' has no value for this call");
+    expect(automationRunDetailLine({ detail: null })).toBeNull();
+    expect(automationRunDetailLine({ detail: '  ' })).toBeNull();
+  });
+
+  it('the reasons that may carry a line are reasons with words', () => {
+    for (const reason of AGENCY_ACTION_RUN_DETAIL_REASONS) expect(AUTOMATION_RUN_REASON_WORDS[reason]).toBeTruthy();
+  });
+});

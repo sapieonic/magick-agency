@@ -30,7 +30,7 @@ import type { AgencyAutomationRunRow } from '../../types/automation-runs';
 
 const RUN: AgencyAutomationRunRow = {
   id: 'r-1', rule_id: 'thanks', rule_name: 'Thank payers', trigger: 'call.dispositioned', action_kind: 'whatsapp_template',
-  call_type: 'campaign', status: 'failed', reason: 'integration_not_linked', detail: 'This account is not connected to MagickVoice.', tries: 1,
+  call_type: 'campaign', status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice', tries: 1,
   next_attempt_at: '2026-11-20T09:30:00.000Z', sent_at: null, finished_at: '2026-11-20T09:31:00.000Z',
   created_at: '2026-11-20T09:30:00.000Z', external_id: null, attempt_id: 'att-1', transition_at: null,
   contact: { contact_id: 'k-1', name: 'Meera Iyer', phone_e164: '+919811122233' },
@@ -38,8 +38,9 @@ const RUN: AgencyAutomationRunRow = {
 };
 
 async function show() {
-  render(<CallAutomationRuns campaignId="c-1" attemptId="att-1" />);
+  const view = render(<CallAutomationRuns campaignId="c-1" attemptId="att-1" />);
   await act(async () => {});
+  return view;
 }
 
 beforeEach(() => {
@@ -60,6 +61,22 @@ describe("a call's automation runs", () => {
     expect(within(section).getByTestId('automation-run-status').textContent).toBe('Failed');
     expect(section.textContent).toContain('This account is not connected to MagickVoice.');
     expect(within(section).queryByRole('columnheader', { name: 'Customer' })).toBeNull();
+  });
+
+  it("moving to another call never shows the previous call's runs", async () => {
+    let answer: (page: unknown) => void = () => undefined;
+    mocks.getCampaignAutomationRuns
+      .mockResolvedValueOnce({ rows: [RUN], next_cursor: null, limit: 100 })
+      .mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const view = await show();
+    expect(screen.getByTestId('call-automation-runs')).toBeTruthy();
+    await act(async () => {
+      view.rerender(<CallAutomationRuns campaignId="c-1" attemptId="att-2" />);
+    });
+    expect(mocks.getCampaignAutomationRuns).toHaveBeenLastCalledWith('c-1', { attemptId: 'att-2', limit: 100 }, 't-1', 'a-1');
+    expect(screen.queryByTestId('call-automation-runs')).toBeNull();
+    await act(async () => { answer({ rows: [], next_cursor: null, limit: 100 }); });
+    expect(screen.queryByTestId('call-automation-runs')).toBeNull();
   });
 
   it('shows nothing for a call with no run', async () => {

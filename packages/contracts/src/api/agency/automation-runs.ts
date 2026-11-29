@@ -5,6 +5,7 @@ import type {
   AgencyAutomationTriggerKind,
 } from '../../agency/automation-rules';
 import type { AgencyKeysetPage } from '../../agency/spine';
+import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES } from './integrations';
 
 /**
  * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", rulings
@@ -24,6 +25,53 @@ import type { AgencyKeysetPage } from '../../agency/spine';
  * The action's names are picked out one by one ({@link AgencyAutomationRunWhatsapp},
  * {@link AgencyAutomationRunAutomation}).
  */
+
+/**
+ * The server's own reason codes for a run (MV-RL7): a skip at the enqueue (the domain's
+ * `AutomationRenderRefusal`), and the worker's. A run's `reason` is one of these or a MagickVoice
+ * error code (the transport's, {@link AGENCY_ACTION_RUN_REASONS}). A new reason is added here, and
+ * the console's words for it with it (`automationRunsCopy.ts` is keyed on this list, and the
+ * server's test holds every reason its writers spell to it).
+ */
+export const AGENCY_ACTION_RUN_SERVER_REASONS = [
+  'variable_unavailable',
+  'rule_invalid',
+  'tries_exhausted',
+  'automations_disabled',
+  'integration_not_linked',
+  'integration_link_failed',
+  'integration_key_unreadable',
+  'internal_error',
+  'unexpected_error',
+] as const;
+
+/** Every reason a run can carry: the server's own and MagickVoice's error codes (`internal_error` is both). */
+export const AGENCY_ACTION_RUN_REASONS = [
+  ...new Set([...AGENCY_ACTION_RUN_SERVER_REASONS, ...MAGICKVOICE_API_ERROR_CODES, ...MAGICKVOICE_CLIENT_ERROR_CODES]),
+] as readonly AgencyActionRunReason[];
+export type AgencyActionRunReason =
+  | (typeof AGENCY_ACTION_RUN_SERVER_REASONS)[number]
+  | (typeof MAGICKVOICE_API_ERROR_CODES)[number]
+  | (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number];
+
+/**
+ * The reasons whose `detail` the server writes itself, a fixed line (MV-RL4, MV-RL7): only these
+ * put `detail` on the wire. Every other reason's detail is, or may be, a thrown error's message
+ * (`internal_error`, `unexpected_error`, the transport's codes: an exception's or MagickVoice's
+ * text) and is never sent. An allow-list, so a new reason sends no detail until it is listed.
+ */
+export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
+  'variable_unavailable',
+  'rule_invalid',
+  'tries_exhausted',
+  'automations_disabled',
+  'integration_not_linked',
+  'integration_link_failed',
+  'integration_key_unreadable',
+] as const satisfies readonly AgencyActionRunReason[];
+
+/** The longest `detail` the route sends (the column holds 500). */
+export const AGENCY_ACTION_RUN_DETAIL_MAX = 300;
 
 /** The query keys the route takes. */
 export const AGENCY_AUTOMATION_RUNS_QUERY_PARAMS = ['status', 'rule_id', 'from', 'to', 'attempt_id', 'cursor', 'limit'] as const;
@@ -66,9 +114,16 @@ export interface AgencyAutomationRunRow {
   action_kind: AgencyAutomationActionKind;
   call_type: AgencyAutomationCallType;
   status: AgencyActionRunStatus;
-  /** The last failure's or skip's code (`variable_unavailable`, `integration_not_linked`, a MagickVoice code, ...). */
+  /**
+   * The last failure's or skip's code: one of {@link AGENCY_ACTION_RUN_REASONS} (typed `string`, so a
+   * reason a newer server writes still reads). The console says it in its own words.
+   */
   reason: string | null;
-  /** A line for people about `reason`: never a key, a message body or a variable's value. */
+  /**
+   * The server's own fixed line about `reason`, only for {@link AGENCY_ACTION_RUN_DETAIL_REASONS},
+   * at most {@link AGENCY_ACTION_RUN_DETAIL_MAX} characters; null otherwise (never a thrown error's
+   * message, a key, a body or a variable's value). Shown only as a secondary line.
+   */
   detail: string | null;
   /** Sends begun. */
   tries: number;

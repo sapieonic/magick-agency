@@ -6,6 +6,7 @@ import {
   AUTOMATION_TRIGGER_LABELS,
   automationActionLine,
   automationRuleLabel,
+  automationRunDetailLine,
   automationRunReasonLine,
   automationRunTone,
   formatRunWhen,
@@ -68,6 +69,7 @@ export function AutomationRunsTable({
         <tbody>
           {runs.map((run) => {
             const reason = automationRunReasonLine(run);
+            const detail = automationRunDetailLine(run);
             return (
               <tr key={run.id} data-testid="automation-run-row">
                 <td className={styles.when}>
@@ -80,7 +82,10 @@ export function AutomationRunsTable({
                 </td>
                 {showContact && <td><RunSubject run={run} /></td>}
                 <td>{automationActionLine(run)}</td>
-                <td className={styles.reason}>{reason ?? <span className={styles.muted}>—</span>}</td>
+                <td className={styles.reason}>
+                  {reason ?? <span className={styles.muted}>—</span>}
+                  {detail && <span className={styles.secondary} data-testid="automation-run-detail">{detail}</span>}
+                </td>
               </tr>
             );
           })}

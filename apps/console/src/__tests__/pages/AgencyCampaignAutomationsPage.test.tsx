@@ -46,7 +46,7 @@ function run(over: Partial<AgencyAutomationRunRow> = {}): AgencyAutomationRunRow
 }
 
 const FAILED = run({
-  id: 'r-2', status: 'failed', reason: 'integration_not_linked', detail: 'This account is not connected to MagickVoice.',
+  id: 'r-2', status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice',
   created_at: '2026-11-20T10:00:00.000Z',
 });
 const WAITING = run({
@@ -89,7 +89,9 @@ describe('the Automations tab', () => {
     expect(rows).toHaveLength(4);
     const [failed, sent, waiting, campaignRun] = rows as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
     expect(within(failed).getByTestId('automation-run-status').textContent).toBe('Failed');
+    // The page's own words lead; the server's line is only the muted Details line under them.
     expect(failed.textContent).toContain('This account is not connected to MagickVoice.');
+    expect(within(failed).getByTestId('automation-run-detail').textContent).toBe('Details: this account is not connected to MagickVoice');
     expect(failed.textContent).toContain(formatRunWhen(FAILED.created_at));
     expect(formatRunWhen(FAILED.created_at)).toMatch(/^\d{1,2} Nov, \d{1,2}:\d{2} (AM|PM)$/);
     expect(sent.textContent).toContain('Meera Iyer');
@@ -101,7 +103,8 @@ describe('the Automations tab', () => {
     expect(within(waiting).getByTestId('automation-run-status').textContent).toBe('Waiting');
     expect(waiting.textContent).toContain('remind');
     expect(waiting.textContent).toContain('No name');
-    expect(waiting.textContent).toContain(`Trying again at ${formatRunWhen(WAITING.next_attempt_at)}.`);
+    expect(waiting.textContent).toContain(`MagickVoice asked us to slow down. It will be tried again at ${formatRunWhen(WAITING.next_attempt_at)}.`);
+    expect(within(waiting).queryByTestId('automation-run-detail')).toBeNull();
     expect(campaignRun.textContent).toContain('The campaign');
     expect(campaignRun.textContent).toContain('When the campaign completed');
     expect(campaignRun.textContent).toContain('MagickVoice automation auto_1');
@@ -157,6 +160,20 @@ describe('the Automations tab', () => {
     });
     expect(lastCall()[1]).toMatchObject({ cursor: 'cur-1' });
     expect(screen.getAllByTestId('automation-run-row')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
+  it('a failed read under new filters drops the old rows and cursor, so Show more never mixes two lists', async () => {
+    mocks.getCampaignAutomationRuns
+      .mockResolvedValueOnce({ rows: [run()], next_cursor: 'cur-old', limit: 50 })
+      .mockRejectedValueOnce(new Error('boom'));
+    await renderPage();
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Rule'), { target: { value: 'remind' } });
+    });
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.queryAllByTestId('automation-run-row')).toHaveLength(0);
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
   });
 

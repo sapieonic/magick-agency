@@ -1,4 +1,4 @@
-import type { AgencyActionRunStatus, AgencyAutomationRunRow } from '../../types/automation-runs';
+import type { AgencyActionRunReason, AgencyActionRunStatus, AgencyAutomationRunRow } from '../../types/automation-runs';
 import type { AgencyAutomationTriggerKind } from '@magick-agency/contracts/agency';
 import { formatCheckedAt } from './integrationsCopy';
 
@@ -77,28 +77,72 @@ export const AUTOMATION_TRIGGER_LABELS: Readonly<Record<AgencyAutomationTriggerK
   'campaign.completed': 'When the campaign completed',
 };
 
-/** Our words for the server's reason codes, used only when the server sent no line of its own. */
-const REASON_WORDS: Readonly<Record<string, string>> = {
+/**
+ * What happened, in the page's own words, for every reason a run can carry (MV-RL7). Keyed on the
+ * contract's closed list (`AGENCY_ACTION_RUN_REASONS`), so a reason added there without words here
+ * does not compile, and `automationRunsCopy.test.ts` checks each has a sentence. The server's
+ * `detail` is never the main line: it is engineering text, shown only as the muted Details line.
+ */
+export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason, string>> = {
+  // A skip at the enqueue: nothing to send.
   variable_unavailable: 'A value the message needs was missing for this customer.',
-  rule_invalid: 'The rule could not be read.',
+  rule_invalid: 'The rule could not be used as it was saved.',
+  // The worker's own.
+  tries_exhausted: 'It could not be sent after every try.',
+  automations_disabled: 'Automations were switched off before it was sent.',
   integration_not_linked: 'This account is not connected to MagickVoice.',
   integration_link_failed: 'The MagickVoice link is not working. Fix it in Settings › Integrations.',
-  integration_key_unreadable: 'The saved MagickVoice key could not be opened here.',
-  automations_disabled: 'Automations were switched off before it was sent.',
-  internal_error: 'Something went wrong on our side. It will be tried again.',
+  integration_key_unreadable: 'The saved MagickVoice key could not be read here.',
+  internal_error: 'Something went wrong on our side.',
+  unexpected_error: 'Something went wrong while sending.',
+  // MagickVoice's answers (the transport's codes).
+  invalid_request: 'MagickVoice did not accept the request the rule makes.',
+  unauthenticated: 'MagickVoice did not accept the saved key.',
+  insufficient_credits: 'The MagickVoice account has run out of credits.',
+  permission_denied: 'The MagickVoice key is not allowed to do this.',
+  capability_disabled: 'This feature is switched off on the MagickVoice account.',
+  not_found: 'MagickVoice could not find the template, connection or automation the rule names.',
+  conflict: 'MagickVoice was still handling the same request.',
+  idempotency_key_reused: 'MagickVoice had already seen this request with other details.',
+  validation_failed: 'MagickVoice did not accept the message’s details.',
+  rate_limited: 'MagickVoice asked us to slow down.',
+  service_unavailable: 'MagickVoice was not available.',
+  connection_error: 'MagickVoice could not be reached.',
+  timeout: 'MagickVoice took too long to answer.',
+  unexpected_response: 'MagickVoice sent an answer we could not read.',
 };
 
+/** For a reason this build has no words for (a newer server's). */
+export const AUTOMATION_RUN_UNKNOWN_RETRYING = 'Something went wrong. It will be tried again.';
+export const AUTOMATION_RUN_UNKNOWN_FINAL = 'Something went wrong and it was not sent.';
+
+const REASON_WORDS: Readonly<Record<string, string>> = AUTOMATION_RUN_REASON_WORDS;
+
+/** The statuses a reason line is said on: a run waiting for another try, or one that stopped unsent. */
+const RETRYING: ReadonlySet<AgencyActionRunStatus> = new Set(['pending', 'sending']);
+const UNSENT: ReadonlySet<AgencyActionRunStatus> = new Set(['failed', 'skipped', 'cancelled']);
+
 /**
- * The line under a run: the server's own words when it sent some, else ours for its reason, and for
- * a run still waiting after a try, when it is tried next ("Trying again at 20 Nov, 3:00 PM").
+ * The line under a run, always in the page's words for its `reason` (MV-RL7): what happened, then
+ * for a run waiting for a try that it will be tried again (and when, after a try: "It will be tried
+ * again at 20 Nov, 3:00 PM."). A reason with no words reads as the generic line.
+ * None for a run that went, or one with no reason.
  */
-export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'detail' | 'tries' | 'next_attempt_at'>): string | null {
-  const said = run.detail?.trim() || (run.reason ? REASON_WORDS[run.reason] ?? null : null);
-  if (run.status === 'pending' && run.tries > 0) {
-    const next = `Trying again at ${formatCheckedAt(run.next_attempt_at)}.`;
-    return said ? `${said} ${next}` : next;
+export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at'>): string | null {
+  if (!run.reason || !(RETRYING.has(run.status) || UNSENT.has(run.status))) return null;
+  const words = Object.hasOwn(REASON_WORDS, run.reason) ? REASON_WORDS[run.reason] : undefined;
+  if (RETRYING.has(run.status)) {
+    const next = run.tries > 0 ? ` It will be tried again at ${formatCheckedAt(run.next_attempt_at)}.` : ' It will be tried again.';
+    return words ? `${words}${next}` : (run.tries > 0 ? `Something went wrong.${next}` : AUTOMATION_RUN_UNKNOWN_RETRYING);
   }
-  return said;
+  // The chip already says Failed, Skipped or Cancelled: the words say why.
+  return words ?? AUTOMATION_RUN_UNKNOWN_FINAL;
+}
+
+/** The server's own line, when it sent one: shown muted under the reason, never instead of it. */
+export function automationRunDetailLine(run: Pick<AgencyAutomationRunRow, 'detail'>): string | null {
+  const line = run.detail?.trim();
+  return line ? `Details: ${line}` : null;
 }
 
 /** "Thank payers", else the rule's id. */

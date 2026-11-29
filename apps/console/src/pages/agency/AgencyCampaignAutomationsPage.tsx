@@ -88,6 +88,10 @@ function AutomationsSection({ campaignId, campaign }: { campaignId: string; camp
     const mine = ++seq.current;
     setLoading(true);
     setError(null);
+    // A first page drops what the last filters read, so a failed read never leaves their rows and
+    // cursor under the new filters (Show more would page the old list).
+    setRows([]);
+    setCursor(null);
     try {
       const page = await read(active);
       if (mine !== seq.current) return;

@@ -330,10 +330,10 @@ describe('the row (MV-RL3, MV-RL5)', () => {
   });
 
   it('a skipped run (nothing rendered) names the template from its rule; a run with no name has none', async () => {
-    await insertRun({ rule: whatsappRule('unnamed'), status: 'skipped', reason: 'variable_unavailable', detail: 'Variable 1 has no value', payload: {} });
+    await insertRun({ rule: whatsappRule('unnamed'), status: 'skipped', reason: 'variable_unavailable', detail: "variable '1' has no value for this call", payload: {} });
     const [row] = (await page()).rows;
     expect(row).toMatchObject({
-      rule_name: null, status: 'skipped', reason: 'variable_unavailable', detail: 'Variable 1 has no value',
+      rule_name: null, status: 'skipped', reason: 'variable_unavailable', detail: "variable '1' has no value for this call",
       whatsapp: { template_name: 'rule_template', language: 'hi', connection_id: 'conn_rule' }, automation: null,
     });
   });
@@ -372,6 +372,26 @@ describe('what never leaves (MV-RL4)', () => {
     for (const banned of [SECRET_NAME, SECRET_LITERAL, SECRET_FIELD, 'ABCDE1234F', '+919800000001', 'idempotency', 'payload', 'variables', 'conditions', ...keys]) {
       expect(res.body, banned).not.toContain(banned);
     }
+  });
+});
+
+describe('the detail line (MV-RL4, MV-RL7)', () => {
+  it("a thrown error's message never reaches the wire; the server's own line does, capped", async () => {
+    await insertRun({ status: 'pending', reason: 'internal_error', detail: 'duplicate key value violates unique constraint "agency_action_runs_pkey"', createdAt: '2026-11-20T08:00:00Z' });
+    await insertRun({ status: 'failed', reason: 'unexpected_error', detail: 'connect ECONNREFUSED 10.0.0.5:5432', createdAt: '2026-11-20T08:01:00Z' });
+    await insertRun({ status: 'failed', reason: 'validation_failed', detail: 'MagickVoice said: template param 1 is invalid', createdAt: '2026-11-20T08:02:00Z' });
+    await insertRun({ status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice', createdAt: '2026-11-20T08:03:00Z' });
+    await insertRun({ status: 'skipped', reason: 'variable_unavailable', detail: 'v'.repeat(450), payload: {}, createdAt: '2026-11-20T08:04:00Z' });
+    const res = await get(runsUrl(campaign()));
+    const rows = (res.json() as AgencyAutomationRunsPage).rows;
+    expect(rows.map((r) => [r.reason, r.detail === null ? null : r.detail.length])).toEqual([
+      ['variable_unavailable', 300],
+      ['integration_not_linked', 'this account is not connected to MagickVoice'.length],
+      ['validation_failed', null],
+      ['unexpected_error', null],
+      ['internal_error', null],
+    ]);
+    for (const leaked of ['duplicate key', 'ECONNREFUSED', 'MagickVoice said']) expect(res.body).not.toContain(leaked);
   });
 });
 

@@ -26,6 +26,8 @@ export function CallAutomationRuns({ campaignId, attemptId }: { campaignId: stri
   useEffect(() => {
     if (!shown || !tenantId || !accountId) return;
     let live = true;
+    // Another call (or a retry): never show the previous answer while this one is read.
+    setRuns(null);
     setError(null);
     getCampaignAutomationRuns(campaignId, { attemptId, limit: 100 }, tenantId, accountId)
       .then((page) => { if (live) setRuns(page.rows); })

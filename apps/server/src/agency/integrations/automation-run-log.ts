@@ -13,7 +13,11 @@ import {
   AGENCY_AUTOMATION_LIMITS,
   type AgencyActionRunStatus,
 } from '@magick-agency/contracts/agency';
-import type { AgencyAutomationRunRow } from '@magick-agency/contracts/api/agency/automation-runs';
+import {
+  AGENCY_ACTION_RUN_DETAIL_MAX,
+  AGENCY_ACTION_RUN_DETAIL_REASONS,
+  type AgencyAutomationRunRow,
+} from '@magick-agency/contracts/api/agency/automation-runs';
 import type { ActionRunLogFilters, ActionRunLogRow } from '../../db/repositories/agency.repository.js';
 import { multiParam, parseFilterDate, singleParam, validateEnum, type FilterIssue } from '../spine-filters.js';
 import { matchName } from '../inbound/match-name.js';
@@ -54,6 +58,20 @@ export function parseAutomationRunsQuery(
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
+const DETAIL_REASONS: ReadonlySet<string> = new Set(AGENCY_ACTION_RUN_DETAIL_REASONS);
+
+/**
+ * The `detail` the wire may carry (MV-RL4, MV-RL7): the server's own fixed line, for a reason on the
+ * contract's allow-list only, cut to {@link AGENCY_ACTION_RUN_DETAIL_MAX}. Never for `internal_error`,
+ * `unexpected_error` or a transport code, whose detail is a thrown error's message (a pg or Node
+ * error, MagickVoice's text), nor for a reason this build does not know.
+ */
+export function wireRunDetail(reason: string | null, detail: string | null): string | null {
+  if (!reason || !detail || !DETAIL_REASONS.has(reason)) return null;
+  const line = detail.trim();
+  return line ? line.slice(0, AGENCY_ACTION_RUN_DETAIL_MAX) : null;
+}
+
 /**
  * One run of the read → the wire's row. The contact is named by the station card's rule
  * (`matchName`, AS19 S1) and its number is sent as the campaign Call log sends it to the same
@@ -69,7 +87,7 @@ export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow
     call_type: row.call_type,
     status: row.status,
     reason: row.reason,
-    detail: row.detail,
+    detail: wireRunDetail(row.reason, row.detail),
     tries: row.tries,
     next_attempt_at: row.next_attempt_at.toISOString(),
     sent_at: iso(row.sent_at),
