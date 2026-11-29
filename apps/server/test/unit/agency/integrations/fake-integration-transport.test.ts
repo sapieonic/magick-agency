@@ -79,6 +79,16 @@ describe('FakeIntegrationTransport', () => {
     expect((await fake.send(KEY, { ...SEND, idempotencyKey: 'run_2' })).externalId).toBe('fake_2');
   });
 
+  it('keeps only the latest calls and idempotency keys it was told to, and never repeats an external id', async () => {
+    const fake = new FakeIntegrationTransport({ maxRecordedCalls: 2, maxIdempotencyKeys: 2 });
+    for (const key of ['run_1', 'run_2', 'run_3']) await fake.send(KEY, { ...SEND, idempotencyKey: key });
+    expect(fake.calls.map((c) => c.request?.idempotencyKey)).toEqual(['run_2', 'run_3']);
+    // run_1 is forgotten: a repeat of it is a new send; run_3 is still replayed.
+    expect((await fake.send(KEY, { ...SEND, idempotencyKey: 'run_3' })).externalId).toBe('fake_3');
+    expect((await fake.send(KEY, { ...SEND, idempotencyKey: 'run_1' })).externalId).toBe('fake_4');
+    expect(fake.calls).toHaveLength(2);
+  });
+
   it('reset forgets everything it was told and every call', async () => {
     const fake = new FakeIntegrationTransport();
     fake.failKey(KEY, 'unauthenticated');

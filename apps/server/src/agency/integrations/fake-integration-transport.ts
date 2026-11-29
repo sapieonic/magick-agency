@@ -11,7 +11,9 @@
  *    The same idempotency key answers the same external id, as MagickVoice's replay would.
  *
  * Every call is kept in `calls`, the key as its prefix only, so a test can assert what reached
- * MagickVoice and in what order without the full key ever being written anywhere.
+ * MagickVoice and in what order without the full key ever being written anywhere. Both records are
+ * bounded (the latest `maxRecordedCalls` calls, the latest `maxIdempotencyKeys` keys), as the SDK's
+ * fake bounds its own, so a long-lived process that runs the fake does not grow without end.
  */
 import { MAGICKVOICE_KEY_PREFIX_LENGTH } from '@magick-agency/contracts/api/agency/integrations';
 import {
@@ -90,14 +92,30 @@ export function fakeTransportError(code: MagickVoiceErrorCode, extra: { status?:
 const fakeStatus = (code: MagickVoiceErrorCode): number | null =>
   code === 'unexpected_response' ? 502 : MAGICKVOICE_ERROR_TABLE[code].status;
 
+export interface FakeIntegrationTransportOptions {
+  /** `calls` keeps the latest this many. Default 1000. */
+  maxRecordedCalls?: number;
+  /** The replay store keeps the latest this many idempotency keys. Default 1000. */
+  maxIdempotencyKeys?: number;
+}
+
 export class FakeIntegrationTransport implements IntegrationTransport {
+  /** The calls received, in order (the latest `maxRecordedCalls`). */
   readonly calls: FakeTransportCall[] = [];
+  private readonly maxRecordedCalls: number;
+  private readonly maxIdempotencyKeys: number;
+  private sentCount = 0;
   private readonly identities = new Map<string, IntegrationIdentity>();
   private readonly keyErrors = new Map<string, IntegrationTransportError>();
   private readonly queued: IntegrationTransportError[] = [];
   private readonly sent = new Map<string, IntegrationSendResult>();
   private defaultIdentity: IntegrationIdentity = fakeIdentity();
   private refuseUnknown = false;
+
+  constructor(options: FakeIntegrationTransportOptions = {}) {
+    this.maxRecordedCalls = options.maxRecordedCalls ?? 1000;
+    this.maxIdempotencyKeys = options.maxIdempotencyKeys ?? 1000;
+  }
 
   /** What `me` answers for this key (until `failKey` or `clearKey`). */
   setIdentity(apiKey: string, identity: Partial<IntegrationIdentity> = {}): IntegrationIdentity {
@@ -138,12 +156,13 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.keyErrors.clear();
     this.queued.length = 0;
     this.sent.clear();
+    this.sentCount = 0;
     this.defaultIdentity = fakeIdentity();
     this.refuseUnknown = false;
   }
 
   async me(apiKey: string): Promise<IntegrationIdentity> {
-    this.calls.push({ method: 'me', keyPrefix: apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH) });
+    this.record({ method: 'me', keyPrefix: apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH) });
     this.throwIfScripted(apiKey);
     const known = this.identities.get(apiKey);
     if (known) return structuredClone(known);
@@ -152,13 +171,21 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   }
 
   async send(apiKey: string, request: IntegrationSendRequest): Promise<IntegrationSendResult> {
-    this.calls.push({ method: 'send', keyPrefix: apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH), request: structuredClone(request) });
+    this.record({ method: 'send', keyPrefix: apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH), request: structuredClone(request) });
     this.throwIfScripted(apiKey);
     const replay = this.sent.get(request.idempotencyKey);
     if (replay) return { ...replay };
-    const result: IntegrationSendResult = { externalId: `fake_${this.sent.size + 1}` };
+    this.sentCount += 1;
+    const result: IntegrationSendResult = { externalId: `fake_${this.sentCount}` };
     this.sent.set(request.idempotencyKey, result);
+    // A Map keeps insertion order: the first key is the oldest.
+    if (this.sent.size > this.maxIdempotencyKeys) this.sent.delete(this.sent.keys().next().value!);
     return { ...result };
+  }
+
+  private record(call: FakeTransportCall): void {
+    this.calls.push(call);
+    if (this.calls.length > this.maxRecordedCalls) this.calls.splice(0, this.calls.length - this.maxRecordedCalls);
   }
 
   private throwIfScripted(apiKey: string): void {
