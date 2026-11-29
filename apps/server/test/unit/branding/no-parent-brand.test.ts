@@ -8,6 +8,12 @@ import {
   renderAgentInviteEmail,
 } from '../../../src/notifications/templates/agent-invite.template.js';
 import { maskedErrorBody } from '../../../src/api/middleware/error-mask.middleware.js';
+import { FLAGS } from '../../../src/feature-flags/registry.js';
+import {
+  ALLOWED_INTEGRATION_NAME_SAMPLES,
+  REFUSED_INTEGRATION_NAME_SAMPLES,
+  maskAllowedIntegrationNames,
+} from '../../../../../tooling/brand-allowance.mjs';
 
 /**
  * The server sends nobody the parent product's name or link (decision B17: no
@@ -20,6 +26,11 @@ import { maskedErrorBody } from '../../../src/api/middleware/error-mask.middlewa
  *    customer is user-facing too, and the next one will not be in this list.
  * Comments are excluded: they are documentation, not product. The internal
  * `x-mgkvc-*` header names do not match the pattern and are out of scope.
+ *
+ * Amended 2026-11-28 (Manas): MagickVoice may be named as an integration and as a dependency
+ * (Settings › Integrations, the link's server code, `@magickvoice/sdk`). The scan masks exactly
+ * the forms `tooling/brand-allowance.mjs` lists before it looks; every other spelling, link,
+ * host or address of that name is still refused.
  */
 
 const PARENT_BRAND = /magick[\s_-]?voice|magic[\s_-]?voice/i;
@@ -90,12 +101,17 @@ function walk(dir: string): string[] {
   });
 }
 
+/** Whether a line names the parent product in a form the B17 amendment does not allow. */
+function mentionsParentBrand(line: string): boolean {
+  return PARENT_BRAND.test(maskAllowedIntegrationNames(line));
+}
+
 function parentBrandMentions(): string[] {
   return SCANNED_ROOTS.flatMap((root) => walk(root)).flatMap((path) => {
     const rel = relative(repoRoot, path);
     return stripComments(readFileSync(path, 'utf8'))
       .split('\n')
-      .flatMap((line, index) => (PARENT_BRAND.test(line) ? [`${rel}:${index + 1}: ${line.trim()}`] : []));
+      .flatMap((line, index) => (mentionsParentBrand(line) ? [`${rel}:${index + 1}: ${line.trim()}`] : []));
   });
 }
 
@@ -136,6 +152,18 @@ describe('no parent-product branding in what the server sends (B17)', () => {
     expect(PARENT_BRAND.test(stripComments('<p>Visit https://docs.magickvoice.com for help</p>'))).toBe(true);
     expect(PARENT_BRAND.test(stripComments('.x { background: url(https://cdn.magickvoice.com/a.png) }'))).toBe(true);
     expect(PARENT_BRAND.test(stripComments('<a href=https://magickvoice.com>'))).toBe(true);
+  });
+
+  it('lets through only the forms the 2026-11-28 amendment allows (self-test)', () => {
+    for (const line of ALLOWED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(false);
+    for (const line of REFUSED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(true);
+  });
+
+  // The super-admin console renders every flag's description (TenantFeatureFlags), and B17's
+  // amendment keeps the parent product's name out of that console altogether: no allowance here.
+  it('names no product in a feature flag\'s description, which the super-admin console shows', () => {
+    const named = Object.values(FLAGS).filter((flag) => PARENT_BRAND.test(flag.description)).map((flag) => flag.key);
+    expect(named).toEqual([]);
   });
 
   it('masks errors without a support address', () => {

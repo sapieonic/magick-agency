@@ -2704,6 +2704,41 @@
     },
     {
       "method": "GET",
+      "path": "/proxy/agency/integrations/magickvoice",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the account’s MagickVoice link (Settings › Integrations), served by the public API layer at the console path (docs/integrations.md §2, decision B16)"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/integrations/magickvoice",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the account’s MagickVoice link (Settings › Integrations), served by the public API layer at the console path (docs/integrations.md §2, decision B16)"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/integrations/magickvoice/verify",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the account’s MagickVoice link (Settings › Integrations), served by the public API layer at the console path (docs/integrations.md §2, decision B16)"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/integrations/magickvoice/rotate",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the account’s MagickVoice link (Settings › Integrations), served by the public API layer at the console path (docs/integrations.md §2, decision B16)"
+    },
+    {
+      "method": "DELETE",
+      "path": "/proxy/agency/integrations/magickvoice",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the account’s MagickVoice link (Settings › Integrations), served by the public API layer at the console path (docs/integrations.md §2, decision B16)"
+    },
+    {
+      "method": "GET",
       "path": "/proxy/agency/calls",
       "source": "apps/console/src/api/agencySpine.ts",
       "status": "served",

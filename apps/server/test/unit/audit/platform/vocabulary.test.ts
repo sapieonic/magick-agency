@@ -38,7 +38,7 @@ import { CAMPAIGN_ACTIVITY_ACTIONS } from '../../../../src/agency/agency-activit
  * — which is the point, since an unrecognised group renders outside every
  * section of the filter rather than as an obvious bug.
  */
-const GROUPS: readonly AuditActionGroup[] = ['Campaign', 'Calls', 'Staffing', 'Reports', 'Team'];
+const GROUPS: readonly AuditActionGroup[] = ['Campaign', 'Calls', 'Staffing', 'Reports', 'Settings', 'Team'];
 
 const servedActions = PLATFORM_AUDIT_ACTION_VOCABULARY.map((action) => action.value);
 const servedResourceTypes = PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY.map((type) => type.value);
@@ -91,6 +91,14 @@ describe('the platform audit action vocabulary', () => {
       expect(action.label.trim(), action.value).not.toBe('');
       expect(GROUPS, action.value).toContain(action.group);
     }
+  });
+
+  /** An account's integration link is a setting of the account, not a call (docs/integrations.md MV14). */
+  it('files every integration-link action under Settings, and nothing else there', () => {
+    const settings = PLATFORM_AUDIT_ACTION_VOCABULARY.filter((a) => (a.group as string) === 'Settings').map((a) => a.value);
+    const integration = PLATFORM_AUDIT_ACTION_VOCABULARY.filter((a) => a.value.startsWith('agency_integration.')).map((a) => a.value);
+    expect(integration.length).toBeGreaterThan(0);
+    expect(settings).toEqual(integration);
   });
 
   /**

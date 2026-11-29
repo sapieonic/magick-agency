@@ -15,6 +15,7 @@ import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
 import { AWAY_RING_RECONCILE_MS } from '../agency/away-ring.js';
 import { IdleSessionSweep } from '../agency/idle-session-sweep.js';
 import { onMembershipChanged } from '../rbac/membership-changed.js';
+import { ActionRunWorker, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
 
 /**
  * The agency background work, and the agency runtime's process-wide singleton.
@@ -43,6 +44,10 @@ import { onMembershipChanged } from '../rbac/membership-changed.js';
  * runs it among the concurrent drains ({@link getReportPipeline}, `index.ts`); in one process this
  * stop runs it beside the rollup job's and the runtime's (idempotent: the same promise). Both report loops start whatever the `agency_reports_enabled` flag says: the flag
  * gates requests.
+ *
+ * Also the automation rules' outbox worker (`agency/integrations/action-run-worker.ts`, MV36),
+ * started once its injections are configured ({@link configureAutomationWorker}) and stopped with
+ * the sweeps.
  */
 
 let runtime: AgencyRuntime | null = null;
@@ -57,6 +62,38 @@ export function configureAgencyRuntime(options: AgencyRuntimeOptions): void {
   if (runtime) throw new Error('configureAgencyRuntime must run before the agency runtime is built');
   runtimeOptions = options;
 }
+/**
+ * The automation worker's injections (`docs/integrations.md` §8, MV36): the IntegrationTransport,
+ * the account's key and the tenant's gate. Unset, {@link startAgency} does not start the worker.
+ *
+ * `index.ts` sets them from `defaultAutomationWorkerDeps()` (`agency/integrations/index.ts`) before
+ * `startAgency` runs, on the process that runs `startAgency` only (the primary, or the one process):
+ * the configured transport, the link table's unsealed key for the run's tenant and account, and the
+ * `agency_automations_enabled` flag for that tenant and account. Phase 1 enqueues no run (phase 2
+ * adds the save-site hooks), so the worker finds nothing to send.
+ */
+let automationWorkerDeps: ActionRunWorkerDeps | null = null;
+
+/** Set the automation worker's injections (above); `null` leaves it unstarted. */
+export function configureAutomationWorker(deps: ActionRunWorkerDeps | null): void {
+  automationWorkerDeps = deps;
+}
+
+/**
+ * The automation worker {@link startAgency} starts when it has its injections, its first pass now
+ * (runs left due by a restart go out), then every few seconds. Returns its stop.
+ */
+export function startAutomationWorker(deps: ActionRunWorkerDeps | null): () => Promise<void> {
+  if (!deps) {
+    logger.info('Automation worker not started: no IntegrationTransport is configured');
+    return async () => {};
+  }
+  const worker = new ActionRunWorker(deps);
+  void worker.tick();
+  worker.start();
+  return () => worker.stop();
+}
+
 /** The stop {@link startAgency} returned while it has not yet run; null otherwise. */
 let activeStop: (() => Promise<void>) | null = null;
 /** The report pipeline {@link startAgency} started, until its stop has run. */
@@ -91,6 +128,7 @@ export async function resetAgencyRuntimeForTests(): Promise<void> {
   if (activeStop) await activeStop();
   runtime = null;
   runtimeOptions = {};
+  automationWorkerDeps = null;
 }
 
 /**
@@ -167,6 +205,11 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
   const idleSessions = new IdleSessionSweep(agencyRuntime);
   idleSessions.start();
 
+  // The automation rules' outbox (MV36): claims due runs and sends them through the
+  // IntegrationTransport, here in the primary only (once per deployment), as the sweeps above run.
+  // The claim is SKIP LOCKED, so a second sender would take other rows, never the same one.
+  const stopAutomationWorker = startAutomationWorker(automationWorkerDeps);
+
   // Main process only (this bootstrap never runs in a worker), so once per deployment.
   const insightsRollup = startInsightsRollupJob(ctx.config.agency.insightsRollup);
   // Main process only, like the rollup job: one assembler and one tick per deployment.
@@ -183,6 +226,8 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
     const helpSweepStopped = agencyRuntime.floorAssist.stopSweep();
     // OS9: no new idle-session pass from here; the one in flight finishes before the runtime stops.
     const idleSweepStopped = idleSessions.stop();
+    // The automation worker: no new pass from here; the sends in flight finish (each is bounded).
+    const automationStopped = stopAutomationWorker();
     // First, synchronously: an arriving call now hears the fallback message rather than reaching
     // a stopping runtime. Its calls still held are then ended and settled (bounded) while the
     // runtime and the database are still up, before the runtime stops below.
@@ -200,6 +245,7 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
       await agencyRuntime.awayRing.drain();
       await helpSweepStopped;
       await idleSweepStopped;
+      await automationStopped;
       // The batch in flight commits or rolls back; marks left over are the next boot's.
       await insightsRollup.stop();
       // Stops pacing first, then the reaper, sweeps, dialer and wrap-up timers. Agents

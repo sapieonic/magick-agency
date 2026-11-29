@@ -61,6 +61,8 @@ export const READ_BY = [
   { prefix: 'apps/server/src/api/routes/', packages: ['apps/super-admin'] },
   // brandAssets.test.ts holds the super-admin logo and favicon to the console's, byte for byte.
   { prefix: 'apps/console/brands/', packages: ['apps/super-admin'] },
+  // The brand guards' one statement of the allowed MagickVoice forms (B17, amended 2026-11-28).
+  { prefix: 'tooling/brand-allowance.', packages: ['apps/server', 'apps/console', 'packages/web-ui'] },
 ];
 
 /** Whether a READ_BY rule covers a path (a directory read matches a rule for that directory). */

@@ -30,6 +30,7 @@ import type {
   AgencyCallbackFallback,
   AgencyOnUnstaff,
   AgencyOutcomeDispositions,
+  AgencyAutomationRule,
   AgencyOverrideKind,
   CarrierAccountPauseReason,
 } from '@magick-agency/contracts/agency';
@@ -135,6 +136,11 @@ export interface AgencyCampaignRecord {
    * dialer stamps on the attempt as `auto_disposition_code`. A label only. `{}` maps nothing.
    */
   outcome_dispositions: AgencyOutcomeDispositions;
+  /**
+   * Automation rules (0079, `docs/integrations.md` §6, MV20–MV39): what MagickVoice is asked to do
+   * when a call ends a certain way or the campaign pauses, stops or completes. `[]` asks for nothing.
+   */
+  automation_rules: AgencyAutomationRule[];
   /** Operator-configured break codes. Empty ⇒ `DEFAULT_BREAK_REASONS`. */
   break_reasons: AgencyBreakReason[];
   context_display: AgencyContextDisplay;
@@ -375,6 +381,7 @@ export type AgencyCampaignConfigColumns = Pick<
   | 'retry_policy'
   | 'disposition_catalog'
   | 'outcome_dispositions'
+  | 'automation_rules'
   | 'context_display'
   | 'break_reasons'
   | 'record_calls'

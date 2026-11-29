@@ -1,0 +1,305 @@
+/*
+ * THE adapter that talks to MagickVoice (docs/integrations.md §3, MV15, MV16). The only file in
+ * the server that sends a request to MagickVoice's public v1 API; everything else reaches it
+ * through the `IntegrationTransport` port (`integration-transport.ts`).
+ *
+ * Phase 1: `me(key)` is `GET {baseUrl}/integrations/v1/me` over the global `fetch`, with the key
+ * as a bearer token, one try, no retries (the caller decides), aborted after `timeoutMs` (the
+ * body read included), the body read as a stream and cut at {@link MAX_BODY_BYTES}. Every failure
+ * is an `IntegrationTransportError` with a code from the port's closed list, raised as
+ * `@magickvoice/sdk` raises it, rule by rule (`docs/integrations.md` MV16; pinned by this file's
+ * unit test):
+ *
+ *  - the key is cut out of an error body's raw text before it is parsed, so a server message or
+ *    detail that echoes it never reaches an error's message (nor a run's `detail`);
+ *  - a v1 error envelope is `{ error: { code, message, request_id?, details? } }` with `code` a
+ *    non-empty string and `message` a string, whatever their length; a `request_id` that is not a
+ *    string is ignored; anything else is not an envelope;
+ *  - an envelope with a known code: that code, retryable for `conflict` (the same idempotent
+ *    request is still in flight, MV38), `rate_limited`, `internal_error` and
+ *    `service_unavailable` (`MAGICKVOICE_ERROR_TABLE`);
+ *  - an envelope whose code is not on the list: `unexpected_response`, retryable iff the status
+ *    is 429 or 5xx. (The SDK keeps the raw code on its `APIError` and classes it by status; the
+ *    port's closed list has no room for a raw code, so the swap maps that case to
+ *    `unexpected_response` with the same `retryable`. The one deliberate difference.)
+ *  - a body that is not an envelope, a 200 that is not a `/me` body, or a body over the cap:
+ *    `unexpected_response`, retryable iff the status is 429 or 5xx (a 2xx never);
+ *  - a redirect (any 3xx; redirects are never followed): `unexpected_response`, not retryable;
+ *  - no response (DNS, refused, reset): `connection_error`, retryable;
+ *  - no answer within `timeoutMs`: `timeout`, retryable.
+ *
+ * The request id is the `X-Request-Id` header, else the envelope's `request_id`. `Retry-After`
+ * is read on every non-2xx answer that is not a redirect, by the SDK's rules
+ * ({@link parseRetryAfter}): delta seconds (decimals accepted) or a strict HTTP date; anything
+ * else is null.
+ *
+ * `send` is not built in phase 1: it throws `invalid_request` (not retryable), and phase 1 sends
+ * only through the fake (`fake-integration-transport.ts`).
+ *
+ * Phase 2 swaps in `@magickvoice/sdk` by changing only this file: the SDK's error classes carry
+ * the same codes, so `createMagickVoiceFetchTransport` keeps its signature and no caller changes.
+ * The client is built with `maxRetries: 0`: the automation worker owns retries (MV37), and a
+ * `Retry-After` from MagickVoice is the whole window to wait, not a hint to retry inside one call.
+ *
+ * The key is never logged and never put in an error message: errors carry MagickVoice's message
+ * (the key cut out), its request id and the status.
+ */
+import { z } from 'zod';
+import {
+  MAGICKVOICE_API_ERROR_CODES,
+  MAGICKVOICE_ERROR_TABLE,
+  IntegrationTransportError,
+  type IntegrationIdentity,
+  type IntegrationSendRequest,
+  type IntegrationSendResult,
+  type IntegrationTransport,
+  type MagickVoiceApiErrorCode,
+} from './integration-transport.js';
+
+export interface MagickVoiceFetchTransportOptions {
+  /** `https://api.magickvoice.com`, no trailing slash needed. */
+  baseUrl: string;
+  /** The whole call, body read included. */
+  timeoutMs: number;
+  /** Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+}
+
+/** The most of a response body the adapter reads: a `/me` body is well under 4 KiB. */
+export const MAX_BODY_BYTES = 64 * 1024;
+
+const API_CODES = new Set<string>(MAGICKVOICE_API_ERROR_CODES);
+
+/** What the key is replaced with in an error body, as the SDK writes it. */
+const REDACTED = '[redacted]';
+
+/**
+ * A name MagickVoice sends (integration, account, tenant) is refused only past this; it is cut
+ * for storage and display by the link service (`displayName`, `integration-link-service.ts`).
+ */
+export const MAX_NAME_LENGTH = 1000;
+
+const id = z.string().min(1).max(128);
+const name = z.string().max(MAX_NAME_LENGTH);
+const meSchema = z.object({
+  integration: z.object({ id, name }),
+  key: z.object({ id, prefix: z.string().max(64) }),
+  scopes: z.array(z.string().max(128)).max(32),
+  account: z.object({ id, name }),
+  tenant: z.object({ id, name }),
+  capabilities: z.record(z.string().max(128), z.boolean()).refine((c) => Object.keys(c).length <= 200, 'too many capabilities'),
+});
+
+const statusRetryable = (status: number): boolean => status >= 500 || status === 429;
+
+const DAY = '(Mon|Tue|Wed|Thu|Fri|Sat|Sun)';
+const LONG_DAY = '(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH = `(${MONTHS.join('|')})`;
+const TIME = '(\\d{2}):(\\d{2}):(\\d{2})';
+/** IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`. */
+const IMF_FIXDATE = new RegExp(`^${DAY}, (\\d{2}) ${MONTH} (\\d{4}) ${TIME} GMT$`);
+/** Obsolete RFC 850: `Sunday, 06-Nov-94 08:49:37 GMT`. */
+const RFC_850 = new RegExp(`^${LONG_DAY}, (\\d{2})-${MONTH}-(\\d{2}) ${TIME} GMT$`);
+/** Obsolete asctime: `Sun Nov  6 08:49:37 1994`. */
+const ASCTIME = new RegExp(`^${DAY} ${MONTH} ( \\d|\\d{2}) ${TIME} (\\d{4})$`);
+const SECONDS = /^\d+(\.\d+)?$/;
+
+/**
+ * `Retry-After` in seconds, by the SDK's rules (MV16): delta seconds, decimals
+ * accepted, or a strict HTTP date (IMF-fixdate, or the obsolete RFC 850 and asctime forms), a date
+ * in the past giving 0. Anything else (`-1`, `+5`, `3,4`, `foo 1`, `31 Feb`) is null.
+ */
+export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim();
+  if (SECONDS.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? seconds : null;
+  }
+  const at = parseHttpDate(trimmed, now);
+  if (at === null) return null;
+  return Math.max(0, Math.ceil((at - now) / 1000));
+}
+
+/** Milliseconds since the epoch for a strict HTTP date, or null (the SDK's `parseHttpDate`). */
+function parseHttpDate(value: string, now: number): number | null {
+  let parts: { day: string; month: string; year: number; time: [string, string, string] } | null = null;
+  let m: RegExpExecArray | null;
+  if ((m = IMF_FIXDATE.exec(value))) {
+    parts = { day: m[2]!, month: m[3]!, year: Number(m[4]), time: [m[5]!, m[6]!, m[7]!] };
+  } else if ((m = RFC_850.exec(value))) {
+    // Two-digit year: the latest year ending in those digits that is at most 50 years ahead.
+    const thisYear = new Date(now).getUTCFullYear();
+    let year = 2000 + Number(m[4]);
+    while (year > thisYear + 50) year -= 100;
+    parts = { day: m[2]!, month: m[3]!, year, time: [m[5]!, m[6]!, m[7]!] };
+  } else if ((m = ASCTIME.exec(value))) {
+    parts = { day: m[3]!.trim(), month: m[2]!, year: Number(m[7]), time: [m[4]!, m[5]!, m[6]!] };
+  }
+  if (parts === null) return null;
+  const monthIndex = MONTHS.indexOf(parts.month);
+  const day = Number(parts.day);
+  const [h, mi, sec] = parts.time.map(Number) as [number, number, number];
+  if (h > 23 || mi > 59 || sec > 60) return null;
+  const at = Date.UTC(parts.year, monthIndex, day, h, mi, Math.min(sec, 59));
+  const check = new Date(at);
+  // Rejects 31 Feb and the like: the parts must survive the round trip.
+  if (check.getUTCDate() !== day || check.getUTCMonth() !== monthIndex) return null;
+  return at;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+interface ParsedEnvelope {
+  code: string;
+  message: string;
+  request_id: string | null;
+}
+
+/** The v1 error envelope, as the SDK reads it (its `parseEnvelope`), or null. */
+function parseEnvelope(text: string): ParsedEnvelope | null {
+  const parsed = parseJson(text);
+  if (!isObject(parsed) || !isObject(parsed.error)) return null;
+  const { code, message, request_id } = parsed.error;
+  if (typeof code !== 'string' || code === '' || typeof message !== 'string') return null;
+  return { code, message, request_id: typeof request_id === 'string' ? request_id : null };
+}
+
+class BodyTooLarge extends Error {}
+
+/** The body as text, read as a stream and refused past {@link MAX_BODY_BYTES}. */
+async function readCapped(response: Response): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new BodyTooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function unexpected(
+  status: number,
+  requestId: string | null,
+  why: string,
+  retryable: boolean,
+  retryAfterSeconds: number | null,
+): IntegrationTransportError {
+  return new IntegrationTransportError({
+    code: 'unexpected_response',
+    message: `MagickVoice answered ${status} with ${why}`,
+    status,
+    requestId,
+    retryable,
+    retryAfterSeconds,
+  });
+}
+
+/**
+ * The error for a non-2xx answer that is not a redirect, as the SDK's `errorFromResponse` builds
+ * it: the key cut from the raw text first, the header's request id before the envelope's.
+ */
+function errorFromResponse(status: number, text: string, headers: Headers, apiKey: string): IntegrationTransportError {
+  const envelope = parseEnvelope(text.split(apiKey).join(REDACTED));
+  const requestId = headers.get('x-request-id') ?? envelope?.request_id ?? null;
+  const retryAfterSeconds = parseRetryAfter(headers.get('retry-after'));
+  if (envelope === null) {
+    return unexpected(status, requestId, 'a body that is not its v1 API\'s error envelope', statusRetryable(status), retryAfterSeconds);
+  }
+  if (!API_CODES.has(envelope.code)) {
+    return unexpected(status, requestId, 'an error code its v1 API does not list', statusRetryable(status), retryAfterSeconds);
+  }
+  const code = envelope.code as MagickVoiceApiErrorCode;
+  return new IntegrationTransportError({
+    code,
+    message: envelope.message,
+    status,
+    requestId,
+    // As the SDK marks the code (MV16): the contract's MAGICKVOICE_ERROR_TABLE.
+    retryable: MAGICKVOICE_ERROR_TABLE[code].retryable,
+    retryAfterSeconds,
+  });
+}
+
+export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTransportOptions): IntegrationTransport {
+  const baseUrl = options.baseUrl.replace(/\/+$/, '');
+  const doFetch = options.fetch ?? fetch;
+
+  async function me(apiKey: string): Promise<IntegrationIdentity> {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, options.timeoutMs);
+    let response: Response | null = null;
+    try {
+      let text: string;
+      try {
+        response = await doFetch(`${baseUrl}/integrations/v1/me`, {
+          method: 'GET',
+          headers: { authorization: `Bearer ${apiKey}`, accept: 'application/json' },
+          signal: controller.signal,
+          // Never followed: the key must not be sent on to another host.
+          redirect: 'manual',
+        });
+        if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+          await response.body?.cancel().catch(() => {});
+          throw unexpected(response.status, response.headers.get('x-request-id'), 'a redirect', false, null);
+        }
+        text = await readCapped(response);
+      } catch (err) {
+        if (err instanceof IntegrationTransportError) throw err;
+        if (err instanceof BodyTooLarge && response) {
+          throw unexpected(response.status, response.headers.get('x-request-id'), `a body over ${MAX_BODY_BYTES} bytes`,
+            response.ok ? false : statusRetryable(response.status),
+            response.ok ? null : parseRetryAfter(response.headers.get('retry-after')));
+        }
+        // Deliberately not the cause: a fetch error can echo the request, and the request holds the key.
+        if (timedOut) {
+          throw new IntegrationTransportError({
+            code: 'timeout',
+            message: `MagickVoice did not answer within ${options.timeoutMs} ms`,
+            retryable: true,
+          });
+        }
+        throw new IntegrationTransportError({ code: 'connection_error', message: 'Could not connect to MagickVoice', retryable: true });
+      }
+      if (!response.ok) throw errorFromResponse(response.status, text, response.headers, apiKey);
+      const parsed = meSchema.safeParse(parseJson(text));
+      if (!parsed.success) throw unexpected(response.status, response.headers.get('x-request-id'), 'a body that is not a /me body', false, null);
+      return parsed.data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function send(_apiKey: string, _request: IntegrationSendRequest): Promise<IntegrationSendResult> {
+    throw new IntegrationTransportError({
+      code: 'invalid_request',
+      message: 'Sending to MagickVoice is not built yet: phase 1 sends only through the fake transport',
+      retryable: false,
+    });
+  }
+
+  return { me, send };
+}

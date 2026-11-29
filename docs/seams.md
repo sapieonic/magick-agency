@@ -5,7 +5,7 @@ each module area owns, which config keys each declares, where shared infrastruct
 cross-module seams. Read it before moving a file, adding a config key, route plugin or
 bootstrap, or changing anything under `apps/server/src/seams/`. Source comments cite this file.
 Checked against the tree on 2026-10-09; §3.1 on 2026-10-30; §3.1, §3.4, §4 and §5 on 2026-11-07
-(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22.
+(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22; §2's integrations family and `agency.magickvoice` keys on 2026-11-28.
 
 The rule for the seams below: change the interface deliberately, in one commit with its consumers
 and its pinning test, never by adapting one side to the other.
@@ -107,6 +107,14 @@ organisation template writes (CT3), and `campaign-template-refusal.ts` (the temp
 its words and status per code) by the template routes and the campaign create, whose `template_id`
 can be refused (CT8). No config key, bootstrap or seam is added.
 
+The automation rules' outbox (`docs/integrations.md` §8, MV36) adds background work to the agency
+area: `bootstrap/agency.ts` starts the worker (`agency/integrations/action-run-worker.ts`) in the
+primary only, beside the sweeps, and stops it with them, once its three injections are set by
+`configureAutomationWorker` (the `IntegrationTransport`, the account's key, the tenant's gate;
+unset, it is not started). Its metrics are the agency area's (`agency_action_run*`). No route, config
+key or seam is added; the port it sends through is the MagickVoice link's
+(`agency/integrations/integration-transport.ts`).
+
 Config blocks must declare **disjoint top-level keys** (enforced at load by `config/schema.ts` and
 by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
 
@@ -119,6 +127,18 @@ by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
 | `analysis.ts` | `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`, `recordingUrlSigningSecret`, `retention` |
 
 A module that needs S3 reads `config.s3` rather than declaring its own key.
+
+`api/routes/proxy-agency-integrations.routes.ts` (the account's MagickVoice link, docs/integrations.md
+§2) is the same kind: `GET`, `POST` and `DELETE /proxy/agency/integrations/magickvoice` and `POST
+…/verify` and `…/rotate`, no path params, its hooks the session, the tenant context and
+`Cache-Control: no-store`, then each route's own preHandlers (`agency.integrations.manage`, then the
+account scope, and on the `POST`s the `agency_automations_enabled` flag; Fastify has parsed the body by then, but no
+handler uses it until they pass), served from SQL
+and the integration port by `agency/integrations/` (no `callCore`). It adds the agency block's
+`agency.magickvoice` keys (`baseUrl`, `timeoutMs`, `transport`; `AGENCY_MAGICKVOICE_*`, MV18) under the
+block's one top-level key, so no top-level key; no bootstrap or seam is added. Every call to
+MagickVoice goes through the `IntegrationTransport` port; `agency/integrations/magickvoice-fetch-transport.ts`
+is the one file that calls it (MV15, MV16).
 
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on

@@ -227,6 +227,54 @@ const listenSchema = z.object({
   faultBudget: z.coerce.number().int().min(1).max(1_000).default(50),
 });
 
+/**
+ * `magickvoice`: the account's link to MagickVoice (docs/integrations.md §5, MV18).
+ *  - `baseUrl` (`AGENCY_MAGICKVOICE_BASE_URL`, default `https://api.magickvoice.com`): where the
+ *    public v1 API is; the fetch transport calls `${baseUrl}/integrations/v1/me`. An absolute
+ *    `https:` URL with no query or fragment; `http:` only for `localhost` and `127.0.0.1` (a
+ *    local stand-in). A trailing slash is dropped.
+ *  - `timeoutMs` (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 10 s, 1–60 s): one call's whole budget,
+ *    the body read included. There are no retries: the caller decides.
+ *  - `transport` (`AGENCY_MAGICKVOICE_TRANSPORT`, default `fetch`): `fetch` calls MagickVoice;
+ *    `fake` answers in process and calls nobody (tests and the e2e stack). With
+ *    `NODE_ENV=production` the fake is refused at load (`production`, set by the env reader), as a
+ *    missing VoiceLink credential is.
+ */
+export const MAGICKVOICE_DEFAULT_BASE_URL = 'https://api.magickvoice.com';
+
+const magickvoiceSchema = z.object({
+  baseUrl: z.preprocess(blankAsUnset, z.string().default(MAGICKVOICE_DEFAULT_BASE_URL)).superRefine((value, ctx) => {
+    let url: URL | null = null;
+    try {
+      url = new URL(value);
+    } catch {
+      url = null;
+    }
+    const local = url !== null && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+    const schemeOk = url !== null && (url.protocol === 'https:' || (url.protocol === 'http:' && local));
+    if (!url || !schemeOk || url.search !== '' || url.hash !== '' || value.includes('?') || value.includes('#')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'AGENCY_MAGICKVOICE_BASE_URL must be an absolute https: URL with no query or fragment '
+          + '(http: only for localhost), e.g. https://api.magickvoice.com',
+      });
+    }
+  }).transform((value) => value.replace(/\/+$/, '')),
+  timeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(10_000)),
+  transport: z.preprocess(blankAsUnset, z.enum(['fetch', 'fake']).default('fetch')),
+  /** Set by the env reader when `NODE_ENV=production`: the fake transport is then refused at boot. */
+  production: z.boolean().default(false),
+}).superRefine((data, ctx) => {
+  if (data.production && data.transport === 'fake') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['transport'],
+      message: 'AGENCY_MAGICKVOICE_TRANSPORT=fake is for tests and the e2e stack: it checks no key and sends nothing. '
+        + 'Unset it (fetch) in production',
+    });
+  }
+});
+
 const agencySchema = z.object({
   rosterReplaceEnabled: envBoolean.default(false),
   awayRingMaxMs: z.coerce.number().int().min(60_000).max(24 * 3_600_000).default(AGENCY_AWAY_RING_MAX_MS_DEFAULT),
@@ -234,6 +282,7 @@ const agencySchema = z.object({
   customerHistory: customerHistorySchema.default({}),
   reports: reportsSchema.default({}),
   listen: listenSchema.default({}),
+  magickvoice: magickvoiceSchema.default({}),
   campaignStatsCacheMs,
 });
 
@@ -279,6 +328,12 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         recheckMs: env['AGENCY_LISTEN_RECHECK_MS'],
         tokenTtlMs: env['AGENCY_LISTEN_TOKEN_TTL_MS'],
         faultBudget: env['AGENCY_LISTEN_FAULT_BUDGET'],
+      },
+      magickvoice: {
+        baseUrl: env['AGENCY_MAGICKVOICE_BASE_URL'],
+        timeoutMs: env['AGENCY_MAGICKVOICE_TIMEOUT_MS'],
+        transport: env['AGENCY_MAGICKVOICE_TRANSPORT'],
+        production: env['NODE_ENV'] === 'production',
       },
     },
   };

@@ -36,9 +36,10 @@ import { type AuditActionGroup, type AuditActionOption } from '../audit/platform
  * differ by a typo. `Scheduling` is the one this screen does not have, for the
  * same reason it carries no `schedule.*` actions: nothing scheduler-shaped
  * belongs to a single campaign. Adding a group to `AuditActionGroup` therefore
- * makes it available here too — narrow it out below if it should not be.
+ * makes it available here too — narrow it out below if it should not be. `Settings` (an
+ * account's integration links) is narrowed out: no link belongs to one campaign.
  */
-export type ActivityActionGroup = Exclude<AuditActionGroup, 'Scheduling'>;
+export type ActivityActionGroup = Exclude<AuditActionGroup, 'Scheduling' | 'Settings'>;
 
 /**
  * One shape for both filters — the fields come from `AuditActionOption`, this
@@ -74,6 +75,13 @@ type CampaignScopedAuditAction = Exclude<
   | 'agency_softphone_settings.updated'
   // The account's call settings are account-wide too (docs/call-log.md §5).
   | 'agency_call_settings.updated'
+  // The account's MagickVoice link is account-wide too (docs/integrations.md §2).
+  | 'agency_integration.connected'
+  | 'agency_integration.checked'
+  | 'agency_integration.key_replaced'
+  | 'agency_integration.disconnected'
+  | 'agency_integration.connect_refused'
+  | 'agency_integration.key_replace_refused'
   // A customer-history search or export reads one number across the tenant (CH10): no campaign.
   | 'agency_customer_history.searched'
   | 'agency_customer_history.exported'

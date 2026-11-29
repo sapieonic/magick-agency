@@ -291,6 +291,12 @@ export const SETTINGS_SEARCH: Record<string, SettingsSearchTerms> = {
     keywords: ['listening', 'listen', 'listen in', 'live call listening', 'monitoring', 'monitor'],
     settings: [{ label: 'Calls that are not recorded', keywords: ['unrecorded', 'unrecorded calls', 'not recorded'] }],
   },
+  integrations: {
+    keywords: ['integrations', 'integration', 'magickvoice', 'connect', 'api key', 'whatsapp', 'automations'],
+    settings: [
+      { label: 'MagickVoice integration key', keywords: ['key', 'api key', 'replace key', 'rotate', 'disconnect'] },
+    ],
+  },
   'campaign-templates': {
     keywords: [
       'campaign templates', 'template', 'templates', 'default settings', 'campaign defaults',

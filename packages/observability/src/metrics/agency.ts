@@ -1410,3 +1410,110 @@ export function trackStationReconnect(clientKind: StationDropClientKind, seconds
   agencyStationReconnectSeconds.observe({ client_kind: clientKind }, Math.max(0, seconds));
 }
 
+// ─── The MagickVoice link (docs/integrations.md §2, MV14) ─────────────────────
+//
+// One check of a MagickVoice integration key through the transport port: a connect, a re-check or
+// a replace. Both labels are closed sets, so the series stay bounded whatever MagickVoice answers.
+
+/** Which check. */
+export type IntegrationCheckKind = 'connect' | 'verify' | 'rotate';
+/**
+ * Its outcome: ok; refused (MagickVoice said no: a final transport code); unavailable (unreachable,
+ * too slow, busy or an unreadable reply); mismatch (the key is for another integration or account);
+ * unreadable (the sealed key did not open here).
+ */
+export type IntegrationCheckOutcome = 'ok' | 'refused' | 'unavailable' | 'mismatch' | 'unreadable';
+
+export const agencyIntegrationChecksTotal = counter<'kind' | 'outcome'>(meter, 'agency_integration_checks_total', {
+  description: 'MagickVoice key checks (GET /integrations/v1/me through the transport port), by kind (connect, verify, rotate) and outcome (ok, refused, unavailable, mismatch, unreadable)',
+});
+
+/** One key check finished. */
+export function trackIntegrationCheck(kind: IntegrationCheckKind, outcome: IntegrationCheckOutcome): void {
+  agencyIntegrationChecksTotal.inc({ kind, outcome });
+}
+
+// ─── Automation rules' outbox (docs/integrations.md §8, MV36–MV41) ───────────
+//
+// The run log the automation worker sends (`agency_action_runs`, 0080), counted by the primary
+// process that runs the worker (once per deployment) and by whoever enqueues (phase 2's save sites).
+// Bounded labels only: the trigger and the action kind are closed lists, `reason` is the worker's
+// failure class (`ActionRunFailureClass`), never an error message, a tenant or a campaign.
+
+/** A rule's trigger (`AGENCY_AUTOMATION_TRIGGER_KINDS`). */
+export type ActionRunTriggerLabel =
+  | 'call.dispositioned' | 'call.unanswered' | 'campaign.paused' | 'campaign.stopped' | 'campaign.completed';
+/** What an enqueue did with one firing rule. */
+export type ActionRunEnqueueResult = 'pending' | 'skipped' | 'duplicate';
+/** A rule's action (`AGENCY_AUTOMATION_ACTION_KINDS`). */
+export type ActionRunActionLabel = 'whatsapp_template' | 'run_automation';
+/**
+ * Why a send did not land: the transport's error class, or the worker's own (`not_linked`: no live
+ * link; `link_failed`: the link's last check failed; `key_unreadable`: its key does not open here).
+ */
+export type ActionRunFailureClass =
+  | 'client_error' | 'rate_limited' | 'server_error' | 'conflict' | 'network' | 'timeout' | 'unexpected'
+  | 'not_linked' | 'link_failed' | 'key_unreadable' | 'tries_exhausted' | 'internal';
+/** Why a run was dropped before a send. */
+export type ActionRunCancelReason = 'automations_disabled';
+
+export const agencyActionRunsEnqueuedTotal = counter<'trigger' | 'result'>(meter, 'agency_action_runs_enqueued_total', {
+  description: 'Automation rules that fired, by trigger and what the enqueue did: pending (to send), skipped (a variable had no value) or duplicate (the de-dup key already held a run)',
+});
+
+export const agencyActionRunsClaimedTotal = counter(meter, 'agency_action_runs_claimed_total', {
+  description: 'Automation runs the worker claimed to send (FOR UPDATE SKIP LOCKED), a lease re-claim included',
+});
+
+export const agencyActionRunsSentTotal = counter<'action'>(meter, 'agency_action_runs_sent_total', {
+  description: 'Automation runs the integration accepted, by action',
+});
+
+export const agencyActionRunsFailedTotal = counter<'action' | 'reason'>(meter, 'agency_action_runs_failed_total', {
+  description: 'Automation runs that failed for good, by action and failure class (a refusal, no linked key, or every try used)',
+});
+
+export const agencyActionRunsRetriedTotal = counter<'action' | 'reason'>(meter, 'agency_action_runs_retried_total', {
+  description: 'Automation runs scheduled to try again, by action and failure class (a send that failed, or a link or key that could not be used yet)',
+});
+
+export const agencyActionRunsCancelledTotal = counter<'reason'>(meter, 'agency_action_runs_cancelled_total', {
+  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off)',
+});
+
+export const agencyActionRunClaimLagSeconds = histogram(meter, 'agency_action_run_claim_lag_seconds', {
+  description: 'Seconds from when an automation run was due to when the worker claimed it',
+  unit: 's',
+  buckets: [1, 2, 5, 10, 30, 60, 120, 300, 900, 3600],
+});
+
+/** One firing rule enqueued. */
+export function trackActionRunEnqueued(trigger: ActionRunTriggerLabel, result: ActionRunEnqueueResult): void {
+  agencyActionRunsEnqueuedTotal.inc({ trigger, result });
+}
+
+/** One run claimed, `lagSeconds` after it was due. */
+export function trackActionRunClaimed(lagSeconds: number): void {
+  agencyActionRunsClaimedTotal.inc();
+  agencyActionRunClaimLagSeconds.observe(Math.max(0, lagSeconds));
+}
+
+/** One run accepted by MagickVoice. */
+export function trackActionRunSent(action: ActionRunActionLabel): void {
+  agencyActionRunsSentTotal.inc({ action });
+}
+
+/** One run failed for good. */
+export function trackActionRunFailed(action: ActionRunActionLabel, reason: ActionRunFailureClass): void {
+  agencyActionRunsFailedTotal.inc({ action, reason });
+}
+
+/** One send to try again. */
+export function trackActionRunRetried(action: ActionRunActionLabel, reason: ActionRunFailureClass): void {
+  agencyActionRunsRetriedTotal.inc({ action, reason });
+}
+
+/** One run dropped before a send. */
+export function trackActionRunCancelled(reason: ActionRunCancelReason): void {
+  agencyActionRunsCancelledTotal.inc({ reason });
+}

@@ -410,9 +410,27 @@ export const AGENCY_FLAGS = Object.freeze({
     owner: 'voice',
     description: 'Agency campaign templates: named organisation and account templates fill in New campaign and API creates (hours default to Asia/Kolkata), and untagged soft-phone calls follow the default template\'s outcomes when the soft phone sets none of its own',
   },
+
+  // ── Automations and the MagickVoice link (docs/integrations.md, MV19) ────────
+  //
+  // Gates every `/proxy/agency/integrations/*` route (`403 feature_disabled` when off) and
+  // Settings › Integrations, and the automations built on the link. Off, nothing is sent to
+  // MagickVoice and the page is hidden; a link already made stays as it is (its key sealed), so
+  // turning the flag back on finds it connected. Off by default: a super-admin turns it on per
+  // tenant or account with an override row. Client-exposed: the console shows or hides the page.
+  agency_automations_enabled: {
+    key: 'agency_automations_enabled',
+    type: 'boolean',
+    default: false,
+    envVar: 'FF_AGENCY_AUTOMATIONS', // staging: FF_AGENCY_AUTOMATIONS=true
+    scopes: ['global', 'tenant', 'account'],
+    clientExposed: true, // the console shows/hides Settings › Integrations
+    owner: 'voice',
+    description: 'Agency automations: an account links its automations integration (Settings › Integrations) and acts on it after calls',
+  },
 } satisfies Record<string, FlagDefinition<boolean>>);
 
-/** The fifteen agency flag keys. */
+/** The sixteen agency flag keys. */
 export type AgencyFlagKey = keyof typeof AGENCY_FLAGS;
 
 export const AGENCY_FLAG_KEYS = [
@@ -431,6 +449,7 @@ export const AGENCY_FLAG_KEYS = [
   'agency_compare_enabled',
   'agency_team_performance_enabled',
   'agency_campaign_templates_enabled',
+  'agency_automations_enabled',
 ] as const satisfies readonly AgencyFlagKey[];
 
 const _allFlagKeysListed: AllListed<AgencyFlagKey, typeof AGENCY_FLAG_KEYS> = true;

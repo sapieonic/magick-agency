@@ -613,9 +613,13 @@ export class TelephonyCredentialService {
 
   // ── Housekeeping (voice bootstrap) ────────────────────────────────────────
 
-  /** Master key ids stored secrets need that the keyring does not hold. Empty = healthy. */
-  async missingKeyIds(): Promise<string[]> {
-    const ids = await this.deps.repo.distinctKekIds();
+  /**
+   * Master key ids stored secrets need that the keyring does not hold, once each and sorted.
+   * Empty = healthy. `alsoSealed`: the key ids of other secrets the same keyring seals (the
+   * MagickVoice links', which the voice bootstrap reads from their own repository).
+   */
+  async missingKeyIds(alsoSealed: readonly string[] = []): Promise<string[]> {
+    const ids = [...new Set([...(await this.deps.repo.distinctKekIds()), ...alsoSealed])].sort();
     const sealer = this.deps.sealer;
     return sealer ? ids.filter((k) => !sealer.canUnwrap(k)) : ids;
   }

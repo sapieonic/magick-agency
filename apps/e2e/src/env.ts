@@ -12,6 +12,7 @@
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { INTEGRATIONS_API_PREFIX } from './sim/integrations.js';
 
 export const E2E_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 /**
@@ -175,6 +176,11 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     GEMINI_API_KEY: 'e2e-gemini-key',
     GOOGLE_GEMINI_BASE_URL: `${sim}/gemini`,
 
+    // MagickVoice through the real fetch transport, against the simulator's v1 API (`src/sim/integrations.ts`,
+    // docs/integrations.md §3); http is allowed for a loopback base URL.
+    AGENCY_MAGICKVOICE_TRANSPORT: 'fetch',
+    AGENCY_MAGICKVOICE_BASE_URL: `${sim}${INTEGRATIONS_API_PREFIX}`,
+
     // Every feature on, so each spec reaches what it tests.
     FF_AGENCY_DIALER: 'true',
     FF_AGENCY_SOFTPHONE: 'true',
@@ -184,6 +190,7 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     FF_AGENCY_FLOOR_ASSIST: 'true',
     FF_AGENCY_COMPARE: 'true',
     FF_AGENCY_CAMPAIGN_TEMPLATES: 'true',
+    FF_AGENCY_AUTOMATIONS: 'true',
     FF_AGENCY_CALL_ANALYSIS: 'true',
 
     // Every request comes from 127.0.0.1: the per-IP buckets would throttle the suite.

@@ -96,6 +96,7 @@ const SoftphoneCallsRedirect = lazy(() => import('./pages/agency/AllCallsPage').
 const SoftphoneCallDetailPage = lazy(() => import('./pages/agency/softphone/SoftphoneCallDetailPage'));
 const SoftphoneSettingsPage = lazy(() => import('./pages/settings/SoftphoneSettingsPage'));
 const CallsSettingsPage = lazy(() => import('./pages/settings/CallsSettingsPage'));
+const IntegrationsSettingsPage = lazy(() => import('./pages/settings/IntegrationsSettingsPage'));
 const ListeningSettingsPage = lazy(() => import('./pages/settings/ListeningSettingsPage'));
 const CampaignTemplatesPage = lazy(() => import('./pages/settings/campaign-templates/CampaignTemplatesPage'));
 const CampaignTemplateEditorPage = lazy(() => import('./pages/settings/campaign-templates/CampaignTemplateEditorPage'));
@@ -821,6 +822,10 @@ export default function App() {
                   {/* Live call listening (`docs/listening.md` §12, LS20 c): a read-only line from the
                       client flags, on or off; supervisors (`agency.supervise`, which the page checks). */}
                   <Route path="listening" element={<RequireGate gate={settingsEntry('listening').gate}><ListeningSettingsPage /></RequireGate>} />
+                  {/* Integrations (`docs/integrations.md` §4): the account's MagickVoice link. Account admins
+                      (`agency.integrations.manage`, which the page checks); `agency_automations_enabled` is
+                      read by the page, which offers only Disconnect while it is off (MV19). */}
+                  <Route path="integrations" element={<RequireGate gate={settingsEntry('integrations').gate}><IntegrationsSettingsPage /></RequireGate>} />
                   {/* Campaign templates (`docs/campaign-templates.md` §7): the account's, and the
                       organisation's. Behind `agency_campaign_templates_enabled`; the pages check
                       `agency.campaign_templates.manage` (and, for the organisation's, an

@@ -30,14 +30,16 @@ const EXPECTED = {
   agency_campaign_templates_enabled: {
     default: false, envVar: 'FF_AGENCY_CAMPAIGN_TEMPLATES', clientExposed: true, scopes: ['global', 'tenant'],
   },
+  // Automations and the MagickVoice link (MV19): off until a super admin turns it on.
+  agency_automations_enabled: { default: false, envVar: 'FF_AGENCY_AUTOMATIONS', clientExposed: true },
 } as const;
 
 const TRI_SCOPED = ['global', 'tenant', 'account'] as const;
 
 describe('agency flags', () => {
-  it('are exactly the fifteen keys', () => {
+  it('are exactly the sixteen keys', () => {
     expect(Object.keys(AGENCY_FLAGS).sort()).toEqual([...AGENCY_FLAG_KEYS].sort());
-    expect(AGENCY_FLAG_KEYS).toHaveLength(15);
+    expect(AGENCY_FLAG_KEYS).toHaveLength(16);
   });
 
   it.each(AGENCY_FLAG_KEYS)('%s keeps its key, type, default, scopes, envVar and exposure', (key) => {
@@ -67,6 +69,7 @@ describe('agency flags', () => {
       agency_compare_enabled: false,
       agency_team_performance_enabled: false,
       agency_campaign_templates_enabled: false,
+      agency_automations_enabled: false,
     };
     expect(Object.keys(map)).not.toContain('agency_late_binding');
   });

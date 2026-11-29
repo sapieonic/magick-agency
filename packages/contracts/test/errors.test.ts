@@ -9,6 +9,8 @@ import {
   AGENCY_COMPARE_ERROR_STATUS,
   AGENCY_FLOOR_ASSIST_ERROR_CODES,
   AGENCY_INBOUND_ERROR_CODES,
+  AGENCY_INTEGRATION_ERROR_CODES,
+  AGENCY_INTEGRATION_ERROR_STATUS,
   AGENCY_LISTEN_ERROR_CODES,
   AGENCY_LIVE_CALL_NUMBER_ERROR_CODES,
   AGENCY_REPORT_ERROR_CODES,
@@ -23,6 +25,7 @@ import {
   type AgencyCompareErrorCode,
   type AgencyFloorAssistErrorCode,
   type AgencyInboundErrorCode,
+  type AgencyIntegrationErrorCode,
   type AgencyListenErrorCode,
   type AgencyLiveCallNumberErrorCode,
   type AgencyReportErrorCode,
@@ -647,5 +650,55 @@ describe('team performance codes', () => {
       ...AGENCY_ROSTER_REFUSAL_CODES, ...AGENCY_LIVE_CALL_NUMBER_ERROR_CODES,
     ]);
     for (const code of AGENCY_TEAM_PERFORMANCE_ERROR_CODES) expect(others.has(code), code).toBe(false);
+  });
+});
+
+// ── Integration link (src/errors.ts §11, re-exported by src/api/agency/integrations.ts;
+// docs/integrations.md §2).
+const _integrationExact: Equals<(typeof AGENCY_INTEGRATION_ERROR_CODES)[number], AgencyIntegrationErrorCode> = true;
+const _consoleIntegrationAgrees: Equals<AgencyApi.AgencyIntegrationErrorCode, AgencyIntegrationErrorCode> = true;
+const _integrationStatusKeys: Equals<keyof typeof AGENCY_INTEGRATION_ERROR_STATUS, AgencyIntegrationErrorCode> = true;
+void [_integrationExact, _consoleIntegrationAgrees, _integrationStatusKeys];
+
+describe('integration link codes', () => {
+  it('equal the snapshot, in order, distinct (SNAPSHOT, written out by hand)', () => {
+    expect([...AGENCY_INTEGRATION_ERROR_CODES]).toEqual([
+      'integration_key_invalid',
+      'integration_not_found',
+      'integration_already_connected',
+      'integration_key_refused',
+      'integration_unavailable',
+      'integration_mismatch',
+      'integration_changed',
+      'integration_store_unavailable',
+    ]);
+    expectUnique(AGENCY_INTEGRATION_ERROR_CODES);
+  });
+
+  it('answer these statuses (SNAPSHOT, written out by hand)', () => {
+    expect(AGENCY_INTEGRATION_ERROR_STATUS).toEqual({
+      integration_key_invalid: 400,
+      integration_not_found: 404,
+      integration_already_connected: 409,
+      integration_key_refused: 422,
+      integration_unavailable: 503,
+      integration_mismatch: 409,
+      integration_changed: 409,
+      integration_store_unavailable: 503,
+    });
+  });
+
+  it('is the one list the console layer re-exports, not a copy of it', () => {
+    expect(AgencyApi.AGENCY_INTEGRATION_ERROR_CODES).toBe(AGENCY_INTEGRATION_ERROR_CODES);
+    expect(AgencyApi.AGENCY_INTEGRATION_ERROR_STATUS).toBe(AGENCY_INTEGRATION_ERROR_STATUS);
+  });
+
+  it('do not overlap any other agency error union', () => {
+    const others = new Set<string>([
+      ...AGENCY_ACTION_ERROR_CODES, ...AGENCY_SOFTPHONE_ERROR_CODES, ...AGENCY_REPORT_ERROR_CODES, ...AGENCY_INBOUND_ERROR_CODES,
+      ...AGENCY_ROSTER_REFUSAL_CODES, ...AGENCY_LIVE_CALL_NUMBER_ERROR_CODES, ...AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES,
+      ...AGENCY_COMPARE_ERROR_CODES, ...AGENCY_TEAM_PERFORMANCE_ERROR_CODES, ...AGENCY_LISTEN_ERROR_CODES,
+    ]);
+    for (const code of AGENCY_INTEGRATION_ERROR_CODES) expect(others.has(code), code).toBe(false);
   });
 });

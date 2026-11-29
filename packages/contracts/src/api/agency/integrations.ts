@@ -1,0 +1,173 @@
+import type { AgencyIntegrationErrorCode } from '../../errors';
+
+export {
+  AGENCY_INTEGRATION_ERROR_CODES,
+  AGENCY_INTEGRATION_ERROR_STATUS,
+  type AgencyIntegrationErrorCode,
+} from '../../errors';
+
+/**
+ * The account's link to MagickVoice (docs/integrations.md §2, §4; rulings MV1–MV19), served under
+ * `/proxy/agency/integrations/magickvoice`. An account admin pastes a MagickVoice integration key;
+ * the server checks it with MagickVoice's `GET /integrations/v1/me`, seals it and keeps one live
+ * link per account. Responses never carry the key: only its prefix.
+ *
+ *  - `GET    /integrations/magickvoice`         → {@link AgencyIntegrationLinkResponse} (`link` null when none)
+ *  - `POST   /integrations/magickvoice`         {@link AgencyIntegrationKeyRequest} → 201 {@link AgencyIntegrationLinkResponse}
+ *  - `POST   /integrations/magickvoice/verify`  → {@link AgencyIntegrationLinkResponse} (the check's result is on the link)
+ *  - `POST   /integrations/magickvoice/rotate`  {@link AgencyIntegrationKeyRequest} → {@link AgencyIntegrationLinkResponse}
+ *  - `DELETE /integrations/magickvoice`         → 204
+ *
+ * Every route needs `agency.integrations.manage` (account admin) and an account context
+ * (`400 account_scope_required`), then the `agency_automations_enabled` flag
+ * (`403 feature_disabled`, MV19). Refusals: {@link AgencyIntegrationErrorCode}.
+ */
+
+/** The providers a link can be to. Only MagickVoice for now. */
+export const AGENCY_INTEGRATION_PROVIDERS = ['magickvoice'] as const;
+export type AgencyIntegrationProvider = (typeof AGENCY_INTEGRATION_PROVIDERS)[number];
+
+/**
+ * A MagickVoice integration key: `mvk_live_` and 40 lowercase hex characters. Checked before
+ * anything is sent (MV7), on the server and in the form.
+ */
+export const MAGICKVOICE_KEY_PATTERN = /^mvk_live_[0-9a-f]{40}$/;
+/**
+ * What a key that does not match {@link MAGICKVOICE_KEY_PATTERN} is told, in the form and in the
+ * server's `400 integration_key_invalid`: one sentence for both, as the pattern is one.
+ */
+export const MAGICKVOICE_KEY_SHAPE_MESSAGE =
+  'This does not look like a MagickVoice key. A key starts with mvk_live_ followed by 40 characters (0 to 9 and a to f).';
+/** `mvk_live_` and the first six hex characters, as MagickVoice shows a key's prefix. */
+export const MAGICKVOICE_KEY_PREFIX_LENGTH = 15;
+
+/** The v1 API's closed list of error codes (the `error.code` of its envelope). */
+export const MAGICKVOICE_API_ERROR_CODES = [
+  'invalid_request',
+  'unauthenticated',
+  'insufficient_credits',
+  'permission_denied',
+  'capability_disabled',
+  'not_found',
+  'conflict',
+  'idempotency_key_reused',
+  'validation_failed',
+  'rate_limited',
+  'internal_error',
+  'service_unavailable',
+] as const;
+
+/** Codes the client itself produces: no response, too slow, or a body that is not v1's. */
+export const MAGICKVOICE_CLIENT_ERROR_CODES = [
+  'connection_error',
+  'timeout',
+  'unexpected_response',
+] as const;
+
+export type MagickVoiceApiErrorCode = (typeof MAGICKVOICE_API_ERROR_CODES)[number];
+export type MagickVoiceClientErrorCode = (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number];
+export type MagickVoiceErrorCode = MagickVoiceApiErrorCode | MagickVoiceClientErrorCode;
+
+/**
+ * Each code's HTTP status and whether a later try may cure it: the one statement of both, read by
+ * the fetch transport, the fake, the link's words and the automation worker's backoff
+ * (docs/integrations.md MV16, MV38). The API codes are as `@magickvoice/sdk` marks them, with `conflict` retryable (the same idempotent request is still in flight) and
+ * `idempotency_key_reused` final. The client's codes have no status: no answer (`connection_error`,
+ * `timeout`) tries again; `unexpected_response` is not retryable by its code, because its answer
+ * can carry any status: the fetch transport marks it by that status (429 and 5xx try again), and
+ * the link reads it as a passing failure (MV10), each saying so where it does.
+ */
+export const MAGICKVOICE_ERROR_TABLE: Readonly<Record<MagickVoiceErrorCode, { status: number | null; retryable: boolean }>> = {
+  invalid_request: { status: 400, retryable: false },
+  unauthenticated: { status: 401, retryable: false },
+  insufficient_credits: { status: 402, retryable: false },
+  permission_denied: { status: 403, retryable: false },
+  capability_disabled: { status: 403, retryable: false },
+  not_found: { status: 404, retryable: false },
+  conflict: { status: 409, retryable: true },
+  idempotency_key_reused: { status: 409, retryable: false },
+  validation_failed: { status: 422, retryable: false },
+  rate_limited: { status: 429, retryable: true },
+  internal_error: { status: 500, retryable: true },
+  service_unavailable: { status: 503, retryable: true },
+  connection_error: { status: null, retryable: true },
+  timeout: { status: null, retryable: true },
+  unexpected_response: { status: null, retryable: false },
+};
+
+/** The scopes a MagickVoice integration key can carry. */
+export const MAGICKVOICE_SCOPES = [
+  'messaging.send',
+  'messaging.read',
+  'automations.trigger',
+  'events.read',
+] as const;
+export type MagickVoiceScope = (typeof MAGICKVOICE_SCOPES)[number];
+
+/**
+ * Why the last check of a link did not succeed: a transport code, or one of the server's own.
+ *  - `integration_mismatch`: MagickVoice now says the key is for another integration or account
+ *    than the link was made for (MV11).
+ *  - `key_unreadable`: the sealed key could not be opened here (its master key left the keyring).
+ */
+export type AgencyIntegrationCheckErrorCode = MagickVoiceErrorCode | 'integration_mismatch' | 'key_unreadable';
+
+/** A link's state. A disconnected link is history: it is never served (`link: null`). */
+export const AGENCY_INTEGRATION_LINK_STATUSES = ['connected', 'failed', 'disconnected'] as const;
+export type AgencyIntegrationLinkStatus = (typeof AGENCY_INTEGRATION_LINK_STATUSES)[number];
+
+/** The last check's failure, in words the operator can act on. */
+export interface AgencyIntegrationCheckError {
+  code: AgencyIntegrationCheckErrorCode;
+  message: string;
+  /** True when trying again later may work (MagickVoice unreachable, slow or busy). */
+  retryable: boolean;
+}
+
+/** The account's live link, as an account admin sees it. */
+export interface AgencyIntegrationLink {
+  id: string;
+  provider: AgencyIntegrationProvider;
+  /** `connected`, or `failed` after a check MagickVoice refused (MV10). */
+  status: Exclude<AgencyIntegrationLinkStatus, 'disconnected'>;
+  /** The MagickVoice integration the key belongs to. */
+  integration: { id: string; name: string };
+  /** The MagickVoice account the key acts on. */
+  account: { id: string; name: string };
+  /** The key's first characters (`mvk_live_3fa9c1`). The key itself is never sent back. */
+  key_prefix: string;
+  /** 1 for the first key, one more on each Replace key. */
+  key_version: number;
+  /** The key's scopes at the last successful check, as MagickVoice spelt them. */
+  scopes: string[];
+  /** The MagickVoice account's capabilities at the last successful check. */
+  capabilities: Record<string, boolean>;
+  /** ISO-8601: the last successful check. */
+  last_verified_at: string | null;
+  /** ISO-8601: the last check, whatever its result. */
+  last_checked_at: string;
+  /** Why the last check failed; null when it succeeded. */
+  last_error: AgencyIntegrationCheckError | null;
+  /** ISO-8601: when the link was made. */
+  connected_at: string;
+  updated_at: string;
+}
+
+export interface AgencyIntegrationLinkResponse {
+  link: AgencyIntegrationLink | null;
+}
+
+/** Connect and Replace key. The key is sealed at once and never sent back. */
+export interface AgencyIntegrationKeyRequest {
+  api_key: string;
+}
+
+/** A link route's refusal ({@link AgencyIntegrationErrorCode}, statuses in `errors.ts`). */
+export interface AgencyIntegrationRefusalBody {
+  error: string;
+  code: AgencyIntegrationErrorCode;
+  message: string;
+  /** The transport's code, on `integration_key_refused` and `integration_unavailable`. */
+  reason?: AgencyIntegrationCheckErrorCode;
+  retryable?: boolean;
+}

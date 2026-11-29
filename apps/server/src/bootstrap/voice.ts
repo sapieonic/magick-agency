@@ -22,6 +22,7 @@ import { shutdownAnalytics } from '../analytics/posthog.js';
 import { getTelephonyCredentialService, getTelephonyInboundService } from '../telephony/credentials/index.js';
 import { startInboundMonitor } from '../telephony/credentials/inbound-monitor.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
+import { agencyIntegrationLinkRepository } from '../db/repositories/agency.repository.js';
 import type { TelephonyCredentialService } from '../telephony/credentials/credential-service.js';
 import { RedisPlivoDialRateLimiter, setPlivoDialRateLimiter } from '../telephony/plivo/plivo-dial-rate.js';
 
@@ -102,7 +103,7 @@ export async function startCredentialHousekeeping(
       const missing = await credentials.missingKeyIds();
       trackTelephonyCredentialMissingKeyIds(missing.length);
       if (missing.length > 0) {
-        logger.error({ kekIds: missing }, 'Telephony credential secrets are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS — those credentials cannot dial');
+        logger.error({ kekIds: missing }, 'Telephony credential secrets or MagickVoice keys are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS — those credentials cannot dial and those links cannot be checked');
       }
     } catch (err) {
       logger.warn({ err }, 'Telephony credential keyring check failed');
@@ -196,7 +197,12 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
   await guardHost.runSelfHealSweep('startup');
   guardHost.wakeSelfHeal();
 
-  const stopCredentialHousekeeping = await startCredentialHousekeeping(getTelephonyCredentialService());
+  // The keyring check covers the MagickVoice links' keys too (MV5): the same keyring seals them.
+  const credentials = getTelephonyCredentialService();
+  const stopCredentialHousekeeping = await startCredentialHousekeeping({
+    missingKeyIds: async () => credentials.missingKeyIds(await agencyIntegrationLinkRepository.distinctKekIds()),
+    sweep: () => credentials.sweep(),
+  });
   // Inbound operations (docs/inbound.md §3.2, §3.3): the connect gauge, the boot warnings
   // (media workers on, no off-deployment fallback), and the Application health check every 15 min.
   const stopInboundMonitor = await startInboundMonitor({

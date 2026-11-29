@@ -41,6 +41,13 @@ const ACCOUNT_WIDE: ReadonlySet<string> = new Set([
   'agency_customer_history.exported',
   // The account's listening history exported (docs/listening.md §12).
   'agency_listen_sessions.exported',
+  // The account's MagickVoice link (docs/integrations.md §2, MV14): account-wide.
+  'agency_integration.connected',
+  'agency_integration.checked',
+  'agency_integration.key_replaced',
+  'agency_integration.disconnected',
+  'agency_integration.connect_refused',
+  'agency_integration.key_replace_refused',
   'agency_report.requested',
   'agency_report.downloaded',
   'agency_report_subscription.created',

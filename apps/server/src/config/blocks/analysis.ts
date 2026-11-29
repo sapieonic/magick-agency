@@ -280,6 +280,14 @@ const retentionSchema = z.object({
    * falls back to `DIALER_TRANSCRIPT_RETENTION_DAYS`, then to 30 (see the env read).
    */
   agencyTranscriptRetentionDays: z.coerce.number().int().min(1).default(30),
+  /**
+   * The automation run log (`agency_action_runs`, MV39): a run that has finished (sent, delivered,
+   * read, failed, skipped or cancelled) more than this many days ago is deleted, or more than
+   * `agencyRetentionDays` ago when that is set and shorter (a run's payload carries the customer's
+   * number and roster fields: call data). Pending and sending runs are never purged. Default 90.
+   * Not floored by `minDays`: keeping a run log for less time is the conservative direction.
+   */
+  agencyActionRunRetentionDays: z.coerce.number().int().min(1).default(90),
   /** How often the purge runs (ms). Default daily. */
   purgeIntervalMs: z.coerce.number().int().min(1000).default(24 * 60 * 60 * 1000),
 }).superRefine((data, ctx) => {
@@ -381,6 +389,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       agencyRetentionDays: env['AGENCY_RETENTION_DAYS'],
       // Fallback order: the agency window, else the dialer-wide one, else 30.
       agencyTranscriptRetentionDays: env['AGENCY_TRANSCRIPT_RETENTION_DAYS'] ?? env['DIALER_TRANSCRIPT_RETENTION_DAYS'],
+      agencyActionRunRetentionDays: env['AGENCY_ACTION_RUN_RETENTION_DAYS'],
       purgeIntervalMs: env['RETENTION_PURGE_INTERVAL_MS'],
     },
   };

@@ -80,8 +80,28 @@ const FULL_REDACT_KEYS = new Set(['requestbody', 'payload']);
 const PII_BODY_PATHS = ['body', '*.body'];
 const DEEP_MASK_KEYS = new Set(['body']);
 
+// Integration keys (a MagickVoice key pasted into Settings › Integrations, docs/integrations.md
+// MV6): never logged, wherever a log line carries one, a request body included. Fully redacted.
+const SECRET_FIELD_PATHS = [
+  'api_key', '*.api_key', 'body.api_key', '*.body.api_key',
+  'apiKey', '*.apiKey', 'body.apiKey', '*.body.apiKey',
+];
+const SECRET_FIELD_KEYS = new Set(['api_key', 'apikey']);
+
+/**
+ * A copy with every `api_key` / `apiKey` value (any depth, any casing) replaced: a deep-masked
+ * body is censored as a whole, so its own secret fields must be dropped here, not by path.
+ */
+function withoutSecretFields(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => withoutSecretFields(v, depth + 1));
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) =>
+    [k, SECRET_FIELD_KEYS.has(k.toLowerCase()) ? '[REDACTED]' : withoutSecretFields(v, depth + 1)]));
+}
+
 export const REDACT_PATHS = [
   ...SECRET_HEADER_PATHS,
+  ...SECRET_FIELD_PATHS,
   ...PII_CONTACT_PATHS,
   ...PII_PAYLOAD_PATHS,
   ...PII_BODY_PATHS,
@@ -98,12 +118,12 @@ export function logCensor(value: unknown, path: string[]): unknown {
   if (path.includes('headers') || key === 'authorization' || key === 'x-api-key') {
     return '[REDACTED]';
   }
-  if (FULL_REDACT_KEYS.has(key)) {
+  if (FULL_REDACT_KEYS.has(key) || SECRET_FIELD_KEYS.has(key)) {
     return '[REDACTED]';
   }
   if (DEEP_MASK_KEYS.has(key)) {
     // A serialized blob (string) can't be selectively masked → drop it.
-    return typeof value === 'string' ? '[REDACTED]' : maskPiiValue(value);
+    return typeof value === 'string' ? '[REDACTED]' : maskPiiValue(withoutSecretFields(value));
   }
   return maskPiiValue(value);
 }

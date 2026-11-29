@@ -4,7 +4,7 @@
 // column (nullable, no default: an existing credential has no cap of its own), its CHECK both
 // ways, the lock timeout on Up and Down, then down and up again.
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { runner } from 'node-pg-migrate';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -72,7 +72,9 @@ describe('0077 — a concurrency cap per carrier account (CR13)', () => {
 
   it('down drops the column and its CHECK; up brings them back, an existing row with no cap', async () => {
     await credential(null);
-    await migrate('down', 1);
+    // Down to just before 0077, whatever came after it.
+    const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    await migrate('down', files.length - files.indexOf(FILE));
     expect(await column()).toBeUndefined();
     const { rowCount } = await pool().query(`SELECT 1 FROM pg_constraint WHERE conname = 'chk_telephony_credentials_max_concurrent_calls'`);
     expect(rowCount).toBe(0);

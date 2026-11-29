@@ -179,7 +179,7 @@ production.
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET` | Invite and completion mail | `MAILJET_FROM_EMAIL` default `noreply@sapionic.ai`, `MAILJET_FROM_NAME` default `Sapionic` |
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
-| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19) | Master keyring that seals the credentials super-admins add (`v1:<base64 32 bytes>,…`). Unset, or no entries after trim (blank, spaces or commas only) = adding one is refused and BYOC calls fail closed. Rotate by adding a new id and making it active; keep old ids listed while secrets are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential unopenable |
+| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19) and accounts' MagickVoice integration keys (MV5) | Master keyring that seals the credentials super-admins add and the MagickVoice keys account admins paste (`v1:<base64 32 bytes>,…`). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
 | `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`; 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai` or `gemini`; model default `gpt-4o-mini`; `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none. `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s). Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
@@ -238,6 +238,7 @@ production.
 | `MEDIA_WORKER_DB_POOL_MAX` | `10` | Each media worker's own pg pool (a worker writes only its own calls' rows; pacing, the sweeps and the API stay on the primary's `DB_POOL_MAX`) |
 | `ANALYSIS_WORKERS` | `0` (0-32) | Separate analysis processes, each with its own slots and budget; 0 keeps the slots in the server process. See "Sizing the analysis worker" |
 | `AGENCY_TRANSCRIPT_RETENTION_DAYS` | `30` (falls back to `DIALER_TRANSCRIPT_RETENTION_DAYS`) | Transcripts nulled after this |
+| `AGENCY_ACTION_RUN_RETENTION_DAYS` | `90` | Automation runs (`agency_action_runs`) that finished longer ago are deleted; pending and sending runs never (`docs/integrations.md` MV39) |
 | `AGENCY_RETENTION_DAYS` | unset | Call and analysis rows deleted after this; unset = kept. Must be ≥ `RETENTION_MIN_DAYS` (30) |
 | `RETENTION_PURGE_INTERVAL_MS` | 1 day | Purge cadence (also runs 60 s after boot) |
 | `AUDIT_RETENTION_DAYS` | `85` (min 30) | Audit partitions older than this are dropped, and listen sessions (`agency_listen_sessions`) go with their month's audit partition: a session is deleted once it started before the first instant (UTC) of the cutoff's month, so it can outlive the cutoff by up to a month (`docs/listening.md` §6, LS16 s); a pass in which a partition drop failed deletes none, and the next pass does both |
@@ -864,6 +865,31 @@ read once per question.
 
 To turn it off: Off for the tenant or account. Nothing is stored; the tab and its route go.
 
+## Enabling automations and the MagickVoice link for a tenant
+
+`agency_automations_enabled` (off by default; global, tenant, account; client-exposed; MV19) gates
+making a link (Connect, Re-check and Replace key answer `403 feature_disabled` while it is off) and
+the automations built on it ([`integrations.md`](integrations.md)). Settings › Integrations is
+offered to account admins either way: off, it says so, and shows a link already made with
+Disconnect only, so a key can always be erased. An ordinary flag:
+no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (dev and staging).
+
+1. **The keyring.** Keys are sealed with `TELEPHONY_CREDENTIAL_KEYS`: without it Connect answers
+   `503 integration_store_unavailable`. Rotating the keyring follows the carrier credentials'
+   steps; a link whose master key left the keyring re-checks as `key_unreadable` and needs Replace key.
+2. **The API.** `AGENCY_MAGICKVOICE_BASE_URL` (default `https://api.magickvoice.com`) must be
+   reachable from the server; `AGENCY_MAGICKVOICE_TRANSPORT` stays `fetch` (`fake` is for tests and
+   the e2e stack only and checks nothing).
+3. **Turn it on.** Super-admin console → the tenant → Feature flags → `agency_automations_enabled` →
+   On, at tenant or account scope.
+4. **Check it.** An account admin opens Settings › Integrations, pastes a MagickVoice integration
+   key and presses Connect: the page shows the MagickVoice account, the integration and the key's
+   prefix, and the Audit Log shows `agency_integration.connected`. Re-check shows the time it was
+   last checked.
+
+To turn it off: Off for the tenant or account. The links stay as they are (their keys sealed);
+Disconnect, still offered, erases a key.
+
 ## Enabling campaign templates for a tenant
 
 `agency_campaign_templates_enabled` (off by default; global, tenant; client-exposed; CT17) gates
@@ -1333,21 +1359,30 @@ the login, so it will still say the credential works.
 ### `agy-credential-keyring-missing-keys`
 
 This one is critical. **Means:** `telephony_credential_missing_key_ids` is above 0: stored tenant
-carrier credential secrets (B19) are sealed under master key ids that `TELEPHONY_CREDENTIAL_KEYS`
-does not hold, so they cannot be opened. Every call on an affected credential fails closed, and so
+carrier credential secrets (B19), or accounts' MagickVoice integration keys (MV5, the live links of
+`agency_integration_links`), are sealed under master key ids that `TELEPHONY_CREDENTIAL_KEYS` does
+not hold, so they cannot be opened. Every call on an affected credential fails closed, and so
 do the hangups and webhook checks of its calls already in flight; a running campaign pinned to
 one pauses `carrier_account_unavailable` at its next dial ("Enabling Plivo for a tenant"). Nothing
-falls back to the service's VoiceLink account (B20), whose own calls are unaffected. The main process sets the gauge
+falls back to the service's VoiceLink account (B20), whose own calls are unaffected. An affected
+MagickVoice link cannot be checked (Re-check marks it failed, `key_unreadable`, and Settings ›
+Integrations says the saved key could not be read) and sends no automation: its runs are tried
+again with the backoff, so a keyring restored within the hour sends them, and then fail
+`integration_key_unreadable` (or `integration_link_failed` once a re-check has marked the link
+failed, MV41). The main process sets the gauge
 at boot and after each hourly sweep (`startCredentialHousekeeping`, `apps/server/src/bootstrap/voice.ts`).
 
-**Check:** the boot ERROR "Telephony credential secrets are sealed under keys missing from
-TELEPHONY_CREDENTIAL_KEYS", whose `kekIds` names the missing ids, against the deploy's
+**Check:** the boot ERROR "Telephony credential secrets or MagickVoice keys are sealed under keys
+missing from TELEPHONY_CREDENTIAL_KEYS", whose `kekIds` names the missing ids, against the deploy's
 `TELEPHONY_CREDENTIAL_KEYS`. A keyring unset altogether reads every stored key id as missing.
 
 **Do:** restore the missing `id:key` entries from the keyring backup (kept apart from the
 database) and restart; the gauge reads 0 from the next boot. A key that is truly lost never opens
 its secrets again: a super-admin rotates each affected credential's secret, which reseals it under
-`TELEPHONY_CREDENTIAL_ACTIVE_KEY`. Either way, supervisors then resume the campaigns it paused.
+`TELEPHONY_CREDENTIAL_ACTIVE_KEY`, and an account admin of each affected account pastes its
+MagickVoice key again with Replace key (Settings › Integrations), which seals it under the active
+key (the same integration's key, or a new key made for it on MagickVoice). Either way, supervisors
+then resume the campaigns it paused.
 
 ### `agy-credential-sweep-failing`
 

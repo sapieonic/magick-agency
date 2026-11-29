@@ -30,6 +30,12 @@ import { AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS } from '@magick-agency/contrac
  *    `agency_supervisor_messages` rows sent more than `AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS` (90)
  *    ago are deleted, in batches; a fixed policy, not `AGENCY_RETENTION_DAYS`. Its failure is its
  *    own step's, as the recording step's;
+ *  - the automation run log (MV39): on every run, `agency_action_runs` rows that finished (sent,
+ *    delivered, read, failed, skipped, cancelled) more than {@link actionRunRetentionDays} ago are
+ *    deleted, in batches: `AGENCY_ACTION_RUN_RETENTION_DAYS` (default 90), or the call-data window
+ *    `AGENCY_RETENTION_DAYS` when that is set and shorter, since a run's payload carries the
+ *    customer's number and roster fields and must not outlive the call it was about. A run still
+ *    pending or sending is never touched. Its failure is its own step's, as the messages step's;
  *  - it is invoked by a timer in `bootstrap/analysis.ts`.
  * Deletes are batched, in FK-safe order, and the run posts a Slack summary.
  */
@@ -138,6 +144,15 @@ export interface RetentionPurgeReport {
   supervisor_messages_deleted: number;
   /** Why the messages step failed this run, when it did; the other steps still ran. */
   supervisor_messages_error?: string;
+  /**
+   * Automation runs finished more than `action_run_retention_days` ago deleted (MV39): every run
+   * (that would be, in dry-run mode). On a failed step, the batches committed before it.
+   */
+  action_runs_deleted: number;
+  /** The run log's window this run used: {@link actionRunRetentionDays}. */
+  action_run_retention_days: number;
+  /** Why the run-log step failed this run, when it did; the other steps still ran. */
+  action_runs_error?: string;
   error?: string;
 }
 
@@ -189,6 +204,8 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
     inbound_voicemails_deleted: 0,
     inbound_voicemails_failed: 0,
     supervisor_messages_deleted: 0,
+    action_runs_deleted: 0,
+    action_run_retention_days: actionRunRetentionDays(config.retention),
   };
 
   log.info(
@@ -226,6 +243,15 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
       report.supervisor_messages_error = err?.message ?? String(err);
       log.error({ err, messagesDeleted: report.supervisor_messages_deleted },
         'Deleting supervisor messages past their 90 days failed — the other retention steps still run; the next run carries on');
+    }
+
+    // The automation run log (MV39): every run, whatever the windows; its failure is its own.
+    try {
+      await purgeActionRuns(dryRun, report);
+    } catch (err: any) {
+      report.action_runs_error = err?.message ?? String(err);
+      log.error({ err, runsDeleted: report.action_runs_deleted },
+        'Deleting finished automation runs past their retention failed — the other retention steps still run; the next run carries on');
     }
 
     // Transcript window: null conversation_log + transcript_meta on agency_calls
@@ -411,6 +437,51 @@ async function purgeSupervisorMessages(dryRun: boolean, report: RetentionPurgeRe
   }
 }
 
+/** The run statuses that are finished: what the run-log step may delete (MV39). */
+const FINISHED_RUN_STATUSES_SQL = `('sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled')`;
+
+/**
+ * One batch of the run-log step (MV39): $1 = cutoff, $2 = batch size. Finished runs by when they
+ * finished, on `idx_agency_action_runs_finished` (0080), picked `MATERIALIZED … FOR UPDATE SKIP
+ * LOCKED` as the messages step's.
+ */
+export const DELETE_OLD_ACTION_RUNS_SQL = `WITH old_runs AS MATERIALIZED (
+         SELECT id FROM agency_action_runs
+          WHERE status IN ${FINISHED_RUN_STATUSES_SQL} AND finished_at < $1
+          ORDER BY finished_at
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED
+       )
+       DELETE FROM agency_action_runs r USING old_runs WHERE r.id = old_runs.id`;
+
+const ACTION_RUNS_TARGET: PurgeTarget = {
+  table: 'agency_action_runs',
+  countSql: `SELECT count(*)::int AS n FROM agency_action_runs WHERE status IN ${FINISHED_RUN_STATUSES_SQL} AND finished_at < $1`,
+  deleteSql: DELETE_OLD_ACTION_RUNS_SQL,
+};
+
+/**
+ * How many days a finished automation run is kept (MV39): the run log's own window
+ * (`AGENCY_ACTION_RUN_RETENTION_DAYS`, default 90) or the call-data window
+ * (`AGENCY_RETENTION_DAYS`), whichever is smaller. A run's payload is the message as sent: the
+ * customer's number and roster fields, which are call data and go when the call goes. With the
+ * call-data window unset (calls are kept), the run log's own window alone.
+ */
+export function actionRunRetentionDays(retention: { agencyActionRunRetentionDays: number; agencyRetentionDays?: number }): number {
+  const own = retention.agencyActionRunRetentionDays;
+  return retention.agencyRetentionDays === undefined ? own : Math.min(own, retention.agencyRetentionDays);
+}
+
+/** The run-log step (MV39): finished runs past {@link actionRunRetentionDays} deleted, in batches. */
+async function purgeActionRuns(dryRun: boolean, report: RetentionPurgeReport): Promise<void> {
+  const days = report.action_run_retention_days;
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  await purgeTarget(ACTION_RUNS_TARGET, cutoff, dryRun, (rows) => { report.action_runs_deleted += rows; });
+  if (!dryRun && report.action_runs_deleted > 0) {
+    log.info({ runsDeleted: report.action_runs_deleted, days }, 'Finished automation runs past their retention deleted');
+  }
+}
+
 /** Voicemails deleted per batch: each is one object delete, so far fewer than a row batch. */
 const VOICEMAIL_BATCH_SIZE = 200;
 
@@ -483,7 +554,7 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
 
   const title = report.error
     ? ':rotating_light: Retention purge FAILED'
-    : report.unrequested_recordings_error || report.supervisor_messages_error
+    : report.unrequested_recordings_error || report.supervisor_messages_error || report.action_runs_error
       ? ':warning: Retention purge complete, one step failed'
       : report.dry_run
         ? ':mag: Retention purge — dry run'
@@ -504,6 +575,10 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
     `supervisor messages past 90 days ${report.dry_run ? 'matched' : 'deleted'}: ${report.supervisor_messages_deleted.toLocaleString()}`,
     report.supervisor_messages_error
       ? `supervisor messages step FAILED (the other steps ran; the next run carries on): ${report.supervisor_messages_error}`
+      : null,
+    `automation runs past their retention ${report.dry_run ? 'matched' : 'deleted'}: ${report.action_runs_deleted.toLocaleString()}`,
+    report.action_runs_error
+      ? `automation runs step FAILED (the other steps ran; the next run carries on): ${report.action_runs_error}`
       : null,
     `inbound voicemails ${report.dry_run ? 'matched' : 'deleted'}: ${report.inbound_voicemails_deleted.toLocaleString()}`,
     report.inbound_voicemails_failed > 0

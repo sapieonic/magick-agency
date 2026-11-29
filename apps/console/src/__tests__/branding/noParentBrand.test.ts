@@ -4,7 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ORIGINATOR } from '../../config';
 import { brand } from '../../brand';
-import { PARENT_BRAND } from '../helpers/parentBrand';
+import {
+  ALLOWED_INTEGRATION_NAME_SAMPLES,
+  PARENT_BRAND,
+  REFUSED_INTEGRATION_NAME_SAMPLES,
+  maskAllowedIntegrationNames,
+} from '../helpers/parentBrand';
 import { shippedFiles, stripComments } from './sourceScan';
 
 /**
@@ -23,6 +28,10 @@ import { shippedFiles, stripComments } from './sourceScan';
  * Tests are not scanned: their fixtures may name the parent product's hosts.
  * The components both apps import from `packages/web-ui` ship here too; that
  * package's own `test/noParentBrand.test.ts` scans them.
+ *
+ * Amended 2026-11-28 (Manas): MagickVoice may be named as an integration (Settings ›
+ * Integrations says "MagickVoice"). The scan masks exactly the forms `tooling/brand-allowance.mjs`
+ * lists (the one statement the server's, this and web-ui's guards import) before it looks; every other spelling, link, host or address of that name still fails.
  */
 
 const srcRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -39,13 +48,18 @@ function shipped(): string[] {
   ];
 }
 
+/** Whether a line names the parent product in a form the B17 amendment does not allow. */
+function mentionsParentBrand(line: string): boolean {
+  return PARENT_BRAND.test(maskAllowedIntegrationNames(line));
+}
+
 /** `path:line` for every mention of the parent brand left after comments are stripped. */
 function parentBrandMentions(): string[] {
   return shipped().flatMap((path) => {
     const rel = relative(appRoot, path);
     return stripComments(readFileSync(path, 'utf8'))
       .split('\n')
-      .flatMap((line, index) => (PARENT_BRAND.test(line) ? [`${rel}:${index + 1}: ${line.trim()}`] : []));
+      .flatMap((line, index) => (mentionsParentBrand(line) ? [`${rel}:${index + 1}: ${line.trim()}`] : []));
   });
 }
 
@@ -64,6 +78,13 @@ describe('no parent-product branding or links (B17)', () => {
     const html = readFileSync(join(appRoot, 'index.html'), 'utf8');
     expect(html).toContain('<title>%BRAND_NAME%</title>');
     expect(html).toContain('<link rel="icon" href="%BRAND_FAVICON%" />');
+  });
+
+  it('lets through only the forms the 2026-11-28 amendment allows (self-test)', () => {
+    for (const line of ALLOWED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(false);
+    for (const line of REFUSED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(true);
+    // A refused link in copy that also names the integration is still caught.
+    expect(mentionsParentBrand("const s = 'Open MagickVoice at https://magickvoice.com';")).toBe(true);
   });
 
   it('attributes API calls as magick-agency-console', () => {

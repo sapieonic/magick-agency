@@ -2084,6 +2084,66 @@ lost. **Tests**: `test/integration/db/credential-concurrency-cap-migration.test.
 both ways, the lock timeout, down then up), `repositories/telephony-credential.repository.test.ts` (create,
 set, clear, the revoked refusal, the read) and the down → up inventory suite.
 
+### 0078 — `migrations/0078_integration_links.sql`
+
+An account's link to MagickVoice (docs/integrations.md §2, MV4–MV12). **`agency_integration_links`**: one
+row per link an account admin made; `tenant_id` (FK `tenants` ON DELETE CASCADE), `account_id` (no FK,
+the request's context account), `provider` (`magickvoice` only, `ck_agency_integration_links_provider`),
+`status` (`connected`, `failed`, `disconnected`, `ck_agency_integration_links_status`), MagickVoice's ids
+and names for the integration, account, tenant and key as `GET /integrations/v1/me` returned them
+(`external_*`, TEXT), `key_prefix` (the only part of the key ever shown), `key_version` (1, then one more
+per Replace key, `ck_agency_integration_links_key_version`), the key sealed by the server's credential
+sealer (`key_ciphertext`, `key_wrapped_dek`, `key_kek_id`; bound to tenant, row id, provider and version),
+`scopes` (JSONB array) and `capabilities` (JSONB object) at the last successful check
+(`ck_agency_integration_links_scopes` / `_capabilities`), `last_verified_at`, `last_checked_at`,
+`last_error_code`, the actors (`created_by`, `updated_by`, `disconnected_by`; no FK) and `disconnected_at`.
+**`ck_agency_integration_links_sealed`**: all three sealed parts while live, none once disconnected
+(Disconnect erases the key). **`ck_agency_integration_links_disconnected`**: `disconnected_at` set exactly
+when disconnected, `disconnected_by` only with it. **`uq_agency_integration_links_live`** (tenant_id,
+account_id, provider) WHERE status <> 'disconnected': one live link per account and provider, and the
+index the live link's reads and writes use. `updated_at` has no trigger (the repository sets it). A new,
+empty table under `SET LOCAL lock_timeout = '10s'` (its tenant FK locks `tenants`). **Down** drops the
+table: every link and sealed key is lost. **Tests**: `test/integration/db/integration-links-migration.test.ts`
+(columns, every CHECK both ways, the unique index and its plan, the tenant cascade, the lock timeout, down
+then up), the server's `test/integration/agency/integration-link-repository.test.ts` and the down → up
+inventory suite.
+
+### 0079 — `migrations/0079_campaign_automation_rules.sql`
+
+A campaign's automation rules (`docs/integrations.md` §6, MV20–MV29). **`agency_campaigns.automation_rules`**
+(JSONB NOT NULL DEFAULT `'[]'`): a list of `AgencyAutomationRule` (trigger, conditions, action), `[]` for
+none. **`ck_agency_campaign_automation_rules`**: a JSON array of at most 20 (validated here: a small table);
+the rule model and the codes against the outcome list are the campaign write's (`campaign-config.ts`).
+Inherited by a retry campaign (appended to the INSERT after the shared column list, as the station's
+settings are), held by an account template's `automations` section. A constant default (catalogue only,
+no rewrite) under `SET LOCAL lock_timeout = '10s'`. (0078 is the MagickVoice link's.) **Down** drops the
+CHECK and the column. **Tests**: `test/integration/db/automation-rules-migrations.test.ts` (the column and
+its default, the CHECK both ways, the lock timeout, down then up) and the down → up inventory suite.
+
+### 0080 — `migrations/0080_agency_action_runs.sql`
+
+The automation rules' run log and outbox (`docs/integrations.md` §7–§8, MV30–MV39).
+**`agency_action_runs`**: one row per firing of a rule, for one call (`attempt_id`, no FK: the run log
+outlives the call's purge) or one transition (`transition_at`); `campaign_id` an FK to `agency_campaigns`
+ON DELETE CASCADE. The rule's id and a copy (`rule`), `trigger`, `call_type`, `action_kind`, the rendered
+`payload`, `status` (`pending`, `sending`, `sent`, `delivered`, `read`, `failed`, `skipped`, `cancelled`),
+`reason` / `detail`, `tries` (bumped at the claim, the fence of every later write), `next_attempt_at`,
+`claimed_at` (the lease), `external_id`, and **`idempotency_key`**, generated as `'run_' || id`, unique because the id is (no index of its own).
+CHECKs: the status, trigger, call type (`campaign`) and action lists; the subject (a call trigger names an
+attempt and no transition, a campaign trigger the reverse); `tries` 0–100; a `sending` row has a claim; the
+payload and rule are objects. **Unique indexes that carry invariants**: `uq_agency_action_runs_attempt`
+`(rule_id, attempt_id) WHERE attempt_id IS NOT NULL` and `uq_agency_action_runs_transition`
+`(campaign_id, rule_id, transition_at) WHERE transition_at IS NOT NULL`, the de-dup keys the enqueue's
+`ON CONFLICT DO NOTHING` relies on. The claim reads `idx_agency_action_runs_due` `(next_attempt_at, id)
+WHERE status = 'pending'` and `idx_agency_action_runs_lease` `(claimed_at) WHERE status = 'sending'`;
+`idx_agency_action_runs_campaign` `(campaign_id, created_at)` serves a campaign's runs and the cascade. `idx_agency_action_runs_finished` `(finished_at) WHERE status IN (the finished statuses)` is the retention purge's walk (MV39). A
+new, empty table; its FK takes SHARE ROW EXCLUSIVE on `agency_campaigns` for the moment it takes, under
+`SET LOCAL lock_timeout = '10s'`. No `updated_at` trigger: every write sets it. **Down** drops the table.
+**Tests**: `test/integration/db/automation-rules-migrations.test.ts` (defaults and the generated key, the
+de-dup keys, every CHECK, the indexes, the cascade, down then up), the server's
+`test/integration/agency/action-runs.test.ts` (the enqueue, the claim under two claimers, the lease and
+the fence, the worker end to end) and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

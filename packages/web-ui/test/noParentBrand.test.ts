@@ -2,6 +2,13 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+// B17 as amended 2026-11-28: the one statement of the allowed MagickVoice forms, shared with
+// the server's and the console's guards.
+import {
+  ALLOWED_INTEGRATION_NAME_SAMPLES,
+  REFUSED_INTEGRATION_NAME_SAMPLES,
+  maskAllowedIntegrationNames,
+} from '../../../tooling/brand-allowance.mjs';
 
 /**
  * Magick Agency ships no link to, and no visible mention of, its parent product
@@ -17,6 +24,9 @@ import { describe, expect, it } from 'vitest';
  * documentation, not product, and a guard that fires on its own documentation
  * gets deleted. Tests are not scanned: their fixtures may name the parent
  * product's hosts.
+ *
+ * Amended 2026-11-28 (Manas): the integration's own name is allowed in exactly the forms
+ * `tooling/brand-allowance.mjs` lists.
  */
 
 const pkgRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -89,13 +99,18 @@ function shippedFiles(): string[] {
   return [...walk(srcRoot), join(pkgRoot, 'package.json')];
 }
 
+/** Whether a line names the parent product in a form the B17 amendment does not allow. */
+function mentionsParentBrand(line: string): boolean {
+  return PARENT_BRAND.test(maskAllowedIntegrationNames(line));
+}
+
 /** `path:line` for every mention of the parent brand left after comments are stripped. */
 function parentBrandMentions(): string[] {
   return shippedFiles().flatMap((path) => {
     const rel = relative(pkgRoot, path);
     return stripComments(readFileSync(path, 'utf8'))
       .split('\n')
-      .flatMap((line, index) => (PARENT_BRAND.test(line) ? [`${rel}:${index + 1}: ${line.trim()}`] : []));
+      .flatMap((line, index) => (mentionsParentBrand(line) ? [`${rel}:${index + 1}: ${line.trim()}`] : []));
   });
 }
 
@@ -110,6 +125,11 @@ describe('no parent-brand branding or links (B17)', () => {
 
   it('names the parent brand nowhere in shipped source, outside comments', () => {
     expect(parentBrandMentions()).toEqual([]);
+  });
+
+  it('lets through only the forms the 2026-11-28 amendment allows (self-test)', () => {
+    for (const line of ALLOWED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(false);
+    for (const line of REFUSED_INTEGRATION_NAME_SAMPLES) expect(mentionsParentBrand(line), line).toBe(true);
   });
 
   it('strips comments but still sees strings', () => {

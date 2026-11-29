@@ -1,0 +1,81 @@
+/*
+ * The process's MagickVoice transport and link service, built from config on first use
+ * (docs/integrations.md §3, §5). `AGENCY_MAGICKVOICE_TRANSPORT` picks the transport: `fetch`
+ * (`magickvoice-fetch-transport.ts`, the one file that calls MagickVoice) or `fake`
+ * (`fake-integration-transport.ts`, tests and the e2e stack). The key is sealed with the
+ * server's credential sealer (`TELEPHONY_CREDENTIAL_KEYS`), read per call so a test can swap it.
+ */
+import { config } from '../../config/index.js';
+import { buildSealerFromConfig } from '../../telephony/credentials/index.js';
+import type { CredentialSealer } from '../../telephony/credentials/credential-sealer.js';
+import { agencyIntegrationLinkRepository } from '../../db/repositories/agency.repository.js';
+import { FakeIntegrationTransport } from './fake-integration-transport.js';
+import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.js';
+import type { IntegrationTransport } from './integration-transport.js';
+import { IntegrationLinkService } from './integration-link-service.js';
+import type { ActionRunWorkerDeps } from './action-run-worker.js';
+import { FLAGS, getFeatureFlagService } from '../../feature-flags/index.js';
+
+let transport: IntegrationTransport | null = null;
+let sealer: CredentialSealer | null | undefined;
+let service: IntegrationLinkService | null = null;
+
+/** The configured transport. */
+export function getIntegrationTransport(): IntegrationTransport {
+  if (!transport) {
+    const mv = config.agency.magickvoice;
+    transport = mv.transport === 'fake'
+      ? new FakeIntegrationTransport()
+      : createMagickVoiceFetchTransport({ baseUrl: mv.baseUrl, timeoutMs: mv.timeoutMs });
+  }
+  return transport;
+}
+
+function getSealer(): CredentialSealer | null {
+  if (sealer === undefined) sealer = buildSealerFromConfig(config.telephonyCredentials);
+  return sealer;
+}
+
+export function getIntegrationLinkService(): IntegrationLinkService {
+  if (!service) {
+    service = new IntegrationLinkService({
+      repo: agencyIntegrationLinkRepository,
+      sealer: getSealer,
+      transport: getIntegrationTransport,
+    });
+  }
+  return service;
+}
+
+/**
+ * The automation worker's injections for this process (docs/integrations.md §8, MV36), set by
+ * `index.ts` before `startAgency`: the configured transport (in phase 1 its `send` is the fake's,
+ * or the fetch transport's refusal, MV3, MV16), the account's unsealed key from its live link, or why
+ * there is none (`openKey`, MV41: no link fails the run `integration_not_linked`; a failed link or a
+ * key that will not open is tried again with the backoff), and the `agency_automations_enabled`
+ * flag for the run's tenant and account.
+ */
+export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
+  return {
+    transport: getIntegrationTransport(),
+    resolveApiKey: (tenantId, accountId) => getIntegrationLinkService().openKey({ tenantId, accountId }),
+    isEnabled: (tenantId, accountId) =>
+      getFeatureFlagService().isEnabled(FLAGS.agency_automations_enabled, { tenantId, accountId }),
+  };
+}
+
+/** Tests: the transport every later call uses (null: back to the configured one). */
+export function setIntegrationTransportForTests(t: IntegrationTransport | null): void {
+  transport = t;
+}
+
+/** Tests: the sealer (null: no keyring; undefined: back to the configured one). */
+export function setIntegrationSealerForTests(s: CredentialSealer | null | undefined): void {
+  sealer = s;
+}
+
+export { FAKE_CAPABILITIES, FakeIntegrationTransport, fakeIdentity, fakeTransportError } from './fake-integration-transport.js';
+export { IntegrationLinkService, MAGICKVOICE_PROVIDER, toWireLink } from './integration-link-service.js';
+export type { IntegrationActor, IntegrationRefusal, IntegrationResult, OpenedIntegrationKey } from './integration-link-service.js';
+export { IntegrationTransportError } from './integration-transport.js';
+export type { IntegrationIdentity, IntegrationSendRequest, IntegrationSendResult, IntegrationTransport } from './integration-transport.js';

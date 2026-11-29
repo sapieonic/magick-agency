@@ -63,6 +63,9 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
   // Automatic outcomes for unanswered calls (0022). An operator setting, patchable at any
   // status; the dialer reads it from the campaign row it settles with.
   'outcome_dispositions',
+  // Automation rules (0079, MV33): an operator setting, patchable at any status, replaced whole.
+  // Phase 2's enqueue reads it from the campaign row when a call ends or the campaign transitions.
+  'automation_rules',
   // Wrap-up redial (0008). An operator setting like `wrapup_auto_return`, so it is
   // patchable at any status; a session reads it at join (the bootstrap).
   'allow_wrapup_redial',
@@ -111,7 +114,7 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
  */
 const CAMPAIGN_JSONB_COLUMNS: ReadonlySet<string> = new Set([
   'retry_policy', 'disposition_catalog', 'context_display', 'break_reasons', 'outcome_dispositions',
-  'agent_script',
+  'agent_script', 'automation_rules',
 ]);
 
 /** The UPDATE for a patch (its patchable columns only), or null when it names none. */
@@ -193,6 +196,8 @@ export class AgencyCampaignRepository {
     agent_script?: unknown;
     /** Campaign templates (0067, CT9): the template it was made from. Omitted or null ⇒ NULL, made without one. */
     template_source?: AgencyCampaignTemplateSource | null;
+    /** Automation rules (0079, MV33), already validated. Omitted ⇒ `[]`, none. */
+    automation_rules?: unknown;
   }, opts: { client?: PoolClient } = {}): Promise<AgencyCampaignRecord> {
     // ── Every placeholder carries its column's type ──────────────────────────────
     //
@@ -216,7 +221,8 @@ export class AgencyCampaignRepository {
     // With `client`, on the caller's transaction ({@link createLocked}).
     const { rows } = await (opts.client ?? getPool()).query<AgencyCampaignRecord>(
       `INSERT INTO agency_campaigns
-         (${CAMPAIGN_INSERT_COLUMNS_SQL}, daily_target_calls, phone_display, agent_script, template_source)
+         (${CAMPAIGN_INSERT_COLUMNS_SQL}, daily_target_calls, phone_display, agent_script, template_source,
+          automation_rules)
        VALUES ($1,$2,$3,$4,$5::varchar,
                $6::time,$7::time,$8::smallint[],$9::varchar,
                $10::integer,$11::boolean,COALESCE($12,'{}')::jsonb,COALESCE($13,'[]')::jsonb,
@@ -225,7 +231,8 @@ export class AgencyCampaignRepository {
                $22::varchar,$23::varchar,$24::integer,
                $25::varchar,$26::boolean,$27::smallint,
                $28::integer,$29::uuid,COALESCE($30::jsonb,'{}'::jsonb),$31::boolean,$32::integer,
-               $33::integer,$34::varchar,COALESCE($35::jsonb,'{}'::jsonb),$36::jsonb)
+               $33::integer,$34::varchar,COALESCE($35::jsonb,'{}'::jsonb),$36::jsonb,
+               COALESCE($37::jsonb,'[]'::jsonb))
        RETURNING *`,
       [
         input.tenant_id, input.account_id, input.name, input.caller_ids,
@@ -275,6 +282,9 @@ export class AgencyCampaignRepository {
         input.agent_script !== undefined ? JSON.stringify(input.agent_script) : null,
         // Campaign templates (0067, CT9): the record of the template it was made from, or NULL.
         input.template_source ? JSON.stringify(input.template_source) : null,
+        // Automation rules (0079, MV33): outside the shared column list like the station's settings.
+        // Omitted ⇒ `[]`, the column DEFAULT: no rules.
+        input.automation_rules !== undefined ? JSON.stringify(input.automation_rules) : null,
       ],
     );
     return rows[0]!;

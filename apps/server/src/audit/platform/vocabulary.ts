@@ -55,8 +55,12 @@ import {
  * campaign an agent is pointed at TODAY, `Team` is whether that person is a
  * member of this tenant at all. A reader asking "who let this person in" and a
  * reader asking "who is on the queue this afternoon" are not the same reader.
+ *
+ * `Settings` is an account's links to other services (Settings › Integrations): what an admin
+ * connected, checked, replaced or disconnected. Not `Calls`: a link is set up once for the
+ * account and no call is in it.
  */
-export type AuditActionGroup = 'Campaign' | 'Calls' | 'Staffing' | 'Reports' | 'Team';
+export type AuditActionGroup = 'Campaign' | 'Calls' | 'Staffing' | 'Reports' | 'Settings' | 'Team';
 
 /**
  * WHICH ZONE an audited action belongs to: the agency dialer, or the shared
@@ -242,6 +246,14 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_session.help_expired', label: "Agent's request for help expired unanswered", group: 'Staffing', product: 'agency' },
   { value: 'agency_session.help_session_ended', label: "Agent's request for help ended with their session", group: 'Staffing', product: 'agency' },
   { value: 'agency_session.message_sent', label: 'Supervisor sent an agent a message', group: 'Staffing', product: 'agency' },
+
+  // Settings › Integrations (docs/integrations.md MV14): the account's link to MagickVoice.
+  { value: 'agency_integration.connected', label: 'MagickVoice connected', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.checked', label: 'MagickVoice link checked', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.key_replaced', label: 'MagickVoice key replaced', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.disconnected', label: 'MagickVoice disconnected', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.connect_refused', label: 'MagickVoice connect refused', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.key_replace_refused', label: 'MagickVoice key replace refused', group: 'Settings', product: 'agency' },
 
   // Team, and the PLATFORM product — see {@link AuditProduct}. The labels say
   // "invitation" rather than "invite" because the noun is what the reader is

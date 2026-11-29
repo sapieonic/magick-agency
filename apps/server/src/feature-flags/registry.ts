@@ -130,4 +130,6 @@ export const FLAGS = {
   agency_team_performance_enabled: defineFlag<boolean>(AGENCY_FLAGS.agency_team_performance_enabled),
 
   agency_campaign_templates_enabled: defineFlag<boolean>(AGENCY_FLAGS.agency_campaign_templates_enabled),
+
+  agency_automations_enabled: defineFlag<boolean>(AGENCY_FLAGS.agency_automations_enabled),
 } as const;

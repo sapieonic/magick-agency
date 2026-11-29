@@ -178,7 +178,11 @@ export class TelephonyCredentialRepository {
     return result.rows;
   }
 
-  /** Every master key id a stored secret is wrapped under (the boot keyring check). */
+  /**
+   * Every master key id a stored carrier secret is wrapped under (the boot keyring check and its
+   * metric). The MagickVoice links' keys, sealed by the same keyring, are their repository's
+   * (`AgencyIntegrationLinkRepository.distinctKekIds`); the voice bootstrap checks both.
+   */
   async distinctKekIds(): Promise<string[]> {
     const result = await getPool().query<{ kek_id: string }>(
       `SELECT DISTINCT kek_id FROM telephony_credential_secrets ORDER BY kek_id`,

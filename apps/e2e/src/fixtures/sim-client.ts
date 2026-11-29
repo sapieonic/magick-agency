@@ -5,6 +5,7 @@
 import { urls } from '../env.js';
 import type { PersonaName, SimCall } from '../sim/voicelink.js';
 import type { SentMail } from '../sim/vendors.js';
+import type { SimIdentityInput, SimIntegrationRequest, SimRefusal } from '../sim/integrations.js';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${urls.sim}${path}`, {
@@ -42,6 +43,12 @@ export const sim = {
   clearPersonas: () => call<{ ok: true }>('DELETE', '/_sim/personas'),
   mail: async (to: string) => (await call<{ messages: SentMail[] }>('GET', `/_sim/mail?to=${encodeURIComponent(to)}`)).messages,
   s3Keys: async (bucket = 'e2e-bucket') => (await call<{ keys: string[] }>('GET', `/_sim/s3?bucket=${bucket}`)).keys,
+  /** What MagickVoice's `/me` answers for `apiKey`: an identity, or a scripted refusal. */
+  registerIntegrationKey: (apiKey: string, input: SimIdentityInput & { refusal?: SimRefusal } = {}) =>
+    call<{ ok: true }>('POST', '/_sim/integrations/keys', { apiKey, ...input }),
+  /** Every request MagickVoice's API received, the key as its prefix only. */
+  integrationRequests: async () =>
+    (await call<{ requests: SimIntegrationRequest[] }>('GET', '/_sim/integrations/requests')).requests,
   carrierRequests: async () =>
     (await call<{ requests: Array<{ route: string; status: number; body?: Record<string, string> }> }>('GET', '/_sim/carrier/requests')).requests,
 };

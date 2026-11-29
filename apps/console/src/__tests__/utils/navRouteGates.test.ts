@@ -92,9 +92,10 @@ const READERS: Reader[] = ROLES.flatMap((role) =>
   subsets(FLAGS).flatMap((swept) =>
     subsets(CAPABILITIES).flatMap((caps) =>
       // The Team performance flag is read by one gate only: varied only where it can pass, so the
-      // sweep does not do every other reader's work twice.
+      // sweep does not do every other reader's work twice. No offer reads the automations flag
+      // (Settings › Integrations is offered whatever it says, MV19), so it is not swept.
       teamFlagFor(role, swept, caps).flatMap((team) => {
-        const flags = team ? [...swept, TEAM_FLAG] : swept;
+        const flags = [...swept, ...(team ? [TEAM_FLAG] : [])];
         return [true, false].flatMap((missed) =>
           // Whether the seat is organisation-wide matters only from tenant admin up, and only to the
           // organisation's campaign templates (CT3), the one gate that reads it: varied only there,
@@ -159,6 +160,9 @@ const ROUTES: RouteRule[] = [
   [/^\/settings\/inbound$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_inbound_enabled') && can(r, 'agency.inbound.write')],
   // Read-only, so shown whether listening is on or off (it says which).
   [/^\/settings\/listening$/, (r) => keptInShell(r) && r.caps.has('agency') && can(r, 'agency.supervise')],
+  // `IntegrationsSettingsPage` checks `agency.integrations.manage` (MV13); it reads `agency_automations_enabled`
+  // itself and, while it is off, offers only Disconnect for a link already made (MV19), so the route is not behind it.
+  [/^\/settings\/integrations$/, (r) => keptInShell(r) && r.caps.has('agency') && can(r, 'agency.integrations.manage')],
   // The pages check `agency.campaign_templates.manage`; the organisation's, an organisation-wide seat of tenant admin or above.
   [/^\/settings\/campaign-templates$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_campaign_templates_enabled') && can(r, 'agency.campaign_templates.manage')],
   [/^\/settings\/organisation-campaign-templates$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_campaign_templates_enabled')
@@ -311,7 +315,7 @@ describe('every offer passes the gate of the route it opens', () => {
       '/agency/campaigns/c-1/attempts', '/agency/campaigns/c-1/activity', '/agency/campaigns/c-1/attempts?type=soft_phone',
       '/agency/campaigns/c-1/settings', '/agency/live', '/agency/listening-history', '/agency/campaigns/c-1/calls/live', '/settings', '/settings/profile', '/settings/softphone', '/settings/inbound',
       '/settings/call-summaries', '/settings/listening', '/settings/team', '/settings/accounts',
-      '/settings/campaign-templates', '/settings/organisation-campaign-templates',
+      '/settings/campaign-templates', '/settings/organisation-campaign-templates', '/settings/integrations',
     ]) {
       expect(targets, path).toContain(path);
     }
@@ -340,6 +344,7 @@ describe('every offer passes the gate of the route it opens', () => {
       '/agency/home', '/agency/callbacks', '/agency/calls', '/agency/listening-history', '/agency/live', '/agency/inbound/missed',
       '/agency/inbound/summary', '/agency/team-performance', '/agency/analytics', '/agency/compare', '/agency/reports', '/agency/dnc', '/agency/customers',
       '/agency/campaigns/c-1/manual-calls', '/agency/softphone', '/dialer', '/settings/calls', '/settings/listening',
+      '/settings/integrations',
     ]) {
       expect(isDeclared(path, declared), path).toBe(true);
     }

@@ -6,7 +6,10 @@ you work in that directory, so do not copy area detail up here.
 
 Magick Agency: an outbound power dialer for human agents, as one self-contained application.
 Start with `docs/README.md` (status, doc map, reading order). Docs and comments describe this repo
-only; never cite another system, repo or external design doc.
+only; never cite another system, repo or external design doc. One exception (B17, amended
+2026-11-28): MagickVoice may be named as the integration and dependency it is, with its SDK
+`@magickvoice/sdk` and its public v1 API (`docs/integrations.md`); never cite its repositories,
+their docs or their paths.
 
 | Doc | Read it when |
 |---|---|
@@ -22,6 +25,7 @@ only; never cite another system, repo or external design doc.
 | `docs/campaign-templates.md` | you work on campaign templates (organisation and account templates, New campaign's fill-in, the soft phone's outcomes when it follows a template); rulings CT1–CT23 |
 | `docs/customer-history.md` | you work on the customer-history search (one number across campaigns), the inbound calls in it included |
 | `docs/call-log.md` | you work on a list of calls (the campaign Call log, My calls, All calls), a call's type or campaign, a campaign's figures by call type (Calls by type, the inbound figures, "Outbound connect rate") or the "Every call must belong to a campaign" setting, or Export with fields (the call analysis and call details added to the campaign call export, §10): the model, phases P1–P6 and their status (all built; §9 says what waits for Manas), rulings CL1–CL52 |
+| `docs/integrations.md` | you work on the account's link to MagickVoice (Settings › Integrations, the sealed key, the transport port and its fetch and fake transports, `agency_automations_enabled`; rulings MV1–MV19) or the automations built on it (the rules, their run log and outbox, the worker; rulings MV20–MV41) |
 | `docs/carriers.md` | you add or change a carrier, or touch which carrier account a campaign, number or call is on (service account vs a tenant's own; rulings CR1–CR15) |
 | `docs/inbound.md` | you work on inbound calls (Plivo callbacks to agency numbers, sticky agent, queue, follow-ups); §12 is the build plan and status |
 | `docs/listening.md` | you work on live call listening (the live calls list, the listener tap and socket, listen sessions) |

@@ -16,7 +16,10 @@ import { insertAttempt, insertCampaign, insertContact } from '../../../../../pac
 const cfg = vi.hoisted(() => ({
   config: {
     server: { env: 'test' },
-    retention: { minDays: 30, agencyRetentionDays: undefined as number | undefined, agencyTranscriptRetentionDays: undefined as number | undefined },
+    retention: {
+      minDays: 30, agencyRetentionDays: undefined as number | undefined, agencyTranscriptRetentionDays: undefined as number | undefined,
+      agencyActionRunRetentionDays: 90,
+    },
   },
 }));
 vi.mock('../../../src/config/index.js', () => cfg);
@@ -239,6 +242,53 @@ describe('agency retention purge (integration)', () => {
     const call = await insertWebrtcCall({ call_analysis: analysis() });
     await age(call.id, 100);
     expect((await runRetentionPurge()).agency_transcripts_nulled).toBe(0);
+  });
+
+  it('deletes automation runs finished over 90 days ago, never a pending or sending one, every run (MV39)', async () => {
+    const pool = getTestPool();
+    const { rows: [c] } = await pool.query(`INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids)
+      VALUES (gen_random_uuid(), gen_random_uuid(), 'C', ARRAY['+919000000001']) RETURNING id, tenant_id, account_id`);
+    const insert = (status: string, finishedDaysAgo: number | null) => pool.query(
+      `INSERT INTO agency_action_runs (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
+         attempt_id, payload, status, claimed_at, finished_at)
+       VALUES ($1, $2, $3, 'r', '{}', 'call.dispositioned', 'campaign', 'run_automation', gen_random_uuid(), '{}', $4,
+         now(), CASE WHEN $5::int IS NULL THEN NULL ELSE now() - make_interval(days => $5::int) END)`,
+      [c.tenant_id, c.account_id, c.id, status, finishedDaysAgo]);
+    for (const status of ['sent', 'failed', 'skipped', 'cancelled', 'delivered', 'read']) await insert(status, 91);
+    await insert('sent', 89);
+    await insert('pending', null);
+    await insert('sending', null);
+    // Made long ago and never finished: still never deleted (the status decides, not the age).
+    await pool.query(`UPDATE agency_action_runs SET created_at = now() - interval '200 days', next_attempt_at = now() - interval '200 days'
+                       WHERE status IN ('pending', 'sending')`);
+    const dry = await runRetentionPurge({ dryRun: true });
+    expect(dry.action_runs_deleted).toBe(6);
+    expect((await pool.query('SELECT count(*)::int AS n FROM agency_action_runs')).rows[0]).toEqual({ n: 9 });
+    const report = await runRetentionPurge();
+    expect(report.action_runs_error).toBeUndefined();
+    expect(report.action_runs_deleted).toBe(6);
+    const { rows } = await pool.query<{ status: string }>('SELECT status FROM agency_action_runs ORDER BY status');
+    expect(rows.map((r) => r.status)).toEqual(['pending', 'sending', 'sent']);
+  });
+
+  it('deletes finished runs on the call-data window when it is shorter, so no payload outlives its call (MV39)', async () => {
+    const pool = getTestPool();
+    cfg.config.retention.agencyRetentionDays = 40;
+    const { rows: [c] } = await pool.query(`INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids)
+      VALUES (gen_random_uuid(), gen_random_uuid(), 'C', ARRAY['+919000000001']) RETURNING id, tenant_id, account_id`);
+    const insert = (finishedDaysAgo: number) => pool.query(
+      `INSERT INTO agency_action_runs (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
+         attempt_id, payload, status, claimed_at, finished_at)
+       VALUES ($1, $2, $3, 'r', '{}', 'call.dispositioned', 'campaign', 'whatsapp_template', gen_random_uuid(),
+         '{"to": "+919800000001"}', 'sent', now(), now() - make_interval(days => $4::int))`,
+      [c.tenant_id, c.account_id, c.id, finishedDaysAgo]);
+    await insert(41);
+    await insert(60);
+    await insert(39);
+    const report = await runRetentionPurge();
+    expect(report.action_run_retention_days).toBe(40);
+    expect(report.action_runs_deleted).toBe(2);
+    expect((await pool.query('SELECT count(*)::int AS n FROM agency_action_runs')).rows[0]).toEqual({ n: 1 });
   });
 
   it('deletes supervisor messages sent over 90 days ago, every run whatever the windows, and keeps the rest (LF5)', async () => {

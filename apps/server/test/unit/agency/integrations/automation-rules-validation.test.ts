@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AGENCY_AUTOMATION_CALL_TYPES,
+  AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS,
+  AGENCY_AUTOMATION_LIMITS,
+  AGENCY_AUTOMATION_NO_DISPOSITION_CODE,
+  AGENCY_AUTOMATION_TRIGGER_KINDS,
+  type AgencyAutomationRule,
+} from '@magick-agency/contracts/agency';
+import { AUTO_DISPOSITION_CODE } from '../../../../src/agency/disposition.js';
+import { automationRulesShapeIssues } from '../../../../src/agency/integrations/automation-rules-schema.js';
+import { validateAgencyCampaignConfig as validateStored, CAMPAIGN_CONFIG_COLUMN_DEFAULTS } from '../../../../src/agency/campaign-config.js';
+import { validateAgencyCampaignConfig as validatePublic } from '../../../../src/agency/agency-campaign-config.js';
+
+/**
+ * A campaign's automation rules at the write (docs/integrations.md §6, MV20–MV29): the rule model's
+ * shape (zod, `automation-rules-schema.ts`), keyed by the campaign's field paths, and the
+ * cross-field rule against the outcome list in both validators (`validateAutomationRules`).
+ */
+
+const CATALOG = [{ code: 'will_pay', label: 'Will pay' }, { code: 'refused', label: 'Refused' }];
+
+function rule(over: Record<string, unknown> = {}): AgencyAutomationRule {
+  return {
+    id: 'r1', enabled: true, call_types: ['campaign'],
+    trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+    action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    ...over,
+  } as AgencyAutomationRule;
+}
+const campaignRule = (over: Record<string, unknown> = {}) => rule({ trigger: { kind: 'campaign.completed' }, ...over });
+
+const issues = (rules: unknown) => automationRulesShapeIssues(rules);
+const fields = (rules: unknown) => issues(rules).map((i) => i.field);
+
+describe('the contract and the server agree', () => {
+  it('no_disposition is the server\'s automatic close code', () => {
+    expect(AGENCY_AUTOMATION_NO_DISPOSITION_CODE).toBe(AUTO_DISPOSITION_CODE);
+  });
+
+  it('the schema takes every trigger kind the contract lists, and no other', () => {
+    for (const kind of AGENCY_AUTOMATION_TRIGGER_KINDS) {
+      const r = (AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS as readonly string[]).includes(kind)
+        ? campaignRule({ trigger: { kind } })
+        : rule({ trigger: kind === 'call.unanswered' ? { kind, outcomes: ['busy'] } : { kind, codes: ['will_pay'] } });
+      expect(issues([r]), kind).toEqual([]);
+    }
+    expect(fields([rule({ trigger: { kind: 'call.ended' } })])).toEqual(['automation_rules[0].trigger.kind']);
+  });
+});
+
+describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
+  it('a full rule of every part is well-formed', () => {
+    expect(issues([rule({
+      name: 'Thank payers',
+      conditions: [
+        { fact: 'attempt_number', op: 'lte', value: 3 },
+        { fact: 'talk_seconds', op: 'in', value: [30, 60] },
+        { fact: 'contact_field', field: 'city', op: 'in', value: ['Pune', 'Mumbai'] },
+        { fact: 'contact_field', field: 'amount', op: 'gte', value: '1000' },
+        { fact: 'contact_field', field: 'email', op: 'exists' },
+        { fact: 'contact_field', field: 'plan', op: 'neq', value: 'gold' },
+      ],
+      action: {
+        kind: 'whatsapp_template', connection_id: 'conn-1', template_name: 'payment_thanks', language: 'en_US',
+        variables: {
+          '1': { source: 'contact_field', field: 'name' },
+          agent: { source: 'fact', fact: 'agent_name' },
+          sign: { source: 'literal', value: 'Team Magick' },
+          campaign: { source: 'fact', fact: 'campaign_name' },
+        },
+      },
+    })])).toEqual([]);
+    expect(issues([])).toEqual([]);
+  });
+
+  it('call types: phase 1 takes campaign only, and at least one (MV21)', () => {
+    expect([...AGENCY_AUTOMATION_CALL_TYPES]).toEqual(['campaign']);
+    for (const bad of [['inbound'], ['soft_phone'], ['campaign', 'inbound']]) {
+      expect(issues([rule({ call_types: bad })]).map((i) => i.message), JSON.stringify(bad)).toContainEqual(expect.stringMatching(/only campaign calls/));
+    }
+    expect(fields([rule({ call_types: [] })])).toEqual(['automation_rules[0].call_types']);
+    expect(fields([{ ...rule(), call_types: undefined }])).toEqual(['automation_rules[0].call_types']);
+  });
+
+  it.each([
+    ['an id with capitals', { id: 'Thanks' }, 'automation_rules[0].id'],
+    ['an id too long', { id: 'x'.repeat(AGENCY_AUTOMATION_LIMITS.rule_id_chars + 1) }, 'automation_rules[0].id'],
+    ['no id', { id: undefined }, 'automation_rules[0].id'],
+    ['enabled as text', { enabled: 'true' }, 'automation_rules[0].enabled'],
+    ['an empty name', { name: '' }, 'automation_rules[0].name'],
+    ['an unknown key', { priority: 1 }, 'automation_rules[0]'],
+    ['no codes', { trigger: { kind: 'call.dispositioned', codes: [] } }, 'automation_rules[0].trigger.codes'],
+    ['a code twice', { trigger: { kind: 'call.dispositioned', codes: ['a', 'a'] } }, 'automation_rules[0].trigger.codes'],
+    ['a code not a code', { trigger: { kind: 'call.dispositioned', codes: ['Will Pay'] } }, 'automation_rules[0].trigger.codes[0]'],
+    ['too many codes', { trigger: { kind: 'call.dispositioned', codes: Array.from({ length: 51 }, (_, i) => `c${i}`) } }, 'automation_rules[0].trigger.codes'],
+    ['an unanswered outcome that is not one', { trigger: { kind: 'call.unanswered', outcomes: ['connected'] } }, 'automation_rules[0].trigger.outcomes[0]'],
+    ['an unanswered outcome twice', { trigger: { kind: 'call.unanswered', outcomes: ['busy', 'busy'] } }, 'automation_rules[0].trigger.outcomes'],
+    ['codes on an unanswered trigger', { trigger: { kind: 'call.unanswered', outcomes: ['busy'], codes: ['x'] } }, 'automation_rules[0].trigger'],
+    ['a field on a number fact', { conditions: [{ fact: 'talk_seconds', field: 'x', op: 'gte', value: 1 }] }, 'automation_rules[0].conditions[0].field'],
+    ['exists on a number fact', { conditions: [{ fact: 'attempt_number', op: 'exists' }] }, 'automation_rules[0].conditions[0].op'],
+    ['a fraction on a number fact', { conditions: [{ fact: 'talk_seconds', op: 'gte', value: 1.5 }] }, 'automation_rules[0].conditions[0].value'],
+    ['text on a number fact', { conditions: [{ fact: 'talk_seconds', op: 'eq', value: '30' }] }, 'automation_rules[0].conditions[0].value'],
+    ['in with one number', { conditions: [{ fact: 'attempt_number', op: 'in', value: 2 }] }, 'automation_rules[0].conditions[0].value'],
+    ['no field on a contact field', { conditions: [{ fact: 'contact_field', op: 'exists' }] }, 'automation_rules[0].conditions[0].field'],
+    ['exists with a value', { conditions: [{ fact: 'contact_field', field: 'x', op: 'exists', value: 'y' }] }, 'automation_rules[0].conditions[0].value'],
+    ['gte with text', { conditions: [{ fact: 'contact_field', field: 'x', op: 'gte', value: 'lots' }] }, 'automation_rules[0].conditions[0].value'],
+    ['gte with a formatted amount (a saved value is plain number text)', { conditions: [{ fact: 'contact_field', field: 'x', op: 'gte', value: '1,25,000' }] }, 'automation_rules[0].conditions[0].value'],
+    ['gte with a hex number', { conditions: [{ fact: 'contact_field', field: 'x', op: 'gte', value: '0x10' }] }, 'automation_rules[0].conditions[0].value'],
+    ['eq with a list', { conditions: [{ fact: 'contact_field', field: 'x', op: 'eq', value: ['a'] }] }, 'automation_rules[0].conditions[0].value'],
+    ['in with no list', { conditions: [{ fact: 'contact_field', field: 'x', op: 'in', value: 'a' }] }, 'automation_rules[0].conditions[0].value'],
+    ['an unknown op', { conditions: [{ fact: 'contact_field', field: 'x', op: 'like', value: 'a' }] }, 'automation_rules[0].conditions[0].op'],
+    ['an unknown fact', { conditions: [{ fact: 'outcome', op: 'eq', value: 'a' }] }, 'automation_rules[0].conditions[0].fact'],
+    ['too many conditions', { conditions: Array.from({ length: 21 }, () => ({ fact: 'contact_field', field: 'x', op: 'exists' })) }, 'automation_rules[0].conditions'],
+    ['an unknown action', { action: { kind: 'email', variables: {} } }, 'automation_rules[0].action.kind'],
+    ['a bad template name', { action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 'Hello World', language: 'en', variables: {} } }, 'automation_rules[0].action.template_name'],
+    ['a bad language', { action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'English', variables: {} } }, 'automation_rules[0].action.language'],
+    ['a bad automation id', { action: { kind: 'run_automation', automation_id: 'a b', variables: {} } }, 'automation_rules[0].action.automation_id'],
+    ['a bad variable name', { action: { kind: 'run_automation', automation_id: 'a', variables: { 'first name': { source: 'literal', value: 'x' } } } }, 'automation_rules[0].action.variables.first name'],
+    ['an unknown source', { action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'env', name: 'X' } } } }, 'automation_rules[0].action.variables.v.source'],
+    ['an unknown fact', { action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'fact', fact: 'balance' } } } }, 'automation_rules[0].action.variables.v.fact'],
+    ['an empty literal', { action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'literal', value: '' } } } }, 'automation_rules[0].action.variables.v.value'],
+    ['transition on a call trigger', { action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'fact', fact: 'transition' } } } }, 'automation_rules[0].action.variables.v.fact'],
+  ] as const)('refuses %s, keyed by its path', (_label, over, field) => {
+    expect(fields([rule(over)])).toContain(field);
+  });
+
+  it('too many variables', () => {
+    const variables = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`v${i}`, { source: 'literal', value: 'x' }]));
+    expect(fields([rule({ action: { kind: 'run_automation', automation_id: 'a', variables } })])).toEqual(['automation_rules[0].action.variables']);
+  });
+
+  it('a campaign trigger has no call: no conditions, no WhatsApp message, no call facts, no contact fields (MV26, MV27)', () => {
+    expect(fields([campaignRule({ conditions: [{ fact: 'contact_field', field: 'x', op: 'exists' }] })])).toEqual(['automation_rules[0].conditions']);
+    expect(issues([campaignRule({ conditions: [] })])).toEqual([]);
+    expect(fields([campaignRule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {} } })]))
+      .toEqual(['automation_rules[0].action.kind']);
+    expect(fields([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { n: { source: 'fact', fact: 'customer_number' } } } })]))
+      .toEqual(['automation_rules[0].action.variables.n.fact']);
+    expect(fields([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { n: { source: 'contact_field', field: 'name' } } } })]))
+      .toEqual(['automation_rules[0].action.variables.n']);
+    expect(issues([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { c: { source: 'fact', fact: 'campaign_name' }, t: { source: 'fact', fact: 'transition' } } } })])).toEqual([]);
+  });
+
+  it('the list: at most 20, each id once, a list at all', () => {
+    expect(issues(Array.from({ length: 20 }, (_, i) => rule({ id: `r${i}` })))).toEqual([]);
+    expect(fields(Array.from({ length: 21 }, (_, i) => rule({ id: `r${i}` })))).toEqual(['automation_rules']);
+    expect(issues([rule(), rule({ id: 'r2' }), rule()])).toEqual([
+      { field: 'automation_rules[2].id', message: "'r1' is used by another rule: each rule needs its own id" },
+    ]);
+    for (const bad of [{}, 'rules', null, 3]) expect(fields(bad), JSON.stringify(bad)).toEqual(['automation_rules']);
+  });
+});
+
+describe('validateAutomationRules: the codes against the outcome list (MV24, MV29)', () => {
+  it('a create: the rules against the catalog sent (no_disposition always taken)', () => {
+    const body = { disposition_catalog: CATALOG, automation_rules: [rule({ trigger: { kind: 'call.dispositioned', codes: ['will_pay', 'no_disposition'] } })] };
+    expect(validateStored(body, CAMPAIGN_CONFIG_COLUMN_DEFAULTS)).toEqual([]);
+    const missing = { disposition_catalog: CATALOG, automation_rules: [rule({ trigger: { kind: 'call.dispositioned', codes: ['paid', 'lost'] } })] };
+    expect(validateStored(missing, CAMPAIGN_CONFIG_COLUMN_DEFAULTS)).toEqual([{
+      field: 'automation_rules[0].trigger.codes',
+      message: "'paid', 'lost' are not in this campaign's outcome list. Automation rule 'r1' can fire only on its outcomes (or no_disposition).",
+    }]);
+    // A create that sends no catalog stores [] (the internal create's column default): every code is missing.
+    expect(validateStored({ automation_rules: [rule()] }, CAMPAIGN_CONFIG_COLUMN_DEFAULTS).map((i) => i.field)).toEqual(['automation_rules[0].trigger.codes']);
+  });
+
+  it('a PATCH of the catalog alone that takes away a code a rule fires on is refused, keyed on the rule', () => {
+    const stored = { disposition_catalog: CATALOG, automation_rules: [rule(), rule({ id: 'r2', enabled: false, trigger: { kind: 'call.dispositioned', codes: ['refused'] } })] };
+    expect(validateStored({ disposition_catalog: [CATALOG[1]] }, stored)).toEqual([{
+      field: 'automation_rules[0].trigger.codes',
+      message: "The outcome list no longer has 'will_pay', which automation rule 'r1' fires on. Remove the rule or change its outcomes first. In this release automation rules are changed through the API (automation_rules on the campaign), not on this screen.",
+    }]);
+    expect(validateStored({ disposition_catalog: [CATALOG[0]] }, stored).map((i) => i.field)).toEqual(['automation_rules[1].trigger.codes']);
+    // A named rule is named, its id beside the name (MV29).
+    const named = { ...stored, automation_rules: [rule({ name: '  Thank payers ' })] };
+    expect(validateStored({ disposition_catalog: [CATALOG[1]] }, named)[0]!.message).toMatch(/^The outcome list no longer has 'will_pay', which automation rule “Thank payers” \(r1\) fires on\./);
+    expect(validateStored({ disposition_catalog: [...CATALOG, { code: 'paid', label: 'Paid' }] }, stored)).toEqual([]);
+  });
+
+  it('a PATCH of the rules alone is judged against the stored catalog', () => {
+    const stored = { disposition_catalog: CATALOG, automation_rules: [] };
+    expect(validateStored({ automation_rules: [rule()] }, stored)).toEqual([]);
+    expect(validateStored({ automation_rules: [rule({ trigger: { kind: 'call.dispositioned', codes: ['gone'] } })] }, stored)).toHaveLength(1);
+  });
+
+  it('a shape refusal comes first and alone', () => {
+    expect(validateStored({ disposition_catalog: CATALOG, automation_rules: [rule({ id: 'Bad', trigger: { kind: 'call.dispositioned', codes: ['gone'] } })] }, {})
+      .map((i) => i.field)).toEqual(['automation_rules[0].id']);
+  });
+
+  it('the public layer holds no stored campaign: the codes only when the body carries both', () => {
+    expect(validatePublic({ automation_rules: [rule({ trigger: { kind: 'call.dispositioned', codes: ['gone'] } })] })).toEqual([]);
+    expect(validatePublic({ automation_rules: [rule({ call_types: ['inbound'] })] }).map((i) => i.field)).toEqual(['automation_rules[0].call_types[0]']);
+    expect(validatePublic({ disposition_catalog: CATALOG, automation_rules: [rule({ trigger: { kind: 'call.dispositioned', codes: ['gone'] } })] })
+      .map((i) => i.field)).toEqual(['automation_rules[0].trigger.codes']);
+  });
+
+  it('neither field in the body: nothing to judge', () => {
+    expect(validateStored({ name: 'x' }, { disposition_catalog: [], automation_rules: [rule()] })).toEqual([]);
+  });
+});

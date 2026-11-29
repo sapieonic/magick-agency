@@ -1069,3 +1069,60 @@ export const AGENCY_TEAM_PERFORMANCE_ERROR_STATUS = {
   team_busy: 429,
   team_timed_out: 503,
 } as const satisfies Record<AgencyTeamPerformanceErrorCode, number>;
+
+// ─── 11. Integration link refusals ──────────────────────────────────────────
+//
+// The codes of the account's MagickVoice link routes (`/proxy/agency/integrations/magickvoice*`,
+// docs/integrations.md §2; shapes in `./api/agency/integrations`). The flag gate
+// (`agency_automations_enabled` off) answers `403 feature_disabled`, a caller without
+// `agency.integrations.manage` the RBAC 403, and no account context `400 account_scope_required`:
+// none of these.
+
+/**
+ * Why a link route refused. The body is `{ error, code, message }`, plus `reason` and
+ * `retryable` on `integration_key_refused` and `integration_unavailable` (the transport's code,
+ * `AgencyIntegrationCheckErrorCode` in `./api/agency/integrations`).
+ *
+ *  - `integration_key_invalid` 400: the key is not `mvk_live_` and 40 lowercase hex; nothing was sent.
+ *  - `integration_not_found` 404: the account has no live link (re-check, replace, disconnect).
+ *  - `integration_already_connected` 409: connect while the account already has a live link.
+ *  - `integration_key_refused` 422: MagickVoice refused the key; nothing was stored or changed.
+ *  - `integration_unavailable` 503: MagickVoice could not be reached, was too slow or busy; nothing was stored or changed.
+ *  - `integration_mismatch` 409: the new key is for another MagickVoice integration or account (MV11).
+ *  - `integration_changed` 409: the link was replaced or disconnected while this request ran.
+ *  - `integration_store_unavailable` 503: the server has no key to seal with (no credential keyring).
+ */
+export type AgencyIntegrationErrorCode =
+  | 'integration_key_invalid'
+  | 'integration_not_found'
+  | 'integration_already_connected'
+  | 'integration_key_refused'
+  | 'integration_unavailable'
+  | 'integration_mismatch'
+  | 'integration_changed'
+  | 'integration_store_unavailable';
+
+export const AGENCY_INTEGRATION_ERROR_CODES = [
+  'integration_key_invalid',
+  'integration_not_found',
+  'integration_already_connected',
+  'integration_key_refused',
+  'integration_unavailable',
+  'integration_mismatch',
+  'integration_changed',
+  'integration_store_unavailable',
+] as const satisfies readonly AgencyIntegrationErrorCode[];
+
+const _allIntegrationCodesListed: AllListed<AgencyIntegrationErrorCode, typeof AGENCY_INTEGRATION_ERROR_CODES> = true;
+void _allIntegrationCodesListed;
+
+export const AGENCY_INTEGRATION_ERROR_STATUS = {
+  integration_key_invalid: 400,
+  integration_not_found: 404,
+  integration_already_connected: 409,
+  integration_key_refused: 422,
+  integration_unavailable: 503,
+  integration_mismatch: 409,
+  integration_changed: 409,
+  integration_store_unavailable: 503,
+} as const satisfies Record<AgencyIntegrationErrorCode, number>;

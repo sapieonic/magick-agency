@@ -2977,6 +2977,49 @@ follow-up (`team-performance.md` §4, §7). Every TP ruling is decided
 review on 2026-11-28, for Manas to confirm. Turning it on and what to watch:
 [`operations.md`](operations.md), "Team performance".
 
+### Integrations: the MagickVoice link 2026-11-28 (MV1–MV19, [`integrations.md`](integrations.md))
+
+B17 amended by Manas (2026-11-28): MagickVoice may be named as an integration and a dependency; the
+four brand guards mask exactly its forms and still refuse every other spelling, host and link. An
+account admin links the account to MagickVoice with an integration key: checked for shape, checked
+with MagickVoice's `GET /integrations/v1/me`, sealed with the credential sealer, one live link per
+account. Built on the contracts, the database, the server and the console behind
+`agency_automations_enabled` (off by default; global, tenant, account); the test counts are in the PR.
+
+| Part | What |
+|---|---|
+| Wire | `api/agency/integrations.ts` (the link, the key's shape, the v1 codes and scopes), the link codes in `errors.ts` §11, `agency.integrations.manage` (account admin), the flag |
+| Database | 0078 `agency_integration_links` |
+| Server | `/proxy/agency/integrations/magickvoice` (get, connect, verify, rotate, disconnect), the service and repository, the transport port with the fetch transport (the one file that calls MagickVoice) and the fake (tests, e2e); config `agency.magickvoice.*`; audit `agency_integration.*` |
+| Console | Settings › Integrations ("This account"), its search entry |
+
+Not built: sending to MagickVoice (the fetch transport's `send` refuses; the automations' outbox sends
+through the fake, MV20 onwards). The e2e stack checks keys with the real fetch transport against the
+simulator's copy of the v1 API (spec 15). Not verified: no call to a real MagickVoice account yet; the
+`dart test` of `agency_wire` ran outside the Flutter workspace (the platform fixture gains one flag
+key). The MV rulings are this build's, for Manas to confirm.
+
+### MagickVoice automation rules, run log and outbox, phase 1 2026-11-28 (MV20–MV40, [`integrations.md`](integrations.md) §6–§9)
+
+A campaign's automation rules (what MagickVoice is asked to do when a call ends with chosen outcome
+codes, ends unanswered, or the campaign pauses, stops or completes: a WhatsApp template to the
+customer or a MagickVoice automation, with a variable map) are stored, checked and copied, and their
+run log and outbox and the worker that sends it are built and tested. Nothing fires yet: phase 2 adds
+the hooks at the outcome-save sites and the campaign's transitions (§9). The test counts are in the PR.
+
+| Part | What |
+|---|---|
+| Wire | `agency/automation-rules.ts` (the rule model, its closed lists and limits; `campaign` the only call type, MV21); the campaign's `automation_rules`; the account-only `automations` template section and the `automation_codes_missing` note |
+| Data | 0079 `agency_campaigns.automation_rules`; 0080 `agency_action_runs` (the de-dup keys, the generated `run_<id>` idempotency key, the claim's indexes) |
+| Server | the rules' shape (zod) and their codes against the outcome list on create, PATCH, retry and template saves, an outcome-list edit that orphans a rule's code refused (MV29); `enqueueRunsForAttempt` / `enqueueRunsForTransition`; the worker (SKIP LOCKED claim, 2 min lease, 6 tries over about an hour; a 4xx final except a 409 `conflict`, retried, MV38), a per-send deadline and a lease renewed before each send, the retention purge of finished runs after 90 days or the call-data window when shorter (MV39), started by `bootstrap/agency.ts` in the primary with its transport, key and gate wired; metrics `agency_action_run*`; the rules writable with the flag off, nothing fired (MV40) |
+| Console | No rule editor (phase 2): the template editor hides the section and keeps it on a save, its summary and the note's words |
+
+The worker is wired (the configured transport, the link's key, the `agency_automations_enabled`
+flag per tenant and account) and starts with the agency area. Not built: the save-site hooks, a rule editor (until then an outcome-list edit a rule blocks is refused, naming the rule, MV29), a
+read of the run log, other call types, the delivery events
+(phase 3). Not verified: a send through the real MagickVoice API (phase 1 sends through the port's fake
+only; nothing enqueues a run until phase 2's hooks).
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon

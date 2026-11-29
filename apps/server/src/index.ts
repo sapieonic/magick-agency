@@ -12,7 +12,8 @@ import { dbTlsOptions } from './db-tls.js';
 import { DB_APPLICATION_NAMES, dbSessionOptions } from './db-session.js';
 import { redisClientOptions } from './utils/redis-options.js';
 import { startPlatform } from './bootstrap/platform.js';
-import { getAgencyRuntime, getReportPipeline, startAgency } from './bootstrap/agency.js';
+import { configureAutomationWorker, getAgencyRuntime, getReportPipeline, startAgency } from './bootstrap/agency.js';
+import { defaultAutomationWorkerDeps } from './agency/integrations/index.js';
 import { startVoice } from './bootstrap/voice.js';
 import { plannedAnalysisWorkers, startAnalysis } from './bootstrap/analysis.js';
 import { initAnalytics } from './analytics/posthog.js';
@@ -160,6 +161,8 @@ async function main(): Promise<void> {
   // runtime starts, and on shutdown (reverse order) the runtime stops before the
   // bridge drains, so no pacing tick can dial while calls are being torn down.
   plan.stops.push(await startVoice(ctx));
+  // The automation outbox worker's injections (docs/integrations.md §8, MV36); startAgency starts it.
+  configureAutomationWorker(defaultAutomationWorkerDeps());
   plan.stops.push(await startAgency(ctx));
   // Shutdown halts pacing before anything drains, so no dial overtakes a stop.
   const runtime = getAgencyRuntime();

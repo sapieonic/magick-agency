@@ -137,6 +137,19 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // The account's call settings (`PUT /call-settings`, docs/call-log.md §5): "Every call must
   // belong to a campaign" switched on or off (`details.require_campaign`). Account-wide.
   'agency_call_settings.updated',
+  // The account's MagickVoice link (docs/integrations.md §2, MV14): connected, checked again
+  // (`details.status`, `details.error_code`), its key replaced (`details.key_version`,
+  // `details.previous_key_prefix`) or disconnected. Filed under the link
+  // (`agency_integration_links.id`); `details` carry the provider, MagickVoice's integration and
+  // account ids and the key's prefix, never the key. Account-wide, never campaign-scoped.
+  'agency_integration.connected',
+  'agency_integration.checked',
+  'agency_integration.key_replaced',
+  'agency_integration.disconnected',
+  // A connect or a Replace key refused (`details.outcome: 'refused'`, `details.code`, and
+  // `details.reason` when MagickVoice's answer decided it), filed under the link when there is one.
+  'agency_integration.connect_refused',
+  'agency_integration.key_replace_refused',
   // ── Customer history (docs/customer-history.md CH10) ─────────────────────────
   // One row per search and per export of one number's history, zero results included.
   // `resource_id` is the search id; `details` carry the E.164 searched, the result count, the
@@ -272,6 +285,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'agency_softphone_settings',
   // The account's call settings row (`resource_id` absent: one row per account).
   'agency_call_settings',
+  // One link of an account to MagickVoice (`agency_integration_links.id`).
+  'agency_integration_link',
   // One customer-history search (`resource_id`: its `search_id`, `chs_` + 32 hex).
   'customer_history',
   // One report run (`report_runs.id`) and one report subscription (`report_subscriptions.id`).
