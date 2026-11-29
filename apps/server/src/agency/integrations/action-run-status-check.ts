@@ -34,7 +34,7 @@ import {
   trackActionRunStatusMoved,
   type ActionRunStatusCheckResult,
 } from '@magick-agency/observability/metrics/agency';
-import { actionRunRepository, type ActionRunStatusMove, type ClaimedStatusCheck } from '../../db/repositories/agency.repository.js';
+import { ACTION_RUN_CHECKS_STOP_AT, actionRunRepository, type ActionRunStatusMove, type ClaimedStatusCheck } from '../../db/repositories/agency.repository.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { withTimeoutOr } from '../../utils/with-timeout.js';
 import {
@@ -182,8 +182,9 @@ export class ActionRunStatusCheck {
   ): Promise<ActionRunStatusCheckResult | 'fenced'> {
     const now = this.now();
     const sentAt = new Date(run.sent_at).getTime();
-    // MV73: the ceiling. Nothing is asked past it.
-    if (now >= sentAt + STATUS_CHECK_CEILING_MS) return this.stopChecks(run, null);
+    // MV73: the ceiling. Nothing is asked past it. Nor past the claims' cap (a run claimed again and
+    // again, its checks never landing): stopped before the cap, so the fence on `checks` always moves.
+    if (now >= sentAt + STATUS_CHECK_CEILING_MS || run.checks >= ACTION_RUN_CHECKS_STOP_AT) return this.stopChecks(run, null);
 
     const account = `${run.tenant_id}:${run.account_id}`;
     const on = await cached(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id));

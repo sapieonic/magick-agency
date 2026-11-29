@@ -381,6 +381,22 @@ describe('the status check (MV70–MV74)', () => {
     return only();
   }
 
+  it('near the claims\' cap it stops following, so the fence on checks always moves; the claim itself stops one at the cap', async () => {
+    const f = fake();
+    await sent(f);
+    await q(`UPDATE agency_action_runs SET checks = 998, next_check_at = now() - interval '1 second'`);
+    const reads = () => f.calls.filter((c) => c.method === 'retrieveMessage').length;
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, stopped: 1 });
+    expect(reads()).toBe(0);
+    expect(await only()).toMatchObject({ status: 'sent', checks: 999, next_check_at: null, reason: 'delivery_status_unchecked' });
+    // A stop that never landed: the next claim, at the cap, stops following on its own.
+    await q(`UPDATE agency_action_runs SET checks = 999, next_check_at = now() - interval '1 second', reason = NULL`);
+    const [claimed] = await actionRunRepository.claimStatusChecks(10, 10, 120_000);
+    expect(claimed).toMatchObject({ checks: 1000 });
+    expect(await only()).toMatchObject({ checks: 1000, next_check_at: null });
+    expect(await actionRunRepository.claimStatusChecks(10, 10, 120_000)).toEqual([]);
+  });
+
   it('moves a run sent → delivered → read, each when due, then stops following it', async () => {
     const f = fake();
     const run = await sent(f);

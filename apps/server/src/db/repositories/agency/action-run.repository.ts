@@ -205,6 +205,16 @@ export const ACTION_RUN_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant
   r.checks, r.key_ref, r.send_unclear`;
 
 /**
+ * The most claims a followed run takes (the `checks` column's CHECK, 0083). The status check stops
+ * following a run at {@link ACTION_RUN_CHECKS_STOP_AT} (`next_check_at` NULL), and the claim itself
+ * stops one that reaches this cap, so `checks` always moves on a claim and the fence on it always
+ * changes: two claims never share a value.
+ */
+export const ACTION_RUN_CHECKS_CAP = 1000;
+/** Where the status check stops following a run, one claim before the cap. */
+export const ACTION_RUN_CHECKS_STOP_AT = ACTION_RUN_CHECKS_CAP - 1;
+
+/**
  * The status check's claim (MV74, MV82). `$1` the batch, `$2` at most this many runs of one linked
  * account (tenant and account) in a pass, its own pace, `$3` the lease in milliseconds.
  *
@@ -245,8 +255,9 @@ export const ACTION_RUN_STATUS_CLAIM_SQL = `
     SELECT id FROM per_account ORDER BY next_check_at, id LIMIT $1::int
   )
   UPDATE agency_action_runs r
-     SET next_check_at = now() + make_interval(secs => $3::double precision / 1000),
-         checks = LEAST(r.checks + 1, 1000), updated_at = now()
+     SET next_check_at = CASE WHEN r.checks + 1 >= ${ACTION_RUN_CHECKS_CAP} THEN NULL
+                              ELSE now() + make_interval(secs => $3::double precision / 1000) END,
+         checks = r.checks + 1, updated_at = now()
     FROM picked
    WHERE r.id = picked.id
   RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.status,
