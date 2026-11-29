@@ -439,7 +439,7 @@ export function configFromCampaign(campaign: AgencyCampaign): CampaignConfigStat
     assignment: assignmentFromCampaign(campaign),
     // Absent on a campaign read from a server that predates the setting: maps nothing.
     outcomeDispositions: { ...(campaign.outcome_dispositions ?? {}) },
-    // Kept whole, as stored (MV82): a rule the editor does not edit goes back exactly as it came.
+    // Kept whole, as stored (MV86): a rule the editor does not edit goes back exactly as it came.
     automationRules: copyRules(campaign.automation_rules ?? []),
   };
 }
@@ -772,8 +772,8 @@ export function buildConfigPayload(
     // setting, and the whole map is sent because a PATCH replaces it.
     outcome_dispositions: outcomeDispositionsPayload(state.outcomeDispositions),
     /*
-      The automation rules only where the rule editor is shown (MV89), and then whole (a PATCH
-      replaces the list, MV33): a rule the editor does not edit goes back as it came (MV82). Hidden
+      The automation rules only where the rule editor is shown (MV93), and then whole (a PATCH
+      replaces the list, MV33): a rule the editor does not edit goes back as it came (MV86). Hidden
       (the flag off, the account not linked), they are not sent, so the stored rules stand.
     */
     ...(opts.automationRules ? { automation_rules: copyRules(state.automationRules ?? []) } : {}),

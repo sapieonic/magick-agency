@@ -17,8 +17,12 @@ import { FakeIntegrationTransport, fakeTemplate, fakeTransportError } from '../.
 const KEY = `mvk_live_${'ab'.repeat(20)}`;
 const scope = (n = 0) => ({ tenantId: `t${n}`, accountId: 'a' });
 
-function catalog(fake: FakeIntegrationTransport, now = () => 0) {
-  return new IntegrationCatalog({ openKey: async () => ({ kind: 'key', apiKey: KEY }), transport: () => fake, now });
+function catalog(fake: FakeIntegrationTransport, now = () => 0, ref = { current: 'link_1:1' as string | null }) {
+  return new IntegrationCatalog({
+    linkRef: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'ok', keyRef: ref.current }),
+    openKey: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'key', apiKey: KEY, keyRef: ref.current }),
+    transport: () => fake, now,
+  });
 }
 
 describe('IntegrationCatalog', () => {
@@ -36,6 +40,11 @@ describe('IntegrationCatalog', () => {
     const res = await catalog(fake).templates(scope());
     expect(res.ok && res.value.templates).toHaveLength(CATALOG_MAX_PAGES * 20);
     expect(fake.calls).toHaveLength(CATALOG_MAX_PAGES);
+    // Cut there, and it says so; a list that fits does not.
+    expect(res.ok && res.value.truncated).toBe(true);
+    fake.setTemplates(KEY, [fakeTemplate()]);
+    const fits = await catalog(fake).templates(scope(1));
+    expect(fits.ok && fits.value.truncated).toBe(false);
   });
 
   it('a minute\'s cache: answered from it within the minute, asked again after it', async () => {
@@ -75,9 +84,32 @@ describe('IntegrationCatalog', () => {
   it('no link, a failed link, a key that will not open: their refusals, nothing asked', async () => {
     const fake = new FakeIntegrationTransport();
     for (const [kind, code] of [['not_linked', 'integration_not_found'], ['link_failed', 'integration_key_refused'], ['key_unreadable', 'integration_store_unavailable']] as const) {
-      const c = new IntegrationCatalog({ openKey: vi.fn(async () => ({ kind })), transport: () => fake });
+      const c = new IntegrationCatalog({
+        linkRef: vi.fn(async () => (kind === 'key_unreadable' ? { kind: 'ok' as const, keyRef: 'link_1:1' } : { kind })),
+        openKey: vi.fn(async () => ({ kind })), transport: () => fake,
+      });
       expect(await c.connections(scope()), kind).toMatchObject({ ok: false, refusal: { code } });
     }
     expect(fake.calls).toEqual([]);
+  });
+
+  it('the cache is the link\'s: a disconnect, a reconnect or a Replace key is never answered from it (MV80)', async () => {
+    const fake = new FakeIntegrationTransport();
+    const ref = { current: 'link_1:1' as string | null };
+    const c = catalog(fake, () => 0, ref);
+    await c.connections(scope());
+    await c.connections(scope());
+    expect(fake.calls).toHaveLength(1);
+    // Disconnected: refused at once, the cached answer never served.
+    ref.current = null;
+    expect(await c.connections(scope())).toMatchObject({ ok: false, refusal: { code: 'integration_not_found' } });
+    // Connected again (a new link, perhaps another MagickVoice account): asked afresh.
+    ref.current = 'link_2:1';
+    await c.connections(scope());
+    expect(fake.calls).toHaveLength(2);
+    // The key replaced on the same link: asked afresh too.
+    ref.current = 'link_2:2';
+    await c.connections(scope());
+    expect(fake.calls).toHaveLength(3);
   });
 });

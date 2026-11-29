@@ -15,7 +15,7 @@ import type { CatalogEdit } from '../agencyCampaignConfigForm';
 import { factAllowedOn, rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
 
 /**
- * The rule editor's form rules (`docs/integrations.md` MV81–MV90, `docs/campaign-setup.md`
+ * The rule editor's form rules (`docs/integrations.md` MV85–MV94, `docs/campaign-setup.md`
  * CS22–CS25): which stored rules the console edits, a new rule, a template picked, the rules
  * following an edit of the buttons, what holds a save, and where a refusal's key lands. Pure: the
  * components are in `components/agency/automations/`.
@@ -37,7 +37,7 @@ export interface IndexedRule {
   index: number;
 }
 
-/** The one outcome a WhatsApp rule names, or null when it is not one this editor edits (MV81). */
+/** The one outcome a WhatsApp rule names, or null when it is not one this editor edits (MV85). */
 export function targetOf(rule: AgencyAutomationRule): RuleTarget | null {
   if (rule.action.kind !== 'whatsapp_template') return null;
   const t = rule.trigger;
@@ -66,7 +66,7 @@ export function rulesFor(rules: readonly AgencyAutomationRule[], target: RuleTar
   return out;
 }
 
-/** The rules the console does not edit (shown read-only, kept as they are, MV82). */
+/** The rules the console does not edit (shown read-only, kept as they are, MV86). */
 export function otherRules(rules: readonly AgencyAutomationRule[], dispositions: readonly AgencyDispositionEntry[]): IndexedRule[] {
   return rules.map((rule, index) => ({ rule, index })).filter(({ rule }) => !isEditableRule(rule, dispositions));
 }
@@ -86,7 +86,7 @@ export function defaultRuleName(what: string): string {
   return `WhatsApp after ${what.trim() || 'this outcome'}`.slice(0, AGENCY_AUTOMATION_LIMITS.rule_name_chars);
 }
 
-/** A new, empty WhatsApp rule about `target`: on, a campaign call, nothing picked yet (MV83). */
+/** A new, empty WhatsApp rule about `target`: on, a campaign call, nothing picked yet (MV87). */
 export function newWhatsappRule(target: RuleTarget, what: string, id: string = newRuleId()): AgencyAutomationRule {
   return {
     id,
@@ -106,13 +106,13 @@ export function whatsappAction(rule: AgencyAutomationRule): AgencyAutomationWhat
   return rule.action;
 }
 
-/** `rule` with its action patched: the id, name, trigger and any conditions are kept (MV84). */
+/** `rule` with its action patched: the id, name, trigger and any conditions are kept (MV88). */
 export function withAction(rule: AgencyAutomationRule, patch: Partial<AgencyAutomationWhatsappAction>): AgencyAutomationRule {
   return { ...rule, action: { ...whatsappAction(rule), ...patch } };
 }
 
 /**
- * A parameter not mapped yet: an empty fixed text, which the findings refuse (MV85). The model has
+ * A parameter not mapped yet: an empty fixed text, which the findings refuse (MV89). The model has
  * no "unset" source, and a key left out of the map would let a save through that MagickVoice then
  * refuses (`missing_variables`); held as an empty text, the save is held instead.
  */
@@ -125,7 +125,7 @@ export function parameterKeys(template: AgencyIntegrationTemplate): string[] {
 
 /**
  * `rule` sending `template`: its name and language, and a map with exactly the template's keys,
- * each keeping what it was mapped to and every new one unmapped (MV85).
+ * each keeping what it was mapped to and every new one unmapped (MV89).
  */
 export function withTemplate(rule: AgencyAutomationRule, template: AgencyIntegrationTemplate): AgencyAutomationRule {
   const before = whatsappAction(rule).variables;
@@ -177,7 +177,7 @@ export function sourceOfChoice(choice: SourceChoice, before: AgencyAutomationVar
 // ── The rules following the buttons ──────────────────────────────────────────
 
 /**
- * The rules after the buttons went from `before` to `after` by `edit` (MV86). A rule's outcome is a
+ * The rules after the buttons went from `before` to `after` by `edit` (MV90). A rule's outcome is a
  * button's code, and a new button's code follows its name: a rename that moves a code moves the
  * editable rules naming it with it, so a message never stays behind on a code no button has. A
  * button removed takes its editable rules with it (it is said on the button before it goes). Every
@@ -213,7 +213,7 @@ export function followCatalogEditRules(
 }
 
 /**
- * The rules once the buttons were replaced whole (a starting point, MV86): the editable rules
+ * The rules once the buttons were replaced whole (a starting point, MV90): the editable rules
  * whose button is gone are dropped with it; the rest are kept as they are.
  */
 export function rulesAfterButtonsReplaced(
@@ -269,7 +269,7 @@ export function ruleAt(index: number): string {
 }
 
 /**
- * What holds a save in the rules, keyed by body path as the server keys its refusal (MV85, MV87):
+ * What holds a save in the rules, keyed by body path as the server keys its refusal (MV89, MV91):
  * an outcome no button has, a WhatsApp rule with no number or no template, a parameter not mapped
  * (or mapped to an empty text or no column), a value an unanswered call does not have (MV65), and
  * more rules than a campaign may hold. A rule the editor does not edit is checked for its outcomes
@@ -339,7 +339,7 @@ export function ruleFieldKeys(index: number): RuleFieldKeys {
 
 /**
  * The messages about rule `index` (live findings and the server's refusal, by body path), each on
- * the field of its editor that fixes it (MV88): a variable's (`…variables.header.name.fact`) on its
+ * the field of its editor that fixes it (MV92): a variable's (`…variables.header.name.fact`) on its
  * parameter's row, the longest key that matches; the template's name and its language on the
  * template; the trigger's on the rule's outcome line; the name and the switch on theirs; anything
  * else (the id, the call types, a condition, the action's kind) on the rule as a whole. Two

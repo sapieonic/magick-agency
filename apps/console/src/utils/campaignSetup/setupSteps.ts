@@ -49,7 +49,7 @@ export function setupStepOfField(field: string): SetupStepId {
     field.startsWith('disposition_catalog')
     || field.startsWith('outcome_dispositions')
     || field.startsWith('agent_script')
-    // The rule editor is on the buttons (MV81).
+    // The rule editor is on the buttons (MV85).
     || field.startsWith('automation_rules')
   ) {
     return 'purpose';

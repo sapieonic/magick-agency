@@ -11,10 +11,10 @@ import { AUTOMATIONS_FLAG } from '../../../utils/integrations/automationsFlag';
 import { hasPermission } from '../../../utils/permissions';
 
 /**
- * Whether the rule editor is shown, and what it reads (`docs/integrations.md` MV81, MV90).
+ * Whether the rule editor is shown, and what it reads (`docs/integrations.md` MV85, MV94).
  *
  *  - `off`: `agency_automations_enabled` is off (or the reader cannot edit): nothing is shown and
- *    the rules are neither checked nor sent (MV89).
+ *    the rules are neither checked nor sent (MV93).
  *  - `checking`: the account's link is being read.
  *  - `unknown`: the link could not be read; a line says so, with Try again.
  *  - `not_linked`: no MagickVoice link: a line points to Settings › Integrations, linked for those
@@ -35,6 +35,8 @@ export interface EditorRead<T> {
   data: T | null;
   /** The server's words for a refusal (MV80). */
   message: string | null;
+  /** The server read its 10 pages of 20 and stopped: the list is cut there (MV80). */
+  truncated: boolean;
   retry: () => void;
 }
 
@@ -60,7 +62,7 @@ export function useAutomationEditorContext(): AutomationEditorValue | null {
   return useContext(AutomationEditorContext);
 }
 
-/** Whether the editor is on screen: what a page checks and sends the rules by (MV89). */
+/** Whether the editor is on screen: what a page checks and sends the rules by (MV93). */
 export function automationEditorShown(value: AutomationEditorValue | null): boolean {
   return value?.gate.state === 'ready';
 }
@@ -68,7 +70,7 @@ export function automationEditorShown(value: AutomationEditorValue | null): bool
 /** What the integration's link answered. */
 type LinkRead = { status: 'loading' } | { status: 'ready'; link: AgencyIntegrationLink | null } | { status: 'error'; message: string };
 
-const IDLE = { status: 'idle' as const, data: null, message: null };
+const IDLE = { status: 'idle' as const, data: null, message: null, truncated: false };
 
 /**
  * The editor's state for a page that holds campaign rules (New campaign, campaign Settings, an
@@ -119,18 +121,18 @@ export function useAutomationEditor({
     const n = ++seq.current.connections;
     setConnections((r) => ({ ...r, status: 'loading', message: null }));
     getIntegrationConnections(tenant, account)
-      .then((res) => { if (n === seq.current.connections) setConnections({ status: 'ready', data: res.connections, message: null }); })
+      .then((res) => { if (n === seq.current.connections) setConnections({ status: 'ready', data: res.connections, message: null, truncated: res.truncated === true }); })
       .catch((err: unknown) => {
-        if (n === seq.current.connections) setConnections({ status: 'error', data: null, message: integrationReadMessage(err) });
+        if (n === seq.current.connections) setConnections({ status: 'error', data: null, message: integrationReadMessage(err), truncated: false });
       });
   }, [tenant, account]);
   const readTemplates = useCallback(() => {
     const n = ++seq.current.templates;
     setTemplates((r) => ({ ...r, status: 'loading', message: null }));
     getIntegrationTemplates(tenant, account)
-      .then((res) => { if (n === seq.current.templates) setTemplates({ status: 'ready', data: res, message: null }); })
+      .then((res) => { if (n === seq.current.templates) setTemplates({ status: 'ready', data: res, message: null, truncated: res.truncated === true }); })
       .catch((err: unknown) => {
-        if (n === seq.current.templates) setTemplates({ status: 'error', data: null, message: integrationReadMessage(err) });
+        if (n === seq.current.templates) setTemplates({ status: 'error', data: null, message: integrationReadMessage(err), truncated: false });
       });
   }, [tenant, account]);
 

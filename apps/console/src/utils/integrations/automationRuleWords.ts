@@ -13,7 +13,7 @@ const CAMPAIGN_TRIGGER_WORDS: Readonly<Record<string, string>> = {
 };
 
 /**
- * A rule the editor does not edit, in plain words (MV82): when it fires and what it does, and, for
+ * A rule the editor does not edit, in plain words (MV86): when it fires and what it does, and, for
  * a `run_automation`, that it is not available yet (MV75).
  */
 export function automationRuleWords(

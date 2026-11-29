@@ -390,9 +390,9 @@ export interface CampaignConfigState {
   outcomeDispositions: AgencyOutcomeDispositions;
   /**
    * The campaign's automation rules (`automation_rules`, MV20–MV29), as stored: edited on Purpose
-   * & buttons by the rule editor (MV81–MV90), each WhatsApp message on the outcome it follows, the
+   * & buttons by the rule editor (MV85–MV94), each WhatsApp message on the outcome it follows, the
    * rest kept as they are. Sent, whole, only where the editor is shown (`buildConfigPayload`'s
-   * `automationRules`, MV89); absent (a form built before the field) reads as none.
+   * `automationRules`, MV93); absent (a form built before the field) reads as none.
    */
   automationRules?: AgencyAutomationRule[];
 }

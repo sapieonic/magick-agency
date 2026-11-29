@@ -89,11 +89,11 @@ export interface PurposeButtonsStepProps {
    */
   framed?: boolean;
   /**
-   * The rule editor (MV81): "Then send WhatsApp" on each button and on each unanswered outcome,
+   * The rule editor (MV85): "Then send WhatsApp" on each button and on each unanswered outcome,
    * and the rules it does not edit, where the page gives the editor's state
    * (`AutomationEditorContext`) and it is shown. `false` for a page that edits the rules elsewhere
    * (a campaign template, whose automations are a section of their own, MV34). The rules still
-   * follow the buttons either way (MV86).
+   * follow the buttons either way (MV90).
    */
   automations?: boolean;
 }
@@ -158,9 +158,9 @@ export function PurposeButtonsStep({
   automations = true,
 }: PurposeButtonsStepProps) {
   const automation = useAutomationEditorContext();
-  /** The editor is on screen: its rules are checked as typed, and the page sends them (MV89). */
+  /** The editor is on screen: its rules are checked as typed, and the page sends them (MV93). */
   const editorOn = automations && automationEditorShown(automation);
-  /** The flag is on (linked or not): the rules the editor does not edit are listed (MV82). */
+  /** The flag is on (linked or not): the rules the editor does not edit are listed (MV86). */
   const rulesListed = automations && automation !== null && automation.gate.state !== 'off' && automation.gate.state !== 'checking';
   const rules: AgencyAutomationRule[] = config.automationRules ?? [];
   const autoCodeRows = useRef<ReadonlySet<number>>(new Set());
@@ -283,7 +283,7 @@ export function PurposeButtonsStep({
       ...config,
       dispositions: next,
       outcomeDispositions: followed.mapping,
-      // A rule's outcome is a button's code: the messages follow their button (MV86).
+      // A rule's outcome is a button's code: the messages follow their button (MV90).
       ...(config.automationRules ? { automationRules: followCatalogEditRules(config.automationRules, dispositions, next, edit) } : {}),
     });
   }

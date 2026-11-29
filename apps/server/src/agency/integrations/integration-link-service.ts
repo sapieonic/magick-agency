@@ -51,7 +51,11 @@ export interface IntegrationRefusal {
 
 /** What {@link IntegrationLinkService.openKey} answers: the key, or why there is none (MV41). */
 export type OpenedIntegrationKey =
-  | { kind: 'key'; apiKey: string }
+  /**
+   * `keyRef` names the key without being it: `<link id>:<key version>`. A send records it, and a
+   * send whose outcome was unclear is never made again under another (MV81).
+   */
+  | { kind: 'key'; apiKey: string; keyRef: string }
   | { kind: 'not_linked' }
   | { kind: 'link_failed' }
   | { kind: 'key_unreadable' };
@@ -332,12 +336,26 @@ export class IntegrationLinkService {
    * re-check bring it back), `key_unreadable` (no keyring here, or the saved key does not open
    * with it: an operator's fix). The key must not be logged or stored by the caller.
    */
+  /**
+   * The account's live link as a reference, without opening its key (one indexed read): the same
+   * `keyRef` `openKey` answers, or why there is none. The rule editor's cache is keyed on it, so a
+   * disconnect, a reconnect or a Replace key is seen at once (MV80).
+   */
+  async linkRef(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<{ kind: 'ok'; keyRef: string } | { kind: 'not_linked' } | { kind: 'link_failed' }> {
+    const link = await this.deps.repo.findLive(this.scope(actor));
+    if (!link) return { kind: 'not_linked' };
+    if (link.status !== 'connected') return { kind: 'link_failed' };
+    return { kind: 'ok', keyRef: `${link.id}:${link.key_version}` };
+  }
+
   async openKey(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<OpenedIntegrationKey> {
     const link = await this.deps.repo.findLive(this.scope(actor));
     if (!link) return { kind: 'not_linked' };
     if (link.status !== 'connected') return { kind: 'link_failed' };
     const opened = await this.openSealed(link);
-    return opened === 'no_store' || opened === 'unreadable' ? { kind: 'key_unreadable' } : { kind: 'key', apiKey: opened };
+    return opened === 'no_store' || opened === 'unreadable'
+      ? { kind: 'key_unreadable' }
+      : { kind: 'key', apiKey: opened, keyRef: `${link.id}:${link.key_version}` };
   }
 
   private async openSealed(link: AgencyIntegrationLinkRecord): Promise<string | 'no_store' | 'unreadable'> {

@@ -19,6 +19,10 @@ const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integratio
 const {
   FakeIntegrationTransport, fakeConnection, fakeTemplate, fakeTransportError,
 } = await import('../../../src/agency/integrations/fake-integration-transport.js');
+const { IntegrationLinkService } = await import('../../../src/agency/integrations/integration-link-service.js');
+const { agencyIntegrationLinkRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { CredentialSealer, EnvKeyringWrapper } = await import('../../../src/telephony/credentials/credential-sealer.js');
+const { randomBytes } = await import('node:crypto');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type Fake = InstanceType<typeof FakeIntegrationTransport>;
 
@@ -71,10 +75,10 @@ function fake(): Fake {
 }
 
 const worker = (f: Fake) => new ActionRunWorker({
-  safety: CLEAR, transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY }), isEnabled: async () => true, random: () => 0.5,
+  safety: CLEAR, transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }), isEnabled: async () => true, random: () => 0.5,
 });
 const statusCheck = (f: Fake, o: { now?: () => number; perAccount?: number } = {}) => new ActionRunStatusCheck(
-  { transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY }), isEnabled: async () => true, ...(o.now ? { now: o.now } : {}) },
+  { transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }), isEnabled: async () => true, ...(o.now ? { now: o.now } : {}) },
   o.perAccount ? { perAccount: o.perAccount } : {},
 );
 
@@ -216,12 +220,86 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(f.messages()).toHaveLength(1);
   });
 
+  it('a message accepted and failed at once is failed with its reason and keeps MagickVoice\'s id (MV71)', async () => {
+    await world();
+    const f = fake();
+    f.acceptAs('failed');
+    expect(await worker(f).tick()).toMatchObject({ failed: 1 });
+    expect(await only()).toMatchObject({ status: 'failed', reason: 'message_unknown', external_id: 'fake_1', send_unclear: false });
+  });
+
   it('a run_automation run is skipped automations_not_available, nothing sent (MV75)', async () => {
     await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
     const f = fake();
     expect(await worker(f).tick()).toMatchObject({ skipped: 1 });
     expect(await only()).toMatchObject({ status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet' });
     expect(f.calls).toEqual([]);
+  });
+});
+
+describe('a key replaced while a send was unclear (MV81)', () => {
+  const NEW_KEY = `mvk_live_${'b2'.repeat(20)}`;
+
+  async function linked(w: { tenant_id: string; account_id: string }, f: Fake) {
+    const sealer = new CredentialSealer(new EnvKeyringWrapper(`k1:${randomBytes(32).toString('base64')}`, 'k1'));
+    const service = new IntegrationLinkService({ repo: agencyIntegrationLinkRepository, sealer: () => sealer, transport: () => f });
+    await q(`INSERT INTO tenants (id, name, slug, settings, status) VALUES ($1, 'T', $2, '{}', 'active') ON CONFLICT (id) DO NOTHING`,
+      [w.tenant_id, `t-${w.tenant_id.slice(0, 8)}`]);
+    const actor = { tenantId: w.tenant_id, accountId: w.account_id, userId: randomUUID() };
+    expect(await service.connect(actor, KEY)).toMatchObject({ ok: true });
+    return { service, actor };
+  }
+
+  /** A worker on the account's real link, whose sends give up after 20 ms. */
+  const linkedWorker = (f: Fake, service: InstanceType<typeof IntegrationLinkService>) => new ActionRunWorker({
+    safety: CLEAR, transport: f, resolveApiKey: (tenantId, accountId) => service.openKey({ tenantId, accountId }),
+    isEnabled: async () => true, random: () => 0.5,
+  }, { sendTimeoutMs: 20 });
+
+  it('MagickVoice sent, the try timed out, the key was replaced: claimed again, nothing sent a second time', async () => {
+    const w = await world();
+    const f = fake();
+    f.setConnections(NEW_KEY, [fakeConnection()]);
+    f.setTemplates(NEW_KEY, [fakeTemplate()]);
+    const { service, actor } = await linked(w, f);
+    // MagickVoice takes the send, but the answer comes too late for the worker's deadline.
+    const real = f.sendMessage.bind(f);
+    f.sendMessage = async (key, req) => {
+      const answer = await real(key, req);
+      await new Promise((r) => setTimeout(r, 200));
+      return answer;
+    };
+    expect(await linkedWorker(f, service).tick()).toMatchObject({ retried: 1 });
+    expect(await only()).toMatchObject({ status: 'pending', reason: 'timeout', send_unclear: true });
+    expect(f.messages()).toHaveLength(1);
+
+    // An admin replaces the key (MV11): the same MagickVoice integration, a new API key.
+    expect(await service.rotate(actor, NEW_KEY)).toMatchObject({ ok: true });
+    f.sendMessage = real;
+    await dueAgain();
+    expect(await linkedWorker(f, service).tick()).toMatchObject({ failed: 1, sent: 0 });
+    expect(await only()).toMatchObject({
+      status: 'failed', reason: 'key_rotated_after_unclear_send',
+      detail: "The MagickVoice key was replaced while this message's send was unclear, so it was not sent again to avoid a duplicate",
+    });
+    // One message, and no send under the new key at all.
+    expect(f.messages()).toHaveLength(1);
+    expect(sends(f).filter((c) => c.keyPrefix === NEW_KEY.slice(0, 15))).toEqual([]);
+  });
+
+  it('a definite refusal before the key was replaced: the new key sends it', async () => {
+    const w = await world();
+    const f = fake();
+    f.setConnections(NEW_KEY, [fakeConnection()]);
+    f.setTemplates(NEW_KEY, [fakeTemplate()]);
+    const { service, actor } = await linked(w, f);
+    f.failNext(fakeTransportError('rate_limited'), 'sendMessage');
+    expect(await linkedWorker(f, service).tick()).toMatchObject({ retried: 1 });
+    expect(await only()).toMatchObject({ send_unclear: false });
+    expect(await service.rotate(actor, NEW_KEY)).toMatchObject({ ok: true });
+    await dueAgain();
+    expect(await linkedWorker(f, service).tick()).toMatchObject({ sent: 1 });
+    expect(await only()).toMatchObject({ status: 'sent', send_unclear: false, key_ref: expect.stringMatching(/:2$/) });
   });
 });
 
@@ -314,5 +392,29 @@ describe('the status check (MV70–MV74)', () => {
     const claimed = await actionRunRepository.claimStatusChecks(3, 2, 120_000);
     expect(claimed.filter((c) => c.tenant_id === busy.tenant_id)).toHaveLength(2);
     expect(claimed.filter((c) => c.tenant_id === quiet.tenant_id)).toHaveLength(1);
+  });
+
+  it('per account over ALL due runs: a backlog far past any window never hides another account\'s one due run (MV82)', async () => {
+    const c = await insertAgencyCampaign({});
+    const insert = (tenant: string, account: string, n: number, due: string) => q(
+      `INSERT INTO agency_action_runs (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind, attempt_id,
+                                       payload, status, external_id, sent_at, next_check_at)
+       SELECT $1, $2, $3, 'r', '{}', 'call.dispositioned', 'campaign', 'whatsapp_template', gen_random_uuid(), '{}', 'sent', 'm' || g, now(),
+              now() - $5::interval - g * interval '1 ms'
+         FROM generate_series(1, $4::int) g`, [tenant, account, c.id, n, due]);
+    const busy = { t: randomUUID(), a: randomUUID() };
+    // 5,000 due runs, every one older than the others' (the old claim's window held 4 × the batch).
+    await insert(busy.t, busy.a, 5_000, '3 hours');
+    const quiet = Array.from({ length: 20 }, () => ({ t: randomUUID(), a: randomUUID() }));
+    for (const o of quiet) await insert(o.t, o.a, 1, '1 minute');
+    // The defaults (200 a pass, 50 an account): the busy account's 50 and every quiet one's run.
+    const claimed = await actionRunRepository.claimStatusChecks(200, 50, 120_000);
+    expect(claimed.filter((r) => r.tenant_id === busy.t)).toHaveLength(50);
+    expect(new Set(claimed.filter((r) => r.tenant_id !== busy.t).map((r) => r.tenant_id))).toEqual(new Set(quiet.map((o) => o.t)));
+    // A small batch still reaches the quiet accounts in the first pass: the busy one gives up its turn past its cap.
+    await q(`UPDATE agency_action_runs SET next_check_at = now() - interval '1 second' WHERE tenant_id <> $1`, [busy.t]);
+    const small = await actionRunRepository.claimStatusChecks(3, 1, 120_000);
+    expect(small.filter((r) => r.tenant_id === busy.t)).toHaveLength(1);
+    expect(small.filter((r) => r.tenant_id !== busy.t)).toHaveLength(2);
   });
 });

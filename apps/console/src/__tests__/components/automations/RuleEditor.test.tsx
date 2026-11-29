@@ -6,7 +6,7 @@ import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import { automationVariableCatalogue } from '@magick-agency/domain/automation-rules';
 
 /**
- * The rule editor (`docs/integrations.md` MV81–MV90, `docs/campaign-setup.md` CS22–CS25) on
+ * The rule editor (`docs/integrations.md` MV85–MV94, `docs/campaign-setup.md` CS22–CS25) on
  * Purpose & buttons, as a supervisor meets it: a small page holding the config, with the editor's
  * real state (`useAutomationEditor`: the flag, the link read, the two reads) over mocked API calls.
  */
@@ -146,7 +146,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('the rule editor: who sees it (MV90)', () => {
+describe('the rule editor: who sees it (MV94)', () => {
   it('shows nothing with the automations flag off, and reads nothing', async () => {
     mocks.flags = new Set();
     await renderPage(withRules([thankRule()]));
@@ -238,7 +238,30 @@ describe('the rule editor: its two reads', () => {
   });
 });
 
-describe('the rule editor: building a rule (MV83–MV85)', () => {
+describe('the rule editor: a list cut short (MV80)', () => {
+  it('says when the server listed only the first 200 numbers or templates', async () => {
+    mocks.getIntegrationConnections.mockResolvedValue({ connections: CONNECTIONS, truncated: true });
+    mocks.getIntegrationTemplates.mockResolvedValue({ templates: TEMPLATES, truncated: true, variables: automationVariableCatalogue() });
+    await renderPage();
+    rowEdit(0);
+    addMessage();
+    await act(async () => {});
+    expect(screen.getByTestId('rule-connection-truncated-0').textContent).toBe('Showing the first 200 numbers. Some numbers are not listed.');
+    expect(screen.getByTestId('rule-template-truncated-0').textContent).toBe('Showing the first 200 templates. Some templates are not listed.');
+  });
+
+  it('says nothing when the lists are whole', async () => {
+    mocks.getIntegrationConnections.mockResolvedValue({ connections: CONNECTIONS, truncated: false });
+    await renderPage();
+    rowEdit(0);
+    addMessage();
+    await act(async () => {});
+    expect(screen.queryByTestId('rule-connection-truncated-0')).toBeNull();
+    expect(screen.queryByTestId('rule-template-truncated-0')).toBeNull();
+  });
+});
+
+describe('the rule editor: building a rule (MV87–MV89)', () => {
   it('writes one rule in the existing model, naming the one outcome, with a client id', async () => {
     await renderPage();
     rowEdit(0);
@@ -320,7 +343,7 @@ describe('the rule editor: building a rule (MV83–MV85)', () => {
     expect(unmapped.getAttribute('aria-invalid')).toBe('true');
     const said = document.getElementById(unmapped.getAttribute('aria-describedby')!.split(' ')[0]!)!;
     expect(said.textContent).toBe('Pick what goes here, or type the text to send.');
-    // Hidden, the rules hold nothing (MV89).
+    // Hidden, the rules hold nothing (MV93).
     expect(validateConfig(latest)).toEqual({});
   });
 
@@ -404,7 +427,7 @@ describe('the rule editor: the values per trigger (MV65)', () => {
   });
 });
 
-describe('the rule editor: a stored rule (MV84)', () => {
+describe('the rule editor: a stored rule (MV88)', () => {
   it('keeps the rule’s id, name and conditions when it is edited', async () => {
     const stored = thankRule();
     await renderPage(withRules([stored]));
@@ -455,7 +478,7 @@ describe('the rule editor: a stored rule (MV84)', () => {
   });
 });
 
-describe('the rule editor: a run_automation rule (MV75, MV82)', () => {
+describe('the rule editor: a run_automation rule (MV75, MV86)', () => {
   it('is shown read-only, says it is not available yet, and is kept unchanged through edits', async () => {
     await renderPage(withRules([RUN_AUTOMATION, thankRule()]));
     const other = screen.getByTestId('other-rule-0');
@@ -488,7 +511,7 @@ describe('the rule editor: a run_automation rule (MV75, MV82)', () => {
   });
 });
 
-describe('the rule editor: the server’s refusal on its fields (MV88)', () => {
+describe('the rule editor: the server’s refusal on its fields (MV92)', () => {
   it('marks the button, and puts each key on the field that fixes it', async () => {
     const refusal = {
       'automation_rules[0].action.connection_id': 'must be a MagickVoice id',

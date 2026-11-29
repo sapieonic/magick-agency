@@ -5,7 +5,7 @@ import type { AgencyCampaign } from '../../types/agency-campaign';
 import type { TenantMember } from '../../types/team';
 
 /**
- * Campaign settings › Purpose & buttons › the rule editor (`docs/integrations.md` MV81–MV90), at
+ * Campaign settings › Purpose & buttons › the rule editor (`docs/integrations.md` MV85–MV94), at
  * the PAGE level: what the save sends, what holds it, and where its refusal lands.
  *
  * (The harness is the page test's.) Campaign settings, at the PAGE level.

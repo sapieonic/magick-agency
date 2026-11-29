@@ -338,7 +338,7 @@ export function templateFormErrors(
 ): Record<string, string> {
   const set = new Set(setKeys);
   const errors: Record<string, string> = {};
-  // The rules are checked where their editor is shown (CT24, MV89), as on a campaign.
+  // The rules are checked where their editor is shown (CT24, MV93), as on a campaign.
   const checks = { automationRules: opts.automations === true && set.has('automations') };
   for (const [path, message] of Object.entries(validateConfig(form.config, checks))) {
     const key = sectionOfPath(path);

@@ -12,7 +12,7 @@ import {
 } from './campaignBuilderFixtures';
 
 /**
- * New campaign's rule editor (`docs/integrations.md` MV81–MV90, `docs/campaign-setup.md` CS22):
+ * New campaign's rule editor (`docs/integrations.md` MV85–MV94, `docs/campaign-setup.md` CS22):
  * "Then send WhatsApp" on Purpose & buttons, and what Save as draft sends of the rules.
  */
 

@@ -24,7 +24,7 @@ import styles from './AutomationRules.module.css';
 
 export interface WhatsAppRuleEditorProps {
   rule: AgencyAutomationRule;
-  /** Its place in the campaign's list: every refusal key names it (MV88). */
+  /** Its place in the campaign's list: every refusal key names it (MV92). */
   index: number;
   /** What it follows, in words: the button's name, or the unanswered outcome's. */
   what: string;
@@ -39,12 +39,12 @@ export interface WhatsAppRuleEditorProps {
 }
 
 /**
- * One WhatsApp message after an outcome (`docs/integrations.md` MV81–MV88): the number it is sent
+ * One WhatsApp message after an outcome (`docs/integrations.md` MV85–MV92): the number it is sent
  * from, the template (its language shown, one that cannot be sent marked with why), one row per
  * parameter the template needs, each filled from the server's variable catalogue for the rule's
  * trigger (MV65), a column of the customer's row, or a fixed text, and an example of the values
  * filled in when the template gives examples. Writes the existing model (MV20–MV27); the rule's
- * id, name, trigger and any conditions are kept on every edit (MV84). Every control is a native,
+ * id, name, trigger and any conditions are kept on every edit (MV88). Every control is a native,
  * labelled one, so it works by keyboard alone, and each finding is tied to its control.
  */
 export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live, server, autoFocus = false }: WhatsAppRuleEditorProps) {
@@ -112,6 +112,9 @@ export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live
         ) : null}
       </select>
       <ReadState read={connections} loading="Loading the WhatsApp numbers…" what="the WhatsApp numbers" />
+      {connections?.status === 'ready' && connections.truncated ? (
+        <p className={styles.note} data-testid={`rule-connection-truncated-${index}`}>Showing the first 200 numbers. Some numbers are not listed.</p>
+      ) : null}
       {knownConnection && !knownConnection.active ? (
         <p className={styles.warn} data-testid={`rule-connection-inactive-${index}`}>
           <AlertTriangle size={14} aria-hidden="true" />
@@ -156,6 +159,9 @@ export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live
         ) : null}
       </select>
       <ReadState read={templatesRead} loading="Loading the templates…" what="the templates" />
+      {templatesRead?.status === 'ready' && templatesRead.truncated ? (
+        <p className={styles.note} data-testid={`rule-template-truncated-${index}`}>Showing the first 200 templates. Some templates are not listed.</p>
+      ) : null}
       {template && !template.sendable ? (
         <p className={styles.warn} id={`${templateId}-why`} data-testid={`rule-template-why-${index}`}>
           <AlertTriangle size={14} aria-hidden="true" />

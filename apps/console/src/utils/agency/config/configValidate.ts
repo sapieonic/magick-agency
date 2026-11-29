@@ -37,8 +37,8 @@ const CODE_RE = /^[a-z0-9_]{1,50}$/;
 /** What else a check covers. */
 export interface ConfigCheckOptions {
   /**
-   * The automation rules too (`automationRuleFindings`, MV85, MV87): only where the rule editor is
-   * shown, the one place they are sent (MV89). Hidden, the rules are not sent, so nothing in them
+   * The automation rules too (`automationRuleFindings`, MV89, MV91): only where the rule editor is
+   * shown, the one place they are sent (MV93). Hidden, the rules are not sent, so nothing in them
    * can hold a save the supervisor cannot see.
    */
   automationRules?: boolean;

@@ -420,8 +420,8 @@ export function AgencyCampaignSettingsPage() {
   );
   knownColumnsRef.current = imported.ready ? imported.columns : null;
   /*
-    The rule editor on Purpose & buttons (MV81, MV90): shown with the automations flag on and the
-    account linked, to whoever edits the campaign. Only then are the rules checked and sent (MV89).
+    The rule editor on Purpose & buttons (MV85, MV94): shown with the automations flag on and the
+    account linked, to whoever edits the campaign. Only then are the rules checked and sent (MV93).
   */
   const automationEditor = useAutomationEditor({ enabled: canEdit, columns: imported.ready ? imported.columns : null });
   const rulesShown = automationEditorShown(automationEditor);

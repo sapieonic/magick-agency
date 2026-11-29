@@ -6,10 +6,14 @@
  * (`api/routes/proxy-agency-integrations.routes.ts`).
  *
  *  - **Bounded:** at most {@link CATALOG_MAX_PAGES} pages of {@link CATALOG_PAGE_SIZE} per read (a
- *    page well under the adapter's 64 KiB cap), so a read is at most that many calls.
- *  - **A minute's cache** per tenant, account, read and language ({@link CATALOG_CACHE_TTL_MS}),
- *    at most {@link CATALOG_CACHE_MAX} entries (the oldest dropped first): an editor that reopens
- *    asks MagickVoice once a minute at most. Only a success is kept.
+ *    page well under the adapter's 64 KiB cap), so a read is at most that many calls; an answer
+ *    cut there says so (`truncated: true`), so the editor can tell the admin the list goes on.
+ *  - **A minute's cache** per link and key version (`keyRef`), read and language
+ *    ({@link CATALOG_CACHE_TTL_MS}), at most {@link CATALOG_CACHE_MAX} entries (the oldest dropped
+ *    first): an editor that reopens asks MagickVoice once a minute at most. Before a hit is served
+ *    the account's live link is read (`linkRef`, one indexed row, no key opened), so after a
+ *    disconnect, a reconnect to another MagickVoice account or a Replace key the old answer is never
+ *    served (MV80). Only a success is kept.
  *  - **Refusals** in the link routes' codes and words (MV9): no live link `404
  *    integration_not_found`; a link whose last check failed `422 integration_key_refused` (re-check
  *    it); a key that does not open here `503 integration_store_unavailable`; MagickVoice's refusal
@@ -47,6 +51,8 @@ export const CATALOG_CACHE_MAX = 500;
 export type CatalogResult<T> = { ok: true; value: T } | { ok: false; refusal: IntegrationRefusal };
 
 export interface IntegrationCatalogDeps {
+  /** The live link's reference without opening its key (`IntegrationLinkService.linkRef`). */
+  linkRef(actor: { tenantId: string; accountId: string }): Promise<{ kind: 'ok'; keyRef: string } | { kind: 'not_linked' } | { kind: 'link_failed' }>;
   openKey(actor: { tenantId: string; accountId: string }): Promise<OpenedIntegrationKey>;
   transport(): IntegrationTransport;
   now?: () => number;
@@ -116,20 +122,20 @@ export class IntegrationCatalog {
 
   /** The account's WhatsApp Business numbers. */
   connections(scope: Scope): Promise<CatalogResult<AgencyIntegrationConnectionsResponse>> {
-    return this.cached(scope, 'connections', async (t, key) => ({
-      connections: (await allPages((cursor) => t.listConnections(key, { channel: 'whatsapp', limit: CATALOG_PAGE_SIZE, ...(cursor ? { cursor } : {}) })))
-        .map(toWireConnection),
-    }));
+    return this.cached(scope, 'connections', async (t, key) => {
+      const all = await allPages((cursor) => t.listConnections(key, { channel: 'whatsapp', limit: CATALOG_PAGE_SIZE, ...(cursor ? { cursor } : {}) }));
+      return { connections: all.items.map(toWireConnection), truncated: all.truncated };
+    });
   }
 
   /** The account's templates (in `language`, when given), and the variable catalogue. */
   templates(scope: Scope, language?: string): Promise<CatalogResult<AgencyIntegrationTemplatesResponse>> {
-    return this.cached(scope, `templates:${language ?? ''}`, async (t, key) => ({
-      templates: (await allPages((cursor) => t.listTemplates(key, {
+    return this.cached(scope, `templates:${language ?? ''}`, async (t, key) => {
+      const all = await allPages((cursor) => t.listTemplates(key, {
         ...(language ? { language } : {}), limit: CATALOG_PAGE_SIZE, ...(cursor ? { cursor } : {}),
-      }))).map(toWireTemplate),
-      variables: automationVariableCatalogue(),
-    }));
+      }));
+      return { templates: all.items.map(toWireTemplate), truncated: all.truncated, variables: automationVariableCatalogue() };
+    });
   }
 
   /** Tests. */
@@ -138,13 +144,17 @@ export class IntegrationCatalog {
   }
 
   private async cached<T>(scope: Scope, what: string, read: (t: IntegrationTransport, apiKey: string) => Promise<T>): Promise<CatalogResult<T>> {
-    const cacheKey = `${scope.tenantId}:${scope.accountId}:${what}`;
-    const hit = this.cache.get(cacheKey);
+    const ref = await this.deps.linkRef(scope);
+    if (ref.kind === 'not_linked') return { ok: false, refusal: NOT_LINKED };
+    if (ref.kind === 'link_failed') return { ok: false, refusal: LINK_FAILED };
+    const hit = this.cache.get(`${scope.tenantId}:${scope.accountId}:${ref.keyRef}:${what}`);
     if (hit && this.now() - hit.at < CATALOG_CACHE_TTL_MS) return { ok: true, value: structuredClone(hit.value) as T };
     const opened = await this.deps.openKey(scope);
     if (opened.kind === 'not_linked') return { ok: false, refusal: NOT_LINKED };
     if (opened.kind === 'link_failed') return { ok: false, refusal: LINK_FAILED };
     if (opened.kind === 'key_unreadable') return { ok: false, refusal: KEY_UNREADABLE };
+    // Kept under the key actually opened: a Replace key between the two reads files it under the new one.
+    const cacheKey = `${scope.tenantId}:${scope.accountId}:${opened.keyRef}:${what}`;
     let value: T;
     try {
       value = await read(this.deps.transport(), opened.apiKey);
@@ -158,15 +168,15 @@ export class IntegrationCatalog {
   }
 }
 
-/** Every page of a list, at most {@link CATALOG_MAX_PAGES}. */
-async function allPages<T>(page: (cursor: string | null) => Promise<IntegrationPage<T>>): Promise<T[]> {
-  const out: T[] = [];
+/** Every page of a list, at most {@link CATALOG_MAX_PAGES}; `truncated` when MagickVoice had more (MV80). */
+async function allPages<T>(page: (cursor: string | null) => Promise<IntegrationPage<T>>): Promise<{ items: T[]; truncated: boolean }> {
+  const items: T[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < CATALOG_MAX_PAGES; i++) {
     const p = await page(cursor);
-    out.push(...p.data);
-    if (p.next_cursor === null || p.next_cursor === cursor) break;
+    items.push(...p.data);
+    if (p.next_cursor === null || p.next_cursor === cursor) return { items, truncated: false };
     cursor = p.next_cursor;
   }
-  return out;
+  return { items, truncated: true };
 }

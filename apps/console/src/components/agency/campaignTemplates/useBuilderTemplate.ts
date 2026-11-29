@@ -73,7 +73,7 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
   analyticsEnabled: boolean;
   assignmentEnabled: boolean;
   /**
-   * The rule editor is shown on Purpose & buttons (the flag on and the account linked, MV89): the
+   * The rule editor is shown on Purpose & buttons (the flag on and the account linked, MV93): the
    * create then carries the automation rules as the form holds them. Hidden, it leaves them out,
    * and the server fills in the template's (leaving out any its outcomes cannot fire, MV35).
    */

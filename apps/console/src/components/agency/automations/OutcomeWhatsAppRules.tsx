@@ -28,10 +28,10 @@ interface RulesListProps {
 }
 
 /**
- * "Then send WhatsApp" for one outcome (MV81, MV83): the WhatsApp messages sent after it, each in
+ * "Then send WhatsApp" for one outcome (MV85, MV87): the WhatsApp messages sent after it, each in
  * its own editor, and the button that adds one. A message is one rule naming this one outcome.
  * Rendered only where the page gives the editor's state; with the flag off it is nothing, and
- * without a link it is one line pointing to Settings › Integrations (MV90).
+ * without a link it is one line pointing to Settings › Integrations (MV94).
  */
 export function OutcomeWhatsAppRules({
   target,
@@ -122,7 +122,7 @@ export function OutcomeWhatsAppRules({
   );
 }
 
-/** The line shown in the editor's place without a usable link (MV90). */
+/** The line shown in the editor's place without a usable link (MV94). */
 export function GateLine({ gate }: { gate: AutomationGate }) {
   if (gate.state === 'unknown') {
     return (
@@ -148,7 +148,7 @@ export function GateLine({ gate }: { gate: AutomationGate }) {
 }
 
 /**
- * The rules this editor does not edit (MV82): a `run_automation` (phase 3's, MV75), a rule over
+ * The rules this editor does not edit (MV86): a `run_automation` (phase 3's, MV75), a rule over
  * several outcomes, a campaign trigger, the automatic close, a code no button has. Each is shown
  * read-only, in words, and saved exactly as it is; Remove takes one away on purpose, never by
  * accident. Shown with the flag on, linked or not.

@@ -79,9 +79,9 @@ export function OutcomeRuleEditor({
   errors: ConfigFieldErrors;
   /** Put focus on the name as the editor opens (a button just added). */
   focusName: boolean;
-  /** "Then send WhatsApp" (the rule editor, MV81), under the sentence. */
+  /** "Then send WhatsApp" (the rule editor, MV85), under the sentence. */
   whatsapp?: ReactNode;
-  /** How many WhatsApp messages go with the button if it is removed (MV86): said beside Remove. */
+  /** How many WhatsApp messages go with the button if it is removed (MV90): said beside Remove. */
   messagesOnRemove?: number;
 }) {
   const removeNoteId = useId();

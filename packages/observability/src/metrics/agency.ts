@@ -1455,7 +1455,9 @@ export type ActionRunFailureClass =
   | 'client_error' | 'rate_limited' | 'server_error' | 'conflict' | 'network' | 'timeout' | 'unexpected'
   | 'not_linked' | 'link_failed' | 'key_unreadable' | 'tries_exhausted' | 'internal' | 'dnc_unavailable'
   // MV76: a 402, tried again under the same key.
-  | 'insufficient_credits';
+  | 'insufficient_credits'
+  // MV81: the key replaced while a send's outcome was unclear.
+  | 'key_rotated';
 /**
  * Why a run was dropped before a send: the account's automations switched off (MV39), or its
  * campaign stopped (MV48, MV55).

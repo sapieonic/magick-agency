@@ -17,9 +17,12 @@
  * a stale read raced by a newer one cannot undo it.
  *
  * ── When to look again (MV73) ────────────────────────────────────────────────
- * First about a minute after the send, then 2, 5, 15 and 30 minutes after each look, then hourly,
- * and never past {@link STATUS_CHECK_CEILING_MS} after `sent_at` (48 h): a run still `sent` then
- * keeps `sent`, with `delivery_status_unchecked` and a line saying the checks stopped.
+ * Seven looks at most, each counted from the one before ({@link STATUS_CHECK_DELAYS_S}): the first
+ * about a minute after the send ({@link STATUS_CHECK_FIRST_S}), then about 5 and 30 minutes, 3, 12
+ * and 24 hours after the send, and a last one just before {@link STATUS_CHECK_CEILING_MS} (48 h);
+ * then a run still `sent` keeps `sent`, with `delivery_status_unchecked` and a line saying the checks
+ * stopped. Thinned from a minute-by-minute start (MV82) so that an account sending at its full pace
+ * (20 a minute, MV54) needs at most 140 reads a minute, inside the check's own pace.
  */
 import {
   AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
@@ -79,10 +82,13 @@ export const MESSAGE_FAILURE_DETAIL: Readonly<Record<(typeof AGENCY_ACTION_RUN_M
   message_unknown: 'MagickVoice said the message failed',
 };
 
-/** After the `n`th look (1-based), the next waits this long; past the list, hourly. */
-export const STATUS_CHECK_DELAYS_S = [60, 120, 300, 900, 1800] as const;
-/** The wait after the list runs out. */
-export const STATUS_CHECK_LATER_S = 3600;
+/**
+ * After the `n`th look (1-based), the next waits this long (MV73, MV82): looks at about 1 and 5
+ * minutes, 30 minutes, 3, 12 and 24 hours, and 47 h 59 min after the send.
+ */
+export const STATUS_CHECK_DELAYS_S = [240, 1500, 9000, 32400, 43200, 86340] as const;
+/** The wait after the list runs out: past the ceiling, so the checks stop. */
+export const STATUS_CHECK_LATER_S = 86400;
 /** The first look, after the send. */
 export const STATUS_CHECK_FIRST_S = 60;
 /** No look past this long after `sent_at` (MV73). */

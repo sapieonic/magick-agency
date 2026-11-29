@@ -364,8 +364,8 @@ export default function CampaignBuilderPage() {
     failing, nothing of it runs and the page is as it was before templates.
   */
   /*
-    The rule editor on Purpose & buttons (MV81, MV90): shown with the automations flag on and the
-    account linked. Only then are the rules checked and sent, on the create and on Save (MV89).
+    The rule editor on Purpose & buttons (MV85, MV94): shown with the automations flag on and the
+    account linked. Only then are the rules checked and sent, on the create and on Save (MV93).
   */
   const automationGate = useAutomationEditor();
   const rulesShown = automationEditorShown(automationGate);

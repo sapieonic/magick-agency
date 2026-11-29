@@ -27,6 +27,10 @@
  *     does not open here, is not the run's fault and is fixed outside it (a re-check in Settings ›
  *     Integrations; the keyring): back to `pending` after the backoff, and on the last try `failed`
  *     (`integration_link_failed`, `integration_key_unreadable`).
+ *  4b. MV81: a run whose previous send's outcome is unclear (`send_unclear`: a timeout, no
+ *     connection, a 5xx, a 409 `conflict`, a crash mid-send) and whose link's key has been replaced
+ *     since (`key_ref`) is `failed` (`key_rotated_after_unclear_send`), never sent under the new key:
+ *     MagickVoice keys idempotency to the API key, so that send could be a second message.
  *  5. The send (`sendMessage`, `POST /integrations/v1/messages`), with the run's
  *     `idempotency_key` (`run_<id>`, the same on every try) as its `Idempotency-Key` and the payload
  *     rendered at the enqueue, sent as stored: accepted → `sent` (MagickVoice's `queued` or `sent`;
@@ -115,9 +119,25 @@ export function messageRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempo
 /** The answer a failed try leaves on the run (MV69): the port error's request id, code and the worker's `retryable`. */
 function answerOf(err: unknown, failure: ActionRunFailure): ActionRunTransportAnswer {
   return err instanceof IntegrationTransportError
-    ? { requestId: err.requestId, code: err.code, retryable: failure.retryable }
-    : { requestId: null, code: null, retryable: failure.retryable };
+    ? { requestId: err.requestId, code: err.code, retryable: failure.retryable, unclear: sendMayHaveLanded(err) }
+    : { requestId: null, code: null, retryable: failure.retryable, unclear: true };
 }
+
+/**
+ * Whether MagickVoice may have sent the message although this try did not hear it accepted (MV81):
+ * no answer (a timeout, no connection), a 5xx or an answer that could not be read, or a 409
+ * `conflict` (the same key still in flight there). Any other 4xx (a 402, 429, 422, 404, ...) is a
+ * definite answer: MagickVoice sent nothing for it.
+ */
+export function sendMayHaveLanded(err: IntegrationTransportError): boolean {
+  if (err.code === 'conflict') return true;
+  if (err.status === null) return true;
+  return err.status >= 500 || err.code === 'unexpected_response';
+}
+
+/** The line of a run whose key was replaced while its send was unclear (MV81). */
+export const KEY_ROTATED_DETAIL =
+  "The MagickVoice key was replaced while this message's send was unclear, so it was not sent again to avoid a duplicate";
 
 function dateOrNull(iso: string | null | undefined): Date | null {
   if (typeof iso !== 'string') return null;
@@ -175,11 +195,13 @@ export const ACTION_RUN_WORKER_BATCH = 25;
 export { ACTION_RUN_LEASE_MS };
 
 /**
- * How long one send may take before the worker gives up on it (MV36): the run is then a `timeout`,
- * tried again after the backoff under the same idempotency key. Well under the lease, which is
- * renewed right before each send, so a send that is still running is never claimed by another pass.
+ * How long one send may take before the worker gives up on it (MV36, MV84): the run is then a
+ * `timeout`, tried again after the backoff under the same idempotency key. Above the transport's own
+ * budget (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, 25 s by default), so the transport answers first, and well
+ * under the 2-minute lease, which is renewed right before each send, so a send that is still running
+ * is never claimed by another pass.
  */
-export const ACTION_RUN_SEND_TIMEOUT_MS = 15_000;
+export const ACTION_RUN_SEND_TIMEOUT_MS = 30_000;
 /** How long `stop()` waits for the pass in flight before it returns; a run left `sending` lapses to its lease. */
 export const ACTION_RUN_STOP_WAIT_MS = 10_000;
 
@@ -188,7 +210,8 @@ export interface ActionRunWorkerRepo {
   /** `paceLimit`: the sends per account per minute; an account at it has none claimed (MV54). */
   claimDue(limit: number, leaseMs: number, opts?: { paceLimit?: number | null }): Promise<ClaimedActionRun[]>;
   /** Renew the claim (`claimed_at = now()`), fenced; false when the run was claimed again. */
-  renewLease(id: string, tries: number): Promise<boolean>;
+  /** `keyRef`: the key the send goes under (MV81), recorded with `send_unclear` set. */
+  renewLease(id: string, tries: number, keyRef: string): Promise<boolean>;
   markSent(id: string, tries: number, externalId: string, accepted?: ActionRunAccepted): Promise<boolean>;
   scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
   markFailed(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
@@ -386,6 +409,14 @@ export class ActionRunWorker {
     if (opened.kind !== 'key') return this.retryWithoutSend(run, action, KEY_UNAVAILABLE[opened.kind]);
     const apiKey = opened.apiKey;
 
+    // MV81: MagickVoice scopes an Idempotency-Key to the API key, so the same run under a replaced
+    // key would be a fresh send. A previous try whose outcome is still unclear (it may have sent)
+    // is never followed by one under another key: failed, final, nothing sent.
+    if (run.send_unclear && run.key_ref !== null && run.key_ref !== opened.keyRef) {
+      emit(() => trackActionRunFailed(action, 'key_rotated'));
+      return fenced(await this.repo.markFailed(run.id, run.tries, 'key_rotated_after_unclear_send', KEY_ROTATED_DETAIL), 'failed');
+    }
+
     const request = messageRequestOf(run);
     if (request === null) {
       // A payload the enqueue would never write (a hand fix): nothing to send, and no try cures it.
@@ -394,7 +425,7 @@ export class ActionRunWorker {
     }
     // MV36: the claim is renewed right before the send, so the lease covers this send, not the
     // whole batch before it; a run claimed again meanwhile is left to its new claimer.
-    if (!(await this.repo.renewLease(run.id, run.tries))) return 'fenced';
+    if (!(await this.repo.renewLease(run.id, run.tries, opened.keyRef))) return 'fenced';
     let result: IntegrationSendMessageResult;
     try {
       result = await this.sendWithin(apiKey, request);
@@ -418,7 +449,7 @@ export class ActionRunWorker {
       const reason = failureReasonOf(message.failure?.code);
       emit(() => trackActionRunFailed(action, 'client_error'));
       return fenced(await this.repo.markFailed(run.id, run.tries, reason, MESSAGE_FAILURE_DETAIL[reason],
-        { requestId: result.requestId, code: null, retryable: false }), 'failed');
+        { requestId: result.requestId, code: null, retryable: false, externalId: message.id }), 'failed');
     }
     const written = await this.repo.markSent(run.id, run.tries, message.id, {
       requestId: result.requestId,

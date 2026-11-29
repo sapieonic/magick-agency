@@ -20,7 +20,7 @@ import { settingsTabOfChange } from '../../utils/campaignSettingsSections';
 import { setupStepOfField } from '../../utils/campaignSetup/setupSteps';
 
 /**
- * The rule editor's form rules (`docs/integrations.md` MV81–MV89): which rules it edits, a new
+ * The rule editor's form rules (`docs/integrations.md` MV85–MV93): which rules it edits, a new
  * rule, a template picked, the rules following the buttons, what holds a save, and where a
  * refusal's key lands.
  */
@@ -49,7 +49,7 @@ const RUN: AgencyAutomationRule = {
   action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
 };
 
-describe('which rules the editor edits (MV81, MV82)', () => {
+describe('which rules the editor edits (MV85, MV86)', () => {
   it('edits a WhatsApp message after one button or one unanswered outcome, and nothing else', () => {
     expect(targetOf(wa('a', ['will_pay']))).toEqual({ kind: 'code', code: 'will_pay' });
     expect(targetOf(wa('b', ['will_pay', 'callback']))).toBeNull();
@@ -61,7 +61,7 @@ describe('which rules the editor edits (MV81, MV82)', () => {
   });
 });
 
-describe('a new rule and a template (MV83, MV85)', () => {
+describe('a new rule and a template (MV87, MV89)', () => {
   it('is on, a campaign call, the one outcome, nothing picked, with a UUID id', () => {
     const rule = newWhatsappRule({ kind: 'code', code: 'will_pay' }, 'Will pay');
     expect(rule.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -89,7 +89,7 @@ describe('a new rule and a template (MV83, MV85)', () => {
   });
 });
 
-describe('the rules follow the buttons (MV86)', () => {
+describe('the rules follow the buttons (MV90)', () => {
   const after = (label: string) => [{ ...BUTTONS[0]!, code: label }, BUTTONS[1]!];
 
   it('a code moved by a rename moves its WhatsApp messages, never a run_automation', () => {
@@ -131,7 +131,7 @@ describe('the rules follow the buttons (MV86)', () => {
   });
 });
 
-describe('what holds a save (MV85, MV87)', () => {
+describe('what holds a save (MV89, MV91)', () => {
   it('an outcome no button has, on any rule; the rest on the rules the editor edits', () => {
     const rules: AgencyAutomationRule[] = [
       wa('a', ['will_pay'], {
@@ -168,7 +168,7 @@ describe('what holds a save (MV85, MV87)', () => {
   });
 });
 
-describe('where a refusal lands (MV88)', () => {
+describe('where a refusal lands (MV92)', () => {
   it('each key on the field that fixes it, the longest variable key first', () => {
     expect(ruleFieldMessages({
       'automation_rules[1].action.variables.header.name.fact': 'a',
@@ -196,7 +196,7 @@ describe('where a refusal lands (MV88)', () => {
   });
 });
 
-describe('the rules on the wire (MV89)', () => {
+describe('the rules on the wire (MV93)', () => {
   const campaign = { disposition_catalog: BUTTONS, automation_rules: [wa('a', ['will_pay']), RUN] } as unknown as AgencyCampaign;
 
   it('loads them whole and sends them back exactly, only when asked', () => {
@@ -216,7 +216,7 @@ describe('the rules on the wire (MV89)', () => {
   });
 });
 
-describe('a rule the editor does not edit, in words (MV82, MV75)', () => {
+describe('a rule the editor does not edit, in words (MV86, MV75)', () => {
   it('says when it fires and what it does, and that an automation is not available yet', () => {
     expect(automationRuleWords(RUN, BUTTONS)).toEqual({
       what: 'After ‘Will pay’: start the MagickVoice automation ‘auto_1’.',

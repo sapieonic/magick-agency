@@ -167,7 +167,9 @@ describe('IntegrationLinkService.openKey: the key, or why there is none (MV41)',
 
   it('a connected link: its key, opened', async () => {
     await service.connect(actor, KEY);
-    expect(await service.openKey(actor)).toEqual({ kind: 'key', apiKey: KEY });
+    const row = await repo.findLive();
+    // MV81: the key's reference is the link and its version, never the key.
+    expect(await service.openKey(actor)).toEqual({ kind: 'key', apiKey: KEY, keyRef: `${row!.id}:${row!.key_version}` });
   });
 
   it('a link whose last check failed: link_failed, the key not opened', async () => {

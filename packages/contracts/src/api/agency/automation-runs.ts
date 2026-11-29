@@ -57,6 +57,8 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   // Phase 2's send (MV69, MV72): a `run_automation` run (phase 3's), and the delivery check's ceiling.
   'automations_not_available',
   'delivery_status_unchecked',
+  // MV81: the key replaced while a send's outcome was unclear; never sent again.
+  'key_rotated_after_unclear_send',
 ] as const;
 
 /**
@@ -122,6 +124,7 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'pace_limited',
   'automations_not_available',
   'delivery_status_unchecked',
+  'key_rotated_after_unclear_send',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...MAGICKVOICE_VALIDATION_REASONS,

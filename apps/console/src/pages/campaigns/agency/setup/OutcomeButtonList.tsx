@@ -41,7 +41,7 @@ export function OutcomeButtonList({
   /** The row whose name takes focus as its editor opens (a button just added). */
   focusNameOf: number | null;
   onMoreOptions: (index: number) => void;
-  /** "Then send WhatsApp" for an open row (the rule editor, MV81); nothing without it. */
+  /** "Then send WhatsApp" for an open row (the rule editor, MV85); nothing without it. */
   whatsapp?: (index: number, entry: AgencyDispositionEntry) => ReactNode;
   /** The row's rule fields with a message: said on the row while closed, and named by its Edit. */
   ruleFields?: (index: number) => string[];
@@ -148,7 +148,7 @@ export function OutcomeButtonList({
               {/* The row's findings, open or not, so a refused save is seen without opening it. */}
               <div className={styles.rowErrors}>
                 {rowEditorFields(index).map((field) => <Fragment key={field}>{errors.render(field)}</Fragment>)}
-                {/* The rule editor says its own while open (MV88). */}
+                {/* The rule editor says its own while open (MV92). */}
                 {open ? null : rowRules.map((field) => <Fragment key={field}>{errors.render(field)}</Fragment>)}
               </div>
             </li>
