@@ -1,6 +1,6 @@
 import { API_BASE } from '../config';
 import { apiFetch } from './client';
-import { errorCode, errorStatus } from '../utils/agencyErrors';
+import { errorBody, errorCode, errorStatus } from '../utils/agencyErrors';
 import { finalRefusalMessage, finalRefusalOf, type FinalRefusal } from '../utils/integrations/integrationsCopy';
 import {
   AGENCY_INTEGRATION_ERROR_CODES,
@@ -42,13 +42,13 @@ const CODES = new Set<string>(AGENCY_INTEGRATION_ERROR_CODES);
 const FALLBACK = 'That didn’t go through. Try again in a moment.';
 
 function parseRefusal(err: unknown): IntegrationRefusal {
-  const final = finalRefusalOf(errorStatus(err), errorCode(err));
-  if (final) return { code: final, status: errorStatus(err), message: finalRefusalMessage(final)! };
-  const raw = err && typeof err === 'object' ? (err as { details?: unknown }).details : undefined;
-  const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const code = typeof body['code'] === 'string' && CODES.has(body['code']) ? (body['code'] as AgencyIntegrationErrorCode) : 'unknown';
-  const message = typeof body['message'] === 'string' && body['message'].trim() ? body['message'] : FALLBACK;
-  return { code, status: errorStatus(err), message: code === 'unknown' ? FALLBACK : message };
+  const status = errorStatus(err);
+  const code = errorCode(err);
+  const final = finalRefusalOf(status, code);
+  if (final) return { code: final, status, message: finalRefusalMessage(final)! };
+  if (code === null || !CODES.has(code)) return { code: 'unknown', status, message: FALLBACK };
+  const message: unknown = errorBody(err)?.message;
+  return { code: code as AgencyIntegrationErrorCode, status, message: typeof message === 'string' && message.trim() ? message : FALLBACK };
 }
 
 async function write(path: string, method: 'POST' | 'DELETE', body: unknown, tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {

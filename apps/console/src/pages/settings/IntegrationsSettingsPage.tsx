@@ -79,6 +79,8 @@ function KeyField({ id, value, onChange, disabled, error }: {
 
 export default function IntegrationsSettingsPage() {
   const { tenantId, accountId } = useTenant();
+  /** The workspace every write names. */
+  const scope = [tenantId ?? undefined, accountId ?? undefined] as const;
   const { showToast } = useToast();
   const canManage = usePermission('agency.integrations.manage');
   const keyId = useId();
@@ -142,7 +144,7 @@ export default function IntegrationsSettingsPage() {
       return;
     }
     setKeyError(null);
-    const result = await run('connect', () => connectIntegration(cleanKey(key), tenantId ?? undefined, accountId ?? undefined), setKeyError);
+    const result = await run('connect', () => connectIntegration(cleanKey(key), ...scope), setKeyError);
     if (!result) return;
     setKey('');
     setLink(result.link);
@@ -150,7 +152,7 @@ export default function IntegrationsSettingsPage() {
   };
 
   const onVerify = async () => {
-    const result = await run('verify', () => verifyIntegration(tenantId ?? undefined, accountId ?? undefined), setActionError);
+    const result = await run('verify', () => verifyIntegration(...scope), setActionError);
     if (!result) return;
     setLink(result.link);
     if (result.link && result.link.status === 'connected' && !result.link.last_error) showToast(COPY.checkedOk, 'success');
@@ -163,7 +165,7 @@ export default function IntegrationsSettingsPage() {
       return;
     }
     setNewKeyError(null);
-    const result = await run('rotate', () => rotateIntegrationKey(cleanKey(newKey), tenantId ?? undefined, accountId ?? undefined), setNewKeyError);
+    const result = await run('rotate', () => rotateIntegrationKey(cleanKey(newKey), ...scope), setNewKeyError);
     if (!result) return;
     setNewKey('');
     setReplacing(false);
@@ -172,7 +174,7 @@ export default function IntegrationsSettingsPage() {
   };
 
   const onDisconnect = async () => {
-    const result = await run('disconnect', () => disconnectIntegration(tenantId ?? undefined, accountId ?? undefined), setActionError);
+    const result = await run('disconnect', () => disconnectIntegration(...scope), setActionError);
     setConfirming(false);
     if (!result) return;
     setLink(null);
@@ -180,19 +182,13 @@ export default function IntegrationsSettingsPage() {
     showToast(COPY.disconnectedToast, 'success');
   };
 
-  if (!canManage) {
+  // Not this reader's to manage, or a read refused for good: the reason, and nothing else.
+  const blocked = canManage ? loadFinal : COPY.forbidden;
+  if (blocked) {
     return (
       <div className={styles.page}>
         <PageHeader title={COPY.title} />
-        <EmptyState icon={<Plug size={22} />} title={COPY.title} description={COPY.forbidden} />
-      </div>
-    );
-  }
-  if (loadFinal) {
-    return (
-      <div className={styles.page}>
-        <PageHeader title={COPY.title} />
-        <EmptyState icon={<Plug size={22} />} title={COPY.title} description={loadFinal} />
+        <EmptyState icon={<Plug size={22} />} title={COPY.title} description={blocked} />
       </div>
     );
   }

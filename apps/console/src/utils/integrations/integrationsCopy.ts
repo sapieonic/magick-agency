@@ -1,4 +1,4 @@
-import { MAGICKVOICE_KEY_PATTERN, type AgencyIntegrationLink, type MagickVoiceScope } from '../../types/integrations';
+import { MAGICKVOICE_KEY_PATTERN, MAGICKVOICE_KEY_SHAPE_MESSAGE, type AgencyIntegrationLink, type MagickVoiceScope } from '../../types/integrations';
 import { dateFormatter, formatDayMonth, upperDayPeriod } from '../format/date';
 
 /**
@@ -18,7 +18,8 @@ export const INTEGRATIONS_COPY = {
   failed: 'Not working',
   keyLabel: 'MagickVoice integration key',
   keyHelp: 'Make an integration on MagickVoice and copy its key. It starts with mvk_live_. The key is saved securely and is never shown again.',
-  keyShape: 'This does not look like a MagickVoice key. A key starts with mvk_live_ followed by 40 characters (0 to 9 and a to f).',
+  /** The server's sentence for a key of the wrong shape (MV7), from the contract. */
+  keyShape: MAGICKVOICE_KEY_SHAPE_MESSAGE,
   connect: 'Connect',
   connecting: 'Checking the key…',
   checking: 'Checking with MagickVoice…',

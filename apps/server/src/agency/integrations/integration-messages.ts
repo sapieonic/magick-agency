@@ -15,6 +15,7 @@
  */
 import {
   MAGICKVOICE_ERROR_TABLE,
+  MAGICKVOICE_KEY_SHAPE_MESSAGE,
   type AgencyIntegrationCheckErrorCode,
   type MagickVoiceErrorCode,
 } from '@magick-agency/contracts/api/agency/integrations';
@@ -65,5 +66,5 @@ export function isRetryableCheckCode(code: AgencyIntegrationCheckErrorCode): boo
   return Object.hasOwn(MAGICKVOICE_ERROR_TABLE, code) && MAGICKVOICE_ERROR_TABLE[code as MagickVoiceErrorCode].retryable;
 }
 
-export const INTEGRATION_KEY_SHAPE_MESSAGE =
-  'This does not look like a MagickVoice key. A key starts with mvk_live_ followed by 40 characters (0 to 9 and a to f).';
+/** A key of the wrong shape (MV7): the contract's sentence, which the form shows too. */
+export const INTEGRATION_KEY_SHAPE_MESSAGE = MAGICKVOICE_KEY_SHAPE_MESSAGE;

@@ -32,6 +32,12 @@ export type AgencyIntegrationProvider = (typeof AGENCY_INTEGRATION_PROVIDERS)[nu
  * anything is sent (MV7), on the server and in the form.
  */
 export const MAGICKVOICE_KEY_PATTERN = /^mvk_live_[0-9a-f]{40}$/;
+/**
+ * What a key that does not match {@link MAGICKVOICE_KEY_PATTERN} is told, in the form and in the
+ * server's `400 integration_key_invalid`: one sentence for both, as the pattern is one.
+ */
+export const MAGICKVOICE_KEY_SHAPE_MESSAGE =
+  'This does not look like a MagickVoice key. A key starts with mvk_live_ followed by 40 characters (0 to 9 and a to f).';
 /** `mvk_live_` and the first six hex characters, as MagickVoice shows a key's prefix. */
 export const MAGICKVOICE_KEY_PREFIX_LENGTH = 15;
 
