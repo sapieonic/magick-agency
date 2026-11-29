@@ -195,8 +195,9 @@ describe('campaign tabs — the groups', () => {
     expect(ids).not.toContain('manual');
     expect(ids).not.toContain('live');
     expect(ids).not.toContain('activity');
-    // The bar reads no flags: a flagged screen stays out of it.
-    expect(CAMPAIGN_TABS.filter((t) => t.group !== null && t.flag)).toEqual([]);
+    // One bar tab has a flag, Automations, and it is out of the bar unless the host says so.
+    expect(CAMPAIGN_TABS.filter((t) => t.group !== null && t.flag).map((t) => t.id)).toEqual(['automations']);
+    expect(ids).not.toContain('automations');
   });
 
   it('marks Call log on both its views, and no tab on History', () => {
@@ -251,5 +252,30 @@ describe('History (the activity trail)', () => {
     expect(canOpenCampaignScreen('activity', 'account_admin')).toBe(true);
     expect(canOpenCampaignScreen('activity', 'operator')).toBe(false);
     expect(campaignTabHref('activity', 'camp-1', '?range=7d')).toBe('/agency/campaigns/camp-1/activity');
+  });
+});
+
+describe('Automations (the run log, MV-RL7)', () => {
+  const flagOn = (flag: string) => flag === 'agency_automations_enabled';
+
+  it('joins Data after Call log with the automations flag on, or with it off on a campaign that has runs', () => {
+    const data = (context: Parameters<typeof visibleCampaignTabGroups>[1]) =>
+      visibleCampaignTabGroups('account_admin', context).find((g) => g.id === 'data')!.tabs.map((t) => t.label);
+    expect(data({})).toEqual(['Contacts', 'Call log']);
+    expect(data({ isFlagEnabled: flagOn })).toEqual(['Contacts', 'Call log', 'Automations']);
+    expect(data({ automationsShown: true })).toEqual(['Contacts', 'Call log', 'Automations']);
+  });
+
+  it('never below the run log floor, whatever the host says', () => {
+    for (const role of ['agent', 'viewer', 'operator'] as Role[]) {
+      expect(visibleCampaignTabs(role, { isFlagEnabled: flagOn, automationsShown: true }).map((t) => t.id)).not.toContain('automations');
+    }
+  });
+
+  it('opens at …/automations on `agency.supervise`', () => {
+    const tab = CAMPAIGN_TABS.find((t) => t.id === 'automations')!;
+    expect(tab.path('camp-1')).toBe('/agency/campaigns/camp-1/automations');
+    expect(tab.permission).toBe('agency.supervise');
+    expect(campaignTabHref('automations', 'camp-1', '?range=7d')).toBe('/agency/campaigns/camp-1/automations');
   });
 });

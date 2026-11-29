@@ -11,7 +11,7 @@ transport calls `GET https://api.magickvoice.com/integrations/v1/me`; the e2e st
 the simulator's copy of that API); sending is not: phase 1 sends only through the fake transport.
 Not yet run against a real MagickVoice account. Test counts are in the PR.
 
-Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the rules and their outbox). They are this build's rulings for Manas to confirm.
+Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the rules and their outbox), and MV-RL1–MV-RL8 the run log's read (§7; temporary ids, to be renumbered into the MV sequence). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
@@ -329,6 +329,33 @@ a true outbox.
 | MV34 | The template section | `automations` (`automation_rules`) is an account-only section, as `numbers` is (CT5, CT15): a rule names the account's MagickVoice connection or automation. An organisation template that sets it is refused (`campaign_template_scope_invalid`). The console has no editor for it in phase 1: the section is not shown, a copy never sets it, and a save of a template that holds it keeps it unchanged |
 | MV35 | Codes across the chain | The section is won whole (CT2), but its rules name outcome codes and the outcomes may come from another level. A template's save checks its rules' codes against its own outcomes when it sets them, else checks shape only; the fill-in (`resolveTemplateSections`) leaves out each rule naming a code the filled-in catalog lacks and says so (`automation_codes_missing`, its `rules` the ids), so a create from it is never refused for a rule it did not write. The create path does the same against the body's FINAL outcome list: a create that sends its own outcomes and not the automations keeps only the template's rules those outcomes can fire, the rest left out and named in the same note (`create-fill.ts`, `withFireableTemplateRules`); rules a create sends are its own and are judged as sent |
 
+### Reading the run log
+
+`GET /proxy/agency/campaigns/:id/automation-runs` (`api/routes/proxy-agency-automation-runs.routes.ts`),
+served from SQL by `ActionRunLogRepository` (`db/repositories/agency/action-run-log.repository.ts`), each
+row built by `toAutomationRunRow` (`agency/integrations/automation-run-log.ts`). Newest first on the call
+log's keyset (`created_at DESC, id DESC`, the cursor's microsecond timestamp): a campaign's page walks
+`idx_agency_action_runs_campaign` backwards, one call's (`attempt_id`) walks
+`idx_agency_action_runs_attempt_created` (`0081_agency_action_runs_attempt_index.sql`). The page is cut
+first and only its rows are joined to their call and roster contact.
+
+The console: the campaign's **Automations** tab (`/agency/campaigns/:id/automations`, the bar's Data group
+after Call log) and **Automations after this call** on an attempt's Call page
+(`/agency/campaigns/:id/attempts/:attemptId`).
+
+### Rulings MV-RL1–MV-RL8 (run log)
+
+| ID | Topic | Rule |
+|---|---|---|
+| MV-RL1 | Floor and scope | The campaign Call log's: `agency.supervise` (account admin and up; an agent, a viewer and an operator are refused 403), the account scope (`400 account_scope_required`), the dialer flag (`403 feature_disabled`, the internal handlers' body), then the campaign must be the request's tenant's and account's (`404 campaign_not_found` otherwise, a malformed id included, the same body as a campaign that does not exist). The read names the campaign, the tenant and the account in its WHERE, so a run row stamped with another tenant or account is never served even under this campaign. `Cache-Control: no-store`: the rows name customers |
+| MV-RL2 | The flag | Readable whatever `agency_automations_enabled` says. A run exists only if the flag was on when it was written; switching the flag off cancels what has not gone (MV39) and must not hide what was sent, which an admin needs to see to answer a customer or to decide whether to switch it back on. As MV19 keeps the link readable. The page says, with the flag off, that nothing new is sent |
+| MV-RL3 | The row and the query | Each row: `id`, `rule_id`, `rule_name` (the run's copy of the rule, so a renamed or deleted rule still reads as it fired), `trigger`, `action_kind`, `call_type`, `status`, `reason`, `detail`, `tries`, `next_attempt_at`, `sent_at`, `finished_at`, `created_at`, `external_id`, `attempt_id` or `transition_at`, `contact` (MV-RL5), and for a WhatsApp action `whatsapp {template_name, language, connection_id}` (from the rendered payload, else from the rule on a skipped run, whose payload is `{}`), for an automation `automation {automation_id}`. The query: `status` (one or more, repeated or comma-separated), `rule_id`, `from` / `to` (inclusive, on `created_at`, the call log's convention), `attempt_id`, `cursor`, `limit` (50 by default, at most 500). An unknown key, an unknown status, a malformed rule id, call id, date, cursor or an inverted range is a 400 naming the param, never an empty list |
+| MV-RL4 | What never leaves | Never the rendered `payload` (its variables are the customer's roster fields, the agent's name and the number), never the rule's conditions or variable map (they name roster columns), never the `idempotency_key`. Structural, not a filter: the SELECT picks the action's four names out of the JSON by key and never selects `payload`, `rule` or the key whole, and the wire row is built field by field, so a key added to either JSON, or a column added to the read, cannot reach the console by being forgotten. The idempotency key is `run_` and the run's id, which the row carries, so support can name it to MagickVoice without the route sending it. **`detail` is sent only for a reason whose line the server writes itself** (`AGENCY_ACTION_RUN_DETAIL_REASONS`: the skips, `tries_exhausted`, `automations_disabled`, the three link reasons), cut to 300 characters (`AGENCY_ACTION_RUN_DETAIL_MAX`); never for `internal_error`, `unexpected_error` or a transport code, whose detail is a thrown error's message (a pg or Node error, MagickVoice's text), nor for a reason this build does not know (an allow-list, so a new reason sends none until it is listed) |
+| MV-RL5 | The customer | The call's roster contact, named by the station card's rule (`matchName`, AS19 S1), and its number exactly as the campaign Call log sends it to the same reader: in full. The route's floor is the Call log's (`agency.supervise`), and the Call log shows supervisors the number in full (AS9 hides numbers from agents; CL32 masks on the agent's My calls, a route agents read). No agent reads this route, so it masks nothing; if the Call log ever hides numbers from a supervisor, this follows it. A campaign trigger's run has no contact; a run whose call or contact is gone (the run log outlives the call's purge) has `contact: null`, shown as "Call no longer kept" |
+| MV-RL6 | A call's runs | Read per call, by the `attempt_id` filter, on the attempt's Call page: the Call log's list read is unchanged (no join, no subquery, no summary column), so it pays nothing for the automations. 0080's indexes did not serve one call (`uq_agency_action_runs_attempt` leads with `rule_id`: Postgres 16 walks the whole index for an `attempt_id` alone), so `0081` adds `idx_agency_action_runs_attempt_created (attempt_id, created_at DESC, id DESC) WHERE attempt_id IS NOT NULL`. Measured on 200,000 runs over 20 campaigns: without it the read touched 1,224 buffers (the whole unique index), with it 4. A campaign's first page of 50 reads 11 buffers off its index (an incremental sort on the id tie-break). **Known cost:** a status or rule filter is a filter on that walk, not an index range, so on a big campaign a page of a rare status (Failed among a million Sent) walks every run newer than the page's last. Not indexed now; if it bites, `(campaign_id, status, created_at DESC, id DESC)` makes a status page one range |
+| MV-RL7 | The console | The Automations tab sits in the bar's Data group after Call log, shown with `agency_automations_enabled` on, or with it off on a campaign that has runs (one one-row read of the run log, shared by every campaign screen for 30 s; never below `agency.supervise`); search offers it with the flag on. Statuses in plain words, each a chip with its word and an icon, never colour alone: Waiting (`pending`), Sending, Sent, Delivered, Read, Failed, Skipped, Cancelled. The reason line is **always the page's own words for the run's `reason`** (`AUTOMATION_RUN_REASON_WORDS`, keyed on the contract's closed list `AGENCY_ACTION_RUN_REASONS`: the server's own reasons `AGENCY_ACTION_RUN_SERVER_REASONS` and MagickVoice's error codes; a reason added there without words does not compile, and the server's test fails on a reason its writers spell that the list lacks), and for a run waiting for a try, that it will be tried again and when; a reason this build has no words for reads "Something went wrong. It will be tried again." or, once final, "Something went wrong and it was not sent." The server's `detail` is never that line: where the server sends one (MV-RL4) it is a muted "Details: …" line under it. Time as "20 Nov, 3:00 PM". Filters for status and rule (the campaign's rules, then any its runs name that it no longer has); Show more on the cursor; "Nothing has been sent yet", or "Nothing matches those filters" with Clear. A call's Call page lists its runs (no customer column: the page names them) under the same rule, and shows nothing for a call with none |
+| MV-RL8 | Retention | The log shows what the retention purge (MV39) has left: a finished run past its window is gone from it, as from the table. Nothing here keeps a run longer |
+
 ## 8. The worker
 
 `apps/server/src/agency/integrations/action-run-worker.ts`, started by `bootstrap/agency.ts` in the
@@ -386,7 +413,7 @@ flag (MV40); retention (MV39).
   wait inside one call; `send` passes the run's `idempotency_key` as the SDK's `idempotencyKey`.
 - **A rule editor** in campaign Settings, New campaign and the template editor (MV34), and the
   refusal keys (`automation_rules[n]…`) marked on its fields.
-- **Reading the run log**: a campaign's runs (`idx_agency_action_runs_campaign`).
+- **Reading the run log**: built (§7 "Reading the run log", MV-RL1–MV-RL8): the campaign's Automations tab and a call's runs on its Call page.
 - **More call types** (MV21): the soft phone's tagged calls and inbound calls, each with its own
   enqueue entry point and a new member of `AGENCY_AUTOMATION_CALL_TYPES` and the run log's CHECK.
 - **Phase 3**: MagickVoice's delivery events moving runs to `delivered` and `read`.
@@ -404,6 +431,19 @@ flag (MV40); retention (MV39).
 | `POST /proxy/agency/integrations/magickvoice/verify` | | `{ link }` (the check's result is on it); `404 integration_not_found` |
 | `POST /proxy/agency/integrations/magickvoice/rotate` | `{ api_key }` | `{ link }`; `404`, `400`, `422`, `503` as above, `409 integration_mismatch`, `409 integration_changed` |
 | `DELETE /proxy/agency/integrations/magickvoice` | | 204; `404 integration_not_found` |
+
+The run log (MV-RL1–MV-RL8), in `packages/contracts/src/api/agency/automation-runs.ts`: the campaign
+Call log's floor and scope (`agency.supervise`, the account scope, the dialer flag, the campaign's tenant and
+account), `Cache-Control: no-store`, not behind `agency_automations_enabled` (MV-RL2).
+
+| Route | Query | Answer |
+|---|---|---|
+| `GET /proxy/agency/campaigns/:id/automation-runs` | `status` (one or more), `rule_id`, `from`, `to`, `attempt_id`, `cursor`, `limit` | `AgencyAutomationRunsPage` `{ rows, next_cursor, limit }`; `400` (an unknown key `unknown_query_params`, a bad value `Validation failed` with the param, `malformed_cursor`), `400 account_scope_required`, `403`, `403 feature_disabled` (the dialer), `404 campaign_not_found` |
+
+`AgencyAutomationRunRow`: MV-RL3's fields; `contact {contact_id, name, phone_e164} | null`,
+`whatsapp {template_name, language, connection_id} | null`, `automation {automation_id} | null`; `reason` one of
+`AGENCY_ACTION_RUN_REASONS`, `detail` only for `AGENCY_ACTION_RUN_DETAIL_REASONS`, at most 300 characters. Never the
+payload, the rule's conditions or variables, the idempotency key, or a thrown error's message (MV-RL4).
 
 `AgencyIntegrationLink`: `id`, `provider`, `status` (`connected` \| `failed`), `integration {id, name}`,
 `account {id, name}` (MagickVoice's), `key_prefix`, `key_version`, `scopes`, `capabilities`,
@@ -423,3 +463,9 @@ on the two that come from MagickVoice's answer.
 | `apps/server/test/integration/api/integration-link-routes.test.ts` | The routes end to end on the fake transport: the gates in order (which routes skip the flag pinned: `GET` and `DELETE`), Disconnect with the flag off, the shape check, each MagickVoice refusal's code and words, the key never in a response, row or audit, re-check's three outcomes, Replace key's same-integration rule, Disconnect, tenant isolation |
 | `packages/db/test/integration/db/integration-links-migration.test.ts` | `0078_integration_links.sql`: columns, every CHECK both ways, the unique index and its plan, down then up |
 | `apps/console/src/__tests__/pages/IntegrationsSettingsPage.test.tsx` | The page's states, the shape check, the words, the confirm, who sees it, the flag off (Disconnect only) |
+| `apps/server/test/integration/api/automation-runs-routes.test.ts` | The run log on real Postgres through the whole app: the gates (an agent and an operator refused, the account scope, the dialer flag; readable with the automations off), isolation (another tenant's and another account's campaign the 404 of a missing one, a run stamped with another tenant or account never served), paging across pages and microsecond ties, every filter and each refusal, each row's fields (the WhatsApp names from the payload, else the rule; the automation; a campaign trigger; a call that is gone), the number in full to a supervisor on a campaign that hides numbers from agents, no variable value, condition, variable map or idempotency key in the body, and the plans on the campaign index and 0081's; mutation-checked |
+| `apps/server/test/unit/agency/integrations/automation-run-log.test.ts` | The query's filters and refusals; the row built field by field (the contact named by the card rule, nothing the read adds reaches the wire) |
+| `packages/db/test/integration/db/action-runs-attempt-index-migration.test.ts` | `0081_agency_action_runs_attempt_index.sql`: the definition, the invalid-index refusal, down then up |
+| `apps/console/src/__tests__/pages/AgencyCampaignAutomationsPage.test.tsx` | The Automations tab: the status chips in words with an icon, the reason line, customer, rule, time, the table's caption and headers, the status and rule filters, Show more, the empty states and Clear, the flag off, a failed read |
+| `apps/console/src/__tests__/components/CallAutomationRuns.test.tsx` | A call's runs on its Call page: read by the call's id, nothing for a call with none or below the floor, the flag off read only for a campaign with runs |
+| `apps/console/src/__tests__/components/CampaignTabs.test.tsx` (the Automations tab) | Shown with the flag on with nothing read; off, one one-row read, shown only with runs; current on its own screen |

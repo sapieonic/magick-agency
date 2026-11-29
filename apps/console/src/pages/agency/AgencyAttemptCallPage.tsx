@@ -3,6 +3,7 @@ import { formatPromise } from '../../utils/format/promise';
 import { Link, useParams } from 'react-router-dom';
 import { Info, MessageSquare, PhoneOff, PhoneMissed, SearchX } from 'lucide-react';
 import { useTenant } from '../../contexts/TenantContext';
+import { CallAutomationRuns } from '../../components/agency/automations/CallAutomationRuns';
 import { useCampaignCrumbs } from '../../hooks/useCampaignCrumbs';
 import { useGovernance } from '../../contexts/GovernanceContext';
 import { getAgencyCampaign } from '../../api/agencyCampaigns';
@@ -542,6 +543,8 @@ export default function AgencyAttemptCallPage() {
           {/* Who listened outlives the call row, as the attempt does (LS13). */}
           <ListenedToBy sessions={detail.listen_sessions} />
         </div>
+        {/* What the campaign's automation rules sent after this call (MV-RL6): the run log outlives the call too. */}
+        {campaignId && <CallAutomationRuns campaignId={campaignId} attemptId={attempt.id} />}
       </div>
     );
   }
@@ -586,6 +589,8 @@ export default function AgencyAttemptCallPage() {
       />
       {/* Supervisors who listened in live (`docs/listening.md` LS13). */}
       <ListenedToBy sessions={detail.listen_sessions} />
+      {/* What the campaign's automation rules sent after this call (MV-RL6). */}
+      {campaignId && <CallAutomationRuns campaignId={campaignId} attemptId={attempt.id} />}
     </div>
   );
 }

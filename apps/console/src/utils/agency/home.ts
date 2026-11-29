@@ -258,6 +258,7 @@ const OPEN_TAB: Record<CampaignTabId, string> = {
   health: 'Open Health',
   contacts: 'Open contacts',
   attempts: 'Open call attempts',
+  automations: 'Open automations',
   manual: 'Open manual calls',
   live: 'Open live calls',
   activity: 'Open activity',

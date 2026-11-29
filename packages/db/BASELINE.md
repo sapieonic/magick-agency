@@ -2144,6 +2144,19 @@ de-dup keys, every CHECK, the indexes, the cascade, down then up), the server's
 `test/integration/agency/action-runs.test.ts` (the enqueue, the claim under two claimers, the lease and
 the fence, the worker end to end) and the down → up inventory suite.
 
+### 0081 — `migrations/0081_agency_action_runs_attempt_index.sql`
+
+One call's automation runs (`docs/integrations.md` §7, MV-RL6), for the attempt's Call page.
+**`idx_agency_action_runs_attempt_created`** `(attempt_id, created_at DESC, id DESC) WHERE attempt_id IS NOT
+NULL`: the run log's read with `attempt_id` walks one call's runs (at most the campaign's 20 rules) in the
+log's own order, where 0080's `uq_agency_action_runs_attempt` leads with `rule_id` and
+`idx_agency_action_runs_campaign` would walk the campaign's every run. A plain `CREATE INDEX IF NOT EXISTS`
+under `SET LOCAL lock_timeout = '10s'` (a deployment may build it `CONCURRENTLY` first; an invalid index
+under the name fails the Up). **Down** drops it. **Tests**:
+`test/integration/db/action-runs-attempt-index-migration.test.ts` (the definition, the invalid-index
+refusal, down then up), the plan in the server's `test/integration/api/automation-runs-routes.test.ts` and
+the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

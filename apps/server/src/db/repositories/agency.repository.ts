@@ -422,3 +422,5 @@ export type {
 } from './agency/integration-link.repository.js';
 export { ActionRunRepository, actionRunRepository, ACTION_RUN_CLAIM_SQL } from './agency/action-run.repository.js';
 export type { ActionRunInsert, ActionRunRecord, ClaimedActionRun } from './agency/action-run.repository.js';
+export { ActionRunLogRepository, actionRunLogRepository, actionRunLogStatement } from './agency/action-run-log.repository.js';
+export type { ActionRunLogFilters, ActionRunLogInput, ActionRunLogRow } from './agency/action-run-log.repository.js';

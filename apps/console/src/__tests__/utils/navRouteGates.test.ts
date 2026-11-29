@@ -46,6 +46,8 @@ const FLAGS = [
 ] as const;
 /** Swept apart from {@link FLAGS}, both ways only where it can change an offer (`teamFlagFor`). */
 const TEAM_FLAG = 'agency_team_performance_enabled';
+/** Held on for every reader (see `READERS`). */
+const AUTOMATIONS_FLAG = 'agency_automations_enabled';
 const CAPABILITIES = ['agency', 'agency.analytics'] as const;
 const ROLES: (Role | undefined)[] = ['tenant_owner', 'tenant_admin', 'account_admin', 'operator', 'viewer', 'agent', undefined];
 
@@ -92,10 +94,11 @@ const READERS: Reader[] = ROLES.flatMap((role) =>
   subsets(FLAGS).flatMap((swept) =>
     subsets(CAPABILITIES).flatMap((caps) =>
       // The Team performance flag is read by one gate only: varied only where it can pass, so the
-      // sweep does not do every other reader's work twice. No offer reads the automations flag
-      // (Settings › Integrations is offered whatever it says, MV19), so it is not swept.
+      // sweep does not do every other reader's work twice. The automations flag is held on: the one
+      // offer that reads it, search's campaign Automations screen, is offered only with it on, and
+      // the route it opens reads no flag (MV-RL2); Settings › Integrations ignores it (MV19).
       teamFlagFor(role, swept, caps).flatMap((team) => {
-        const flags = [...swept, ...(team ? [TEAM_FLAG] : [])];
+        const flags = [...swept, ...(team ? [TEAM_FLAG] : []), AUTOMATIONS_FLAG];
         return [true, false].flatMap((missed) =>
           // Whether the seat is organisation-wide matters only from tenant admin up, and only to the
           // organisation's campaign templates (CT3), the one gate that reads it: varied only there,
@@ -127,7 +130,7 @@ const ROUTES: RouteRule[] = [
   [/^\/agency\/campaigns$/, (r) => dialer(r) && can(r, 'agency.campaigns.read')],
   [/^\/agency\/campaigns\/new$/, (r) => dialer(r) && can(r, 'agency.campaigns.write')],
   [/^\/agency\/campaigns\/archived$/, (r) => dialer(r) && can(r, 'agency.campaigns.read')],
-  [new RegExp(`^/agency/campaigns/${ID}/(overview|calls|callbacks|health|contacts|attempts|settings)$`), (r) => dialer(r) && can(r, 'agency.supervise')],
+  [new RegExp(`^/agency/campaigns/${ID}/(overview|calls|callbacks|health|contacts|attempts|automations|settings)$`), (r) => dialer(r) && can(r, 'agency.supervise')],
   [new RegExp(`^/agency/campaigns/${ID}/agents$`), (r) => dialer(r) && can(r, 'agency.campaigns.read')],
   [new RegExp(`^/agency/campaigns/${ID}/activity$`), (r) => dialer(r) && can(r, 'audit.read')],
   // Only a redirect to the Call log with its Soft phone chip on (CL11): the Call log's gate. Search offers the chip itself.
@@ -297,7 +300,7 @@ describe('every offer passes the gate of the route it opens', () => {
   });
 
   it('offers the dialler to whoever takes calls but does not supervise', () => {
-    const everything = (role: Role) => READERS.find((r) => r.role === role && r.missed && r.flags.size === FLAGS.length + 1 && r.caps.size === CAPABILITIES.length)!;
+    const everything = (role: Role) => READERS.find((r) => r.role === role && r.missed && r.flags.size === FLAGS.length + 2 && r.caps.size === CAPABILITIES.length)!;
     for (const role of ['viewer', 'operator', 'agent'] as const) {
       expect(offers(everything(role)).map((o) => o.to), role).toContain('/dialer');
     }
@@ -307,12 +310,12 @@ describe('every offer passes the gate of the route it opens', () => {
   });
 
   it('covers every route search and the sidebar can offer', () => {
-    const all = READERS.filter((r) => r.role === 'tenant_owner' && r.missed && r.organisationWide && r.flags.size === FLAGS.length + 1 && r.caps.size === CAPABILITIES.length);
+    const all = READERS.filter((r) => r.role === 'tenant_owner' && r.missed && r.organisationWide && r.flags.size === FLAGS.length + 2 && r.caps.size === CAPABILITIES.length);
     const targets = new Set(all.flatMap((r) => offers(r).map((o) => o.to.split('#')[0])));
     for (const path of [
       '/agency/home', '/agency/callbacks', '/agency/campaigns', '/agency/campaigns/new', '/agency/campaigns/archived', '/agency/calls', '/agency/inbound/missed',
       '/agency/inbound/summary', '/agency/team-performance', '/agency/analytics', '/agency/compare', '/agency/reports', '/agency/dnc', '/agency/customers',
-      '/agency/campaigns/c-1/attempts', '/agency/campaigns/c-1/activity', '/agency/campaigns/c-1/attempts?type=soft_phone',
+      '/agency/campaigns/c-1/attempts', '/agency/campaigns/c-1/automations', '/agency/campaigns/c-1/activity', '/agency/campaigns/c-1/attempts?type=soft_phone',
       '/agency/campaigns/c-1/settings', '/agency/live', '/agency/listening-history', '/agency/campaigns/c-1/calls/live', '/settings', '/settings/profile', '/settings/softphone', '/settings/inbound',
       '/settings/call-summaries', '/settings/listening', '/settings/team', '/settings/accounts',
       '/settings/campaign-templates', '/settings/organisation-campaign-templates', '/settings/integrations',

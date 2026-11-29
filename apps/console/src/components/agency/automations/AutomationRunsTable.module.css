@@ -1,0 +1,62 @@
+/* A campaign's automation run log (docs/integrations.md §7, MV-RL7): the Automations tab and a call's runs. */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+}
+
+.progress {
+  color: var(--warning);
+  border-color: var(--warning);
+  background: var(--warning-subtle);
+}
+
+.good {
+  color: var(--success);
+  border-color: var(--success);
+  background: var(--success-subtle);
+}
+
+.bad {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-subtle);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.primary {
+  color: var(--text-primary);
+}
+
+.secondary {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.when {
+  white-space: nowrap;
+}
+
+.reason {
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}

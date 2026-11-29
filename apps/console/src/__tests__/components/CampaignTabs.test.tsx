@@ -19,12 +19,18 @@ import {
 const mocks = vi.hoisted(() => ({
   getAgencyCampaignStats: vi.fn(),
   getInsightsAllocation: vi.fn(),
+  getCampaignAutomationRuns: vi.fn(),
+  automationsFlag: false,
 }));
 vi.mock('../../contexts/TenantContext', () => ({
   useTenant: () => ({ tenantId: 'tenant-1', accountId: 'account-1', role: 'tenant_owner' }),
 }));
 vi.mock('../../api/agencyCampaigns', () => ({ getAgencyCampaignStats: mocks.getAgencyCampaignStats }));
 vi.mock('../../api/agencyInsights', () => ({ getInsightsAllocation: mocks.getInsightsAllocation }));
+vi.mock('../../api/automationRuns', () => ({ getCampaignAutomationRuns: mocks.getCampaignAutomationRuns }));
+vi.mock('../../contexts/FeatureFlagsContext', () => ({
+  useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.automationsFlag && flag === 'agency_automations_enabled' }),
+}));
 
 const agent = (session_id: string, state: string) => ({ session_id, agent_user_id: session_id, state });
 
@@ -34,6 +40,8 @@ beforeEach(() => {
   // The server's on-shift count: a and b, not c, who is offline.
   mocks.getAgencyCampaignStats.mockResolvedValue({ agents_live: 2, agents: [agent('a', 'available'), agent('b', 'on_call'), agent('c', 'offline')] });
   mocks.getInsightsAllocation.mockResolvedValue({ totals: { callbacks_overdue: 14 } });
+  mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [], next_cursor: null, limit: 1 });
+  mocks.automationsFlag = false;
 });
 afterEach(() => {
   cleanup();
@@ -199,5 +207,39 @@ describe('the current tab on a bar that scrolls (a phone)', () => {
     } finally {
       restore();
     }
+  });
+});
+
+/**
+ * The Automations tab (docs/integrations.md §7, MV-RL7): in the bar's Data group with the
+ * automations flag on, or with it off on a campaign that has runs (one one-row read, shared).
+ */
+describe('the Automations tab', () => {
+  it('with the flag on: shown after Call log, and nothing read for it', async () => {
+    mocks.automationsFlag = true;
+    show();
+    const data = await screen.findByTestId('campaign-tab-group-data');
+    expect(within(data).getAllByRole('link').map((l) => l.textContent)).toEqual(['Contacts', 'Call log', 'Automations']);
+    expect(screen.getByTestId('campaign-tab-automations').getAttribute('href')).toBe('/agency/campaigns/camp-1/automations');
+    expect(mocks.getCampaignAutomationRuns).not.toHaveBeenCalled();
+  });
+
+  it('with the flag off and no runs: not shown, after one one-row read', async () => {
+    show();
+    await waitFor(() => expect(mocks.getCampaignAutomationRuns).toHaveBeenCalledTimes(1));
+    expect(mocks.getCampaignAutomationRuns).toHaveBeenCalledWith('camp-1', { limit: 1 }, 'tenant-1', 'account-1');
+    expect(screen.queryByTestId('campaign-tab-automations')).toBeNull();
+  });
+
+  it('with the flag off on a campaign that has runs: shown, so what was sent stays in reach', async () => {
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [{ id: 'r-1' }], next_cursor: null, limit: 1 });
+    show();
+    expect(await screen.findByTestId('campaign-tab-automations')).toBeTruthy();
+  });
+
+  it('marks itself current on its own screen', async () => {
+    mocks.automationsFlag = true;
+    show({ active: 'automations' });
+    expect((await screen.findByTestId('campaign-tab-automations')).getAttribute('aria-current')).toBe('page');
   });
 });

@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  AGENCY_ACTION_RUN_DETAIL_MAX,
+  AGENCY_ACTION_RUN_REASONS,
+  AGENCY_ACTION_RUN_SERVER_REASONS,
+} from '@magick-agency/contracts/api/agency/automation-runs';
+import type { AgencyActionRunReason } from '@magick-agency/contracts/api/agency/automation-runs';
+import type { AutomationRenderRefusal } from '@magick-agency/domain/automation-rules';
+import type { MagickVoiceErrorCode as IntegrationTransportErrorCode } from '@magick-agency/contracts/api/agency/integrations';
+import { parseAutomationRunsQuery, toAutomationRunRow, wireRunDetail } from '../../../../src/agency/integrations/automation-run-log.js';
+import type { ActionRunLogRow } from '../../../../src/db/repositories/agency.repository.js';
+
+/**
+ * The run log's query and row (docs/integrations.md §7, MV-RL3–MV-RL6), pure: each filter and its
+ * refusal, and the row built field by field, so nothing the read adds reaches the wire unasked.
+ */
+
+const ATTEMPT = '2b0c7a5e-41f4-4b8e-9f1e-0d6b2f3c4a51';
+
+function row(over: Partial<ActionRunLogRow> = {}): ActionRunLogRow {
+  return {
+    id: 'a8f0c0de-0000-4000-8000-000000000001', rule_id: 'thanks', rule_name: 'Thank payers',
+    trigger: 'call.dispositioned', call_type: 'campaign', action_kind: 'whatsapp_template',
+    status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice', tries: 1,
+    next_attempt_at: new Date('2026-11-20T09:30:00Z'), sent_at: null, finished_at: new Date('2026-11-20T09:31:00Z'),
+    created_at: new Date('2026-11-20T09:30:00Z'), external_id: null, attempt_id: ATTEMPT, transition_at: null,
+    template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1', automation_id: null,
+    contact_id: 'c0000000-0000-4000-8000-000000000001', phone_e164: '+919811122233',
+    contact_context: { 'Customer Name': 'Meera Iyer' }, name_display: null,
+    ...over,
+  };
+}
+
+describe('parseAutomationRunsQuery', () => {
+  it('reads every filter', () => {
+    const parsed = parseAutomationRunsQuery({
+      status: 'failed,skipped,failed', rule_id: 'thank_payers-2', attempt_id: ATTEMPT.toUpperCase(),
+      from: '2026-11-19', to: '2026-11-20T23:59:59Z',
+    });
+    expect(parsed).toEqual({
+      ok: true,
+      filters: {
+        statuses: ['failed', 'skipped'], ruleId: 'thank_payers-2', attemptId: ATTEMPT,
+        from: new Date('2026-11-19T00:00:00Z'), to: new Date('2026-11-20T23:59:59Z'),
+      },
+    });
+  });
+
+  it('nothing asked is no filter', () => {
+    expect(parseAutomationRunsQuery({})).toEqual({ ok: true, filters: {} });
+  });
+
+  it.each([
+    [{ status: 'waiting' }, 'status'],
+    [{ rule_id: 'Thanks' }, 'rule_id'],
+    [{ rule_id: 'x'.repeat(41) }, 'rule_id'],
+    [{ attempt_id: 'abc' }, 'attempt_id'],
+    [{ from: '2026-02-30' }, 'from'],
+    [{ to: 'yesterday' }, 'to'],
+    [{ from: '2026-11-21', to: '2026-11-20' }, 'from'],
+  ])('refuses %j, naming %s', (query, param) => {
+    const parsed = parseAutomationRunsQuery(query);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.issues.map((i) => i.param)).toContain(param);
+  });
+});
+
+describe('toAutomationRunRow', () => {
+  it('a WhatsApp run: the template, the contact named by the card rule, the number as the Call log has it', () => {
+    expect(toAutomationRunRow(row())).toEqual({
+      id: 'a8f0c0de-0000-4000-8000-000000000001', rule_id: 'thanks', rule_name: 'Thank payers',
+      trigger: 'call.dispositioned', action_kind: 'whatsapp_template', call_type: 'campaign',
+      status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice', tries: 1,
+      next_attempt_at: '2026-11-20T09:30:00.000Z', sent_at: null, finished_at: '2026-11-20T09:31:00.000Z',
+      created_at: '2026-11-20T09:30:00.000Z', external_id: null, attempt_id: ATTEMPT, transition_at: null,
+      contact: { contact_id: 'c0000000-0000-4000-8000-000000000001', name: 'Meera Iyer', phone_e164: '+919811122233' },
+      whatsapp: { template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1' },
+      automation: null,
+    });
+  });
+
+  it('a run_automation run names its automation and no template', () => {
+    const wire = toAutomationRunRow(row({ action_kind: 'run_automation', template_name: null, language: null, connection_id: null, automation_id: 'auto_1' }));
+    expect(wire.whatsapp).toBeNull();
+    expect(wire.automation).toEqual({ automation_id: 'auto_1' });
+  });
+
+  it('no contact without the call or its number; a contact with no name column has no name', () => {
+    expect(toAutomationRunRow(row({ contact_id: null, phone_e164: null, contact_context: null })).contact).toBeNull();
+    expect(toAutomationRunRow(row({ contact_context: {} })).contact).toEqual({
+      contact_id: 'c0000000-0000-4000-8000-000000000001', name: null, phone_e164: '+919811122233',
+    });
+  });
+
+  it('carries no field the read has that the wire does not name', () => {
+    const extra = { ...row(), payload: { variables: { '1': 'secret' } }, idempotency_key: 'run_x', rule: { conditions: [] } } as ActionRunLogRow;
+    const wire = toAutomationRunRow(extra) as unknown as Record<string, unknown>;
+    expect(Object.keys(wire)).not.toEqual(expect.arrayContaining(['payload']));
+    expect(JSON.stringify(wire)).not.toMatch(/secret|run_x|conditions|contact_context|name_display/);
+  });
+});
+
+describe('the detail on the wire (MV-RL4, MV-RL7)', () => {
+  it("only the server's own fixed lines, cut to the cap", () => {
+    expect(wireRunDetail('variable_unavailable', "variable '1' has no value for this call")).toBe("variable '1' has no value for this call");
+    expect(wireRunDetail('integration_not_linked', 'x'.repeat(500))).toHaveLength(AGENCY_ACTION_RUN_DETAIL_MAX);
+    expect(wireRunDetail('variable_unavailable', '   ')).toBeNull();
+    expect(wireRunDetail(null, 'anything')).toBeNull();
+  });
+
+  it.each(['internal_error', 'unexpected_error', 'timeout', 'validation_failed', 'connection_error', 'a_reason_this_build_does_not_know'])(
+    'never for %s, whose detail is a thrown error\'s message or unknown', (reason) => {
+      expect(wireRunDetail(reason, 'duplicate key value violates unique constraint "uq_x" at /srv/app.js:12')).toBeNull();
+      expect(toAutomationRunRow(row({ reason, detail: 'connect ECONNREFUSED 10.0.0.5:5432' })).detail).toBeNull();
+    },
+  );
+});
+
+/**
+ * Every reason a run can be written with is in the contract's closed list, which the console's
+ * words are keyed on (MV-RL7): the domain's skip reasons and the transport's codes by type, and the
+ * worker's and the enqueue's own literals read from their source, so a new reason written there
+ * without words fails here.
+ */
+describe('the reasons the server writes', () => {
+  type Missing<T extends string> = Exclude<T, AgencyActionRunReason>;
+  const _render: Missing<AutomationRenderRefusal> extends never ? true : false = true;
+  const _transport: Missing<IntegrationTransportErrorCode> extends never ? true : false = true;
+  void [_render, _transport];
+
+  const WRITERS = ['action-run-worker.ts', 'action-run-backoff.ts', 'action-run-enqueue.ts'];
+  const source = (file: string) =>
+    readFileSync(fileURLToPath(new URL(`../../../../src/agency/integrations/${file}`, import.meta.url)), 'utf8');
+
+  it('every reason literal in the worker, the backoff and the enqueue is a known reason', () => {
+    const found = new Set<string>();
+    for (const file of WRITERS) {
+      const text = source(file);
+      for (const m of text.matchAll(/reason:\s*'([a-z_]+)'/g)) found.add(m[1]!);
+      for (const m of text.matchAll(/(?:markFailed|markCancelled|scheduleRetry)\([^)]*?'([a-z_]+)'/g)) found.add(m[1]!);
+      for (const m of text.matchAll(/\?\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
+    }
+    // Not vacuous: the worker's own reasons were read.
+    expect([...found]).toEqual(expect.arrayContaining(['automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted']));
+    const known = new Set<string>(AGENCY_ACTION_RUN_REASONS);
+    expect([...found].filter((r) => !known.has(r))).toEqual([]);
+  });
+
+  it('the server reasons are each listed once, and the closed list holds them', () => {
+    expect(new Set(AGENCY_ACTION_RUN_SERVER_REASONS).size).toBe(AGENCY_ACTION_RUN_SERVER_REASONS.length);
+    for (const r of AGENCY_ACTION_RUN_SERVER_REASONS) expect(AGENCY_ACTION_RUN_REASONS).toContain(r);
+  });
+});
