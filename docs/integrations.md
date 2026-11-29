@@ -285,7 +285,7 @@ asked, rendered, sent, refused) and the outbox the worker sends from.
 | `reason`, `detail` | the last failure's or skip's code, and a line for people (never a key or a body) |
 | `tries`, `next_attempt_at`, `claimed_at` | sends begun (bumped at the claim), when it is next due, the claim's lease |
 | `external_id` | MagickVoice's id for what it did |
-| `idempotency_key` | `run_<id>`, a generated column, unique |
+| `idempotency_key` | `run_<id>`, a generated column, unique because the id is (no index of its own) |
 | `sent_at`, `finished_at`, `created_at`, `updated_at` | |
 
 **The enqueue** (`apps/server/src/agency/integrations/action-run-enqueue.ts`), what phase 2 calls:

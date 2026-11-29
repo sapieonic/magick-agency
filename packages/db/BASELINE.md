@@ -2128,7 +2128,7 @@ outlives the call's purge) or one transition (`transition_at`); `campaign_id` an
 ON DELETE CASCADE. The rule's id and a copy (`rule`), `trigger`, `call_type`, `action_kind`, the rendered
 `payload`, `status` (`pending`, `sending`, `sent`, `delivered`, `read`, `failed`, `skipped`, `cancelled`),
 `reason` / `detail`, `tries` (bumped at the claim, the fence of every later write), `next_attempt_at`,
-`claimed_at` (the lease), `external_id`, and **`idempotency_key`**, generated as `'run_' || id`, unique.
+`claimed_at` (the lease), `external_id`, and **`idempotency_key`**, generated as `'run_' || id`, unique because the id is (no index of its own).
 CHECKs: the status, trigger, call type (`campaign`) and action lists; the subject (a call trigger names an
 attempt and no transition, a campaign trigger the reverse); `tries` 0–100; a `sending` row has a claim; the
 payload and rule are objects. **Unique indexes that carry invariants**: `uq_agency_action_runs_attempt`

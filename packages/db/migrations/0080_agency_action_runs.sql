@@ -12,7 +12,7 @@
 --    it did after the rule is changed or removed. `trigger`, `call_type`, `action_kind`: the rule's,
 --    copied so the reads and the metrics need no JSON.
 --  - `payload`: the action with every variable filled in, exactly what the worker sends (the
---    port's `IntegrationSendRequest['action']`). Never re-rendered: a retry sends the same bytes.
+--    domain's `RenderedAutomationAction`, the port's send action). Never re-rendered: a retry sends the same bytes.
 --  - Lifecycle (`status`): pending → sending (claimed) → sent | pending (a retryable failure, with
 --    `next_attempt_at` moved on) | failed; `skipped` is written at the insert (a variable had no
 --    value: nothing to send), `cancelled` when the automations were switched off before a send.
@@ -23,7 +23,7 @@
 --  - `claimed_at`: the lease. A `sending` row whose claim is older than the lease (the worker died
 --    mid-send) is claimed again; MagickVoice drops the second send by its idempotency key.
 --  - `idempotency_key`: `run_<id>`, generated from the id, so it is the same on every try by
---    construction (MV32). Unique.
+--    construction (MV32). Unique because the id is: no index of its own.
 --  - `external_id`: MagickVoice's id for what it did (a message or an automation run).
 --  - No FK to `agency_call_attempts` (the largest table; the run log outlives the retention
 --    purge of a call, as `report_runs` outlives its subject). The campaign is a FK, ON DELETE
@@ -83,7 +83,6 @@ CREATE TABLE agency_action_runs (
   finished_at      TIMESTAMPTZ,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT uq_agency_action_runs_idempotency_key UNIQUE (idempotency_key),
   CONSTRAINT ck_agency_action_runs_status CHECK (status IN ('pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled')),
   CONSTRAINT ck_agency_action_runs_trigger CHECK (trigger IN ('call.dispositioned', 'call.unanswered', 'campaign.paused', 'campaign.stopped', 'campaign.completed')),
   CONSTRAINT ck_agency_action_runs_call_type CHECK (call_type IN ('campaign')),
