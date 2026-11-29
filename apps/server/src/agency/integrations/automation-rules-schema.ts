@@ -17,13 +17,17 @@
 import { z } from 'zod';
 import {
   AGENCY_AUTO_DISPOSITION_OUTCOMES,
+  AGENCY_AUTOMATION_ACTION_KINDS,
   AGENCY_AUTOMATION_CALL_TYPES,
   AGENCY_AUTOMATION_CONDITION_FACTS,
   AGENCY_AUTOMATION_CONDITION_OPS,
   AGENCY_AUTOMATION_FACTS,
   AGENCY_AUTOMATION_LIMITS as L,
+  AGENCY_AUTOMATION_TRIGGER_KINDS,
+  AGENCY_AUTOMATION_VARIABLE_SOURCES,
 } from '@magick-agency/contracts/agency';
 import { isCallTrigger, isCampaignFact } from '@magick-agency/domain/automation-rules';
+import { DISPOSITION_CODE_RE } from '../disposition-code.js';
 
 /** A campaign config issue: the field path and the message (`campaign-config.ts`'s shape). */
 export interface AutomationRuleIssue {
@@ -33,8 +37,6 @@ export interface AutomationRuleIssue {
 
 /** A rule id (MV20): lowercase letters, digits, `_` and `-`, so a uuid fits. */
 export const AUTOMATION_RULE_ID_RE = new RegExp(`^[a-z0-9_-]{1,${L.rule_id_chars}}$`);
-/** An outcome code, as the catalog's (`DISPOSITION_CODE_RE` in `campaign-config.ts`). */
-const CODE_RE = /^[a-z0-9_]{1,50}$/;
 /** A template's or automation's variable name: `1`, `first_name`. */
 const VARIABLE_NAME_RE = new RegExp(`^[A-Za-z0-9_]{1,${L.variable_name_chars}}$`);
 /** A MagickVoice id. */
@@ -44,38 +46,47 @@ const TEMPLATE_NAME_RE = new RegExp(`^[a-z0-9_]{1,${L.template_name_chars}}$`);
 /** A WhatsApp language code: `en`, `en_US`, `hi`, `pt_BR`. */
 const LANGUAGE_RE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
 
+/** `a, b or c`. */
+const orList = (list: readonly string[]): string =>
+  list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} or ${list[list.length - 1]}`;
+
+/** One of `list`; anything else is refused with `message` (by default, the list). */
+const oneOf = <T extends readonly [string, ...string[]]>(list: T, message = `must be one of: ${list.join(', ')}`) =>
+  z.enum(list, { errorMap: () => ({ message }) });
+
+/** A discriminated union on `key` whose unknown discriminator is refused with the list of `kinds`. */
+const unionOf = <K extends string, O extends [z.ZodDiscriminatedUnionOption<K>, ...z.ZodDiscriminatedUnionOption<K>[]]>(
+  key: K,
+  kinds: readonly string[],
+  options: O,
+) => z.discriminatedUnion(key, options, {
+  errorMap: (issue, ctx) => issue.code === 'invalid_union_discriminator' ? { message: `must be ${orList(kinds)}` } : { message: ctx.defaultError },
+});
+
 const text = z.string().min(1, 'must not be empty').max(L.text_chars, `must be at most ${L.text_chars} characters`);
 const externalId = z.string().regex(EXTERNAL_ID_RE, `must be an id of the linked integration: letters, digits, _ and -, at most ${L.external_id_chars}`);
 
-const callTypes = z.array(z.enum(AGENCY_AUTOMATION_CALL_TYPES, {
-  errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_CALL_TYPES.join(', ')} (only campaign calls for now)` }),
-})).min(1, 'must name at least one call type');
+const callTypes = z.array(oneOf(AGENCY_AUTOMATION_CALL_TYPES, `must be one of: ${AGENCY_AUTOMATION_CALL_TYPES.join(', ')} (only campaign calls for now)`)).min(1, 'must name at least one call type');
 
 const unique = <T>(list: readonly T[]): boolean => new Set(list).size === list.length;
 
-const triggerSchema = z.discriminatedUnion('kind', [
+const triggerSchema = unionOf('kind', AGENCY_AUTOMATION_TRIGGER_KINDS, [
   z.object({
     kind: z.literal('call.dispositioned'),
-    codes: z.array(z.string().regex(CODE_RE, 'must be an outcome code'))
+    codes: z.array(z.string().regex(DISPOSITION_CODE_RE, 'must be an outcome code'))
       .min(1, 'must name at least one outcome code')
       .max(L.codes_per_trigger, `at most ${L.codes_per_trigger} codes`)
       .refine(unique, 'each code once'),
   }).strict(),
   z.object({
     kind: z.literal('call.unanswered'),
-    outcomes: z.array(z.enum(AGENCY_AUTO_DISPOSITION_OUTCOMES, {
-      errorMap: () => ({ message: `must be an unanswered outcome: ${AGENCY_AUTO_DISPOSITION_OUTCOMES.join(', ')}` }),
-    })).min(1, 'must name at least one outcome').refine(unique, 'each outcome once'),
+    outcomes: z.array(oneOf(AGENCY_AUTO_DISPOSITION_OUTCOMES, `must be an unanswered outcome: ${AGENCY_AUTO_DISPOSITION_OUTCOMES.join(', ')}`)).min(1, 'must name at least one outcome').refine(unique, 'each outcome once'),
   }).strict(),
   // The campaign triggers (`AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS`; a unit test holds the two equal).
   z.object({ kind: z.literal('campaign.paused') }).strict(),
   z.object({ kind: z.literal('campaign.stopped') }).strict(),
   z.object({ kind: z.literal('campaign.completed') }).strict(),
-], {
-  errorMap: (issue, ctx) => issue.code === 'invalid_union_discriminator'
-    ? { message: 'must be call.dispositioned, call.unanswered, campaign.paused, campaign.stopped or campaign.completed' }
-    : { message: ctx.defaultError },
-});
+]);
 
 const scalar = z.union([z.string().max(L.text_chars, `must be at most ${L.text_chars} characters`), z.number().finite()]);
 
@@ -90,13 +101,9 @@ const isWhole = (v: unknown): boolean => typeof v === 'number' && Number.isInteg
  * number, or text that reads as one) or `eq` / `neq` (one text or number).
  */
 const conditionSchema = z.object({
-  fact: z.enum(AGENCY_AUTOMATION_CONDITION_FACTS, {
-    errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_CONDITION_FACTS.join(', ')}` }),
-  }),
+  fact: oneOf(AGENCY_AUTOMATION_CONDITION_FACTS),
   field: text.optional(),
-  op: z.enum(AGENCY_AUTOMATION_CONDITION_OPS, {
-    errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_CONDITION_OPS.join(', ')}` }),
-  }),
+  op: oneOf(AGENCY_AUTOMATION_CONDITION_OPS),
   value: z.union([scalar, z.array(scalar).min(1, 'must list at least one value').max(L.values_per_in, `at most ${L.values_per_in} values`)]).optional(),
 }).strict().superRefine((c, ctx) => {
   const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
@@ -120,14 +127,14 @@ const conditionSchema = z.object({
   if (message) issue('value', message);
 });
 
-const sourceSchema = z.discriminatedUnion('source', [
+const sourceSchema = unionOf('source', AGENCY_AUTOMATION_VARIABLE_SOURCES, [
   z.object({ source: z.literal('contact_field'), field: text }).strict(),
   z.object({
     source: z.literal('fact'),
-    fact: z.enum(AGENCY_AUTOMATION_FACTS, { errorMap: () => ({ message: `must be one of: ${AGENCY_AUTOMATION_FACTS.join(', ')}` }) }),
+    fact: oneOf(AGENCY_AUTOMATION_FACTS),
   }).strict(),
   z.object({ source: z.literal('literal'), value: text }).strict(),
-], { errorMap: (issue, ctx) => issue.code === 'invalid_union_discriminator' ? { message: 'must be contact_field, fact or literal' } : { message: ctx.defaultError } });
+]);
 
 const variablesSchema = z.record(z.string(), sourceSchema).superRefine((map, ctx) => {
   const names = Object.keys(map);
@@ -141,7 +148,7 @@ const variablesSchema = z.record(z.string(), sourceSchema).superRefine((map, ctx
   }
 });
 
-const actionSchema = z.discriminatedUnion('kind', [
+const actionSchema = unionOf('kind', AGENCY_AUTOMATION_ACTION_KINDS, [
   z.object({
     kind: z.literal('whatsapp_template'),
     connection_id: externalId,
@@ -154,7 +161,7 @@ const actionSchema = z.discriminatedUnion('kind', [
     automation_id: externalId,
     variables: variablesSchema,
   }).strict(),
-], { errorMap: (issue, ctx) => issue.code === 'invalid_union_discriminator' ? { message: 'must be whatsapp_template or run_automation' } : { message: ctx.defaultError } });
+]);
 
 const ruleSchema = z.object({
   id: z.string().regex(AUTOMATION_RULE_ID_RE, `must be an id: lowercase letters, digits, _ and -, at most ${L.rule_id_chars}`),

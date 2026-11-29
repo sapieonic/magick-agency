@@ -1,4 +1,5 @@
 import { isUsableTimezone } from './calling-hours.js';
+import { DISPOSITION_CODE_RE } from './disposition-code.js';
 import {
   AGENCY_AGENT_RETRY_COOLDOWN_MINUTES_MAX,
   AGENCY_AUTO_DISPOSITION_OUTCOMES,
@@ -231,12 +232,6 @@ export interface CampaignConfigOptions {
    */
   allowPromise?: boolean;
 }
-
-/**
- * A disposition code: lowercase letters, digits and underscores, at most 50
- * (`agency_call_attempts.disposition_code` and `auto_disposition_code` are `VARCHAR(50)`).
- */
-const DISPOSITION_CODE_RE = /^[a-z0-9_]{1,50}$/;
 
 /** What the effective config is, before this body is applied. */
 export interface CampaignConfigBase {
