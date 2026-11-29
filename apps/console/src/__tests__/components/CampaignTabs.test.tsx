@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   getInsightsAllocation: vi.fn(),
   getCampaignAutomationRuns: vi.fn(),
   automationsFlag: false,
+  flagStatus: 'ready' as 'loading' | 'ready' | 'error',
 }));
 vi.mock('../../contexts/TenantContext', () => ({
   useTenant: () => ({ tenantId: 'tenant-1', accountId: 'account-1', role: 'tenant_owner' }),
@@ -29,7 +30,7 @@ vi.mock('../../api/agencyCampaigns', () => ({ getAgencyCampaignStats: mocks.getA
 vi.mock('../../api/agencyInsights', () => ({ getInsightsAllocation: mocks.getInsightsAllocation }));
 vi.mock('../../api/automationRuns', () => ({ getCampaignAutomationRuns: mocks.getCampaignAutomationRuns }));
 vi.mock('../../contexts/FeatureFlagsContext', () => ({
-  useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.automationsFlag && flag === 'agency_automations_enabled' }),
+  useFeatureFlags: () => ({ status: mocks.flagStatus, isEnabled: (flag: string) => mocks.automationsFlag && flag === 'agency_automations_enabled' }),
 }));
 
 const agent = (session_id: string, state: string) => ({ session_id, agent_user_id: session_id, state });
@@ -42,6 +43,7 @@ beforeEach(() => {
   mocks.getInsightsAllocation.mockResolvedValue({ totals: { callbacks_overdue: 14 } });
   mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [], next_cursor: null, limit: 1 });
   mocks.automationsFlag = false;
+  mocks.flagStatus = 'ready';
 });
 afterEach(() => {
   cleanup();
@@ -229,6 +231,21 @@ describe('the Automations tab', () => {
     await waitFor(() => expect(mocks.getCampaignAutomationRuns).toHaveBeenCalledTimes(1));
     expect(mocks.getCampaignAutomationRuns).toHaveBeenCalledWith('camp-1', { limit: 1 }, 'tenant-1', 'account-1');
     expect(screen.queryByTestId('campaign-tab-automations')).toBeNull();
+  });
+
+  it('while the flags are still loading: nothing read, nothing shown', async () => {
+    mocks.flagStatus = 'loading';
+    show();
+    await screen.findByTestId('campaign-tab-group-data');
+    expect(mocks.getCampaignAutomationRuns).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('campaign-tab-automations')).toBeNull();
+  });
+
+  it('when the flags failed to load: read as off, so runs already sent stay in reach', async () => {
+    mocks.flagStatus = 'error';
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [{ id: 'r-1' }], next_cursor: null, limit: 1 });
+    show();
+    expect(await screen.findByTestId('campaign-tab-automations')).toBeTruthy();
   });
 
   it('with the flag off on a campaign that has runs: shown, so what was sent stays in reach', async () => {

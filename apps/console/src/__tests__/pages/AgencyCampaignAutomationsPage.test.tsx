@@ -20,7 +20,7 @@ vi.mock('../../contexts/TenantContext', () => ({
   useTenant: () => ({ tenantId: 't-1', accountId: 'a-1', role: 'account_admin' }),
 }));
 vi.mock('../../contexts/FeatureFlagsContext', () => ({
-  useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flagOn && flag === 'agency_automations_enabled' }),
+  useFeatureFlags: () => ({ status: 'ready', isEnabled: (flag: string) => mocks.flagOn && flag === 'agency_automations_enabled' }),
 }));
 vi.mock('../../hooks/useCampaignCrumbs', () => ({ useCampaignCrumbs: vi.fn() }));
 vi.mock('../../api/automationRuns', () => ({ getCampaignAutomationRuns: mocks.getCampaignAutomationRuns }));
