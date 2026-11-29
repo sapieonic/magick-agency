@@ -72,9 +72,6 @@ import { CustomersStep } from './setup/CustomersStep';
 import { PurposeButtonsStep } from './setup/PurposeButtonsStep';
 import {
   AutomationEditorContext,
-  automationEditorShown,
-  automationRulesListed,
-  loadedAutomationTemplates,
   useAutomationEditor,
 } from '../../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from './setup/AgentsTimingStep';
@@ -370,13 +367,11 @@ export default function CampaignBuilderPage() {
     account linked. Only then are the rules checked and sent, on the create and on Save (MV93).
   */
   const automationGate = useAutomationEditor();
-  const rulesShown = automationEditorShown(automationGate);
+  const ruleChecks = automationGate.checks;
   /** The rules listed (the flag on, linked or not): what a save and the create send (MV93). */
-  const rulesListed = automationRulesListed(automationGate);
-  const ruleTemplates = loadedAutomationTemplates(automationGate);
+  const rulesListed = automationGate.listed;
   const template = useBuilderTemplate({
-    automationRules: rulesShown,
-    automationTemplates: ruleTemplates,
+    checks: ruleChecks,
     sendAutomationRules: rulesListed,
     campaignId,
     config,
@@ -529,7 +524,7 @@ export default function CampaignBuilderPage() {
     Every finding that holds the save, keyed by body path: the config's own (`validateConfig`),
     the daily target's, and each break limit's. Each is shown live on its field by its step.
   */
-  const configErrors = useMemo(() => validateConfig(config, { automationRules: rulesShown, automationTemplates: ruleTemplates }), [config, rulesShown, ruleTemplates]);
+  const configErrors = useMemo(() => validateConfig(config, ruleChecks), [config, ruleChecks]);
   // The roster's columns the import keeps (not the phone, not the ignored), once a file is read:
   // what a `contact.*` value is picked from, as Settings offers the imports' `context_columns`.
   const rosterHeaders = rosterIngest.analysis?.headers ?? null;
@@ -723,7 +718,7 @@ export default function CampaignBuilderPage() {
   }, [
     findings, config, recording, recordingEnabled, analyticsEnabled, assignmentEnabled, ensureCampaign, tenantId, accountId,
     goTo, setError, name, callerIds, carrier, chosenCarrier, goToFinding, agentScreen, savedAgentScreen, breakReasons,
-    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, rulesShown, rulesListed,
+    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, ruleChecks, rulesListed,
   ]);
 
   /**

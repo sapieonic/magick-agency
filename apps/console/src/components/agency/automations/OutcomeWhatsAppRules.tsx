@@ -13,7 +13,7 @@ import {
   type RuleTarget,
 } from '../../../utils/integrations/automationRuleForm';
 import { automationRuleWords } from '../../../utils/integrations/automationRuleWords';
-import { useAutomationEditorContext, type AutomationGate } from './AutomationEditorContext';
+import { automationRulesListed, useAutomationEditorContext, type AutomationGate } from './AutomationEditorContext';
 import { WhatsAppRuleEditor } from './WhatsAppRuleEditor';
 import styles from './AutomationRules.module.css';
 
@@ -60,7 +60,7 @@ export function OutcomeWhatsAppRules({
     addRef.current?.focus();
   }, [focusAdd]);
 
-  if (!ctx || ctx.gate.state === 'off' || ctx.gate.state === 'checking') return null;
+  if (!ctx || !automationRulesListed(ctx)) return null;
   const mine = rulesFor(rules, target);
   const name = `WhatsApp after ${what}`;
 
@@ -159,7 +159,7 @@ export function OtherAutomationRules({ rules, dispositions, onRulesChange, live,
   dispositions: readonly AgencyDispositionEntry[];
 }) {
   const ctx = useAutomationEditorContext();
-  if (!ctx || ctx.gate.state === 'off' || ctx.gate.state === 'checking') return null;
+  if (!ctx || !automationRulesListed(ctx)) return null;
   const others = otherRules(rules, dispositions);
   if (others.length === 0) return null;
   const messages = { ...live, ...server };

@@ -102,9 +102,6 @@ import { NameNumberStep } from '../campaigns/agency/setup/NameNumberStep';
 import { PurposeButtonsStep } from '../campaigns/agency/setup/PurposeButtonsStep';
 import {
   AutomationEditorContext,
-  automationEditorShown,
-  automationRulesListed,
-  loadedAutomationTemplates,
   useAutomationEditor,
 } from '../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from '../campaigns/agency/setup/AgentsTimingStep';
@@ -428,9 +425,8 @@ export function AgencyCampaignSettingsPage() {
     "Other automation rules" without a link stays removed.
   */
   const automationEditor = useAutomationEditor({ enabled: canEdit, columns: imported.ready ? imported.columns : null });
-  const rulesShown = automationEditorShown(automationEditor);
-  const rulesListed = automationRulesListed(automationEditor);
-  const ruleTemplates = loadedAutomationTemplates(automationEditor);
+  const ruleChecks = automationEditor.checks;
+  const rulesListed = automationEditor.listed;
 
   /*
     AS19: a campaign still on the old model opens its card with what its agents see today, which
@@ -533,7 +529,7 @@ export function AgencyCampaignSettingsPage() {
 
   const onSave = useCallback(async () => {
     if (!id || !config || !recording) return;
-    if (configBlockReason(config, { automationRules: rulesShown, automationTemplates: ruleTemplates }) !== null) {
+    if (configBlockReason(config, ruleChecks) !== null) {
       /*
         The Save control is already disabled while this is non-null, so reaching
         here means a keyboard or programmatic submit. The findings are already on
@@ -541,7 +537,7 @@ export function AgencyCampaignSettingsPage() {
         into `fieldErrors`, which holds the server's answer and wins over a live
         finding, so a copy would keep a field red after it was fixed.
       */
-      const errors = validateConfig(config, { automationRules: rulesShown, automationTemplates: ruleTemplates });
+      const errors = validateConfig(config, ruleChecks);
       trackAgencyCampaignConfigBlocked({
         source: 'settings',
         field_error_count: Object.keys(errors).length,
@@ -772,7 +768,7 @@ export function AgencyCampaignSettingsPage() {
     id, config, name, callerIds, carrier, recording, recordingEnabled, analyticsEnabled,
     tenantId, accountId, showToast, assignmentEnabled, campaign, saved, assignmentResetPending, seedForm, commitCampaign,
     breakReasons, station, factsContext, selectColumns, imported.latest, staffing, staffingChanged, staffingTicks, goToFinding,
-    rulesShown, rulesListed, ruleTemplates,
+    ruleChecks, rulesListed,
   ]);
 
   /** Put back what is saved: every field and tick, and no error left from the edits. */
@@ -904,7 +900,7 @@ export function AgencyCampaignSettingsPage() {
   if (loadError && !campaign) return <ErrorAlert message={loadError} onRetry={() => void load()} />;
   if (!campaign || !config || !recording || !station) return null;
 
-  const block = configBlockReason(config, { automationRules: rulesShown, automationTemplates: ruleTemplates });
+  const block = configBlockReason(config, ruleChecks);
   // A name or caller ID taken away is said on its field as soon as it happens, and holds Save,
   // as a calling-hours mistake does.
   const missing = canEdit ? missingBasics(name, callerIds) : {};
@@ -915,7 +911,7 @@ export function AgencyCampaignSettingsPage() {
   const saveBlock = block ?? (Object.keys(missing).length > 0 || breakLimitsInvalid || stationInvalid ? 'invalid_fields' : null);
   /** What holds Save now, by field: where "Show me" goes. */
   const holding = [
-    ...Object.keys(canEdit ? validateConfig(config, { automationRules: rulesShown, automationTemplates: ruleTemplates }) : {}),
+    ...Object.keys(canEdit ? validateConfig(config, ruleChecks) : {}),
     ...Object.keys(missing),
     ...Object.keys(stationLive),
     ...(breakLimitsInvalid ? ['break_reasons'] : []),

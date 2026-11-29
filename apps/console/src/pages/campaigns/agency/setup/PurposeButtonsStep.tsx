@@ -32,7 +32,7 @@ import { useConfigFieldErrors } from '../configFieldErrors';
 import { FieldError } from '../../../../components/common/FieldError';
 import {
   automationEditorShown,
-  loadedAutomationTemplates,
+  automationRulesListed,
   useAutomationEditorContext,
 } from '../../../../components/agency/automations/AutomationEditorContext';
 import { OtherAutomationRules, OutcomeWhatsAppRules } from '../../../../components/agency/automations/OutcomeWhatsAppRules';
@@ -164,7 +164,7 @@ export function PurposeButtonsStep({
   /** The editor is on screen: its rules are checked as typed, and the page sends them (MV93). */
   const editorOn = automations && automationEditorShown(automation);
   /** The flag is on (linked or not): the rules the editor does not edit are listed (MV86). */
-  const rulesListed = automations && automation !== null && automation.gate.state !== 'off' && automation.gate.state !== 'checking';
+  const rulesListed = automations && automationRulesListed(automation);
   const rules: AgencyAutomationRule[] = config.automationRules ?? [];
   /*
     The server's refusal names rules by index, as they were when it came: a rule edited or removed
@@ -177,8 +177,6 @@ export function PurposeButtonsStep({
     () => refusalForRulesNow(refusal, refusedRules.refusal === refusal ? refusedRules.rules : rules, rules),
     [refusal, refusedRules, rules],
   );
-  /** The templates read, once loaded: the rules' parts are checked against them. */
-  const ruleTemplates = loadedAutomationTemplates(automation);
   const autoCodeRows = useRef<ReadonlySet<number>>(new Set());
   const mappedRows = useRef<MappedRows>({});
   /** The button row each WhatsApp message follows, by rule id (MV90): a message follows its row, not a code. */
@@ -212,9 +210,9 @@ export function PurposeButtonsStep({
 
   // ── Findings ────────────────────────────────────────────────────────────────
   const live = useMemo(() => {
-    const all = validateConfig(config, { automationRules: editorOn, automationTemplates: ruleTemplates });
+    const all = validateConfig(config, editorOn && automation ? automation.checks : {});
     return Object.fromEntries(Object.entries(all).filter(([field]) => isStepField(field)));
-  }, [config, editorOn, ruleTemplates]);
+  }, [config, editorOn, automation]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
     () => new Set(Object.keys(live).filter((field) => !(field in fieldErrors))),

@@ -28,7 +28,10 @@ import { trackAgencyCampaignTemplateSaved } from '../../../analytics/events';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
 import type { NewTemplateStart } from './NewTemplateDialog';
 import { useTemplateEditorData } from './useTemplateEditorData';
-import type { AgencyIntegrationTemplate } from '../../../types/integrations';
+import type { ConfigCheckOptions } from '../../../utils/agency/config/configValidate';
+
+/** No rules checked: the editor not shown. */
+const NO_CHECKS: ConfigCheckOptions = {};
 
 /** The server's word on the name, when a `campaign_template_invalid` refusal is about it (N9). */
 function nameDetail(err: unknown): string | null {
@@ -63,13 +66,10 @@ export function useTemplateEditor({
   enabled,
   start,
   visible,
-  automations = false,
-  automationTemplates = null,
+  checks = NO_CHECKS,
 }: {
-  /** The rule editor is shown (the flag on and the account linked): the automations are checked as typed (CT24). */
-  automations?: boolean;
-  /** The templates the editor read, once loaded: the rules' parts are checked against them. */
-  automationTemplates?: readonly AgencyIntegrationTemplate[] | null;
+  /** What the form is checked with: the automations where the rule editor is shown, as typed (CT24). */
+  checks?: ConfigCheckOptions;
   scope: AgencyCampaignTemplateScope;
   id: string;
   enabled: boolean;
@@ -163,7 +163,7 @@ export function useTemplateEditor({
     || changedSections.size > 0
   );
 
-  const liveErrors = useMemo(() => (form ? templateFormErrors(form, setKeys, { automations, automationTemplates }) : {}), [form, setKeys, automations, automationTemplates]);
+  const liveErrors = useMemo(() => (form ? templateFormErrors(form, setKeys, checks) : {}), [form, setKeys, checks]);
   const invalidSections = useMemo(() => {
     const out = new Set<AgencyCampaignTemplateSectionKey>();
     for (const path of [...Object.keys(liveErrors), ...Object.keys(fieldErrors)]) {

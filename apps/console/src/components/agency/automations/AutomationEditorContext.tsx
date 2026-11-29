@@ -5,11 +5,11 @@ import { getIntegrationConnections, getIntegrationLink, getIntegrationTemplates,
 import type {
   AgencyIntegrationConnection,
   AgencyIntegrationLink,
-  AgencyIntegrationTemplate,
   AgencyIntegrationTemplatesResponse,
 } from '../../../types/integrations';
 import { AUTOMATIONS_FLAG } from '../../../utils/integrations/automationsFlag';
 import { hasPermission } from '../../../utils/permissions';
+import type { ConfigCheckOptions } from '../../../utils/agency/config/configValidate';
 
 /**
  * Whether the rule editor is shown, and what it reads (`docs/integrations.md` MV85, MV94).
@@ -54,6 +54,12 @@ export interface AutomationEditorValue {
    * template has no roster, and a column is typed).
    */
   columns: readonly string[] | null;
+  /** The editor is on screen (the flag on and a link): the rules are checked as typed (MV93). */
+  shown: boolean;
+  /** The rules are listed (the flag on, linked or not): a save sends them whole (MV93). */
+  listed: boolean;
+  /** What a page checks its form with: the rules where the editor is shown, against the templates read. */
+  checks: ConfigCheckOptions;
 }
 
 export const AutomationEditorContext = createContext<AutomationEditorValue | null>(null);
@@ -65,7 +71,7 @@ export function useAutomationEditorContext(): AutomationEditorValue | null {
 
 /** Whether the editor is on screen: what a page checks and sends the rules by (MV93). */
 export function automationEditorShown(value: AutomationEditorValue | null): boolean {
-  return value?.gate.state === 'ready';
+  return value?.shown ?? false;
 }
 
 /**
@@ -76,15 +82,12 @@ export function automationEditorShown(value: AutomationEditorValue | null): bool
  * the account is not linked stays removed. They are checked as typed only where the editor is shown.
  */
 export function automationRulesListed(value: AutomationEditorValue | null): boolean {
-  return value !== null && value.gate.state !== 'off' && value.gate.state !== 'checking';
+  return value?.listed ?? false;
 }
 
-/**
- * The templates the editor read, once the read is in (null before, or refused): what the rules'
- * parts are checked against as they are typed (`validateConfig`'s `automationTemplates`).
- */
-export function loadedAutomationTemplates(value: AutomationEditorValue | null): readonly AgencyIntegrationTemplate[] | null {
-  return value?.templates.status === 'ready' ? (value.templates.data?.templates ?? null) : null;
+/** {@link automationRulesListed} from the gate alone. */
+function listedBy(gate: AutomationGate): boolean {
+  return gate.state !== 'off' && gate.state !== 'checking';
 }
 
 /** What the integration's link answered. */
@@ -178,6 +181,11 @@ export function useAutomationEditor({
     readTemplates();
   }, [ready, readConnections, readTemplates]);
 
+  const templateList = templates.status === 'ready' ? (templates.data?.templates ?? null) : null;
+  const checks = useMemo<ConfigCheckOptions>(
+    () => ({ automationRules: ready, automationTemplates: templateList }),
+    [ready, templateList],
+  );
   return useMemo(
     () => ({
       gate,
@@ -185,7 +193,10 @@ export function useAutomationEditor({
       templates: { ...templates, retry: readTemplates },
       load,
       columns,
+      shown: ready,
+      listed: listedBy(gate),
+      checks,
     }),
-    [gate, connections, templates, readConnections, readTemplates, load, columns],
+    [gate, connections, templates, readConnections, readTemplates, load, columns, ready, checks],
   );
 }

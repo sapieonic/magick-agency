@@ -25,8 +25,6 @@ import { useTemplatesAccess } from '../../../components/agency/campaignTemplates
 import type { NewTemplateStart } from '../../../components/agency/campaignTemplates/NewTemplateDialog';
 import {
   AutomationEditorContext,
-  automationEditorShown,
-  loadedAutomationTemplates,
   useAutomationEditor,
 } from '../../../components/agency/automations/AutomationEditorContext';
 import styles from '../../../components/agency/campaignTemplates/CampaignTemplates.module.css';
@@ -59,7 +57,7 @@ export default function CampaignTemplateEditorPage({ scope }: { scope: AgencyCam
   const organisationVisible = useTemplateSectionKeys('organisation');
   // The automations section's rule editor (an account template's, MV34, CT24); a template has no roster.
   const automationEditor = useAutomationEditor({ enabled: allowed && scope === 'account' });
-  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible, automations: automationEditorShown(automationEditor), automationTemplates: loadedAutomationTemplates(automationEditor) });
+  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible, checks: automationEditor.checks });
   const { template } = editor.data;
   const { readOnly, ownScope } = editor;
   /** The cards shown: those of the template's own scope. */

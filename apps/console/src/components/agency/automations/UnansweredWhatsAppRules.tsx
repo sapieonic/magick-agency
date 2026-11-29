@@ -1,7 +1,7 @@
 import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import { AGENCY_AUTO_DISPOSITION_OUTCOMES } from '../../../types/agency-campaign';
 import { OUTCOME_LABELS } from '../../../utils/agencyCampaignConfigForm';
-import { useAutomationEditorContext } from './AutomationEditorContext';
+import { automationRulesListed, useAutomationEditorContext } from './AutomationEditorContext';
 import { GateLine, OutcomeWhatsAppRules } from './OutcomeWhatsAppRules';
 import { rulesFor } from '../../../utils/integrations/automationRuleForm';
 import styles from './AutomationRules.module.css';
@@ -21,7 +21,7 @@ export function UnansweredWhatsAppRules({ rules, onRulesChange, live, server, ga
   server: Readonly<Record<string, string>>;
 }) {
   const ctx = useAutomationEditorContext();
-  if (!ctx || ctx.gate.state === 'off' || ctx.gate.state === 'checking') return null;
+  if (!ctx || !automationRulesListed(ctx)) return null;
   const gate = ctx.gate;
   // Without a usable link, only the outcomes that already have a message are listed.
   const listed = AGENCY_AUTO_DISPOSITION_OUTCOMES.filter(

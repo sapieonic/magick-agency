@@ -38,7 +38,10 @@ import { unknownPlaceholdersIn } from '@magick-agency/domain/fact-fields';
 import { sameTemplateValue } from '@magick-agency/domain/campaign-templates';
 import { BUILT_IN_START, useStartFrom } from './useStartFrom';
 import { rulesTheCatalogCanFire } from '../../../utils/integrations/automationRuleForm';
-import type { AgencyIntegrationTemplate } from '../../../types/integrations';
+import type { ConfigCheckOptions } from '../../../utils/agency/config/configValidate';
+
+/** No rules checked: the editor not shown. */
+const NO_CHECKS: ConfigCheckOptions = {};
 import { useTemplatesAccess } from './useTemplatesAccess';
 
 /** What New campaign's own steps hold of a template's sections. */
@@ -73,19 +76,14 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
   /** The account's `agency.analytics`: whether the create may carry a profile. */
   analyticsEnabled: boolean;
   assignmentEnabled: boolean;
-  /**
-   * The rule editor is shown on Purpose & buttons (the flag on and the account linked, MV93): the
-   * rules are then checked as typed.
-   */
-  automationRules?: boolean;
+  /** What the form is checked with: the rules where the editor is shown, against its templates (MV93). */
+  checks?: ConfigCheckOptions;
   /**
    * The rules are listed on Purpose & buttons (the flag on, linked or not, MV93): the create then
    * carries them as the form holds them. Not listed, it leaves them out, and the server fills in
-   * the template's (leaving out any its outcomes cannot fire, MV35). Defaults to `automationRules`.
+   * the template's (leaving out any its outcomes cannot fire, MV35).
    */
   sendAutomationRules?: boolean;
-  /** The templates the editor read, once loaded: the rules' parts are checked against them. */
-  automationTemplates?: readonly AgencyIntegrationTemplate[] | null;
   /**
    * Put values on the form. `baseline` is set when they are what a template fills in, the
    * starting point rather than an edit (the page's unsaved-input baseline and its analytics);
@@ -109,10 +107,9 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
 export function useBuilderTemplate(input: BuilderTemplateInput) {
   const {
     campaignId, config, recording, callerIds, carrier, breakReasons, agentScreen, recordingEnabled, analyticsEnabled, assignmentEnabled,
-    automationRules = false,
+    checks = NO_CHECKS,
+    sendAutomationRules = false,
   } = input;
-  const sendAutomationRules = input.sendAutomationRules ?? automationRules;
-  const automationTemplates = input.automationTemplates ?? null;
   const inputRef = useRef(input);
   inputRef.current = input;
 
@@ -171,7 +168,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
   const scriptNow = builderForm?.station.script ?? null;
   const createFields = useMemo(() => {
     if (!startFrom || !builderFields) return {};
-    const fixing = Object.keys(validateConfig(config, { automationRules, automationTemplates })).length > 0
+    const fixing = Object.keys(validateConfig(config, checks)).length > 0
       || Object.keys(breakReasonsErrors(breakReasons)).length > 0
       || dailyTargetError(agentScreen.dailyTarget) !== null
       // Before the import saves a card the script takes the keys a script with no card takes.
@@ -188,7 +185,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
       phone_display: builderFields.phone_display,
       daily_target_calls: builderFields.daily_target_calls,
     };
-  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, automationRules, sendAutomationRules, automationTemplates]);
+  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, checks, sendAutomationRules]);
 
   /**
    * The numbers the last filling-in put on Basics (the template's, or none when it leaves them

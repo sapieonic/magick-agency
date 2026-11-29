@@ -129,8 +129,8 @@ describe('the form round trip', () => {
     expect(withSectionFrom(other, form, 'automations').config.automationRules).toEqual([rule]);
     expect(withSectionFrom(other, form, 'outcomes').config.automationRules).toEqual([]);
     expect(templateFormErrors(form, ['automations'])).toEqual({});
-    expect(templateFormErrors(form, ['outcomes'], { automations: true })).toEqual({});
-    expect(templateFormErrors(form, ['automations'], { automations: true })).toEqual({
+    expect(templateFormErrors(form, ['outcomes'], { automationRules: true })).toEqual({});
+    expect(templateFormErrors(form, ['automations'], { automationRules: true })).toEqual({
       'automation_rules[0].action.connection_id': 'Pick the WhatsApp number to send from.',
     });
   });
