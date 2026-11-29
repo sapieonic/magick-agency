@@ -240,6 +240,21 @@ describe('an outcome saved with a DNC mark (MV43)', () => {
     expect(await runs()).toEqual([]);
   });
 
+  it('flag on, a mark on a call whose outcome was saved before without a run: the outcome\'s run is written, skipped as listed', async () => {
+    await setFlag(false);
+    const c = await parked();
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+    expect(await runs()).toEqual([]);
+    await setFlag(true);
+    // A different outcome is refused on the mark (the call keeps will_pay); the mark itself stands.
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { disposition_code: 'not_interested' })).statusCode).toBe(200);
+    expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'will_pay' });
+    expect(await runs()).toEqual([expect.objectContaining({ status: 'skipped', reason: 'dnc_listed', attempt_id: c.attempt })]);
+    // A replay writes no second.
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+    expect(await runs()).toHaveLength(1);
+  });
+
   it('flag on, a mark with no outcome: no run (nothing was saved to fire on)', async () => {
     await setFlag(true);
     const c = await parked();

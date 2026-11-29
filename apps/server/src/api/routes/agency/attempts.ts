@@ -594,7 +594,6 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
     const automationGate = disposition && campaignHasRules(campaign)
       ? await readAutomationGate(attempt.tenant_id, attempt.account_id)
       : false;
-    let dispositionSaved = false;
     const client = await getPool().connect();
     let failure: Error | undefined;
     try {
@@ -657,7 +656,6 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
             'Attempt already carries a different disposition — the DNC suppression still stands',
           );
         } else {
-          dispositionSaved = true;
           // An outcome on the contact: an earlier promise to pay is followed up when this call
           // qualifies (PT7), in this transaction.
           await agencyContactRepository.notePromiseFollowUp(
@@ -715,7 +713,10 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
             ? { addedBy: body.agent_user_id }
             : {})),
       }, { client });
-      if (dispositionSaved) await enqueueOutcomeRuns(client, attempt.id, automationGate, 'dnc_mark');
+      // On every write that asked for an outcome, as the disposition route enqueues on every write:
+      // the attempt's outcome now, whether this request saved it or it was there already. The
+      // de-dup key (MV31) makes a replay write nothing.
+      if (disposition) await enqueueOutcomeRuns(client, attempt.id, automationGate, 'dnc_mark');
       await client.query('COMMIT');
     } catch (err) {
       failure = err instanceof Error ? err : new Error(String(err));
