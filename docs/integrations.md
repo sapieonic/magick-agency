@@ -52,8 +52,10 @@ Rulings MV1–MV40 are below, by section (MV1–MV19 the link, MV20–MV40 the r
   copied to another row, tenant or version fails to open. The carrier credential service is not
   used: the link has its own service (`agency/integrations/integration-link-service.ts`). Without a
   keyring (`TELEPHONY_CREDENTIAL_KEYS`) nothing can be connected (`503 integration_store_unavailable`).
-  The boot keyring check and its metric (`missingKeyIds`, `distinctKekIds`) count the live links'
-  master keys with the carrier secrets', so a key that leaves the keyring is reported at boot.
+  The boot keyring check and its metric (`missingKeyIds`) count the live links' master keys
+  (`AgencyIntegrationLinkRepository.distinctKekIds`) with the carrier secrets' (the telephony
+  credential repository's), combined by the voice bootstrap, so a key that leaves the keyring is
+  reported at boot.
 - **MV6. The key is never shown again.** It is never logged, audited or answered; responses, audit
   rows and the fake transport's record carry its prefix (`mvk_live_` and six hex characters) only.
   The adapter's errors never carry the request. The service opens the key only to check it and for

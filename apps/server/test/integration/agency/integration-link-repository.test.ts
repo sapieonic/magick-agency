@@ -179,6 +179,18 @@ describe('replaceKey', () => {
   });
 });
 
+describe('distinctKekIds', () => {
+  it('lists the master keys of the live links once each, every tenant\'s, and not a disconnected link\'s', async () => {
+    await repo.insert(insertInput({ sealed: { ...sealed(), kekId: 'env:v7' } }));
+    await repo.insert(insertInput({ accountId: otherAccount, sealed: { ...sealed(), kekId: 'env:v1' } }));
+    await repo.insert(insertInput({ tenantId: otherTenant, sealed: { ...sealed(), kekId: 'env:v7' } }));
+    const third = randomUUID();
+    await repo.insert(insertInput({ accountId: third, sealed: { ...sealed(), kekId: 'env:v9' } }));
+    await repo.disconnect({ ...scope, accountId: third, userId: admin });
+    expect(await repo.distinctKekIds()).toEqual(['env:v1', 'env:v7']);
+  });
+});
+
 describe('disconnect', () => {
   it('ends the link, erases its sealed key and frees the account for a new one', async () => {
     const row = await connected();

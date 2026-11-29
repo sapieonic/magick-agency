@@ -179,16 +179,13 @@ export class TelephonyCredentialRepository {
   }
 
   /**
-   * Every master key id a stored secret is wrapped under (the boot keyring check and its
-   * metric): the carrier credentials' secrets and the live MagickVoice links' sealed keys (0078,
-   * docs/integrations.md MV5), which the same keyring seals. A disconnected link holds no key.
+   * Every master key id a stored carrier secret is wrapped under (the boot keyring check and its
+   * metric). The MagickVoice links' keys, sealed by the same keyring, are their repository's
+   * (`AgencyIntegrationLinkRepository.distinctKekIds`); the voice bootstrap checks both.
    */
   async distinctKekIds(): Promise<string[]> {
     const result = await getPool().query<{ kek_id: string }>(
-      `SELECT kek_id FROM telephony_credential_secrets
-        UNION
-       SELECT key_kek_id FROM agency_integration_links WHERE status <> 'disconnected' AND key_kek_id IS NOT NULL
-        ORDER BY kek_id`,
+      `SELECT DISTINCT kek_id FROM telephony_credential_secrets ORDER BY kek_id`,
     );
     return result.rows.map((r) => r.kek_id);
   }

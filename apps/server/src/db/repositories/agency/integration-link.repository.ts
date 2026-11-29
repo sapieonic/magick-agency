@@ -234,6 +234,20 @@ export class AgencyIntegrationLinkRepository {
     return rows[0] ? { ok: true, row: rows[0] } : { ok: false, reason: 'changed' };
   }
 
+  /**
+   * Every master key id a live link's sealed key is wrapped under, once each (the boot keyring
+   * check, MV5, beside the carrier secrets'). Every tenant's: the keyring is the server's. A
+   * disconnected link holds no key (`ck_agency_integration_links_sealed`), so a key id is a live link's.
+   */
+  async distinctKekIds(client?: Db): Promise<string[]> {
+    const { rows } = await this.db(client).query<{ kek_id: string }>(
+      `SELECT DISTINCT key_kek_id AS kek_id FROM agency_integration_links
+        WHERE key_kek_id IS NOT NULL
+        ORDER BY kek_id`,
+    );
+    return rows.map((r) => r.kek_id);
+  }
+
   /** Ends the account's live link and erases its sealed key. Null when there is none. */
   async disconnect(scope: IntegrationLinkScope & { userId: string }, client?: Db): Promise<AgencyIntegrationLinkRecord | null> {
     const { rows } = await this.db(client).query<AgencyIntegrationLinkRecord>(

@@ -341,6 +341,8 @@ describe('resolve', () => {
     const other = new CredentialSealer(new EnvKeyringWrapper(`v2:${crypto.randomBytes(32).toString('base64')}`, 'v2'));
     const s2 = service({ sealer: other });
     expect(await s2.missingKeyIds()).toEqual(['env:v1']);
+    // Other secrets the keyring seals (the MagickVoice links'), once each: v2 opens, v9 does not.
+    expect(await s2.missingKeyIds(['env:v9', 'env:v2', 'env:v1'])).toEqual(['env:v1', 'env:v9']);
     await expect(s2.resolve(row.id, 'dial')).rejects.toThrow(/could not be opened/);
     await expect(s2.resolve(row.id, 'dial')).rejects.toMatchObject({ kind: 'unopenable' });
   });
