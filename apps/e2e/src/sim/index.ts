@@ -9,6 +9,8 @@
  *   /mailjet/v3.1/send                                                Mailjet mailbox
  *   /recordings/<path>                                                the recording host
  *   /openai/v1/chat/completions, /gemini/*                            AI endpoints
+ *   /mv/integrations/v1/*                                             MagickVoice's v1 API (`GET /me`), the
+ *                                                                     server's AGENCY_MAGICKVOICE_BASE_URL
  *   /_sim/*                                                           control
  *
  * VoiceLink runs on a port of its own (the server's own test mock); its base URL is in
@@ -19,6 +21,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import { FakeFirebaseAuth } from './firebase-auth.js';
 import { FakeS3 } from './s3.js';
 import { Mailbox, handleChatCompletion, handleGemini, recordingWav } from './vendors.js';
+import { INTEGRATIONS_API_PREFIX, IntegrationsApiSim, type SimRefusal } from './integrations.js';
 import { VoicelinkSim, type PersonaName, PERSONA_BY_SUFFIX, normaliseNumber } from './voicelink.js';
 
 export interface SimOptions {
@@ -36,6 +39,7 @@ export class Simulator {
   readonly firebase: FakeFirebaseAuth;
   readonly s3 = new FakeS3();
   readonly mail = new Mailbox();
+  readonly integrations = new IntegrationsApiSim();
   readonly voicelink: VoicelinkSim;
   private server: http.Server | null = null;
   private readonly sockets = new Set<Socket>();
@@ -80,6 +84,7 @@ export class Simulator {
     this.voicelink.reset();
     this.mail.reset();
     this.s3.reset();
+    this.integrations.reset();
     // Firebase accounts stay: a reset between specs must not sign every seeded user out.
   }
 
@@ -109,6 +114,10 @@ export class Simulator {
     }
     if (path.startsWith('/openai/') && path.endsWith('/chat/completions')) return handleChatCompletion(res);
     if (path.startsWith('/gemini/')) return handleGemini(method, url, this.origin, res);
+    if (path.startsWith(`${INTEGRATIONS_API_PREFIX}/`)) {
+      const auth = req.headers.authorization;
+      return this.integrations.handle(method, path.slice(INTEGRATIONS_API_PREFIX.length), auth, res);
+    }
 
     // ── control ──
     if (path === '/_sim/health') {
@@ -166,6 +175,25 @@ export class Simulator {
     }
     if (path === '/_sim/s3' && method === 'GET') {
       return json(200, { keys: this.s3.keys(url.searchParams.get('bucket') ?? 'e2e-bucket') });
+    }
+    if (path === '/_sim/integrations/keys' && method === 'POST') {
+      const b = bodyJson();
+      try {
+        this.integrations.register(String(b['apiKey']), {
+          ...(b['integration'] ? { integration: b['integration'] as { id: string; name: string } } : {}),
+          ...(b['account'] ? { account: b['account'] as { id: string; name: string } } : {}),
+          ...(b['tenant'] ? { tenant: b['tenant'] as { id: string; name: string } } : {}),
+          ...(Array.isArray(b['scopes']) ? { scopes: (b['scopes'] as unknown[]).map(String) } : {}),
+          ...(b['capabilities'] ? { capabilities: b['capabilities'] as Record<string, boolean> } : {}),
+          ...(b['refusal'] ? { refusal: String(b['refusal']) as SimRefusal } : {}),
+        });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return json(200, { ok: true });
+    }
+    if (path === '/_sim/integrations/requests' && method === 'GET') {
+      return json(200, { requests: this.integrations.requests });
     }
     if (path === '/_sim/carrier/requests' && method === 'GET') {
       return json(200, {
