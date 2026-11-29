@@ -57,6 +57,16 @@ describe('the backoff schedule (MV37)', () => {
     expect(retryDelayMs(1, -5, () => 0.5)).toBe(60_000);
     expect(retryDelayMs(6, 600, () => 0.5)).toBeNull();
   });
+
+  it('follows a maxTries other than six: a longer schedule waits the last delay, a shorter one ends sooner', () => {
+    const mid = () => 0.5;
+    expect([1, 2, 3, 4, 5, 6, 7].map((n) => retryDelayMs(n, null, mid, 8)))
+      .toEqual([60_000, 180_000, 420_000, 900_000, 1_800_000, 1_800_000, 1_800_000]);
+    expect(retryDelayMs(8, null, mid, 8)).toBeNull();
+    expect(retryDelayMs(2, null, mid, 3)).toBe(180_000);
+    expect(retryDelayMs(3, null, mid, 3)).toBeNull();
+    expect(retryDelayMs(1, null, mid, 1)).toBeNull();
+  });
 });
 
 describe('classifySendError: what is final (MV38)', () => {
@@ -87,6 +97,21 @@ describe('classifySendError: what is final (MV38)', () => {
     const final = new IntegrationTransportError({ code: 'internal_error', message: 'x', status: 502, retryable: false });
     expect(classifySendError(marked).retryable).toBe(true);
     expect(classifySendError(final).retryable).toBe(false);
+  });
+
+  it('agrees with the fetch adapter and the SDK: every code the SDK retries, the worker retries', () => {
+    // The SDK's table (`@magickvoice/sdk` errors.ts `ERROR_CODES`, contract §4: conflict retryable),
+    // as the fetch adapter raises each code: a code the SDK marks retryable is tried again here.
+    const sdk: Record<string, [number, boolean]> = {
+      invalid_request: [400, false], unauthenticated: [401, false], insufficient_credits: [402, false],
+      permission_denied: [403, false], capability_disabled: [403, false], not_found: [404, false],
+      conflict: [409, true], idempotency_key_reused: [409, false], validation_failed: [422, false],
+      rate_limited: [429, true], internal_error: [500, true], service_unavailable: [503, true],
+    };
+    for (const [code, [status, retryable]] of Object.entries(sdk)) {
+      const e = new IntegrationTransportError({ code: code as MagickVoiceErrorCode, message: 'x', status, retryable });
+      expect(classifySendError(e).retryable, code).toBe(retryable);
+    }
   });
 
   it('409 conflict (the same request still in flight there) tries again, whatever the flag; a reused key never does', () => {
@@ -128,12 +153,13 @@ function repo(runs: ClaimedActionRun[], written = true) {
 }
 
 function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Promise<{ externalId: string; status: 'accepted' }>, o: {
-  key?: string | null; enabled?: boolean;
+  key?: string | null; enabled?: boolean; maxTries?: number;
 } = {}) {
   const transport = { me: vi.fn(), send: vi.fn(send) };
   const resolveApiKey = vi.fn(async () => (o.key === undefined ? 'mv_key' : o.key));
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
-  const w = new ActionRunWorker({ transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 });
+  const w = new ActionRunWorker({ transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 },
+    o.maxTries === undefined ? {} : { maxTries: o.maxTries });
   return { w, transport, resolveApiKey, isEnabled };
 }
 
@@ -212,6 +238,21 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     expect(await w.tick()).toMatchObject({ failed: 1 });
     expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'integration_not_linked', expect.any(String));
     expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it('a worker given more tries than six keeps trying past the sixth (its maxTries, not the default)', async () => {
+    const r = repo([claimed({ tries: 6 })]);
+    const { w } = worker(r, async () => { throw err(503, 'service_unavailable'); }, { maxTries: 8 });
+    expect(await w.tick()).toMatchObject({ retried: 1, failed: 0 });
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 6, new Date(1_000_000 + 1_800_000), 'service_unavailable', 'service_unavailable!');
+
+    const last = repo([claimed({ tries: 8 })]);
+    const { w: w2 } = worker(last, async () => { throw err(503, 'service_unavailable'); }, { maxTries: 8 });
+    expect(await w2.tick()).toMatchObject({ retried: 0, failed: 1 });
+
+    const short = repo([claimed({ tries: 2 })]);
+    const { w: w3 } = worker(short, async () => { throw err(503, 'service_unavailable'); }, { maxTries: 2 });
+    expect(await w3.tick()).toMatchObject({ retried: 0, failed: 1 });
   });
 
   it('a 409 conflict is tried again after the backoff (MV38)', async () => {

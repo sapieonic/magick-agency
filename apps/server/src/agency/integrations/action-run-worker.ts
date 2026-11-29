@@ -10,11 +10,12 @@
  * ── One run ──────────────────────────────────────────────────────────────────
  *  1. A run claimed past {@link ACTION_RUN_MAX_TRIES} (its last send's worker died mid-send, the
  *     lease lapsed) is `failed` without a send.
- *  2. The tenant's automations off (`isEnabled`, the lead wires it to `agency_automations_enabled`)
- *     → `cancelled` (`automations_disabled`, MV39): switching them off is a stop, never a pause
- *     that sends a backlog of stale messages when it is switched on again.
- *  3. No key linked for the account (`resolveApiKey`, the lead wires it to the MagickVoice link's
- *     sealed key) → `failed` (`integration_not_linked`).
+ *  2. The tenant's automations off (`isEnabled`: the `agency_automations_enabled` flag for the
+ *     run's tenant and account, `defaultAutomationWorkerDeps` in `index.ts`) → `cancelled`
+ *     (`automations_disabled`, MV39): switching them off is a stop, never a pause that sends a
+ *     backlog of stale messages when it is switched on again.
+ *  3. No key linked for the account (`resolveApiKey`: the MagickVoice link's sealed key, opened)
+ *     → `failed` (`integration_not_linked`).
  *  4. The send, with the run's `idempotency_key` (`run_<id>`, the same on every try): accepted →
  *     `sent` with MagickVoice's id; a failure → classified (`classifySendError`): final, or the
  *     last try → `failed`; else back to `pending` after the backoff (`retryDelayMs`).
@@ -72,7 +73,7 @@ export interface ActionRunWorkerRepo {
   markCancelled(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
 }
 
-/** What the worker is given (MV36): the port, the key and the gate are the lead's to wire. */
+/** What the worker is given (MV36): the port, the key and the gate (`defaultAutomationWorkerDeps`, `index.ts`). */
 export interface ActionRunWorkerDeps {
   transport: IntegrationTransport;
   /** The account's MagickVoice API key, unsealed, or null when none is linked. */
@@ -242,7 +243,7 @@ export class ActionRunWorker {
       result = await this.sendWithin(apiKey, request);
     } catch (err) {
       const failure = classifySendError(err);
-      const delay = failure.retryable ? retryDelayMs(Math.min(run.tries, this.maxTries), failure.retryAfterSeconds, this.random) : null;
+      const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
       if (delay === null || run.tries >= this.maxTries) {
         trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class);
         return fenced(await this.repo.markFailed(run.id, run.tries, failure.reason, failure.detail), 'failed');
@@ -275,7 +276,7 @@ export class ActionRunWorker {
     const action = run.action_kind as ActionRunActionLabel;
     const detail = err instanceof Error ? err.message : String(err);
     try {
-      const delay = retryDelayMs(Math.min(run.tries, this.maxTries), null, this.random);
+      const delay = retryDelayMs(run.tries, null, this.random, this.maxTries);
       if (delay === null || run.tries >= this.maxTries) {
         trackActionRunFailed(action, 'internal');
         return (await this.repo.markFailed(run.id, run.tries, 'internal_error', detail)) ? 'failed' : 'fenced';
