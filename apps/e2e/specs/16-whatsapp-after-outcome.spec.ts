@@ -218,6 +218,7 @@ test('an agent\'s outcome sends the WhatsApp template, and the run log follows i
   const { id: _id, ...expected } = followUpRule(['interested']);
   void _id;
   expect(saved).toEqual([{ ...expected, id: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+  const dayOfCall = todayIn(ZONE);
   await station.fileOutcome('Interested', 'break');
 
   // MagickVoice received one send, with the values rendered in house style and the run's key.
@@ -241,7 +242,8 @@ test('an agent\'s outcome sends the WhatsApp template, and the run log follows i
     },
   });
   const calledAt = (send!.body as { template: { variables: Record<string, string> } }).template.variables['called_at']!;
-  expect(calledAt.startsWith(`${todayIn(ZONE)}, `)).toBe(true);
+  // The call's day in Kolkata: the day it ended, or the next when it ended just past midnight.
+  expect([dayOfCall, todayIn(ZONE)].some((day) => calledAt.startsWith(`${day}, `))).toBe(true);
   // The Idempotency-Key is the run's own `run_<id>`, so every try of it is one message.
   const runs = await runsOf(supervisorApi, campaignId);
   expect(runs).toHaveLength(1);
@@ -293,8 +295,13 @@ test('a message due outside the customer\'s calling hours waits for them to open
     { name: 'Deepa Nair', phone: phoneWithPersona('01'), city: 'Kochi' }, addRuleThroughApi(supervisorApi, ['interested']));
   // The calling days close while the agent wraps up: today and tomorrow (ISO 1 Mon … 7 Sun, in
   // the campaign's zone) are taken out, so the next opening is the day after tomorrow at 00:00.
+  const now = new Date();
   const isoToday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-    .indexOf(new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, weekday: 'short' }).format(new Date())) + 1;
+    .indexOf(new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, weekday: 'short' }).format(now)) + 1;
+  // The next opening: 00:00 in Kolkata (UTC+5:30, no daylight saving) the day after tomorrow.
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(now).split('-').map(Number) as [number, number, number];
+  const nextOpening = new Date(Date.UTC(y, m - 1, d + 2) - 330 * 60 * 1000);
   const closed = new Set([isoToday, (isoToday % 7) + 1]);
   await supervisorApi.req('PATCH', `/proxy/agency/campaigns/${campaignId}`, {
     calling_days: [1, 2, 3, 4, 5, 6, 7].filter((d) => !closed.has(d)),
@@ -305,10 +312,9 @@ test('a message due outside the customer\'s calling hours waits for them to open
   await expectRunInLog(sup, world, campaignId, 'Waiting', ['Deepa Nair', "Waiting for the customer's calling hours to open. It will be tried again at "]);
   const [run] = await runsOf(supervisorApi, campaignId);
   expect(run).toMatchObject({ status: 'pending', reason: 'outside_calling_hours', tries: 0 });
-  // Due at the next opening: 00:00 in Kolkata (18:30 UTC), more than a day away.
+  // Due at the next opening, exactly.
   const due = new Date(run!.next_attempt_at);
-  expect(due.getTime() - Date.now()).toBeGreaterThan(24 * 3600 * 1000);
-  expect(due.toISOString().slice(11, 16)).toBe('18:30');
+  expect(due.toISOString()).toBe(nextOpening.toISOString());
   // The line says that time, in house style on the viewer's clock, as the log's other times.
   const viewerZone = await sup.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   await expect(sup.getByTestId('automation-run-row').first())
