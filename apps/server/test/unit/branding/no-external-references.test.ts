@@ -39,6 +39,9 @@ const FORBIDDEN: Array<[label: string, pattern: RegExp, seen?: (line: string) =>
   ['a cross-service contract', /\bS2S\b|agency-s2s-contract|\b[Cc]ross-repo\b/],
   ['a multi-service framing', /\b(both|two) services\b|\beither service\b/i],
   ['the previous product split', /\bAI product\b|\bprimary (AI )?app(lication)?\b|\b(both|two) products\b/i],
+  // B17 amended: MagickVoice is named as the integration, its SDK and its public v1 API, never by
+  // its own documents or source paths (MV1). This repo's own sections are `docs/<file>.md §n`.
+  ['a document or path of the integration', /\bcontract(?:'s)? §\d|\bpackages\/node\/src\/|\bintegrations-v1\.yaml\b/],
 ];
 
 /** For each pattern, text it must catch and look-alikes it must leave alone. */
@@ -84,6 +87,10 @@ const SELF_TEST: Record<string, { hits: string[]; misses: string[] }> = {
   'a multi-service framing': {
     hits: ['both services accept', 'on either service', 'Two services stamping'],
     misses: ['both service hooks', 'the services directory', 'two servicers'],
+  },
+  'a document or path of the integration': {
+    hits: ['(contract §4)', "contract's §4 amendment", 'packages/node/src/errors.ts', 'spec/integrations-v1.yaml'],
+    misses: ['docs/integrations.md §4', '`errors.ts` §11', 'packages/contracts/src/errors.ts', 'the wire contract', 'apps/mobile/packages/agency_wire'],
   },
   'the previous product split': {
     hits: ['the AI product', 'the primary app', 'the primary application', 'primary AI application', 'both products', 'two products'],

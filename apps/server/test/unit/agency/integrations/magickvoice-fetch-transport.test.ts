@@ -27,7 +27,7 @@ const ME = {
   scopes: ['messaging.send', 'messaging.read'],
   account: { id: 'acc_1', name: 'Collections' },
   tenant: { id: 'ten_1', name: 'Acme' },
-  // Master's `/me` answers its whole governance catalogue, dotted keys (contract §4).
+  // MagickVoice's `/me` answers its whole catalogue of features, by dotted key (MV17).
   capabilities: {
     calls: true, 'calls.analytics': true, 'calls.recording': true, 'calls.dialer': false, 'calls.dialer.analytics': false,
     sip: false, messaging: true, 'messaging.whatsapp': true, 'messaging.telegram': true, 'messaging.email': true,
@@ -86,10 +86,10 @@ async function failure(promise: Promise<unknown>): Promise<IntegrationTransportE
 }
 
 /**
- * The SDK's code table, copied as data (not imported: Agency does not depend on the SDK in phase 1).
- * Source: `@magickvoice/sdk`, `packages/node/src/errors.ts`, `ERROR_CODES` (status and `retryable`
- * per code), with contract §4's amendment: `conflict` (409) is retryable. Phase 2 swaps the SDK in;
- * until then the adapter must answer exactly this for every code.
+ * Each v1 code's status and `retryable` as `@magickvoice/sdk` marks it, copied as data (not
+ * imported: Agency does not depend on the SDK in phase 1), with `conflict` (409) retryable
+ * (docs/integrations.md MV16, MV38). Phase 2 swaps the SDK in; until then the adapter must answer
+ * exactly this for every code.
  */
 const SDK_ERROR_CODES: Record<(typeof MAGICKVOICE_API_ERROR_CODES)[number], { status: number; retryable: boolean }> = {
   invalid_request: { status: 400, retryable: false },
@@ -199,7 +199,7 @@ describe('the MagickVoice fetch adapter: me()', () => {
     expect(seconds).toBeLessThanOrEqual(121);
   });
 
-  it('parses Retry-After exactly as the SDK\'s parseRetryAfter', () => {
+  it('parses Retry-After exactly by the SDK\'s rules (MV16)', () => {
     const now = Date.UTC(2026, 10, 29, 8, 0, 0);
     expect(parseRetryAfter('Sun, 29 Nov 2026 08:01:00 GMT', now)).toBe(60);
     expect(parseRetryAfter('Sunday, 29-Nov-26 08:00:30 GMT', now)).toBe(30);

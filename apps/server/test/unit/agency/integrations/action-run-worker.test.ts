@@ -122,8 +122,8 @@ describe('classifySendError: what is final (MV38)', () => {
   });
 
   it('agrees with the fetch adapter and the SDK: every code the SDK retries, the worker retries', () => {
-    // The SDK's table (`@magickvoice/sdk` errors.ts `ERROR_CODES`, contract §4: conflict retryable),
-    // as the fetch adapter raises each code: a code the SDK marks retryable is tried again here.
+    // Each code's status and retryable as `@magickvoice/sdk` marks it (MV16, MV38: `conflict`
+    // retryable), as the fetch adapter raises it: a code the SDK marks retryable is tried again here.
     const sdk: Record<string, [number, boolean]> = {
       invalid_request: [400, false], unauthenticated: [401, false], insufficient_credits: [402, false],
       permission_denied: [403, false], capability_disabled: [403, false], not_found: [404, false],

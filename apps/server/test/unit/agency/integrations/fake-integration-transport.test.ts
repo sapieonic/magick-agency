@@ -13,9 +13,9 @@ const OTHER = `mvk_live_${'cd'.repeat(20)}`;
 const SEND = { idempotencyKey: 'run_1', action: { kind: 'run_automation' as const, automationId: 'a_1', eventName: 'call.ended', variables: {} } };
 
 /**
- * The SDK's code table, copied as data: `@magickvoice/sdk`, `packages/node/src/errors.ts`,
- * `ERROR_CODES` (status and `retryable`), with contract §4's `conflict` retryable. The fake must
- * raise each code as the fetch adapter (and so the SDK) would.
+ * Each v1 code's status and `retryable` as `@magickvoice/sdk` marks it, copied as data, with
+ * `conflict` retryable (docs/integrations.md MV16, MV38). The fake must raise each code as the
+ * fetch adapter (and so the SDK) would.
  */
 const SDK_ERROR_CODES: Record<(typeof MAGICKVOICE_API_ERROR_CODES)[number], [number, boolean]> = {
   invalid_request: [400, false], unauthenticated: [401, false], insufficient_credits: [402, false],

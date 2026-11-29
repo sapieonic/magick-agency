@@ -33,8 +33,8 @@ export interface FakeTransportCall {
 }
 
 /**
- * The capabilities MagickVoice's `/me` answers: its whole governance catalogue, by dotted key
- * (contract §4), as a newly made tenant with integrations switched on has them.
+ * The capabilities MagickVoice's `/me` answers: its whole catalogue of features, by dotted key
+ * (`docs/integrations.md` MV17), as a newly made tenant with integrations switched on has them.
  */
 export const FAKE_CAPABILITIES: Readonly<Record<string, boolean>> = Object.freeze({
   calls: true,

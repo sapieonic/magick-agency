@@ -71,8 +71,7 @@ export type MagickVoiceErrorCode = MagickVoiceApiErrorCode | MagickVoiceClientEr
 /**
  * Each code's HTTP status and whether a later try may cure it: the one statement of both, read by
  * the fetch transport, the fake, the link's words and the automation worker's backoff
- * (docs/integrations.md MV16, MV38). The API codes are as `@magickvoice/sdk`'s `ERROR_CODES` marks
- * them, with `conflict` retryable (the same idempotent request is still in flight) and
+ * (docs/integrations.md MV16, MV38). The API codes are as `@magickvoice/sdk` marks them, with `conflict` retryable (the same idempotent request is still in flight) and
  * `idempotency_key_reused` final. The client's codes have no status: no answer (`connection_error`,
  * `timeout`) tries again; `unexpected_response` is not retryable by its code, because its answer
  * can carry any status: the fetch transport marks it by that status (429 and 5xx try again), and

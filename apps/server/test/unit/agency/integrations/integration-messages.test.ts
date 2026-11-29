@@ -52,7 +52,7 @@ describe('integration check messages', () => {
     expect(all).not.toMatch(/\b(canceled|dialed|authorized|recognized|behavior|color)\b/i);
   });
 
-  it('counts conflict as a passing failure, as the SDK retries it (contract §4)', () => {
+  it('counts conflict as a passing failure, as the SDK retries it (MV9, MV38)', () => {
     expect(isRetryableCheckCode('conflict')).toBe(true);
     expect(isRetryableCheckCode('idempotency_key_reused')).toBe(false);
     expect(isRetryableCheckCode('permission_denied')).toBe(false);

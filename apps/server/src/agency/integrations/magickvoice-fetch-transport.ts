@@ -7,17 +7,17 @@
  * as a bearer token, one try, no retries (the caller decides), aborted after `timeoutMs` (the
  * body read included), the body read as a stream and cut at {@link MAX_BODY_BYTES}. Every failure
  * is an `IntegrationTransportError` with a code from the port's closed list, raised as
- * `@magickvoice/sdk` raises it (its `errors.ts`, `retry.ts` and `client.ts`, matched rule by rule
- * and pinned by this file's unit test, MV16):
+ * `@magickvoice/sdk` raises it, rule by rule (`docs/integrations.md` MV16; pinned by this file's
+ * unit test):
  *
  *  - the key is cut out of an error body's raw text before it is parsed, so a server message or
  *    detail that echoes it never reaches an error's message (nor a run's `detail`);
  *  - a v1 error envelope is `{ error: { code, message, request_id?, details? } }` with `code` a
  *    non-empty string and `message` a string, whatever their length; a `request_id` that is not a
  *    string is ignored; anything else is not an envelope;
- *  - an envelope with a known code: that code, retryable for `conflict` (contract §4: the same
- *    idempotent request is still in flight), `rate_limited`, `internal_error` and
- *    `service_unavailable`;
+ *  - an envelope with a known code: that code, retryable for `conflict` (the same idempotent
+ *    request is still in flight, MV38), `rate_limited`, `internal_error` and
+ *    `service_unavailable` (`MAGICKVOICE_ERROR_TABLE`);
  *  - an envelope whose code is not on the list: `unexpected_response`, retryable iff the status
  *    is 429 or 5xx. (The SDK keeps the raw code on its `APIError` and classes it by status; the
  *    port's closed list has no room for a raw code, so the swap maps that case to
@@ -106,7 +106,7 @@ const ASCTIME = new RegExp(`^${DAY} ${MONTH} ( \\d|\\d{2}) ${TIME} (\\d{4})$`);
 const SECONDS = /^\d+(\.\d+)?$/;
 
 /**
- * `Retry-After` in seconds, by the SDK's rules (its `parseRetryAfter`): delta seconds, decimals
+ * `Retry-After` in seconds, by the SDK's rules (MV16): delta seconds, decimals
  * accepted, or a strict HTTP date (IMF-fixdate, or the obsolete RFC 850 and asctime forms), a date
  * in the past giving 0. Anything else (`-1`, `+5`, `3,4`, `foo 1`, `31 Feb`) is null.
  */
@@ -234,7 +234,7 @@ function errorFromResponse(status: number, text: string, headers: Headers, apiKe
     message: envelope.message,
     status,
     requestId,
-    // As the SDK's `ERROR_CODES` marks it (the contract's MAGICKVOICE_ERROR_TABLE).
+    // As the SDK marks the code (MV16): the contract's MAGICKVOICE_ERROR_TABLE.
     retryable: MAGICKVOICE_ERROR_TABLE[code].retryable,
     retryAfterSeconds,
   });
