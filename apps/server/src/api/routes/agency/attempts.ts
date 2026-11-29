@@ -22,7 +22,7 @@ import {
   overrideGrantOf,
 } from '../../../agency/contact-overrides.js';
 import { markDnc } from '../../../agency/dnc-mark.js';
-import { enqueueOutcomeRuns, readAutomationGate } from '../../../agency/integrations/outcome-hook.js';
+import { campaignHasRules, enqueueOutcomeRuns, readAutomationGate } from '../../../agency/integrations/outcome-hook.js';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { ownerModeOf } from '../../../agency/pacing/agent-queue.js';
 import type { AgencyRuntime } from '../../../agency/runtime.js';
@@ -193,8 +193,10 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
     // that fails is rolled back alone and the outcome commits. The flag is read first, outside the
     // transaction, and fails open (the worker checks it again before any send). A supervisor saving
     // on an agent's behalf comes through this same route (`onBehalf`), so it is the same hook. A
-    // same-code replay enqueues again and writes nothing (the de-dup key, MV31).
-    const automationGate = await readAutomationGate(attempt.tenant_id, attempt.account_id);
+    // same-code replay enqueues again and writes nothing (the de-dup key, MV31). A campaign with no
+    // rules skips it all: no flag read, and the plain path keeps its one statement on the pool.
+    const hasRules = campaignHasRules(campaign);
+    const automationGate = hasRules ? await readAutomationGate(attempt.tenant_id, attempt.account_id) : false;
     let updated: Awaited<ReturnType<typeof agencyAttemptRepository.recordDisposition>>;
     let dncMark: Awaited<ReturnType<typeof markDnc>> | null = null;
     if (dncPhone) {
@@ -225,9 +227,11 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
         // A failed transaction's connection is discarded, never handed back to the pool.
         client.release(failure);
       }
+    } else if (!automationGate) {
+      updated = await agencyAttemptRepository.recordDisposition(dispositionWrite);
     } else {
-      // One transaction for the outcome and its runs (MV42): before the hook this was the guarded
-      // UPDATE alone, on the pool; the statement is unchanged.
+      // One transaction for the outcome and its runs (MV42): without the hook this is the guarded
+      // UPDATE alone, on the pool (above); the statement is unchanged.
       updated = await withTransaction(async (client) => {
         const written = await agencyAttemptRepository.recordDisposition(dispositionWrite, { client });
         if (written) await enqueueOutcomeRuns(client, attempt.id, automationGate, 'disposition');
@@ -587,7 +591,9 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
     let noteDispositionFor: string | null = null;
     // The automation hook (MV43): only when an outcome is saved with the mark. Read before the
     // transaction, failing open; enqueued after the `dnc_entries` row, so the run is judged against it.
-    const automationGate = disposition ? await readAutomationGate(attempt.tenant_id, attempt.account_id) : false;
+    const automationGate = disposition && campaignHasRules(campaign)
+      ? await readAutomationGate(attempt.tenant_id, attempt.account_id)
+      : false;
     let dispositionSaved = false;
     const client = await getPool().connect();
     let failure: Error | undefined;

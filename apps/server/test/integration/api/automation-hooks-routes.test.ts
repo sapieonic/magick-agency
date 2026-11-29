@@ -48,6 +48,8 @@ import { resetAgencyRuntimeForTests } from '../../../src/bootstrap/agency.js';
 import { resetVoiceEngineForTests } from '../../../src/bootstrap/voice.js';
 import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { actionRunRepository } from '../../../src/db/repositories/agency.repository.js';
+import { dncRepository } from '../../../src/dnc/dnc.repository.js';
+import { FLAGS } from '../../../src/feature-flags/index.js';
 import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 
 const CATALOG = JSON.stringify([
@@ -94,10 +96,10 @@ async function setFlag(on: boolean) {
   await getFeatureFlagService().invalidate({ tenantId: tenant });
 }
 
-/** A campaign with the rule, a contact on {@link PHONE} and an ended, bridged attempt parked in the agent's wrap-up. */
-async function parked() {
+/** A campaign with the rule (or `rules`), a contact on {@link PHONE} and an ended, bridged attempt parked in the agent's wrap-up. */
+async function parked(o: { rules?: unknown[]; attempt?: Record<string, unknown> } = {}) {
   const campaign = (await insertAgencyCampaign({
-    status: 'running', disposition_catalog: CATALOG, automation_rules: JSON.stringify(RULES), tenant_id: tenant, account_id: account,
+    status: 'running', disposition_catalog: CATALOG, automation_rules: JSON.stringify(o.rules ?? RULES), tenant_id: tenant, account_id: account,
   })).id as string;
   const contact = (await insertAgencyContact(campaign, {
     tenant_id: tenant, account_id: account, phone_e164: PHONE, state: 'connected', attempt_count: 1, last_outcome: 'connected',
@@ -107,7 +109,7 @@ async function parked() {
   })).id as string;
   const attempt = (await insertAgencyAttempt(campaign, contact, {
     tenant_id: tenant, account_id: account, state: 'ended', outcome: 'connected', attempt_number: 1,
-    reserved_agent_id: session, bridged_at: new Date(Date.now() - 60_000), ended_at: new Date(),
+    reserved_agent_id: session, bridged_at: new Date(Date.now() - 60_000), ended_at: new Date(), ...o.attempt,
   })).id as string;
   return { campaign, contact, attempt };
 }
@@ -242,6 +244,71 @@ describe('an outcome saved with a DNC mark (MV43)', () => {
     await setFlag(true);
     const c = await parked();
     expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, {})).statusCode).toBe(200);
+    expect(await runs()).toEqual([]);
+  });
+});
+
+describe('the DNC read inside the outcome\'s transaction (MV50)', () => {
+  it('a real Postgres error on that read: the outcome is saved and the run written skipped dnc_unavailable', async () => {
+    await setFlag(true);
+    const c = await parked();
+    // The read fails in Postgres, on the save's own client: that aborts the transaction, as a
+    // statement timeout or a lost index would.
+    const spy = vi.spyOn(dncRepository, 'findSuppressed').mockImplementationOnce(async (_scope, _phones, opts) => {
+      await opts!.client!.query('SELECT 1 / 0');
+      return new Set();
+    });
+    try {
+      const res = await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' });
+      expect(res.statusCode, res.body).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'will_pay' });
+    expect(await runs()).toEqual([expect.objectContaining({ status: 'skipped', reason: 'dnc_unavailable', attempt_id: c.attempt })]);
+  });
+});
+
+describe('the runs commit only with the outcome (MV42)', () => {
+  // A deferred constraint trigger that fails the COMMIT of a transaction that updated a marked
+  // attempt: the outcome's transaction rolls back after the hook has run inside it.
+  async function failAtCommit() {
+    await getTestPool().query(`CREATE OR REPLACE FUNCTION test_fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'failed at commit (test)'; END $$`);
+    await getTestPool().query(`DROP TRIGGER IF EXISTS test_fail_at_commit ON agency_call_attempts`);
+    await getTestPool().query(`CREATE CONSTRAINT TRIGGER test_fail_at_commit AFTER UPDATE ON agency_call_attempts
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.notes = 'fail-at-commit') EXECUTE FUNCTION test_fail_at_commit()`);
+  }
+
+  it('an outcome whose transaction fails at COMMIT, after the hook, leaves no run', async () => {
+    await setFlag(true);
+    await failAtCommit();
+    try {
+      // A same-code replay of an outcome already committed, so an enqueue made OUTSIDE the
+      // transaction would see the outcome and write a run that outlives the rollback.
+      const c = await parked({ attempt: { disposition_code: 'will_pay', dispositioned_at: new Date(), notes: 'fail-at-commit' } });
+      const res = await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' });
+      expect(res.statusCode).toBe(500);
+      expect(await runs()).toEqual([]);
+    } finally {
+      await getTestPool().query(`DROP TRIGGER IF EXISTS test_fail_at_commit ON agency_call_attempts`);
+    }
+  });
+});
+
+describe('a campaign with no rules keeps its old path (MV42, MV43)', () => {
+  it('no flag read for the automations on the disposition or the DNC route', async () => {
+    await setFlag(true);
+    const spy = vi.spyOn(getFeatureFlagService(), 'isEnabled');
+    try {
+      const c = await parked({ rules: [] });
+      expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+      await getTestPool().query(`UPDATE agency_call_attempts SET disposition_code = NULL WHERE id = $1`, [c.attempt]);
+      expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { disposition_code: 'not_interested' })).statusCode).toBe(200);
+      expect(spy.mock.calls.filter(([flag]) => flag === FLAGS.agency_automations_enabled)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
     expect(await runs()).toEqual([]);
   });
 });

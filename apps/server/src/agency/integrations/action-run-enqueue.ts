@@ -201,6 +201,20 @@ export async function enqueueRunsForAttempt(
   }, opts.client, (runs) => screenAttemptRuns(runs, facts, opts.client));
 }
 
+/** `read` on `client` behind `SAVEPOINT name`: rolled back to it when it throws (and rethrown), released when not. */
+async function underSavepoint<T>(client: Queryable, name: string, read: () => Promise<T>): Promise<T> {
+  await client.query(`SAVEPOINT ${name}`);
+  try {
+    const out = await read();
+    await client.query(`RELEASE SAVEPOINT ${name}`);
+    return out;
+  } catch (err) {
+    await client.query(`ROLLBACK TO SAVEPOINT ${name}`);
+    await client.query(`RELEASE SAVEPOINT ${name}`);
+    throw err;
+  }
+}
+
 /**
  * The safety checks at the enqueue (MV49–MV55): each run that would be written `pending` is judged
  * as the worker will judge it before the send, in the order the rules fired, and rewritten in
@@ -210,8 +224,13 @@ export async function enqueueRunsForAttempt(
  */
 async function screenAttemptRuns(runs: ActionRunInsert[], facts: ActionRunAttemptFacts, client: Queryable | undefined): Promise<void> {
   const limits = actionRunSafetyLimits();
+  // On the save's transaction the read runs under its own savepoint (MV50): a Postgres error there
+  // aborts the transaction, so without one the registry's `unavailable` answer would be followed
+  // by an insert that fails 25P02, the hook's savepoint would drop the run, and the fail-closed
+  // `dnc_unavailable` row would never be written. Rolled back to it, the transaction goes on and
+  // the run is written `skipped`.
   const registry = client
-    ? new DncRegistry({ findSuppressed: (scope, phones) => dncRepository.findSuppressed(scope, phones, { client }) })
+    ? new DncRegistry({ findSuppressed: (scope, phones) => underSavepoint(client, 'automation_dnc', () => dncRepository.findSuppressed(scope, phones, { client })) })
     : new DncRegistry();
   let dnc: Promise<DncCheck> | null = null;
   const reads: ActionRunSafetyReads = {
@@ -223,7 +242,9 @@ async function screenAttemptRuns(runs: ActionRunInsert[], facts: ActionRunAttemp
   };
   const window = contactWindow(facts, facts.contact_timezone);
   const written = new Map<string, number>();
-  const now = new Date();
+  // The database's clock (MV52): the claim compares `next_attempt_at` with `now()` there, so a window
+  // judged by an app clock that runs behind would defer to an opening the claim already sees as past.
+  const now = facts.db_now instanceof Date ? facts.db_now : new Date();
   for (const run of runs) {
     if (run.status !== 'pending') continue;
     const payload = run.payload as { kind?: unknown; to?: unknown; templateName?: unknown };

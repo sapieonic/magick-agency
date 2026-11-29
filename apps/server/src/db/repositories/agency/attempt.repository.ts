@@ -1978,6 +1978,7 @@ export class AgencyAttemptRepository {
       `SELECT a.*,
               c.disposition_catalog AS campaign_disposition_catalog,
               c.retry_policy        AS campaign_retry_policy,
+              c.automation_rules    AS campaign_automation_rules,
               -- The contact's retry BUDGET, not the attempt's own
               -- attempt_number. The two are deliberately decoupled,
               -- and the policy is evaluated against the budget. This path does NOT

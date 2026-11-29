@@ -85,9 +85,10 @@ vi.mock('../../../src/db/repositories/agency.repository.js', async () => ({
   promiseDateText: (await import('../../../src/db/repositories/agency/projections.js')).promiseDateText,
 }));
 
-// The outcome and its automation runs share one transaction (docs/integrations.md MV42): the pool
-// hands out one client that answers every statement with no rows. The hook itself is a double
-// here; its guard tests run on real Postgres (`test/integration/agency/automation-hooks.test.ts`).
+// The automation hook (docs/integrations.md MV42) is a double: these campaigns have no rules, so the
+// route keeps its one statement. The pool hands out one client that answers every statement with no
+// rows, for the suppress path's transaction. The hook's guard tests run on real Postgres
+// (`test/integration/api/automation-hooks-routes.test.ts`).
 const { pool } = vi.hoisted(() => {
   const client = { query: vi.fn(async () => ({ rows: [], rowCount: 0 })), release: vi.fn() };
   return { pool: { connect: vi.fn(async () => client) } };
@@ -97,7 +98,11 @@ vi.mock('@magick-agency/db', async (importOriginal) => ({
   getPool: () => pool,
 }));
 const { hook } = vi.hoisted(() => ({
-  hook: { readAutomationGate: vi.fn(async () => true), enqueueOutcomeRuns: vi.fn(async () => null) },
+  hook: {
+    campaignHasRules: (c: { automation_rules?: unknown } | null) => Array.isArray(c?.automation_rules) && c.automation_rules.length > 0,
+    readAutomationGate: vi.fn(async () => true),
+    enqueueOutcomeRuns: vi.fn(async () => null),
+  },
 }));
 vi.mock('../../../src/agency/integrations/outcome-hook.js', () => hook);
 
@@ -234,7 +239,7 @@ describe('POST /attempts/:id/disposition — the happy path and the contract sha
     expect(repos.attempt.recordDisposition).toHaveBeenCalledWith(expect.objectContaining({
       attemptId: 'att-1', dispositionCode: 'sale', notes: 'Upgraded',
       callbackAt: null, actorUserId: 'u-agent', onBehalf: false,
-    }), { client: expect.anything() });
+    }));
   });
 
   it('leaves the contact `completed` and does not touch next_attempt_at', async () => {
@@ -298,7 +303,8 @@ describe('POST /attempts/:id/disposition — idempotency', () => {
       .toEqual(['agent_state', 'attempt_id', 'callback_requested_at', 'campaign_id', 'contact_id',
         'contact_state', 'disposition_code', 'next_attempt_at', 'promise_amount', 'promise_date']);
     expect(repos.attempt.recordDisposition).toHaveBeenCalledWith(
-      expect.objectContaining({ notes: 'corrected' }), { client: expect.anything() });
+      expect.objectContaining({ notes: 'corrected' }),
+    );
   });
 
   it('a DIFFERENT code is 409 already_dispositioned and writes nothing further', async () => {
@@ -437,7 +443,7 @@ describe('POST /attempts/:id/disposition — callback_at is honoured, not just c
       // audit needs both: what the agent said, and what we scheduled.
       expect(repos.attempt.recordDisposition).toHaveBeenCalledWith(expect.objectContaining({
         callbackAt: new Date(SATURDAY_10AM),
-      }), { client: expect.anything() });
+      }));
     });
 
     it('uses the CONTACT timezone, not the campaign default', async () => {
@@ -778,7 +784,7 @@ describe('POST /attempts/:id/disposition — refusals, and the order they come i
     expect(res.statusCode).toBe(200);
     expect(repos.attempt.recordDisposition).toHaveBeenCalledWith(expect.objectContaining({
       actorUserId: 'u-super', onBehalf: true,
-    }), { client: expect.anything() });
+    }));
     // And the reserved agent is untouched — the conversation stays attributed to
     // whoever had it, or the agent vanishes from their own numbers.
     expect(repos.attempt.recordDisposition.mock.calls[0]![0])

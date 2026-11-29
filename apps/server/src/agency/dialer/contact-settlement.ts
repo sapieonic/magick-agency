@@ -14,7 +14,7 @@ import { resolveAutoDisposition } from '../auto-disposition.js';
 import { isAutoDispositionOutcome } from '@magick-agency/domain/auto-disposition';
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
-import { enqueueOutcomeRuns, readAutomationGate } from '../integrations/outcome-hook.js';
+import { campaignHasRules, enqueueOutcomeRuns, readAutomationGate } from '../integrations/outcome-hook.js';
 import type { DialCommand } from '../dial-dispatcher.js';
 import {
   OUR_FAULT_RETIRED_STATE,
@@ -307,8 +307,7 @@ export async function settleContact(
  */
 async function stampAutoDispositionAndEnqueue(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<void> {
   const code = resolveAutoDisposition(cmd.campaign, outcome);
-  const rules = cmd.campaign.automation_rules;
-  if (Array.isArray(rules) && rules.length > 0 && isAutoDispositionOutcome(outcome)) {
+  if (campaignHasRules(cmd.campaign) && isAutoDispositionOutcome(outcome)) {
     const gate = await readAutomationGate(cmd.tenantId, cmd.accountId);
     if (gate) {
       try {

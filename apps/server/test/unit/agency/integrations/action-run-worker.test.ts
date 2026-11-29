@@ -239,6 +239,21 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     expect(transport.send).not.toHaveBeenCalled();
   });
 
+  it('the claim is asked to keep the pace, read per pass; with none it keeps none (MV54)', async () => {
+    const r = repo([]);
+    let pace = 7;
+    const w = new ActionRunWorker({
+      safety: CLEAR, transport: { me: vi.fn(), send: vi.fn() }, resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r, paceLimit: () => pace,
+    });
+    await w.tick();
+    pace = 3;
+    await w.tick();
+    expect(r.claimDue.mock.calls.map((c) => (c as unknown[])[2])).toEqual([{ paceLimit: 7 }, { paceLimit: 3 }]);
+    const bare = repo([]);
+    await worker(bare, async () => ({ externalId: 'x' })).w.tick();
+    expect((bare.claimDue.mock.calls[0] as unknown[])[2]).toEqual({ paceLimit: null });
+  });
+
   it('asked after the gate: automations off cancel without a check', async () => {
     const r = repo([claimed()]);
     const safety = answer({ kind: 'clear' });

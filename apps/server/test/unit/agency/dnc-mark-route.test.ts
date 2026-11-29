@@ -171,7 +171,11 @@ vi.mock('@magick-agency/db', async (importOriginal) => ({
 // The automation hook (docs/integrations.md MV43) is a double here; its guard tests run on real
 // Postgres (`test/integration/agency/automation-hooks.test.ts`).
 const { hook } = vi.hoisted(() => ({
-  hook: { readAutomationGate: vi.fn(async () => true), enqueueOutcomeRuns: vi.fn(async () => null) },
+  hook: {
+    campaignHasRules: (c: { automation_rules?: unknown } | null) => Array.isArray(c?.automation_rules) && c.automation_rules.length > 0,
+    readAutomationGate: vi.fn(async () => true),
+    enqueueOutcomeRuns: vi.fn(async () => null),
+  },
 }));
 vi.mock('../../../src/agency/integrations/outcome-hook.js', () => hook);
 

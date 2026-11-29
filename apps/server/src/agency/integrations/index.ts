@@ -16,6 +16,7 @@ import { IntegrationLinkService } from './integration-link-service.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
 import { automationsEnabled } from './gate.js';
 import { createActionRunSendSafety } from './action-run-send-safety.js';
+import { actionRunSafetyLimits } from './action-run-safety.js';
 
 let transport: IntegrationTransport | null = null;
 let sealer: CredentialSealer | null | undefined;
@@ -63,6 +64,7 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
     resolveApiKey: (tenantId, accountId) => getIntegrationLinkService().openKey({ tenantId, accountId }),
     isEnabled: automationsEnabled,
     safety: createActionRunSendSafety(),
+    paceLimit: () => actionRunSafetyLimits().sendsPerMinute,
   };
 }
 

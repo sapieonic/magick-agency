@@ -62,7 +62,8 @@ export function createActionRunSendSafety(opts: {
         phone: facts.contact_id === null ? null : (cap?.to ?? facts.phone_e164),
         cap,
         window: facts.contact_id === null ? null : contactWindow(facts, facts.contact_timezone),
-      }, reads, limits(), now);
+      // The database's clock, the claim's (MV52): an app clock behind it cannot keep a run deferring.
+      }, reads, limits(), facts.db_now instanceof Date ? facts.db_now : now);
     },
   };
 }

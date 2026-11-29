@@ -15,7 +15,7 @@ const {
 const { AgencyReaper } = await import('../../../src/agency/reaper.js');
 const { settleContact } = await import('../../../src/agency/dialer/contact-settlement.js');
 const { actionRunRepository, agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
-const { getFeatureFlagService } = await import('../../../src/feature-flags/index.js');
+const { getFeatureFlagService, FLAGS } = await import('../../../src/feature-flags/index.js');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 
 /**
@@ -63,20 +63,33 @@ async function runs() {
   return rows;
 }
 
+/**
+ * A deferred constraint trigger that fails the COMMIT of any transaction that updated an attempt
+ * whose notes are `fail-at-commit`: the outcome's transaction rolls back after its hook ran.
+ */
+async function failAtCommit() {
+  await q(`CREATE OR REPLACE FUNCTION test_fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'failed at commit (test)'; END $$`);
+  await q(`DROP TRIGGER IF EXISTS test_fail_at_commit ON agency_call_attempts`);
+  await q(`CREATE CONSTRAINT TRIGGER test_fail_at_commit AFTER UPDATE ON agency_call_attempts
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.notes = 'fail-at-commit') EXECUTE FUNCTION test_fail_at_commit()`);
+}
+const noFailAtCommit = () => q(`DROP TRIGGER IF EXISTS test_fail_at_commit ON agency_call_attempts`);
+
 async function attemptRow(id: string) {
   const { rows } = await q('SELECT disposition_code, auto_disposition_code FROM agency_call_attempts WHERE id = $1', [id]);
   return rows[0];
 }
 
 describe('the reaper\'s no_disposition close (MV44)', () => {
-  async function lapsed() {
+  async function lapsed(o: { rules?: unknown[]; notes?: string } = {}) {
     const campaign = await insertAgencyCampaign({
       status: 'running', disposition_catalog: JSON.stringify(CATALOG),
-      automation_rules: JSON.stringify([rule({ kind: 'call.dispositioned', codes: ['no_disposition'] })]),
+      automation_rules: JSON.stringify(o.rules ?? [rule({ kind: 'call.dispositioned', codes: ['no_disposition'] })]),
     });
     const contact = await insertAgencyContact(campaign.id as string, { state: 'connected', attempt_count: 1 });
     const attempt = await insertAgencyAttempt(campaign.id as string, contact.id as string, {
-      state: 'ended', outcome: 'connected', wrapup_seconds: 30, attempt_number: 1,
+      state: 'ended', outcome: 'connected', wrapup_seconds: 30, attempt_number: 1, ...(o.notes ? { notes: o.notes } : {}),
     });
     await q(`UPDATE agency_call_attempts SET bridged_at = now() - interval '305 seconds', ended_at = now() - interval '300 seconds' WHERE id = $1`, [attempt.id]);
     return { tenantId: campaign.tenant_id as string, attemptId: attempt.id as string };
@@ -115,6 +128,32 @@ describe('the reaper\'s no_disposition close (MV44)', () => {
     expect(await runs()).toEqual([]);
   });
 
+  it('a close whose transaction fails at COMMIT, after the hook, leaves neither the close nor a run', async () => {
+    const w = await lapsed({ notes: 'fail-at-commit' });
+    await setFlag(w.tenantId, true);
+    await failAtCommit();
+    try {
+      expect(await reaper().sweepLapsedWrapups()).toBe(0);
+    } finally {
+      await noFailAtCommit();
+    }
+    expect(await attemptRow(w.attemptId)).toMatchObject({ disposition_code: null });
+    expect(await runs()).toEqual([]);
+  });
+
+  it('a campaign with no rules: the close as before, no flag read for the automations', async () => {
+    const w = await lapsed({ rules: [] });
+    await setFlag(w.tenantId, true);
+    const spy = vi.spyOn(getFeatureFlagService(), 'isEnabled');
+    try {
+      expect(await reaper().sweepLapsedWrapups()).toBe(1);
+      expect(spy.mock.calls.filter(([flag]) => flag === FLAGS.agency_automations_enabled)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await attemptRow(w.attemptId)).toMatchObject({ disposition_code: 'no_disposition' });
+  });
+
   it('a flag read that throws enqueues anyway (fail open; the worker checks again before any send)', async () => {
     const w = await lapsed();
     const spy = vi.spyOn(getFeatureFlagService(), 'isEnabled').mockRejectedValueOnce(new Error('flags down'));
@@ -128,7 +167,7 @@ describe('the reaper\'s no_disposition close (MV44)', () => {
 });
 
 describe('the settle of an unanswered call (MV45)', () => {
-  async function ended(o: { redial?: boolean } = {}) {
+  async function ended(o: { redial?: boolean; notes?: string } = {}) {
     const campaign = await insertAgencyCampaign({
       status: 'running', disposition_catalog: JSON.stringify(CATALOG),
       outcome_dispositions: JSON.stringify({ no_answer: 'callback' }),
@@ -137,7 +176,7 @@ describe('the settle of an unanswered call (MV45)', () => {
     const contact = await insertAgencyContact(campaign.id as string, { state: 'in_flight', attempt_count: 0 });
     const session = await insertAgentSession(campaign.id as string);
     const attempt = await insertAgencyAttempt(campaign.id as string, contact.id as string, {
-      state: 'ended', outcome: 'no_answer', attempt_number: 1, reserved_agent_id: session.id,
+      state: 'ended', outcome: 'no_answer', attempt_number: 1, reserved_agent_id: session.id, ...(o.notes ? { notes: o.notes } : {}),
     });
     const cmd = await dialCommandFor({
       campaignId: campaign.id as string, contactId: contact.id as string, attemptId: attempt.id as string,
@@ -155,6 +194,18 @@ describe('the settle of an unanswered call (MV45)', () => {
       trigger: 'call.unanswered', status: 'pending', attempt_id: w.attemptId,
       payload: expect.objectContaining({ variables: { code: 'callback' } }),
     })]);
+  });
+
+  it('a stamp whose transaction fails at COMMIT, after the hook, leaves no run', async () => {
+    const w = await ended({ notes: 'fail-at-commit' });
+    await setFlag(w.tenantId, true);
+    await failAtCommit();
+    try {
+      await settleContact(w.cmd, 'no_answer', false, null);
+    } finally {
+      await noFailAtCommit();
+    }
+    expect(await runs()).toEqual([]);
   });
 
   it('flag off: the stamp, no run', async () => {

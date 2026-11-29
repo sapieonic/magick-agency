@@ -9,7 +9,7 @@ import type { AgencyCallAttemptRecord, AgencyManualCallRecord } from '../db/mode
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS, dialOutcomeUnknownNotBefore } from '../telephony/carrier-errors.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { AUTO_DISPOSITION_CODE } from './disposition.js';
-import { enqueueOutcomeRuns, readAutomationGate } from './integrations/outcome-hook.js';
+import { campaignHasRules, enqueueOutcomeRuns, readAutomationGate } from './integrations/outcome-hook.js';
 import { requiresDisposition } from './outcome-classifier.js';
 import { OUR_FAULT_RETIRED_STATE, ourFaultRedialBound, resolveRetryDecision } from './retry-policy.js';
 import {
@@ -526,7 +526,9 @@ export class AgencyReaper {
         nextAttemptAt: decision.nextAttemptAt ?? null,
         suppressedReason: decision.suppressedReason ?? null,
       };
-      const automationGate = owed ? await readAutomationGate(row.tenant_id, row.account_id) : false;
+      const automationGate = owed && campaignHasRules({ automation_rules: row.campaign_automation_rules })
+        ? await readAutomationGate(row.tenant_id, row.account_id)
+        : false;
       const landed = await (automationGate
         ? agencyAttemptRepository.closeLapsedWrapup(close, {
           onClosed: async (client) => { await enqueueOutcomeRuns(client, row.id, true, 'lapsed_wrapup'); },

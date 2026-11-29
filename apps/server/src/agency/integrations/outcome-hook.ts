@@ -30,6 +30,16 @@ import { automationsEnabled } from './gate.js';
 
 const log = createChildLogger({ component: 'agency-automation-hook' });
 
+/**
+ * Whether `campaign` has any automation rules (the row as the site read it). A site whose campaign
+ * has none skips the hook entirely: no flag read, no transaction or savepoint, its write the one
+ * statement it always was (MV42–MV45). A rule saved after the site read the row reaches the next
+ * call.
+ */
+export function campaignHasRules(campaign: { automation_rules?: unknown } | null | undefined): boolean {
+  return Array.isArray(campaign?.automation_rules) && campaign.automation_rules.length > 0;
+}
+
 /** The flag for the call's account, failing open (module note). Never throws. */
 export async function readAutomationGate(tenantId: string, accountId: string): Promise<boolean> {
   try {

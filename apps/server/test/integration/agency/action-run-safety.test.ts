@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
 
 vi.mock('@magick-agency/db', () => ({ getPool: () => getTestPool() }));
@@ -74,8 +75,10 @@ async function world(o: { rules?: AgencyAutomationRule[]; code?: string; campaig
   });
   const attempts: string[] = [];
   for (let i = 0; i < (o.calls ?? 1); i++) {
-    const contact = await insertAgencyContact(campaign.id as string, { phone_e164: o.phone ?? PHONE });
+    const owner = { tenant_id: campaign.tenant_id, account_id: campaign.account_id };
+    const contact = await insertAgencyContact(campaign.id as string, { phone_e164: o.phone ?? PHONE, ...owner });
     const attempt = await insertAgencyAttempt(campaign.id as string, contact.id as string, {
+      ...owner,
       state: 'ended', outcome: 'connected', disposition_code: o.code ?? 'will_pay', attempt_number: 1, talk_seconds: 40,
     });
     attempts.push(attempt.id as string);
@@ -104,6 +107,8 @@ function sender() {
     resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }),
     isEnabled: async () => true,
     safety: createActionRunSendSafety(),
+    // As production wires it (`defaultAutomationWorkerDeps`): the claim keeps the configured pace.
+    paceLimit: () => config.agency.automations.sendsPerMinute,
     random: () => 0.5,
   });
   return { worker, sent };
@@ -226,6 +231,24 @@ describe('quiet hours (MV52)', () => {
     expect(sent).toEqual([]);
   });
 
+  it('judged by the database\'s clock (the claim\'s), not an app clock running behind it', async () => {
+    const hour = new Date().getUTCHours();
+    const hh = (n: number) => `${String(n).padStart(2, '0')}:00:00`;
+    // Open for the hour we are in, by the database's clock; closed three hours ago.
+    const w = await world({ campaign: { calling_window_start: hh(hour), calling_window_end: hour === 23 ? '24:00:00' : hh(hour + 1) } });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() - 3 * 3_600_000);
+    try {
+      expect(await enqueueRunsForAttempt(w.attempts[0]!)).toEqual({ pending: 1, skipped: 0, duplicates: 0 });
+      const [run] = await runs();
+      expect(run).toMatchObject({ status: 'pending', reason: null });
+      const claimed = { id: run.id } as Parameters<ReturnType<typeof createActionRunSendSafety>['beforeSend']>[0];
+      expect(await createActionRunSendSafety().beforeSend(claimed, new Date())).toEqual({ kind: 'clear' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a window with no opening at all is a skip, at both stages', async () => {
     const w = await world({ campaign: { calling_days: [] } });
     expect((await enqueueRunsForAttempt(w.attempts[0]!)).skipped).toBe(1);
@@ -275,6 +298,22 @@ describe('the per-contact cap (MV53)', () => {
   });
 });
 
+describe('the per-contact cap and a send whose markSent was lost (MV53)', () => {
+  it('send: a run still sending ahead of it (MagickVoice may have it) blocks a second to the same number and template', async () => {
+    config.agency.automations.contactCap = 2;
+    const w = await world({ calls: 2 });
+    for (const a of w.attempts) await enqueueRunsForAttempt(a);
+    config.agency.automations.contactCap = 1;
+    // The first was claimed and sent, and its worker died before `markSent`: `sending`, inside its lease.
+    await q(`UPDATE agency_action_runs SET status = 'sending', claimed_at = now(), tries = 1, next_attempt_at = now() - interval '1 minute'
+              WHERE attempt_id = $1`, [w.attempts[0]]);
+    const { worker, sent } = sender();
+    expect(await worker.tick()).toMatchObject({ claimed: 1, skipped: 1, sent: 0 });
+    expect((await runs()).find((r) => r.attempt_id === w.attempts[1])).toMatchObject({ status: 'skipped', reason: 'contact_cap_reached' });
+    expect(sent).toEqual([]);
+  });
+});
+
 describe('the pace per linked account (MV54)', () => {
   it('send: past the sends per minute the rest wait, not counted as tries, never skipped', async () => {
     config.agency.automations.sendsPerMinute = 2;
@@ -288,6 +327,31 @@ describe('the pace per linked account (MV54)', () => {
     const { rows: [oldest] } = await q(`SELECT min(sent_at) AS at FROM agency_action_runs`);
     expect((waiting!.next_attempt_at as Date).getTime()).toBe((oldest.at as Date).getTime() + 60_000);
     expect(sent).toHaveLength(2);
+  });
+
+  it('claim: an account at its pace takes no slots, so another account\'s run due later is sent in the first pass', async () => {
+    config.agency.automations.sendsPerMinute = 2;
+    const automation = [rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })];
+    // A: two sends in the last minute (at its pace) and a backlog well past the batch, long overdue.
+    const a = await world({ calls: 32, rules: automation });
+    for (const id of a.attempts) await enqueueRunsForAttempt(id);
+    await q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '10 minutes'`);
+    await q(`UPDATE agency_action_runs SET status = 'sent', tries = 1, sent_at = now() - interval '10 seconds', finished_at = now() - interval '10 seconds'
+              WHERE id IN (SELECT id FROM agency_action_runs ORDER BY id LIMIT 2)`);
+    // B: another linked account, one run due a second ago (after every one of A's).
+    const b = await world({ rules: automation, campaign: { account_id: randomUUID() } });
+    await enqueueRunsForAttempt(b.attempts[0]!);
+    await q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '1 second' WHERE account_id = $1`, [b.accountId]);
+
+    const { worker, sent } = sender();
+    expect(await worker.tick()).toMatchObject({ claimed: 1, sent: 1, deferred: 0 });
+    expect(await actionRunRepository.findById((await runs()).find((r) => r.attempt_id === b.attempts[0])!.id)).toMatchObject({ status: 'sent' });
+    // A's backlog was not claimed, nor written back: no try, still due when it was.
+    const { rows: [backlog] } = await q(
+      `SELECT count(*)::int AS n, max(tries)::int AS tries FROM agency_action_runs WHERE account_id = $1 AND status = 'pending' AND next_attempt_at < now() - interval '9 minutes'`,
+      [a.accountId]);
+    expect(backlog).toEqual({ n: 30, tries: 0 });
+    expect(sent).toHaveLength(1);
   });
 
   it('enqueue: the pace is not checked (nothing is sent there)', async () => {

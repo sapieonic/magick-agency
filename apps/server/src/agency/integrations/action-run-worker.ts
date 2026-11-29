@@ -131,7 +131,8 @@ export const ACTION_RUN_STOP_WAIT_MS = 10_000;
 
 /** The statements the worker runs (the repository; a double in unit tests). */
 export interface ActionRunWorkerRepo {
-  claimDue(limit: number, leaseMs: number): Promise<ClaimedActionRun[]>;
+  /** `paceLimit`: the sends per account per minute; an account at it has none claimed (MV54). */
+  claimDue(limit: number, leaseMs: number, opts?: { paceLimit?: number | null }): Promise<ClaimedActionRun[]>;
   /** Renew the claim (`claimed_at = now()`), fenced; false when the run was claimed again. */
   renewLease(id: string, tries: number): Promise<boolean>;
   markSent(id: string, tries: number, externalId: string): Promise<boolean>;
@@ -153,6 +154,12 @@ export interface ActionRunWorkerDeps {
   isEnabled(tenantId: string, accountId: string): Promise<boolean>;
   /** The safety checks just before each send (MV49–MV55, `createActionRunSendSafety`). Required: no send skips them. */
   safety: ActionRunSendSafety;
+  /**
+   * The sends per linked account per minute the claim keeps to (MV54: an account at its pace has
+   * no runs claimed), read per pass. Absent: the claim keeps no pace and the check before each send
+   * is the only one.
+   */
+  paceLimit?: () => number;
   repo?: ActionRunWorkerRepo;
   /** `Math.random`'s, for the backoff's jitter. */
   random?: () => number;
@@ -240,7 +247,7 @@ export class ActionRunWorker {
     const summary: ActionRunPassSummary = { claimed: 0, sent: 0, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 };
     let runs: ClaimedActionRun[];
     try {
-      runs = await this.repo.claimDue(this.batch, this.leaseMs);
+      runs = await this.repo.claimDue(this.batch, this.leaseMs, { paceLimit: this.deps.paceLimit?.() ?? null });
     } catch (err) {
       log.warn({ err }, 'Automation worker could not claim runs; the next pass will retry');
       return summary;
