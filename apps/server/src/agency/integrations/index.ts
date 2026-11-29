@@ -77,6 +77,7 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
 export function getIntegrationCatalog(): IntegrationCatalog {
   if (!catalog) {
     catalog = new IntegrationCatalog({
+      linkRef: (scope) => getIntegrationLinkService().linkRef(scope),
       openKey: (scope) => getIntegrationLinkService().openKey(scope),
       transport: getIntegrationTransport,
     });

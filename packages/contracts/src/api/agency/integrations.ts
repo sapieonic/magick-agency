@@ -243,6 +243,8 @@ export interface AgencyIntegrationConnection {
 
 export interface AgencyIntegrationConnectionsResponse {
   connections: AgencyIntegrationConnection[];
+  /** True when the account has more than the server reads (10 pages of 20): the list is cut there. */
+  truncated: boolean;
 }
 
 /** One parameter a template needs, and the key a rule's variable map gives its value under. */
@@ -300,6 +302,8 @@ export interface AgencyAutomationVariableCatalogueEntry {
 
 export interface AgencyIntegrationTemplatesResponse {
   templates: AgencyIntegrationTemplate[];
+  /** True when the account has more than the server reads (10 pages of 20): the list is cut there. */
+  truncated: boolean;
   /** The server's own variable catalogue, so the editor maps parameters from one list. */
   variables: AgencyAutomationVariableCatalogueEntry[];
 }

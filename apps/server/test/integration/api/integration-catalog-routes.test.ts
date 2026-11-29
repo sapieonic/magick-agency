@@ -178,6 +178,7 @@ describe('the answers (MV78, MV79)', () => {
         { id: fakeConnection().id, name: 'Collections WhatsApp', channel: 'whatsapp', status: 'active', active: true, phone_number: '+919800000099' },
         { id: 'c_off', name: 'Old number', channel: 'whatsapp', status: 'inactive', active: false, phone_number: '+919800000099' },
       ],
+      truncated: false,
     });
     expect(reads()).toEqual([expect.objectContaining({ method: 'listConnections', keyPrefix: KEY_A.slice(0, 15), query: expect.objectContaining({ channel: 'whatsapp' }) })]);
   });
@@ -217,6 +218,17 @@ describe('the answers (MV78, MV79)', () => {
     await get(`${PATH}/templates`);
     await get(`${PATH}/templates?language=en`);
     expect(reads().map((c) => c.method)).toEqual(['listTemplates', 'listTemplates']);
+  });
+
+  it('the cache is the link\'s: after Disconnect and a connect to another MagickVoice account, the old account\'s templates are never served (MV80)', async () => {
+    expect((await get(`${PATH}/templates`)).json().templates.map((t: { id: string }) => t.id)).toContain('tpl_1');
+    const off = await loaded.app.inject({ method: 'DELETE', url: `/proxy/agency${PATH}`, headers: headersFor(admin(), floor) });
+    expect(off.statusCode).toBe(204);
+    expect((await get(`${PATH}/templates`)).statusCode).toBe(404);
+    expect((await connect(KEY_OTHER, admin(), floor)).statusCode).toBe(201);
+    const after = (await get(`${PATH}/templates`)).json();
+    expect(after.templates.map((t: { id: string }) => t.id)).toEqual(['tpl_other']);
+    expect(reads().map((c) => c.keyPrefix)).toEqual([KEY_A.slice(0, 15), KEY_OTHER.slice(0, 15)]);
   });
 });
 
