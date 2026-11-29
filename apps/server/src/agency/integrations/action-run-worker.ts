@@ -39,9 +39,31 @@ import {
 import type { ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { actionRunRepository } from '../../db/repositories/agency.repository.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs } from './action-run-backoff.js';
+import { withTimeoutOr } from '../../utils/with-timeout.js';
 import { IntegrationTransportError, type IntegrationSendRequest, type IntegrationSendResult, type IntegrationTransport } from './integration-transport.js';
 
 const log = createChildLogger({ component: 'agency-action-run-worker' });
+
+/** What a bounded send answers once its bound has passed (`withTimeoutOr`). */
+const TIMED_OUT: unique symbol = Symbol('timed out');
+
+type RunOutcome = 'sent' | 'retried' | 'failed' | 'cancelled';
+
+/** A write's outcome: `as` when it was written, `fenced` when the run was claimed again meanwhile. */
+const fenced = <T extends RunOutcome>(written: boolean, as: T): T | 'fenced' => (written ? as : 'fenced');
+
+/**
+ * `ask()` once per `key` in a pass, its promise shared by every run of that key. One that rejects
+ * is dropped, so the next run asks again rather than being answered from the cache (MV36).
+ */
+function askOnce<T>(cache: Map<string, Promise<T>>, key: string, ask: () => Promise<T>): Promise<T> {
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const asked = ask();
+  cache.set(key, asked);
+  asked.catch(() => { if (cache.get(key) === asked) cache.delete(key); });
+  return asked;
+}
 
 /** How often a pass runs. */
 export const ACTION_RUN_WORKER_INTERVAL_MS = 5_000;
@@ -152,10 +174,7 @@ export class ActionRunWorker {
     this.timer = null;
     const inFlight = this.inFlight;
     if (!inFlight) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<'waited'>((resolve) => { timer = setTimeout(() => resolve('waited'), this.stopWaitMs); });
-    const how = await Promise.race([inFlight.then(() => 'done' as const), waited]);
-    clearTimeout(timer);
+    const how = await withTimeoutOr(inFlight.then(() => 'done' as const), this.stopWaitMs, 'waited' as const);
     if (how === 'waited') log.warn({ waitedMs: this.stopWaitMs }, 'Automation worker stopped with a pass still in flight; its unfinished runs lapse to their lease');
   }
 
@@ -195,9 +214,8 @@ export class ActionRunWorker {
     run: ClaimedActionRun,
     enabled: Map<string, Promise<boolean>>,
     keys: Map<string, Promise<string | null>>,
-  ): Promise<'sent' | 'retried' | 'failed' | 'cancelled' | 'fenced'> {
+  ): Promise<RunOutcome | 'fenced'> {
     const action = run.action_kind as ActionRunActionLabel;
-    const fenced = (written: boolean, as: 'sent' | 'retried' | 'failed' | 'cancelled') => (written ? as : 'fenced');
 
     if (run.tries > this.maxTries) {
       trackActionRunFailed(action, 'tries_exhausted');
@@ -205,26 +223,15 @@ export class ActionRunWorker {
         `claimed again after its last send (${this.maxTries}) did not finish`), 'failed');
     }
 
-    const gateOf = `${run.tenant_id}:${run.account_id}`;
-    if (!enabled.has(gateOf)) {
-      // A gate that failed is asked again by the next run of the account, never answered from the cache.
-      const asked = this.deps.isEnabled(run.tenant_id, run.account_id);
-      enabled.set(gateOf, asked);
-      asked.catch(() => { if (enabled.get(gateOf) === asked) enabled.delete(gateOf); });
-    }
-    if (!(await enabled.get(gateOf))) {
+    // The key is read only once the gate is on: no key is opened for an account whose automations are off.
+    const account = `${run.tenant_id}:${run.account_id}`;
+    if (!(await askOnce(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id)))) {
       trackActionRunCancelled('automations_disabled');
       return fenced(await this.repo.markCancelled(run.id, run.tries, 'automations_disabled',
         'automations are switched off for this account'), 'cancelled');
     }
 
-    const keyOf = `${run.tenant_id}:${run.account_id}`;
-    if (!keys.has(keyOf)) {
-      const asked = this.deps.resolveApiKey(run.tenant_id, run.account_id);
-      keys.set(keyOf, asked);
-      asked.catch(() => { if (keys.get(keyOf) === asked) keys.delete(keyOf); });
-    }
-    const apiKey = await keys.get(keyOf);
+    const apiKey = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
     if (!apiKey) {
       trackActionRunFailed(action, 'not_linked');
       return fenced(await this.repo.markFailed(run.id, run.tries, 'integration_not_linked',
@@ -244,7 +251,7 @@ export class ActionRunWorker {
     } catch (err) {
       const failure = classifySendError(err);
       const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
-      if (delay === null || run.tries >= this.maxTries) {
+      if (delay === null) {
         trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class);
         return fenced(await this.repo.markFailed(run.id, run.tries, failure.reason, failure.detail), 'failed');
       }
@@ -258,17 +265,13 @@ export class ActionRunWorker {
 
   /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */
   private async sendWithin(apiKey: string, request: IntegrationSendRequest): Promise<IntegrationSendResult> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new IntegrationTransportError({
+    const result = await withTimeoutOr(this.deps.transport.send(apiKey, request), this.sendTimeoutMs, TIMED_OUT);
+    if (result === TIMED_OUT) {
+      throw new IntegrationTransportError({
         code: 'timeout', message: `the send took longer than ${this.sendTimeoutMs} ms`, retryable: true,
-      })), this.sendTimeoutMs);
-    });
-    try {
-      return await Promise.race([this.deps.transport.send(apiKey, request), late]);
-    } finally {
-      clearTimeout(timer);
+      });
     }
+    return result;
   }
 
   /** A run whose handling threw (module note): back to `pending` after the backoff, fenced; or failed on its last try. */
@@ -277,12 +280,12 @@ export class ActionRunWorker {
     const detail = err instanceof Error ? err.message : String(err);
     try {
       const delay = retryDelayMs(run.tries, null, this.random, this.maxTries);
-      if (delay === null || run.tries >= this.maxTries) {
+      if (delay === null) {
         trackActionRunFailed(action, 'internal');
-        return (await this.repo.markFailed(run.id, run.tries, 'internal_error', detail)) ? 'failed' : 'fenced';
+        return fenced(await this.repo.markFailed(run.id, run.tries, 'internal_error', detail), 'failed');
       }
       trackActionRunRetried(action, 'internal');
-      return (await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), 'internal_error', detail)) ? 'retried' : 'fenced';
+      return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), 'internal_error', detail), 'retried');
     } catch (writeErr) {
       log.warn({ err, writeErr, runId: run.id }, 'Automation worker could not handle a run nor put it back; it is claimed again when its lease lapses');
       return 'fenced';
