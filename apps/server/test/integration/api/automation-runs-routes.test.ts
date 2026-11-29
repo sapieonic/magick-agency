@@ -2,21 +2,21 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", MV-RL1–MV-RL8)
+ * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", MV56–MV63)
  * through the whole stack: the session and tenant context, RBAC, the account scope, the dialer's
  * flag, the campaign's scope, the read on real Postgres.
  *
  * What it pins:
  *  1. the gates: `agency.supervise` (an agent and an operator are refused), the account scope, the
- *     dialer's flag; NOT the automations flag (MV-RL2);
+ *     dialer's flag; NOT the automations flag (MV57);
  *  2. isolation: another tenant's or account's campaign is the 404 of one that does not exist, and a
  *     run row stamped with another tenant or account is never served, even under this campaign;
  *  3. paging on the call log's keyset, ties included; every filter, and a bad value a 400;
  *  4. each row's fields: the rule's name from its copy, the WhatsApp names from the payload (else the
  *     rule, on a skipped run), the automation's id, the contact named and its number in full as the
- *     Call log shows it to a supervisor, even on a campaign that hides numbers from agents (MV-RL5);
+ *     Call log shows it to a supervisor, even on a campaign that hides numbers from agents (MV60);
  *  5. never the payload's variables, the rule's conditions or variable map, or the idempotency key
- *     (MV-RL4);
+ *     (MV59);
  *  6. the plans: a campaign's page on `idx_agency_action_runs_campaign`, one call's on 0081's index.
  */
 
@@ -155,7 +155,7 @@ beforeAll(async () => {
   otherAccountCampaign = randomUUID();
   await q(`INSERT INTO agency_campaigns (id, tenant_id, account_id, name, caller_ids, telephony_provider, status)
            VALUES ($1, $2, $3, 'Second account campaign', ARRAY['+919000000001'], 'voicelink', 'draft')`, [otherAccountCampaign, floor.tenant, account]);
-  // Numbers hidden from agents on the floor's campaign: a supervisor still sees them (MV-RL5).
+  // Numbers hidden from agents on the floor's campaign: a supervisor still sees them (MV60).
   await q(`UPDATE agency_campaigns SET phone_display = 'masked', context_display = '{"roles":{"name":"customer"}}'::jsonb WHERE id = $1`, [campaign()]);
 });
 
@@ -169,7 +169,7 @@ afterAll(async () => {
   await stopLoadApp(loaded);
 });
 
-describe('the gates (MV-RL1, MV-RL2)', () => {
+describe('the gates (MV56, MV57)', () => {
   it('refuses an agent and an operator (RBAC 403)', async () => {
     await insertRun();
     for (const actor of [agent(), operator]) {
@@ -311,7 +311,7 @@ describe('filters', () => {
   });
 });
 
-describe('the row (MV-RL3, MV-RL5)', () => {
+describe('the row (MV58, MV60)', () => {
   it('a sent WhatsApp run: the rule as it fired, the template as sent, the contact named and in full', async () => {
     const { attemptId, contactId } = await insertCall({ customer: '  Meera Iyer ', [SECRET_FIELD]: 'ABCDE1234F' });
     const id = await insertRun({ attemptId, status: 'sent', createdAt: '2026-11-20T09:30:00Z' });
@@ -356,7 +356,7 @@ describe('the row (MV-RL3, MV-RL5)', () => {
   });
 });
 
-describe('what never leaves (MV-RL4)', () => {
+describe('what never leaves (MV59)', () => {
   it('no variable value, no condition, no variable map, no idempotency key, no payload', async () => {
     const { attemptId } = await insertCall({ customer: 'Meera', [SECRET_FIELD]: 'ABCDE1234F' });
     await insertRun({ attemptId });
@@ -375,7 +375,7 @@ describe('what never leaves (MV-RL4)', () => {
   });
 });
 
-describe('the detail line (MV-RL4, MV-RL7)', () => {
+describe('the detail line (MV59, MV62)', () => {
   it("a thrown error's message never reaches the wire; the server's own line does, capped", async () => {
     await insertRun({ status: 'pending', reason: 'internal_error', detail: 'duplicate key value violates unique constraint "agency_action_runs_pkey"', createdAt: '2026-11-20T08:00:00Z' });
     await insertRun({ status: 'failed', reason: 'unexpected_error', detail: 'connect ECONNREFUSED 10.0.0.5:5432', createdAt: '2026-11-20T08:01:00Z' });
@@ -395,7 +395,7 @@ describe('the detail line (MV-RL4, MV-RL7)', () => {
   });
 });
 
-describe('the plans (MV-RL6)', () => {
+describe('the plans (MV61)', () => {
   /** The index names an EXPLAIN of the route's own statement uses. */
   async function indexesOf(input: Parameters<typeof actionRunLogStatement>[0]): Promise<string[]> {
     const { text, values } = actionRunLogStatement(input);

@@ -278,7 +278,7 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
   });
 
   // ── A campaign's automation run log (`proxy-agency-automation-runs.routes.ts`, docs/integrations.md ──
-  // §7, MV-RL1–MV-RL8): `GET /campaigns/:id/automation-runs`, the Call log's floor and scope, not
+  // §7, MV56–MV63): `GET /campaigns/:id/automation-runs`, the Call log's floor and scope, not
   // behind `agency_automations_enabled`. Its one path id is checked by the route (the uniform 404).
   await app.register(async (scope) => {
     await scope.register(proxyAgencyAutomationRunsRoutes, { prefix: P.proxyAgency });

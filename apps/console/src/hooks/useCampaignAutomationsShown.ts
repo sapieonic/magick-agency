@@ -5,7 +5,7 @@ import { hasPermission } from '../utils/permissions';
 import type { Role } from '../types/auth';
 
 /**
- * Whether a campaign's automation runs are offered (MV-RL7): the Automations tab in the bar and a
+ * Whether a campaign's automation runs are offered (MV62): the Automations tab in the bar and a
  * call's runs on its Call page. With `agency_automations_enabled` on, always (nothing is read for
  * it). Off, only when the campaign has a run, from one one-row read of the run log shared by every
  * campaign screen (`useCampaignTabBadge('automationRuns')`): runs exist only where the flag was on,

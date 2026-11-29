@@ -1,12 +1,12 @@
 /**
  * The campaign's automation run log as the console reads it (`docs/integrations.md` §7, "Routes and
- * wire", MV-RL1–MV-RL8): the query of `GET /proxy/agency/campaigns/:id/automation-runs` and the row
+ * wire", MV56–MV63): the query of `GET /proxy/agency/campaigns/:id/automation-runs` and the row
  * it serves. Pure: no fastify, no db.
  *
  *  - {@link parseAutomationRunsQuery}: `status` (one or more), `rule_id`, `from`, `to`,
  *    `attempt_id`, each checked; a bad value is a 400 with its param named, never an empty list.
  *  - {@link toAutomationRunRow}: the read's row → the wire's, built field by field (never spread),
- *    so a column added to the read cannot reach the console by being forgotten here (MV-RL4).
+ *    so a column added to the read cannot reach the console by being forgotten here (MV59).
  */
 import {
   AGENCY_ACTION_RUN_STATUSES,
@@ -61,7 +61,7 @@ const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 const DETAIL_REASONS: ReadonlySet<string> = new Set(AGENCY_ACTION_RUN_DETAIL_REASONS);
 
 /**
- * The `detail` the wire may carry (MV-RL4, MV-RL7): the server's own fixed line, for a reason on the
+ * The `detail` the wire may carry (MV59, MV62): the server's own fixed line, for a reason on the
  * contract's allow-list only, cut to {@link AGENCY_ACTION_RUN_DETAIL_MAX}. Never for `internal_error`,
  * `unexpected_error` or a transport code, whose detail is a thrown error's message (a pg or Node
  * error, MagickVoice's text), nor for a reason this build does not know.
@@ -75,7 +75,7 @@ export function wireRunDetail(reason: string | null, detail: string | null): str
 /**
  * One run of the read → the wire's row. The contact is named by the station card's rule
  * (`matchName`, AS19 S1) and its number is sent as the campaign Call log sends it to the same
- * reader, in full (MV-RL5): this route is floored at `agency.supervise`, as the Call log is.
+ * reader, in full (MV60): this route is floored at `agency.supervise`, as the Call log is.
  */
 export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow {
   return {

@@ -1,18 +1,18 @@
 /*
- * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", MV-RL1–MV-RL8):
+ * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", MV56–MV63):
  * `GET /proxy/agency/campaigns/:id/automation-runs`, one row per time one of the campaign's
  * automation rules fired, newest first on the call log's keyset.
  *
- * The campaign Call log's floor and scope (MV-RL1): `agency.supervise`, the account scope
+ * The campaign Call log's floor and scope (MV56): `agency.supervise`, the account scope
  * (`400 account_scope_required`), the dialer's flag (`403 feature_disabled`, the internal handlers'
  * body byte for byte), then the campaign, which must be this tenant's and this account's (a 404
  * otherwise, the same as one that does not exist). Not behind `agency_automations_enabled`
- * (MV-RL2): a run exists only if the flag was on when it was written, and switching the flag off
+ * (MV57): a run exists only if the flag was on when it was written, and switching the flag off
  * must not hide what was sent. Served from SQL (`ActionRunLogRepository`, no `callCore`). Its hooks:
  * the session, the tenant context and `Cache-Control: no-store` (the rows name customers).
  *
  * A row is built field by field (`toAutomationRunRow`): never the rendered payload, the rule's
- * conditions or variable map, or the idempotency key (MV-RL4).
+ * conditions or variable map, or the idempotency key (MV59).
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {

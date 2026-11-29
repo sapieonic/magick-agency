@@ -1,5 +1,5 @@
 -- 0081_agency_action_runs_attempt_index.sql — one call's automation runs (docs/integrations.md §7,
--- "Routes and wire", ruling MV-RL6; apps/server/src/db/repositories/agency/action-run-log.repository.ts).
+-- "Routes and wire", ruling MV61; apps/server/src/db/repositories/agency/action-run-log.repository.ts).
 --
 -- The attempt's Call page lists the runs its call fired (`GET /proxy/agency/campaigns/:id/automation-runs
 -- ?attempt_id=`). 0080's indexes do not serve one call: `uq_agency_action_runs_attempt` leads with
@@ -38,7 +38,7 @@ CREATE INDEX IF NOT EXISTS idx_agency_action_runs_attempt_created
   WHERE attempt_id IS NOT NULL;
 
 COMMENT ON INDEX idx_agency_action_runs_attempt_created IS
-  'One call''s automation runs, newest first: the attempt''s Call page (MV-RL6).';
+  'One call''s automation runs, newest first: the attempt''s Call page (MV61).';
 
 -- An index built beforehand with CONCURRENTLY that failed is left invalid under its name, and
 -- IF NOT EXISTS would accept it. Fail instead; drop it and build it again (db-hygiene.md §2).

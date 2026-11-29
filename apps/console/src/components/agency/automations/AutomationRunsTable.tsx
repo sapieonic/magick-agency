@@ -38,7 +38,7 @@ export function AutomationRunStatusChip({ status }: { status: AgencyActionRunSta
 }
 
 /**
- * The runs as a table (`docs/integrations.md` §7, MV-RL7): When · Status · Rule · Customer · What it
+ * The runs as a table (`docs/integrations.md` §7, MV62): When · Status · Rule · Customer · What it
  * does · Why. A caption names it for a screen reader. `showContact` is off on a call's own page,
  * which already names its customer.
  */

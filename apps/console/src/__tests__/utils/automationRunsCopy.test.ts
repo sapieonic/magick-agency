@@ -13,7 +13,7 @@ import {
 } from '../../utils/integrations/automationRunsCopy';
 
 /**
- * A run's reason line (`docs/integrations.md` MV-RL7): always the page's own words for the reason,
+ * A run's reason line (`docs/integrations.md` MV62): always the page's own words for the reason,
  * never the server's `detail`; every reason the server can write has words; an unknown one reads as
  * the generic line; the server's line is only the muted Details line.
  */

@@ -1,5 +1,5 @@
 // Real Postgres: migrations/0081_agency_action_runs_attempt_index.sql (docs/integrations.md §7,
-// MV-RL6): one call's automation runs, newest first, for the attempt's Call page. globalSetup has
+// MV61): one call's automation runs, newest first, for the attempt's Call page. globalSetup has
 // applied every migration. Pins the index by its definition, the invalid-index refusal, and down
 // then up. The plan that reads it is pinned beside the statement, in
 // apps/server/test/integration/api/automation-runs-routes.test.ts.

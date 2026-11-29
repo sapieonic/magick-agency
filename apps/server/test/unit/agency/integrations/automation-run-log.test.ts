@@ -8,12 +8,13 @@ import {
 } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { AgencyActionRunReason } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { AutomationRenderRefusal } from '@magick-agency/domain/automation-rules';
+import type { ActionRunDeferReason, ActionRunSkipReason } from '@magick-agency/observability/metrics/agency';
 import type { MagickVoiceErrorCode as IntegrationTransportErrorCode } from '@magick-agency/contracts/api/agency/integrations';
 import { parseAutomationRunsQuery, toAutomationRunRow, wireRunDetail } from '../../../../src/agency/integrations/automation-run-log.js';
 import type { ActionRunLogRow } from '../../../../src/db/repositories/agency.repository.js';
 
 /**
- * The run log's query and row (docs/integrations.md §7, MV-RL3–MV-RL6), pure: each filter and its
+ * The run log's query and row (docs/integrations.md §7, MV58–MV61), pure: each filter and its
  * refusal, and the row built field by field, so nothing the read adds reaches the wire unasked.
  */
 
@@ -102,7 +103,7 @@ describe('toAutomationRunRow', () => {
   });
 });
 
-describe('the detail on the wire (MV-RL4, MV-RL7)', () => {
+describe('the detail on the wire (MV59, MV62)', () => {
   it("only the server's own fixed lines, cut to the cap", () => {
     expect(wireRunDetail('variable_unavailable', "variable '1' has no value for this call")).toBe("variable '1' has no value for this call");
     expect(wireRunDetail('integration_not_linked', 'x'.repeat(500))).toHaveLength(AGENCY_ACTION_RUN_DETAIL_MAX);
@@ -120,7 +121,7 @@ describe('the detail on the wire (MV-RL4, MV-RL7)', () => {
 
 /**
  * Every reason a run can be written with is in the contract's closed list, which the console's
- * words are keyed on (MV-RL7): the domain's skip reasons and the transport's codes by type, and the
+ * words are keyed on (MV62): the domain's skip reasons and the transport's codes by type, and the
  * worker's and the enqueue's own literals read from their source, so a new reason written there
  * without words fails here.
  */
@@ -128,22 +129,33 @@ describe('the reasons the server writes', () => {
   type Missing<T extends string> = Exclude<T, AgencyActionRunReason>;
   const _render: Missing<AutomationRenderRefusal> extends never ? true : false = true;
   const _transport: Missing<IntegrationTransportErrorCode> extends never ? true : false = true;
-  void [_render, _transport];
+  const _skip: Missing<ActionRunSkipReason> extends never ? true : false = true;
+  const _defer: Missing<ActionRunDeferReason> extends never ? true : false = true;
+  void [_render, _transport, _skip, _defer];
 
-  const WRITERS = ['action-run-worker.ts', 'action-run-backoff.ts', 'action-run-enqueue.ts'];
+  const WRITERS = [
+    'action-run-worker.ts',
+    'action-run-backoff.ts',
+    'action-run-enqueue.ts',
+    'action-run-safety.ts',
+    'action-run-send-safety.ts',
+    'outcome-hook.ts',
+    '../../db/repositories/agency/action-run-cancel-sql.ts',
+  ];
   const source = (file: string) =>
     readFileSync(fileURLToPath(new URL(`../../../../src/agency/integrations/${file}`, import.meta.url)), 'utf8');
 
-  it('every reason literal in the worker, the backoff and the enqueue is a known reason', () => {
+  it('every reason literal in the worker, the backoff, the enqueue and the safety checks is a known reason', () => {
     const found = new Set<string>();
     for (const file of WRITERS) {
       const text = source(file);
       for (const m of text.matchAll(/reason:\s*'([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/(?:markFailed|markCancelled|scheduleRetry)\([^)]*?'([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/\?\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
+      for (const m of text.matchAll(/reason = '([a-z_]+)'/g)) found.add(m[1]!);
     }
     // Not vacuous: the worker's own reasons were read.
-    expect([...found]).toEqual(expect.arrayContaining(['automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted']));
+    expect([...found]).toEqual(expect.arrayContaining(['automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));
     const known = new Set<string>(AGENCY_ACTION_RUN_REASONS);
     expect([...found].filter((r) => !known.has(r))).toEqual([]);
   });

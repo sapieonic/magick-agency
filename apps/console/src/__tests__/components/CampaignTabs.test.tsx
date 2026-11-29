@@ -211,7 +211,7 @@ describe('the current tab on a bar that scrolls (a phone)', () => {
 });
 
 /**
- * The Automations tab (docs/integrations.md §7, MV-RL7): in the bar's Data group with the
+ * The Automations tab (docs/integrations.md §7, MV62): in the bar's Data group with the
  * automations flag on, or with it off on a campaign that has runs (one one-row read, shared).
  */
 describe('the Automations tab', () => {

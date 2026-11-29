@@ -9,25 +9,25 @@ import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES } from './i
 
 /**
  * A campaign's automation run log (docs/integrations.md §7, "Routes and wire", rulings
- * MV-RL1–MV-RL8): one row per time one of its automation rules fired, newest first.
+ * MV56–MV63): one row per time one of its automation rules fired, newest first.
  *
  *  - `GET /proxy/agency/campaigns/:id/automation-runs` → {@link AgencyAutomationRunsPage}
  *
  * The campaign Call log's floor and scope (`agency.supervise`, the account scope, the dialer's
  * flag; another tenant's or account's campaign is a 404), whatever `agency_automations_enabled`
- * says (MV-RL2). The query: `status` (one or more of `AGENCY_ACTION_RUN_STATUSES`, repeated or
+ * says (MV57). The query: `status` (one or more of `AGENCY_ACTION_RUN_STATUSES`, repeated or
  * comma-separated), `rule_id`, `from` and `to` (inclusive, on when the run was written), `attempt_id`
- * (one call's runs: what the call's own page reads, MV-RL6), `cursor`, `limit`. An unknown key or
+ * (one call's runs: what the call's own page reads, MV61), `cursor`, `limit`. An unknown key or
  * value is a 400.
  *
- * **What a row never carries (MV-RL4):** the rendered `payload` (its variables are the customer's
+ * **What a row never carries (MV59):** the rendered `payload` (its variables are the customer's
  * roster fields and number), the stored rule's conditions and variable map, and the idempotency key.
  * The action's names are picked out one by one ({@link AgencyAutomationRunWhatsapp},
  * {@link AgencyAutomationRunAutomation}).
  */
 
 /**
- * The server's own reason codes for a run (MV-RL7): a skip at the enqueue (the domain's
+ * The server's own reason codes for a run (MV62): a skip at the enqueue (the domain's
  * `AutomationRenderRefusal`), and the worker's. A run's `reason` is one of these or a MagickVoice
  * error code (the transport's, {@link AGENCY_ACTION_RUN_REASONS}). A new reason is added here, and
  * the console's words for it with it (`automationRunsCopy.ts` is keyed on this list, and the
@@ -43,6 +43,17 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   'integration_key_unreadable',
   'internal_error',
   'unexpected_error',
+  // The safety checks' (MV49–MV55): at the enqueue and just before the send.
+  'campaign_stopped',
+  'outcome_suppressed',
+  'call_not_found',
+  'dnc_listed',
+  'number_unverifiable',
+  'dnc_unavailable',
+  'contact_cap_reached',
+  'no_calling_window',
+  'outside_calling_hours',
+  'pace_limited',
 ] as const;
 
 /** Every reason a run can carry: the server's own and MagickVoice's error codes (`internal_error` is both). */
@@ -55,7 +66,7 @@ export type AgencyActionRunReason =
   | (typeof MAGICKVOICE_CLIENT_ERROR_CODES)[number];
 
 /**
- * The reasons whose `detail` the server writes itself, a fixed line (MV-RL4, MV-RL7): only these
+ * The reasons whose `detail` the server writes itself, a fixed line (MV59, MV62): only these
  * put `detail` on the wire. Every other reason's detail is, or may be, a thrown error's message
  * (`internal_error`, `unexpected_error`, the transport's codes: an exception's or MagickVoice's
  * text) and is never sent. An allow-list, so a new reason sends no detail until it is listed.
@@ -68,6 +79,17 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'integration_not_linked',
   'integration_link_failed',
   'integration_key_unreadable',
+  // The safety checks' (MV49–MV55): at the enqueue and just before the send.
+  'campaign_stopped',
+  'outcome_suppressed',
+  'call_not_found',
+  'dnc_listed',
+  'number_unverifiable',
+  'dnc_unavailable',
+  'contact_cap_reached',
+  'no_calling_window',
+  'outside_calling_hours',
+  'pace_limited',
 ] as const satisfies readonly AgencyActionRunReason[];
 
 /** The longest `detail` the route sends (the column holds 500). */
@@ -92,7 +114,7 @@ export interface AgencyAutomationRunAutomation {
 
 /**
  * The customer of the call a run is about, as the campaign Call log shows them to the same reader
- * (MV-RL5): the roster contact's name by the station card's rule (AS19 S1) and the number in full,
+ * (MV60): the roster contact's name by the station card's rule (AS19 S1) and the number in full,
  * as the Call log sends it at `agency.supervise` (AS9 hides numbers from agents only; no agent reads
  * this route). Null on a campaign trigger's run (no call), and when the call or its contact is gone
  * (the run log outlives the call's purge, MV39).

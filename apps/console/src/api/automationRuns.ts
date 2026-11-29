@@ -3,12 +3,12 @@ import { apiFetch } from './client';
 import type { AgencyActionRunStatus, AgencyAutomationRunsPage } from '../types/automation-runs';
 
 /**
- * A campaign's automation run log (`docs/integrations.md` §7, "Routes and wire", MV-RL1–MV-RL8).
+ * A campaign's automation run log (`docs/integrations.md` §7, "Routes and wire", MV56–MV63).
  *
  *   GET /proxy/agency/campaigns/:id/automation-runs → AgencyAutomationRunsPage
  *
  * `agency.supervise`, as the Call log. Readable whatever `agency_automations_enabled` says
- * (MV-RL2). Throws like the console's other list reads; the page shows the failure.
+ * (MV57). Throws like the console's other list reads; the page shows the failure.
  */
 export interface AutomationRunsOptions {
   /** One or more statuses; none is every status. Sent repeated, as the spine lists send theirs. */

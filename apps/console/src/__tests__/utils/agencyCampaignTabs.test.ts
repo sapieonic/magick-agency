@@ -255,7 +255,7 @@ describe('History (the activity trail)', () => {
   });
 });
 
-describe('Automations (the run log, MV-RL7)', () => {
+describe('Automations (the run log, MV62)', () => {
   const flagOn = (flag: string) => flag === 'agency_automations_enabled';
 
   it('joins Data after Call log with the automations flag on, or with it off on a campaign that has runs', () => {

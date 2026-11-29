@@ -1,16 +1,16 @@
 /**
  * Reading a campaign's automation run log (`agency_action_runs`, 0080; `docs/integrations.md` §7,
- * "Routes and wire", MV-RL1–MV-RL8). The writes are `action-run.repository.ts`'s; this file only
+ * "Routes and wire", MV56–MV63). The writes are `action-run.repository.ts`'s; this file only
  * reads, for `GET /proxy/agency/campaigns/:id/automation-runs`.
  *
  * ── One keyset, newest first ─────────────────────────────────────────────────
  * `(created_at DESC, id DESC)`, the call log's order and cursor (`keysetCondition`,
  * `toKeysetPage`, the cursor's microsecond timestamp). A campaign's runs walk
  * `idx_agency_action_runs_campaign (campaign_id, created_at)` backwards; one call's runs
- * (`attemptId`) walk `idx_agency_action_runs_attempt_created` (0081, MV-RL6). The page is cut
+ * (`attemptId`) walk `idx_agency_action_runs_attempt_created` (0081, MV61). The page is cut
  * first (`page` CTE, MATERIALIZED) and only its rows are joined to their call and contact.
  *
- * ── What is never read (MV-RL4) ──────────────────────────────────────────────
+ * ── What is never read (MV59) ──────────────────────────────────────────────
  * `payload` and `rule` are never selected whole: the payload's variables are the customer's
  * roster fields and number, and the rule's conditions and variable map name roster columns. The
  * SELECT picks the action's names out of them by key (template, language, connection, automation)
@@ -39,7 +39,7 @@ export interface ActionRunLogFilters {
   /** Inclusive bounds on `created_at`, the call log's convention. */
   from?: Date;
   to?: Date;
-  /** One call's runs (MV-RL6). */
+  /** One call's runs (MV61). */
   attemptId?: string;
 }
 

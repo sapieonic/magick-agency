@@ -110,7 +110,7 @@ export function CampaignTabs({
   // at least that. A viewer or operator gets ONLY that (the analytic tabs and the spine
   // tabs floor at `agency.supervise`), and the bar still says where they are.
   // One bar tab carries a flag: Automations, shown with `agency_automations_enabled` on or, off,
-  // on a campaign that has runs (MV-RL7); the hook reads both.
+  // on a campaign that has runs (MV62); the hook reads both.
   const automationsShown = useCampaignAutomationsShown(campaignId, role);
   const groups = visibleCampaignTabGroups(role, { automationsShown });
   const current = barTabFor(active);

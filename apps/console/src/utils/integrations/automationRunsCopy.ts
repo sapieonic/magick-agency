@@ -3,7 +3,7 @@ import type { AgencyAutomationTriggerKind } from '@magick-agency/contracts/agenc
 import { formatCheckedAt } from './integrationsCopy';
 
 /**
- * The words of a campaign's automation run log (`docs/integrations.md` §7, MV-RL7): the Automations
+ * The words of a campaign's automation run log (`docs/integrations.md` §7, MV62): the Automations
  * tab and a call's runs on its Call page. Simple Indian English with British spelling (AS15). The
  * server owns the `detail` line of a failure or a skip; these are the page's own words.
  */
@@ -78,7 +78,7 @@ export const AUTOMATION_TRIGGER_LABELS: Readonly<Record<AgencyAutomationTriggerK
 };
 
 /**
- * What happened, in the page's own words, for every reason a run can carry (MV-RL7). Keyed on the
+ * What happened, in the page's own words, for every reason a run can carry (MV62). Keyed on the
  * contract's closed list (`AGENCY_ACTION_RUN_REASONS`), so a reason added there without words here
  * does not compile, and `automationRunsCopy.test.ts` checks each has a sentence. The server's
  * `detail` is never the main line: it is engineering text, shown only as the muted Details line.
@@ -95,6 +95,17 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   integration_key_unreadable: 'The saved MagickVoice key could not be read here.',
   internal_error: 'Something went wrong on our side.',
   unexpected_error: 'Something went wrong while sending.',
+  // The safety checks' (MV49–MV55).
+  campaign_stopped: 'The campaign was stopped before it was sent.',
+  outcome_suppressed: 'This outcome is set to suppress the customer, so nothing is sent.',
+  call_not_found: 'The call this message was for is no longer on record.',
+  dnc_listed: 'The number is on the do-not-call list.',
+  number_unverifiable: 'The number could not be checked against the do-not-call list.',
+  dnc_unavailable: 'The do-not-call list could not be checked.',
+  contact_cap_reached: 'This message was already sent to this number recently.',
+  no_calling_window: "The customer's calling hours never open, so nothing was sent.",
+  outside_calling_hours: "Waiting for the customer's calling hours to open.",
+  pace_limited: "Waiting to keep this account's steady sending pace.",
   // MagickVoice's answers (the transport's codes).
   invalid_request: 'MagickVoice did not accept the request the rule makes.',
   unauthenticated: 'MagickVoice did not accept the saved key.',
@@ -123,7 +134,7 @@ const RETRYING: ReadonlySet<AgencyActionRunStatus> = new Set(['pending', 'sendin
 const UNSENT: ReadonlySet<AgencyActionRunStatus> = new Set(['failed', 'skipped', 'cancelled']);
 
 /**
- * The line under a run, always in the page's words for its `reason` (MV-RL7): what happened, then
+ * The line under a run, always in the page's words for its `reason` (MV62): what happened, then
  * for a run waiting for a try that it will be tried again (and when, after a try: "It will be tried
  * again at 20 Nov, 3:00 PM."). A reason with no words reads as the generic line.
  * None for a run that went, or one with no reason.

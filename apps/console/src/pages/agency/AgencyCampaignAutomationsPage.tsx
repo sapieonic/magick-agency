@@ -28,9 +28,9 @@ export const AUTOMATION_RUNS_PAGE_SIZE = 50;
 
 /**
  * `/agency/campaigns/:id/automations`: the campaign's automation run log (`docs/integrations.md`
- * §7, MV-RL7), newest first, in the campaign's workspace with Automations marked in the bar.
+ * §7, MV62), newest first, in the campaign's workspace with Automations marked in the bar.
  * Filters for status and rule; Show more pages on the server's cursor. Readable whatever the
- * automations flag says (MV-RL2): with it off, a line says nothing new is sent.
+ * automations flag says (MV57): with it off, a line says nothing new is sent.
  */
 export default function AgencyCampaignAutomationsPage() {
   const { id } = useParams<{ id: string }>();

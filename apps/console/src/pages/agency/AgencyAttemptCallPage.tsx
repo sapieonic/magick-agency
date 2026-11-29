@@ -543,7 +543,7 @@ export default function AgencyAttemptCallPage() {
           {/* Who listened outlives the call row, as the attempt does (LS13). */}
           <ListenedToBy sessions={detail.listen_sessions} />
         </div>
-        {/* What the campaign's automation rules sent after this call (MV-RL6): the run log outlives the call too. */}
+        {/* What the campaign's automation rules sent after this call (MV61): the run log outlives the call too. */}
         {campaignId && <CallAutomationRuns campaignId={campaignId} attemptId={attempt.id} />}
       </div>
     );
@@ -589,7 +589,7 @@ export default function AgencyAttemptCallPage() {
       />
       {/* Supervisors who listened in live (`docs/listening.md` LS13). */}
       <ListenedToBy sessions={detail.listen_sessions} />
-      {/* What the campaign's automation rules sent after this call (MV-RL6). */}
+      {/* What the campaign's automation rules sent after this call (MV61). */}
       {campaignId && <CallAutomationRuns campaignId={campaignId} attemptId={attempt.id} />}
     </div>
   );

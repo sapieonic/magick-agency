@@ -115,7 +115,7 @@ export interface CampaignTabDefinition {
   flag?: string;
   /**
    * A bar tab whose flag may be off and still be shown, when the campaign holds what the tab
-   * lists: Automations, with the campaign's automation runs (MV-RL7). The host reads it
+   * lists: Automations, with the campaign's automation runs (MV62). The host reads it
    * (`useCampaignAutomationsShown`) and hands it to {@link visibleCampaignTabs}.
    */
   shownWithRuns?: true;
@@ -193,8 +193,8 @@ export const CAMPAIGN_TABS: CampaignTabDefinition[] = [
     group: 'data',
     label: 'Automations',
     hint: 'What the automation rules sent after calls, and what did not go',
-    // The run log's floor is the Call log's (MV-RL1). Shown in the bar with the automations flag on,
-    // or with it off on a campaign that has runs (MV-RL2, MV-RL7); the page itself is not behind it.
+    // The run log's floor is the Call log's (MV56). Shown in the bar with the automations flag on,
+    // or with it off on a campaign that has runs (MV57, MV62); the page itself is not behind it.
     permission: 'agency.supervise',
     path: (id) => `/agency/campaigns/${id}/automations`,
     flag: AUTOMATIONS_FLAG,

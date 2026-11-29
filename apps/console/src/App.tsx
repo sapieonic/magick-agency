@@ -638,10 +638,10 @@ export default function App() {
                   <Route path="campaigns/:id/contacts/:contactId" element={<AgencyContactDetailPage />} />
                   <Route path="campaigns/:id/attempts" element={<AgencyCampaignAttemptsPage />} />
                   {/*
-                    The campaign's automation run log (docs/integrations.md §7, MV-RL7). No extra
+                    The campaign's automation run log (docs/integrations.md §7, MV62). No extra
                     guard: the layout gates the subtree on the agency capability and the dialer flag,
                     and the server floors the read at `agency.supervise`. Not behind
-                    `agency_automations_enabled` (MV-RL2): what was sent stays readable.
+                    `agency_automations_enabled` (MV57): what was sent stays readable.
                   */}
                   <Route path="campaigns/:id/automations" element={<AgencyCampaignAutomationsPage />} />
                   {/*

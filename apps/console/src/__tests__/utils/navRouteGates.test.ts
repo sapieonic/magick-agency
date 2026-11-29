@@ -96,7 +96,7 @@ const READERS: Reader[] = ROLES.flatMap((role) =>
       // The Team performance flag is read by one gate only: varied only where it can pass, so the
       // sweep does not do every other reader's work twice. The automations flag is held on: the one
       // offer that reads it, search's campaign Automations screen, is offered only with it on, and
-      // the route it opens reads no flag (MV-RL2); Settings › Integrations ignores it (MV19).
+      // the route it opens reads no flag (MV57); Settings › Integrations ignores it (MV19).
       teamFlagFor(role, swept, caps).flatMap((team) => {
         const flags = [...swept, ...(team ? [TEAM_FLAG] : []), AUTOMATIONS_FLAG];
         return [true, false].flatMap((missed) =>

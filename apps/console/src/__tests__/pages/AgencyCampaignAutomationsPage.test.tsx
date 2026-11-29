@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 
 /**
- * A campaign's Automations tab (`docs/integrations.md` §7, MV-RL7): the run log newest first, each
+ * A campaign's Automations tab (`docs/integrations.md` §7, MV62): the run log newest first, each
  * status a chip in plain words (never colour alone), the reason line, the customer, the rule and the
  * time in house style; filters for status and rule; Show more on the server's cursor; the empty
  * states; with the automations flag off, a line that nothing new is sent and the list still shown.

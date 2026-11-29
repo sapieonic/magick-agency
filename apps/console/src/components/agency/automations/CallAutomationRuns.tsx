@@ -9,7 +9,7 @@ import type { AgencyAutomationRunRow } from '../../../types/automation-runs';
 import { AutomationRunsTable } from './AutomationRunsTable';
 
 /**
- * One call's automation runs on its Call page (`docs/integrations.md` §7, MV-RL6, MV-RL7): what
+ * One call's automation runs on its Call page (`docs/integrations.md` §7, MV61, MV62): what
  * the campaign's rules sent after this call, read by the call's id (`attempt_id`), never on the
  * Call log's own list read. Offered where the campaign's Automations tab is
  * (`useCampaignAutomationsShown`); a call with no run shows nothing, so a campaign with no rules

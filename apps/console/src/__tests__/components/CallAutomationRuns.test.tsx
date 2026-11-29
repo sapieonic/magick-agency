@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act, cleanup, within } from '@testing-library/react';
 
 /**
- * One call's automation runs on its Call page (`docs/integrations.md` §7, MV-RL6, MV-RL7): read by
+ * One call's automation runs on its Call page (`docs/integrations.md` §7, MV61, MV62): read by
  * the call's id, never on the Call log's list read; shown where the campaign's Automations tab is;
  * nothing at all for a call with no run or below the run log's floor.
  */
