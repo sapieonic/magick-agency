@@ -348,7 +348,7 @@ export function PurposeButtonsStep({
 
   /** How many WhatsApp messages a starting point would take away with the buttons it replaces. */
   function droppedByPreset(id: PurposePresetId): number {
-    if (!editorOn || rules.length === 0) return 0;
+    if (!rulesListed || rules.length === 0) return 0;
     return rules.length - rulesAfterButtonsReplaced(rules, dispositions, withPreset(config, id).dispositions).length;
   }
 
@@ -433,7 +433,7 @@ export function PurposeButtonsStep({
               }}
               messagesOnRemove={(index) => {
                 const code = dispositions[index]?.code;
-                return editorOn && code !== undefined && dispositions.filter((d) => d.code === code).length === 1
+                return rulesListed && code !== undefined && dispositions.filter((d) => d.code === code).length === 1
                   ? messagesAfter(rules, dispositions, code)
                   : 0;
               }}

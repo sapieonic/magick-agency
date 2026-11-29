@@ -73,6 +73,7 @@ import { PurposeButtonsStep } from './setup/PurposeButtonsStep';
 import {
   AutomationEditorContext,
   automationEditorShown,
+  automationRulesListed,
   useAutomationEditor,
 } from '../../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from './setup/AgentsTimingStep';
@@ -369,8 +370,11 @@ export default function CampaignBuilderPage() {
   */
   const automationGate = useAutomationEditor();
   const rulesShown = automationEditorShown(automationGate);
+  /** The rules listed (the flag on, linked or not): what a save and the create send (MV93). */
+  const rulesListed = automationRulesListed(automationGate);
   const template = useBuilderTemplate({
     automationRules: rulesShown,
+    sendAutomationRules: rulesListed,
     campaignId,
     config,
     recording,
@@ -595,7 +599,7 @@ export default function CampaignBuilderPage() {
         await updateAgencyCampaign(
           id,
           {
-            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: rulesShown }),
+            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: rulesListed }),
             ...recordingFields,
             ...(sendName ? { name: trimmedName } : {}),
             ...(sendCallerIds ? { caller_ids: callerIds } : {}),
@@ -710,7 +714,7 @@ export default function CampaignBuilderPage() {
   }, [
     findings, config, recording, recordingEnabled, analyticsEnabled, assignmentEnabled, ensureCampaign, tenantId, accountId,
     goTo, setError, name, callerIds, carrier, chosenCarrier, goToFinding, agentScreen, savedAgentScreen, breakReasons,
-    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, rulesShown,
+    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, rulesShown, rulesListed,
   ]);
 
   /**

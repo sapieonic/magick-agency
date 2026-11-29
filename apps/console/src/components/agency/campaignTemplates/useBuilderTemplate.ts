@@ -74,10 +74,15 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
   assignmentEnabled: boolean;
   /**
    * The rule editor is shown on Purpose & buttons (the flag on and the account linked, MV93): the
-   * create then carries the automation rules as the form holds them. Hidden, it leaves them out,
-   * and the server fills in the template's (leaving out any its outcomes cannot fire, MV35).
+   * rules are then checked as typed.
    */
   automationRules?: boolean;
+  /**
+   * The rules are listed on Purpose & buttons (the flag on, linked or not, MV93): the create then
+   * carries them as the form holds them. Not listed, it leaves them out, and the server fills in
+   * the template's (leaving out any its outcomes cannot fire, MV35). Defaults to `automationRules`.
+   */
+  sendAutomationRules?: boolean;
   /**
    * Put values on the form. `baseline` is set when they are what a template fills in, the
    * starting point rather than an edit (the page's unsaved-input baseline and its analytics);
@@ -103,6 +108,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     campaignId, config, recording, callerIds, carrier, breakReasons, agentScreen, recordingEnabled, analyticsEnabled, assignmentEnabled,
     automationRules = false,
   } = input;
+  const sendAutomationRules = input.sendAutomationRules ?? automationRules;
   const inputRef = useRef(input);
   inputRef.current = input;
 
@@ -171,14 +177,14 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     const wholeRecording = recordingFields.record_calls !== undefined && recordingFields.analysis_profile_id !== undefined;
     return {
       template_id: startFrom.template?.id ?? null,
-      ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules }),
+      ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: sendAutomationRules }),
       ...(wholeRecording ? recordingFields : {}),
       break_reasons: builderFields.break_reasons,
       agent_script: builderFields.agent_script,
       phone_display: builderFields.phone_display,
       daily_target_calls: builderFields.daily_target_calls,
     };
-  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, automationRules]);
+  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, automationRules, sendAutomationRules]);
 
   /**
    * The numbers the last filling-in put on Basics (the template's, or none when it leaves them

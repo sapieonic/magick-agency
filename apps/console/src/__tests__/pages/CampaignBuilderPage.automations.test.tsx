@@ -158,6 +158,17 @@ describe('New campaign’s rule editor', () => {
     expect(mocks.updateAgencyCampaign).not.toHaveBeenCalled();
   });
 
+  it('sends the rules it lists with the account not linked (none here), and reads no lists', async () => {
+    mocks.getIntegrationLink.mockResolvedValue({ link: null });
+    await openPurpose();
+    fireEvent.click(screen.getByTestId('button-edit-0'));
+    expect(screen.queryByRole('button', { name: /Then send WhatsApp/ })).toBeNull();
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sent().automation_rules).toEqual([]);
+    expect(mocks.getIntegrationConnections).not.toHaveBeenCalled();
+  });
+
   it('sends no rules, and offers none, with the flag off', async () => {
     mocks.flags = new Set();
     await openPurpose();

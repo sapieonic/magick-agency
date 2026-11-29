@@ -67,6 +67,17 @@ export function automationEditorShown(value: AutomationEditorValue | null): bool
   return value?.gate.state === 'ready';
 }
 
+/**
+ * Whether the rules are listed on the page: the editor, or the read-only lines and "Other
+ * automation rules" with their Remove (the gate anything but `off` or `checking`). Then a save
+ * sends `automation_rules` whole (MV93, amended 2026-11-29): the list came from the server's read,
+ * and rules are writable with the flag and the link in any state (MV40), so a rule removed while
+ * the account is not linked stays removed. They are checked as typed only where the editor is shown.
+ */
+export function automationRulesListed(value: AutomationEditorValue | null): boolean {
+  return value !== null && value.gate.state !== 'off' && value.gate.state !== 'checking';
+}
+
 /** What the integration's link answered. */
 type LinkRead = { status: 'loading' } | { status: 'ready'; link: AgencyIntegrationLink | null } | { status: 'error'; message: string };
 

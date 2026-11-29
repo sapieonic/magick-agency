@@ -103,6 +103,7 @@ import { PurposeButtonsStep } from '../campaigns/agency/setup/PurposeButtonsStep
 import {
   AutomationEditorContext,
   automationEditorShown,
+  automationRulesListed,
   useAutomationEditor,
 } from '../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from '../campaigns/agency/setup/AgentsTimingStep';
@@ -421,10 +422,13 @@ export function AgencyCampaignSettingsPage() {
   knownColumnsRef.current = imported.ready ? imported.columns : null;
   /*
     The rule editor on Purpose & buttons (MV85, MV94): shown with the automations flag on and the
-    account linked, to whoever edits the campaign. Only then are the rules checked and sent (MV93).
+    account linked, to whoever edits the campaign. Only then are the rules checked as typed; they
+    are sent whenever they are listed (the flag on, linked or not, MV93), so a rule removed under
+    "Other automation rules" without a link stays removed.
   */
   const automationEditor = useAutomationEditor({ enabled: canEdit, columns: imported.ready ? imported.columns : null });
   const rulesShown = automationEditorShown(automationEditor);
+  const rulesListed = automationRulesListed(automationEditor);
 
   /*
     AS19: a campaign still on the old model opens its card with what its agents see today, which
@@ -634,7 +638,7 @@ export function AgencyCampaignSettingsPage() {
       const updated = await updateAgencyCampaign(
         id,
         {
-          ...buildConfigPayload(config, assignmentScope, { automationRules: rulesShown }),
+          ...buildConfigPayload(config, assignmentScope, { automationRules: rulesListed }),
           ...recordingFields,
           ...(sendName ? { name: trimmedName } : {}),
           ...(sendBreakReasons ? { break_reasons: breakReasonsPayload(breakReasons) } : {}),
@@ -766,7 +770,7 @@ export function AgencyCampaignSettingsPage() {
     id, config, name, callerIds, carrier, recording, recordingEnabled, analyticsEnabled,
     tenantId, accountId, showToast, assignmentEnabled, campaign, saved, assignmentResetPending, seedForm, commitCampaign,
     breakReasons, station, factsContext, selectColumns, imported.latest, staffing, staffingChanged, staffingTicks, goToFinding,
-    rulesShown,
+    rulesShown, rulesListed,
   ]);
 
   /** Put back what is saved: every field and tick, and no error left from the edits. */

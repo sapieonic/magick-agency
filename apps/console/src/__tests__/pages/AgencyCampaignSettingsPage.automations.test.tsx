@@ -298,15 +298,32 @@ describe('campaign settings — the rule editor', () => {
     expect(mocks.getIntegrationLink).not.toHaveBeenCalled();
   });
 
-  it('sends no rules when the account is not linked', async () => {
+  it('sends the rules as they came when the account is not linked, and reads no lists', async () => {
     mocks.flags = new Set([AUTOMATIONS]);
     mocks.getIntegrationLink.mockResolvedValue({ link: null });
-    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK] }));
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, RUN_AUTOMATION] }));
     renderPage();
     await openPurpose();
+    fireEvent.change(screen.getByLabelText(/campaign name/i), { target: { value: 'Renamed' } });
     saveSettings();
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
-    expect('automation_rules' in (mocks.updateAgencyCampaign.mock.calls[0]![1] as object)).toBe(false);
+    expect((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown }).automation_rules).toEqual([THANK, RUN_AUTOMATION]);
+    expect(mocks.getIntegrationConnections).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not linked', () => mocks.getIntegrationLink.mockResolvedValue({ link: null })],
+    ['the link unreadable', () => mocks.getIntegrationLink.mockRejectedValue(apiError(503, { error: 'unavailable' }))],
+  ])('a rule removed under "Other automation rules" with the account %s stays removed: the save sends the list without it', async (_what, gate) => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    gate();
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, RUN_AUTOMATION] }));
+    renderPage();
+    await openPurpose();
+    fireEvent.click(await purpose().findByRole('button', { name: 'Remove the rule Start the dues flow' }));
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown }).automation_rules).toEqual([THANK]);
   });
 
   it('holds Save while a parameter is unmapped, and says so on the field', async () => {
