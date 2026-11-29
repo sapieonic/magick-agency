@@ -49,6 +49,13 @@ export interface IntegrationRefusal {
   linkId?: string;
 }
 
+/** What {@link IntegrationLinkService.openKey} answers: the key, or why there is none (MV41). */
+export type OpenedIntegrationKey =
+  | { kind: 'key'; apiKey: string }
+  | { kind: 'not_linked' }
+  | { kind: 'link_failed' }
+  | { kind: 'key_unreadable' };
+
 export type IntegrationResult<T> = { ok: true; value: T } | { ok: false; refusal: IntegrationRefusal };
 
 export interface IntegrationActor {
@@ -320,14 +327,17 @@ export class IntegrationLinkService {
 
   /**
    * The live, connected link's key in the clear, for whoever sends to MagickVoice (the
-   * automations' outbox). Null when the account has no connected link, or the key cannot be
-   * opened. The key must not be logged or stored by the caller.
+   * automations' outbox), or why there is none (MV41): `not_linked` (the account has no live
+   * link), `link_failed` (a link whose last check failed: an admin's fix on MagickVoice and a
+   * re-check bring it back), `key_unreadable` (no keyring here, or the saved key does not open
+   * with it: an operator's fix). The key must not be logged or stored by the caller.
    */
-  async openKey(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<string | null> {
+  async openKey(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<OpenedIntegrationKey> {
     const link = await this.deps.repo.findLive(this.scope(actor));
-    if (!link || link.status !== 'connected') return null;
+    if (!link) return { kind: 'not_linked' };
+    if (link.status !== 'connected') return { kind: 'link_failed' };
     const opened = await this.openSealed(link);
-    return opened === 'no_store' || opened === 'unreadable' ? null : opened;
+    return opened === 'no_store' || opened === 'unreadable' ? { kind: 'key_unreadable' } : { kind: 'key', apiKey: opened };
   }
 
   private async openSealed(link: AgencyIntegrationLinkRecord): Promise<string | 'no_store' | 'unreadable'> {

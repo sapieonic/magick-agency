@@ -18,6 +18,11 @@ const { enqueueRunsForAttempt, enqueueRunsForTransition } = await import('../../
 const { ActionRunWorker } = await import('../../../src/agency/integrations/action-run-worker.js');
 const { ACTION_RUN_MAX_TRIES } = await import('../../../src/agency/integrations/action-run-backoff.js');
 const { IntegrationTransportError } = await import('../../../src/agency/integrations/integration-transport.js');
+const { IntegrationLinkService } = await import('../../../src/agency/integrations/integration-link-service.js');
+const { FakeIntegrationTransport } = await import('../../../src/agency/integrations/fake-integration-transport.js');
+const { agencyIntegrationLinkRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { CredentialSealer, EnvKeyringWrapper } = await import('../../../src/telephony/credentials/credential-sealer.js');
+const { randomBytes } = await import('node:crypto');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type IntegrationSendRequest = import('../../../src/agency/integrations/integration-transport.js').IntegrationSendRequest;
 type IntegrationTransport = import('../../../src/agency/integrations/integration-transport.js').IntegrationTransport;
@@ -282,7 +287,7 @@ describe('the claim (MV36)', () => {
   });
 });
 
-describe('the worker end to end (MV36–MV39)', () => {
+describe('the worker end to end (MV36–MV41)', () => {
   function transport(answers: Array<() => Promise<{ externalId: string }>>) {
     const sent: Array<{ apiKey: string; request: IntegrationSendRequest }> = [];
     const t: IntegrationTransport = {
@@ -309,7 +314,7 @@ describe('the worker end to end (MV36–MV39)', () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([fail(503, 'internal_error'), ok('msg_42')]);
-    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => 'mv_key', isEnabled: async () => true, random: () => 0.5 });
+    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }), isEnabled: async () => true, random: () => 0.5 });
 
     const before = Date.now();
     expect(await worker.tick()).toMatchObject({ claimed: 1, retried: 1 });
@@ -332,7 +337,7 @@ describe('the worker end to end (MV36–MV39)', () => {
   it('a 4xx is final at once; a run never sent past its last try', async () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
-    const worker = new ActionRunWorker({ transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => 'k', isEnabled: async () => true });
+    const worker = new ActionRunWorker({ transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
     expect(await worker.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', tries: 1, reason: 'validation_failed' });
   });
@@ -342,7 +347,7 @@ describe('the worker end to end (MV36–MV39)', () => {
     await enqueueRunsForAttempt(w.attemptId);
     const answers = Array.from({ length: ACTION_RUN_MAX_TRIES }, () => fail(null, 'connection_error'));
     const { t, sent } = transport(answers);
-    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => 'k', isEnabled: async () => true });
+    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
     for (let i = 1; i <= ACTION_RUN_MAX_TRIES; i++) {
       const [run] = await runs();
       await dueAgain(run.id);
@@ -357,16 +362,54 @@ describe('the worker end to end (MV36–MV39)', () => {
     const w = await world([rule(), rule({ id: 'two', action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([]);
-    const off = new ActionRunWorker({ transport: t, resolveApiKey: async () => 'k', isEnabled: async (tenant) => tenant !== w.tenantId });
+    const off = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async (tenant) => tenant !== w.tenantId });
     expect(await off.tick()).toMatchObject({ cancelled: 2 });
     expect((await runs()).map((r) => [r.status, r.reason])).toEqual([['cancelled', 'automations_disabled'], ['cancelled', 'automations_disabled']]);
 
     await truncateAll();
     const v = await world([rule()]);
     await enqueueRunsForAttempt(v.attemptId);
-    const unlinked = new ActionRunWorker({ transport: t, resolveApiKey: async () => null, isEnabled: async () => true });
+    const unlinked = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'not_linked' }), isEnabled: async () => true });
     expect(await unlinked.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', reason: 'integration_not_linked' });
     expect(sent).toEqual([]);
+  });
+
+  it('a link whose re-check failed holds its runs back; re-checked to connected, they send (MV41)', async () => {
+    const w = await world([rule()]);
+    await enqueueRunsForAttempt(w.attemptId);
+    const key = `mvk_live_${'d4'.repeat(20)}`;
+    const fake = new FakeIntegrationTransport();
+    const sealer = new CredentialSealer(new EnvKeyringWrapper(`k1:${randomBytes(32).toString('base64')}`, 'k1'));
+    const service = new IntegrationLinkService({ repo: agencyIntegrationLinkRepository, sealer: () => sealer, transport: () => fake });
+    await q(`INSERT INTO tenants (id, name, slug, settings, status) VALUES ($1, 'T', $2, '{}', 'active') ON CONFLICT (id) DO NOTHING`,
+      [w.tenantId, `t-${w.tenantId.slice(0, 8)}`]);
+    const actor = { tenantId: w.tenantId, accountId: w.accountId, userId: randomUUID() };
+    expect(await service.connect(actor, key)).toMatchObject({ ok: true, value: { status: 'connected' } });
+    // A fixable refusal at the re-check (the MagickVoice account ran out of credits): the link is failed.
+    fake.failNext('insufficient_credits');
+    expect(await service.verify(actor)).toMatchObject({ ok: true, value: { status: 'failed', last_error_code: 'insufficient_credits' } });
+
+    const worker = new ActionRunWorker({
+      transport: fake,
+      resolveApiKey: (tenantId, accountId) => service.openKey({ tenantId, accountId }),
+      isEnabled: async () => true,
+      random: () => 0.5,
+    });
+    expect(await worker.tick()).toMatchObject({ claimed: 1, retried: 1 });
+    let [run] = await runs();
+    expect(run).toMatchObject({ status: 'pending', tries: 1, reason: 'integration_link_failed' });
+    expect(run.detail).toContain('Settings › Integrations');
+    expect(fake.calls.filter((c) => c.method === 'send')).toEqual([]);
+
+    // Fixed on MagickVoice and re-checked: connected again, and the run sends on its next try.
+    expect(await service.verify(actor)).toMatchObject({ ok: true, value: { status: 'connected' } });
+    await dueAgain(run.id);
+    expect(await worker.tick()).toMatchObject({ claimed: 1, sent: 1 });
+    [run] = await runs();
+    expect(await actionRunRepository.findById(run.id)).toMatchObject({ status: 'sent', tries: 2, reason: null, external_id: 'fake_1' });
+    expect(fake.calls.filter((c) => c.method === 'send')).toEqual([
+      expect.objectContaining({ keyPrefix: key.slice(0, 15), request: expect.objectContaining({ idempotencyKey: `run_${run.id}` }) }),
+    ]);
   });
 });

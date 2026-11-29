@@ -159,3 +159,32 @@ describe('IntegrationLinkService: long MagickVoice names (MV4)', () => {
     }
   });
 });
+
+describe('IntegrationLinkService.openKey: the key, or why there is none (MV41)', () => {
+  it('no live link: not_linked', async () => {
+    expect(await service.openKey(actor)).toEqual({ kind: 'not_linked' });
+  });
+
+  it('a connected link: its key, opened', async () => {
+    await service.connect(actor, KEY);
+    expect(await service.openKey(actor)).toEqual({ kind: 'key', apiKey: KEY });
+  });
+
+  it('a link whose last check failed: link_failed, the key not opened', async () => {
+    await service.connect(actor, KEY);
+    const row = await repo.findLive();
+    repo.findLive.mockResolvedValue({ ...row!, status: 'failed', last_error_code: 'insufficient_credits' });
+    const open = vi.spyOn(sealerOn!, 'open');
+    expect(await service.openKey(actor)).toEqual({ kind: 'link_failed' });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('a key that does not open here, or no keyring: key_unreadable', async () => {
+    await service.connect(actor, KEY);
+    // Another keyring cannot open what this one sealed.
+    sealerOn = new CredentialSealer(new EnvKeyringWrapper(`u1:${randomBytes(32).toString('base64')}`, 'u1'));
+    expect(await service.openKey(actor)).toEqual({ kind: 'key_unreadable' });
+    sealerOn = null;
+    expect(await service.openKey(actor)).toEqual({ kind: 'key_unreadable' });
+  });
+});

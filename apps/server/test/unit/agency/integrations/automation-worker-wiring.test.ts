@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // The automation worker's default injections (docs/integrations.md §8, MV36): the gate is the
-// `agency_automations_enabled` flag for the run's tenant AND account, and the key is the live link's.
+// `agency_automations_enabled` flag for the run's tenant AND account, and the key is the live link's
+// (`openKey`'s answer passed through whole, MV41).
 
 const flagIsEnabled = vi.fn();
 const openKey = vi.fn();
@@ -36,12 +37,19 @@ describe('defaultAutomationWorkerDeps', () => {
     expect(flagIsEnabled).toHaveBeenCalledWith({ key: 'agency_automations_enabled' }, { tenantId: 't1', accountId: 'a1' });
   });
 
-  it('resolves the key from the live link, and null when there is none', async () => {
-    openKey.mockResolvedValueOnce('mvk_live_' + 'a'.repeat(40)).mockResolvedValueOnce(null);
+  it('resolves the key from the live link, or says why there is none, as openKey answers (MV41)', async () => {
+    const answers = [
+      { kind: 'key', apiKey: 'mvk_live_' + 'a'.repeat(40) },
+      { kind: 'not_linked' },
+      { kind: 'link_failed' },
+      { kind: 'key_unreadable' },
+    ] as const;
+    for (const answer of answers) openKey.mockResolvedValueOnce(answer);
     const deps = defaultAutomationWorkerDeps();
-    expect(await deps.resolveApiKey('t1', 'a1')).toBe('mvk_live_' + 'a'.repeat(40));
-    expect(openKey).toHaveBeenCalledWith({ tenantId: 't1', accountId: 'a1' });
-    expect(await deps.resolveApiKey('t1', 'a2')).toBeNull();
+    for (const [i, answer] of answers.entries()) {
+      expect(await deps.resolveApiKey('t1', `a${i}`)).toEqual(answer);
+      expect(openKey).toHaveBeenLastCalledWith({ tenantId: 't1', accountId: `a${i}` });
+    }
   });
 
   it('sends through the configured transport (the fake, here)', () => {

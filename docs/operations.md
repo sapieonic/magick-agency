@@ -1364,8 +1364,10 @@ do the hangups and webhook checks of its calls already in flight; a running camp
 one pauses `carrier_account_unavailable` at its next dial ("Enabling Plivo for a tenant"). Nothing
 falls back to the service's VoiceLink account (B20), whose own calls are unaffected. An affected
 MagickVoice link cannot be checked (Re-check marks it failed, `key_unreadable`, and Settings ›
-Integrations says the saved key could not be read) and sends no automation (its runs fail
-`integration_not_linked`). The main process sets the gauge
+Integrations says the saved key could not be read) and sends no automation: its runs are tried
+again with the backoff, so a keyring restored within the hour sends them, and then fail
+`integration_key_unreadable` (or `integration_link_failed` once a re-check has marked the link
+failed, MV41). The main process sets the gauge
 at boot and after each hourly sweep (`startCredentialHousekeeping`, `apps/server/src/bootstrap/voice.ts`).
 
 **Check:** the boot ERROR "Telephony credential secrets or MagickVoice keys are sealed under keys

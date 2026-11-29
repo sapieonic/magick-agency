@@ -101,7 +101,7 @@
   {
     "name": "agency_action_runs_retried_total",
     "kind": "Counter",
-    "description": "Automation sends that failed and were scheduled to try again, by action and failure class",
+    "description": "Automation runs scheduled to try again, by action and failure class (a send that failed, or a link or key that could not be used yet)",
     "attributes": [
       "action",
       "reason"

@@ -1433,7 +1433,7 @@ export function trackIntegrationCheck(kind: IntegrationCheckKind, outcome: Integ
   agencyIntegrationChecksTotal.inc({ kind, outcome });
 }
 
-// ─── Automation rules' outbox (docs/integrations.md §8, MV36–MV39) ───────────
+// ─── Automation rules' outbox (docs/integrations.md §8, MV36–MV41) ───────────
 //
 // The run log the automation worker sends (`agency_action_runs`, 0080), counted by the primary
 // process that runs the worker (once per deployment) and by whoever enqueues (phase 2's save sites).
@@ -1447,10 +1447,13 @@ export type ActionRunTriggerLabel =
 export type ActionRunEnqueueResult = 'pending' | 'skipped' | 'duplicate';
 /** A rule's action (`AGENCY_AUTOMATION_ACTION_KINDS`). */
 export type ActionRunActionLabel = 'whatsapp_template' | 'run_automation';
-/** Why a send did not land: the transport's error class, or the worker's own. */
+/**
+ * Why a send did not land: the transport's error class, or the worker's own (`not_linked`: no live
+ * link; `link_failed`: the link's last check failed; `key_unreadable`: its key does not open here).
+ */
 export type ActionRunFailureClass =
   | 'client_error' | 'rate_limited' | 'server_error' | 'conflict' | 'network' | 'timeout' | 'unexpected'
-  | 'not_linked' | 'tries_exhausted' | 'internal';
+  | 'not_linked' | 'link_failed' | 'key_unreadable' | 'tries_exhausted' | 'internal';
 /** Why a run was dropped before a send. */
 export type ActionRunCancelReason = 'automations_disabled';
 
@@ -1471,7 +1474,7 @@ export const agencyActionRunsFailedTotal = counter<'action' | 'reason'>(meter, '
 });
 
 export const agencyActionRunsRetriedTotal = counter<'action' | 'reason'>(meter, 'agency_action_runs_retried_total', {
-  description: 'Automation sends that failed and were scheduled to try again, by action and failure class',
+  description: 'Automation runs scheduled to try again, by action and failure class (a send that failed, or a link or key that could not be used yet)',
 });
 
 export const agencyActionRunsCancelledTotal = counter<'reason'>(meter, 'agency_action_runs_cancelled_total', {

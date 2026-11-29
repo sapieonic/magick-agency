@@ -1,5 +1,5 @@
 /**
- * The automation rules' outbox worker (`docs/integrations.md` §8, MV36–MV39): claims due runs of
+ * The automation rules' outbox worker (`docs/integrations.md` §8, MV36–MV41): claims due runs of
  * `agency_action_runs` and sends each through the IntegrationTransport port.
  *
  * Once per deployment, in the primary process (`bootstrap/agency.ts`), as the other sweeps run.
@@ -14,8 +14,11 @@
  *     run's tenant and account, `defaultAutomationWorkerDeps` in `index.ts`) → `cancelled`
  *     (`automations_disabled`, MV39): switching them off is a stop, never a pause that sends a
  *     backlog of stale messages when it is switched on again.
- *  3. No key linked for the account (`resolveApiKey`: the MagickVoice link's sealed key, opened)
- *     → `failed` (`integration_not_linked`).
+ *  3. The account's key (`resolveApiKey`: the MagickVoice link's sealed key, opened, MV41). No live
+ *     link → `failed` (`integration_not_linked`). A link whose last check failed, or a key that
+ *     does not open here, is not the run's fault and is fixed outside it (a re-check in Settings ›
+ *     Integrations; the keyring): back to `pending` after the backoff, and on the last try `failed`
+ *     (`integration_link_failed`, `integration_key_unreadable`).
  *  4. The send, with the run's `idempotency_key` (`run_<id>`, the same on every try): accepted →
  *     `sent` with MagickVoice's id; a failure → classified (`classifySendError`): final, or the
  *     last try → `failed`; else back to `pending` after the backoff (`retryDelayMs`).
@@ -37,6 +40,7 @@ import {
   trackActionRunRetried,
   trackActionRunSent,
   type ActionRunActionLabel,
+  type ActionRunFailureClass,
 } from '@magick-agency/observability/metrics/agency';
 import type { ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { actionRunRepository } from '../../db/repositories/agency.repository.js';
@@ -45,6 +49,7 @@ import type { RenderedAutomationAction } from '@magick-agency/domain/automation-
 import { safeEmit } from '../../utils/safe-emit.js';
 import { withTimeoutOr } from '../../utils/with-timeout.js';
 import { IntegrationTransportError, type IntegrationSendRequest, type IntegrationSendResult, type IntegrationTransport } from './integration-transport.js';
+import type { OpenedIntegrationKey } from './integration-link-service.js';
 
 const log = createChildLogger({ component: 'agency-action-run-worker' });
 
@@ -64,6 +69,23 @@ type RunOutcome = 'sent' | 'retried' | 'failed' | 'cancelled';
 
 /** A write's outcome: `as` when it was written, `fenced` when the run was claimed again meanwhile. */
 const fenced = <T extends RunOutcome>(written: boolean, as: T): T | 'fenced' => (written ? as : 'fenced');
+
+/**
+ * A key the account has but cannot use now (MV41): the run's reason, its metric class and its line
+ * for people. Tried again after the backoff, so a fix in time sends the run; failed on the last try.
+ */
+const KEY_UNAVAILABLE = {
+  link_failed: {
+    reason: 'integration_link_failed',
+    class: 'link_failed',
+    detail: 'the MagickVoice link is not working; fix it on MagickVoice, then re-check it in Settings › Integrations',
+  },
+  key_unreadable: {
+    reason: 'integration_key_unreadable',
+    class: 'key_unreadable',
+    detail: 'the saved MagickVoice key could not be read on this server',
+  },
+} as const satisfies Record<Exclude<OpenedIntegrationKey['kind'], 'key' | 'not_linked'>, { reason: string; class: ActionRunFailureClass; detail: string }>;
 
 /**
  * `ask()` once per `key` in a pass, its promise shared by every run of that key. One that rejects
@@ -111,8 +133,8 @@ export interface ActionRunWorkerRepo {
 /** What the worker is given (MV36): the port, the key and the gate (`defaultAutomationWorkerDeps`, `index.ts`). */
 export interface ActionRunWorkerDeps {
   transport: IntegrationTransport;
-  /** The account's MagickVoice API key, unsealed, or null when none is linked. */
-  resolveApiKey(tenantId: string, accountId: string): Promise<string | null>;
+  /** The account's MagickVoice API key, unsealed, or why there is none (`openKey`, MV41). */
+  resolveApiKey(tenantId: string, accountId: string): Promise<OpenedIntegrationKey>;
   /** Whether automations are on for the run's tenant and account (`agency_automations_enabled`). */
   isEnabled(tenantId: string, accountId: string): Promise<boolean>;
   repo?: ActionRunWorkerRepo;
@@ -206,7 +228,7 @@ export class ActionRunWorker {
     summary.claimed = runs.length;
     // Asked once per tenant and per account in a pass, however many runs share them.
     const enabled = new Map<string, Promise<boolean>>();
-    const keys = new Map<string, Promise<string | null>>();
+    const keys = new Map<string, Promise<OpenedIntegrationKey>>();
     for (const run of runs) {
       emit(() => trackActionRunClaimed(Number(run.due_lag_seconds) || 0));
       try {
@@ -229,7 +251,7 @@ export class ActionRunWorker {
   private async handle(
     run: ClaimedActionRun,
     enabled: Map<string, Promise<boolean>>,
-    keys: Map<string, Promise<string | null>>,
+    keys: Map<string, Promise<OpenedIntegrationKey>>,
   ): Promise<RunOutcome | 'fenced'> {
     const action = run.action_kind as ActionRunActionLabel;
 
@@ -247,12 +269,14 @@ export class ActionRunWorker {
         'automations are switched off for this account'), 'cancelled');
     }
 
-    const apiKey = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
-    if (!apiKey) {
+    const opened = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
+    if (opened.kind === 'not_linked') {
       emit(() => trackActionRunFailed(action, 'not_linked'));
       return fenced(await this.repo.markFailed(run.id, run.tries, 'integration_not_linked',
-        'no integration key is linked for this account'), 'failed');
+        'this account is not connected to MagickVoice'), 'failed');
     }
+    if (opened.kind !== 'key') return this.retryWithoutSend(run, action, KEY_UNAVAILABLE[opened.kind]);
+    const apiKey = opened.apiKey;
 
     const request: IntegrationSendRequest = {
       idempotencyKey: run.idempotency_key,
@@ -279,6 +303,24 @@ export class ActionRunWorker {
     const written = await this.repo.markSent(run.id, run.tries, result.externalId);
     if (written) emit(() => trackActionRunSent(action));
     return fenced(written, 'sent');
+  }
+
+  /**
+   * A run whose key cannot be used now (MV41): back to `pending` after the backoff, nothing sent;
+   * `failed` with `why.reason` once its tries are used.
+   */
+  private async retryWithoutSend(
+    run: ClaimedActionRun,
+    action: ActionRunActionLabel,
+    why: (typeof KEY_UNAVAILABLE)[keyof typeof KEY_UNAVAILABLE],
+  ): Promise<'retried' | 'failed' | 'fenced'> {
+    const delay = retryDelayMs(run.tries, null, this.random, this.maxTries);
+    if (delay === null) {
+      emit(() => trackActionRunFailed(action, why.class));
+      return fenced(await this.repo.markFailed(run.id, run.tries, why.reason, why.detail), 'failed');
+    }
+    emit(() => trackActionRunRetried(action, why.class));
+    return fenced(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), why.reason, why.detail), 'retried');
   }
 
   /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */

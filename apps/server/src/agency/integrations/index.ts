@@ -50,9 +50,10 @@ export function getIntegrationLinkService(): IntegrationLinkService {
 /**
  * The automation worker's injections for this process (docs/integrations.md §8, MV36), set by
  * `index.ts` before `startAgency`: the configured transport (in phase 1 its `send` is the fake's,
- * or the fetch transport's refusal, MV3, MV16), the account's unsealed key from its live link (null with
- * no link or a key that will not open: the run fails `integration_not_linked`), and the
- * `agency_automations_enabled` flag for the run's tenant and account.
+ * or the fetch transport's refusal, MV3, MV16), the account's unsealed key from its live link, or why
+ * there is none (`openKey`, MV41: no link fails the run `integration_not_linked`; a failed link or a
+ * key that will not open is tried again with the backoff), and the `agency_automations_enabled`
+ * flag for the run's tenant and account.
  */
 export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
   return {
@@ -75,6 +76,6 @@ export function setIntegrationSealerForTests(s: CredentialSealer | null | undefi
 
 export { FAKE_CAPABILITIES, FakeIntegrationTransport, fakeIdentity, fakeTransportError } from './fake-integration-transport.js';
 export { IntegrationLinkService, MAGICKVOICE_PROVIDER, toWireLink } from './integration-link-service.js';
-export type { IntegrationActor, IntegrationRefusal, IntegrationResult } from './integration-link-service.js';
+export type { IntegrationActor, IntegrationRefusal, IntegrationResult, OpenedIntegrationKey } from './integration-link-service.js';
 export { IntegrationTransportError } from './integration-transport.js';
 export type { IntegrationIdentity, IntegrationSendRequest, IntegrationSendResult, IntegrationTransport } from './integration-transport.js';

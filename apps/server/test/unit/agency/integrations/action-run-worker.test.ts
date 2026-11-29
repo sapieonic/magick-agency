@@ -39,9 +39,10 @@ const { startAutomationWorker } = await import('../../../../src/bootstrap/agency
 type ClaimedActionRun = import('../../../../src/db/repositories/agency.repository.js').ClaimedActionRun;
 type ActionRunWorkerRepo = import('../../../../src/agency/integrations/action-run-worker.js').ActionRunWorkerRepo;
 type MagickVoiceErrorCode = import('../../../../src/agency/integrations/integration-transport.js').MagickVoiceErrorCode;
+type OpenedIntegrationKey = import('../../../../src/agency/integrations/integration-link-service.js').OpenedIntegrationKey;
 
 /**
- * The outbox worker's rules (docs/integrations.md §8, MV36–MV39) with a repository and a transport
+ * The outbox worker's rules (docs/integrations.md §8, MV36–MV41) with a repository and a transport
  * double: the backoff schedule and its jitter, which failures are final, what each failure writes,
  * the fence, the gate and the key, the idempotency key on every try. The same paths on real
  * Postgres: `test/integration/agency/action-runs.test.ts`.
@@ -170,18 +171,21 @@ function repo(runs: ClaimedActionRun[], written = true) {
   return r;
 }
 
+/** The account's key, as `openKey` answers it. */
+const KEY: OpenedIntegrationKey = { kind: 'key', apiKey: 'k' };
+
 function worker(r: ActionRunWorkerRepo, send: (key: string, req: unknown) => Promise<{ externalId: string }>, o: {
-  key?: string | null; enabled?: boolean; maxTries?: number;
+  key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number;
 } = {}) {
   const transport = { me: vi.fn(), send: vi.fn(send) };
-  const resolveApiKey = vi.fn(async () => (o.key === undefined ? 'mv_key' : o.key));
+  const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
   const w = new ActionRunWorker({ transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 },
     o.maxTries === undefined ? {} : { maxTries: o.maxTries });
   return { w, transport, resolveApiKey, isEnabled };
 }
 
-describe('ActionRunWorker: one run (MV36–MV39)', () => {
+describe('ActionRunWorker: one run (MV36–MV41)', () => {
   it('sends the payload under the run\'s idempotency key and records MagickVoice\'s id', async () => {
     const r = repo([claimed({ tries: 3 })]);
     const { w, transport } = worker(r, async () => ({ externalId: 'run_mv_1' }));
@@ -250,12 +254,49 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     expect(r.markCancelled).toHaveBeenCalledWith(off.id, 1, 'automations_disabled', expect.any(String));
   });
 
-  it('no key linked: failed, nothing sent', async () => {
+  it('no link for the account: failed at once, nothing sent (MV41)', async () => {
     const r = repo([claimed()]);
-    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: null });
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind: 'not_linked' } });
     expect(await w.tick()).toMatchObject({ failed: 1 });
-    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'integration_not_linked', expect.any(String));
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'integration_not_linked', 'this account is not connected to MagickVoice');
+    expect(r.scheduleRetry).not.toHaveBeenCalled();
     expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['link_failed', 'integration_link_failed', 'Settings › Integrations'],
+    ['key_unreadable', 'integration_key_unreadable', 'could not be read'],
+  ] as const)('%s: back to pending after the backoff, nothing sent (MV41)', async (kind, reason, words) => {
+    const r = repo([claimed()]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind } });
+    expect(await w.tick()).toMatchObject({ retried: 1, failed: 0 });
+    expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), reason, expect.stringContaining(words));
+    expect(r.markFailed).not.toHaveBeenCalled();
+    expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['link_failed', 'integration_link_failed'],
+    ['key_unreadable', 'integration_key_unreadable'],
+  ] as const)('%s on the last try: failed with its own reason, never integration_not_linked (MV41)', async (kind, reason) => {
+    const r = repo([claimed({ tries: ACTION_RUN_MAX_TRIES })]);
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind } });
+    expect(await w.tick()).toMatchObject({ failed: 1, retried: 0 });
+    expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, reason, expect.any(String));
+    expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it('a run retried while its link is failed sends once the link is connected again (MV41)', async () => {
+    const r = repo([claimed({ tries: 1 })]);
+    const { w, transport, resolveApiKey } = worker(r, async () => ({ externalId: 'run_mv_9' }));
+    resolveApiKey.mockResolvedValueOnce({ kind: 'link_failed' });
+    expect(await w.tick()).toMatchObject({ retried: 1 });
+    expect(transport.send).not.toHaveBeenCalled();
+    // The admin fixes MagickVoice and re-checks the link: the next claim (try 2) sends.
+    r.claimDue.mockResolvedValueOnce([claimed({ tries: 2 })]);
+    expect(await w.tick()).toMatchObject({ sent: 1 });
+    expect(transport.send).toHaveBeenCalledWith('mv_key', expect.objectContaining({ idempotencyKey: 'run_11111111-1111-4111-8111-111111111111' }));
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 2, 'run_mv_9');
   });
 
   it('a worker given more tries than six keeps trying past the sixth (its maxTries, not the default)', async () => {
@@ -300,7 +341,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     const r = repo([claimed()]);
     const transport = { me: vi.fn(), send: vi.fn(() => new Promise<never>(() => {})) };
     const w = new ActionRunWorker(
-      { transport, resolveApiKey: async () => 'k', isEnabled: async () => true, repo: r, random: () => 0.5, now: () => 1_000_000 },
+      { transport, resolveApiKey: async () => KEY, isEnabled: async () => true, repo: r, random: () => 0.5, now: () => 1_000_000 },
       { sendTimeoutMs: 20 },
     );
     expect(await w.tick()).toMatchObject({ retried: 1 });
@@ -314,7 +355,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     const r = repo([claimed()]);
     const transport = { me: vi.fn(), send: vi.fn() };
     const w = new ActionRunWorker({
-      transport, resolveApiKey: async () => 'k', isEnabled: async () => true, repo: r, random: () => 0.5, now: () => 1_000_000, ...over,
+      transport, resolveApiKey: async () => KEY, isEnabled: async () => true, repo: r, random: () => 0.5, now: () => 1_000_000, ...over,
     });
     expect(await w.tick()).toMatchObject({ retried: 1 });
     expect(r.scheduleRetry).toHaveBeenCalledWith(expect.any(String), 1, new Date(1_000_000 + 60_000), 'internal_error', expect.any(String));
@@ -341,7 +382,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
     const isEnabled = vi.fn().mockRejectedValueOnce(new Error('flags down')).mockResolvedValue(true);
     const transport = { me: vi.fn(), send: vi.fn(async () => ({ externalId: 'x' })) };
-    const w = new ActionRunWorker({ transport, resolveApiKey: async () => 'k', isEnabled, repo: r });
+    const w = new ActionRunWorker({ transport, resolveApiKey: async () => KEY, isEnabled, repo: r });
     expect(await w.tick()).toMatchObject({ retried: 1, sent: 1 });
     expect(isEnabled).toHaveBeenCalledTimes(2);
   });
@@ -350,7 +391,7 @@ describe('ActionRunWorker: one run (MV36–MV39)', () => {
     const r = repo([claimed()]);
     const transport = { me: vi.fn(), send: vi.fn(() => new Promise<never>(() => {})) };
     const w = new ActionRunWorker(
-      { transport, resolveApiKey: async () => 'k', isEnabled: async () => true, repo: r },
+      { transport, resolveApiKey: async () => KEY, isEnabled: async () => true, repo: r },
       { sendTimeoutMs: 60_000, stopWaitMs: 30 },
     );
     void w.tick();

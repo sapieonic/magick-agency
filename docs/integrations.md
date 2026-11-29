@@ -11,7 +11,7 @@ transport calls `GET https://api.magickvoice.com/integrations/v1/me`; the e2e st
 the simulator's copy of that API); sending is not: phase 1 sends only through the fake transport.
 Not yet run against a real MagickVoice account. Test counts are in the PR.
 
-Rulings MV1–MV40 are below, by section (MV1–MV19 the link, MV20–MV40 the rules and their outbox). They are this build's rulings for Manas to confirm.
+Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the rules and their outbox). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
@@ -59,7 +59,7 @@ Rulings MV1–MV40 are below, by section (MV1–MV19 the link, MV20–MV40 the r
 - **MV6. The key is never shown again.** It is never logged, audited or answered; responses, audit
   rows and the fake transport's record carry its prefix (`mvk_live_` and six hex characters) only.
   The adapter's errors never carry the request. The service opens the key only to check it and for
-  the automations' outbox (`openKey`).
+  the automations' outbox (`openKey`, which answers the key or why there is none, MV41).
 - **MV7. The key's shape is checked first.** `mvk_live_` and 40 lowercase hex characters
   (`MAGICKVOICE_KEY_PATTERN`), on the server and in the form; anything else is
   `400 integration_key_invalid` and nothing is sent. The form trims what copying adds around a key;
@@ -336,7 +336,7 @@ a pass claims at most 25 due runs and sends them one by one through the `Integra
 | Dependency | Wired to |
 |---|---|
 | `transport: IntegrationTransport` | the configured adapter (`AGENCY_MAGICKVOICE_TRANSPORT`): the fake in tests; the fetch transport in production and the e2e stack, whose `send` refuses in phase 1 (MV3, MV16) |
-| `resolveApiKey(tenantId, accountId): Promise<string \| null>` | the account's live link, its key unsealed (`openKey`); null with no link or a key that will not open |
+| `resolveApiKey(tenantId, accountId): Promise<OpenedIntegrationKey>` | the account's live link, its key unsealed (`openKey`): `{ kind: 'key', apiKey }`, or why there is none, `not_linked`, `link_failed` or `key_unreadable` (MV41) |
 | `isEnabled(tenantId, accountId): Promise<boolean>` | the `agency_automations_enabled` flag for the run's tenant and account (the flag has an account scope) |
 
 Metrics (`packages/observability/src/metrics/agency.ts`, bounded labels only):
@@ -346,17 +346,18 @@ Metrics (`packages/observability/src/metrics/agency.ts`, bounded labels only):
 `agency_action_runs_cancelled_total{reason}` and the histogram
 `agency_action_run_claim_lag_seconds` (due to claimed). `reason` is the failure class:
 `client_error`, `rate_limited`, `server_error`, `network`, `timeout`, `unexpected`, `not_linked`,
-`tries_exhausted`, `conflict`, `internal`. No alert rule or panel yet.
+`link_failed`, `key_unreadable`, `tries_exhausted`, `conflict`, `internal`. No alert rule or panel yet.
 
-### Rulings MV36–MV40
+### Rulings MV36–MV41
 
 | ID | Topic | Rule |
 |---|---|---|
 | MV36 | The claim | `WITH picked AS MATERIALIZED (… FOR UPDATE SKIP LOCKED LIMIT n)` over the due `pending` runs and the `sending` runs whose lease (2 min) has lapsed, oldest due first; the claim sets `sending`, `claimed_at` and bumps `tries`. Every later write is fenced on that `tries` (`WHERE status = 'sending' AND tries = $n`), so a pass that stalled past its lease and was re-claimed writes nothing. Two workers, or a second process by mistake, take disjoint rows. The lease is renewed (fenced) right before each send, so it covers that send, not the batch before it; a run claimed again meanwhile is not sent. Each send has a deadline (15 s, `sendTimeoutMs`), after which it is a retryable `timeout`. When the gate, the key or a write throws, the run is put back to `pending` after the backoff (class `internal`, reason `internal_error`), never left to its lease; a gate or key read that failed is asked again for the next run rather than answered from the pass's cache. `stop()` waits at most 10 s (`stopWaitMs`) for the pass in flight; a run it leaves `sending` lapses to its lease |
 | MV37 | Backoff | At most 6 sends (the worker's `maxTries`). After a retryable failure of send 1–5 the next waits 1, 3, 7, 15 or 30 minutes, ±20% at random (the sixth send about 56 minutes after the first); a worker given more sends waits 30 minutes after each later one, and one given fewer stops at its last. A `Retry-After` is honoured when longer, up to an hour: it is MagickVoice's whole window, waited out between two sends, never inside one. A run re-claimed past its last send (its sender died mid-send) is `failed` without a send |
 | MV38 | What is final | The port's own `retryable` is the base, as the SDK marks it (network errors, timeouts, 409 `conflict`, 429 and 5xx try again; other 4xx are final: the request itself is wrong). Two codes are decided whatever the flag says: a 409 `conflict` tries again with the backoff (the same idempotent request is still in flight at MagickVoice), and `idempotency_key_reused` is final. An error that is not the port's tries again. The metric's class is by the status, else the code. The last try's failure is `failed` with its code as the reason |
-| MV39 | Gate, key, statuses, retention | The tenant's automations off when a run comes up: `cancelled` (`automations_disabled`), never held, so switching them off stops the sends rather than queueing a backlog of stale messages for when they come back. No key linked: `failed` (`integration_not_linked`). Accepted: `sent`, with MagickVoice's id. `delivered` and `read` are phase 3's (MagickVoice's events). **Retention:** the daily retention purge (`maintenance/retention-purge.ts`, `actionRunRetentionDays`) deletes runs that finished (sent, delivered, read, failed, skipped, cancelled) more than the smaller of `AGENCY_ACTION_RUN_RETENTION_DAYS` (default 90) and the call-data window `AGENCY_RETENTION_DAYS` (when set) days ago, in batches on `idx_agency_action_runs_finished`: a run's payload is the message as sent, the customer's number and roster fields, which must not outlive the call. With the call-data window unset, the run log's own window alone. A run still pending or sending is never deleted |
+| MV39 | Gate, key, statuses, retention | The tenant's automations off when a run comes up: `cancelled` (`automations_disabled`), never held, so switching them off stops the sends rather than queueing a backlog of stale messages for when they come back. No live link: `failed` (`integration_not_linked`); a link that exists but cannot be used is MV41's. Accepted: `sent`, with MagickVoice's id. `delivered` and `read` are phase 3's (MagickVoice's events). **Retention:** the daily retention purge (`maintenance/retention-purge.ts`, `actionRunRetentionDays`) deletes runs that finished (sent, delivered, read, failed, skipped, cancelled) more than the smaller of `AGENCY_ACTION_RUN_RETENTION_DAYS` (default 90) and the call-data window `AGENCY_RETENTION_DAYS` (when set) days ago, in batches on `idx_agency_action_runs_finished`: a run's payload is the message as sent, the customer's number and roster fields, which must not outlive the call. With the call-data window unset, the run log's own window alone. A run still pending or sending is never deleted |
 | MV40 | Rules and the flag | Phase 1 keeps `automation_rules` (and the template's `automations` section) writable with `agency_automations_enabled` off: nothing fires while it is off (no hook enqueues in phase 1, phase 2's hooks are gated on the flag, and the worker cancels any run that comes up with it off, MV39). Writable so that templates and campaigns can be prepared before the switch is turned on for a tenant, and so that turning it off never makes a campaign's settings PATCH refuse a body it accepted the day before. The template section is not in `AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS` either: no console editor shows it in phase 1; phase 2's rule editor shows it, and the rule fields of campaign Settings and New campaign, only with the flag on |
+| MV41 | A link that cannot be used | `openKey` answers the key or one of three reasons, and the worker treats each as what it is. **No live link** (`not_linked`: never connected, or disconnected): `failed` at once, `integration_not_linked` ("this account is not connected to MagickVoice"); a new link is a new decision, and runs written before it are not sent on it. **A link whose last check failed** (`link_failed`: status `failed`, as after a re-check refused for `insufficient_credits`, `capability_disabled`, `permission_denied`, a revoked key or a mismatch): not the run's fault and fixable in minutes (an admin fixes MagickVoice, then re-checks in Settings › Integrations), so the run goes back to `pending` with the backoff (MV37; class `link_failed`, reason `integration_link_failed`, its line saying to fix MagickVoice and re-check), and is sent once the link is `connected` again; when its tries run out it is `failed` with `integration_link_failed`. **A key that will not open here** (`key_unreadable`: no keyring, or the key sealed under a master key the keyring no longer holds, MV5): an operator's fix (restore the keyring, `agy-credential-keyring-missing-keys`), so it too is tried again with the backoff (class `key_unreadable`, reason `integration_key_unreadable`) and ends `failed` with that reason when its tries run out; once a re-check has marked such a link `failed` (`key_unreadable`, MV10) its runs are `link_failed`, tried again the same way. Each of these tries counts towards the six though nothing is sent (a claim is a try, MV36), so a link left broken ends its runs about an hour after they were due, as a send that keeps failing does |
 
 ## 9. What phase 2 adds
 
