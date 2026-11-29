@@ -11,6 +11,8 @@ import { getErrorMessage } from '@magick-agency/web-ui/errors';
 import { errorCode, errorStatus } from '../../utils/agencyErrors';
 import { PageDescription } from '../../components/common/PageDescription';
 import { useTenant } from '../../contexts/TenantContext';
+import { useFeatureFlags } from '../../contexts/FeatureFlagsContext';
+import { AUTOMATIONS_FLAG } from '../../utils/integrations/automationsFlag';
 import { usePermission } from '../../hooks/usePermission';
 import {
   connectIntegration,
@@ -40,8 +42,11 @@ import styles from './IntegrationsSettingsPage.module.css';
  * account, the key's prefix, what it can do, when it was last checked), with Re-check, Replace key
  * and Disconnect (asked first). Not working: the server's words for why, with Try again.
  *
- * `agency.integrations.manage` (account admin), behind `agency_automations_enabled` (the route's
- * gate). The key is sent once, over the form, and never shown again: the page knows its prefix only.
+ * `agency.integrations.manage` (account admin). `agency_automations_enabled` is read here, not by
+ * the route (MV19): off, the page says automations are not switched on and, for a link already
+ * made, shows it with Disconnect only, so a saved key can always be erased (reading the link and
+ * Disconnect are the two routes the flag does not gate). The key is sent once, over the form, and
+ * never shown again: the page knows its prefix only.
  */
 
 type Busy = null | 'connect' | 'verify' | 'rotate' | 'disconnect';
@@ -83,6 +88,9 @@ export default function IntegrationsSettingsPage() {
   const scope = [tenantId ?? undefined, accountId ?? undefined] as const;
   const { showToast } = useToast();
   const canManage = usePermission('agency.integrations.manage');
+  const flags = useFeatureFlags();
+  /** Automations on for this account: connect, re-check and Replace key are offered only then. */
+  const automationsOn = flags.isEnabled(AUTOMATIONS_FLAG);
   const keyId = useId();
   const rotateId = useId();
 
@@ -192,12 +200,31 @@ export default function IntegrationsSettingsPage() {
       </div>
     );
   }
-  if (loading && !link && !loadError) return <LoadingSpinner />;
+  // The flag map fails closed: read as off, it would hide what an account that is on can do.
+  if (flags.status === 'error') {
+    return (
+      <div className={styles.page}>
+        <PageHeader title={COPY.title} />
+        <ErrorAlert message={COPY.loadFailed} onRetry={flags.reload} />
+      </div>
+    );
+  }
+  if (flags.status === 'loading' || (loading && !link && !loadError)) return <LoadingSpinner />;
   if (loadError) {
     return (
       <div className={styles.page}>
         <PageHeader title={COPY.title} />
         <ErrorAlert message={loadError} onRetry={() => void load()} />
+      </div>
+    );
+  }
+
+  // Automations off and nothing linked: nothing to do here.
+  if (!automationsOn && !link) {
+    return (
+      <div className={styles.page}>
+        <PageHeader title={COPY.title} />
+        <EmptyState icon={<Plug size={22} />} title={COPY.title} description={COPY.switchedOff} />
       </div>
     );
   }
@@ -238,12 +265,17 @@ export default function IntegrationsSettingsPage() {
 
         {link && (
           <>
+            {!automationsOn && (
+              <p className={styles.passing} data-testid="integration-switched-off">{COPY.switchedOffWithLink}</p>
+            )}
             {failed && link.last_error && (
               <div className={styles.problem} role="alert" data-testid="integration-problem">
                 <p>{link.last_error.message}</p>
-                <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => void onVerify()} data-testid="integration-try-again">
-                  {busy === 'verify' ? COPY.checking : COPY.tryAgain}
-                </button>
+                {automationsOn && (
+                  <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => void onVerify()} data-testid="integration-try-again">
+                    {busy === 'verify' ? COPY.checking : COPY.tryAgain}
+                  </button>
+                )}
               </div>
             )}
             {passing && (
@@ -281,7 +313,7 @@ export default function IntegrationsSettingsPage() {
 
             {actionError && <p className={styles.error} role="alert" data-testid="integration-action-error"><ErrorText message={actionError} /></p>}
 
-            {replacing ? (
+            {replacing && automationsOn ? (
               <form className={styles.form} onSubmit={(e) => void onRotate(e)} noValidate>
                 <p className={styles.help}>{COPY.replaceHelp}</p>
                 <KeyField id={rotateId} value={newKey} onChange={(v) => { setNewKey(v); setNewKeyError(null); }} disabled={busy !== null} error={newKeyError} />
@@ -296,14 +328,16 @@ export default function IntegrationsSettingsPage() {
               </form>
             ) : (
               <div className={styles.actions}>
-                {!failed && (
+                {automationsOn && !failed && (
                   <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => void onVerify()} data-testid="integration-recheck">
                     {busy === 'verify' ? COPY.checking : COPY.recheck}
                   </button>
                 )}
-                <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setReplacing(true)} data-testid="integration-replace">
-                  {COPY.replaceKey}
-                </button>
+                {automationsOn && (
+                  <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setReplacing(true)} data-testid="integration-replace">
+                    {COPY.replaceKey}
+                  </button>
+                )}
                 <button type="button" className="btn-danger" disabled={busy !== null} onClick={() => setConfirming(true)} data-testid="integration-disconnect">
                   {COPY.disconnect}
                 </button>

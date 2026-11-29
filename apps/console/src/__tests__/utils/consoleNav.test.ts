@@ -453,7 +453,8 @@ describe('the Settings hub', () => {
     const groups = visibleSettingsGroups(input('account_admin'));
     expect(groups.map((g) => [g.scope, g.entries.map((e) => e.label)])).toEqual([
       ['you', ['Profile and appearance', 'Email notifications']],
-      ['account', ['Calls', 'Soft phone', 'Inbound routing', 'Call summaries', 'Live call listening']],
+      // Integrations whatever `agency_automations_enabled` says (MV19): off, the page offers only Disconnect.
+      ['account', ['Calls', 'Soft phone', 'Inbound routing', 'Call summaries', 'Live call listening', 'Integrations']],
       ['tenant', ['Team']],
     ]);
   });

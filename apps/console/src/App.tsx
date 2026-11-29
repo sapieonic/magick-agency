@@ -823,7 +823,8 @@ export default function App() {
                       client flags, on or off; supervisors (`agency.supervise`, which the page checks). */}
                   <Route path="listening" element={<RequireGate gate={settingsEntry('listening').gate}><ListeningSettingsPage /></RequireGate>} />
                   {/* Integrations (`docs/integrations.md` §4): the account's MagickVoice link. Account admins
-                      (`agency.integrations.manage`, which the page checks) behind `agency_automations_enabled`. */}
+                      (`agency.integrations.manage`, which the page checks); `agency_automations_enabled` is
+                      read by the page, which offers only Disconnect while it is off (MV19). */}
                   <Route path="integrations" element={<RequireGate gate={settingsEntry('integrations').gate}><IntegrationsSettingsPage /></RequireGate>} />
                   {/* Campaign templates (`docs/campaign-templates.md` §7): the account's, and the
                       organisation's. Behind `agency_campaign_templates_enabled`; the pages check

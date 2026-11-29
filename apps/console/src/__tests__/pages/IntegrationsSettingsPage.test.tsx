@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
  * connected: a key form (a password field; the shape is checked before anything is sent).
  * Connected: what MagickVoice said about the key, in plain words, with Re-check, Replace key and
  * Disconnect (asked first). Not working: the server's words and Try again. Account admins only.
+ * Automations off (MV19): the page says so, and a link already made is shown with Disconnect only.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -17,10 +18,21 @@ const mocks = vi.hoisted(() => ({
   rotateIntegrationKey: vi.fn(),
   disconnectIntegration: vi.fn(),
   showToast: vi.fn(),
+  flagsOn: true,
+  flagStatus: 'ready' as 'ready' | 'loading' | 'error',
+  reloadFlags: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({
   useTenant: () => ({ tenantId: 't-1', accountId: 'a-1', role: mocks.role }),
+}));
+vi.mock('../../contexts/FeatureFlagsContext', () => ({
+  useFeatureFlags: () => ({
+    flags: {},
+    status: mocks.flagStatus,
+    reload: mocks.reloadFlags,
+    isEnabled: (flag: string) => mocks.flagStatus === 'ready' && mocks.flagsOn && flag === 'agency_automations_enabled',
+  }),
 }));
 vi.mock('../../components/common/PageDescription', () => ({ PageDescription: () => null }));
 vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
@@ -41,7 +53,7 @@ import { INTEGRATIONS_COPY as COPY, formatCheckedAt } from '../../utils/integrat
 const KEY = `mvk_live_${'a1'.repeat(20)}`;
 const NEW_KEY = `mvk_live_${'b2'.repeat(20)}`;
 
-/** MagickVoice's `/me` capabilities: its whole governance catalogue, dotted keys (contract §4). */
+/** MagickVoice's `/me` capabilities: its whole catalogue of features, by dotted key (MV17). */
 const CAPABILITIES: Record<string, boolean> = {
   calls: true, 'calls.analytics': true, 'calls.recording': true, 'calls.dialer': false, 'calls.dialer.analytics': false,
   sip: false, messaging: true, 'messaging.whatsapp': true, 'messaging.telegram': true, 'messaging.email': true,
@@ -95,7 +107,9 @@ async function typeAndSubmit(value: string, button: string) {
 
 beforeEach(() => {
   mocks.role = 'account_admin';
-  for (const fn of [mocks.getIntegrationLink, mocks.connectIntegration, mocks.verifyIntegration, mocks.rotateIntegrationKey, mocks.disconnectIntegration, mocks.showToast]) {
+  mocks.flagsOn = true;
+  mocks.flagStatus = 'ready';
+  for (const fn of [mocks.getIntegrationLink, mocks.connectIntegration, mocks.verifyIntegration, mocks.rotateIntegrationKey, mocks.disconnectIntegration, mocks.showToast, mocks.reloadFlags]) {
     fn.mockReset();
   }
 });
@@ -343,5 +357,64 @@ describe('Settings › Integrations: who and failures', () => {
       fireEvent.click(screen.getByRole('button', { name: /try again|retry/i }));
     });
     expect(screen.getByTestId('integration-status').textContent).toBe('Not connected');
+  });
+});
+
+describe('Settings › Integrations: automations switched off (MV19)', () => {
+  beforeEach(() => { mocks.flagsOn = false; });
+
+  it('with nothing linked: says integrations are not switched on, and offers no key field', async () => {
+    await renderPage(null);
+    expect(mocks.getIntegrationLink).toHaveBeenCalledWith('t-1', 'a-1');
+    expect(document.body.textContent).toContain(COPY.switchedOff);
+    expect(screen.queryByTestId('integration-key-input')).toBeNull();
+    expect(screen.queryByTestId('integration-connect')).toBeNull();
+  });
+
+  it('with a link: shows it and offers Disconnect only', async () => {
+    await renderPage(LINK);
+    expect(screen.getByTestId('integration-status').textContent).toBe('Connected');
+    expect(within(screen.getByTestId('integration-facts')).getByText('mvk_live_a1a1a1…')).toBeTruthy();
+    expect(screen.getByTestId('integration-switched-off').textContent).toBe(
+      'Integrations are not switched on for this account, so nothing is sent to MagickVoice. You can still disconnect to remove the saved key.',
+    );
+    expect(screen.getByTestId('integration-disconnect')).toBeTruthy();
+    expect(screen.queryByTestId('integration-recheck')).toBeNull();
+    expect(screen.queryByTestId('integration-replace')).toBeNull();
+  });
+
+  it('a link that is not working: its words, but no Try again', async () => {
+    await renderPage(FAILED);
+    expect(screen.getByTestId('integration-problem').textContent).toContain('MagickVoice did not accept this key.');
+    expect(screen.queryByTestId('integration-try-again')).toBeNull();
+    expect(screen.getByTestId('integration-disconnect')).toBeTruthy();
+  });
+
+  it('Disconnect asks first, erases the link, and the page then says integrations are off', async () => {
+    mocks.disconnectIntegration.mockResolvedValue({ ok: true, link: null });
+    await renderPage(LINK);
+    fireEvent.click(screen.getByTestId('integration-disconnect'));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Disconnect' }));
+    });
+    expect(mocks.disconnectIntegration).toHaveBeenCalledWith('t-1', 'a-1');
+    expect(mocks.showToast).toHaveBeenCalledWith('MagickVoice is disconnected.', 'success');
+    expect(document.body.textContent).toContain(COPY.switchedOff);
+    expect(screen.queryByTestId('integration-key-input')).toBeNull();
+  });
+
+  it('while the flags are read: nothing is offered yet', async () => {
+    mocks.flagStatus = 'loading';
+    await renderPage(LINK);
+    expect(screen.queryByTestId('integration-disconnect')).toBeNull();
+    expect(screen.queryByTestId('integration-key-input')).toBeNull();
+  });
+
+  it('a failed read of the flags offers to try again, never reads as off', async () => {
+    mocks.flagStatus = 'error';
+    await renderPage(LINK);
+    expect(document.body.textContent).not.toContain(COPY.switchedOff);
+    fireEvent.click(screen.getByRole('button', { name: /try again|retry/i }));
+    expect(mocks.reloadFlags).toHaveBeenCalled();
   });
 });

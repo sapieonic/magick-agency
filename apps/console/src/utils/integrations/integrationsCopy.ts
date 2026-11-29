@@ -51,6 +51,10 @@ export const INTEGRATIONS_COPY = {
   passingProblem: 'The last check did not reach MagickVoice. The link still uses the saved key.',
   notAllowed: 'Only account admins can connect integrations. Ask an account admin to do this.',
   switchedOff: 'Integrations are not switched on for this account. Contact support to switch them on.',
+  /** MV19: the flag off with a link already made. */
+  switchedOffWithLink:
+    'Integrations are not switched on for this account, so nothing is sent to MagickVoice. '
+    + 'You can still disconnect to remove the saved key.',
   chooseAccount: 'Integrations belong to one account. Choose an account first.',
 } as const;
 
