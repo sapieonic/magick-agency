@@ -2672,6 +2672,7 @@ export class PacingEngine {
         this.history.count(campaign.id, campaign.tenant_id, 'dials_placed');
       } catch (err) {
         log.error({ err, attemptId: attempt.id }, 'Dial dispatch failed');
+        // No automation hook: the dial never went out, so no `call.unanswered` (docs/integrations.md MV46).
         await agencyAttemptRepository.setState(attempt.id, 'ended', {
           outcome: 'failed', ended_at: new Date(),
         });

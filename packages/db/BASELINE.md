@@ -2144,6 +2144,19 @@ de-dup keys, every CHECK, the indexes, the cascade, down then up), the server's
 `test/integration/agency/action-runs.test.ts` (the enqueue, the claim under two claimers, the lease and
 the fence, the worker end to end) and the down → up inventory suite.
 
+### 0081 — `migrations/0081_action_run_safety_indexes.sql`
+
+The two reads of the automation runs' safety checks (`docs/integrations.md` §8, MV53, MV54).
+**`idx_agency_action_runs_contact_cap`** `(tenant_id, account_id, (payload->>'to'), (payload->>'templateName'))
+WHERE action_kind = 'whatsapp_template'`: the per-contact cap, one template to one number per linked
+account in the window, counted before a WhatsApp run is written and again just before its send (the
+number and the template are only in the rendered payload). **`idx_agency_action_runs_pace`**
+`(tenant_id, account_id, sent_at) WHERE sent_at IS NOT NULL`: the worker's sends per account in the last
+minute and the oldest of them. Both `IF NOT EXISTS` under `SET LOCAL lock_timeout = '10s'` (a new, small
+table). **Down** drops both. **Tests**: `test/integration/db/action-run-safety-indexes-migration.test.ts`
+(both definitions, the plans that read them, the lock timeout, down then up), the server's
+`test/integration/agency/action-run-safety.test.ts` and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

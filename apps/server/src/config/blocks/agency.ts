@@ -275,6 +275,23 @@ const magickvoiceSchema = z.object({
   }
 });
 
+/**
+ * `automations`: the safety limits on the automation rules' sends (docs/integrations.md §8,
+ * MV53, MV54).
+ *  - `contactCap` (`AGENCY_AUTOMATION_CONTACT_CAP`, default 1, 1–20): WhatsApp messages of one
+ *    template to one customer's number, per linked account, within `contactCapHours`. A run past it
+ *    is `skipped` (`contact_cap_reached`), at the enqueue and again just before the send.
+ *  - `contactCapHours` (`AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, default 24, 1–720): that window.
+ *  - `sendsPerMinute` (`AGENCY_AUTOMATION_SENDS_PER_MINUTE`, default 20, 1–600): sends the worker
+ *    makes per linked account in any minute. A run past it waits (`pace_limited`, its due time
+ *    moved on, not a try); it is never skipped.
+ */
+const automationsSchema = z.object({
+  contactCap: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(20).default(1)),
+  contactCapHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(720).default(24)),
+  sendsPerMinute: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(600).default(20)),
+});
+
 const agencySchema = z.object({
   rosterReplaceEnabled: envBoolean.default(false),
   awayRingMaxMs: z.coerce.number().int().min(60_000).max(24 * 3_600_000).default(AGENCY_AWAY_RING_MAX_MS_DEFAULT),
@@ -283,6 +300,7 @@ const agencySchema = z.object({
   reports: reportsSchema.default({}),
   listen: listenSchema.default({}),
   magickvoice: magickvoiceSchema.default({}),
+  automations: automationsSchema.default({}),
   campaignStatsCacheMs,
 });
 
@@ -334,6 +352,11 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         timeoutMs: env['AGENCY_MAGICKVOICE_TIMEOUT_MS'],
         transport: env['AGENCY_MAGICKVOICE_TRANSPORT'],
         production: env['NODE_ENV'] === 'production',
+      },
+      automations: {
+        contactCap: env['AGENCY_AUTOMATION_CONTACT_CAP'],
+        contactCapHours: env['AGENCY_AUTOMATION_CONTACT_CAP_HOURS'],
+        sendsPerMinute: env['AGENCY_AUTOMATION_SENDS_PER_MINUTE'],
       },
     },
   };

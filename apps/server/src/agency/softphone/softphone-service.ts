@@ -626,6 +626,7 @@ export class SoftphoneService {
     let nextAt: Date | null = null;
     try {
       await client.query('BEGIN');
+      // No automation hook: a soft-phone call is not a campaign call type yet (docs/integrations.md MV46).
       const result = await agencyManualCallRepository.recordDisposition({
         id: row.id,
         code: entry.code,

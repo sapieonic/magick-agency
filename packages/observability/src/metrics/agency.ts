@@ -1453,9 +1453,22 @@ export type ActionRunActionLabel = 'whatsapp_template' | 'run_automation';
  */
 export type ActionRunFailureClass =
   | 'client_error' | 'rate_limited' | 'server_error' | 'conflict' | 'network' | 'timeout' | 'unexpected'
-  | 'not_linked' | 'link_failed' | 'key_unreadable' | 'tries_exhausted' | 'internal';
-/** Why a run was dropped before a send. */
-export type ActionRunCancelReason = 'automations_disabled';
+  | 'not_linked' | 'link_failed' | 'key_unreadable' | 'tries_exhausted' | 'internal' | 'dnc_unavailable';
+/**
+ * Why a run was dropped before a send: the account's automations switched off (MV39), or its
+ * campaign stopped (MV48, MV55).
+ */
+export type ActionRunCancelReason = 'automations_disabled' | 'campaign_stopped';
+/** Where a safety check stopped or held a run (MV49): as it was written, or just before its send. */
+export type ActionRunSafetyStage = 'enqueue' | 'send';
+/** Why a safety check skipped a run (MV49–MV55): a closed list, the run's `reason`. */
+export type ActionRunSkipReason =
+  | 'dnc_listed' | 'dnc_unavailable' | 'number_unverifiable' | 'outcome_suppressed' | 'contact_cap_reached'
+  | 'no_calling_window' | 'campaign_stopped' | 'call_not_found';
+/** Why a safety check held a run for later without counting a try (MV52, MV54). */
+export type ActionRunDeferReason = 'outside_calling_hours' | 'pace_limited';
+/** The outcome-save site whose enqueue failed and was rolled back to its savepoint (MV47). */
+export type ActionRunHookSite = 'disposition' | 'dnc_mark' | 'lapsed_wrapup' | 'unanswered';
 
 export const agencyActionRunsEnqueuedTotal = counter<'trigger' | 'result'>(meter, 'agency_action_runs_enqueued_total', {
   description: 'Automation rules that fired, by trigger and what the enqueue did: pending (to send), skipped (a variable had no value) or duplicate (the de-dup key already held a run)',
@@ -1478,7 +1491,19 @@ export const agencyActionRunsRetriedTotal = counter<'action' | 'reason'>(meter, 
 });
 
 export const agencyActionRunsCancelledTotal = counter<'reason'>(meter, 'agency_action_runs_cancelled_total', {
-  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off)',
+  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off, or the campaign stopped)',
+});
+
+export const agencyActionRunsSkippedTotal = counter<'stage' | 'reason'>(meter, 'agency_action_runs_skipped_total', {
+  description: 'Automation runs a safety check skipped, by stage (enqueue, send) and reason (DNC, a suppress outcome, the per-contact cap, no calling window, the campaign stopped)',
+});
+
+export const agencyActionRunsDeferredTotal = counter<'stage' | 'reason'>(meter, 'agency_action_runs_deferred_total', {
+  description: 'Automation runs a safety check held for later without counting a try, by stage (enqueue, send) and reason (outside the contact\'s calling hours, the account\'s sending pace)',
+});
+
+export const agencyActionRunHookFailuresTotal = counter<'site'>(meter, 'agency_action_run_hook_failures_total', {
+  description: 'Outcome saves whose automation enqueue failed and was rolled back to its savepoint (the outcome kept, the runs not written), by save site',
 });
 
 export const agencyActionRunClaimLagSeconds = histogram(meter, 'agency_action_run_claim_lag_seconds', {
@@ -1513,7 +1538,22 @@ export function trackActionRunRetried(action: ActionRunActionLabel, reason: Acti
   agencyActionRunsRetriedTotal.inc({ action, reason });
 }
 
-/** One run dropped before a send. */
-export function trackActionRunCancelled(reason: ActionRunCancelReason): void {
-  agencyActionRunsCancelledTotal.inc({ reason });
+/** `count` runs dropped before a send. */
+export function trackActionRunCancelled(reason: ActionRunCancelReason, count = 1): void {
+  if (count > 0) agencyActionRunsCancelledTotal.inc({ reason }, count);
+}
+
+/** One run skipped by a safety check. */
+export function trackActionRunSkipped(stage: ActionRunSafetyStage, reason: ActionRunSkipReason): void {
+  agencyActionRunsSkippedTotal.inc({ stage, reason });
+}
+
+/** One run held for later by a safety check. */
+export function trackActionRunDeferred(stage: ActionRunSafetyStage, reason: ActionRunDeferReason): void {
+  agencyActionRunsDeferredTotal.inc({ stage, reason });
+}
+
+/** One outcome save whose enqueue failed (the outcome kept). */
+export function trackActionRunHookFailure(site: ActionRunHookSite): void {
+  agencyActionRunHookFailuresTotal.inc({ site });
 }

@@ -14,7 +14,8 @@ import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.j
 import type { IntegrationTransport } from './integration-transport.js';
 import { IntegrationLinkService } from './integration-link-service.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
-import { FLAGS, getFeatureFlagService } from '../../feature-flags/index.js';
+import { automationsEnabled } from './gate.js';
+import { createActionRunSendSafety } from './action-run-send-safety.js';
 
 let transport: IntegrationTransport | null = null;
 let sealer: CredentialSealer | null | undefined;
@@ -52,15 +53,16 @@ export function getIntegrationLinkService(): IntegrationLinkService {
  * `index.ts` before `startAgency`: the configured transport (in phase 1 its `send` is the fake's,
  * or the fetch transport's refusal, MV3, MV16), the account's unsealed key from its live link, or why
  * there is none (`openKey`, MV41: no link fails the run `integration_not_linked`; a failed link or a
- * key that will not open is tried again with the backoff), and the `agency_automations_enabled`
- * flag for the run's tenant and account.
+ * key that will not open is tried again with the backoff), the `agency_automations_enabled`
+ * flag for the run's tenant and account (`gate.ts`, the read the outcome-save hook makes too, MV47),
+ * and the safety checks just before each send (`action-run-send-safety.ts`, MV49–MV55).
  */
 export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
   return {
     transport: getIntegrationTransport(),
     resolveApiKey: (tenantId, accountId) => getIntegrationLinkService().openKey({ tenantId, accountId }),
-    isEnabled: (tenantId, accountId) =>
-      getFeatureFlagService().isEnabled(FLAGS.agency_automations_enabled, { tenantId, accountId }),
+    isEnabled: automationsEnabled,
+    safety: createActionRunSendSafety(),
   };
 }
 

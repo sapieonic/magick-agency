@@ -882,6 +882,7 @@ export class AgencyDialer {
       agencyAttemptHoldSeconds.observe(labels, holdSeconds);
     }
     this.forgetAttempt(cmd);
+    // No automation hook: no dial reached the customer, so no `call.unanswered` (docs/integrations.md MV46).
     await agencyAttemptRepository.setState(cmd.attemptId, 'ended', {
       // Same `outcome` the hold observation above is labelled with, so the
       // histogram bucket and the attempt row cannot disagree about what happened.

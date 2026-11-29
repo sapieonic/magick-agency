@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ACTION_RUN_SAFETY_DETAIL,
+  contactCapDetail,
+  judgeActionRun,
+  type ActionRunSafetyReads,
+  type ActionRunSafetySubject,
+} from '../../../../src/agency/integrations/action-run-safety.js';
+import type { DncCheck } from '../../../../src/agency/dnc-registry.js';
+
+// The automation runs' safety checks as one pure judgement over doubles (docs/integrations.md
+// MV49–MV55): the order (the first that holds decides), what each stage answers, the lines, the
+// pace's next slot. Their reads on real Postgres: test/integration/agency/action-run-safety.test.ts.
+
+const NOW = new Date('2026-11-30T06:00:00.000Z'); // a Monday, 11:30 in Kolkata
+const LIMITS = { contactCap: 1, contactCapHours: 24, sendsPerMinute: 2 };
+const OPEN = { start: '00:00:00', end: '24:00:00', days: [1, 2, 3, 4, 5, 6, 7], timezone: 'Asia/Kolkata' };
+
+function subject(over: Partial<ActionRunSafetySubject> = {}): ActionRunSafetySubject {
+  return {
+    tenantId: 't1', accountId: 'a1', campaignId: 'c1', isCall: true, campaignStatus: 'running',
+    catalog: [{ code: 'will_pay', label: 'Will pay' }, { code: 'do_not_call', label: 'Do not call', suppress: true }],
+    outcomeCode: 'will_pay', phone: '+919800000001', cap: { to: '+919800000001', templateName: 'thanks' }, window: OPEN,
+    ...over,
+  };
+}
+
+function reads(o: { dnc?: DncCheck; cap?: number; sent?: number; oldest?: Date | null } = {}) {
+  return {
+    dnc: vi.fn(async () => o.dnc ?? 'clear'),
+    capCount: vi.fn(async () => o.cap ?? 0),
+    recentSends: vi.fn(async () => ({ sent: o.sent ?? 0, oldest: o.oldest ?? null })),
+  } satisfies ActionRunSafetyReads;
+}
+
+describe('judgeActionRun (MV49)', () => {
+  it('clear when nothing holds, the DNC read naming the campaign\'s account and campaign', async () => {
+    const r = reads();
+    expect(await judgeActionRun('send', subject(), r, LIMITS, NOW)).toEqual({ kind: 'clear' });
+    expect(r.dnc).toHaveBeenCalledWith('t1', '+919800000001', { accountId: 'a1', campaignId: 'c1' });
+  });
+
+  it('the campaign stopped: skipped at the enqueue, cancelled at the send, before anything is read', async () => {
+    for (const status of ['stopping', 'stopped']) {
+      const r = reads({ dnc: 'suppressed' });
+      expect(await judgeActionRun('enqueue', subject({ campaignStatus: status }), r, LIMITS, NOW))
+        .toEqual({ kind: 'skip', reason: 'campaign_stopped', detail: 'Campaign stopped' });
+      expect(await judgeActionRun('send', subject({ campaignStatus: status }), r, LIMITS, NOW))
+        .toEqual({ kind: 'cancel', reason: 'campaign_stopped', detail: 'Campaign stopped' });
+      expect(r.dnc).not.toHaveBeenCalled();
+    }
+    expect((await judgeActionRun('send', subject({ campaignStatus: 'paused' }), reads(), LIMITS, NOW)).kind).toBe('clear');
+  });
+
+  it('a suppress outcome is skipped before the DNC read', async () => {
+    const r = reads();
+    expect(await judgeActionRun('send', subject({ outcomeCode: 'do_not_call' }), r, LIMITS, NOW))
+      .toEqual({ kind: 'skip', reason: 'outcome_suppressed', detail: 'This outcome is set to suppress the contact' });
+    expect(r.dnc).not.toHaveBeenCalled();
+  });
+
+  it('DNC: listed and unverifiable skip at both stages; unreadable skips at the enqueue and retries at the send', async () => {
+    for (const stage of ['enqueue', 'send'] as const) {
+      expect(await judgeActionRun(stage, subject(), reads({ dnc: 'suppressed' }), LIMITS, NOW))
+        .toEqual({ kind: 'skip', reason: 'dnc_listed', detail: 'The number is on the do-not-call list' });
+      expect(await judgeActionRun(stage, subject(), reads({ dnc: 'unverifiable' }), LIMITS, NOW))
+        .toMatchObject({ kind: 'skip', reason: 'number_unverifiable' });
+    }
+    expect(await judgeActionRun('enqueue', subject(), reads({ dnc: 'unavailable' }), LIMITS, NOW))
+      .toEqual({ kind: 'skip', reason: 'dnc_unavailable', detail: ACTION_RUN_SAFETY_DETAIL.dnc_unavailable_skip });
+    expect(await judgeActionRun('send', subject(), reads({ dnc: 'unavailable' }), LIMITS, NOW))
+      .toEqual({ kind: 'retry', reason: 'dnc_unavailable', detail: ACTION_RUN_SAFETY_DETAIL.dnc_unavailable_retry });
+  });
+
+  it('a call whose contact is gone is skipped (nothing to check it against)', async () => {
+    expect(await judgeActionRun('send', subject({ phone: null, window: null }), reads(), LIMITS, NOW))
+      .toMatchObject({ kind: 'skip', reason: 'call_not_found' });
+  });
+
+  it('the cap: the database\'s count and this enqueue\'s own, against the limit; only a WhatsApp run has one', async () => {
+    expect(await judgeActionRun('enqueue', subject(), reads({ cap: 1 }), LIMITS, NOW))
+      .toEqual({ kind: 'skip', reason: 'contact_cap_reached', detail: 'Already sent this template to this contact in the last 24 hours' });
+    expect((await judgeActionRun('enqueue', subject(), reads({ cap: 0 }), LIMITS, NOW, 1)).kind).toBe('skip');
+    expect((await judgeActionRun('enqueue', subject(), reads({ cap: 1 }), { ...LIMITS, contactCap: 2 }, NOW)).kind).toBe('clear');
+    const r = reads({ cap: 5 });
+    expect((await judgeActionRun('enqueue', subject({ cap: null }), r, LIMITS, NOW)).kind).toBe('clear');
+    expect(r.capCount).not.toHaveBeenCalled();
+    expect(contactCapDetail(1)).toBe('Already sent this template to this contact in the last hour');
+  });
+
+  it('quiet hours: closed defers to the next opening in the contact\'s zone; no opening skips', async () => {
+    const window = { ...OPEN, start: '13:00:00', end: '20:00:00' };
+    expect(await judgeActionRun('enqueue', subject({ window }), reads(), LIMITS, NOW)).toEqual({
+      kind: 'defer', reason: 'outside_calling_hours', detail: "Waiting for the contact's calling hours to open",
+      until: new Date('2026-11-30T07:30:00.000Z'),
+    });
+    expect(await judgeActionRun('send', subject({ window: { ...OPEN, days: [] } }), reads(), LIMITS, NOW))
+      .toMatchObject({ kind: 'skip', reason: 'no_calling_window' });
+    expect(await judgeActionRun('send', subject({ window: { ...OPEN, timezone: 'Not/AZone' } }), reads(), LIMITS, NOW))
+      .toMatchObject({ kind: 'skip', reason: 'no_calling_window' });
+  });
+
+  it('the pace: at the send only, deferred until the oldest send is a minute old', async () => {
+    const oldest = new Date(NOW.getTime() - 20_000);
+    expect(await judgeActionRun('send', subject(), reads({ sent: 2, oldest }), LIMITS, NOW)).toEqual({
+      kind: 'defer', reason: 'pace_limited', detail: "Waiting to keep this account's steady sending pace",
+      until: new Date(oldest.getTime() + 60_000),
+    });
+    expect((await judgeActionRun('send', subject(), reads({ sent: 1, oldest }), LIMITS, NOW)).kind).toBe('clear');
+    const r = reads({ sent: 99 });
+    expect((await judgeActionRun('enqueue', subject(), r, LIMITS, NOW)).kind).toBe('clear');
+    expect(r.recentSends).not.toHaveBeenCalled();
+  });
+
+  it('a campaign trigger\'s run has no customer: only the pace applies', async () => {
+    const r = reads({ dnc: 'suppressed', sent: 2, oldest: NOW });
+    expect(await judgeActionRun('send', subject({ isCall: false, campaignStatus: 'stopped', phone: null, cap: null, window: null }), r, LIMITS, NOW))
+      .toMatchObject({ kind: 'defer', reason: 'pace_limited' });
+    expect(r.dnc).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,247 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * The automation hooks at the station's outcome-save routes (docs/integrations.md §9, MV42, MV43,
+ * MV47), through the REAL app: `buildApp` with the agency runtime, real Redis and Postgres, the
+ * session → tenant → RBAC chain (Firebase's token check is the one stub), the public routes and the
+ * internal handlers behind `callCore`. Each case saves an outcome and reads `agency_action_runs`:
+ *
+ *  - the agent's own outcome (`POST /proxy/agency/attempts/:id/disposition`): a pending run with the
+ *    flag on, none with it off; a same-code replay writes no second run; a suppress outcome (the
+ *    route's other write path, one transaction with its DNC entry) writes its run `skipped`;
+ *  - a supervisor saving on the agent's behalf (the same route, `on_behalf`): the same run;
+ *  - an outcome saved with a DNC mark (`POST …/dnc` with `disposition_code`): the run is written in
+ *    that transaction, after the mark, so the enqueue's DNC check sees it (`skipped`, `dnc_listed`);
+ *    a mark with no outcome writes none;
+ *  - an enqueue that throws: the outcome is still saved (the savepoint), no run.
+ *
+ * Mutation-checked: removing the hook from either of the disposition route's two write paths (the
+ * plain one, the suppress one) or from the DNC route turns its "flag on" case red; dropping the
+ * savepoint turns the throwing enqueue red.
+ */
+
+const mocks = vi.hoisted(() => {
+  process.env['SUPER_ADMIN_JWT_SECRET'] = 'automation-hooks-routes-0123456789';
+  return { verifyIdToken: vi.fn() };
+});
+
+vi.mock('../../../src/auth/firebase.js', () => ({
+  initFirebase: vi.fn(),
+  verifyIdToken: mocks.verifyIdToken,
+}));
+
+import type { FastifyInstance } from 'fastify';
+import { closePool, getPool, initDbPool } from '@magick-agency/db';
+import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
+import {
+  insertAccount,
+  insertMembership,
+  insertTenant,
+  insertUser,
+} from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { closeTestRedis, flushTestRedis, getTestRedis } from '../../helpers/test-redis.js';
+import { insertAgencyAttempt, insertAgencyCampaign, insertAgencyContact, insertAgentSession } from '../agency/agency-factories.js';
+import { config } from '../../../src/config/index.js';
+import { buildApp } from '../../../src/app.js';
+import type { AppContext } from '../../../src/app-context.js';
+import { resetAgencyRuntimeForTests } from '../../../src/bootstrap/agency.js';
+import { resetVoiceEngineForTests } from '../../../src/bootstrap/voice.js';
+import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
+import { actionRunRepository } from '../../../src/db/repositories/agency.repository.js';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
+
+const CATALOG = JSON.stringify([
+  { code: 'will_pay', label: 'Will pay', is_success: true },
+  { code: 'not_interested', label: 'Not interested' },
+  { code: 'do_not_call', label: 'Do not call', suppress: true },
+]);
+const RULES: AgencyAutomationRule[] = [{
+  id: 'thanks', enabled: true, call_types: ['campaign'],
+  trigger: { kind: 'call.dispositioned', codes: ['will_pay', 'not_interested', 'do_not_call'] },
+  action: {
+    kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en',
+    variables: { '1': { source: 'fact', fact: 'disposition_code' } },
+  },
+}];
+const PHONE = '+919812300777';
+
+let app: FastifyInstance;
+let tenant: string;
+let account: string;
+let agent: { id: string; tok: string };
+let supervisor: { id: string; tok: string };
+
+async function user(role: string) {
+  const u = await insertUser();
+  await insertMembership({ user_id: u.id, tenant_id: tenant, account_id: account, role });
+  return { id: u.id as string, tok: `tok:${u.firebase_uid as string}` };
+}
+
+const post = (url: string, who: { tok: string }, body: unknown) => app.inject({
+  method: 'POST',
+  url,
+  headers: {
+    authorization: `Bearer ${who.tok}`, 'x-tenant-id': tenant, 'x-account-id': account, 'content-type': 'application/json',
+  },
+  payload: JSON.stringify(body),
+});
+
+async function setFlag(on: boolean) {
+  const q = getTestPool();
+  await q.query(`DELETE FROM feature_flag_overrides WHERE flag_key = 'agency_automations_enabled' AND tenant_id = $1`, [tenant]);
+  await q.query(`INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, value) VALUES ('agency_automations_enabled', 'tenant', $1, $2::jsonb)`,
+    [tenant, JSON.stringify(on)]);
+  await getFeatureFlagService().invalidate({ tenantId: tenant });
+}
+
+/** A campaign with the rule, a contact on {@link PHONE} and an ended, bridged attempt parked in the agent's wrap-up. */
+async function parked() {
+  const campaign = (await insertAgencyCampaign({
+    status: 'running', disposition_catalog: CATALOG, automation_rules: JSON.stringify(RULES), tenant_id: tenant, account_id: account,
+  })).id as string;
+  const contact = (await insertAgencyContact(campaign, {
+    tenant_id: tenant, account_id: account, phone_e164: PHONE, state: 'connected', attempt_count: 1, last_outcome: 'connected',
+  })).id as string;
+  const session = (await insertAgentSession(campaign, {
+    tenant_id: tenant, account_id: account, agent_user_id: agent.id, state: 'wrapup',
+  })).id as string;
+  const attempt = (await insertAgencyAttempt(campaign, contact, {
+    tenant_id: tenant, account_id: account, state: 'ended', outcome: 'connected', attempt_number: 1,
+    reserved_agent_id: session, bridged_at: new Date(Date.now() - 60_000), ended_at: new Date(),
+  })).id as string;
+  return { campaign, contact, attempt };
+}
+
+async function runs() {
+  const { rows } = await getTestPool().query(
+    `SELECT rule_id, trigger, status, reason, attempt_id::text, payload FROM agency_action_runs WHERE tenant_id = $1 ORDER BY created_at`, [tenant]);
+  return rows;
+}
+
+async function codeOf(attempt: string) {
+  const { rows } = await getTestPool().query('SELECT disposition_code, dispositioned_on_behalf FROM agency_call_attempts WHERE id = $1', [attempt]);
+  return rows[0];
+}
+
+beforeAll(async () => {
+  initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 6 });
+  mocks.verifyIdToken.mockImplementation(async (token: string) => {
+    if (!token.startsWith('tok:')) throw new Error('bad token');
+    return { uid: token.slice(4), email: 'hooks@example.com', email_verified: true };
+  });
+  await flushTestRedis();
+  resetVoiceEngineForTests();
+  await resetAgencyRuntimeForTests();
+  const ctx: AppContext = { config, pool: getPool(), redis: getTestRedis() };
+  app = await buildApp({ ctx });
+  await app.ready();
+});
+
+beforeEach(async () => {
+  await truncateAll();
+  tenant = (await insertTenant()).id as string;
+  account = (await insertAccount({ tenant_id: tenant })).id as string;
+  await getTestPool().query(
+    `INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, value)
+     VALUES ('agency_dialer_enabled', 'tenant', $1, 'true'::jsonb)`, [tenant]);
+  await getFeatureFlagService().invalidate({ tenantId: tenant });
+  agent = await user('agent');
+  supervisor = await user('account_admin');
+});
+
+afterAll(async () => {
+  await app?.close();
+  await resetAgencyRuntimeForTests();
+  resetVoiceEngineForTests();
+  await closePool();
+  await closeTestPool();
+  await closeTestRedis();
+});
+
+describe('the agent\'s outcome (MV42)', () => {
+  it('flag on: one pending run for the call, rendered from the saved outcome; a replay writes no second', async () => {
+    await setFlag(true);
+    const c = await parked();
+    const res = await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await runs()).toEqual([expect.objectContaining({
+      rule_id: 'thanks', trigger: 'call.dispositioned', status: 'pending', attempt_id: c.attempt,
+      payload: expect.objectContaining({ to: PHONE, templateName: 'payment_thanks', variables: { '1': 'will_pay' } }),
+    })]);
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+    expect(await runs()).toHaveLength(1);
+  });
+
+  it('flag on, a suppress outcome (its DNC entry in the same transaction): the run is written skipped', async () => {
+    await setFlag(true);
+    const c = await parked();
+    const res = await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'do_not_call' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await runs()).toEqual([expect.objectContaining({ status: 'skipped', reason: 'outcome_suppressed', attempt_id: c.attempt })]);
+  });
+
+  it('flag off: the outcome is saved, no run', async () => {
+    await setFlag(false);
+    const c = await parked();
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+    expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'will_pay' });
+    expect(await runs()).toEqual([]);
+  });
+
+  it('an enqueue that throws: the outcome is saved all the same, no run (the savepoint, MV47)', async () => {
+    await setFlag(true);
+    const c = await parked();
+    const spy = vi.spyOn(actionRunRepository, 'insertMany').mockRejectedValueOnce(new Error('boom'));
+    try {
+      const res = await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' });
+      expect(res.statusCode, res.body).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'will_pay' });
+    expect(await runs()).toEqual([]);
+  });
+});
+
+describe('a supervisor saving on the agent\'s behalf (MV42)', () => {
+  it('flag on: the same run, the outcome recorded as on behalf', async () => {
+    await setFlag(true);
+    const c = await parked();
+    const res = await post(`/proxy/agency/attempts/${c.attempt}/disposition`, supervisor, { disposition_code: 'not_interested', agent_user_id: agent.id });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'not_interested', dispositioned_on_behalf: true });
+    expect(await runs()).toEqual([expect.objectContaining({ status: 'pending', attempt_id: c.attempt, payload: expect.objectContaining({ variables: { '1': 'not_interested' } }) })]);
+  });
+
+  it('flag off: no run', async () => {
+    await setFlag(false);
+    const c = await parked();
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, supervisor, { disposition_code: 'not_interested', agent_user_id: agent.id })).statusCode).toBe(200);
+    expect(await runs()).toEqual([]);
+  });
+});
+
+describe('an outcome saved with a DNC mark (MV43)', () => {
+  it('flag on: the run is written in the mark\'s transaction, after it, and so skipped as listed', async () => {
+    await setFlag(true);
+    const c = await parked();
+    const res = await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { disposition_code: 'not_interested' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'not_interested' });
+    expect(await runs()).toEqual([expect.objectContaining({ status: 'skipped', reason: 'dnc_listed', attempt_id: c.attempt })]);
+  });
+
+  it('flag off: no run', async () => {
+    await setFlag(false);
+    const c = await parked();
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { disposition_code: 'not_interested' })).statusCode).toBe(200);
+    expect(await runs()).toEqual([]);
+  });
+
+  it('flag on, a mark with no outcome: no run (nothing was saved to fire on)', async () => {
+    await setFlag(true);
+    const c = await parked();
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, {})).statusCode).toBe(200);
+    expect(await runs()).toEqual([]);
+  });
+});

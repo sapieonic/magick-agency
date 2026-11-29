@@ -11,7 +11,12 @@ transport calls `GET https://api.magickvoice.com/integrations/v1/me`; the e2e st
 the simulator's copy of that API); sending is not: phase 1 sends only through the fake transport.
 Not yet run against a real MagickVoice account. Test counts are in the PR.
 
-Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the rules and their outbox). They are this build's rulings for Manas to confirm.
+Phase 2, first part (2026-11-29): the hooks at every campaign outcome-save site, the Stop cancel and
+the safety checks at the enqueue and before each send (§9, MV42–MV55), behind the same flag. Sending
+for real (the SDK swap) is phase 2's next part.
+
+Rulings MV1–MV55 are below, by section (MV1–MV19 the link, MV20–MV41 the rules and their outbox,
+MV42–MV55 the hooks and the safety checks). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
@@ -176,6 +181,10 @@ Rulings MV1–MV41 are below, by section (MV1–MV19 the link, MV20–MV41 the r
   (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 10 s, 1–60 s) and `transport`
   (`AGENCY_MAGICKVOICE_TRANSPORT`, `fetch` by default, `fake` for tests; the e2e stack runs `fetch`
   against the simulator's copy of the v1 API, `docs/e2e.md`; `fake` refused at load with `NODE_ENV=production`, as a missing VoiceLink credential is). The keys are sealed with the voice block's keyring (MV5); no key of its own.
+  The automations' safety limits are the block's `automations` keys: `contactCap`
+  (`AGENCY_AUTOMATION_CONTACT_CAP`, default 1, 1–20), `contactCapHours`
+  (`AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, default 24, 1–720) and `sendsPerMinute`
+  (`AGENCY_AUTOMATION_SENDS_PER_MINUTE`, default 20, 1–600) (MV53, MV54).
 - **MV19. One flag for making a link and the automations; never for erasing one.**
   `agency_automations_enabled` (off by default; global, tenant, account; client-exposed;
   `FF_AGENCY_AUTOMATIONS`). Off, the routes that ask MagickVoice (Connect, Re-check, Replace key)
@@ -316,7 +325,9 @@ firing rule, in one statement, `ON CONFLICT DO NOTHING` (the attempt's contact a
 read when its campaign has no rules). A call with an outcome code is a `call.dispositioned` event,
 one that ended with an unanswered outcome a `call.unanswered` event. With `client`, the runs are
 written on the caller's transaction, so a save site that writes the outcome and its runs together has
-a true outbox.
+a true outbox. Each call's run that would be written `pending` is first judged by the safety checks
+(MV49–MV55): written `skipped` with their reason, or `pending` due at the contact's calling window's
+next opening. The save sites call it through `agency/integrations/outcome-hook.ts` (MV42–MV47).
 
 ### Rulings MV30–MV35
 
@@ -345,16 +356,21 @@ a pass claims at most 25 due runs and sends them one by one through the `Integra
 |---|---|
 | `transport: IntegrationTransport` | the configured adapter (`AGENCY_MAGICKVOICE_TRANSPORT`): the fake in tests; the fetch transport in production and the e2e stack, whose `send` refuses in phase 1 (MV3, MV16) |
 | `resolveApiKey(tenantId, accountId): Promise<OpenedIntegrationKey>` | the account's live link, its key unsealed (`openKey`): `{ kind: 'key', apiKey }`, or why there is none, `not_linked`, `link_failed` or `key_unreadable` (MV41) |
-| `isEnabled(tenantId, accountId): Promise<boolean>` | the `agency_automations_enabled` flag for the run's tenant and account (the flag has an account scope) |
+| `isEnabled(tenantId, accountId): Promise<boolean>` | the `agency_automations_enabled` flag for the run's tenant and account (the flag has an account scope; `gate.ts`, the read the outcome-save hook makes too) |
+| `safety: ActionRunSendSafety` | the safety checks just before each send (`action-run-send-safety.ts`, MV49–MV55): required, so no worker sends without them |
 
 Metrics (`packages/observability/src/metrics/agency.ts`, bounded labels only):
 `agency_action_runs_enqueued_total{trigger,result}` (`pending`, `skipped`, `duplicate`),
 `agency_action_runs_claimed_total`, `agency_action_runs_sent_total{action}`,
 `agency_action_runs_failed_total{action,reason}`, `agency_action_runs_retried_total{action,reason}`,
-`agency_action_runs_cancelled_total{reason}` and the histogram
-`agency_action_run_claim_lag_seconds` (due to claimed). `reason` is the failure class:
+`agency_action_runs_cancelled_total{reason}` (`automations_disabled`, `campaign_stopped`),
+`agency_action_runs_skipped_total{stage,reason}` and `agency_action_runs_deferred_total{stage,reason}`
+(the safety checks' verdicts, `stage` `enqueue` or `send`, `reason` the run's),
+`agency_action_run_hook_failures_total{site}` (an enqueue rolled back to its savepoint: `disposition`,
+`dnc_mark`, `lapsed_wrapup`, `unanswered`) and the histogram
+`agency_action_run_claim_lag_seconds` (due to claimed). The failure class `reason` is
 `client_error`, `rate_limited`, `server_error`, `network`, `timeout`, `unexpected`, `not_linked`,
-`link_failed`, `key_unreadable`, `tries_exhausted`, `conflict`, `internal`. No alert rule or panel yet.
+`link_failed`, `key_unreadable`, `tries_exhausted`, `conflict`, `internal`, `dnc_unavailable`. No alert rule or panel yet.
 
 ### Rulings MV36–MV41
 
@@ -369,15 +385,19 @@ Metrics (`packages/observability/src/metrics/agency.ts`, bounded labels only):
 
 ## 9. What phase 2 adds
 
-Done in phase 1, so not phase 2's: the wiring of section 8's three injections (the configured
+Done in phase 1, so not phase 2's: the wiring of section 8's injections (the configured
 transport, the link's key, the flag per tenant and account) and the flag itself; the rules and the
 flag (MV40); retention (MV39).
 
-- **The hooks.** `enqueueRunsForAttempt` at the outcome-save sites (a person's outcome on a call;
-  the reaper's `no_disposition` close; the settle of an unanswered call, after its automatic
-  outcome is stamped), ideally on their transactions; `enqueueRunsForTransition` in the campaign's
-  `transitionStatus` (paused, stopped, completed), with the transition's recorded instant. Each
-  gated on `agency_automations_enabled` as well, so nothing is enqueued while it is off.
+- **The hooks (built, MV42–MV48).** `enqueueRunsForAttempt` at every campaign outcome-save site, in
+  the outcome's own transaction, gated on `agency_automations_enabled`: a person's outcome (the
+  agent's, a supervisor's on their behalf, one saved with a DNC mark), the reaper's
+  `no_disposition` close, and the settle of an unanswered call after its automatic outcome is
+  stamped (`agency/integrations/outcome-hook.ts`). Stop cancels the campaign's waiting runs.
+  `enqueueRunsForTransition` is not called yet: the campaign triggers are phase 3's.
+- **The safety checks (built, MV49–MV55).** Do Not Call, a suppress outcome, quiet hours, the
+  per-contact cap and the pace per linked account, at the enqueue and again just before each send
+  (`agency/integrations/action-run-safety.ts`, one definition for both).
 - **The SDK swap.** `@magickvoice/sdk` replaces the fetch calls inside
   `magickvoice-fetch-transport.ts` and nowhere else. The client is constructed with
   `maxRetries: 0`: the worker owns retries (MV37), and the SDK's own retries would multiply the
@@ -387,9 +407,53 @@ flag (MV40); retention (MV39).
 - **A rule editor** in campaign Settings, New campaign and the template editor (MV34), and the
   refusal keys (`automation_rules[n]…`) marked on its fields.
 - **Reading the run log**: a campaign's runs (`idx_agency_action_runs_campaign`).
-- **More call types** (MV21): the soft phone's tagged calls and inbound calls, each with its own
+- **More call types** (MV21, MV46): the soft phone's tagged calls and inbound calls, each with its own
   enqueue entry point and a new member of `AGENCY_AUTOMATION_CALL_TYPES` and the run log's CHECK.
-- **Phase 3**: MagickVoice's delivery events moving runs to `delivered` and `read`.
+- **Phase 3**: MagickVoice's delivery events moving runs to `delivered` and `read`; the campaign
+  triggers (`enqueueRunsForTransition` in `transitionStatus`).
+
+### The save sites
+
+Every write of an attempt's `disposition_code`, `auto_disposition_code` or ended `outcome`, and
+whether it enqueues:
+
+| Site | Writes | Hook |
+|---|---|---|
+| `api/routes/agency/attempts.ts`, `POST /attempts/:id/disposition` (the agent, or a supervisor `on_behalf`) | `recordDisposition` | MV42 |
+| `api/routes/agency/attempts.ts`, `POST /attempts/:id/dnc` with `disposition_code` | `recordDisposition` with the mark | MV43 |
+| `agency/reaper.ts`, `sweepLapsedWrapups` | `closeLapsedWrapup` (`no_disposition`) | MV44 |
+| `agency/dialer/contact-settlement.ts`, the customer's own unanswered branch | `stampAutoDisposition` (after the dialer's `ended` row) | MV45 |
+| `wrapup-redial.ts` → `beginWrapupRedial` | the system code `redialed` | none (MV46) |
+| `agency-dialer.ts`, the inbound clash (`endSupersededByInbound`) | the system code `inbound_call`, `canceled` | none (MV46) |
+| `reaper.ts` (`reapByIds`, `reapNonTerminal`); `pacing-engine.ts` before a dial | `orphaned`; `failed` with no dial placed | none (MV46) |
+| `agency-dialer.ts`, `abandonBeforeDial`; the outcome-unknown hold; a redial's own end; the our-fault branch | no dial reached the customer, or the outcome is still owed | none (MV46) |
+| `inbound/inbound-disposition.ts` and the inbound lapse close (`inbound-call.repository.ts`); `softphone/softphone-service.ts` and the soft phone's lapse close (`manual-call.repository.ts`) | inbound and soft-phone calls | none (MV46) |
+
+`agency/disposition.ts`, `wrapup-manager.ts` and `dnc-mark.ts` write no outcome: the routes above do.
+
+### Rulings MV42–MV48: the hooks
+
+| ID | Topic | Rule |
+|---|---|---|
+| MV42 | A person's outcome | `POST /attempts/:id/disposition` enqueues the call's runs on the outcome's transaction, after the guarded write: the plain path, once one statement on the pool, is now `recordDisposition` and the enqueue in one transaction; the suppress path's transaction (the outcome and its DNC entry, DS8) takes the enqueue after the entry. A supervisor saving on an agent's behalf comes through the same route (`on_behalf`), so it is the same hook. Only when the write landed (a different code is a 409 and enqueues nothing); a same-code replay enqueues again and writes nothing (MV31) |
+| MV43 | The outcome with a DNC mark | `POST /attempts/:id/dnc` with `disposition_code` enqueues on its one transaction (B8), after the `dnc_entries` row, so the enqueue's DNC check reads the mark the same transaction wrote (`dnc_listed`). Only when the outcome was recorded (not when the attempt already held another code); a mark with no outcome enqueues nothing |
+| MV44 | The automatic close | The reaper's `no_disposition` close (`closeLapsedWrapup`) and the call's runs are one transaction (`onClosed`), only when a code is stamped: a close that owed nothing writes no outcome. A close that rolls back leaves no run, and the next sweep closes and enqueues again |
+| MV45 | An unanswered call | On the settle's customer-allowance branch only, where the automatic outcome is stamped (OD7): the stamp and the runs are one transaction, the runs after the stamp so the `disposition_code` fact reads it, also when the campaign maps no code. The attempt's `ended` row is the dialer's earlier write (`recordEndedAttempt`, made before the routing that decides whether this is the customer's own unanswered outcome is known, and on a dial still in flight before the dial's answer), so it is not in that transaction: a process that dies between the two loses the stamp and the runs alike, as it loses the contact's settlement. Accepted: the failure is towards not messaging, never towards a second message, and the dialer's lifecycle is not reshaped for it. The hook runs only when the campaign the dial was placed with has rules (`cmd.campaign`, refreshed on every settings save): an unanswered call of a campaign with none costs no flag read and no transaction on the dialer's hottest settle path, so a rule saved while a call rings reaches the calls dialled after it. A transaction that fails is logged and the stamp written alone |
+| MV46 | Sites with no hook | Each carries a one-line comment citing this ruling. System codes no rule can name (`redialed`, `inbound_call`); outcomes outside the unanswered set (`orphaned`, `canceled`); a `failed` dial that never went out (no customer was rung); the outcome-unknown hold (the carrier may still ring); a wrap-up redial's own end (the conversation's outcome is still owed, and is the one that fires); the our-fault branch. Inbound and soft-phone calls are not a call type yet (MV21): their outcome saves and lapse closes have no hook, and `call_type` on the rule and the run stays so they can be added with their own entry points |
+| MV47 | The gate, and a failure | The flag is read before the site's transaction, by the worker's own read (`gate.ts`, `automationsEnabled`). **Fail open:** a read that throws enqueues anyway and is logged: the worker reads the flag again before each send and cancels the run when it is off (MV39), so failing open can never send while the flag is off, and failing closed would lose a customer's message to a flag blip. A flag read never fails the outcome save. **A savepoint:** the enqueue runs between `SAVEPOINT` and `RELEASE`; when it throws, the transaction rolls back to the savepoint, the failure is logged and counted (`agency_action_run_hook_failures_total{site}`), and the outcome commits without its runs. The outcome is the record of what was said to a customer; an automation is never the reason it is refused |
+| MV48 | Stop | `transitionStatus` to `stopping`, and again to `stopped` (calls that end while it drains may enqueue), cancels the campaign's waiting call runs in the status change's transaction: `pending`, and `sending` whose lease lapsed (its worker died; no send is in flight, MV36; the send it began may have reached MagickVoice once, and is not made again), never a `sending` run inside its lease. `cancelled`, reason `campaign_stopped`, detail "Campaign stopped", `agency_action_runs_cancelled_total{reason="campaign_stopped"}` by the count. A refused transition cancels nothing. Pausing cancels nothing: a paused campaign resumes, and its customers' messages with it. A campaign trigger's run is left alone (it is about the transition). Not `enqueueRunsForTransition`: the campaign triggers are phase 3's |
+
+### Rulings MV49–MV55: the safety checks
+
+| ID | Topic | Rule |
+|---|---|---|
+| MV49 | Twice, one definition | Every call's run is judged when it is written (the enqueue, before the insert, on the site's transaction) and again just before its send (the worker, after the gate and before the key), by `judgeActionRun` (`action-run-safety.ts`), because hours can pass between the two (a backoff, a deferral) and the customer's state with them. In order, the first that holds decides: the campaign stopped (MV55), a suppress outcome (MV51), Do Not Call (MV50), the per-contact cap (MV53), quiet hours (MV52), the pace (MV54, at the send only). A skip is `skipped` with its reason code (a closed list: `campaign_stopped`, `outcome_suppressed`, `dnc_listed`, `number_unverifiable`, `dnc_unavailable`, `contact_cap_reached`, `no_calling_window`, `call_not_found`) and a line in plain words, its payload `{}` at the enqueue; a deferral is `pending`, due later, and never counts as a try (the worker gives the claim's try back, `defer`). A run whose call's contact row is gone is `call_not_found`. A campaign trigger's run has no customer and meets the pace only. The reason codes are the run log's `reason` (VARCHAR, no CHECK) and the metrics' labels, not a contract list: nothing on the wire reads them yet |
+| MV50 | Do Not Call | The number the run acts on (a WhatsApp message's `to`, else the contact's), checked as the dial checks it (`DncRegistry.check`, the campaign's account and campaign scopes, a tenant-wide entry included), at the enqueue on the save's transaction (`findSuppressed` with `client`). Listed: `dnc_listed`, "The number is on the do-not-call list". Not E.164: `number_unverifiable`. **Fails closed:** the list unreadable at the enqueue writes the run `skipped` (`dnc_unavailable`, "The do-not-call list could not be checked, so nothing was sent"); just before the send it puts the run back with the backoff (MV37, a try counted, class `dnc_unavailable`), and it ends `failed` with `dnc_unavailable` after the last try: a blip there has a retry, and no send is ever made on a list that could not be read |
+| MV51 | A suppress outcome | The call's outcome (the person's code, else the automatic one) whose catalogue entry has `suppress: true`, read as the automatic outcomes read it (`outcomeSuppresses`, `packages/domain/src/auto-disposition.ts`: the first entry with the code): `outcome_suppressed`, "This outcome is set to suppress the contact". Checked again before the send, so an entry edited to suppress after the run was written holds it too |
+| MV52 | Quiet hours | The contact's calling window (`calling-hours.ts`: the contact's zone, else the campaign's default, the campaign's hours and days). Closed: the run is due at the window's next opening (`next_attempt_at`, reason `outside_calling_hours`, "Waiting for the contact's calling hours to open"), at the enqueue as written, before the send as a deferral; not a skip and not a try. A window with no opening at all (no days, an empty window, an unreadable zone): `no_calling_window`, skipped |
+| MV53 | The per-contact cap | A WhatsApp run only: at most `AGENCY_AUTOMATION_CONTACT_CAP` (default 1) messages of one template to one number per linked account in `AGENCY_AUTOMATION_CONTACT_CAP_HOURS` (default 24). "Contact" is the customer's number within the account, not a roster row: one person on two campaigns, or uploaded twice, is still one person to WhatsApp, and the stricter reading sends less. At the enqueue every run that may still be sent counts (pending, sending) with those sent (by `sent_at`, else `created_at`), and two rules of one call that name one template count each other; before the send only what MagickVoice accepted counts, so two pending runs never block each other and the second of them is skipped once the first is sent. Over: `contact_cap_reached`, "Already sent this template to this contact in the last 24 hours" (the window as configured). `idx_agency_action_runs_contact_cap` (0081) |
+| MV54 | The pace | Before each send, at most `AGENCY_AUTOMATION_SENDS_PER_MINUTE` (default 20) sends per linked account (tenant and account) in any minute, counted from `sent_at` (`idx_agency_action_runs_pace`, 0081). Over: the run is due when the oldest of those sends is a minute old (`pace_limited`, "Waiting to keep this account's steady sending pace"), never skipped and not a try. The enqueue sends nothing, so it keeps no pace: the brief asked for the check at both stages, and at the enqueue there is nothing for it to hold |
+| MV55 | The campaign stopped | A call saved after Stop (the campaign `stopping` or `stopped`) writes its run `skipped` (`campaign_stopped`, "Campaign stopped"); a run that comes up for its send after Stop is `cancelled` with the same reason, closing the race between an enqueue and the Stop's own cancel (MV48) |
 
 ## Routes and wire
 
@@ -422,4 +486,10 @@ on the two that come from MagickVoice's answer.
 | `apps/server/test/integration/agency/integration-link-repository.test.ts` | The repository on real Postgres: one live link per account (also racing), tenant and account in every read and write, checks and replaces only over the version read, Disconnect erasing the key |
 | `apps/server/test/integration/api/integration-link-routes.test.ts` | The routes end to end on the fake transport: the gates in order (which routes skip the flag pinned: `GET` and `DELETE`), Disconnect with the flag off, the shape check, each MagickVoice refusal's code and words, the key never in a response, row or audit, re-check's three outcomes, Replace key's same-integration rule, Disconnect, tenant isolation |
 | `packages/db/test/integration/db/integration-links-migration.test.ts` | `0078_integration_links.sql`: columns, every CHECK both ways, the unique index and its plan, down then up |
+| `apps/server/test/integration/api/automation-hooks-routes.test.ts` | The hooks at the station's routes through the real app (MV42, MV43, MV47): the agent's outcome (on and off, a replay), a suppress outcome, a supervisor on the agent's behalf, an outcome with a DNC mark (skipped as listed, judged after the mark) and a mark with none, an enqueue that throws (the outcome kept) |
+| `apps/server/test/integration/agency/automation-hooks.test.ts` | The hooks off the routes on real Postgres (MV44–MV48): the reaper's close, the unanswered settle after its stamp, a redial's own end (none), the savepoint, the flag failing open, Stop cancelling the waiting runs (lapsed leases too; never mid-send, a sent run, another campaign or a transition run), pause and a refused transition cancelling none |
+| `apps/server/test/integration/agency/action-run-safety.test.ts` | The safety checks at the enqueue and before the send on real Postgres (MV49–MV55): DNC listed and unreadable, a suppress outcome, quiet hours (the contact's zone, the next opening, not a try), the cap (configurable, the window, in one enqueue), the pace (worker only), the campaign stopped |
+| `apps/server/test/unit/agency/integrations/action-run-safety.test.ts` | `judgeActionRun` over doubles: the order, each stage's verdict, the lines, the pace's next slot |
+| `apps/server/test/unit/config/automation-limits-config.test.ts` | The `automations` keys: defaults, env, blank as unset, bounds |
+| `packages/db/test/integration/db/action-run-safety-indexes-migration.test.ts` | `0081_action_run_safety_indexes.sql`: both indexes, the plans that read them, the lock timeout, down then up |
 | `apps/console/src/__tests__/pages/IntegrationsSettingsPage.test.tsx` | The page's states, the shape check, the words, the confirm, who sees it, the flag off (Disconnect only) |

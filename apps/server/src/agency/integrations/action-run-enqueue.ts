@@ -16,11 +16,17 @@
  *    (`variable_unavailable`: a variable whose source has no value for this call), because the
  *    operator asked for a send and must be able to see why none was made.
  *  - With `client`, on the caller's transaction: a save site that writes the outcome and its runs in
- *    one transaction has a true outbox (the run exists if and only if the outcome does).
+ *    one transaction has a true outbox (the run exists if and only if the outcome does). Phase 2's
+ *    save sites call it through `outcome-hook.ts` (MV42–MV47), gated on the flag.
+ *  - **The safety checks (MV49–MV55, `action-run-safety.ts`)** judge each call's run that would be
+ *    written `pending`: the campaign stopped, a suppress outcome, Do Not Call, the per-contact cap
+ *    write it `skipped` with their reason and line; outside the contact's calling hours it is written
+ *    `pending`, due at the window's next opening. The worker judges it again before the send. Their
+ *    reads run on `client` too, so a DNC entry the same transaction wrote is seen.
  *
  * The call type (MV21): every `agency_call_attempts` row is a paced call of its campaign, so its
  * runs are `campaign`. The soft phone's and inbound calls get their own entry points when the call
- * type list grows; the run log's column and the rule's `call_types` already carry it.
+ * type list grows; the run log's column and the rule's `call_types` already carry it (MV46).
  */
 import { createChildLogger } from '@magick-agency/observability';
 import { trackActionRunEnqueued } from '@magick-agency/observability/metrics/agency';
@@ -38,7 +44,27 @@ import {
   type AutomationEvent,
 } from '@magick-agency/domain/automation-rules';
 import type { PoolClient } from 'pg';
-import { actionRunRepository, type ActionRunInsert } from '../../db/repositories/agency.repository.js';
+import {
+  trackActionRunDeferred,
+  trackActionRunSkipped,
+  type ActionRunDeferReason,
+  type ActionRunSkipReason,
+} from '@magick-agency/observability/metrics/agency';
+import {
+  actionRunRepository,
+  type ActionRunAttemptFacts,
+  type ActionRunInsert,
+} from '../../db/repositories/agency.repository.js';
+import { dncRepository } from '../../dnc/dnc.repository.js';
+import { DncRegistry, type DncCheck } from '../dnc-registry.js';
+import { safeEmit } from '../../utils/safe-emit.js';
+import {
+  actionRunSafetyLimits,
+  contactWindow,
+  judgeActionRun,
+  type ActionRunSafetyReads,
+  type ActionRunSafetySubject,
+} from './action-run-safety.js';
 
 const log = createChildLogger({ component: 'agency-action-run-enqueue' });
 
@@ -71,12 +97,22 @@ interface Subject {
   transition_at: Date | string | null;
 }
 
+const SKIP_REASONS: ReadonlySet<string> = new Set<ActionRunSkipReason>([
+  'dnc_listed', 'dnc_unavailable', 'number_unverifiable', 'outcome_suppressed', 'contact_cap_reached',
+  'no_calling_window', 'campaign_stopped', 'call_not_found',
+]);
+const DEFER_REASONS: ReadonlySet<string> = new Set<ActionRunDeferReason>(['outside_calling_hours', 'pace_limited']);
+
+/** Rewrites the runs about to be written (the safety checks), or leaves them. */
+type Screen = (runs: ActionRunInsert[]) => Promise<void>;
+
 /** Judge every rule against every event, insert a run per firing rule (one statement). */
 async function enqueue(
   rules: unknown,
   events: readonly AutomationEvent[],
   subject: Subject,
   client: Queryable | undefined,
+  screen?: Screen,
 ): Promise<ActionRunEnqueueSummary> {
   const summary: ActionRunEnqueueSummary = { pending: 0, skipped: 0, duplicates: 0 };
   if (!Array.isArray(rules) || rules.length === 0 || events.length === 0) return summary;
@@ -104,6 +140,7 @@ async function enqueue(
       });
     }
   }
+  if (screen && runs.some((run) => run.status === 'pending')) await screen(runs);
   const inserted = await actionRunRepository.insertMany(runs, client ? { client } : {});
   // Per trigger: the rows written, by status; every firing rule not written was a duplicate.
   const asked = new Map<AgencyAutomationTriggerKind, number>();
@@ -112,6 +149,13 @@ async function enqueue(
     summary[row.status] += 1;
     asked.set(row.trigger, (asked.get(row.trigger) ?? 0) - 1);
     trackActionRunEnqueued(row.trigger, row.status);
+    // A safety check's verdict, counted once the row is written (a duplicate wrote nothing).
+    const reason = row.reason;
+    if (reason !== null && row.status === 'skipped' && SKIP_REASONS.has(reason)) {
+      safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', reason as ActionRunSkipReason));
+    } else if (reason !== null && row.status === 'pending' && DEFER_REASONS.has(reason)) {
+      safeEmit('agency-action-run-enqueue', () => trackActionRunDeferred('enqueue', reason as ActionRunDeferReason));
+    }
   }
   for (const [trigger, duplicates] of asked) {
     summary.duplicates += duplicates;
@@ -154,7 +198,67 @@ export async function enqueueRunsForAttempt(
     campaign_id: facts.campaign_id,
     attempt_id: facts.attempt_id,
     transition_at: null,
-  }, opts.client);
+  }, opts.client, (runs) => screenAttemptRuns(runs, facts, opts.client));
+}
+
+/**
+ * The safety checks at the enqueue (MV49–MV55): each run that would be written `pending` is judged
+ * as the worker will judge it before the send, in the order the rules fired, and rewritten in
+ * place: `skipped` with its reason and line, or `pending` due at the calling window's next opening.
+ * One DNC read per enqueue (one number), on `client` when given. Two runs of one call that name the
+ * same template count each other against the cap, in order.
+ */
+async function screenAttemptRuns(runs: ActionRunInsert[], facts: ActionRunAttemptFacts, client: Queryable | undefined): Promise<void> {
+  const limits = actionRunSafetyLimits();
+  const registry = client
+    ? new DncRegistry({ findSuppressed: (scope, phones) => dncRepository.findSuppressed(scope, phones, { client }) })
+    : new DncRegistry();
+  let dnc: Promise<DncCheck> | null = null;
+  const reads: ActionRunSafetyReads = {
+    dnc: (tenantId, phone, scope) => (dnc ??= registry.check(tenantId, phone, scope)),
+    capCount: (subject, windowHours) => actionRunRepository.countContactCap({
+      tenantId: subject.tenantId, accountId: subject.accountId, to: subject.cap.to, templateName: subject.cap.templateName,
+      windowHours, stage: 'enqueue',
+    }, client ? { client } : {}),
+  };
+  const window = contactWindow(facts, facts.contact_timezone);
+  const written = new Map<string, number>();
+  const now = new Date();
+  for (const run of runs) {
+    if (run.status !== 'pending') continue;
+    const payload = run.payload as { kind?: unknown; to?: unknown; templateName?: unknown };
+    const cap = run.action_kind === 'whatsapp_template' && typeof payload.to === 'string' && typeof payload.templateName === 'string'
+      ? { to: payload.to, templateName: payload.templateName }
+      : null;
+    const subject: ActionRunSafetySubject = {
+      tenantId: facts.tenant_id,
+      accountId: facts.account_id,
+      campaignId: facts.campaign_id,
+      isCall: true,
+      campaignStatus: facts.campaign_status,
+      catalog: facts.disposition_catalog,
+      outcomeCode: facts.disposition_code ?? facts.auto_disposition_code,
+      phone: cap?.to ?? facts.phone_e164,
+      cap,
+      window,
+    };
+    const capKey = cap ? `${cap.to}\u0000${cap.templateName}` : null;
+    const verdict = await judgeActionRun('enqueue', subject, reads, limits, now, capKey ? (written.get(capKey) ?? 0) : 0);
+    if (verdict.kind === 'skip') {
+      run.status = 'skipped';
+      run.payload = {};
+      run.reason = verdict.reason;
+      run.detail = verdict.detail;
+      continue;
+    }
+    if (verdict.kind === 'defer') {
+      run.next_attempt_at = verdict.until;
+      run.reason = verdict.reason;
+      run.detail = verdict.detail;
+    }
+    // `cancel` and `retry` are the send's verdicts only; the enqueue never answers them.
+    if (capKey) written.set(capKey, (written.get(capKey) ?? 0) + 1);
+  }
 }
 
 /**

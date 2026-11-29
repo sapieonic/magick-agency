@@ -5,7 +5,7 @@ each module area owns, which config keys each declares, where shared infrastruct
 cross-module seams. Read it before moving a file, adding a config key, route plugin or
 bootstrap, or changing anything under `apps/server/src/seams/`. Source comments cite this file.
 Checked against the tree on 2026-10-09; §3.1 on 2026-10-30; §3.1, §3.4, §4 and §5 on 2026-11-07
-(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22; §2's integrations family and `agency.magickvoice` keys on 2026-11-28.
+(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22; §2's integrations family and `agency.magickvoice` keys on 2026-11-28; §2's `agency.automations` keys on 2026-11-29.
 
 The rule for the seams below: change the interface deliberately, in one commit with its consumers
 and its pinning test, never by adapting one side to the other.
@@ -138,7 +138,11 @@ and the integration port by `agency/integrations/` (no `callCore`). It adds the 
 `agency.magickvoice` keys (`baseUrl`, `timeoutMs`, `transport`; `AGENCY_MAGICKVOICE_*`, MV18) under the
 block's one top-level key, so no top-level key; no bootstrap or seam is added. Every call to
 MagickVoice goes through the `IntegrationTransport` port; `agency/integrations/magickvoice-fetch-transport.ts`
-is the one file that calls it (MV15, MV16).
+is the one file that calls it (MV15, MV16). The automations' safety limits are the block's `agency.automations` keys
+(`contactCap`, `contactCapHours`, `sendsPerMinute`; `AGENCY_AUTOMATION_CONTACT_CAP`,
+`AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, `AGENCY_AUTOMATION_SENDS_PER_MINUTE`; docs/integrations.md MV53,
+MV54), under the same one top-level key; no seam is added: the outcome-save hooks are calls inside the
+agency area (`agency/integrations/outcome-hook.ts`).
 
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on

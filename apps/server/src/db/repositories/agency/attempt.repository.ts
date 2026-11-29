@@ -687,6 +687,7 @@ export class AgencyAttemptRepository {
           return { ok: false, reason: 'contact_not_held' } as const;
         }
 
+        // No automation hook: `redialed` is a system code no rule can name (docs/integrations.md MV46).
         await client.query(
           `UPDATE agency_call_attempts
               SET disposition_code = $2,
@@ -851,8 +852,14 @@ export class AgencyAttemptRepository {
    * cannot restamp it with a since-edited mapping: the code is what the campaign said when
    * the call ended, OD5). Never touches `disposition_code` or the contact.
    */
-  async stampAutoDisposition(attemptId: string, outcome: AgencyAttemptOutcome, code: string): Promise<boolean> {
-    const { rowCount } = await getPool().query(
+  async stampAutoDisposition(
+    attemptId: string,
+    outcome: AgencyAttemptOutcome,
+    code: string,
+    /** The caller's transaction: the settle writes the stamp and the call's automation runs together (MV45). */
+    deps: { client?: Pick<PoolClient, 'query'> } = {},
+  ): Promise<boolean> {
+    const { rowCount } = await (deps.client ?? getPool()).query(
       `UPDATE agency_call_attempts
           SET auto_disposition_code = $3, updated_at = now()
         WHERE id = $1 AND state = 'ended' AND outcome = $2 AND auto_disposition_code IS NULL`,
@@ -885,6 +892,7 @@ export class AgencyAttemptRepository {
     code: string;
     talkSeconds: number | null;
   }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
+    // No automation hook: `inbound_call` is a system code no rule can name, `canceled` no unanswered outcome (MV46).
     const out = await withTransaction(async (client) => {
       const { rows } = await client.query<AgencyCallAttemptRecord>(
         `UPDATE agency_call_attempts
@@ -1882,6 +1890,7 @@ export class AgencyAttemptRepository {
    *
    * Returns the reaped rows so their contacts can be returned to the roster.
    */
+  // No automation hook: `orphaned` is no unanswered outcome a rule names (docs/integrations.md MV46).
   async reapNonTerminal(olderThan: Date | null): Promise<AgencyCallAttemptRecord[]> {
     const { rows } = await getPool().query<AgencyCallAttemptRecord>(
       `UPDATE agency_call_attempts
@@ -1925,6 +1934,7 @@ export class AgencyAttemptRepository {
    * `orphaned` and return a contact whose call had in fact just connected —
    * the exactly-one-writer rule, enforced in SQL rather than hoped for.
    */
+  // No automation hook: `orphaned` is no unanswered outcome a rule names (docs/integrations.md MV46).
   async reapByIds(attemptIds: string[]): Promise<AgencyCallAttemptRecord[]> {
     if (attemptIds.length === 0) return [];
     const { rows } = await getPool().query<AgencyCallAttemptRecord>(
@@ -2043,8 +2053,34 @@ export class AgencyAttemptRepository {
     lastOutcome: string | null;
     nextAttemptAt: Date | null;
     suppressedReason: string | null;
+  },
+  /**
+   * `onClosed`: run on the same transaction once the close landed with a code stamped (the
+   * reaper's automation hook, docs/integrations.md MV44), so the `no_disposition` and the call's
+   * runs commit together. Absent: one statement on the pool, as before.
+   */
+  deps: { onClosed?: (client: PoolClient) => Promise<void> } = {},
+  ): Promise<{ state: AgencyContactState; suppressed_reason: string | null } | null> {
+    const onClosed = deps.onClosed;
+    if (!onClosed) return this.closeLapsedWrapupOn(getPool(), opts);
+    return withTransaction(async (client) => {
+      const landed = await this.closeLapsedWrapupOn(client, opts);
+      if (landed && opts.dispositionCode !== null) await onClosed(client);
+      return landed;
+    }, { pool: getPool() });
+  }
+
+  /** {@link closeLapsedWrapup}'s one statement, on `db`. */
+  private async closeLapsedWrapupOn(db: Pick<PoolClient, 'query'>, opts: {
+    attemptId: string;
+    contactId: string;
+    dispositionCode: string | null;
+    contactState: string;
+    lastOutcome: string | null;
+    nextAttemptAt: Date | null;
+    suppressedReason: string | null;
   }): Promise<{ state: AgencyContactState; suppressed_reason: string | null } | null> {
-    const { rows } = await getPool().query<{ state: AgencyContactState; suppressed_reason: string | null }>(
+    const { rows } = await db.query<{ state: AgencyContactState; suppressed_reason: string | null }>(
       `WITH target AS (
          SELECT a.id AS attempt_id, ct.id AS contact_id
            FROM agency_call_attempts a
