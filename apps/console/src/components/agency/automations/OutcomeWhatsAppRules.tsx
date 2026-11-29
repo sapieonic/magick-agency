@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { MessageCircle, Trash2 } from 'lucide-react';
 import { AGENCY_AUTOMATION_LIMITS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import type { AgencyDispositionEntry } from '../../../types/agency-campaign';
@@ -130,10 +131,9 @@ export function OutcomeWhatsAppRules({
 export function GateLine({ gate }: { gate: AutomationGate }) {
   if (gate.state === 'unknown') {
     return (
-      <p className={styles.readError} role="alert" data-testid="automation-gate-unknown">
-        <span>Could not check whether this account is connected to MagickVoice. {gate.message}</span>
-        <button type="button" className="btn-secondary" onClick={gate.retry}>Try again</button>
-      </p>
+      <div data-testid="automation-gate-unknown">
+        <ErrorAlert message={`Could not check whether this account is connected to MagickVoice. ${gate.message}`.trim()} onRetry={gate.retry} />
+      </div>
     );
   }
   if (gate.state === 'not_linked') {

@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useId } from 'react';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { getErrorMessage } from '@magick-agency/web-ui/errors';
+import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useCampaignAutomationsShown } from '../../../hooks/useCampaignAutomationsShown';
 import { getCampaignAutomationRuns } from '../../../api/automationRuns';
@@ -19,29 +20,23 @@ export function CallAutomationRuns({ campaignId, attemptId }: { campaignId: stri
   const { tenantId, accountId, role } = useTenant();
   const shown = useCampaignAutomationsShown(campaignId, role);
   const headingId = useId();
-  const [runs, setRuns] = useState<AgencyAutomationRunRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    if (!shown || !tenantId || !accountId) return;
-    let live = true;
-    // Another call (or a retry): never show the previous answer while this one is read.
-    setRuns(null);
-    setError(null);
-    getCampaignAutomationRuns(campaignId, { attemptId, limit: 100 }, tenantId, accountId)
-      .then((page) => { if (live) setRuns(page.rows); })
-      .catch((err: unknown) => { if (live) setError(getErrorMessage(err, AUTOMATION_RUNS_COPY.loadFailed)); });
-    return () => { live = false; };
-  }, [shown, campaignId, attemptId, tenantId, accountId, attempt]);
+  const fetcher = useCallback(async (): Promise<AgencyAutomationRunRow[]> => {
+    try {
+      return (await getCampaignAutomationRuns(campaignId, { attemptId, limit: 100 }, tenantId!, accountId!)).rows;
+    } catch (err) {
+      throw new Error(getErrorMessage(err, AUTOMATION_RUNS_COPY.loadFailed));
+    }
+  }, [campaignId, attemptId, tenantId, accountId]);
+  const runs = useAsyncResource(fetcher, { initialData: [], enabled: shown && !!tenantId && !!accountId });
 
   if (!shown) return null;
-  if (error) return <ErrorAlert message={error} onRetry={() => setAttempt((n) => n + 1)} />;
-  if (!runs || runs.length === 0) return null;
+  if (runs.error) return <ErrorAlert message={runs.error} onRetry={() => void runs.reload()} />;
+  // Another call (or a retry): never the previous answer while this one is read.
+  if (runs.loading || runs.data.length === 0) return null;
   return (
     <section aria-labelledby={headingId} data-testid="call-automation-runs">
       <h2 id={headingId}>{AUTOMATION_RUNS_COPY.callTitle}</h2>
-      <AutomationRunsTable runs={runs} caption={AUTOMATION_RUNS_COPY.callTitle} showContact={false} />
+      <AutomationRunsTable runs={runs.data} caption={AUTOMATION_RUNS_COPY.callTitle} showContact={false} />
     </section>
   );
 }

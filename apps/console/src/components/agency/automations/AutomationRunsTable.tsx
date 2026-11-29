@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock, MinusCircle } from 'lucide-react';
+import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
 import type { AgencyActionRunStatus, AgencyAutomationRunRow } from '../../../types/automation-runs';
 import {
   AUTOMATION_RUNS_COPY,
@@ -10,29 +10,28 @@ import {
   automationRunReasonLine,
   automationRunTone,
   formatRunWhen,
+  type AutomationRunTone,
 } from '../../../utils/integrations/automationRunsCopy';
 import spine from '../SpineListLayout.module.css';
 import styles from './AutomationRunsTable.module.css';
 
-const TONE_ICON = {
-  progress: Clock,
-  good: CheckCircle2,
-  bad: AlertCircle,
-  muted: MinusCircle,
-  neutral: Clock,
-} as const;
+const TONE_COLOR: Readonly<Record<AutomationRunTone, string>> = {
+  progress: 'var(--warning)',
+  good: 'var(--success)',
+  bad: 'var(--danger)',
+  muted: 'var(--text-muted)',
+  neutral: 'var(--text-secondary)',
+};
 
 /**
- * A run's status as a chip: the word says it (Waiting, Sent, Failed, ...), an icon and a tone only
- * add to it, so it is never told by colour alone.
+ * A run's status as web-ui's badge: the word says it (Waiting, Sent, Failed, ...), its icon and
+ * its tone only add to it, so it is never told by colour alone. No hover line: the word is the
+ * page's own, and the badge's generic lines are about calls.
  */
 export function AutomationRunStatusChip({ status }: { status: AgencyActionRunStatus }) {
-  const tone = automationRunTone(status);
-  const Icon = TONE_ICON[tone];
   return (
-    <span className={`${styles.chip} ${styles[tone] ?? ''}`} data-testid="automation-run-status" data-status={status}>
-      <Icon size={12} aria-hidden="true" />
-      {AUTOMATION_RUN_STATUS_LABELS[status] ?? status}
+    <span data-testid="automation-run-status" data-status={status}>
+      <StatusBadge label={AUTOMATION_RUN_STATUS_LABELS[status] ?? status} status={status} color={TONE_COLOR[automationRunTone(status)]} tooltip="" />
     </span>
   );
 }

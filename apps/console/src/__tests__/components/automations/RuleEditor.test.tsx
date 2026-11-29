@@ -179,13 +179,13 @@ describe('the rule editor: who sees it (MV94)', () => {
     expect(within(line).queryByRole('link')).toBeNull();
   });
 
-  it('says when the link could not be read, and Try again reads it again', async () => {
+  it('says when the link could not be read, and Retry reads it again', async () => {
     mocks.getIntegrationLink.mockRejectedValueOnce(Object.assign(new Error('x'), { statusCode: 503, details: {} }));
     await renderPage();
     rowEdit(0);
     const row = screen.getByTestId('button-whatsapp-0');
     expect(within(row).getByTestId('automation-gate-unknown').textContent).toContain('Could not check whether this account is connected');
-    fireEvent.click(within(row).getByRole('button', { name: 'Try again' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Retry loading' }));
     await act(async () => {});
     expect(mocks.getIntegrationLink).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Will pay' })).toBeTruthy();
@@ -216,7 +216,7 @@ describe('the rule editor: its two reads', () => {
     expect(screen.getByText('Loading the templates…').getAttribute('role')).toBe('status');
   });
 
-  it('says a refused read in the server’s words, and Try again reads it again', async () => {
+  it('says a refused read in the server’s words, and Retry reads it again', async () => {
     const refusal = Object.assign(new Error('x'), {
       statusCode: 503,
       details: { error: 'Service Unavailable', code: 'integration_unavailable', message: 'MagickVoice did not answer. Try again in a minute.' },
@@ -230,7 +230,7 @@ describe('the rule editor: its two reads', () => {
     const alerts = screen.getAllByRole('alert').map((a) => a.textContent ?? '');
     expect(alerts.some((t) => t.includes('Could not load the templates. MagickVoice did not answer. Try again in a minute.'))).toBe(true);
     expect(alerts.some((t) => t.includes('Could not load the WhatsApp numbers.'))).toBe(true);
-    for (const button of screen.getAllByRole('button', { name: 'Try again' })) fireEvent.click(button);
+    for (const button of screen.getAllByRole('button', { name: 'Retry loading' })) fireEvent.click(button);
     await act(async () => {});
     expect(mocks.getIntegrationTemplates).toHaveBeenCalledTimes(2);
     expect(mocks.getIntegrationConnections).toHaveBeenCalledTimes(2);

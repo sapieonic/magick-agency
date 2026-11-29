@@ -1,10 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import { getIntegrationConnections, getIntegrationLink, getIntegrationTemplates, integrationReadMessage } from '../../../api/integrations';
 import type {
   AgencyIntegrationConnection,
-  AgencyIntegrationLink,
   AgencyIntegrationTemplatesResponse,
 } from '../../../types/integrations';
 import { AUTOMATIONS_FLAG } from '../../../utils/integrations/automationsFlag';
@@ -90,10 +90,30 @@ function listedBy(gate: AutomationGate): boolean {
   return gate.state !== 'off' && gate.state !== 'checking';
 }
 
-/** What the integration's link answered. */
-type LinkRead = { status: 'loading' } | { status: 'ready'; link: AgencyIntegrationLink | null } | { status: 'error'; message: string };
-
-const IDLE = { status: 'idle' as const, data: null, message: null, truncated: false };
+/**
+ * One of the editor's reads on web-ui's `useAsyncResource`: idle until `enabled`, then loading,
+ * ready with what the server answered (`pick`), or refused in the server's words (MV80).
+ */
+function useEditorRead<R extends object, D>(read: () => Promise<R>, pick: (answer: R) => D, enabled: boolean): EditorRead<D> {
+  const fetcher = useCallback(async (): Promise<R | null> => {
+    try {
+      return await read();
+    } catch (err) {
+      throw new Error(integrationReadMessage(err));
+    }
+  }, [read]);
+  const resource = useAsyncResource<R | null>(fetcher, { initialData: null, enabled });
+  const { data, loading, error, reload } = resource;
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  return useMemo<EditorRead<D>>(() => ({
+    status: !enabled ? 'idle' : loading ? 'loading' : error ? 'error' : 'ready',
+    data: !enabled || error || data === null ? null : pickRef.current(data),
+    message: enabled ? error : null,
+    truncated: enabled && !loading && !error && data !== null && 'truncated' in data && data.truncated === true,
+    retry: () => { void reload(); },
+  }), [enabled, loading, error, data, reload]);
+}
 
 /**
  * The editor's state for a page that holds campaign rules (New campaign, campaign Settings, an
@@ -114,72 +134,35 @@ export function useAutomationEditor({
   const tenant = tenantId ?? undefined;
   const account = accountId ?? undefined;
 
-  const [link, setLink] = useState<LinkRead>({ status: 'loading' });
-  const [linkEpoch, setLinkEpoch] = useState(0);
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    setLink({ status: 'loading' });
-    getIntegrationLink(tenant, account)
-      .then((res) => { if (live) setLink({ status: 'ready', link: res.link ?? null }); })
-      .catch((err: unknown) => { if (live) setLink({ status: 'error', message: integrationReadMessage(err) }); });
-    return () => { live = false; };
-  }, [on, tenant, account, linkEpoch]);
-
-  const retryLink = useCallback(() => setLinkEpoch((n) => n + 1), []);
+  const readLink = useCallback(() => getIntegrationLink(tenant, account), [tenant, account]);
+  const link = useEditorRead(readLink, (res) => res.link ?? null, on);
   const gate = useMemo<AutomationGate>(() => {
     if (!on) return { state: 'off' };
-    if (link.status === 'loading') return { state: 'checking' };
-    if (link.status === 'error') return { state: 'unknown', message: link.message, retry: retryLink };
-    return link.link === null ? { state: 'not_linked', canLink } : { state: 'ready' };
-  }, [on, link, canLink, retryLink]);
+    if (link.status === 'loading' || link.status === 'idle') return { state: 'checking' };
+    if (link.status === 'error') return { state: 'unknown', message: link.message ?? '', retry: link.retry };
+    return link.data === null ? { state: 'not_linked', canLink } : { state: 'ready' };
+  }, [on, link, canLink]);
   const ready = gate.state === 'ready';
 
-  const [connections, setConnections] = useState<Omit<EditorRead<AgencyIntegrationConnection[]>, 'retry'>>(IDLE);
-  const [templates, setTemplates] = useState<Omit<EditorRead<AgencyIntegrationTemplatesResponse>, 'retry'>>(IDLE);
-  const asked = useRef(false);
-  const seq = useRef({ connections: 0, templates: 0 });
-
-  const readConnections = useCallback(() => {
-    const n = ++seq.current.connections;
-    setConnections((r) => ({ ...r, status: 'loading', message: null }));
-    getIntegrationConnections(tenant, account)
-      .then((res) => { if (n === seq.current.connections) setConnections({ status: 'ready', data: res.connections, message: null, truncated: res.truncated === true }); })
-      .catch((err: unknown) => {
-        if (n === seq.current.connections) setConnections({ status: 'error', data: null, message: integrationReadMessage(err), truncated: false });
-      });
-  }, [tenant, account]);
-  const readTemplates = useCallback(() => {
-    const n = ++seq.current.templates;
-    setTemplates((r) => ({ ...r, status: 'loading', message: null }));
-    getIntegrationTemplates(tenant, account)
-      .then((res) => { if (n === seq.current.templates) setTemplates({ status: 'ready', data: res, message: null, truncated: res.truncated === true }); })
-      .catch((err: unknown) => {
-        if (n === seq.current.templates) setTemplates({ status: 'error', data: null, message: integrationReadMessage(err), truncated: false });
-      });
-  }, [tenant, account]);
-
   /*
-    A scope or gate change forgets what was read: the next editor asks again. Reset while
-    rendering, not in an effect: an editor mounting in the same commit asks in its own effect,
-    which runs before this hook's, and an effect here would undo its ask.
+    The lists are read the first time an editor on screen asks (`load`), and a scope or gate
+    change forgets that ask: the next editor asks again. Reset while rendering, not in an effect:
+    an editor mounting in the same commit asks in its own effect, which runs before this hook's.
   */
+  const [asked, setAsked] = useState(false);
   const scopeKey = `${ready}|${tenant ?? ''}|${account ?? ''}`;
   const [seenScope, setSeenScope] = useState(scopeKey);
   if (seenScope !== scopeKey) {
     setSeenScope(scopeKey);
-    asked.current = false;
-    seq.current = { connections: seq.current.connections + 1, templates: seq.current.templates + 1 };
-    setConnections(IDLE);
-    setTemplates(IDLE);
+    setAsked(false);
   }
-
+  const readConnections = useCallback(() => getIntegrationConnections(tenant, account), [tenant, account]);
+  const readTemplates = useCallback(() => getIntegrationTemplates(tenant, account), [tenant, account]);
+  const connections = useEditorRead(readConnections, (res) => res.connections, ready && asked);
+  const templates = useEditorRead(readTemplates, (res) => res, ready && asked);
   const load = useCallback(() => {
-    if (!ready || asked.current) return;
-    asked.current = true;
-    readConnections();
-    readTemplates();
-  }, [ready, readConnections, readTemplates]);
+    if (ready) setAsked(true);
+  }, [ready]);
 
   const templateList = templates.status === 'ready' ? (templates.data?.templates ?? null) : null;
   const checks = useMemo<ConfigCheckOptions>(
@@ -187,16 +170,7 @@ export function useAutomationEditor({
     [ready, templateList],
   );
   return useMemo(
-    () => ({
-      gate,
-      connections: { ...connections, retry: readConnections },
-      templates: { ...templates, retry: readTemplates },
-      load,
-      columns,
-      shown: ready,
-      listed: listedBy(gate),
-      checks,
-    }),
-    [gate, connections, templates, readConnections, readTemplates, load, columns, ready, checks],
+    () => ({ gate, connections, templates, load, columns, shown: ready, listed: listedBy(gate), checks }),
+    [gate, connections, templates, load, columns, ready, checks],
   );
 }

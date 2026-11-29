@@ -1,37 +1,5 @@
 /* A campaign's automation run log (docs/integrations.md §7, MV62): the Automations tab and a call's runs. */
 
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-}
-
-.progress {
-  color: var(--warning);
-  border-color: var(--warning);
-  background: var(--warning-subtle);
-}
-
-.good {
-  color: var(--success);
-  border-color: var(--success);
-  background: var(--success-subtle);
-}
-
-.bad {
-  color: var(--danger);
-  border-color: var(--danger);
-  background: var(--danger-subtle);
-}
-
 .muted {
   color: var(--text-muted);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Trash2 } from 'lucide-react';
+import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { AGENCY_AUTOMATION_LIMITS, type AgencyAutomationRule, type AgencyAutomationVariableSource } from '@magick-agency/contracts/agency';
 import type { AgencyIntegrationTemplate, AgencyIntegrationTemplateParameter } from '../../../types/integrations';
 import { useConfigFieldErrors } from '../../../pages/campaigns/agency/configFieldErrors';
@@ -336,15 +337,7 @@ function ReadState({ read, loading, what }: {
 }) {
   if (!read) return null;
   if (read.status === 'loading') return <p className={styles.status} role="status">{loading}</p>;
-  if (read.status === 'error') {
-    return (
-      <p className={styles.readError} role="alert">
-        <AlertTriangle size={14} aria-hidden="true" />
-        <span>Could not load {what}. {read.message}</span>
-        <button type="button" className="btn-secondary" onClick={read.retry}>Try again</button>
-      </p>
-    );
-  }
+  if (read.status === 'error') return <ErrorAlert message={`Could not load ${what}. ${read.message ?? ''}`.trim()} onRetry={read.retry} />;
   return null;
 }
 
