@@ -97,7 +97,7 @@ The control API is `http://127.0.0.1:3041/_sim/*` (`src/sim/index.ts`); specs us
 **MagickVoice.** `src/sim/integrations.ts` serves MagickVoice's v1 API under `/mv`: `GET /me`,
 the messaging reads (`GET /connections`, `/connections/:id`, `/templates`, `/templates/:id`,
 `/messages`, `/messages/:id`) and the send (`POST /messages`), in MagickVoice's shapes and order
-(ported from the SDK fake's logic, `src/sim/integrations-messaging.ts`): the key first on every
+(following the SDK fake's logic, `src/sim/integrations-messaging.ts`): the key first on every
 path; then the key's scope (`messaging.read`, `messaging.send`); for a send the body's shape (a
 `400` with the failing fields, before the `Idempotency-Key` is claimed), then the claim (missing
 `400`; a stored answer replayed with `Idempotent-Replayed: true`; another request under it `409

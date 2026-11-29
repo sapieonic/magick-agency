@@ -3,7 +3,7 @@
  * MagickVoice account's connections, templates and messages, with MagickVoice's rules for listing,
  * checking a send body, refusing a send and moving a message's status.
  *
- * Ported from the logic of the SDK's fake (its `testing/messaging.ts`), which mirrors MagickVoice's
+ * Follows the logic of the SDK's fake (its `testing/messaging.ts`), which mirrors MagickVoice's
  * own route (`POST /integrations/v1/messages`) closely; the shapes are the v1 contract's
  * (`Connection`, `Template`, `Message`), stated here because this package may not depend on the
  * unpublished SDK. The refusals carry MagickVoice's fixed copy, never a value the caller sent.
