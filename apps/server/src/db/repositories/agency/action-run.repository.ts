@@ -848,15 +848,15 @@ export class ActionRunRepository {
     }
     const { rowCount } = await client.query(
       `UPDATE agency_action_runs
-          SET status = $2, external_id = COALESCE(external_id, $3),
-              reason = CASE WHEN $2 = 'failed' THEN $4 ELSE NULL END,
-              detail = CASE WHEN $2 = 'failed' THEN $5 ELSE NULL END,
-              delivered_at = CASE WHEN $2 IN ('delivered', 'read') THEN COALESCE(delivered_at, now()) ELSE delivered_at END,
-              read_at = CASE WHEN $2 = 'read' THEN COALESCE(read_at, now()) ELSE read_at END,
-              next_check_at = CASE WHEN $2 IN ('read', 'failed') THEN NULL ELSE next_check_at END,
-              finished_at = CASE WHEN $2 = 'failed' THEN now() ELSE finished_at END,
+          SET status = $2::varchar, external_id = COALESCE(external_id, $3),
+              reason = CASE WHEN $2::varchar = 'failed' THEN $4 ELSE NULL END,
+              detail = CASE WHEN $2::varchar = 'failed' THEN $5 ELSE NULL END,
+              delivered_at = CASE WHEN $2::varchar IN ('delivered', 'read') THEN COALESCE(delivered_at, now()) ELSE delivered_at END,
+              read_at = CASE WHEN $2::varchar = 'read' THEN COALESCE(read_at, now()) ELSE read_at END,
+              next_check_at = CASE WHEN $2::varchar IN ('read', 'failed') THEN NULL ELSE next_check_at END,
+              finished_at = CASE WHEN $2::varchar = 'failed' THEN now() ELSE finished_at END,
               updated_at = now()
-        WHERE id = $1::uuid AND status IN ('sent', 'delivered') AND $2 <> status AND ${movesForwardSql('$2')}`,
+        WHERE id = $1::uuid AND status IN ('sent', 'delivered') AND $2::varchar <> status AND ${movesForwardSql('$2::varchar')}`,
       [input.runId, input.status, input.messageId.slice(0, 128), clip(input.reason, 64), clip(input.detail, 500)],
     );
     return (rowCount ?? 0) > 0 ? 'applied' : 'unchanged';
