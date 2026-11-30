@@ -14,7 +14,8 @@
 -- ── Locking ───────────────────────────────────────────────────────────────────
 -- As 0082: agency_action_runs is young and small; a plain CREATE INDEX holds SHARE on it for the
 -- moment the build takes. The Up starts with a lock timeout (db-hygiene.md), and the index is
--- IF NOT EXISTS, so a deployment may build it CONCURRENTLY first.
+-- IF NOT EXISTS, so a deployment may build it CONCURRENTLY first; an invalid one left by a failed
+-- CONCURRENTLY build fails the Up (as 0081) rather than being accepted.
 --
 -- ── Down ──────────────────────────────────────────────────────────────────────
 -- Drops the index; the sweep still answers, by a scan of the pending and sending runs.
@@ -29,6 +30,19 @@ SET LOCAL lock_timeout = '10s';
 CREATE INDEX IF NOT EXISTS idx_agency_action_runs_unclear
   ON agency_action_runs (campaign_id)
   WHERE send_unclear AND status IN ('pending', 'sending');
+
+-- An index built beforehand with CONCURRENTLY that failed is left invalid under its name, and
+-- IF NOT EXISTS would accept it. Fail instead; drop it and build it again (db-hygiene.md §2).
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+     WHERE c.relname = 'idx_agency_action_runs_unclear' AND NOT (i.indisvalid AND i.indisready)
+  ) THEN
+    RAISE EXCEPTION 'invalid index from an earlier CREATE INDEX CONCURRENTLY: idx_agency_action_runs_unclear; DROP INDEX CONCURRENTLY and build again';
+  END IF;
+END
+$$;
 
 -- Down Migration
 
