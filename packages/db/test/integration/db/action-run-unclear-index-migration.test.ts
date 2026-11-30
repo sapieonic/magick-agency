@@ -1,7 +1,9 @@
 // Real Postgres: migrations/0085_action_run_unclear_index.sql (docs/integrations.md MV98).
 // globalSetup has applied every migration. Pins the index the automation worker's sweep after a
-// Stop reads, by its definition, that the sweep's pick can use it (the statement the server's
-// action-run repository makes), the lock timeout, and down then up.
+// Stop reads, by its definition, that a pick of the sweep's shape can use it (the server's own
+// statement, `ACTION_RUN_UNCLEAR_SWEEP_SQL`, lives in apps/server, B12, and its plan on this index is
+// pinned there, in `test/integration/agency/action-run-unclear-after-stop.test.ts`), the
+// invalid-index refusal, the lock timeout, and down then up.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { runner } from 'node-pg-migrate';
@@ -58,7 +60,7 @@ describe('0085 — the index of the runs whose send is unclear', () => {
       + "WHERE (send_unclear AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'sending'::character varying])::text[])))");
   });
 
-  it("the sweep's pick can use it", async () => {
+  it("a pick of the sweep's shape can use it", async () => {
     expect(await plan(
       `SELECT r.id FROM agency_action_runs r JOIN agency_campaigns k ON k.id = r.campaign_id
         WHERE r.send_unclear AND r.status IN ('pending', 'sending') AND r.attempt_id IS NOT NULL
@@ -67,6 +69,24 @@ describe('0085 — the index of the runs whose send is unclear', () => {
         ORDER BY r.id LIMIT 500`,
       [24],
     )).toContain(INDEX);
+  });
+
+  it('fails on an invalid index left under its name by a failed CREATE INDEX CONCURRENTLY', async () => {
+    const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    const pool = getTestPool();
+    const before = await indexDef(INDEX);
+    await migrate('down', files.length - files.indexOf(FILE));
+    try {
+      await pool.query(`CREATE INDEX ${INDEX} ON agency_action_runs (campaign_id) WHERE send_unclear AND status IN ('pending', 'sending')`);
+      await pool.query(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = '${INDEX}'::regclass`);
+      await expect(migrate('up')).rejects.toThrow(new RegExp(`invalid index.*${INDEX}`));
+      const { rows } = await pool.query(`SELECT name FROM pgmigrations WHERE name = $1`, [FILE.replace(/\.sql$/, '')]);
+      expect(rows).toEqual([]);
+    } finally {
+      await pool.query(`DROP INDEX IF EXISTS ${INDEX}`);
+      await migrate('up');
+    }
+    expect(await indexDef(INDEX)).toBe(before);
   });
 
   it('down drops it; up restores it', async () => {
