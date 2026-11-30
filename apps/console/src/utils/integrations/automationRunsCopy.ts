@@ -207,6 +207,23 @@ export const AUTOMATION_RUN_UNKNOWN_FINAL = 'Something went wrong and it was not
 
 const REASON_WORDS: Readonly<Record<string, string>> = AUTOMATION_RUN_REASON_WORDS;
 
+/**
+ * The reasons whose words name a message, in an automation's words for a `run_automation` run:
+ * what the server's own line says for it (`unclearAfterStopDetail`, `KEY_ROTATED_DETAIL`).
+ */
+export const AUTOMATION_RUN_AUTOMATION_REASON_WORDS: Readonly<Partial<Record<AgencyActionRunReason, string>>> = {
+  delivery_status_unchecked: 'Started. Whether it finished was not checked after 48 hours.',
+  key_rotated_after_unclear_send: 'The MagickVoice key was replaced while this automation’s start was unclear, so it was not started again to avoid a duplicate.',
+  unclear_send_after_stop: 'The campaign was stopped and an earlier start of this automation could not be confirmed in time, so it was not started again. It may already have started.',
+};
+const AUTOMATION_REASON_WORDS: Readonly<Record<string, string>> = AUTOMATION_RUN_AUTOMATION_REASON_WORDS as Record<string, string>;
+
+/** The page's words for `reason` on a run of `actionKind`, if it has any. */
+function reasonWords(reason: string, actionKind: AgencyAutomationRunRow['action_kind']): string | undefined {
+  if (actionKind === 'run_automation' && Object.hasOwn(AUTOMATION_REASON_WORDS, reason)) return AUTOMATION_REASON_WORDS[reason];
+  return Object.hasOwn(REASON_WORDS, reason) ? REASON_WORDS[reason] : undefined;
+}
+
 /** The statuses a reason line is said on: a run waiting for another try, or one that stopped unsent. */
 const RETRYING: ReadonlySet<AgencyActionRunStatus> = new Set(['pending', 'sending']);
 const UNSENT: ReadonlySet<AgencyActionRunStatus> = new Set(['failed', 'skipped', 'cancelled']);
@@ -226,11 +243,12 @@ function nextTryAt(run: Pick<AgencyAutomationRunRow, 'status' | 'tries' | 'next_
  * for a run waiting for a try that it will be tried again, and when whenever the row says ("It
  * will be tried again at 20 Nov, 3:00 PM.", on the reader's clock as the log's other times; a
  * pending run's `next_attempt_at`, its first try included). A reason with no words reads as the
- * generic line. None for a run that went, or one with no reason.
+ * generic line. None for a run that went, or one with no reason. A reason whose words name a
+ * message is said in an automation's words on a `run_automation` run.
  */
-export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at'>): string | null {
+export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at' | 'action_kind'>): string | null {
   if (!run.reason) return null;
-  const words = Object.hasOwn(REASON_WORDS, run.reason) ? REASON_WORDS[run.reason] : undefined;
+  const words = reasonWords(run.reason, run.action_kind);
   // A sent run says one thing only: that its delivery checks stopped (MV73).
   if (run.status === 'sent') return run.reason === 'delivery_status_unchecked' ? (words ?? null) : null;
   if (!(RETRYING.has(run.status) || UNSENT.has(run.status))) return null;

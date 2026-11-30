@@ -8,6 +8,7 @@ import {
   AUTOMATION_PAUSE_REASON_WORDS,
   AUTOMATION_RUN_FILTER_LABELS,
   AUTOMATION_RUN_REASON_WORDS,
+  AUTOMATION_RUN_AUTOMATION_REASON_WORDS,
   AUTOMATION_RUN_UNKNOWN_FINAL,
   AUTOMATION_RUN_UNKNOWN_RETRYING,
   AUTOMATION_TRIGGER_LABELS,
@@ -25,7 +26,7 @@ import { automationRuleWords } from '../../utils/integrations/automationRuleWord
  * the generic line; the server's line is only the muted Details line.
  */
 
-const base = { tries: 0, next_attempt_at: '2026-11-20T11:15:00.000Z' };
+const base = { tries: 0, next_attempt_at: '2026-11-20T11:15:00.000Z', action_kind: 'whatsapp_template' as const };
 
 describe('the reason words', () => {
   it('every reason in the contract has a sentence, and nothing else does', () => {
@@ -44,6 +45,25 @@ describe('the reason words', () => {
       .toBe('Automations were switched off before it was sent.');
   });
 
+  it('a reason that names a message is said in an automation\'s words on a run_automation run, as the server\'s line is', () => {
+    const automation = { ...base, action_kind: 'run_automation' as const };
+    expect(automationRunReasonLine({ ...automation, status: 'cancelled', reason: 'unclear_send_after_stop' }))
+      .toBe('The campaign was stopped and an earlier start of this automation could not be confirmed in time, so it was not started again. It may already have started.');
+    expect(automationRunReasonLine({ ...automation, status: 'failed', reason: 'key_rotated_after_unclear_send' }))
+      .toBe('The MagickVoice key was replaced while this automation’s start was unclear, so it was not started again to avoid a duplicate.');
+    expect(automationRunReasonLine({ ...automation, status: 'sent', reason: 'delivery_status_unchecked' }))
+      .toBe('Started. Whether it finished was not checked after 48 hours.');
+    // A message's run keeps a message's words.
+    expect(automationRunReasonLine({ ...base, status: 'cancelled', reason: 'unclear_send_after_stop' }))
+      .toBe('The campaign was stopped and an earlier send of this message could not be confirmed in time, so it was not sent again. It may already have gone.');
+    expect(automationRunReasonLine({ ...base, status: 'sent', reason: 'delivery_status_unchecked' })).toBe('Sent. Delivery was not checked after 48 hours.');
+    // None of the automation's words speak of a message, and each is a sentence.
+    for (const [reason, words] of Object.entries(AUTOMATION_RUN_AUTOMATION_REASON_WORDS)) {
+      expect(words, reason).toMatch(/^[A-Z].*\.$/);
+      expect(words, reason).not.toMatch(/message|sent|send|deliver/i);
+    }
+  });
+
   it('a run waiting after a try says when it is tried next', () => {
     expect(automationRunReasonLine({ ...base, tries: 2, status: 'pending', reason: 'internal_error' }))
       .toBe(`Something went wrong on our side. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
@@ -58,7 +78,7 @@ describe('the reason words', () => {
   });
 
   it('a waiting run with no time to say, or a send under way for the first time, says only that it will be tried', () => {
-    expect(automationRunReasonLine({ tries: 0, next_attempt_at: '', status: 'pending', reason: 'outside_calling_hours' }))
+    expect(automationRunReasonLine({ ...base, tries: 0, next_attempt_at: '', status: 'pending', reason: 'outside_calling_hours' }))
       .toBe("Waiting for the customer's calling hours to open. It will be tried again.");
     expect(automationRunReasonLine({ ...base, tries: 0, status: 'sending', reason: 'rate_limited' }))
       .toBe('MagickVoice asked us to slow down. It will be tried again.');
@@ -122,8 +142,8 @@ describe('an automation run in its own words (MV115, MV116)', () => {
   });
 
   it('says why an automation failed or was cancelled, on the run that stopped', () => {
-    expect(automationRunReasonLine({ status: 'failed', reason: 'automation_failed', tries: 1, next_attempt_at: '' })).toBe('The MagickVoice automation failed.');
-    expect(automationRunReasonLine({ status: 'cancelled', reason: 'automation_cancelled', tries: 1, next_attempt_at: '' }))
+    expect(automationRunReasonLine({ status: 'failed', reason: 'automation_failed', tries: 1, next_attempt_at: '', action_kind: 'run_automation' })).toBe('The MagickVoice automation failed.');
+    expect(automationRunReasonLine({ status: 'cancelled', reason: 'automation_cancelled', tries: 1, next_attempt_at: '', action_kind: 'run_automation' }))
       .toBe('The MagickVoice automation was cancelled on MagickVoice.');
   });
 });
