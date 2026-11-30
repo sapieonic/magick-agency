@@ -496,6 +496,21 @@ export class IntegrationsApiSim {
     return apiKey !== undefined && this.known(apiKey).webhook !== null;
   }
 
+  /**
+   * The `Idempotency-Key` claim both POSTs share (messages, automation runs): the store's key for
+   * this API key and Idempotency-Key, the request's hash, and the answer stored under them: none,
+   * the original (a replay), or `reused` (another request under the same key, `409`). It reads the
+   * store only; a path that prunes expired answers does so before it, as `POST /messages` does.
+   */
+  private claimIdempotency(
+    bearer: string, idemKey: string, method: string, pathAndQuery: string, body: unknown,
+  ): { storeKey: string; hash: string; stored: StoredAnswer | 'reused' | undefined } {
+    const storeKey = `${bearer}\n${idemKey}`;
+    const hash = requestHash(method, pathAndQuery, body);
+    const stored = this.idempotency.get(storeKey);
+    return { storeKey, hash, stored: stored && stored.hash !== hash ? 'reused' : stored };
+  }
+
   handle(req: SimApiRequest, res: ServerResponse): void {
     const { method, path } = req;
     const requestId = `req_sim_${this.requests.length + 1}`;
@@ -597,10 +612,8 @@ export class IntegrationsApiSim {
       if (now - v.at < IDEMPOTENCY_TTL_MS) break; // oldest first: the rest are newer
       this.idempotency.delete(k);
     }
-    const storeKey = `${bearer}\n${idemKey}`;
-    const hash = requestHash(method, `${path}${req.search}`, body);
-    const stored = this.idempotency.get(storeKey);
-    if (stored && stored.hash !== hash) {
+    const { storeKey, hash, stored } = this.claimIdempotency(bearer!, idemKey, method, `${path}${req.search}`, body);
+    if (stored === 'reused') {
       return refuseSend(409, 'idempotency_key_reused', 'This Idempotency-Key was already used with a different request.');
     }
     if (stored) {
@@ -698,10 +711,9 @@ export class IntegrationsApiSim {
     if (idemKey === null) return refuseRun(400, 'invalid_request', 'The Idempotency-Key header is required on every POST.');
     if (!IDEMPOTENCY_KEY.test(idemKey)) return refuseRun(400, 'invalid_request', 'Idempotency-Key must be 1 to 255 printable ASCII characters.');
 
-    const storeKey = `${bearer}\n${idemKey}`;
-    const hash = requestHash(req.method, `${req.path}${req.search}`, body);
-    const stored = this.idempotency.get(storeKey);
-    if (stored && stored.hash !== hash) {
+    // No pruning here, as before: a run's stored answer is kept for the run's life in the simulator.
+    const { storeKey, hash, stored } = this.claimIdempotency(bearer, idemKey, req.method, `${req.path}${req.search}`, body);
+    if (stored === 'reused') {
       return refuseRun(409, 'idempotency_key_reused', 'This Idempotency-Key was already used with a different request.');
     }
     if (stored) {
