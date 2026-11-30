@@ -26,7 +26,7 @@ import {
   AGENCY_AUTOMATION_TRIGGER_KINDS,
   AGENCY_AUTOMATION_VARIABLE_SOURCES,
 } from '@magick-agency/contracts/agency';
-import { factAllowedOn, isCallTrigger, isCampaignFact } from '@magick-agency/domain/automation-rules';
+import { factAllowedOn, isCallTrigger, isCampaignFact, isPausedFact } from '@magick-agency/domain/automation-rules';
 import { DISPOSITION_CODE_RE } from '../disposition-code.js';
 
 /** A campaign config issue: the field path and the message (`campaign-config.ts`'s shape). */
@@ -192,8 +192,11 @@ const ruleSchema = z.object({
       ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: 'a campaign trigger has no customer: use campaign_name, transition or a literal' });
     } else if (source.source === 'fact' && callTrigger && source.fact === 'transition') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: "'transition' is a campaign trigger's: a call has no transition" });
+    } else if (source.source === 'fact' && isPausedFact(source.fact) && rule.trigger.kind !== 'campaign.paused') {
+      // MV132: only a pause has a reason.
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a pause's: use it on a campaign.paused rule` });
     } else if (source.source === 'fact' && !callTrigger && !isCampaignFact(source.fact)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a call's: a campaign trigger has campaign_name and transition` });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a call's: a campaign trigger has campaign_name, transition and, on a pause, pause_reason` });
     } else if (source.source === 'fact' && !factAllowedOn(source.fact, rule.trigger.kind)) {
       // MV65: an unanswered call has no notes, call-back or promise.
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is an outcome's: an unanswered call has none. Use it on a call.dispositioned rule` });

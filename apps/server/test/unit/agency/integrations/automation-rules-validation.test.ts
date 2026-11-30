@@ -142,6 +142,16 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
     expect(issues([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { c: { source: 'fact', fact: 'campaign_name' }, t: { source: 'fact', fact: 'transition' } } } })])).toEqual([]);
   });
 
+  it('the pause reason is a pause\'s: taken on campaign.paused, refused on every other trigger, keyed on its fact (MV132)', () => {
+    const why = { action: { kind: 'run_automation', automation_id: 'a', variables: { why: { source: 'fact', fact: 'pause_reason' } } } };
+    expect(issues([rule({ ...why, trigger: { kind: 'campaign.paused' } })])).toEqual([]);
+    for (const trigger of [{ kind: 'campaign.stopped' }, { kind: 'campaign.completed' }, { kind: 'call.dispositioned', codes: ['will_pay'] }, { kind: 'call.unanswered', outcomes: ['no_answer'] }]) {
+      const found = issues([rule({ ...why, trigger })]);
+      expect(found.map((i) => i.field), trigger.kind).toEqual(['automation_rules[0].action.variables.why.fact']);
+      expect(found[0]!.message, trigger.kind).toContain('campaign.paused');
+    }
+  });
+
   it('a template parameter\'s variable key is a variable name: header.<key> and button.<index>.<key> (MV67)', () => {
     const wa = (variables: Record<string, unknown>) => rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables } });
     const lit = { source: 'literal', value: 'x' };

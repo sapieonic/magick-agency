@@ -1483,7 +1483,15 @@ export type ActionRunStatusMoveLabel = 'delivered' | 'read' | 'failed';
 /** Why a safety check held a run for later without counting a try (MV52, MV54). */
 export type ActionRunDeferReason = 'outside_calling_hours' | 'pace_limited';
 /** The outcome-save site whose enqueue failed and was rolled back to its savepoint (MV47). */
-export type ActionRunHookSite = 'disposition' | 'dnc_mark' | 'lapsed_wrapup' | 'unanswered';
+/**
+ * Where an automation enqueue ran under its savepoint: the outcome-save sites (MV42–MV45), and the
+ * campaign's transitions by the trigger they fire (MV130): `campaign_paused` (every pause: a
+ * supervisor's, the abandonment guardrail's, the carrier account's), `campaign_stopped`,
+ * `campaign_completed`. A closed list, so the label stays bounded.
+ */
+export type ActionRunHookSite =
+  | 'disposition' | 'dnc_mark' | 'lapsed_wrapup' | 'unanswered'
+  | 'campaign_paused' | 'campaign_stopped' | 'campaign_completed';
 
 export const agencyActionRunsEnqueuedTotal = counter<'trigger' | 'result'>(meter, 'agency_action_runs_enqueued_total', {
   description: 'Automation rules that fired, by trigger and what the enqueue did: pending (to send), skipped (a variable had no value) or duplicate (the de-dup key already held a run)',
@@ -1518,7 +1526,7 @@ export const agencyActionRunsDeferredTotal = counter<'stage' | 'reason'>(meter, 
 });
 
 export const agencyActionRunHookFailuresTotal = counter<'site'>(meter, 'agency_action_run_hook_failures_total', {
-  description: 'Outcome saves whose automation enqueue failed and was rolled back to its savepoint (the outcome kept, the runs not written), by save site',
+  description: 'Outcome saves and campaign transitions whose automation enqueue failed and was rolled back to its savepoint (the outcome or the transition kept, the runs not written), by site',
 });
 
 export const agencyActionRunClaimLagSeconds = histogram(meter, 'agency_action_run_claim_lag_seconds', {

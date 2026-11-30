@@ -69,7 +69,7 @@
   {
     "name": "agency_action_run_hook_failures_total",
     "kind": "Counter",
-    "description": "Outcome saves whose automation enqueue failed and was rolled back to its savepoint (the outcome kept, the runs not written), by save site",
+    "description": "Outcome saves and campaign transitions whose automation enqueue failed and was rolled back to its savepoint (the outcome or the transition kept, the runs not written), by site",
     "attributes": [
       "site"
     ]

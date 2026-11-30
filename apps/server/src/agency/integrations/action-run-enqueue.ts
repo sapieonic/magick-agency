@@ -1,8 +1,8 @@
 /**
  * The automation rules' enqueue (`docs/integrations.md` §7, MV30–MV33): what phase 2 calls when a
  * call's outcome is saved (a person's, or the automatic `no_disposition` close; an unanswered call
- * settled) and when a campaign pauses, stops or completes (`transitionStatus`). Phase 1 ships the
- * two functions and their tests; nothing calls them yet (§9).
+ * settled) and when a campaign pauses, stops or completes (`transitionStatus` and the two automatic
+ * pauses, through `transition-hook.ts`, MV130–MV135).
  *
  * Each reads the campaign's rules where they are stored (the campaign row, not a cache), asks the
  * domain's {@link ruleFires} of every rule, renders the action of each that fires
@@ -307,15 +307,20 @@ async function screenAttemptRuns(
  * de-dup key holds it to one run per rule. The instant is stored to the millisecond (MV31): the row's
  * microseconds and a `Date`'s milliseconds name one transition. Never `new Date()`: a call made later
  * for the same transition would be another run.
- * Unknown campaign: nothing.
+ * `pauseReason`: why it paused (the row's `pause_reason`, MV132), the `pause_reason` fact of a
+ * `campaign.paused` run; ignored on the other two.
+ * Unknown campaign: nothing. Called by the status change itself (`transition-hook.ts`, MV130).
  */
 export async function enqueueRunsForTransition(
-  input: { campaignId: string; status: AutomationTransitionStatus; transitionAt: Date | string },
+  input: { campaignId: string; status: AutomationTransitionStatus; transitionAt: Date | string; pauseReason?: string | null },
   opts: { client?: Queryable } = {},
 ): Promise<ActionRunEnqueueSummary> {
   const facts = await actionRunRepository.readCampaignFacts(input.campaignId, opts);
   if (!facts) return { pending: 0, skipped: 0, duplicates: 0 };
-  const event: AutomationEvent = { kind: TRANSITION_TRIGGER[input.status], campaign_name: facts.campaign_name, transition: input.status };
+  const event: AutomationEvent = {
+    kind: TRANSITION_TRIGGER[input.status], campaign_name: facts.campaign_name, transition: input.status,
+    ...(input.status === 'paused' ? { pause_reason: input.pauseReason ?? null } : {}),
+  };
   return enqueue(facts.automation_rules, [event], {
     tenant_id: facts.tenant_id,
     account_id: facts.account_id,

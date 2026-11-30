@@ -137,4 +137,13 @@ describe('judgeActionRun (MV49)', () => {
       .toMatchObject({ kind: 'defer', reason: 'pace_limited' });
     expect(r.dnc).not.toHaveBeenCalled();
   });
+
+  it('a stopped or completed campaign\'s own run is never skipped or cancelled for the Stop (MV134)', async () => {
+    for (const campaignStatus of ['stopping', 'stopped', 'completed']) {
+      for (const stage of ['enqueue', 'send'] as const) {
+        const verdict = await judgeActionRun(stage, subject({ isCall: false, campaignStatus, phone: null, cap: null, window: null }), reads({ sent: 0 }), LIMITS, NOW);
+        expect(verdict, `${campaignStatus} at ${stage}`).toEqual({ kind: 'clear' });
+      }
+    }
+  });
 });
