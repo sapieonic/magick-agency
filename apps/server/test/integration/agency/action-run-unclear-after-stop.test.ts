@@ -248,13 +248,14 @@ describe('ActionRunRepository: the renewal and the sweep (MV98)', () => {
 });
 
 describe("the sweep's own statement on 0085's index (MV98)", () => {
-  it('the repository\'s sweep is planned on idx_agency_action_runs_unclear', async () => {
+  it('the repository\'s sweep picks its runs on idx_agency_action_runs_unclear', async () => {
     const client = await getTestPool().connect();
     try {
       await client.query('BEGIN');
       await client.query('SET LOCAL enable_seqscan = off');
       const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${ACTION_RUN_UNCLEAR_SWEEP_SQL}`, [24, LINE, ACTION_RUN_LEASE_MS, 500]);
-      expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain('idx_agency_action_runs_unclear');
+      // The pick (`r`) reads the index, not only the UPDATE's own match on `t`.
+      expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toMatch(/Index (Only )?Scan using idx_agency_action_runs_unclear on agency_action_runs r\b/);
     } finally {
       await client.query('ROLLBACK');
       client.release();
