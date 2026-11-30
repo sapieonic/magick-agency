@@ -38,7 +38,7 @@ import type {
   AgencyIntegrationTemplateParameter,
   AgencyIntegrationTemplatesResponse,
 } from '@magick-agency/contracts/api/agency/integrations';
-import { AGENCY_AUTOMATION_LIMITS } from '@magick-agency/contracts/agency';
+import { AGENCY_AUTOMATION_EXTERNAL_ID_RE, AGENCY_AUTOMATION_LIMITS, AGENCY_AUTOMATION_VALUE_NAME_RE } from '@magick-agency/contracts/agency';
 import { automationVariableCatalogue } from '@magick-agency/domain/automation-rules';
 import { integrationCheckMessage, isRetryableCheckCode } from './integration-messages.js';
 import {
@@ -105,11 +105,6 @@ export function toWireTemplate(t: IntegrationTemplate): AgencyIntegrationTemplat
   };
 }
 
-/** An automation id a rule may name (MV28's external id): `[A-Za-z0-9_-]`, at most 128. */
-export const AUTOMATION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-
-/** A variable name a rule may give an automation (MV142): `[A-Za-z0-9_]`, at most 64. */
-export const AUTOMATION_VARIABLE_NAME_RE = /^[A-Za-z0-9_]{1,64}$/;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -127,7 +122,7 @@ export function sampleVariableKeys(sample: Record<string, unknown> | null): stri
   const nested = sample['variables'];
   const source = isPlainRecord(nested) ? nested : sample;
   const keys = Object.entries(source)
-    .filter(([key, value]) => AUTOMATION_VARIABLE_NAME_RE.test(key)
+    .filter(([key, value]) => AGENCY_AUTOMATION_VALUE_NAME_RE.test(key)
       && (source === nested || ['string', 'number', 'boolean'].includes(typeof value)))
     .map(([key]) => key);
   return keys.slice(0, AGENCY_AUTOMATION_LIMITS.variables_per_action);
@@ -136,7 +131,7 @@ export function sampleVariableKeys(sample: Record<string, unknown> | null): stri
 /** An automation as the picker needs it (MV141): only an `active` one can be picked. */
 export function toWireAutomation(a: IntegrationAutomation): AgencyIntegrationAutomation {
   // An id the rules' schema would refuse (MV28's external id) cannot be picked, whatever its status.
-  const reason = !AUTOMATION_ID_RE.test(a.id) ? 'invalid_id'
+  const reason = !AGENCY_AUTOMATION_EXTERNAL_ID_RE.test(a.id) ? 'invalid_id'
     : a.status === 'active' ? null : a.status === 'paused' ? 'paused' : a.status === 'draft' ? 'draft' : 'not_active';
   return {
     id: a.id, name: a.name, status: a.status, selectable: reason === null, unselectable_reason: reason,

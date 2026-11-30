@@ -1,6 +1,8 @@
 import {
   AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS,
   AGENCY_AUTOMATION_LIMITS,
+  AGENCY_AUTOMATION_VALUE_NAME_MESSAGE,
+  AGENCY_AUTOMATION_VALUE_NAME_RE,
   type AgencyAutomationCampaignTriggerKind,
   type AgencyAutomationRule,
   type AgencyAutomationRunAction,
@@ -189,16 +191,13 @@ export function withAutomation(rule: AgencyAutomationRule, automation: Pick<Agen
   return withAutomationAction(rule, { automation_id: automation.id, variables });
 }
 
-/** A variable name a rule may give an automation (MV142): `[A-Za-z0-9_]`, at most 64. */
-export const AUTOMATION_VARIABLE_NAME_RE = /^[A-Za-z0-9_]{1,64}$/;
-
 /**
  * Why `name` cannot be added to an automation's map, or null when it can: empty, not
  * `[A-Za-z0-9_]{1,64}`, already in the map, or the map full (MV28's 20).
  */
 export function automationVariableNameProblem(name: string, variables: Readonly<Record<string, unknown>>): string | null {
   if (name === '') return RULE_COPY.nameEmpty;
-  if (!AUTOMATION_VARIABLE_NAME_RE.test(name)) return RULE_COPY.nameShape;
+  if (!AGENCY_AUTOMATION_VALUE_NAME_RE.test(name)) return RULE_COPY.nameShape;
   if (Object.hasOwn(variables, name)) return RULE_COPY.nameTaken;
   if (Object.keys(variables).length >= AGENCY_AUTOMATION_LIMITS.variables_per_action) return RULE_COPY.tooManyValues;
   return null;
@@ -453,7 +452,7 @@ export const RULE_COPY = {
   noCustomer: 'A campaign’s own change has no customer, so a column of the customer’s row cannot be used. Pick something else.',
   notOnCampaign: 'This is not known for this change of the campaign. Pick something else.',
   nameEmpty: 'Type a name for the value.',
-  nameShape: 'Use only letters, numbers and _ in the name, up to 64 characters.',
+  nameShape: AGENCY_AUTOMATION_VALUE_NAME_MESSAGE,
   nameTaken: 'This automation already gets a value with this name.',
   tooManyValues: `An automation can get up to ${AGENCY_AUTOMATION_LIMITS.variables_per_action} values.`,
 } as const;
@@ -567,7 +566,7 @@ function automationFindings(
   if (entries.length > AGENCY_AUTOMATION_LIMITS.variables_per_action) errors[`${at}.action.variables`] = RULE_COPY.tooManyValues;
   for (const [key, source] of entries) {
     const field = `${at}.action.variables.${key}`;
-    if (!AUTOMATION_VARIABLE_NAME_RE.test(key)) {
+    if (!AGENCY_AUTOMATION_VALUE_NAME_RE.test(key)) {
       errors[field] = RULE_COPY.nameShape;
       continue;
     }

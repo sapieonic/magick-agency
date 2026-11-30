@@ -297,6 +297,21 @@ export const AGENCY_AUTOMATION_LIMITS = {
 } as const;
 
 /**
+ * The name a `run_automation` rule gives a value (MV142): letters, digits and `_`, at most
+ * {@link AGENCY_AUTOMATION_LIMITS}.variable_name_chars, no dots (an automation's names are its own,
+ * not a template's `header.<key>`). The server's save and catalogue and the console's editor all
+ * read this one pattern, and say {@link AGENCY_AUTOMATION_VALUE_NAME_MESSAGE} when it fails.
+ */
+export const AGENCY_AUTOMATION_VALUE_NAME_RE = new RegExp(`^[A-Za-z0-9_]{1,${AGENCY_AUTOMATION_LIMITS.variable_name_chars}}$`);
+/** What a refused value name is told, as the console's editor says it. */
+export const AGENCY_AUTOMATION_VALUE_NAME_MESSAGE = 'Use only letters, numbers and _ in the name, up to 64 characters.';
+/**
+ * A MagickVoice id a rule may name (MV28: a connection, an automation): letters, digits, `_` and
+ * `-`, at most {@link AGENCY_AUTOMATION_LIMITS}.external_id_chars.
+ */
+export const AGENCY_AUTOMATION_EXTERNAL_ID_RE = new RegExp(`^[A-Za-z0-9_-]{1,${AGENCY_AUTOMATION_LIMITS.external_id_chars}}$`);
+
+/**
  * A run's status (`agency_action_runs.status`, 0080, MV31). `pending` waits for its next try;
  * `sending` is claimed by the worker; `sent` MagickVoice accepted it; `delivered` and `read` come
  * from phase 3's events; `failed` is final (a refusal, or every try used); `skipped` was never
