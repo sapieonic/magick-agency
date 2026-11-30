@@ -78,9 +78,10 @@ export const INTEGRATIONS_COPY = {
   /** The server's sentence for a secret of the wrong shape (MV108), from the contract. */
   secretShape: INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE,
   // MV109 amended (MV120): without a secret only MagickVoice's pushed updates are refused; the regular
-  // check with the key still reads them, about once a minute, when the key may read events.
+  // check with the key still reads them (every `AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS`, a minute by
+  // default, so "a few minutes"), when the key may read events.
   secretNone: 'No signing secret saved. Updates MagickVoice pushes are turned away, but they still arrive '
-    + 'through the regular check with your key within about a minute, if the key can read events.',
+    + 'through the regular check with your key within a few minutes, if the key can read events.',
   secretSaved: 'Signing secret saved',
   secretFingerprint: 'Fingerprint',
   secretPrevious: 'The secret it replaced is still accepted until',
@@ -91,7 +92,7 @@ export const INTEGRATIONS_COPY = {
   removeSecret: 'Remove secret',
   removeSecretTitle: 'Remove the signing secret?',
   removeSecretMessage: 'Updates MagickVoice pushes will be turned away until a new secret is saved. They still arrive '
-    + 'through the regular check with your key within about a minute, if the key can read events. '
+    + 'through the regular check with your key within a few minutes, if the key can read events. '
     + 'Messages and automations are still sent.',
   secretSavedToast: 'The signing secret is saved.',
   secretRemovedToast: 'The signing secret is removed.',
