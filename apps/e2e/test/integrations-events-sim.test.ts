@@ -61,7 +61,7 @@ beforeAll(async () => {
       res.end('{"received":true}');
     });
   });
-  receiverUrl = `${await listen(receiver)}/api/v1/webhooks/magickvoice/link_1`;
+  receiverUrl = `${await listen(receiver)}/api/v1/webhooks/magickvoice/0b7e1f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b`;
 });
 afterAll(async () => { await close(api); await close(receiver); });
 beforeEach(() => { sim.reset(); received.length = 0; });

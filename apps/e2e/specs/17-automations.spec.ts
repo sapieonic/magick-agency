@@ -24,6 +24,8 @@ import { Station } from '../src/pages/station.js';
 
 const OUTCOMES = [...DEFAULT_OUTCOMES, { code: 'interested', label: 'Interested' }];
 const THANKS = { id: 'auto_thanks', name: 'Thank interested customers' };
+/** The receiver's route on this server, before the link's id (MV106). */
+const RECEIVER_ROUTE = '/api/v1/webhooks/magickvoice';
 const NOTE = 'Call back on Friday';
 
 /** Settings › Integrations: the signing secret typed and saved; the receiver URL as the page shows it. */
@@ -37,7 +39,7 @@ async function saveSecretOnPage(page: Page, world: World, secret: string): Promi
   // The page never shows the secret again.
   await expect(page.locator('body')).not.toContainText(secret);
   const url = await page.getByTestId('integration-receiver-url').textContent();
-  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/webhooks\/magickvoice\/[0-9a-f-]{36}$/);
+  expect(url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:\\d+${RECEIVER_ROUTE}/[0-9a-f-]{36}$`));
   return url!;
 }
 
