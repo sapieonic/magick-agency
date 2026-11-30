@@ -342,9 +342,15 @@ export interface IntegrationOtherEvent extends IntegrationEventBase {
 /** The typed event union `webhooks.verify` answers, and `events.list` pages. */
 export type IntegrationEvent = IntegrationMessageEvent | IntegrationAutomationRunFinishedEvent | IntegrationOtherEvent;
 
-/** One page of `GET /events`. */
+/**
+ * One page of `GET /events`. An entry that is not a readable event does not fail the page
+ * (docs/integrations.md MV121 amended): it is left out of `data` and listed in `unreadable`, by its
+ * `id` when that reads as one, so the sweep can judge it and go on.
+ */
 export interface IntegrationEventsPage {
   data: IntegrationEvent[];
+  /** The entries that are not readable events, in page order: their `id` (a string of 1–128), else null. Never the body. */
+  unreadable: Array<{ id: string | null }>;
   next_cursor: string | null;
   has_more: boolean;
   requestId: string | null;

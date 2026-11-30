@@ -78,7 +78,7 @@ import type { ActionRunAccepted, ActionRunTransportAnswer, ClaimedActionRun } fr
 import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
 import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
-import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, runStatusOf } from './action-run-status.js';
+import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, firstFallbackCheckAt, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import { actionRunSafetyLimits, unclearAfterStopDetail } from './action-run-safety.js';
@@ -329,6 +329,13 @@ export interface ActionRunWorkerDeps {
    * is the only one.
    */
   paceLimit?: () => number;
+  /**
+   * Whether MagickVoice's events are flowing for the account (MV125: its link's events sweep
+   * finishing passes), read once per account per pass. True: a message's first status look is the
+   * thinned fallback's (MV126, about 15 minutes after the send); false, absent or a read that
+   * fails: the full schedule's (`statusFirstCheckS`).
+   */
+  eventsFlowing?(tenantId: string, accountId: string): Promise<boolean>;
   repo?: ActionRunWorkerRepo;
   /** `Math.random`'s, for the backoff's jitter. */
   random?: () => number;
@@ -378,6 +385,8 @@ export class ActionRunWorker {
   private readonly maxTries: number;
   private readonly sendTimeoutMs: number;
   private readonly statusFirstCheckS: number;
+  /** This pass's reads of whether events flow, per account (MV125); a pass never overlaps another. */
+  private flowing = new Map<string, Promise<boolean>>();
   private readonly unclearAfterStopHoursOverride: number | undefined;
 
   constructor(private readonly deps: ActionRunWorkerDeps, options: ActionRunWorkerOptions = {}) {
@@ -444,6 +453,7 @@ export class ActionRunWorker {
     // Asked once per tenant and per account in a pass, however many runs share them.
     const enabled = new Map<string, Promise<boolean>>();
     const keys = new Map<string, Promise<OpenedIntegrationKey>>();
+    this.flowing = new Map();
     // The accounts side by side, each account's runs in their claimed order (its pace, its fences).
     await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}`, async (run) => {
       emit(() => trackActionRunClaimed(Number(run.due_lag_seconds) || 0));
@@ -564,12 +574,25 @@ export class ActionRunWorker {
       requestId: result.requestId,
       status,
       // MV73, MV99: the first status check `statusFirstCheckS` after the send (about a minute by
-      // default); a read message is not followed.
-      nextCheckAt: status === 'read' ? null : new Date(this.now() + this.statusFirstCheckS * 1000),
+      // default), or the thinned fallback's first while events flow (MV126); a read message is not followed.
+      nextCheckAt: status === 'read' ? null : await this.firstLookAt(run),
       deliveredAt: dateOrNull(message.delivered_at),
       readAt: dateOrNull(message.read_at),
     });
     return counted(written, 'sent', () => trackActionRunSent(action));
+  }
+
+  /**
+   * When a message MagickVoice accepted is first looked at (MV73, MV99, MV126): the thinned
+   * fallback's first look while events flow for the account, else `statusFirstCheckS` after the send.
+   */
+  private async firstLookAt(run: ClaimedActionRun): Promise<Date> {
+    const now = this.now();
+    const ask = this.deps.eventsFlowing;
+    const on = ask
+      ? await askOnce(this.flowing, `${run.tenant_id}:${run.account_id}`, () => ask(run.tenant_id, run.account_id)).catch(() => false)
+      : false;
+    return on ? firstFallbackCheckAt(now) : new Date(now + this.statusFirstCheckS * 1000);
   }
 
   /**
@@ -616,7 +639,8 @@ export class ActionRunWorker {
       requestId: result.requestId,
       // `succeeded` at once is the run's completed (`delivered`, MV116); otherwise started (`sent`).
       status: started.status === 'succeeded' ? 'delivered' : 'sent',
-      nextCheckAt: null,
+      // MV127: a started automation is followed on the thinned fallback, in case its finish never comes.
+      nextCheckAt: started.status === 'succeeded' ? null : firstFallbackCheckAt(this.now()),
       deliveredAt: started.status === 'succeeded' ? new Date(this.now()) : null,
       readAt: null,
     });

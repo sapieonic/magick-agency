@@ -127,6 +127,7 @@ const ALL_MIGRATIONS = [
   '0085_action_run_unclear_index',
   '0086_integration_link_signing_secret',
   '0087_integration_events',
+  '0088_integration_link_events_cursor',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

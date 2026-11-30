@@ -1,8 +1,10 @@
 /**
  * The automation messages' status check (`docs/integrations.md` §8, MV70–MV75): a bounded,
  * backed-off poll of `GET /integrations/v1/messages/{id}` for the runs MagickVoice accepted, moving
- * them through `delivered`, `read` or `failed`. Phase 3 replaces it with MagickVoice's signed
- * delivery events.
+ * them through `delivered`, `read` or `failed`. From phase 3 a fallback under MagickVoice's events
+ * (the receiver's pushes and the events sweep, MV120–MV126): while events flow for the account it
+ * looks on a thinned schedule, and it also follows a started automation through
+ * `GET /integrations/v1/automation-runs/{id}` on that schedule (MV127).
  *
  * Started beside the outbox worker, by the same call (`startAutomationWorker`, `bootstrap/agency.ts`),
  * so in the primary process only (once per deployment), with the worker's own injections: the
@@ -14,16 +16,23 @@
  * sending pace needs, MV82), each account's oldest due first over all its due runs, so one
  * account's backlog never hides another's (`claimStatusChecks`: the claim moves `next_check_at` on
  * by a lease and bumps `checks`, the write's fence, MV74). Then, one by one:
- *  1. Past the ceiling (48 h after `sent_at`, MV73): the checks stop; a run still `sent` keeps
- *     `sent` with `delivery_status_unchecked` and a line saying so. Nothing is asked.
+ *  1. Past the ceiling (48 h after `sent_at`, MV73), or a claim past the most looks a run is given
+ *     (`STATUS_CHECK_MAX_LOOKS`, MV126): the checks stop; a message still `sent` keeps `sent` with
+ *     `delivery_status_unchecked` and a line saying so (a started automation stays "Started").
+ *     Nothing is asked.
  *  2. The automations off for the account, or a link that cannot be used now (its last check
  *     failed, its key does not open here): held, asked again after the next wait, nothing asked of
  *     MagickVoice. No live link: the checks stop (as 1).
  *  3. `getMessage`: the run moves to the run status of MagickVoice's word, forward only
  *     (`movesForward`, MV72: read beats delivered beats sent; `failed` from `sent` only, its reason
  *     `message_<code>`); a final status ends the checks, otherwise the next look is due after the
- *     schedule (`nextCheckAt`, MV73). A message MagickVoice does not
- *     have (`not_found`): the checks stop. Any other failure: asked again after the next wait.
+ *     schedule: MV73's (`nextCheckAt`) when events are not flowing for the account, the thinned
+ *     fallback (`nextFallbackCheckAt`, MV126) when they are (`eventsFlowing`, read once per account
+ *     per pass; a read that fails is "not flowing"). A message MagickVoice does not have
+ *     (`not_found`): the checks stop. Any other failure: asked again after the next wait. The look
+ *     that reaches the bound is the last.
+ *  3a. A started automation (MV127): `getAutomationRun`; finished, its outcome as its event would
+ *     write it (MV116); still running, looked at again on the thinned schedule.
  * Every write is fenced on the claim's `checks`, and the SQL refuses a move backwards too.
  *
  * Never throws out of a pass; metrics go through `safeEmit` with bounded labels only.
@@ -34,21 +43,24 @@ import {
   trackActionRunStatusMoved,
   type ActionRunStatusCheckResult,
 } from '@magick-agency/observability/metrics/agency';
-import { ACTION_RUN_CHECKS_STOP_AT, actionRunRepository, type ActionRunStatusMove, type ClaimedStatusCheck } from '../../db/repositories/agency.repository.js';
+import { actionRunRepository, type ActionRunStatusMove, type ClaimedStatusCheck } from '../../db/repositories/agency.repository.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import {
   MESSAGE_FAILURE_DETAIL,
   STATUS_CHECK_CEILING_MS,
+  STATUS_CHECK_MAX_LOOKS,
   STATUS_UNCHECKED_DETAIL,
   failureReasonOf,
   isStillTracked,
   movesForward,
   nextCheckAt,
+  nextFallbackCheckAt,
   runStatusOf,
   type TrackedRunStatus,
 } from './action-run-status.js';
-import { IntegrationTransportError, type IntegrationMessage } from './integration-transport.js';
+import { IntegrationTransportError, type IntegrationAutomationRun, type IntegrationMessage } from './integration-transport.js';
+import { automationRunOutcomeOf } from './integration-event-receiver.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
 import type { OpenedIntegrationKey } from './integration-link-service.js';
 
@@ -74,9 +86,14 @@ export const STATUS_CHECK_STOP_WAIT_MS = 10_000;
 export interface ActionRunStatusCheckRepo {
   claimStatusChecks(limit: number, perAccount: number, leaseMs: number): Promise<ClaimedStatusCheck[]>;
   recordStatusCheck(id: string, checks: number, move: ActionRunStatusMove): Promise<boolean>;
+  /** A started automation's look (MV127). */
+  recordAutomationRunCheck(id: string, checks: number, look: {
+    status: 'sent' | 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
+    nextCheckAt: Date | null; requestId: string | null;
+  }): Promise<boolean>;
 }
 
-export interface ActionRunStatusCheckDeps extends Pick<ActionRunWorkerDeps, 'transport' | 'resolveApiKey' | 'isEnabled'> {
+export interface ActionRunStatusCheckDeps extends Pick<ActionRunWorkerDeps, 'transport' | 'resolveApiKey' | 'isEnabled' | 'eventsFlowing'> {
   repo?: ActionRunStatusCheckRepo;
   now?: () => number;
 }
@@ -143,11 +160,12 @@ export class ActionRunStatusCheck {
     summary.claimed = runs.length;
     const enabled = new Map<string, Promise<boolean>>();
     const keys = new Map<string, Promise<OpenedIntegrationKey>>();
+    const flowing = new Map<string, Promise<boolean>>();
     // The accounts side by side, each account's runs one after another (its read pace, its fences).
     await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}`, async (run) => {
       let result: ActionRunStatusCheckResult | 'fenced';
       try {
-        result = await this.check(run, enabled, keys);
+        result = await this.check(run, enabled, keys, flowing);
       } catch (err) {
         // A gate, key or write that threw: the claim's lease brings the run back.
         log.warn({ err, runId: run.id }, 'Automation status check failed on a run; it is checked again when its lease lapses');
@@ -164,19 +182,30 @@ export class ActionRunStatusCheck {
     run: ClaimedStatusCheck,
     enabled: Map<string, Promise<boolean>>,
     keys: Map<string, Promise<OpenedIntegrationKey>>,
+    flowing: Map<string, Promise<boolean>>,
   ): Promise<ActionRunStatusCheckResult | 'fenced'> {
     const now = this.now();
     const sentAt = new Date(run.sent_at).getTime();
-    // MV73: the ceiling. Nothing is asked past it. Nor past the claims' cap (a run claimed again and
-    // again, its checks never landing): stopped before the cap, so the fence on `checks` always moves.
-    if (now >= sentAt + STATUS_CHECK_CEILING_MS || run.checks >= ACTION_RUN_CHECKS_STOP_AT) return this.stopChecks(run, null);
+    // MV73, MV126: the ceiling, and the most looks a run is given. Nothing is asked past either (a
+    // claim past the looks' bound is a check whose process died and whose lease lapsed).
+    if (now >= sentAt + STATUS_CHECK_CEILING_MS || run.checks > STATUS_CHECK_MAX_LOOKS) return this.stopChecks(run, null);
 
     const account = `${run.tenant_id}:${run.account_id}`;
+    // MV125, MV126: the schedule this look's next wait is on. A read that fails is the full one: the
+    // poll looks more, never less, when it cannot tell that events flow.
+    const schedule = async (): Promise<Schedule> => {
+      if (run.action_kind === 'run_automation') return 'fallback';
+      if (!this.deps.eventsFlowing) return 'full';
+      const ask = this.deps.eventsFlowing;
+      const on = await askOnce(flowing, account, () => ask(run.tenant_id, run.account_id)).catch(() => false);
+      return on ? 'fallback' : 'full';
+    };
     const on = await askOnce(enabled, account, () => this.deps.isEnabled(run.tenant_id, run.account_id));
-    if (!on) return this.hold(run, now, sentAt);
+    if (!on) return this.hold(run, now, sentAt, await schedule());
     const opened = await askOnce(keys, account, () => this.deps.resolveApiKey(run.tenant_id, run.account_id));
     if (opened.kind === 'not_linked') return this.stopChecks(run, null);
-    if (opened.kind !== 'key') return this.hold(run, now, sentAt);
+    if (opened.kind !== 'key') return this.hold(run, now, sentAt, await schedule());
+    if (run.action_kind === 'run_automation') return this.lookAtAutomation(run, opened.apiKey, now, sentAt);
 
     let message: IntegrationMessage;
     let requestId: string | null;
@@ -190,7 +219,7 @@ export class ActionRunStatusCheck {
       if (err instanceof IntegrationTransportError && err.code === 'not_found') return this.stopChecks(run, err.requestId);
       // Any other failure (a 5xx, a 429, a timeout): looked at again later, MagickVoice's request id kept (MV69).
       const requestId = err instanceof IntegrationTransportError ? err.requestId : null;
-      const written = await this.repo.recordStatusCheck(run.id, run.checks, this.unchanged(run, now, sentAt, requestId));
+      const written = await this.repo.recordStatusCheck(run.id, run.checks, this.unchanged(run, now, sentAt, await schedule(), requestId));
       return written ? 'error' : 'fenced';
     }
 
@@ -199,10 +228,10 @@ export class ActionRunStatusCheck {
     const target: TrackedRunStatus = remote !== null && movesForward(run.status, remote) ? remote : run.status;
     const moved = target !== run.status;
     const followed = isStillTracked(target);
-    const next = followed ? nextCheckAt(run.checks, sentAt, now) : null;
+    const next = followed ? nextLookAt(run, now, sentAt, await schedule()) : null;
     const failure = target === 'failed' ? failureReasonOf(message.failure?.code) : null;
     const written = await this.repo.recordStatusCheck(run.id, run.checks, {
-      ...lookedAt(target, next, requestId),
+      ...lookedAt(run, target, next, requestId),
       ...(failure ? { reason: failure, detail: MESSAGE_FAILURE_DETAIL[failure as keyof typeof MESSAGE_FAILURE_DETAIL] } : {}),
       deliveredAt: dateOrNull(message.delivered_at),
       readAt: dateOrNull(message.read_at),
@@ -212,32 +241,82 @@ export class ActionRunStatusCheck {
     return moved ? 'moved' : next === null ? 'stopped' : 'unchanged';
   }
 
-  /** The run as it stands, looked at again after the next wait (or not, past the ceiling). */
-  private unchanged(run: ClaimedStatusCheck, now: number, sentAt: number, requestId: string | null): ActionRunStatusMove {
-    return lookedAt(run.status, nextCheckAt(run.checks, sentAt, now), requestId);
+  /**
+   * A started automation's look (MV127): `getAutomationRun`. Finished, its outcome as its
+   * `automation_run.finished` would write it (MV116); still queued or running, looked at again on the
+   * thinned schedule; MagickVoice not having it, the checks stop (the run stays "Started"); any
+   * other failure, looked at again later.
+   */
+  private async lookAtAutomation(run: ClaimedStatusCheck, apiKey: string, now: number, sentAt: number): Promise<ActionRunStatusCheckResult | 'fenced'> {
+    let started: IntegrationAutomationRun;
+    let requestId: string | null;
+    try {
+      const answer = await withinOrThrow(this.deps.transport.getAutomationRun(apiKey, run.external_id), this.timeoutMs,
+        () => new IntegrationTransportError({ code: 'timeout', message: 'the automation run read took too long', retryable: true }));
+      started = answer.data;
+      requestId = answer.requestId;
+    } catch (err) {
+      if (err instanceof IntegrationTransportError && err.code === 'not_found') return this.stopChecks(run, err.requestId);
+      const requestId = err instanceof IntegrationTransportError ? err.requestId : null;
+      const written = await this.repo.recordAutomationRunCheck(run.id, run.checks, {
+        status: 'sent', reason: null, detail: null, nextCheckAt: nextLookAt(run, now, sentAt, 'fallback'), requestId,
+      });
+      return written ? 'error' : 'fenced';
+    }
+    if (started.status === 'succeeded' || started.status === 'failed' || started.status === 'cancelled') {
+      const outcome = automationRunOutcomeOf(started.status, started.error?.code ?? null);
+      const written = await this.repo.recordAutomationRunCheck(run.id, run.checks, { ...outcome, nextCheckAt: null, requestId });
+      if (!written) return 'fenced';
+      emit(() => trackActionRunStatusMoved(outcome.status));
+      return 'moved';
+    }
+    // Queued, running, or a word this build does not know: still started.
+    const next = nextLookAt(run, now, sentAt, 'fallback');
+    const written = await this.repo.recordAutomationRunCheck(run.id, run.checks, { status: 'sent', reason: null, detail: null, nextCheckAt: next, requestId });
+    if (!written) return 'fenced';
+    return next === null ? 'stopped' : 'unchanged';
+  }
+
+  /** The run as it stands, looked at again after the next wait (or not, past the ceiling or the bound). */
+  private unchanged(run: ClaimedStatusCheck, now: number, sentAt: number, schedule: Schedule, requestId: string | null): ActionRunStatusMove {
+    return lookedAt(run, run.status, nextLookAt(run, now, sentAt, schedule), requestId);
   }
 
   /** Nothing asked now: looked at again after the next wait. */
-  private async hold(run: ClaimedStatusCheck, now: number, sentAt: number): Promise<ActionRunStatusCheckResult | 'fenced'> {
-    const move = this.unchanged(run, now, sentAt, null);
+  private async hold(run: ClaimedStatusCheck, now: number, sentAt: number, schedule: Schedule): Promise<ActionRunStatusCheckResult | 'fenced'> {
+    const move = this.unchanged(run, now, sentAt, schedule, null);
     const written = await this.repo.recordStatusCheck(run.id, run.checks, move);
     if (!written) return 'fenced';
     return move.nextCheckAt === null ? 'stopped' : 'held';
   }
 
-  /** The checks end here; a run still `sent` says so (MV73). */
+  /** The checks end here; a message still `sent` says so (MV73), a started automation stays "Started" (MV127). */
   private async stopChecks(run: ClaimedStatusCheck, requestId: string | null): Promise<'stopped' | 'fenced'> {
-    return (await this.repo.recordStatusCheck(run.id, run.checks, lookedAt(run.status, null, requestId))) ? 'stopped' : 'fenced';
+    return (await this.repo.recordStatusCheck(run.id, run.checks, lookedAt(run, run.status, null, requestId))) ? 'stopped' : 'fenced';
   }
+}
+
+/** Which schedule a look's next wait is on (MV126): MV73's seven looks, or the thinned fallback. */
+type Schedule = 'full' | 'fallback';
+
+/**
+ * When to look at `run` again after this look (its `checks`-th) at `now`, or null: the checks stop.
+ * MV126's bound first (the look that reaches {@link STATUS_CHECK_MAX_LOOKS} is the last), then the
+ * schedule's own next look, each ending at the 48-hour ceiling.
+ */
+export function nextLookAt(run: Pick<ClaimedStatusCheck, 'checks'>, now: number, sentAt: number, schedule: Schedule): Date | null {
+  if (run.checks >= STATUS_CHECK_MAX_LOOKS) return null;
+  return schedule === 'fallback' ? nextFallbackCheckAt(sentAt, now) : nextCheckAt(run.checks, sentAt, now);
 }
 
 /**
  * A look's write with nothing new read: the run left at `status`, looked at again at `next`. The
- * one place the MV73 rule is written: a run still `sent` whose checks end (`next` null) says its
- * delivery was not checked (`delivery_status_unchecked`).
+ * one place the MV73 rule is written: a message still `sent` whose checks end (`next` null) says its
+ * delivery was not checked (`delivery_status_unchecked`); a started automation has no such line
+ * (MV127: it stays "Started").
  */
-function lookedAt(status: TrackedRunStatus, next: Date | null, requestId: string | null): ActionRunStatusMove {
-  const unchecked = next === null && status === 'sent';
+function lookedAt(run: Pick<ClaimedStatusCheck, 'action_kind'>, status: TrackedRunStatus, next: Date | null, requestId: string | null): ActionRunStatusMove {
+  const unchecked = next === null && status === 'sent' && run.action_kind !== 'run_automation';
   return {
     status,
     reason: unchecked ? 'delivery_status_unchecked' : null, detail: unchecked ? STATUS_UNCHECKED_DETAIL : null,

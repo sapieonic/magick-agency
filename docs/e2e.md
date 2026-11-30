@@ -131,7 +131,11 @@ check's first look after a send is a setting (`AGENCY_AUTOMATION_STATUS_FIRST_CH
 the stack sets 30 s (`src/env.ts`; 60 s by default), so a spec waits up to about 45 s on the run log
 for a move it made in the simulator. Not lower: `16-whatsapp-after-outcome` moves the message only
 once it sees Sent in the run log, and a first look made before that move would leave the change to
-the second look, four minutes later (MV73).
+the second look, four minutes later (MV73). The events sweep's interval is set to its most
+(`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS=3600`, MV129): its first pass waits for it, so it never reads
+`GET /events` during a run (the simulator has no events route, and `15-integrations` pins the requests
+a key made); with no sweep the account's events never flow, so the status check keeps its full
+schedule and its first look above (MV125, MV126).
 
 ## 3. Seeding
 

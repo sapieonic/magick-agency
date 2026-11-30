@@ -97,8 +97,8 @@ describe('0078 — the MagickVoice integration link', () => {
   });
 
   it('the columns, and a valid link takes its defaults', async () => {
-    // 0086 adds the signing secret's columns (`webhook_*`): pinned by its own test.
-    expect((await columns(TABLE)).filter((c) => !c.startsWith('webhook_'))).toEqual([
+    // 0086 adds the signing secret's columns (`webhook_*`) and 0088 the events sweep's (`events_*`): each pinned by its own test.
+    expect((await columns(TABLE)).filter((c) => !c.startsWith('webhook_') && !c.startsWith('events_'))).toEqual([
       'id uuid not null default gen_random_uuid()',
       'tenant_id uuid not null',
       'account_id uuid not null',
@@ -196,7 +196,7 @@ describe('0078 — the MagickVoice integration link', () => {
     } finally {
       await migrate('up');
     }
-    expect((await columns(TABLE)).filter((c) => !c.startsWith('webhook_')).length).toBe(28);
+    expect((await columns(TABLE)).filter((c) => !c.startsWith('webhook_') && !c.startsWith('events_')).length).toBe(28);
     expect(await indexDef('uq_agency_integration_links_live')).toBeDefined();
   });
 });

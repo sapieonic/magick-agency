@@ -464,15 +464,26 @@ describe('the MagickVoice fetch adapter: automations and events (SDK 0.3, MV105)
     expect(c.got[0]!.url).toBe('/integrations/v1/automation-runs/mvrun_1');
   });
 
-  it('listEvents: GET /events?after=&limit=, each entry read as an event (the number dropped); an entry that is not one fails the page', async () => {
+  it('listEvents: GET /events?after=&limit=, each entry read as an event (the number dropped); an entry that is not one is listed by its id, never failing the page (MV121 amended)', async () => {
     const c = capture(200, { data: [WIRE_EVENT, { ...WIRE_EVENT, id: 'evt_2', type: 'brand.new' }], next_cursor: 'evt_2', has_more: true });
     handler = c.handler;
     const page = await transport().listEvents(KEY, { after: 'evt_0', limit: 50 });
     expect(c.got[0]!.url).toBe('/integrations/v1/events?after=evt_0&limit=50');
     expect(page).toMatchObject({ next_cursor: 'evt_2', has_more: true, requestId: 'req_hdr' });
     expect(page.data.map((e) => [e.kind, e.id])).toEqual([['message', 'evt_1'], ['other', 'evt_2']]);
+    expect(page.unreadable).toEqual([]);
     expect(JSON.stringify(page)).not.toContain('+9198');
-    handler = reply(200, { data: [{ ...WIRE_EVENT, data: {} }], next_cursor: null, has_more: false });
+    handler = reply(200, {
+      data: [{ ...WIRE_EVENT, id: 'evt_3', data: {} }, WIRE_EVENT, { id: 42 }, 'junk', { ...WIRE_EVENT, id: 'x'.repeat(129), type: 7 }],
+      next_cursor: 'evt_9', has_more: false,
+    });
+    const mixed = await transport().listEvents(KEY);
+    expect(mixed.data.map((e) => e.id)).toEqual(['evt_1']);
+    expect(mixed.unreadable).toEqual([{ id: 'evt_3' }, { id: null }, { id: null }, { id: null }]);
+    expect(mixed.next_cursor).toBe('evt_9');
+    expect(JSON.stringify(mixed)).not.toContain('+9198');
+    // A page that is not a page is still unreadable.
+    handler = reply(200, { data: 'nope', next_cursor: null, has_more: false });
     expect(await failure(transport().listEvents(KEY))).toMatchObject({ code: 'unexpected_response', retryable: false });
   });
 });

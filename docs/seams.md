@@ -169,6 +169,15 @@ them), as the report callback's does; the route table lists it as a server-only 
 agency block's `agency.magickvoice.webhookBaseUrl` key (`AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL`, MV106)
 under the block's one top-level key, `0086` and `0087`, and a retention-purge step (MV114); no
 bootstrap or seam.
+Phase 3's A2 (docs/integrations.md §11, MV120–MV129) adds background work to the agency area's
+bootstrap: the events sweep (`agency/integrations/integration-event-sweep.ts`), started by the same
+call as the worker and the status check (`startAutomationWorker`, `bootstrap/agency.ts`), with their
+injections, in the primary only, and stopped with them. It adds the agency block's
+`agency.automations` keys `eventsSweepSeconds`, `eventsPageSize` and `eventsMaxPages`
+(`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS`, `AGENCY_AUTOMATION_EVENTS_PAGE_SIZE`,
+`AGENCY_AUTOMATION_EVENTS_MAX_PAGES`, MV128) under the block's one top-level key, an optional
+`eventsFlowing` injection of the worker and the status check (MV125), and `0088`; no route, plugin
+or seam.
 
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on

@@ -242,6 +242,14 @@ describe('redactedRequestSpanAttributes', () => {
         'url.query': '?X-Amz-Credential=[REDACTED]&X-Amz-Signature=[REDACTED]&X-Amz-Expires=60',
       });
       expect(redactedOutgoingSpanAttributes({ origin: 'https://api.example.test', path: '/v1/x?page=2' })).toEqual({});
+      // MagickVoice's events cursor is never exported (MV124).
+      expect(redactedOutgoingSpanAttributes({ origin: 'https://api.example.test', path: '/integrations/v1/events?after=evt_cur_1&limit=100' })).toEqual({
+        'url.full': 'https://api.example.test/integrations/v1/events?after=[REDACTED]&limit=100',
+        'url.query': '?after=[REDACTED]&limit=100',
+      });
+      expect(OUTGOING_REDACTED_QUERY_PARAMS).toContain('after');
+      // Outgoing only: this server's own URLs keep their `after`.
+      expect(redactQuery('after=evt_cur_1&limit=100')).toBe('after=evt_cur_1&limit=100');
       expect(redactedOutgoingSpanAttributes({ origin: 'https://api.example.test', path: '/v1/x' })).toEqual({});
       expect(redactedOutgoingSpanAttributes({ origin: 'not a url', path: '/x?token=1' })).toEqual({});
     });

@@ -2228,6 +2228,19 @@ and what the receiver did (`result`, a CHECK), `received_at` read by the retenti
 (`idx_agency_integration_events_received`, 30 days). Cascades with the link's row. Never the body.
 **Down** drops the table. **Tests**: as 0086's.
 
+### 0088 — `migrations/0088_integration_link_events_cursor.sql`
+
+The events sweep's place on `agency_integration_links` (docs/integrations.md MV120–MV125):
+`events_cursor` (MagickVoice's opaque cursor, every event before it applied; NULL from the oldest event
+MagickVoice keeps; 1–2048 characters, `ck_agency_integration_links_events_cursor`), `events_claimed_at`
+(the sweep's claim, to the millisecond: its order and its writes' fence), `events_polled_at` and
+`events_poll_error` (the last pass that caught up, and why the last one did not, `behind` included:
+whether events flow), `events_apply_failures` (passes in a row whose apply threw at the cursor, 0 or
+more, `ck_agency_integration_links_events_apply_failures`; at five the event is gone past, MV121) and
+`events_retry_at` (MagickVoice's `Retry-After` on the events read, MV124). No index: a small table.
+The CHECKs are validated in place. **Down** drops the columns. **Tests**:
+`test/integration/db/integration-events-cursor-migration.test.ts` and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

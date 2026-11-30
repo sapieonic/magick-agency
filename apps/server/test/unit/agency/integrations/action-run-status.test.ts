@@ -11,9 +11,11 @@ const {
   isStillTracked,
   movesForward,
   nextCheckAt,
+  nextFallbackCheckAt,
   runStatusOf,
+  STATUS_CHECK_MAX_LOOKS,
 } = await import('../../../../src/agency/integrations/action-run-status.js');
-const { ActionRunStatusCheck } = await import('../../../../src/agency/integrations/action-run-status-check.js');
+const { ActionRunStatusCheck, nextLookAt } = await import('../../../../src/agency/integrations/action-run-status-check.js');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { AGENCY_ACTION_RUN_REASONS } = await import('@magick-agency/contracts/api/agency/automation-runs');
 const { INTEGRATION_MESSAGE_FAILURE_CODES } = await import('@magick-agency/contracts/api/agency/integrations');
@@ -83,27 +85,34 @@ describe('when to look again (MV73)', () => {
 describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
   const NOW = 1_000_000_000;
   const claim = (over: Partial<ClaimedStatusCheck> = {}): ClaimedStatusCheck => ({
-    id: 'r1', tenant_id: 't', account_id: 'a', external_id: 'msg_1', status: 'sent', sent_at: new Date(NOW - 120_000), checks: 1, ...over,
+    id: 'r1', tenant_id: 't', account_id: 'a', external_id: 'msg_1', action_kind: 'whatsapp_template', status: 'sent', sent_at: new Date(NOW - 120_000), checks: 1, ...over,
   });
   const message = (status: string, failure: { code: string; message: string } | null = null) => ({
     id: 'msg_1', connection_id: 'c', channel: 'whatsapp', to: '+919800000001', type: 'template', template: null, status, failure,
     created_at: '', updated_at: '', sent_at: null, delivered_at: status === 'delivered' || status === 'read' ? '2026-11-29T10:00:00.000Z' : null,
     read_at: status === 'read' ? '2026-11-29T10:05:00.000Z' : null, failed_at: null,
   });
-  function setup(runs: ClaimedStatusCheck[], answer: () => Promise<unknown>, o: { enabled?: boolean; key?: OpenedIntegrationKey; written?: boolean } = {}) {
+  function setup(runs: ClaimedStatusCheck[], answer: () => Promise<unknown>, o: {
+    enabled?: boolean; key?: OpenedIntegrationKey; written?: boolean; flowing?: () => Promise<boolean>; automationRun?: () => Promise<unknown>;
+  } = {}) {
     const writes: Array<{ id: string; checks: number; move: ActionRunStatusMove }> = [];
     const repo = {
       claimStatusChecks: vi.fn(async () => runs),
       recordStatusCheck: vi.fn(async (id: string, checks: number, move: ActionRunStatusMove) => { writes.push({ id, checks, move }); return o.written ?? true; }),
+      recordAutomationRunCheck: vi.fn(async (id: string, checks: number, look: unknown) => { looks.push({ id, checks, look }); return o.written ?? true; }),
     };
+    const looks: Array<{ id: string; checks: number; look: unknown }> = [];
     const getMessage = vi.fn(async (_key: string, _id: string) => ({ data: await answer(), requestId: 'req_r' }));
-    const transport = { me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), sendMessage: vi.fn(), getMessage };
+    const getAutomationRun = vi.fn(async (_key: string, _id: string) => ({ data: await (o.automationRun ?? answer)(), requestId: 'req_a' }));
+    const eventsFlowing = vi.fn(o.flowing ?? (async () => false));
+    const transport = { me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), sendMessage: vi.fn(), getMessage, getAutomationRun };
     const check = new ActionRunStatusCheck({
       transport: transport as never, repo, now: () => NOW,
       resolveApiKey: async () => o.key ?? { kind: 'key', apiKey: 'k', keyRef: 'link_1:1' },
       isEnabled: async () => o.enabled ?? true,
+      eventsFlowing,
     });
-    return { check, repo, writes, getMessage };
+    return { check, repo, writes, looks, getMessage, getAutomationRun, eventsFlowing };
   }
 
   it('checks the accounts side by side, each account\'s runs in order: a slow read holds up only its own account', async () => {
@@ -171,7 +180,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
   });
 
   it('the last look before the ceiling that finds it still sent stops with the note', async () => {
-    const { check, writes } = setup([claim({ checks: 40, sent_at: new Date(NOW - STATUS_CHECK_CEILING_MS + 1_000) })], async () => message('sent'));
+    const { check, writes } = setup([claim({ checks: 6, sent_at: new Date(NOW - STATUS_CHECK_CEILING_MS + 1_000) })], async () => message('sent'));
     expect(await check.tick()).toMatchObject({ stopped: 1 });
     expect(writes[0]!.move).toMatchObject({ status: 'sent', reason: 'delivery_status_unchecked', nextCheckAt: null });
   });
@@ -213,4 +222,105 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     broken.repo.claimStatusChecks.mockRejectedValueOnce(new Error('db down'));
     await expect(broken.check.tick()).resolves.toMatchObject({ claimed: 0 });
   });
+
+describe('the status check as a fallback (MV125–MV127)', () => {
+  const MIN = 60_000;
+  it('the thinned schedule: about 15 minutes, 3 hours, 24 hours and just before 48 hours after the send, then none', () => {
+    const looks: number[] = [];
+    let next = nextFallbackCheckAt(0, 0);
+    while (next !== null) {
+      looks.push(next.getTime());
+      next = nextFallbackCheckAt(0, next.getTime());
+    }
+    expect(looks.map((ms) => Math.round(ms / MIN))).toEqual([15, 180, 1440, 2879]);
+    // A look late past a mark is not given that mark again; one a few seconds early is its mark's.
+    expect(nextFallbackCheckAt(0, 200 * MIN)).toEqual(new Date(1440 * MIN));
+    expect(nextFallbackCheckAt(0, 15 * MIN - 5_000)).toEqual(new Date(180 * MIN));
+    expect(nextFallbackCheckAt(0, STATUS_CHECK_CEILING_MS - 2_000)).toBeNull();
+  });
+
+  it('the bound: the look that reaches the most looks is the last, whichever schedule', () => {
+    expect(STATUS_CHECK_MAX_LOOKS).toBe(7);
+    expect(nextLookAt({ checks: 6 }, 0, 0, 'full')).not.toBeNull();
+    expect(nextLookAt({ checks: 7 }, 0, 0, 'full')).toBeNull();
+    expect(nextLookAt({ checks: 7 }, 0, 0, 'fallback')).toBeNull();
+    expect(nextLookAt({ checks: 1 }, 2 * MIN, 0, 'fallback')).toEqual(new Date(15 * MIN));
+    expect(nextLookAt({ checks: 1 }, 2 * MIN, 0, 'full')).toEqual(new Date(6 * MIN));
+  });
+
+  const NOW = 1_000_000_000;
+  const claim = (over: Partial<ClaimedStatusCheck> = {}): ClaimedStatusCheck => ({
+    id: 'r1', tenant_id: 't', account_id: 'a', external_id: 'msg_1', action_kind: 'whatsapp_template', status: 'sent',
+    sent_at: new Date(NOW - 2 * MIN), checks: 1, ...over,
+  });
+  const sentMessage = { id: 'msg_1', status: 'sent', failure: null, delivered_at: null, read_at: null };
+
+  it('events flowing for the account: a message still sent is looked at next on the thinned schedule; not flowing, the full one', async () => {
+    const on = setup([claim(), claim({ id: 'r2' })], async () => sentMessage, { flowing: async () => true });
+    await on.check.tick();
+    expect(on.writes.map((w) => w.move.nextCheckAt)).toEqual([new Date(NOW + 13 * MIN), new Date(NOW + 13 * MIN)]);
+    expect(on.eventsFlowing).toHaveBeenCalledTimes(1);
+    const off = setup([claim()], async () => sentMessage, { flowing: async () => false });
+    await off.check.tick();
+    expect(off.writes[0]!.move.nextCheckAt).toEqual(new Date(NOW + 4 * MIN));
+    // A read of the flow that fails is "not flowing": the poll looks more, never less.
+    const broken = setup([claim()], async () => sentMessage, { flowing: async () => { throw new Error('db down'); } });
+    await broken.check.tick();
+    expect(broken.writes[0]!.move.nextCheckAt).toEqual(new Date(NOW + 4 * MIN));
+  });
+
+  it('the hard stop: a claim past the bound asks nothing and stops; the look that reaches it asks and stops with the note', async () => {
+    const past = setup([claim({ checks: STATUS_CHECK_MAX_LOOKS + 1 })], async () => sentMessage);
+    expect(await past.check.tick()).toMatchObject({ stopped: 1 });
+    expect(past.getMessage).not.toHaveBeenCalled();
+    expect(past.writes[0]!.move).toMatchObject({ status: 'sent', reason: 'delivery_status_unchecked', nextCheckAt: null });
+    const last = setup([claim({ checks: STATUS_CHECK_MAX_LOOKS })], async () => sentMessage, { flowing: async () => true });
+    expect(await last.check.tick()).toMatchObject({ stopped: 1 });
+    expect(last.getMessage).toHaveBeenCalledTimes(1);
+    expect(last.writes[0]!.move).toMatchObject({ reason: 'delivery_status_unchecked', nextCheckAt: null });
+  });
+
+  const auto = (over: Partial<ClaimedStatusCheck> = {}) => claim({ action_kind: 'run_automation', external_id: 'mvrun_1', ...over });
+  const runOf = (status: string, error: { code: string; message: string } | null = null) =>
+    ({ id: 'mvrun_1', automation_id: 'auto_1', status, error, created_at: '', finished_at: null });
+
+  it('a started automation is read with getAutomationRun: finished, its outcome as its event would write it', async () => {
+    const cases = [
+      ['succeeded', { status: 'delivered', reason: null }],
+      ['failed', { status: 'failed', reason: 'automation_failed', detail: 'The MagickVoice automation failed (step_failed)' }],
+      ['cancelled', { status: 'cancelled', reason: 'automation_cancelled' }],
+    ] as const;
+    for (const [status, want] of cases) {
+      const t = setup([auto()], async () => { throw new Error('no message read'); }, { automationRun: async () => runOf(status, { code: 'step_failed', message: 'MagickVoice text' }) });
+      expect(await t.check.tick(), status).toMatchObject({ moved: 1 });
+      expect(t.getMessage).not.toHaveBeenCalled();
+      expect(t.getAutomationRun).toHaveBeenCalledWith('k', 'mvrun_1');
+      expect(t.looks[0]!.look, status).toMatchObject({ ...want, nextCheckAt: null, requestId: 'req_a' });
+      expect(t.writes).toEqual([]);
+    }
+  });
+
+  it('a started automation still running is looked at again on the thinned schedule, flowing or not; at the end it stays Started, no note', async () => {
+    const running = setup([auto()], async () => sentMessage, { automationRun: async () => runOf('running'), flowing: async () => false });
+    expect(await running.check.tick()).toMatchObject({ unchanged: 1 });
+    expect(running.looks[0]!.look).toMatchObject({ status: 'sent', reason: null, nextCheckAt: new Date(NOW + 13 * MIN) });
+    expect(running.eventsFlowing).not.toHaveBeenCalled();
+    const last = setup([auto({ checks: STATUS_CHECK_MAX_LOOKS })], async () => sentMessage, { automationRun: async () => runOf('queued') });
+    expect(await last.check.tick()).toMatchObject({ stopped: 1 });
+    expect(last.looks[0]!.look).toMatchObject({ status: 'sent', reason: null, nextCheckAt: null });
+    const old = setup([auto({ sent_at: new Date(NOW - STATUS_CHECK_CEILING_MS) })], async () => sentMessage, { automationRun: async () => runOf('running') });
+    expect(await old.check.tick()).toMatchObject({ stopped: 1 });
+    expect(old.getAutomationRun).not.toHaveBeenCalled();
+    expect(old.writes[0]!.move).toMatchObject({ status: 'sent', reason: null, detail: null, nextCheckAt: null });
+  });
+
+  it('a started automation MagickVoice does not have stops; another failure looks again later', async () => {
+    const gone = setup([auto()], async () => sentMessage, { automationRun: async () => { throw new IntegrationTransportError({ code: 'not_found', message: 'x', status: 404, requestId: 'req_g', retryable: false }); } });
+    expect(await gone.check.tick()).toMatchObject({ stopped: 1 });
+    expect(gone.writes[0]!.move).toMatchObject({ status: 'sent', reason: null, nextCheckAt: null, requestId: 'req_g' });
+    const busy = setup([auto()], async () => sentMessage, { automationRun: async () => { throw new IntegrationTransportError({ code: 'service_unavailable', message: 'x', status: 503, requestId: 'req_5', retryable: true }); } });
+    expect(await busy.check.tick()).toMatchObject({ error: 1 });
+    expect(busy.looks[0]!.look).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 13 * MIN), requestId: 'req_5' });
+  });
+});
 });

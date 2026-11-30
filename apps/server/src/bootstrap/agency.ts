@@ -17,6 +17,7 @@ import { IdleSessionSweep } from '../agency/idle-session-sweep.js';
 import { onMembershipChanged } from '../rbac/membership-changed.js';
 import { ActionRunWorker, deadlineAboveBudgetMs, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
 import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-check.js';
+import { IntegrationEventSweep } from '../agency/integrations/integration-event-sweep.js';
 
 /**
  * The agency background work, and the agency runtime's process-wide singleton.
@@ -46,9 +47,10 @@ import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-c
  * stop runs it beside the rollup job's and the runtime's (idempotent: the same promise). Both report loops start whatever the `agency_reports_enabled` flag says: the flag
  * gates requests.
  *
- * Also the automation rules' outbox worker (`agency/integrations/action-run-worker.ts`, MV36) and
- * its messages' status check (`action-run-status-check.ts`, MV74), started once their injections
- * are configured ({@link configureAutomationWorker}) and stopped with the sweeps.
+ * Also the automation rules' outbox worker (`agency/integrations/action-run-worker.ts`, MV36), its
+ * runs' status check (`action-run-status-check.ts`, MV74, MV126) and the events sweep
+ * (`integration-event-sweep.ts`, MV120), started once their injections are configured
+ * ({@link configureAutomationWorker}) and stopped with the sweeps.
  */
 
 let runtime: AgencyRuntime | null = null;
@@ -87,7 +89,7 @@ export function configureAutomationWorker(deps: ActionRunWorkerDeps | null): voi
 export function startAutomationWorker(
   deps: ActionRunWorkerDeps | null,
   budgets: { sendTimeoutMs: number; readTimeoutMs: number } | null = null,
-  automations: { statusFirstCheckSeconds: number } | null = null,
+  automations: { statusFirstCheckSeconds: number; eventsSweepSeconds?: number; eventsPageSize?: number; eventsMaxPages?: number } | null = null,
 ): () => Promise<void> {
   if (!deps) {
     logger.info('Automation worker not started: no IntegrationTransport is configured');
@@ -105,12 +107,25 @@ export function startAutomationWorker(
   // MV74: the messages' status check, beside the worker with its injections (the port, the key, the
   // gate), so in the primary only. Its first pass waits for its interval: nothing it reads is urgent.
   const statusCheck = new ActionRunStatusCheck(
-    { transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled },
+    { transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled,
+      ...(deps.eventsFlowing ? { eventsFlowing: deps.eventsFlowing } : {}) },
     budgets ? { timeoutMs: deadlineAboveBudgetMs(budgets.readTimeoutMs) } : {},
   );
   statusCheck.start();
+  // MV120: the events sweep, the safety net under the webhook receiver, beside them with the same
+  // injections (the port, the key, the gate), so in the primary only. Its first pass waits for its interval.
+  const eventSweep = new IntegrationEventSweep(
+    { transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled },
+    {
+      ...(budgets ? { timeoutMs: deadlineAboveBudgetMs(budgets.readTimeoutMs) } : {}),
+      ...(automations?.eventsSweepSeconds ? { intervalS: automations.eventsSweepSeconds } : {}),
+      ...(automations?.eventsPageSize ? { pageSize: automations.eventsPageSize } : {}),
+      ...(automations?.eventsMaxPages ? { maxPages: automations.eventsMaxPages } : {}),
+    },
+  );
+  eventSweep.start();
   return async () => {
-    await Promise.all([worker.stop(), statusCheck.stop()]);
+    await Promise.all([worker.stop(), statusCheck.stop(), eventSweep.stop()]);
   };
 }
 

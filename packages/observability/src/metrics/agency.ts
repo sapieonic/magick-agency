@@ -1471,6 +1471,44 @@ export function trackIntegrationEvent(type: IntegrationEventTypeLabel, result: I
   agencyIntegrationEventsTotal.inc({ type, result });
 }
 
+/**
+ * What the events sweep (MV120–MV124) did with one event it read from `GET /events`: the receiver's
+ * results (`applied`, `unchanged`, `duplicate`: a pushed copy came first, `unknown_run`, `ignored`,
+ * `not_ready`: the run's send in flight, the cursor kept before it), `account_mismatch` (an event of
+ * another MagickVoice account; never expected), `error` (the apply threw), `unreadable` (an entry
+ * this build cannot read; type `none`) and `unapplied` (an apply that kept throwing, gone past,
+ * MV121 amended).
+ */
+export type IntegrationEventPolledResultLabel =
+  | 'applied' | 'unchanged' | 'duplicate' | 'unknown_run' | 'ignored' | 'not_ready' | 'account_mismatch' | 'error'
+  | 'unreadable' | 'unapplied';
+
+export const agencyIntegrationEventsPolledTotal = counter<'type' | 'result'>(meter, 'agency_integration_events_polled_total', {
+  description: 'MagickVoice events the events sweep read and applied through the receiver\'s path, by event type (five, other, none) and result',
+});
+
+export function trackIntegrationEventPolled(type: IntegrationEventTypeLabel, result: IntegrationEventPolledResultLabel): void {
+  agencyIntegrationEventsPolledTotal.inc({ type, result });
+}
+
+/**
+ * How one link's pass of the events sweep ended (MV120–MV124): `caught_up` (MagickVoice had no
+ * more), `bounded` (the pass's page bound reached; the next pass goes on), `stalled` (an event about
+ * a send in flight: the cursor kept before its page), `held` (the automations off, the link or its
+ * key not usable now: nothing asked), `cursor_expired` (MagickVoice no longer had the cursor: the
+ * sweep starts again from its oldest event, MV122), `error` (MagickVoice did not answer usefully, or
+ * an apply threw), `fenced` (another pass moved the cursor or took the link).
+ */
+export type IntegrationEventSweepResult = 'caught_up' | 'bounded' | 'stalled' | 'held' | 'cursor_expired' | 'error' | 'fenced';
+
+export const agencyIntegrationEventSweepsTotal = counter<'result'>(meter, 'agency_integration_event_sweeps_total', {
+  description: 'Events sweep passes over a link, by how they ended (caught_up, bounded, stalled, held, cursor_expired, error, fenced)',
+});
+
+export function trackIntegrationEventSweep(result: IntegrationEventSweepResult): void {
+  agencyIntegrationEventSweepsTotal.inc({ result });
+}
+
 // ─── Automation rules' outbox (docs/integrations.md §8, MV36–MV41) ───────────
 //
 // The run log the automation worker sends (`agency_action_runs`, 0080), counted by the primary
@@ -1517,8 +1555,8 @@ export type ActionRunSkipReason =
  * the ceiling, a message MagickVoice no longer has, or no live link).
  */
 export type ActionRunStatusCheckResult = 'moved' | 'unchanged' | 'held' | 'error' | 'stopped';
-/** The status a check moved a run to. */
-export type ActionRunStatusMoveLabel = 'delivered' | 'read' | 'failed';
+/** The status a check moved a run to; `cancelled` an automation's (MV127). */
+export type ActionRunStatusMoveLabel = 'delivered' | 'read' | 'failed' | 'cancelled';
 /** Why a safety check held a run for later without counting a try (MV52, MV54). */
 export type ActionRunDeferReason = 'outside_calling_hours' | 'pace_limited';
 /** The outcome-save site whose enqueue failed and was rolled back to its savepoint (MV47). */
@@ -1625,7 +1663,7 @@ export const agencyActionRunStatusChecksTotal = counter<'result'>(meter, 'agency
 });
 
 export const agencyActionRunsStatusMovedTotal = counter<'status'>(meter, 'agency_action_runs_status_moved_total', {
-  description: 'Automation runs a status check moved forward, by the status reached (delivered, read, failed)',
+  description: 'Automation runs a status check moved forward, by the status reached (delivered, read, failed, cancelled)',
 });
 
 /** One status check made (or held). */

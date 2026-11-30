@@ -38,7 +38,8 @@
  *    `finishRun(id, status, error?)` ends a run, forward only; `getAutomationRun` reads it.
  *  - Events: every move of a message (`moveMessage`, and an `acceptAs` past `queued`) and every
  *    `finishRun` records MagickVoice's event (`message.*`, `automation_run.finished`) with the
- *    account's id and the send's idempotency key; `listEvents` pages them after a cursor;
+ *    account's id and the send's idempotency key; `listEvents` pages them after a cursor (an event's
+ *    id), a cursor no longer kept (`expireEvents`, MagickVoice's retention) refused `400 invalid_request`;
  *    `events()` lists them. {@link signedDelivery} signs one as MagickVoice's webhook would, for
  *    tests and the e2e simulator.
  *
@@ -352,6 +353,11 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   /** The runs started, oldest first. */
   automationRuns(): IntegrationAutomationRun[] {
     return [...this.runsByKey.values()].flatMap((e) => (e.run ? [structuredClone(e.run)] : []));
+  }
+
+  /** MagickVoice's retention, for tests: the oldest `count` events recorded are forgotten (all by default), so a cursor at one of them is refused. */
+  expireEvents(count = this.eventLog.length): void {
+    this.eventLog.splice(0, count);
   }
 
   /** The events recorded, oldest first. */
@@ -698,11 +704,18 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.throwIfScripted(apiKey, 'listEvents');
     const account = this.accountOf(apiKey);
     const mine = this.eventLog.filter((e) => e.account_id === account);
-    const start = query.after === undefined ? 0 : mine.findIndex((e) => e.id === query.after) + 1;
+    const at = query.after === undefined ? -1 : mine.findIndex((e) => e.id === query.after);
+    // A cursor MagickVoice no longer keeps (its event aged out, `expireEvents`) is refused, as this
+    // build assumes MagickVoice refuses one (`400 invalid_request`, MV122), never read from the start.
+    if (query.after !== undefined && at < 0) throw fakeTransportError('invalid_request');
+    const start = at + 1;
     const limit = Math.min(Math.max(query.limit ?? 25, 1), 100);
     const data = mine.slice(start, start + limit);
     const hasMore = start + limit < mine.length;
-    return { data: structuredClone(data), next_cursor: data.length > 0 ? data[data.length - 1]!.id : (query.after ?? null), has_more: hasMore, requestId: 'req_fake' };
+    return {
+      data: structuredClone(data), unreadable: [], next_cursor: data.length > 0 ? data[data.length - 1]!.id : (query.after ?? null),
+      has_more: hasMore, requestId: 'req_fake',
+    };
   }
 
   private automationsOf(apiKey: string): IntegrationAutomation[] {

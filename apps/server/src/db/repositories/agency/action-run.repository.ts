@@ -134,6 +134,8 @@ export interface ClaimedStatusCheck {
   tenant_id: string;
   account_id: string;
   external_id: string;
+  /** A message's (MV73) or a started automation's (MV127): which read the look makes. */
+  action_kind: AgencyAutomationActionKind;
   status: 'sent' | 'delivered';
   sent_at: Date;
   /** The status reads made, this one included: the fence. */
@@ -286,8 +288,8 @@ export const ACTION_RUN_STATUS_CLAIM_SQL = `
          checks = r.checks + 1, updated_at = now()
     FROM picked
    WHERE r.id = picked.id
-  RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.status,
-            r.sent_at, r.checks`;
+  RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.action_kind,
+            r.status, r.sent_at, r.checks`;
 
 /**
  * "A send in the last minute" (MV54), the one definition the claim's room and the pace's read
@@ -701,6 +703,29 @@ export class ActionRunRepository {
           AND ${movesForwardSql('$3')}`,
       [id, checks, move.status, clip(move.reason, 64), clip(move.detail, 500), move.deliveredAt,
         move.readAt, move.nextCheckAt, clip(move.requestId, 128)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * A started automation's look (MV127), fenced as {@link recordStatusCheck} is on its claim's
+   * `checks` and on the run still followed: still running, `sent` looked at again at `nextCheckAt`
+   * (null: the checks stop, the run left "Started"); finished, its outcome as its
+   * `automation_run.finished` would write it (MV116), from `sent` only. False when fenced or refused.
+   */
+  async recordAutomationRunCheck(id: string, checks: number, look: {
+    status: 'sent' | 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
+    nextCheckAt: Date | null; requestId: string | null;
+  }): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = $3::varchar, reason = $4, detail = $5,
+              delivered_at = CASE WHEN $3::varchar = 'delivered' THEN now() ELSE delivered_at END,
+              next_check_at = $6::timestamptz, request_id = COALESCE($7, request_id),
+              finished_at = CASE WHEN $3::varchar = 'sent' THEN finished_at ELSE now() END, updated_at = now()
+        WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status = 'sent'
+          AND action_kind = 'run_automation'`,
+      [id, checks, look.status, clip(look.reason, 64), clip(look.detail, 500), look.nextCheckAt, clip(look.requestId, 128)],
     );
     return (rowCount ?? 0) > 0;
   }
