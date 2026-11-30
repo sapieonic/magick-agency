@@ -1,20 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
-import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { AGENCY_AUTOMATION_LIMITS, type AgencyAutomationRule, type AgencyAutomationVariableSource } from '@magick-agency/contracts/agency';
 import type { AgencyIntegrationAutomation } from '../../../types/integrations';
 import { getIntegrationAutomation, integrationReadMessage } from '../../../api/integrations';
 import { useTenant } from '../../../contexts/TenantContext';
 import { errorCode } from '../../../utils/agencyErrors';
-import { useConfigFieldErrors } from '../../../pages/campaigns/agency/configFieldErrors';
 import {
   automationAction,
   automationVariableNameProblem,
   catalogueFor,
   choiceOf,
   isCampaignTriggerKind,
-  ruleFieldKeys,
-  ruleFieldMessages,
+  RULE_COPY,
   sourceOfChoice,
   UNMAPPED,
   UNSELECTABLE_SHORT,
@@ -24,6 +21,7 @@ import {
   withoutVariable,
 } from '../../../utils/integrations/automationRuleForm';
 import { useAutomationEditorContext } from './AutomationEditorContext';
+import { ReadState, RuleEditorShell, useAutoFocusOnce, useRuleFieldErrors } from './RuleEditorShell';
 import styles from './AutomationRules.module.css';
 
 export interface AutomationRuleEditorProps {
@@ -80,13 +78,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   useEffect(() => { ctx?.loadAutomations(); }, [ctx]);
   const idBase = useId();
   const firstRef = useRef<HTMLSelectElement>(null);
-  useEffect(() => {
-    if (!autoFocus) return;
-    firstRef.current?.focus();
-    onAutoFocused?.();
-    // Once, as it opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoFocus]);
+  useAutoFocusOnce(firstRef, autoFocus, onAutoFocused);
   const [literalRows, setLiteralRows] = useState<ReadonlySet<string>>(new Set());
   const [newName, setNewName] = useState('');
   /** After a value's Remove: the next row's source, else the new name's field, takes focus. */
@@ -105,12 +97,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   const offered = catalogueFor(catalogue, trigger);
   const variableKeys = Object.keys(action.variables);
 
-  const keys = ruleFieldKeys(index);
-  const merged = useMemo(() => ruleFieldMessages({ ...live, ...server }, index, variableKeys), [live, server, index, variableKeys.join('\u0000')]);
-  const fromServer = useMemo(() => ruleFieldMessages(server, index, variableKeys), [server, index, variableKeys.join('\u0000')]);
-  const quiet = useMemo(() => new Set(Object.keys(merged).filter((f) => !(f in fromServer))), [merged, fromServer]);
-  const errors = useConfigFieldErrors(merged, quiet);
-  const invalid = (field: string) => (errors.message(field) !== null ? true : undefined);
+  const { keys, merged, errors, invalid } = useRuleFieldErrors(live, server, index, variableKeys);
 
   const set = (next: AgencyAutomationRule) => onChange(next);
   const setVariable = (key: string, source: AgencyAutomationVariableSource) =>
@@ -161,10 +148,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
           </option>
         ) : null}
       </select>
-      {read?.status === 'loading' ? <p className={styles.status} role="status">Loading the automations…</p> : null}
-      {read?.status === 'error' ? (
-        <ErrorAlert message={`Could not load the automations. ${read.message ?? ''}`.trim()} onRetry={read.retry} />
-      ) : null}
+      <ReadState read={read} loading="Loading the automations…" what="the automations" />
       {read?.status === 'ready' && read.truncated ? (
         <p className={styles.note} data-testid={`rule-automation-truncated-${index}`}>Showing the first 200 automations. Some automations are not listed.</p>
       ) : null}
@@ -359,60 +343,18 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
           </button>
         </div>
       </div>
-      {full ? <p className={styles.note}>{`An automation can get up to ${AGENCY_AUTOMATION_LIMITS.variables_per_action} values.`}</p> : null}
+      {full ? <p className={styles.note}>{RULE_COPY.tooManyValues}</p> : null}
     </div>
   );
 
-  const conditions = rule.conditions?.length ?? 0;
   return (
-    <fieldset className={styles.rule} data-invalid={Object.keys(merged).length > 0 || undefined} data-testid={`automation-rule-editor-${index}`}>
-      <legend className={styles.legend}>MagickVoice automation {what}</legend>
-      {errors.render(keys.rule)}
-      {errors.render(keys.trigger)}
-      <div className={styles.row}>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={rule.enabled}
-            onChange={(e) => set({ ...rule, enabled: e.target.checked })}
-            aria-describedby={errors.describedBy(keys.enabled)}
-            data-testid={`rule-enabled-${index}`}
-          />
-          Start this automation
-        </label>
-        <div className={styles.field}>
-          <label htmlFor={`${idBase}-name`}>Name in the Automations log</label>
-          <input
-            id={`${idBase}-name`}
-            type="text"
-            value={rule.name ?? ''}
-            maxLength={AGENCY_AUTOMATION_LIMITS.rule_name_chars}
-            onChange={(e) => {
-              const name = e.target.value;
-              const { name: _name, ...rest } = rule;
-              void _name;
-              set(name.trim() === '' ? rest : { ...rule, name });
-            }}
-            aria-invalid={invalid(keys.name)}
-            aria-describedby={errors.describedBy(keys.name)}
-            data-testid={`rule-name-${index}`}
-          />
-          {errors.render(keys.name)}
-        </div>
-      </div>
-      {errors.render(keys.enabled)}
+    <RuleEditorShell
+      rule={rule} index={index} idBase={idBase} legend={`MagickVoice automation ${what}`} testId={`automation-rule-editor-${index}`}
+      enabledLabel="Start this automation" removeLabel="Remove this automation"
+      merged={merged} errors={errors} keys={keys} invalid={invalid} onChange={set} onRemove={onRemove}
+    >
       {automationField}
       {variablesBlock}
-      {conditions > 0 ? (
-        <p className={styles.note} data-testid={`rule-conditions-${index}`}>
-          This rule also has {conditions === 1 ? 'a condition' : `${conditions} conditions`} set outside this screen. {conditions === 1 ? 'It is' : 'They are'} kept as {conditions === 1 ? 'it is' : 'they are'}.
-        </p>
-      ) : null}
-      <div className={styles.actions}>
-        <button type="button" className="btn-danger" onClick={onRemove} data-testid={`rule-remove-${index}`}>
-          <Trash2 size={14} aria-hidden="true" /> Remove this automation
-        </button>
-      </div>
-    </fieldset>
+    </RuleEditorShell>
   );
 }

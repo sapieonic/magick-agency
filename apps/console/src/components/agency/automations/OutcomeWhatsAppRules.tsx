@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router-dom';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { MessageCircle, Trash2, Workflow } from 'lucide-react';
@@ -82,9 +82,11 @@ export function OutcomeWhatsAppRules({
     if (!gateLine && mine.length === 0) return null;
     return (
       <div className={styles.block} data-testid={testId}>
-        {gateLine ? <GateLine gate={ctx.gate} purpose={campaign ? 'automation' : 'whatsapp'} /> : null}
+        {/* A campaign's own changes say their gate once, in their own list (`CampaignAutomationRules`). */}
+        {gateLine ? <GateLine gate={ctx.gate} /> : null}
+        {/* No link, so no list of automations to name them by: each by its id. */}
         {mine.map(({ rule }) => (
-          <p key={rule.id} className={styles.note}>{ruleSummary(rule, ctx.automationName)} It is kept as it is.</p>
+          <p key={rule.id} className={styles.note}>{ruleSummary(rule)} It is kept as it is.</p>
         ))}
       </div>
     );
@@ -92,6 +94,11 @@ export function OutcomeWhatsAppRules({
 
   const full = rules.length >= AGENCY_AUTOMATION_LIMITS.rules_per_campaign;
   const replace = (index: number, rule: AgencyAutomationRule) => onRulesChange(rules.map((r, i) => (i === index ? rule : r)));
+  const fullId = full ? `${testId ?? 'rules'}-full` : undefined;
+  const add = (rule: AgencyAutomationRule) => {
+    setAdded(rule.id);
+    onRulesChange([...rules, rule]);
+  };
 
   return (
     <div className={styles.block} role="group" aria-label={name} data-testid={testId}>
@@ -115,48 +122,53 @@ export function OutcomeWhatsAppRules({
           : <WhatsAppRuleEditor key={rule.id} {...common} what={what} />;
       })}
       <div className={styles.addRow}>
-        {target.kind !== 'campaign' ? (
-          <button
-            type="button"
-            ref={addRef}
-            className={styles.addBtn}
-            disabled={full}
-            aria-label={`Then send WhatsApp after ${what}`}
-            aria-describedby={full ? `${testId ?? 'rules'}-full` : undefined}
-            onClick={() => {
-              const rule = newWhatsappRule(target, what);
-              setAdded(rule.id);
-              onRulesChange([...rules, rule]);
-            }}
-            data-testid={testId ? `${testId}-add` : undefined}
-          >
-            <MessageCircle size={14} aria-hidden="true" /> Then send WhatsApp
-          </button>
+        {!campaign ? (
+          <AddRuleButton
+            buttonRef={addRef} disabled={full} label={`Then send WhatsApp after ${what}`} describedBy={fullId}
+            onAdd={() => add(newWhatsappRule(target, what))} testId={testId ? `${testId}-add` : undefined}
+            icon={<MessageCircle size={14} aria-hidden="true" />} text="Then send WhatsApp"
+          />
         ) : null}
-        <button
-          type="button"
-          ref={addAutomationRef}
-          className={styles.addBtn}
-          disabled={full}
-          // The visible words lead the name (WCAG 2.5.3).
-          aria-label={`Then run automation ${phrase}`}
-          aria-describedby={full ? `${testId ?? 'rules'}-full` : undefined}
-          onClick={() => {
-            const rule = newAutomationRule(target, what);
-            setAdded(rule.id);
-            onRulesChange([...rules, rule]);
-          }}
-          data-testid={testId ? `${testId}-add-automation` : undefined}
-        >
-          <Workflow size={14} aria-hidden="true" /> Then run automation
-        </button>
+        {/* The visible words lead the name (WCAG 2.5.3). */}
+        <AddRuleButton
+          buttonRef={addAutomationRef} disabled={full} label={`Then run automation ${phrase}`} describedBy={fullId}
+          onAdd={() => add(newAutomationRule(target, what))} testId={testId ? `${testId}-add-automation` : undefined}
+          icon={<Workflow size={14} aria-hidden="true" />} text="Then run automation"
+        />
       </div>
       {full ? (
-        <p className={styles.note} id={`${testId ?? 'rules'}-full`}>
+        <p className={styles.note} id={fullId}>
           {RULE_COPY.tooMany}
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** A button that adds one rule to this outcome or change: its visible words, its accessible name, its icon. */
+function AddRuleButton({ buttonRef, disabled, label, describedBy, onAdd, testId, icon, text }: {
+  buttonRef: Ref<HTMLButtonElement>;
+  disabled: boolean;
+  label: string;
+  describedBy: string | undefined;
+  onAdd: () => void;
+  testId: string | undefined;
+  icon: ReactNode;
+  text: string;
+}) {
+  return (
+    <button
+      type="button"
+      ref={buttonRef}
+      className={styles.addBtn}
+      disabled={disabled}
+      aria-label={label}
+      aria-describedby={describedBy}
+      onClick={onAdd}
+      data-testid={testId}
+    >
+      {icon} {text}
+    </button>
   );
 }
 
