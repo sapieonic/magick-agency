@@ -481,4 +481,46 @@ describe('campaign settings — the rule editor', () => {
     expect(said.textContent).toBe('must be a MagickVoice id: letters, digits, _ and -');
     expect(said.getAttribute('role')).toBe('alert');
   });
+
+  it('a stale refusal never lands on another rule: removing the refused campaign rule leaves the next one clean; removing an outcome rule moves the refusal with its rule (MV92)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    const onStop: AgencyAutomationRule = {
+      id: 'on_stop', name: 'On stop', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    };
+    const onDone: AgencyAutomationRule = { ...onStop, id: 'on_done', name: 'On done', trigger: { kind: 'campaign.completed' } };
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, onStop, onDone] }));
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(apiError(400, {
+      error: 'Validation Error',
+      details: {
+        'automation_rules[1].action.automation_id': 'refused for On stop',
+        'automation_rules[2].action.automation_id': 'refused for On done',
+      },
+    }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    saveSettings();
+    await waitFor(() => expect(currentTab()).toBe('agents'));
+    const pickers = () => within(tabPanel('agents')).getAllByLabelText('MagickVoice automation to start');
+    const said = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' | ');
+    expect(said(pickers()[0]!)).toContain('refused for On stop');
+    expect(said(pickers()[1]!)).toContain('refused for On done');
+
+    // The outcome rule before them goes (on Purpose & buttons): each refusal moves with its own rule.
+    openTab('purpose');
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    await act(async () => {});
+    fireEvent.click(purpose().getByRole('button', { name: 'Remove this message' }));
+    openTab('agents');
+    await act(async () => {});
+    expect(said(pickers()[0]!)).toContain('refused for On stop');
+    expect(said(pickers()[1]!)).toContain('refused for On done');
+
+    // The refused On stop goes: On done keeps its own refusal and never takes On stop's.
+    fireEvent.click(within(tabPanel('agents')).getAllByRole('button', { name: 'Remove this automation' })[0]!);
+    await act(async () => {});
+    expect(pickers()).toHaveLength(1);
+    expect(said(pickers()[0]!)).not.toContain('refused for On stop');
+    expect(said(pickers()[0]!)).toContain('refused for On done');
+  });
 });

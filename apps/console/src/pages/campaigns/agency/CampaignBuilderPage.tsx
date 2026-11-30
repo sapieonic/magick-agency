@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRulesRefusal } from '../../../hooks/useRulesRefusal';
 import { Link, useNavigate } from 'react-router-dom';
 import { AGENCY_PHONE_DISPLAY_DEFAULT, type AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
 import { getErrorMessage, splitRequestId } from '@magick-agency/web-ui/errors';
@@ -246,6 +247,8 @@ export default function CampaignBuilderPage() {
    */
   const [buttonsReplaced, setButtonsReplaced] = useState(0);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  /** The refusal as it stands for the rules now, for every step that shows them (MV92, MV145). */
+  const rulesRefusal = useRulesRefusal(fieldErrors, config.automationRules);
   const [refusedInAdvanced, setRefusedInAdvanced] = useState<RefusedInAdvanced>(NOTHING_REFUSED);
   const [savingConfig, setSavingConfig] = useState(false);
   const [configSaved, setConfigSaved] = useState(false);
@@ -1019,7 +1022,7 @@ export default function CampaignBuilderPage() {
                 setConfig(next);
                 markDirty();
               }}
-              fieldErrors={fieldErrors}
+              fieldErrors={rulesRefusal}
               onPresetApplied={(presetId) => {
                 // The save's `reordered` compares with the preset as applied, not the buttons it replaced.
                 if (isPurposePresetId(presetId)) {
@@ -1054,7 +1057,7 @@ export default function CampaignBuilderPage() {
               setConfig(next);
               markDirty();
             }}
-            fieldErrors={fieldErrors}
+            fieldErrors={rulesRefusal}
             staffing={{
               agents: staffing.agents,
               selected,

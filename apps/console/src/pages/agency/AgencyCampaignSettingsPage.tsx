@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRulesRefusal } from '../../hooks/useRulesRefusal';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTenant } from '../../contexts/TenantContext';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
@@ -184,6 +185,9 @@ const panelId = (tab: SetupStepId) => `${TABS_ID}-panel-${tab}`;
 /** Said in the staffing card to a reader whose role cannot read a campaign's staffing. */
 const STAFFING_SUPERVISORS_ONLY = 'Who calls on this campaign is shown to supervisors only.';
 
+/** No rules yet (the campaign not read): one list, so the refusal hook never sees a new one each render. */
+const NO_RULES: readonly AgencyAutomationRule[] = [];
+
 export function AgencyCampaignSettingsPage() {
   const { id } = useParams<{ id: string }>();
   const { tenantId, accountId, role } = useTenant();
@@ -223,6 +227,8 @@ export function AgencyCampaignSettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  /** The refusal as it stands for the rules now, for every step that shows them (MV92, MV145). */
+  const rulesRefusal = useRulesRefusal(fieldErrors, config?.automationRules ?? NO_RULES);
   const [saving, setSaving] = useState(false);
   /**
    * "Reset to defaults" was pressed with the flag off: the form holds the defaults
@@ -1080,7 +1086,7 @@ export function AgencyCampaignSettingsPage() {
                   mode="edit"
                   config={config}
                   onChange={setConfig}
-                  fieldErrors={fieldErrors}
+                  fieldErrors={rulesRefusal}
                   overrides={assignmentEnabled}
                   // A new starting point replaces the buttons: it is not a reorder of the old ones.
                   onPresetApplied={(presetId) => {
@@ -1159,7 +1165,7 @@ export function AgencyCampaignSettingsPage() {
               mode="edit"
               config={config}
               onChange={setConfig}
-              fieldErrors={fieldErrors}
+              fieldErrors={rulesRefusal}
               staffing={{
                 agents: canSupervise ? staffing.agents : [],
                 selected: canSupervise ? staffingSelected : [],
