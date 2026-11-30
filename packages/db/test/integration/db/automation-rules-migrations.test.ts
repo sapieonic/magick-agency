@@ -4,7 +4,7 @@
 // columns, CHECKs, the two partial de-dup keys, the generated idempotency key, the claim's indexes,
 // the lock timeout, and down then up.
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runner } from 'node-pg-migrate';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -157,7 +157,9 @@ describe('0080 — the automation run log and outbox', () => {
 
   it('down drops the table, then the column; up brings both back', async () => {
     await insertRun(await insertCampaign());
-    await migrate('down', 2);
+    // Down to before 0079, however many migrations came after 0080.
+    const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    await migrate('down', files.length - files.indexOf('0079_campaign_automation_rules.sql'));
     const { rowCount } = await pool().query(`SELECT 1 FROM pg_tables WHERE tablename = 'agency_action_runs'`);
     expect(rowCount).toBe(0);
     expect(await column('agency_campaigns', 'automation_rules')).toBeUndefined();

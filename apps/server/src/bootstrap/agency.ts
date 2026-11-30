@@ -15,7 +15,8 @@ import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
 import { AWAY_RING_RECONCILE_MS } from '../agency/away-ring.js';
 import { IdleSessionSweep } from '../agency/idle-session-sweep.js';
 import { onMembershipChanged } from '../rbac/membership-changed.js';
-import { ActionRunWorker, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
+import { ActionRunWorker, deadlineAboveBudgetMs, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
+import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-check.js';
 
 /**
  * The agency background work, and the agency runtime's process-wide singleton.
@@ -45,9 +46,9 @@ import { ActionRunWorker, type ActionRunWorkerDeps } from '../agency/integration
  * stop runs it beside the rollup job's and the runtime's (idempotent: the same promise). Both report loops start whatever the `agency_reports_enabled` flag says: the flag
  * gates requests.
  *
- * Also the automation rules' outbox worker (`agency/integrations/action-run-worker.ts`, MV36),
- * started once its injections are configured ({@link configureAutomationWorker}) and stopped with
- * the sweeps.
+ * Also the automation rules' outbox worker (`agency/integrations/action-run-worker.ts`, MV36) and
+ * its messages' status check (`action-run-status-check.ts`, MV74), started once their injections
+ * are configured ({@link configureAutomationWorker}) and stopped with the sweeps.
  */
 
 let runtime: AgencyRuntime | null = null;
@@ -69,8 +70,8 @@ export function configureAgencyRuntime(options: AgencyRuntimeOptions): void {
  * `index.ts` sets them from `defaultAutomationWorkerDeps()` (`agency/integrations/index.ts`) before
  * `startAgency` runs, on the process that runs `startAgency` only (the primary, or the one process):
  * the configured transport, the link table's unsealed key for the run's tenant and account, and the
- * `agency_automations_enabled` flag for that tenant and account. Phase 1 enqueues no run (phase 2
- * adds the save-site hooks), so the worker finds nothing to send.
+ * `agency_automations_enabled` flag for that tenant and account. The outcome-save hooks enqueue the
+ * runs (MV42–MV48); the worker sends them and the status check follows what MagickVoice accepted.
  */
 let automationWorkerDeps: ActionRunWorkerDeps | null = null;
 
@@ -83,15 +84,28 @@ export function configureAutomationWorker(deps: ActionRunWorkerDeps | null): voi
  * The automation worker {@link startAgency} starts when it has its injections, its first pass now
  * (runs left due by a restart go out), then every few seconds. Returns its stop.
  */
-export function startAutomationWorker(deps: ActionRunWorkerDeps | null): () => Promise<void> {
+export function startAutomationWorker(
+  deps: ActionRunWorkerDeps | null,
+  budgets: { sendTimeoutMs: number; readTimeoutMs: number } | null = null,
+): () => Promise<void> {
   if (!deps) {
     logger.info('Automation worker not started: no IntegrationTransport is configured');
     return async () => {};
   }
-  const worker = new ActionRunWorker(deps);
+  // MV84: each deadline sits above the transport's own budget for that call, so the transport answers first.
+  const worker = new ActionRunWorker(deps, budgets ? { sendTimeoutMs: deadlineAboveBudgetMs(budgets.sendTimeoutMs) } : {});
   void worker.tick();
   worker.start();
-  return () => worker.stop();
+  // MV74: the messages' status check, beside the worker with its injections (the port, the key, the
+  // gate), so in the primary only. Its first pass waits for its interval: nothing it reads is urgent.
+  const statusCheck = new ActionRunStatusCheck(
+    { transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled },
+    budgets ? { timeoutMs: deadlineAboveBudgetMs(budgets.readTimeoutMs) } : {},
+  );
+  statusCheck.start();
+  return async () => {
+    await Promise.all([worker.stop(), statusCheck.stop()]);
+  };
 }
 
 /** The stop {@link startAgency} returned while it has not yet run; null otherwise. */
@@ -208,7 +222,7 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
   // The automation rules' outbox (MV36): claims due runs and sends them through the
   // IntegrationTransport, here in the primary only (once per deployment), as the sweeps above run.
   // The claim is SKIP LOCKED, so a second sender would take other rows, never the same one.
-  const stopAutomationWorker = startAutomationWorker(automationWorkerDeps);
+  const stopAutomationWorker = startAutomationWorker(automationWorkerDeps, ctx.config.agency.magickvoice);
 
   // Main process only (this bootstrap never runs in a worker), so once per deployment.
   const insightsRollup = startInsightsRollupJob(ctx.config.agency.insightsRollup);

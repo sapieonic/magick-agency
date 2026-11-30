@@ -6,8 +6,13 @@
  *   insert ──► pending ──claimDue──► sending ──markSent──► sent
  *                 ▲                     │ ──scheduleRetry──► pending (next_attempt_at moved on)
  *                 └─────────────────────┘ ──markFailed──► failed ; ──markCancelled──► cancelled
- *   insert ──► skipped (a variable had no value; never claimed)
- *   `delivered` and `read` are phase 3's (MagickVoice's delivery events), never written here.
+ *                 │                     │ ──defer──► pending (a safety check held it: calling hours,
+ *                 │                     │            the pace; `tries` given back, MV52, MV54)
+ *                 │                     │ ──markSkipped──► skipped (a safety check said never, MV49)
+ *   insert ──► skipped (a variable had no value, or a safety check said never; never claimed)
+ *   pending ──cancelWaitingRunsForCampaign (the campaign's status change)──► cancelled (the campaign stopped, MV48)
+ *   sent ──claimStatusChecks / recordStatusCheck──► delivered ──► read ; sent ──► failed
+ *        (the status check, MV70–MV75: MagickVoice's word for the message, forward only)
  *
  * ── The claim and its fence ─────────────────────────────────────────────────
  * {@link ActionRunRepository.claimDue} picks with `WITH picked AS MATERIALIZED (SELECT … FOR UPDATE
@@ -26,6 +31,7 @@
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
 import { getPool } from '@magick-agency/db';
+import { ACTION_RUN_LEASE_MS } from './action-run-cancel-sql.js';
 import type { PoolClient } from 'pg';
 import type {
   AgencyActionRunStatus,
@@ -36,6 +42,9 @@ import type {
 } from '@magick-agency/contracts/agency';
 
 type Queryable = Pick<PoolClient, 'query'>;
+
+/** How long a claim holds a run (MV36): the Stop's leaf module's, re-exported. */
+export { ACTION_RUN_LEASE_MS };
 
 /** One row of `agency_action_runs`. */
 export interface ActionRunRecord {
@@ -64,6 +73,18 @@ export interface ActionRunRecord {
   finished_at: Date | null;
   created_at: Date;
   updated_at: Date;
+  /** The send's last answer (0083, MV69). */
+  request_id: string | null;
+  error_code: string | null;
+  retryable: boolean | null;
+  /** When MagickVoice says the message was delivered and read, and the status check's schedule (MV70–MV74). */
+  delivered_at: Date | null;
+  read_at: Date | null;
+  next_check_at: Date | null;
+  checks: number;
+  /** The key the last send went under, `<link id>:<key version>`, and whether its outcome is unclear (MV81). */
+  key_ref: string | null;
+  send_unclear: boolean;
 }
 
 /**
@@ -73,11 +94,62 @@ export interface ActionRunRecord {
 export type ClaimedActionRun = Pick<
   ActionRunRecord,
   'id' | 'tenant_id' | 'account_id' | 'action_kind' | 'payload' | 'status' | 'reason' | 'tries' | 'idempotency_key'
+  | 'key_ref' | 'send_unclear'
 > & { due_lag_seconds: number };
+
+/** What one try's answer from MagickVoice leaves on a run (0083, MV69): kept so support can name it. */
+export interface ActionRunTransportAnswer {
+  requestId: string | null;
+  /** The transport's code of the failure (`validation_failed`, `timeout`, ...). */
+  code: string | null;
+  retryable: boolean | null;
+  /**
+   * Whether MagickVoice may have sent the message all the same (MV81): a timeout, no connection, a
+   * 5xx, a 409 `conflict`. Absent: false, a definite answer. Kept as `send_unclear`.
+   */
+  unclear?: boolean;
+  /** MagickVoice's id for a message it accepted and then failed (MV71): kept as `external_id`. */
+  externalId?: string | null;
+}
+
+/** A send MagickVoice accepted (MV70): the run's status for the message's, and when to look at it next. */
+export interface ActionRunAccepted {
+  requestId: string | null;
+  status: 'sent' | 'delivered' | 'read';
+  /** When the status check first reads it; null: not followed (read already). */
+  nextCheckAt: Date | null;
+  deliveredAt: Date | null;
+  readAt: Date | null;
+}
+
+/** A run the status check claimed (MV74): what it reads to ask MagickVoice and to fence its write. */
+export interface ClaimedStatusCheck {
+  id: string;
+  tenant_id: string;
+  account_id: string;
+  external_id: string;
+  status: 'sent' | 'delivered';
+  sent_at: Date;
+  /** The status reads made, this one included: the fence. */
+  checks: number;
+}
+
+/** What one status check writes (MV72, MV73): never a move backwards (the SQL holds it too). */
+export interface ActionRunStatusMove {
+  status: 'sent' | 'delivered' | 'read' | 'failed';
+  reason: string | null;
+  detail: string | null;
+  deliveredAt: Date | null;
+  readAt: Date | null;
+  /** Null: the checks stop (a final status, or the ceiling). */
+  nextCheckAt: Date | null;
+  /** The answer's request id, when MagickVoice was asked. */
+  requestId: string | null;
+}
 
 /** {@link ClaimedActionRun}'s columns, from alias `r`. */
 const CLAIMED_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id,
-  r.action_kind, r.payload, r.status, r.reason, r.tries, r.idempotency_key`;
+  r.action_kind, r.payload, r.status, r.reason, r.tries, r.idempotency_key, r.key_ref, r.send_unclear`;
 
 /** What an enqueue inserts: a run to send (`pending`) or one never sendable (`skipped`). */
 export interface ActionRunInsert {
@@ -98,6 +170,11 @@ export interface ActionRunInsert {
   status: 'pending' | 'skipped';
   reason?: string | null;
   detail?: string | null;
+  /**
+   * When a pending run is first due; absent or null: now. A run written outside the contact's
+   * calling hours is due at the window's next opening (MV52).
+   */
+  next_attempt_at?: Date | null;
 }
 
 /** A run {@link ActionRunRepository.insertMany} wrote. */
@@ -106,6 +183,8 @@ export interface InsertedActionRun {
   rule_id: string;
   trigger: AgencyAutomationTriggerKind;
   status: 'pending' | 'skipped';
+  /** A skip's reason, or a deferred run's (MV49); null for a run due now. */
+  reason: string | null;
 }
 
 /** `reason` / `detail` as the columns hold them (64 and 500 characters). */
@@ -118,20 +197,109 @@ export const ACTION_RUN_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant
   r.campaign_id::text AS campaign_id, r.rule_id, r.rule, r.trigger, r.call_type, r.action_kind,
   r.attempt_id::text AS attempt_id, r.transition_at, r.payload, r.status, r.reason, r.detail, r.tries,
   r.next_attempt_at, r.claimed_at, r.external_id, r.idempotency_key, r.sent_at, r.finished_at, r.created_at,
-  r.updated_at`;
+  r.updated_at, r.request_id, r.error_code, r.retryable, r.delivered_at, r.read_at, r.next_check_at,
+  r.checks, r.key_ref, r.send_unclear`;
 
 /**
- * The claim (module note). `$1` the batch, `$2` the lease in milliseconds. Due pending rows and
- * lapsed leases, oldest due first.
+ * The most claims a followed run takes (the `checks` column's CHECK, 0083). The status check stops
+ * following a run at {@link ACTION_RUN_CHECKS_STOP_AT} (`next_check_at` NULL), and the claim itself
+ * stops one that reaches this cap, so `checks` always moves on a claim and the fence on it always
+ * changes: two claims never share a value.
+ */
+export const ACTION_RUN_CHECKS_CAP = 1000;
+/** Where the status check stops following a run, one claim before the cap. */
+export const ACTION_RUN_CHECKS_STOP_AT = ACTION_RUN_CHECKS_CAP - 1;
+
+/**
+ * The status check's claim (MV74, MV82). `$1` the batch, `$2` at most this many runs of one linked
+ * account (tenant and account) in a pass, its own pace, `$3` the lease in milliseconds.
+ *
+ * Per account over ALL its due runs, never inside a global window: `accounts` walks the distinct
+ * accounts with followed runs by a loose index scan of `idx_agency_action_runs_check_due`
+ * (tenant_id, account_id, next_check_at, id) — one index probe per account, whatever each holds —
+ * and `picked` takes each account's `$2` oldest due runs from the same index (a LATERAL range read
+ * per account, `FOR UPDATE SKIP LOCKED`), then the batch's `$1` oldest of those. So one account's
+ * backlog, however large, costs `$2` rows and never hides another account's due run.
+ *
+ * The claim moves `next_check_at` on by the lease (a check whose process died is picked again once
+ * it lapses) and bumps `checks`, which fences the check's write.
+ */
+export const ACTION_RUN_STATUS_CLAIM_SQL = `
+  WITH RECURSIVE accounts AS (
+    (SELECT r.tenant_id, r.account_id FROM agency_action_runs r
+      WHERE r.next_check_at IS NOT NULL AND r.status IN ('sent', 'delivered')
+      ORDER BY r.tenant_id, r.account_id
+      LIMIT 1)
+    UNION ALL
+    SELECT n.tenant_id, n.account_id FROM accounts a
+     CROSS JOIN LATERAL (
+       SELECT r.tenant_id, r.account_id FROM agency_action_runs r
+        WHERE r.next_check_at IS NOT NULL AND r.status IN ('sent', 'delivered')
+          AND (r.tenant_id, r.account_id) > (a.tenant_id, a.account_id)
+        ORDER BY r.tenant_id, r.account_id
+        LIMIT 1) n
+  ), per_account AS MATERIALIZED (
+    SELECT p.id, p.next_check_at FROM accounts a
+     CROSS JOIN LATERAL (
+       SELECT r.id, r.next_check_at FROM agency_action_runs r
+        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id
+          AND r.next_check_at IS NOT NULL AND r.status IN ('sent', 'delivered') AND r.next_check_at <= now()
+        ORDER BY r.next_check_at, r.id
+        LIMIT $2::int
+        FOR UPDATE OF r SKIP LOCKED) p
+  ), picked AS MATERIALIZED (
+    SELECT id FROM per_account ORDER BY next_check_at, id LIMIT $1::int
+  )
+  UPDATE agency_action_runs r
+     SET next_check_at = CASE WHEN r.checks + 1 >= ${ACTION_RUN_CHECKS_CAP} THEN NULL
+                              ELSE now() + make_interval(secs => $3::double precision / 1000) END,
+         checks = r.checks + 1, updated_at = now()
+    FROM picked
+   WHERE r.id = picked.id
+  RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.status,
+            r.sent_at, r.checks`;
+
+/**
+ * "A send in the last minute" (MV54), the one definition the claim's room and the pace's read
+ * (`recentSends`) share: a run MagickVoice accepted (`sent_at`) less than a minute ago,
+ * `idx_agency_action_runs_pace`. `alias` the table's, with its dot.
+ */
+const sentInTheLastMinute = (alias = '') => `${alias}sent_at > now() - interval '1 minute'`;
+const SENT_IN_THE_LAST_MINUTE = sentInTheLastMinute();
+
+/** A run the claim may take: due `pending`, or `sending` whose lease (`$2`, ms) lapsed. */
+const CLAIMABLE = (alias: string) => `((${alias}.status = 'pending' AND ${alias}.next_attempt_at <= now())
+        OR (${alias}.status = 'sending' AND ${alias}.claimed_at < now() - make_interval(secs => $2::double precision / 1000)))`;
+
+/**
+ * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace (sends per
+ * linked account per minute, MV54; null: no pace). Per account with work due, as the status check's
+ * claim is: at most its room, the pace less its sends in the last minute (`sentInTheLastMinute`,
+ * the pace's own definition), of its due `pending` rows and lapsed leases, oldest due first; then
+ * the batch's oldest of those. An account at its pace has none claimed, and one busy account never
+ * takes another's turn (no claim, no deferral written back, every pass). The worker's own pace
+ * check before each send stays a backstop: a second process claiming at the same moment.
  */
 export const ACTION_RUN_CLAIM_SQL = `
-  WITH picked AS MATERIALIZED (
-    SELECT id FROM agency_action_runs
-     WHERE (status = 'pending' AND next_attempt_at <= now())
-        OR (status = 'sending' AND claimed_at < now() - make_interval(secs => $2::double precision / 1000))
-     ORDER BY next_attempt_at, id
-     LIMIT $1
-     FOR UPDATE SKIP LOCKED
+  WITH due_accounts AS MATERIALIZED (
+    SELECT DISTINCT r.tenant_id, r.account_id FROM agency_action_runs r
+     WHERE ${CLAIMABLE('r')}
+  ), per_account AS MATERIALIZED (
+    SELECT p.id, p.next_attempt_at FROM due_accounts a
+     CROSS JOIN LATERAL (
+       SELECT CASE WHEN $3::int IS NULL THEN $1::int
+                   ELSE GREATEST(0, $3::int - (SELECT count(*)::int FROM agency_action_runs s
+                                                WHERE s.tenant_id = a.tenant_id AND s.account_id = a.account_id
+                                                  AND ${sentInTheLastMinute('s.')}))
+              END AS room) room
+     CROSS JOIN LATERAL (
+       SELECT r.id, r.next_attempt_at FROM agency_action_runs r
+        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id AND ${CLAIMABLE('r')}
+        ORDER BY r.next_attempt_at, r.id
+        LIMIT room.room
+        FOR UPDATE OF r SKIP LOCKED) p
+  ), picked AS MATERIALIZED (
+    SELECT id FROM per_account ORDER BY next_attempt_at, id LIMIT $1::int
   )
   UPDATE agency_action_runs r
      SET status = 'sending', claimed_at = now(), tries = r.tries + 1, updated_at = now()
@@ -142,6 +310,24 @@ export const ACTION_RUN_CLAIM_SQL = `
 
 /** The fence every write after a claim carries: the run is still `sending` under the claimed `tries`. */
 const FENCE = `id = $1::uuid AND status = 'sending' AND tries = $2::smallint`;
+
+/**
+ * The send's answer columns (0083, MV69, MV81), parameters `$6`–`$11` of a fenced write: `$6` whether
+ * an answer was given (else the columns keep what they hold), then its request id, code,
+ * `retryable`, whether the send's outcome is still unclear (`send_unclear`), and MagickVoice's id for
+ * a message it accepted and then failed (`external_id`, kept when absent).
+ */
+const ANSWER_SET = `request_id = CASE WHEN $6::boolean THEN $7 ELSE request_id END,
+              error_code = CASE WHEN $6::boolean THEN $8 ELSE error_code END,
+              retryable = CASE WHEN $6::boolean THEN $9::boolean ELSE retryable END,
+              send_unclear = CASE WHEN $6::boolean THEN $10::boolean ELSE send_unclear END,
+              external_id = COALESCE($11, external_id)`;
+
+function answerParams(answer: ActionRunTransportAnswer | undefined): unknown[] {
+  return answer
+    ? [true, clip(answer.requestId, 128), clip(answer.code, 64), answer.retryable, answer.unclear === true, clip(answer.externalId, 128)]
+    : [false, null, null, null, null, null];
+}
 
 /** What the enqueue reads of one attempt, its contact, its campaign and its agent. */
 export interface ActionRunAttemptFacts {
@@ -160,7 +346,66 @@ export interface ActionRunAttemptFacts {
   phone_e164: string;
   context: Record<string, unknown> | null;
   agent_name: string | null;
+  /** The variable catalogue's call facts (MV64): the outcome's notes, call-back and promise, and the call's end. */
+  notes: string | null;
+  callback_at: Date | null;
+  ended_at: Date | null;
+  /** `YYYY-MM-DD` and a decimal string, as the columns' text. */
+  promise_date: string | null;
+  promise_amount: string | null;
+  /** The safety checks' inputs (MV49): the contact, its zone, the campaign's status, catalogue and calling window. */
+  contact_id: string;
+  contact_timezone: string | null;
+  campaign_status: string;
+  disposition_catalog: unknown;
+  calling_window_start: string;
+  calling_window_end: string;
+  calling_days: number[];
+  default_timezone: string;
+  /** The database's `now()`: the clock the claim compares `next_attempt_at` with, so the checks judge by it too (MV52). */
+  db_now: Date;
 }
+
+/**
+ * What the worker's safety checks read of one run just before its send (MV49): the run's subject,
+ * its campaign's status, catalogue and calling window, and the call's contact and outcome. A
+ * campaign trigger's run has no call: the call's fields are null. A call's run whose attempt row is
+ * gone (the call data's retention purge) has no contact either.
+ */
+export interface ActionRunSendFacts {
+  run_id: string;
+  tenant_id: string;
+  account_id: string;
+  campaign_id: string;
+  trigger: AgencyAutomationTriggerKind;
+  action_kind: AgencyAutomationActionKind;
+  attempt_id: string | null;
+  payload_to: string | null;
+  payload_template: string | null;
+  campaign_status: string;
+  disposition_catalog: unknown;
+  calling_window_start: string;
+  calling_window_end: string;
+  calling_days: number[];
+  default_timezone: string;
+  /** Null when the run has no call, or its call (or contact) row is gone. */
+  contact_id: string | null;
+  phone_e164: string | null;
+  contact_timezone: string | null;
+  disposition_code: string | null;
+  auto_disposition_code: string | null;
+  /** The database's `now()` (MV52). */
+  db_now: Date;
+}
+
+/** The statuses a run that may still be sent, or was sent, holds: what the per-contact cap counts (MV53). */
+const CAP_COUNTED_AT_ENQUEUE = ['pending', 'sending', 'sent', 'delivered', 'read'] as const;
+/**
+ * Just before a send, what MagickVoice accepted counts in the window, and a `sending` run ahead of
+ * this one (it may have been accepted, its `markSent` lost); a pending run never does, so two never
+ * block each other.
+ */
+const CAP_COUNTED_AT_SEND = ['sent', 'delivered', 'read'] as const;
 
 /** What the enqueue reads of one campaign for a transition. */
 export interface ActionRunCampaignFacts {
@@ -184,10 +429,15 @@ export class ActionRunRepository {
       `SELECT a.id::text AS attempt_id, a.tenant_id::text AS tenant_id, a.account_id::text AS account_id,
               a.campaign_id::text AS campaign_id, k.name AS campaign_name, k.automation_rules,
               a.state, a.outcome, a.disposition_code, a.auto_disposition_code, a.attempt_number,
+              a.notes, a.callback_at, a.ended_at, a.promise_date::text AS promise_date, a.promise_amount::text AS promise_amount,
               COALESCE(a.talk_seconds,
                        GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at))))::int,
                        0) AS talk_seconds,
               c.phone_e164, c.context,
+              c.id::text AS contact_id, c.timezone AS contact_timezone,
+              k.status AS campaign_status, k.disposition_catalog, k.calling_window_start::text AS calling_window_start,
+              k.calling_window_end::text AS calling_window_end, k.calling_days, k.default_timezone,
+              now() AS db_now,
               (SELECT COALESCE(NULLIF(btrim(u.display_name, E' \\t\\n\\r\\f'), ''), u.email)
                  FROM agency_agent_sessions s JOIN users u ON u.id = s.agent_user_id
                 WHERE s.id = a.reserved_agent_id AND u.status <> 'deleted') AS agent_name
@@ -224,71 +474,235 @@ export class ActionRunRepository {
       trigger: run.trigger, call_type: run.call_type, action_kind: run.action_kind, attempt_id: run.attempt_id,
       transition_at: run.transition_at instanceof Date ? run.transition_at.toISOString() : run.transition_at,
       payload: run.payload, status: run.status, reason: clip(run.reason, 64), detail: clip(run.detail, 500),
+      next_attempt_at: run.next_attempt_at ? run.next_attempt_at.toISOString() : null,
     }));
     const { rows: inserted } = await (opts.client ?? getPool()).query<InsertedActionRun>(
       `INSERT INTO agency_action_runs AS r
          (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
-          attempt_id, transition_at, payload, status, reason, detail, finished_at)
+          attempt_id, transition_at, payload, status, reason, detail, finished_at, next_attempt_at)
        SELECT x.tenant_id, x.account_id, x.campaign_id, x.rule_id, x.rule, x.trigger, x.call_type, x.action_kind,
               x.attempt_id, date_trunc('milliseconds', x.transition_at), x.payload, x.status, x.reason, x.detail,
-              CASE WHEN x.status = 'skipped' THEN now() END
+              CASE WHEN x.status = 'skipped' THEN now() END, COALESCE(x.next_attempt_at, now())
          FROM jsonb_to_recordset($1::jsonb) AS x(
                 tenant_id uuid, account_id uuid, campaign_id uuid, rule_id varchar, rule jsonb, trigger varchar,
                 call_type varchar, action_kind varchar, attempt_id uuid, transition_at timestamptz, payload jsonb,
-                status varchar, reason varchar, detail varchar)
+                status varchar, reason varchar, detail varchar, next_attempt_at timestamptz)
        ON CONFLICT DO NOTHING
-       RETURNING r.id::text AS id, r.rule_id, r.trigger, r.status`,
+       RETURNING r.id::text AS id, r.rule_id, r.trigger, r.status, r.reason`,
       [JSON.stringify(rows)],
     );
     return inserted;
   }
 
-  /** Claim up to `limit` due runs (module note): each comes back `sending`, its `tries` bumped. */
-  async claimDue(limit: number, leaseMs: number, opts: { client?: Queryable } = {}): Promise<ClaimedActionRun[]> {
-    const { rows } = await (opts.client ?? getPool()).query<ClaimedActionRun>(ACTION_RUN_CLAIM_SQL, [limit, leaseMs]);
+  /**
+   * Claim up to `limit` due runs (module note): each comes back `sending`, its `tries` bumped. With
+   * `paceLimit`, an account at its pace has none claimed (MV54).
+   */
+  async claimDue(limit: number, leaseMs: number, opts: { client?: Queryable; paceLimit?: number | null } = {}): Promise<ClaimedActionRun[]> {
+    const { rows } = await (opts.client ?? getPool()).query<ClaimedActionRun>(ACTION_RUN_CLAIM_SQL, [limit, leaseMs, opts.paceLimit ?? null]);
     return rows;
   }
 
-  /** Renew the claim's lease right before a send (MV36). False when fenced. */
-  async renewLease(id: string, tries: number): Promise<boolean> {
+  /**
+   * Renew the claim's lease right before a send (MV36), and record the key it goes under (MV81):
+   * `key_ref`, and `send_unclear` set until MagickVoice's answer clears it. False when fenced.
+   */
+  async renewLease(id: string, tries: number, keyRef: string): Promise<boolean> {
     const { rowCount } = await getPool().query(
-      `UPDATE agency_action_runs SET claimed_at = now(), updated_at = now() WHERE ${FENCE}`,
-      [id, tries],
+      `UPDATE agency_action_runs SET claimed_at = now(), key_ref = $3, send_unclear = true, updated_at = now() WHERE ${FENCE}`,
+      [id, tries, keyRef.slice(0, 80)],
     );
     return (rowCount ?? 0) > 0;
   }
 
-  /** MagickVoice accepted it. False when the claim was lost (fenced). */
-  async markSent(id: string, tries: number, externalId: string): Promise<boolean> {
-    const { rowCount } = await getPool().query(
-      `UPDATE agency_action_runs
-          SET status = 'sent', external_id = $3, reason = NULL, detail = NULL,
-              sent_at = now(), finished_at = now(), updated_at = now()
-        WHERE ${FENCE}`,
-      [id, tries, externalId.slice(0, 128)],
-    );
-    return (rowCount ?? 0) > 0;
-  }
-
-  /** A retryable failure: back to `pending`, due at `nextAttemptAt`. False when fenced. */
-  async scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null): Promise<boolean> {
+  /**
+   * MagickVoice accepted it (MV70): `sent` (or the message's `delivered` / `read`), its id, the
+   * answer's request id and when the status check first reads it; the
+   * last failure's code cleared. Without `accepted`: `sent`, not followed. False when fenced.
+   */
+  async markSent(id: string, tries: number, externalId: string, accepted?: ActionRunAccepted): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
-          SET status = 'pending', next_attempt_at = $3::timestamptz, reason = $4, detail = $5, updated_at = now()
+          SET status = $4, external_id = $3, reason = NULL, detail = NULL, error_code = NULL, retryable = NULL, send_unclear = false,
+              request_id = $5, next_check_at = $6::timestamptz, delivered_at = $7::timestamptz,
+              read_at = $8::timestamptz, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
         WHERE ${FENCE}`,
-      [id, tries, nextAttemptAt, clip(reason, 64), clip(detail, 500)],
+      [id, tries, externalId.slice(0, 128), accepted?.status ?? 'sent', clip(accepted?.requestId, 128),
+        accepted?.nextCheckAt ?? null, accepted?.deliveredAt ?? null, accepted?.readAt ?? null],
     );
     return (rowCount ?? 0) > 0;
   }
 
-  /** Failed for good. False when fenced. */
-  async markFailed(id: string, tries: number, reason: string, detail: string | null): Promise<boolean> {
-    return this.finish(id, tries, 'failed', reason, detail);
+  /**
+   * MagickVoice accepted the send but no try could read its answer (MV96): `sent`, its id unknown
+   * (`external_id` NULL), not followed (`next_check_at` NULL), `reason` `unexpected_response` with
+   * the server's line, the answer's request id kept. Counted sent for the pace and the cap
+   * (`sent_at`). False when fenced.
+   */
+  async markAcceptedUnread(id: string, tries: number, requestId: string | null, detail: string): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = 'sent', external_id = NULL, reason = 'unexpected_response', detail = $3, error_code = 'unexpected_response',
+              retryable = false, send_unclear = false, request_id = COALESCE($4, request_id),
+              next_check_at = NULL, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
+        WHERE ${FENCE}`,
+      [id, tries, clip(detail, 500), clip(requestId, 128)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * A retryable failure: back to `pending`, due at `nextAttemptAt`. With `answer`, MagickVoice's
+   * request id, the transport's code and `retryable` are kept on the run (MV69). False when fenced.
+   */
+  async scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = 'pending', next_attempt_at = $3::timestamptz, reason = $4, detail = $5,
+              ${ANSWER_SET}, updated_at = now()
+        WHERE ${FENCE}`,
+      [id, tries, nextAttemptAt, clip(reason, 64), clip(detail, 500), ...answerParams(answer)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /** Failed for good; with `answer`, MagickVoice's request id, code and `retryable` kept (MV69). False when fenced. */
+  async markFailed(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean> {
+    return this.finish(id, tries, 'failed', reason, detail, answer);
+  }
+
+  /** The status check's claim ({@link ACTION_RUN_STATUS_CLAIM_SQL}, MV74). */
+  async claimStatusChecks(limit: number, perAccount: number, leaseMs: number): Promise<ClaimedStatusCheck[]> {
+    const { rows } = await getPool().query<ClaimedStatusCheck>(ACTION_RUN_STATUS_CLAIM_SQL, [limit, perAccount, leaseMs]);
+    return rows;
+  }
+
+  /**
+   * One status check's write (MV72–MV74), fenced on its claim's `checks` and on the run still being
+   * followed, and never backwards in SQL as well as in the caller: the status may stay, or go
+   * `sent → delivered`, `→ read`, or `sent → failed` (a failure sets `finished_at`). A delivered or
+   * read time is kept once known. False when fenced or refused.
+   */
+  async recordStatusCheck(id: string, checks: number, move: ActionRunStatusMove): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = $3, reason = $4, detail = $5,
+              delivered_at = COALESCE(delivered_at, $6::timestamptz), read_at = COALESCE(read_at, $7::timestamptz),
+              next_check_at = $8::timestamptz, request_id = COALESCE($9, request_id),
+              finished_at = CASE WHEN $3 = 'failed' THEN now() ELSE finished_at END, updated_at = now()
+        WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status IN ('sent', 'delivered')
+          AND ($3 = status OR $3 = 'read' OR ($3 = 'delivered' AND status = 'sent') OR ($3 = 'failed' AND status = 'sent'))`,
+      [id, checks, move.status, clip(move.reason, 64), clip(move.detail, 500), move.deliveredAt,
+        move.readAt, move.nextCheckAt, clip(move.requestId, 128)],
+    );
+    return (rowCount ?? 0) > 0;
   }
 
   /** Dropped before a send. False when fenced. */
   async markCancelled(id: string, tries: number, reason: string, detail: string | null): Promise<boolean> {
     return this.finish(id, tries, 'cancelled', reason, detail);
+  }
+
+  /**
+   * The per-contact cap's count (MV53): the account's WhatsApp runs of `templateName` to `to`,
+   * `idx_agency_action_runs_contact_cap`. At the enqueue every run that may still be sent counts
+   * (pending, sending) with those sent, by when it was sent, else written, in the last
+   * `windowHours`. Just before a send (`excludeRunId` the run itself): those MagickVoice accepted
+   * in the window, and every `sending` run ahead of this one in the claim's order (`next_attempt_at`,
+   * `id`), whatever its age: a send MagickVoice accepted whose `markSent` never landed (the worker
+   * died) stays `sending`, and must block a second message as a sent one does. Two runs of one key
+   * claimed in one pass: the first is sent, the second then counts it sent; a `pending` run never
+   * counts here, so two never block each other.
+   */
+  async countContactCap(input: {
+    tenantId: string;
+    accountId: string;
+    to: string;
+    templateName: string;
+    windowHours: number;
+    stage: 'enqueue' | 'send';
+    excludeRunId?: string;
+  }, opts: { client?: Queryable } = {}): Promise<number> {
+    const key = `r.tenant_id = $1::uuid AND r.account_id = $2::uuid AND r.action_kind = 'whatsapp_template'
+          AND r.payload->>'to' = $3 AND r.payload->>'templateName' = $4`;
+    const sql = input.stage === 'enqueue'
+      ? `SELECT count(*)::int AS n FROM agency_action_runs r
+          WHERE ${key}
+            AND r.status = ANY($5::varchar[])
+            AND COALESCE(r.sent_at, r.created_at) > now() - make_interval(hours => $6::int)
+            AND ($7::uuid IS NULL OR r.id <> $7::uuid)`
+      : `SELECT count(*)::int AS n FROM agency_action_runs r
+          WHERE ${key}
+            AND ($7::uuid IS NULL OR r.id <> $7::uuid)
+            AND ((r.status = ANY($5::varchar[]) AND r.sent_at > now() - make_interval(hours => $6::int))
+                 OR (r.status = 'sending'
+                     AND ($7::uuid IS NULL
+                          OR (r.next_attempt_at, r.id) < (SELECT s.next_attempt_at, s.id FROM agency_action_runs s WHERE s.id = $7::uuid))))`;
+    const statuses = input.stage === 'enqueue' ? CAP_COUNTED_AT_ENQUEUE : CAP_COUNTED_AT_SEND;
+    const { rows } = await (opts.client ?? getPool()).query<{ n: number }>(sql,
+      [input.tenantId, input.accountId, input.to, input.templateName, statuses as unknown as string[],
+        input.windowHours, input.excludeRunId ?? null]);
+    return rows[0]?.n ?? 0;
+  }
+
+  /**
+   * The account's sends in the last minute and the oldest of them (MV54), `idx_agency_action_runs_pace`:
+   * at the pace, the next slot opens a minute after the oldest.
+   */
+  async recentSends(tenantId: string, accountId: string): Promise<{ sent: number; oldest: Date | null }> {
+    const { rows } = await getPool().query<{ sent: number; oldest: Date | null }>(
+      `SELECT count(*)::int AS sent, min(sent_at) AS oldest FROM agency_action_runs
+        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND ${SENT_IN_THE_LAST_MINUTE}`,
+      [tenantId, accountId],
+    );
+    return { sent: rows[0]?.sent ?? 0, oldest: rows[0]?.oldest ?? null };
+  }
+
+  /** {@link ActionRunSendFacts} of the runs `runIds`, in one read, by run id; a run that is gone is missing. */
+  async readSendFactsMany(runIds: readonly string[]): Promise<Map<string, ActionRunSendFacts>> {
+    if (runIds.length === 0) return new Map();
+    const { rows } = await getPool().query<ActionRunSendFacts>(
+      `SELECT r.id::text AS run_id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id,
+              r.campaign_id::text AS campaign_id, r.trigger, r.action_kind, r.attempt_id::text AS attempt_id,
+              r.payload->>'to' AS payload_to, r.payload->>'templateName' AS payload_template,
+              k.status AS campaign_status, k.disposition_catalog, k.calling_window_start::text AS calling_window_start,
+              k.calling_window_end::text AS calling_window_end, k.calling_days, k.default_timezone,
+              c.id::text AS contact_id, c.phone_e164, c.timezone AS contact_timezone,
+              a.disposition_code, a.auto_disposition_code, now() AS db_now
+         FROM agency_action_runs r
+         JOIN agency_campaigns k ON k.id = r.campaign_id
+         LEFT JOIN agency_call_attempts a ON a.id = r.attempt_id
+         LEFT JOIN agency_contacts c ON c.id = a.contact_id
+        WHERE r.id = ANY($1::uuid[])`,
+      [runIds],
+    );
+    return new Map(rows.map((row) => [row.run_id, row]));
+  }
+
+  /**
+   * Hold a claimed run for later without counting the claim as a try (MV52, MV54): back to
+   * `pending`, due at `until`, `tries` given back, for every run, one whose last send is unclear
+   * (`send_unclear`) included: a deferral never sends, so it never spends a try. The tries stay
+   * bounded all the same (MV37): only a claim adds one, and every claim that is not deferred ends
+   * in a send begun (its try kept), a final status or a retry with the backoff (a try kept); a
+   * worker that dies mid-send leaves its claim's try counted, and the claim that takes the lapsed
+   * lease adds another. False when fenced.
+   */
+  async defer(id: string, tries: number, until: Date, reason: string, detail: string | null): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = 'pending', tries = tries - 1,
+              next_attempt_at = $3::timestamptz, reason = $4, detail = $5,
+              updated_at = now()
+        WHERE ${FENCE}`,
+      [id, tries, until, clip(reason, 64), clip(detail, 500)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /** A safety check said never to send it (MV49): `skipped`. False when fenced. */
+  async markSkipped(id: string, tries: number, reason: string, detail: string | null): Promise<boolean> {
+    return this.finish(id, tries, 'skipped', reason, detail);
   }
 
   async findById(id: string): Promise<ActionRunRecord | null> {
@@ -299,12 +713,15 @@ export class ActionRunRepository {
     return rows[0] ?? null;
   }
 
-  private async finish(id: string, tries: number, status: 'failed' | 'cancelled', reason: string, detail: string | null): Promise<boolean> {
+  private async finish(
+    id: string, tries: number, status: 'failed' | 'cancelled' | 'skipped', reason: string, detail: string | null, answer?: ActionRunTransportAnswer,
+  ): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
-          SET status = $3, reason = $4, detail = $5, finished_at = now(), updated_at = now()
+          SET status = $3, reason = $4, detail = $5, finished_at = now(), ${ANSWER_SET},
+              updated_at = now()
         WHERE ${FENCE}`,
-      [id, tries, status, clip(reason, 64), clip(detail, 500)],
+      [id, tries, status, clip(reason, 64), clip(detail, 500), ...answerParams(answer)],
     );
     return (rowCount ?? 0) > 0;
   }

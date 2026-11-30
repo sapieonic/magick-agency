@@ -85,6 +85,27 @@ vi.mock('../../../src/db/repositories/agency.repository.js', async () => ({
   promiseDateText: (await import('../../../src/db/repositories/agency/projections.js')).promiseDateText,
 }));
 
+// The automation hook (docs/integrations.md MV42) is a double: these campaigns have no rules, so the
+// route keeps its one statement. The pool hands out one client that answers every statement with no
+// rows, for the suppress path's transaction. The hook's guard tests run on real Postgres
+// (`test/integration/api/automation-hooks-routes.test.ts`).
+const { pool } = vi.hoisted(() => {
+  const client = { query: vi.fn(async () => ({ rows: [], rowCount: 0 })), release: vi.fn() };
+  return { pool: { connect: vi.fn(async () => client) } };
+});
+vi.mock('@magick-agency/db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@magick-agency/db')>()),
+  getPool: () => pool,
+}));
+const { hook } = vi.hoisted(() => ({
+  hook: {
+    // The gate as the hook answers it with the flag on: yes when the campaign has rules.
+    automationGateFor: vi.fn(async (c: { automation_rules?: unknown } | null) => Array.isArray(c?.automation_rules) && c.automation_rules.length > 0),
+    enqueueOutcomeRuns: vi.fn(async () => null),
+  },
+}));
+vi.mock('../../../src/agency/integrations/outcome-hook.js', () => hook);
+
 import { agencyRoutes } from '../../../src/api/routes/agency.routes.js';
 import { AUTO_DISPOSITION_CODE } from '../../../src/agency/disposition.js';
 import type { AgencyDisposition } from '@magick-agency/contracts/agency';

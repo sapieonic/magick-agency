@@ -23,6 +23,8 @@ import { reservedDispositionCodeMessage } from '../systemDisposition';
 import { ceilingFieldError } from '../abandonmentCeiling';
 import { abandonmentGraceError } from '../abandonmentGrace';
 import { dispositionLabel } from '../../agencySpineCopy';
+import { automationRuleFindings } from '../../integrations/automationRuleForm';
+import type { AgencyIntegrationTemplate } from '../../../types/integrations';
 
 /*
   The campaign builder's validation: the client half of the rules the API
@@ -33,14 +35,34 @@ import { dispositionLabel } from '../../agencySpineCopy';
 
 const CODE_RE = /^[a-z0-9_]{1,50}$/;
 
+/** What else a check covers. */
+export interface ConfigCheckOptions {
+  /**
+   * The automation rules too (`automationRuleFindings`, MV89, MV91): only where the rule editor is
+   * shown, the one place they are sent (MV93). Hidden, the rules are not sent, so nothing in them
+   * can hold a save the supervisor cannot see.
+   */
+  automationRules?: boolean;
+  /**
+   * The templates the editor read, once loaded (null until then): a rule's parts are then checked
+   * against its template's parameters (`automationRuleFindings`).
+   */
+  automationTemplates?: readonly AgencyIntegrationTemplate[] | null;
+}
+
 /**
  * Validate the whole form, returning `{ field path: message }` keyed exactly as
  * the server keys its `details` — so a client-side finding and a server-side one
  * render in the same place, and neither can end up in a banner the operator has
  * to map back to a field by hand.
  */
-export function validateConfig(state: CampaignConfigState): Record<string, string> {
-  const errors: Record<string, string> = {};
+export function validateConfig(
+  state: CampaignConfigState,
+  opts: ConfigCheckOptions = {},
+): Record<string, string> {
+  const errors: Record<string, string> = opts.automationRules
+    ? automationRuleFindings(state.automationRules, state.dispositions, opts.automationTemplates ?? null)
+    : {};
   const seen = new Set<string>();
 
   state.dispositions.forEach((entry, i) => {
@@ -311,8 +333,8 @@ export const CONFIG_BLOCK_COPY: Record<ConfigBlockReason, string> = {
   invalid_fields: 'Fix the highlighted fields before saving.',
 };
 
-export function configBlockReason(state: CampaignConfigState): ConfigBlockReason | null {
-  return Object.keys(validateConfig(state)).length > 0 ? 'invalid_fields' : null;
+export function configBlockReason(state: CampaignConfigState, opts: ConfigCheckOptions = {}): ConfigBlockReason | null {
+  return Object.keys(validateConfig(state, opts)).length > 0 ? 'invalid_fields' : null;
 }
 
 /**

@@ -5,7 +5,10 @@
 import { urls } from '../env.js';
 import type { PersonaName, SimCall } from '../sim/voicelink.js';
 import type { SentMail } from '../sim/vendors.js';
-import type { SimIdentityInput, SimIntegrationRequest, SimRefusal } from '../sim/integrations.js';
+import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimSend } from '../sim/integrations.js';
+import type {
+  SimConnection, SimConnectionInput, SimMessage, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplate, SimTemplateInput,
+} from '../sim/integrations-messaging.js';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${urls.sim}${path}`, {
@@ -49,6 +52,29 @@ export const sim = {
   /** Every request MagickVoice's API received, the key as its prefix only. */
   integrationRequests: async () =>
     (await call<{ requests: SimIntegrationRequest[] }>('GET', '/_sim/integrations/requests')).requests,
+  /** Add a connection to the MagickVoice account behind `apiKey` (a registered key). */
+  addIntegrationConnection: async (apiKey: string, connection: SimConnectionInput) =>
+    (await call<{ connection: SimConnection }>('POST', '/_sim/integrations/connections', { apiKey, ...connection })).connection,
+  /** Add a WhatsApp template to the MagickVoice account behind `apiKey`. */
+  addIntegrationTemplate: async (apiKey: string, template: SimTemplateInput) =>
+    (await call<{ template: SimTemplate }>('POST', '/_sim/integrations/templates', { apiKey, ...template })).template,
+  /** Sends left on that account before `402 insufficient_credits` (null: unlimited). */
+  setIntegrationCredits: (apiKey: string, credits: number | null) =>
+    call<{ ok: true }>('POST', '/_sim/integrations/credits', { apiKey, credits }),
+  /**
+   * Answer the next send on that account `failure` instead, once: a 429 `rate_limited` (with
+   * `Retry-After`), a 503 or a 500 (none stored under the key), or a stored 422 `rejected_by_provider`.
+   */
+  failNextIntegrationSend: (apiKey: string, failure: SimSendFailure) =>
+    call<{ ok: true }>('POST', '/_sim/integrations/send-failures', { apiKey, failure }),
+  /** Every `POST /messages` MagickVoice received (optionally one key's, by its 15-character prefix): body, `Idempotency-Key`, answer. */
+  integrationSends: async (keyPrefix?: string) =>
+    (await call<{ sends: SimSend[] }>('GET', `/_sim/integrations/sends${keyPrefix ? `?keyPrefix=${encodeURIComponent(keyPrefix)}` : ''}`)).sends,
+  integrationMessage: async (id: string) =>
+    (await call<{ message?: SimMessage }>('GET', `/_sim/integrations/messages/${encodeURIComponent(id)}`)).message ?? null,
+  /** Move a message on, as WhatsApp's callbacks would (forward only; `failed` with a failure code). */
+  setIntegrationMessageStatus: async (id: string, status: SimMessageStatus, failure?: SimMessageFailureCode) =>
+    (await call<{ message: SimMessage }>('POST', `/_sim/integrations/messages/${encodeURIComponent(id)}/status`, { status, failure })).message,
   carrierRequests: async () =>
     (await call<{ requests: Array<{ route: string; status: number; body?: Record<string, string> }> }>('GET', '/_sim/carrier/requests')).requests,
 };

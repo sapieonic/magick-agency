@@ -17,16 +17,22 @@
 import {
   AGENCY_AUTOMATION_CAMPAIGN_FACTS,
   AGENCY_AUTOMATION_CALL_TRIGGER_KINDS,
+  AGENCY_AUTOMATION_DISPOSITIONED_FACTS,
+  AGENCY_AUTOMATION_LIMITS,
   AGENCY_AUTOMATION_NO_DISPOSITION_CODE,
+  AGENCY_AUTOMATION_TRIGGER_KINDS,
+  AGENCY_AUTOMATION_VARIABLE_CATALOGUE,
   type AgencyAutomationCallTriggerKind,
   type AgencyAutomationCallType,
   type AgencyAutomationCampaignTriggerKind,
   type AgencyAutomationCondition,
   type AgencyAutomationFact,
   type AgencyAutomationRule,
+  type AgencyAutomationTriggerKind,
   type AgencyAutomationVariableMap,
 } from '@magick-agency/contracts/agency';
 import { parseMoneyFact } from './context-facts';
+import { formatDayMonth, formatDayMonthTime, formatPromisedAmount } from './automation-values';
 
 /** What a call trigger knows of the call (MV27): the facts, and the customer's roster row. */
 export interface AutomationCallFacts {
@@ -46,6 +52,22 @@ export interface AutomationCallFacts {
   customer_number: string;
   /** The contact's roster row (`agency_contacts.context`). */
   contact: Readonly<Record<string, unknown>>;
+  /**
+   * The catalogue's label for the outcome code (`disposition_code`, else the automatic one), or
+   * null (MV64). Optional, as every field below: a caller that does not read it has none.
+   */
+  disposition_label?: string | null;
+  /** The agent's notes on the outcome (`agency_call_attempts.notes`). */
+  notes?: string | null;
+  /** The call-back the agent booked (`callback_at`). */
+  callback_at?: Date | string | null;
+  /** The promise to pay (PT1): its day `YYYY-MM-DD` and its amount as a decimal string. */
+  promise_date?: string | null;
+  promise_amount?: string | null;
+  /** When the call ended. */
+  ended_at?: Date | string | null;
+  /** The zone the times are written in (`automationZone`: the contact's, else the campaign's, else UTC). */
+  timezone?: string;
 }
 
 /** One thing that happened, as the rules read it. */
@@ -64,6 +86,43 @@ export function isCallTrigger(kind: string): kind is AgencyAutomationCallTrigger
 /** Whether `fact` is one a campaign trigger has (MV27); every other fact is a call's. */
 export function isCampaignFact(fact: string): boolean {
   return CAMPAIGN_FACTS.has(fact);
+}
+
+const DISPOSITIONED_FACTS: ReadonlySet<string> = new Set(AGENCY_AUTOMATION_DISPOSITIONED_FACTS);
+
+/**
+ * Whether a variable may take `fact` on a rule with trigger `trigger` (MV27, MV65): `transition`
+ * on a campaign trigger only; every call fact on a call trigger only, the outcome's own (notes,
+ * call-back, promise) on `call.dispositioned` only; `campaign_name` on every trigger. The save's
+ * check (the server's schema) and the catalogue's `triggers` read this one rule.
+ */
+export function factAllowedOn(fact: string, trigger: string): boolean {
+  if (fact === 'campaign_name') return true;
+  if (!isCallTrigger(trigger)) return isCampaignFact(fact);
+  if (fact === 'transition') return false;
+  return trigger === 'call.dispositioned' || !DISPOSITIONED_FACTS.has(fact);
+}
+
+/** One entry of the variable catalogue (MV64), with the triggers it is valid on. */
+export interface AutomationCatalogueEntry {
+  key: string;
+  label: string;
+  source: 'contact_field' | 'fact';
+  fact: AgencyAutomationFact | null;
+  example: string;
+  triggers: AgencyAutomationTriggerKind[];
+}
+
+/** The contract's catalogue with each entry's triggers ({@link factAllowedOn}; a roster column: the call triggers). */
+export function automationVariableCatalogue(): AutomationCatalogueEntry[] {
+  return AGENCY_AUTOMATION_VARIABLE_CATALOGUE.map((entry) => ({
+    key: entry.key,
+    label: entry.label,
+    source: entry.source,
+    fact: entry.fact,
+    example: entry.example,
+    triggers: AGENCY_AUTOMATION_TRIGGER_KINDS.filter((t) => (entry.fact === null ? isCallTrigger(t) : factAllowedOn(entry.fact, t))),
+  }));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -170,6 +229,27 @@ export function ruleFires(rule: AgencyAutomationRule, event: AutomationEvent): b
   return conditions.every((c) => conditionHolds(c as AgencyAutomationCondition, call));
 }
 
+/**
+ * Whether any of `rules` could fire on a call event with this outcome: an enabled rule for campaign
+ * calls whose trigger names `code` (`call.dispositioned`) or `outcome` (`call.unanswered`). The
+ * trigger tests of {@link ruleFires} only, its conditions left out, so it never says no where
+ * `ruleFires` would say yes: a save site that gets false skips the hook altogether (no flag read, no
+ * transaction, no savepoint), on the dialer's hottest paths. Anything not a list of rules is none.
+ */
+export function rulesMayFire(rules: unknown, event: { code?: string | null; outcome?: string | null }): boolean {
+  if (!Array.isArray(rules)) return false;
+  const code = event.code ?? null;
+  const outcome = event.outcome ?? null;
+  return rules.some((rule: unknown) => {
+    if (!isRecord(rule) || rule['enabled'] !== true || !isRecord(rule['trigger'])) return false;
+    if (!Array.isArray(rule['call_types']) || !rule['call_types'].includes('campaign')) return false;
+    const trigger = rule['trigger'];
+    if (trigger['kind'] === 'call.dispositioned') return code !== null && Array.isArray(trigger['codes']) && trigger['codes'].includes(code);
+    if (trigger['kind'] === 'call.unanswered') return outcome !== null && Array.isArray(trigger['outcomes']) && trigger['outcomes'].includes(outcome);
+    return false;
+  });
+}
+
 /** The value of `fact` for `event` as text, or null when the event has none (MV27). */
 export function factValue(fact: AgencyAutomationFact, event: AutomationEvent): string | null {
   if (!('call' in event)) {
@@ -186,8 +266,18 @@ export function factValue(fact: AgencyAutomationFact, event: AutomationEvent): s
     case 'attempt_number': return String(call.attempt_number);
     case 'agent_name': return call.agent_name;
     case 'customer_number': return call.customer_number;
+    case 'disposition_label': return trimmedOrNull(call.disposition_label);
+    case 'notes': return trimmedOrNull(call.notes);
+    case 'callback_at': return call.callback_at ? formatDayMonthTime(call.callback_at, call.timezone ?? 'UTC') : null;
+    case 'ended_at': return call.ended_at ? formatDayMonthTime(call.ended_at, call.timezone ?? 'UTC') : null;
+    case 'promise_date': return typeof call.promise_date === 'string' ? formatDayMonth(call.promise_date) : null;
+    case 'promise_amount': return typeof call.promise_amount === 'string' ? formatPromisedAmount(call.promise_amount) : null;
     default: return null;
   }
+}
+
+function trimmedOrNull(value: string | null | undefined): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
 /**
@@ -217,11 +307,29 @@ export type AutomationRenderResult =
   | { ok: true; action: RenderedAutomationAction }
   | { ok: false; reason: AutomationRenderRefusal; detail: string };
 
-/** Each variable's value, or the name of the first one that has none. */
+/** Zero-width characters: invisible, so a cell holding only them is blank (MV83). */
+const ZERO_WIDTH = /[\u200B\u200C\u200D\u2060\uFEFF]/g;
+/**
+ * Placeholders a spreadsheet, a database export or a script leaves in a cell for "no value" (MV83):
+ * never sent as the value ("Dear null"). Plain `N/A` is not one of them: it is a real answer in some
+ * columns ("Pending documents: N/A"), and stays text.
+ */
+const PLACEHOLDERS: ReadonlySet<string> = new Set(['null', 'undefined', 'nan', '#n/a']);
+
+/**
+ * Whether a roster value or a fact is worth sending (MV27, MV83): not blank once zero-width
+ * characters and white space are stripped, and not a placeholder ({@link PLACEHOLDERS}, any case).
+ */
+export function isMeaningfulValue(value: string): boolean {
+  const visible = value.replace(ZERO_WIDTH, '').trim();
+  return visible !== '' && !PLACEHOLDERS.has(visible.toLowerCase());
+}
+
+/** Each variable's value, or the name of the first one that has none (or one too long to send, MV67). */
 function renderVariables(
   map: unknown,
   event: AutomationEvent,
-): { ok: true; values: Record<string, string> } | { ok: false; variable: string } | null {
+): { ok: true; values: Record<string, string> } | { ok: false; variable: string; tooLong?: true } | null {
   if (!isRecord(map)) return null;
   const values: Record<string, string> = {};
   for (const [name, source] of Object.entries(map as AgencyAutomationVariableMap)) {
@@ -238,7 +346,10 @@ function renderVariables(
     } else {
       return null;
     }
-    if (value === null || value === '') return { ok: false, variable: name };
+    // MV27, MV83: never blank, and never a placeholder a spreadsheet or an export left in a cell.
+    // A literal is the operator's own text and is taken as typed.
+    if (value === null || (source.source === 'literal' ? value.trim() === '' : !isMeaningfulValue(value))) return { ok: false, variable: name };
+    if (value.length > AGENCY_AUTOMATION_LIMITS.variable_value_chars) return { ok: false, variable: name, tooLong: true };
     values[name] = value;
   }
   return { ok: true, values };
@@ -257,7 +368,13 @@ export function renderRuleAction(rule: AgencyAutomationRule, event: AutomationEv
   const rendered = renderVariables(action.variables, event);
   if (rendered === null) return { ok: false, reason: 'rule_invalid', detail: 'the variable map is malformed' };
   if (!rendered.ok) {
-    return { ok: false, reason: 'variable_unavailable', detail: `variable '${rendered.variable}' has no value for this ${'call' in event ? 'call' : 'campaign'}` };
+    return {
+      ok: false,
+      reason: 'variable_unavailable',
+      detail: rendered.tooLong
+        ? `variable '${rendered.variable}' is longer than ${AGENCY_AUTOMATION_LIMITS.variable_value_chars} characters`
+        : `variable '${rendered.variable}' has no value for this ${'call' in event ? 'call' : 'campaign'}`,
+    };
   }
   if (action.kind === 'whatsapp_template') {
     if (!('call' in event)) return { ok: false, reason: 'rule_invalid', detail: 'a WhatsApp message needs a call to send to' };

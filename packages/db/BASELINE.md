@@ -2144,6 +2144,58 @@ de-dup keys, every CHECK, the indexes, the cascade, down then up), the server's
 `test/integration/agency/action-runs.test.ts` (the enqueue, the claim under two claimers, the lease and
 the fence, the worker end to end) and the down → up inventory suite.
 
+### 0081 — `migrations/0081_agency_action_runs_attempt_index.sql`
+
+One call's automation runs (`docs/integrations.md` §7, MV61), for the attempt's Call page.
+**`idx_agency_action_runs_attempt_created`** `(attempt_id, created_at DESC, id DESC) WHERE attempt_id IS NOT
+NULL`: the run log's read with `attempt_id` walks one call's runs (at most the campaign's 20 rules) in the
+log's own order, where 0080's `uq_agency_action_runs_attempt` leads with `rule_id` and
+`idx_agency_action_runs_campaign` would walk the campaign's every run. A plain `CREATE INDEX IF NOT EXISTS`
+under `SET LOCAL lock_timeout = '10s'` (a deployment may build it `CONCURRENTLY` first; an invalid index
+under the name fails the Up). **Down** drops it. **Tests**:
+`test/integration/db/action-runs-attempt-index-migration.test.ts` (the definition, the invalid-index
+refusal, down then up), the plan in the server's `test/integration/api/automation-runs-routes.test.ts` and
+the down → up inventory suite.
+
+### 0082 — `migrations/0082_action_run_safety_indexes.sql`
+
+The two reads of the automation runs' safety checks (`docs/integrations.md` §8, MV53, MV54).
+**`idx_agency_action_runs_contact_cap`** `(tenant_id, account_id, (payload->>'to'), (payload->>'templateName'))
+WHERE action_kind = 'whatsapp_template'`: the per-contact cap, one template to one number per linked
+account in the window, counted before a WhatsApp run is written and again just before its send (the
+number and the template are only in the rendered payload). **`idx_agency_action_runs_pace`**
+`(tenant_id, account_id, sent_at) WHERE sent_at IS NOT NULL`: the worker's sends per account in the last
+minute and the oldest of them. Both `IF NOT EXISTS` under `SET LOCAL lock_timeout = '10s'` (a new, small
+table). **Down** drops both. **Tests**: `test/integration/db/action-run-safety-indexes-migration.test.ts`
+(both definitions, the plans that read them, the lock timeout, down then up), the server's
+`test/integration/agency/action-run-safety.test.ts` and the down → up inventory suite.
+
+### 0083 — `migrations/0083_action_run_sends.sql`
+
+What a run's send and its status checks keep (`docs/integrations.md` §8, MV69–MV74), on
+`agency_action_runs`: the last try's answer (`request_id`, `error_code` the transport's code beside
+`reason`, `retryable`), the key the last send went under (`key_ref`, `<link id>:<key version>`) and
+whether its outcome is still unclear (`send_unclear BOOLEAN NOT NULL DEFAULT false`, MV81), MagickVoice's word for the message (`external_status`, CHECKed to v1's five:
+`queued`, `sent`, `delivered`, `read`, `failed`), `delivered_at`, `read_at`, and the status check's
+schedule (`next_check_at`, NULL when not followed; `checks SMALLINT NOT NULL DEFAULT 0`, 0–1000, the
+check's fence). `ck_agency_action_runs_next_check`: only a `sent` or `delivered` run with an
+`external_id` is followed. The three CHECKs are added `NOT VALID` (0084 validates them).
+**`idx_agency_action_runs_check_due`** `(tenant_id, account_id, next_check_at, id) WHERE
+next_check_at IS NOT NULL AND status IN ('sent', 'delivered')`: the check's claim, a loose index scan
+of the accounts with followed runs and each account's oldest due runs (MV82). Catalogue-only column
+adds under `SET LOCAL lock_timeout = '10s'`; the index is on columns 0083 adds, so it cannot be built
+beforehand, and is empty when built.
+**Down** drops the index and the columns. **Tests**: `test/integration/db/action-run-sends-migration.test.ts`
+(the columns, every CHECK both ways, the index and the due read's plan, the lock timeout, down then
+up), the server's `test/integration/agency/action-run-sends.test.ts` and the down → up inventory suite.
+
+### 0084 — `migrations/0084_action_run_sends_validate.sql`
+
+Validates 0083's three CHECKs (`ck_agency_action_runs_external_status`, `_checks`, `_next_check`)
+under SHARE UPDATE EXCLUSIVE, as 0076 validates 0075's. **Down** is a no-op (`SELECT 1`): 0083's Down
+drops them. **Tests**: `test/integration/db/action-run-sends-migration.test.ts` (each CHECK added NOT
+VALID by 0083, validated by 0084) and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

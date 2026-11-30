@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { getAgencyCampaignStats } from '../api/agencyCampaigns';
 import { getInsightsAllocation } from '../api/agencyInsights';
+import { getCampaignAutomationRuns } from '../api/automationRuns';
 import { useTenant } from '../contexts/TenantContext';
 
 /** A badge count this recent is shown as it is, not read again (list → call → back → next call). */
@@ -8,12 +9,14 @@ export const TAB_BADGE_FRESH_MS = 30_000;
 
 /**
  * The campaign bar's two badge counts, shared by every campaign screen of the tab: Agents on shift
- * (from the campaign's stats) and Callbacks overdue (from the insights allocation). One store
+ * (from the campaign's stats) and Callbacks overdue (from the insights allocation). Beside them,
+ * whether the campaign has any automation run (`automationRuns`: 1 or 0, from a one-row read of
+ * the run log), which shows the Automations tab with the automations flag off (MV62). One store
  * keyed by tenant, account and campaign, so a standalone screen reuses an answer under
  * {@link TAB_BADGE_FRESH_MS} old (the detail page's poll publishes into it with
  * {@link publishCampaignTabBadge}) and two screens reading at once share one request.
  */
-export type CampaignTabBadgeKind = 'onShift' | 'overdue';
+export type CampaignTabBadgeKind = 'onShift' | 'overdue' | 'automationRuns';
 
 interface Entry {
   value: number | null;
@@ -55,6 +58,7 @@ async function fetchBadge(kind: CampaignTabBadgeKind, tenantId: string, accountI
   // `agents_live` is the server's on-shift count, the floor's rows that are not offline: the rule
   // `agentsOnShift` applies to the same payload, so no roster is walked here. Absent: not known.
   if (kind === 'onShift') return (await getAgencyCampaignStats(campaignId, tenantId, accountId)).agents_live ?? null;
+  if (kind === 'automationRuns') return (await getCampaignAutomationRuns(campaignId, { limit: 1 }, tenantId, accountId)).rows.length;
   return (await getInsightsAllocation(campaignId, tenantId, accountId)).totals.callbacks_overdue ?? null;
 }
 

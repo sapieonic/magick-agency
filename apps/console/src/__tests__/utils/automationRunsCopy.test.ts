@@ -1,0 +1,108 @@
+import { describe, it, expect } from 'vitest';
+import {
+  AGENCY_ACTION_RUN_REASONS,
+  AGENCY_ACTION_RUN_DETAIL_REASONS,
+} from '@magick-agency/contracts/api/agency/automation-runs';
+import { AGENCY_AUTOMATION_TRIGGER_KINDS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
+import {
+  AUTOMATION_RUN_REASON_WORDS,
+  AUTOMATION_RUN_UNKNOWN_FINAL,
+  AUTOMATION_RUN_UNKNOWN_RETRYING,
+  AUTOMATION_TRIGGER_LABELS,
+  automationRunDetailLine,
+  automationRunReasonLine,
+  formatRunWhen,
+} from '../../utils/integrations/automationRunsCopy';
+import { automationRuleWords } from '../../utils/integrations/automationRuleWords';
+
+/**
+ * A run's reason line (`docs/integrations.md` MV62): always the page's own words for the reason,
+ * never the server's `detail`; every reason the server can write has words; an unknown one reads as
+ * the generic line; the server's line is only the muted Details line.
+ */
+
+const base = { tries: 0, next_attempt_at: '2026-11-20T11:15:00.000Z' };
+
+describe('the reason words', () => {
+  it('every reason in the contract has a sentence, and nothing else does', () => {
+    for (const reason of AGENCY_ACTION_RUN_REASONS) {
+      expect(AUTOMATION_RUN_REASON_WORDS[reason], reason).toMatch(/^[A-Z].*\.$/);
+    }
+    expect(Object.keys(AUTOMATION_RUN_REASON_WORDS).sort()).toEqual([...AGENCY_ACTION_RUN_REASONS].sort());
+  });
+
+  it('a failed or skipped run says why in the page words, whatever detail the server sent', () => {
+    expect(automationRunReasonLine({ ...base, status: 'skipped', reason: 'variable_unavailable' }))
+      .toBe('A value the message needs was missing for this customer.');
+    expect(automationRunReasonLine({ ...base, status: 'failed', reason: 'unexpected_error' }))
+      .toBe('Something went wrong while sending.');
+    expect(automationRunReasonLine({ ...base, status: 'cancelled', reason: 'automations_disabled' }))
+      .toBe('Automations were switched off before it was sent.');
+  });
+
+  it('a run waiting after a try says when it is tried next', () => {
+    expect(automationRunReasonLine({ ...base, tries: 2, status: 'pending', reason: 'internal_error' }))
+      .toBe(`Something went wrong on our side. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+  });
+
+  it('a run deferred before its first try says when it is tried (the calling hours, the pace)', () => {
+    expect(automationRunReasonLine({ ...base, tries: 0, status: 'pending', reason: 'outside_calling_hours' }))
+      .toBe(`Waiting for the customer's calling hours to open. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+    expect(automationRunReasonLine({ ...base, tries: 0, status: 'pending', reason: 'pace_limited' }))
+      .toBe(`Waiting to keep this account's steady sending pace. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+    expect(formatRunWhen(base.next_attempt_at)).toMatch(/^\d{1,2} Nov, \d{1,2}:\d{2} (AM|PM)$/);
+  });
+
+  it('a waiting run with no time to say, or a send under way for the first time, says only that it will be tried', () => {
+    expect(automationRunReasonLine({ tries: 0, next_attempt_at: '', status: 'pending', reason: 'outside_calling_hours' }))
+      .toBe("Waiting for the customer's calling hours to open. It will be tried again.");
+    expect(automationRunReasonLine({ ...base, tries: 0, status: 'sending', reason: 'rate_limited' }))
+      .toBe('MagickVoice asked us to slow down. It will be tried again.');
+    expect(automationRunReasonLine({ ...base, tries: 1, status: 'sending', reason: 'rate_limited' }))
+      .toBe(`MagickVoice asked us to slow down. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+  });
+
+  it('a reason this build does not know reads as the generic line', () => {
+    expect(automationRunReasonLine({ ...base, status: 'sending', reason: 'quiet_hours_new' })).toBe(AUTOMATION_RUN_UNKNOWN_RETRYING);
+    expect(automationRunReasonLine({ ...base, status: 'pending', reason: 'quiet_hours_new' }))
+      .toBe(`Something went wrong. It will be tried again at ${formatRunWhen(base.next_attempt_at)}.`);
+    expect(automationRunReasonLine({ ...base, status: 'failed', reason: 'quiet_hours_new' })).toBe(AUTOMATION_RUN_UNKNOWN_FINAL);
+    expect(automationRunReasonLine({ ...base, status: 'skipped', reason: 'toString' })).toBe(AUTOMATION_RUN_UNKNOWN_FINAL);
+  });
+
+  it('no line for a run that went, or one with no reason', () => {
+    expect(automationRunReasonLine({ ...base, status: 'sent', reason: 'rate_limited' })).toBeNull();
+    // A sent run whose delivery checks stopped at the ceiling says so (MV73).
+    expect(automationRunReasonLine({ ...base, status: 'sent', reason: 'delivery_status_unchecked' })).toBe('Sent. Delivery was not checked after 48 hours.');
+    expect(automationRunReasonLine({ ...base, status: 'failed', reason: null })).toBeNull();
+  });
+});
+
+describe('the details line', () => {
+  it("is the server's line, marked as details, and only when sent", () => {
+    expect(automationRunDetailLine({ detail: "variable '1' has no value for this call" })).toBe("Details: variable '1' has no value for this call");
+    expect(automationRunDetailLine({ detail: null })).toBeNull();
+    expect(automationRunDetailLine({ detail: '  ' })).toBeNull();
+  });
+
+  it('the reasons that may carry a line are reasons with words', () => {
+    for (const reason of AGENCY_ACTION_RUN_DETAIL_REASONS) expect(AUTOMATION_RUN_REASON_WORDS[reason]).toBeTruthy();
+  });
+});
+
+/** One word set for what made a rule fire: the run log's Rule column and a kept rule's words. */
+describe('AUTOMATION_TRIGGER_LABELS', () => {
+  it('has words for every trigger kind', () => {
+    for (const kind of AGENCY_AUTOMATION_TRIGGER_KINDS) expect(AUTOMATION_TRIGGER_LABELS[kind]?.trim()).toBeTruthy();
+  });
+
+  it('is what a kept campaign-trigger rule says too', () => {
+    for (const kind of ['campaign.paused', 'campaign.stopped', 'campaign.completed'] as const) {
+      const rule: AgencyAutomationRule = {
+        id: 'kept', enabled: true, call_types: ['campaign'], trigger: { kind },
+        action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+      };
+      expect(automationRuleWords(rule, []).what.startsWith(`${AUTOMATION_TRIGGER_LABELS[kind]}:`)).toBe(true);
+    }
+  });
+});

@@ -16,6 +16,7 @@ export * from './call-log';
 export * from './call-export-fields';
 export * from './call-settings';
 export * from './integrations';
+export * from './automation-runs';
 export * from './agency-stats';
 export * from './agency-activity';
 export * from './agency-campaign-series';

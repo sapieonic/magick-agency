@@ -39,7 +39,7 @@ describe('defaultAutomationWorkerDeps', () => {
 
   it('resolves the key from the live link, or says why there is none, as openKey answers (MV41)', async () => {
     const answers = [
-      { kind: 'key', apiKey: 'mvk_live_' + 'a'.repeat(40) },
+      { kind: 'key', apiKey: 'mvk_live_' + 'a'.repeat(40), keyRef: 'link_1:1' },
       { kind: 'not_linked' },
       { kind: 'link_failed' },
       { kind: 'key_unreadable' },
@@ -54,5 +54,9 @@ describe('defaultAutomationWorkerDeps', () => {
 
   it('sends through the configured transport (the fake, here)', () => {
     expect(defaultAutomationWorkerDeps().transport).toBeInstanceOf(FakeIntegrationTransport);
+  });
+
+  it('wires the safety checks before each send (MV49), building them reads nothing', () => {
+    expect(defaultAutomationWorkerDeps().safety.beforeSend).toBeTypeOf('function');
   });
 });

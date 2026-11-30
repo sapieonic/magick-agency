@@ -12,7 +12,7 @@
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INTEGRATIONS_API_PREFIX } from './sim/integrations.js';
+import { INTEGRATIONS_API_PREFIX } from './sim/integrations-wire.js';
 
 export const E2E_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 /**

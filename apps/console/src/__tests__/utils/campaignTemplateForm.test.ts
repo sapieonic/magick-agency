@@ -74,7 +74,7 @@ describe('the form round trip', () => {
       inbound: { inbound_sticky_enabled: false },
       // Several numbers, in their order, on a carrier account of the tenant's own.
       numbers: { caller_ids: ['+912200000003', '+912200000001', '+912200000002'], telephony_provider: 'plivo', telephony_credential_id: 'cred-9' },
-      // No editor yet (MV34): carried through the form as they are.
+      // A rule the editor does not edit (a run_automation, MV75, CT25) is carried through the form as it is.
       automations: {
         automation_rules: [{
           id: 'thanks', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
@@ -115,6 +115,24 @@ describe('the form round trip', () => {
     expect(Object.keys(templateFormErrors(broken, ['wrapup']))).toEqual([]);
     const found = templateFormErrors(broken, ['hours', 'numbers']);
     expect(Object.keys(found).map(sectionOfPath)).toEqual(expect.arrayContaining(['hours', 'numbers']));
+  });
+
+  it('holds the automations in the config, takes them whole, and checks them only where their editor is shown (CT24, CT26)', () => {
+    const rule = {
+      id: 'thanks', enabled: true, call_types: ['campaign' as const], trigger: { kind: 'call.dispositioned' as const, codes: ['voicemail'] },
+      action: { kind: 'whatsapp_template' as const, connection_id: '', template_name: 't', language: 'en', variables: {} },
+    };
+    const form = formOfConfig(filledConfig('account', { automations: { automation_rules: [rule] } }, null));
+    expect(form.config.automationRules).toEqual([rule]);
+    expect(sectionsOfForm(form, 'account', ['automations'])).toEqual({ automations: { automation_rules: [rule] } });
+    const other = formOfConfig(filledConfig('account', {}, null));
+    expect(withSectionFrom(other, form, 'automations').config.automationRules).toEqual([rule]);
+    expect(withSectionFrom(other, form, 'outcomes').config.automationRules).toEqual([]);
+    expect(templateFormErrors(form, ['automations'])).toEqual({});
+    expect(templateFormErrors(form, ['outcomes'], { automationRules: true })).toEqual({});
+    expect(templateFormErrors(form, ['automations'], { automationRules: true })).toEqual({
+      'automation_rules[0].action.connection_id': 'Pick the WhatsApp number to send from.',
+    });
   });
 });
 

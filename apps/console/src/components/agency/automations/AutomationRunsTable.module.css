@@ -1,0 +1,30 @@
+/* A campaign's automation run log (docs/integrations.md §7, MV62): the Automations tab and a call's runs. */
+
+.muted {
+  color: var(--text-muted);
+}
+
+.primary {
+  color: var(--text-primary);
+}
+
+.secondary {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.when {
+  white-space: nowrap;
+}
+
+.reason {
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}

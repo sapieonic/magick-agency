@@ -168,6 +168,17 @@ vi.mock('@magick-agency/db', async (importOriginal) => ({
   getPool: () => pool,
 }));
 
+// The automation hook (docs/integrations.md MV43) is a double here; its guard tests run on real
+// Postgres (`test/integration/agency/automation-hooks.test.ts`).
+const { hook } = vi.hoisted(() => ({
+  hook: {
+    // The gate as the hook answers it with the flag on: yes when the campaign has rules.
+    automationGateFor: vi.fn(async (c: { automation_rules?: unknown } | null) => Array.isArray(c?.automation_rules) && c.automation_rules.length > 0),
+    enqueueOutcomeRuns: vi.fn(async () => null),
+  },
+}));
+vi.mock('../../../src/agency/integrations/outcome-hook.js', () => hook);
+
 import { agencyRoutes } from '../../../src/api/routes/agency.routes.js';
 import { normalizeE164 } from '../../../src/agency/dnc-registry.js';
 import type { AgencyDisposition, AgencyDncResponse } from '@magick-agency/contracts/agency';

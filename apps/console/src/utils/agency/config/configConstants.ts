@@ -1,3 +1,4 @@
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
   AGENCY_DEFAULT_DISPOSITION_CATALOG,
   AGENCY_DEFAULT_DISPOSITION_RETRY,
@@ -387,6 +388,13 @@ export interface CampaignConfigState {
    * key maps nothing. Sent whole on every save (a PATCH replaces the stored map).
    */
   outcomeDispositions: AgencyOutcomeDispositions;
+  /**
+   * The campaign's automation rules (`automation_rules`, MV20–MV29), as stored: edited on Purpose
+   * & buttons by the rule editor (MV85–MV94), each WhatsApp message on the outcome it follows, the
+   * rest kept as they are. Sent, whole, only where the editor is shown (`buildConfigPayload`'s
+   * `automationRules`, MV93).
+   */
+  automationRules: AgencyAutomationRule[];
 }
 
 /**

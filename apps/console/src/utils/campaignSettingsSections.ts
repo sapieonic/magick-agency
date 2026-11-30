@@ -149,6 +149,6 @@ export function sectionIdOfHash(hash: string): string {
 export function settingsTabOfChange(change: string): SetupStepId {
   if (change === 'name' || change === 'carrier' || change === 'callerIds') return 'basics';
   if (change === 'customerFacts') return 'contacts';
-  if (change === 'dispositions' || change === 'outcomeDispositions' || change === 'script') return 'purpose';
+  if (change === 'dispositions' || change === 'outcomeDispositions' || change === 'automationRules' || change === 'script') return 'purpose';
   return 'agents';
 }

@@ -37,6 +37,14 @@ describe('the template editor’s tabs', () => {
     ]);
   });
 
+  it('puts an account template’s automations after its outcomes, only with the automations flag on (CT24)', () => {
+    expect(templateTabOf('automations')).toBe('purpose');
+    const on = templateTabs(templateSectionKeys('account', { assignment: false, inbound: false }, true));
+    expect(on[1]!.sections).toEqual(['outcomes', 'automations', 'agent_screen']);
+    // Account-only (MV34): never on an organisation template.
+    expect(templateSectionKeys('organisation', { assignment: true, inbound: true }, true)).not.toContain('automations');
+  });
+
   it('leaves Name & number off an organisation template, which holds no numbers (CT15)', () => {
     const tabs = templateTabs(templateSectionKeys('organisation', { assignment: true, inbound: true }));
     expect(tabs.map((t) => t.step.id)).toEqual(['purpose', 'agents']);

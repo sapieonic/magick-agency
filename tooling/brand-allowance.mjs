@@ -20,7 +20,8 @@
  *      - {@link ALLOWED_CONFIG_PATHS}: the config block's path, `agency.magickvoice`, bare or with
  *        one of its three keys (or `.*`), and nothing after;
  *      - {@link ALLOWED_ROUTE_PATHS}: the link's routes, `integrations/magickvoice` and its
- *        `/verify` and `/rotate`, and nothing after (no `/..`, no other segment);
+ *        `/verify`, `/rotate`, `/connections` and `/templates`, and nothing after (no `/..`, no
+ *        other segment);
  *      - {@link ALLOWED_CONFIG_KEYS}: the block's key in code, `magickvoice:` only where it opens
  *        the block's object (`magickvoice: {`) or its schema (`magickvoice: magickvoiceSchema.default({})`);
  *  (c) the SDK package, `@magickvoice/sdk` (optionally `/testing`);
@@ -36,6 +37,7 @@
 const ALLOWED_CODE_IDENTIFIERS = [
   'AGENCY_MAGICKVOICE_BASE_URL',
   'AGENCY_MAGICKVOICE_TIMEOUT_MS',
+  'AGENCY_MAGICKVOICE_READ_TIMEOUT_MS',
   'AGENCY_MAGICKVOICE_TRANSPORT',
   'AGENCY_MAGICKVOICE_*',
   'MAGICKVOICE_API_ERROR_CODES',
@@ -79,6 +81,9 @@ const ALLOWED_CONFIG_PATHS = [
 const ALLOWED_ROUTE_PATHS = [
   'integrations/magickvoice/verify',
   'integrations/magickvoice/rotate',
+  // The rule editor's live reads of the linked account (MV77).
+  'integrations/magickvoice/connections',
+  'integrations/magickvoice/templates',
   'integrations/magickvoice',
 ];
 
@@ -136,6 +141,7 @@ export const ALLOWED_INTEGRATION_NAME_SAMPLES = [
   'the host api.magickvoice.com/integrations/v1, nothing else',
   'type MagickVoiceErrorCode = string;',
   'POST /proxy/agency/integrations/magickvoice/verify',
+  'GET /proxy/agency/integrations/magickvoice/templates?language=en',
   'magickvoice: magickvoiceSchema.default({}),',
   '    magickvoice: {',
   'const mv = config.agency.magickvoice;',

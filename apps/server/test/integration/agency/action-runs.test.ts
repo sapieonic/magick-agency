@@ -24,7 +24,7 @@ const { agencyIntegrationLinkRepository } = await import('../../../src/db/reposi
 const { CredentialSealer, EnvKeyringWrapper } = await import('../../../src/telephony/credentials/credential-sealer.js');
 const { randomBytes } = await import('node:crypto');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
-type IntegrationSendRequest = import('../../../src/agency/integrations/integration-transport.js').IntegrationSendRequest;
+type IntegrationSendMessageRequest = import('../../../src/agency/integrations/integration-transport.js').IntegrationSendMessageRequest;
 type IntegrationTransport = import('../../../src/agency/integrations/integration-transport.js').IntegrationTransport;
 
 /**
@@ -39,6 +39,9 @@ beforeEach(truncateAll);
 afterAll(closeTestPool);
 
 const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
+
+/** The safety checks passing: their own tests are action-run-safety.test.ts. */
+const CLEAR = { beforeSend: async () => ({ kind: 'clear' as const }) };
 
 const CATALOG = [{ code: 'will_pay', label: 'Will pay', is_success: true }, { code: 'refused', label: 'Refused' }];
 
@@ -108,10 +111,39 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
     expect(run.idempotency_key).toBe(`run_${run.id}`);
   });
 
+  it('the catalogue\'s facts read from the call and written in the house style, in the contact\'s zone (MV64)', async () => {
+    const v = (fact: string) => ({ source: 'fact' as const, fact: fact as 'notes' });
+    const w = await world([rule({
+      action: {
+        kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en',
+        variables: {
+          '1': v('disposition_label'), '2': v('notes'), '3': v('callback_at'), '4': v('promise_date'),
+          '5': v('promise_amount'), '6': v('ended_at'), 'header.name': { source: 'contact_field', field: 'name' },
+        },
+      },
+    })], {
+      notes: '  After salary  ', callback_at: '2026-11-20T09:30:00Z', promise_date: '2026-11-25', promise_amount: '125000.00',
+      ended_at: '2026-11-19T12:05:00Z',
+    });
+    await q(`UPDATE agency_contacts SET timezone = 'Asia/Kolkata'`);
+    expect(await enqueueRunsForAttempt(w.attemptId)).toMatchObject({ pending: 1 });
+    expect((await runs())[0]!.payload.variables).toEqual({
+      '1': 'Will pay', '2': 'After salary', '3': '20 Nov, 3:00 PM', '4': '25 Nov', '5': '1,25,000', '6': '19 Nov, 5:35 PM', 'header.name': 'Ravi',
+    });
+  });
+
+  it('a catalogue fact the call does not carry skips the run, never sent blank (MV27, MV64)', async () => {
+    const w = await world([rule({
+      action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: { '1': { source: 'fact', fact: 'promise_amount' } } },
+    })]);
+    expect(await enqueueRunsForAttempt(w.attemptId)).toEqual({ pending: 0, skipped: 1, duplicates: 0 });
+    expect((await runs())[0]).toMatchObject({ status: 'skipped', reason: 'variable_unavailable', payload: {} });
+  });
+
   it('a rule whose conditions fail writes nothing; a firing rule that cannot be rendered is written skipped', async () => {
     const w = await world([
       rule({ id: 'long_calls', conditions: [{ fact: 'talk_seconds', op: 'gte', value: 120 }] }),
-      rule({ id: 'city', action: { kind: 'run_automation', automation_id: 'a', variables: { city: { source: 'contact_field', field: 'city' } } } }),
+      rule({ id: 'city', action: { ...rule().action, variables: { city: { source: 'contact_field', field: 'city' } } } as AgencyAutomationRule['action'] }),
       rule({ id: 'second_try', conditions: [{ fact: 'attempt_number', op: 'eq', value: 2 }, { fact: 'contact_field', field: 'name', op: 'exists' }] }),
     ]);
     expect(await enqueueRunsForAttempt(w.attemptId)).toEqual({ pending: 1, skipped: 1, duplicates: 0 });
@@ -125,14 +157,14 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
   });
 
   it('fires on the automatic no_disposition close (decision 5) and on an unanswered call', async () => {
-    const lapsed = await world([rule({ trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] }, action: { kind: 'run_automation', automation_id: 'a', variables: {} } })],
+    const lapsed = await world([rule({ trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] } })],
       { disposition_code: 'no_disposition' });
     expect((await enqueueRunsForAttempt(lapsed.attemptId)).pending).toBe(1);
     await truncateAll();
-    const busy = await world([rule({ trigger: { kind: 'call.unanswered', outcomes: ['busy'] }, action: { kind: 'run_automation', automation_id: 'a', variables: { o: { source: 'fact', fact: 'outcome' } } } })],
+    const busy = await world([rule({ trigger: { kind: 'call.unanswered', outcomes: ['busy'] }, action: { ...rule().action, variables: { o: { source: 'fact', fact: 'outcome' } } } as AgencyAutomationRule['action'] })],
       { outcome: 'busy', disposition_code: null, talk_seconds: null, reserved_agent_id: null });
     expect((await enqueueRunsForAttempt(busy.attemptId)).pending).toBe(1);
-    expect((await runs())[0]).toMatchObject({ trigger: 'call.unanswered', payload: { eventName: 'call.unanswered', variables: { o: 'busy' } } });
+    expect((await runs())[0]).toMatchObject({ trigger: 'call.unanswered', payload: { kind: 'whatsapp_template', variables: { o: 'busy' } } });
   });
 
   it('a call still live, a rule switched off, an unknown attempt: nothing', async () => {
@@ -146,7 +178,7 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
   });
 
   it('the de-dup key holds under concurrent enqueues of one call: one run per rule', async () => {
-    const w = await world([rule(), rule({ id: 'two', action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
+    const w = await world([rule(), rule({ id: 'two', action: { ...rule().action, template_name: 'second' } as AgencyAutomationRule['action'] })]);
     const all = await Promise.all(Array.from({ length: 8 }, () => enqueueRunsForAttempt(w.attemptId)));
     expect(all.reduce((n, s) => n + s.pending, 0)).toBe(2);
     expect(all.reduce((n, s) => n + s.duplicates, 0)).toBe(14);
@@ -177,11 +209,12 @@ describe('enqueueRunsForTransition (MV30, MV31)', () => {
     const w = await world([stopped, rule({ id: 'paused', trigger: { kind: 'campaign.paused' }, action: stopped.action })]);
     const at = new Date('2026-11-28T10:00:00Z');
     const all = await Promise.all(Array.from({ length: 6 }, () => enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: at })));
-    expect(all.reduce((n, s) => n + s.pending, 0)).toBe(1);
+    // MV75 (amended): a run_automation run is written skipped at the enqueue, never pending.
+    expect(all.reduce((n, s) => n + s.skipped, 0)).toBe(1);
     expect(all.reduce((n, s) => n + s.duplicates, 0)).toBe(5);
     expect((await runs())[0]).toMatchObject({
       rule_id: 'stopped', trigger: 'campaign.stopped', attempt_id: null, transition_at: at,
-      payload: { kind: 'run_automation', automationId: 'auto_9', eventName: 'campaign.stopped', variables: { c: 'Diwali dues', t: 'stopped' } },
+      status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet', payload: {},
     });
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: new Date('2026-11-28T11:00:00Z') });
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'completed', transitionAt: at });
@@ -197,7 +230,7 @@ describe('the transition instant, to the millisecond (MV31)', () => {
     expect(rows[0].text).toContain('.123456');
     const first = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].text as string });
     const again = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].paused_at as Date });
-    expect([first.pending, again.duplicates]).toEqual([1, 1]);
+    expect([first.skipped, again.duplicates]).toEqual([1, 1]);
     const { rows: stored } = await q(`SELECT transition_at::text AS t FROM agency_action_runs`);
     expect(stored.map((r) => r.t)).toEqual(['2026-11-28 10:00:00.123+00']);
   });
@@ -264,8 +297,9 @@ describe('the claim (MV36)', () => {
     const [id] = await pendingRuns(1);
     const [claimed] = await actionRunRepository.claimDue(1, 60_000);
     await q(`UPDATE agency_action_runs SET claimed_at = now() - interval '50 seconds' WHERE id = $1`, [id]);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1)).toBe(false);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries)).toBe(true);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1, 'link_1:1')).toBe(false);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries, 'link_1:1')).toBe(true);
+    expect(await actionRunRepository.findById(id!)).toMatchObject({ key_ref: 'link_1:1', send_unclear: true });
     // Renewed: no longer past a 60 s lease.
     await q(`UPDATE agency_action_runs SET claimed_at = claimed_at - interval '30 seconds' WHERE id = $1`, [id]);
     expect(await actionRunRepository.claimDue(1, 60_000)).toEqual([]);
@@ -278,8 +312,11 @@ describe('the claim (MV36)', () => {
     const client = await getTestPool().connect();
     try {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`SET ${s} = off`);
-      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000]);
+      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, null]);
       expect(rows).toHaveLength(3);
+      // With the pace's anti-join too (MV54): still never more than the batch.
+      const { rows: paced } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, 20]);
+      expect(paced).toHaveLength(3);
     } finally {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`RESET ${s}`);
       client.release();
@@ -289,16 +326,25 @@ describe('the claim (MV36)', () => {
 
 describe('the worker end to end (MV36–MV41)', () => {
   function transport(answers: Array<() => Promise<{ externalId: string }>>) {
-    const sent: Array<{ apiKey: string; request: IntegrationSendRequest }> = [];
-    const t: IntegrationTransport = {
-      me: vi.fn(),
-      send: vi.fn(async (apiKey: string, request: IntegrationSendRequest) => {
+    const sent: Array<{ apiKey: string; request: IntegrationSendMessageRequest }> = [];
+    const fake = new FakeIntegrationTransport();
+    const t: IntegrationTransport = Object.assign(Object.create(fake) as InstanceType<typeof FakeIntegrationTransport>, {
+      sendMessage: vi.fn(async (apiKey: string, request: IntegrationSendMessageRequest) => {
         sent.push({ apiKey, request });
         const next = answers.shift();
         if (!next) throw new Error('no more answers');
-        return next();
+        const { externalId } = await next();
+        const at = new Date().toISOString();
+        return {
+          data: {
+            id: externalId, connection_id: request.connectionId, channel: 'whatsapp', to: request.to, type: 'template',
+            template: { name: request.template.name, language: request.template.language }, status: 'queued', failure: null,
+            created_at: at, updated_at: at, sent_at: null, delivered_at: null, read_at: null, failed_at: null,
+          },
+          requestId: `req_${externalId}`, replayed: false,
+        };
       }),
-    };
+    });
     return { t, sent };
   }
   const fail = (status: number | null, code: 'internal_error' | 'validation_failed' | 'rate_limited' | 'connection_error', retryAfterSeconds?: number) => async () => {
@@ -314,7 +360,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([fail(503, 'internal_error'), ok('msg_42')]);
-    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key' }), isEnabled: async () => true, random: () => 0.5 });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, random: () => 0.5 });
 
     const before = Date.now();
     expect(await worker.tick()).toMatchObject({ claimed: 1, retried: 1 });
@@ -331,13 +377,15 @@ describe('the worker end to end (MV36–MV41)', () => {
     expect(await actionRunRepository.findById(run.id)).toMatchObject({ status: 'sent', external_id: 'msg_42', tries: 2, reason: null });
     expect(sent.map((s) => s.request.idempotencyKey)).toEqual([`run_${run.id}`, `run_${run.id}`]);
     expect(sent[0]!.apiKey).toBe('mv_key');
-    expect(sent[0]!.request.action).toMatchObject({ kind: 'whatsapp_template', to: '+919800000001' });
+    expect(sent[0]!.request).toMatchObject({ connectionId: 'conn_1', to: '+919800000001', template: { name: 'payment_thanks', variables: { '1': 'Ravi', '2': 'Asha Rao' } } });
+    // The answer's request id is kept, and the failure's code cleared once a try is accepted (MV69).
+    expect(await actionRunRepository.findById(run.id)).toMatchObject({ request_id: 'req_msg_42', error_code: null, retryable: null });
   });
 
   it('a 4xx is final at once; a run never sent past its last try', async () => {
     const w = await world([rule()]);
     await enqueueRunsForAttempt(w.attemptId);
-    const worker = new ActionRunWorker({ transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: transport([fail(422, 'validation_failed')]).t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async () => true });
     expect(await worker.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', tries: 1, reason: 'validation_failed' });
   });
@@ -347,7 +395,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     await enqueueRunsForAttempt(w.attemptId);
     const answers = Array.from({ length: ACTION_RUN_MAX_TRIES }, () => fail(null, 'connection_error'));
     const { t, sent } = transport(answers);
-    const worker = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async () => true });
+    const worker = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async () => true });
     for (let i = 1; i <= ACTION_RUN_MAX_TRIES; i++) {
       const [run] = await runs();
       await dueAgain(run.id);
@@ -362,14 +410,17 @@ describe('the worker end to end (MV36–MV41)', () => {
     const w = await world([rule(), rule({ id: 'two', action: { kind: 'run_automation', automation_id: 'a', variables: {} } })]);
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([]);
-    const off = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k' }), isEnabled: async (tenant) => tenant !== w.tenantId });
-    expect(await off.tick()).toMatchObject({ cancelled: 2 });
-    expect((await runs()).map((r) => [r.status, r.reason])).toEqual([['cancelled', 'automations_disabled'], ['cancelled', 'automations_disabled']]);
+    const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async (tenant) => tenant !== w.tenantId });
+    // The run_automation run was written skipped at the enqueue (MV75); the WhatsApp one is cancelled by the gate.
+    expect(await off.tick()).toMatchObject({ claimed: 1, cancelled: 1, skipped: 0 });
+    expect((await runs()).map((r) => [r.rule_id, r.status, r.reason])).toEqual([
+      ['thanks', 'cancelled', 'automations_disabled'], ['two', 'skipped', 'automations_not_available'],
+    ]);
 
     await truncateAll();
     const v = await world([rule()]);
     await enqueueRunsForAttempt(v.attemptId);
-    const unlinked = new ActionRunWorker({ transport: t, resolveApiKey: async () => ({ kind: 'not_linked' }), isEnabled: async () => true });
+    const unlinked = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'not_linked' }), isEnabled: async () => true });
     expect(await unlinked.tick()).toMatchObject({ failed: 1 });
     expect((await runs())[0]).toMatchObject({ status: 'failed', reason: 'integration_not_linked' });
     expect(sent).toEqual([]);
@@ -391,7 +442,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     expect(await service.verify(actor)).toMatchObject({ ok: true, value: { status: 'failed', last_error_code: 'insufficient_credits' } });
 
     const worker = new ActionRunWorker({
-      transport: fake,
+      safety: CLEAR, transport: fake,
       resolveApiKey: (tenantId, accountId) => service.openKey({ tenantId, accountId }),
       isEnabled: async () => true,
       random: () => 0.5,
@@ -400,7 +451,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     let [run] = await runs();
     expect(run).toMatchObject({ status: 'pending', tries: 1, reason: 'integration_link_failed' });
     expect(run.detail).toContain('Settings › Integrations');
-    expect(fake.calls.filter((c) => c.method === 'send')).toEqual([]);
+    expect(fake.calls.filter((c) => c.method === 'sendMessage')).toEqual([]);
 
     // Fixed on MagickVoice and re-checked: connected again, and the run sends on its next try.
     expect(await service.verify(actor)).toMatchObject({ ok: true, value: { status: 'connected' } });
@@ -408,7 +459,7 @@ describe('the worker end to end (MV36–MV41)', () => {
     expect(await worker.tick()).toMatchObject({ claimed: 1, sent: 1 });
     [run] = await runs();
     expect(await actionRunRepository.findById(run.id)).toMatchObject({ status: 'sent', tries: 2, reason: null, external_id: 'fake_1' });
-    expect(fake.calls.filter((c) => c.method === 'send')).toEqual([
+    expect(fake.calls.filter((c) => c.method === 'sendMessage')).toEqual([
       expect.objectContaining({ keyPrefix: key.slice(0, 15), request: expect.objectContaining({ idempotencyKey: `run_${run.id}` }) }),
     ]);
   });

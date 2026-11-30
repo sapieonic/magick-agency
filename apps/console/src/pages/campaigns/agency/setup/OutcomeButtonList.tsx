@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import type { AgencyDispositionEntry } from '../../../../types/agency-campaign';
 import type { CatalogEdit } from '../../../../utils/agencyCampaignConfigForm';
@@ -8,6 +8,18 @@ import { StationTileIcon } from '../../../../components/agency/station/stationIc
 import type { ConfigFieldErrors } from '../configFieldErrors';
 import { OutcomeRuleEditor, rowEditorFields } from './OutcomeRuleEditor';
 import styles from './PurposeButtonsStep.module.css';
+
+/** A button row's WhatsApp messages, as the list shows them. */
+export interface AutomationRow {
+  /** The row's rule fields with a message: said on the row while closed, and named by its Edit. */
+  fields: string[];
+  /** What the row's WhatsApp messages send, a line each, under its summary. */
+  summaries: string[];
+  /** How many WhatsApp messages go with the button if it is removed: said beside Remove. */
+  messagesOnRemove: number;
+  /** "Then send WhatsApp" for the open row; null where the row has none. */
+  whatsapp: ReactNode;
+}
 
 /**
  * "Buttons agents will see after each call" (CS3): one row per button in number-key order, each
@@ -24,6 +36,7 @@ export function OutcomeButtonList({
   onExpand,
   focusNameOf,
   onMoreOptions,
+  automationRow,
 }: {
   dispositions: readonly AgencyDispositionEntry[];
   onEdit: (edit: CatalogEdit) => void;
@@ -37,6 +50,8 @@ export function OutcomeButtonList({
   /** The row whose name takes focus as its editor opens (a button just added). */
   focusNameOf: number | null;
   onMoreOptions: (index: number) => void;
+  /** A row's WhatsApp messages (the rule editor, MV85); nothing without it. */
+  automationRow?: (index: number, entry: AgencyDispositionEntry) => AutomationRow;
 }) {
   return (
     <>
@@ -47,6 +62,9 @@ export function OutcomeButtonList({
           const named = name || `Button ${index + 1}`;
           const editorId = `button-editor-${index}`;
           const needsFixing = findingRows.has(index);
+          const automation = automationRow?.(index, entry);
+          const rowRules = automation?.fields ?? [];
+          const summaries = automation?.summaries ?? [];
           return (
             // Keyed by position, as the full editor is: a code follows its label while it is typed.
             <li
@@ -69,6 +87,9 @@ export function OutcomeButtonList({
                     {name || 'No name yet'}
                   </span>
                   <span className={styles.rowSummary} data-testid={`button-summary-${index}`}>{ruleSummary(entry)}</span>
+                  {summaries.map((line, i) => (
+                    <span key={i} className={styles.rowSummary} data-testid={`button-whatsapp-summary-${index}`}>{line}</span>
+                  ))}
                   {needsFixing ? <span className={styles.rowFix} data-testid={`button-fix-${index}`}>Needs fixing</span> : null}
                 </span>
                 <span className={styles.rowActions}>
@@ -100,7 +121,7 @@ export function OutcomeButtonList({
                     aria-controls={open ? editorId : undefined}
                     // Closed, the row's findings are named by no field: Edit carries them, so
                     // "Show me" and "Go to" (`focusFirstFieldError`) land here, the way to the fix.
-                    aria-describedby={open ? undefined : errors.describedBy(...rowEditorFields(index))}
+                    aria-describedby={open ? undefined : errors.describedBy(...rowEditorFields(index), ...rowRules)}
                     aria-label={`${open ? 'Close' : 'Edit'} ${named}`}
                     data-testid={`button-edit-${index}`}
                   >
@@ -123,12 +144,16 @@ export function OutcomeButtonList({
                     onMoreOptions={() => onMoreOptions(index)}
                     errors={errors}
                     focusName={focusNameOf === index}
+                    whatsapp={automation?.whatsapp ?? null}
+                    messagesOnRemove={automation?.messagesOnRemove ?? 0}
                   />
                 </div>
               ) : null}
               {/* The row's findings, open or not, so a refused save is seen without opening it. */}
               <div className={styles.rowErrors}>
                 {rowEditorFields(index).map((field) => <Fragment key={field}>{errors.render(field)}</Fragment>)}
+                {/* The rule editor says its own while open (MV92). */}
+                {open ? null : rowRules.map((field) => <Fragment key={field}>{errors.render(field)}</Fragment>)}
               </div>
             </li>
           );

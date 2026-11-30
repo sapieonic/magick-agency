@@ -52,6 +52,7 @@ const STATUS_ICONS: Record<string, ReactNode> = {
   'untested': <Clock size={10} />,
   'inactive': <Pause size={10} />,
   'revoked': <Ban size={10} />,
+  'skipped': <Ban size={10} />,
 };
 
 const STATUS_TOOLTIPS: Record<string, string> = {

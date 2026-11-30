@@ -29,6 +29,30 @@ import {
   type PurposePresetId,
 } from '../../../../utils/campaignSetup/purposePresets';
 import { useConfigFieldErrors } from '../configFieldErrors';
+import { FieldError } from '../../../../components/common/FieldError';
+import {
+  automationEditorShown,
+  automationRulesListed,
+  useAutomationEditorContext,
+} from '../../../../components/agency/automations/AutomationEditorContext';
+import { OtherAutomationRules, OutcomeWhatsAppRules } from '../../../../components/agency/automations/OutcomeWhatsAppRules';
+import { UnansweredWhatsAppRules } from '../../../../components/agency/automations/UnansweredWhatsAppRules';
+import {
+  firstOfCode,
+  followCatalogEditRuleRows,
+  isRulePath,
+  onlyRuleErrors,
+  refusalForRulesNow,
+  type RuleRows,
+  isEditableRule,
+  messagesAfter,
+  ruleIndexOf,
+  rulesAfterButtonsReplaced,
+  rulesFor,
+  ruleSummary,
+  targetOf,
+} from '../../../../utils/integrations/automationRuleForm';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import { DispositionCatalogEditor } from '../DispositionCatalogEditor';
 import { OutcomeDispositionMap } from '../OutcomeDispositionMap';
 import { AgentButtonsPreview } from './AgentButtonsPreview';
@@ -70,6 +94,14 @@ export interface PurposeButtonsStepProps {
    * else is the same.
    */
   framed?: boolean;
+  /**
+   * The rule editor (MV85): "Then send WhatsApp" on each button and on each unanswered outcome,
+   * and the rules it does not edit, where the page gives the editor's state
+   * (`AutomationEditorContext`) and it is shown. `false` for a page that edits the rules elsewhere
+   * (a campaign template, whose automations are a section of their own, MV34). The rules still
+   * follow the buttons either way (MV90).
+   */
+  automations?: boolean;
 }
 
 /** Above this many buttons the count chip turns to a warning: the station's tiles go small. */
@@ -92,9 +124,9 @@ const PRESET_OPTIONS: ChoiceCardOption<PurposePresetId>[] = PURPOSE_PRESETS.map(
   icon: <span className={styles.presetIcon}>{PRESET_ICONS[preset.id]}</span>,
 }));
 
-/** Only this step's findings: the buttons and the automatic outcomes. */
+/** Only this step's findings: the buttons, the automatic outcomes and the automation rules. */
 function isStepField(field: string): boolean {
-  return field.startsWith('disposition_catalog') || field.startsWith('outcome_dispositions');
+  return field.startsWith('disposition_catalog') || field.startsWith('outcome_dispositions') || field.startsWith('automation_rules');
 }
 
 const ROW_FIELD = /^disposition_catalog\[(\d+)\]/;
@@ -121,7 +153,7 @@ const ROW_FIELD = /^disposition_catalog\[(\d+)\]/;
 export function PurposeButtonsStep({
   config,
   onChange,
-  fieldErrors,
+  fieldErrors: refusal,
   mode,
   onPresetApplied,
   forceAdvancedOpen = false,
@@ -129,9 +161,29 @@ export function PurposeButtonsStep({
   buttonsReplaced = 0,
   sectionSources,
   framed = true,
+  automations = true,
 }: PurposeButtonsStepProps) {
+  const automation = useAutomationEditorContext();
+  /** The editor is on screen: its rules are checked as typed, and the page sends them (MV93). */
+  const editorOn = automations && automationEditorShown(automation);
+  /** The flag is on (linked or not): the rules the editor does not edit are listed (MV86). */
+  const rulesListed = automations && automationRulesListed(automation);
+  const rules: AgencyAutomationRule[] = config.automationRules;
+  /*
+    The server's refusal names rules by index, as they were when it came: a rule edited or removed
+    since loses its refusal, and one moved by a removal keeps it under its new index (MV92). The
+    rules are noted as each refusal arrives (while rendering, so no render pairs it with other rules).
+  */
+  const [refusedRules, setRefusedRules] = useState({ refusal, rules });
+  if (refusedRules.refusal !== refusal) setRefusedRules({ refusal, rules });
+  const fieldErrors = useMemo(
+    () => refusalForRulesNow(refusal, refusedRules.refusal === refusal ? refusedRules.rules : rules, rules),
+    [refusal, refusedRules, rules],
+  );
   const autoCodeRows = useRef<ReadonlySet<number>>(new Set());
   const mappedRows = useRef<MappedRows>({});
+  /** The button row each WhatsApp message follows, by rule id (MV90): a message follows its row, not a code. */
+  const ruleRows = useRef<RuleRows>({});
   const [editorEpoch, setEditorEpoch] = useState(0);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [focusNameOf, setFocusNameOf] = useState<number | null>(null);
@@ -149,6 +201,7 @@ export function PurposeButtonsStep({
     setSeenReplaced(buttonsReplaced);
     autoCodeRows.current = new Set();
     mappedRows.current = {};
+    ruleRows.current = {};
     setEditorEpoch((n) => n + 1);
     setExpanded(null);
     setFocusNameOf(null);
@@ -160,9 +213,9 @@ export function PurposeButtonsStep({
 
   // ── Findings ────────────────────────────────────────────────────────────────
   const live = useMemo(() => {
-    const all = validateConfig(config);
+    const all = validateConfig(config, editorOn && automation ? automation.checks : {});
     return Object.fromEntries(Object.entries(all).filter(([field]) => isStepField(field)));
-  }, [config]);
+  }, [config, editorOn, automation]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
     () => new Set(Object.keys(live).filter((field) => !(field in fieldErrors))),
@@ -188,19 +241,39 @@ export function PurposeButtonsStep({
   const listErrors = useConfigFieldErrors(listMessages, quiet);
   const foldErrors = useConfigFieldErrors(merged, quiet);
 
+  /** Where a rule's finding is fixed: its button's row, the unanswered outcomes under Advanced, or the other rules. */
+  const ruleRowOf = (field: string): number | 'fold' | null => {
+    const i = ruleIndexOf(field);
+    const rule = i === null ? undefined : rules[i];
+    if (!rule || !isEditableRule(rule, dispositions)) return null;
+    const target = targetOf(rule)!;
+    return target.kind === 'unanswered' ? 'fold' : dispositions.findIndex((d) => d.code === target.code);
+  };
+
   const findingRows = useMemo(() => {
     const rows = new Set<number>();
     for (const field of Object.keys(listMessages)) {
       const m = ROW_FIELD.exec(field);
       if (m) rows.add(Number(m[1]));
+      const ruleRow = editorOn ? ruleRowOf(field) : null;
+      if (typeof ruleRow === 'number' && ruleRow >= 0) rows.add(ruleRow);
     }
     return rows;
-  }, [listMessages]);
+  }, [listMessages, editorOn, rules, dispositions]);
 
   const foldFinding = useMemo(
-    () => Object.keys(merged).some((field) => isFoldField(field, following)),
-    [merged, following],
+    () => Object.keys(merged).some((field) => isFoldField(field, following) || (editorOn && ruleRowOf(field) === 'fold')),
+    [merged, following, editorOn, rules, dispositions],
   );
+
+  /** A row's rule fields with a message: said on the row while it is closed, and named by its Edit. */
+  const rowRuleFields = (index: number): string[] => {
+    if (!editorOn) return [];
+    const code = dispositions[index]?.code;
+    if (code === undefined || dispositions.findIndex((d) => d.code === code) !== index) return [];
+    const mine = rulesFor(rules, { kind: 'code', code }).map(({ index: i }) => i);
+    return Object.keys(listMessages).filter((field) => mine.some((i) => isRulePath(field, i)));
+  };
 
   // Open when one needs fixing, and stay open once it is fixed (a fold that shuts under the
   // supervisor's pointer as they type the fix is worse than one left open).
@@ -226,7 +299,15 @@ export function PurposeButtonsStep({
       rows: mappedRows.current,
     });
     mappedRows.current = followed.rows;
-    onChange({ ...config, dispositions: next, outcomeDispositions: followed.mapping });
+    // A rule's outcome is a button's code: the messages follow their button's row (MV90).
+    const rulesFollowed = followCatalogEditRuleRows(config.automationRules, dispositions, next, edit, ruleRows.current);
+    ruleRows.current = rulesFollowed.rows;
+    onChange({
+      ...config,
+      dispositions: next,
+      outcomeDispositions: followed.mapping,
+      automationRules: rulesFollowed.rules,
+    });
   }
 
   /** An edit from the rows. */
@@ -254,9 +335,11 @@ export function PurposeButtonsStep({
   }
 
   function applyPreset(id: PurposePresetId) {
-    onChange(withPreset(config, id));
+    const next = withPreset(config, id);
+    onChange({ ...next, automationRules: rulesAfterButtonsReplaced(config.automationRules, dispositions, next.dispositions) });
     autoCodeRows.current = new Set();
     mappedRows.current = {};
+    ruleRows.current = {};
     setEditorEpoch((n) => n + 1);
     setExpanded(null);
     setFocusNameOf(null);
@@ -272,6 +355,28 @@ export function PurposeButtonsStep({
 
   const count = dispositions.length;
   const over = count > BUTTONS_KEPT_TO;
+
+  /** How many WhatsApp messages a starting point would take away with the buttons it replaces. */
+  function droppedByPreset(id: PurposePresetId): number {
+    if (!rulesListed || rules.length === 0) return 0;
+    return rules.length - rulesAfterButtonsReplaced(rules, dispositions, withPreset(config, id).dispositions).length;
+  }
+
+  const setRules = (automationRules: AgencyAutomationRule[]) => onChange({ ...config, automationRules });
+  /** The server's refusal of the rules, kept apart from the live findings it wins over. */
+  const ruleServer = useMemo(
+    () => onlyRuleErrors(fieldErrors),
+    [fieldErrors],
+  );
+  const ruleLive = useMemo(
+    () => Object.fromEntries(Object.entries(live).filter(([field]) => field.startsWith('automation_rules'))),
+    [live],
+  );
+  /*
+    A refusal of the rules with the editor not on screen (the flag off, or no link): a rule the
+    server holds names an outcome taken away (MV29). Said here, so the step that holds it says why.
+  */
+  const hiddenRuleRefusals = editorOn ? [] : Object.entries(ruleServer);
 
   const Frame = framed ? SetupCard : SetupSection;
   return (
@@ -330,7 +435,45 @@ export function PurposeButtonsStep({
                 focusFoldRow.current = index;
                 setAdvancedOpen(true);
               }}
+              automationRow={(index, entry) => {
+                // A code's first button holds its messages, as the station files the code.
+                const first = firstOfCode(dispositions).includes(entry);
+                return {
+                  fields: rowRuleFields(index),
+                  summaries: rulesListed ? rulesFor(rules, { kind: 'code', code: entry.code }).map(({ rule }) => ruleSummary(rule)) : [],
+                  messagesOnRemove: rulesListed && dispositions.filter((d) => d.code === entry.code).length === 1
+                    ? messagesAfter(rules, dispositions, entry.code)
+                    : 0,
+                  whatsapp: automations && first ? (
+                    <OutcomeWhatsAppRules
+                      target={{ kind: 'code', code: entry.code }}
+                      what={entry.label.trim() || `Button ${index + 1}`}
+                      rules={rules}
+                      onRulesChange={setRules}
+                      live={ruleLive}
+                      server={ruleServer}
+                      testId={`button-whatsapp-${index}`}
+                    />
+                  ) : null,
+                };
+              }}
             />
+            {automations ? (
+              <OtherAutomationRules
+                rules={rules}
+                dispositions={dispositions}
+                onRulesChange={setRules}
+                live={ruleLive}
+                server={ruleServer}
+              />
+            ) : null}
+            {hiddenRuleRefusals.length > 0 ? (
+              <div data-testid="automation-rule-refusals">
+                {hiddenRuleRefusals.map(([field, message]) => (
+                  <FieldError key={field} id={`purpose-${field.replace(/[^A-Za-z0-9_]/g, '_')}`} message={message} className="error-text" />
+                ))}
+              </div>
+            ) : null}
           </SetupSection>
           <AgentButtonsPreview dispositions={dispositions} />
         </SetupColumns>
@@ -364,6 +507,9 @@ export function PurposeButtonsStep({
                 onChange={(outcomeDispositions) => onChange({ ...config, outcomeDispositions })}
                 fieldErrors={fieldErrors}
               />
+              {automations ? (
+                <UnansweredWhatsAppRules rules={rules} onRulesChange={setRules} live={ruleLive} server={ruleServer} />
+              ) : null}
             </SetupSection>
           </AdvancedFold>
         </div>
@@ -376,6 +522,8 @@ export function PurposeButtonsStep({
           pendingPreset === null
             ? ''
             : `The ${purposePreset(pendingPreset).title} buttons will replace the ${count} button${count === 1 ? '' : 's'} you have now, with any changes you made to them.${
+              droppedByPreset(pendingPreset) > 0 ? ' Their WhatsApp messages go with them.' : ''
+            }${
               mode === 'edit' ? ' Calls already saved keep what was picked. Nothing changes until you save.' : ''
             }`
         }

@@ -37,6 +37,11 @@ import {
 import { unknownPlaceholdersIn } from '@magick-agency/domain/fact-fields';
 import { sameTemplateValue } from '@magick-agency/domain/campaign-templates';
 import { BUILT_IN_START, useStartFrom } from './useStartFrom';
+import { rulesTheCatalogCanFire } from '../../../utils/integrations/automationRuleForm';
+import type { ConfigCheckOptions } from '../../../utils/agency/config/configValidate';
+
+/** No rules checked: the editor not shown. */
+const NO_CHECKS: ConfigCheckOptions = {};
 import { useTemplatesAccess } from './useTemplatesAccess';
 
 /** What New campaign's own steps hold of a template's sections. */
@@ -71,6 +76,14 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
   /** The account's `agency.analytics`: whether the create may carry a profile. */
   analyticsEnabled: boolean;
   assignmentEnabled: boolean;
+  /** What the form is checked with: the rules where the editor is shown, against its templates (MV93). */
+  checks?: ConfigCheckOptions;
+  /**
+   * The rules are listed on Purpose & buttons (the flag on, linked or not, MV93): the create then
+   * carries them as the form holds them. Not listed, it leaves them out, and the server fills in
+   * the template's (leaving out any its outcomes cannot fire, MV35).
+   */
+  sendAutomationRules?: boolean;
   /**
    * Put values on the form. `baseline` is set when they are what a template fills in, the
    * starting point rather than an edit (the page's unsaved-input baseline and its analytics);
@@ -94,6 +107,8 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
 export function useBuilderTemplate(input: BuilderTemplateInput) {
   const {
     campaignId, config, recording, callerIds, carrier, breakReasons, agentScreen, recordingEnabled, analyticsEnabled, assignmentEnabled,
+    checks = NO_CHECKS,
+    sendAutomationRules = false,
   } = input;
   const inputRef = useRef(input);
   inputRef.current = input;
@@ -153,7 +168,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
   const scriptNow = builderForm?.station.script ?? null;
   const createFields = useMemo(() => {
     if (!startFrom || !builderFields) return {};
-    const fixing = Object.keys(validateConfig(config)).length > 0
+    const fixing = Object.keys(validateConfig(config, checks)).length > 0
       || Object.keys(breakReasonsErrors(breakReasons)).length > 0
       || dailyTargetError(agentScreen.dailyTarget) !== null
       // Before the import saves a card the script takes the keys a script with no card takes.
@@ -163,14 +178,14 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     const wholeRecording = recordingFields.record_calls !== undefined && recordingFields.analysis_profile_id !== undefined;
     return {
       template_id: startFrom.template?.id ?? null,
-      ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none'),
+      ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: sendAutomationRules }),
       ...(wholeRecording ? recordingFields : {}),
       break_reasons: builderFields.break_reasons,
       agent_script: builderFields.agent_script,
       phone_display: builderFields.phone_display,
       daily_target_calls: builderFields.daily_target_calls,
     };
-  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled]);
+  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, checks, sendAutomationRules]);
 
   /**
    * The numbers the last filling-in put on Basics (the template's, or none when it leaves them
@@ -191,6 +206,16 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
       how: { keep: readonly AgencyCampaignTemplateSectionKey[]; keepNumbers: boolean; preselected: boolean },
     ) => {
       const now = inputRef.current;
+      // The template's rules that its own buttons cannot fire are left out, as the server's fill-in
+      // leaves them out (MV35). That is the starting point: the baseline and the start the sections
+      // are compared with leave them out too, so the rules dropped never read as the operator's change.
+      effective = {
+        ...effective,
+        config: {
+          ...effective.config,
+          automation_rules: rulesTheCatalogCanFire(effective.config.automation_rules ?? [], effective.config.disposition_catalog),
+        },
+      };
       const filled = formOfConfig(effective.config);
       const typed = typedForm(filled, now);
       let next: TemplateForm = {
@@ -201,6 +226,11 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
         station: filled.station,
       };
       for (const key of how.keep) next = withSectionFrom(next, typed, key);
+      // The template's rules that the buttons now on the form cannot fire are left out, as the server's fill-in leaves them out (MV35).
+      next = {
+        ...next,
+        config: { ...next.config, automationRules: rulesTheCatalogCanFire(next.config.automationRules, next.config.dispositions) },
+      };
       const templateNumbers = numbersOf(effective, filled);
       const numbers = how.keepNumbers ? { callerIds: now.callerIds, chosenCarrier: now.chosenCarrier } : templateNumbers;
       filledNumbersRef.current = templateNumbers;
@@ -441,7 +471,7 @@ const NO_NUMBERS: Numbers = { callerIds: [], chosenCarrier: null };
 
 /** The sections New campaign's own steps edit: what a late filling-in keeps when typed (CTC8). */
 const TYPED_SECTIONS: readonly AgencyCampaignTemplateSectionKey[] = [
-  'outcomes', 'retries', 'hours', 'wrapup', 'breaks', 'recording', 'agent_screen', 'safety', 'assignment', 'inbound',
+  'outcomes', 'retries', 'hours', 'wrapup', 'breaks', 'recording', 'agent_screen', 'safety', 'assignment', 'inbound', 'automations',
 ];
 
 /** The start leaves the numbers to the operator: an organisation template, the built-in settings, or an account template that sets none. */

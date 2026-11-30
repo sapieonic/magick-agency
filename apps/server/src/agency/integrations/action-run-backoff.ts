@@ -19,8 +19,35 @@
  * request: trying again cannot change that). Every other 4xx is final as the port says: the request
  * itself is wrong (a template that does not exist, a scope the key lacks, a bad number). An error
  * that is not the port's (a bug in an adapter) tries again: it says nothing about the request.
+ *
+ * ── The send's key and 402 (MV76) ────────────────────────────────────────────
+ * MagickVoice claims the Idempotency-Key before it checks the message, and stores every answer
+ * below 500 but 402, 409 and 429 for that key: a stored 4xx is replayed to every later try under
+ * it, so such a refusal is final here (the payload is never re-rendered or changed under a key,
+ * MV32). A 402 `insufficient_credits` is the one 4xx it does NOT store (its credit hold comes
+ * last, after every check), so the same key sends once the account is topped up: on a send it is
+ * tried again with the backoff (about an hour in all, MV37), decided here whatever the port's flag
+ * (the SDK marks 402 final, and the link's check keeps that, MV8), and `failed` with
+ * `insufficient_credits` when the tries run out.
  */
-import { IntegrationTransportError, MAGICKVOICE_ERROR_TABLE } from './integration-transport.js';
+import { IntegrationTransportError, MAGICKVOICE_ERROR_TABLE, type IntegrationValidationReason } from './integration-transport.js';
+
+/**
+ * The run's line for each of MagickVoice's `422 validation_failed` reasons (MV68): the server's
+ * own words, so `detail` may be sent (`AGENCY_ACTION_RUN_DETAIL_REASONS`). Each is final: the
+ * message as the rule renders it will be refused the same way however often it is sent.
+ */
+const VALIDATION_DETAIL: Readonly<Record<IntegrationValidationReason, string>> = {
+  template_not_found: 'MagickVoice has no approved template of this name and language on the account',
+  template_not_approved: 'The template is not approved on WhatsApp yet',
+  missing_variables: 'The template needs values the rule does not give',
+  unknown_variables: 'The rule gives values the template does not take',
+  components_required: 'The template needs an image, video, document or location, which rules cannot send',
+  template_not_supported: 'This WhatsApp number does not send templates',
+  text_not_supported: 'This WhatsApp number sends templates only',
+  connection_inactive: 'The WhatsApp number the rule sends from is not active',
+  rejected_by_provider: 'WhatsApp refused the message',
+};
 import type { ActionRunFailureClass } from '@magick-agency/observability/metrics/agency';
 
 /** Sends at most (MV37). */
@@ -35,7 +62,7 @@ export const ACTION_RUN_RETRY_JITTER = 0.2;
 /** A `Retry-After` longer than this is held to it. */
 export const ACTION_RUN_RETRY_AFTER_MAX_S = 3600;
 
-/** A failed send, as the worker acts on it. */
+/** A failed send, as the worker acts on it. A 422's `details.reason` is its `reason` (MV68). */
 export interface ActionRunFailure {
   /** Try again (if any try is left), or fail now. */
   retryable: boolean;
@@ -60,18 +87,39 @@ export function classifySendError(error: unknown): ActionRunFailure {
       retryAfterSeconds: null,
     };
   }
-  const base = { reason: error.code, detail: error.message, retryAfterSeconds: error.retryAfterSeconds };
+  // MV68: a 422's `details.reason` is the run's reason, with the server's own line (never
+  // MagickVoice's message), naming the template keys it named (keys, never values).
+  const validation = error.validationReason;
+  const base = validation !== null
+    ? {
+      reason: validation,
+      detail: error.variables && error.variables.length > 0
+        ? `${VALIDATION_DETAIL[validation]}: ${error.variables.join(', ')}`
+        : VALIDATION_DETAIL[validation],
+      retryAfterSeconds: error.retryAfterSeconds,
+    }
+    : { reason: error.code, detail: error.message, retryAfterSeconds: error.retryAfterSeconds };
   const status = error.status;
   // MV38: these two are the contract's table's (conflict retryable, idempotency_key_reused final),
   // whatever the adapter's flag says.
   const decidedByCode = error.code === 'idempotency_key_reused' || (error.code === 'conflict' && status === 409);
-  const retryable = decidedByCode ? MAGICKVOICE_ERROR_TABLE[error.code].retryable : error.retryable;
+  // MV96: a 2xx whose body could not be read is a send MagickVoice accepted; asked again under the
+  // same key it is replayed with its id, so it is tried again, whatever an adapter marks it.
+  const acceptedUnread = error.code === 'unexpected_response' && status !== null && status >= 200 && status < 300;
+  // MV68: a 422's reason is final, whatever an adapter marks it. MV76: a 402 is not stored for the
+  // key at MagickVoice, so it is tried again under the same key, whatever the SDK's flag says.
+  const retryable = validation !== null
+    ? false
+    : error.code === 'insufficient_credits' || acceptedUnread
+      ? true
+      : decidedByCode ? MAGICKVOICE_ERROR_TABLE[error.code].retryable : error.retryable;
   return { ...base, retryable, class: failureClass(error) };
 }
 
 /** The metric's class of a port error, by its status, else its code. */
 function failureClass(error: IntegrationTransportError): ActionRunFailureClass {
   const status = error.status;
+  if (error.code === 'insufficient_credits') return 'insufficient_credits';
   if (status === 429) return 'rate_limited';
   if (status !== null && status >= 500) return 'server_error';
   if (status === 409 && error.code === 'conflict') return 'conflict';

@@ -23,6 +23,10 @@ import { useTemplateEditor } from '../../../components/agency/campaignTemplates/
 import { useTemplateSectionKeys } from '../../../components/agency/campaignTemplates/useTemplateSectionKeys';
 import { useTemplatesAccess } from '../../../components/agency/campaignTemplates/useTemplatesAccess';
 import type { NewTemplateStart } from '../../../components/agency/campaignTemplates/NewTemplateDialog';
+import {
+  AutomationEditorContext,
+  useAutomationEditor,
+} from '../../../components/agency/automations/AutomationEditorContext';
 import styles from '../../../components/agency/campaignTemplates/CampaignTemplates.module.css';
 
 /**
@@ -51,7 +55,9 @@ export default function CampaignTemplateEditorPage({ scope }: { scope: AgencyCam
   const [start] = useState(() => (location.state as { start?: NewTemplateStart } | null)?.start ?? null);
   const visible = useTemplateSectionKeys(scope);
   const organisationVisible = useTemplateSectionKeys('organisation');
-  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible });
+  // The automations section's rule editor (an account template's, MV34, CT24); a template has no roster.
+  const automationEditor = useAutomationEditor({ enabled: allowed && scope === 'account' });
+  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible, checks: automationEditor.checks });
   const { template } = editor.data;
   const { readOnly, ownScope } = editor;
   /** The cards shown: those of the template's own scope. */
@@ -171,16 +177,18 @@ export default function CampaignTemplateEditorPage({ scope }: { scope: AgencyCam
         </section>
       ) : null}
 
-      <TemplateEditorForm
-        editor={editor}
-        scope={ownScope}
-        visible={shown}
-        readOnly={readOnly}
-        recordingEnabled={isCapabilityEnabled(AGENCY_RECORDING_CAPABILITY)}
-        analyticsEnabled={isCapabilityEnabled(AGENCY_ANALYTICS_CAPABILITY)}
-        carriers={carriers}
-        onSave={() => void save()}
-      />
+      <AutomationEditorContext.Provider value={automationEditor}>
+        <TemplateEditorForm
+          editor={editor}
+          scope={ownScope}
+          visible={shown}
+          readOnly={readOnly}
+          recordingEnabled={isCapabilityEnabled(AGENCY_RECORDING_CAPABILITY)}
+          analyticsEnabled={isCapabilityEnabled(AGENCY_ANALYTICS_CAPABILITY)}
+          carriers={carriers}
+          onSave={() => void save()}
+        />
+      </AutomationEditorContext.Provider>
 
       <CopyFromCampaignDialog
         open={copyOpen}

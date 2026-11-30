@@ -9,6 +9,7 @@ import type { AgencyCallAttemptRecord, AgencyManualCallRecord } from '../db/mode
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS, dialOutcomeUnknownNotBefore } from '../telephony/carrier-errors.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { AUTO_DISPOSITION_CODE } from './disposition.js';
+import { enqueueOutcomeRuns, readAutomationGate } from './integrations/outcome-hook.js';
 import { requiresDisposition } from './outcome-classifier.js';
 import { OUR_FAULT_RETIRED_STATE, ourFaultRedialBound, resolveRetryDecision } from './retry-policy.js';
 import {
@@ -481,6 +482,7 @@ export class AgencyReaper {
     if (rows.length === 0) return 0;
     const now = new Date();
     let closed = 0;
+    const gates = new Map<string, Promise<boolean>>();
 
     for (const row of rows) {
       // Explicitly the campaign's own catalog. `?? undefined` would flip an
@@ -509,16 +511,32 @@ export class AgencyReaper {
       // under its new call and given this attempt's outcome. No `bump_attempt`: the
       // attempt was counted when it ended, and bumping here would charge a contact
       // twice for one dial (the disposition route does not bump either).
-      const landed = await agencyAttemptRepository
-        .closeLapsedWrapup({
-          attemptId: row.id,
-          contactId: row.contact_id,
-          dispositionCode: owed ? AUTO_DISPOSITION_CODE : null,
-          contactState: decision.contactState,
-          lastOutcome: row.outcome,
-          nextAttemptAt: decision.nextAttemptAt ?? null,
-          suppressedReason: decision.suppressedReason ?? null,
+      //
+      // ── The automation hook (docs/integrations.md MV44) ──────────────────────────
+      // The automatic close is an outcome a `call.dispositioned` rule may name (MV24): with the
+      // flag on (read first, failing open, MV47) the close and the call's runs are one transaction
+      // (`onClosed`, behind a savepoint), so a close that rolls back leaves no run and the next
+      // sweep, finding the row unchanged, closes and enqueues again. Only when a code is stamped:
+      // a close that owed nothing writes no outcome and fires nothing.
+      const close = {
+        attemptId: row.id,
+        contactId: row.contact_id,
+        dispositionCode: owed ? AUTO_DISPOSITION_CODE : null,
+        contactState: decision.contactState,
+        lastOutcome: row.outcome,
+        nextAttemptAt: decision.nextAttemptAt ?? null,
+        suppressedReason: decision.suppressedReason ?? null,
+      };
+      // The flag is read once per account in a sweep, however many of its wrap-ups lapsed.
+      const account = `${row.tenant_id}:${row.account_id}`;
+      const automationGate = owed && row.campaign_has_rules
+        ? await (gates.get(account) ?? gates.set(account, readAutomationGate(row.tenant_id, row.account_id)).get(account)!)
+        : false;
+      const landed = await (automationGate
+        ? agencyAttemptRepository.closeLapsedWrapup(close, {
+          onClosed: async (client) => { await enqueueOutcomeRuns(client, row.id, 'lapsed_wrapup'); },
         })
+        : agencyAttemptRepository.closeLapsedWrapup(close))
         .catch((err) => {
           log.error({ err, attemptId: row.id, contactId: row.contact_id }, 'Failed to close a lapsed wrap-up — the next sweep retries it');
           return undefined;

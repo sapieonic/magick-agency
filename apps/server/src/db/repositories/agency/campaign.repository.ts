@@ -35,6 +35,9 @@ import { iso } from './projections.js';
 import { createRetryCampaign, previewRetry } from './campaign-retry.js';
 import { campaignHealthInputs, campaignStats, campaignStatsSeries, floorSignatures } from './campaign-stats.js';
 import { publishPacingInvalidation } from '../../../agency/pacing/invalidation-bus.js';
+import { trackActionRunCancelled } from '@magick-agency/observability/metrics/agency';
+import { safeEmit } from '../../../utils/safe-emit.js';
+import { cancelWaitingRunsForCampaign } from './action-run-cancel-sql.js';
 
 /**
  * Every write to a campaign row goes out as `campaign_changed`, so a pacing leader's
@@ -730,7 +733,35 @@ export class AgencyCampaignRepository {
     // pause goes through `pauseForAbandonment`, not here — so this is the one
     // place `'supervisor'` is written, and every other target clears the lot.
     const pausing = to === 'paused';
-    const { rows } = await getPool().query<AgencyCampaignRecord>(
+    // ── Stop cancels the campaign's waiting automation runs (docs/integrations.md MV48) ──
+    // On the way into `stopping` and again into `stopped` (calls that ended while it drained may
+    // have enqueued more), in ONE transaction with the status change: the runs are cancelled if and
+    // only if the campaign stopped. Pausing does not cancel (a paused campaign resumes, and its
+    // customers' messages with it). Any other target is the one statement it always was.
+    const stopping = to === 'stopping' || to === 'stopped';
+    let cancelledRuns = 0;
+    const rows = stopping
+      ? await withTransaction(async (client) => {
+        const moved = await this.transitionStatusOn(client, id, from, to, pausing, patch);
+        if (moved[0]) cancelledRuns = await cancelWaitingRunsForCampaign(client, id);
+        return moved;
+      }, { pool: getPool() })
+      : await this.transitionStatusOn(getPool(), id, from, to, pausing, patch);
+    if (cancelledRuns > 0) safeEmit('agency-campaign-repository', () => trackActionRunCancelled('campaign_stopped', cancelledRuns));
+    announceCampaignChanged(rows[0]);
+    return rows[0] ?? null;
+  }
+
+  /** {@link transitionStatus}'s one statement, on `db`. */
+  private async transitionStatusOn(
+    db: Pick<PoolClient, 'query'>,
+    id: string,
+    from: readonly string[],
+    to: string,
+    pausing: boolean,
+    patch: { last_transition_by?: AgencyCampaignActor | null },
+  ): Promise<AgencyCampaignRecord[]> {
+    const { rows } = await db.query<AgencyCampaignRecord>(
       `UPDATE agency_campaigns
           -- The cast on the assignment is LOAD-BEARING, not decoration.
           -- $3 is used twice over: as the value assigned to status (VARCHAR(20) in
@@ -805,8 +836,7 @@ export class AgencyCampaignRepository {
         pausing ? new Date() : null,
       ],
     );
-    announceCampaignChanged(rows[0]);
-    return rows[0] ?? null;
+    return rows;
   }
 
   /** The SQL half of the dashboard's health strip; see {@link campaignHealthInputs}. */

@@ -51,7 +51,11 @@ export interface IntegrationRefusal {
 
 /** What {@link IntegrationLinkService.openKey} answers: the key, or why there is none (MV41). */
 export type OpenedIntegrationKey =
-  | { kind: 'key'; apiKey: string }
+  /**
+   * `keyRef` names the key without being it: `<link id>:<key version>`. A send records it, and a
+   * send whose outcome was unclear is never made again under another (MV81).
+   */
+  | { kind: 'key'; apiKey: string; keyRef: string }
   | { kind: 'not_linked' }
   | { kind: 'link_failed' }
   | { kind: 'key_unreadable' };
@@ -146,18 +150,38 @@ export function toWireLink(row: AgencyIntegrationLinkRecord): AgencyIntegrationL
  * key. The error's own `retryable`, and `unexpected_response` whatever its status (as
  * `isRetryableCheckCode` reads a stored code, MV10).
  */
-function isPassing(err: IntegrationTransportError): boolean {
+export function isPassing(err: IntegrationTransportError): boolean {
   return err.retryable || err.code === 'unexpected_response';
+}
+
+/**
+ * A failure of a call to MagickVoice, as the link routes and the rule editor's reads refuse it (MV9,
+ * MV80): `integration_unavailable` when it is passing, else `integration_key_refused`, with the
+ * transport's code as `reason` and the server's own words (never MagickVoice's message). Anything
+ * not the port's is an unreadable answer, passing.
+ */
+export function transportRefusal(err: unknown, extra: Pick<IntegrationRefusal, 'linkId'> = {}): IntegrationRefusal {
+  const error = err instanceof IntegrationTransportError
+    ? err
+    : new IntegrationTransportError({ code: 'unexpected_response', message: 'not the port\'s error', retryable: true });
+  const passing = isPassing(error);
+  return {
+    code: passing ? 'integration_unavailable' : 'integration_key_refused',
+    message: integrationCheckMessage(error.code),
+    reason: error.code,
+    retryable: passing,
+    ...extra,
+  };
 }
 
 /** A transport failure, as a refusal of a key that was pasted (connect, replace). */
 function keyRefusal(err: IntegrationTransportError, extra: Pick<IntegrationRefusal, 'linkId'> = {}): { ok: false; refusal: IntegrationRefusal } {
-  const passing = isPassing(err);
-  return refusal(passing ? 'integration_unavailable' : 'integration_key_refused', integrationCheckMessage(err.code), {
-    reason: err.code,
-    retryable: passing,
-    ...extra,
-  });
+  return { ok: false, refusal: transportRefusal(err, extra) };
+}
+
+/** The key a link holds now, named without being it: `<link id>:<key version>` (MV81). */
+function keyRefOf(link: AgencyIntegrationLinkRecord): string {
+  return `${link.id}:${link.key_version}`;
 }
 
 /** Whether MagickVoice places the key on the link's own integration and account (MV10, MV11). */
@@ -326,6 +350,16 @@ export class IntegrationLinkService {
   }
 
   /**
+   * The account's live link as a reference, without opening its key (one indexed read): the same
+   * `keyRef` `openKey` answers, or why there is none. The rule editor's cache is keyed on it, so a
+   * disconnect, a reconnect or a Replace key is seen at once (MV80).
+   */
+  async linkRef(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<{ kind: 'ok'; keyRef: string } | { kind: 'not_linked' } | { kind: 'link_failed' }> {
+    const live = await this.liveLink(actor);
+    return 'kind' in live ? live : { kind: 'ok', keyRef: keyRefOf(live) };
+  }
+
+  /**
    * The live, connected link's key in the clear, for whoever sends to MagickVoice (the
    * automations' outbox), or why there is none (MV41): `not_linked` (the account has no live
    * link), `link_failed` (a link whose last check failed: an admin's fix on MagickVoice and a
@@ -333,11 +367,20 @@ export class IntegrationLinkService {
    * with it: an operator's fix). The key must not be logged or stored by the caller.
    */
   async openKey(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<OpenedIntegrationKey> {
+    const live = await this.liveLink(actor);
+    if ('kind' in live) return live;
+    const opened = await this.openSealed(live);
+    return opened === 'no_store' || opened === 'unreadable'
+      ? { kind: 'key_unreadable' }
+      : { kind: 'key', apiKey: opened, keyRef: keyRefOf(live) };
+  }
+
+  /** The account's live link when it is connected, or why there is none to use. */
+  private async liveLink(actor: Pick<IntegrationActor, 'tenantId' | 'accountId'>): Promise<AgencyIntegrationLinkRecord | { kind: 'not_linked' } | { kind: 'link_failed' }> {
     const link = await this.deps.repo.findLive(this.scope(actor));
     if (!link) return { kind: 'not_linked' };
     if (link.status !== 'connected') return { kind: 'link_failed' };
-    const opened = await this.openSealed(link);
-    return opened === 'no_store' || opened === 'unreadable' ? { kind: 'key_unreadable' } : { kind: 'key', apiKey: opened };
+    return link;
   }
 
   private async openSealed(link: AgencyIntegrationLinkRecord): Promise<string | 'no_store' | 'unreadable'> {

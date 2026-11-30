@@ -30,7 +30,7 @@ import {
   transitionAgencyCampaign,
   updateAgencyCampaign,
 } from '../../../api/agencyCampaigns';
-import { buildContextDisplay } from '../../../utils/agencyColumnMapping';
+import { buildContextDisplay, keptRosterColumns } from '../../../utils/agencyColumnMapping';
 import { useRosterIngest } from '../../../hooks/useRosterIngest';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import { useCampaignStaffing, staffingFailureMessage, type StaffingApplyResult } from '../../../hooks/useCampaignStaffing';
@@ -70,6 +70,10 @@ import { StepCards } from '../../../components/campaign-setup';
 import { NameNumberStep } from './setup/NameNumberStep';
 import { CustomersStep } from './setup/CustomersStep';
 import { PurposeButtonsStep } from './setup/PurposeButtonsStep';
+import {
+  AutomationEditorContext,
+  useAutomationEditor,
+} from '../../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from './setup/AgentsTimingStep';
 import { BreakLimitsEditor } from './BreakLimitsEditor';
 import {
@@ -358,7 +362,17 @@ export default function CampaignBuilderPage() {
     it; the create names the template (`template_id`, CT8). With the flag off, or either read
     failing, nothing of it runs and the page is as it was before templates.
   */
+  /*
+    The rule editor on Purpose & buttons (MV85, MV94): shown with the automations flag on and the
+    account linked. Only then are the rules checked and sent, on the create and on Save (MV93).
+  */
+  const automationGate = useAutomationEditor();
+  const ruleChecks = automationGate.checks;
+  /** The rules listed (the flag on, linked or not): what a save and the create send (MV93). */
+  const rulesListed = automationGate.listed;
   const template = useBuilderTemplate({
+    checks: ruleChecks,
+    sendAutomationRules: rulesListed,
     campaignId,
     config,
     recording,
@@ -510,7 +524,16 @@ export default function CampaignBuilderPage() {
     Every finding that holds the save, keyed by body path: the config's own (`validateConfig`),
     the daily target's, and each break limit's. Each is shown live on its field by its step.
   */
-  const configErrors = useMemo(() => validateConfig(config), [config]);
+  const configErrors = useMemo(() => validateConfig(config, ruleChecks), [config, ruleChecks]);
+  // The roster's columns the import keeps (not the phone, not the ignored), once a file is read:
+  // what a `contact.*` value is picked from, as Settings offers the imports' `context_columns`.
+  const rosterHeaders = rosterIngest.analysis?.headers ?? null;
+  const rosterRoles = rosterIngest.mapping?.roles;
+  const rosterColumns = useMemo(
+    () => (rosterHeaders ? keptRosterColumns(rosterHeaders, rosterRoles) : null),
+    [rosterHeaders, rosterRoles],
+  );
+  const automationEditor = useMemo(() => ({ ...automationGate, columns: rosterColumns }), [automationGate, rosterColumns]);
   const dailyTargetFinding = dailyTargetError(agentScreen.dailyTarget);
   const breakErrors = useMemo(() => breakReasonsErrors(breakReasons), [breakReasons]);
   const breakLimitsInvalid = Object.keys(breakErrors).length > 0;
@@ -580,7 +603,7 @@ export default function CampaignBuilderPage() {
         await updateAgencyCampaign(
           id,
           {
-            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none'),
+            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: rulesListed }),
             ...recordingFields,
             ...(sendName ? { name: trimmedName } : {}),
             ...(sendCallerIds ? { caller_ids: callerIds } : {}),
@@ -695,7 +718,7 @@ export default function CampaignBuilderPage() {
   }, [
     findings, config, recording, recordingEnabled, analyticsEnabled, assignmentEnabled, ensureCampaign, tenantId, accountId,
     goTo, setError, name, callerIds, carrier, chosenCarrier, goToFinding, agentScreen, savedAgentScreen, breakReasons,
-    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked,
+    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, ruleChecks, rulesListed,
   ]);
 
   /**
@@ -983,26 +1006,28 @@ export default function CampaignBuilderPage() {
         ) : null}
 
         {step === 'purpose' ? (
-          <PurposeButtonsStep
-            mode="create"
-            config={config}
-            onChange={(next) => {
-              setConfig(next);
-              markDirty();
-            }}
-            fieldErrors={fieldErrors}
-            onPresetApplied={(presetId) => {
-              // The save's `reordered` compares with the preset as applied, not the buttons it replaced.
-              if (isPurposePresetId(presetId)) {
-                initialDispositionOrderRef.current = withPreset(config, presetId).dispositions.map((d) => d.code);
-              }
-              markDirty();
-            }}
-            overrides={assignmentEnabled}
-            forceAdvancedOpen={refusedInAdvanced.purpose}
-            buttonsReplaced={buttonsReplaced}
-            sectionSources={sectionSources}
-          />
+          <AutomationEditorContext.Provider value={automationEditor}>
+            <PurposeButtonsStep
+              mode="create"
+              config={config}
+              onChange={(next) => {
+                setConfig(next);
+                markDirty();
+              }}
+              fieldErrors={fieldErrors}
+              onPresetApplied={(presetId) => {
+                // The save's `reordered` compares with the preset as applied, not the buttons it replaced.
+                if (isPurposePresetId(presetId)) {
+                  initialDispositionOrderRef.current = withPreset(config, presetId).dispositions.map((d) => d.code);
+                }
+                markDirty();
+              }}
+              overrides={assignmentEnabled}
+              forceAdvancedOpen={refusedInAdvanced.purpose}
+              buttonsReplaced={buttonsReplaced}
+              sectionSources={sectionSources}
+            />
+          </AutomationEditorContext.Provider>
         ) : null}
 
         {step === 'purpose' && template.script ? (

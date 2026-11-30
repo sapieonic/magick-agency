@@ -9,8 +9,9 @@
  *   /mailjet/v3.1/send                                                Mailjet mailbox
  *   /recordings/<path>                                                the recording host
  *   /openai/v1/chat/completions, /gemini/*                            AI endpoints
- *   /mv/integrations/v1/*                                             MagickVoice's v1 API (`GET /me`), the
- *                                                                     server's AGENCY_MAGICKVOICE_BASE_URL
+ *   /mv/integrations/v1/*                                             MagickVoice's v1 API (`/me`, connections,
+ *                                                                     templates, messages), the server's
+ *                                                                     AGENCY_MAGICKVOICE_BASE_URL
  *   /_sim/*                                                           control
  *
  * VoiceLink runs on a port of its own (the server's own test mock); its base URL is in
@@ -22,6 +23,7 @@ import { FakeFirebaseAuth } from './firebase-auth.js';
 import { FakeS3 } from './s3.js';
 import { Mailbox, handleChatCompletion, handleGemini, recordingWav } from './vendors.js';
 import { INTEGRATIONS_API_PREFIX, IntegrationsApiSim, type SimRefusal } from './integrations.js';
+import type { SimConnectionInput, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplateInput } from './integrations-messaging.js';
 import { VoicelinkSim, type PersonaName, PERSONA_BY_SUFFIX, normaliseNumber } from './voicelink.js';
 
 export interface SimOptions {
@@ -115,8 +117,9 @@ export class Simulator {
     if (path.startsWith('/openai/') && path.endsWith('/chat/completions')) return handleChatCompletion(res);
     if (path.startsWith('/gemini/')) return handleGemini(method, url, this.origin, res);
     if (path.startsWith(`${INTEGRATIONS_API_PREFIX}/`)) {
-      const auth = req.headers.authorization;
-      return this.integrations.handle(method, path.slice(INTEGRATIONS_API_PREFIX.length), auth, res);
+      return this.integrations.handle({
+        method, path: path.slice(INTEGRATIONS_API_PREFIX.length), search: url.search, headers: req.headers, body: raw.toString('utf8'),
+      }, res);
     }
 
     // ── control ──
@@ -186,6 +189,9 @@ export class Simulator {
           ...(Array.isArray(b['scopes']) ? { scopes: (b['scopes'] as unknown[]).map(String) } : {}),
           ...(b['capabilities'] ? { capabilities: b['capabilities'] as Record<string, boolean> } : {}),
           ...(b['refusal'] ? { refusal: String(b['refusal']) as SimRefusal } : {}),
+          ...(Array.isArray(b['connections']) ? { connections: b['connections'] as SimConnectionInput[] } : {}),
+          ...(Array.isArray(b['templates']) ? { templates: b['templates'] as SimTemplateInput[] } : {}),
+          ...(b['credits'] === null || typeof b['credits'] === 'number' ? { credits: b['credits'] as number | null } : {}),
         });
       } catch (err) {
         return json(400, { error: err instanceof Error ? err.message : String(err) });
@@ -194,6 +200,48 @@ export class Simulator {
     }
     if (path === '/_sim/integrations/requests' && method === 'GET') {
       return json(200, { requests: this.integrations.requests });
+    }
+    // A registered key's MagickVoice account: add a connection or a template, set its credits, fail its next send.
+    const scripted = /^\/_sim\/integrations\/(connections|templates|credits|send-failures)$/.exec(path);
+    if (scripted && method === 'POST') {
+      const b = bodyJson();
+      const { apiKey, ...rest } = b;
+      try {
+        if (scripted[1] === 'connections') return json(200, { connection: this.integrations.addConnection(String(apiKey), rest as SimConnectionInput) });
+        if (scripted[1] === 'templates') return json(200, { template: this.integrations.addTemplate(String(apiKey), rest as SimTemplateInput) });
+        if (scripted[1] === 'send-failures') {
+          this.integrations.account(String(apiKey)).failNextSend(rest['failure'] as SimSendFailure);
+          return json(200, { ok: true });
+        }
+        const credits = rest['credits'];
+        if (!(credits === null || (Number.isInteger(credits) && (credits as number) >= 0))) return json(400, { error: 'credits is a whole number or null' });
+        this.integrations.account(String(apiKey)).credits = credits as number | null;
+        return json(200, { ok: true });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    if (path === '/_sim/integrations/sends' && method === 'GET') {
+      const prefix = url.searchParams.get('keyPrefix');
+      return json(200, { sends: this.integrations.sends.filter((s) => !prefix || s.keyPrefix === prefix) });
+    }
+    const message = /^\/_sim\/integrations\/messages\/([^/]+)(\/status)?$/.exec(path);
+    if (message && !message[2] && method === 'GET') {
+      const m = this.integrations.message(decodeURIComponent(message[1]!));
+      return m ? json(200, { message: m }) : json(404, { error: 'no such message' });
+    }
+    if (message && message[2] && method === 'POST') {
+      const b = bodyJson();
+      try {
+        const m = this.integrations.setMessageStatus(
+          decodeURIComponent(message[1]!),
+          String(b['status']) as SimMessageStatus,
+          b['failure'] === undefined ? undefined : String(b['failure']) as SimMessageFailureCode,
+        );
+        return json(200, { message: m });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
     }
     if (path === '/_sim/carrier/requests' && method === 'GET') {
       return json(200, {

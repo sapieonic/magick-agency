@@ -13,12 +13,16 @@ import { FakeIntegrationTransport } from './fake-integration-transport.js';
 import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.js';
 import type { IntegrationTransport } from './integration-transport.js';
 import { IntegrationLinkService } from './integration-link-service.js';
+import { IntegrationCatalog } from './integration-catalog.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
-import { FLAGS, getFeatureFlagService } from '../../feature-flags/index.js';
+import { automationsEnabled } from './gate.js';
+import { createActionRunSendSafety } from './action-run-send-safety.js';
+import { actionRunSafetyLimits } from './action-run-safety.js';
 
 let transport: IntegrationTransport | null = null;
 let sealer: CredentialSealer | null | undefined;
 let service: IntegrationLinkService | null = null;
+let catalog: IntegrationCatalog | null = null;
 
 /** The configured transport. */
 export function getIntegrationTransport(): IntegrationTransport {
@@ -26,7 +30,7 @@ export function getIntegrationTransport(): IntegrationTransport {
     const mv = config.agency.magickvoice;
     transport = mv.transport === 'fake'
       ? new FakeIntegrationTransport()
-      : createMagickVoiceFetchTransport({ baseUrl: mv.baseUrl, timeoutMs: mv.timeoutMs });
+      : createMagickVoiceFetchTransport({ baseUrl: mv.baseUrl, timeoutMs: mv.readTimeoutMs, sendTimeoutMs: mv.sendTimeoutMs });
   }
   return transport;
 }
@@ -52,21 +56,39 @@ export function getIntegrationLinkService(): IntegrationLinkService {
  * `index.ts` before `startAgency`: the configured transport (in phase 1 its `send` is the fake's,
  * or the fetch transport's refusal, MV3, MV16), the account's unsealed key from its live link, or why
  * there is none (`openKey`, MV41: no link fails the run `integration_not_linked`; a failed link or a
- * key that will not open is tried again with the backoff), and the `agency_automations_enabled`
- * flag for the run's tenant and account.
+ * key that will not open is tried again with the backoff), the `agency_automations_enabled`
+ * flag for the run's tenant and account (`gate.ts`, the read the outcome-save hook makes too, MV47),
+ * and the safety checks just before each send (`action-run-send-safety.ts`, MV49–MV55).
  */
 export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
   return {
     transport: getIntegrationTransport(),
     resolveApiKey: (tenantId, accountId) => getIntegrationLinkService().openKey({ tenantId, accountId }),
-    isEnabled: (tenantId, accountId) =>
-      getFeatureFlagService().isEnabled(FLAGS.agency_automations_enabled, { tenantId, accountId }),
+    isEnabled: automationsEnabled,
+    safety: createActionRunSendSafety(),
+    paceLimit: () => actionRunSafetyLimits().sendsPerMinute,
   };
 }
 
-/** Tests: the transport every later call uses (null: back to the configured one). */
+/**
+ * The rule editor's live reads of the linked account (MV77–MV80): the account's key from its live
+ * link, the configured transport read per call (so a test's swap reaches it), a minute's cache.
+ */
+export function getIntegrationCatalog(): IntegrationCatalog {
+  if (!catalog) {
+    catalog = new IntegrationCatalog({
+      linkRef: (scope) => getIntegrationLinkService().linkRef(scope),
+      openKey: (scope) => getIntegrationLinkService().openKey(scope),
+      transport: getIntegrationTransport,
+    });
+  }
+  return catalog;
+}
+
+/** Tests: the transport every later call uses (null: back to the configured one). The catalogue's cache is cleared. */
 export function setIntegrationTransportForTests(t: IntegrationTransport | null): void {
   transport = t;
+  catalog?.clear();
 }
 
 /** Tests: the sealer (null: no keyring; undefined: back to the configured one). */
@@ -74,8 +96,26 @@ export function setIntegrationSealerForTests(s: CredentialSealer | null | undefi
   sealer = s;
 }
 
-export { FAKE_CAPABILITIES, FakeIntegrationTransport, fakeIdentity, fakeTransportError } from './fake-integration-transport.js';
+export {
+  FAKE_CAPABILITIES,
+  FakeIntegrationTransport,
+  fakeBodyParameter,
+  fakeConnection,
+  fakeIdentity,
+  fakeTemplate,
+  fakeTransportError,
+  fakeValidationError,
+} from './fake-integration-transport.js';
 export { IntegrationLinkService, MAGICKVOICE_PROVIDER, toWireLink } from './integration-link-service.js';
 export type { IntegrationActor, IntegrationRefusal, IntegrationResult, OpenedIntegrationKey } from './integration-link-service.js';
 export { IntegrationTransportError } from './integration-transport.js';
-export type { IntegrationIdentity, IntegrationSendRequest, IntegrationSendResult, IntegrationTransport } from './integration-transport.js';
+export type {
+  IntegrationConnection,
+  IntegrationIdentity,
+  IntegrationMessage,
+  IntegrationPage,
+  IntegrationSendMessageRequest,
+  IntegrationSendMessageResult,
+  IntegrationTemplate,
+  IntegrationTransport,
+} from './integration-transport.js';

@@ -19,6 +19,7 @@ import { CallingHoursBlock } from '../../../pages/campaigns/agency/setup/Calling
 import { UnansweredRuleBlock } from '../../../pages/campaigns/agency/setup/UnansweredRuleBlock';
 import { AgentScreenRows, RecordingRows, WrapupRow } from '../../../pages/campaigns/agency/setup/AgentScreenRows';
 import { CallerNumbersBlock } from '../../../pages/campaigns/agency/setup/CallerNumbersBlock';
+import { TemplateAutomationsSection } from '../automations/TemplateAutomationsSection';
 import stepStyles from '../../../pages/campaigns/agency/setup/AgentsTimingStep.module.css';
 import { useCallAnalysisProfiles } from '../../../hooks/useCallAnalysisProfiles';
 import { carrierActive, carrierOptions, sameCarrier } from '../../../utils/agencyCarriers';
@@ -61,7 +62,8 @@ export interface TemplateSectionEditorsProps {
  *  - wrapup, recording, agent_screen: Agents & timing's rows (`WrapupRow`, `RecordingRows`,
  *    `AgentScreenRows`), with wrap-up's other two settings and the script (CT22's keys) under them;
  *  - breaks, safety, assignment, inbound: the blocks Agents & timing keeps under Advanced;
- *  - numbers: Name & number's carrier and numbers (`CallerNumbersBlock`).
+ *  - numbers: Name & number's carrier and numbers (`CallerNumbersBlock`);
+ *  - automations: the rule editor, a WhatsApp message after each outcome (CT24, MV34).
  */
 export function TemplateSectionEditors({
   section,
@@ -96,6 +98,18 @@ export function TemplateSectionEditors({
           onChange={setConfig}
           fieldErrors={serverErrors}
           buttonsReplaced={epoch}
+          // The automations are a section of their own here (MV34, CT24).
+          automations={false}
+        />
+      );
+    case 'automations':
+      return (
+        <TemplateAutomationsSection
+          dispositions={config.dispositions}
+          rules={config.automationRules}
+          onRulesChange={(automationRules) => setConfig({ ...config, automationRules })}
+          liveErrors={liveErrors}
+          serverErrors={serverErrors}
         />
       );
     case 'hours':

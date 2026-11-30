@@ -11,6 +11,7 @@ import { proxyAgencyFloorRoutes } from './routes/proxy-agency-floor.routes.js';
 import { proxyAgencyCallbacksRoutes } from './routes/proxy-agency-callbacks.routes.js';
 import { proxyAgencyCallSettingsRoutes } from './routes/proxy-agency-call-settings.routes.js';
 import { proxyAgencyIntegrationsRoutes } from './routes/proxy-agency-integrations.routes.js';
+import { proxyAgencyAutomationRunsRoutes } from './routes/proxy-agency-automation-runs.routes.js';
 import { proxyAgencyMyDayRoutes } from './routes/proxy-agency-my-day.routes.js';
 import { proxyAgencyCallListsRoutes } from './routes/proxy-agency-call-lists.routes.js';
 import { proxyAgencyFloorAssistRoutes } from './routes/proxy-agency-floor-assist.routes.js';
@@ -274,6 +275,13 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
   // `agency_automations_enabled` (each route's own preHandlers, after the permission).
   await app.register(async (scope) => {
     await scope.register(proxyAgencyIntegrationsRoutes, { prefix: P.proxyAgency });
+  });
+
+  // ── A campaign's automation run log (`proxy-agency-automation-runs.routes.ts`, docs/integrations.md ──
+  // §7, MV56–MV63): `GET /campaigns/:id/automation-runs`, the Call log's floor and scope, not
+  // behind `agency_automations_enabled`. Its one path id is checked by the route (the uniform 404).
+  await app.register(async (scope) => {
+    await scope.register(proxyAgencyAutomationRunsRoutes, { prefix: P.proxyAgency });
   });
 
   // ── The agent's own day (`proxy-agency-my-day.routes.ts`, agent station BE-1 to BE-3): My day ──

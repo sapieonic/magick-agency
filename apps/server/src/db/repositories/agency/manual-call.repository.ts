@@ -535,6 +535,7 @@ export class AgencyManualCallRepository {
             FOR UPDATE OF m SKIP LOCKED
           LIMIT $2
        )
+       -- No automation hook on this close: a soft-phone call is not a campaign call type yet (docs/integrations.md MV46).
        UPDATE agency_manual_calls m
           SET settled_at = now(),
               disposition_code = CASE WHEN m.bridged_at IS NOT NULL

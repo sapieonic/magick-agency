@@ -339,6 +339,7 @@ export class InboundCallService {
           return { refusal: { code: 'inbound_outcome_already_saved' } };
         }
       }
+      // No automation hook: an inbound call is not a campaign call type yet (docs/integrations.md MV46).
       const result = await agencyInboundCallRepository.saveDisposition({
         id: row.id, code: entry.code, source: stored, notes, callbackAt,
         promiseDate: promise?.date ?? null, promiseAmount: promise?.amount ?? null,

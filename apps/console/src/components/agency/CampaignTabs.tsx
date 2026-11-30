@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useCampaignTabBadge } from '../../hooks/useCampaignTabBadges';
 import { useKeepCurrentInStrip } from '../../hooks/useKeepCurrentInStrip';
+import { useCampaignAutomationsShown } from '../../hooks/useCampaignAutomationsShown';
 import { hasPermission } from '../../utils/permissions';
 import {
   barTabFor,
@@ -108,9 +109,10 @@ export function CampaignTabs({
   // Never empty: Agents is ungated, so every role that can open a campaign gets
   // at least that. A viewer or operator gets ONLY that (the analytic tabs and the spine
   // tabs floor at `agency.supervise`), and the bar still says where they are.
-  // No bar tab carries a flag since Soft-phone calls moved into Call log
-  // (its Soft phone chip reads that flag), so none is passed.
-  const groups = visibleCampaignTabGroups(role);
+  // One bar tab carries a flag: Automations, shown with `agency_automations_enabled` on or, off,
+  // on a campaign that has runs (MV62); the hook reads both.
+  const automationsShown = useCampaignAutomationsShown(campaignId, role);
+  const groups = visibleCampaignTabGroups(role, { automationsShown });
   const current = barTabFor(active);
   const navRef = useRef<HTMLElement>(null);
 
