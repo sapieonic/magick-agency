@@ -214,11 +214,13 @@ describe('the signing secret routes (MV106–MV110)', () => {
 
   it('a replace keeps the old secret for 24 hours (audited with its grace); remove erases both; a second remove is 404', async () => {
     await connect(floor, KEY_A);
-    await putSecret(SECRET);
+    const first = (await putSecret(SECRET)).json().link;
     const replaced = (await putSecret(NEXT)).json().link;
     const until = Date.parse(replaced.webhook.previous_secret_until);
     expect(until - Date.now()).toBeGreaterThan(23.9 * 3600 * 1000);
-    expect((await audits('agency_integration.signing_secret_replaced'))[0]!.details).toMatchObject({ signing_secret_version: 2 });
+    expect((await audits('agency_integration.signing_secret_replaced'))[0]!.details).toMatchObject({
+      signing_secret_version: 2, previous_fingerprint: first.webhook.secret.fingerprint,
+    });
     const removed = await request('DELETE', `${PATH}/signing-secret`, admin());
     expect(removed.json().link.webhook).toMatchObject({ secret: null, previous_secret_until: null });
     expect((await audits('agency_integration.signing_secret_removed'))).toHaveLength(1);
@@ -434,6 +436,15 @@ describe('the receiver (MV111–MV116)', () => {
     expect(await runRow(third)).toMatchObject({ status: 'sent' });
   });
 
+  it('a second Replace inside the grace keeps only the secret it replaced: the first is refused at once (MV110 amended)', async () => {
+    const linkId = await linked();
+    await putSecret(NEXT);
+    await putSecret('whsec_agency_third_0000000000000000');
+    const id = await run(floor);
+    expect((await deliver(linkId, event(id), SECRET)).statusCode).toBe(401);
+    expect((await deliver(linkId, event(id), NEXT)).statusCode).toBe(200);
+  });
+
   it('after a Replace secret, a delivery signed with the old secret is accepted in its grace, and refused after it', async () => {
     const linkId = await linked();
     await putSecret(NEXT);
@@ -442,6 +453,41 @@ describe('the receiver (MV111–MV116)', () => {
     await q(`UPDATE agency_integration_links SET webhook_previous_secret_until = now() - interval '1 second' WHERE id = $1`, [linkId]);
     expect((await deliver(linkId, event(id, { type: 'message.read' }), SECRET)).statusCode).toBe(401);
     expect((await deliver(linkId, event(id, { type: 'message.read' }), NEXT)).statusCode).toBe(200);
+  });
+
+  it('a disconnected link is 404, as an unknown one: nothing moved or recorded', async () => {
+    const linkId = await linked();
+    const id = await run(floor);
+    expect((await request('DELETE', PATH, admin())).statusCode).toBe(204);
+    const res = await deliver(linkId, event(id));
+    expect(res.statusCode).toBe(404);
+    expect(await runRow(id)).toMatchObject({ status: 'sent' });
+    expect(await eventRows(linkId)).toEqual([]);
+  });
+
+  it('a signed delivery sent as text/plain is 401: only the JSON bytes are kept, so nothing else verifies', async () => {
+    const linkId = await linked();
+    const id = await run(floor);
+    const d = signedDelivery(event(id), SECRET);
+    const res = await loaded.app.inject({
+      method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: { ...d.headers, 'content-type': 'text/plain' }, payload: d.rawBody,
+    });
+    expect(res.statusCode).toBe(401);
+    expect(await runRow(id)).toMatchObject({ status: 'sent' });
+  });
+
+  it('the signature is over the exact bytes received: a pretty-printed body with non-ASCII text verifies and applies', async () => {
+    const linkId = await linked();
+    const id = await run(floor);
+    const e = event(id, { data: { message_id: 'msg_1', to: '+919800000001', note: 'Ravi — ₹1,25,000 पहुँचा' } });
+    const rawBody = JSON.stringify(e, null, 2);
+    const res = await deliver(linkId, null, SECRET, { rawBody });
+    expect(res.statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'delivered' });
+    // The same event compacted is other bytes: its own signature, never this one's.
+    const d = signedDelivery(null, SECRET, { rawBody });
+    const tampered = await loaded.app.inject({ method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: d.headers, payload: JSON.stringify(e) });
+    expect(tampered.statusCode).toBe(401);
   });
 
   it('a signed body that is not an event is 400; a type this build does not know is a 200, ignored', async () => {
