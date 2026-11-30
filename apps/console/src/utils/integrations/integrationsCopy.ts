@@ -77,7 +77,10 @@ export const INTEGRATIONS_COPY = {
   secretHelp: 'Copy the signing secret from the webhook on MagickVoice. It is saved securely and is never shown again.',
   /** The server's sentence for a secret of the wrong shape (MV108), from the contract. */
   secretShape: INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE,
-  secretNone: 'No signing secret saved. Updates from MagickVoice are turned away until one is saved.',
+  // MV109 amended (MV120): without a secret only MagickVoice's pushed updates are refused; the regular
+  // check with the key still reads them, about once a minute, when the key may read events.
+  secretNone: 'No signing secret saved. Updates MagickVoice pushes are turned away, but they still arrive '
+    + 'through the regular check with your key within about a minute, if the key can read events.',
   secretSaved: 'Signing secret saved',
   secretFingerprint: 'Fingerprint',
   secretPrevious: 'The secret it replaced is still accepted until',
@@ -87,7 +90,9 @@ export const INTEGRATIONS_COPY = {
   replaceSecretHelp: 'Paste the new signing secret. The old one keeps working for 24 hours, so you can change MagickVoice before or after. If you replace it again within those 24 hours, the oldest secret stops working at once.',
   removeSecret: 'Remove secret',
   removeSecretTitle: 'Remove the signing secret?',
-  removeSecretMessage: 'Updates from MagickVoice will be turned away until a new secret is saved. Messages and automations are still sent.',
+  removeSecretMessage: 'Updates MagickVoice pushes will be turned away until a new secret is saved. They still arrive '
+    + 'through the regular check with your key within about a minute, if the key can read events. '
+    + 'Messages and automations are still sent.',
   secretSavedToast: 'The signing secret is saved.',
   secretRemovedToast: 'The signing secret is removed.',
 } as const;

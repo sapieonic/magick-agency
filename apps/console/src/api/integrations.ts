@@ -105,7 +105,7 @@ export function saveSigningSecret(secret: string, tenantId?: string, accountId?:
   return write(`${LINK}/signing-secret`, 'PUT', { signing_secret: secret }, tenantId, accountId);
 }
 
-/** Remove the signing secret (MV109): MagickVoice's events are then turned away. */
+/** Remove the signing secret (MV109): MagickVoice's pushed events are then turned away; the events sweep still reads them (MV120). */
 export function removeSigningSecret(tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {
   return write(`${LINK}/signing-secret`, 'DELETE', undefined, tenantId, accountId);
 }

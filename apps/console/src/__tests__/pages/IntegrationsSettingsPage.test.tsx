@@ -441,6 +441,9 @@ describe('Settings › Integrations: delivery updates from MagickVoice (MV106–
     expect(within(events).getByRole('heading', { level: 3, name: COPY.eventsTitle })).toBeTruthy();
     expect(screen.getByTestId('integration-receiver-url').textContent).toBe(RECEIVER);
     expect(screen.getByTestId('integration-secret-state').textContent).toBe(COPY.secretNone);
+    // MV109 amended (MV120): only pushed updates are turned away; the regular check still brings them.
+    expect(COPY.secretNone).toBe('No signing secret saved. Updates MagickVoice pushes are turned away, but they still arrive '
+      + 'through the regular check with your key within about a minute, if the key can read events.');
     expect(secretInput().type).toBe('password');
     expect(secretInput().classList.contains('ph-sensitive')).toBe(true);
     expect(screen.getByLabelText(COPY.secretLabel)).toBe(secretInput());
@@ -500,6 +503,7 @@ describe('Settings › Integrations: delivery updates from MagickVoice (MV106–
     expect(mocks.removeSigningSecret).not.toHaveBeenCalled();
     const dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toContain(COPY.removeSecretMessage);
+    expect(COPY.removeSecretMessage).toContain('They still arrive through the regular check with your key within about a minute');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: COPY.removeSecret })); });
     expect(mocks.removeSigningSecret).toHaveBeenCalledWith('t-1', 'a-1');
     expect(screen.getByTestId('integration-secret-state').textContent).toBe(COPY.secretNone);
