@@ -116,9 +116,13 @@ test('a tampered or wrongly signed event is refused, and a replayed one changes 
   const done = (await runsOf(supervisorApi, campaignId))[0]!;
   expect(done).toMatchObject({ status: 'delivered', external_id: start!.runId });
 
-  // The same delivery again, byte for byte: 200 (so MagickVoice stops), and nothing changes.
+  // The same delivery again, byte for byte: 200 (so MagickVoice stops), and nothing changes. The
+  // receiver says it found the event id already claimed (MV111): the de-dup answered, not the run's
+  // forward-only rule (which would also leave a replay with nothing to move).
+  expect(JSON.parse(genuine.answer)).toEqual({ received: true });
   const replay = await sim.replayIntegrationDelivery(genuine.seq);
   expect(replay).toMatchObject({ kind: 'replay', status: 200, deliveryId: genuine.deliveryId });
+  expect(JSON.parse(replay.answer)).toEqual({ received: true, duplicate: true });
   expect(await runsOf(supervisorApi, campaignId)).toEqual([done]);
 
   const sup = await newUserPage(world.supervisor);

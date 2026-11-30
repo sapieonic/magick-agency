@@ -99,6 +99,8 @@ export function defaultLinkEventDeps(): LinkEventDeps {
 }
 
 const OK = { received: true } as const;
+/** A delivery of an event id already claimed for the link (MV111 amended): still a 2xx, and it says so. */
+const DUPLICATE = { received: true, duplicate: true } as const;
 const NOT_FOUND = { error: 'Not Found', message: 'Not found.' } as const;
 const UNAUTHORIZED = { error: 'Unauthorized', message: 'Invalid signature.' } as const;
 const NOT_AN_EVENT = { error: 'Bad Request', message: 'Not an event.' } as const;
@@ -204,7 +206,7 @@ export async function receiveIntegrationEvent(
     const outcome = await applyLinkEvent(link, event, deps);
     if (outcome === 'account_mismatch') return done(answer(403, FORBIDDEN, 'account_mismatch'));
     if (outcome === 'not_ready') return done(answer(503, UNAVAILABLE, 'not_ready', { retryAfterSeconds: EARLY_EVENT_RETRY_AFTER_S }));
-    return done(answer(200, OK, outcome));
+    return done(answer(200, outcome === 'duplicate' ? DUPLICATE : OK, outcome));
   } catch (err) {
     log.error({ err: err instanceof Error ? { name: err.name } : null, linkId: UUID_RE.test(linkId) ? linkId : null },
       'MagickVoice event delivery failed; MagickVoice delivers it again');

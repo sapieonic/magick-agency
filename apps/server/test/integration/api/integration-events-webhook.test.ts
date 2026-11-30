@@ -273,7 +273,9 @@ describe('the receiver (MV111–MV116)', () => {
     expect(after).toMatchObject({ status: 'failed', reason: 'message_recipient_unavailable', next_check_at: null });
     // Put the run back by hand: a replay must not apply again.
     await q(`UPDATE agency_action_runs SET status = 'sent', reason = NULL WHERE id = $1`, [id]);
-    expect((await deliver(linkId, e)).statusCode).toBe(200);
+    const again = await deliver(linkId, e);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toEqual({ received: true, duplicate: true });
     expect(await runRow(id)).toMatchObject({ status: 'sent', reason: null });
     expect(await eventRows(linkId)).toHaveLength(1);
   });

@@ -130,7 +130,7 @@ describe('the receiver, in order (MV111)', () => {
   it('a second delivery of one event id is a 200 that applies nothing', async () => {
     const d = deps();
     await post(d);
-    expect(await post(d)).toMatchObject({ status: 200, result: 'duplicate' });
+    expect(await post(d)).toEqual(expect.objectContaining({ status: 200, body: { received: true, duplicate: true }, result: 'duplicate' }));
     expect(d.applyMessageEvent).toHaveBeenCalledTimes(1);
   });
 
