@@ -53,6 +53,20 @@ describe('enqueueTransitionRuns: a row with no instant (MV131)', () => {
     expect(hookFailures).toEqual([]);
   });
 
+  it('the row the change wrote carries the campaign: its facts go to the enqueue, which then reads nothing again (E2)', async () => {
+    const client = { query: vi.fn() };
+    const rules = [{ id: 'r1' }];
+    const row = { id: 'c1', ended_at: '2026-11-30T10:00:00Z', tenant_id: 't1', account_id: 'a1', name: 'Collections', automation_rules: rules };
+    await enqueueTransitionRuns(client, row, 'completed');
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ campaignId: 'c1', status: 'completed' }), {
+      client, facts: { campaign_id: 'c1', tenant_id: 't1', account_id: 'a1', campaign_name: 'Collections', automation_rules: rules },
+    });
+    // A row without its account (never, for a live campaign) leaves the read to the enqueue.
+    enqueue.mockClear();
+    await enqueueTransitionRuns(client, { ...row, account_id: null }, 'completed');
+    expect(enqueue.mock.calls[0]![1]).toEqual({ client, facts: undefined });
+  });
+
   it('an enqueue that throws: null, counted on its site', async () => {
     enqueue.mockRejectedValueOnce(new Error('boom'));
     expect(await enqueueTransitionRuns({ query: vi.fn() }, { id: 'c1', ended_at: '2026-11-30T10:00:00Z' }, 'completed')).toBeNull();

@@ -30,6 +30,7 @@ import { safeEmit } from '../../utils/safe-emit.js';
 import { enqueueRunsForTransition, underSavepoint, type ActionRunEnqueueSummary, type AutomationTransitionStatus } from './action-run-enqueue.js';
 import { readAutomationGate } from './outcome-hook.js';
 import type { CampaignTransitionHook } from '../../db/repositories/agency/campaign.repository.js';
+import type { ActionRunCampaignFacts } from '../../db/repositories/agency.repository.js';
 
 const log = createChildLogger({ component: 'agency-automation-transition-hook' });
 
@@ -92,6 +93,18 @@ export interface TransitionedCampaignRow {
   paused_at?: Date | string | null;
   ended_at?: Date | string | null;
   pause_reason?: string | null;
+  /** The campaign's own columns, as the change's `RETURNING *` holds them: the enqueue's facts, no second read. */
+  tenant_id?: string | null;
+  account_id?: string | null;
+  name?: string | null;
+  automation_rules?: unknown;
+}
+
+/** The enqueue's campaign facts from the row the change wrote, or undefined (the enqueue then reads them). */
+function factsOfRow(row: TransitionedCampaignRow): ActionRunCampaignFacts | undefined {
+  if (typeof row.tenant_id !== 'string' || typeof row.account_id !== 'string' || typeof row.name !== 'string'
+    || row.automation_rules === undefined) return undefined;
+  return { campaign_id: row.id, tenant_id: row.tenant_id, account_id: row.account_id, campaign_name: row.name, automation_rules: row.automation_rules };
 }
 
 /**
@@ -125,7 +138,7 @@ export async function enqueueTransitionRuns(
   try {
     return await underSavepoint(client, 'automation_transition', () => enqueueRunsForTransition({
       campaignId: row.id, status, transitionAt, pauseReason: status === 'paused' ? (row.pause_reason ?? null) : null,
-    }, { client }));
+    }, { client, facts: factsOfRow(row) }));
   } catch (err) {
     log.error({ err, campaignId: row.id, status }, 'Automation enqueue failed at a campaign transition; the transition is kept, its runs are not written');
     safeEmit('agency-automation-transition-hook', () => trackActionRunHookFailure(site));

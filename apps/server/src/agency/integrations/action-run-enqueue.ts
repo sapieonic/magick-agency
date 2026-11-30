@@ -57,6 +57,7 @@ import {
 import {
   actionRunRepository,
   type ActionRunAttemptFacts,
+  type ActionRunCampaignFacts,
   type ActionRunInsert,
 } from '../../db/repositories/agency.repository.js';
 import { dncRepository } from '../../dnc/dnc.repository.js';
@@ -323,17 +324,20 @@ async function screenAttemptRuns(
  * for the same transition would be another run.
  * `pauseReason`: why it paused (the row's `pause_reason`, MV132), the `pause_reason` fact of a
  * `campaign.paused` run; ignored on the other two.
- * Unknown campaign: nothing. Called by the status change itself (`transition-hook.ts`, MV130).
+ * `facts`: the campaign as the caller already holds it (the status change's own `RETURNING *` row,
+ * on the same transaction); left out, it is read here. Unknown campaign: nothing. Called by the
+ * status change itself (`transition-hook.ts`, MV130).
  */
 export async function enqueueRunsForTransition(
   input: { campaignId: string; status: AutomationTransitionStatus; transitionAt: Date | string; pauseReason?: string | null },
-  opts: { client?: Queryable } = {},
+  opts: { client?: Queryable; facts?: ActionRunCampaignFacts } = {},
 ): Promise<ActionRunEnqueueSummary> {
-  const facts = await actionRunRepository.readCampaignFacts(input.campaignId, opts);
+  const facts = opts.facts ?? await actionRunRepository.readCampaignFacts(input.campaignId, opts);
   if (!facts) return { pending: 0, skipped: 0, duplicates: 0 };
+  // A pause's reason, as the `pause_reason` fact carries it (MV117 amended, MV132).
+  const pause: { pause_reason?: string | null } = input.status === 'paused' ? { pause_reason: input.pauseReason ?? null } : {};
   const event: AutomationEvent = {
-    kind: TRANSITION_TRIGGER[input.status], campaign_name: facts.campaign_name, transition: input.status,
-    ...(input.status === 'paused' ? { pause_reason: input.pauseReason ?? null } : {}),
+    kind: TRANSITION_TRIGGER[input.status], campaign_name: facts.campaign_name, transition: input.status, ...pause,
   };
   return enqueue(facts.automation_rules, [event], {
     tenant_id: facts.tenant_id,
@@ -343,8 +347,6 @@ export async function enqueueRunsForTransition(
     transition_at: input.transitionAt,
   }, opts.client, undefined, {
     campaign_id: facts.campaign_id, campaign_name: facts.campaign_name, transition: input.status,
-    transition_at: isoOrText(input.transitionAt),
-    // A pause's reason, as the `pause_reason` fact carries it (MV117 amended, MV132).
-    ...(input.status === 'paused' ? { pause_reason: input.pauseReason ?? null } : {}),
+    transition_at: isoOrText(input.transitionAt), ...pause,
   });
 }
