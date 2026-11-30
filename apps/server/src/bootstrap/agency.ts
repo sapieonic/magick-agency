@@ -115,7 +115,14 @@ export function startAutomationWorker(
   );
   statusCheck.start();
   // MV120: the events sweep, the safety net under the webhook receiver, beside them with the same
-  // injections (the port, the key, the gate), so in the primary only. Its first pass waits for its interval.
+  // injections (the port, the key, the gate), so in the primary only. Its first pass waits for its
+  // interval. `eventsSweepSeconds` 0 is off (MV128): not started (the e2e stack, MV129).
+  if (automations?.eventsSweepSeconds === 0) {
+    logger.info('Events sweep not started: AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS is 0');
+    return async () => {
+      await Promise.all([worker.stop(), statusCheck.stop()]);
+    };
+  }
   const eventSweep = new IntegrationEventSweep(
     { transport: deps.transport, resolveApiKey: deps.resolveApiKey, isEnabled: deps.isEnabled },
     {

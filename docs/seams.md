@@ -176,7 +176,7 @@ call as the worker and the status check (`startAutomationWorker`, `bootstrap/age
 injections, in the primary only, and stopped with them. It adds the agency block's
 `agency.automations` keys `eventsSweepSeconds`, `eventsPageSize` and `eventsMaxPages`
 (`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS`, `AGENCY_AUTOMATION_EVENTS_PAGE_SIZE`,
-`AGENCY_AUTOMATION_EVENTS_MAX_PAGES`, MV128) under the block's one top-level key, an optional
+`AGENCY_AUTOMATION_EVENTS_MAX_PAGES`, MV128; `eventsSweepSeconds` 0 is off, the sweep not started) under the block's one top-level key, an optional
 `eventsFlowing` injection of the worker and the status check (MV125), and `0088`; no route, plugin
 or seam.
 

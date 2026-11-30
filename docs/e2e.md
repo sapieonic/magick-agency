@@ -164,8 +164,8 @@ once it sees Sent in the run log, and a first look made before that move would l
 the second look, four minutes later (MV73). `18-signed-events` moves its message by a signed event a
 few seconds after the send, well inside those 30 s, and checks no `GET /messages/:id` was made by then.
 A started automation's first look is 15 minutes after its start (MV127), so in a run only its
-`automation_run.finished` moves it. The events sweep's interval is set to its most
-(`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS=3600`, MV129): its first pass waits for it, so it never reads
+`automation_run.finished` moves it. The events sweep is off
+(`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS=0`, MV129): it is not started, so it never reads
 `GET /events` during a run (`15-integrations` pins the requests a key made, and 17 and 18 show the
 receiver alone moved a run); with no sweep the account's events never flow, so the status check keeps
 its full schedule and its first look above (MV125, MV126). The simulator serves `GET /events`, but no

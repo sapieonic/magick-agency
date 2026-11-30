@@ -1025,6 +1025,20 @@ describe('startAutomationWorker (bootstrap)', () => {
     await expect(stop()).resolves.toBeUndefined();
   });
 
+  it('the events sweep is started with them, and not with eventsSweepSeconds 0 (MV128)', async () => {
+    const { IntegrationEventSweep } = await import('../../../../src/agency/integrations/integration-event-sweep.js');
+    const start = vi.spyOn(IntegrationEventSweep.prototype, 'start');
+    try {
+      const deps = () => ({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: repo([]) });
+      await startAutomationWorker(deps(), null, { statusFirstCheckSeconds: 60, eventsSweepSeconds: 0 })();
+      expect(start).not.toHaveBeenCalled();
+      await startAutomationWorker(deps(), null, { statusFirstCheckSeconds: 60, eventsSweepSeconds: 60 })();
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it('with them it runs a pass now and stops cleanly', async () => {
     const r = repo([]);
     const stop = startAutomationWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
