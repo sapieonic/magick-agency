@@ -136,7 +136,7 @@ export type IntegrationMessageFailureCode = (typeof INTEGRATION_MESSAGE_FAILURE_
 
 /**
  * The scopes a MagickVoice integration key can carry. `automations.read` (listing a key's
- * automations and reading a run, MV105) is assumed from MagickVoice's Phase-3 plan; a scope this
+ * automations and reading a run, MV105) is this build's assumption of the scope's name; a scope this
  * list lacks is still shown, as MagickVoice spells it (MV17).
  */
 export const MAGICKVOICE_SCOPES = [

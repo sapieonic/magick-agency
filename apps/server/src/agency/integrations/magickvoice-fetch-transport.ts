@@ -661,8 +661,8 @@ const envelopeSchema = z.object({
   data: z.unknown(),
 });
 /**
- * A `message.*` event's data. The message's id is `data.message_id`, as the plan's example names
- * it; `data.id` is read only when `message_id` is absent (MV107: it costs nothing). `data.to` (the
+ * A `message.*` event's data. The message's id is read from `data.message_id` (this build's
+ * assumption of the field's name, MV107); `data.id` only when `message_id` is absent (it costs nothing). `data.to` (the
  * customer's number) is dropped here, so it never reaches a log or a row.
  */
 const messageEventDataSchema = z.object({
