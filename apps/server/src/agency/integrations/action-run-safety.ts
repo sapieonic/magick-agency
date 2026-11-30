@@ -10,7 +10,10 @@
  *     `skipped`; just before the send it is `cancelled` (`campaign_stopped`), as Stop cancels the
  *     runs already waiting (MV48). Not for a run whose last send is unclear (`sendUnclear`, MV48
  *     amended): the Stop is the one check it passes, and it meets every other check below, so a
- *     resend after the Stop is still never made to a DNC number or outside calling hours.
+ *     resend after the Stop is still never made to a DNC number or outside calling hours. That pass
+ *     has a time limit (MV98): once `AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS` have gone by since
+ *     the Stop (the campaign's `stopping_at`), or when the Stop's time is not on record, such a run
+ *     is `cancelled` (`unclear_send_after_stop`) instead.
  *  2. **A suppress outcome** (MV51): the call's outcome is a catalogue entry with `suppress: true`
  *     (`outcomeSuppresses`, read as the automatic outcomes read it) → `skipped`.
  *  3. **Do Not Call** (MV50): the number the run acts on, checked as the dial is (`DncRegistry.check`,
@@ -45,6 +48,8 @@ export interface ActionRunSafetyLimits {
   contactCap: number;
   contactCapHours: number;
   sendsPerMinute: number;
+  /** MV98: how long after the Stop a run whose last send is unclear may still be sent again. */
+  unclearAfterStopHours: number;
 }
 
 /** The configured limits, read per call so a test can change them. */
@@ -75,6 +80,12 @@ export interface ActionRunSafetySubject {
    * still holds. Absent: false.
    */
   sendUnclear?: boolean;
+  /**
+   * When Stop was pressed (the campaign's `stopping_at`, else its `ended_at`): the start of MV98's
+   * time limit for a run whose last send is unclear. Absent or null on a stopped campaign: not on
+   * record, so the limit counts as passed.
+   */
+  stoppedAt?: Date | null;
 }
 
 /** What the checks decided. */
@@ -82,7 +93,7 @@ export type ActionRunSafetyVerdict =
   | { kind: 'clear' }
   | { kind: 'skip'; reason: ActionRunSkipReason; detail: string }
   | { kind: 'defer'; reason: ActionRunDeferReason; until: Date; detail: string }
-  | { kind: 'cancel'; reason: 'campaign_stopped'; detail: string }
+  | { kind: 'cancel'; reason: 'campaign_stopped' | 'unclear_send_after_stop'; detail: string }
   | { kind: 'retry'; reason: 'dnc_unavailable'; detail: string };
 
 /** The reads the checks make (the database; doubles in unit tests). */
@@ -158,6 +169,20 @@ export const ACTION_RUN_SAFETY_DETAIL = {
   pace_limited: "Waiting to keep this account's steady sending pace",
 } as const;
 
+/**
+ * MV98's line, by the configured limit: "Campaign stopped and this message's earlier send could not be
+ * confirmed within 24 hours, so it was not sent again". The worker's `closingDetail` adds "An earlier
+ * try may already have sent this message." (the run's last send is unclear by definition).
+ */
+export function unclearAfterStopDetail(hours: number): string {
+  return `Campaign stopped and this message's earlier send could not be confirmed within ${hours === 1 ? 'an hour' : `${hours} hours`}, so it was not sent again`;
+}
+
+/** Whether MV98's limit has passed: `stoppedAt` plus `hours` reached by `now`, or no Stop time on record. */
+export function unclearAfterStopPassed(stoppedAt: Date | null | undefined, hours: number, now: Date): boolean {
+  return !(stoppedAt instanceof Date) || now.getTime() >= stoppedAt.getTime() + hours * 3_600_000;
+}
+
 /** "Already sent this template to this contact in the last 24 hours", by the configured window. */
 export function contactCapDetail(hours: number): string {
   return `Already sent this template to this contact in the last ${hours === 1 ? 'hour' : `${hours} hours`}`;
@@ -180,10 +205,17 @@ export async function judgeActionRun<S extends ActionRunSafetyStage>(
   alsoCounted = 0,
 ): Promise<ActionRunSafetyVerdict> {
   if (subject.isCall) {
-    if (STOPPED.has(subject.campaignStatus) && !(stage === 'send' && subject.sendUnclear === true)) {
-      return stage === 'enqueue'
-        ? { kind: 'skip', reason: 'campaign_stopped', detail: ACTION_RUN_SAFETY_DETAIL.campaign_stopped }
-        : { kind: 'cancel', reason: 'campaign_stopped', detail: ACTION_RUN_SAFETY_DETAIL.campaign_stopped };
+    if (STOPPED.has(subject.campaignStatus)) {
+      const unclear = stage === 'send' && subject.sendUnclear === true;
+      if (!unclear) {
+        return stage === 'enqueue'
+          ? { kind: 'skip', reason: 'campaign_stopped', detail: ACTION_RUN_SAFETY_DETAIL.campaign_stopped }
+          : { kind: 'cancel', reason: 'campaign_stopped', detail: ACTION_RUN_SAFETY_DETAIL.campaign_stopped };
+      }
+      // MV98: the unclear send's pass of the Stop ends once the limit has gone by since the Stop.
+      if (unclearAfterStopPassed(subject.stoppedAt, limits.unclearAfterStopHours, now)) {
+        return { kind: 'cancel', reason: 'unclear_send_after_stop', detail: unclearAfterStopDetail(limits.unclearAfterStopHours) };
+      }
     }
     if (outcomeSuppresses(subject.catalog, subject.outcomeCode)) {
       return { kind: 'skip', reason: 'outcome_suppressed', detail: ACTION_RUN_SAFETY_DETAIL.outcome_suppressed };

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { parseConfig } from '../../../src/config/load.js';
 
 // The agency block's `automations` keys (`AGENCY_AUTOMATION_*`, config/blocks/agency.ts;
-// docs/integrations.md MV53, MV54, MV99): the per-contact cap and its window, the sends per minute
-// per linked account, and the status check's first look after a send.
+// docs/integrations.md MV53, MV54, MV98, MV99): the per-contact cap and its window, the sends per
+// minute per linked account, how long after a Stop an unclear send may be made again, and the status
+// check's first look after a send.
 
 const base = {
   DATABASE_URL: 'postgresql://u:p@localhost:5436/magick_agency',
@@ -18,7 +19,7 @@ function automations(env: Record<string, string> = {}) {
 
 describe('agency.automations config', () => {
   it('defaults to one message per template per contact in 24 hours, and 20 sends a minute', () => {
-    expect(automations()).toEqual({ contactCap: 1, contactCapHours: 24, sendsPerMinute: 20, statusFirstCheckSeconds: 60 });
+    expect(automations()).toEqual({ contactCap: 1, contactCapHours: 24, sendsPerMinute: 20, statusFirstCheckSeconds: 60, unclearAfterStopHours: 24 });
   });
 
   it('reads the env, and blank as unset', () => {
@@ -27,11 +28,12 @@ describe('agency.automations config', () => {
       AGENCY_AUTOMATION_CONTACT_CAP_HOURS: '48',
       AGENCY_AUTOMATION_SENDS_PER_MINUTE: '5',
       AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS: '20',
-    })).toEqual({ contactCap: 3, contactCapHours: 48, sendsPerMinute: 5, statusFirstCheckSeconds: 20 });
+      AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS: '6',
+    })).toEqual({ contactCap: 3, contactCapHours: 48, sendsPerMinute: 5, statusFirstCheckSeconds: 20, unclearAfterStopHours: 6 });
     expect(automations({
       AGENCY_AUTOMATION_CONTACT_CAP: '', AGENCY_AUTOMATION_CONTACT_CAP_HOURS: '', AGENCY_AUTOMATION_SENDS_PER_MINUTE: '',
-      AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS: '',
-    })).toEqual({ contactCap: 1, contactCapHours: 24, sendsPerMinute: 20, statusFirstCheckSeconds: 60 });
+      AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS: '', AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS: '',
+    })).toEqual({ contactCap: 1, contactCapHours: 24, sendsPerMinute: 20, statusFirstCheckSeconds: 60, unclearAfterStopHours: 24 });
   });
 
   it.each([
@@ -40,6 +42,8 @@ describe('agency.automations config', () => {
     ['AGENCY_AUTOMATION_SENDS_PER_MINUTE', '0'], ['AGENCY_AUTOMATION_SENDS_PER_MINUTE', '601'], ['AGENCY_AUTOMATION_SENDS_PER_MINUTE', 'lots'],
     ['AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS', '4'], ['AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS', '601'],
     ['AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS', '7.5'],
+    ['AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS', '0'], ['AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS', '169'],
+    ['AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS', '1.5'],
   ])('refuses %s=%s at boot', (key, value) => {
     expect(() => automations({ [key]: value })).toThrow(/automations/);
   });

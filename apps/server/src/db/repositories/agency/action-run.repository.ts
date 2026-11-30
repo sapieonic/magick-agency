@@ -11,6 +11,8 @@
  *                 │                     │ ──markSkipped──► skipped (a safety check said never, MV49)
  *   insert ──► skipped (a variable had no value, or a safety check said never; never claimed)
  *   pending ──cancelWaitingRunsForCampaign (the campaign's status change)──► cancelled (the campaign stopped, MV48)
+ *   pending / lapsed sending, its last send unclear ──cancelUnclearAfterStop (the worker's sweep)──►
+ *        cancelled (the campaign stopped longer ago than MV98's limit; `renewLease` refuses such a send too)
  *   sent ──claimStatusChecks / recordStatusCheck──► delivered ──► read ; sent ──► failed
  *        (the status check, MV70–MV75: MagickVoice's word for the message, forward only)
  *
@@ -394,6 +396,8 @@ export interface ActionRunSendFacts {
   contact_timezone: string | null;
   disposition_code: string | null;
   auto_disposition_code: string | null;
+  /** When Stop was pressed (`stopping_at`, else `ended_at`); null while the campaign was never stopped (MV98). */
+  campaign_stopped_at: Date | null;
   /** The database's `now()` (MV52). */
   db_now: Date;
 }
@@ -505,14 +509,84 @@ export class ActionRunRepository {
 
   /**
    * Renew the claim's lease right before a send (MV36), and record the key it goes under (MV81):
-   * `key_ref`, and `send_unclear` set until MagickVoice's answer clears it. False when fenced.
+   * `key_ref`, and `send_unclear` set until MagickVoice's answer clears it. `fenced` when the run
+   * was claimed again.
+   *
+   * With `afterStop` (MV98), the last write before the send is also the time limit's last word, by
+   * the database's clock and in the same statement: a call's run whose last send is unclear, on a
+   * campaign stopped `afterStop.hours` or more ago (`stopping_at`, else `ended_at`; neither on
+   * record counts as passed), is `cancelled` (`unclear_send_after_stop`, `afterStop.detail`)
+   * instead of renewed, and the answer says so: the worker sends nothing. So however long a pass
+   * takes after its safety read, no such run is sent past the limit.
    */
-  async renewLease(id: string, tries: number, keyRef: string): Promise<boolean> {
-    const { rowCount } = await getPool().query(
-      `UPDATE agency_action_runs SET claimed_at = now(), key_ref = $3, send_unclear = true, updated_at = now() WHERE ${FENCE}`,
-      [id, tries, keyRef.slice(0, 80)],
+  async renewLease(
+    id: string, tries: number, keyRef: string, afterStop?: { hours: number; detail: string },
+  ): Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'> {
+    const { rows } = await getPool().query<{ past: boolean }>(
+      `WITH target AS (
+         SELECT r.id,
+                ($4::int IS NOT NULL AND r.send_unclear AND r.attempt_id IS NOT NULL
+                 AND k.status IN ('stopping', 'stopped')
+                 AND (COALESCE(k.stopping_at, k.ended_at) IS NULL
+                      OR COALESCE(k.stopping_at, k.ended_at) <= now() - make_interval(hours => $4::int))) AS past
+           FROM agency_action_runs r
+           JOIN agency_campaigns k ON k.id = r.campaign_id
+          WHERE r.id = $1::uuid AND r.status = 'sending' AND r.tries = $2::smallint
+       )
+       UPDATE agency_action_runs t
+          SET status = CASE WHEN target.past THEN 'cancelled' ELSE t.status END,
+              reason = CASE WHEN target.past THEN 'unclear_send_after_stop' ELSE t.reason END,
+              detail = CASE WHEN target.past THEN $5 ELSE t.detail END,
+              finished_at = CASE WHEN target.past THEN now() ELSE t.finished_at END,
+              claimed_at = CASE WHEN target.past THEN t.claimed_at ELSE now() END,
+              key_ref = CASE WHEN target.past THEN t.key_ref ELSE $3 END,
+              send_unclear = CASE WHEN target.past THEN t.send_unclear ELSE true END,
+              updated_at = now()
+         FROM target
+        WHERE t.id = target.id AND t.status = 'sending' AND t.tries = $2::smallint
+      RETURNING target.past`,
+      [id, tries, keyRef.slice(0, 80), afterStop?.hours ?? null, clip(afterStop?.detail ?? null, 500)],
     );
-    return (rowCount ?? 0) > 0;
+    if (rows.length === 0) return 'fenced';
+    return rows[0]!.past ? 'unclear_send_after_stop' : 'renewed';
+  }
+
+  /**
+   * MV98's sweep: cancel the call runs whose last send is unclear (`send_unclear`) and whose
+   * campaign was stopped `hours` or more ago (`stopping_at`, else `ended_at`; neither on record
+   * counts as passed), while they wait: `pending` (due now or later, waiting out a backoff or a
+   * deferral) or `sending` with a lapsed lease (no send in flight, MV36); never a `sending` run
+   * inside its lease. `cancelled`, `unclear_send_after_stop`, `detail`. At most `limit` a call,
+   * picked `FOR UPDATE SKIP LOCKED` (a run the worker holds is left to its fenced writes).
+   * Reads `idx_agency_action_runs_unclear` (0085), which holds only the runs whose send is unclear
+   * and not finished. Answers how many were cancelled.
+   */
+  async cancelUnclearAfterStop(hours: number, detail: string, limit = 500): Promise<number> {
+    const { rowCount } = await getPool().query(
+      `WITH picked AS MATERIALIZED (
+         SELECT r.id
+           FROM agency_action_runs r
+           JOIN agency_campaigns k ON k.id = r.campaign_id
+          WHERE r.send_unclear AND r.status IN ('pending', 'sending') AND r.attempt_id IS NOT NULL
+            AND (r.status = 'pending'
+                 OR r.claimed_at < now() - make_interval(secs => $3::double precision / 1000))
+            AND k.status IN ('stopping', 'stopped')
+            AND (COALESCE(k.stopping_at, k.ended_at) IS NULL
+                 OR COALESCE(k.stopping_at, k.ended_at) <= now() - make_interval(hours => $1::int))
+          ORDER BY r.id
+          LIMIT $4::int
+          FOR UPDATE OF r SKIP LOCKED
+       )
+       UPDATE agency_action_runs t
+          SET status = 'cancelled', reason = 'unclear_send_after_stop', detail = $2,
+              finished_at = now(), updated_at = now()
+         FROM picked
+        WHERE t.id = picked.id AND t.send_unclear
+          AND (t.status = 'pending'
+               OR (t.status = 'sending' AND t.claimed_at < now() - make_interval(secs => $3::double precision / 1000)))`,
+      [hours, clip(detail, 500), ACTION_RUN_LEASE_MS, limit],
+    );
+    return rowCount ?? 0;
   }
 
   /**
@@ -668,7 +742,8 @@ export class ActionRunRepository {
               k.status AS campaign_status, k.disposition_catalog, k.calling_window_start::text AS calling_window_start,
               k.calling_window_end::text AS calling_window_end, k.calling_days, k.default_timezone,
               c.id::text AS contact_id, c.phone_e164, c.timezone AS contact_timezone,
-              a.disposition_code, a.auto_disposition_code, now() AS db_now
+              a.disposition_code, a.auto_disposition_code,
+              COALESCE(k.stopping_at, k.ended_at) AS campaign_stopped_at, now() AS db_now
          FROM agency_action_runs r
          JOIN agency_campaigns k ON k.id = r.campaign_id
          LEFT JOIN agency_call_attempts a ON a.id = r.attempt_id

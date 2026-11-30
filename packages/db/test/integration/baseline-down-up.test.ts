@@ -124,6 +124,7 @@ const ALL_MIGRATIONS = [
   '0082_action_run_safety_indexes',
   '0083_action_run_sends',
   '0084_action_run_sends_validate',
+  '0085_action_run_unclear_index',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

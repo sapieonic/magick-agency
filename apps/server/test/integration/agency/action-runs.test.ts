@@ -297,8 +297,8 @@ describe('the claim (MV36)', () => {
     const [id] = await pendingRuns(1);
     const [claimed] = await actionRunRepository.claimDue(1, 60_000);
     await q(`UPDATE agency_action_runs SET claimed_at = now() - interval '50 seconds' WHERE id = $1`, [id]);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1, 'link_1:1')).toBe(false);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries, 'link_1:1')).toBe(true);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1, 'link_1:1')).toBe('fenced');
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries, 'link_1:1')).toBe('renewed');
     expect(await actionRunRepository.findById(id!)).toMatchObject({ key_ref: 'link_1:1', send_unclear: true });
     // Renewed: no longer past a 60 s lease.
     await q(`UPDATE agency_action_runs SET claimed_at = claimed_at - interval '30 seconds' WHERE id = $1`, [id]);

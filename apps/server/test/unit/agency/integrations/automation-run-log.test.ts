@@ -8,7 +8,7 @@ import {
 } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { AgencyActionRunReason } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { AutomationRenderRefusal } from '@magick-agency/domain/automation-rules';
-import type { ActionRunDeferReason, ActionRunSkipReason } from '@magick-agency/observability/metrics/agency';
+import type { ActionRunCancelReason, ActionRunDeferReason, ActionRunSkipReason } from '@magick-agency/observability/metrics/agency';
 import type { MagickVoiceErrorCode as IntegrationTransportErrorCode } from '@magick-agency/contracts/api/agency/integrations';
 import { parseAutomationRunsQuery, toAutomationRunRow, wireRunDetail } from '../../../../src/agency/integrations/automation-run-log.js';
 import type { ActionRunLogRow } from '../../../../src/db/repositories/agency.repository.js';
@@ -131,7 +131,8 @@ describe('the reasons the server writes', () => {
   const _transport: Missing<IntegrationTransportErrorCode> extends never ? true : false = true;
   const _skip: Missing<ActionRunSkipReason> extends never ? true : false = true;
   const _defer: Missing<ActionRunDeferReason> extends never ? true : false = true;
-  void [_render, _transport, _skip, _defer];
+  const _cancel: Missing<ActionRunCancelReason> extends never ? true : false = true;
+  void [_render, _transport, _skip, _defer, _cancel];
 
   const WRITERS = [
     'action-run-worker.ts',
@@ -144,6 +145,8 @@ describe('the reasons the server writes', () => {
     'outcome-hook.ts',
     '../../db/repositories/agency/action-run-cancel-sql.ts',
   ];
+  /** The repository writes its own reasons in SQL only (MV98: the renewal's and the sweep's). */
+  const SQL_WRITERS = ['../../db/repositories/agency/action-run.repository.ts'];
   const source = (file: string) =>
     readFileSync(fileURLToPath(new URL(`../../../../src/agency/integrations/${file}`, import.meta.url)), 'utf8');
 
@@ -157,8 +160,12 @@ describe('the reasons the server writes', () => {
       for (const m of text.matchAll(/reason = '([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/reason:\s*\w+\s*\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
     }
+    for (const file of SQL_WRITERS) {
+      const text = source(file);
+      for (const m of text.matchAll(/reason = (?:CASE WHEN [\w.]+ THEN )?'([a-z_]+)'/g)) found.add(m[1]!);
+    }
     // Not vacuous: the worker's own reasons were read.
-    expect([...found]).toEqual(expect.arrayContaining(['automations_not_available', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));
+    expect([...found]).toEqual(expect.arrayContaining(['automations_not_available', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped', 'unclear_send_after_stop']));
     const known = new Set<string>(AGENCY_ACTION_RUN_REASONS);
     expect([...found].filter((r) => !known.has(r))).toEqual([]);
   });
