@@ -134,16 +134,18 @@ describe('the receiver, in order (MV111)', () => {
     expect(d.applyMessageEvent).toHaveBeenCalledTimes(1);
   });
 
-  it("an event about no run of Agency's (another key shape) is 200, recorded unknown_run", async () => {
+  it("an event about no run of Agency's (another key shape) is 200, unknown_run, and claims no de-dup row (MV123 amended)", async () => {
     const d = deps();
     expect(await post(d, { ...EVENT, idempotency_key: 'someone-elses-key' })).toMatchObject({ status: 200, result: 'unknown_run' });
     expect(await post(d, { ...EVENT, id: 'evt_2', idempotency_key: null })).toMatchObject({ status: 200, result: 'unknown_run' });
     expect(d.applyMessageEvent).not.toHaveBeenCalled();
+    expect(d.claimEvent).not.toHaveBeenCalled();
   });
 
-  it('an event type this build does not know is 200, ignored', async () => {
+  it('an event type this build does not know is 200, ignored, and claims no de-dup row (MV123 amended)', async () => {
     const d = deps();
     expect(await post(d, { ...EVENT, type: 'ai_session.ended', data: {} })).toMatchObject({ status: 200, result: 'ignored' });
+    expect(d.claimEvent).not.toHaveBeenCalled();
   });
 
   it('an early event (the run not yet recorded sent) rolls back its claim and answers 503 with Retry-After', async () => {

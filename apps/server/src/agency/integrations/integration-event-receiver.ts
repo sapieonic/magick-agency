@@ -221,8 +221,9 @@ export type LinkEventOutcome = IntegrationEventResult | 'duplicate' | 'not_ready
 /**
  * One verified event for one link, the one path a pushed event (the receiver) and a polled one (the
  * events sweep, MV123) both take: the envelope's `account_id` must be the link's MagickVoice account
- * (`account_mismatch`, nothing recorded); then, in one transaction, the event id claimed for the
- * link (`agency_integration_events`: a pushed and a polled copy of one event are one, whichever
+ * (`account_mismatch`, nothing recorded); an event that cannot name a run of Agency's is judged
+ * `ignored` (a type this build does not know) or `unknown_run` (no `run_<uuid>` key) with nothing
+ * recorded (MV123 amended); then, in one transaction, the event id claimed for the link (`agency_integration_events`: a pushed and a polled copy of one event are one, whichever
  * comes first, and a second is `duplicate`), applied, and its result recorded. A run whose send is in
  * flight rolls the whole transaction back, the claim included, and answers `not_ready` (MV113): the
  * receiver says 503 and MagickVoice delivers it again; the sweep keeps its cursor before it. A
@@ -234,6 +235,12 @@ export async function applyLinkEvent(
   deps: LinkEventDeps,
 ): Promise<LinkEventOutcome> {
   if (event.account_id !== link.external_account_id) return 'account_mismatch';
+  // MV123 amended: an event that cannot name a run of Agency's (a type this build does not know, or
+  // a key that is not `run_<uuid>`) is judged before the claim and leaves no de-dup row: judging it
+  // again on a redelivery or a re-read answers the same, and a MagickVoice account's other traffic
+  // never grows the table.
+  if (event.kind === 'other') return 'ignored';
+  if (runIdOfKey(event.idempotency_key) === null) return 'unknown_run';
   try {
     return await deps.transaction(async (client) => {
       const first = await deps.claimEvent(client, {

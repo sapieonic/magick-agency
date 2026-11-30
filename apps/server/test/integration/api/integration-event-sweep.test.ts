@@ -194,6 +194,23 @@ describe('one path with the receiver: a pushed and a polled copy are one (MV123)
   });
 });
 
+describe('what is claimed (MV123 amended)', () => {
+  it('an event that cannot name a run of Agency\'s is judged without a de-dup row; one naming a run of another account is claimed per link', async () => {
+    fake.setIdentity(KEY_O, { integration: { id: 'int_2', name: 'Other link' }, account: { id: 'acc_1', name: 'Collections' } });
+    const mine = await connect(floor, KEY_A);
+    const theirs = await connect(other, KEY_O);
+    // MagickVoice's other traffic on the account: an automation started without one of Agency's keys.
+    const { data } = await fake.runAutomation(KEY_A, { idempotencyKey: 'mv_console_42', automationId: 'auto_1', eventName: 'x', variables: {}, data: {} });
+    fake.finishRun(data.id, 'succeeded');
+    const run = await startedRun(floor);
+    fake.finishRun(run.mvRun, 'succeeded');
+    expect(await sweeper().tick()).toMatchObject({ caught_up: 2, events: 4 });
+    expect(await eventRows(mine)).toEqual([{ event_id: 'evt_fake_2', result: 'applied' }]);
+    expect(await eventRows(theirs)).toEqual([{ event_id: 'evt_fake_2', result: 'unknown_run' }]);
+    expect(await runRow(run.id)).toMatchObject({ status: 'delivered' });
+  });
+});
+
 describe('the cursor (MV121)', () => {
   it('moves page by page, survives the sweep (a new one reads after it), and only past applied events', async () => {
     const linkId = await connect(floor, KEY_A);

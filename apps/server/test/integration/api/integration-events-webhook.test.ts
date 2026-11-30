@@ -490,10 +490,12 @@ describe('the receiver (MV111–MV116)', () => {
     expect(tampered.statusCode).toBe(401);
   });
 
-  it('a signed body that is not an event is 400; a type this build does not know is a 200, ignored', async () => {
+  it('a signed body that is not an event is 400; a type this build does not know, or a key not of a run, is a 200 that records nothing (MV123 amended)', async () => {
     const linkId = await linked();
     expect((await deliver(linkId, null, SECRET, { rawBody: '{"nope":true}' })).statusCode).toBe(400);
     expect((await deliver(linkId, { ...event(randomUUID()), type: 'ai_session.ended', data: {} })).statusCode).toBe(200);
-    expect((await eventRows(linkId)).map((e) => e.result)).toEqual(['ignored']);
+    expect((await deliver(linkId, { ...event(randomUUID()), idempotency_key: 'someone-elses-key' })).statusCode).toBe(200);
+    expect((await deliver(linkId, { ...event(randomUUID()), idempotency_key: null })).statusCode).toBe(200);
+    expect(await eventRows(linkId)).toEqual([]);
   });
 });
