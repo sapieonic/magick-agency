@@ -230,12 +230,19 @@ describe('the repository is self-contained', () => {
 
   it('outside a git work tree nothing is skipped (the walk scans what it always did)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'brand-guard-nogit-'));
+    // Not vacuous: `.gitignore` names the file, so inside a work tree it WOULD be skipped; git is
+    // kept from finding a work tree above the temp dir, so `false` is the no-git fallback's answer.
+    const ceiling = process.env.GIT_CEILING_DIRECTORIES;
+    process.env.GIT_CEILING_DIRECTORIES = dirname(dir);
     try {
       mkdirSync(join(dir, 'scratch'));
+      writeFileSync(join(dir, 'scratch', '.gitignore'), 'a.md\n');
       writeFileSync(join(dir, 'scratch', 'a.md'), 'x\n');
       const ignored = gitIgnoredFilter(join(dir, 'scratch'));
       expect(ignored(join(dir, 'scratch', 'a.md'))).toBe(false);
     } finally {
+      if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+      else process.env.GIT_CEILING_DIRECTORIES = ceiling;
       rmSync(dir, { recursive: true, force: true });
     }
   });
