@@ -49,9 +49,12 @@
  *     `runAutomation` (`POST /integrations/v1/automations/{id}/runs`), with the same idempotency key,
  *     the variables rendered at the enqueue, the rule's trigger kind as `event_name` and the stored
  *     `data`; its failures are classified as a send's (MV37, MV38, MV68–MV76, MV81). Accepted → `sent`
- *     (the console's "Started") with MagickVoice's run id, not followed by the status check (MV118):
- *     its outcome arrives as `automation_run.finished` through the webhook receiver (MV116). A run
- *     MagickVoice answers as already finished is written as that event would write it.
+ *     (the console's "Started") with MagickVoice's run id. Its outcome arrives as
+ *     `automation_run.finished`, pushed to the webhook receiver or read back by the events sweep
+ *     (MV116, MV120); the status check follows it too as a fallback (MV127, amending MV118): its first
+ *     look 15 minutes after the start, `getAutomationRun` on the thinned schedule, at most 7 looks,
+ *     none after 48 hours. A run MagickVoice answers as already finished is written as that event
+ *     would write it, and not followed.
  *  The lease is renewed (fenced) right before the send, and the send has a deadline
  *  (`sendTimeoutMs`, a retryable `timeout` past it).
  *  Every write is fenced on the claim's `tries`: a write refused means the run was claimed again
