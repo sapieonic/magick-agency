@@ -37,7 +37,7 @@
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
 import { getPool } from '@magick-agency/db';
-import { ACTION_RUN_LEASE_MS } from './action-run-cancel-sql.js';
+import { ACTION_RUN_LEASE_MS, leaseHeldSql, leaseLapsedSql } from './action-run-cancel-sql.js';
 import type { PoolClient } from 'pg';
 import type {
   AgencyActionRunStatus,
@@ -301,7 +301,16 @@ const SENT_IN_THE_LAST_MINUTE = sentInTheLastMinute();
 
 /** A run the claim may take: due `pending`, or `sending` whose lease (`$2`, ms) lapsed. */
 const CLAIMABLE = (alias: string) => `((${alias}.status = 'pending' AND ${alias}.next_attempt_at <= now())
-        OR (${alias}.status = 'sending' AND ${alias}.claimed_at < now() - make_interval(secs => $2::double precision / 1000)))`;
+        OR (${alias}.status = 'sending' AND ${leaseLapsedSql(`${alias}.`, '$2')}))`;
+
+/**
+ * MV98's limit in SQL: the campaign (`alias`, with its dot) was stopped `param` hours or more ago,
+ * by its Stop time (`stopping_at`, else `ended_at`); neither on record counts as passed.
+ * `unclearAfterStopPassed` (`action-run-safety.ts`) is the same rule for the send's judge.
+ */
+const stoppedPastSql = (alias: string, param: string): string =>
+  `(COALESCE(${alias}stopping_at, ${alias}ended_at) IS NULL
+                 OR COALESCE(${alias}stopping_at, ${alias}ended_at) <= now() - make_interval(hours => ${param}::int))`;
 
 /**
  * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace (sends per
@@ -470,10 +479,9 @@ export const ACTION_RUN_UNCLEAR_SWEEP_SQL = `WITH picked AS MATERIALIZED (
            JOIN agency_campaigns k ON k.id = r.campaign_id
           WHERE r.send_unclear AND r.status IN ('pending', 'sending') AND r.attempt_id IS NOT NULL
             AND (r.status = 'pending'
-                 OR r.claimed_at < now() - make_interval(secs => $3::double precision / 1000))
+                 OR ${leaseLapsedSql('r.', '$3')})
             AND k.status IN ('stopping', 'stopped')
-            AND (COALESCE(k.stopping_at, k.ended_at) IS NULL
-                 OR COALESCE(k.stopping_at, k.ended_at) <= now() - make_interval(hours => $1::int))
+            AND ${stoppedPastSql('k.', '$1')}
           ORDER BY r.id
           LIMIT $4::int
           FOR UPDATE OF r SKIP LOCKED
@@ -484,7 +492,7 @@ export const ACTION_RUN_UNCLEAR_SWEEP_SQL = `WITH picked AS MATERIALIZED (
          FROM picked
         WHERE t.id = picked.id AND t.send_unclear
           AND (t.status = 'pending'
-               OR (t.status = 'sending' AND t.claimed_at < now() - make_interval(secs => $3::double precision / 1000)))`;
+               OR (t.status = 'sending' AND ${leaseLapsedSql('t.', '$3')}))`;
 
 /**
  * When a send a verified event proves landed happened (MV113 amended): the event's `occurred_at`
@@ -600,8 +608,7 @@ export class ActionRunRepository {
          SELECT r.id,
                 ($4::int IS NOT NULL AND r.send_unclear AND r.attempt_id IS NOT NULL
                  AND k.status IN ('stopping', 'stopped')
-                 AND (COALESCE(k.stopping_at, k.ended_at) IS NULL
-                      OR COALESCE(k.stopping_at, k.ended_at) <= now() - make_interval(hours => $4::int))) AS past
+                 AND ${stoppedPastSql('k.', '$4')}) AS past
            FROM agency_action_runs r
            JOIN agency_campaigns k ON k.id = r.campaign_id
           WHERE r.id = $1::uuid AND r.status = 'sending' AND r.tries = $2::smallint
@@ -769,7 +776,7 @@ export class ActionRunRepository {
     const { rows } = await client.query<{ status: AgencyActionRunStatus; external_id: string | null; stage: 'recorded' | 'in_flight' | 'landed' | 'never_sent' }>(
       `SELECT status, external_id,
               CASE WHEN sent_at IS NOT NULL THEN 'recorded'
-                   WHEN status = 'sending' AND claimed_at >= now() - make_interval(secs => $5::double precision / 1000) THEN 'in_flight'
+                   WHEN status = 'sending' AND ${leaseHeldSql('', '$5')} THEN 'in_flight'
                    WHEN key_ref IS NOT NULL THEN 'landed'
                    ELSE 'never_sent' END AS stage
          FROM agency_action_runs
@@ -802,7 +809,7 @@ export class ActionRunRepository {
           SET external_id = $2, send_unclear = false, error_code = NULL, retryable = NULL,
               sent_at = ${LANDED_AT}, finished_at = now(), checks = 0, updated_at = now(), ${set}
         WHERE id = $1::uuid AND sent_at IS NULL AND key_ref IS NOT NULL
-          AND NOT (status = 'sending' AND claimed_at >= now() - make_interval(secs => $3::double precision / 1000))`,
+          AND NOT (status = 'sending' AND ${leaseHeldSql('', '$3')})`,
       [runId, externalId.slice(0, 128), ACTION_RUN_LEASE_MS, at, ...values],
     );
     return (rowCount ?? 0) > 0;
