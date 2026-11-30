@@ -225,11 +225,13 @@ function port(send: Send = async () => ({ externalId: 'x' })) {
 
 function worker(r: ActionRunWorkerRepo, send: Send, o: {
   key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety; statusFirstCheckS?: number;
+  eventsFlowing?: (tenantId: string, accountId: string) => Promise<boolean>;
 } = {}) {
   const transport = port(send);
   const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
-  const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 },
+  const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000,
+    ...(o.eventsFlowing ? { eventsFlowing: o.eventsFlowing } : {}) },
     { ...(o.maxTries === undefined ? {} : { maxTries: o.maxTries }), ...(o.statusFirstCheckS === undefined ? {} : { statusFirstCheckS: o.statusFirstCheckS }) });
   return { w, transport, resolveApiKey, isEnabled };
 }
@@ -367,6 +369,20 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 5_000) }));
   });
 
+  it('while events flow for the account the first look is the fallback\'s, 15 minutes on; not flowing, or a read that fails, the full schedule\'s (MV126)', async () => {
+    const flowing = vi.fn(async () => true);
+    const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
+    await worker(r, async () => ({ externalId: 'm1' }), { eventsFlowing: flowing }).w.tick();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 900_000) }));
+    expect(flowing).toHaveBeenCalledTimes(1);
+    const off = repo([claimed()]);
+    await worker(off, async () => ({ externalId: 'm1' }), { eventsFlowing: async () => false }).w.tick();
+    expect(off.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 60_000) }));
+    const broken = repo([claimed()]);
+    await worker(broken, async () => ({ externalId: 'm1' }), { eventsFlowing: async () => { throw new Error('db down'); } }).w.tick();
+    expect(broken.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 60_000) }));
+  });
+
   it('a message MagickVoice answers delivered or read is the run\'s own status; read is not followed (MV70)', async () => {
     const r = repo([claimed()]);
     await worker(r, async () => ({ externalId: 'm1', status: 'delivered' })).w.tick();
@@ -434,7 +450,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       requestId: 'req_run_1', replayed: false,
     });
 
-    it('starts it under the run\'s key with the stored event name, variables and data; sent, MagickVoice\'s run id kept, not followed', async () => {
+    it('starts it under the run\'s key with the stored event name, variables and data; sent, MagickVoice\'s run id kept, followed on the fallback (MV127)', async () => {
       const run = autoRun();
       const r = repo([run]);
       const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
@@ -445,7 +461,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       });
       expect(transport.sendMessage).not.toHaveBeenCalled();
       expect(r.renewLease).toHaveBeenCalledWith(run.id, 1, 'link_1:1', expect.objectContaining({ hours: expect.any(Number), detail: expect.any(String) }));
-      expect(r.markSent).toHaveBeenCalledWith(run.id, 1, 'mvrun_1', { requestId: 'req_run_1', status: 'sent', nextCheckAt: null, deliveredAt: null, readAt: null });
+      expect(r.markSent).toHaveBeenCalledWith(run.id, 1, 'mvrun_1', { requestId: 'req_run_1', status: 'sent', nextCheckAt: new Date(1_000_000 + 900_000), deliveredAt: null, readAt: null });
       expect(metrics.sent).toContain('run_automation');
     });
 

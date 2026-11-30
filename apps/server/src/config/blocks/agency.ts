@@ -321,6 +321,13 @@ const magickvoiceSchema = z.object({
  *    MV98): how long after a campaign's Stop a run whose last send is unclear may still be sent
  *    again under its key (MV48 amended). Past it the run is `cancelled`
  *    (`unclear_send_after_stop`), and nothing is sent.
+ *  - `eventsSweepSeconds` (`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS`, default 60, 10–3600, MV128):
+ *    how often the events sweep reads each live link's MagickVoice events (`GET /events`), the
+ *    safety net under the webhook receiver (MV120). The e2e stack sets the most, so the sweep never
+ *    runs during a run there (`docs/e2e.md` §2).
+ *  - `eventsPageSize` (`AGENCY_AUTOMATION_EVENTS_PAGE_SIZE`, default 100, 1–100) and `eventsMaxPages`
+ *    (`AGENCY_AUTOMATION_EVENTS_MAX_PAGES`, default 10, 1–100): a page's size and the most pages one
+ *    link is read in one pass (MV124).
  */
 const automationsSchema = z.object({
   contactCap: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(20).default(1)),
@@ -328,6 +335,9 @@ const automationsSchema = z.object({
   sendsPerMinute: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(600).default(20)),
   statusFirstCheckSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(600).default(60)),
   unclearAfterStopHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(168).default(24)),
+  eventsSweepSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(10).max(3600).default(60)),
+  eventsPageSize: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(100)),
+  eventsMaxPages: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(10)),
 });
 
 const agencySchema = z.object({
@@ -399,6 +409,9 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         sendsPerMinute: env['AGENCY_AUTOMATION_SENDS_PER_MINUTE'],
         statusFirstCheckSeconds: env['AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS'],
         unclearAfterStopHours: env['AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS'],
+        eventsSweepSeconds: env['AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS'],
+        eventsPageSize: env['AGENCY_AUTOMATION_EVENTS_PAGE_SIZE'],
+        eventsMaxPages: env['AGENCY_AUTOMATION_EVENTS_MAX_PAGES'],
       },
     },
   };

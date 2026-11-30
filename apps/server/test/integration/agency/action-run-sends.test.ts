@@ -300,7 +300,7 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(sends(f)).toEqual([]);
   });
 
-  it('a run_automation run is written pending and started under its run_<id> key with its event, variables and data; sent, not followed (MV117, MV118)', async () => {
+  it('a run_automation run is written pending and started under its run_<id> key with its event, variables and data; sent, followed on the fallback (MV117, MV127)', async () => {
     await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: { who: { source: 'contact_field', field: 'name' } } } })]);
     const run = await only();
     expect(run).toMatchObject({ status: 'pending', action_kind: 'run_automation', reason: null });
@@ -313,8 +313,11 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
       data: expect.objectContaining({ campaign_name: 'Diwali dues', attempt_id: run.attempt_id, trigger: 'call.dispositioned', outcome: 'connected', disposition_code: 'will_pay' }),
     });
     expect(f.calls.some((c) => c.method === 'sendMessage')).toBe(false);
-    expect(await only()).toMatchObject({ status: 'sent', external_id: 'fake_run_1', next_check_at: null, request_id: 'req_fake_run_1', send_unclear: false });
-    // Not followed by the status check: nothing to claim (MV118).
+    const sent = await only();
+    expect(sent).toMatchObject({ status: 'sent', external_id: 'fake_run_1', request_id: 'req_fake_run_1', send_unclear: false });
+    // MV127 (amending MV118): its first fallback look 15 minutes after the start, nothing to claim before.
+    expect(sent.next_check_at!.getTime() - sent.sent_at!.getTime()).toBeGreaterThan(14 * 60_000);
+    expect(sent.next_check_at!.getTime() - sent.sent_at!.getTime()).toBeLessThan(16 * 60_000);
     expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
   });
 

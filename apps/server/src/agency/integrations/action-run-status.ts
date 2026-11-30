@@ -24,6 +24,13 @@
  * then a run still `sent` keeps `sent`, with `delivery_status_unchecked` and a line saying the checks
  * stopped. Thinned from a minute-by-minute start (MV82) so that an account sending at its full pace
  * (20 a minute, MV54) needs at most 140 reads a minute, inside the check's own pace.
+ *
+ * ── A fallback while events flow (MV126) ─────────────────────────────────────
+ * That full schedule is kept for an account whose events are not flowing (no events sweep finishing
+ * passes, MV125). While they flow, a message is looked at only about 15 minutes, 3 hours and 24
+ * hours after its send and once more before 48 hours ({@link STATUS_CHECK_FALLBACK_AFTER_S}), and a
+ * started automation always so (MV127). Whatever the schedules, at most
+ * {@link STATUS_CHECK_MAX_LOOKS} looks a run, and none past the 48-hour ceiling.
  */
 import {
   AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
@@ -106,4 +113,41 @@ export function nextCheckAt(checks: number, sentAt: number, now: number): Date |
 
 /** The ceiling's line on a run still `sent` (MV73). */
 export const STATUS_UNCHECKED_DETAIL = 'Stopped checking delivery 48 hours after it was sent';
+
+/**
+ * The status check as a fallback (MV126): when events are flowing for the account (MV125: its link's
+ * events sweep finishing passes with MagickVoice answering), MagickVoice's events move the run
+ * within about a minute, so the poll only covers an event that never came. It then looks on this
+ * thinned schedule, by the time since the send: about 15 minutes, 3 hours and 24 hours after it, and
+ * a last look just before the 48-hour ceiling. A started automation (MV127) is always on it.
+ */
+export const STATUS_CHECK_FALLBACK_AFTER_S = [900, 10800, 86400, 172740] as const;
+
+/**
+ * The most looks (claims) the status check gives one run, whichever schedule it was on, look by
+ * look (MV126): the full schedule's seven. The look that reaches it is the last; a claim past it
+ * (a check whose process died and whose lease lapsed) stops the checks without asking.
+ */
+export const STATUS_CHECK_MAX_LOOKS = 7;
+
+/** A look up to this long before a fallback mark counts as that mark's: the next look is the mark after it. */
+const FALLBACK_SLACK_MS = 60_000;
+
+/**
+ * The next look on the thinned schedule after a look at `now` (MV126): the first mark after the
+ * send more than a minute after `now`, or null when none is left (the checks stop). `now` and
+ * `sentAt` in milliseconds.
+ */
+export function nextFallbackCheckAt(sentAt: number, now: number): Date | null {
+  for (const after of STATUS_CHECK_FALLBACK_AFTER_S) {
+    const at = sentAt + after * 1000;
+    if (at > now + FALLBACK_SLACK_MS) return at > sentAt + STATUS_CHECK_CEILING_MS ? null : new Date(at);
+  }
+  return null;
+}
+
+/** The first look after a send at `sentAt` (ms) on the thinned schedule (MV126, MV127). */
+export function firstFallbackCheckAt(sentAt: number): Date {
+  return new Date(sentAt + STATUS_CHECK_FALLBACK_AFTER_S[0] * 1000);
+}
 

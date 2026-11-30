@@ -70,6 +70,24 @@ export interface AgencyIntegrationLinkRecord {
   webhook_previous_secret_kek_id: string | null;
   webhook_previous_secret_version: number | null;
   webhook_previous_secret_until: Date | null;
+  /** The events sweep's place (0088, MV121): MagickVoice's cursor, every event before it applied; NULL: none yet. */
+  events_cursor?: string | null;
+  /** When a sweep pass last took the link (to the millisecond): its order and its fence (MV121). */
+  events_claimed_at?: Date | null;
+  /** When a sweep pass last finished with MagickVoice answering, and why the last one did not (MV125). */
+  events_polled_at?: Date | null;
+  events_poll_error?: string | null;
+}
+
+/** A link an events sweep pass took (MV120, MV121): what it reads the events with, and its claim (the fence). */
+export interface EventSweepLink {
+  id: string;
+  tenant_id: string;
+  account_id: string;
+  external_account_id: string;
+  events_cursor: string | null;
+  /** The claim's instant, to the millisecond: every write of this pass names it. */
+  events_claimed_at: Date;
 }
 
 /** What MagickVoice said about a key, as stored. */
@@ -335,6 +353,76 @@ export class AgencyIntegrationLinkRepository {
        ORDER BY kek_id`,
     );
     return rows.map((r) => r.kek_id);
+  }
+
+  /**
+   * The events sweep's claim (MV120, MV124): at most `limit` connected links not taken by a pass in
+   * the last `leaseMs`, the one taken longest ago first (never taken first), so every link has its
+   * turn; each stamped with the claim's instant (to the millisecond, so the `Date` read back is the
+   * value stored), which fences the pass's writes. `SKIP LOCKED`: two claimers take disjoint links.
+   */
+  async claimEventSweeps(limit: number, leaseMs: number, client?: Db): Promise<EventSweepLink[]> {
+    const { rows } = await this.db(client).query<EventSweepLink>(
+      `WITH picked AS MATERIALIZED (
+         SELECT id FROM agency_integration_links
+          WHERE status = 'connected'
+            AND (events_claimed_at IS NULL OR events_claimed_at < now() - make_interval(secs => $2::double precision / 1000))
+          ORDER BY events_claimed_at NULLS FIRST, id
+          LIMIT $1::int
+          FOR UPDATE SKIP LOCKED)
+       UPDATE agency_integration_links l
+          SET events_claimed_at = date_trunc('milliseconds', now())
+         FROM picked
+        WHERE l.id = picked.id
+       RETURNING l.id::text AS id, l.tenant_id::text AS tenant_id, l.account_id::text AS account_id,
+                 l.external_account_id, l.events_cursor, l.events_claimed_at`,
+      [limit, leaseMs],
+    );
+    return rows;
+  }
+
+  /**
+   * Moves the link's cursor from `from` to `to` (MV121), only under the pass's claim (`claimedAt`)
+   * and only from the cursor the pass read: a pass whose claim another took, or whose cursor another
+   * pass moved, writes nothing (false). `to` null: back to none (a cursor MagickVoice no longer had, MV122).
+   */
+  async moveEventsCursor(linkId: string, claimedAt: Date, from: string | null, to: string | null, client?: Db): Promise<boolean> {
+    const { rowCount } = await this.db(client).query(
+      `UPDATE agency_integration_links SET events_cursor = $4
+        WHERE id = $1::uuid AND status = 'connected' AND events_claimed_at = $2::timestamptz
+          AND events_cursor IS NOT DISTINCT FROM $3::text`,
+      [linkId, claimedAt, from, to],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * The end of a pass over the link (MV125): `error` null, MagickVoice answered (`events_polled_at`
+   * now, the error cleared); else why not, the last success kept. Under the pass's claim only.
+   */
+  async finishEventSweep(linkId: string, claimedAt: Date, error: string | null, client?: Db): Promise<boolean> {
+    const { rowCount } = await this.db(client).query(
+      `UPDATE agency_integration_links
+          SET events_polled_at = CASE WHEN $3::varchar IS NULL THEN now() ELSE events_polled_at END,
+              events_poll_error = $3::varchar
+        WHERE id = $1::uuid AND events_claimed_at = $2::timestamptz`,
+      [linkId, claimedAt, error === null ? null : error.slice(0, 64)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Whether events are flowing for the account (MV125): its connected link's sweep finished a pass
+   * with MagickVoice answering in the last `freshSeconds`, and its last pass did. False with no link.
+   */
+  async eventsFlowing(tenantId: string, accountId: string, freshSeconds: number, client?: Db): Promise<boolean> {
+    const { rows } = await this.db(client).query<{ flowing: boolean }>(
+      `SELECT (events_poll_error IS NULL AND events_polled_at > now() - make_interval(secs => $3::double precision)) AS flowing
+         FROM agency_integration_links
+        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND provider = 'magickvoice' AND status = 'connected'`,
+      [tenantId, accountId, freshSeconds],
+    );
+    return rows[0]?.flowing === true;
   }
 
   /** Ends the account's live link and erases its sealed key and signing secrets. Null when there is none. */

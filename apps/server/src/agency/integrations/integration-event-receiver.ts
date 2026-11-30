@@ -83,6 +83,13 @@ export function defaultReceiverDeps(openSecrets: ReceiverDeps['openSecrets']): R
   return {
     findLink: (linkId) => agencyIntegrationLinkRepository.findLiveById(linkId),
     openSecrets,
+    ...defaultLinkEventDeps(),
+  };
+}
+
+/** The statements one event's apply runs ({@link applyLinkEvent}), on the pool: the receiver's and the events sweep's. */
+export function defaultLinkEventDeps(): LinkEventDeps {
+  return {
     transaction: (fn) => withTransaction((client) => fn(client), { pool: getPool() }),
     claimEvent: (client, input) => agencyIntegrationEventRepository.record(client, input),
     setEventResult: (client, linkId, eventId, result) => agencyIntegrationEventRepository.setResult(client, linkId, eventId, result),
@@ -194,28 +201,10 @@ export async function receiveIntegrationEvent(
       return done(answer(401, UNAUTHORIZED, err.reason));
     }
 
-    if (event.account_id !== link.external_account_id) return done(answer(403, FORBIDDEN, 'account_mismatch'));
-
-    const verified = event;
-    try {
-      const result = await deps.transaction(async (client) => {
-        const first = await deps.claimEvent(client, {
-          linkId: link.id, eventId: verified.id, tenantId: link.tenant_id, accountId: link.account_id,
-          eventType: verified.type, result: 'ignored',
-        });
-        if (!first) return 'duplicate' as const;
-        const applied = await apply(client, link, verified, deps);
-        if (applied === 'not_ready') throw new EarlyEvent();
-        await deps.setEventResult(client, link.id, verified.id, applied);
-        return applied;
-      });
-      return done(answer(200, OK, result));
-    } catch (err) {
-      if (err instanceof EarlyEvent) {
-        return done(answer(503, UNAVAILABLE, 'not_ready', { retryAfterSeconds: EARLY_EVENT_RETRY_AFTER_S }));
-      }
-      throw err;
-    }
+    const outcome = await applyLinkEvent(link, event, deps);
+    if (outcome === 'account_mismatch') return done(answer(403, FORBIDDEN, 'account_mismatch'));
+    if (outcome === 'not_ready') return done(answer(503, UNAVAILABLE, 'not_ready', { retryAfterSeconds: EARLY_EVENT_RETRY_AFTER_S }));
+    return done(answer(200, OK, outcome));
   } catch (err) {
     log.error({ err: err instanceof Error ? { name: err.name } : null, linkId: UUID_RE.test(linkId) ? linkId : null },
       'MagickVoice event delivery failed; MagickVoice delivers it again');
@@ -223,12 +212,52 @@ export async function receiveIntegrationEvent(
   }
 }
 
+/** What {@link applyLinkEvent} needs: the transaction and the statements (the receiver's deps, or the sweep's). */
+export type LinkEventDeps = Pick<ReceiverDeps, 'transaction' | 'claimEvent' | 'setEventResult' | 'applyMessageEvent' | 'applyAutomationRunEvent'>;
+
+/** What one verified event did for a link (MV111–MV116, MV123). */
+export type LinkEventOutcome = IntegrationEventResult | 'duplicate' | 'not_ready' | 'account_mismatch';
+
+/**
+ * One verified event for one link, the one path a pushed event (the receiver) and a polled one (the
+ * events sweep, MV123) both take: the envelope's `account_id` must be the link's MagickVoice account
+ * (`account_mismatch`, nothing recorded); then, in one transaction, the event id claimed for the
+ * link (`agency_integration_events`: a pushed and a polled copy of one event are one, whichever
+ * comes first, and a second is `duplicate`), applied, and its result recorded. A run whose send is in
+ * flight rolls the whole transaction back, the claim included, and answers `not_ready` (MV113): the
+ * receiver says 503 and MagickVoice delivers it again; the sweep keeps its cursor before it. A
+ * failure throws (nothing recorded).
+ */
+export async function applyLinkEvent(
+  link: Pick<AgencyIntegrationLinkRecord, 'id' | 'tenant_id' | 'account_id' | 'external_account_id'>,
+  event: IntegrationEvent,
+  deps: LinkEventDeps,
+): Promise<LinkEventOutcome> {
+  if (event.account_id !== link.external_account_id) return 'account_mismatch';
+  try {
+    return await deps.transaction(async (client) => {
+      const first = await deps.claimEvent(client, {
+        linkId: link.id, eventId: event.id, tenantId: link.tenant_id, accountId: link.account_id,
+        eventType: event.type, result: 'ignored',
+      });
+      if (!first) return 'duplicate' as const;
+      const applied = await apply(client, link, event, deps);
+      if (applied === 'not_ready') throw new EarlyEvent();
+      await deps.setEventResult(client, link.id, event.id, applied);
+      return applied;
+    });
+  } catch (err) {
+    if (err instanceof EarlyEvent) return 'not_ready';
+    throw err;
+  }
+}
+
 /** The event's move on the run it names (MV112, MV116), or why there is none. */
 async function apply(
   client: Tx,
-  link: AgencyIntegrationLinkRecord,
+  link: Pick<AgencyIntegrationLinkRecord, 'tenant_id' | 'account_id'>,
   event: IntegrationEvent,
-  deps: ReceiverDeps,
+  deps: LinkEventDeps,
 ): Promise<IntegrationEventResult | 'not_ready'> {
   if (event.kind === 'other') return 'ignored';
   const runId = runIdOfKey(event.idempotency_key);

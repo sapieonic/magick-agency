@@ -183,6 +183,10 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     // The status check's first look 30 s after a send, not a minute (docs/integrations.md MV99, docs/e2e.md §2):
     // not lower, or it could look before a spec has moved the message and leave the move to the second look.
     AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS: '30',
+    // The events sweep's longest interval (docs/integrations.md MV128, docs/e2e.md §2): its first pass waits
+    // for it, so it never reads `GET /events` during a run. The simulator has no events route, and a
+    // spec that pins the requests a key made (15) must not see one.
+    AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS: '3600',
 
     // Every feature on, so each spec reaches what it tests.
     FF_AGENCY_DIALER: 'true',

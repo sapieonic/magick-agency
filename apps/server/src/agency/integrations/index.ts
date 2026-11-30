@@ -9,6 +9,7 @@ import { config } from '../../config/index.js';
 import { buildSealerFromConfig } from '../../telephony/credentials/index.js';
 import type { CredentialSealer } from '../../telephony/credentials/credential-sealer.js';
 import { agencyIntegrationLinkRepository } from '../../db/repositories/agency.repository.js';
+import { eventsFreshSeconds } from './integration-event-sweep.js';
 import { FakeIntegrationTransport } from './fake-integration-transport.js';
 import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.js';
 import type { IntegrationTransport } from './integration-transport.js';
@@ -58,7 +59,9 @@ export function getIntegrationLinkService(): IntegrationLinkService {
  * there is none (`openKey`, MV41: no link fails the run `integration_not_linked`; a failed link or a
  * key that will not open is tried again with the backoff), the `agency_automations_enabled`
  * flag for the run's tenant and account (`gate.ts`, the read the outcome-save hook makes too, MV47),
- * and the safety checks just before each send (`action-run-send-safety.ts`, MV49–MV55).
+ * the safety checks just before each send (`action-run-send-safety.ts`, MV49–MV55), and whether
+ * MagickVoice's events flow for the account (its link's events sweep, MV125), which thins the status
+ * check's looks (MV126).
  */
 export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
   return {
@@ -67,6 +70,9 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
     isEnabled: automationsEnabled,
     safety: createActionRunSendSafety(),
     paceLimit: () => actionRunSafetyLimits().sendsPerMinute,
+    // MV125: events flow for the account while its link's events sweep finishes passes.
+    eventsFlowing: (tenantId, accountId) => agencyIntegrationLinkRepository.eventsFlowing(tenantId, accountId,
+      eventsFreshSeconds(config.agency.automations.eventsSweepSeconds)),
   };
 }
 
