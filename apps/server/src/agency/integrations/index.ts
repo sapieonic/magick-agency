@@ -13,7 +13,7 @@ import { eventsFreshSeconds } from './integration-event-sweep.js';
 import { FakeIntegrationTransport } from './fake-integration-transport.js';
 import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.js';
 import type { IntegrationTransport } from './integration-transport.js';
-import { IntegrationLinkService } from './integration-link-service.js';
+import { IntegrationLinkService, MAGICKVOICE_PROVIDER } from './integration-link-service.js';
 import { IntegrationCatalog } from './integration-catalog.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
 import { automationsEnabled } from './gate.js';
@@ -71,7 +71,7 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
     safety: createActionRunSendSafety(),
     paceLimit: () => actionRunSafetyLimits().sendsPerMinute,
     // MV125: events flow for the account while its link's events sweep finishes passes.
-    eventsFlowing: (tenantId, accountId) => agencyIntegrationLinkRepository.eventsFlowing(tenantId, accountId,
+    eventsFlowing: (tenantId, accountId) => agencyIntegrationLinkRepository.eventsFlowing({ tenantId, accountId, provider: MAGICKVOICE_PROVIDER },
       eventsFreshSeconds(config.agency.automations.eventsSweepSeconds)),
   };
 }

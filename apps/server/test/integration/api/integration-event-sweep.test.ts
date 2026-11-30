@@ -30,11 +30,15 @@ import {
 } from '../../../src/agency/integrations/index.js';
 import { signedDelivery } from '../../../src/agency/integrations/fake-integration-transport.js';
 import { IntegrationEventSweep, eventsFreshSeconds } from '../../../src/agency/integrations/integration-event-sweep.js';
+import { MAGICKVOICE_PROVIDER } from '../../../src/agency/integrations/integration-link-service.js';
 import { ActionRunStatusCheck } from '../../../src/agency/integrations/action-run-status-check.js';
 import { STATUS_CHECK_MAX_LOOKS } from '../../../src/agency/integrations/action-run-status.js';
 import { automationsEnabled } from '../../../src/agency/integrations/gate.js';
 import { agencyIntegrationLinkRepository } from '../../../src/db/repositories/agency.repository.js';
 import type { IntegrationEvent } from '../../../src/agency/integrations/integration-transport.js';
+
+/** The floor's link scope, for the events-flowing read. */
+const FLOOR_LINK = () => ({ tenantId: floor.tenant, accountId: floor.account, provider: MAGICKVOICE_PROVIDER });
 
 const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
 
@@ -151,7 +155,7 @@ describe('the events sweep applies what the receiver never had (MV120, MV123)', 
     expect(await runRow(id)).toMatchObject({ status: 'delivered', next_check_at: null });
     expect(await eventRows(linkId)).toEqual([{ event_id: 'evt_fake_1', result: 'applied' }]);
     expect(await linkRow(linkId)).toMatchObject({ events_cursor: 'evt_fake_1', events_polled_at: expect.any(Date), events_poll_error: null });
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(true);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(true);
   });
 
   it('a message\'s delivery missed by the receiver moves its run forward only, by the same rule', async () => {
@@ -265,7 +269,7 @@ describe('the cursor (MV121)', () => {
     await due();
     expect(await sweeper().tick()).toMatchObject({ cursor_expired: 1 });
     expect(await linkRow(linkId)).toMatchObject({ events_cursor: null, events_poll_error: 'cursor_expired' });
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(false);
     await due();
     expect(await sweeper().tick()).toMatchObject({ caught_up: 1, events: 1 });
     expect(await runRow(second.id)).toMatchObject({ status: 'delivered' });
@@ -323,7 +327,7 @@ describe('isolation and holds (MV120)', () => {
     expect(await sweeper().tick()).toMatchObject({ held: 1 });
     expect(reads()).toEqual([]);
     expect(await linkRow(linkId)).toMatchObject({ events_cursor: null, events_poll_error: 'automations_disabled' });
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(false);
     await setFlag(floor, true);
     await q(`UPDATE agency_integration_links SET status = 'failed', events_claimed_at = NULL WHERE id = $1`, [linkId]);
     // (the failed link is not taken at all)
@@ -348,13 +352,13 @@ describe('isolation and holds (MV120)', () => {
   it('a 429 keeps the link untaken until its Retry-After, and a rate limit inside the freshness window leaves the events flowing (MV124, MV125 amended)', async () => {
     const linkId = await connect(floor, KEY_A);
     await sweeper().tick();
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(true);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(true);
     await q('UPDATE agency_integration_links SET events_claimed_at = NULL');
     fake.failNext('rate_limited', 'listEvents');
     expect(await sweeper().tick()).toMatchObject({ error: 1 });
     const row = await q('SELECT events_poll_error, events_retry_at - now() AS wait FROM agency_integration_links WHERE id = $1', [linkId]);
     expect(row.rows[0]).toMatchObject({ events_poll_error: 'rate_limited' });
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(true);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(true);
     // Not taken before the wait, even with its interval gone by.
     await q('UPDATE agency_integration_links SET events_claimed_at = NULL');
     expect(await sweeper().tick()).toMatchObject({ claimed: 0 });
@@ -362,7 +366,7 @@ describe('isolation and holds (MV120)', () => {
     expect(await sweeper().tick()).toMatchObject({ claimed: 1, caught_up: 1 });
     // Past the freshness window a rate limit is not flowing.
     await q(`UPDATE agency_integration_links SET events_poll_error = 'rate_limited', events_polled_at = now() - interval '10 minutes'`);
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(false);
   });
 
   it('a pass stopped at its page bound is behind, and not flowing, until a pass catches up (MV125 amended)', async () => {
@@ -370,10 +374,10 @@ describe('isolation and holds (MV120)', () => {
     for (let n = 0; n < 3; n++) fake.finishRun((await startedRun(floor)).mvRun, 'succeeded');
     expect(await sweeper({ pageSize: 1, maxPages: 2 }).tick()).toMatchObject({ bounded: 1 });
     expect(await linkRow(linkId)).toMatchObject({ events_cursor: 'evt_fake_2', events_poll_error: 'behind', events_polled_at: null });
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(false);
     await due();
     expect(await sweeper({ pageSize: 1, maxPages: 2 }).tick()).toMatchObject({ caught_up: 1 });
-    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(true);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(true);
   });
 
   it('an apply that threw is counted on the link under the pass\'s claim; the cursor moving starts the count again (MV121 amended)', async () => {
@@ -395,7 +399,7 @@ describe('isolation and holds (MV120)', () => {
 describe('the status check as the fallback (MV125–MV127)', () => {
   const check = () => new ActionRunStatusCheck({
     ...deps(),
-    eventsFlowing: (t, a) => agencyIntegrationLinkRepository.eventsFlowing(t, a, eventsFreshSeconds(60)),
+    eventsFlowing: (t, a) => agencyIntegrationLinkRepository.eventsFlowing({ tenantId: t, accountId: a, provider: MAGICKVOICE_PROVIDER }, eventsFreshSeconds(60)),
   });
 
   /** A WhatsApp run MagickVoice accepted, due for a look, its message on the fake (`queued`). */

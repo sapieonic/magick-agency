@@ -44,7 +44,6 @@ import { integrationCheckMessage, isRetryableCheckCode } from './integration-mes
 import {
   IntegrationTransportError,
   type IntegrationAutomation,
-  type IntegrationAutomationsPage,
   type IntegrationConnection,
   type IntegrationPage,
   type IntegrationTemplate,
@@ -207,7 +206,7 @@ export class IntegrationCatalog {
   /** The account's `external.event` automations, and the variable catalogue (MV140). */
   automations(scope: Scope): Promise<CatalogResult<AgencyIntegrationAutomationsResponse>> {
     return this.cached(scope, 'automations', async (t, key) => {
-      const all = await allAutomationPages((cursor) => t.listAutomations(key, { limit: CATALOG_PAGE_SIZE, ...(cursor ? { cursor } : {}) }));
+      const all = await allPages((cursor) => t.listAutomations(key, { limit: CATALOG_PAGE_SIZE, ...(cursor ? { cursor } : {}) }));
       return { automations: all.items.map(toWireAutomation), truncated: all.truncated, variables: automationVariableCatalogue() };
     });
   }
@@ -255,33 +254,21 @@ export class IntegrationCatalog {
   }
 }
 
-/** Every page of a list, at most {@link CATALOG_MAX_PAGES}; `truncated` when MagickVoice had more (MV80). */
-async function allPages<T>(page: (cursor: string | null) => Promise<IntegrationPage<T>>): Promise<{ items: T[]; truncated: boolean }> {
+/**
+ * Every page of a list, at most {@link CATALOG_MAX_PAGES}; `truncated` when MagickVoice had more
+ * (MV80). A list that answers `has_more` (the automations, MV140) is read by it, so a page with more
+ * and no cursor to them is cut there and says so; one that does not ends at its last cursor.
+ */
+async function allPages<T>(
+  page: (cursor: string | null) => Promise<IntegrationPage<T> & { has_more?: boolean }>,
+): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < CATALOG_MAX_PAGES; i++) {
     const p = await page(cursor);
     items.push(...p.data);
-    if (p.next_cursor === null || p.next_cursor === cursor) return { items, truncated: false };
-    cursor = p.next_cursor;
-  }
-  return { items, truncated: true };
-}
-
-/**
- * Every page of the automations, at most {@link CATALOG_MAX_PAGES} (MV80): `has_more` as MagickVoice
- * answers it, so a page with more and no cursor to them is cut there and says so.
- */
-async function allAutomationPages(
-  page: (cursor: string | null) => Promise<IntegrationAutomationsPage>,
-): Promise<{ items: IntegrationAutomation[]; truncated: boolean }> {
-  const items: IntegrationAutomation[] = [];
-  let cursor: string | null = null;
-  for (let i = 0; i < CATALOG_MAX_PAGES; i++) {
-    const p = await page(cursor);
-    items.push(...p.data);
-    if (!p.has_more) return { items, truncated: false };
-    if (p.next_cursor === null || p.next_cursor === cursor) return { items, truncated: true };
+    if (p.has_more === false) return { items, truncated: false };
+    if (p.next_cursor === null || p.next_cursor === cursor) return { items, truncated: p.has_more === true };
     cursor = p.next_cursor;
   }
   return { items, truncated: true };

@@ -433,13 +433,13 @@ export class AgencyIntegrationLinkRepository {
    * MagickVoice in the last `freshSeconds`, and its last pass did, or was only held back by
    * MagickVoice's rate limit (`rate_limited`, MV124 amended). False with no link.
    */
-  async eventsFlowing(tenantId: string, accountId: string, freshSeconds: number, client?: Db): Promise<boolean> {
+  async eventsFlowing(scope: IntegrationLinkScope, freshSeconds: number, client?: Db): Promise<boolean> {
     const { rows } = await this.db(client).query<{ flowing: boolean }>(
       `SELECT ((events_poll_error IS NULL OR events_poll_error = 'rate_limited')
-               AND events_polled_at > now() - make_interval(secs => $3::double precision)) AS flowing
+               AND events_polled_at > now() - make_interval(secs => $4::double precision)) AS flowing
          FROM agency_integration_links
-        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND provider = 'magickvoice' AND status = 'connected'`,
-      [tenantId, accountId, freshSeconds],
+        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND provider = $3 AND status = 'connected'`,
+      [scope.tenantId, scope.accountId, scope.provider, freshSeconds],
     );
     return rows[0]?.flowing === true;
   }

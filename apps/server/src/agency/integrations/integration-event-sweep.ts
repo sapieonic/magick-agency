@@ -43,6 +43,7 @@
  * of a pass. Metrics: `agency_integration_event_sweeps_total{result}`,
  * `agency_integration_events_polled_total{type,result}`.
  */
+import { mapWithConcurrency } from '../../utils/concurrency.js';
 import { createChildLogger } from '@magick-agency/observability';
 import {
   trackIntegrationEventPolled,
@@ -178,24 +179,21 @@ export class IntegrationEventSweep {
       return summary;
     }
     summary.claimed = links.length;
-    let next = 0;
-    const lane = async (): Promise<void> => {
-      while (next < links.length) {
-        const link = links[next++]!;
-        let result: IntegrationEventSweepResult;
-        try {
-          result = await this.sweepLink(link, summary);
-        } catch (err) {
-          // A gate, key or write that threw: the cursor stays where it was; the next pass reads again.
-          log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id }, 'Events sweep failed on a link; its cursor is kept');
-          await this.repo.finishEventSweep(link.id, link.events_claimed_at, 'internal_error').catch(() => {});
-          result = 'error';
-        }
-        summary[result] += 1;
-        emit(() => trackIntegrationEventSweep(result));
+    // At most `concurrency` links at a time; a link's failure is its own (caught here), never the pass's.
+    const sweepOne = async (link: EventSweepLink): Promise<void> => {
+      let result: IntegrationEventSweepResult;
+      try {
+        result = await this.sweepLink(link, summary);
+      } catch (err) {
+        // A gate, key or write that threw: the cursor stays where it was; the next pass reads again.
+        log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id }, 'Events sweep failed on a link; its cursor is kept');
+        await this.repo.finishEventSweep(link.id, link.events_claimed_at, 'internal_error').catch(() => {});
+        result = 'error';
       }
+      summary[result] += 1;
+      emit(() => trackIntegrationEventSweep(result));
     };
-    await Promise.all(Array.from({ length: Math.min(this.concurrency, links.length) }, lane));
+    if (this.concurrency >= 1) await mapWithConcurrency(links, this.concurrency, sweepOne);
     if (links.length > 0) log.info(summary, 'Events sweep pass');
     return summary;
   }
