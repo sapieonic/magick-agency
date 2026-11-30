@@ -345,3 +345,33 @@ describe('by keyboard', () => {
     expect(latest.automationRules).toEqual([]);
   });
 });
+
+describe('a button\u2019s rules go with it, each kind said (MV90, MV146)', () => {
+  const message: AgencyAutomationRule = {
+    id: 'thanks', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['will_pay'] },
+    action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {} },
+  };
+
+  it('beside Remove: its WhatsApp message and its automation', async () => {
+    await renderPage(withRules([message, stored()]));
+    rowEdit(0);
+    await act(async () => {});
+    const note = screen.getByTestId('button-remove-note-0');
+    expect(note.textContent).toBe('Removing this button also removes its WhatsApp message and its automation.');
+    expect(screen.getByTestId('button-remove-0').getAttribute('aria-describedby')).toBe(note.id);
+  });
+
+  it('an automation alone is said as one', async () => {
+    await renderPage(withRules([stored(), stored({ id: 'second' })]));
+    rowEdit(0);
+    await act(async () => {});
+    expect(screen.getByTestId('button-remove-note-0').textContent).toBe('Removing this button also removes its 2 automations.');
+  });
+
+  it('a starting point that replaces the buttons says both kinds go', async () => {
+    await renderPage(withRules([message, stored()]));
+    fireEvent.click(screen.getByRole('radio', { name: /Start blank/ }));
+    expect(screen.getByRole('dialog').textContent).toContain('Their WhatsApp messages and automations go with them.');
+  });
+});
+

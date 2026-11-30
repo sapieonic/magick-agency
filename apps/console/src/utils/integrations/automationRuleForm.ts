@@ -390,9 +390,49 @@ function codeOf(rule: AgencyAutomationRule): string | null {
   return t?.kind === 'code' ? t.code : null;
 }
 
-/** How many editable WhatsApp rules name `code`: said on a button before it is removed. */
-export function messagesAfter(rules: readonly AgencyAutomationRule[], dispositions: readonly AgencyDispositionEntry[], code: string): number {
-  return rulesFor(rules, { kind: 'code', code }).filter(({ rule }) => isEditableRule(rule, dispositions)).length;
+/** How many rules of each kind: a button's WhatsApp messages and automations, said apart. */
+export interface RuleKindCounts {
+  whatsapp: number;
+  automations: number;
+}
+
+export const NO_RULE_COUNTS: RuleKindCounts = Object.freeze({ whatsapp: 0, automations: 0 });
+
+function countKinds(rules: readonly AgencyAutomationRule[]): RuleKindCounts {
+  let whatsapp = 0;
+  let automations = 0;
+  for (const rule of rules) {
+    if (rule.action.kind === 'run_automation') automations += 1;
+    else whatsapp += 1;
+  }
+  return { whatsapp, automations };
+}
+
+/** The editable rules naming `code`, by kind: said on a button before it is removed (MV90, MV146). */
+export function messagesAfter(rules: readonly AgencyAutomationRule[], dispositions: readonly AgencyDispositionEntry[], code: string): RuleKindCounts {
+  return countKinds(rulesFor(rules, { kind: 'code', code }).filter(({ rule }) => isEditableRule(rule, dispositions)).map(({ rule }) => rule));
+}
+
+/** The rules `before` has and `after` lacks, by kind: what a starting point takes away with the buttons (MV90). */
+export function rulesDropped(before: readonly AgencyAutomationRule[], after: readonly AgencyAutomationRule[]): RuleKindCounts {
+  const kept = new Set(after);
+  return countKinds(before.filter((rule) => !kept.has(rule)));
+}
+
+/** "WhatsApp message and its automation", "2 WhatsApp messages": a button's rules, each kind said. */
+export function rulesOnRemoveWords(counts: RuleKindCounts): string | null {
+  const parts: string[] = [];
+  if (counts.whatsapp > 0) parts.push(counts.whatsapp === 1 ? 'WhatsApp message' : `${counts.whatsapp} WhatsApp messages`);
+  if (counts.automations > 0) parts.push(counts.automations === 1 ? 'automation' : `${counts.automations} automations`);
+  return parts.length === 0 ? null : `Removing this button also removes its ${parts.join(' and its ')}.`;
+}
+
+/** " Their WhatsApp messages and automations go with them.": the starting point's question, each kind said. */
+export function rulesDroppedWords(counts: RuleKindCounts): string {
+  const parts: string[] = [];
+  if (counts.whatsapp > 0) parts.push('WhatsApp messages');
+  if (counts.automations > 0) parts.push('automations');
+  return parts.length === 0 ? '' : ` Their ${parts.join(' and ')} go with them.`;
 }
 
 // ── What holds a save ────────────────────────────────────────────────────────

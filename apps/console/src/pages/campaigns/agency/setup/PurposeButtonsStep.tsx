@@ -47,6 +47,10 @@ import {
   type RuleRows,
   isEditableRule,
   messagesAfter,
+  NO_RULE_COUNTS,
+  rulesDropped,
+  rulesDroppedWords,
+  type RuleKindCounts,
   ruleIndexOf,
   rulesAfterButtonsReplaced,
   rulesFor,
@@ -359,10 +363,10 @@ export function PurposeButtonsStep({
   const count = dispositions.length;
   const over = count > BUTTONS_KEPT_TO;
 
-  /** How many WhatsApp messages a starting point would take away with the buttons it replaces. */
-  function droppedByPreset(id: PurposePresetId): number {
-    if (!rulesListed || rules.length === 0) return 0;
-    return rules.length - rulesAfterButtonsReplaced(rules, dispositions, withPreset(config, id).dispositions).length;
+  /** The WhatsApp messages and automations a starting point would take away with the buttons it replaces. */
+  function droppedByPreset(id: PurposePresetId): RuleKindCounts {
+    if (!rulesListed || rules.length === 0) return NO_RULE_COUNTS;
+    return rulesDropped(rules, rulesAfterButtonsReplaced(rules, dispositions, withPreset(config, id).dispositions));
   }
 
   const setRules = (automationRules: AgencyAutomationRule[]) => onChange({ ...config, automationRules });
@@ -448,7 +452,7 @@ export function PurposeButtonsStep({
                     : [],
                   messagesOnRemove: rulesListed && dispositions.filter((d) => d.code === entry.code).length === 1
                     ? messagesAfter(rules, dispositions, entry.code)
-                    : 0,
+                    : NO_RULE_COUNTS,
                   whatsapp: automations && first ? (
                     <OutcomeWhatsAppRules
                       target={{ kind: 'code', code: entry.code }}
@@ -527,7 +531,7 @@ export function PurposeButtonsStep({
           pendingPreset === null
             ? ''
             : `The ${purposePreset(pendingPreset).title} buttons will replace the ${count} button${count === 1 ? '' : 's'} you have now, with any changes you made to them.${
-              droppedByPreset(pendingPreset) > 0 ? ' Their WhatsApp messages go with them.' : ''
+              rulesDroppedWords(droppedByPreset(pendingPreset))
             }${
               mode === 'edit' ? ' Calls already saved keep what was picked. Nothing changes until you save.' : ''
             }`
