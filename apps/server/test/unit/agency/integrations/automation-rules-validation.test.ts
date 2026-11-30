@@ -162,6 +162,23 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
     expect(issues([wa({ ['x'.repeat(64)]: lit })])).toEqual([]);
   });
 
+  it('an automation\'s value names are plain: no template key\'s dots, said once in the console\'s words (MV142)', () => {
+    const run = (variables: Record<string, unknown>) => rule({ action: { kind: 'run_automation', automation_id: 'a', variables } });
+    const lit = { source: 'literal', value: 'x' };
+    expect(issues([run({ customer_name: lit, A_1: lit, ['x'.repeat(64)]: lit })])).toEqual([]);
+    for (const dotted of ['header.name', 'button.0.code', 'a.b']) {
+      expect(issues([run({ [dotted]: lit })]), dotted).toEqual([{
+        field: `automation_rules[0].action.variables.${dotted}`,
+        message: 'Use only letters, numbers and _ in the name, up to 64 characters.',
+      }]);
+    }
+    // A name the shared rule refuses is refused once, by it.
+    expect(fields([run({ 'first name': lit })])).toEqual(['automation_rules[0].action.variables.first name']);
+    // On a campaign trigger too.
+    expect(fields([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { 'header.name': lit } } })]))
+      .toEqual(['automation_rules[0].action.variables.header.name']);
+  });
+
   it('the outcome\'s own facts on a call.dispositioned rule only: an unanswered call has no notes, call-back or promise (MV65)', () => {
     const unanswered = (fact: string) => rule({
       trigger: { kind: 'call.unanswered', outcomes: ['busy'] },

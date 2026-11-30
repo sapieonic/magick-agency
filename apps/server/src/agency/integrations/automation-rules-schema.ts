@@ -42,6 +42,10 @@ export const AUTOMATION_RULE_ID_RE = new RegExp(`^[a-z0-9_-]{1,${L.rule_id_chars
  * `variable` key as MagickVoice lists it, `header.<key>` and `button.<index>.<key>`: up to three
  * dot-separated parts of letters, digits and `_`, at most {@link L.variable_name_chars} in all.
  */
+/** An automation's value name (MV142): letters, digits and `_`, at most 64, no dots. */
+export const AUTOMATION_VARIABLE_NAME_RE = /^[A-Za-z0-9_]{1,64}$/;
+/** Said as the console's editor says it. */
+export const AUTOMATION_VARIABLE_NAME_MESSAGE = 'Use only letters, numbers and _ in the name, up to 64 characters.';
 export const VARIABLE_NAME_RE = new RegExp(`^(?=.{1,${L.variable_name_chars}}$)[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+){0,2}$`);
 /** A MagickVoice id. */
 const EXTERNAL_ID_RE = new RegExp(`^[A-Za-z0-9_-]{1,${L.external_id_chars}}$`);
@@ -188,6 +192,12 @@ const ruleSchema = z.object({
   }
   for (const [name, source] of Object.entries(rule.action.variables)) {
     const path = ['action', 'variables', name];
+    // MV142: an automation's value names are plain (`[A-Za-z0-9_]`, at most 64): MV67's dotted
+    // forms are a template's parameter keys, which an automation does not have. A name the shared
+    // check already refused is not refused twice.
+    if (rule.action.kind === 'run_automation' && VARIABLE_NAME_RE.test(name) && !AUTOMATION_VARIABLE_NAME_RE.test(name)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: AUTOMATION_VARIABLE_NAME_MESSAGE });
+    }
     if (!callTrigger && source.source === 'contact_field') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: 'a campaign trigger has no customer: use campaign_name, transition or a literal' });
     } else if (source.source === 'fact' && callTrigger && source.fact === 'transition') {
