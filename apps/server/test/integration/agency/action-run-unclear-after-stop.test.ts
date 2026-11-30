@@ -10,6 +10,8 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 const { insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt } = await import('./agency-factories.js');
 const { actionRunRepository, agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { ACTION_RUN_UNCLEAR_SWEEP_SQL } = await import('../../../src/db/repositories/agency/action-run.repository.js');
+const { ACTION_RUN_LEASE_MS } = await import('../../../src/db/repositories/agency/action-run-cancel-sql.js');
 const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
 const { ActionRunWorker } = await import('../../../src/agency/integrations/action-run-worker.js');
 const { createActionRunSendSafety } = await import('../../../src/agency/integrations/action-run-send-safety.js');
@@ -217,7 +219,7 @@ describe('ActionRunRepository: the renewal and the sweep (MV98)', () => {
     await unclear(running.runId);
     for (const w of [past, lapsed, inLease, clear]) await stop(w.campaignId, 25);
     await stop(inside.campaignId, 23);
-    expect(await actionRunRepository.cancelUnclearAfterStop(24, LINE)).toBe(2);
+    expect(await actionRunRepository.cancelUnclearAfterStop(24, LINE, ACTION_RUN_LEASE_MS)).toBe(2);
     expect(await row(past.runId)).toMatchObject({ status: 'cancelled', reason: 'unclear_send_after_stop', detail: LINE });
     expect(await row(lapsed.runId)).toMatchObject({ status: 'cancelled', reason: 'unclear_send_after_stop' });
     expect(await row(inLease.runId)).toMatchObject({ status: 'sending' });
@@ -225,7 +227,7 @@ describe('ActionRunRepository: the renewal and the sweep (MV98)', () => {
     expect(await row(clear.runId)).toMatchObject({ status: 'sending' });
     expect(await row(running.runId)).toMatchObject({ status: 'pending' });
     // Idempotent: nothing left to close.
-    expect(await actionRunRepository.cancelUnclearAfterStop(24, LINE)).toBe(0);
+    expect(await actionRunRepository.cancelUnclearAfterStop(24, LINE, ACTION_RUN_LEASE_MS)).toBe(0);
   });
 
   it('the sweep: a stopped campaign with no Stop time on record counts as past; a campaign trigger\'s run is left alone', async () => {
@@ -239,8 +241,23 @@ describe('ActionRunRepository: the renewal and the sweep (MV98)', () => {
        SELECT tenant_id, account_id, campaign_id, 'on_stop', 'campaign.stopped', action_kind, call_type, now(),
               payload, rule, 'pending', true, now()
          FROM agency_action_runs WHERE id = $1::uuid RETURNING id::text`, [runId]);
-    expect(await actionRunRepository.cancelUnclearAfterStop(24, LINE)).toBe(1);
+    expect(await actionRunRepository.cancelUnclearAfterStop(24, LINE, ACTION_RUN_LEASE_MS)).toBe(1);
     expect(await row(runId)).toMatchObject({ status: 'cancelled' });
     expect(await row(transition.id as string)).toMatchObject({ status: 'pending' });
+  });
+});
+
+describe("the sweep's own statement on 0085's index (MV98)", () => {
+  it('the repository\'s sweep is planned on idx_agency_action_runs_unclear', async () => {
+    const client = await getTestPool().connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_seqscan = off');
+      const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${ACTION_RUN_UNCLEAR_SWEEP_SQL}`, [24, LINE, ACTION_RUN_LEASE_MS, 500]);
+      expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain('idx_agency_action_runs_unclear');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 });

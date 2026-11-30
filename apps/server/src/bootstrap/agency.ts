@@ -87,7 +87,7 @@ export function configureAutomationWorker(deps: ActionRunWorkerDeps | null): voi
 export function startAutomationWorker(
   deps: ActionRunWorkerDeps | null,
   budgets: { sendTimeoutMs: number; readTimeoutMs: number } | null = null,
-  automations: { statusFirstCheckSeconds: number; unclearAfterStopHours: number } | null = null,
+  automations: { statusFirstCheckSeconds: number } | null = null,
 ): () => Promise<void> {
   if (!deps) {
     logger.info('Automation worker not started: no IntegrationTransport is configured');
@@ -98,8 +98,7 @@ export function startAutomationWorker(
     ...(budgets ? { sendTimeoutMs: deadlineAboveBudgetMs(budgets.sendTimeoutMs) } : {}),
     // MV99: the status check's first look after a send, from the agency block's `automations` keys.
     ...(automations ? { statusFirstCheckS: automations.statusFirstCheckSeconds } : {}),
-    // MV98: how long after a Stop an unclear send may still be made again, the same key the send's judge reads.
-    ...(automations ? { unclearAfterStopHours: automations.unclearAfterStopHours } : {}),
+    // MV98's limit is not passed: the worker reads the key the send's judge reads (one source).
   });
   void worker.tick();
   worker.start();

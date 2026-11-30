@@ -445,6 +445,33 @@ export interface ActionRunCampaignFacts {
   automation_rules: unknown;
 }
 
+/**
+ * MV98's sweep ({@link ActionRunRepository.cancelUnclearAfterStop}), exported so its plan on
+ * `idx_agency_action_runs_unclear` (0085) is pinned against this very statement. `$1` the hours,
+ * `$2` the line, `$3` the lease in ms, `$4` the batch.
+ */
+export const ACTION_RUN_UNCLEAR_SWEEP_SQL = `WITH picked AS MATERIALIZED (
+         SELECT r.id
+           FROM agency_action_runs r
+           JOIN agency_campaigns k ON k.id = r.campaign_id
+          WHERE r.send_unclear AND r.status IN ('pending', 'sending') AND r.attempt_id IS NOT NULL
+            AND (r.status = 'pending'
+                 OR r.claimed_at < now() - make_interval(secs => $3::double precision / 1000))
+            AND k.status IN ('stopping', 'stopped')
+            AND (COALESCE(k.stopping_at, k.ended_at) IS NULL
+                 OR COALESCE(k.stopping_at, k.ended_at) <= now() - make_interval(hours => $1::int))
+          ORDER BY r.id
+          LIMIT $4::int
+          FOR UPDATE OF r SKIP LOCKED
+       )
+       UPDATE agency_action_runs t
+          SET status = 'cancelled', reason = 'unclear_send_after_stop', detail = $2,
+              finished_at = now(), updated_at = now()
+         FROM picked
+        WHERE t.id = picked.id AND t.send_unclear
+          AND (t.status = 'pending'
+               OR (t.status = 'sending' AND t.claimed_at < now() - make_interval(secs => $3::double precision / 1000)))`;
+
 export class ActionRunRepository {
   /**
    * One attempt with what its rules read (MV27): its contact's number and roster row, its campaign's
@@ -584,33 +611,11 @@ export class ActionRunRepository {
    * inside its lease. `cancelled`, `unclear_send_after_stop`, `detail`. At most `limit` a call,
    * picked `FOR UPDATE SKIP LOCKED` (a run the worker holds is left to its fenced writes).
    * Reads `idx_agency_action_runs_unclear` (0085), which holds only the runs whose send is unclear
-   * and not finished. Answers how many were cancelled.
+   * and not finished. A lease is `leaseMs`, the claim's (the worker passes its own, as to
+   * {@link claimDue}). Answers how many were cancelled.
    */
-  async cancelUnclearAfterStop(hours: number, detail: string, limit = 500): Promise<number> {
-    const { rowCount } = await getPool().query(
-      `WITH picked AS MATERIALIZED (
-         SELECT r.id
-           FROM agency_action_runs r
-           JOIN agency_campaigns k ON k.id = r.campaign_id
-          WHERE r.send_unclear AND r.status IN ('pending', 'sending') AND r.attempt_id IS NOT NULL
-            AND (r.status = 'pending'
-                 OR r.claimed_at < now() - make_interval(secs => $3::double precision / 1000))
-            AND k.status IN ('stopping', 'stopped')
-            AND (COALESCE(k.stopping_at, k.ended_at) IS NULL
-                 OR COALESCE(k.stopping_at, k.ended_at) <= now() - make_interval(hours => $1::int))
-          ORDER BY r.id
-          LIMIT $4::int
-          FOR UPDATE OF r SKIP LOCKED
-       )
-       UPDATE agency_action_runs t
-          SET status = 'cancelled', reason = 'unclear_send_after_stop', detail = $2,
-              finished_at = now(), updated_at = now()
-         FROM picked
-        WHERE t.id = picked.id AND t.send_unclear
-          AND (t.status = 'pending'
-               OR (t.status = 'sending' AND t.claimed_at < now() - make_interval(secs => $3::double precision / 1000)))`,
-      [hours, clip(detail, 500), ACTION_RUN_LEASE_MS, limit],
-    );
+  async cancelUnclearAfterStop(hours: number, detail: string, leaseMs: number, limit = 500): Promise<number> {
+    const { rowCount } = await getPool().query(ACTION_RUN_UNCLEAR_SWEEP_SQL, [hours, clip(detail, 500), leaseMs, limit]);
     return rowCount ?? 0;
   }
 

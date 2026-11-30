@@ -39,7 +39,8 @@ const {
 const {
   ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, closingDetail, sendMayHaveLanded, triesExhaustedDetail,
 } = await import('../../../../src/agency/integrations/action-run-worker.js');
-const { ACTION_RUN_SAFETY_DETAIL, contactCapDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
+const { ACTION_RUN_SAFETY_DETAIL, actionRunSafetyLimits, contactCapDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
+const { ACTION_RUN_LEASE_MS } = await import('../../../../src/db/repositories/agency/action-run-cancel-sql.js');
 const { AGENCY_ACTION_RUN_DETAIL_MAX } = await import('@magick-agency/contracts/api/agency/automation-runs');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { startAutomationWorker } = await import('../../../../src/bootstrap/agency.js');
@@ -946,15 +947,15 @@ describe('ActionRunWorker: the unclear sends after a Stop (MV98)', () => {
     metrics.emitted.length = 0;
     // Not claimed, so not in the pass's summary; counted on the cancelled metric.
     expect(await w.tick()).toEqual({ claimed: 0, sent: 0, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 });
-    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(24, 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.');
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(24, 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.', ACTION_RUN_LEASE_MS);
     expect(r.cancelUnclearAfterStop.mock.invocationCallOrder[0]!).toBeLessThan(r.claimDue.mock.invocationCallOrder[0]!);
     expect(metrics.emitted).toContain('cancelled');
   });
 
-  it('the limit is the worker\'s option, and the line says it', async () => {
+  it('the limit is the worker\'s option when given (a test\'s), and the line says it; the lease is the worker\'s own', async () => {
     const r = repo([]);
     await new ActionRunWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r }, { unclearAfterStopHours: 1 }).tick();
-    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(1, expect.stringMatching(/^Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again\. /));
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(1, expect.stringMatching(/^Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again\. /), ACTION_RUN_LEASE_MS);
   });
 
   it('a sweep that throws does not stop the pass', async () => {
@@ -983,13 +984,14 @@ describe('startAutomationWorker (bootstrap)', () => {
     const transport = port(async () => ({ externalId: 'm_boot' }));
     const stop = startAutomationWorker(
       { safety: CLEAR, transport, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, repo: r, now: () => 1_000_000 },
-      null, { statusFirstCheckSeconds: 17, unclearAfterStopHours: 3 },
+      null, { statusFirstCheckSeconds: 17 },
     );
     await vi.waitFor(() => expect(r.markSent).toHaveBeenCalled());
     await stop();
     expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm_boot', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 17_000) }));
-    // MV98: the configured limit reaches the sweep and the renewal.
-    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(3, expect.stringContaining('within 3 hours'));
-    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 1, 'link_1:1', expect.objectContaining({ hours: 3 }));
+    // MV98: the sweep and the renewal read the limit the send's judge reads (one key, one source).
+    const hours = actionRunSafetyLimits().unclearAfterStopHours;
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(hours, expect.stringContaining(`within ${hours} hours`), ACTION_RUN_LEASE_MS);
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 1, 'link_1:1', expect.objectContaining({ hours }));
   });
 });

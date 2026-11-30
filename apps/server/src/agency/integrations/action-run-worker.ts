@@ -81,7 +81,7 @@ import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFa
 import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, PeriodicPass, withinOrThrow } from './pass-kit.js';
-import { unclearAfterStopDetail } from './action-run-safety.js';
+import { actionRunSafetyLimits, unclearAfterStopDetail } from './action-run-safety.js';
 import { automationRunOutcomeOf } from './integration-event-receiver.js';
 import {
   IntegrationTransportError,
@@ -276,11 +276,6 @@ export function deadlineAboveBudgetMs(sendBudgetMs: number): number {
 export const ACTION_RUN_SEND_TIMEOUT_MS = deadlineAboveBudgetMs(25_000);
 /** How long `stop()` waits for the pass in flight before it returns; a run left `sending` lapses to its lease. */
 export const ACTION_RUN_STOP_WAIT_MS = 10_000;
-/**
- * MV98's default: an unclear send is not made again once this long has gone by since its campaign's
- * Stop (`AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`, the agency block's `automations` keys).
- */
-export const ACTION_RUN_UNCLEAR_AFTER_STOP_HOURS = 24;
 
 /** The statements the worker runs (the repository; a double in unit tests). */
 export interface ActionRunWorkerRepo {
@@ -295,9 +290,10 @@ export interface ActionRunWorkerRepo {
   renewLease(id: string, tries: number, keyRef: string, afterStop?: { hours: number; detail: string }): Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'>;
   /**
    * MV98's sweep: cancel the waiting runs (pending, or sending with a lapsed lease) whose last send
-   * is unclear and whose campaign stopped `hours` or more ago. Answers how many.
+   * is unclear and whose campaign stopped `hours` or more ago, a lease being `leaseMs` (the
+   * claim's). Answers how many.
    */
-  cancelUnclearAfterStop(hours: number, detail: string): Promise<number>;
+  cancelUnclearAfterStop(hours: number, detail: string, leaseMs: number): Promise<number>;
   markSent(id: string, tries: number, externalId: string, accepted?: ActionRunAccepted): Promise<boolean>;
   scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
   markFailed(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
@@ -344,7 +340,11 @@ export interface ActionRunWorkerOptions {
   stopWaitMs?: number;
   /** The status check's first look after a send, in seconds ({@link STATUS_CHECK_FIRST_S}; `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99). */
   statusFirstCheckS?: number;
-  /** MV98: hours after a campaign's Stop past which an unclear send is not made again ({@link ACTION_RUN_UNCLEAR_AFTER_STOP_HOURS}). */
+  /**
+   * MV98: hours after a campaign's Stop past which an unclear send is not made again. A test's
+   * override only: left out, the worker reads the one key the send's judge reads,
+   * `actionRunSafetyLimits().unclearAfterStopHours` (`AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`), per use.
+   */
   unclearAfterStopHours?: number;
 }
 
@@ -373,7 +373,7 @@ export class ActionRunWorker {
   private readonly maxTries: number;
   private readonly sendTimeoutMs: number;
   private readonly statusFirstCheckS: number;
-  private readonly unclearAfterStopHours: number;
+  private readonly unclearAfterStopHoursOverride: number | undefined;
 
   constructor(private readonly deps: ActionRunWorkerDeps, options: ActionRunWorkerOptions = {}) {
     this.repo = deps.repo ?? actionRunRepository;
@@ -384,7 +384,7 @@ export class ActionRunWorker {
     this.maxTries = options.maxTries ?? ACTION_RUN_MAX_TRIES;
     this.sendTimeoutMs = options.sendTimeoutMs ?? ACTION_RUN_SEND_TIMEOUT_MS;
     this.statusFirstCheckS = options.statusFirstCheckS ?? STATUS_CHECK_FIRST_S;
-    this.unclearAfterStopHours = options.unclearAfterStopHours ?? ACTION_RUN_UNCLEAR_AFTER_STOP_HOURS;
+    this.unclearAfterStopHoursOverride = options.unclearAfterStopHours;
     // Each send is bounded by `sendTimeoutMs`, but a batch of them is not: `stop()` waits a bound,
     // and a run the pass had not finished stays `sending` until its lease lapses.
     this.loop = new PeriodicPass(() => this.pass(), {
@@ -412,7 +412,7 @@ export class ActionRunWorker {
     // Stop (a backoff, a deferral, a lapsed lease) are closed, so none is left waiting in the log.
     // Not counted in the pass's summary (none of them was claimed); counted on the metric.
     try {
-      const swept = await this.repo.cancelUnclearAfterStop(this.unclearAfterStopHours, this.unclearAfterStopLine());
+      const swept = await this.repo.cancelUnclearAfterStop(this.unclearAfterStopHours(), this.unclearAfterStopLine(), this.leaseMs);
       if (swept > 0) emit(() => trackActionRunCancelled('unclear_send_after_stop', swept));
     } catch (err) {
       log.warn({ err }, 'Automation worker could not close the unclear sends past the Stop limit; the next pass will retry');
@@ -531,7 +531,7 @@ export class ActionRunWorker {
     // same statement cancels an unclear send whose campaign stopped longer ago than the limit (by
     // the database's clock, however long this pass has run since its safety read), and nothing is sent.
     const renewed = await this.repo.renewLease(run.id, run.tries, opened.keyRef,
-      { hours: this.unclearAfterStopHours, detail: this.unclearAfterStopLine() });
+      { hours: this.unclearAfterStopHours(), detail: this.unclearAfterStopLine() });
     if (renewed === 'fenced') return 'fenced';
     if (renewed === 'unclear_send_after_stop') {
       emit(() => trackActionRunCancelled('unclear_send_after_stop'));
@@ -642,9 +642,14 @@ export class ActionRunWorker {
       () => trackActionRunRetried(action, why.class));
   }
 
+  /** MV98's limit: the test's override, else the key the send's judge reads (one source). */
+  private unclearAfterStopHours(): number {
+    return this.unclearAfterStopHoursOverride ?? actionRunSafetyLimits().unclearAfterStopHours;
+  }
+
   /** MV98's whole line on a run it closes: the limit's, then that an earlier try may have sent it. */
   private unclearAfterStopLine(): string {
-    return closingDetail({ send_unclear: true }, unclearAfterStopDetail(this.unclearAfterStopHours));
+    return closingDetail({ send_unclear: true }, unclearAfterStopDetail(this.unclearAfterStopHours()));
   }
 
   /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */
