@@ -35,7 +35,8 @@ import { iso } from './projections.js';
 import { createRetryCampaign, previewRetry } from './campaign-retry.js';
 import { campaignHealthInputs, campaignStats, campaignStatsSeries, floorSignatures } from './campaign-stats.js';
 import { publishPacingInvalidation } from '../../../agency/pacing/invalidation-bus.js';
-import { trackActionRunCancelled } from '@magick-agency/observability/metrics/agency';
+import { createChildLogger } from '@magick-agency/observability';
+import { trackActionRunCancelled, trackActionRunHookFailure, type ActionRunHookSite } from '@magick-agency/observability/metrics/agency';
 import { safeEmit } from '../../../utils/safe-emit.js';
 import { cancelWaitingRunsForCampaign } from './action-run-cancel-sql.js';
 import { rulesMayFireOnTransition } from '@magick-agency/domain/automation-rules';
@@ -47,6 +48,15 @@ import { rulesMayFireOnTransition } from '@magick-agency/domain/automation-rules
  * reads the new row. Only when a row was written: a guard that matched nothing
  * changed nothing.
  */
+const log = createChildLogger({ component: 'agency-campaign-repository' });
+
+/** The hook-failure site of each status that fires a campaign trigger (MV130), as `transition-hook.ts` names them. */
+const TRANSITION_HOOK_SITE: Record<'paused' | 'stopped' | 'completed', ActionRunHookSite> = {
+  paused: 'campaign_paused',
+  stopped: 'campaign_stopped',
+  completed: 'campaign_completed',
+};
+
 function announceCampaignChanged(row: AgencyCampaignRecord | null | undefined): void {
   if (row) publishPacingInvalidation({ type: 'campaign_changed', campaignId: row.id });
 }
@@ -801,14 +811,36 @@ export class AgencyCampaignRepository {
     } catch (err) {
       // Fail open (MV47, MV130): the enqueue reads the rules again on the change's transaction, and
       // the worker reads the flag again before any send. The read never refuses the change.
-      const hook = await import('../../../agency/integrations/transition-hook.js');
-      hook.noteTransitionGateReadFailed(err, id, to);
-      return { enqueue: (client, row) => hook.enqueueTransitionRuns(client, row, to) };
+      return this.loadedTransitionHook(id, to, async (hook) => {
+        hook.noteTransitionGateReadFailed(err, id, to);
+        return true;
+      });
     }
-    if (!campaign || !rulesMayFireOnTransition(campaign.automation_rules, to)) return null;
-    const { enqueueTransitionRuns, transitionGateFor } = await import('../../../agency/integrations/transition-hook.js');
-    if (!(await transitionGateFor(campaign, to))) return null;
-    return { enqueue: (client, row) => enqueueTransitionRuns(client, row, to) };
+    const read = campaign;
+    if (!read || !rulesMayFireOnTransition(read.automation_rules, to)) return null;
+    return this.loadedTransitionHook(id, to, (hook) => hook.transitionGateFor(read, to));
+  }
+
+  /**
+   * The hook's module loaded and its gate asked (`gate`), or null. A module that cannot be loaded,
+   * or a gate that throws (it should not: it fails open itself), never refuses the change (MV130
+   * amended): logged, counted on `agency_action_run_hook_failures_total{site}` with the transition's
+   * site, and the change goes ahead without its runs.
+   */
+  private async loadedTransitionHook(
+    id: string,
+    to: 'paused' | 'stopped' | 'completed',
+    gate: (hook: typeof import('../../../agency/integrations/transition-hook.js')) => Promise<boolean>,
+  ): Promise<{ enqueue(client: Pick<PoolClient, 'query'>, row: AgencyCampaignRecord): Promise<unknown> } | null> {
+    try {
+      const hook = await import('../../../agency/integrations/transition-hook.js');
+      if (!(await gate(hook))) return null;
+      return { enqueue: (client, row) => hook.enqueueTransitionRuns(client, row, to) };
+    } catch (err) {
+      log.error({ err, campaignId: id, status: to }, "The automation hook could not be loaded or gated at a campaign transition; the transition goes ahead without its runs");
+      safeEmit('agency-campaign-repository', () => trackActionRunHookFailure(TRANSITION_HOOK_SITE[to]));
+      return null;
+    }
   }
 
   /** {@link transitionStatus}'s one statement, on `db`. */
