@@ -56,14 +56,23 @@ describe('0088 — the events sweep\'s place on a link', () => {
     expect(statements('down')[0]).toBe("SET LOCAL lock_timeout = '10s'");
   });
 
-  it('the columns: all nullable, none with a default, NULL on a new link', async () => {
+  it('the columns: nullable but the failures, 0 by default; NULL and 0 on a new link', async () => {
     expect(await columns('events_')).toEqual([
       'events_cursor text',
       'events_claimed_at timestamp with time zone',
       'events_polled_at timestamp with time zone',
       'events_poll_error character varying',
+      'events_apply_failures smallint not null default 0',
+      'events_retry_at timestamp with time zone',
     ]);
-    expect(await link()).toMatchObject({ events_cursor: null, events_claimed_at: null, events_polled_at: null, events_poll_error: null });
+    expect(await link()).toMatchObject({
+      events_cursor: null, events_claimed_at: null, events_polled_at: null, events_poll_error: null, events_apply_failures: 0, events_retry_at: null,
+    });
+  });
+
+  it('the apply failures are 0 or more', async () => {
+    await expect(link({ events_apply_failures: -1 })).rejects.toMatchObject({ code: '23514', constraint: 'ck_agency_integration_links_events_apply_failures' });
+    await expect(link({ events_apply_failures: 5 })).resolves.toBeDefined();
   });
 
   it('the cursor is 1 to 2048 characters, or none; the error at most 64', async () => {
@@ -83,11 +92,11 @@ describe('0088 down, then up', () => {
     await migrate('down', files.length - files.indexOf(FILE));
     try {
       expect(await columns('events_')).toEqual([]);
-      const { rows } = await pool().query(`SELECT 1 FROM pg_constraint WHERE conname = 'ck_agency_integration_links_events_cursor'`);
+      const { rows } = await pool().query(`SELECT 1 FROM pg_constraint WHERE conname LIKE 'ck_agency_integration_links_events_%'`);
       expect(rows).toEqual([]);
     } finally {
       await migrate('up');
     }
-    expect(await columns('events_')).toHaveLength(4);
+    expect(await columns('events_')).toHaveLength(6);
   });
 });

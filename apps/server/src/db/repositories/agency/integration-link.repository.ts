@@ -77,6 +77,9 @@ export interface AgencyIntegrationLinkRecord {
   /** When a sweep pass last finished with MagickVoice answering, and why the last one did not (MV125). */
   events_polled_at?: Date | null;
   events_poll_error?: string | null;
+  /** Passes in a row whose apply threw at this cursor (MV121 amended), and MagickVoice's Retry-After on the read (MV124 amended). */
+  events_apply_failures?: number;
+  events_retry_at?: Date | null;
 }
 
 /** A link an events sweep pass took (MV120, MV121): what it reads the events with, and its claim (the fence). */
@@ -88,6 +91,10 @@ export interface EventSweepLink {
   events_cursor: string | null;
   /** The claim's instant, to the millisecond: every write of this pass names it. */
   events_claimed_at: Date;
+  /** Why the pass before did not catch up (`cursor_refused` asks a second refusal before a drop, MV122). */
+  events_poll_error: string | null;
+  /** Passes in a row whose apply threw at this cursor (MV121 amended). */
+  events_apply_failures: number;
 }
 
 /** What MagickVoice said about a key, as stored. */
@@ -367,6 +374,7 @@ export class AgencyIntegrationLinkRepository {
          SELECT id FROM agency_integration_links
           WHERE status = 'connected'
             AND (events_claimed_at IS NULL OR events_claimed_at < now() - make_interval(secs => $2::double precision / 1000))
+            AND (events_retry_at IS NULL OR events_retry_at <= now())
           ORDER BY events_claimed_at NULLS FIRST, id
           LIMIT $1::int
           FOR UPDATE SKIP LOCKED)
@@ -375,7 +383,7 @@ export class AgencyIntegrationLinkRepository {
          FROM picked
         WHERE l.id = picked.id
        RETURNING l.id::text AS id, l.tenant_id::text AS tenant_id, l.account_id::text AS account_id,
-                 l.external_account_id, l.events_cursor, l.events_claimed_at`,
+                 l.external_account_id, l.events_cursor, l.events_claimed_at, l.events_poll_error, l.events_apply_failures`,
       [limit, leaseMs],
     );
     return rows;
@@ -385,10 +393,11 @@ export class AgencyIntegrationLinkRepository {
    * Moves the link's cursor from `from` to `to` (MV121), only under the pass's claim (`claimedAt`)
    * and only from the cursor the pass read: a pass whose claim another took, or whose cursor another
    * pass moved, writes nothing (false). `to` null: back to none (a cursor MagickVoice no longer had, MV122).
+   * A move starts the apply failures again (MV121 amended): they count at one cursor.
    */
   async moveEventsCursor(linkId: string, claimedAt: Date, from: string | null, to: string | null, client?: Db): Promise<boolean> {
     const { rowCount } = await this.db(client).query(
-      `UPDATE agency_integration_links SET events_cursor = $4
+      `UPDATE agency_integration_links SET events_cursor = $4, events_apply_failures = 0
         WHERE id = $1::uuid AND status = 'connected' AND events_claimed_at = $2::timestamptz
           AND events_cursor IS NOT DISTINCT FROM $3::text`,
       [linkId, claimedAt, from, to],
@@ -397,27 +406,37 @@ export class AgencyIntegrationLinkRepository {
   }
 
   /**
-   * The end of a pass over the link (MV125): `error` null, MagickVoice answered (`events_polled_at`
-   * now, the error cleared); else why not, the last success kept. Under the pass's claim only.
+   * The end of a pass over the link (MV125): `error` null, it caught up with MagickVoice
+   * (`events_polled_at` now, the error cleared); else why not (`behind` included), the last time
+   * kept. `applyFailed`: an apply threw at the cursor, one more in a row (MV121 amended).
+   * `retryAfterSeconds`: MagickVoice's wait on a 429, the link not taken before it (MV124 amended).
+   * Under the pass's claim only.
    */
-  async finishEventSweep(linkId: string, claimedAt: Date, error: string | null, client?: Db): Promise<boolean> {
+  async finishEventSweep(
+    linkId: string, claimedAt: Date, error: string | null,
+    opts: { applyFailed?: boolean; retryAfterSeconds?: number | null } = {}, client?: Db,
+  ): Promise<boolean> {
     const { rowCount } = await this.db(client).query(
       `UPDATE agency_integration_links
           SET events_polled_at = CASE WHEN $3::varchar IS NULL THEN now() ELSE events_polled_at END,
-              events_poll_error = $3::varchar
+              events_poll_error = $3::varchar,
+              events_apply_failures = CASE WHEN $4::boolean THEN LEAST(events_apply_failures + 1, 32000) ELSE events_apply_failures END,
+              events_retry_at = CASE WHEN $5::double precision IS NULL THEN NULL ELSE now() + make_interval(secs => $5::double precision) END
         WHERE id = $1::uuid AND events_claimed_at = $2::timestamptz`,
-      [linkId, claimedAt, error === null ? null : error.slice(0, 64)],
+      [linkId, claimedAt, error === null ? null : error.slice(0, 64), opts.applyFailed === true, opts.retryAfterSeconds ?? null],
     );
     return (rowCount ?? 0) > 0;
   }
 
   /**
-   * Whether events are flowing for the account (MV125): its connected link's sweep finished a pass
-   * with MagickVoice answering in the last `freshSeconds`, and its last pass did. False with no link.
+   * Whether events are flowing for the account (MV125): its connected link's sweep caught up with
+   * MagickVoice in the last `freshSeconds`, and its last pass did, or was only held back by
+   * MagickVoice's rate limit (`rate_limited`, MV124 amended). False with no link.
    */
   async eventsFlowing(tenantId: string, accountId: string, freshSeconds: number, client?: Db): Promise<boolean> {
     const { rows } = await this.db(client).query<{ flowing: boolean }>(
-      `SELECT (events_poll_error IS NULL AND events_polled_at > now() - make_interval(secs => $3::double precision)) AS flowing
+      `SELECT ((events_poll_error IS NULL OR events_poll_error = 'rate_limited')
+               AND events_polled_at > now() - make_interval(secs => $3::double precision)) AS flowing
          FROM agency_integration_links
         WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND provider = 'magickvoice' AND status = 'connected'`,
       [tenantId, accountId, freshSeconds],

@@ -616,7 +616,7 @@
   {
     "name": "agency_integration_events_polled_total",
     "kind": "Counter",
-    "description": "MagickVoice events the events sweep read and applied through the receiver's path, by event type (five, other) and result",
+    "description": "MagickVoice events the events sweep read and applied through the receiver's path, by event type (five, other, none) and result",
     "attributes": [
       "type",
       "result"

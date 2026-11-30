@@ -50,16 +50,30 @@ function setup(o: {
   const fake = new FakeIntegrationTransport();
   const link: EventSweepLink = {
     id: LINK, tenant_id: 't1', account_id: 'a1', external_account_id: 'acc_fake_1', events_cursor: o.cursor ?? null, events_claimed_at: CLAIMED,
+    events_poll_error: null, events_apply_failures: 0,
   };
-  const state = { cursor: link.events_cursor, finished: [] as Array<string | null>, claims: 0 };
+  const state = {
+    cursor: link.events_cursor, finished: [] as Array<string | null>, claims: 0, error: null as string | null, failures: 0,
+    retryAfter: [] as Array<number | null | undefined>,
+  };
   const repo = {
-    claimEventSweeps: vi.fn(async (_limit: number, _leaseMs: number) => { state.claims += 1; return [{ ...link, events_cursor: state.cursor }]; }),
+    claimEventSweeps: vi.fn(async (_limit: number, _leaseMs: number) => {
+      state.claims += 1;
+      return [{ ...link, events_cursor: state.cursor, events_poll_error: state.error, events_apply_failures: state.failures }];
+    }),
     moveEventsCursor: vi.fn(async (_id: string, _at: Date, from: string | null, to: string | null) => {
       if (o.moveRefused || from !== state.cursor) return false;
       state.cursor = to;
+      state.failures = 0;
       return true;
     }),
-    finishEventSweep: vi.fn(async (_id: string, _at: Date, error: string | null) => { state.finished.push(error); return true; }),
+    finishEventSweep: vi.fn(async (_id: string, _at: Date, error: string | null, opts: { applyFailed?: boolean; retryAfterSeconds?: number | null } = {}) => {
+      state.finished.push(error);
+      state.error = error;
+      if (opts.applyFailed) state.failures += 1;
+      state.retryAfter.push(opts.retryAfterSeconds);
+      return true;
+    }),
   };
   const seen = new Set<string>();
   const applied: string[] = [];
@@ -114,15 +128,16 @@ describe('the events sweep: paging and the cursor (MV120, MV121)', () => {
     expect(t.applied).toHaveLength(4);
   });
 
-  it('stops at the pass\'s page bound with the cursor at the last page read; the next pass goes on', async () => {
+  it('stops at the pass\'s page bound with the cursor at the last page read, written behind (not caught up); the next pass goes on', async () => {
     const t = setup({ maxPages: 2, pageSize: 1 });
     await events(t.fake, 1, 5);
     expect(await t.sweep.tick()).toMatchObject({ events: 2, bounded: 1 });
     expect(t.state.cursor).toBe('evt_fake_2');
-    expect(t.state.finished).toEqual([null]);
+    expect(t.state.finished).toEqual(['behind']);
     expect(await t.sweep.tick()).toMatchObject({ events: 2, bounded: 1 });
     expect(await t.sweep.tick()).toMatchObject({ events: 1, caught_up: 1 });
     expect(t.applied).toEqual([1, 2, 3, 4, 5].map(RUN));
+    expect(t.state.finished).toEqual(['behind', 'behind', null]);
   });
 
   it('an event about a send in flight: the rest of its page applied, the cursor kept before the page; applied the next pass, the others duplicates', async () => {
@@ -139,16 +154,48 @@ describe('the events sweep: paging and the cursor (MV120, MV121)', () => {
     expect(t.state.cursor).toBe('evt_fake_4');
   });
 
-  it('an apply that throws stops the link with the cursor before its page and the error written; the next pass applies it', async () => {
+  it('an apply that throws stops the link with the cursor before its page and the failure counted; the next pass applies it, the count started again', async () => {
     let broken = true;
     const t = setup({ answer: (n) => (n === 2 && broken ? 'throw' : 'applied') });
     await events(t.fake, 1, 3);
     expect(await t.sweep.tick()).toMatchObject({ error: 1 });
-    expect(t.state).toMatchObject({ cursor: null, finished: ['internal_error'] });
+    expect(t.state).toMatchObject({ cursor: null, finished: ['apply_failed'], failures: 1 });
     broken = false;
     expect(await t.sweep.tick()).toMatchObject({ caught_up: 1 });
     expect(t.applied).toEqual([1, 2, 3].map(RUN));
-    expect(t.state.cursor).toBe('evt_fake_3');
+    expect(t.state).toMatchObject({ cursor: 'evt_fake_3', failures: 0 });
+  });
+
+  it('an event whose apply throws on every pass holds the cursor for five passes, then is gone past (unapplied) and the link goes on', async () => {
+    const t = setup({ answer: (n) => (n === 2 ? 'throw' : 'applied') });
+    await events(t.fake, 1, 4);
+    for (let pass = 1; pass <= 5; pass++) {
+      expect(await t.sweep.tick(), `pass ${pass}`).toMatchObject({ error: 1 });
+      expect(t.state.cursor, `pass ${pass}`).toBeNull();
+    }
+    expect(t.state.failures).toBe(5);
+    expect(await t.sweep.tick()).toMatchObject({ caught_up: 1 });
+    expect(t.state).toMatchObject({ cursor: 'evt_fake_4', failures: 0 });
+    expect(t.applied).toEqual([1, 3, 4].map(RUN));
+    expect(JSON.stringify(logged.lines)).toContain('gone past, its run left to the status check');
+  });
+
+  it('an entry MagickVoice sends that this build cannot read is judged unreadable and gone past, never holding the cursor', async () => {
+    const t = setup();
+    await events(t.fake, 1, 2);
+    const listEvents = t.fake.listEvents.bind(t.fake);
+    t.fake.listEvents = async (key, query) => ({ ...(await listEvents(key, query)), unreadable: [{ id: 'evt_odd' }, { id: null }] });
+    expect(await t.sweep.tick()).toMatchObject({ events: 4, caught_up: 1 });
+    expect(t.state.cursor).toBe('evt_fake_2');
+    expect(t.applied).toEqual([1, 2].map(RUN));
+  });
+
+  it('a page that says there is more but gives no new cursor is an error (no_cursor), never caught up', async () => {
+    const t = setup();
+    await events(t.fake, 1, 2);
+    t.fake.listEvents = async () => ({ data: [], unreadable: [], next_cursor: null, has_more: true, requestId: 'req' });
+    expect(await t.sweep.tick()).toMatchObject({ error: 1, caught_up: 0 });
+    expect(t.state.finished).toEqual(['no_cursor']);
   });
 
   it('a cursor write refused (another pass moved it, or took the link) is fenced: nothing more read', async () => {
@@ -169,17 +216,35 @@ describe('the events sweep: paging and the cursor (MV120, MV121)', () => {
 });
 
 describe('a cursor MagickVoice no longer has (MV122)', () => {
-  it('is dropped, logged and counted: the next pass reads from the oldest event MagickVoice keeps', async () => {
+  it('is dropped on the second refusal in a row, logged and counted: the next pass reads from the oldest event MagickVoice keeps', async () => {
     const t = setup();
     await events(t.fake, 1, 2);
     await t.sweep.tick();
     t.fake.expireEvents();
     await events(t.fake, 3, 1);
+    expect(await t.sweep.tick()).toMatchObject({ error: 1, cursor_expired: 0 });
+    expect(t.state).toMatchObject({ cursor: 'evt_fake_2', finished: [null, 'cursor_refused'] });
     expect(await t.sweep.tick()).toMatchObject({ cursor_expired: 1 });
-    expect(t.state).toMatchObject({ cursor: null, finished: [null, 'cursor_expired'] });
+    expect(t.state).toMatchObject({ cursor: null, finished: [null, 'cursor_refused', 'cursor_expired'] });
     expect(await t.sweep.tick()).toMatchObject({ caught_up: 1, events: 1 });
     expect(t.reads().at(-1)).toEqual({ limit: 2 });
     expect(t.applied).toEqual([1, 2, 3].map(RUN));
+  });
+
+  it('one refusal, then a good read: the cursor is kept', async () => {
+    const t = setup({ cursor: 'evt_fake_1' });
+    await events(t.fake, 1, 2);
+    t.fake.failNext(fakeTransportError('invalid_request'), 'listEvents');
+    expect(await t.sweep.tick()).toMatchObject({ error: 1 });
+    expect(await t.sweep.tick()).toMatchObject({ caught_up: 1 });
+    expect(t.state).toMatchObject({ cursor: 'evt_fake_2', finished: ['cursor_refused', null] });
+  });
+
+  it('a 410 drops it at once', async () => {
+    const t = setup({ cursor: 'evt_fake_1' });
+    t.fake.failNext(new IntegrationTransportError({ code: 'unexpected_response', message: 'gone', status: 410, retryable: false }), 'listEvents');
+    expect(await t.sweep.tick()).toMatchObject({ cursor_expired: 1 });
+    expect(t.state.cursor).toBeNull();
   });
 
   it('only a read with a cursor: the same refusals with none are errors, the cursor untouched', async () => {
@@ -211,10 +276,23 @@ describe('held, refused, fair, quiet (MV120, MV124)', () => {
     }
   });
 
-  it('a key of another link than the one claimed (a Disconnect, then a Connect) is not read with', async () => {
+  it('a key of another link than the one claimed (a Disconnect, then a Connect) is not read with; the link is written not linked', async () => {
     const t = setup({ key: { kind: 'key', apiKey: KEY, keyRef: '99999999-0000-4000-8000-000000000009:1' } });
     expect(await t.sweep.tick()).toMatchObject({ held: 1 });
     expect(t.reads()).toEqual([]);
+    expect(t.state.finished).toEqual(['not_linked']);
+  });
+
+  it('a 429 keeps the link until MagickVoice\'s Retry-After, at most an hour', async () => {
+    const t = setup();
+    t.fake.failNext(fakeTransportError('rate_limited', { retryAfterSeconds: 30 }), 'listEvents');
+    await t.sweep.tick();
+    t.fake.failNext(fakeTransportError('rate_limited', { retryAfterSeconds: 86_400 }), 'listEvents');
+    await t.sweep.tick();
+    t.fake.failNext(fakeTransportError('service_unavailable'), 'listEvents');
+    await t.sweep.tick();
+    expect(t.state.retryAfter).toEqual([30, 3600, null]);
+    expect(t.state.finished).toEqual(['rate_limited', 'rate_limited', 'service_unavailable']);
   });
 
   it('MagickVoice refusing the read (429, 5xx, a scope it lacks): an error with its code, the cursor kept, the next pass reads again', async () => {

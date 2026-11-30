@@ -706,20 +706,28 @@ export function parseIntegrationEvent(value: unknown): IntegrationEvent | null {
   return { ...base, kind: 'other', type: e.type, version: e.version, data: null };
 }
 
-/** `GET /events`'s page; an entry that is not an event makes the page unreadable (`unexpected_response`). */
+/** An unreadable entry's `id`, when it has one that reads as an event id; never anything else of it. */
+function unreadableIdOf(raw: unknown): string | null {
+  const id = typeof raw === 'object' && raw !== null ? (raw as { id?: unknown }).id : undefined;
+  return typeof id === 'string' && id.length >= 1 && id.length <= 128 ? id : null;
+}
+
+/**
+ * `GET /events`'s page. Each entry is read on its own (MV121 amended): one that is not an event (a shape
+ * this build cannot read) is listed in `unreadable` by its id and never fails the page, so one bad
+ * entry can never hold a link's cursor for ever. A page that is not a page is `unexpected_response`.
+ */
 const eventsPageSchema = z.object({
   data: z.array(z.unknown()).max(100),
   next_cursor: nullish(z.string().max(2048)),
   has_more: z.boolean().default(false),
-}).transform((page, ctx) => {
+}).transform((page) => {
   const events: IntegrationEvent[] = [];
+  const unreadable: Array<{ id: string | null }> = [];
   for (const raw of page.data) {
     const event = parseIntegrationEvent(raw);
-    if (event === null) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'not an event' });
-      return z.NEVER;
-    }
-    events.push(event);
+    if (event === null) unreadable.push({ id: unreadableIdOf(raw) });
+    else events.push(event);
   }
-  return { data: events, next_cursor: page.next_cursor, has_more: page.has_more };
+  return { data: events, unreadable, next_cursor: page.next_cursor, has_more: page.has_more };
 });

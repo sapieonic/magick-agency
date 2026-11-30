@@ -16,8 +16,8 @@
  * the one taken longest ago first (`claimEventSweeps`: each stamped with the claim, its fence), and
  * sweeps them at most {@link EVENT_SWEEP_CONCURRENCY} at a time. Per link:
  *  1. The account's automations off (`agency_automations_enabled`), or the link or its key not usable
- *     now (`openKey`: a failed link, a key that will not open, or another link than the one claimed):
- *     held, nothing asked of MagickVoice, the cursor left where it is.
+ *     now (`openKey`: a failed link, a key that will not open; or another link than the one claimed,
+ *     written `not_linked`): held, nothing asked of MagickVoice, the cursor left where it is.
  *  2. At most `eventsMaxPages` pages of `eventsPageSize`, one after another (MagickVoice's per-key
  *     limit is met by one request at a time per link, and a bounded number a pass), each event
  *     applied in order. A page whose every event was judged (applied, unchanged, a duplicate, an
@@ -25,13 +25,19 @@
  *     under the pass's claim and only from the cursor it read. A page with an event about a send in
  *     flight (`not_ready`) applies the rest and keeps the cursor before the page: the next pass reads
  *     it again, the events already applied are duplicates, and that one is applied once its run is
- *     recorded or its lease lapses. An apply that throws stops the link with the cursor before the page.
- *  3. A cursor MagickVoice no longer has (MV122: `400 invalid_request`, `404 not_found`, `422
- *     validation_failed` or a 410 to a read with a cursor) is dropped, logged at warn and counted
+ *     recorded or its lease lapses. An apply that throws stops the link with the cursor before the page,
+ *     counted on the link; after {@link EVENT_SWEEP_MAX_APPLY_FAILURES} such passes in a row at one
+ *     cursor the next pass goes past the event (`unapplied`, logged by its id). An entry this build
+ *     cannot read is judged `unreadable` and gone past (MV121 amended). A page that says there is more
+ *     but gives no new cursor is an error (`no_cursor`); a pass that stops at its page bound is
+ *     `behind`, not caught up (MV124, MV125 amended).
+ *  3. A cursor MagickVoice no longer has (MV122: a `410`, or `400 invalid_request`, `404 not_found`,
+ *     `422 validation_failed` on two passes in a row, to a read with a cursor) is dropped, logged at warn and counted
  *     (`cursor_expired`): the next pass reads from the oldest event MagickVoice keeps, so nothing it
  *     still has is skipped; what it no longer has is the status check's to find (MV126).
- *  4. The pass's end is written on the link (`finishEventSweep`): MagickVoice answered (the time),
- *     or why not (a code). That is whether events flow for the account (MV125).
+ *  4. The pass's end is written on the link (`finishEventSweep`): caught up (the time), or why not
+ *     (a code; `behind` for a bounded pass; a `429`'s `Retry-After` keeps the link until then). That is
+ *     whether events flow for the account (MV125).
  *
  * Never logs the key, a cursor or an event's body: the link, the counts, the codes. Never throws out
  * of a pass. Metrics: `agency_integration_event_sweeps_total{result}`,
@@ -68,6 +74,10 @@ export const EVENT_SWEEP_CONCURRENCY = 8;
 export const EVENT_SWEEP_READ_TIMEOUT_MS = 15_000;
 /** How long `stop()` waits for the pass in flight. */
 export const EVENT_SWEEP_STOP_WAIT_MS = 10_000;
+/** Passes in a row an event's apply may throw at one cursor before the sweep goes past it (MV121 amended). */
+export const EVENT_SWEEP_MAX_APPLY_FAILURES = 5;
+/** The longest `Retry-After` the sweep keeps a link for (MV124 amended). */
+export const EVENT_SWEEP_MAX_RETRY_AFTER_S = 3600;
 
 /**
  * How long after its last good pass a link's events count as flowing (MV125): three passes, and at
@@ -81,7 +91,7 @@ export function eventsFreshSeconds(intervalS: number): number {
 export interface IntegrationEventSweepRepo {
   claimEventSweeps(limit: number, leaseMs: number): Promise<EventSweepLink[]>;
   moveEventsCursor(linkId: string, claimedAt: Date, from: string | null, to: string | null): Promise<boolean>;
-  finishEventSweep(linkId: string, claimedAt: Date, error: string | null): Promise<boolean>;
+  finishEventSweep(linkId: string, claimedAt: Date, error: string | null, opts?: { applyFailed?: boolean; retryAfterSeconds?: number | null }): Promise<boolean>;
 }
 
 export interface IntegrationEventSweepDeps extends Pick<ActionRunWorkerDeps, 'transport' | 'resolveApiKey' | 'isEnabled'> {
@@ -98,6 +108,7 @@ export interface IntegrationEventSweepOptions {
   concurrency?: number;
   timeoutMs?: number;
   stopWaitMs?: number;
+  maxApplyFailures?: number;
 }
 
 /** What one pass did: links by how their pass ended, and the events read. */
@@ -113,7 +124,7 @@ export function cursorGone(err: unknown): boolean {
   return err.code === 'invalid_request' || err.code === 'not_found' || err.code === 'validation_failed' || err.status === 410;
 }
 
-function polledType(event: IntegrationEvent): Exclude<IntegrationEventTypeLabel, 'none'> {
+function polledType(event: IntegrationEvent): IntegrationEventTypeLabel {
   return event.kind === 'other' ? 'other' : event.type;
 }
 
@@ -127,6 +138,7 @@ export class IntegrationEventSweep {
   private readonly linksPerPass: number;
   private readonly concurrency: number;
   private readonly timeoutMs: number;
+  private readonly maxApplyFailures: number;
 
   constructor(private readonly deps: IntegrationEventSweepDeps, options: IntegrationEventSweepOptions = {}) {
     this.repo = deps.repo ?? agencyIntegrationLinkRepository;
@@ -137,6 +149,7 @@ export class IntegrationEventSweep {
     this.linksPerPass = options.linksPerPass ?? EVENT_SWEEP_LINKS_PER_PASS;
     this.concurrency = options.concurrency ?? EVENT_SWEEP_CONCURRENCY;
     this.timeoutMs = options.timeoutMs ?? EVENT_SWEEP_READ_TIMEOUT_MS;
+    this.maxApplyFailures = options.maxApplyFailures ?? EVENT_SWEEP_MAX_APPLY_FAILURES;
     this.loop = new PeriodicPass(() => this.pass(), {
       name: 'Events sweep', log, stopWaitMs: options.stopWaitMs ?? EVENT_SWEEP_STOP_WAIT_MS,
     });
@@ -191,7 +204,8 @@ export class IntegrationEventSweep {
   }
 
   private async sweepLink(link: EventSweepLink, summary: EventSweepPassSummary): Promise<IntegrationEventSweepResult> {
-    const finish = (error: string | null) => this.repo.finishEventSweep(link.id, link.events_claimed_at, error);
+    const finish = (error: string | null, opts: { applyFailed?: boolean; retryAfterSeconds?: number | null } = {}) =>
+      this.repo.finishEventSweep(link.id, link.events_claimed_at, error, opts);
     if (!(await this.deps.isEnabled(link.tenant_id, link.account_id))) {
       await finish('automations_disabled');
       return 'held';
@@ -201,8 +215,12 @@ export class IntegrationEventSweep {
       await finish(opened.kind);
       return 'held';
     }
-    // The account's live link is another than the one claimed (a Disconnect, then a Connect): its own turn comes.
-    if (!opened.keyRef.startsWith(`${link.id}:`)) return 'held';
+    // The account's live link is another than the one claimed (a Disconnect, then a Connect): this one
+    // is not linked any more, and is said so; the live one has its own turn.
+    if (!opened.keyRef.startsWith(`${link.id}:`)) {
+      await finish('not_linked');
+      return 'held';
+    }
 
     let cursor = link.events_cursor;
     for (let page = 0; page < this.maxPages; page += 1) {
@@ -214,52 +232,99 @@ export class IntegrationEventSweep {
           () => new IntegrationTransportError({ code: 'timeout', message: 'the events read took too long', retryable: true }),
         );
       } catch (err) {
-        const code = err instanceof IntegrationTransportError ? err.code : 'unexpected_error';
-        if (cursor !== null && cursorGone(err)) {
-          // MV122: from MagickVoice's oldest event next time. The cursor itself is never logged.
-          const dropped = await this.repo.moveEventsCursor(link.id, link.events_claimed_at, cursor, null);
-          log.warn({ linkId: link.id, code, dropped }, 'MagickVoice no longer has the events cursor; the sweep starts again from its oldest event');
-          await finish('cursor_expired');
-          return dropped ? 'cursor_expired' : 'fenced';
-        }
-        log.warn({ linkId: link.id, code, status: err instanceof IntegrationTransportError ? err.status : null },
-          'Events sweep could not read MagickVoice\'s events; the next pass will retry');
-        await finish(code);
-        return 'error';
+        return this.readFailed(link, cursor, err, finish);
       }
 
+      // MV121 amended: an entry this build cannot read is judged (counted, logged by its id only) and
+      // never holds the cursor; its run, if it names one, is the status check's to find.
+      for (const entry of answer.unreadable) {
+        summary.events += 1;
+        emit(() => trackIntegrationEventPolled('none', 'unreadable'));
+        log.warn({ linkId: link.id, eventId: entry.id }, 'Events sweep read an entry it cannot read as an event; gone past');
+      }
+
+      // MV121 amended: an apply that threw at this cursor on `maxApplyFailures` passes in a row is gone
+      // past on this, the first, page; the cursor moving starts the count again.
+      const goPastFailures = page === 0 && cursor === link.events_cursor && link.events_apply_failures >= this.maxApplyFailures;
       let stalled = false;
       for (const event of answer.data) {
         summary.events += 1;
-        let outcome: LinkEventOutcome;
+        let outcome: LinkEventOutcome | 'unapplied';
         try {
           outcome = await applyLinkEvent(link, event, this.events);
         } catch (err) {
-          emit(() => trackIntegrationEventPolled(polledType(event), 'error'));
-          throw err;
+          if (!goPastFailures) {
+            emit(() => trackIntegrationEventPolled(polledType(event), 'error'));
+            log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id, eventId: event.id },
+              'Events sweep could not apply an event; its cursor is kept and the next pass tries again');
+            await finish('apply_failed', { applyFailed: true });
+            return 'error';
+          }
+          outcome = 'unapplied';
+          log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id, eventId: event.id, passes: link.events_apply_failures },
+            'Events sweep could not apply an event pass after pass; gone past, its run left to the status check');
         }
-        emit(() => trackIntegrationEventPolled(polledType(event), outcome as IntegrationEventPolledResultLabel));
+        const label = outcome as IntegrationEventPolledResultLabel;
+        emit(() => trackIntegrationEventPolled(polledType(event), label));
         if (outcome === 'not_ready') stalled = true;
         if (outcome === 'account_mismatch') log.warn({ linkId: link.id, eventId: event.id }, 'Events sweep read an event of another MagickVoice account; ignored');
       }
       if (stalled) {
-        // MV121: the cursor never passes an event that was not applied.
+        // MV121: the cursor never passes an event that was not applied. The sweep works: caught up but for it.
         await finish(null);
         return 'stalled';
       }
       const from = cursor;
       const to = answer.next_cursor;
       if (to !== null && to !== from) {
-        if (!(await this.repo.moveEventsCursor(link.id, link.events_claimed_at, cursor, to))) return 'fenced';
+        if (!(await this.repo.moveEventsCursor(link.id, link.events_claimed_at, from, to))) return 'fenced';
         cursor = to;
       }
-      // The end of what MagickVoice has, or a page that gives no way on (no cursor to go on from).
-      if (!answer.has_more || to === null || to === from || answer.data.length === 0) {
+      if (!answer.has_more) {
         await finish(null);
         return 'caught_up';
       }
+      // More, and no way on (MV124 amended): an error, never "caught up".
+      if (to === null || to === from) {
+        log.warn({ linkId: link.id }, 'MagickVoice said it has more events but gave no new cursor; the next pass reads again');
+        await finish('no_cursor');
+        return 'error';
+      }
     }
-    await finish(null);
+    // MV125 amended: answered, but behind: not flowing until a pass catches up.
+    await finish('behind');
     return 'bounded';
+  }
+
+  /**
+   * A read that failed (MV122, MV124 amended). With a cursor, a `410` drops it at once, and a `400`,
+   * `404` or `422` drops it only when the pass before was refused the same cursor too
+   * (`cursor_refused`): one odd answer never sends a link back to MagickVoice's oldest event. A `429`
+   * keeps the link until MagickVoice's `Retry-After` (at most an hour). Anything else: its code.
+   */
+  private async readFailed(
+    link: EventSweepLink, cursor: string | null, err: unknown,
+    finish: (error: string | null, opts?: { retryAfterSeconds?: number | null }) => Promise<boolean>,
+  ): Promise<IntegrationEventSweepResult> {
+    const code = err instanceof IntegrationTransportError ? err.code : 'unexpected_error';
+    const status = err instanceof IntegrationTransportError ? err.status : null;
+    if (cursor !== null && cursorGone(err)) {
+      const confirmed = status === 410 || (link.events_poll_error === 'cursor_refused' && cursor === link.events_cursor);
+      if (!confirmed) {
+        log.warn({ linkId: link.id, code, status }, 'MagickVoice refused the events cursor; it is dropped if the next pass is refused too');
+        await finish('cursor_refused');
+        return 'error';
+      }
+      // MV122: from MagickVoice's oldest event next time. The cursor itself is never logged.
+      const dropped = await this.repo.moveEventsCursor(link.id, link.events_claimed_at, cursor, null);
+      log.warn({ linkId: link.id, code, status, dropped }, 'MagickVoice no longer has the events cursor; the sweep starts again from its oldest event');
+      await finish('cursor_expired');
+      return dropped ? 'cursor_expired' : 'fenced';
+    }
+    const retryAfterSeconds = code === 'rate_limited' && err instanceof IntegrationTransportError && err.retryAfterSeconds
+      ? Math.min(err.retryAfterSeconds, EVENT_SWEEP_MAX_RETRY_AFTER_S) : null;
+    log.warn({ linkId: link.id, code, status, retryAfterSeconds }, 'Events sweep could not read MagickVoice\'s events; the next pass will retry');
+    await finish(code, { retryAfterSeconds });
+    return 'error';
   }
 }

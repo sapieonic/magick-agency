@@ -712,7 +712,10 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     const limit = Math.min(Math.max(query.limit ?? 25, 1), 100);
     const data = mine.slice(start, start + limit);
     const hasMore = start + limit < mine.length;
-    return { data: structuredClone(data), next_cursor: data.length > 0 ? data[data.length - 1]!.id : (query.after ?? null), has_more: hasMore, requestId: 'req_fake' };
+    return {
+      data: structuredClone(data), unreadable: [], next_cursor: data.length > 0 ? data[data.length - 1]!.id : (query.after ?? null),
+      has_more: hasMore, requestId: 'req_fake',
+    };
   }
 
   private automationsOf(apiKey: string): IntegrationAutomation[] {

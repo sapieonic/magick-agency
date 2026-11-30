@@ -1475,16 +1475,19 @@ export function trackIntegrationEvent(type: IntegrationEventTypeLabel, result: I
  * What the events sweep (MV120–MV124) did with one event it read from `GET /events`: the receiver's
  * results (`applied`, `unchanged`, `duplicate`: a pushed copy came first, `unknown_run`, `ignored`,
  * `not_ready`: the run's send in flight, the cursor kept before it), `account_mismatch` (an event of
- * another MagickVoice account; never expected) and `error` (the apply threw).
+ * another MagickVoice account; never expected), `error` (the apply threw), `unreadable` (an entry
+ * this build cannot read; type `none`) and `unapplied` (an apply that kept throwing, gone past,
+ * MV121 amended).
  */
 export type IntegrationEventPolledResultLabel =
-  | 'applied' | 'unchanged' | 'duplicate' | 'unknown_run' | 'ignored' | 'not_ready' | 'account_mismatch' | 'error';
+  | 'applied' | 'unchanged' | 'duplicate' | 'unknown_run' | 'ignored' | 'not_ready' | 'account_mismatch' | 'error'
+  | 'unreadable' | 'unapplied';
 
 export const agencyIntegrationEventsPolledTotal = counter<'type' | 'result'>(meter, 'agency_integration_events_polled_total', {
-  description: 'MagickVoice events the events sweep read and applied through the receiver\'s path, by event type (five, other) and result',
+  description: 'MagickVoice events the events sweep read and applied through the receiver\'s path, by event type (five, other, none) and result',
 });
 
-export function trackIntegrationEventPolled(type: Exclude<IntegrationEventTypeLabel, 'none'>, result: IntegrationEventPolledResultLabel): void {
+export function trackIntegrationEventPolled(type: IntegrationEventTypeLabel, result: IntegrationEventPolledResultLabel): void {
   agencyIntegrationEventsPolledTotal.inc({ type, result });
 }
 

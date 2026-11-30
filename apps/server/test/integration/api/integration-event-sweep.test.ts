@@ -113,7 +113,7 @@ const deps = () => ({
 });
 const sweeper = (o: { pageSize?: number; maxPages?: number } = {}) => new IntegrationEventSweep(deps(), { pageSize: o.pageSize ?? 2, ...(o.maxPages ? { maxPages: o.maxPages } : {}) });
 /** Every link due for a pass again (the claim takes a link at most once an interval). */
-const due = () => q('UPDATE agency_integration_links SET events_claimed_at = NULL');
+const due = () => q('UPDATE agency_integration_links SET events_claimed_at = NULL, events_retry_at = NULL');
 const reads = () => fake.calls.filter((c) => c.method === 'listEvents');
 
 beforeAll(async () => {
@@ -242,6 +242,10 @@ describe('the cursor (MV121)', () => {
     const second = await startedRun(floor);
     fake.finishRun(second.mvRun, 'succeeded');
     await due();
+    // One refusal is not enough (MV122 amended): the cursor is kept, the link not flowing.
+    expect(await sweeper().tick()).toMatchObject({ error: 1 });
+    expect(await linkRow(linkId)).toMatchObject({ events_cursor: 'evt_fake_1', events_poll_error: 'cursor_refused' });
+    await due();
     expect(await sweeper().tick()).toMatchObject({ cursor_expired: 1 });
     expect(await linkRow(linkId)).toMatchObject({ events_cursor: null, events_poll_error: 'cursor_expired' });
     expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
@@ -305,6 +309,7 @@ describe('isolation and holds (MV120)', () => {
     expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
     await setFlag(floor, true);
     await q(`UPDATE agency_integration_links SET status = 'failed', events_claimed_at = NULL WHERE id = $1`, [linkId]);
+    // (the failed link is not taken at all)
     expect(await sweeper().tick()).toMatchObject({ claimed: 0 });
     await q(`UPDATE agency_integration_links SET status = 'connected' WHERE id = $1`, [linkId]);
     setIntegrationSealerForTests(null);
@@ -315,12 +320,58 @@ describe('isolation and holds (MV120)', () => {
 
   it('MagickVoice refusing the read is written on the link and the next pass reads again', async () => {
     const linkId = await connect(floor, KEY_A);
-    fake.failNext('rate_limited', 'listEvents');
+    fake.failNext('service_unavailable', 'listEvents');
     expect(await sweeper().tick()).toMatchObject({ error: 1 });
-    expect(await linkRow(linkId)).toMatchObject({ events_poll_error: 'rate_limited', events_polled_at: null });
+    expect(await linkRow(linkId)).toMatchObject({ events_poll_error: 'service_unavailable', events_polled_at: null });
     await due();
     expect(await sweeper().tick()).toMatchObject({ caught_up: 1 });
     expect(await linkRow(linkId)).toMatchObject({ events_poll_error: null, events_polled_at: expect.any(Date) });
+  });
+
+  it('a 429 keeps the link untaken until its Retry-After, and a rate limit inside the freshness window leaves the events flowing (MV124, MV125 amended)', async () => {
+    const linkId = await connect(floor, KEY_A);
+    await sweeper().tick();
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(true);
+    await q('UPDATE agency_integration_links SET events_claimed_at = NULL');
+    fake.failNext('rate_limited', 'listEvents');
+    expect(await sweeper().tick()).toMatchObject({ error: 1 });
+    const row = await q('SELECT events_poll_error, events_retry_at - now() AS wait FROM agency_integration_links WHERE id = $1', [linkId]);
+    expect(row.rows[0]).toMatchObject({ events_poll_error: 'rate_limited' });
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(true);
+    // Not taken before the wait, even with its interval gone by.
+    await q('UPDATE agency_integration_links SET events_claimed_at = NULL');
+    expect(await sweeper().tick()).toMatchObject({ claimed: 0 });
+    await q('UPDATE agency_integration_links SET events_retry_at = now() - interval \'1 second\'');
+    expect(await sweeper().tick()).toMatchObject({ claimed: 1, caught_up: 1 });
+    // Past the freshness window a rate limit is not flowing.
+    await q(`UPDATE agency_integration_links SET events_poll_error = 'rate_limited', events_polled_at = now() - interval '10 minutes'`);
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
+  });
+
+  it('a pass stopped at its page bound is behind, and not flowing, until a pass catches up (MV125 amended)', async () => {
+    const linkId = await connect(floor, KEY_A);
+    for (let n = 0; n < 3; n++) fake.finishRun((await startedRun(floor)).mvRun, 'succeeded');
+    expect(await sweeper({ pageSize: 1, maxPages: 2 }).tick()).toMatchObject({ bounded: 1 });
+    expect(await linkRow(linkId)).toMatchObject({ events_cursor: 'evt_fake_2', events_poll_error: 'behind', events_polled_at: null });
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(false);
+    await due();
+    expect(await sweeper({ pageSize: 1, maxPages: 2 }).tick()).toMatchObject({ caught_up: 1 });
+    expect(await agencyIntegrationLinkRepository.eventsFlowing(floor.tenant, floor.account, 180)).toBe(true);
+  });
+
+  it('an apply that threw is counted on the link under the pass\'s claim; the cursor moving starts the count again (MV121 amended)', async () => {
+    const linkId = await connect(floor, KEY_A);
+    const [claim] = await agencyIntegrationLinkRepository.claimEventSweeps(10, 60_000);
+    expect(claim).toMatchObject({ events_apply_failures: 0, events_poll_error: null });
+    await agencyIntegrationLinkRepository.finishEventSweep(linkId, claim!.events_claimed_at, 'apply_failed', { applyFailed: true });
+    await due();
+    const [again] = await agencyIntegrationLinkRepository.claimEventSweeps(10, 60_000);
+    expect(again).toMatchObject({ events_apply_failures: 1, events_poll_error: 'apply_failed' });
+    // Another pass's claim cannot count.
+    expect(await agencyIntegrationLinkRepository.finishEventSweep(linkId, claim!.events_claimed_at, 'apply_failed', { applyFailed: true })).toBe(false);
+    expect(await agencyIntegrationLinkRepository.moveEventsCursor(linkId, again!.events_claimed_at, null, 'evt_9')).toBe(true);
+    const { rows } = await q('SELECT events_apply_failures FROM agency_integration_links WHERE id = $1', [linkId]);
+    expect(rows[0]).toEqual({ events_apply_failures: 0 });
   });
 });
 
