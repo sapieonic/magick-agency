@@ -19,10 +19,12 @@
  *     duplicate is `200` and nothing more. Then applied (MV112, MV116): the run named by the
  *     event's `idempotency_key` (`run_<id>`), of the link's tenant and account and the event's
  *     action, its MagickVoice id matching when it has one, moved forward only by the status check's
- *     own rule (`movesForwardSql`). An event about no run of this account is `200` (logged,
- *     counted). A run not yet recorded sent (the event beat the worker's write) rolls the
- *     transaction back, claim included, and answers `503` with `Retry-After`, so MagickVoice
- *     delivers it again (MV113).
+ *     own rule (`movesForwardSql`). An event about no run of this account, or about a run no send
+ *     was ever begun for, is `200` (logged, counted). A run never recorded sent whose send was begun
+ *     (waiting again after an unclear try, its worker gone, or closed with no answer) has the send
+ *     the event proves recorded at the event's status (MV113 amended). Only a run whose send is in
+ *     flight (`sending` inside its lease: the event beat the worker's write) rolls the transaction
+ *     back, claim included, and answers `503` with `Retry-After`, so MagickVoice delivers it again.
  * Never logs the body, the number it names, or a secret. Metrics: `agency_integration_events_total{type,result}`.
  */
 import { createChildLogger } from '@magick-agency/observability';

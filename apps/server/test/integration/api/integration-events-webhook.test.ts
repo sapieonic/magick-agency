@@ -99,8 +99,28 @@ async function run(on: TenantFloor, over: { status?: string; action?: 'whatsapp_
 }
 
 async function runRow(id: string) {
-  const { rows } = await q('SELECT status, reason, detail, external_id, next_check_at, delivered_at, read_at, finished_at FROM agency_action_runs WHERE id = $1', [id]);
+  const { rows } = await q(`SELECT status, reason, detail, external_id, next_check_at, delivered_at, read_at, finished_at, sent_at, send_unclear
+                              FROM agency_action_runs WHERE id = $1`, [id]);
   return rows[0] as Record<string, unknown>;
+}
+
+/**
+ * A run never recorded sent, as the worker leaves one (MV113 amended): `begun` a send was made under
+ * its key (`key_ref` set; `unclear` its answer was not definite), `pending` again (a backoff), its
+ * worker gone (`sending`, the lease lapsed), or closed with no answer (`failed`, MV81's key replaced).
+ */
+async function unsentRun(on: TenantFloor, over: {
+  status: 'pending' | 'sending' | 'failed'; action?: 'whatsapp_template' | 'run_automation'; begun?: boolean; unclear?: boolean; reason?: string | null;
+}) {
+  const id = await run(on, { status: over.status === 'failed' ? 'pending' : over.status, action: over.action, externalId: null, nextCheck: false });
+  await q(`UPDATE agency_action_runs
+              SET status = $2::varchar, key_ref = CASE WHEN $3::boolean THEN 'link_1:1' ELSE NULL END, send_unclear = $4::boolean,
+                  tries = CASE WHEN $3::boolean THEN 1 ELSE 0 END, reason = $5, sent_at = NULL,
+                  claimed_at = CASE WHEN $2::varchar = 'sending' THEN now() - interval '10 minutes' ELSE claimed_at END,
+                  finished_at = CASE WHEN $2::varchar = 'failed' THEN now() ELSE NULL END
+            WHERE id = $1`,
+    [id, over.status, over.begun ?? true, over.unclear ?? (over.begun ?? true), over.reason === undefined ? 'timeout' : over.reason]);
+  return id;
 }
 
 function event(runId: string, over: Record<string, unknown> = {}) {
@@ -325,6 +345,76 @@ describe('the receiver (MV111–MV116)', () => {
     await q(`UPDATE agency_action_runs SET status = 'sent', external_id = 'msg_1', sent_at = now() WHERE id = $1`, [id]);
     expect((await deliver(linkId, e)).statusCode).toBe(200);
     expect(await runRow(id)).toMatchObject({ status: 'delivered' });
+  });
+
+  it('an event naming a pending run whose send is unclear records the send it proves landed: out of the queue, followed (MV113 amended)', async () => {
+    const linkId = await linked();
+    const id = await unsentRun(floor, { status: 'pending' });
+    const res = await deliver(linkId, event(id));
+    expect(res.statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({
+      status: 'delivered', reason: null, external_id: 'msg_1', send_unclear: false,
+      sent_at: expect.any(Date), finished_at: expect.any(Date), delivered_at: expect.any(Date), next_check_at: expect.any(Date),
+    });
+    expect((await eventRows(linkId)).map((e) => e.result)).toEqual(['applied']);
+    // Never claimed again: it is no longer waiting, so no second message goes.
+    const { rows } = await q(`SELECT count(*)::int AS n FROM agency_action_runs WHERE id = $1 AND status IN ('pending', 'sending')`, [id]);
+    expect(rows[0].n).toBe(0);
+    // The next event moves it forward as any sent run.
+    expect((await deliver(linkId, event(id, { type: 'message.read' }))).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'read', next_check_at: null });
+  });
+
+  it('a pending run tried before whose last answer was definite is recorded too: an earlier try may be the one that landed', async () => {
+    const linkId = await linked();
+    const id = await unsentRun(floor, { status: 'pending', unclear: false, reason: 'rate_limited' });
+    expect((await deliver(linkId, event(id, { type: 'message.sent' }))).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'sent', reason: null, external_id: 'msg_1', next_check_at: expect.any(Date) });
+  });
+
+  it('a sending run whose lease lapsed (its worker gone) is recorded; one inside its lease is still 503', async () => {
+    const linkId = await linked();
+    const lapsed = await unsentRun(floor, { status: 'sending' });
+    expect((await deliver(linkId, event(lapsed, { type: 'message.read' }))).statusCode).toBe(200);
+    expect(await runRow(lapsed)).toMatchObject({ status: 'read', read_at: expect.any(Date), delivered_at: expect.any(Date), next_check_at: null, send_unclear: false });
+    const inLease = await run(floor, { status: 'sending', externalId: null, nextCheck: false });
+    expect((await deliver(linkId, event(inLease))).statusCode).toBe(503);
+  });
+
+  it('a failure event records the landed send as failed, with its reason', async () => {
+    const linkId = await linked();
+    const id = await unsentRun(floor, { status: 'pending' });
+    expect((await deliver(linkId, event(id, { type: 'message.failed', data: { message_id: 'msg_1', failure: { code: 'recipient_unavailable' } } }))).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'failed', reason: 'message_recipient_unavailable', next_check_at: null, sent_at: expect.any(Date) });
+  });
+
+  it('a run closed failed while its send was unclear (MV81: the key replaced) is corrected by the event that proves it landed', async () => {
+    const linkId = await linked();
+    const id = await unsentRun(floor, { status: 'failed', reason: 'key_rotated_after_unclear_send' });
+    expect((await deliver(linkId, event(id))).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'delivered', reason: null, detail: null, external_id: 'msg_1', send_unclear: false });
+    expect((await eventRows(linkId)).map((e) => e.result)).toEqual(['applied']);
+  });
+
+  it('a run no send was ever begun for: no genuine event can name it, so 200 unknown_run and nothing moved', async () => {
+    const linkId = await linked();
+    const id = await unsentRun(floor, { status: 'pending', begun: false, reason: null });
+    expect((await deliver(linkId, event(id))).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'pending', external_id: null, sent_at: null });
+    expect((await eventRows(linkId)).map((e) => e.result)).toEqual(['unknown_run']);
+  });
+
+  it("a run_automation run waiting after an unclear start takes the finish's outcome directly", async () => {
+    const linkId = await linked();
+    const ok = await unsentRun(floor, { status: 'pending', action: 'run_automation' });
+    const cancelled = await unsentRun(floor, { status: 'failed', action: 'run_automation', reason: 'key_rotated_after_unclear_send' });
+    const finished = (runId: string, mv: string, status: string) => event(runId, {
+      type: 'automation_run.finished', data: { id: mv, automation_id: 'auto_1', status, error: null, finished_at: new Date().toISOString() },
+    });
+    expect((await deliver(linkId, finished(ok, 'mvrun_7', 'succeeded'))).statusCode).toBe(200);
+    expect((await deliver(linkId, finished(cancelled, 'mvrun_8', 'cancelled'))).statusCode).toBe(200);
+    expect(await runRow(ok)).toMatchObject({ status: 'delivered', reason: null, external_id: 'mvrun_7', sent_at: expect.any(Date), next_check_at: null, send_unclear: false });
+    expect(await runRow(cancelled)).toMatchObject({ status: 'cancelled', reason: 'automation_cancelled', external_id: 'mvrun_8' });
   });
 
   it("an automation's finish sets its run's outcome: succeeded completed, failed with its code", async () => {

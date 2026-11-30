@@ -169,9 +169,12 @@ export type ActionRunEventResult =
   | 'applied'
   /** The run is there but the event moves nothing (behind it, the same status, or a run already final). */
   | 'unchanged'
-  /** No run of this tenant and account, of this action, with this id and (when it has one) this MagickVoice id. */
+  /**
+   * No run of this tenant and account, of this action, with this id and (when it has one) this
+   * MagickVoice id; or a run no send was ever begun for (MV113 amended: no genuine event names it).
+   */
   | 'unknown_run'
-  /** The run has not been recorded sent yet (`pending` or `sending`): the event is early, and asked again later. */
+  /** The run's send is in flight (`sending` inside its lease): the event is early, and asked again later (MV113). */
   | 'not_ready';
 
 /** {@link ClaimedActionRun}'s columns, from alias `r`. */
@@ -711,20 +714,53 @@ export class ActionRunRepository {
    * The run an event names, locked for the event's transaction (MV112, MV116): by its id (the event's
    * `idempotency_key` is `run_<id>`), the link's tenant and account, and the action, so a link of
    * another account can never reach it. A run with MagickVoice's id set must carry the event's.
+   * The lock also keeps the worker's claim (`SKIP LOCKED`) off it while the event is applied.
+   *
+   * `stage` (MV113 amended): `recorded`, the run was recorded sent (`sent_at` set; the event moves it
+   * forward by the usual rule); `in_flight`, a `sending` run inside its lease (its worker's write is
+   * coming: the event is early); `landed`, a send under its key was begun (`key_ref` set) and the run
+   * was never recorded sent: waiting again (`pending`), its worker gone (`sending`, its lease
+   * lapsed), or closed without MagickVoice's answer (MV81's key replaced, the tries used, MV98's limit,
+   * a later check), so the signed event is the proof the send landed and records it; `never_sent`,
+   * no send was ever begun, so no genuine event can name it.
    */
   private async lockEventRun(
     client: Queryable,
     input: { tenantId: string; accountId: string; runId: string; actionKind: AgencyAutomationActionKind; externalId: string },
-  ): Promise<{ status: AgencyActionRunStatus } | null> {
-    const { rows } = await client.query<{ status: AgencyActionRunStatus; external_id: string | null }>(
-      `SELECT status, external_id FROM agency_action_runs
+  ): Promise<{ status: AgencyActionRunStatus; stage: 'recorded' | 'in_flight' | 'landed' | 'never_sent' } | null> {
+    const { rows } = await client.query<{ status: AgencyActionRunStatus; external_id: string | null; stage: 'recorded' | 'in_flight' | 'landed' | 'never_sent' }>(
+      `SELECT status, external_id,
+              CASE WHEN sent_at IS NOT NULL THEN 'recorded'
+                   WHEN status = 'sending' AND claimed_at >= now() - make_interval(secs => $5::double precision / 1000) THEN 'in_flight'
+                   WHEN key_ref IS NOT NULL THEN 'landed'
+                   ELSE 'never_sent' END AS stage
+         FROM agency_action_runs
         WHERE id = $1::uuid AND tenant_id = $2::uuid AND account_id = $3::uuid AND action_kind = $4
         FOR UPDATE`,
-      [input.runId, input.tenantId, input.accountId, input.actionKind],
+      [input.runId, input.tenantId, input.accountId, input.actionKind, ACTION_RUN_LEASE_MS],
     );
     const row = rows[0];
     if (!row || (row.external_id !== null && row.external_id !== input.externalId)) return null;
-    return { status: row.status };
+    return { status: row.status, stage: row.stage };
+  }
+
+  /**
+   * The send a verified event proves landed (MV113 amended), recorded on the receiver's transaction
+   * as the worker's `markSent` would have, at the event's status: MagickVoice's id, `sent_at` and
+   * `finished_at`, `send_unclear` cleared and the transport's answer columns reset, out of the
+   * worker's queue (no longer `pending` or `sending`). `set` carries the status's own columns.
+   * Guarded on the stage it was locked at (never recorded sent, a send begun, not in flight).
+   */
+  private async recordLanded(client: Queryable, runId: string, externalId: string, set: string, values: unknown[]): Promise<boolean> {
+    const { rowCount } = await client.query(
+      `UPDATE agency_action_runs
+          SET external_id = $2, send_unclear = false, error_code = NULL, retryable = NULL,
+              sent_at = now(), finished_at = now(), checks = 0, updated_at = now(), ${set}
+        WHERE id = $1::uuid AND sent_at IS NULL AND key_ref IS NOT NULL
+          AND NOT (status = 'sending' AND claimed_at >= now() - make_interval(secs => $3::double precision / 1000))`,
+      [runId, externalId.slice(0, 128), ACTION_RUN_LEASE_MS, ...values],
+    );
+    return (rowCount ?? 0) > 0;
   }
 
   /**
@@ -738,8 +774,20 @@ export class ActionRunRepository {
     status: 'sent' | 'delivered' | 'read' | 'failed'; reason: string | null; detail: string | null;
   }): Promise<ActionRunEventResult> {
     const run = await this.lockEventRun(client, { ...input, actionKind: 'whatsapp_template', externalId: input.messageId });
-    if (!run) return 'unknown_run';
-    if (run.status === 'pending' || run.status === 'sending') return 'not_ready';
+    if (!run || run.stage === 'never_sent') return 'unknown_run';
+    if (run.stage === 'in_flight') return 'not_ready';
+    if (run.stage === 'landed') {
+      // The message landed at the event's status: `sent` and `delivered` are followed by the status
+      // check from now (`read` and `failed` are final), a failure takes its reason and line.
+      const landed = await this.recordLanded(client, input.runId, input.messageId,
+        `status = $4::varchar, reason = CASE WHEN $4::varchar = 'failed' THEN $5 ELSE NULL END,
+              detail = CASE WHEN $4::varchar = 'failed' THEN $6 ELSE NULL END,
+              delivered_at = CASE WHEN $4::varchar IN ('delivered', 'read') THEN now() ELSE NULL END,
+              read_at = CASE WHEN $4::varchar = 'read' THEN now() ELSE NULL END,
+              next_check_at = CASE WHEN $4::varchar IN ('sent', 'delivered') THEN now() ELSE NULL END`,
+        [input.status, clip(input.reason, 64), clip(input.detail, 500)]);
+      return landed ? 'applied' : 'unchanged';
+    }
     const { rowCount } = await client.query(
       `UPDATE agency_action_runs
           SET status = $2, external_id = COALESCE(external_id, $3),
@@ -767,8 +815,16 @@ export class ActionRunRepository {
     status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
   }): Promise<ActionRunEventResult> {
     const run = await this.lockEventRun(client, { ...input, actionKind: 'run_automation', externalId: input.automationRunId });
-    if (!run) return 'unknown_run';
-    if (run.status === 'pending' || run.status === 'sending') return 'not_ready';
+    if (!run || run.stage === 'never_sent') return 'unknown_run';
+    if (run.stage === 'in_flight') return 'not_ready';
+    if (run.stage === 'landed') {
+      // The automation started under the run's key and has finished: its outcome, directly.
+      const landed = await this.recordLanded(client, input.runId, input.automationRunId,
+        `status = $4::varchar, reason = $5, detail = $6,
+              delivered_at = CASE WHEN $4::varchar = 'delivered' THEN now() ELSE NULL END, read_at = NULL, next_check_at = NULL`,
+        [input.status, clip(input.reason, 64), clip(input.detail, 500)]);
+      return landed ? 'applied' : 'unchanged';
+    }
     const { rowCount } = await client.query(
       `UPDATE agency_action_runs
           SET status = $2::varchar, external_id = COALESCE(external_id, $3), reason = $4, detail = $5,
