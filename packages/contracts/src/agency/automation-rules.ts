@@ -21,7 +21,7 @@
  */
 
 import type { AllListed } from '../primitives';
-import type { CarrierAccountPauseReason } from './campaign-stats';
+import type { AgencyCampaignPauseReason } from '../api/agency/agency-campaign';
 import type { AgencyAutoDispositionOutcome } from './outcome-dispositions';
 
 /** What makes a rule fire (MV22). */
@@ -107,7 +107,8 @@ export interface AgencyAutomationCondition {
 /**
  * The facts a variable may take its value from (MV27), a closed list. The call facts exist on the
  * call triggers only; `transition` (the status the campaign reached) on the campaign triggers
- * only; `campaign_name` on both.
+ * only, and `pause_reason` (why it paused) on `campaign.paused` only (MV132); `campaign_name` on
+ * both.
  *
  *  - `outcome`: the call's outcome (`connected`, `no_answer`, ...), as the wire spells it.
  *  - `disposition_code`: the outcome code chosen, else the automatic outcome stamped on an
@@ -322,13 +323,7 @@ const _triggerKindsSplit: AllListed<
 > = true;
 const _actionKindsListed: AllListed<AgencyAutomationAction['kind'], typeof AGENCY_AUTOMATION_ACTION_KINDS> = true;
 const _sourcesListed: AllListed<AgencyAutomationVariableSource['source'], typeof AGENCY_AUTOMATION_VARIABLE_SOURCES> = true;
-// The pause reasons are the campaign row's, both ways (MV132).
-const _pauseReasonsListed: AllListed<
-  'supervisor' | 'abandonment_ceiling' | CarrierAccountPauseReason,
-  typeof AGENCY_AUTOMATION_PAUSE_REASONS
-> = true;
-const _pauseReasonsKnown: AllListed<
-  AgencyAutomationPauseReason,
-  readonly ['supervisor', 'abandonment_ceiling', ...CarrierAccountPauseReason[]]
-> = true;
+// The pause reasons are the campaign row's (`AgencyCampaignPauseReason`), both ways (MV132).
+const _pauseReasonsListed: AllListed<AgencyCampaignPauseReason, typeof AGENCY_AUTOMATION_PAUSE_REASONS> = true;
+const _pauseReasonsKnown: AllListed<AgencyAutomationPauseReason, readonly AgencyCampaignPauseReason[]> = true;
 void [_triggerKindsListed, _triggerKindsSplit, _actionKindsListed, _sourcesListed, _pauseReasonsListed, _pauseReasonsKnown];

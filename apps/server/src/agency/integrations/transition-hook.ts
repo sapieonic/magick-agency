@@ -53,7 +53,7 @@ export async function transitionGateFor(
   status: AutomationTransitionStatus,
 ): Promise<boolean> {
   if (!campaign || campaign.account_id === null || !rulesMayFireOnTransition(campaign.automation_rules, status)) return false;
-  return readAutomationGate(campaign.tenant_id, campaign.account_id);
+  return readAutomationGate(campaign.tenant_id, campaign.account_id, 'campaign_transition');
 }
 
 /** The read of the campaign's rules before a change failed: logged; the hook runs anyway (fail open, MV130). */
