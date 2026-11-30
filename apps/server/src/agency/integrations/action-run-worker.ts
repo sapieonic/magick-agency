@@ -83,7 +83,7 @@ import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
 import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, firstFallbackCheckAt, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
-import { askOnce, dateOrNull, eachByGroup, PeriodicPass, withinOrThrow } from './pass-kit.js';
+import { askOnce, dateOrNull, eachByGroup, eventsFlowingOnce, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import { actionRunSafetyLimits, unclearAfterStopDetail } from './action-run-safety.js';
 import { automationRunOutcomeOf } from './integration-event-receiver.js';
 import {
@@ -110,6 +110,23 @@ function emit(fn: () => void): void {
   safeEmit('agency-action-run-worker', fn);
 }
 
+/** A non-empty string, as a stored payload's required fields must be. */
+const filled = (v: unknown): v is string => typeof v === 'string' && v !== '';
+
+/**
+ * A stored payload's rendered variables, or null when they are not a map of non-blank strings.
+ * MV27: never blank. The enqueue skips a run with an empty value; a stored one is refused here too.
+ */
+function storedVariables(raw: unknown): Record<string, string> | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const variables: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw)) {
+    if (typeof value !== 'string' || value.trim() === '') return null;
+    variables[name] = value;
+  }
+  return variables;
+}
+
 /**
  * The message a WhatsApp run's payload asks for (the domain's rendered action, stored at the
  * enqueue and never re-rendered, MV32), with the run's idempotency key; null when the payload is
@@ -117,16 +134,9 @@ function emit(fn: () => void): void {
  */
 function messageRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempotency_key'>): IntegrationSendMessageRequest | null {
   const p = run.payload as Record<string, unknown>;
-  const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
-  if (p['kind'] !== 'whatsapp_template' || !str(p['connectionId']) || !str(p['to']) || !str(p['templateName']) || !str(p['language'])) return null;
-  const raw = p['variables'];
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const variables: Record<string, string> = {};
-  for (const [name, value] of Object.entries(raw)) {
-    // MV27: never blank. The enqueue skips a run with an empty value; a stored one is refused here too.
-    if (typeof value !== 'string' || value.trim() === '') return null;
-    variables[name] = value;
-  }
+  if (p['kind'] !== 'whatsapp_template' || !filled(p['connectionId']) || !filled(p['to']) || !filled(p['templateName']) || !filled(p['language'])) return null;
+  const variables = storedVariables(p['variables']);
+  if (variables === null) return null;
   return {
     idempotencyKey: run.idempotency_key,
     connectionId: p['connectionId'],
@@ -142,17 +152,11 @@ function messageRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempotency_k
  */
 export function automationRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempotency_key'>): IntegrationRunAutomationRequest | null {
   const p = run.payload as Record<string, unknown>;
-  const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
-  if (p['kind'] !== 'run_automation' || !str(p['automationId']) || !str(p['eventName'])) return null;
-  const raw = p['variables'];
+  if (p['kind'] !== 'run_automation' || !filled(p['automationId']) || !filled(p['eventName'])) return null;
   const data = p['data'];
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (data !== undefined && (data === null || typeof data !== 'object' || Array.isArray(data))) return null;
-  const variables: Record<string, string> = {};
-  for (const [name, value] of Object.entries(raw)) {
-    if (typeof value !== 'string' || value.trim() === '') return null;
-    variables[name] = value;
-  }
+  const variables = storedVariables(p['variables']);
+  if (variables === null) return null;
   return {
     idempotencyKey: run.idempotency_key,
     automationId: p['automationId'],
@@ -199,6 +203,16 @@ export const ACCEPTED_UNREAD_DETAIL =
 /** {@link ACCEPTED_UNREAD_DETAIL} for a `run_automation` run's start (MV117). */
 export const ACCEPTED_UNREAD_AUTOMATION_DETAIL =
   'MagickVoice accepted the automation start, but its answer could not be read, so how it ran is known only from its finish';
+
+/** The lines a run's own action is said in, one record per kind (MV96, MV27). */
+const ACCEPTED_UNREAD_DETAILS: Record<ClaimedActionRun['action_kind'], string> = {
+  whatsapp_template: ACCEPTED_UNREAD_DETAIL,
+  run_automation: ACCEPTED_UNREAD_AUTOMATION_DETAIL,
+};
+const RULE_INVALID_DETAILS: Record<ClaimedActionRun['action_kind'], string> = {
+  whatsapp_template: 'the stored message is not a WhatsApp template message',
+  run_automation: 'the stored run is not a MagickVoice automation start',
+};
 
 /** What a run's line adds when it is closed without a resend while its last send is unclear (MV48, MV81). */
 export const EARLIER_SEND_MAY_HAVE_GONE = 'An earlier try may already have sent this message.';
@@ -536,25 +550,16 @@ export class ActionRunWorker {
         () => trackActionRunFailed(action, 'key_rotated'));
     }
 
-    if (run.action_kind === 'run_automation') return this.startAutomation(run, action, apiKey, opened.keyRef);
-
-    const request = messageRequestOf(run);
+    // A payload the enqueue would never write (a hand fix): nothing to send, and no try cures it.
+    const request = run.action_kind === 'run_automation' ? automationRequestOf(run) : messageRequestOf(run);
     if (request === null) {
-      // A payload the enqueue would never write (a hand fix): nothing to send, and no try cures it.
-      return counted(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', 'the stored message is not a WhatsApp template message'), 'failed',
+      return counted(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', RULE_INVALID_DETAILS[run.action_kind]), 'failed',
         () => trackActionRunFailed(action, 'client_error'));
     }
-    // MV36: the claim is renewed right before the send, so the lease covers this send, not the
-    // whole batch before it; a run claimed again meanwhile is left to its new claimer. MV98: the
-    // same statement cancels an unclear send whose campaign stopped longer ago than the limit (by
-    // the database's clock, however long this pass has run since its safety read), and nothing is sent.
-    const renewed = await this.repo.renewLease(run.id, run.tries, opened.keyRef,
-      { hours: this.unclearAfterStopHours(), detail: this.unclearAfterStopLine() });
-    if (renewed === 'fenced') return 'fenced';
-    if (renewed === 'unclear_send_after_stop') {
-      emit(() => trackActionRunCancelled('unclear_send_after_stop'));
-      return 'cancelled';
-    }
+    const renewed = await this.renewBeforeSend(run, opened.keyRef);
+    if (renewed !== 'renewed') return renewed;
+    if ('automationId' in request) return this.startAutomation(run, action, apiKey, request);
+
     let result: IntegrationSendMessageResult;
     try {
       result = await this.sendWithin(apiKey, request);
@@ -591,38 +596,39 @@ export class ActionRunWorker {
    */
   private async firstLookAt(run: ClaimedActionRun): Promise<Date> {
     const now = this.now();
-    const ask = this.deps.eventsFlowing;
-    const on = ask
-      ? await askOnce(this.flowing, `${run.tenant_id}:${run.account_id}`, () => ask(run.tenant_id, run.account_id)).catch(() => false)
-      : false;
+    const on = await eventsFlowingOnce(this.flowing, run, this.deps.eventsFlowing?.bind(this.deps));
     return on ? firstFallbackCheckAt(now) : new Date(now + this.statusFirstCheckS * 1000);
   }
 
   /**
-   * A `run_automation` run's start (MV117): `runAutomation` under the run's key, its failure
-   * classified as a send's ({@link sendFailed}). Accepted: `sent` with MagickVoice's run id and not
-   * followed (MV118); a run answered already finished is written as its event would write it.
+   * MV36: the claim is renewed right before the send or start, so the lease covers it, not the
+   * whole batch before it; a run claimed again meanwhile is left to its new claimer (`fenced`).
+   * MV98: the same statement cancels an unclear send whose campaign stopped longer ago than the
+   * limit (by the database's clock, however long this pass has run since its safety read), and
+   * nothing is sent (`cancelled`, counted).
    */
-  private async startAutomation(run: ClaimedActionRun, action: ActionRunActionLabel, apiKey: string, keyRef: string): Promise<RunOutcome | 'fenced'> {
-    const request = automationRequestOf(run);
-    if (request === null) {
-      return counted(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', 'the stored run is not a MagickVoice automation start'), 'failed',
-        () => trackActionRunFailed(action, 'client_error'));
-    }
-    // As a message's (MV36, MV98): the lease renewed right before the start, and an unclear start on
-    // a campaign stopped longer ago than the limit cancelled instead, nothing started.
+  private async renewBeforeSend(run: ClaimedActionRun, keyRef: string): Promise<'renewed' | 'fenced' | 'cancelled'> {
     const renewed = await this.repo.renewLease(run.id, run.tries, keyRef,
       { hours: this.unclearAfterStopHours(), detail: this.unclearAfterStopLine() });
-    if (renewed === 'fenced') return 'fenced';
     if (renewed === 'unclear_send_after_stop') {
       emit(() => trackActionRunCancelled('unclear_send_after_stop'));
       return 'cancelled';
     }
+    return renewed;
+  }
+
+  /**
+   * A `run_automation` run's start (MV117), its request read and its lease renewed: `runAutomation`
+   * under the run's key, its failure classified as a send's ({@link sendFailed}). Accepted: `sent`
+   * with MagickVoice's run id, followed by the fallback look (MV127); a run answered already
+   * finished is written as its event would write it.
+   */
+  private async startAutomation(
+    run: ClaimedActionRun, action: ActionRunActionLabel, apiKey: string, request: IntegrationRunAutomationRequest,
+  ): Promise<RunOutcome | 'fenced'> {
     let result: IntegrationRunAutomationResult;
     try {
-      result = await withinOrThrow(this.deps.transport.runAutomation(apiKey, request), this.sendTimeoutMs, () => new IntegrationTransportError({
-        code: 'timeout', message: `the start took longer than ${this.sendTimeoutMs} ms`, retryable: true,
-      }));
+      result = await this.startWithin(apiKey, request);
     } catch (err) {
       return this.sendFailed(run, action, err);
     }
@@ -656,8 +662,7 @@ export class ActionRunWorker {
     const answer = answerOf(err, failure);
     const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
     if (delay === null && acceptedButUnread(err)) {
-      return counted(await this.repo.markAcceptedUnread(run.id, run.tries, err.requestId,
-        run.action_kind === 'run_automation' ? ACCEPTED_UNREAD_AUTOMATION_DETAIL : ACCEPTED_UNREAD_DETAIL), 'sent',
+      return counted(await this.repo.markAcceptedUnread(run.id, run.tries, err.requestId, ACCEPTED_UNREAD_DETAILS[run.action_kind]), 'sent',
         () => trackActionRunSent(action));
     }
     if (delay === null) {
@@ -699,6 +704,13 @@ export class ActionRunWorker {
   private sendWithin(apiKey: string, request: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult> {
     return withinOrThrow(this.deps.transport.sendMessage(apiKey, request), this.sendTimeoutMs, () => new IntegrationTransportError({
       code: 'timeout', message: `the send took longer than ${this.sendTimeoutMs} ms`, retryable: true,
+    }));
+  }
+
+  /** The start, given up on after `sendTimeoutMs` as a retryable `timeout`, as {@link sendWithin}. */
+  private startWithin(apiKey: string, request: IntegrationRunAutomationRequest): Promise<IntegrationRunAutomationResult> {
+    return withinOrThrow(this.deps.transport.runAutomation(apiKey, request), this.sendTimeoutMs, () => new IntegrationTransportError({
+      code: 'timeout', message: `the start took longer than ${this.sendTimeoutMs} ms`, retryable: true,
     }));
   }
 

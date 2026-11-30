@@ -427,7 +427,7 @@ export { ActionRunLogRepository, actionRunLogRepository, actionRunLogStatement }
 export type { ActionRunLogFilters, ActionRunLogInput, ActionRunLogRow } from './agency/action-run-log.repository.js';
 // Phase 3 (docs/integrations.md MV111–MV116): the webhook receiver's de-dup, and the events' moves.
 export { movesForwardSql } from './agency/action-run.repository.js';
-export type { ActionRunEventResult } from './agency/action-run.repository.js';
+export type { ActionRunEventResult, AutomationRunCheckWrite } from './agency/action-run.repository.js';
 export {
   AgencyIntegrationEventRepository,
   agencyIntegrationEventRepository,

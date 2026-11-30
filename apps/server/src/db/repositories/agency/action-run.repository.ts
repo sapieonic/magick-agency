@@ -450,6 +450,15 @@ export interface ActionRunCampaignFacts {
   automation_rules: unknown;
 }
 
+/** A started automation's look, as {@link ActionRunRepository.recordAutomationRunCheck} writes it (MV127). */
+export interface AutomationRunCheckWrite {
+  status: 'sent' | 'delivered' | 'failed' | 'cancelled';
+  reason: string | null;
+  detail: string | null;
+  nextCheckAt: Date | null;
+  requestId: string | null;
+}
+
 /**
  * MV98's sweep ({@link ActionRunRepository.cancelUnclearAfterStop}), exported so its plan on
  * `idx_agency_action_runs_unclear` (0085) is pinned against this very statement. `$1` the hours,
@@ -720,10 +729,7 @@ export class ActionRunRepository {
    * (null: the checks stop, the run left "Started"); finished, its outcome as its
    * `automation_run.finished` would write it (MV116), from `sent` only. False when fenced or refused.
    */
-  async recordAutomationRunCheck(id: string, checks: number, look: {
-    status: 'sent' | 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
-    nextCheckAt: Date | null; requestId: string | null;
-  }): Promise<boolean> {
+  async recordAutomationRunCheck(id: string, checks: number, look: AutomationRunCheckWrite): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
           SET status = $3::varchar, reason = $4, detail = $5,

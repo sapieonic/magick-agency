@@ -19,6 +19,20 @@ export function askOnce<T>(cache: Map<string, Promise<T>>, key: string, ask: () 
   return asked;
 }
 
+/**
+ * Whether MagickVoice's events flow for a run's account (MV125), asked once per account per pass
+ * (`cache`) through `ask` (the deps' `eventsFlowing`). No `ask`, or one that fails, is false: a
+ * look is then on the full schedule, looking more, never less, when it cannot tell.
+ */
+export async function eventsFlowingOnce(
+  cache: Map<string, Promise<boolean>>,
+  run: { tenant_id: string; account_id: string },
+  ask: ((tenantId: string, accountId: string) => Promise<boolean>) | undefined,
+): Promise<boolean> {
+  if (!ask) return false;
+  return askOnce(cache, `${run.tenant_id}:${run.account_id}`, () => ask(run.tenant_id, run.account_id)).catch(() => false);
+}
+
 /** A time MagickVoice sent, or null when it sent none or one that does not read. */
 export function dateOrNull(iso: string | null | undefined): Date | null {
   if (typeof iso !== 'string') return null;
