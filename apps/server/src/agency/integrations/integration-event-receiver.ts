@@ -278,10 +278,12 @@ async function apply(
     const reason = status === 'failed' ? failureReasonOf(event.data.failure?.code) : null;
     moved = await deps.applyMessageEvent(client, {
       ...scope, messageId: event.data.message_id, status, reason,
-      detail: reason ? MESSAGE_FAILURE_DETAIL[reason] : null,
+      detail: reason ? MESSAGE_FAILURE_DETAIL[reason] : null, occurredAt: event.occurred_at,
     });
   } else {
-    moved = await deps.applyAutomationRunEvent(client, { ...scope, automationRunId: event.data.id, ...automationRunOutcome(event) });
+    moved = await deps.applyAutomationRunEvent(client, {
+      ...scope, automationRunId: event.data.id, ...automationRunOutcome(event), occurredAt: event.occurred_at,
+    });
   }
   return moved;
 }

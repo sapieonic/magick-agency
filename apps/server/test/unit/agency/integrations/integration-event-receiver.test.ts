@@ -61,6 +61,7 @@ describe('the receiver, in order (MV111)', () => {
     expect(await post(d)).toMatchObject({ status: 200, body: { received: true }, result: 'applied' });
     expect(d.applyMessageEvent).toHaveBeenCalledWith(expect.anything(), {
       tenantId: 't1', accountId: 'a1', runId: RUN_ID, messageId: 'msg_1', status: 'delivered', reason: null, detail: null,
+      occurredAt: EVENT.occurred_at,
     });
     expect(d.claimEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ linkId: LINK_ID, eventId: 'evt_1', tenantId: 't1', accountId: 'a1' }));
     expect(d.setEventResult).toHaveBeenCalledWith(expect.anything(), LINK_ID, 'evt_1', 'applied');
@@ -178,6 +179,7 @@ describe('the receiver, in order (MV111)', () => {
     });
     expect(d.applyAutomationRunEvent).toHaveBeenCalledWith(expect.anything(), {
       tenantId: 't1', accountId: 'a1', runId: RUN_ID, automationRunId: 'mvrun_1', status: 'delivered', reason: null, detail: null,
+      occurredAt: EVENT.occurred_at,
     });
   });
 

@@ -477,6 +477,13 @@ export const ACTION_RUN_UNCLEAR_SWEEP_SQL = `WITH picked AS MATERIALIZED (
           AND (t.status = 'pending'
                OR (t.status = 'sending' AND t.claimed_at < now() - make_interval(secs => $3::double precision / 1000)))`;
 
+/**
+ * When a send a verified event proves landed happened (MV113 amended): the event's `occurred_at`
+ * (`$4` of {@link ActionRunRepository.recordLanded}), never later than the database's now; now when
+ * the event gave none.
+ */
+const LANDED_AT = 'LEAST(COALESCE($4::timestamptz, now()), now())';
+
 export class ActionRunRepository {
   /**
    * One attempt with what its rules read (MV27): its contact's number and roster row, its campaign's
@@ -773,17 +780,24 @@ export class ActionRunRepository {
    * The send a verified event proves landed (MV113 amended), recorded on the receiver's transaction
    * as the worker's `markSent` would have, at the event's status: MagickVoice's id, `sent_at` and
    * `finished_at`, `send_unclear` cleared and the transport's answer columns reset, out of the
-   * worker's queue (no longer `pending` or `sending`). `set` carries the status's own columns.
+   * worker's queue (no longer `pending` or `sending`). `set` carries the status's own columns, its
+   * parameters from `$5`, and may write {@link LANDED_AT}. `sent_at` (and the delivered and read
+   * times `set` writes) is the event's `occurred_at`, never later than now: a late event, or one
+   * read back by the sweep, does not move the send into the pace's minute, the contact cap's
+   * window, the 48-hour ceiling or the run log's order as if it had just happened (MV113 amended).
    * Guarded on the stage it was locked at (never recorded sent, a send begun, not in flight).
    */
-  private async recordLanded(client: Queryable, runId: string, externalId: string, set: string, values: unknown[]): Promise<boolean> {
+  private async recordLanded(
+    client: Queryable, runId: string, externalId: string, occurredAt: string | null | undefined, set: string, values: unknown[],
+  ): Promise<boolean> {
+    const at = occurredAt && !Number.isNaN(Date.parse(occurredAt)) ? new Date(occurredAt) : null;
     const { rowCount } = await client.query(
       `UPDATE agency_action_runs
           SET external_id = $2, send_unclear = false, error_code = NULL, retryable = NULL,
-              sent_at = now(), finished_at = now(), checks = 0, updated_at = now(), ${set}
+              sent_at = ${LANDED_AT}, finished_at = now(), checks = 0, updated_at = now(), ${set}
         WHERE id = $1::uuid AND sent_at IS NULL AND key_ref IS NOT NULL
           AND NOT (status = 'sending' AND claimed_at >= now() - make_interval(secs => $3::double precision / 1000))`,
-      [runId, externalId.slice(0, 128), ACTION_RUN_LEASE_MS, ...values],
+      [runId, externalId.slice(0, 128), ACTION_RUN_LEASE_MS, at, ...values],
     );
     return (rowCount ?? 0) > 0;
   }
@@ -797,6 +811,8 @@ export class ActionRunRepository {
   async applyMessageEvent(client: Queryable, input: {
     tenantId: string; accountId: string; runId: string; messageId: string;
     status: 'sent' | 'delivered' | 'read' | 'failed'; reason: string | null; detail: string | null;
+    /** The event's `occurred_at`: a landed send's times (MV113 amended). */
+    occurredAt?: string | null;
   }): Promise<ActionRunEventResult> {
     const run = await this.lockEventRun(client, { ...input, actionKind: 'whatsapp_template', externalId: input.messageId });
     if (!run || run.stage === 'never_sent') return 'unknown_run';
@@ -804,12 +820,12 @@ export class ActionRunRepository {
     if (run.stage === 'landed') {
       // The message landed at the event's status: `sent` and `delivered` are followed by the status
       // check from now (`read` and `failed` are final), a failure takes its reason and line.
-      const landed = await this.recordLanded(client, input.runId, input.messageId,
-        `status = $4::varchar, reason = CASE WHEN $4::varchar = 'failed' THEN $5 ELSE NULL END,
-              detail = CASE WHEN $4::varchar = 'failed' THEN $6 ELSE NULL END,
-              delivered_at = CASE WHEN $4::varchar IN ('delivered', 'read') THEN now() ELSE NULL END,
-              read_at = CASE WHEN $4::varchar = 'read' THEN now() ELSE NULL END,
-              next_check_at = CASE WHEN $4::varchar IN ('sent', 'delivered') THEN now() ELSE NULL END`,
+      const landed = await this.recordLanded(client, input.runId, input.messageId, input.occurredAt,
+        `status = $5::varchar, reason = CASE WHEN $5::varchar = 'failed' THEN $6 ELSE NULL END,
+              detail = CASE WHEN $5::varchar = 'failed' THEN $7 ELSE NULL END,
+              delivered_at = CASE WHEN $5::varchar IN ('delivered', 'read') THEN ${LANDED_AT} ELSE NULL END,
+              read_at = CASE WHEN $5::varchar = 'read' THEN ${LANDED_AT} ELSE NULL END,
+              next_check_at = CASE WHEN $5::varchar IN ('sent', 'delivered') THEN now() ELSE NULL END`,
         [input.status, clip(input.reason, 64), clip(input.detail, 500)]);
       return landed ? 'applied' : 'unchanged';
     }
@@ -838,15 +854,17 @@ export class ActionRunRepository {
   async applyAutomationRunEvent(client: Queryable, input: {
     tenantId: string; accountId: string; runId: string; automationRunId: string;
     status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
+    /** The event's `occurred_at`: a landed start's times (MV113 amended). */
+    occurredAt?: string | null;
   }): Promise<ActionRunEventResult> {
     const run = await this.lockEventRun(client, { ...input, actionKind: 'run_automation', externalId: input.automationRunId });
     if (!run || run.stage === 'never_sent') return 'unknown_run';
     if (run.stage === 'in_flight') return 'not_ready';
     if (run.stage === 'landed') {
       // The automation started under the run's key and has finished: its outcome, directly.
-      const landed = await this.recordLanded(client, input.runId, input.automationRunId,
-        `status = $4::varchar, reason = $5, detail = $6,
-              delivered_at = CASE WHEN $4::varchar = 'delivered' THEN now() ELSE NULL END, read_at = NULL, next_check_at = NULL`,
+      const landed = await this.recordLanded(client, input.runId, input.automationRunId, input.occurredAt,
+        `status = $5::varchar, reason = $6, detail = $7,
+              delivered_at = CASE WHEN $5::varchar = 'delivered' THEN ${LANDED_AT} ELSE NULL END, read_at = NULL, next_check_at = NULL`,
         [input.status, clip(input.reason, 64), clip(input.detail, 500)]);
       return landed ? 'applied' : 'unchanged';
     }

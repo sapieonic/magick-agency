@@ -369,6 +369,29 @@ describe('the receiver (MV111–MV116)', () => {
     expect(await runRow(id)).toMatchObject({ status: 'read', next_check_at: null });
   });
 
+  it("a landed send's times are the event's occurred_at, never later than now: a late event does not look recent (MV113 amended)", async () => {
+    const linkId = await linked();
+    const late = await unsentRun(floor, { status: 'pending' });
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000);
+    expect((await deliver(linkId, event(late, { type: 'message.read', occurred_at: twoHoursAgo.toISOString() }))).statusCode).toBe(200);
+    const row = await runRow(late);
+    expect(row).toMatchObject({ status: 'read' });
+    for (const col of ['sent_at', 'delivered_at', 'read_at'] as const) expect((row[col] as Date).getTime(), col).toBe(twoHoursAgo.getTime());
+    // An event dated ahead of the server's clock is clamped to now.
+    const ahead = await unsentRun(floor, { status: 'pending', action: 'run_automation' });
+    const before = Date.now();
+    expect((await deliver(linkId, event(ahead, {
+      type: 'automation_run.finished', occurred_at: new Date(Date.now() + 3600_000).toISOString(),
+      data: { id: 'mvrun_9', automation_id: 'auto_1', status: 'succeeded', error: null, finished_at: null },
+    }))).statusCode).toBe(200);
+    const done = await runRow(ahead);
+    expect(done).toMatchObject({ status: 'delivered' });
+    for (const col of ['sent_at', 'delivered_at'] as const) {
+      expect((done[col] as Date).getTime(), col).toBeGreaterThanOrEqual(before - 1000);
+      expect((done[col] as Date).getTime(), col).toBeLessThanOrEqual(Date.now() + 1000);
+    }
+  });
+
   it('a pending run tried before whose last answer was definite is recorded too: an earlier try may be the one that landed', async () => {
     const linkId = await linked();
     const id = await unsentRun(floor, { status: 'pending', unclear: false, reason: 'rate_limited' });
