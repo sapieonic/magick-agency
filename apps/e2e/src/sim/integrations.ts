@@ -44,6 +44,19 @@ import {
   type SimTemplateInput,
   validateSendBody,
 } from './integrations-messaging.js';
+import {
+  SIM_RUN_FINISHED,
+  simDeliveryHeaders,
+  simPage,
+  type SimAutomation,
+  type SimAutomationInput,
+  type SimAutomationRun,
+  type SimDelivery,
+  type SimEvent,
+  type SimEventType,
+  type SimRunStatus,
+  type SimTamper,
+} from './integrations-events.js';
 import { FAKE_CAPABILITIES, storedForReplay } from '../../../server/src/agency/integrations/fake-integration-transport.js';
 import {
   MAGICKVOICE_KEY_PATTERN as KEY,
@@ -82,6 +95,8 @@ export interface SimIdentityInput {
   templates?: SimTemplateInput[];
   /** Sends left before `402 insufficient_credits`; default unlimited. */
   credits?: number | null;
+  /** The account's automations on `external.event`; default none. */
+  automations?: SimAutomationInput[];
 }
 
 export interface SimIntegrationRequest {
@@ -111,10 +126,39 @@ export interface SimSend {
   replayed: boolean;
 }
 
+/** A `POST /automations/{id}/runs` that got past the key: what it asked for and what it was answered. */
+export interface SimRunStart {
+  keyPrefix: string;
+  automationId: string;
+  idempotencyKey: string | null;
+  /** The body as parsed (`event_name`, `variables`, `data`), or null when it was not JSON. */
+  body: unknown;
+  status: number;
+  code: string | null;
+  /** The run answered (a new one, or a replayed one), else null. */
+  runId: string | null;
+  replayed: boolean;
+}
+
 interface Registered {
-  identity: Required<Omit<SimIdentityInput, 'connections' | 'templates' | 'credits'>> & { keyId: string };
+  identity: Required<Omit<SimIdentityInput, 'connections' | 'templates' | 'credits' | 'automations'>> & { keyId: string };
   refusal: SimRefusal | null;
   messaging: SimMessaging;
+  automations: SimAutomation[];
+  /** Run id -> the run and the Idempotency-Key it was started with. */
+  runs: Map<string, { run: SimAutomationRun; idempotencyKey: string }>;
+  /** The account's events, oldest first (`GET /events`). */
+  events: SimEvent[];
+  /** Where MagickVoice posts the account's events, and the secret it signs them with; null: no webhook. */
+  webhook: { url: string; secret: string } | null;
+}
+
+/** A delivery's bytes and headers, kept for a replay. */
+interface SentDelivery {
+  url: string;
+  rawBody: string;
+  headers: Record<string, string>;
+  record: SimDelivery;
 }
 
 /** An answer stored under an `Idempotency-Key`. */
@@ -171,6 +215,45 @@ function messagingRoute(method: string, path: string): { op: MessagingOp; id?: s
   return id === undefined ? { op: list, scope: 'messaging.read' } : { op: get, id, scope: 'messaging.read' };
 }
 
+/** An automations or events route: its operation, the id in its path, and the scope it needs. */
+type AutomationOp = 'listAutomations' | 'getAutomation' | 'runAutomation' | 'getAutomationRun' | 'listEvents';
+function automationRoute(method: string, path: string): { op: AutomationOp; id?: string; scope: string } | null {
+  const decode = (raw: string): string | null => { try { return decodeURIComponent(raw); } catch { return null; } };
+  if (method === 'GET' && path === '/integrations/v1/automations') return { op: 'listAutomations', scope: 'automations.read' };
+  if (method === 'GET' && path === '/integrations/v1/events') return { op: 'listEvents', scope: 'events.read' };
+  let m = /^\/integrations\/v1\/automations\/([^/]+)(\/runs)?$/.exec(path);
+  if (m) {
+    const id = decode(m[1]!);
+    if (id === null) return null;
+    if (m[2] && method === 'POST') return { op: 'runAutomation', id, scope: 'automations.trigger' };
+    if (!m[2] && method === 'GET') return { op: 'getAutomation', id, scope: 'automations.read' };
+    return null;
+  }
+  m = /^\/integrations\/v1\/automation-runs\/([^/]+)$/.exec(path);
+  if (m && method === 'GET') {
+    const id = decode(m[1]!);
+    return id === null ? null : { op: 'getAutomationRun', id, scope: 'automations.read' };
+  }
+  return null;
+}
+
+/** A run's body as MagickVoice checks it: `event_name` (1–128), `variables` (text values), `data` (an object). */
+function validateRunBody(body: unknown): { status: number; code: string; message: string; details?: Record<string, unknown> } | null {
+  const fields: string[] = [];
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) fields.push('(body)');
+  else {
+    const b = body as Record<string, unknown>;
+    if (typeof b['event_name'] !== 'string' || b['event_name'].length < 1 || b['event_name'].length > 128) fields.push('event_name');
+    const vars = b['variables'];
+    if (vars !== undefined && (typeof vars !== 'object' || vars === null || Array.isArray(vars)
+      || Object.values(vars as Record<string, unknown>).some((v) => typeof v !== 'string'))) fields.push('variables');
+    const data = b['data'];
+    if (data !== undefined && (typeof data !== 'object' || data === null || Array.isArray(data))) fields.push('data');
+    if (Object.keys(b).some((k) => !['event_name', 'variables', 'data'].includes(k))) fields.push('(body)');
+  }
+  return fields.length === 0 ? null : { status: 400, code: 'invalid_request', message: 'The request is not valid.', details: { fields } };
+}
+
 /** One request as the simulator's HTTP server hands it over. */
 export interface SimApiRequest {
   method: string;
@@ -185,6 +268,15 @@ export interface SimApiRequest {
 export class IntegrationsApiSim {
   readonly requests: SimIntegrationRequest[] = [];
   readonly sends: SimSend[] = [];
+  readonly runStarts: SimRunStart[] = [];
+  /** Every POST the simulator made to an integration's webhook, in order. */
+  readonly deliveries: SimDelivery[] = [];
+  private readonly sentDeliveries = new Map<number, SentDelivery>();
+  /** Event id -> the key whose account emitted it. */
+  private readonly eventKeys = new Map<string, string>();
+  private eventSeq = 0;
+  private runSeq = 0;
+  private deliverySeq = 0;
   private readonly keys = new Map<string, Registered>();
   /** `<key>\n<Idempotency-Key>` -> the stored answer (oldest first, for the 24 hours). */
   private readonly idempotency = new Map<string, StoredAnswer & { at: number }>();
@@ -195,6 +287,10 @@ export class IntegrationsApiSim {
   reset(): void {
     this.requests.length = 0;
     this.sends.length = 0;
+    this.runStarts.length = 0;
+    this.deliveries.length = 0;
+    this.sentDeliveries.clear();
+    this.eventKeys.clear();
     this.keys.clear();
     this.idempotency.clear();
   }
@@ -219,7 +315,133 @@ export class IntegrationsApiSim {
       },
       refusal: input.refusal ?? null,
       messaging,
+      automations: [],
+      runs: new Map(),
+      events: [],
+      webhook: null,
     });
+    for (const a of input.automations ?? []) this.addAutomation(apiKey, a);
+  }
+
+  private known(apiKey: string): Registered {
+    const known = this.keys.get(apiKey);
+    if (!known) throw new Error('e2e sim: that integration key is not registered');
+    return known;
+  }
+
+  /** An automation on `external.event` in that key's account (`active` unless said). */
+  addAutomation(apiKey: string, input: SimAutomationInput): SimAutomation {
+    const known = this.known(apiKey);
+    if (known.automations.some((a) => a.id === input.id)) throw new Error(`e2e sim: automation ${input.id} is already there`);
+    const automation: SimAutomation = { status: 'active', updated_at: '2026-11-01T10:00:00.000Z', ...input };
+    known.automations.push(automation);
+    return structuredClone(automation);
+  }
+
+  /**
+   * Where MagickVoice posts that key's account's events (the integration's webhook URL, as the admin
+   * pastes Agency's receiver URL into MagickVoice) and the signing secret it signs them with; null
+   * removes it, so events are only recorded (and listed by `GET /events`).
+   */
+  setWebhook(apiKey: string, webhook: { url: string; secret: string } | null): void {
+    if (webhook !== null && (!/^https?:\/\/127\.0\.0\.1:\d+\//.test(webhook.url) || webhook.secret.length === 0)) {
+      throw new Error('e2e sim: a webhook is a loopback http URL and a secret');
+    }
+    this.known(apiKey).webhook = webhook === null ? null : { ...webhook };
+  }
+
+  /** Every event recorded, oldest first, whichever account emitted it. */
+  events(): SimEvent[] {
+    return [...this.keys.values()].flatMap((k) => structuredClone(k.events)).sort((a, b) => Number(a.id.slice(8)) - Number(b.id.slice(8)));
+  }
+
+  /** A run by id, whichever account started it. */
+  run(id: string): SimAutomationRun | undefined {
+    for (const k of this.keys.values()) {
+      const r = k.runs.get(id);
+      if (r) return structuredClone(r.run);
+    }
+    return undefined;
+  }
+
+  /** Records one event as MagickVoice emits it for `apiKey`'s account. */
+  private recordEvent(apiKey: string, type: SimEventType, idempotencyKey: string | null, data: Record<string, unknown>): SimEvent {
+    const known = this.known(apiKey);
+    this.eventSeq += 1;
+    const event: SimEvent = {
+      id: `evt_sim_${this.eventSeq}`, type, version: 1, occurred_at: new Date().toISOString(),
+      account_id: known.identity.account.id, idempotency_key: idempotencyKey, data: structuredClone(data),
+    };
+    known.events.push(event);
+    this.eventKeys.set(event.id, apiKey);
+    return structuredClone(event);
+  }
+
+  /**
+   * Ends run `id` as MagickVoice would (`succeeded`, `failed` with its error, `cancelled`), from
+   * `queued` or `running` only, and records its `automation_run.finished` event.
+   */
+  finishRun(id: string, status: SimRunStatus, error?: { code: string; message: string }): { run: SimAutomationRun; event: SimEvent } {
+    if (!SIM_RUN_FINISHED.includes(status)) throw new Error(`e2e sim: a run finishes succeeded, failed or cancelled, not ${String(status)}`);
+    for (const [apiKey, k] of this.keys) {
+      const stored = k.runs.get(id);
+      if (!stored) continue;
+      if (SIM_RUN_FINISHED.includes(stored.run.status)) throw new Error(`e2e sim: run ${id} has already finished`);
+      const at = new Date().toISOString();
+      stored.run.status = status;
+      stored.run.finished_at = at;
+      stored.run.error = status === 'failed' ? (error ?? { code: 'step_failed', message: 'A step of the automation failed.' }) : null;
+      const event = this.recordEvent(apiKey, 'automation_run.finished', stored.idempotencyKey, { ...stored.run });
+      return { run: structuredClone(stored.run), event };
+    }
+    throw new Error(`e2e sim: no run ${id}`);
+  }
+
+  /**
+   * POSTs event `eventId` to its account's webhook, signed as MagickVoice signs it, or spoiled
+   * (`tamper`): `body` changes the body after signing it, `wrong_secret` signs it with another
+   * secret. Resolves with the server's answer, once it is in.
+   */
+  async deliver(eventId: string, tamper?: SimTamper): Promise<SimDelivery> {
+    const apiKey = this.eventKeys.get(eventId);
+    if (apiKey === undefined) throw new Error(`e2e sim: no event ${eventId}`);
+    const known = this.known(apiKey);
+    const event = known.events.find((e) => e.id === eventId)!;
+    if (!known.webhook) throw new Error('e2e sim: that account has no webhook (setWebhook)');
+    const signedBody = JSON.stringify(event);
+    this.deliverySeq += 1;
+    const deliveryId = `dlv_sim_${this.deliverySeq}`;
+    const secret = tamper === 'wrong_secret' ? `${known.webhook.secret}-not-this-one` : known.webhook.secret;
+    const headers = simDeliveryHeaders(signedBody, secret, Math.floor(Date.now() / 1000), deliveryId);
+    // The body changed after it was signed: still an event, one field more.
+    const rawBody = tamper === 'body' ? JSON.stringify({ ...event, data: { ...event.data, tampered: true } }) : signedBody;
+    return this.post(known.webhook.url, rawBody, headers, {
+      deliveryId, eventId, eventType: event.type, keyPrefix: apiKey.slice(0, PREFIX_LENGTH), kind: tamper ?? 'signed',
+    });
+  }
+
+  /** POSTs an earlier delivery again, its bytes and headers verbatim (its timestamp and signature included). */
+  async replay(seq: number): Promise<SimDelivery> {
+    const sent = this.sentDeliveries.get(seq);
+    if (!sent) throw new Error(`e2e sim: no delivery ${seq}`);
+    const { deliveryId, eventId, eventType, keyPrefix } = sent.record;
+    return this.post(sent.url, sent.rawBody, sent.headers, { deliveryId, eventId, eventType, keyPrefix, kind: 'replay' });
+  }
+
+  private async post(url: string, rawBody: string, headers: Record<string, string>, what: Omit<SimDelivery, 'seq' | 'status' | 'answer'>): Promise<SimDelivery> {
+    let status = 0;
+    let answer = '';
+    try {
+      const res = await fetch(url, { method: 'POST', headers, body: rawBody, signal: AbortSignal.timeout(10_000) });
+      status = res.status;
+      answer = (await res.text()).slice(0, 1024);
+    } catch (err) {
+      answer = err instanceof Error ? err.message : String(err);
+    }
+    const record: SimDelivery = { ...what, seq: this.deliveries.length + 1, status, answer };
+    this.deliveries.push(record);
+    this.sentDeliveries.set(record.seq, { url, rawBody, headers: { ...headers }, record });
+    return structuredClone(record);
   }
 
   /** A registered key's account, for scripting (throws for a key nobody registered). */
@@ -246,12 +468,28 @@ export class IntegrationsApiSim {
     return undefined;
   }
 
-  /** Moves a message on, as the provider's callbacks would (`SimMessaging.setMessageStatus`). */
-  setMessageStatus(id: string, status: SimMessageStatus, failure?: SimMessageFailureCode): SimMessage {
-    for (const { messaging } of this.keys.values()) {
-      if (messaging.getMessage(id)) return messaging.setMessageStatus(id, status, failure);
+  /**
+   * Moves a message on, as the provider's callbacks would (`SimMessaging.setMessageStatus`), and
+   * records MagickVoice's `message.<status>` event: the envelope's `idempotency_key` the key the
+   * message was sent with, its `data` the message as `GET /messages/{id}` answers it.
+   */
+  setMessageStatus(id: string, status: SimMessageStatus, failure?: SimMessageFailureCode): { message: SimMessage; event: SimEvent | null } {
+    for (const [apiKey, { messaging }] of this.keys) {
+      if (!messaging.getMessage(id)) continue;
+      const message = messaging.setMessageStatus(id, status, failure);
+      if (status === 'queued') return { message, event: null };
+      const sentWith = this.sends.find((s) => s.messageId === id && !s.replayed)?.idempotencyKey ?? null;
+      const { failure: f, ...rest } = message;
+      const data = { ...rest, failure: f === null ? null : { code: f.code, message: f.message } };
+      return { message, event: this.recordEvent(apiKey, `message.${status}` as SimEventType, sentWith, data) };
     }
     throw new Error(`e2e sim: no message ${id}`);
+  }
+
+  /** Whether that event's account has a webhook to deliver it to. */
+  hasWebhookFor(eventId: string): boolean {
+    const apiKey = this.eventKeys.get(eventId);
+    return apiKey !== undefined && this.known(apiKey).webhook !== null;
   }
 
   handle(req: SimApiRequest, res: ServerResponse): void {
@@ -301,6 +539,13 @@ export class IntegrationsApiSim {
         tenant: identity.tenant,
         capabilities: identity.capabilities,
       });
+    }
+    const auto = automationRoute(method, path);
+    if (auto) {
+      if (!identity.scopes.includes(auto.scope)) {
+        return refuse(403, 'permission_denied', `This integration key does not have the "${auto.scope}" scope.`, { required_scope: auto.scope });
+      }
+      return this.handleAutomations(known, bearer, keyPrefix!, auto, req, answer, refuse);
     }
     const route = messagingRoute(method, path);
     if (!route) return refuse(404, 'not_found', 'No such endpoint.');
@@ -374,5 +619,117 @@ export class IntegrationsApiSim {
       ? { messageId: outcome.value.id, replayed: outcome.replayed ?? false }
       : { code: outcome.code, reason: typeof outcome.details?.['reason'] === 'string' ? outcome.details['reason'] as string : null });
     answer(status, null, outcome.ok ? (outcome.replayed ? { 'idempotent-replayed': 'true' } : {}) : waitHeaders(outcome.details), payload);
+  }
+
+  /**
+   * The automations and events routes, past the key and its scope: `GET /automations` (`{data,
+   * next_cursor, has_more}`), `GET /automations/{id}`, `POST /automations/{id}/runs` (the body's
+   * shape `400` before the `Idempotency-Key` is claimed; then the claim as a send's: missing `400`, a
+   * stored answer replayed with `Idempotent-Replayed: true`, another request under it `409`; then an
+   * unknown automation `404 not_found`, one not `active` `422 validation_failed`, each stored; then
+   * `202` a `queued` run), `GET /automation-runs/{id}` and `GET /events?after=&limit=` (the account's
+   * events oldest first; `next_cursor` the last event's id, kept on an empty last page; an `after`
+   * it does not have `400 invalid_request`).
+   */
+  private handleAutomations(
+    known: Registered,
+    bearer: string,
+    keyPrefix: string,
+    route: { op: AutomationOp; id?: string },
+    req: SimApiRequest,
+    answer: (status: number, body: unknown, headers?: Record<string, string>, raw?: string) => void,
+    refuse: (status: number, code: string, message: string, details?: Record<string, unknown>) => void,
+  ): void {
+    const query = Object.fromEntries(new URLSearchParams(req.search));
+    const badQuery = (allowed: string[]) => Object.keys(query).some((k) => !allowed.includes(k));
+    switch (route.op) {
+      case 'listAutomations': {
+        const page = badQuery(['cursor', 'limit']) ? null : simPage(known.automations, query);
+        return page ? answer(200, page) : refuse(400, 'invalid_request', 'The request is not valid.', { fields: ['cursor', 'limit'] });
+      }
+      case 'getAutomation': {
+        const a = known.automations.find((x) => x.id === route.id);
+        return a ? answer(200, a) : refuse(404, 'not_found', 'No such automation.');
+      }
+      case 'getAutomationRun': {
+        const r = known.runs.get(route.id!);
+        return r ? answer(200, r.run) : refuse(404, 'not_found', 'No such automation run.');
+      }
+      case 'listEvents': {
+        const limit = query['limit'] === undefined ? 25 : Number(query['limit']);
+        if (badQuery(['after', 'limit']) || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+          return refuse(400, 'invalid_request', 'The request is not valid.', { fields: ['after', 'limit'] });
+        }
+        const after = query['after'];
+        const at = after === undefined ? -1 : known.events.findIndex((e) => e.id === after);
+        if (after !== undefined && at < 0) return refuse(400, 'invalid_request', 'cursor is not valid; pass back a next_cursor exactly as it was returned');
+        const data = known.events.slice(at + 1, at + 1 + limit);
+        return answer(200, {
+          data, next_cursor: data.length > 0 ? data[data.length - 1]!.id : (after ?? null), has_more: at + 1 + limit < known.events.length,
+        });
+      }
+      case 'runAutomation': break;
+    }
+
+    // ── POST /automations/{id}/runs ──
+    const automationId = route.id!;
+    const rawKey = req.headers['idempotency-key'];
+    const idemKey = typeof rawKey === 'string' ? rawKey : null;
+    let body: unknown = null;
+    let parsed = true;
+    try { body = req.body === '' ? undefined : JSON.parse(req.body); } catch { parsed = false; }
+    const record = (status: number, outcome: { code?: string | null; runId?: string | null; replayed?: boolean } = {}) => {
+      this.runStarts.push({
+        keyPrefix, automationId, idempotencyKey: idemKey, body: parsed ? (body ?? null) : null, status,
+        code: outcome.code ?? null, runId: outcome.runId ?? null, replayed: outcome.replayed ?? false,
+      });
+    };
+    const refuseRun = (status: number, code: string, message: string, details?: Record<string, unknown>) => {
+      record(status, { code });
+      refuse(status, code, message, details);
+    };
+    if (!parsed) return refuseRun(400, 'invalid_request', 'The body is not JSON.');
+    const shape = validateRunBody(body);
+    if (shape) return refuseRun(shape.status, shape.code, shape.message, shape.details);
+    if (idemKey === null) return refuseRun(400, 'invalid_request', 'The Idempotency-Key header is required on every POST.');
+    if (!IDEMPOTENCY_KEY.test(idemKey)) return refuseRun(400, 'invalid_request', 'Idempotency-Key must be 1 to 255 printable ASCII characters.');
+
+    const storeKey = `${bearer}\n${idemKey}`;
+    const hash = requestHash(req.method, `${req.path}${req.search}`, body);
+    const stored = this.idempotency.get(storeKey);
+    if (stored && stored.hash !== hash) {
+      return refuseRun(409, 'idempotency_key_reused', 'This Idempotency-Key was already used with a different request.');
+    }
+    if (stored) {
+      const original = JSON.parse(stored.payload) as { id?: unknown; error?: { code?: unknown } };
+      record(stored.status, {
+        code: typeof original.error?.code === 'string' ? original.error.code : null,
+        runId: typeof original.id === 'string' ? original.id : null,
+        replayed: true,
+      });
+      return answer(stored.status, null, { 'idempotent-replayed': 'true' }, stored.payload);
+    }
+    const requestId = `req_sim_${this.requests.length + 1}`;
+    const store = (status: number, payload: unknown) => {
+      const text = JSON.stringify(payload);
+      this.idempotency.set(storeKey, { hash, status, payload: text, at: Date.now() });
+      return text;
+    };
+    const automation = known.automations.find((a) => a.id === automationId);
+    if (!automation || automation.status !== 'active') {
+      const [status, code, message] = !automation
+        ? [404, 'not_found', 'No such automation.'] as const
+        : [422, 'validation_failed', 'This automation is not active.'] as const;
+      record(status, { code });
+      return answer(status, null, {}, store(status, { error: { code, message, request_id: requestId } }));
+    }
+    this.runSeq += 1;
+    const run: SimAutomationRun = {
+      id: `run_sim_${this.runSeq}`, automation_id: automationId, status: 'queued', error: null,
+      created_at: new Date().toISOString(), finished_at: null,
+    };
+    known.runs.set(run.id, { run, idempotencyKey: idemKey });
+    record(202, { runId: run.id });
+    answer(202, null, {}, store(202, run));
   }
 }

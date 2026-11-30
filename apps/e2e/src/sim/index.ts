@@ -10,8 +10,10 @@
  *   /recordings/<path>                                                the recording host
  *   /openai/v1/chat/completions, /gemini/*                            AI endpoints
  *   /mv/integrations/v1/*                                             MagickVoice's v1 API (`/me`, connections,
- *                                                                     templates, messages), the server's
- *                                                                     AGENCY_MAGICKVOICE_BASE_URL
+ *                                                                     templates, messages, automations, runs,
+ *                                                                     events), the server's
+ *                                                                     AGENCY_MAGICKVOICE_BASE_URL; events are
+ *                                                                     also POSTed, signed, to an account's webhook
  *   /_sim/*                                                           control
  *
  * VoiceLink runs on a port of its own (the server's own test mock); its base URL is in
@@ -24,6 +26,7 @@ import { FakeS3 } from './s3.js';
 import { Mailbox, handleChatCompletion, handleGemini, recordingWav } from './vendors.js';
 import { INTEGRATIONS_API_PREFIX, IntegrationsApiSim, type SimRefusal } from './integrations.js';
 import type { SimConnectionInput, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplateInput } from './integrations-messaging.js';
+import type { SimAutomationInput, SimDelivery, SimEvent, SimRunStatus, SimTamper } from './integrations-events.js';
 import { VoicelinkSim, type PersonaName, PERSONA_BY_SUFFIX, normaliseNumber } from './voicelink.js';
 
 export interface SimOptions {
@@ -192,6 +195,7 @@ export class Simulator {
           ...(Array.isArray(b['connections']) ? { connections: b['connections'] as SimConnectionInput[] } : {}),
           ...(Array.isArray(b['templates']) ? { templates: b['templates'] as SimTemplateInput[] } : {}),
           ...(b['credits'] === null || typeof b['credits'] === 'number' ? { credits: b['credits'] as number | null } : {}),
+          ...(Array.isArray(b['automations']) ? { automations: b['automations'] as SimAutomationInput[] } : {}),
         });
       } catch (err) {
         return json(400, { error: err instanceof Error ? err.message : String(err) });
@@ -230,15 +234,83 @@ export class Simulator {
       const m = this.integrations.message(decodeURIComponent(message[1]!));
       return m ? json(200, { message: m }) : json(404, { error: 'no such message' });
     }
+    // An event is delivered to its account's webhook as it is recorded, unless `deliver: false` (or no webhook).
+    const deliverNow = async (event: SimEvent | null, b: Record<string, unknown>): Promise<SimDelivery | null> =>
+      event !== null && b['deliver'] !== false && this.integrations.hasWebhookFor(event.id) ? this.integrations.deliver(event.id) : null;
     if (message && message[2] && method === 'POST') {
       const b = bodyJson();
+      let moved: ReturnType<IntegrationsApiSim['setMessageStatus']>;
       try {
-        const m = this.integrations.setMessageStatus(
+        moved = this.integrations.setMessageStatus(
           decodeURIComponent(message[1]!),
           String(b['status']) as SimMessageStatus,
           b['failure'] === undefined ? undefined : String(b['failure']) as SimMessageFailureCode,
         );
-        return json(200, { message: m });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return json(200, { ...moved, delivery: await deliverNow(moved.event, b) });
+    }
+    if (path === '/_sim/integrations/automations' && method === 'POST') {
+      const { apiKey, ...rest } = bodyJson();
+      try {
+        return json(200, { automation: this.integrations.addAutomation(String(apiKey), rest as SimAutomationInput) });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    if (path === '/_sim/integrations/webhook' && method === 'POST') {
+      const b = bodyJson();
+      try {
+        this.integrations.setWebhook(String(b['apiKey']), b['url'] === null ? null : { url: String(b['url']), secret: String(b['secret']) });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return json(200, { ok: true });
+    }
+    if (path === '/_sim/integrations/runs' && method === 'GET') {
+      const prefix = url.searchParams.get('keyPrefix');
+      return json(200, { runs: this.integrations.runStarts.filter((r) => !prefix || r.keyPrefix === prefix) });
+    }
+    const runPath = /^\/_sim\/integrations\/automation-runs\/([^/]+)(\/finish)?$/.exec(path);
+    if (runPath && !runPath[2] && method === 'GET') {
+      const run = this.integrations.run(decodeURIComponent(runPath[1]!));
+      return run ? json(200, { run }) : json(404, { error: 'no such run' });
+    }
+    if (runPath && runPath[2] && method === 'POST') {
+      const b = bodyJson();
+      let finished: ReturnType<IntegrationsApiSim['finishRun']>;
+      try {
+        finished = this.integrations.finishRun(
+          decodeURIComponent(runPath[1]!),
+          String(b['status']) as SimRunStatus,
+          b['error'] ? b['error'] as { code: string; message: string } : undefined,
+        );
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return json(200, { ...finished, delivery: await deliverNow(finished.event, b) });
+    }
+    if (path === '/_sim/integrations/events' && method === 'GET') {
+      return json(200, { events: this.integrations.events() });
+    }
+    const deliverPath = /^\/_sim\/integrations\/events\/([^/]+)\/deliver$/.exec(path);
+    if (deliverPath && method === 'POST') {
+      const tamper = bodyJson()['tamper'];
+      if (tamper !== undefined && tamper !== 'body' && tamper !== 'wrong_secret') return json(400, { error: 'tamper is body or wrong_secret' });
+      try {
+        return json(200, { delivery: await this.integrations.deliver(decodeURIComponent(deliverPath[1]!), tamper as SimTamper | undefined) });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    if (path === '/_sim/integrations/deliveries' && method === 'GET') {
+      return json(200, { deliveries: this.integrations.deliveries });
+    }
+    const replayPath = /^\/_sim\/integrations\/deliveries\/(\d+)\/replay$/.exec(path);
+    if (replayPath && method === 'POST') {
+      try {
+        return json(200, { delivery: await this.integrations.replay(Number(replayPath[1])) });
       } catch (err) {
         return json(400, { error: err instanceof Error ? err.message : String(err) });
       }

@@ -224,7 +224,7 @@ describe('the simulated MagickVoice v1 API: messaging', () => {
 
   it('moves a message forward only, and the read answers its status now', async () => {
     const { data } = await send(k);
-    expect(sim.setMessageStatus(data.id, 'delivered')).toMatchObject({ status: 'delivered' });
+    expect(sim.setMessageStatus(data.id, 'delivered').message).toMatchObject({ status: 'delivered' });
     const read = await transport().getMessage(k, data.id);
     expect(read.data).toMatchObject({ id: data.id, status: 'delivered' });
     expect(read.data.sent_at).not.toBeNull();
