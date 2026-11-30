@@ -46,7 +46,9 @@ import {
   type AgencyIntegrationLinkRecord,
   type IntegrationEventResult,
 } from '../../db/repositories/agency.repository.js';
-import { MESSAGE_FAILURE_DETAIL, failureReasonOf } from './action-run-status.js';
+import { MESSAGE_FAILURE_DETAIL, automationRunOutcomeOf, failureReasonOf } from './action-run-status.js';
+
+export { automationRunOutcomeOf };
 import { IntegrationWebhookSignatureError, type IntegrationEvent } from './integration-transport.js';
 import { verifyWebhook, type WebhookHeaders } from './magickvoice-fetch-transport.js';
 import type { OpenedSigningSecrets } from './integration-link-service.js';
@@ -121,9 +123,6 @@ const MESSAGE_STATUS = {
   'message.failed': 'failed',
 } as const;
 
-/** A MagickVoice error code as a run's line may carry it: its own closed-looking shape only. */
-const ERROR_CODE = /^[a-z0-9_.-]{1,64}$/i;
-
 /**
  * What an `automation_run.finished` does to a `run_automation` run (MV116): `succeeded` is the
  * run's `delivered` (the console's "Completed": the run-log status list is unchanged, MV115);
@@ -136,24 +135,8 @@ export function automationRunOutcome(event: Extract<IntegrationEvent, { kind: 'a
   return automationRunOutcomeOf(event.data.status, event.data.error?.code ?? null);
 }
 
-/** {@link automationRunOutcome} by MagickVoice's final status and error code: the event's, or a start answered already finished. */
-export function automationRunOutcomeOf(status: 'succeeded' | 'failed' | 'cancelled', errorCode: string | null): {
-  status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
-} {
-  switch (status) {
-    case 'succeeded': return { status: 'delivered', reason: null, detail: null };
-    case 'cancelled': return { status: 'cancelled', reason: 'automation_cancelled', detail: 'The MagickVoice automation was cancelled on MagickVoice' };
-    default: {
-      const code = errorCode;
-      return {
-        status: 'failed', reason: 'automation_failed',
-        detail: `The MagickVoice automation failed${code && ERROR_CODE.test(code) ? ` (${code})` : ''}`,
-      };
-    }
-  }
-}
-
-function typeLabel(event: IntegrationEvent | null): IntegrationEventTypeLabel {
+/** An event's type as the metrics label it (`other` for a type this build does not know, `none` for no event). */
+export function eventTypeLabel(event: IntegrationEvent | null): IntegrationEventTypeLabel {
   if (event === null) return 'none';
   return event.kind === 'other' ? 'other' : event.type;
 }
@@ -173,7 +156,7 @@ export async function receiveIntegrationEvent(
 ): Promise<ReceiverAnswer> {
   let event: IntegrationEvent | null = null;
   const done = (a: ReceiverAnswer): ReceiverAnswer => {
-    safeEmit('integration-event-receiver', () => trackIntegrationEvent(typeLabel(event), a.result));
+    safeEmit('integration-event-receiver', () => trackIntegrationEvent(eventTypeLabel(event), a.result));
     const level = a.status >= 500 || a.status === 403 || a.status === 401 ? 'warn' : 'info';
     log[level]({ linkId: UUID_RE.test(linkId) ? linkId : null, eventId: event?.id ?? null, type: event?.type ?? null, result: a.result, status: a.status },
       'MagickVoice event delivery');
@@ -242,7 +225,9 @@ export async function applyLinkEvent(
   // again on a redelivery or a re-read answers the same, and a MagickVoice account's other traffic
   // never grows the table.
   if (event.kind === 'other') return 'ignored';
-  if (runIdOfKey(event.idempotency_key) === null) return 'unknown_run';
+  const runId = runIdOfKey(event.idempotency_key);
+  if (runId === null) return 'unknown_run';
+  const known = event;
   try {
     return await deps.transaction(async (client) => {
       const first = await deps.claimEvent(client, {
@@ -250,7 +235,7 @@ export async function applyLinkEvent(
         eventType: event.type, result: 'ignored',
       });
       if (!first) return 'duplicate' as const;
-      const applied = await apply(client, link, event, deps);
+      const applied = await apply(client, { tenantId: link.tenant_id, accountId: link.account_id, runId }, known, deps);
       if (applied === 'not_ready') throw new EarlyEvent();
       await deps.setEventResult(client, link.id, event.id, applied);
       return applied;
@@ -261,29 +246,22 @@ export async function applyLinkEvent(
   }
 }
 
-/** The event's move on the run it names (MV112, MV116), or why there is none. */
-async function apply(
+/** The event's move on the run it names (MV112, MV116): `scope` the link's tenant and account and the run its key names. */
+function apply(
   client: Tx,
-  link: Pick<AgencyIntegrationLinkRecord, 'tenant_id' | 'account_id'>,
-  event: IntegrationEvent,
+  scope: { tenantId: string; accountId: string; runId: string },
+  event: Exclude<IntegrationEvent, { kind: 'other' }>,
   deps: LinkEventDeps,
-): Promise<IntegrationEventResult | 'not_ready'> {
-  if (event.kind === 'other') return 'ignored';
-  const runId = runIdOfKey(event.idempotency_key);
-  if (runId === null) return 'unknown_run';
-  const scope = { tenantId: link.tenant_id, accountId: link.account_id, runId };
-  let moved: ActionRunEventResult;
+): Promise<ActionRunEventResult> {
   if (event.kind === 'message') {
     const status = MESSAGE_STATUS[event.type];
     const reason = status === 'failed' ? failureReasonOf(event.data.failure?.code) : null;
-    moved = await deps.applyMessageEvent(client, {
+    return deps.applyMessageEvent(client, {
       ...scope, messageId: event.data.message_id, status, reason,
       detail: reason ? MESSAGE_FAILURE_DETAIL[reason] : null, occurredAt: event.occurred_at,
     });
-  } else {
-    moved = await deps.applyAutomationRunEvent(client, {
-      ...scope, automationRunId: event.data.id, ...automationRunOutcome(event), occurredAt: event.occurred_at,
-    });
   }
-  return moved;
+  return deps.applyAutomationRunEvent(client, {
+    ...scope, automationRunId: event.data.id, ...automationRunOutcome(event), occurredAt: event.occurred_at,
+  });
 }

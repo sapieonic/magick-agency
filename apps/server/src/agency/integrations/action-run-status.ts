@@ -151,3 +151,26 @@ export function firstFallbackCheckAt(sentAt: number): Date {
   return new Date(sentAt + STATUS_CHECK_FALLBACK_AFTER_S[0] * 1000);
 }
 
+/** A MagickVoice error code as a run's line may carry it: its own closed-looking shape only. */
+const ERROR_CODE = /^[a-z0-9_.-]{1,64}$/i;
+
+/**
+ * What a finished MagickVoice automation run does to its `run_automation` run (MV116), by its final
+ * status and error code (its `automation_run.finished`, a look, or a start answered already
+ * finished): `succeeded` is the run's `delivered` (the console's "Completed", MV115); `failed` is
+ * `failed` (`automation_failed`, the error's code in the server's line, never its message);
+ * `cancelled` is `cancelled` (`automation_cancelled`).
+ */
+export function automationRunOutcomeOf(status: 'succeeded' | 'failed' | 'cancelled', errorCode: string | null): {
+  status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
+} {
+  switch (status) {
+    case 'succeeded': return { status: 'delivered', reason: null, detail: null };
+    case 'cancelled': return { status: 'cancelled', reason: 'automation_cancelled', detail: 'The MagickVoice automation was cancelled on MagickVoice' };
+    default:
+      return {
+        status: 'failed', reason: 'automation_failed',
+        detail: `The MagickVoice automation failed${errorCode && ERROR_CODE.test(errorCode) ? ` (${errorCode})` : ''}`,
+      };
+  }
+}

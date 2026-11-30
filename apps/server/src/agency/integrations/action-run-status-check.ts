@@ -51,6 +51,7 @@ import {
   STATUS_CHECK_CEILING_MS,
   STATUS_CHECK_MAX_LOOKS,
   STATUS_UNCHECKED_DETAIL,
+  automationRunOutcomeOf,
   failureReasonOf,
   isStillTracked,
   movesForward,
@@ -60,7 +61,6 @@ import {
   type TrackedRunStatus,
 } from './action-run-status.js';
 import { IntegrationTransportError, type IntegrationAutomationRun, type IntegrationMessage } from './integration-transport.js';
-import { automationRunOutcomeOf } from './integration-event-receiver.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
 import type { OpenedIntegrationKey } from './integration-link-service.js';
 

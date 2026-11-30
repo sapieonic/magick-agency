@@ -81,11 +81,10 @@ import type { ActionRunAccepted, ActionRunTransportAnswer, ClaimedActionRun } fr
 import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
 import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
-import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, firstFallbackCheckAt, runStatusOf } from './action-run-status.js';
+import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, eventsFlowingOnce, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import { actionRunSafetyLimits, unclearAfterStopDetail } from './action-run-safety.js';
-import { automationRunOutcomeOf } from './integration-event-receiver.js';
 import {
   IntegrationTransportError,
   type IntegrationRunAutomationRequest,

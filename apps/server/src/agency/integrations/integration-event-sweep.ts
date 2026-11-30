@@ -54,7 +54,7 @@ import {
 import { agencyIntegrationLinkRepository, type EventSweepLink } from '../../db/repositories/agency.repository.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { PeriodicPass, withinOrThrow } from './pass-kit.js';
-import { applyLinkEvent, defaultLinkEventDeps, type LinkEventDeps, type LinkEventOutcome } from './integration-event-receiver.js';
+import { applyLinkEvent, defaultLinkEventDeps, eventTypeLabel, type LinkEventDeps, type LinkEventOutcome } from './integration-event-receiver.js';
 import { IntegrationTransportError, type IntegrationEvent, type IntegrationEventsPage } from './integration-transport.js';
 import type { ActionRunWorkerDeps } from './action-run-worker.js';
 
@@ -124,9 +124,6 @@ export function cursorGone(err: unknown): boolean {
   return err.code === 'invalid_request' || err.code === 'not_found' || err.code === 'validation_failed' || err.status === 410;
 }
 
-function polledType(event: IntegrationEvent): IntegrationEventTypeLabel {
-  return event.kind === 'other' ? 'other' : event.type;
-}
 
 export class IntegrationEventSweep {
   private readonly loop: PeriodicPass<EventSweepPassSummary>;
@@ -254,7 +251,7 @@ export class IntegrationEventSweep {
           outcome = await applyLinkEvent(link, event, this.events);
         } catch (err) {
           if (!goPastFailures) {
-            emit(() => trackIntegrationEventPolled(polledType(event), 'error'));
+            emit(() => trackIntegrationEventPolled(eventTypeLabel(event), 'error'));
             log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id, eventId: event.id },
               'Events sweep could not apply an event; its cursor is kept and the next pass tries again');
             await finish('apply_failed', { applyFailed: true });
@@ -265,7 +262,7 @@ export class IntegrationEventSweep {
             'Events sweep could not apply an event pass after pass; gone past, its run left to the status check');
         }
         const label = outcome as IntegrationEventPolledResultLabel;
-        emit(() => trackIntegrationEventPolled(polledType(event), label));
+        emit(() => trackIntegrationEventPolled(eventTypeLabel(event), label));
         if (outcome === 'not_ready') stalled = true;
         if (outcome === 'account_mismatch') log.warn({ linkId: link.id, eventId: event.id }, 'Events sweep read an event of another MagickVoice account; ignored');
       }
