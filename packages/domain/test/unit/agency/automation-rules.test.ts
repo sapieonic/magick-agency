@@ -3,6 +3,7 @@ import {
   AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS,
   AGENCY_AUTOMATION_FACTS,
   AGENCY_AUTOMATION_NO_DISPOSITION_CODE,
+  AGENCY_AUTOMATION_PAUSE_REASONS,
   type AgencyAutomationCondition,
   type AgencyAutomationRule,
 } from '@magick-agency/contracts/agency';
@@ -10,6 +11,8 @@ import {
   automationVariableCatalogue,
   conditionHolds,
   factAllowedOn,
+  isPausedFact,
+  rulesMayFireOnTransition,
   factValue,
   isCallTrigger,
   isCampaignFact,
@@ -241,6 +244,7 @@ describe('factValue (MV27)', () => {
       promise_date: null,
       promise_amount: null,
       ended_at: null,
+      pause_reason: null,
     });
   });
 
@@ -258,7 +262,41 @@ describe('factValue (MV27)', () => {
   it('a campaign event has the campaign name and the transition, and nothing of a call', () => {
     for (const f of AGENCY_AUTOMATION_FACTS) {
       expect(factValue(f, paused), f).toBe(f === 'campaign_name' ? 'March dues' : f === 'transition' ? 'paused' : null);
-      expect(isCampaignFact(f), f).toBe(f === 'campaign_name' || f === 'transition');
+      expect(isCampaignFact(f), f).toBe(f === 'campaign_name' || f === 'transition' || f === 'pause_reason');
+    }
+  });
+
+  it('a pause carries its reason; a stop, a completion and a call never do (MV132)', () => {
+    for (const reason of AGENCY_AUTOMATION_PAUSE_REASONS) {
+      expect(factValue('pause_reason', { ...paused, pause_reason: reason }), reason).toBe(reason);
+    }
+    expect(factValue('pause_reason', { ...paused, pause_reason: null })).toBeNull();
+    expect(factValue('pause_reason', { ...paused, pause_reason: '  ' })).toBeNull();
+    // A reason handed to another trigger is not its fact.
+    expect(factValue('pause_reason', { kind: 'campaign.stopped', campaign_name: 'March dues', transition: 'stopped', pause_reason: 'supervisor' })).toBeNull();
+    expect(factValue('pause_reason', dispositioned())).toBeNull();
+    expect(isPausedFact('pause_reason')).toBe(true);
+    expect(isPausedFact('transition')).toBe(false);
+  });
+
+  it('rulesMayFireOnTransition: an enabled rule on campaign.<status> only (MV130)', () => {
+    const on = (kind: string, enabled = true) => ({ ...rule(), enabled, trigger: { kind } });
+    expect(rulesMayFireOnTransition([on('campaign.paused')], 'paused')).toBe(true);
+    expect(rulesMayFireOnTransition([on('campaign.paused')], 'stopped')).toBe(false);
+    expect(rulesMayFireOnTransition([on('campaign.stopped')], 'stopped')).toBe(true);
+    expect(rulesMayFireOnTransition([on('campaign.completed')], 'completed')).toBe(true);
+    expect(rulesMayFireOnTransition([on('campaign.stopped')], 'stopping')).toBe(false);
+    expect(rulesMayFireOnTransition([on('campaign.paused', false)], 'paused')).toBe(false);
+    expect(rulesMayFireOnTransition([on('call.dispositioned')], 'paused')).toBe(false);
+    for (const none of [null, undefined, {}, 'x', [], [null], [{ enabled: true }], [{ enabled: true, trigger: 'campaign.paused' }]]) {
+      expect(rulesMayFireOnTransition(none, 'paused')).toBe(false);
+    }
+    // Never no where ruleFires says yes.
+    for (const kind of AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS) {
+      const r = on(kind) as AgencyAutomationRule;
+      const event: AutomationEvent = { kind, campaign_name: 'March dues', transition: kind.slice('campaign.'.length) };
+      expect(ruleFires(r, event)).toBe(true);
+      expect(rulesMayFireOnTransition([r], kind.slice('campaign.'.length)), kind).toBe(true);
     }
   });
 
@@ -421,14 +459,31 @@ describe('the variable catalogue\'s facts (MV64–MV67)', () => {
     expect(factAllowedOn('transition', 'call.dispositioned')).toBe(false);
     expect(factAllowedOn('transition', 'campaign.completed')).toBe(true);
     expect(factAllowedOn('campaign_name', 'campaign.paused')).toBe(true);
+    // MV132: the pause's reason on campaign.paused only.
+    expect(factAllowedOn('pause_reason', 'campaign.paused')).toBe(true);
+    for (const t of ['campaign.stopped', 'campaign.completed', 'call.dispositioned', 'call.unanswered']) {
+      expect(factAllowedOn('pause_reason', t), t).toBe(false);
+    }
+  });
+
+  it('renders the pause reason into a campaign.paused run (MV132)', () => {
+    const r = rule({
+      trigger: { kind: 'campaign.paused' },
+      action: { kind: 'run_automation', automation_id: 'auto_9', variables: { why: { source: 'fact', fact: 'pause_reason' }, t: { source: 'fact', fact: 'transition' } } },
+    });
+    expect(renderRuleAction(r, { ...paused, pause_reason: 'abandonment_ceiling' })).toEqual({
+      ok: true, action: { kind: 'run_automation', automationId: 'auto_9', eventName: 'campaign.paused', variables: { why: 'abandonment_ceiling', t: 'paused' } },
+    });
+    expect(renderRuleAction(r, paused)).toEqual({ ok: false, reason: 'variable_unavailable', detail: "variable 'why' has no value for this campaign" });
   });
 
   it('the catalogue: every entry with its triggers, no recording link (MV66)', () => {
     const cat = automationVariableCatalogue();
     expect(cat.map((e) => e.key)).toEqual([
       'contact.*', 'call.disposition', 'call.disposition_label', 'call.notes', 'call.talk_seconds', 'call.callback_at',
-      'call.promise_date', 'call.promise_amount', 'call.ended_at', 'agent.name', 'campaign.name',
+      'call.promise_date', 'call.promise_amount', 'call.ended_at', 'agent.name', 'campaign.name', 'campaign.pause_reason',
     ]);
+    expect(cat.find((e) => e.key === 'campaign.pause_reason')!.triggers).toEqual(['campaign.paused']);
     expect(cat.find((e) => e.key === 'contact.*')!.triggers).toEqual(['call.dispositioned', 'call.unanswered']);
     expect(cat.find((e) => e.key === 'call.notes')!.triggers).toEqual(['call.dispositioned']);
     expect(cat.find((e) => e.key === 'campaign.name')!.triggers).toHaveLength(5);

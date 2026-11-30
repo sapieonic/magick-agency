@@ -76,8 +76,12 @@ const { formatAgencyCampaignResponse } = await import(
   '../../../src/api/responses/agency-campaign.response.js'
 );
 
-const sqlOf = (): string => String(pool.query.mock.calls[0]?.[0] ?? '');
-const paramsOf = (): unknown[] => (pool.query.mock.calls[0]?.[1] ?? []) as unknown[];
+// The status change's own statement: a move to `paused`, `stopped` or `completed` first reads the
+// campaign's rules, which gate its automation hook (docs/integrations.md MV130); with none (the
+// mock answers no rows) the change is the statement it always was.
+const updateCall = () => pool.query.mock.calls.find(([text]) => String(text).includes('UPDATE agency_campaigns'));
+const sqlOf = (): string => String(updateCall()?.[0] ?? '');
+const paramsOf = (): unknown[] => (updateCall()?.[1] ?? []) as unknown[];
 
 beforeEach(() => {
   pool.query.mockReset();

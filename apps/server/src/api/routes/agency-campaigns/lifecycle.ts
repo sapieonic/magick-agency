@@ -250,6 +250,8 @@ export async function registerCampaignLifecycleRoutes(app: FastifyInstance): Pro
     return actor ? { last_transition_by: actor } : {};
   };
 
+  // Into `running` (start, resume) fires no automation: there is no `campaign.running` trigger
+  // (MV22, MV133). Pause's `campaign.paused` rides on `transitionStatus` itself (MV130).
   app.post<{ Params: { id: string } }>('/:id/start', { preHandler: ownedCampaign({ gated: true }) }, (req, reply) =>
     transition(req, reply, ['draft', 'paused'], 'running', actorPatch(req),
       { requireRoster: true }));
@@ -287,5 +289,8 @@ export async function registerCampaignLifecycleRoutes(app: FastifyInstance): Pro
     // delete, or to leave it alone. They get the ordinary
     // `invalid_campaign_transition` 409 naming `draft`, which is readable, whereas a
     // 200 for a campaign that was never dialing is not.
+    //
+    // No campaign trigger here (docs/integrations.md MV133): `campaign.stopped` fires once, when
+    // the leader writes `stopped`; the press cancels the waiting call runs only (MV48).
     transition(req, reply, ['running', 'paused'], 'stopping', actorPatch(req)));
 }

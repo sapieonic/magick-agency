@@ -21,6 +21,7 @@
  */
 
 import type { AllListed } from '../primitives';
+import type { CarrierAccountPauseReason } from './campaign-stats';
 import type { AgencyAutoDispositionOutcome } from './outcome-dispositions';
 
 /** What makes a rule fire (MV22). */
@@ -125,6 +126,11 @@ export interface AgencyAutomationCondition {
  *  - `promise_date`: the promised payment day (PT1), as "20 Nov", else none.
  *  - `promise_amount`: the promised amount, grouped as "1,25,000", no currency symbol (PT5), else none.
  *  - `ended_at`: when the call ended, as "20 Nov, 3:00 PM" in the customer's zone, else none.
+ *
+ * Added for the campaign triggers (MV132, phase 3; additive):
+ *
+ *  - `pause_reason`: why the campaign paused, one of {@link AGENCY_AUTOMATION_PAUSE_REASONS} as the
+ *    campaign row spells it (`agency_campaigns.pause_reason`). On `campaign.paused` only.
  */
 export const AGENCY_AUTOMATION_FACTS = [
   'campaign_name',
@@ -141,11 +147,35 @@ export const AGENCY_AUTOMATION_FACTS = [
   'promise_date',
   'promise_amount',
   'ended_at',
+  'pause_reason',
 ] as const;
 export type AgencyAutomationFact = (typeof AGENCY_AUTOMATION_FACTS)[number];
 
 /** The facts a campaign trigger has. Every other fact is a call's. */
-export const AGENCY_AUTOMATION_CAMPAIGN_FACTS = ['campaign_name', 'transition'] as const satisfies readonly AgencyAutomationFact[];
+export const AGENCY_AUTOMATION_CAMPAIGN_FACTS = ['campaign_name', 'transition', 'pause_reason'] as const satisfies readonly AgencyAutomationFact[];
+
+/**
+ * The facts only a pause carries (MV132): a stop or a completion has no reason, so a
+ * `campaign.stopped` or `campaign.completed` rule naming one is refused at the save rather than
+ * skipped on every transition.
+ */
+export const AGENCY_AUTOMATION_PAUSED_FACTS = ['pause_reason'] as const satisfies readonly AgencyAutomationFact[];
+
+/**
+ * Why a campaign paused, the `pause_reason` fact's values (MV132), a closed list: the campaign row's
+ * own codes (`agency_campaigns.pause_reason`, its CHECK the authority), never respelled.
+ * `supervisor`: a person pressed Pause; `abandonment_ceiling`: the abandonment guardrail paused it;
+ * `carrier_auth`, `carrier_account_unavailable`, `carrier_refusing_calls`: its carrier account
+ * cannot dial (`CARRIER_ACCOUNT_PAUSE_REASONS`). A new automatic pause is added here and there.
+ */
+export const AGENCY_AUTOMATION_PAUSE_REASONS = [
+  'supervisor',
+  'abandonment_ceiling',
+  'carrier_auth',
+  'carrier_account_unavailable',
+  'carrier_refusing_calls',
+] as const;
+export type AgencyAutomationPauseReason = (typeof AGENCY_AUTOMATION_PAUSE_REASONS)[number];
 
 /**
  * The facts only an outcome a person saved carries (MV65): an unanswered call has no notes, no
@@ -175,6 +205,7 @@ export const AGENCY_AUTOMATION_VARIABLE_CATALOGUE = [
   { key: 'call.ended_at', label: 'When the call ended', source: 'fact', fact: 'ended_at', example: '20 Nov, 3:00 PM' },
   { key: 'agent.name', label: 'Agent’s name', source: 'fact', fact: 'agent_name', example: 'Asha Rao' },
   { key: 'campaign.name', label: 'Campaign name', source: 'fact', fact: 'campaign_name', example: 'Diwali dues' },
+  { key: 'campaign.pause_reason', label: 'Why the campaign was paused', source: 'fact', fact: 'pause_reason', example: 'supervisor' },
 ] as const satisfies ReadonlyArray<{
   key: string;
   label: string;
@@ -291,4 +322,13 @@ const _triggerKindsSplit: AllListed<
 > = true;
 const _actionKindsListed: AllListed<AgencyAutomationAction['kind'], typeof AGENCY_AUTOMATION_ACTION_KINDS> = true;
 const _sourcesListed: AllListed<AgencyAutomationVariableSource['source'], typeof AGENCY_AUTOMATION_VARIABLE_SOURCES> = true;
-void [_triggerKindsListed, _triggerKindsSplit, _actionKindsListed, _sourcesListed];
+// The pause reasons are the campaign row's, both ways (MV132).
+const _pauseReasonsListed: AllListed<
+  'supervisor' | 'abandonment_ceiling' | CarrierAccountPauseReason,
+  typeof AGENCY_AUTOMATION_PAUSE_REASONS
+> = true;
+const _pauseReasonsKnown: AllListed<
+  AgencyAutomationPauseReason,
+  readonly ['supervisor', 'abandonment_ceiling', ...CarrierAccountPauseReason[]]
+> = true;
+void [_triggerKindsListed, _triggerKindsSplit, _actionKindsListed, _sourcesListed, _pauseReasonsListed, _pauseReasonsKnown];
