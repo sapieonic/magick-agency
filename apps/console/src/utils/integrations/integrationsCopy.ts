@@ -1,4 +1,11 @@
-import { MAGICKVOICE_KEY_PATTERN, MAGICKVOICE_KEY_SHAPE_MESSAGE, type AgencyIntegrationLink, type MagickVoiceScope } from '../../types/integrations';
+import {
+  INTEGRATION_SIGNING_SECRET_PATTERN,
+  INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE,
+  MAGICKVOICE_KEY_PATTERN,
+  MAGICKVOICE_KEY_SHAPE_MESSAGE,
+  type AgencyIntegrationLink,
+  type MagickVoiceScope,
+} from '../../types/integrations';
 import { dateFormatter, formatDayMonth, upperDayPeriod } from '../format/date';
 
 /**
@@ -56,6 +63,33 @@ export const INTEGRATIONS_COPY = {
     'Integrations are not switched on for this account, so nothing is sent to MagickVoice. '
     + 'You can still disconnect to remove the saved key.',
   chooseAccount: 'Integrations belong to one account. Choose an account first.',
+  // The webhook receiver and its signing secret (MV106–MV110).
+  eventsTitle: 'Delivery updates from MagickVoice',
+  eventsHelp:
+    'MagickVoice can tell this account when a WhatsApp message is delivered or read, and when an automation finishes. '
+    + 'On MagickVoice, add a webhook with the address below, then paste the signing secret it shows you here.',
+  receiverLabel: 'Address to paste into MagickVoice',
+  receiverMissing: 'The address for MagickVoice is not set up on this server yet. Contact support.',
+  copy: 'Copy',
+  copied: 'Copied',
+  copyFailed: 'Could not copy. Select the address and copy it yourself.',
+  secretLabel: 'MagickVoice signing secret',
+  secretHelp: 'Copy the signing secret from the webhook on MagickVoice. It is saved securely and is never shown again.',
+  /** The server's sentence for a secret of the wrong shape (MV108), from the contract. */
+  secretShape: INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE,
+  secretNone: 'No signing secret saved. Updates from MagickVoice are turned away until one is saved.',
+  secretSaved: 'Signing secret saved',
+  secretFingerprint: 'Fingerprint',
+  secretPrevious: 'The secret it replaced is still accepted until',
+  saveSecret: 'Save secret',
+  savingSecret: 'Saving…',
+  replaceSecret: 'Replace secret',
+  replaceSecretHelp: 'Paste the new signing secret. The old one keeps working for 24 hours, so you can change MagickVoice before or after.',
+  removeSecret: 'Remove secret',
+  removeSecretTitle: 'Remove the signing secret?',
+  removeSecretMessage: 'Updates from MagickVoice will be turned away until a new secret is saved. Messages and automations are still sent.',
+  secretSavedToast: 'The signing secret is saved.',
+  secretRemovedToast: 'The signing secret is removed.',
 } as const;
 
 /** A refusal retrying cannot fix: the reader's role, the flag, or no account chosen. */
@@ -82,6 +116,7 @@ export const SCOPE_LABELS: Record<MagickVoiceScope, string> = {
   'messaging.send': 'Send WhatsApp and other messages',
   'messaging.read': 'Read messages and their delivery status',
   'automations.trigger': 'Start automations',
+  'automations.read': 'Read automations and how their runs went',
   'events.read': 'Read events (delivery updates, automation results)',
 };
 
@@ -131,4 +166,9 @@ export function keyLooksRight(raw: string): boolean {
 export function statusLabel(link: AgencyIntegrationLink | null): string {
   if (!link) return INTEGRATIONS_COPY.notConnected;
   return link.status === 'failed' ? INTEGRATIONS_COPY.failed : INTEGRATIONS_COPY.connected;
+}
+
+/** Whether a pasted signing secret has the shape the server takes (MV108), after trimming what copying adds. */
+export function secretLooksRight(value: string): boolean {
+  return INTEGRATION_SIGNING_SECRET_PATTERN.test(value.trim());
 }

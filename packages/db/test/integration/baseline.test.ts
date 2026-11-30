@@ -93,6 +93,8 @@ const EXPECTED_TABLES = [
   'agency_integration_links',
   // the automation rules' run log and outbox (0080, docs/integrations.md §7)
   'agency_action_runs',
+  // the webhook receiver's de-dup of MagickVoice's events (0087, docs/integrations.md MV111)
+  'agency_integration_events',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [

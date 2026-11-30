@@ -12,6 +12,8 @@
  *  - **A rule whose trigger or conditions do not hold writes nothing (MV30).** Conditions are a
  *    filter, and every call of a busy campaign is judged against every rule: a row per miss would be
  *    a row per call per rule, saying nothing.
+ *  - **A `run_automation` run is written `pending` too (MV117, MV75 amended 2026-11-30)**, its
+ *    payload the rendered action with the event's `data` ({@link AutomationRunData}).
  *  - **A firing rule that cannot be rendered is written `skipped`**, with its reason
  *    (`variable_unavailable`: a variable whose source has no value for this call), because the
  *    operator asked for a send and must be able to see why none was made.
@@ -107,8 +109,20 @@ const runKey = (run: { rule_id: string; trigger: string }) => `${run.rule_id}\u0
 /** Rewrites the runs about to be written (the safety checks), noting each verdict, or leaves them. */
 type Screen = (runs: ActionRunInsert[], verdicts: Map<string, Verdict>) => Promise<void>;
 
-/** The line of a `run_automation` run, written skipped at the enqueue (MV75). */
-const AUTOMATIONS_NOT_AVAILABLE_DETAIL = 'Automations are not available yet';
+/**
+ * The `data` a `run_automation` run sends with its event (MV117): a small object about the event,
+ * ids and names only, never a secret, and nothing its variables could not already say. A call's:
+ * the campaign, the call and its contact (Agency's ids), the outcome; a transition's: the campaign,
+ * the status reached and when, and a pause's reason. `trigger` is the run's event name. Stored in
+ * the payload at the enqueue, so every try sends the same bytes (MV32).
+ */
+export type AutomationRunData = Record<string, string | null>;
+
+/** An instant as ISO-8601, or the text as given when it does not parse here (a row's own spelling). */
+function isoOrText(at: Date | string): string {
+  const d = at instanceof Date ? at : new Date(at);
+  return Number.isNaN(d.getTime()) ? String(at) : d.toISOString();
+}
 
 /** Judge every rule against every event, insert a run per firing rule (one statement). */
 async function enqueue(
@@ -117,6 +131,7 @@ async function enqueue(
   subject: Subject,
   client: Queryable | undefined,
   screen?: Screen,
+  automationData: AutomationRunData = {},
 ): Promise<ActionRunEnqueueSummary> {
   const summary: ActionRunEnqueueSummary = { pending: 0, skipped: 0, duplicates: 0 };
   if (!Array.isArray(rules) || rules.length === 0 || events.length === 0) return summary;
@@ -132,23 +147,19 @@ async function enqueue(
         log.warn({ campaignId: subject.campaign_id, ruleId: rule.id }, 'An automation rule with no known action fired; nothing was enqueued');
         continue;
       }
-      // MV75 (amended): starting a MagickVoice automation is phase 3's. A run of one is written
-      // `skipped` here, never `pending`, so the worker never holds one.
-      if (actionKind === 'run_automation') {
-        verdicts.set(runKey({ rule_id: rule.id, trigger: event.kind }), { kind: 'skip', reason: 'automations_not_available' });
-        runs.push({
-          ...subject, rule, trigger: event.kind, call_type: 'call' in event ? event.call.call_type : 'campaign',
-          action_kind: actionKind, payload: {}, status: 'skipped', reason: 'automations_not_available', detail: AUTOMATIONS_NOT_AVAILABLE_DETAIL,
-        });
-        continue;
-      }
+      // MV75 amended (2026-11-30, MV117): a `run_automation` run is written `pending` like a message,
+      // judged by the same safety checks (a campaign trigger's meets the pace only, MV49), its
+      // payload the rendered action and the event's `data`.
+      const payload = !rendered.ok ? {}
+        : rendered.action.kind === 'run_automation' ? { ...rendered.action, data: { ...automationData, trigger: event.kind } }
+        : rendered.action;
       runs.push({
         ...subject,
         rule,
         trigger: event.kind,
         call_type: 'call' in event ? event.call.call_type : 'campaign',
         action_kind: actionKind,
-        payload: rendered.ok ? rendered.action : {},
+        payload,
         status: rendered.ok ? 'pending' : 'skipped',
         reason: rendered.ok ? null : rendered.reason,
         detail: rendered.ok ? null : rendered.detail,
@@ -218,7 +229,10 @@ export async function enqueueRunsForAttempt(
     campaign_id: facts.campaign_id,
     attempt_id: facts.attempt_id,
     transition_at: null,
-  }, opts.client, (runs, verdicts) => screenAttemptRuns(runs, verdicts, facts, opts.client));
+  }, opts.client, (runs, verdicts) => screenAttemptRuns(runs, verdicts, facts, opts.client), {
+    campaign_id: facts.campaign_id, campaign_name: facts.campaign_name, attempt_id: facts.attempt_id, contact_id: facts.contact_id,
+    outcome: facts.outcome, disposition_code: facts.disposition_code ?? facts.auto_disposition_code,
+  });
 }
 
 /**
@@ -327,5 +341,10 @@ export async function enqueueRunsForTransition(
     campaign_id: facts.campaign_id,
     attempt_id: null,
     transition_at: input.transitionAt,
-  }, opts.client);
+  }, opts.client, undefined, {
+    campaign_id: facts.campaign_id, campaign_name: facts.campaign_name, transition: input.status,
+    transition_at: isoOrText(input.transitionAt),
+    // A pause's reason, as the `pause_reason` fact carries it (MV117 amended, MV132).
+    ...(input.status === 'paused' ? { pause_reason: input.pauseReason ?? null } : {}),
+  });
 }

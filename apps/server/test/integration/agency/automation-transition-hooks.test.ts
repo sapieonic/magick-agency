@@ -7,8 +7,8 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@magick-agency/observability')>()),
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
-// The render, watched: a campaign trigger's `run_automation` run is written `skipped` at the
-// enqueue for now (MV75), its payload `{}`, so the action the hook rendered is read here.
+// The render, watched: the action the hook rendered for a campaign trigger's `run_automation` run,
+// read here beside the payload the run stores (MV117).
 const { rendered } = vi.hoisted(() => ({ rendered: [] as Array<{ event: unknown; result: unknown }> }));
 vi.mock('@magick-agency/domain/automation-rules', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@magick-agency/domain/automation-rules')>();
@@ -38,11 +38,10 @@ type CampaignTrigger = import('@magick-agency/contracts/agency').AgencyAutomatio
  * `completed` enqueues the campaign's rules on that trigger in its own transaction, keyed on the
  * row's instant, carrying the pause's reason.
  *
- * MV75 still holds while this is written: a `run_automation` run is written `skipped`
- * (`automations_not_available`, payload `{}`) at the enqueue, and a campaign trigger can only start
- * an automation (MV26). So the runs here are asserted as the hook writes them now (the row, its
- * subject, its rule, its status) and the action it rendered is read off the render. Once
- * `run_automation` goes live, `status` reads `pending` and `payload` the rendered action.
+ * `run_automation` is live (MV117, MV75 superseded), and a campaign trigger can only start an
+ * automation (MV26): each run here is written `pending`, its payload the rendered action with the
+ * event's `data` (the campaign, the status reached and when, a pause's reason), and the action it
+ * rendered is also read off the render.
  *
  * Mutation-checked (each removed, its case red, restored): the hook in `moveStatus` (every case
  * that expects a run), the pause reason passed to the enqueue, the instant read from the row (pause
@@ -104,17 +103,33 @@ async function row(id: string) {
 /** The instant a run is keyed on is the row's, to the millisecond (MV31). */
 const ms = (d: Date | null) => (d ? Math.trunc(d.getTime()) : null);
 
-/** The actions the hook rendered for `kind`, as the enqueue would store them once MV75 lifts. */
+/** The actions the hook rendered for `kind`, as the enqueue stores them in the payload. */
 function renderedFor(kind: string) {
   return rendered.filter((r) => (r.event as { kind: string }).kind === kind).map((r) => r.result);
 }
 
-/** A run as the hook writes it while MV75 holds. */
-const skippedRun = (trigger: string, ruleId: string) => expect.objectContaining({
-  rule_id: ruleId, trigger, call_type: 'campaign', action_kind: 'run_automation', attempt_id: null,
-  status: 'skipped', reason: 'automations_not_available', payload: {},
-  rule: expect.objectContaining({ id: ruleId, trigger: { kind: trigger } }),
-});
+const TRANSITION_OF: Record<string, string> = { 'campaign.paused': 'paused', 'campaign.stopped': 'stopped', 'campaign.completed': 'completed' };
+
+/**
+ * A run as the hook writes it with `run_automation` live (MV117): `pending`, its payload the
+ * rendered action (the rule's variables) and the event's `data`, with the pause's reason on a pause.
+ */
+const pendingRun = (trigger: string, ruleId: string, c: { id: string; name: string }, pauseReason?: string) => {
+  const transition = TRANSITION_OF[trigger]!;
+  return expect.objectContaining({
+    rule_id: ruleId, trigger, call_type: 'campaign', action_kind: 'run_automation', attempt_id: null,
+    status: 'pending', reason: null,
+    payload: {
+      kind: 'run_automation', automationId: 'auto_1', eventName: trigger,
+      variables: { name: c.name, status: transition, ...(pauseReason ? { why: pauseReason } : {}) },
+      data: {
+        campaign_id: c.id, campaign_name: c.name, transition, transition_at: expect.any(String), trigger,
+        ...(trigger === 'campaign.paused' ? { pause_reason: pauseReason ?? null } : {}),
+      },
+    },
+    rule: expect.objectContaining({ id: ruleId, trigger: { kind: trigger } }),
+  });
+};
 
 describe('campaign.paused (MV130, MV132)', () => {
   it('a supervisor\'s Pause: one run in the transition\'s transaction, keyed on paused_at, its reason rendered', async () => {
@@ -122,7 +137,7 @@ describe('campaign.paused (MV130, MV132)', () => {
     expect(await agencyCampaignRepository.transitionStatus(c.id, ['running'], 'paused')).toMatchObject({ status: 'paused' });
     const after = await row(c.id);
     const written = await runs();
-    expect(written).toEqual([skippedRun('campaign.paused', 'on_paused')]);
+    expect(written).toEqual([pendingRun('campaign.paused', 'on_paused', c, 'supervisor')]);
     expect(ms(written[0]!.transition_at)).toBe(ms(after.paused_at));
     expect(renderedFor('campaign.paused')).toEqual([{
       ok: true,
@@ -134,7 +149,7 @@ describe('campaign.paused (MV130, MV132)', () => {
     const c = await campaign();
     expect(await agencyCampaignRepository.pauseForAbandonment(c.id, 7.5)).toMatchObject({ status: 'paused', pause_reason: 'abandonment_ceiling' });
     const written = await runs();
-    expect(written).toEqual([skippedRun('campaign.paused', 'on_paused')]);
+    expect(written).toEqual([pendingRun('campaign.paused', 'on_paused', c, 'abandonment_ceiling')]);
     expect(ms(written[0]!.transition_at)).toBe(ms((await row(c.id)).paused_at));
     expect(renderedFor('campaign.paused')).toEqual([expect.objectContaining({ action: expect.objectContaining({ variables: expect.objectContaining({ why: 'abandonment_ceiling' }) }) })]);
   });
@@ -142,7 +157,7 @@ describe('campaign.paused (MV130, MV132)', () => {
   it.each(['carrier_auth', 'carrier_account_unavailable', 'carrier_refusing_calls'] as const)('the carrier account\'s pause (%s): its reason the row\'s', async (reason) => {
     const c = await campaign();
     expect(await agencyCampaignRepository.pauseForCarrierAccount(c.id, reason)).toMatchObject({ status: 'paused', pause_reason: reason });
-    expect(await runs()).toEqual([skippedRun('campaign.paused', 'on_paused')]);
+    expect(await runs()).toEqual([pendingRun('campaign.paused', 'on_paused', c, reason)]);
     expect(renderedFor('campaign.paused')).toEqual([expect.objectContaining({ action: expect.objectContaining({ variables: expect.objectContaining({ why: reason }) }) })]);
   });
 
@@ -172,7 +187,7 @@ describe('campaign.paused (MV130, MV132)', () => {
     const c = await campaign();
     const text = '2026-11-30 10:00:00.123456+00';
     expect(await enqueueRunsForTransition({ campaignId: c.id, status: 'completed', transitionAt: text }))
-      .toEqual({ pending: 0, skipped: 1, duplicates: 0 });
+      .toEqual({ pending: 1, skipped: 0, duplicates: 0 });
     expect(await enqueueRunsForTransition({ campaignId: c.id, status: 'completed', transitionAt: new Date('2026-11-30T10:00:00.123Z') }))
       .toEqual({ pending: 0, skipped: 0, duplicates: 1 });
     expect(await runs()).toHaveLength(1);
@@ -187,7 +202,7 @@ describe('campaign.paused (MV130, MV132)', () => {
     await agencyCampaignRepository.pauseForAbandonment(c.id, 8);
     const second = (await row(c.id)).paused_at;
     const written = await runs();
-    expect(written).toEqual([skippedRun('campaign.paused', 'on_paused'), skippedRun('campaign.paused', 'on_paused')]);
+    expect(written).toEqual([pendingRun('campaign.paused', 'on_paused', c, 'supervisor'), pendingRun('campaign.paused', 'on_paused', c, 'abandonment_ceiling')]);
     expect(written.map((r) => ms(r.transition_at))).toEqual([ms(first), ms(second)]);
     expect(ms(first)).not.toBe(ms(second));
     // The resume fired nothing.
@@ -203,7 +218,7 @@ describe('campaign.stopped and campaign.completed (MV130, MV133)', () => {
     expect(await runs()).toEqual([]);
     expect(await agencyCampaignRepository.transitionStatus(c.id, ['stopping'], 'stopped')).toMatchObject({ status: 'stopped' });
     const written = await runs();
-    expect(written).toEqual([skippedRun('campaign.stopped', 'on_stopped')]);
+    expect(written).toEqual([pendingRun('campaign.stopped', 'on_stopped', c)]);
     expect(ms(written[0]!.transition_at)).toBe(ms((await row(c.id)).ended_at));
     expect(renderedFor('campaign.stopped')).toEqual([{
       ok: true,
@@ -220,7 +235,7 @@ describe('campaign.stopped and campaign.completed (MV130, MV133)', () => {
     expect(await runs()).toEqual([]);
     expect(await agencyCampaignRepository.transitionStatus(c.id, ['running'], 'completed')).toMatchObject({ status: 'completed' });
     const written = await runs();
-    expect(written).toEqual([skippedRun('campaign.completed', 'on_completed')]);
+    expect(written).toEqual([pendingRun('campaign.completed', 'on_completed', c)]);
     expect(ms(written[0]!.transition_at)).toBe(ms((await row(c.id)).ended_at));
     expect(await agencyCampaignRepository.transitionStatus(c.id, ['running'], 'completed')).toBeNull();
     expect(await runs()).toHaveLength(1);
@@ -231,10 +246,8 @@ describe('campaign.stopped and campaign.completed (MV130, MV133)', () => {
     await agencyCampaignRepository.transitionStatus(c.id, ['running'], 'stopping');
     await agencyCampaignRepository.transitionStatus(c.id, ['stopping'], 'stopped');
     const [own] = await runs();
-    // As it will be written once `run_automation` is live (MV75 lifted): waiting to be sent.
-    await q(`UPDATE agency_action_runs SET status = 'pending', reason = NULL, detail = NULL, finished_at = NULL,
-                    payload = '{"kind":"run_automation","automationId":"auto_1","eventName":"campaign.stopped","variables":{}}'::jsonb,
-                    next_attempt_at = now() - interval '1 second' WHERE id = $1`, [own!.id]);
+    // Written `pending` with `run_automation` live (MV117): waiting to be sent.
+    expect(own).toEqual(pendingRun('campaign.stopped', 'on_stopped', c));
     expect(await cancelWaitingRunsForCampaign(getTestPool(), c.id)).toBe(0);
     expect((await actionRunRepository.findById(own!.id))!.status).toBe('pending');
     const [claimed] = await actionRunRepository.claimDue(25, 120_000);
@@ -246,7 +259,7 @@ describe('campaign.stopped and campaign.completed (MV130, MV133)', () => {
     const c = await campaign();
     await agencyCampaignRepository.transitionStatus(c.id, ['running'], 'paused');
     const [paused] = await runs();
-    await q(`UPDATE agency_action_runs SET status = 'pending', reason = NULL, detail = NULL, finished_at = NULL WHERE id = $1`, [paused!.id]);
+    expect(paused!.status).toBe('pending');
     await agencyCampaignRepository.transitionStatus(c.id, ['paused'], 'stopping');
     await agencyCampaignRepository.transitionStatus(c.id, ['stopping'], 'stopped');
     expect((await actionRunRepository.findById(paused!.id))!.status).toBe('pending');
@@ -294,7 +307,7 @@ describe('the gate, the flag and the savepoint (MV130, MV47)', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(await runs()).toEqual([skippedRun('campaign.completed', 'on_completed')]);
+    expect(await runs()).toEqual([pendingRun('campaign.completed', 'on_completed', c)]);
   });
 
   it('the read of the rules before the change failing enqueues anyway (fail open): the change and its run', async () => {
@@ -310,7 +323,7 @@ describe('the gate, the flag and the savepoint (MV130, MV47)', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(await runs()).toEqual([skippedRun('campaign.paused', 'on_paused')]);
+    expect(await runs()).toEqual([pendingRun('campaign.paused', 'on_paused', c, 'supervisor')]);
   });
 
   it('an enqueue that throws is rolled back to its savepoint: the transition commits, no run', async () => {

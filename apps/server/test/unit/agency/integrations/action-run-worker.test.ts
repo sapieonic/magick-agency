@@ -213,6 +213,7 @@ type Send = (key: string, req: unknown) => Promise<{ externalId: string; status?
 function port(send: Send = async () => ({ externalId: 'x' })) {
   return {
     me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), getMessage: vi.fn(),
+    listAutomations: vi.fn(), getAutomation: vi.fn(), runAutomation: vi.fn(), getAutomationRun: vi.fn(), listEvents: vi.fn(),
     sendMessage: vi.fn(async (key: string, req: unknown) => {
       const a = await send(key, req);
       return { data: message(a.externalId, a.status, a.failure ?? null), requestId: 'req_send_1', replayed: false };
@@ -419,13 +420,87 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(classifySendError(err(402, 'insufficient_credits'))).toMatchObject({ retryable: true, class: 'insufficient_credits' });
   });
 
-  it('a stored run_automation run (the enqueue writes none pending, MV75) is never sent: rule_invalid', async () => {
-    const auto = claimed({ action_kind: 'run_automation', payload: { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: {} } });
-    const r = repo([auto]);
-    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
-    expect(await w.tick()).toMatchObject({ failed: 1, sent: 0 });
-    expect(r.markFailed).toHaveBeenCalledWith(auto.id, 1, 'rule_invalid', expect.any(String));
-    expect(transport.sendMessage).not.toHaveBeenCalled();
+  describe('a run_automation run (MV117, MV118)', () => {
+    const DATA = { campaign_id: 'c1', campaign_name: 'Collections', attempt_id: 'att1', trigger: 'call.dispositioned' };
+    const autoRun = (over: Partial<ClaimedActionRun> = {}) => claimed({
+      action_kind: 'run_automation',
+      payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { name: 'Ravi' }, data: DATA },
+      ...over,
+    });
+    const started = (status = 'queued', error: { code: string; message: string } | null = null) => ({
+      data: { id: 'mvrun_1', automation_id: 'auto_1', status, error, created_at: '2026-11-30T10:00:00.000Z', finished_at: null },
+      requestId: 'req_run_1', replayed: false,
+    });
+
+    it('starts it under the run\'s key with the stored event name, variables and data; sent, MagickVoice\'s run id kept, not followed', async () => {
+      const run = autoRun();
+      const r = repo([run]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      transport.runAutomation.mockResolvedValue(started());
+      expect(await w.tick()).toMatchObject({ sent: 1, failed: 0 });
+      expect(transport.runAutomation).toHaveBeenCalledWith('mv_key', {
+        idempotencyKey: `run_${run.id}`, automationId: 'auto_1', eventName: 'call.dispositioned', variables: { name: 'Ravi' }, data: DATA,
+      });
+      expect(transport.sendMessage).not.toHaveBeenCalled();
+      expect(r.renewLease).toHaveBeenCalledWith(run.id, 1, 'link_1:1');
+      expect(r.markSent).toHaveBeenCalledWith(run.id, 1, 'mvrun_1', { requestId: 'req_run_1', status: 'sent', nextCheckAt: null, deliveredAt: null, readAt: null });
+      expect(metrics.sent).toContain('run_automation');
+    });
+
+    it('a run answered already finished is written as its event would write it', async () => {
+      for (const [status, expectWrite] of [['succeeded', 'markSent'], ['failed', 'markFailed'], ['cancelled', 'markCancelled']] as const) {
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        transport.runAutomation.mockResolvedValue(started(status, status === 'failed' ? { code: 'step_failed', message: 'x' } : null));
+        await w.tick();
+        expect(r[expectWrite], status).toHaveBeenCalled();
+        if (status === 'succeeded') expect((r.markSent.mock.calls[0] as unknown[])[3]).toMatchObject({ status: 'delivered', nextCheckAt: null });
+        if (status === 'failed') {
+          expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'automation_failed', 'The MagickVoice automation failed (step_failed)',
+            expect.objectContaining({ externalId: 'mvrun_1' }));
+        }
+        if (status === 'cancelled') expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automation_cancelled', expect.any(String), expect.anything());
+      }
+    });
+
+    it('its failures are a send\'s: a 5xx tried again under the same key, a 422 final, a 404 final', async () => {
+      const cases: Array<[InstanceType<typeof IntegrationTransportError>, 'retried' | 'failed', string]> = [
+        [err(503, 'service_unavailable'), 'retried', 'service_unavailable'],
+        [err(422, 'validation_failed'), 'failed', 'validation_failed'],
+        [err(404, 'not_found'), 'failed', 'not_found'],
+      ];
+      for (const [e, outcome, reason] of cases) {
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        transport.runAutomation.mockRejectedValue(e);
+        expect(await w.tick(), reason).toMatchObject({ [outcome]: 1 });
+        const write = outcome === 'retried' ? r.scheduleRetry : r.markFailed;
+        expect((write.mock.calls[0] as unknown[])[outcome === 'retried' ? 3 : 2], reason).toBe(reason);
+      }
+    });
+
+    it('MV81 holds: a start whose last try was unclear is never made again under a replaced key', async () => {
+      const r = repo([autoRun({ tries: 2, send_unclear: true, key_ref: 'link_1:1' })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind: 'key', apiKey: 'new_key', keyRef: 'link_1:2' } });
+      expect(await w.tick()).toMatchObject({ failed: 1 });
+      expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 2, 'key_rotated_after_unclear_send', expect.any(String));
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+    });
+
+    it('a stored payload that is not a whole automation start is never started: rule_invalid', async () => {
+      for (const payload of [
+        { kind: 'run_automation', automationId: '', eventName: 'call.dispositioned', variables: {} },
+        { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: { x: ' ' } },
+        { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: {}, data: [1] },
+        { kind: 'whatsapp_template' },
+      ]) {
+        const r = repo([autoRun({ payload })]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        expect(await w.tick(), JSON.stringify(payload)).toMatchObject({ failed: 1 });
+        expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'rule_invalid', expect.any(String));
+        expect(transport.runAutomation).not.toHaveBeenCalled();
+      }
+    });
   });
 
   it('a stored payload that is not a whole WhatsApp message, or holds a blank value, is never sent (MV27)', async () => {

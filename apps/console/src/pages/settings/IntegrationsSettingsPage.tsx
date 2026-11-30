@@ -18,7 +18,9 @@ import {
   connectIntegration,
   disconnectIntegration,
   getIntegrationLink,
+  removeSigningSecret,
   rotateIntegrationKey,
+  saveSigningSecret,
   verifyIntegration,
   type IntegrationWriteResult,
 } from '../../api/integrations';
@@ -32,6 +34,7 @@ import {
   formatCheckedAt,
   keyLooksRight,
   scopeLabel,
+  secretLooksRight,
   statusLabel,
 } from '../../utils/integrations/integrationsCopy';
 import styles from './IntegrationsSettingsPage.module.css';
@@ -49,7 +52,137 @@ import styles from './IntegrationsSettingsPage.module.css';
  * never shown again: the page knows its prefix only.
  */
 
-type Busy = null | 'connect' | 'verify' | 'rotate' | 'disconnect';
+type Busy = null | 'connect' | 'verify' | 'rotate' | 'disconnect' | 'secret' | 'removeSecret';
+
+/**
+ * The link's webhook receiver (MV106–MV110): the address to paste into MagickVoice, with Copy, and
+ * the signing secret MagickVoice signs its events with (a password field; once saved, only its
+ * fingerprint is shown), with Replace secret and Remove secret (asked first). Saving needs the flag,
+ * as a connect does; removing never does (MV19, MV109).
+ */
+function WebhookSection({ link, automationsOn, busy, onSave, onRemove }: {
+  link: AgencyIntegrationLink;
+  automationsOn: boolean;
+  busy: Busy;
+  onSave: (secret: string) => Promise<string | null>;
+  onRemove: () => void;
+}) {
+  const secretId = useId();
+  const [replacing, setReplacing] = useState(false);
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
+  const { receiver_url: url, secret, previous_secret_until: previousUntil } = link.webhook;
+  const showForm = automationsOn && (secret === null || replacing);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!secretLooksRight(value)) {
+      setError(COPY.secretShape);
+      return;
+    }
+    setError(null);
+    const refused = await onSave(value.trim());
+    if (refused) {
+      setError(refused);
+      return;
+    }
+    setValue('');
+    setReplacing(false);
+  };
+
+  const copy = async () => {
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied('yes');
+    } catch {
+      setCopied('failed');
+    }
+  };
+
+  const helpId = `${secretId}-help`;
+  const errorId = `${secretId}-error`;
+  return (
+    <section className={styles.events} aria-labelledby={`${secretId}-title`} data-testid="integration-events">
+      <h3 className={styles.subTitle} id={`${secretId}-title`}>{COPY.eventsTitle}</h3>
+      <p className={styles.help}>{COPY.eventsHelp}</p>
+      <dl className={styles.facts}>
+        <div>
+          <dt>{COPY.receiverLabel}</dt>
+          <dd>
+            {url ? (
+              <span className={styles.receiver}>
+                <code data-testid="integration-receiver-url">{url}</code>
+                <button type="button" className="btn-secondary" onClick={() => void copy()} data-testid="integration-copy-receiver">
+                  {copied === 'yes' ? COPY.copied : COPY.copy}
+                </button>
+              </span>
+            ) : (
+              <span data-testid="integration-receiver-missing">{COPY.receiverMissing}</span>
+            )}
+            {copied === 'failed' && <p className={styles.error} role="alert">{COPY.copyFailed}</p>}
+          </dd>
+        </div>
+        <div>
+          <dt>{COPY.secretLabel}</dt>
+          <dd data-testid="integration-secret-state">
+            {secret
+              ? <>{COPY.secretSaved} ({COPY.secretFingerprint} <code>{secret.fingerprint}</code>, {formatCheckedAt(secret.set_at)})</>
+              : COPY.secretNone}
+            {previousUntil && <p className={styles.help} data-testid="integration-secret-previous">{COPY.secretPrevious} {formatCheckedAt(previousUntil)}.</p>}
+          </dd>
+        </div>
+      </dl>
+      {showForm ? (
+        <form className={styles.form} onSubmit={(e) => void submit(e)} noValidate>
+          {replacing && <p className={styles.help}>{COPY.replaceSecretHelp}</p>}
+          <div className={styles.field}>
+            <label htmlFor={secretId} className={styles.label}>{COPY.secretLabel}</label>
+            <input
+              id={secretId}
+              type="password"
+              className={`${styles.input} ph-no-capture ph-sensitive`}
+              autoComplete="off"
+              spellCheck={false}
+              value={value}
+              disabled={busy !== null}
+              onChange={(e) => { setValue(e.target.value); setError(null); }}
+              aria-describedby={error ? `${helpId} ${errorId}` : helpId}
+              aria-invalid={error ? true : undefined}
+              data-testid="integration-secret-input"
+            />
+            <p id={helpId} className={styles.help}>{COPY.secretHelp}</p>
+            {error && <p id={errorId} className={styles.error} role="alert"><ErrorText message={error} /></p>}
+          </div>
+          <div className={styles.actions}>
+            <button type="submit" className="btn-primary" disabled={busy !== null || value.trim() === ''} data-testid="integration-save-secret">
+              {busy === 'secret' ? COPY.savingSecret : COPY.saveSecret}
+            </button>
+            {replacing && (
+              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => { setReplacing(false); setValue(''); setError(null); }}>
+                {COPY.cancel}
+              </button>
+            )}
+          </div>
+        </form>
+      ) : (
+        secret && (
+          <div className={styles.actions}>
+            {automationsOn && (
+              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setReplacing(true)} data-testid="integration-replace-secret">
+                {COPY.replaceSecret}
+              </button>
+            )}
+            <button type="button" className="btn-danger" disabled={busy !== null} onClick={onRemove} data-testid="integration-remove-secret">
+              {COPY.removeSecret}
+            </button>
+          </div>
+        )
+      )}
+    </section>
+  );
+}
 
 function KeyField({ id, value, onChange, disabled, error }: {
   id: string;
@@ -107,6 +240,7 @@ export default function IntegrationsSettingsPage() {
   const [newKeyError, setNewKeyError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingSecret, setConfirmingSecret] = useState(false);
 
   const load = useCallback(async () => {
     if (!tenantId || !accountId || !canManage) return;
@@ -188,6 +322,24 @@ export default function IntegrationsSettingsPage() {
     setLink(null);
     setReplacing(false);
     showToast(COPY.disconnectedToast, 'success');
+  };
+
+  /** Save the signing secret; the refusal's words, or null when saved. */
+  const onSaveSecret = async (secret: string): Promise<string | null> => {
+    let refused: string | null = null;
+    const result = await run('secret', () => saveSigningSecret(secret, ...scope), (m) => { refused = m; });
+    if (!result) return refused ?? COPY.loadFailed;
+    setLink(result.link);
+    showToast(COPY.secretSavedToast, 'success');
+    return null;
+  };
+
+  const onRemoveSecret = async () => {
+    const result = await run('removeSecret', () => removeSigningSecret(...scope), setActionError);
+    setConfirmingSecret(false);
+    if (!result) return;
+    setLink(result.link);
+    showToast(COPY.secretRemovedToast, 'success');
   };
 
   // Not this reader's to manage, or a read refused for good: the reason, and nothing else.
@@ -311,6 +463,14 @@ export default function IntegrationsSettingsPage() {
               )}
             </dl>
 
+            <WebhookSection
+              link={link}
+              automationsOn={automationsOn}
+              busy={busy}
+              onSave={onSaveSecret}
+              onRemove={() => setConfirmingSecret(true)}
+            />
+
             {actionError && <p className={styles.error} role="alert" data-testid="integration-action-error"><ErrorText message={actionError} /></p>}
 
             {replacing && automationsOn ? (
@@ -355,6 +515,16 @@ export default function IntegrationsSettingsPage() {
         disabled={busy !== null}
         onConfirm={() => void onDisconnect()}
         onCancel={() => setConfirming(false)}
+      />
+      <ConfirmDialog
+        open={confirmingSecret}
+        title={COPY.removeSecretTitle}
+        message={COPY.removeSecretMessage}
+        confirmLabel={COPY.removeSecret}
+        danger
+        disabled={busy !== null}
+        onConfirm={() => void onRemoveSecret()}
+        onCancel={() => setConfirmingSecret(false)}
       />
     </div>
   );

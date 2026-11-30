@@ -19,6 +19,8 @@ import {
  *   POST   /proxy/agency/integrations/magickvoice/verify   → AgencyIntegrationLinkResponse
  *   POST   /proxy/agency/integrations/magickvoice/rotate   { api_key } → AgencyIntegrationLinkResponse
  *   DELETE /proxy/agency/integrations/magickvoice          → 204
+ *   PUT    /proxy/agency/integrations/magickvoice/signing-secret  { signing_secret } → AgencyIntegrationLinkResponse
+ *   DELETE /proxy/agency/integrations/magickvoice/signing-secret  → AgencyIntegrationLinkResponse
  *
  * The rule editor's reads of the linked account (MV77–MV80), made by the server with the account's
  * key (the browser never calls MagickVoice):
@@ -59,7 +61,7 @@ function parseRefusal(err: unknown): IntegrationRefusal {
   return { code: code as AgencyIntegrationErrorCode, status, message: typeof message === 'string' && message.trim() ? message : FALLBACK };
 }
 
-async function write(path: string, method: 'POST' | 'DELETE', body: unknown, tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {
+async function write(path: string, method: 'POST' | 'PUT' | 'DELETE', body: unknown, tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {
   try {
     const res = await apiFetch<AgencyIntegrationLinkResponse | undefined>(
       path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, tenantId, accountId,
@@ -92,6 +94,16 @@ export function rotateIntegrationKey(apiKey: string, tenantId?: string, accountI
 /** Disconnect: the key is erased here (not revoked on MagickVoice). */
 export function disconnectIntegration(tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {
   return write(LINK, 'DELETE', undefined, tenantId, accountId);
+}
+
+/** Save or replace the signing secret MagickVoice signs this link's events with (MV108). It is never sent back. */
+export function saveSigningSecret(secret: string, tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {
+  return write(`${LINK}/signing-secret`, 'PUT', { signing_secret: secret }, tenantId, accountId);
+}
+
+/** Remove the signing secret (MV109): MagickVoice's events are then turned away. */
+export function removeSigningSecret(tenantId?: string, accountId?: string): Promise<IntegrationWriteResult> {
+  return write(`${LINK}/signing-secret`, 'DELETE', undefined, tenantId, accountId);
 }
 
 /** The linked account's WhatsApp Business numbers a rule can send from (MV78). Throws on a refusal. */

@@ -157,6 +157,18 @@ the dialer's flag (not `agency_automations_enabled`, MV57), its one path id chec
 (`accountCampaignOrRefuse`: the uniform 404; no wrapper id guard), served from SQL by
 `ActionRunLogRepository` (no `callCore`), its query validated with its own 400. It adds one index
 (`0081`); no config key, bootstrap or seam.
+Phase 3 (docs/integrations.md §10, MV105–MV119) adds to the link's plugin `PUT` and `DELETE
+/proxy/agency/integrations/magickvoice/signing-secret` (the link's permission and account scope;
+`PUT` behind the flag, `DELETE` not, MV19), and a second session-less agency surface,
+`api/routes/webhooks/integration-events.ts`: MagickVoice's signed events at
+`POST /api/v1/webhooks/<provider>/:linkId`, registered by `agencyWebhooksPlugin` (`api/agency.plugin.ts`,
+beside the report renderer's callback) under the carrier webhooks' prefix, so the limiter's
+`webhook` bucket. Its own encapsulated JSON parser keeps the raw bytes (the signature is over
+them), as the report callback's does; the route table lists it as a server-only surface
+(`test/unit/api/agency-route-table.test.ts`), and the voice route table leaves it out. It adds the
+agency block's `agency.magickvoice.webhookBaseUrl` key (`AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL`, MV106)
+under the block's one top-level key, `0086` and `0087`, and a retention-purge step (MV114); no
+bootstrap or seam.
 
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on

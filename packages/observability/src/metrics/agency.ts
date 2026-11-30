@@ -1433,6 +1433,44 @@ export function trackIntegrationCheck(kind: IntegrationCheckKind, outcome: Integ
   agencyIntegrationChecksTotal.inc({ kind, outcome });
 }
 
+// ─── MagickVoice's signed events (docs/integrations.md MV106–MV116) ──────────
+
+/** A signing-secret write (MV108–MV110): the first save, a replace (the old one kept in its grace), a removal. */
+export type IntegrationSigningSecretWrite = 'set' | 'replace' | 'clear';
+
+export const agencyIntegrationSigningSecretWritesTotal = counter<'kind'>(meter, 'agency_integration_signing_secret_writes_total', {
+  description: 'MagickVoice signing-secret writes on Settings › Integrations, by kind (set, replace, clear)',
+});
+
+export function trackIntegrationSigningSecretWrite(kind: IntegrationSigningSecretWrite): void {
+  agencyIntegrationSigningSecretWritesTotal.inc({ kind });
+}
+
+/** An event's type: MagickVoice's five, `other` (a type or version this build does not know), `none` (refused before it was read). */
+export type IntegrationEventTypeLabel =
+  | 'message.sent' | 'message.delivered' | 'message.read' | 'message.failed' | 'automation_run.finished' | 'other' | 'none';
+/**
+ * What the receiver did with one delivery: `applied` (a run moved), `unchanged` (the run stands:
+ * behind it or final), `duplicate` (an event id seen before), `unknown_run` (no run of this link's
+ * account by that key), `ignored` (an `other` event), `not_ready` (the run not yet recorded sent:
+ * 503, delivered again); refusals: `not_found` (no live link), `no_secret`, `store_unavailable`
+ * (the secret will not open here), `missing_headers`, `malformed`, `expired`, `mismatch`,
+ * `invalid_payload` (the signature error's reasons), `account_mismatch`, `error` (the apply threw).
+ */
+export type IntegrationEventResultLabel =
+  | 'applied' | 'unchanged' | 'duplicate' | 'unknown_run' | 'ignored' | 'not_ready'
+  | 'not_found' | 'no_secret' | 'store_unavailable'
+  | 'missing_headers' | 'malformed' | 'expired' | 'mismatch' | 'invalid_payload'
+  | 'account_mismatch' | 'error';
+
+export const agencyIntegrationEventsTotal = counter<'type' | 'result'>(meter, 'agency_integration_events_total', {
+  description: 'MagickVoice webhook deliveries to a link\'s receiver, by event type (five, other, none) and result (applied, unchanged, duplicate, unknown_run, ignored, not_ready, or the refusal)',
+});
+
+export function trackIntegrationEvent(type: IntegrationEventTypeLabel, result: IntegrationEventResultLabel): void {
+  agencyIntegrationEventsTotal.inc({ type, result });
+}
+
 // ─── Automation rules' outbox (docs/integrations.md §8, MV36–MV41) ───────────
 //
 // The run log the automation worker sends (`agency_action_runs`, 0080), counted by the primary

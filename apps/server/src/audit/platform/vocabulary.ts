@@ -254,6 +254,9 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_integration.disconnected', label: 'MagickVoice disconnected', group: 'Settings', product: 'agency' },
   { value: 'agency_integration.connect_refused', label: 'MagickVoice connect refused', group: 'Settings', product: 'agency' },
   { value: 'agency_integration.key_replace_refused', label: 'MagickVoice key replace refused', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.signing_secret_set', label: 'MagickVoice signing secret saved', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.signing_secret_replaced', label: 'MagickVoice signing secret replaced', group: 'Settings', product: 'agency' },
+  { value: 'agency_integration.signing_secret_removed', label: 'MagickVoice signing secret removed', group: 'Settings', product: 'agency' },
 
   // Team, and the PLATFORM product — see {@link AuditProduct}. The labels say
   // "invitation" rather than "invite" because the noun is what the reader is

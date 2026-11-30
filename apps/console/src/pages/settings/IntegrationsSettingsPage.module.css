@@ -155,3 +155,29 @@
     gap: 2px;
   }
 }
+
+/* The webhook receiver and its signing secret (MV106–MV110). */
+.events {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-light);
+}
+
+.subTitle {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.receiver {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.receiver code {
+  overflow-wrap: anywhere;
+}

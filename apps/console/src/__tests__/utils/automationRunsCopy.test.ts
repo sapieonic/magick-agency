@@ -5,12 +5,14 @@ import {
 } from '@magick-agency/contracts/api/agency/automation-runs';
 import { AGENCY_AUTOMATION_TRIGGER_KINDS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
+  AUTOMATION_RUN_FILTER_LABELS,
   AUTOMATION_RUN_REASON_WORDS,
   AUTOMATION_RUN_UNKNOWN_FINAL,
   AUTOMATION_RUN_UNKNOWN_RETRYING,
   AUTOMATION_TRIGGER_LABELS,
   automationRunDetailLine,
   automationRunReasonLine,
+  automationRunStatusLabel,
   formatRunWhen,
 } from '../../utils/integrations/automationRunsCopy';
 import { automationRuleWords } from '../../utils/integrations/automationRuleWords';
@@ -104,5 +106,22 @@ describe('AUTOMATION_TRIGGER_LABELS', () => {
       };
       expect(automationRuleWords(rule, []).what.startsWith(`${AUTOMATION_TRIGGER_LABELS[kind]}:`)).toBe(true);
     }
+  });
+});
+
+describe('an automation run in its own words (MV115, MV116)', () => {
+  it('Started and Completed for an automation, Sent and Delivered for a message; the filter names both', () => {
+    expect(automationRunStatusLabel('sent', 'run_automation')).toBe('Started');
+    expect(automationRunStatusLabel('delivered', 'run_automation')).toBe('Completed');
+    expect(automationRunStatusLabel('failed', 'run_automation')).toBe('Failed');
+    expect(automationRunStatusLabel('sent', 'whatsapp_template')).toBe('Sent');
+    expect(automationRunStatusLabel('delivered')).toBe('Delivered');
+    expect(AUTOMATION_RUN_FILTER_LABELS).toEqual({ sent: 'Sent or started', delivered: 'Delivered or completed' });
+  });
+
+  it('says why an automation failed or was cancelled, on the run that stopped', () => {
+    expect(automationRunReasonLine({ status: 'failed', reason: 'automation_failed', tries: 1, next_attempt_at: '' })).toBe('The MagickVoice automation failed.');
+    expect(automationRunReasonLine({ status: 'cancelled', reason: 'automation_cancelled', tries: 1, next_attempt_at: '' }))
+      .toBe('The MagickVoice automation was cancelled on MagickVoice.');
   });
 });

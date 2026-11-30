@@ -671,6 +671,8 @@ describe('integration link codes', () => {
       'integration_mismatch',
       'integration_changed',
       'integration_store_unavailable',
+      'integration_signing_secret_invalid',
+      'integration_signing_secret_not_found',
     ]);
     expectUnique(AGENCY_INTEGRATION_ERROR_CODES);
   });
@@ -685,6 +687,8 @@ describe('integration link codes', () => {
       integration_mismatch: 409,
       integration_changed: 409,
       integration_store_unavailable: 503,
+      integration_signing_secret_invalid: 400,
+      integration_signing_secret_not_found: 404,
     });
   });
 

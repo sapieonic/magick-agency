@@ -270,6 +270,24 @@ const magickvoiceSchema = z.object({
   sendTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(25_000)),
   readTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(30_000).default(10_000)),
   transport: z.preprocess(blankAsUnset, z.enum(['fetch', 'fake']).default('fetch')),
+  /**
+   * `AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL` (MV106): this server's public base URL, scheme and host
+   * only (a trailing slash dropped), that MagickVoice posts a link's signed events to
+   * (`<base>/api/v1/webhooks/<provider>/<link id>`, shown on Settings › Integrations). Unset: no
+   * receiver URL is shown (the receiver still answers). `https:`, or `http:` for localhost only.
+   */
+  webhookBaseUrl: z.preprocess(blankAsUnset, z.string().optional()).superRefine((value, ctx) => {
+    if (value === undefined) return;
+    const m = /^(https?):\/\/([^\s/?#:]+)(:\d+)?\/?$/.exec(value);
+    const local = m !== null && (m[2] === 'localhost' || m[2] === '127.0.0.1');
+    if (!m || (m[1] === 'http' && !local)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL must be this server\'s public base URL, https://host with no path '
+          + '(http: only for localhost)',
+      });
+    }
+  }).transform((value) => value?.replace(/\/+$/, '')),
   /** Set by the env reader when `NODE_ENV=production`: the fake transport is then refused at boot. */
   production: z.boolean().default(false),
 }).superRefine((data, ctx) => {
@@ -370,6 +388,7 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         sendTimeoutMs: env['AGENCY_MAGICKVOICE_TIMEOUT_MS'],
         readTimeoutMs: env['AGENCY_MAGICKVOICE_READ_TIMEOUT_MS'],
         transport: env['AGENCY_MAGICKVOICE_TRANSPORT'],
+        webhookBaseUrl: env['AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL'],
         production: env['NODE_ENV'] === 'production',
       },
       automations: {

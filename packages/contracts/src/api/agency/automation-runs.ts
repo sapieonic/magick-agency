@@ -61,6 +61,10 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   'key_rotated_after_unclear_send',
   // MV98: the campaign stopped and a send's unclear outcome was not confirmed in time; never sent again.
   'unclear_send_after_stop',
+  // Phase 3 (MV116): MagickVoice's `automation_run.finished` said the automation failed or was
+  // cancelled there. `automations_not_available` stays for the runs phase 2 wrote (MV75 amended).
+  'automation_failed',
+  'automation_cancelled',
 ] as const;
 
 /**
@@ -128,6 +132,8 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'delivery_status_unchecked',
   'key_rotated_after_unclear_send',
   'unclear_send_after_stop',
+  'automation_failed',
+  'automation_cancelled',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...INTEGRATION_VALIDATION_REASONS,

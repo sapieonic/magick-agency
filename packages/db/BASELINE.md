@@ -2207,6 +2207,27 @@ sweep reads every pass to cancel those whose campaign stopped longer ago than
 (the definition, the sweep's plan reads it, the lock timeout, down then up), the server's
 `test/integration/agency/action-run-unclear-after-stop.test.ts` and the down → up inventory suite.
 
+### 0086 — `migrations/0086_integration_link_signing_secret.sql`
+
+The signing secret MagickVoice signs a link's events with, on `agency_integration_links`
+(docs/integrations.md MV106–MV110): the current secret sealed (`webhook_secret_ciphertext`,
+`_wrapped_dek`, `_kek_id`, with its `_fingerprint` and `_set_at`; all or none,
+`ck_agency_integration_links_webhook_secret`), its `webhook_secret_version` (0 before any, part of the
+seal's context and the save's fence), and the secret a Replace secret displaced with its version and
+`webhook_previous_secret_until` (all or none, only beside a current one,
+`ck_agency_integration_links_webhook_previous`; an older version, `_webhook_version`). A disconnected
+link holds none (`_webhook_disconnected`). The CHECKs are validated in place: a small table.
+**Down** drops the columns. **Tests**: `test/integration/db/integration-signing-secret-migration.test.ts`
+and the down → up inventory suite.
+
+### 0087 — `migrations/0087_integration_events.sql`
+
+`agency_integration_events`: the webhook receiver's de-dup (MV111–MV114), one row per `(link_id,
+event_id)` (`pk_agency_integration_events`), the link's tenant and account, MagickVoice's event type
+and what the receiver did (`result`, a CHECK), `received_at` read by the retention purge's batches
+(`idx_agency_integration_events_received`, 30 days). Cascades with the link's row. Never the body.
+**Down** drops the table. **Tests**: as 0086's.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

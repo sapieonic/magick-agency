@@ -1,0 +1,363 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * The link's signing secret and MagickVoice's signed events, through the whole stack on real
+ * Postgres (docs/integrations.md MV106–MV118): the secret's routes (the gates, the seal, the
+ * fingerprint, a replace and its grace, removal, Disconnect erasing it, the audit), then the
+ * receiver at `POST /api/v1/webhooks/<provider>/:linkId` with deliveries signed as MagickVoice signs
+ * them: a good event applies; a replay is a 2xx no-op; a tampered, expired or wrongly signed one is
+ * refused; another account's link cannot move this account's run; forward only; an automation's
+ * finish; an early event delivered again; the previous secret in its grace.
+ */
+
+const mocks = vi.hoisted(() => {
+  process.env['SUPER_ADMIN_JWT_SECRET'] = 'integration-events-webhook-secret-01234567';
+  return { verifyIdToken: vi.fn() };
+});
+vi.mock('../../../src/auth/firebase.js', () => ({ initFirebase: vi.fn(), verifyIdToken: mocks.verifyIdToken }));
+
+import { getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
+import {
+  drainAudits, headersFor, seedFloor, startLoadApp, stopLoadApp, verifyTestToken,
+  type Actor, type LoadApp, type TenantFloor,
+} from '../load/load-harness.js';
+import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
+import { config } from '../../../src/config/index.js';
+import { CredentialSealer, EnvKeyringWrapper } from '../../../src/telephony/credentials/credential-sealer.js';
+import {
+  FakeIntegrationTransport,
+  setIntegrationSealerForTests,
+  setIntegrationTransportForTests,
+} from '../../../src/agency/integrations/index.js';
+import { signedDelivery } from '../../../src/agency/integrations/fake-integration-transport.js';
+
+const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
+
+const KEY_A = `mvk_live_${'a1'.repeat(20)}`;
+const KEY_O = `mvk_live_${'d4'.repeat(20)}`;
+const SECRET = 'whsec_agency_first_0000000000000000';
+const NEXT = 'whsec_agency_second_000000000000000';
+const OTHER_SECRET = 'whsec_other_tenant_00000000000000000';
+const PATH = '/integrations/magickvoice';
+const BASE = 'https://agency.example.com';
+const RECEIVER_PATH = '/api/v1/webhooks/magickvoice';
+
+let loaded: LoadApp;
+let floor: TenantFloor;
+let other: TenantFloor;
+const fake = new FakeIntegrationTransport();
+const sealer = new CredentialSealer(new EnvKeyringWrapper(`t1:${randomBytes(32).toString('base64')}`, 't1'));
+const admin = () => floor.supervisors[0]!;
+const agent = () => floor.agents[0]!;
+let savedBase: string | undefined;
+
+function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, actor: Actor, body?: unknown, on: TenantFloor = floor) {
+  return loaded.app.inject({
+    method,
+    url: `/proxy/agency${url}`,
+    headers: headersFor(actor, on, body === undefined ? {} : { 'content-type': 'application/json' }),
+    ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+  });
+}
+
+const putSecret = (secret: string, actor: Actor = admin(), on: TenantFloor = floor) => request('PUT', `${PATH}/signing-secret`, actor, { signing_secret: secret }, on);
+
+async function setFlag(on: TenantFloor, value: boolean) {
+  await q(`DELETE FROM feature_flag_overrides WHERE flag_key = 'agency_automations_enabled' AND tenant_id = $1`, [on.tenant]);
+  await q(`INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, account_id, value) VALUES ('agency_automations_enabled', 'tenant', $1, NULL, $2::jsonb)`,
+    [on.tenant, JSON.stringify(value)]);
+  await getFeatureFlagService().invalidate({ tenantId: on.tenant });
+}
+
+async function connect(on: TenantFloor, key: string): Promise<string> {
+  const res = await request('POST', PATH, on.supervisors[0]!, { api_key: key }, on);
+  expect(res.statusCode).toBe(201);
+  return res.json().link.id as string;
+}
+
+async function audits(action: string) {
+  await drainAudits();
+  const { rows } = await q('SELECT details FROM platform_audit_log WHERE action = $1 AND tenant_id = $2 ORDER BY created_at', [action, floor.tenant]);
+  return rows as Array<{ details: Record<string, unknown> }>;
+}
+
+/** A run of `on`'s first campaign, as the worker leaves one MagickVoice accepted. */
+async function run(on: TenantFloor, over: { status?: string; action?: 'whatsapp_template' | 'run_automation'; externalId?: string | null; nextCheck?: boolean } = {}) {
+  const action = over.action ?? 'whatsapp_template';
+  const { rows } = await q(
+    `INSERT INTO agency_action_runs (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind, transition_at, payload,
+                                     status, external_id, sent_at, finished_at, next_check_at, claimed_at)
+     VALUES ($1, $2, $3, 'r1', '{}'::jsonb, 'campaign.stopped', 'campaign', $4, now(), '{}'::jsonb, $5::varchar, $6,
+             CASE WHEN $5::varchar IN ('pending', 'sending') THEN NULL ELSE now() END, CASE WHEN $5::varchar IN ('pending', 'sending') THEN NULL ELSE now() END,
+             CASE WHEN $7::boolean THEN now() + interval '1 minute' ELSE NULL END, CASE WHEN $5::varchar = 'sending' THEN now() ELSE NULL END)
+     RETURNING id::text AS id`,
+    [on.tenant, on.account, on.campaigns[0], action, over.status ?? 'sent', over.externalId === undefined ? 'msg_1' : over.externalId,
+      over.nextCheck ?? (action === 'whatsapp_template' && (over.status ?? 'sent') === 'sent')],
+  );
+  return rows[0]!.id as string;
+}
+
+async function runRow(id: string) {
+  const { rows } = await q('SELECT status, reason, detail, external_id, next_check_at, delivered_at, read_at, finished_at FROM agency_action_runs WHERE id = $1', [id]);
+  return rows[0] as Record<string, unknown>;
+}
+
+function event(runId: string, over: Record<string, unknown> = {}) {
+  return {
+    id: `evt_${randomUUID()}`, type: 'message.delivered', version: 1, occurred_at: new Date().toISOString(), account_id: 'acc_1',
+    idempotency_key: `run_${runId}`, data: { message_id: 'msg_1', to: '+919800000001' }, ...over,
+  };
+}
+
+function deliver(linkId: string, body: unknown, secret: string | string[] = SECRET, opts: { timestampSec?: number; rawBody?: string } = {}) {
+  const d = signedDelivery(body, secret, opts);
+  return loaded.app.inject({ method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: d.headers, payload: d.rawBody });
+}
+
+async function eventRows(linkId: string) {
+  const { rows } = await q('SELECT event_id, event_type, result FROM agency_integration_events WHERE link_id = $1 ORDER BY received_at', [linkId]);
+  return rows as Array<{ event_id: string; event_type: string; result: string }>;
+}
+
+beforeAll(async () => {
+  mocks.verifyIdToken.mockImplementation(verifyTestToken);
+  setIntegrationTransportForTests(fake);
+  setIntegrationSealerForTests(sealer);
+  savedBase = config.agency.magickvoice.webhookBaseUrl;
+  loaded = await startLoadApp();
+  await truncateAll();
+  [floor, other] = (await seedFloor({ tenants: 2, agentsPerTenant: 1, supervisorsPerTenant: 1, campaignsPerTenant: 1 })) as [TenantFloor, TenantFloor];
+});
+
+beforeEach(async () => {
+  fake.reset();
+  // Both links on the same MagickVoice account: the account check alone cannot tell them apart.
+  fake.setIdentity(KEY_A, { integration: { id: 'int_1', name: 'Agency link' }, account: { id: 'acc_1', name: 'Collections' } });
+  fake.setIdentity(KEY_O, { integration: { id: 'int_2', name: 'Other link' }, account: { id: 'acc_1', name: 'Collections' } });
+  setIntegrationSealerForTests(sealer);
+  (config.agency.magickvoice as { webhookBaseUrl?: string }).webhookBaseUrl = BASE;
+  await q('DELETE FROM agency_action_runs');
+  await q('DELETE FROM agency_integration_links');
+  await drainAudits();
+  await q(`DELETE FROM platform_audit_log WHERE action LIKE 'agency_integration.%'`);
+  await setFlag(floor, true);
+  await setFlag(other, true);
+});
+
+afterAll(async () => {
+  (config.agency.magickvoice as { webhookBaseUrl?: string }).webhookBaseUrl = savedBase;
+  setIntegrationTransportForTests(null);
+  setIntegrationSealerForTests(undefined);
+  await stopLoadApp(loaded);
+});
+
+describe('the signing secret routes (MV106–MV110)', () => {
+  it('an agent is refused 403; PUT needs the flag, DELETE never does', async () => {
+    await connect(floor, KEY_A);
+    expect((await putSecret(SECRET, agent())).statusCode).toBe(403);
+    expect((await request('DELETE', `${PATH}/signing-secret`, agent())).statusCode).toBe(403);
+    await setFlag(floor, false);
+    const off = await putSecret(SECRET);
+    expect(off.statusCode).toBe(403);
+    expect(off.json().code).toBe('feature_disabled');
+    await setFlag(floor, true);
+    expect((await putSecret(SECRET)).statusCode).toBe(200);
+    await setFlag(floor, false);
+    expect((await request('DELETE', `${PATH}/signing-secret`, admin())).statusCode).toBe(200);
+  });
+
+  it('saves it sealed: the link answers its fingerprint and the receiver URL, never the secret, in the response, the row or the audit', async () => {
+    const linkId = await connect(floor, KEY_A);
+    const before = (await request('GET', PATH, admin())).json().link;
+    expect(before.webhook).toEqual({ receiver_url: `${BASE}${RECEIVER_PATH}/${linkId}`, secret: null, previous_secret_until: null });
+    const res = await putSecret(SECRET);
+    expect(res.statusCode).toBe(200);
+    const link = res.json().link;
+    expect(link.webhook.secret).toEqual({ fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/), set_at: expect.any(String) });
+    expect(res.body).not.toContain(SECRET);
+    const { rows } = await q('SELECT * FROM agency_integration_links WHERE id = $1', [linkId]);
+    expect(JSON.stringify(rows[0], (_k, v) => (Buffer.isBuffer(v) ? v.toString('latin1') : v))).not.toContain(SECRET);
+    expect(rows[0]).toMatchObject({ webhook_secret_version: 1, webhook_secret_fingerprint: link.webhook.secret.fingerprint });
+    const [audit] = await audits('agency_integration.signing_secret_set');
+    expect(audit!.details).toMatchObject({ signing_secret_fingerprint: link.webhook.secret.fingerprint, signing_secret_version: 1 });
+    expect(JSON.stringify(audit)).not.toContain(SECRET);
+  });
+
+  it('refuses a secret of the wrong shape (400) and a link that does not exist (404)', async () => {
+    expect((await putSecret(SECRET)).json().code).toBe('integration_not_found');
+    await connect(floor, KEY_A);
+    const bad = await putSecret('short one');
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().code).toBe('integration_signing_secret_invalid');
+  });
+
+  it('a replace keeps the old secret for 24 hours (audited with its grace); remove erases both; a second remove is 404', async () => {
+    await connect(floor, KEY_A);
+    await putSecret(SECRET);
+    const replaced = (await putSecret(NEXT)).json().link;
+    const until = Date.parse(replaced.webhook.previous_secret_until);
+    expect(until - Date.now()).toBeGreaterThan(23.9 * 3600 * 1000);
+    expect((await audits('agency_integration.signing_secret_replaced'))[0]!.details).toMatchObject({ signing_secret_version: 2 });
+    const removed = await request('DELETE', `${PATH}/signing-secret`, admin());
+    expect(removed.json().link.webhook).toMatchObject({ secret: null, previous_secret_until: null });
+    expect((await audits('agency_integration.signing_secret_removed'))).toHaveLength(1);
+    const again = await request('DELETE', `${PATH}/signing-secret`, admin());
+    expect(again.statusCode).toBe(404);
+    expect(again.json().code).toBe('integration_signing_secret_not_found');
+  });
+
+  it('Disconnect erases the secrets with the key', async () => {
+    const linkId = await connect(floor, KEY_A);
+    await putSecret(SECRET);
+    await putSecret(NEXT);
+    expect((await request('DELETE', PATH, admin())).statusCode).toBe(204);
+    const { rows } = await q('SELECT webhook_secret_ciphertext, webhook_previous_secret_ciphertext FROM agency_integration_links WHERE id = $1', [linkId]);
+    expect(rows[0]).toEqual({ webhook_secret_ciphertext: null, webhook_previous_secret_ciphertext: null });
+  });
+
+  it('with no public base configured the receiver URL is null', async () => {
+    (config.agency.magickvoice as { webhookBaseUrl?: string }).webhookBaseUrl = undefined;
+    await connect(floor, KEY_A);
+    expect((await request('GET', PATH, admin())).json().link.webhook.receiver_url).toBeNull();
+  });
+});
+
+describe('the receiver (MV111–MV116)', () => {
+  async function linked(): Promise<string> {
+    const linkId = await connect(floor, KEY_A);
+    expect((await putSecret(SECRET)).statusCode).toBe(200);
+    return linkId;
+  }
+
+  it('a good delivery moves the run forward and records the event; delivered keeps the check, read ends it', async () => {
+    const linkId = await linked();
+    const id = await run(floor);
+    const res = await deliver(linkId, event(id));
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ received: true });
+    expect(await runRow(id)).toMatchObject({ status: 'delivered', delivered_at: expect.any(Date), next_check_at: expect.any(Date) });
+    expect(await deliver(linkId, event(id, { type: 'message.read' }))).toMatchObject({ statusCode: 200 });
+    expect(await runRow(id)).toMatchObject({ status: 'read', read_at: expect.any(Date), next_check_at: null });
+    expect((await eventRows(linkId)).map((e) => [e.event_type, e.result])).toEqual([['message.delivered', 'applied'], ['message.read', 'applied']]);
+  });
+
+  it('a replay of one event id is a 200 that changes nothing', async () => {
+    const linkId = await linked();
+    const id = await run(floor);
+    const e = event(id, { type: 'message.failed', data: { message_id: 'msg_1', failure: { code: 'recipient_unavailable' } } });
+    expect((await deliver(linkId, e)).statusCode).toBe(200);
+    const after = await runRow(id);
+    expect(after).toMatchObject({ status: 'failed', reason: 'message_recipient_unavailable', next_check_at: null });
+    // Put the run back by hand: a replay must not apply again.
+    await q(`UPDATE agency_action_runs SET status = 'sent', reason = NULL WHERE id = $1`, [id]);
+    expect((await deliver(linkId, e)).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'sent', reason: null });
+    expect(await eventRows(linkId)).toHaveLength(1);
+  });
+
+  it('tampered, expired, future, wrongly signed or unsigned: 401, one body, nothing moved or recorded; an unknown link 404', async () => {
+    const linkId = await linked();
+    const id = await run(floor);
+    const e = event(id);
+    const good = signedDelivery(e, SECRET);
+    const answers = [
+      await loaded.app.inject({ method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: good.headers, payload: good.rawBody.replace('msg_1', 'msg_9') }),
+      await deliver(linkId, e, SECRET, { timestampSec: Math.floor(Date.now() / 1000) - 301 }),
+      await deliver(linkId, e, SECRET, { timestampSec: Math.floor(Date.now() / 1000) + 301 }),
+      await deliver(linkId, e, OTHER_SECRET),
+      await loaded.app.inject({ method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: { 'content-type': 'application/json' }, payload: good.rawBody }),
+    ];
+    for (const a of answers) expect(a.statusCode).toBe(401);
+    expect(new Set(answers.map((a) => a.body)).size).toBe(1);
+    expect(await runRow(id)).toMatchObject({ status: 'sent' });
+    expect(await eventRows(linkId)).toEqual([]);
+    expect((await deliver(randomUUID(), e)).statusCode).toBe(404);
+    expect((await deliver('not-a-uuid', e)).statusCode).toBe(404);
+  });
+
+  it("no secret saved: 401; another MagickVoice account's event: 403", async () => {
+    const linkId = await connect(floor, KEY_A);
+    const id = await run(floor);
+    expect((await deliver(linkId, event(id))).statusCode).toBe(401);
+    await putSecret(SECRET);
+    expect((await deliver(linkId, event(id, { account_id: 'acc_elsewhere' }))).statusCode).toBe(403);
+    expect(await runRow(id)).toMatchObject({ status: 'sent' });
+  });
+
+  it("another account's link cannot move this account's run, even with the same MagickVoice account", async () => {
+    await linked();
+    const otherLink = await connect(other, KEY_O);
+    expect((await putSecret(OTHER_SECRET, other.supervisors[0]!, other)).statusCode).toBe(200);
+    const id = await run(floor);
+    const res = await deliver(otherLink, event(id), OTHER_SECRET);
+    expect(res.statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'sent' });
+    expect((await eventRows(otherLink)).map((e) => e.result)).toEqual(['unknown_run']);
+  });
+
+  it('a run with another MagickVoice message id is not moved by this message\'s event', async () => {
+    const linkId = await linked();
+    const id = await run(floor, { externalId: 'msg_other' });
+    expect((await deliver(linkId, event(id))).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'sent' });
+  });
+
+  it('forward only, by the status check\'s rule: read is never moved back, delivered never fails', async () => {
+    const linkId = await linked();
+    const read = await run(floor, { status: 'read', nextCheck: false });
+    expect((await deliver(linkId, event(read))).statusCode).toBe(200);
+    expect(await runRow(read)).toMatchObject({ status: 'read' });
+    const delivered = await run(floor, { status: 'delivered' });
+    expect((await deliver(linkId, event(delivered, { type: 'message.failed', data: { message_id: 'msg_1', failure: { code: 'provider_error' } } }))).statusCode).toBe(200);
+    expect(await runRow(delivered)).toMatchObject({ status: 'delivered', reason: null });
+    expect((await eventRows(linkId)).map((e) => e.result)).toEqual(['unchanged', 'unchanged']);
+  });
+
+  it('an event that beats the worker\'s write is 503 with Retry-After, recorded nowhere, and applied when delivered again', async () => {
+    const linkId = await linked();
+    const id = await run(floor, { status: 'sending', externalId: null, nextCheck: false });
+    const e = event(id);
+    const early = await deliver(linkId, e);
+    expect(early.statusCode).toBe(503);
+    expect(early.headers['retry-after']).toBe('30');
+    expect(await eventRows(linkId)).toEqual([]);
+    await q(`UPDATE agency_action_runs SET status = 'sent', external_id = 'msg_1', sent_at = now() WHERE id = $1`, [id]);
+    expect((await deliver(linkId, e)).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'delivered' });
+  });
+
+  it("an automation's finish sets its run's outcome: succeeded completed, failed with its code", async () => {
+    const linkId = await linked();
+    const ok = await run(floor, { action: 'run_automation', externalId: 'mvrun_1' });
+    const bad = await run(floor, { action: 'run_automation', externalId: 'mvrun_2' });
+    const finished = (runId: string, runIdMv: string, status: string, error: unknown = null) => event(runId, {
+      type: 'automation_run.finished', data: { id: runIdMv, automation_id: 'auto_1', status, error, finished_at: new Date().toISOString() },
+    });
+    expect((await deliver(linkId, finished(ok, 'mvrun_1', 'succeeded'))).statusCode).toBe(200);
+    expect((await deliver(linkId, finished(bad, 'mvrun_2', 'failed', { code: 'step_failed', message: 'x' }))).statusCode).toBe(200);
+    expect(await runRow(ok)).toMatchObject({ status: 'delivered', reason: null, delivered_at: expect.any(Date) });
+    expect(await runRow(bad)).toMatchObject({ status: 'failed', reason: 'automation_failed', detail: 'The MagickVoice automation failed (step_failed)' });
+    // A message event never reaches an automation's run.
+    const third = await run(floor, { action: 'run_automation', externalId: 'msg_1' });
+    expect((await deliver(linkId, event(third))).statusCode).toBe(200);
+    expect(await runRow(third)).toMatchObject({ status: 'sent' });
+  });
+
+  it('after a Replace secret, a delivery signed with the old secret is accepted in its grace, and refused after it', async () => {
+    const linkId = await linked();
+    await putSecret(NEXT);
+    const id = await run(floor);
+    expect((await deliver(linkId, event(id), SECRET)).statusCode).toBe(200);
+    await q(`UPDATE agency_integration_links SET webhook_previous_secret_until = now() - interval '1 second' WHERE id = $1`, [linkId]);
+    expect((await deliver(linkId, event(id, { type: 'message.read' }), SECRET)).statusCode).toBe(401);
+    expect((await deliver(linkId, event(id, { type: 'message.read' }), NEXT)).statusCode).toBe(200);
+  });
+
+  it('a signed body that is not an event is 400; a type this build does not know is a 200, ignored', async () => {
+    const linkId = await linked();
+    expect((await deliver(linkId, null, SECRET, { rawBody: '{"nope":true}' })).statusCode).toBe(400);
+    expect((await deliver(linkId, { ...event(randomUUID()), type: 'ai_session.ended', data: {} })).statusCode).toBe(200);
+    expect((await eventRows(linkId)).map((e) => e.result)).toEqual(['ignored']);
+  });
+});

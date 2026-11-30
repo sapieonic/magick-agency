@@ -8,8 +8,10 @@
  * link's id, `magickvoice` and the key version (MV5), and never logged or returned: callers see
  * its prefix only. Refusals are values, not throws: the routes turn them into the wire's codes.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
+  INTEGRATION_SIGNING_SECRET_PATTERN,
+  INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE,
   MAGICKVOICE_KEY_PATTERN,
   MAGICKVOICE_KEY_PREFIX_LENGTH,
   type AgencyIntegrationCheckErrorCode,
@@ -69,7 +71,8 @@ export interface IntegrationActor {
 }
 
 export interface IntegrationLinkServiceDeps {
-  repo: Pick<AgencyIntegrationLinkRepository, 'findLive' | 'insert' | 'recordCheck' | 'replaceKey' | 'disconnect'>;
+  repo: Pick<AgencyIntegrationLinkRepository, 'findLive' | 'insert' | 'recordCheck' | 'replaceKey' | 'disconnect'>
+    & Partial<Pick<AgencyIntegrationLinkRepository, 'setWebhookSecret' | 'clearWebhookSecret'>>;
   /** Null when no credential keyring is configured: nothing can be sealed or opened. */
   sealer: () => CredentialSealer | null;
   transport: () => IntegrationTransport;
@@ -85,6 +88,32 @@ const STORE_UNAVAILABLE = 'Keys cannot be saved on this server yet. Contact supp
 const NOT_FOUND = 'This account is not connected to MagickVoice.';
 const ALREADY = 'This account is already connected to MagickVoice. Replace the key or disconnect first.';
 const CHANGED = 'The MagickVoice link was changed while this was being saved. Open the page again and retry.';
+const NO_SECRET = 'No signing secret is saved for this link.';
+
+/**
+ * The seal's provider for a signing secret (MV108): not the key's `magickvoice`, so a sealed key can
+ * never open as a secret, nor a secret as a key, even under the same link and version.
+ */
+export const SIGNING_SECRET_SEAL_PROVIDER = `${MAGICKVOICE_PROVIDER}.signing_secret`;
+
+/** How long a secret a Replace secret displaced is still accepted (MV110). */
+export const SIGNING_SECRET_GRACE_MS = 24 * 3600 * 1000;
+
+/** A signing secret's fingerprint (MV108): the first 12 hex characters of its SHA-256. */
+export function signingSecretFingerprint(secret: string): string {
+  return createHash('sha256').update(secret, 'utf8').digest('hex').slice(0, 12);
+}
+
+/** The receiver's path under the server's public base (MV106): the route `webhooks.ts` serves. */
+export function receiverUrlOf(baseUrl: string | null | undefined, linkId: string): string | null {
+  return baseUrl ? `${baseUrl.replace(/\/+$/, '')}/api/v1/webhooks/${MAGICKVOICE_PROVIDER}/${linkId}` : null;
+}
+
+/** The secrets a delivery may be signed with now (MV110): the current one, and the previous one in its grace. */
+export type OpenedSigningSecrets =
+  | { kind: 'secrets'; current: string; previous: string | null }
+  | { kind: 'none' }
+  | { kind: 'unreadable' };
 
 /**
  * The key's prefix: always the first {@link MAGICKVOICE_KEY_PREFIX_LENGTH} characters of the
@@ -124,8 +153,11 @@ function identityColumns(apiKey: string, identity: IntegrationIdentity): Integra
   };
 }
 
-/** The link as the wire shows it. A disconnected link is never shown. */
-export function toWireLink(row: AgencyIntegrationLinkRecord): AgencyIntegrationLink {
+/**
+ * The link as the wire shows it. A disconnected link is never shown. `receiverBaseUrl` is this
+ * server's public base for MagickVoice's events (`AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL`, MV106).
+ */
+export function toWireLink(row: AgencyIntegrationLinkRecord, receiverBaseUrl: string | null = null, now: Date = new Date()): AgencyIntegrationLink {
   const code = row.last_error_code as AgencyIntegrationCheckErrorCode | null;
   return {
     id: row.id,
@@ -142,6 +174,15 @@ export function toWireLink(row: AgencyIntegrationLinkRecord): AgencyIntegrationL
     last_error: code ? { code, message: integrationCheckMessage(code), retryable: isRetryableCheckCode(code) } : null,
     connected_at: row.created_at.toISOString(),
     updated_at: row.updated_at.toISOString(),
+    webhook: {
+      receiver_url: receiverUrlOf(receiverBaseUrl, row.id),
+      secret: row.webhook_secret_fingerprint && row.webhook_secret_set_at
+        ? { fingerprint: row.webhook_secret_fingerprint, set_at: row.webhook_secret_set_at.toISOString() }
+        : null,
+      previous_secret_until: row.webhook_previous_secret_until && row.webhook_previous_secret_until > now
+        ? row.webhook_previous_secret_until.toISOString()
+        : null,
+    },
   };
 }
 
@@ -347,6 +388,83 @@ export class IntegrationLinkService {
   async disconnect(actor: IntegrationActor): Promise<IntegrationResult<AgencyIntegrationLinkRecord>> {
     const ended = await this.deps.repo.disconnect({ ...this.scope(actor), userId: actor.userId });
     return ended ? { ok: true, value: ended } : refuse('integration_not_found', NOT_FOUND);
+  }
+
+  /**
+   * Save or replace the signing secret MagickVoice signs this link's events with (MV108, MV110):
+   * its shape checked first, then sealed under the link's next secret version with its own seal
+   * context ({@link SIGNING_SECRET_SEAL_PROVIDER}). A secret already saved stays accepted for
+   * {@link SIGNING_SECRET_GRACE_MS}, so MagickVoice can be changed before or after. The same secret
+   * saved again changes nothing (`unchanged`). Nothing is sent to MagickVoice.
+   */
+  async setSigningSecret(actor: IntegrationActor, secret: string): Promise<IntegrationResult<{ row: AgencyIntegrationLinkRecord; replaced: boolean; unchanged: boolean }>> {
+    if (!INTEGRATION_SIGNING_SECRET_PATTERN.test(secret)) return refuse('integration_signing_secret_invalid', INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE);
+    const sealer = this.deps.sealer();
+    if (!sealer) return refuse('integration_store_unavailable', STORE_UNAVAILABLE);
+    const link = await this.deps.repo.findLive(this.scope(actor));
+    if (!link) return refuse('integration_not_found', NOT_FOUND);
+    const fingerprint = signingSecretFingerprint(secret);
+    if (link.webhook_secret_fingerprint === fingerprint) return { ok: true, value: { row: link, replaced: false, unchanged: true } };
+    const version = link.webhook_secret_version + 1;
+    const sealed = await sealer.seal({ signing_secret: secret }, this.secretContext(link.tenant_id, link.id, version));
+    const saved = await this.repo('setWebhookSecret')(
+      { ...this.scope(actor), linkId: link.id, expectedSecretVersion: link.webhook_secret_version, userId: actor.userId },
+      sealed, fingerprint, new Date(this.now().getTime() + SIGNING_SECRET_GRACE_MS),
+    );
+    if (!saved.ok) return refuse('integration_changed', CHANGED, { linkId: link.id });
+    return { ok: true, value: { row: saved.row, replaced: link.webhook_secret_ciphertext !== null, unchanged: false } };
+  }
+
+  /** Remove secret (MV109): both secrets erased; events are refused until one is saved. Never needs the flag. */
+  async clearSigningSecret(actor: IntegrationActor): Promise<IntegrationResult<AgencyIntegrationLinkRecord>> {
+    const link = await this.deps.repo.findLive(this.scope(actor));
+    if (!link) return refuse('integration_not_found', NOT_FOUND);
+    const cleared = await this.repo('clearWebhookSecret')({ ...this.scope(actor), userId: actor.userId });
+    return cleared ? { ok: true, value: cleared } : refuse('integration_signing_secret_not_found', NO_SECRET, { linkId: link.id });
+  }
+
+  /**
+   * The secrets a delivery to `link` may be signed with now (MV110): the current one, and the one it
+   * replaced while its grace lasts. `none` when no secret is saved; `unreadable` when the keyring
+   * cannot open it (no keyring, or its master key left it). Never logged or returned to a client.
+   */
+  async openSigningSecrets(link: AgencyIntegrationLinkRecord): Promise<OpenedSigningSecrets> {
+    if (!link.webhook_secret_ciphertext || !link.webhook_secret_wrapped_dek || !link.webhook_secret_kek_id) return { kind: 'none' };
+    const sealer = this.deps.sealer();
+    if (!sealer) return { kind: 'unreadable' };
+    const open = async (sealed: { kekId: string; wrappedDek: Buffer; ciphertext: Buffer }, version: number): Promise<string | null> => {
+      try {
+        const value = (await sealer.open(sealed, this.secretContext(link.tenant_id, link.id, version)))['signing_secret'];
+        return typeof value === 'string' && INTEGRATION_SIGNING_SECRET_PATTERN.test(value) ? value : null;
+      } catch {
+        return null;
+      }
+    };
+    const current = await open(
+      { kekId: link.webhook_secret_kek_id, wrappedDek: link.webhook_secret_wrapped_dek, ciphertext: link.webhook_secret_ciphertext },
+      link.webhook_secret_version,
+    );
+    if (current === null) return { kind: 'unreadable' };
+    const inGrace = link.webhook_previous_secret_until !== null && link.webhook_previous_secret_until > this.now()
+      && link.webhook_previous_secret_ciphertext && link.webhook_previous_secret_wrapped_dek && link.webhook_previous_secret_kek_id
+      && link.webhook_previous_secret_version !== null;
+    const previous = inGrace
+      ? await open({
+        kekId: link.webhook_previous_secret_kek_id!, wrappedDek: link.webhook_previous_secret_wrapped_dek!, ciphertext: link.webhook_previous_secret_ciphertext!,
+      }, link.webhook_previous_secret_version!)
+      : null;
+    return { kind: 'secrets', current, previous };
+  }
+
+  private secretContext(tenantId: string, linkId: string, version: number): SealContext {
+    return { tenantId, credentialId: linkId, provider: SIGNING_SECRET_SEAL_PROVIDER, secretVersion: version };
+  }
+
+  /** A repository method the secret routes need (optional in the deps so older doubles still fit). */
+  private repo<K extends 'setWebhookSecret' | 'clearWebhookSecret'>(name: K): NonNullable<IntegrationLinkServiceDeps['repo'][K]> {
+    const fn = this.deps.repo[name];
+    if (!fn) throw new Error(`the link repository has no ${name}`);
+    return fn.bind(this.deps.repo) as NonNullable<IntegrationLinkServiceDeps['repo'][K]>;
   }
 
   /**
