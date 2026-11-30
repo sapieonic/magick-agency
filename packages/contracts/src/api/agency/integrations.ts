@@ -370,7 +370,7 @@ export interface AgencyIntegrationTemplatesResponse {
 // `404 integration_automation_not_found`.
 
 /** Why an automation cannot be picked for a rule, when it cannot (MV141): only an `active` one runs. */
-export const AGENCY_INTEGRATION_AUTOMATION_UNSELECTABLE_REASONS = ['paused', 'draft', 'not_active'] as const;
+export const AGENCY_INTEGRATION_AUTOMATION_UNSELECTABLE_REASONS = ['paused', 'draft', 'not_active', 'invalid_id'] as const;
 export type AgencyIntegrationAutomationUnselectableReason = (typeof AGENCY_INTEGRATION_AUTOMATION_UNSELECTABLE_REASONS)[number];
 
 /** One of the linked account's automations that start on `external.event`, as the picker needs it. */
@@ -382,7 +382,10 @@ export interface AgencyIntegrationAutomation {
   status: string;
   /** True when a rule can start it now: `active`. */
   selectable: boolean;
-  /** Why not, when not: `paused`, `draft`, or `not_active` for any other word. */
+  /**
+   * Why not, when not: `paused`, `draft`, `not_active` for any other word, or `invalid_id` for an id
+   * a rule cannot name (not `[A-Za-z0-9_-]`, at most 128, MV28), whatever its status.
+   */
   unselectable_reason: AgencyIntegrationAutomationUnselectableReason | null;
   /** The event names it listens for, when it declares any (a rule sends its trigger's kind, MV26). */
   event_names: string[] | null;

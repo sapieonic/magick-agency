@@ -413,3 +413,31 @@ describe('a button\u2019s rules go with it, each kind said (MV90, MV146)', () =>
   });
 });
 
+describe('a button\u2019s summary names its automation (MV146)', () => {
+  it('the list is read once for the rules on the buttons, before any editor opens, and names each', async () => {
+    await renderPage(withRules([stored()]));
+    expect(mocks.getIntegrationAutomations).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('button-whatsapp-summary-0').textContent).toBe('Then starts the MagickVoice automation ‘Dues flow’.');
+    rowEdit(0);
+    await act(async () => {});
+    expect(mocks.getIntegrationAutomations).toHaveBeenCalledTimes(1);
+  });
+
+  it('nothing is read with no automation rule', async () => {
+    await renderPage();
+    expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
+  });
+
+  it('an id a rule cannot use is greyed with why', async () => {
+    mocks.getIntegrationAutomations.mockResolvedValue({
+      automations: [automation({ id: 'auto.bad', name: 'Odd flow', selectable: false, unselectable_reason: 'invalid_id' })],
+      truncated: false, variables: automationVariableCatalogue(),
+    });
+    await renderPage();
+    rowEdit(0);
+    addAutomation();
+    await act(async () => {});
+    expect(Array.from(picker().options).map((o) => [o.textContent, o.disabled])).toContainEqual(['Odd flow (its id cannot be used)', true]);
+  });
+});
+

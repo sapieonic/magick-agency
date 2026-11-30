@@ -302,9 +302,10 @@ export type RuleRows = Readonly<Record<string, number>>;
  * row still holds its code, otherwise the first row with it (a rule just loaded or added); one whose
  * row is not known for sure (no row held) and whose code another button still has after the edit
  * stays where it is. A button removed takes its editable rules with it (said on the button before it
- * goes), unless another button still has the code. Every other rule is left exactly as it is, a
- * `run_automation` above all (MV75): when its outcome goes, the save is held on it, and the
- * supervisor removes it or puts the button back.
+ * goes), unless another button still has the code. An editable rule is a WhatsApp message or an
+ * automation after one outcome (MV146), and both follow their row. Every other rule (one over
+ * several outcomes, MV86) is left exactly as it is: when its outcome goes, the save is held on it,
+ * and the supervisor removes it or puts the button back.
  */
 export function followCatalogEditRuleRows(
   rules: readonly AgencyAutomationRule[],
@@ -739,6 +740,7 @@ export const UNSELECTABLE_WORDS: Readonly<Record<AgencyIntegrationAutomationUnse
   paused: 'This automation is paused in MagickVoice, so it does not run until it is switched back on there.',
   draft: 'This automation is still a draft in MagickVoice, so it does not run until it is published there.',
   not_active: 'This automation is not active in MagickVoice, so it does not run until it is.',
+  invalid_id: 'This automation’s id has characters a rule cannot use, so it cannot be started from here. Ask MagickVoice about it.',
 };
 
 /** Short form, in the picker's option. */
@@ -746,6 +748,7 @@ export const UNSELECTABLE_SHORT: Readonly<Record<AgencyIntegrationAutomationUnse
   paused: 'paused',
   draft: 'draft',
   not_active: 'not active',
+  invalid_id: 'its id cannot be used',
 };
 
 /**

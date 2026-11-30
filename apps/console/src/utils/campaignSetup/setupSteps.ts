@@ -3,6 +3,9 @@
  * order) and a campaign's Settings (as tabs). The ids are stable: analytics, tests and links
  * carry them, so rename a title freely, never an id.
  */
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
+import { isCampaignRulePath } from '../integrations/automationRuleForm';
+
 export const SETUP_STEP_IDS = ['basics', 'contacts', 'purpose', 'agents'] as const;
 
 export type SetupStepId = (typeof SETUP_STEP_IDS)[number];
@@ -29,9 +32,6 @@ export function isSetupStepId(value: unknown): value is SetupStepId {
 export function setupStep(id: SetupStepId): SetupStep {
   return SETUP_STEPS.find((step) => step.id === id)!;
 }
-
-import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
-import { isCampaignRulePath } from '../integrations/automationRuleForm';
 
 // Keys a server refusal uses for Name & number's fields (`validateConfig` produces none of them).
 const BASICS_FIELDS = new Set(['name', 'caller_ids', 'telephony_provider', 'telephony_credential_id']);

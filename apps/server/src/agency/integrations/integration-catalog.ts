@@ -106,6 +106,9 @@ export function toWireTemplate(t: IntegrationTemplate): AgencyIntegrationTemplat
   };
 }
 
+/** An automation id a rule may name (MV28's external id): `[A-Za-z0-9_-]`, at most 128. */
+export const AUTOMATION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
 /** A variable name a rule may give an automation (MV142): `[A-Za-z0-9_]`, at most 64. */
 export const AUTOMATION_VARIABLE_NAME_RE = /^[A-Za-z0-9_]{1,64}$/;
 
@@ -133,7 +136,9 @@ export function sampleVariableKeys(sample: Record<string, unknown> | null): stri
 
 /** An automation as the picker needs it (MV141): only an `active` one can be picked. */
 export function toWireAutomation(a: IntegrationAutomation): AgencyIntegrationAutomation {
-  const reason = a.status === 'active' ? null : a.status === 'paused' ? 'paused' : a.status === 'draft' ? 'draft' : 'not_active';
+  // An id the rules' schema would refuse (MV28's external id) cannot be picked, whatever its status.
+  const reason = !AUTOMATION_ID_RE.test(a.id) ? 'invalid_id'
+    : a.status === 'active' ? null : a.status === 'paused' ? 'paused' : a.status === 'draft' ? 'draft' : 'not_active';
   return {
     id: a.id, name: a.name, status: a.status, selectable: reason === null, unselectable_reason: reason,
     event_names: a.event_names ? [...a.event_names] : null,
@@ -207,16 +212,23 @@ export class IntegrationCatalog {
     });
   }
 
-  /** One automation by id (MV140): one MagickVoice does not have is `integration_automation_not_found`. */
-  automation(scope: Scope, id: string): Promise<CatalogResult<AgencyIntegrationAutomationResponse>> {
-    return this.cached(scope, `automation:${id}`, async (t, key) => {
+  /**
+   * One automation by id (MV140): one MagickVoice does not have is `integration_automation_not_found`.
+   * That answer is kept like a found one, for the cache's minute (MV143): the editor asks for a
+   * missing id each time a page opens, and MagickVoice is asked once a minute at most. Any other
+   * failure is never kept.
+   */
+  async automation(scope: Scope, id: string): Promise<CatalogResult<AgencyIntegrationAutomationResponse>> {
+    const result = await this.cached<AgencyIntegrationAutomationResponse | { missing: true }>(scope, `automation:${id}`, async (t, key) => {
       try {
         return { automation: toWireAutomation((await t.getAutomation(key, id)).data) };
       } catch (err) {
-        if (err instanceof IntegrationTransportError && err.code === 'not_found') throw new Refused(AUTOMATION_NOT_FOUND);
+        if (err instanceof IntegrationTransportError && err.code === 'not_found') return { missing: true };
         throw err;
       }
     });
+    if (!result.ok) return result;
+    return 'missing' in result.value ? { ok: false, refusal: AUTOMATION_NOT_FOUND } : { ok: true, value: result.value };
   }
 
   /** Tests. */

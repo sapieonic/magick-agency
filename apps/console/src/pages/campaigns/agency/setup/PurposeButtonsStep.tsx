@@ -40,6 +40,7 @@ import { UnansweredWhatsAppRules } from '../../../../components/agency/automatio
 import {
   firstOfCode,
   followCatalogEditRuleRows,
+  isCampaignRule,
   isCampaignRulePath,
   isRulePath,
   onlyRuleErrors,
@@ -174,6 +175,15 @@ export function PurposeButtonsStep({
   /** The flag is on (linked or not): the rules the editor does not edit are listed (MV86). */
   const rulesListed = automations && automationRulesListed(automation);
   const rules: AgencyAutomationRule[] = config.automationRules;
+  /*
+    A button's summary names the automation it starts (MV146): with any automation rule on this
+    step, the list is read once, the same read the editor makes, so the names are there before an
+    editor opens. Nothing is read without one, or with the editor not shown.
+  */
+  const hasAutomationRule = rules.some((rule) => rule.action.kind === 'run_automation' && !isCampaignRule(rule));
+  useEffect(() => {
+    if (editorOn && hasAutomationRule) automation?.loadAutomations();
+  }, [editorOn, hasAutomationRule, automation]);
   /*
     The server's refusal names rules by index, as they were when it came: a rule edited or removed
     since loses its refusal, and one moved by a removal keeps it under its new index (MV92). The

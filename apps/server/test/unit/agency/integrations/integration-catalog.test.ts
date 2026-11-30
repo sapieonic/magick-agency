@@ -189,6 +189,22 @@ describe('IntegrationCatalog', () => {
       expect(await c.automations(scope(3))).toMatchObject({ ok: false, refusal: { code: 'integration_key_refused', retryable: false } });
     });
 
+    it('a missing id is kept for the cache\'s minute too: MagickVoice is asked once (MV143)', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation()]);
+      const c = catalog(fake);
+      for (let i = 0; i < 3; i++) {
+        expect(await c.automation(scope(), 'gone')).toMatchObject({ ok: false, refusal: { code: 'integration_automation_not_found' } });
+      }
+      expect(fake.calls.filter((call) => call.method === 'getAutomation')).toHaveLength(1);
+    });
+
+    it('an id a rule cannot name is not selectable, whatever its status (MV141)', () => {
+      expect(toWireAutomation(fakeAutomation({ id: 'auto.1', status: 'active' }))).toMatchObject({ selectable: false, unselectable_reason: 'invalid_id' });
+      expect(toWireAutomation(fakeAutomation({ id: 'x'.repeat(129), status: 'active' }))).toMatchObject({ selectable: false, unselectable_reason: 'invalid_id' });
+      expect(toWireAutomation(fakeAutomation({ id: 'auto-1_A', status: 'active' }))).toMatchObject({ selectable: true });
+    });
+
     it('cached per link and key version like the other reads, never served after a disconnect', async () => {
       const fake = new FakeIntegrationTransport();
       fake.setAutomations(KEY, [fakeAutomation()]);

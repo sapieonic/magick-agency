@@ -20,7 +20,7 @@ import { AgentScreenRows, RecordingRows, WrapupRow, type RecordingControls } fro
 import type { SetupSectionSources } from './sectionSources';
 import { FieldError } from '../../../../components/common/FieldError';
 import { automationEditorShown, useAutomationEditorContext } from '../../../../components/agency/automations/AutomationEditorContext';
-import { CampaignAutomationRules } from '../../../../components/agency/automations/CampaignAutomationRules';
+import { CampaignAutomationRules, CampaignAutomationSummaries } from '../../../../components/agency/automations/CampaignAutomationRules';
 import { isCampaignRulePath } from '../../../../utils/integrations/automationRuleForm';
 import styles from './AgentsTimingStep.module.css';
 
@@ -333,7 +333,7 @@ export function AgentsTimingStep({
                 {breakLimits ? sourced('breaks', breakLimits) : null}
               </div>
             ) : null}
-            {readOnly ? null : (
+            {readOnly ? <CampaignAutomationSummaries rules={rules} /> : (
               <CampaignAutomationRules
                 rules={rules}
                 onRulesChange={(automationRules) => onChange({ ...config, automationRules })}

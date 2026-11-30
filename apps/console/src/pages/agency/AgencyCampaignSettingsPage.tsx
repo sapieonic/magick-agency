@@ -1161,54 +1161,54 @@ export function AgencyCampaignSettingsPage() {
               </div>
             )}
             <AutomationEditorContext.Provider value={automationEditor}>
-            <AgentsTimingStep
-              mode="edit"
-              config={config}
-              onChange={setConfig}
-              fieldErrors={rulesRefusal}
-              staffing={{
-                agents: canSupervise ? staffing.agents : [],
-                selected: canSupervise ? staffingSelected : [],
-                onChange: setStaffingTicks,
-                loading: canSupervise && staffing.loading,
-                error: canSupervise ? staffing.error : STAFFING_SUPERVISORS_ONLY,
-                onRetry: () => void staffing.reload(),
-                invitePath: staffing.invitePath,
-              }}
-              recording={{
-                state: recording,
-                onChange: setRecording,
-                recordingEnabled,
-                analyticsEnabled,
-                profiles: analysisProfiles,
-                profilesLoading,
-                profilesError,
-                savedProfileId: campaign.analysis_profile_id ?? null,
-              }}
-              agentScreen={{
-                dailyTarget: station.dailyTarget,
-                phoneDisplay: station.phoneDisplay,
-                onChange: (patch) => setStation((current) => (current ? { ...current, ...patch } : current)),
-              }}
-              breakLimits={breakReasons ? (
-                <BreakLimitsEditor
-                  value={breakReasons}
-                  onChange={setBreakReasons}
-                  serverError={fieldErrors['break_reasons'] ?? null}
-                  readOnly={!canEdit}
-                  icons
-                  fieldErrors={fieldErrors}
-                />
-              ) : undefined}
-              assignment={assignmentEnabled ? { modeLocked: assignmentModeLocked(campaign.status) } : undefined}
-              inbound={inboundEnabled}
-              // Purpose & buttons shows them, in its Advanced.
-              unansweredOutcomes={false}
-              // A break limit's finding is held open; a link to a setting inside opens it once.
-              forceAdvancedOpen={breakLimitsInvalid || advancedPulse}
-              anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents' }}
-              readOnly={!canEdit}
-            />
+              <AgentsTimingStep
+                mode="edit"
+                config={config}
+                onChange={setConfig}
+                fieldErrors={rulesRefusal}
+                staffing={{
+                  agents: canSupervise ? staffing.agents : [],
+                  selected: canSupervise ? staffingSelected : [],
+                  onChange: setStaffingTicks,
+                  loading: canSupervise && staffing.loading,
+                  error: canSupervise ? staffing.error : STAFFING_SUPERVISORS_ONLY,
+                  onRetry: () => void staffing.reload(),
+                  invitePath: staffing.invitePath,
+                }}
+                recording={{
+                  state: recording,
+                  onChange: setRecording,
+                  recordingEnabled,
+                  analyticsEnabled,
+                  profiles: analysisProfiles,
+                  profilesLoading,
+                  profilesError,
+                  savedProfileId: campaign.analysis_profile_id ?? null,
+                }}
+                agentScreen={{
+                  dailyTarget: station.dailyTarget,
+                  phoneDisplay: station.phoneDisplay,
+                  onChange: (patch) => setStation((current) => (current ? { ...current, ...patch } : current)),
+                }}
+                breakLimits={breakReasons ? (
+                  <BreakLimitsEditor
+                    value={breakReasons}
+                    onChange={setBreakReasons}
+                    serverError={fieldErrors['break_reasons'] ?? null}
+                    readOnly={!canEdit}
+                    icons
+                    fieldErrors={fieldErrors}
+                  />
+                ) : undefined}
+                assignment={assignmentEnabled ? { modeLocked: assignmentModeLocked(campaign.status) } : undefined}
+                inbound={inboundEnabled}
+                // Purpose & buttons shows them, in its Advanced.
+                unansweredOutcomes={false}
+                // A break limit's finding is held open; a link to a setting inside opens it once.
+                forceAdvancedOpen={breakLimitsInvalid || advancedPulse}
+                anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents' }}
+                readOnly={!canEdit}
+              />
             </AutomationEditorContext.Provider>
           </div>
         </Fragment>

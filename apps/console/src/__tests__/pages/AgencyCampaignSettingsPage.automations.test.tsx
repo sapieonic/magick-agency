@@ -523,4 +523,24 @@ describe('campaign settings — the rule editor', () => {
     expect(said(pickers()[0]!)).not.toContain('refused for On stop');
     expect(said(pickers()[0]!)).toContain('refused for On done');
   });
+
+  it('a reader who cannot edit sees the campaign\u2019s own rules in words, read-only, and nothing is read (MV145)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'viewer' });
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, {
+      id: 'on_pause', name: 'Tell the team', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.paused' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    }] }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openAgentsAdvanced();
+    const block = within(tabPanel('agents')).getByTestId('campaign-automations-read-only');
+    expect(block.textContent).toContain('Tell the team');
+    expect(block.textContent).toContain('When this campaign is paused: Then starts the MagickVoice automation ‘auto_1’.');
+    expect(within(block).queryByRole('combobox')).toBeNull();
+    expect(within(block).queryByRole('button')).toBeNull();
+    expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
+    expect(mocks.getIntegrationLink).not.toHaveBeenCalled();
+  });
 });
+

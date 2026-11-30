@@ -1050,66 +1050,66 @@ export default function CampaignBuilderPage() {
 
         {step === 'agents' ? (
           <AutomationEditorContext.Provider value={automationEditor}>
-          <AgentsTimingStep
-            mode="create"
-            config={config}
-            onChange={(next) => {
-              setConfig(next);
-              markDirty();
-            }}
-            fieldErrors={rulesRefusal}
-            staffing={{
-              agents: staffing.agents,
-              selected,
-              onChange: (ids) => {
-                setSelected(ids);
+            <AgentsTimingStep
+              mode="create"
+              config={config}
+              onChange={(next) => {
+                setConfig(next);
                 markDirty();
-              },
-              loading: staffing.loading,
-              error: staffing.error,
-              onRetry: () => void staffing.reload(),
-              invitePath: staffing.invitePath,
-            }}
-            recording={{
-              state: recording,
-              onChange: (next) => {
-                setRecording(next);
-                markDirty();
-              },
-              recordingEnabled,
-              analyticsEnabled,
-              profiles: analysisProfiles,
-              profilesLoading,
-              profilesError,
-              savedProfileId: resolveProfileId(savedForm.recording.profileId),
-            }}
-            agentScreen={{
-              dailyTarget: agentScreen.dailyTarget,
-              phoneDisplay: agentScreen.phoneDisplay,
-              onChange: (patch) => {
-                setAgentScreen((current) => ({ ...current, ...patch }));
-                markDirty();
-              },
-            }}
-            breakLimits={
-              <BreakLimitsEditor
-                value={breakReasons}
-                onChange={(next) => {
-                  setBreakReasons(next);
+              }}
+              fieldErrors={rulesRefusal}
+              staffing={{
+                agents: staffing.agents,
+                selected,
+                onChange: (ids) => {
+                  setSelected(ids);
                   markDirty();
-                }}
-                serverError={fieldErrors['break_reasons'] ?? null}
-                icons
-                fieldErrors={fieldErrors}
-              />
-            }
-            assignment={assignmentEnabled ? { modeLocked: false } : undefined}
-            inbound={inboundEnabled}
-            // The automatic outcomes for unanswered calls are under step 3's Advanced.
-            unansweredOutcomes={false}
-            forceAdvancedOpen={refusedInAdvanced.agents || breakLimitsInvalid}
-            sectionSources={sectionSources}
-          />
+                },
+                loading: staffing.loading,
+                error: staffing.error,
+                onRetry: () => void staffing.reload(),
+                invitePath: staffing.invitePath,
+              }}
+              recording={{
+                state: recording,
+                onChange: (next) => {
+                  setRecording(next);
+                  markDirty();
+                },
+                recordingEnabled,
+                analyticsEnabled,
+                profiles: analysisProfiles,
+                profilesLoading,
+                profilesError,
+                savedProfileId: resolveProfileId(savedForm.recording.profileId),
+              }}
+              agentScreen={{
+                dailyTarget: agentScreen.dailyTarget,
+                phoneDisplay: agentScreen.phoneDisplay,
+                onChange: (patch) => {
+                  setAgentScreen((current) => ({ ...current, ...patch }));
+                  markDirty();
+                },
+              }}
+              breakLimits={
+                <BreakLimitsEditor
+                  value={breakReasons}
+                  onChange={(next) => {
+                    setBreakReasons(next);
+                    markDirty();
+                  }}
+                  serverError={fieldErrors['break_reasons'] ?? null}
+                  icons
+                  fieldErrors={fieldErrors}
+                />
+              }
+              assignment={assignmentEnabled ? { modeLocked: false } : undefined}
+              inbound={inboundEnabled}
+              // The automatic outcomes for unanswered calls are under step 3's Advanced.
+              unansweredOutcomes={false}
+              forceAdvancedOpen={refusedInAdvanced.agents || breakLimitsInvalid}
+              sectionSources={sectionSources}
+            />
           </AutomationEditorContext.Provider>
         ) : null}
       </div>
