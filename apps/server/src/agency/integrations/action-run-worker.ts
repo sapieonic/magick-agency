@@ -193,6 +193,9 @@ export function acceptedButUnread(err: unknown): err is IntegrationTransportErro
 /** The line of a run MagickVoice accepted whose answer could not be read on any try (MV96). */
 export const ACCEPTED_UNREAD_DETAIL =
   'MagickVoice accepted the message, but its answer could not be read, so its delivery is not followed';
+/** {@link ACCEPTED_UNREAD_DETAIL} for a `run_automation` run's start (MV117). */
+export const ACCEPTED_UNREAD_AUTOMATION_DETAIL =
+  'MagickVoice accepted the automation start, but its answer could not be read, so how it ran is known only from its finish';
 
 /** What a run's line adds when it is closed without a resend while its last send is unclear (MV48, MV81). */
 export const EARLIER_SEND_MAY_HAVE_GONE = 'An earlier try may already have sent this message.';
@@ -213,9 +216,11 @@ export function triesExhaustedDetail(maxTries: number): string {
   return `Its last send (${maxTries}) did not finish, so it may or may not have gone through; it is not sent again`;
 }
 
-/** The line of a run whose key was replaced while its send was unclear (MV81). */
-const KEY_ROTATED_DETAIL =
-  "The MagickVoice key was replaced while this message's send was unclear, so it was not sent again to avoid a duplicate";
+/** The line of a run whose key was replaced while its send was unclear (MV81), by its action. */
+export const KEY_ROTATED_DETAIL: Record<ClaimedActionRun['action_kind'], string> = {
+  whatsapp_template: "The MagickVoice key was replaced while this message's send was unclear, so it was not sent again to avoid a duplicate",
+  run_automation: "The MagickVoice key was replaced while this automation's start was unclear, so it was not started again to avoid a duplicate",
+};
 
 
 
@@ -514,7 +519,7 @@ export class ActionRunWorker {
     // key would be a fresh send. A previous try whose outcome is still unclear (it may have sent)
     // is never followed by one under another key: failed, final, nothing sent.
     if (run.send_unclear && run.key_ref !== null && run.key_ref !== opened.keyRef) {
-      return counted(await this.repo.markFailed(run.id, run.tries, 'key_rotated_after_unclear_send', KEY_ROTATED_DETAIL), 'failed',
+      return counted(await this.repo.markFailed(run.id, run.tries, 'key_rotated_after_unclear_send', KEY_ROTATED_DETAIL[run.action_kind]), 'failed',
         () => trackActionRunFailed(action, 'key_rotated'));
     }
 
@@ -578,7 +583,15 @@ export class ActionRunWorker {
       return counted(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', 'the stored run is not a MagickVoice automation start'), 'failed',
         () => trackActionRunFailed(action, 'client_error'));
     }
-    if (!(await this.repo.renewLease(run.id, run.tries, keyRef))) return 'fenced';
+    // As a message's (MV36, MV98): the lease renewed right before the start, and an unclear start on
+    // a campaign stopped longer ago than the limit cancelled instead, nothing started.
+    const renewed = await this.repo.renewLease(run.id, run.tries, keyRef,
+      { hours: this.unclearAfterStopHours(), detail: this.unclearAfterStopLine() });
+    if (renewed === 'fenced') return 'fenced';
+    if (renewed === 'unclear_send_after_stop') {
+      emit(() => trackActionRunCancelled('unclear_send_after_stop'));
+      return 'cancelled';
+    }
     let result: IntegrationRunAutomationResult;
     try {
       result = await withinOrThrow(this.deps.transport.runAutomation(apiKey, request), this.sendTimeoutMs, () => new IntegrationTransportError({
@@ -594,8 +607,10 @@ export class ActionRunWorker {
       const write = started.status === 'failed'
         ? this.repo.markFailed(run.id, run.tries, outcome.reason!, outcome.detail, answer)
         : this.repo.markCancelled(run.id, run.tries, outcome.reason!, outcome.detail, answer);
-      // Started, then ended at once on MagickVoice's side: counted as a start, as a message accepted and failed is.
-      return counted(await write, started.status === 'failed' ? 'failed' : 'cancelled', () => trackActionRunSent(action));
+      // Started, then ended at once on MagickVoice's side. Failed is counted failed (`client_error`), as a
+      // message accepted and failed at once is (MV71); cancelled there is counted as the start it was.
+      return counted(await write, started.status === 'failed' ? 'failed' : 'cancelled',
+        () => (started.status === 'failed' ? trackActionRunFailed(action, 'client_error') : trackActionRunSent(action)));
     }
     const written = await this.repo.markSent(run.id, run.tries, started.id, {
       requestId: result.requestId,
@@ -614,7 +629,8 @@ export class ActionRunWorker {
     const answer = answerOf(err, failure);
     const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
     if (delay === null && acceptedButUnread(err)) {
-      return counted(await this.repo.markAcceptedUnread(run.id, run.tries, err.requestId, ACCEPTED_UNREAD_DETAIL), 'sent',
+      return counted(await this.repo.markAcceptedUnread(run.id, run.tries, err.requestId,
+        run.action_kind === 'run_automation' ? ACCEPTED_UNREAD_AUTOMATION_DETAIL : ACCEPTED_UNREAD_DETAIL), 'sent',
         () => trackActionRunSent(action));
     }
     if (delay === null) {

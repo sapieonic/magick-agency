@@ -37,7 +37,8 @@ const {
   retryDelayMs,
 } = await import('../../../../src/agency/integrations/action-run-backoff.js');
 const {
-  ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, closingDetail, sendMayHaveLanded, triesExhaustedDetail,
+  ACCEPTED_UNREAD_AUTOMATION_DETAIL, ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, KEY_ROTATED_DETAIL, closingDetail,
+  sendMayHaveLanded, triesExhaustedDetail,
 } = await import('../../../../src/agency/integrations/action-run-worker.js');
 const { ACTION_RUN_SAFETY_DETAIL, actionRunSafetyLimits, contactCapDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
 const { ACTION_RUN_LEASE_MS } = await import('../../../../src/db/repositories/agency/action-run-cancel-sql.js');
@@ -443,7 +444,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
         idempotencyKey: `run_${run.id}`, automationId: 'auto_1', eventName: 'call.dispositioned', variables: { name: 'Ravi' }, data: DATA,
       });
       expect(transport.sendMessage).not.toHaveBeenCalled();
-      expect(r.renewLease).toHaveBeenCalledWith(run.id, 1, 'link_1:1');
+      expect(r.renewLease).toHaveBeenCalledWith(run.id, 1, 'link_1:1', expect.objectContaining({ hours: expect.any(Number), detail: expect.any(String) }));
       expect(r.markSent).toHaveBeenCalledWith(run.id, 1, 'mvrun_1', { requestId: 'req_run_1', status: 'sent', nextCheckAt: null, deliveredAt: null, readAt: null });
       expect(metrics.sent).toContain('run_automation');
     });
@@ -484,8 +485,44 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       const r = repo([autoRun({ tries: 2, send_unclear: true, key_ref: 'link_1:1' })]);
       const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind: 'key', apiKey: 'new_key', keyRef: 'link_1:2' } });
       expect(await w.tick()).toMatchObject({ failed: 1 });
-      expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 2, 'key_rotated_after_unclear_send', expect.any(String));
+      expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 2, 'key_rotated_after_unclear_send', KEY_ROTATED_DETAIL.run_automation);
+      expect(KEY_ROTATED_DETAIL.run_automation).toContain("automation's start");
       expect(transport.runAutomation).not.toHaveBeenCalled();
+    });
+
+    it('a start claimed again before it is made is fenced: nothing started (the renewal\'s answer, MV36)', async () => {
+      const r = repo([autoRun()], false);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick()).toMatchObject({ fenced: 1, sent: 0 });
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+    });
+
+    it('an unclear start on a campaign stopped past the limit is cancelled by the renewal: nothing started (MV98)', async () => {
+      const r = repo([autoRun({ tries: 2, send_unclear: true, key_ref: 'link_1:1' })]);
+      r.renewLease.mockResolvedValue('unclear_send_after_stop');
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick()).toMatchObject({ cancelled: 1, sent: 0 });
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+    });
+
+    it('a start accepted whose answer is never read says so in an automation\'s words (MV96)', async () => {
+      const r = repo([autoRun({ tries: ACTION_RUN_MAX_TRIES })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      transport.runAutomation.mockRejectedValue(new IntegrationTransportError({ code: 'unexpected_response', message: 'unreadable', status: 202, retryable: true, requestId: 'req_u' }));
+      expect(await w.tick()).toMatchObject({ sent: 1, failed: 0 });
+      expect(r.markAcceptedUnread).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'req_u', ACCEPTED_UNREAD_AUTOMATION_DETAIL);
+      expect(ACCEPTED_UNREAD_AUTOMATION_DETAIL).not.toMatch(/message/);
+    });
+
+    it('a start answered failed at once is counted failed, not sent, as a message accepted and failed is', async () => {
+      const r = repo([autoRun()]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      transport.runAutomation.mockResolvedValue(started('failed', { code: 'step_failed', message: 'x' }));
+      metrics.sent.length = 0;
+      metrics.emitted.length = 0;
+      expect(await w.tick()).toMatchObject({ failed: 1, sent: 0 });
+      expect(metrics.sent).not.toContain('run_automation');
+      expect(metrics.emitted).toContain('failed');
     });
 
     it('a stored payload that is not a whole automation start is never started: rule_invalid', async () => {
