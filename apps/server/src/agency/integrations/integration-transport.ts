@@ -9,8 +9,8 @@
  *    MagickVoice's public v1 API. The swap to `@magickvoice/sdk` changes only that file (§9).
  *
  * The surface mirrors the v1 API's operations and the SDK 0.2's methods: `me`, `listConnections`,
- * `getConnection`, `listTemplates`, `getTemplate`, `sendMessage` and `retrieveMessage`. Each is
- * ONE try (no retries: the caller decides, MV37), with the key as a bearer token; the results are
+ * `getConnection`, `listTemplates`, `getTemplate`, `sendMessage` and `getMessage` (the SDK 0.3's
+ * name for 0.2's `messages.retrieve`, MV15 amended). Each is ONE try (no retries: the caller decides, MV37), with the key as a bearer token; the results are
  * the API's own shapes (snake_case, as the SDK answers them), each with the answer's request id.
  *
  * The error codes below are the v1 API's closed list plus the SDK's three client-side codes,
@@ -216,5 +216,5 @@ export interface IntegrationTransport {
   /** `POST /messages` with the request's `Idempotency-Key`. Throws `IntegrationTransportError`; never retries. */
   sendMessage(apiKey: string, request: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult>;
   /** `GET /messages/{id}`: the message and its status now. */
-  retrieveMessage(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationMessage>>;
+  getMessage(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationMessage>>;
 }

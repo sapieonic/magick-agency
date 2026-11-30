@@ -21,7 +21,9 @@ export const ACTION_RUN_LEASE_MS = 2 * 60_000;
  * run inside its lease (mid-send). A run whose last send is unclear (`send_unclear`: it may have
  * landed) is left to the worker (MV48, amended): it sends it again under the same key, which
  * MagickVoice answers with the original message when it did land, so a delivered message is never
- * logged "cancelled". A campaign trigger's run is left alone: it is about the transition itself.
+ * logged "cancelled", until MV98's limit after the Stop, past which the worker's sweep and its send's
+ * checks cancel it (`unclear_send_after_stop`, `action-run.repository.ts`). A campaign trigger's run
+ * is left alone: it is about the transition itself.
  * Answers how many were cancelled.
  */
 export async function cancelWaitingRunsForCampaign(db: Pick<PoolClient, 'query'>, campaignId: string): Promise<number> {

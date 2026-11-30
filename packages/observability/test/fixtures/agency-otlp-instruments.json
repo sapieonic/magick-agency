@@ -85,7 +85,7 @@
   {
     "name": "agency_action_runs_cancelled_total",
     "kind": "Counter",
-    "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off, or the campaign stopped)",
+    "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off, the campaign stopped, or the campaign stopped and an unclear send was not confirmed in time)",
     "attributes": [
       "reason"
     ]

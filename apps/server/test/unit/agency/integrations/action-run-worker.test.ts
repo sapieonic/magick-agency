@@ -176,7 +176,9 @@ function claimed(over: Partial<ClaimedActionRun> = {}): ClaimedActionRun {
 function repo(runs: ClaimedActionRun[], written = true) {
   const r = {
     claimDue: vi.fn(async () => runs),
-    renewLease: vi.fn(async () => written),
+    renewLease: vi.fn(async (_id: string, _tries: number, _keyRef: string, _afterStop?: { hours: number; detail: string }):
+      Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'> => (written ? 'renewed' : 'fenced')),
+    cancelUnclearAfterStop: vi.fn(async (_hours: number, _detail: string) => 0),
     markSent: vi.fn(async () => written),
     scheduleRetry: vi.fn(async () => written),
     markFailed: vi.fn(async () => written),
@@ -210,7 +212,7 @@ type Send = (key: string, req: unknown) => Promise<{ externalId: string; status?
 /** A port double whose `sendMessage` answers what `send` does as MagickVoice's message. */
 function port(send: Send = async () => ({ externalId: 'x' })) {
   return {
-    me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), retrieveMessage: vi.fn(),
+    me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), getMessage: vi.fn(),
     sendMessage: vi.fn(async (key: string, req: unknown) => {
       const a = await send(key, req);
       return { data: message(a.externalId, a.status, a.failure ?? null), requestId: 'req_send_1', replayed: false };
@@ -219,13 +221,13 @@ function port(send: Send = async () => ({ externalId: 'x' })) {
 }
 
 function worker(r: ActionRunWorkerRepo, send: Send, o: {
-  key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety;
+  key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety; statusFirstCheckS?: number;
 } = {}) {
   const transport = port(send);
   const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
   const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 },
-    o.maxTries === undefined ? {} : { maxTries: o.maxTries });
+    { ...(o.maxTries === undefined ? {} : { maxTries: o.maxTries }), ...(o.statusFirstCheckS === undefined ? {} : { statusFirstCheckS: o.statusFirstCheckS }) });
   return { w, transport, resolveApiKey, isEnabled };
 }
 
@@ -356,6 +358,12 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     });
   });
 
+  it('the first status check is due `statusFirstCheckS` after the send, as configured (MV99)', async () => {
+    const r = repo([claimed()]);
+    await worker(r, async () => ({ externalId: 'm1' }), { statusFirstCheckS: 5 }).w.tick();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 5_000) }));
+  });
+
   it('a message MagickVoice answers delivered or read is the run\'s own status; read is not followed (MV70)', async () => {
     const r = repo([claimed()]);
     await worker(r, async () => ({ externalId: 'm1', status: 'delivered' })).w.tick();
@@ -463,7 +471,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     // A definite previous answer under the old key: the new key may send (nothing was sent before).
     const definite = repo([claimed({ tries: 2, send_unclear: false, key_ref: 'link_1:1' })]);
     expect(await worker(definite, async () => ({ externalId: 'x' }), { key: { kind: 'key', apiKey: 'new_key', keyRef: 'link_1:2' } }).w.tick()).toMatchObject({ sent: 1 });
-    expect(definite.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:2');
+    expect(definite.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:2', expect.anything());
   });
 
   it('which failures leave a send unclear (MV81, MV97)', () => {
@@ -620,17 +628,31 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
   it('renews the lease right before the send; a run claimed again meanwhile is not sent (MV36)', async () => {
     const r = repo([claimed({ tries: 2 })]);
     const order: string[] = [];
-    r.renewLease.mockImplementation(async () => { order.push('renew'); return true; });
+    r.renewLease.mockImplementation(async () => { order.push('renew'); return 'renewed'; });
     const { w } = worker(r, async () => { order.push('send'); return { externalId: 'x' }; });
     await w.tick();
     expect(order).toEqual(['renew', 'send']);
-    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:1');
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:1', expect.anything());
 
     const lost = repo([claimed()]);
-    lost.renewLease.mockResolvedValue(false);
+    lost.renewLease.mockResolvedValue('fenced');
     const { w: w2, transport } = worker(lost, async () => ({ externalId: 'x' }));
     expect(await w2.tick()).toMatchObject({ fenced: 1, sent: 0 });
     expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('the renewal is MV98\'s last word: past the limit it cancels the run and nothing is sent', async () => {
+    const run = claimed({ tries: 2, send_unclear: true, key_ref: 'link_1:1' });
+    const r = repo([run]);
+    r.renewLease.mockResolvedValue('unclear_send_after_stop');
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+    metrics.emitted.length = 0;
+    expect(await w.tick()).toMatchObject({ cancelled: 1, sent: 0, fenced: 0 });
+    expect(transport.sendMessage).not.toHaveBeenCalled();
+    expect(r.markSent).not.toHaveBeenCalled();
+    // The limit and the whole line go with the renewal, so the statement can close the run itself.
+    expect(r.renewLease).toHaveBeenCalledWith(run.id, 2, 'link_1:1', { hours: 24, detail: 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.' });
+    expect(metrics.emitted).toContain('cancelled');
   });
 
   it('a send past its deadline is a timeout, tried again; the pass does not hang on it', async () => {
@@ -841,6 +863,33 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
   });
 });
 
+describe('ActionRunWorker: the unclear sends after a Stop (MV98)', () => {
+  it('every pass first closes the waiting unclear sends past the limit, with the whole line, and counts them', async () => {
+    const r = repo([]);
+    r.cancelUnclearAfterStop.mockResolvedValue(2);
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
+    metrics.emitted.length = 0;
+    // Not claimed, so not in the pass's summary; counted on the cancelled metric.
+    expect(await w.tick()).toEqual({ claimed: 0, sent: 0, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 });
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(24, 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.');
+    expect(r.cancelUnclearAfterStop.mock.invocationCallOrder[0]!).toBeLessThan(r.claimDue.mock.invocationCallOrder[0]!);
+    expect(metrics.emitted).toContain('cancelled');
+  });
+
+  it('the limit is the worker\'s option, and the line says it', async () => {
+    const r = repo([]);
+    await new ActionRunWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r }, { unclearAfterStopHours: 1 }).tick();
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(1, expect.stringMatching(/^Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again\. /));
+  });
+
+  it('a sweep that throws does not stop the pass', async () => {
+    const r = repo([claimed()]);
+    r.cancelUnclearAfterStop.mockRejectedValue(new Error('db gone'));
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
+    expect(await w.tick()).toMatchObject({ claimed: 1, sent: 1 });
+  });
+});
+
 describe('startAutomationWorker (bootstrap)', () => {
   it('without its injections it starts nothing', async () => {
     const stop = startAutomationWorker(null);
@@ -852,5 +901,20 @@ describe('startAutomationWorker (bootstrap)', () => {
     const stop = startAutomationWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
     await vi.waitFor(() => expect(r.claimDue).toHaveBeenCalled());
     await stop();
+  });
+
+  it('hands the configured first status check to the worker (MV99)', async () => {
+    const r = repo([claimed()]);
+    const transport = port(async () => ({ externalId: 'm_boot' }));
+    const stop = startAutomationWorker(
+      { safety: CLEAR, transport, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, repo: r, now: () => 1_000_000 },
+      null, { statusFirstCheckSeconds: 17, unclearAfterStopHours: 3 },
+    );
+    await vi.waitFor(() => expect(r.markSent).toHaveBeenCalled());
+    await stop();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm_boot', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 17_000) }));
+    // MV98: the configured limit reaches the sweep and the renewal.
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(3, expect.stringContaining('within 3 hours'));
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 1, 'link_1:1', expect.objectContaining({ hours: 3 }));
   });
 });

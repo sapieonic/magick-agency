@@ -96,14 +96,14 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
       claimStatusChecks: vi.fn(async () => runs),
       recordStatusCheck: vi.fn(async (id: string, checks: number, move: ActionRunStatusMove) => { writes.push({ id, checks, move }); return o.written ?? true; }),
     };
-    const retrieveMessage = vi.fn(async (_key: string, _id: string) => ({ data: await answer(), requestId: 'req_r' }));
-    const transport = { me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), sendMessage: vi.fn(), retrieveMessage };
+    const getMessage = vi.fn(async (_key: string, _id: string) => ({ data: await answer(), requestId: 'req_r' }));
+    const transport = { me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), sendMessage: vi.fn(), getMessage };
     const check = new ActionRunStatusCheck({
       transport: transport as never, repo, now: () => NOW,
       resolveApiKey: async () => o.key ?? { kind: 'key', apiKey: 'k', keyRef: 'link_1:1' },
       isEnabled: async () => o.enabled ?? true,
     });
-    return { check, repo, writes, retrieveMessage };
+    return { check, repo, writes, getMessage };
   }
 
   it('checks the accounts side by side, each account\'s runs in order: a slow read holds up only its own account', async () => {
@@ -111,8 +111,8 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const order: string[] = [];
     const runs = [claim({ id: 'a1', external_id: 'slow' }), claim({ id: 'a2' }), claim({ id: 'b1', account_id: 'b' })];
-    const { check, retrieveMessage } = setup(runs, async () => message('sent'));
-    retrieveMessage.mockImplementation(async (_key: string, id: string) => {
+    const { check, getMessage } = setup(runs, async () => message('sent'));
+    getMessage.mockImplementation(async (_key: string, id: string) => {
       order.push(`start ${id}`);
       if (id === 'slow') await held;
       order.push(`end ${id}`);
@@ -132,9 +132,9 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
   });
 
   it('a delivered message moves the run, its time kept, the next look after the backoff', async () => {
-    const { check, writes, retrieveMessage } = setup([claim({ checks: 2 })], async () => message('delivered'));
+    const { check, writes, getMessage } = setup([claim({ checks: 2 })], async () => message('delivered'));
     expect(await check.tick()).toMatchObject({ moved: 1 });
-    expect(retrieveMessage).toHaveBeenCalledWith('k', 'msg_1');
+    expect(getMessage).toHaveBeenCalledWith('k', 'msg_1');
     expect(writes[0]).toEqual({ id: 'r1', checks: 2, move: {
       status: 'delivered', reason: null, detail: null,
       deliveredAt: new Date('2026-11-29T10:00:00.000Z'), readAt: null, nextCheckAt: new Date(NOW + 1_500_000), requestId: 'req_r',
@@ -163,7 +163,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     const old = new Date(NOW - STATUS_CHECK_CEILING_MS);
     const sent = setup([claim({ sent_at: old })], async () => message('delivered'));
     expect(await sent.check.tick()).toMatchObject({ stopped: 1 });
-    expect(sent.retrieveMessage).not.toHaveBeenCalled();
+    expect(sent.getMessage).not.toHaveBeenCalled();
     expect(sent.writes[0]!.move).toMatchObject({ status: 'sent', reason: 'delivery_status_unchecked', nextCheckAt: null });
     const delivered = setup([claim({ sent_at: old, status: 'delivered' })], async () => message('read'));
     await delivered.check.tick();
@@ -179,7 +179,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
   it('automations off, or a link that cannot be used now: held, nothing asked; no live link: stopped', async () => {
     const off = setup([claim()], async () => message('read'), { enabled: false });
     expect(await off.check.tick()).toMatchObject({ held: 1 });
-    expect(off.retrieveMessage).not.toHaveBeenCalled();
+    expect(off.getMessage).not.toHaveBeenCalled();
     expect(off.writes[0]!.move).toMatchObject({ status: 'sent', nextCheckAt: expect.any(Date) });
     const failedLink = setup([claim()], async () => message('read'), { key: { kind: 'link_failed' } });
     expect(await failedLink.check.tick()).toMatchObject({ held: 1 });

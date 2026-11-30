@@ -103,7 +103,7 @@ describe('FakeIntegrationTransport', () => {
     expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_3' })).data.id).toBe('fake_3');
     expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_1' })).data.id).toBe('fake_4');
     expect(fake.calls).toHaveLength(2);
-    await expect(fake.retrieveMessage(KEY, 'fake_1')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(fake.getMessage(KEY, 'fake_1')).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('a message moves forward only: sent, delivered, read; failed from sent; never back (MV72)', async () => {
@@ -113,14 +113,14 @@ describe('FakeIntegrationTransport', () => {
     expect(fake.moveMessage(data.id, 'sent')).toMatchObject({ status: 'delivered' });
     expect(fake.moveMessage(data.id, 'failed')).toMatchObject({ status: 'delivered', failure: null });
     expect(fake.moveMessage(data.id, 'read')).toMatchObject({ status: 'read', read_at: expect.any(String) });
-    expect((await fake.retrieveMessage(KEY, data.id)).data.status).toBe('read');
+    expect((await fake.getMessage(KEY, data.id)).data.status).toBe('read');
     const other = (await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_2' })).data;
     expect(fake.moveMessage(other.id, 'failed', { code: 'recipient_unavailable', message: 'x' })).toMatchObject({ status: 'failed', failure: { code: 'recipient_unavailable' } });
     expect(fake.moveMessage(other.id, 'read')).toMatchObject({ status: 'failed' });
     // Another key of the same MagickVoice account reads it (a replaced key follows its messages); another account's does not.
-    await expect(fake.retrieveMessage(OTHER, data.id)).resolves.toMatchObject({ data: { id: data.id } });
+    await expect(fake.getMessage(OTHER, data.id)).resolves.toMatchObject({ data: { id: data.id } });
     fake.setIdentity(OTHER, { account: { id: 'acc_elsewhere', name: 'Elsewhere' } });
-    await expect(fake.retrieveMessage(OTHER, data.id)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(fake.getMessage(OTHER, data.id)).rejects.toMatchObject({ code: 'not_found' });
     fake.acceptAs('sent');
     expect((await fake.sendMessage(KEY, { ...SEND, idempotencyKey: 'run_3' })).data.status).toBe('sent');
   });

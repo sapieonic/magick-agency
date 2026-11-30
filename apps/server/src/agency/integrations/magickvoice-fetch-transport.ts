@@ -4,7 +4,7 @@
  * through the `IntegrationTransport` port (`integration-transport.ts`).
  *
  * Every operation of the port (`me`, `listConnections`, `getConnection`, `listTemplates`,
- * `getTemplate`, `sendMessage`, `retrieveMessage`: `{baseUrl}/integrations/v1/…`, the v1 API's
+ * `getTemplate`, `sendMessage`, `getMessage`: `{baseUrl}/integrations/v1/…`, the v1 API's
  * paths) goes through one request routine ({@link request}) over the global `fetch`, with the key
  * as a bearer token, one try, no retries (the caller decides), aborted after `timeoutMs` (the
  * body read included), the body read as a stream and cut at {@link MAX_BODY_BYTES}. `sendMessage`
@@ -477,7 +477,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
       }, messageSchema);
       return { data: answer.data as IntegrationMessage, requestId: answer.requestId, replayed: answer.replayed };
     },
-    async retrieveMessage(apiKey, messageId) {
+    async getMessage(apiKey, messageId) {
       return one(await request(apiKey, { method: 'GET', path: `/messages/${seg(messageId)}`, what: 'a message' }, messageSchema)) as IntegrationResponse<IntegrationMessage>;
     },
   };

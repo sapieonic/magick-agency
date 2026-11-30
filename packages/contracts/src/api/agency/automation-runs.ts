@@ -59,6 +59,8 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   'delivery_status_unchecked',
   // MV81: the key replaced while a send's outcome was unclear; never sent again.
   'key_rotated_after_unclear_send',
+  // MV98: the campaign stopped and a send's unclear outcome was not confirmed in time; never sent again.
+  'unclear_send_after_stop',
 ] as const;
 
 /**
@@ -125,6 +127,7 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'automations_not_available',
   'delivery_status_unchecked',
   'key_rotated_after_unclear_send',
+  'unclear_send_after_stop',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...INTEGRATION_VALIDATION_REASONS,

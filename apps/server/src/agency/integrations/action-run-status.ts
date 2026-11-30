@@ -18,7 +18,8 @@
  *
  * ── When to look again (MV73) ────────────────────────────────────────────────
  * Seven looks at most, each counted from the one before ({@link STATUS_CHECK_DELAYS_S}): the first
- * about a minute after the send ({@link STATUS_CHECK_FIRST_S}), then about 5 and 30 minutes, 3, 12
+ * about a minute after the send ({@link STATUS_CHECK_FIRST_S}, the default of the worker's
+ * `statusFirstCheckS`, `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99), then about 5 and 30 minutes, 3, 12
  * and 24 hours after the send, and a last one just before {@link STATUS_CHECK_CEILING_MS} (48 h);
  * then a run still `sent` keeps `sent`, with `delivery_status_unchecked` and a line saying the checks
  * stopped. Thinned from a minute-by-minute start (MV82) so that an account sending at its full pace
@@ -88,7 +89,7 @@ export const MESSAGE_FAILURE_DETAIL: Readonly<Record<(typeof AGENCY_ACTION_RUN_M
 export const STATUS_CHECK_DELAYS_S = [240, 1500, 9000, 32400, 43200, 86340] as const;
 /** The wait after the list runs out: past the ceiling, so the checks stop. */
 const STATUS_CHECK_LATER_S = 86400;
-/** The first look, after the send. */
+/** The first look, after the send: the default of `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS` (MV99). */
 export const STATUS_CHECK_FIRST_S = 60;
 /** No look past this long after `sent_at` (MV73). */
 export const STATUS_CHECK_CEILING_MS = 48 * 3600 * 1000;

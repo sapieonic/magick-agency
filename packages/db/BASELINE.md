@@ -2196,6 +2196,17 @@ under SHARE UPDATE EXCLUSIVE, as 0076 validates 0075's. **Down** is a no-op (`SE
 drops them. **Tests**: `test/integration/db/action-run-sends-migration.test.ts` (each CHECK added NOT
 VALID by 0083, validated by 0084) and the down → up inventory suite.
 
+### 0085 — `migrations/0085_action_run_unclear_index.sql`
+
+The automation worker's sweep after a campaign's Stop (`docs/integrations.md` MV98).
+**`idx_agency_action_runs_unclear`** `(campaign_id) WHERE send_unclear AND status IN ('pending',
+'sending')`: the runs whose last send is unclear and not finished, a handful at any moment, which the
+sweep reads every pass to cancel those whose campaign stopped longer ago than
+`AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`. `IF NOT EXISTS` under `SET LOCAL lock_timeout = '10s'`, as
+0082. **Down** drops it. **Tests**: `test/integration/db/action-run-unclear-index-migration.test.ts`
+(the definition, the sweep's plan reads it, the lock timeout, down then up), the server's
+`test/integration/agency/action-run-unclear-after-stop.test.ts` and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

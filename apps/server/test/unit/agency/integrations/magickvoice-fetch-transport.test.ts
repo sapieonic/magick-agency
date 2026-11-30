@@ -408,7 +408,7 @@ const OPERATIONS = [
   ['listTemplates', () => transport().listTemplates(KEY), { data: [TEMPLATE], next_cursor: null }],
   ['getTemplate', () => transport().getTemplate(KEY, 'tpl_1'), TEMPLATE],
   ['sendMessage', () => transport().sendMessage(KEY, SEND), MESSAGE],
-  ['retrieveMessage', () => transport().retrieveMessage(KEY, 'msg_1'), MESSAGE],
+  ['getMessage', () => transport().getMessage(KEY, 'msg_1'), MESSAGE],
 ] as const;
 
 describe('the MagickVoice fetch adapter: connections and templates', () => {
@@ -470,11 +470,11 @@ describe('the MagickVoice fetch adapter: messages', () => {
     expect(JSON.parse(c.got[0]!.body).template).toEqual({ name: 'payment_thanks', language: 'en' });
   });
 
-  it('retrieveMessage: GET /messages/{id}, the message and its status', async () => {
+  it('getMessage: GET /messages/{id}, the message and its status', async () => {
     const delivered = { ...MESSAGE, status: 'delivered', delivered_at: '2026-11-29T10:01:00.000Z' };
     const c = capture(200, delivered);
     handler = c.handler;
-    expect(await transport().retrieveMessage(KEY, 'msg_1')).toEqual({ data: delivered, requestId: 'req_hdr' });
+    expect(await transport().getMessage(KEY, 'msg_1')).toEqual({ data: delivered, requestId: 'req_hdr' });
     expect(c.got[0]!.url).toBe('/integrations/v1/messages/msg_1');
   });
 

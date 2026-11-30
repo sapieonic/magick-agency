@@ -3,6 +3,8 @@ import {
   ACTION_RUN_SAFETY_DETAIL,
   contactCapDetail,
   judgeActionRun,
+  unclearAfterStopDetail,
+  unclearAfterStopPassed,
   type ActionRunSendSafetyReads,
   type ActionRunSafetySubject,
 } from '../../../../src/agency/integrations/action-run-safety.js';
@@ -13,7 +15,7 @@ import type { DncCheck } from '../../../../src/agency/dnc-registry.js';
 // pace's next slot. Their reads on real Postgres: test/integration/agency/action-run-safety.test.ts.
 
 const NOW = new Date('2026-11-30T06:00:00.000Z'); // a Monday, 11:30 in Kolkata
-const LIMITS = { contactCap: 1, contactCapHours: 24, sendsPerMinute: 2 };
+const LIMITS = { contactCap: 1, contactCapHours: 24, sendsPerMinute: 2, unclearAfterStopHours: 24 };
 const OPEN = { start: '00:00:00', end: '24:00:00', days: [1, 2, 3, 4, 5, 6, 7], timezone: 'Asia/Kolkata' };
 
 function subject(over: Partial<ActionRunSafetySubject> = {}): ActionRunSafetySubject {
@@ -53,7 +55,8 @@ describe('judgeActionRun (MV49)', () => {
   });
 
   it('a run whose last send is unclear passes the Stop at the send, and only the Stop: every other check still holds (MV48)', async () => {
-    const stopped = (over: Partial<ActionRunSafetySubject> = {}) => subject({ campaignStatus: 'stopped', sendUnclear: true, ...over });
+    const stopped = (over: Partial<ActionRunSafetySubject> = {}) =>
+      subject({ campaignStatus: 'stopped', sendUnclear: true, stoppedAt: new Date(NOW.getTime() - 3_600_000), ...over });
     expect(await judgeActionRun('send', stopped(), reads(), LIMITS, NOW)).toEqual({ kind: 'clear' });
     expect(await judgeActionRun('send', stopped(), reads({ dnc: 'suppressed' }), LIMITS, NOW))
       .toEqual({ kind: 'skip', reason: 'dnc_listed', detail: ACTION_RUN_SAFETY_DETAIL.dnc_listed });
@@ -69,6 +72,41 @@ describe('judgeActionRun (MV49)', () => {
       .toEqual({ kind: 'skip', reason: 'campaign_stopped', detail: 'Campaign stopped' });
     expect(await judgeActionRun('send', subject({ campaignStatus: 'stopped', sendUnclear: false }), reads(), LIMITS, NOW))
       .toEqual({ kind: 'cancel', reason: 'campaign_stopped', detail: 'Campaign stopped' });
+  });
+
+  it('the unclear send\'s pass of the Stop ends at the limit, counted from the Stop (MV98)', async () => {
+    const H = 3_600_000;
+    const unclear = (stoppedAt: Date | null | undefined, campaignStatus = 'stopped') =>
+      subject({ campaignStatus, sendUnclear: true, ...(stoppedAt === undefined ? {} : { stoppedAt }) });
+    const cancel = { kind: 'cancel', reason: 'unclear_send_after_stop', detail: unclearAfterStopDetail(24) };
+    // Inside the limit: judged as if running. At it, and past it: cancelled, before any read.
+    expect(await judgeActionRun('send', unclear(new Date(NOW.getTime() - 24 * H + 1)), reads(), LIMITS, NOW)).toEqual({ kind: 'clear' });
+    const r = reads();
+    expect(await judgeActionRun('send', unclear(new Date(NOW.getTime() - 24 * H)), r, LIMITS, NOW)).toEqual(cancel);
+    expect(r.dnc).not.toHaveBeenCalled();
+    expect(await judgeActionRun('send', unclear(new Date(NOW.getTime() - 30 * H), 'stopping'), reads(), LIMITS, NOW)).toEqual(cancel);
+    // Past the limit even a run that would wait (closed hours) or be skipped is cancelled: the limit decides first.
+    expect(await judgeActionRun('send', subject({ campaignStatus: 'stopped', sendUnclear: true, stoppedAt: new Date(NOW.getTime() - 25 * H),
+      window: { ...OPEN, start: '09:00:00', end: '10:00:00' } }), reads({ dnc: 'suppressed' }), LIMITS, NOW)).toEqual(cancel);
+    // No Stop time on record: the limit counts as passed (towards not messaging).
+    expect(await judgeActionRun('send', unclear(null), reads(), LIMITS, NOW)).toEqual(cancel);
+    expect(await judgeActionRun('send', unclear(undefined), reads(), LIMITS, NOW)).toEqual(cancel);
+    // The configured limit, and its line.
+    expect(await judgeActionRun('send', unclear(new Date(NOW.getTime() - 2 * H)), reads(), { ...LIMITS, unclearAfterStopHours: 1 }, NOW))
+      .toEqual({ kind: 'cancel', reason: 'unclear_send_after_stop', detail: unclearAfterStopDetail(1) });
+    // Never for a running campaign, a clear send, or at the enqueue.
+    expect(await judgeActionRun('send', unclear(new Date(NOW.getTime() - 30 * H), 'running'), reads(), LIMITS, NOW)).toEqual({ kind: 'clear' });
+    expect((await judgeActionRun('send', subject({ campaignStatus: 'stopped', sendUnclear: false, stoppedAt: null }), reads(), LIMITS, NOW)))
+      .toMatchObject({ reason: 'campaign_stopped' });
+    expect((await judgeActionRun('enqueue', unclear(null), reads(), LIMITS, NOW))).toMatchObject({ kind: 'skip', reason: 'campaign_stopped' });
+  });
+
+  it('the limit\'s line and its clock (MV98)', () => {
+    expect(unclearAfterStopDetail(24)).toBe("Campaign stopped and this message's earlier send could not be confirmed within 24 hours, so it was not sent again");
+    expect(unclearAfterStopDetail(1)).toBe("Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again");
+    expect(unclearAfterStopPassed(new Date(0), 1, new Date(3_599_999))).toBe(false);
+    expect(unclearAfterStopPassed(new Date(0), 1, new Date(3_600_000))).toBe(true);
+    expect(unclearAfterStopPassed(null, 1, new Date(0))).toBe(true);
   });
 
   it('a suppress outcome is skipped before the DNC read', async () => {

@@ -106,8 +106,13 @@ export function createActionRunSendSafety(opts: {
           recentSends,
         };
         // The database's clock, the claim's (MV52): an app clock behind it cannot keep a run deferring.
-        // MV48 amended: a run whose last send is unclear passes the Stop, and only the Stop.
-        const subject = { ...safetySubjectOf(f, cap, f.attempt_id !== null), sendUnclear: run.send_unclear === true };
+        // MV48 amended: a run whose last send is unclear passes the Stop, and only the Stop, until
+        // MV98's limit has gone by since the Stop.
+        const subject = {
+          ...safetySubjectOf(f, cap, f.attempt_id !== null),
+          sendUnclear: run.send_unclear === true,
+          stoppedAt: f.campaign_stopped_at instanceof Date ? f.campaign_stopped_at : null,
+        };
         return judgeActionRun('send', subject, reads, limits(),
           f.db_now instanceof Date ? f.db_now : now);
       },

@@ -293,11 +293,21 @@ const magickvoiceSchema = z.object({
  *  - `sendsPerMinute` (`AGENCY_AUTOMATION_SENDS_PER_MINUTE`, default 20, 1–600): sends the worker
  *    makes per linked account in any minute. A run past it waits (`pace_limited`, its due time
  *    moved on, not a try); it is never skipped.
+ *  - `statusFirstCheckSeconds` (`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, default 60, 5–600,
+ *    MV99): how long after a send MagickVoice accepted the status check first looks at it. The later
+ *    looks keep their waits, each counted from the look before (MV73), so this moves the whole
+ *    schedule and never adds a read. The e2e stack sets it lower (`docs/e2e.md` §2).
+ *  - `unclearAfterStopHours` (`AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`, default 24, 1–168,
+ *    MV98): how long after a campaign's Stop a run whose last send is unclear may still be sent
+ *    again under its key (MV48 amended). Past it the run is `cancelled`
+ *    (`unclear_send_after_stop`), and nothing is sent.
  */
 const automationsSchema = z.object({
   contactCap: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(20).default(1)),
   contactCapHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(720).default(24)),
   sendsPerMinute: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(600).default(20)),
+  statusFirstCheckSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(600).default(60)),
+  unclearAfterStopHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(168).default(24)),
 });
 
 const agencySchema = z.object({
@@ -366,6 +376,8 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         contactCap: env['AGENCY_AUTOMATION_CONTACT_CAP'],
         contactCapHours: env['AGENCY_AUTOMATION_CONTACT_CAP_HOURS'],
         sendsPerMinute: env['AGENCY_AUTOMATION_SENDS_PER_MINUTE'],
+        statusFirstCheckSeconds: env['AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS'],
+        unclearAfterStopHours: env['AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS'],
       },
     },
   };

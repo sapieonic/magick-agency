@@ -22,7 +22,8 @@ On GitHub, run the **E2E (golden)** workflow (`.github/workflows/e2e.yml`) from 
 failed specs and the server log are uploaded as an artifact; the run's summary has the counts.
 
 A full run takes about 5 minutes on a laptop-class machine (the specs about 4½, of which about
-1½ is `16-whatsapp-after-outcome` waiting for the status check, §2). Ports:
+1½ was `16-whatsapp-after-outcome` waiting for the status check before its first look was moved
+to 30 s, §2; not timed again since). Ports:
 server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
 `E2E_<NAME>_PORT`), on the project's Postgres (5436, database `magick_agency_e2e`) and Redis
 (6383, db 15). The dev stack (3021, 5175, 5176) can stay up beside it.
@@ -125,9 +126,12 @@ connections, templates or messages. Through `sim-client.ts`:
 | `sim.integrationSends(keyPrefix?)` | `GET /_sim/integrations/sends?keyPrefix=` | every `POST /messages` past the key: the body as sent (`to`, the template, its variables), the `Idempotency-Key`, the status, the code and 422 reason of a refusal, the message id, whether it was a replay; never the key |
 | `sim.integrationMessage(id)`, `sim.setIntegrationMessageStatus(id, status, failure?)` | `GET /_sim/integrations/messages/:id`, `POST …/:id/status` | read a message; move it on as WhatsApp's callbacks would (`sent`, `delivered`, `read`, or `failed` with a failure code from `queued` or `sent`), forward only |
 
-The automation worker's pass (5 s) and the status check's schedule have no settings: the first
-status check is about a minute after the send and a check pass runs every 30 s (MV73, MV74), so a
-spec waits up to about 90 s on the run log for a move it made in the simulator.
+The automation worker's pass (5 s) and the status check's pass (15 s) have no settings. The status
+check's first look after a send is a setting (`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99):
+the stack sets 30 s (`src/env.ts`; 60 s by default), so a spec waits up to about 45 s on the run log
+for a move it made in the simulator. Not lower: `16-whatsapp-after-outcome` moves the message only
+once it sees Sent in the run log, and a first look made before that move would leave the change to
+the second look, four minutes later (MV73).
 
 ## 3. Seeding
 
