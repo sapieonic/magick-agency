@@ -1,5 +1,5 @@
 import type { AgencyActionRunReason, AgencyActionRunStatus, AgencyAutomationRunRow } from '../../types/automation-runs';
-import type { AgencyAutomationTriggerKind } from '@magick-agency/contracts/agency';
+import type { AgencyAutomationPauseReason, AgencyAutomationTriggerKind } from '@magick-agency/contracts/agency';
 import { formatCheckedAt } from './integrationsCopy';
 
 /**
@@ -104,6 +104,29 @@ export const AUTOMATION_TRIGGER_LABELS: Readonly<Record<AgencyAutomationTriggerK
   'campaign.stopped': 'When the campaign is stopped',
   'campaign.completed': 'When the campaign is completed',
 };
+
+/**
+ * Why the campaign paused, for a `campaign.paused` run (MV144): keyed on the contract's closed list
+ * (`AGENCY_AUTOMATION_PAUSE_REASONS`), so a reason added there without words here does not compile.
+ */
+export const AUTOMATION_PAUSE_REASON_WORDS: Readonly<Record<AgencyAutomationPauseReason, string>> = {
+  supervisor: 'paused by a supervisor',
+  abandonment_ceiling: 'paused because too many calls were abandoned',
+  carrier_auth: 'paused because the carrier did not accept the account’s details',
+  carrier_account_unavailable: 'paused because the carrier account is not available',
+  carrier_refusing_calls: 'paused because the carrier was refusing calls',
+};
+
+/**
+ * What made the rule fire, for the run log's Rule column (MV144): the trigger in words, and for a
+ * campaign's pause why it paused, when the run carries it ("When the campaign is paused: paused by a
+ * supervisor").
+ */
+export function automationRunTriggerLine(run: Pick<AgencyAutomationRunRow, 'trigger' | 'pause_reason'>): string {
+  const when = AUTOMATION_TRIGGER_LABELS[run.trigger] ?? run.trigger;
+  const why = run.trigger === 'campaign.paused' && run.pause_reason ? AUTOMATION_PAUSE_REASON_WORDS[run.pause_reason] : undefined;
+  return why ? `${when}: ${why}` : when;
+}
 
 /**
  * What happened, in the page's own words, for every reason a run can carry (MV62). Keyed on the

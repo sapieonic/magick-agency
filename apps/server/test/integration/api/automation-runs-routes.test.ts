@@ -321,7 +321,7 @@ describe('the row (MV58, MV60)', () => {
       id, rule_id: 'thanks', rule_name: 'Thank payers', trigger: 'call.dispositioned', action_kind: 'whatsapp_template',
       call_type: 'campaign', status: 'sent', reason: null, detail: null, tries: 1,
       next_attempt_at: expect.any(String), sent_at: '2026-11-20T09:30:05.000Z', finished_at: '2026-11-20T09:30:05.000Z',
-      created_at: '2026-11-20T09:30:00.000Z', external_id: 'msg_123', attempt_id: attemptId, transition_at: null,
+      created_at: '2026-11-20T09:30:00.000Z', external_id: 'msg_123', attempt_id: attemptId, transition_at: null, pause_reason: null,
       // The campaign hides numbers from agents; the Call log shows a supervisor the number in full.
       contact: { contact_id: contactId, name: 'Meera Iyer', phone_e164: '+919811122233' },
       whatsapp: { template_name: 'sent_template', language: 'en', connection_id: 'conn_sent' },
@@ -348,6 +348,25 @@ describe('the row (MV58, MV60)', () => {
       rule_name: 'Start the flow', trigger: 'campaign.completed', attempt_id: null, transition_at: '2026-11-20T12:00:00.000Z',
       contact: null, whatsapp: null, automation: { automation_id: 'auto_sent' },
     });
+  });
+
+  it("a pause's run carries the pause's reason from its data, picked by key; a skipped one and a stop's none (MV144)", async () => {
+    await insertRun({
+      rule: { ...automationRule, id: 'on_pause', trigger: { kind: 'campaign.paused' } }, trigger: 'campaign.paused',
+      transitionAt: '2026-11-20T12:00:00.000Z', status: 'sent', createdAt: '2026-11-20T12:00:01Z',
+      payload: { kind: 'run_automation', automationId: 'auto_sent', eventName: 'campaign.paused', variables: { who: SECRET_LITERAL },
+        data: { campaign_id: campaign(), trigger: 'campaign.paused', transition: 'paused', pause_reason: 'carrier_auth' } },
+    });
+    await insertRun({
+      rule: { ...automationRule, id: 'on_pause_skipped', trigger: { kind: 'campaign.paused' } }, trigger: 'campaign.paused',
+      transitionAt: '2026-11-20T11:00:00.000Z', status: 'skipped', reason: 'variable_unavailable', payload: {}, createdAt: '2026-11-20T11:00:01Z',
+    });
+    await insertRun({
+      rule: automationRule, trigger: 'campaign.completed', transitionAt: '2026-11-20T10:00:00.000Z', createdAt: '2026-11-20T10:00:01Z',
+      payload: { kind: 'run_automation', automationId: 'auto_sent', eventName: 'campaign.completed', variables: {}, data: { pause_reason: 'supervisor' } },
+    });
+    const rows = (await page()).rows;
+    expect(rows.map((r) => [r.rule_id, r.pause_reason])).toEqual([['on_pause', 'carrier_auth'], ['on_pause_skipped', null], ['start_flow', null]]);
   });
 
   it('a call that is gone (the run log outlives its purge) has no contact', async () => {

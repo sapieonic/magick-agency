@@ -7,6 +7,8 @@ import styles from './AutomationRules.module.css';
 export interface OutcomeRulesItem {
   key: string;
   label: string;
+  /** What the editors' legends and buttons say it is ("when the campaign is paused"); the label when left out. */
+  what?: string;
   target: RuleTarget;
   testId: string;
 }
@@ -31,7 +33,7 @@ export function OutcomeRulesList({ items, rules, onRulesChange, live, server }: 
           <span className={styles.otherName}>{item.label}</span>
           <OutcomeWhatsAppRules
             target={item.target}
-            what={item.label}
+            what={item.what ?? item.label}
             rules={rules}
             onRulesChange={onRulesChange}
             live={live}

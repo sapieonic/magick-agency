@@ -5,13 +5,17 @@ import { useAutomationEditorContext } from './AutomationEditorContext';
 import { GateLine, OtherAutomationRules } from './OutcomeWhatsAppRules';
 import { OutcomeRulesList } from './OutcomeRulesList';
 import { UnansweredWhatsAppRules } from './UnansweredWhatsAppRules';
+import { CampaignAutomationRules } from './CampaignAutomationRules';
 import { firstOfCode, onlyRuleErrors, rulesFor } from '../../../utils/integrations/automationRuleForm';
 import styles from './AutomationRules.module.css';
 
 /**
  * An account template's Automations section (MV34, CT24): the same editor as campaign pages, one
  * "Then send WhatsApp" per outcome of the template's buttons (its own, or the ones it follows),
- * then the unanswered outcomes, then the rules the editor does not edit. With the flag off the
+ * then the unanswered outcomes, then the campaign's own changes (paused, stopped, completed: "Then
+ * run automation" only, MV145; in the template they sit in this one section, which a template sets
+ * whole, CT2, rather than under Agents & timing as on a campaign), then the rules the editor does
+ * not edit. With the flag off the
  * section is not shown at all (`templateSectionKeys`); without a link the gate's line stands in
  * for the editor and the rules it holds are kept.
  */
@@ -34,7 +38,7 @@ export function TemplateAutomationsSection({ dispositions, rules, onRulesChange,
   return (
     <div className={styles.block} data-testid="template-automations">
       <p className={styles.note}>
-        A WhatsApp message to the customer after the outcomes below. Every campaign made from this template starts with them.
+        A WhatsApp message to the customer or a MagickVoice automation after the outcomes below, and automations when the campaign changes. Every campaign made from this template starts with them.
       </p>
       {ready ? null : <GateLine gate={ctx.gate} />}
       <OutcomeRulesList
@@ -47,6 +51,15 @@ export function TemplateAutomationsSection({ dispositions, rules, onRulesChange,
         server={server}
       />
       <UnansweredWhatsAppRules rules={rules} onRulesChange={onRulesChange} live={live} server={server} gateLine={false} />
+      <CampaignAutomationRules
+        rules={rules}
+        onRulesChange={onRulesChange}
+        live={live}
+        server={server}
+        title="When a campaign made from this template changes"
+        testId="template-campaign-automations"
+        gateLine={false}
+      />
       <OtherAutomationRules rules={rules} dispositions={dispositions} onRulesChange={onRulesChange} live={live} server={server} />
     </div>
   );

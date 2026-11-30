@@ -37,7 +37,7 @@ function run(over: Partial<AgencyAutomationRunRow> = {}): AgencyAutomationRunRow
     id: 'r-1', rule_id: 'thanks', rule_name: 'Thank payers', trigger: 'call.dispositioned', action_kind: 'whatsapp_template',
     call_type: 'campaign', status: 'sent', reason: null, detail: null, tries: 1,
     next_attempt_at: '2026-11-20T09:30:00.000Z', sent_at: '2026-11-20T09:30:05.000Z', finished_at: '2026-11-20T09:30:05.000Z',
-    created_at: '2026-11-20T09:30:00.000Z', external_id: 'msg_1', attempt_id: 'att-1', transition_at: null,
+    created_at: '2026-11-20T09:30:00.000Z', external_id: 'msg_1', attempt_id: 'att-1', transition_at: null, pause_reason: null,
     contact: { contact_id: 'k-1', name: 'Meera Iyer', phone_e164: '+919811122233' },
     whatsapp: { template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1' },
     automation: null,
@@ -110,6 +110,37 @@ describe('the Automations tab', () => {
     expect(campaignRun.textContent).toContain('MagickVoice automation auto_1');
     expect(campaignRun.textContent).toContain('A value the message needs was missing for this customer.');
     expect(within(campaignRun).getByTestId('automation-run-status').textContent).toBe('Skipped');
+  });
+
+  it('an automation’s runs: Started and Completed, its failure in words, and a pause’s run with the pause’s reason (MV115, MV116, MV144)', async () => {
+    const auto = { action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7' } };
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'a-1', ...auto, status: 'sent' }),
+        run({ id: 'a-2', ...auto, status: 'delivered' }),
+        run({ id: 'a-3', ...auto, status: 'failed', reason: 'automation_failed', detail: 'The MagickVoice automation failed (step_error)' }),
+        run({ id: 'a-4', ...auto, status: 'cancelled', reason: 'automation_cancelled', detail: null }),
+        run({
+          id: 'a-5', ...auto, trigger: 'campaign.paused', attempt_id: null, transition_at: '2026-11-20T12:00:00.000Z', contact: null,
+          status: 'sent', pause_reason: 'abandonment_ceiling',
+        }),
+        run({ id: 'a-6', ...auto, trigger: 'campaign.stopped', attempt_id: null, transition_at: '2026-11-20T13:00:00.000Z', contact: null, status: 'delivered' }),
+      ],
+      next_cursor: null,
+      limit: 50,
+    });
+    await renderPage();
+    const rows = screen.getAllByTestId('automation-run-row');
+    const status = (i: number) => within(rows[i]!).getByTestId('automation-run-status').textContent;
+    expect([0, 1, 2, 3, 4, 5].map(status)).toEqual(['Started', 'Completed', 'Failed', 'Cancelled', 'Started', 'Completed']);
+    expect(rows[0]!.textContent).toContain('MagickVoice automation auto_7');
+    expect(rows[2]!.textContent).toContain('The MagickVoice automation failed.');
+    expect(within(rows[2]!).getByTestId('automation-run-detail').textContent).toBe('Details: The MagickVoice automation failed (step_error)');
+    expect(rows[3]!.textContent).toContain('The MagickVoice automation was cancelled on MagickVoice.');
+    expect(within(rows[4]!).getByTestId('automation-run-trigger').textContent)
+      .toBe('When the campaign is paused: paused because too many calls were abandoned');
+    expect(rows[4]!.textContent).toContain('The campaign');
+    expect(within(rows[5]!).getByTestId('automation-run-trigger').textContent).toBe('When the campaign is stopped');
   });
 
   it('every status chip carries its word and an icon, not colour alone', async () => {

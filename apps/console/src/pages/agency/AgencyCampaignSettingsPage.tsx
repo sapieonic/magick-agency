@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRulesRefusal } from '../../hooks/useRulesRefusal';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTenant } from '../../contexts/TenantContext';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
@@ -85,6 +86,7 @@ import {
   AGENCY_FACT_KEY_MAX_CHARS,
   AGENCY_FACT_KEY_PATTERN,
   AGENCY_SCRIPT_FIXED_PLACEHOLDERS,
+  type AgencyAutomationRule,
 } from '@magick-agency/contracts/agency';
 import { useAgencyCarriers } from '../../hooks/useAgencyCarriers';
 import {
@@ -183,6 +185,9 @@ const panelId = (tab: SetupStepId) => `${TABS_ID}-panel-${tab}`;
 /** Said in the staffing card to a reader whose role cannot read a campaign's staffing. */
 const STAFFING_SUPERVISORS_ONLY = 'Who calls on this campaign is shown to supervisors only.';
 
+/** No rules yet (the campaign not read): one list, so the refusal hook never sees a new one each render. */
+const NO_RULES: readonly AgencyAutomationRule[] = [];
+
 export function AgencyCampaignSettingsPage() {
   const { id } = useParams<{ id: string }>();
   const { tenantId, accountId, role } = useTenant();
@@ -222,6 +227,8 @@ export function AgencyCampaignSettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  /** The refusal as it stands for the rules now, for every step that shows them (MV92, MV145). */
+  const rulesRefusal = useRulesRefusal(fieldErrors, config?.automationRules ?? NO_RULES);
   const [saving, setSaving] = useState(false);
   /**
    * "Reset to defaults" was pressed with the flag off: the form holds the defaults
@@ -514,9 +521,12 @@ export function AgencyCampaignSettingsPage() {
    * Take the person to a finding, as New campaign's goToFinding does: the tab on screen when it
    * holds one, else the first tab that does, then its first field with a finding takes focus.
    */
+  /** The rules now, for where a finding is (a campaign trigger's rule is on Agents & timing, MV145). */
+  const rulesRef = useRef<readonly AgencyAutomationRule[]>([]);
+  rulesRef.current = config?.automationRules ?? [];
   const goToFinding = useCallback(
     (fields: readonly string[]) => {
-      const tabs = new Set(fields.map(setupStepOfField));
+      const tabs = new Set(fields.map((field) => setupStepOfField(field, rulesRef.current)));
       const target = tabs.has(tabRef.current) ? tabRef.current : SETUP_STEPS.find((step) => tabs.has(step.id))?.id;
       if (!target) return;
       showTab(target);
@@ -917,7 +927,8 @@ export function AgencyCampaignSettingsPage() {
     ...(breakLimitsInvalid ? ['break_reasons'] : []),
   ];
   /** The tabs holding a finding: what holds Save, what is said on a fact's row, and the server's answer. */
-  const invalidTabs = new Set([...holding, ...Object.keys(factsShown), ...Object.keys(fieldErrors)].map(setupStepOfField));
+  const invalidTabs = new Set([...holding, ...Object.keys(factsShown), ...Object.keys(fieldErrors)]
+    .map((field) => setupStepOfField(field, config.automationRules)));
   /*
     Contact assignment turned off after a campaign was set up with it: pacing still
     follows what the campaign stores (CA9 gates the surface, never the runtime), and
@@ -1075,7 +1086,7 @@ export function AgencyCampaignSettingsPage() {
                   mode="edit"
                   config={config}
                   onChange={setConfig}
-                  fieldErrors={fieldErrors}
+                  fieldErrors={rulesRefusal}
                   overrides={assignmentEnabled}
                   // A new starting point replaces the buttons: it is not a reorder of the old ones.
                   onPresetApplied={(presetId) => {
@@ -1149,54 +1160,56 @@ export function AgencyCampaignSettingsPage() {
                 ))}
               </div>
             )}
-            <AgentsTimingStep
-              mode="edit"
-              config={config}
-              onChange={setConfig}
-              fieldErrors={fieldErrors}
-              staffing={{
-                agents: canSupervise ? staffing.agents : [],
-                selected: canSupervise ? staffingSelected : [],
-                onChange: setStaffingTicks,
-                loading: canSupervise && staffing.loading,
-                error: canSupervise ? staffing.error : STAFFING_SUPERVISORS_ONLY,
-                onRetry: () => void staffing.reload(),
-                invitePath: staffing.invitePath,
-              }}
-              recording={{
-                state: recording,
-                onChange: setRecording,
-                recordingEnabled,
-                analyticsEnabled,
-                profiles: analysisProfiles,
-                profilesLoading,
-                profilesError,
-                savedProfileId: campaign.analysis_profile_id ?? null,
-              }}
-              agentScreen={{
-                dailyTarget: station.dailyTarget,
-                phoneDisplay: station.phoneDisplay,
-                onChange: (patch) => setStation((current) => (current ? { ...current, ...patch } : current)),
-              }}
-              breakLimits={breakReasons ? (
-                <BreakLimitsEditor
-                  value={breakReasons}
-                  onChange={setBreakReasons}
-                  serverError={fieldErrors['break_reasons'] ?? null}
-                  readOnly={!canEdit}
-                  icons
-                  fieldErrors={fieldErrors}
-                />
-              ) : undefined}
-              assignment={assignmentEnabled ? { modeLocked: assignmentModeLocked(campaign.status) } : undefined}
-              inbound={inboundEnabled}
-              // Purpose & buttons shows them, in its Advanced.
-              unansweredOutcomes={false}
-              // A break limit's finding is held open; a link to a setting inside opens it once.
-              forceAdvancedOpen={breakLimitsInvalid || advancedPulse}
-              anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents' }}
-              readOnly={!canEdit}
-            />
+            <AutomationEditorContext.Provider value={automationEditor}>
+              <AgentsTimingStep
+                mode="edit"
+                config={config}
+                onChange={setConfig}
+                fieldErrors={rulesRefusal}
+                staffing={{
+                  agents: canSupervise ? staffing.agents : [],
+                  selected: canSupervise ? staffingSelected : [],
+                  onChange: setStaffingTicks,
+                  loading: canSupervise && staffing.loading,
+                  error: canSupervise ? staffing.error : STAFFING_SUPERVISORS_ONLY,
+                  onRetry: () => void staffing.reload(),
+                  invitePath: staffing.invitePath,
+                }}
+                recording={{
+                  state: recording,
+                  onChange: setRecording,
+                  recordingEnabled,
+                  analyticsEnabled,
+                  profiles: analysisProfiles,
+                  profilesLoading,
+                  profilesError,
+                  savedProfileId: campaign.analysis_profile_id ?? null,
+                }}
+                agentScreen={{
+                  dailyTarget: station.dailyTarget,
+                  phoneDisplay: station.phoneDisplay,
+                  onChange: (patch) => setStation((current) => (current ? { ...current, ...patch } : current)),
+                }}
+                breakLimits={breakReasons ? (
+                  <BreakLimitsEditor
+                    value={breakReasons}
+                    onChange={setBreakReasons}
+                    serverError={fieldErrors['break_reasons'] ?? null}
+                    readOnly={!canEdit}
+                    icons
+                    fieldErrors={fieldErrors}
+                  />
+                ) : undefined}
+                assignment={assignmentEnabled ? { modeLocked: assignmentModeLocked(campaign.status) } : undefined}
+                inbound={inboundEnabled}
+                // Purpose & buttons shows them, in its Advanced.
+                unansweredOutcomes={false}
+                // A break limit's finding is held open; a link to a setting inside opens it once.
+                forceAdvancedOpen={breakLimitsInvalid || advancedPulse}
+                anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents' }}
+                readOnly={!canEdit}
+              />
+            </AutomationEditorContext.Provider>
           </div>
         </Fragment>
 

@@ -3,7 +3,7 @@ import type { AgencyActionRunStatus, AgencyAutomationRunRow } from '../../../typ
 import {
   AUTOMATION_RUNS_COPY,
   automationRunStatusLabel,
-  AUTOMATION_TRIGGER_LABELS,
+  automationRunTriggerLine,
   automationActionLine,
   automationRuleLabel,
   automationRunDetailLine,
@@ -77,7 +77,7 @@ export function AutomationRunsTable({
                 <td><AutomationRunStatusChip status={run.status} actionKind={run.action_kind} /></td>
                 <td>
                   <span className={styles.primary}>{automationRuleLabel(run)}</span>
-                  <span className={styles.secondary}>{AUTOMATION_TRIGGER_LABELS[run.trigger] ?? run.trigger}</span>
+                  <span className={styles.secondary} data-testid="automation-run-trigger">{automationRunTriggerLine(run)}</span>
                 </td>
                 {showContact && <td><RunSubject run={run} /></td>}
                 <td>{automationActionLine(run)}</td>

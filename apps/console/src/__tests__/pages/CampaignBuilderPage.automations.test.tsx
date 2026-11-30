@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   getIntegrationLink: vi.fn(),
   getIntegrationConnections: vi.fn(),
   getIntegrationTemplates: vi.fn(),
+  getIntegrationAutomations: vi.fn(),
   uploadCustomerFile: vi.fn(),
   analyzeRosterColumns: vi.fn(),
 }));
@@ -42,6 +43,7 @@ vi.mock('../../api/integrations', async (importOriginal) => ({
   getIntegrationLink: mocks.getIntegrationLink,
   getIntegrationConnections: mocks.getIntegrationConnections,
   getIntegrationTemplates: mocks.getIntegrationTemplates,
+  getIntegrationAutomations: mocks.getIntegrationAutomations,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -120,6 +122,9 @@ beforeEach(() => {
     id: 't1', name: 'payment_thanks', language: 'en', category: 'utility', status: 'approved', sendable: true, unsendable_reason: null,
     parameters: [{ variable: '1', label: 'Body {{1}}', component: 'body', type: 'text', example: null }],
   }], variables: automationVariableCatalogue() });
+  mocks.getIntegrationAutomations.mockResolvedValue({ automations: [
+    { id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z' },
+  ], truncated: false, variables: automationVariableCatalogue() });
 });
 
 afterEach(() => {
@@ -202,5 +207,27 @@ describe('New campaign’s rule editor', () => {
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect('automation_rules' in sent()).toBe(false);
     expect(mocks.getIntegrationLink).not.toHaveBeenCalled();
+  });
+
+  it('an automation when the campaign completes, under Agents & timing › Advanced: held until one is picked, then sent by Save as draft (MV145)', async () => {
+    await openPurpose();
+    goToStep('Agents & timing');
+    await act(async () => {});
+    fireEvent.click(screen.getByText('Advanced settings (most campaigns don’t need these)'));
+    const block = screen.getByTestId('campaign-automations');
+    expect(block.textContent).not.toContain('Then send WhatsApp');
+    fireEvent.click(screen.getByRole('button', { name: 'Then run automation when the campaign is completed' }));
+    await act(async () => {});
+    expect((saveDraftButton() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('MagickVoice automation to start'), { target: { value: 'auto_1' } });
+    fireEvent.change(screen.getByLabelText('Name of a new value'), { target: { value: 'what' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add value' }));
+    fireEvent.change(screen.getByLabelText('what'), { target: { value: 'fact:transition' } });
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sent().automation_rules).toEqual([expect.objectContaining({
+      trigger: { kind: 'campaign.completed' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: { what: { source: 'fact', fact: 'transition' } } },
+    })]);
   });
 });

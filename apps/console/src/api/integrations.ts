@@ -5,6 +5,8 @@ import { finalRefusalMessage, finalRefusalOf, type FinalRefusal } from '../utils
 import {
   AGENCY_INTEGRATION_ERROR_CODES,
   type AgencyIntegrationErrorCode,
+  type AgencyIntegrationAutomationResponse,
+  type AgencyIntegrationAutomationsResponse,
   type AgencyIntegrationConnectionsResponse,
   type AgencyIntegrationLink,
   type AgencyIntegrationLinkResponse,
@@ -27,6 +29,8 @@ import {
  *
  *   GET    /proxy/agency/integrations/magickvoice/connections        → AgencyIntegrationConnectionsResponse
  *   GET    /proxy/agency/integrations/magickvoice/templates          → AgencyIntegrationTemplatesResponse
+ *   GET    /proxy/agency/integrations/magickvoice/automations        → AgencyIntegrationAutomationsResponse
+ *   GET    /proxy/agency/integrations/magickvoice/automations/:id    → AgencyIntegrationAutomationResponse
  *
  * The read throws like the rest of the console's clients (its failure is a page state). The
  * writes resolve to a result: a refused key is something the admin acts on, so it is a value the
@@ -114,6 +118,16 @@ export function getIntegrationConnections(tenantId?: string, accountId?: string)
 /** The linked account's WhatsApp templates, with the variable catalogue (MV79). Throws on a refusal. */
 export function getIntegrationTemplates(tenantId?: string, accountId?: string): Promise<AgencyIntegrationTemplatesResponse> {
   return apiFetch<AgencyIntegrationTemplatesResponse>(`${LINK}/templates`, {}, tenantId, accountId);
+}
+
+/** The linked account's automations that start on an event from Agency, with the variable catalogue (MV140). Throws on a refusal. */
+export function getIntegrationAutomations(tenantId?: string, accountId?: string): Promise<AgencyIntegrationAutomationsResponse> {
+  return apiFetch<AgencyIntegrationAutomationsResponse>(`${LINK}/automations`, {}, tenantId, accountId);
+}
+
+/** One automation of the linked account by id (MV140): a rule's that a cut list does not show. Throws on a refusal. */
+export function getIntegrationAutomation(id: string, tenantId?: string, accountId?: string): Promise<AgencyIntegrationAutomationResponse> {
+  return apiFetch<AgencyIntegrationAutomationResponse>(`${LINK}/automations/${encodeURIComponent(id)}`, {}, tenantId, accountId);
 }
 
 /** A read's refusal in the server's words (MV80), or the fallback. */

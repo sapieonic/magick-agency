@@ -2752,6 +2752,20 @@
       "reason": "the rule editor’s WhatsApp templates and variable catalogue of the linked MagickVoice account, served by the public API layer at the console path (docs/integrations.md MV77, MV79, decision B16)"
     },
     {
+      "method": "GET",
+      "path": "/proxy/agency/integrations/magickvoice/automations",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "the rule editor’s automations of the linked MagickVoice account and the variable catalogue (“Then run automation”), served by the public API layer at the console path (docs/integrations.md MV140, MV141, decision B16)"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/integrations/magickvoice/automations/:id",
+      "source": "apps/console/src/api/integrations.ts",
+      "status": "served",
+      "reason": "one automation of the linked MagickVoice account, for a rule whose automation the cut list does not show, served by the public API layer at the console path (docs/integrations.md MV140, decision B16)"
+    },
+    {
       "method": "PUT",
       "path": "/proxy/agency/integrations/magickvoice/signing-secret",
       "source": "apps/console/src/api/integrations.ts",

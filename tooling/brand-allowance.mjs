@@ -20,8 +20,9 @@
  *      - {@link ALLOWED_CONFIG_PATHS}: the config block's path, `agency.magickvoice`, bare or with
  *        one of its three keys (or `.*`), and nothing after;
  *      - {@link ALLOWED_ROUTE_PATHS}: the link's routes, `integrations/magickvoice` and its
- *        `/verify`, `/rotate`, `/connections`, `/templates` and `/signing-secret`, and nothing after
- *        (no `/..`, no other segment);
+ *        `/verify`, `/rotate`, `/connections`, `/templates`, `/signing-secret`, `/automations` and
+ *        `/automations/:id` (the parameter by that name, or the route tables' `:_`), and nothing
+ *        after (no `/..`, no other segment, no real id);
  *      - the webhook receiver's route (MV111), `webhooks/magickvoice` followed by nothing, by
  *        `/:linkId` (or the route tables' `/:_`), or by one lowercase UUID, and nothing after ({@link WEBHOOK_ROUTE});
  *      - {@link ALLOWED_CONFIG_KEYS}: the block's key in code, `magickvoice:` only where it opens
@@ -90,6 +91,10 @@ const ALLOWED_ROUTE_PATHS = [
   'integrations/magickvoice/templates',
   // The link's signing secret (MV108).
   'integrations/magickvoice/signing-secret',
+  // The rule editor's automation picker (MV140).
+  'integrations/magickvoice/automations/:id',
+  'integrations/magickvoice/automations/:_',
+  'integrations/magickvoice/automations',
   'integrations/magickvoice',
 ];
 
@@ -170,6 +175,9 @@ export const ALLOWED_INTEGRATION_NAME_SAMPLES = [
   'https://agency.example.com/api/v1/webhooks/magickvoice/0b7e1f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b',
   'AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL=https://agency.example.com',
   'config.agency.magickvoice.webhookBaseUrl',
+  'GET /proxy/agency/integrations/magickvoice/automations',
+  'GET /proxy/agency/integrations/magickvoice/automations/:id',
+  "['GET /proxy/agency/integrations/magickvoice/automations/:_', 'the route table']",
 ];
 
 /** Forms that stay forbidden: every guard must still fail on each of them. */
@@ -219,4 +227,7 @@ export const REFUSED_INTEGRATION_NAME_SAMPLES = [
   'webhooks/magickvoice/0b7e1f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b/x',
   'integrations/magickvoice/signing-secret/x',
   'agency.magickvoice.webhookBaseUrl.evil',
+  'integrations/magickvoice/automations/auto_123',
+  'integrations/magickvoice/automations/:id/runs',
+  'integrations/magickvoice/automations/../x',
 ];

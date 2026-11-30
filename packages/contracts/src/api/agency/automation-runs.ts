@@ -2,6 +2,7 @@ import type {
   AgencyActionRunStatus,
   AgencyAutomationActionKind,
   AgencyAutomationCallType,
+  AgencyAutomationPauseReason,
   AgencyAutomationTriggerKind,
 } from '../../agency/automation-rules';
 import type { AgencyKeysetPage } from '../../agency/spine';
@@ -211,6 +212,12 @@ export interface AgencyAutomationRunRow {
   attempt_id: string | null;
   /** ISO-8601: the campaign transition the run is about (a campaign trigger), else null. */
   transition_at: string | null;
+  /**
+   * Why the campaign paused, on a `campaign.paused` run that was rendered: the row's code as the
+   * run's `data` carries it (MV117, MV132), one of `AGENCY_AUTOMATION_PAUSE_REASONS`; null on every
+   * other run, a skipped one, or a code this build does not list (MV144).
+   */
+  pause_reason: AgencyAutomationPauseReason | null;
   contact: AgencyAutomationRunContact | null;
   /** Set on a `whatsapp_template` run, null otherwise. */
   whatsapp: AgencyAutomationRunWhatsapp | null;

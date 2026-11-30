@@ -3,8 +3,9 @@ import {
   AGENCY_ACTION_RUN_REASONS,
   AGENCY_ACTION_RUN_DETAIL_REASONS,
 } from '@magick-agency/contracts/api/agency/automation-runs';
-import { AGENCY_AUTOMATION_TRIGGER_KINDS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
+import { AGENCY_AUTOMATION_PAUSE_REASONS, AGENCY_AUTOMATION_TRIGGER_KINDS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
+  AUTOMATION_PAUSE_REASON_WORDS,
   AUTOMATION_RUN_FILTER_LABELS,
   AUTOMATION_RUN_REASON_WORDS,
   AUTOMATION_RUN_UNKNOWN_FINAL,
@@ -13,6 +14,7 @@ import {
   automationRunDetailLine,
   automationRunReasonLine,
   automationRunStatusLabel,
+  automationRunTriggerLine,
   formatRunWhen,
 } from '../../utils/integrations/automationRunsCopy';
 import { automationRuleWords } from '../../utils/integrations/automationRuleWords';
@@ -123,5 +125,18 @@ describe('an automation run in its own words (MV115, MV116)', () => {
     expect(automationRunReasonLine({ status: 'failed', reason: 'automation_failed', tries: 1, next_attempt_at: '' })).toBe('The MagickVoice automation failed.');
     expect(automationRunReasonLine({ status: 'cancelled', reason: 'automation_cancelled', tries: 1, next_attempt_at: '' }))
       .toBe('The MagickVoice automation was cancelled on MagickVoice.');
+  });
+});
+
+describe('a campaign trigger’s run (MV144)', () => {
+  it('every pause reason in the contract has words, and nothing else does', () => {
+    expect(Object.keys(AUTOMATION_PAUSE_REASON_WORDS).sort()).toEqual([...AGENCY_AUTOMATION_PAUSE_REASONS].sort());
+    for (const reason of AGENCY_AUTOMATION_PAUSE_REASONS) expect(AUTOMATION_PAUSE_REASON_WORDS[reason]).toMatch(/^paused /);
+  });
+
+  it('says the pause’s reason on a pause’s run only', () => {
+    expect(automationRunTriggerLine({ trigger: 'campaign.paused', pause_reason: 'supervisor' })).toBe('When the campaign is paused: paused by a supervisor');
+    expect(automationRunTriggerLine({ trigger: 'campaign.paused', pause_reason: null })).toBe('When the campaign is paused');
+    expect(automationRunTriggerLine({ trigger: 'campaign.completed', pause_reason: 'supervisor' })).toBe('When the campaign is completed');
   });
 });
