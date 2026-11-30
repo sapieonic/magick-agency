@@ -40,6 +40,10 @@ const { cancelWaitingRunsForCampaign } = await import('../../../src/db/repositor
 const { enqueueRunsForTransition } = await import('../../../src/agency/integrations/action-run-enqueue.js');
 const { createActionRunSendSafety } = await import('../../../src/agency/integrations/action-run-send-safety.js');
 const { getFeatureFlagService, FLAGS } = await import('../../../src/feature-flags/index.js');
+const { campaignTransitionHook } = await import('../../../src/agency/integrations/transition-hook.js');
+const { setCampaignTransitionHook } = await import('../../../src/db/repositories/agency/campaign.repository.js');
+// Registered as `bootstrap/agency.ts` does at boot (MV130).
+setCampaignTransitionHook(campaignTransitionHook);
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type CampaignTrigger = import('@magick-agency/contracts/agency').AgencyAutomationCampaignTriggerKind;
 

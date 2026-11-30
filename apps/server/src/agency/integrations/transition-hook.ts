@@ -18,7 +18,8 @@
  *    runs: a supervisor's Pause or Stop, the guardrail's pause, the leader's completion is never
  *    refused for an automation.
  *
- * The repository imports this module lazily (only when a rule may fire), so the repository's module
+ * Registered with the campaign repository at boot ({@link campaignTransitionHook}, set by
+ * `bootstrap/agency.ts`'s `startAgency`): the repository holds a slot, not an import, so its module
  * graph does not take in the enqueue's (which reads the repository barrel back).
  */
 import { createChildLogger } from '@magick-agency/observability';
@@ -28,6 +29,7 @@ import type { PoolClient } from 'pg';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { enqueueRunsForTransition, underSavepoint, type ActionRunEnqueueSummary, type AutomationTransitionStatus } from './action-run-enqueue.js';
 import { readAutomationGate } from './outcome-hook.js';
+import type { CampaignTransitionHook } from '../../db/repositories/agency/campaign.repository.js';
 
 const log = createChildLogger({ component: 'agency-automation-transition-hook' });
 
@@ -60,6 +62,29 @@ export async function transitionGateFor(
 export function noteTransitionGateReadFailed(err: unknown, campaignId: string, status: AutomationTransitionStatus): void {
   log.warn({ err, campaignId, status }, "Could not read the campaign's automation rules before a transition; enqueuing anyway (the enqueue reads them again, and the worker checks the flag before any send)");
 }
+
+/**
+ * The hook the campaign repository asks at every status change (MV130), registered at boot
+ * (`setCampaignTransitionHook`). The gate: a status that fires no trigger, none; the rules' read
+ * failed, the hook runs (fail open, logged); else {@link transitionGateFor}. A gate that throws is
+ * logged and counted on the transition's site, and the change goes ahead without its runs.
+ */
+export const campaignTransitionHook: CampaignTransitionHook = {
+  fires: isAutomationTransition,
+  async gate(id, to, campaign, readFailed) {
+    if (!isAutomationTransition(to)) return false;
+    if (readFailed !== undefined) {
+      noteTransitionGateReadFailed(readFailed, id, to);
+      return true;
+    }
+    return transitionGateFor(campaign, to);
+  },
+  enqueue: (client, row, to) => (isAutomationTransition(to) ? enqueueTransitionRuns(client, row, to) : Promise.resolve(null)),
+  failed(err, id, to) {
+    log.error({ err, campaignId: id, status: to }, 'The automation hook could not be gated at a campaign transition; the transition goes ahead without its runs');
+    if (isAutomationTransition(to)) safeEmit('agency-automation-transition-hook', () => trackActionRunHookFailure(TRANSITION_SITE[to]));
+  },
+};
 
 /** The row the status change just wrote, as the hook reads it. */
 export interface TransitionedCampaignRow {

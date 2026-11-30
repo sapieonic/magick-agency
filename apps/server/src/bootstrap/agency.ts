@@ -18,6 +18,8 @@ import { onMembershipChanged } from '../rbac/membership-changed.js';
 import { ActionRunWorker, deadlineAboveBudgetMs, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
 import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-check.js';
 import { IntegrationEventSweep } from '../agency/integrations/integration-event-sweep.js';
+import { campaignTransitionHook } from '../agency/integrations/transition-hook.js';
+import { setCampaignTransitionHook } from '../db/repositories/agency/campaign.repository.js';
 
 /**
  * The agency background work, and the agency runtime's process-wide singleton.
@@ -171,6 +173,9 @@ export async function resetAgencyRuntimeForTests(): Promise<void> {
  */
 export async function startAgency(ctx: AppContext): Promise<() => Promise<void>> {
   const agencyRuntime = ensureAgencyRuntime(ctx.redis, ctx.config.redis.keyPrefix);
+  // The campaign triggers (MV130): every status change that reaches paused, stopped or completed
+  // asks this hook, registered before anything can change a campaign's status.
+  setCampaignTransitionHook(campaignTransitionHook);
 
   // Fail every agency ingest actually orphaned by a restart,
   // BEFORE accepting new ones — plus keep sweeping for the same thing periodically. The

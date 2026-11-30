@@ -149,7 +149,8 @@ MV54), with the status check's first look (`statusFirstCheckSeconds`,
 `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99) and the limit on an unclear send after a Stop
 (`unclearAfterStopHours`, `AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`, MV98), under the same one top-level key; no seam is added: the outcome-save hooks are calls inside the
 agency area (`agency/integrations/outcome-hook.ts`), and so are the campaign-transition hooks
-(`agency/integrations/transition-hook.ts`, called by `campaign.repository.ts`'s status changes, MV130).
+(`agency/integrations/transition-hook.ts`, asked by `campaign.repository.ts`'s status changes through the hook slot
+`setCampaignTransitionHook`, which `bootstrap/agency.ts`'s `startAgency` fills at boot, MV130; a slot inside the agency area, not a seam).
 `api/routes/proxy-agency-automation-runs.routes.ts` (a campaign's automation run log, docs/integrations.md
 §7, MV56–MV63) is the same kind: `GET /proxy/agency/campaigns/:id/automation-runs`, its hooks the
 session, the tenant context and `Cache-Control: no-store`, `agency.supervise` then the account scope and

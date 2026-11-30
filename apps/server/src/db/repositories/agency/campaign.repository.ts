@@ -35,11 +35,9 @@ import { iso } from './projections.js';
 import { createRetryCampaign, previewRetry } from './campaign-retry.js';
 import { campaignHealthInputs, campaignStats, campaignStatsSeries, floorSignatures } from './campaign-stats.js';
 import { publishPacingInvalidation } from '../../../agency/pacing/invalidation-bus.js';
-import { createChildLogger } from '@magick-agency/observability';
-import { trackActionRunCancelled, trackActionRunHookFailure, type ActionRunHookSite } from '@magick-agency/observability/metrics/agency';
+import { trackActionRunCancelled } from '@magick-agency/observability/metrics/agency';
 import { safeEmit } from '../../../utils/safe-emit.js';
 import { cancelWaitingRunsForCampaign } from './action-run-cancel-sql.js';
-import { rulesMayFireOnTransition } from '@magick-agency/domain/automation-rules';
 
 /**
  * Every write to a campaign row goes out as `campaign_changed`, so a pacing leader's
@@ -48,14 +46,40 @@ import { rulesMayFireOnTransition } from '@magick-agency/domain/automation-rules
  * reads the new row. Only when a row was written: a guard that matched nothing
  * changed nothing.
  */
-const log = createChildLogger({ component: 'agency-campaign-repository' });
+/** The campaign row's rules as the hook's gate reads them, before the change's transaction (MV130). */
+export interface CampaignTransitionGateRow {
+  tenant_id: string;
+  account_id: string | null;
+  automation_rules: unknown;
+}
 
-/** The hook-failure site of each status that fires a campaign trigger (MV130), as `transition-hook.ts` names them. */
-const TRANSITION_HOOK_SITE: Record<'paused' | 'stopped' | 'completed', ActionRunHookSite> = {
-  paused: 'campaign_paused',
-  stopped: 'campaign_stopped',
-  completed: 'campaign_completed',
-};
+/**
+ * The campaign triggers' hook (docs/integrations.md MV130), registered at boot by
+ * `bootstrap/agency.ts` (`agency/integrations/transition-hook.ts`'s): this repository asks it at
+ * every status change and holds none of its rules. Unset (a test that does not register it): no
+ * hook, and every change is the statement it always was.
+ */
+export interface CampaignTransitionHook {
+  /** Whether reaching `to` fires a campaign trigger at all (`paused`, `stopped`, `completed`). */
+  fires(to: string): boolean;
+  /**
+   * Before the change's transaction: whether the hook runs for this change. `campaign` is the row's
+   * rules as read, `readFailed` the read's error when it failed (fail open). No rule that may fire:
+   * false, with no flag read. Never throws by contract; a throw is caught as a failure.
+   */
+  gate(id: string, to: string, campaign: CampaignTransitionGateRow | undefined, readFailed: unknown): Promise<boolean>;
+  /** Inside the transaction, after the change landed and after the Stop's cancel: the runs, behind a savepoint. */
+  enqueue(client: Pick<PoolClient, 'query'>, row: AgencyCampaignRecord, to: string): Promise<unknown>;
+  /** A gate that threw: logged and counted on its site; the change goes ahead without its runs. */
+  failed(err: unknown, id: string, to: string): void;
+}
+
+let campaignTransitionHook: CampaignTransitionHook | null = null;
+
+/** Register (or, with null, clear) the campaign triggers' hook ({@link CampaignTransitionHook}). */
+export function setCampaignTransitionHook(hook: CampaignTransitionHook | null): void {
+  campaignTransitionHook = hook;
+}
 
 function announceCampaignChanged(row: AgencyCampaignRecord | null | undefined): void {
   if (row) publishPacingInvalidation({ type: 'campaign_changed', campaignId: row.id });
@@ -789,58 +813,37 @@ export class AgencyCampaignRepository {
   }
 
   /**
-   * The campaign-trigger hook for a change to `to` (MV130), or null when there is none to run:
-   * `to` fires no trigger, the campaign has no enabled rule on it (one read of the row's rules, no
-   * flag read), or `agency_automations_enabled` is off for its account (read before the
-   * transaction, failing open, MV47). The hook's module is loaded only here, when a rule may fire:
-   * it reads this repository's barrel back, and a status change of a campaign with no rules (every
-   * mocked-pool test of these statements) never takes in its module graph.
+   * The campaign-trigger hook for a change to `to` (MV130), or null when there is none to run: no
+   * hook registered, `to` fires no trigger, or the hook's gate says no (no enabled rule on the
+   * trigger, with no flag read; or `agency_automations_enabled` off for the account, read before
+   * the transaction, failing open, MV47). One read of the campaign's rules, only when `to` fires a
+   * trigger; a read that fails is handed to the gate, which fails open. A gate that throws never
+   * refuses the change: the hook logs and counts it, and the change goes ahead without its runs.
    */
   private async transitionHook(
     id: string,
     to: string,
   ): Promise<{ enqueue(client: Pick<PoolClient, 'query'>, row: AgencyCampaignRecord): Promise<unknown> } | null> {
-    if (to !== 'paused' && to !== 'stopped' && to !== 'completed') return null;
-    let campaign: { tenant_id: string; account_id: string | null; automation_rules: unknown } | undefined;
+    const hook = campaignTransitionHook;
+    if (!hook || !hook.fires(to)) return null;
+    let campaign: CampaignTransitionGateRow | undefined;
+    let readFailed: unknown;
     try {
-      ({ rows: [campaign] } = await getPool().query<{ tenant_id: string; account_id: string | null; automation_rules: unknown }>(
+      ({ rows: [campaign] } = await getPool().query<CampaignTransitionGateRow>(
         `SELECT tenant_id::text AS tenant_id, account_id::text AS account_id, automation_rules
            FROM agency_campaigns WHERE id = $1`,
         [id],
       ));
     } catch (err) {
-      // Fail open (MV47, MV130): the enqueue reads the rules again on the change's transaction, and
-      // the worker reads the flag again before any send. The read never refuses the change.
-      return this.loadedTransitionHook(id, to, async (hook) => {
-        hook.noteTransitionGateReadFailed(err, id, to);
-        return true;
-      });
+      readFailed = err;
     }
-    const read = campaign;
-    if (!read || !rulesMayFireOnTransition(read.automation_rules, to)) return null;
-    return this.loadedTransitionHook(id, to, (hook) => hook.transitionGateFor(read, to));
-  }
-
-  /**
-   * The hook's module loaded and its gate asked (`gate`), or null. A module that cannot be loaded,
-   * or a gate that throws (it should not: it fails open itself), never refuses the change (MV130
-   * amended): logged, counted on `agency_action_run_hook_failures_total{site}` with the transition's
-   * site, and the change goes ahead without its runs.
-   */
-  private async loadedTransitionHook(
-    id: string,
-    to: 'paused' | 'stopped' | 'completed',
-    gate: (hook: typeof import('../../../agency/integrations/transition-hook.js')) => Promise<boolean>,
-  ): Promise<{ enqueue(client: Pick<PoolClient, 'query'>, row: AgencyCampaignRecord): Promise<unknown> } | null> {
     try {
-      const hook = await import('../../../agency/integrations/transition-hook.js');
-      if (!(await gate(hook))) return null;
-      return { enqueue: (client, row) => hook.enqueueTransitionRuns(client, row, to) };
+      if (!(await hook.gate(id, to, campaign, readFailed))) return null;
     } catch (err) {
-      log.error({ err, campaignId: id, status: to }, "The automation hook could not be loaded or gated at a campaign transition; the transition goes ahead without its runs");
-      safeEmit('agency-campaign-repository', () => trackActionRunHookFailure(TRANSITION_HOOK_SITE[to]));
+      hook.failed(err, id, to);
       return null;
     }
+    return { enqueue: (client, row) => hook.enqueue(client, row, to) };
   }
 
   /** {@link transitionStatus}'s one statement, on `db`. */

@@ -20,7 +20,7 @@ vi.mock('../../../../src/agency/integrations/action-run-enqueue.js', () => ({
 }));
 vi.mock('../../../../src/agency/integrations/outcome-hook.js', () => ({ readAutomationGate: vi.fn(async () => true) }));
 
-const { enqueueTransitionRuns, transitionInstantOf } = await import('../../../../src/agency/integrations/transition-hook.js');
+const { campaignTransitionHook, enqueueTransitionRuns, transitionInstantOf } = await import('../../../../src/agency/integrations/transition-hook.js');
 
 beforeEach(() => {
   hookFailures.length = 0;
@@ -57,5 +57,23 @@ describe('enqueueTransitionRuns: a row with no instant (MV131)', () => {
     enqueue.mockRejectedValueOnce(new Error('boom'));
     expect(await enqueueTransitionRuns({ query: vi.fn() }, { id: 'c1', ended_at: '2026-11-30T10:00:00Z' }, 'completed')).toBeNull();
     expect(hookFailures).toEqual(['campaign_completed']);
+  });
+});
+
+describe('campaignTransitionHook: what the repository asks at a status change (MV130)', () => {
+  it('fires on paused, stopped and completed only', () => {
+    expect(['paused', 'stopped', 'completed', 'stopping', 'running', 'draft'].map((t) => campaignTransitionHook.fires(t)))
+      .toEqual([true, true, true, false, false, false]);
+  });
+
+  it('the rules read failing: the gate says yes (fail open); no rule that may fire: no', async () => {
+    expect(await campaignTransitionHook.gate('c1', 'paused', undefined, new Error('read failed'))).toBe(true);
+    expect(await campaignTransitionHook.gate('c1', 'paused', { tenant_id: 't1', account_id: 'a1', automation_rules: [] }, undefined)).toBe(false);
+    expect(await campaignTransitionHook.gate('c1', 'paused', undefined, undefined)).toBe(false);
+  });
+
+  it('a gate that threw is counted on the transition\'s site', () => {
+    campaignTransitionHook.failed(new Error('x'), 'c1', 'stopped');
+    expect(hookFailures).toEqual(['campaign_stopped']);
   });
 });
