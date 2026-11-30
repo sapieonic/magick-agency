@@ -21,7 +21,9 @@ describe('voice plugin route table', () => {
     await app.ready();
     await app.close();
 
-    const voice = routes.filter((r) => r.includes('/webrtc-call') || r.includes('/api/v1/webhooks')).sort();
+    // MagickVoice's signed events share the prefix but are the agency area's (`agencyWebhooksPlugin`,
+    // docs/integrations.md MV111): pinned by the agency route table, not here.
+    const voice = routes.filter((r) => (r.includes('/webrtc-call') || r.includes('/api/v1/webhooks')) && !r.includes('/:linkId')).sort();
     expect(voice).toEqual([
       'GET /api/v1/webrtc-call/:id/pstn-stream',
       'POST /api/v1/webhooks/plivo/inbound-answer/:credentialId',

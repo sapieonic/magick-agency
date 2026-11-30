@@ -20,8 +20,10 @@
  *      - {@link ALLOWED_CONFIG_PATHS}: the config block's path, `agency.magickvoice`, bare or with
  *        one of its three keys (or `.*`), and nothing after;
  *      - {@link ALLOWED_ROUTE_PATHS}: the link's routes, `integrations/magickvoice` and its
- *        `/verify`, `/rotate`, `/connections` and `/templates`, and nothing after (no `/..`, no
- *        other segment);
+ *        `/verify`, `/rotate`, `/connections`, `/templates` and `/signing-secret`, and nothing after
+ *        (no `/..`, no other segment);
+ *      - the webhook receiver's route (MV111), `webhooks/magickvoice` followed by nothing, by
+ *        `/:linkId` (or the route tables' `/:_`), or by one lowercase UUID, and nothing after ({@link WEBHOOK_ROUTE});
  *      - {@link ALLOWED_CONFIG_KEYS}: the block's key in code, `magickvoice:` only where it opens
  *        the block's object (`magickvoice: {`) or its schema (`magickvoice: magickvoiceSchema.default({})`);
  *  (c) the SDK package, `@magickvoice/sdk` (optionally `/testing`);
@@ -39,6 +41,7 @@ const ALLOWED_CODE_IDENTIFIERS = [
   'AGENCY_MAGICKVOICE_TIMEOUT_MS',
   'AGENCY_MAGICKVOICE_READ_TIMEOUT_MS',
   'AGENCY_MAGICKVOICE_TRANSPORT',
+  'AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL',
   'AGENCY_MAGICKVOICE_*',
   'MAGICKVOICE_API_ERROR_CODES',
   'MAGICKVOICE_CLIENT_ERROR_CODES',
@@ -73,6 +76,7 @@ const ALLOWED_CONFIG_PATHS = [
   'agency.magickvoice.baseUrl',
   'agency.magickvoice.timeoutMs',
   'agency.magickvoice.transport',
+  'agency.magickvoice.webhookBaseUrl',
   'agency.magickvoice.*',
   'agency.magickvoice',
 ];
@@ -84,6 +88,8 @@ const ALLOWED_ROUTE_PATHS = [
   // The rule editor's live reads of the linked account (MV77).
   'integrations/magickvoice/connections',
   'integrations/magickvoice/templates',
+  // The link's signing secret (MV108).
+  'integrations/magickvoice/signing-secret',
   'integrations/magickvoice',
 ];
 
@@ -106,6 +112,9 @@ const FILES = new RegExp(`(?<![\\w.@:-])(?:${alternation(ALLOWED_FILE_NAMES)})${
 const CONFIG_PATHS = new RegExp(`(?<![\\w-])(?:${alternation(ALLOWED_CONFIG_PATHS)})${ENDS}`, 'g');
 const ROUTES = new RegExp(`(?<![\\w.@:-])(?:${alternation(ALLOWED_ROUTE_PATHS)})${ENDS}`, 'g');
 const CONFIG_KEYS = new RegExp(`(?<![\\w.@/:-])(?:${alternation(ALLOWED_CONFIG_KEYS)})`, 'g');
+/** The webhook receiver's route (MV111): bare, with its `:linkId` parameter, or with one lowercase UUID. */
+const WEBHOOK_ROUTE = new RegExp(
+  `(?<![\\w.@:-])webhooks/magickvoice(?:/(?::linkId|:_|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?${ENDS}`, 'g');
 const BARE = /(?<![\w.@/:-])(?:MagickVoice|magickvoice|MAGICKVOICE)(?![\w/:@]|[.-][A-Za-z0-9])/g;
 
 const mask = (m) => '#'.repeat(m.length);
@@ -121,6 +130,7 @@ export function maskAllowedIntegrationNames(line) {
     .replace(CONFIG_KEYS, mask)
     .replace(FILES, mask)
     .replace(ROUTES, mask)
+    .replace(WEBHOOK_ROUTE, mask)
     .replace(CONFIG_PATHS, mask)
     .replace(CODE, mask)
     .replace(BARE, mask);
@@ -154,6 +164,12 @@ export const ALLOWED_INTEGRATION_NAME_SAMPLES = [
   'MAGICKVOICE_KEY_PATTERN.test(apiKey)',
   '(`AGENCY_MAGICKVOICE_*`, MV18)',
   'data-testid="integration-magickvoice"',
+  'PUT /proxy/agency/integrations/magickvoice/signing-secret',
+  'POST /api/v1/webhooks/magickvoice/:linkId',
+  "['POST /api/v1/webhooks/magickvoice/:_', 'the route table']",
+  'https://agency.example.com/api/v1/webhooks/magickvoice/0b7e1f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b',
+  'AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL=https://agency.example.com',
+  'config.agency.magickvoice.webhookBaseUrl',
 ];
 
 /** Forms that stay forbidden: every guard must still fail on each of them. */
@@ -198,4 +214,9 @@ export const REFUSED_INTEGRATION_NAME_SAMPLES = [
   'MAGICKVOICE_PROVIDER://evil.host',
   'agency.magickvoice/x',
   'magickvoice: "https://evil.host"',
+  'webhooks/magickvoice/admin',
+  'webhooks/magickvoice/../x',
+  'webhooks/magickvoice/0b7e1f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b/x',
+  'integrations/magickvoice/signing-secret/x',
+  'agency.magickvoice.webhookBaseUrl.evil',
 ];

@@ -12,8 +12,7 @@
  * ── One run ──────────────────────────────────────────────────────────────────
  *  1. A run claimed past {@link ACTION_RUN_MAX_TRIES} (its last send's worker died mid-send, the
  *     lease lapsed) is `failed` without a send, always `tries_exhausted` (never the reason an earlier
- *     try left, such as a deferral's), its line saying that last send may have gone through. (A `run_automation` run is written `skipped` at the
- *     enqueue, MV75, so the worker never holds one; a stored one is not a message, `rule_invalid`.)
+ *     try left, such as a deferral's), its line saying that last send may have gone through.
  *  2. The tenant's automations off (`isEnabled`: the `agency_automations_enabled` flag for the
  *     run's tenant and account, `defaultAutomationWorkerDeps` in `index.ts`) → `cancelled`
  *     (`automations_disabled`, MV39): switching them off is a stop, never a pause that sends a
@@ -46,6 +45,13 @@
  *     (a `422`'s `details.reason` the run's reason, MV68), or the last try → `failed`; else back to
  *     `pending` after the backoff (`retryDelayMs`). Each failure keeps its request id, code and
  *     `retryable` on the run (MV69).
+ *  5b. A `run_automation` run (MV117, phase 3) goes through every step above and then
+ *     `runAutomation` (`POST /integrations/v1/automations/{id}/runs`), with the same idempotency key,
+ *     the variables rendered at the enqueue, the rule's trigger kind as `event_name` and the stored
+ *     `data`; its failures are classified as a send's (MV37, MV38, MV68–MV76, MV81). Accepted → `sent`
+ *     (the console's "Started") with MagickVoice's run id, not followed by the status check (MV118):
+ *     its outcome arrives as `automation_run.finished` through the webhook receiver (MV116). A run
+ *     MagickVoice answers as already finished is written as that event would write it.
  *  The lease is renewed (fenced) right before the send, and the send has a deadline
  *  (`sendTimeoutMs`, a retryable `timeout` past it).
  *  Every write is fenced on the claim's `tries`: a write refused means the run was claimed again
@@ -75,8 +81,11 @@ import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFa
 import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, failureReasonOf, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, PeriodicPass, withinOrThrow } from './pass-kit.js';
+import { automationRunOutcomeOf } from './integration-event-receiver.js';
 import {
   IntegrationTransportError,
+  type IntegrationRunAutomationRequest,
+  type IntegrationRunAutomationResult,
   type IntegrationSendMessageRequest,
   type IntegrationSendMessageResult,
   type IntegrationTransport,
@@ -119,6 +128,33 @@ function messageRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempotency_k
     connectionId: p['connectionId'],
     to: p['to'],
     template: { name: p['templateName'], language: p['language'], variables },
+  };
+}
+
+/**
+ * The automation run a `run_automation` run's payload asks for (MV117): the rendered action and
+ * the event's `data`, stored at the enqueue, with the run's idempotency key; null when the payload
+ * is not one (a hand fix). Only the action's own fields are read.
+ */
+export function automationRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'idempotency_key'>): IntegrationRunAutomationRequest | null {
+  const p = run.payload as Record<string, unknown>;
+  const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
+  if (p['kind'] !== 'run_automation' || !str(p['automationId']) || !str(p['eventName'])) return null;
+  const raw = p['variables'];
+  const data = p['data'];
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (data !== undefined && (data === null || typeof data !== 'object' || Array.isArray(data))) return null;
+  const variables: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw)) {
+    if (typeof value !== 'string' || value.trim() === '') return null;
+    variables[name] = value;
+  }
+  return {
+    idempotencyKey: run.idempotency_key,
+    automationId: p['automationId'],
+    eventName: p['eventName'],
+    variables,
+    data: (data ?? {}) as Record<string, unknown>,
   };
 }
 
@@ -250,7 +286,7 @@ export interface ActionRunWorkerRepo {
   markSent(id: string, tries: number, externalId: string, accepted?: ActionRunAccepted): Promise<boolean>;
   scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
   markFailed(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
-  markCancelled(id: string, tries: number, reason: string, detail: string | null): Promise<boolean>;
+  markCancelled(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
   /**
    * MagickVoice accepted the send but no try could read its answer (MV96): `sent` with no id, not
    * followed, `reason` `unexpected_response`; fenced.
@@ -450,6 +486,8 @@ export class ActionRunWorker {
         () => trackActionRunFailed(action, 'key_rotated'));
     }
 
+    if (run.action_kind === 'run_automation') return this.startAutomation(run, action, apiKey, opened.keyRef);
+
     const request = messageRequestOf(run);
     if (request === null) {
       // A payload the enqueue would never write (a hand fix): nothing to send, and no try cures it.
@@ -463,20 +501,8 @@ export class ActionRunWorker {
     try {
       result = await this.sendWithin(apiKey, request);
     } catch (err) {
-      const failure = classifySendError(err);
-      const answer = answerOf(err, failure);
-      const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
-      if (delay === null && acceptedButUnread(err)) {
-        // MV96: accepted on every try that answered, its answer never read: sent, its id unknown, not followed.
-        return counted(await this.repo.markAcceptedUnread(run.id, run.tries, err.requestId, ACCEPTED_UNREAD_DETAIL), 'sent',
-          () => trackActionRunSent(action));
-      }
-      if (delay === null) {
-        return counted(await this.repo.markFailed(run.id, run.tries, failure.reason, failure.detail, answer), 'failed',
-          () => trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class));
-      }
-      return counted(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), failure.reason, failure.detail, answer), 'retried',
-        () => trackActionRunRetried(action, failure.class));
+      // MV96 inside: accepted on every try that answered, its answer never read: sent, its id unknown, not followed.
+      return this.sendFailed(run, action, err);
     }
     // Outside the send's try: a write that throws here is the worker's, not the send's (internal).
     // Counted once the write has landed, so a run that is not recorded sent is never counted sent.
@@ -498,6 +524,64 @@ export class ActionRunWorker {
       readAt: dateOrNull(message.read_at),
     });
     return counted(written, 'sent', () => trackActionRunSent(action));
+  }
+
+  /**
+   * A `run_automation` run's start (MV117): `runAutomation` under the run's key, its failure
+   * classified as a send's ({@link sendFailed}). Accepted: `sent` with MagickVoice's run id and not
+   * followed (MV118); a run answered already finished is written as its event would write it.
+   */
+  private async startAutomation(run: ClaimedActionRun, action: ActionRunActionLabel, apiKey: string, keyRef: string): Promise<RunOutcome | 'fenced'> {
+    const request = automationRequestOf(run);
+    if (request === null) {
+      return counted(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', 'the stored run is not a MagickVoice automation start'), 'failed',
+        () => trackActionRunFailed(action, 'client_error'));
+    }
+    if (!(await this.repo.renewLease(run.id, run.tries, keyRef))) return 'fenced';
+    let result: IntegrationRunAutomationResult;
+    try {
+      result = await withinOrThrow(this.deps.transport.runAutomation(apiKey, request), this.sendTimeoutMs, () => new IntegrationTransportError({
+        code: 'timeout', message: `the start took longer than ${this.sendTimeoutMs} ms`, retryable: true,
+      }));
+    } catch (err) {
+      return this.sendFailed(run, action, err);
+    }
+    const started = result.data;
+    const answer = { requestId: result.requestId, code: null, retryable: false, externalId: started.id };
+    if (started.status === 'failed' || started.status === 'cancelled') {
+      const outcome = automationRunOutcomeOf(started.status, started.error?.code ?? null);
+      const write = started.status === 'failed'
+        ? this.repo.markFailed(run.id, run.tries, outcome.reason!, outcome.detail, answer)
+        : this.repo.markCancelled(run.id, run.tries, outcome.reason!, outcome.detail, answer);
+      // Started, then ended at once on MagickVoice's side: counted as a start, as a message accepted and failed is.
+      return counted(await write, started.status === 'failed' ? 'failed' : 'cancelled', () => trackActionRunSent(action));
+    }
+    const written = await this.repo.markSent(run.id, run.tries, started.id, {
+      requestId: result.requestId,
+      // `succeeded` at once is the run's completed (`delivered`, MV116); otherwise started (`sent`).
+      status: started.status === 'succeeded' ? 'delivered' : 'sent',
+      nextCheckAt: null,
+      deliveredAt: started.status === 'succeeded' ? new Date(this.now()) : null,
+      readAt: null,
+    });
+    return counted(written, 'sent', () => trackActionRunSent(action));
+  }
+
+  /** A send or start that failed (MV37, MV38, MV68, MV76, MV81, MV96): classified, then retried, failed or (accepted unread) sent. */
+  private async sendFailed(run: ClaimedActionRun, action: ActionRunActionLabel, err: unknown): Promise<RunOutcome | 'fenced'> {
+    const failure = classifySendError(err);
+    const answer = answerOf(err, failure);
+    const delay = failure.retryable ? retryDelayMs(run.tries, failure.retryAfterSeconds, this.random, this.maxTries) : null;
+    if (delay === null && acceptedButUnread(err)) {
+      return counted(await this.repo.markAcceptedUnread(run.id, run.tries, err.requestId, ACCEPTED_UNREAD_DETAIL), 'sent',
+        () => trackActionRunSent(action));
+    }
+    if (delay === null) {
+      return counted(await this.repo.markFailed(run.id, run.tries, failure.reason, failure.detail, answer), 'failed',
+        () => trackActionRunFailed(action, failure.retryable ? 'tries_exhausted' : failure.class));
+    }
+    return counted(await this.repo.scheduleRetry(run.id, run.tries, new Date(this.now() + delay), failure.reason, failure.detail, answer), 'retried',
+      () => trackActionRunRetried(action, failure.class));
   }
 
   /**

@@ -150,6 +150,11 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // `details.reason` when MagickVoice's answer decided it), filed under the link when there is one.
   'agency_integration.connect_refused',
   'agency_integration.key_replace_refused',
+  // The link's signing secret (MV108–MV110): saved, replaced (`details.previous_fingerprint`,
+  // `details.previous_accepted_until`) or removed. `details` carry its fingerprint, never the secret.
+  'agency_integration.signing_secret_set',
+  'agency_integration.signing_secret_replaced',
+  'agency_integration.signing_secret_removed',
   // ── Customer history (docs/customer-history.md CH10) ─────────────────────────
   // One row per search and per export of one number's history, zero results included.
   // `resource_id` is the search id; `details` carry the E.164 searched, the result count, the

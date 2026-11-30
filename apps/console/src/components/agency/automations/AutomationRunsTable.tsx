@@ -2,7 +2,7 @@ import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
 import type { AgencyActionRunStatus, AgencyAutomationRunRow } from '../../../types/automation-runs';
 import {
   AUTOMATION_RUNS_COPY,
-  AUTOMATION_RUN_STATUS_LABELS,
+  automationRunStatusLabel,
   AUTOMATION_TRIGGER_LABELS,
   automationActionLine,
   automationRuleLabel,
@@ -28,10 +28,10 @@ const TONE_COLOR: Readonly<Record<AutomationRunTone, string>> = {
  * its tone only add to it, so it is never told by colour alone. No hover line: the word is the
  * page's own, and the badge's generic lines are about calls.
  */
-export function AutomationRunStatusChip({ status }: { status: AgencyActionRunStatus }) {
+export function AutomationRunStatusChip({ status, actionKind }: { status: AgencyActionRunStatus; actionKind?: AgencyAutomationRunRow['action_kind'] }) {
   return (
     <span data-testid="automation-run-status" data-status={status}>
-      <StatusBadge label={AUTOMATION_RUN_STATUS_LABELS[status] ?? status} status={status} color={TONE_COLOR[automationRunTone(status)]} tooltip="" />
+      <StatusBadge label={automationRunStatusLabel(status, actionKind)} status={status} color={TONE_COLOR[automationRunTone(status)]} tooltip="" />
     </span>
   );
 }
@@ -74,7 +74,7 @@ export function AutomationRunsTable({
                 <td className={styles.when}>
                   <time dateTime={run.created_at}>{formatRunWhen(run.created_at)}</time>
                 </td>
-                <td><AutomationRunStatusChip status={run.status} /></td>
+                <td><AutomationRunStatusChip status={run.status} actionKind={run.action_kind} /></td>
                 <td>
                   <span className={styles.primary}>{automationRuleLabel(run)}</span>
                   <span className={styles.secondary}>{AUTOMATION_TRIGGER_LABELS[run.trigger] ?? run.trigger}</span>

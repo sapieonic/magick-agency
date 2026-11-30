@@ -3,18 +3,21 @@ import type { AgencyDispositionEntry } from '../../types/agency-campaign';
 import { OUTCOME_LABELS, joinAnd } from '../agencyCampaignConfigForm';
 import { AUTOMATION_TRIGGER_LABELS } from './automationRunsCopy';
 
-/** The console's words for MV75: a `run_automation` rule is kept, and nothing is sent for it yet. */
-export const RUN_AUTOMATION_NOT_AVAILABLE =
-  'Starting a MagickVoice automation is not available yet, so nothing is sent for this rule. It is kept as it is.';
+/**
+ * The console's words for a `run_automation` rule (MV86; MV75 amended 2026-11-30, MV117): it runs,
+ * and the editor keeps it as it came (it offers no automation of its own).
+ */
+export const RUN_AUTOMATION_KEPT =
+  'Starts the MagickVoice automation when it fires. It is not changed here, and is kept as it is.';
 
 /**
  * A rule the editor does not edit, in plain words (MV86): when it fires and what it does, and, for
- * a `run_automation`, that it is not available yet (MV75).
+ * a `run_automation`, that it is kept as it came (MV86).
  */
 export function automationRuleWords(
   rule: AgencyAutomationRule,
   dispositions: readonly AgencyDispositionEntry[],
-): { what: string; notAvailable: string | null } {
+): { what: string; note: string | null } {
   const t = rule.trigger;
   let when: string;
   if (t.kind === 'call.dispositioned') {
@@ -32,7 +35,7 @@ export function automationRuleWords(
   const conditions = rule.conditions?.length ?? 0;
   const iff = conditions > 0 ? `, if ${conditions === 1 ? 'its condition holds' : `its ${conditions} conditions hold`}` : '';
   if (rule.action.kind === 'run_automation') {
-    return { what: `${when}${iff}: start the MagickVoice automation ‘${rule.action.automation_id}’.`, notAvailable: RUN_AUTOMATION_NOT_AVAILABLE };
+    return { what: `${when}${iff}: start the MagickVoice automation ‘${rule.action.automation_id}’.`, note: RUN_AUTOMATION_KEPT };
   }
-  return { what: `${when}${iff}: send WhatsApp ‘${rule.action.template_name}’.`, notAvailable: null };
+  return { what: `${when}${iff}: send WhatsApp ‘${rule.action.template_name}’.`, note: null };
 }

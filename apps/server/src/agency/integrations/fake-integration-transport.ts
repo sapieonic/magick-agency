@@ -29,16 +29,36 @@
  *    account's message, is `not_found`.
  *  - Failures: `failKey` (every call with a key), `failNext` (the next call, or the next call of
  *    one method), queued in order.
+ *  - Phase 3 (MV105): `listAutomations` / `getAutomation` answer what was scripted
+ *    (`setAutomations`, `setDefaultAutomations`); `runAutomation(key, request)` starts a run
+ *    `fake_run_<n>` (`queued`) with MagickVoice's idempotency, as `sendMessage`'s: the same request
+ *    under a key replays the original run (`replayed: true`), another request under it is `409
+ *    idempotency_key_reused`; an automation not scripted is `404 not_found` where automations were
+ *    scripted, one not `active` a `422 validation_failed` (no listed reason: an assumption, MV105).
+ *    `finishRun(id, status, error?)` ends a run, forward only; `getAutomationRun` reads it.
+ *  - Events: every move of a message (`moveMessage`, and an `acceptAs` past `queued`) and every
+ *    `finishRun` records MagickVoice's event (`message.*`, `automation_run.finished`) with the
+ *    account's id and the send's idempotency key; `listEvents` pages them after a cursor;
+ *    `events()` lists them. {@link signedDelivery} signs one as MagickVoice's webhook would, for
+ *    tests and the e2e simulator.
  *
  * Every call is kept in `calls`, the key as its prefix only, so a test can assert what reached
  * MagickVoice and in what order without the full key ever being written anywhere. Both records are
  * bounded (the latest `maxRecordedCalls` calls, the latest `maxIdempotencyKeys` keys), as the SDK's
  * fake bounds its own, so a long-lived process that runs the fake does not grow without end.
  */
+import { createHmac } from 'node:crypto';
 import { MAGICKVOICE_KEY_PREFIX_LENGTH } from '@magick-agency/contracts/api/agency/integrations';
 import {
   MAGICKVOICE_ERROR_TABLE,
   IntegrationTransportError,
+  type IntegrationAutomation,
+  type IntegrationAutomationRun,
+  type IntegrationAutomationsPage,
+  type IntegrationEvent,
+  type IntegrationEventsPage,
+  type IntegrationRunAutomationRequest,
+  type IntegrationRunAutomationResult,
   type IntegrationConnection,
   type IntegrationIdentity,
   type IntegrationMessage,
@@ -57,13 +77,16 @@ import {
 
 /** The port's operations, as the fake records them. */
 export type FakeTransportMethod =
-  | 'me' | 'listConnections' | 'getConnection' | 'listTemplates' | 'getTemplate' | 'sendMessage' | 'retrieveMessage';
+  | 'me' | 'listConnections' | 'getConnection' | 'listTemplates' | 'getTemplate' | 'sendMessage' | 'retrieveMessage'
+  | 'listAutomations' | 'getAutomation' | 'runAutomation' | 'getAutomationRun' | 'listEvents';
 
 export interface FakeTransportCall {
   method: FakeTransportMethod;
   keyPrefix: string;
   /** `sendMessage`'s request, as sent. */
   request?: IntegrationSendMessageRequest;
+  /** `runAutomation`'s request, as sent. */
+  automationRequest?: IntegrationRunAutomationRequest;
   /** A list's query, or the id a `get…` / `retrieveMessage` asked for. */
   query?: Record<string, unknown>;
   id?: string;
@@ -232,6 +255,55 @@ export function storedForReplay(status: number | null): boolean {
   return status !== null && status < 500 && status !== 402 && status !== 409 && status !== 429;
 }
 
+/** An active automation on `external.event` by default. */
+export function fakeAutomation(overrides: Partial<IntegrationAutomation> = {}): IntegrationAutomation {
+  return {
+    id: 'auto_fake_1', name: 'Follow up payers', status: 'active', event_names: null, sample_payload: null,
+    updated_at: '2026-11-01T10:00:00.000Z', ...overrides,
+  };
+}
+
+/** A signed delivery of `body`: its raw bytes and the headers MagickVoice sends with it. */
+export interface FakeSignedDelivery {
+  rawBody: string;
+  headers: Record<string, string>;
+}
+
+/**
+ * `event` (or any body) signed as MagickVoice signs a webhook delivery (MV107): `X-Magick-Timestamp`
+ * (unix seconds), `X-Magick-Signature: t=<ts>,v1=<hex HMAC-SHA256 of "<ts>.<rawBody>">` (one `v1`
+ * per secret given, as a rotation signs with both), `X-Magick-Delivery-Id`. Written here on its own,
+ * not with the verifier's code, so a fault in either shows against the other. For tests and the e2e
+ * simulator.
+ */
+export function signedDelivery(
+  event: unknown,
+  secret: string | readonly string[],
+  options: { timestampSec?: number; deliveryId?: string; rawBody?: string } = {},
+): FakeSignedDelivery {
+  const rawBody = options.rawBody ?? JSON.stringify(event);
+  const ts = String(options.timestampSec ?? Math.floor(Date.now() / 1000));
+  const secrets = typeof secret === 'string' ? [secret] : secret;
+  const v1 = secrets.map((s) => `v1=${createHmac('sha256', s).update(`${ts}.${rawBody}`, 'utf8').digest('hex')}`);
+  return {
+    rawBody,
+    headers: {
+      'content-type': 'application/json',
+      'x-magick-timestamp': ts,
+      'x-magick-signature': [`t=${ts}`, ...v1].join(','),
+      'x-magick-delivery-id': options.deliveryId ?? `dlv_${ts}_${Math.random().toString(16).slice(2, 10)}`,
+    },
+  };
+}
+
+/** One started run's stored answer, replayed for its key (as {@link StoredMessage}). */
+interface StoredRun {
+  apiKey: string;
+  fingerprint: string;
+  run: IntegrationAutomationRun | null;
+  error: IntegrationTransportError | null;
+}
+
 export class FakeIntegrationTransport implements IntegrationTransport {
   /** The calls received, in order (the latest `maxRecordedCalls`). */
   readonly calls: FakeTransportCall[] = [];
@@ -256,6 +328,79 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   private readonly channelOff = new Set<string>();
   /** Keys whose account is out of credits (`402 insufficient_credits`, never stored). */
   private readonly noCredits = new Set<string>();
+  private readonly automations = new Map<string, IntegrationAutomation[]>();
+  private defaultAutomations: IntegrationAutomation[] = [];
+  /** Idempotency key → the run it started (MV105). */
+  private readonly runsByKey = new Map<string, StoredRun>();
+  /** Run id → its idempotency key. */
+  private readonly runIds = new Map<string, string>();
+  private runCount = 0;
+  /** The events MagickVoice would have sent, oldest first (the latest `maxIdempotencyKeys`). */
+  private readonly eventLog: IntegrationEvent[] = [];
+  private eventCount = 0;
+
+  /** The automations this key's account has. */
+  setAutomations(apiKey: string, automations: IntegrationAutomation[]): void {
+    this.automations.set(apiKey, structuredClone(automations));
+  }
+
+  /** The automations of a key with none set. */
+  setDefaultAutomations(automations: IntegrationAutomation[]): void {
+    this.defaultAutomations = structuredClone(automations);
+  }
+
+  /** The runs started, oldest first. */
+  automationRuns(): IntegrationAutomationRun[] {
+    return [...this.runsByKey.values()].flatMap((e) => (e.run ? [structuredClone(e.run)] : []));
+  }
+
+  /** The events recorded, oldest first. */
+  events(): IntegrationEvent[] {
+    return structuredClone(this.eventLog);
+  }
+
+  /**
+   * End run `id` as MagickVoice would (`succeeded`, `failed` with its error, `cancelled`) and record
+   * its `automation_run.finished` event; a run already finished is left as it is. The event, or null.
+   */
+  finishRun(id: string, status: 'succeeded' | 'failed' | 'cancelled', error: { code: string; message: string } | null = null): IntegrationEvent | null {
+    const key = this.runIds.get(id);
+    const stored = key === undefined ? undefined : this.runsByKey.get(key);
+    if (!stored?.run || ['succeeded', 'failed', 'cancelled'].includes(stored.run.status)) return null;
+    const at = new Date().toISOString();
+    stored.run.status = status;
+    stored.run.finished_at = at;
+    stored.run.error = status === 'failed' ? (error ?? { code: 'unknown', message: 'fake failure' }) : null;
+    return this.recordEvent(stored.apiKey, key!, {
+      kind: 'automation_run', type: 'automation_run.finished', version: 1,
+      data: { id, automation_id: stored.run.automation_id, status, error: stored.run.error, finished_at: at },
+    });
+  }
+
+  /** Records one event as MagickVoice would emit it for `apiKey`'s account. */
+  private recordEvent(
+    apiKey: string,
+    idempotencyKey: string,
+    body: Pick<IntegrationEvent, 'kind' | 'type' | 'version' | 'data'>,
+  ): IntegrationEvent {
+    this.eventCount += 1;
+    const event = {
+      id: `evt_fake_${this.eventCount}`, occurred_at: new Date().toISOString(), account_id: this.accountOf(apiKey),
+      idempotency_key: idempotencyKey, ...body,
+    } as IntegrationEvent;
+    this.eventLog.push(event);
+    if (this.eventLog.length > this.maxIdempotencyKeys) this.eventLog.splice(0, this.eventLog.length - this.maxIdempotencyKeys);
+    return structuredClone(event);
+  }
+
+  /**
+   * `event` as MagickVoice's wire spells it (the envelope, the message's id as `data.message_id`),
+   * for a delivery body: `kind` is the port's discriminator, never sent.
+   */
+  static wireOf(event: IntegrationEvent): Record<string, unknown> {
+    const { kind: _kind, ...rest } = event;
+    return rest;
+  }
 
   /** This key's account has WhatsApp messaging switched off (on: `false`). */
   disableMessaging(apiKey: string, off = true): void {
@@ -352,6 +497,12 @@ export class FakeIntegrationTransport implements IntegrationTransport {
       m.failed_at = at;
       m.failure = failure ?? { code: 'unknown', message: 'fake failure' };
     }
+    if (status !== 'queued') {
+      this.recordEvent(stored.apiKey, key!, {
+        kind: 'message', type: `message.${status}`, version: 1,
+        data: { message_id: m.id, failure: status === 'failed' ? { code: m.failure!.code } : null },
+      } as Pick<IntegrationEvent, 'kind' | 'type' | 'version' | 'data'>);
+    }
     return structuredClone(m);
   }
 
@@ -377,6 +528,13 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.refuseUnknown = false;
     this.channelOff.clear();
     this.noCredits.clear();
+    this.automations.clear();
+    this.defaultAutomations = [];
+    this.runsByKey.clear();
+    this.runIds.clear();
+    this.runCount = 0;
+    this.eventLog.length = 0;
+    this.eventCount = 0;
   }
 
   async me(apiKey: string): Promise<IntegrationIdentity> {
@@ -471,6 +629,94 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     // the same integration still follows its messages); another account's key does not.
     if (!stored?.message || this.accountOf(stored.apiKey) !== this.accountOf(apiKey)) throw fakeTransportError('not_found');
     return { data: structuredClone(stored.message), requestId: 'req_fake' };
+  }
+
+  async listAutomations(apiKey: string, query: IntegrationPageQuery = {}): Promise<IntegrationAutomationsPage> {
+    this.record({ method: 'listAutomations', keyPrefix: prefixOf(apiKey), query: { ...query } });
+    this.throwIfScripted(apiKey, 'listAutomations');
+    const page = paged(this.automationsOf(apiKey), query);
+    return { ...page, has_more: page.next_cursor !== null };
+  }
+
+  async getAutomation(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationAutomation>> {
+    this.record({ method: 'getAutomation', keyPrefix: prefixOf(apiKey), id });
+    this.throwIfScripted(apiKey, 'getAutomation');
+    const found = this.automationsOf(apiKey).find((a) => a.id === id);
+    if (!found) throw fakeTransportError('not_found');
+    return { data: structuredClone(found), requestId: 'req_fake' };
+  }
+
+  /**
+   * `POST /automations/{id}/runs` in the order `sendMessage` keeps (MV105, MV76): the scripted
+   * failures first, then the Idempotency-Key claimed (the same request replays the original run,
+   * another request under it is `409 idempotency_key_reused`), then the checks where automations
+   * were scripted (an unknown id `404 not_found`, one not `active` `422 validation_failed`), each
+   * stored for the key; then a run `fake_run_<n>`, `queued`.
+   */
+  async runAutomation(apiKey: string, request: IntegrationRunAutomationRequest): Promise<IntegrationRunAutomationResult> {
+    this.record({ method: 'runAutomation', keyPrefix: prefixOf(apiKey), automationRequest: structuredClone(request) });
+    this.throwIfScripted(apiKey, 'runAutomation');
+    const fingerprint = JSON.stringify([request.automationId, request.eventName,
+      Object.entries(request.variables).sort(([x], [y]) => (x < y ? -1 : 1)), request.data]);
+    const stored = this.runsByKey.get(request.idempotencyKey);
+    if (stored && stored.apiKey === apiKey) {
+      if (stored.fingerprint !== fingerprint) throw fakeTransportError('idempotency_key_reused');
+      if (stored.error) throw stored.error;
+      return { data: structuredClone(stored.run!), requestId: 'req_fake_original', replayed: true };
+    }
+    const scripted = this.automations.get(apiKey) ?? (this.defaultAutomations.length > 0 ? this.defaultAutomations : null);
+    if (scripted !== null) {
+      const automation = scripted.find((a) => a.id === request.automationId);
+      const err = !automation ? fakeTransportError('not_found') : automation.status !== 'active' ? fakeTransportError('validation_failed') : null;
+      if (err) {
+        this.storeRun(request.idempotencyKey, { apiKey, fingerprint, run: null, error: err });
+        throw err;
+      }
+    }
+    this.runCount += 1;
+    const run: IntegrationAutomationRun = {
+      id: `fake_run_${this.runCount}`, automation_id: request.automationId, status: 'queued', error: null,
+      created_at: new Date().toISOString(), finished_at: null,
+    };
+    this.storeRun(request.idempotencyKey, { apiKey, fingerprint, run, error: null });
+    this.runIds.set(run.id, request.idempotencyKey);
+    return { data: structuredClone(run), requestId: `req_fake_run_${this.runCount}`, replayed: false };
+  }
+
+  async getAutomationRun(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationAutomationRun>> {
+    this.record({ method: 'getAutomationRun', keyPrefix: prefixOf(apiKey), id });
+    this.throwIfScripted(apiKey, 'getAutomationRun');
+    const key = this.runIds.get(id);
+    const stored = key === undefined ? undefined : this.runsByKey.get(key);
+    if (!stored?.run || this.accountOf(stored.apiKey) !== this.accountOf(apiKey)) throw fakeTransportError('not_found');
+    return { data: structuredClone(stored.run), requestId: 'req_fake' };
+  }
+
+  /** `GET /events?after=&limit=`: the key account's events after the cursor (an event's id), oldest first. */
+  async listEvents(apiKey: string, query: { after?: string; limit?: number } = {}): Promise<IntegrationEventsPage> {
+    this.record({ method: 'listEvents', keyPrefix: prefixOf(apiKey), query: { ...query } });
+    this.throwIfScripted(apiKey, 'listEvents');
+    const account = this.accountOf(apiKey);
+    const mine = this.eventLog.filter((e) => e.account_id === account);
+    const start = query.after === undefined ? 0 : mine.findIndex((e) => e.id === query.after) + 1;
+    const limit = Math.min(Math.max(query.limit ?? 25, 1), 100);
+    const data = mine.slice(start, start + limit);
+    const hasMore = start + limit < mine.length;
+    return { data: structuredClone(data), next_cursor: data.length > 0 ? data[data.length - 1]!.id : (query.after ?? null), has_more: hasMore, requestId: 'req_fake' };
+  }
+
+  private automationsOf(apiKey: string): IntegrationAutomation[] {
+    return this.automations.get(apiKey) ?? this.defaultAutomations;
+  }
+
+  private storeRun(idempotencyKey: string, entry: StoredRun): void {
+    this.runsByKey.set(idempotencyKey, entry);
+    if (this.runsByKey.size > this.maxIdempotencyKeys) {
+      const oldest = this.runsByKey.keys().next().value!;
+      const gone = this.runsByKey.get(oldest)!.run;
+      if (gone) this.runIds.delete(gone.id);
+      this.runsByKey.delete(oldest);
+    }
   }
 
   /** The MagickVoice account a key acts on: its identity's, else the default identity's. */

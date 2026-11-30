@@ -17,7 +17,7 @@ const { ActionRunStatusCheck } = await import('../../../src/agency/integrations/
 const { ACTION_RUN_MAX_TRIES } = await import('../../../src/agency/integrations/action-run-backoff.js');
 const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integrations/action-run-status.js');
 const {
-  FakeIntegrationTransport, fakeConnection, fakeTemplate, fakeTransportError,
+  FakeIntegrationTransport, fakeAutomation, fakeConnection, fakeTemplate, fakeTransportError,
 } = await import('../../../src/agency/integrations/fake-integration-transport.js');
 const { createActionRunSendSafety } = await import('../../../src/agency/integrations/action-run-send-safety.js');
 const { agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
@@ -300,12 +300,44 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(sends(f)).toEqual([]);
   });
 
-  it('a run_automation run is written skipped automations_not_available at the enqueue, never pending; nothing sent (MV75)', async () => {
-    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
-    expect(await only()).toMatchObject({ status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet', tries: 0 });
+  it('a run_automation run is written pending and started under its run_<id> key with its event, variables and data; sent, not followed (MV117, MV118)', async () => {
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: { who: { source: 'contact_field', field: 'name' } } } })]);
+    const run = await only();
+    expect(run).toMatchObject({ status: 'pending', action_kind: 'run_automation', reason: null });
     const f = fake();
-    expect(await worker(f).tick()).toMatchObject({ claimed: 0 });
-    expect(f.calls).toEqual([]);
+    expect(await worker(f).tick()).toMatchObject({ claimed: 1, sent: 1 });
+    const started = f.calls.filter((c) => c.method === 'runAutomation');
+    expect(started).toHaveLength(1);
+    expect(started[0]!.automationRequest).toEqual({
+      idempotencyKey: `run_${run.id}`, automationId: 'auto_1', eventName: 'call.dispositioned', variables: { who: 'Ravi' },
+      data: expect.objectContaining({ campaign_name: 'Diwali dues', attempt_id: run.attempt_id, trigger: 'call.dispositioned', outcome: 'connected', disposition_code: 'will_pay' }),
+    });
+    expect(f.calls.some((c) => c.method === 'sendMessage')).toBe(false);
+    expect(await only()).toMatchObject({ status: 'sent', external_id: 'fake_run_1', next_check_at: null, request_id: 'req_fake_run_1', send_unclear: false });
+    // Not followed by the status check: nothing to claim (MV118).
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+  });
+
+  it('a run_automation start that timed out is tried again under the same key, and MagickVoice replays it into one run (MV81, MV96)', async () => {
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+    const f = fake();
+    f.failNext('service_unavailable', 'runAutomation');
+    expect(await worker(f).tick()).toMatchObject({ retried: 1 });
+    const retried = await only();
+    expect(retried).toMatchObject({ status: 'pending', reason: 'service_unavailable', send_unclear: true });
+    await q('UPDATE agency_action_runs SET next_attempt_at = now()');
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    const keys = f.calls.filter((c) => c.method === 'runAutomation').map((c) => c.automationRequest!.idempotencyKey);
+    expect(keys).toEqual([`run_${retried.id}`, `run_${retried.id}`]);
+    expect(f.automationRuns()).toHaveLength(1);
+  });
+
+  it('an automation MagickVoice does not have is failed not_found, final, no second try', async () => {
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'gone', variables: {} } })]);
+    const f = fake();
+    f.setAutomations(KEY, [fakeAutomation()]);
+    expect(await worker(f).tick()).toMatchObject({ failed: 1 });
+    expect(await only()).toMatchObject({ status: 'failed', reason: 'not_found', retryable: false });
   });
 });
 

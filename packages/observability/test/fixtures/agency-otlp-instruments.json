@@ -606,6 +606,23 @@
     ]
   },
   {
+    "name": "agency_integration_events_total",
+    "kind": "Counter",
+    "description": "MagickVoice webhook deliveries to a link's receiver, by event type (five, other, none) and result (applied, unchanged, duplicate, unknown_run, ignored, not_ready, or the refusal)",
+    "attributes": [
+      "type",
+      "result"
+    ]
+  },
+  {
+    "name": "agency_integration_signing_secret_writes_total",
+    "kind": "Counter",
+    "description": "MagickVoice signing-secret writes on Settings › Integrations, by kind (set, replace, clear)",
+    "attributes": [
+      "kind"
+    ]
+  },
+  {
     "name": "agency_listen_grants_total",
     "kind": "Counter",
     "description": "Listen grants asked for, by result: granted, or the refusal (listen_call_not_live, listen_recording_off, listen_limit_call, listen_limit_server, listen_own_call, listen_unavailable)",

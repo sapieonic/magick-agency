@@ -75,4 +75,15 @@ describe('agency.magickvoice config', () => {
     expect(block({ NODE_ENV: 'production' }).data?.agency.magickvoice).toMatchObject({ transport: 'fetch', production: true });
     expect(magickvoice({ NODE_ENV: 'test', AGENCY_MAGICKVOICE_TRANSPORT: 'fake' }).transport).toBe('fake');
   });
+
+  it('the receiver base (MV106): unset by default, scheme and host only, a trailing slash dropped, http: for localhost only', () => {
+    expect(magickvoice().webhookBaseUrl).toBeUndefined();
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: '' }).webhookBaseUrl).toBeUndefined();
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: 'https://agency.example.com/' }).webhookBaseUrl).toBe('https://agency.example.com');
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: 'http://localhost:3021' }).webhookBaseUrl).toBe('http://localhost:3021');
+    for (const bad of ['http://agency.example.com', 'https://agency.example.com/api', 'agency.example.com', 'https://a.example.com?x=1', 'ftp://a.example.com']) {
+      const result = parseConfig({ ...base, AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: bad });
+      expect(result.ok, bad).toBe(false);
+    }
+  });
 });

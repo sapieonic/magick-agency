@@ -11,7 +11,11 @@
  *  - **Writes to a live link name the key version they read** (`expectedVersion`), so a check
  *    that started before a Replace key never writes its result over the new key's, and a Replace
  *    key that raced another is refused (`changed`).
- *  - **Disconnect erases the sealed key** in the same UPDATE that ends the link (MV12).
+ *  - **Disconnect erases the sealed key** in the same UPDATE that ends the link (MV12), and the
+ *    signing secrets with it (0086, MV109).
+ *  - **The signing secret (0086, MV108–MV110)** is sealed as the key is, under its own context;
+ *    a save names the secret version it read (`expectedSecretVersion`), and a Replace secret keeps
+ *    the displaced one, still accepted until `graceUntil`, in the same statement.
  *
  * It never sees the key in the clear: it stores and returns the sealer's blobs.
  */
@@ -52,6 +56,20 @@ export interface AgencyIntegrationLinkRecord {
   updated_at: Date;
   disconnected_at: Date | null;
   disconnected_by: string | null;
+  /** The signing secret MagickVoice signs this link's events with (0086, MV108), sealed; all NULL when none. */
+  webhook_secret_ciphertext: Buffer | null;
+  webhook_secret_wrapped_dek: Buffer | null;
+  webhook_secret_kek_id: string | null;
+  webhook_secret_fingerprint: string | null;
+  webhook_secret_set_at: Date | null;
+  /** 0 before any secret; one more on every save. */
+  webhook_secret_version: number;
+  /** The secret a Replace secret displaced, accepted until `webhook_previous_secret_until` (MV110). */
+  webhook_previous_secret_ciphertext: Buffer | null;
+  webhook_previous_secret_wrapped_dek: Buffer | null;
+  webhook_previous_secret_kek_id: string | null;
+  webhook_previous_secret_version: number | null;
+  webhook_previous_secret_until: Date | null;
 }
 
 /** What MagickVoice said about a key, as stored. */
@@ -115,6 +133,12 @@ const LIVE = `status <> 'disconnected'`;
 
 const LIVE_SCOPE = `tenant_id = $1::uuid AND account_id = $2::uuid AND provider = $3 AND ${LIVE}`;
 
+/** Every signing-secret column erased (Remove secret, Disconnect: MV109). */
+const CLEAR_WEBHOOK_SECRETS = `webhook_secret_ciphertext = NULL, webhook_secret_wrapped_dek = NULL, webhook_secret_kek_id = NULL,
+              webhook_secret_fingerprint = NULL, webhook_secret_set_at = NULL,
+              webhook_previous_secret_ciphertext = NULL, webhook_previous_secret_wrapped_dek = NULL,
+              webhook_previous_secret_kek_id = NULL, webhook_previous_secret_version = NULL, webhook_previous_secret_until = NULL`;
+
 export class AgencyIntegrationLinkRepository {
   private db(client?: Db): Db {
     return client ?? getPool();
@@ -125,6 +149,66 @@ export class AgencyIntegrationLinkRepository {
     const { rows } = await this.db(client).query<AgencyIntegrationLinkRecord>(
       `SELECT * FROM agency_integration_links WHERE ${LIVE_SCOPE}`,
       [scope.tenantId, scope.accountId, scope.provider],
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * A live link by its id alone (the webhook receiver's, MV111: the URL names the link, and the
+   * link names its tenant and account). Null when there is none, or it is disconnected.
+   */
+  async findLiveById(linkId: string, client?: Db): Promise<AgencyIntegrationLinkRecord | null> {
+    const { rows } = await this.db(client).query<AgencyIntegrationLinkRecord>(
+      `SELECT * FROM agency_integration_links WHERE id = $1::uuid AND ${LIVE}`,
+      [linkId],
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Save the signing secret (MV108, MV110), if the link still holds `expectedSecretVersion`: the
+   * new secret sealed under `expectedSecretVersion + 1`; a secret already there becomes the
+   * previous one, accepted until `graceUntil`. `changed` when another save or a removal came first.
+   */
+  async setWebhookSecret(
+    scope: IntegrationLinkScope & { linkId: string; expectedSecretVersion: number; userId: string },
+    sealed: SealedKeyColumns,
+    fingerprint: string,
+    graceUntil: Date,
+    client?: Db,
+  ): Promise<IntegrationLinkWriteResult> {
+    const { rows } = await this.db(client).query<AgencyIntegrationLinkRecord>(
+      `UPDATE agency_integration_links
+          SET webhook_previous_secret_ciphertext = webhook_secret_ciphertext,
+              webhook_previous_secret_wrapped_dek = webhook_secret_wrapped_dek,
+              webhook_previous_secret_kek_id = webhook_secret_kek_id,
+              webhook_previous_secret_version = CASE WHEN webhook_secret_ciphertext IS NULL THEN NULL ELSE webhook_secret_version END,
+              webhook_previous_secret_until = CASE WHEN webhook_secret_ciphertext IS NULL THEN NULL ELSE $10::timestamptz END,
+              webhook_secret_ciphertext = $7, webhook_secret_wrapped_dek = $8, webhook_secret_kek_id = $9,
+              webhook_secret_fingerprint = $11, webhook_secret_set_at = now(),
+              webhook_secret_version = webhook_secret_version + 1,
+              updated_by = $6::uuid, updated_at = now()
+        WHERE ${LIVE_SCOPE} AND id = $4::uuid AND webhook_secret_version = $5
+      RETURNING *`,
+      [
+        scope.tenantId, scope.accountId, scope.provider, scope.linkId, scope.expectedSecretVersion, scope.userId,
+        sealed.ciphertext, sealed.wrappedDek, sealed.kekId, graceUntil, fingerprint,
+      ],
+    );
+    return rows[0] ? { ok: true, row: rows[0] } : { ok: false, reason: 'changed' };
+  }
+
+  /**
+   * Remove secret (MV109): the current and the previous secret erased. Null when the account has no
+   * live link or no secret. The version is kept, so a later save seals under a version never used.
+   */
+  async clearWebhookSecret(scope: IntegrationLinkScope & { userId: string }, client?: Db): Promise<AgencyIntegrationLinkRecord | null> {
+    const { rows } = await this.db(client).query<AgencyIntegrationLinkRecord>(
+      `UPDATE agency_integration_links
+          SET ${CLEAR_WEBHOOK_SECRETS}, updated_by = $4::uuid, updated_at = now()
+        WHERE ${LIVE_SCOPE} AND webhook_secret_ciphertext IS NOT NULL
+      RETURNING *`,
+      [scope.tenantId, scope.accountId, scope.provider, scope.userId],
     );
     return rows[0] ?? null;
   }
@@ -238,21 +322,27 @@ export class AgencyIntegrationLinkRepository {
    * Every master key id a live link's sealed key is wrapped under, once each (the boot keyring
    * check, MV5, beside the carrier secrets'). Every tenant's: the keyring is the server's. A
    * disconnected link holds no key (`ck_agency_integration_links_sealed`), so a key id is a live link's.
+   * The signing secrets' master keys are counted too (0086, MV108): a secret that will not open
+   * refuses every event.
    */
   async distinctKekIds(client?: Db): Promise<string[]> {
     const { rows } = await this.db(client).query<{ kek_id: string }>(
-      `SELECT DISTINCT key_kek_id AS kek_id FROM agency_integration_links
-        WHERE key_kek_id IS NOT NULL
-        ORDER BY kek_id`,
+      `SELECT kek_id FROM (
+         SELECT key_kek_id AS kek_id FROM agency_integration_links
+         UNION SELECT webhook_secret_kek_id FROM agency_integration_links
+         UNION SELECT webhook_previous_secret_kek_id FROM agency_integration_links
+       ) k WHERE kek_id IS NOT NULL
+       ORDER BY kek_id`,
     );
     return rows.map((r) => r.kek_id);
   }
 
-  /** Ends the account's live link and erases its sealed key. Null when there is none. */
+  /** Ends the account's live link and erases its sealed key and signing secrets. Null when there is none. */
   async disconnect(scope: IntegrationLinkScope & { userId: string }, client?: Db): Promise<AgencyIntegrationLinkRecord | null> {
     const { rows } = await this.db(client).query<AgencyIntegrationLinkRecord>(
       `UPDATE agency_integration_links
           SET status = 'disconnected', key_ciphertext = NULL, key_wrapped_dek = NULL, key_kek_id = NULL,
+              ${CLEAR_WEBHOOK_SECRETS},
               disconnected_at = now(), disconnected_by = $4::uuid, updated_by = $4::uuid, updated_at = now()
         WHERE ${LIVE_SCOPE}
       RETURNING *`,

@@ -13,6 +13,10 @@
  *   pending ──cancelWaitingRunsForCampaign (the campaign's status change)──► cancelled (the campaign stopped, MV48)
  *   sent ──claimStatusChecks / recordStatusCheck──► delivered ──► read ; sent ──► failed
  *        (the status check, MV70–MV75: MagickVoice's word for the message, forward only)
+ *   sent ──applyMessageEvent──► delivered ──► read ; sent ──► failed
+ *        (MagickVoice's signed `message.*` events, MV112: the same rule, {@link movesForwardSql})
+ *   sent ──applyAutomationRunEvent──► delivered (completed) ; ──► failed ; ──► cancelled
+ *        (a `run_automation` run's `automation_run.finished`, MV116)
  *
  * ── The claim and its fence ─────────────────────────────────────────────────
  * {@link ActionRunRepository.claimDue} picks with `WITH picked AS MATERIALIZED (SELECT … FOR UPDATE
@@ -146,6 +150,27 @@ export interface ActionRunStatusMove {
   /** The answer's request id, when MagickVoice was asked. */
   requestId: string | null;
 }
+
+/**
+ * MV72's rule in SQL, the one definition the status check's write and the event receiver's share:
+ * may a run whose `status` is `sent` or `delivered` take the status `to` (a parameter reference)?
+ * Staying put, or `read`, or `delivered` from `sent`, or `failed` from `sent` only: a message
+ * MagickVoice has said was delivered reached the customer. The caller also holds `status IN ('sent',
+ * 'delivered')`.
+ */
+export const movesForwardSql = (to: string): string =>
+  `(${to} = status OR ${to} = 'read' OR (${to} = 'delivered' AND status = 'sent') OR (${to} = 'failed' AND status = 'sent'))`;
+
+/** What applying one event to a run did (MV112, MV116). */
+export type ActionRunEventResult =
+  /** The run moved. */
+  | 'applied'
+  /** The run is there but the event moves nothing (behind it, the same status, or a run already final). */
+  | 'unchanged'
+  /** No run of this tenant and account, of this action, with this id and (when it has one) this MagickVoice id. */
+  | 'unknown_run'
+  /** The run has not been recorded sent yet (`pending` or `sending`): the event is early, and asked again later. */
+  | 'not_ready';
 
 /** {@link ClaimedActionRun}'s columns, from alias `r`. */
 const CLAIMED_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id,
@@ -591,16 +616,89 @@ export class ActionRunRepository {
               next_check_at = $8::timestamptz, request_id = COALESCE($9, request_id),
               finished_at = CASE WHEN $3 = 'failed' THEN now() ELSE finished_at END, updated_at = now()
         WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status IN ('sent', 'delivered')
-          AND ($3 = status OR $3 = 'read' OR ($3 = 'delivered' AND status = 'sent') OR ($3 = 'failed' AND status = 'sent'))`,
+          AND ${movesForwardSql('$3')}`,
       [id, checks, move.status, clip(move.reason, 64), clip(move.detail, 500), move.deliveredAt,
         move.readAt, move.nextCheckAt, clip(move.requestId, 128)],
     );
     return (rowCount ?? 0) > 0;
   }
 
-  /** Dropped before a send. False when fenced. */
-  async markCancelled(id: string, tries: number, reason: string, detail: string | null): Promise<boolean> {
-    return this.finish(id, tries, 'cancelled', reason, detail);
+  /** Dropped before a send, or (with `answer`) cancelled on MagickVoice at once (MV116). False when fenced. */
+  async markCancelled(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean> {
+    return this.finish(id, tries, 'cancelled', reason, detail, answer);
+  }
+
+  /**
+   * The run an event names, locked for the event's transaction (MV112, MV116): by its id (the event's
+   * `idempotency_key` is `run_<id>`), the link's tenant and account, and the action, so a link of
+   * another account can never reach it. A run with MagickVoice's id set must carry the event's.
+   */
+  private async lockEventRun(
+    client: Queryable,
+    input: { tenantId: string; accountId: string; runId: string; actionKind: AgencyAutomationActionKind; externalId: string },
+  ): Promise<{ status: AgencyActionRunStatus } | null> {
+    const { rows } = await client.query<{ status: AgencyActionRunStatus; external_id: string | null }>(
+      `SELECT status, external_id FROM agency_action_runs
+        WHERE id = $1::uuid AND tenant_id = $2::uuid AND account_id = $3::uuid AND action_kind = $4
+        FOR UPDATE`,
+      [input.runId, input.tenantId, input.accountId, input.actionKind],
+    );
+    const row = rows[0];
+    if (!row || (row.external_id !== null && row.external_id !== input.externalId)) return null;
+    return { status: row.status };
+  }
+
+  /**
+   * A `message.*` event's move (MV112), on the receiver's transaction: forward only by
+   * {@link movesForwardSql} (the status check's own rule), `read` and `failed` ending the status
+   * check (`next_check_at` NULL), `delivered` leaving it to look for `read`. A failure takes its
+   * reason and line; a run accepted with its answer unread (MV96) takes MagickVoice's id here.
+   */
+  async applyMessageEvent(client: Queryable, input: {
+    tenantId: string; accountId: string; runId: string; messageId: string;
+    status: 'sent' | 'delivered' | 'read' | 'failed'; reason: string | null; detail: string | null;
+  }): Promise<ActionRunEventResult> {
+    const run = await this.lockEventRun(client, { ...input, actionKind: 'whatsapp_template', externalId: input.messageId });
+    if (!run) return 'unknown_run';
+    if (run.status === 'pending' || run.status === 'sending') return 'not_ready';
+    const { rowCount } = await client.query(
+      `UPDATE agency_action_runs
+          SET status = $2, external_id = COALESCE(external_id, $3),
+              reason = CASE WHEN $2 = 'failed' THEN $4 ELSE NULL END,
+              detail = CASE WHEN $2 = 'failed' THEN $5 ELSE NULL END,
+              delivered_at = CASE WHEN $2 IN ('delivered', 'read') THEN COALESCE(delivered_at, now()) ELSE delivered_at END,
+              read_at = CASE WHEN $2 = 'read' THEN COALESCE(read_at, now()) ELSE read_at END,
+              next_check_at = CASE WHEN $2 IN ('read', 'failed') THEN NULL ELSE next_check_at END,
+              finished_at = CASE WHEN $2 = 'failed' THEN now() ELSE finished_at END,
+              updated_at = now()
+        WHERE id = $1::uuid AND status IN ('sent', 'delivered') AND $2 <> status AND ${movesForwardSql('$2')}`,
+      [input.runId, input.status, input.messageId.slice(0, 128), clip(input.reason, 64), clip(input.detail, 500)],
+    );
+    return (rowCount ?? 0) > 0 ? 'applied' : 'unchanged';
+  }
+
+  /**
+   * An `automation_run.finished` event (MV116), on the receiver's transaction: a `run_automation`
+   * run `sent` (started) becomes `delivered` (the console's "Completed") on `succeeded`, `failed`
+   * (`automation_failed`) or `cancelled` (`automation_cancelled`) with its line; from `sent` only,
+   * so a second event never moves it again.
+   */
+  async applyAutomationRunEvent(client: Queryable, input: {
+    tenantId: string; accountId: string; runId: string; automationRunId: string;
+    status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
+  }): Promise<ActionRunEventResult> {
+    const run = await this.lockEventRun(client, { ...input, actionKind: 'run_automation', externalId: input.automationRunId });
+    if (!run) return 'unknown_run';
+    if (run.status === 'pending' || run.status === 'sending') return 'not_ready';
+    const { rowCount } = await client.query(
+      `UPDATE agency_action_runs
+          SET status = $2::varchar, external_id = COALESCE(external_id, $3), reason = $4, detail = $5,
+              delivered_at = CASE WHEN $2::varchar = 'delivered' THEN now() ELSE delivered_at END,
+              next_check_at = NULL, finished_at = now(), updated_at = now()
+        WHERE id = $1::uuid AND status = 'sent'`,
+      [input.runId, input.status, input.automationRunId.slice(0, 128), clip(input.reason, 64), clip(input.detail, 500)],
+    );
+    return (rowCount ?? 0) > 0 ? 'applied' : 'unchanged';
   }
 
   /**

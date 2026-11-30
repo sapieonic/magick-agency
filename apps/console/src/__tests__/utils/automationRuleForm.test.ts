@@ -285,10 +285,10 @@ describe('the rules on the wire (MV93)', () => {
 });
 
 describe('a rule the editor does not edit, in words (MV86, MV75)', () => {
-  it('says when it fires and what it does, and that an automation is not available yet', () => {
+  it('says when it fires and what it does, and that an automation rule is kept as it came', () => {
     expect(automationRuleWords(RUN, BUTTONS)).toEqual({
       what: 'After ‘Will pay’: start the MagickVoice automation ‘auto_1’.',
-      notAvailable: 'Starting a MagickVoice automation is not available yet, so nothing is sent for this rule. It is kept as it is.',
+      note: 'Starts the MagickVoice automation when it fires. It is not changed here, and is kept as it is.',
     });
     expect(automationRuleWords(wa('b', ['will_pay', 'no_disposition', 'gone'], { conditions: [{ fact: 'talk_seconds', op: 'gte', value: 1 }] }), BUTTONS).what)
       .toBe('After ‘Will pay’, no outcome saved (the wrap-up ran out) and ‘gone’ (no button has it), if its condition holds: send WhatsApp ‘t’.');

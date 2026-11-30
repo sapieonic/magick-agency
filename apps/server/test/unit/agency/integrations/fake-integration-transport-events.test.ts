@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import {
+  FakeIntegrationTransport,
+  fakeAutomation,
+  signedDelivery,
+} from '../../../../src/agency/integrations/fake-integration-transport.js';
+import { verifyWebhook } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
+
+/**
+ * The fake's phase-3 surface (docs/integrations.md MV105): scriptable automations, runs with
+ * MagickVoice's idempotency, the events it records, and the signed delivery helper the receiver's
+ * tests (and the e2e simulator) post.
+ */
+
+const KEY = `mvk_live_${'ab'.repeat(20)}`;
+const OTHER = `mvk_live_${'cd'.repeat(20)}`;
+const SEND = {
+  idempotencyKey: 'run_1', connectionId: '7b1c2d3e-0000-4000-8000-000000000001', to: '+919800000001',
+  template: { name: 'payment_thanks', language: 'en', variables: { '1': 'Ravi' } },
+};
+const RUN = {
+  idempotencyKey: 'run_a1', automationId: 'auto_fake_1', eventName: 'call.dispositioned', variables: { name: 'Ravi' }, data: { campaign_id: 'c1' },
+};
+
+describe('the fake: automations, runs and events (MV105)', () => {
+  it('lists and gets the scripted automations; an unknown id is not_found', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, [fakeAutomation(), fakeAutomation({ id: 'auto_2', status: 'paused' })]);
+    expect((await fake.listAutomations(KEY)).data.map((a) => a.id)).toEqual(['auto_fake_1', 'auto_2']);
+    expect((await fake.listAutomations(KEY, { limit: 1 })).has_more).toBe(true);
+    expect((await fake.getAutomation(KEY, 'auto_2')).data.status).toBe('paused');
+    await expect(fake.getAutomation(KEY, 'nope')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it("runAutomation keeps MagickVoice's idempotency: the same request replays the original run, another under the key is idempotency_key_reused", async () => {
+    const fake = new FakeIntegrationTransport();
+    const first = await fake.runAutomation(KEY, RUN);
+    expect(first).toMatchObject({ replayed: false, data: { id: 'fake_run_1', automation_id: 'auto_fake_1', status: 'queued' } });
+    expect(await fake.runAutomation(KEY, RUN)).toMatchObject({ replayed: true, data: { id: 'fake_run_1' } });
+    await expect(fake.runAutomation(KEY, { ...RUN, variables: { name: 'Asha' } })).rejects.toMatchObject({ code: 'idempotency_key_reused', status: 409 });
+    await expect(fake.runAutomation(KEY, { ...RUN, data: { campaign_id: 'c2' } })).rejects.toMatchObject({ code: 'idempotency_key_reused' });
+    expect(fake.automationRuns()).toHaveLength(1);
+    expect(fake.calls.filter((c) => c.method === 'runAutomation').map((c) => c.automationRequest?.idempotencyKey))
+      .toEqual(['run_a1', 'run_a1', 'run_a1', 'run_a1']);
+  });
+
+  it('where automations are scripted: an unknown one is not_found, one not active validation_failed, each stored for the key', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, [fakeAutomation({ id: 'paused', status: 'paused' })]);
+    await expect(fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_x', automationId: 'gone' })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_y', automationId: 'paused' })).rejects.toMatchObject({ code: 'validation_failed' });
+    // Stored: the same request is refused the same way even once the automation exists.
+    fake.setAutomations(KEY, [fakeAutomation({ id: 'gone' })]);
+    await expect(fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_x', automationId: 'gone' })).rejects.toMatchObject({ code: 'not_found' });
+    expect(fake.automationRuns()).toEqual([]);
+  });
+
+  it('finishRun ends a run once and records automation_run.finished with the account and the key; getAutomationRun reads it', async () => {
+    const fake = new FakeIntegrationTransport();
+    const { data: run } = await fake.runAutomation(KEY, RUN);
+    const event = fake.finishRun(run.id, 'failed', { code: 'step_failed', message: 'x' });
+    expect(event).toMatchObject({
+      kind: 'automation_run', type: 'automation_run.finished', account_id: 'acc_fake_1', idempotency_key: 'run_a1',
+      data: { id: run.id, status: 'failed', error: { code: 'step_failed' } },
+    });
+    expect(fake.finishRun(run.id, 'succeeded')).toBeNull();
+    expect((await fake.getAutomationRun(KEY, run.id)).data.status).toBe('failed');
+    fake.setIdentity(OTHER, { account: { id: 'acc_other', name: 'Other' } });
+    await expect(fake.getAutomationRun(OTHER, run.id)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it("a message's moves are events; listEvents pages the account's after a cursor", async () => {
+    const fake = new FakeIntegrationTransport();
+    const { data: m } = await fake.sendMessage(KEY, SEND);
+    fake.moveMessage(m.id, 'delivered');
+    fake.moveMessage(m.id, 'sent'); // backwards: no move, no event
+    fake.moveMessage(m.id, 'read');
+    expect(fake.events().map((e) => e.type)).toEqual(['message.delivered', 'message.read']);
+    expect(fake.events()[0]).toMatchObject({ idempotency_key: 'run_1', data: { message_id: m.id, failure: null } });
+    const first = await fake.listEvents(KEY, { limit: 1 });
+    expect(first).toMatchObject({ has_more: true, next_cursor: 'evt_fake_1' });
+    const rest = await fake.listEvents(KEY, { after: first.next_cursor! });
+    expect(rest.data.map((e) => e.type)).toEqual(['message.read']);
+    fake.setIdentity(OTHER, { account: { id: 'acc_other', name: 'Other' } });
+    expect((await fake.listEvents(OTHER)).data).toEqual([]);
+    fake.reset();
+    expect(fake.events()).toEqual([]);
+  });
+
+  it('signedDelivery signs an event as MagickVoice does, and verifyWebhook reads it back as the same event', async () => {
+    const fake = new FakeIntegrationTransport();
+    const { data: m } = await fake.sendMessage(KEY, SEND);
+    fake.moveMessage(m.id, 'failed', { code: 'recipient_unavailable', message: 'x' });
+    const event = fake.events()[0]!;
+    const secret = 'whsec_fake_secret_0000000000000';
+    const d = signedDelivery(FakeIntegrationTransport.wireOf(event), secret);
+    expect(d.headers['x-magick-signature']).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
+    expect(d.headers['x-magick-timestamp']).toMatch(/^\d+$/);
+    expect(d.headers['x-magick-delivery-id']).toMatch(/^dlv_/);
+    expect(d.rawBody).not.toContain('"kind"');
+    expect(verifyWebhook(d.rawBody, d.headers, secret)).toEqual(event);
+  });
+});

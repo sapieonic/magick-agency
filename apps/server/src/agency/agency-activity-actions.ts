@@ -82,6 +82,9 @@ type CampaignScopedAuditAction = Exclude<
   | 'agency_integration.disconnected'
   | 'agency_integration.connect_refused'
   | 'agency_integration.key_replace_refused'
+  | 'agency_integration.signing_secret_set'
+  | 'agency_integration.signing_secret_replaced'
+  | 'agency_integration.signing_secret_removed'
   // A customer-history search or export reads one number across the tenant (CH10): no campaign.
   | 'agency_customer_history.searched'
   | 'agency_customer_history.exported'

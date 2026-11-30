@@ -15,6 +15,7 @@ import { AutomationRunsTable } from '../../components/agency/automations/Automat
 import { AUTOMATIONS_FLAG } from '../../utils/integrations/automationsFlag';
 import {
   AUTOMATION_RUNS_COPY,
+  AUTOMATION_RUN_FILTER_LABELS,
   AUTOMATION_RUN_STATUS_LABELS,
   AUTOMATION_RUN_STATUS_ORDER,
 } from '../../utils/integrations/automationRunsCopy';
@@ -126,7 +127,7 @@ function AutomationsSection({ campaignId, campaign }: { campaignId: string; camp
   }, [cursor, loadingMore, read, filters]);
 
   const ruleOptions = useMemo(() => ruleFilterOptions(campaign, rows), [campaign, rows]);
-  const statusOptions = AUTOMATION_RUN_STATUS_ORDER.map((value) => ({ value, label: AUTOMATION_RUN_STATUS_LABELS[value] }));
+  const statusOptions = AUTOMATION_RUN_STATUS_ORDER.map((value) => ({ value, label: AUTOMATION_RUN_FILTER_LABELS[value] ?? AUTOMATION_RUN_STATUS_LABELS[value] }));
   const filtered = filters.statuses.length > 0 || filters.ruleId !== '';
   const activeCount = (filters.statuses.length > 0 ? 1 : 0) + (filters.ruleId ? 1 : 0);
 

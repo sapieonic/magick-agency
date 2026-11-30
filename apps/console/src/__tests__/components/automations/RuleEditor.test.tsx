@@ -512,13 +512,13 @@ describe('the rule editor: a message follows its own button (MV90)', () => {
 });
 
 describe('the rule editor: a run_automation rule (MV75, MV86)', () => {
-  it('is shown read-only, says it is not available yet, and is kept unchanged through edits', async () => {
+  it('is shown read-only, says it is kept as it is, and is kept unchanged through edits', async () => {
     await renderPage(withRules([RUN_AUTOMATION, thankRule()]));
     const other = screen.getByTestId('other-rule-0');
     expect(other.textContent).toContain('Start the dues flow');
     expect(other.textContent).toContain('After ‘Will pay’: start the MagickVoice automation ‘auto_42’.');
-    expect(screen.getByTestId('other-rule-not-available-0').textContent).toBe(
-      'Starting a MagickVoice automation is not available yet, so nothing is sent for this rule. It is kept as it is.',
+    expect(screen.getByTestId('other-rule-note-0').textContent).toBe(
+      'Starts the MagickVoice automation when it fires. It is not changed here, and is kept as it is.',
     );
     expect(within(other).queryByRole('combobox')).toBeNull();
 

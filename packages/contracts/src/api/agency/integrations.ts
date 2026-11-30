@@ -17,6 +17,8 @@ export {
  *  - `POST   /integrations/magickvoice/verify`  → {@link AgencyIntegrationLinkResponse} (the check's result is on the link)
  *  - `POST   /integrations/magickvoice/rotate`  {@link AgencyIntegrationKeyRequest} → {@link AgencyIntegrationLinkResponse}
  *  - `DELETE /integrations/magickvoice`         → 204
+ *  - `PUT    /integrations/magickvoice/signing-secret` {@link AgencyIntegrationSigningSecretRequest} → {@link AgencyIntegrationLinkResponse} (MV108)
+ *  - `DELETE /integrations/magickvoice/signing-secret` → {@link AgencyIntegrationLinkResponse} (MV109; whatever the flag says)
  *
  * Every route needs `agency.integrations.manage` (account admin) and an account context
  * (`400 account_scope_required`), then the `agency_automations_enabled` flag
@@ -132,11 +134,16 @@ export const INTEGRATION_MESSAGE_FAILURE_CODES = [
 ] as const;
 export type IntegrationMessageFailureCode = (typeof INTEGRATION_MESSAGE_FAILURE_CODES)[number];
 
-/** The scopes a MagickVoice integration key can carry. */
+/**
+ * The scopes a MagickVoice integration key can carry. `automations.read` (listing a key's
+ * automations and reading a run, MV105) is assumed from MagickVoice's Phase-3 plan; a scope this
+ * list lacks is still shown, as MagickVoice spells it (MV17).
+ */
 export const MAGICKVOICE_SCOPES = [
   'messaging.send',
   'messaging.read',
   'automations.trigger',
+  'automations.read',
   'events.read',
 ] as const;
 export type MagickVoiceScope = (typeof MAGICKVOICE_SCOPES)[number];
@@ -159,6 +166,49 @@ export interface AgencyIntegrationCheckError {
   message: string;
   /** True when trying again later may work (MagickVoice unreachable, slow or busy). */
   retryable: boolean;
+}
+
+/**
+ * A MagickVoice signing secret as an admin pastes it (MV108): 24 to 256 printable ASCII characters
+ * with no spaces. MagickVoice's format is not stated, so the check is the loosest that still turns
+ * away a sentence or a half-copied value; the server takes the secret as sent.
+ */
+export const INTEGRATION_SIGNING_SECRET_PATTERN = /^[\x21-\x7e]{24,256}$/;
+/** What a secret that does not match {@link INTEGRATION_SIGNING_SECRET_PATTERN} is told, in the form and by the server. */
+export const INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE =
+  'This does not look like a signing secret. Copy the whole secret from MagickVoice, all of it: 24 to 256 characters with no spaces.';
+
+/**
+ * The link's webhook receiver, as an account admin sees it (MV106–MV110): where MagickVoice sends
+ * its signed events for this link, and the signing secret it signs them with (never the secret:
+ * its fingerprint only).
+ */
+export interface AgencyIntegrationWebhook {
+  /**
+   * The address to paste into MagickVoice (`<base>/api/v1/webhooks/<provider>/<link id>`); null
+   * when this server's public base URL for it is not set (`AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL`).
+   */
+  receiver_url: string | null;
+  /** The current secret, or null when none is saved (events are then refused). */
+  secret: AgencyIntegrationSigningSecret | null;
+  /**
+   * ISO-8601: until when the secret replaced last is still accepted (MV110), so MagickVoice can be
+   * moved to the new one in either order; null when there is none.
+   */
+  previous_secret_until: string | null;
+}
+
+/** A saved signing secret, as shown: never the secret. */
+export interface AgencyIntegrationSigningSecret {
+  /** The first 12 hex characters of the secret's SHA-256: tells two secrets apart, reveals nothing. */
+  fingerprint: string;
+  /** ISO-8601: when it was saved. */
+  set_at: string;
+}
+
+/** Save or replace the signing secret (MV108). The secret is sealed at once and never sent back. */
+export interface AgencyIntegrationSigningSecretRequest {
+  signing_secret: string;
 }
 
 /** The account's live link, as an account admin sees it. */
@@ -188,6 +238,8 @@ export interface AgencyIntegrationLink {
   /** ISO-8601: when the link was made. */
   connected_at: string;
   updated_at: string;
+  /** The webhook receiver and its signing secret (MV106–MV110). */
+  webhook: AgencyIntegrationWebhook;
 }
 
 export interface AgencyIntegrationLinkResponse {

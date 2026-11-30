@@ -179,8 +179,8 @@ export function OtherAutomationRules({ rules, dispositions, onRulesChange, live,
             <li key={`${rule.id}-${index}`} className={styles.other} data-testid={`other-rule-${index}`}>
               <span className={styles.otherName}>{rule.name?.trim() || rule.id}{rule.enabled ? '' : ' (switched off)'}</span>
               <span className={styles.note}>{words.what}</span>
-              {words.notAvailable ? (
-                <span className={styles.note} data-testid={`other-rule-not-available-${index}`}>{words.notAvailable}</span>
+              {words.note ? (
+                <span className={styles.note} data-testid={`other-rule-note-${index}`}>{words.note}</span>
               ) : null}
               <div id={errorId}>
                 {said.map(([path, message]) => (

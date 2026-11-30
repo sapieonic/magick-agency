@@ -83,7 +83,7 @@ describe('an account template’s Automations section', () => {
     await renderSection();
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Voicemail' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Callback' })).toBeTruthy();
-    expect(screen.getByTestId('other-rule-0').textContent).toContain('not available yet');
+    expect(screen.getByTestId('other-rule-0').textContent).toContain('is kept as it is');
     fireEvent.click(screen.getByRole('button', { name: 'Then send WhatsApp after Callback' }));
     await act(async () => {});
     expect(latest.config.automationRules).toHaveLength(2);

@@ -142,6 +142,8 @@ describe('the reasons the server writes', () => {
     'action-run-status.ts',
     'action-run-status-check.ts',
     'outcome-hook.ts',
+    // Phase 3: the webhook receiver's writes (MV112, MV116).
+    'integration-event-receiver.ts',
     '../../db/repositories/agency/action-run-cancel-sql.ts',
   ];
   const source = (file: string) =>
@@ -158,7 +160,7 @@ describe('the reasons the server writes', () => {
       for (const m of text.matchAll(/reason:\s*\w+\s*\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
     }
     // Not vacuous: the worker's own reasons were read.
-    expect([...found]).toEqual(expect.arrayContaining(['automations_not_available', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));
+    expect([...found]).toEqual(expect.arrayContaining(['automation_failed', 'automation_cancelled', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));
     const known = new Set<string>(AGENCY_ACTION_RUN_REASONS);
     expect([...found].filter((r) => !known.has(r))).toEqual([]);
   });

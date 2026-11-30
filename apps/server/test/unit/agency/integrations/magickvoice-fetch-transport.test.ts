@@ -401,6 +401,18 @@ function capture(status: number, body: unknown, headers: Record<string, string> 
   };
 }
 
+/** Phase 3's shapes (MV105), as the plan specifies them. */
+const AUTOMATION = { id: 'auto_1', name: 'Follow up payers', status: 'active', event_names: ['call.dispositioned'], sample_payload: { a: 1 }, updated_at: '2026-11-30T10:00:00.000Z' };
+const AUTOMATION_RUN = { id: 'mvrun_1', automation_id: 'auto_1', status: 'queued', error: null, created_at: '2026-11-30T10:00:00.000Z', finished_at: null };
+const RUN = {
+  idempotencyKey: 'run_8f2c', automationId: 'auto_1', eventName: 'call.dispositioned',
+  variables: { name: 'Ravi' }, data: { campaign_id: 'c1', trigger: 'call.dispositioned' },
+};
+const WIRE_EVENT = {
+  id: 'evt_1', type: 'message.delivered', version: 1, occurred_at: '2026-11-30T10:00:00.000Z', account_id: 'acc_1',
+  idempotency_key: 'run_8f2c', data: { message_id: 'msg_1', to: '+919800000001' },
+};
+
 /** Each operation of the port, called, with the body its 2xx answers. */
 const OPERATIONS = [
   ['listConnections', () => transport().listConnections(KEY), { data: [CONNECTION], next_cursor: null }],
@@ -409,7 +421,61 @@ const OPERATIONS = [
   ['getTemplate', () => transport().getTemplate(KEY, 'tpl_1'), TEMPLATE],
   ['sendMessage', () => transport().sendMessage(KEY, SEND), MESSAGE],
   ['retrieveMessage', () => transport().retrieveMessage(KEY, 'msg_1'), MESSAGE],
+  ['listAutomations', () => transport().listAutomations(KEY), { data: [AUTOMATION], has_more: false }],
+  ['getAutomation', () => transport().getAutomation(KEY, 'auto_1'), AUTOMATION],
+  ['runAutomation', () => transport().runAutomation(KEY, RUN), AUTOMATION_RUN],
+  ['getAutomationRun', () => transport().getAutomationRun(KEY, 'mvrun_1'), AUTOMATION_RUN],
+  ['listEvents', () => transport().listEvents(KEY), { data: [WIRE_EVENT], next_cursor: 'evt_1', has_more: false }],
 ] as const;
+
+describe('the MagickVoice fetch adapter: automations and events (SDK 0.3, MV105)', () => {
+  it('listAutomations: GET /automations, a page with has_more; getAutomation: GET /automations/{id}, one segment', async () => {
+    const c = capture(200, { data: [{ ...AUTOMATION, extra: 1 }], has_more: true });
+    handler = c.handler;
+    expect(await transport().listAutomations(KEY, { limit: 20, cursor: 'c1' })).toEqual({ data: [AUTOMATION], next_cursor: null, has_more: true, requestId: 'req_hdr' });
+    expect(c.got[0]).toMatchObject({ method: 'GET', url: '/integrations/v1/automations?cursor=c1&limit=20' });
+    handler = capture(200, AUTOMATION).handler;
+    expect((await transport().getAutomation(KEY, 'auto/1')).data).toEqual(AUTOMATION);
+    expect(seen.at(-1)!.url).toBe('/integrations/v1/automations/auto%2F1');
+  });
+
+  it("runAutomation: POST /automations/{id}/runs with the run's Idempotency-Key and { event_name, variables, data }; 202 is the run", async () => {
+    const c = capture(202, AUTOMATION_RUN);
+    handler = c.handler;
+    expect(await transport().runAutomation(KEY, RUN)).toEqual({ data: AUTOMATION_RUN, requestId: 'req_hdr', replayed: false });
+    const g = c.got[0]!;
+    expect(g).toMatchObject({ method: 'POST', url: '/integrations/v1/automations/auto_1/runs' });
+    expect(g.headers['idempotency-key']).toBe('run_8f2c');
+    expect(g.headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(JSON.parse(g.body)).toEqual({ event_name: 'call.dispositioned', variables: { name: 'Ravi' }, data: { campaign_id: 'c1', trigger: 'call.dispositioned' } });
+    handler = capture(202, AUTOMATION_RUN, { 'idempotent-replayed': 'true' }).handler;
+    expect((await transport().runAutomation(KEY, RUN)).replayed).toBe(true);
+  });
+
+  it('runAutomation answered 2xx whose body cannot be read is unexpected_response, retryable, as a send (MV96)', async () => {
+    handler = reply(202, 'not json');
+    expect(await failure(transport().runAutomation(KEY, RUN))).toMatchObject({ code: 'unexpected_response', status: 202, retryable: true });
+  });
+
+  it('getAutomationRun: GET /automation-runs/{id}', async () => {
+    const c = capture(200, { ...AUTOMATION_RUN, status: 'succeeded', finished_at: '2026-11-30T10:01:00.000Z' });
+    handler = c.handler;
+    expect((await transport().getAutomationRun(KEY, 'mvrun_1')).data.status).toBe('succeeded');
+    expect(c.got[0]!.url).toBe('/integrations/v1/automation-runs/mvrun_1');
+  });
+
+  it('listEvents: GET /events?after=&limit=, each entry read as an event (the number dropped); an entry that is not one fails the page', async () => {
+    const c = capture(200, { data: [WIRE_EVENT, { ...WIRE_EVENT, id: 'evt_2', type: 'brand.new' }], next_cursor: 'evt_2', has_more: true });
+    handler = c.handler;
+    const page = await transport().listEvents(KEY, { after: 'evt_0', limit: 50 });
+    expect(c.got[0]!.url).toBe('/integrations/v1/events?after=evt_0&limit=50');
+    expect(page).toMatchObject({ next_cursor: 'evt_2', has_more: true, requestId: 'req_hdr' });
+    expect(page.data.map((e) => [e.kind, e.id])).toEqual([['message', 'evt_1'], ['other', 'evt_2']]);
+    expect(JSON.stringify(page)).not.toContain('+9198');
+    handler = reply(200, { data: [{ ...WIRE_EVENT, data: {} }], next_cursor: null, has_more: false });
+    expect(await failure(transport().listEvents(KEY))).toMatchObject({ code: 'unexpected_response', retryable: false });
+  });
+});
 
 describe('the MagickVoice fetch adapter: connections and templates', () => {
   it('listConnections: GET /connections with its filters, the key as a bearer token, a page and its request id', async () => {
@@ -522,7 +588,7 @@ describe('the MagickVoice fetch adapter: every operation as the SDK raises it (M
     expect(await failure(call())).toMatchObject({ code: 'unexpected_response', status: 503, retryable: true });
   });
 
-  it.each(OPERATIONS.filter(([name]) => name !== 'sendMessage'))('%s: a 2xx that is not the operation\'s body is unexpected_response, not retryable', async (_name, call) => {
+  it.each(OPERATIONS.filter(([name]) => name !== 'sendMessage' && name !== 'runAutomation'))('%s: a 2xx that is not the operation\'s body is unexpected_response, not retryable', async (_name, call) => {
     handler = reply(200, { data: 'nope' });
     expect(await failure(call())).toMatchObject({ code: 'unexpected_response', retryable: false });
   });

@@ -295,6 +295,7 @@ export const SETTINGS_SEARCH: Record<string, SettingsSearchTerms> = {
     keywords: ['integrations', 'integration', 'magickvoice', 'connect', 'api key', 'whatsapp', 'automations'],
     settings: [
       { label: 'MagickVoice integration key', keywords: ['key', 'api key', 'replace key', 'rotate', 'disconnect'] },
+      { label: 'MagickVoice signing secret', keywords: ['webhook', 'signing secret', 'delivery updates', 'receiver address'] },
     ],
   },
   'campaign-templates': {

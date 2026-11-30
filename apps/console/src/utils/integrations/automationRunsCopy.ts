@@ -41,6 +41,31 @@ export const AUTOMATION_RUN_STATUS_LABELS: Readonly<Record<AgencyActionRunStatus
   cancelled: 'Cancelled',
 };
 
+/**
+ * A `run_automation` run's two statuses in its own words (MV115): MagickVoice took the start
+ * (`sent`, "Started") and the automation finished well (`delivered`, "Completed"). The run log's
+ * status list is the same for both kinds of rule; only the words differ.
+ */
+export const AUTOMATION_RUN_AUTOMATION_STATUS_LABELS: Readonly<Partial<Record<AgencyActionRunStatus, string>>> = {
+  sent: 'Started',
+  delivered: 'Completed',
+};
+
+/** The Status filter's words where one status reads two ways (a message's, an automation's). */
+export const AUTOMATION_RUN_FILTER_LABELS: Readonly<Partial<Record<AgencyActionRunStatus, string>>> = {
+  sent: 'Sent or started',
+  delivered: 'Delivered or completed',
+};
+
+/** A run's status in words, by the kind of rule it is (MV62, MV115). */
+export function automationRunStatusLabel(status: AgencyActionRunStatus, actionKind?: AgencyAutomationRunRow['action_kind']): string {
+  if (actionKind === 'run_automation') {
+    const own = AUTOMATION_RUN_AUTOMATION_STATUS_LABELS[status];
+    if (own) return own;
+  }
+  return AUTOMATION_RUN_STATUS_LABELS[status] ?? status;
+}
+
 /** The chips' order in the Status filter: as a run moves, then the ways it can stop. */
 export const AUTOMATION_RUN_STATUS_ORDER: readonly AgencyActionRunStatus[] = [
   'pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled',
@@ -125,7 +150,10 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   timeout: 'MagickVoice took too long to answer.',
   unexpected_response: 'MagickVoice sent an answer we could not read.',
   // Phase 2's send and its delivery checks (MV68–MV76).
-  automations_not_available: 'Starting a MagickVoice automation is not available yet, so nothing was sent.',
+  automations_not_available: 'Starting a MagickVoice automation was not available yet when this rule fired, so nothing was sent.',
+  // Phase 3: MagickVoice's word on an automation it started (MV116).
+  automation_failed: 'The MagickVoice automation failed.',
+  automation_cancelled: 'The MagickVoice automation was cancelled on MagickVoice.',
   delivery_status_unchecked: 'Sent. Delivery was not checked after 48 hours.',
   key_rotated_after_unclear_send: 'The MagickVoice key was replaced while this message’s send was unclear, so it was not sent again to avoid a duplicate.',
   // MagickVoice refused the message (its 422 reasons).
