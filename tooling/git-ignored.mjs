@@ -14,6 +14,11 @@
  *
  * No git (a source tarball, a container without it), or not a work tree: nothing is ignored, and
  * the walker scans what it always did.
+ *
+ * What git ignores is not what a build sends: a local `docker build` takes the build context by
+ * `.dockerignore`, not `.gitignore`, so a git-ignored file in the checkout (a local scratch file, a
+ * report) can reach a locally built image though the guards skipped it. CI builds from a clean
+ * checkout, where there are none, so a released image holds only what the guards scanned.
  */
 import { execFileSync } from 'node:child_process';
 import { relative, sep } from 'node:path';

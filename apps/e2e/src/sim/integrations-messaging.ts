@@ -397,6 +397,11 @@ export class SimMessaging {
     );
   }
 
+  /**
+   * `GET /messages/{id}` as the API answers it (the port's `getMessage`). Named `retrieveMessage` on
+   * purpose: the simulator's own `getMessage` above is the specs' raw read of its store, a different
+   * thing, and the simulator's names are not the port's.
+   */
   retrieveMessage(id: string): SimOutcome<SimMessage> {
     const m = this.messages.find((x) => x.id === id);
     return m ? { ok: true, value: structuredClone(m) } : refusal(404, 'not_found', 'No such message.');
