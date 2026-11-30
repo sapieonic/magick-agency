@@ -109,6 +109,8 @@ async function contentRefused(
   reply: FastifyReply,
   accountId: string | null,
   content: { based_on_template_id: string | null; sections: Record<string, Record<string, unknown>> },
+  /** A replace: the sections it replaces, whose automation rules keep their stored value names (MV142). */
+  kept?: AgencyCampaignTemplateSections,
 ): Promise<AgencyCampaignTemplateSections | null> {
   const shape = sectionsShapeIssues(content.sections);
   if (Object.keys(shape).length > 0) {
@@ -153,7 +155,7 @@ async function contentRefused(
     }
   }
 
-  const issues = sectionConfigIssues(sections)
+  const issues = sectionConfigIssues(sections, kept)
     ?? (accountId === null ? null : await sectionAccountIssues({ tenantId: request.tenantId!, accountId }, sections));
   if (issues) {
     sendTemplateRefusal(reply, 'campaign_template_section_invalid', { details: issues.details, extra: { sections: issues.sections } });
@@ -252,7 +254,7 @@ export async function registerCampaignTemplateWriteRoutes(app: FastifyInstance):
       based_on_template_id: body.based_on_template_id?.toLowerCase() ?? null,
       sections: body.sections as AgencyCampaignTemplateSections,
     };
-    const sections = await contentRefused(request, reply, row.account_id, content);
+    const sections = await contentRefused(request, reply, row.account_id, content, row.sections);
     if (!sections) return reply;
 
     const replaced = await repo.replace(scopeOf(row), row.id, { ...content, sections, expected_version: body.expected_version }, {

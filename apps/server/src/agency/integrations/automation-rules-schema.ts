@@ -190,12 +190,8 @@ const ruleSchema = z.object({
   }
   for (const [name, source] of Object.entries(rule.action.variables)) {
     const path = ['action', 'variables', name];
-    // MV142: an automation's value names are plain (`[A-Za-z0-9_]`, at most 64): MV67's dotted
-    // forms are a template's parameter keys, which an automation does not have. A name the shared
-    // check already refused is not refused twice.
-    if (rule.action.kind === 'run_automation' && VARIABLE_NAME_RE.test(name) && !AGENCY_AUTOMATION_VALUE_NAME_RE.test(name)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: AGENCY_AUTOMATION_VALUE_NAME_MESSAGE });
-    }
+    // MV142's plain names for an automation are judged against the stored rules, not here
+    // (`automationValueNameIssues`): a name phase 2 stored is kept as it is.
     if (!callTrigger && source.source === 'contact_field') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: 'a campaign trigger has no customer: use campaign_name, transition or a literal' });
     } else if (source.source === 'fact' && callTrigger && source.fact === 'transition') {
@@ -227,6 +223,35 @@ function fieldOf(path: ReadonlyArray<string | number>): string {
   let out = 'automation_rules';
   for (const part of path) out += typeof part === 'number' ? `[${part}]` : `.${part}`;
   return out;
+}
+
+/**
+ * MV142 (amended): a `run_automation` rule's value names are plain (`[A-Za-z0-9_]`, at most 64):
+ * MV67's dotted forms are a template's parameter keys, which an automation does not have. Phase 2's
+ * shape took a dotted name on any action (`VARIABLE_NAME_RE`), so a stored rule may hold one: a name
+ * `kept` already holds on the same rule (by id, a `run_automation` rule) is kept as it is; only a new
+ * name, or one on a rule that did not have it, is refused. `rules` has passed the shape check.
+ */
+export function automationValueNameIssues(rules: unknown, kept: unknown): AutomationRuleIssue[] {
+  if (!Array.isArray(rules)) return [];
+  const keptNames = new Map<string, ReadonlySet<string>>();
+  for (const k of Array.isArray(kept) ? kept : []) {
+    const rule = k as { id?: unknown; action?: { kind?: unknown; variables?: unknown } } | null;
+    if (rule && typeof rule.id === 'string' && rule.action?.kind === 'run_automation'
+      && rule.action.variables !== null && typeof rule.action.variables === 'object') {
+      keptNames.set(rule.id, new Set(Object.keys(rule.action.variables)));
+    }
+  }
+  const issues: AutomationRuleIssue[] = [];
+  rules.forEach((r, i) => {
+    const rule = r as { id: string; action: { kind: string; variables: Record<string, unknown> } };
+    if (rule.action.kind !== 'run_automation') return;
+    for (const name of Object.keys(rule.action.variables)) {
+      if (AGENCY_AUTOMATION_VALUE_NAME_RE.test(name) || keptNames.get(rule.id)?.has(name)) continue;
+      issues.push({ field: fieldOf([i, 'action', 'variables', name]), message: AGENCY_AUTOMATION_VALUE_NAME_MESSAGE });
+    }
+  });
+  return issues;
 }
 
 /** The shape issues of `value` as `automation_rules`, keyed by field path; empty when well-formed. */

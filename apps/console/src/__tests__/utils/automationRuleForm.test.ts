@@ -140,9 +140,9 @@ describe('a new automation rule, and an automation picked (MV140, MV142)', () =>
 });
 
 describe('what holds an automation rule’s save (MV142, MV145)', () => {
-  it('no automation, a bad name, an empty text, a call fact on a campaign change, a column on one, pause_reason off a pause', () => {
+  it('no automation, an empty text, a call fact on a campaign change, a column on one, pause_reason off a pause', () => {
     const rules: AgencyAutomationRule[] = [
-      { ...RUN, action: { kind: 'run_automation', automation_id: '', variables: { 'bad-name': { source: 'literal', value: 'x' }, empty: { source: 'literal', value: ' ' }, notes: { source: 'fact', fact: 'notes' } } } },
+      { ...RUN, action: { kind: 'run_automation', automation_id: '', variables: { empty: { source: 'literal', value: ' ' }, notes: { source: 'fact', fact: 'notes' } } } },
       {
         ...ON_PAUSE,
         action: {
@@ -160,12 +160,20 @@ describe('what holds an automation rule’s save (MV142, MV145)', () => {
     ];
     expect(automationRuleFindings(rules, BUTTONS)).toEqual({
       'automation_rules[0].action.automation_id': 'Pick the MagickVoice automation to start.',
-      'automation_rules[0].action.variables.bad-name': 'Use only letters, numbers and _ in the name, up to 64 characters.',
       'automation_rules[0].action.variables.empty': 'Pick what goes here, or type the text to send.',
       'automation_rules[1].action.variables.agent': 'This is not known for this change of the campaign. Pick something else.',
       'automation_rules[1].action.variables.who': 'A campaign’s own change has no customer, so a column of the customer’s row cannot be used. Pick something else.',
       'automation_rules[2].action.variables.why': 'This is not known for this change of the campaign. Pick something else.',
     });
+  });
+
+  it('a value name a rule already holds never holds the save: a stored phase-2 name (`header.name`) is kept (MV142 amended)', () => {
+    const rules: AgencyAutomationRule[] = [
+      { ...RUN, action: { kind: 'run_automation', automation_id: 'auto_1', variables: { 'header.name': { source: 'literal', value: 'x' }, amount: { source: 'literal', value: '5' } } } },
+    ];
+    expect(automationRuleFindings(rules, BUTTONS)).toEqual({});
+    // A new name is judged when it is added.
+    expect(automationVariableNameProblem('header.other', rules[0]!.action.variables)).toMatch(/letters, numbers and _/);
   });
 
   it('more than 20 values is said on the map', () => {

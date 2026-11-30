@@ -162,21 +162,33 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
     expect(issues([wa({ ['x'.repeat(64)]: lit })])).toEqual([]);
   });
 
-  it('an automation\'s value names are plain: no template key\'s dots, said once in the console\'s words (MV142)', () => {
-    const run = (variables: Record<string, unknown>) => rule({ action: { kind: 'run_automation', automation_id: 'a', variables } });
+  it('an automation\'s value names are plain where the stored rules are known: a new dotted name refused, a stored one kept (MV142 amended)', () => {
+    const run = (variables: Record<string, unknown>, id = 'r1') => campaignRule({ id, action: { kind: 'run_automation', automation_id: 'a', variables } });
     const lit = { source: 'literal', value: 'x' };
-    expect(issues([run({ customer_name: lit, A_1: lit, ['x'.repeat(64)]: lit })])).toEqual([]);
+    const NAME = 'Use only letters, numbers and _ in the name, up to 64 characters.';
+    const stored = (rules: unknown[], base: Record<string, unknown> = CAMPAIGN_CONFIG_COLUMN_DEFAULTS) =>
+      validateStored({ automation_rules: rules }, base);
+    // The shape alone takes a dotted name on any action: phase 2 stored such names (VARIABLE_NAME_RE).
+    expect(issues([run({ 'header.name': lit })])).toEqual([]);
+    // A create: nothing stored, so every dotted name is new and refused, in the console's words.
+    expect(stored([run({ customer_name: lit, A_1: lit, ['x'.repeat(64)]: lit })])).toEqual([]);
     for (const dotted of ['header.name', 'button.0.code', 'a.b']) {
-      expect(issues([run({ [dotted]: lit })]), dotted).toEqual([{
-        field: `automation_rules[0].action.variables.${dotted}`,
-        message: 'Use only letters, numbers and _ in the name, up to 64 characters.',
-      }]);
+      expect(stored([run({ [dotted]: lit })]), dotted).toEqual([{ field: `automation_rules[0].action.variables.${dotted}`, message: NAME }]);
     }
-    // A name the shared rule refuses is refused once, by it.
+    // A PATCH that keeps the stored rule's dotted name: kept as it is, untouched or with its source changed.
+    const before = [run({ 'header.name': lit })];
+    expect(stored([run({ 'header.name': { source: 'literal', value: 'changed' } })], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, automation_rules: before })).toEqual([]);
+    // A new dotted name on that rule, or the stored name moved to another rule: refused.
+    expect(stored([run({ 'header.name': lit, 'header.other': lit })], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, automation_rules: before }))
+      .toEqual([{ field: 'automation_rules[0].action.variables.header.other', message: NAME }]);
+    expect(stored([run({ 'header.name': lit }, 'r2')], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, automation_rules: before }))
+      .toEqual([{ field: 'automation_rules[0].action.variables.header.name', message: NAME }]);
+    // A template's replace keeps its current version's names (`kept_automation_rules`).
+    expect(stored([run({ 'header.name': lit })], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: before })).toEqual([]);
+    // The public layer holds no stored rules: it leaves the names to the internal handler.
+    expect(validatePublic({ automation_rules: [run({ 'header.name': lit })] })).toEqual([]);
+    // A name the shared rule refuses is refused by the shape, on any action.
     expect(fields([run({ 'first name': lit })])).toEqual(['automation_rules[0].action.variables.first name']);
-    // On a campaign trigger too.
-    expect(fields([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { 'header.name': lit } } })]))
-      .toEqual(['automation_rules[0].action.variables.header.name']);
   });
 
   it('the outcome\'s own facts on a call.dispositioned rule only: an unanswered call has no notes, call-back or promise (MV65)', () => {

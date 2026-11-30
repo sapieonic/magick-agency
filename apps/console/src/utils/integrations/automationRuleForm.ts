@@ -564,12 +564,11 @@ function automationFindings(
   if (action.automation_id.trim() === '') errors[`${at}.action.automation_id`] = RULE_COPY.pickAutomation;
   const entries = Object.entries(action.variables);
   if (entries.length > AGENCY_AUTOMATION_LIMITS.variables_per_action) errors[`${at}.action.variables`] = RULE_COPY.tooManyValues;
+  // A value's name is judged when it is added (`automationVariableNameProblem`, MV142); a name a
+  // rule already holds is kept as it is, so a stored phase-2 name (`header.x`) never holds a save
+  // (MV142 amended: the server keeps it too).
   for (const [key, source] of entries) {
     const field = `${at}.action.variables.${key}`;
-    if (!AGENCY_AUTOMATION_VALUE_NAME_RE.test(key)) {
-      errors[field] = RULE_COPY.nameShape;
-      continue;
-    }
     const problem = sourceProblem(source, rule.trigger.kind);
     if (problem) errors[field] = problem;
   }
