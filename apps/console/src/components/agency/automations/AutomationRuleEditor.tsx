@@ -89,6 +89,8 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   }, [autoFocus]);
   const [literalRows, setLiteralRows] = useState<ReadonlySet<string>>(new Set());
   const [newName, setNewName] = useState('');
+  /** After a value's Remove: the next row's source, else the new name's field, takes focus. */
+  const [focusAfterRemove, setFocusAfterRemove] = useState<{ next: string | null } | null>(null);
   const [nameTried, setNameTried] = useState(false);
 
   const action = automationAction(rule);
@@ -120,6 +122,17 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   const notFound = action.automation_id !== '' && !current && read?.status === 'ready' && (!read.truncated || lookup.missing);
   const listens = current?.event_names ?? null;
   const notListening = current !== undefined && listens !== null && listens.length > 0 && !listens.includes(trigger);
+  const missingId = `${automationId}-missing`;
+  const eventsId = `${automationId}-events`;
+  const lookupId = `${automationId}-lookup`;
+  const lookupNote = lookup.message && !lookup.missing ? lookup.message : null;
+  const pickerDescribedBy = [
+    errors.describedBy(keys.automation),
+    current && !current.selectable ? whyId : null,
+    notFound ? missingId : null,
+    notListening ? eventsId : null,
+    lookupNote ? lookupId : null,
+  ].filter(Boolean).join(' ') || undefined;
   const automationField = (
     <div className={styles.field}>
       <label htmlFor={automationId}>MagickVoice automation to start</label>
@@ -133,7 +146,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
           else if (e.target.value === '') set(withAutomationAction(rule, { automation_id: '' }));
         }}
         aria-invalid={invalid(keys.automation)}
-        aria-describedby={[errors.describedBy(keys.automation), current && !current.selectable ? whyId : null].filter(Boolean).join(' ') || undefined}
+        aria-describedby={pickerDescribedBy}
         data-testid={`rule-automation-${index}`}
       >
         <option value="">Choose an automation</option>
@@ -167,14 +180,14 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
         </p>
       ) : null}
       {notFound ? (
-        <p className={styles.warn} data-testid={`rule-automation-missing-${index}`}>
+        <p className={styles.warn} id={missingId} data-testid={`rule-automation-missing-${index}`}>
           <AlertTriangle size={14} aria-hidden="true" />
           MagickVoice no longer lists this automation, so nothing would be started. Pick another.
         </p>
       ) : null}
-      {lookup.message && !lookup.missing ? <p className={styles.note}>{lookup.message}</p> : null}
+      {lookupNote ? <p className={styles.note} id={lookupId} data-testid={`rule-automation-lookup-${index}`}>{lookupNote}</p> : null}
       {notListening ? (
-        <p className={styles.warn} data-testid={`rule-automation-events-${index}`}>
+        <p className={styles.warn} id={eventsId} data-testid={`rule-automation-events-${index}`}>
           <AlertTriangle size={14} aria-hidden="true" />
           {`This automation says it listens for ${listens.map((n) => `‘${n}’`).join(', ')}. This rule sends ‘${trigger}’, so MagickVoice may not start it.`}
         </p>
@@ -193,6 +206,12 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   const nameError = nameTried && nameProblem ? nameProblem : null;
   const suggestions = (current?.variable_keys ?? []).filter((k) => !Object.hasOwn(action.variables, k));
   const full = variableKeys.length >= AGENCY_AUTOMATION_LIMITS.variables_per_action;
+  useEffect(() => {
+    if (focusAfterRemove === null) return;
+    setFocusAfterRemove(null);
+    const target = focusAfterRemove.next !== null ? `${idBase}-var-${focusAfterRemove.next}` : nameId;
+    document.getElementById(target)?.focus();
+  }, [focusAfterRemove, idBase, nameId]);
   const addName = () => {
     const name = newName.trim();
     setNameTried(true);
@@ -284,7 +303,11 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
                   type="button"
                   className="btn-secondary"
                   aria-label={`Remove the value ${key}`}
-                  onClick={() => set(withAutomationAction(rule, { variables: withoutVariable(action.variables, key) }))}
+                  onClick={() => {
+                    const at = variableKeys.indexOf(key);
+                    setFocusAfterRemove({ next: variableKeys[at + 1] ?? null });
+                    set(withAutomationAction(rule, { variables: withoutVariable(action.variables, key) }));
+                  }}
                   data-testid={`rule-var-remove-${index}-${key}`}
                 >
                   <Trash2 size={14} aria-hidden="true" /> Remove

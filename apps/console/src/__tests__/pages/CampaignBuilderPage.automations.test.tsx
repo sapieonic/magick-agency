@@ -216,7 +216,7 @@ describe('New campaign’s rule editor', () => {
     fireEvent.click(screen.getByText('Advanced settings (most campaigns don’t need these)'));
     const block = screen.getByTestId('campaign-automations');
     expect(block.textContent).not.toContain('Then send WhatsApp');
-    fireEvent.click(screen.getByRole('button', { name: 'Then run a MagickVoice automation when the campaign is completed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Then run automation when the campaign is completed' }));
     await act(async () => {});
     expect((saveDraftButton() as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('MagickVoice automation to start'), { target: { value: 'auto_1' } });

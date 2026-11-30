@@ -63,11 +63,13 @@ export function OutcomeWhatsAppRules({
   const ctx = useAutomationEditorContext();
   const [added, setAdded] = useState<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
-  const [focusAdd, setFocusAdd] = useState(false);
+  const addAutomationRef = useRef<HTMLButtonElement>(null);
+  /** After a Remove, focus goes back to the button that adds that kind (MV146). */
+  const [focusAdd, setFocusAdd] = useState<'whatsapp' | 'automation' | null>(null);
   useEffect(() => {
-    if (!focusAdd) return;
-    setFocusAdd(false);
-    addRef.current?.focus();
+    if (focusAdd === null) return;
+    setFocusAdd(null);
+    (focusAdd === 'automation' ? addAutomationRef : addRef).current?.focus();
   }, [focusAdd]);
 
   if (!ctx || !automationRulesListed(ctx)) return null;
@@ -100,7 +102,7 @@ export function OutcomeWhatsAppRules({
           onChange: (next: AgencyAutomationRule) => replace(index, next),
           onRemove: () => {
             onRulesChange(rules.filter((_, i) => i !== index));
-            setFocusAdd(true);
+            setFocusAdd(rule.action.kind === 'run_automation' ? 'automation' : 'whatsapp');
           },
           live,
           server,
@@ -133,10 +135,11 @@ export function OutcomeWhatsAppRules({
         ) : null}
         <button
           type="button"
-          ref={target.kind === 'campaign' ? addRef : undefined}
+          ref={addAutomationRef}
           className={styles.addBtn}
           disabled={full}
-          aria-label={`Then run a MagickVoice automation ${phrase}`}
+          // The visible words lead the name (WCAG 2.5.3).
+          aria-label={`Then run automation ${phrase}`}
           aria-describedby={full ? `${testId ?? 'rules'}-full` : undefined}
           onClick={() => {
             const rule = newAutomationRule(target, what);

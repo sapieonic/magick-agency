@@ -385,7 +385,7 @@ describe('campaign settings — the rule editor', () => {
     renderPage();
     await openPurpose();
     fireEvent.click(purpose().getByTestId('button-edit-1'));
-    fireEvent.click(purpose().getByRole('button', { name: 'Then run a MagickVoice automation after Callback' }));
+    fireEvent.click(purpose().getByRole('button', { name: 'Then run automation after Callback' }));
     await act(async () => {});
     const picker = purpose().getByLabelText('MagickVoice automation to start') as HTMLSelectElement;
     expect(Array.from(picker.options).map((o) => [o.textContent, o.disabled])).toEqual([
@@ -420,7 +420,7 @@ describe('campaign settings — the rule editor', () => {
     await act(async () => {});
     const block = within(tabPanel('agents')).getByTestId('campaign-automations');
     expect(within(block).queryByRole('button', { name: /Then send WhatsApp/ })).toBeNull();
-    fireEvent.click(within(block).getByRole('button', { name: 'Then run a MagickVoice automation when the campaign is paused' }));
+    fireEvent.click(within(block).getByRole('button', { name: 'Then run automation when the campaign is paused' }));
     await act(async () => {});
     fireEvent.change(within(block).getByLabelText('MagickVoice automation to start'), { target: { value: 'auto_1' } });
     const source = within(block).getByLabelText('customer_name') as HTMLSelectElement;

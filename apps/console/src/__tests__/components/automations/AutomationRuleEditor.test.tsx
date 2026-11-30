@@ -91,7 +91,7 @@ async function renderPage(initial = withRules(), fieldErrors?: Record<string, st
 
 const rowEdit = (index: number) => fireEvent.click(screen.getByTestId(`button-edit-${index}`));
 const addAutomation = (what = 'Will pay') =>
-  fireEvent.click(screen.getByRole('button', { name: `Then run a MagickVoice automation after ${what}` }));
+  fireEvent.click(screen.getByRole('button', { name: `Then run automation after ${what}` }));
 const picker = () => screen.getByLabelText('MagickVoice automation to start') as HTMLSelectElement;
 const describedText = (el: HTMLElement) =>
   (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' | ');
@@ -122,7 +122,7 @@ describe('"Then run automation": who sees it (MV93, MV94)', () => {
     mocks.flags = new Set();
     await renderPage();
     rowEdit(0);
-    expect(screen.queryByRole('button', { name: /Then run a MagickVoice automation/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Then run automation/ })).toBeNull();
     expect(mocks.getIntegrationLink).not.toHaveBeenCalled();
     expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
   });
@@ -133,7 +133,7 @@ describe('"Then run automation": who sees it (MV93, MV94)', () => {
     rowEdit(0);
     await act(async () => {});
     expect(screen.getAllByTestId('automation-gate-not-linked')[0]!.textContent).toContain('start an automation');
-    expect(screen.queryByRole('button', { name: /Then run a MagickVoice automation/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Then run automation/ })).toBeNull();
     expect(screen.getByTestId('button-whatsapp-0').textContent).toContain('Then starts the MagickVoice automation ‘auto_1’. It is kept as it is.');
     expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
   });
@@ -223,6 +223,34 @@ describe('the picker (MV140, MV141)', () => {
     expect(mocks.getIntegrationAutomation).toHaveBeenCalledWith('auto_far', 't-1', 'a-1');
     expect(picker().selectedOptions[0]!.textContent).toBe('Far flow');
     expect(screen.getByTestId('rule-automation-why-0').textContent).toContain('still a draft');
+  });
+
+  it('ties each of the picker\u2019s notes to it: no longer listed, listens for other events, a read alone refused', async () => {
+    await renderPage(withRules([stored({ action: { kind: 'run_automation', automation_id: 'auto_gone', variables: {} } })]));
+    rowEdit(0);
+    await act(async () => {});
+    expect(picker().getAttribute('aria-describedby')!.split(' ')).toContain(screen.getByTestId('rule-automation-missing-0').id);
+    cleanup();
+
+    mocks.getIntegrationAutomations.mockResolvedValue({
+      automations: [automation({ event_names: ['campaign.paused'] })], truncated: false, variables: automationVariableCatalogue(),
+    });
+    await renderPage(withRules([stored()]));
+    rowEdit(0);
+    await act(async () => {});
+    expect(picker().getAttribute('aria-describedby')!.split(' ')).toContain(screen.getByTestId('rule-automation-events-0').id);
+    cleanup();
+
+    mocks.getIntegrationAutomations.mockResolvedValue({ automations: AUTOMATIONS, truncated: true, variables: automationVariableCatalogue() });
+    mocks.getIntegrationAutomation.mockRejectedValue(Object.assign(new Error('x'), {
+      statusCode: 503, details: { code: 'integration_unavailable', message: 'Could not reach MagickVoice. Try again in a minute.' },
+    }));
+    await renderPage(withRules([stored({ action: { kind: 'run_automation', automation_id: 'auto_far', variables: {} } })]));
+    rowEdit(0);
+    await act(async () => {});
+    const note = screen.getByTestId('rule-automation-lookup-0');
+    expect(note.textContent).toBe('Could not reach MagickVoice. Try again in a minute.');
+    expect(picker().getAttribute('aria-describedby')!.split(' ')).toContain(note.id);
   });
 
   it('warns when the automation says it listens for other events (MV26: the rule sends its trigger)', async () => {
@@ -339,9 +367,19 @@ describe('by keyboard', () => {
       'Add value',
       'Remove this automation',
     ]);
+    // A value removed: the next row's source takes focus; the last one's, the new name's field.
+    fireEvent.click(within(editor).getByRole('button', { name: 'Remove the value customer_name' }));
+    await act(async () => {});
+    expect(document.activeElement).toBe(within(editor).getByLabelText('amount'));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Remove the value amount' }));
+    await act(async () => {});
+    expect(document.activeElement).toBe(within(editor).getByLabelText('Name of a new value'));
     fireEvent.click(within(editor).getByRole('button', { name: 'Remove this automation' }));
     await act(async () => {});
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Then send WhatsApp after Will pay' }));
+    // Back to the button that adds an automation, whose name starts with the words it shows (WCAG 2.5.3).
+    const add = screen.getByRole('button', { name: 'Then run automation after Will pay' });
+    expect(add.textContent!.trim()).toBe('Then run automation');
+    expect(document.activeElement).toBe(add);
     expect(latest.automationRules).toEqual([]);
   });
 });

@@ -89,7 +89,7 @@ describe('an account template’s Automations section', () => {
     await renderSection();
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Voicemail' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Callback' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Then run a MagickVoice automation after Callback' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Then run automation after Callback' })).toBeTruthy();
     // The stored automation after Voicemail is in its own editor, with its automation picked.
     expect((screen.getByTestId('rule-automation-0') as HTMLSelectElement).value).toBe('auto_1');
     expect(screen.queryByTestId('other-automation-rules')).toBeNull();
@@ -107,7 +107,7 @@ describe('an account template’s Automations section', () => {
     expect(block.textContent).toContain('When this campaign is stopped');
     expect(block.textContent).toContain('When this campaign is completed');
     expect(screen.queryByRole('button', { name: /Then send WhatsApp when/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Then run a MagickVoice automation when the campaign is stopped' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Then run automation when the campaign is stopped' }));
     await act(async () => {});
     expect(latest.config.automationRules![1]).toMatchObject({
       name: 'Automation when the campaign is stopped', trigger: { kind: 'campaign.stopped' },
@@ -120,7 +120,7 @@ describe('an account template’s Automations section', () => {
     await renderSection();
     expect(screen.getByTestId('automation-gate-not-linked')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Then send WhatsApp/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Then run a MagickVoice automation/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Then run automation/ })).toBeNull();
     expect(screen.getByTestId('template-whatsapp-voicemail').textContent).toContain('Then starts the MagickVoice automation ‘auto_1’. It is kept as it is.');
     expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
   });
