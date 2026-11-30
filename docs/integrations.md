@@ -460,7 +460,7 @@ Metrics (`packages/observability/src/metrics/agency.ts`, bounded labels only):
 port is one try (the SDK client is built with `maxRetries: 0`, §9). Accepted: `markSent` with
 MagickVoice's id, the request id, its status and the first status check due (MV70). A failure: its
 request id, code and `retryable` on the run (MV69); a 422's reason final (MV68); a 402 tried again
-under the same key (MV76). A `run_automation` run is skipped (MV75). The status check follows what
+under the same key (MV76). A `run_automation` run was skipped in phase 2 (MV75); it is started for real from phase 3 (MV117). The status check follows what
 MagickVoice accepted (MV70–MV74).
 
 ### Rulings MV36–MV41
