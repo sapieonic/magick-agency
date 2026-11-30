@@ -413,14 +413,14 @@ describe('the status check as the fallback (MV125–MV127)', () => {
     return rows[0]!.id as string;
   }
 
-  it('while the sweep works for the account a message still sent is next looked at about 15 minutes after its send; without it, 4 minutes on', async () => {
+  it('while the sweep works for the account a message still sent is next looked at about 15 minutes after its send; without it, 5 minutes after it', async () => {
     await connect(floor, KEY_A);
     const quiet = await message(floor);
     fake.failNext('rate_limited', 'getMessage');
     await check().tick();
     const full = await runRow(quiet);
-    expect((full.next_check_at as Date).getTime() - Date.now()).toBeGreaterThan(3 * 60_000);
-    expect((full.next_check_at as Date).getTime() - Date.now()).toBeLessThan(5 * 60_000);
+    // The full schedule's next mark, timed from the send (MV73 amended).
+    expect((full.next_check_at as Date).getTime() - (full.sent_at as Date).getTime()).toBe(5 * 60_000);
     await sweeper().tick();
     const thinned = await message(floor);
     fake.failNext('rate_limited', 'getMessage');

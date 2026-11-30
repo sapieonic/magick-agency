@@ -17,7 +17,7 @@
  * a stale read raced by a newer one cannot undo it.
  *
  * ── When to look again (MV73) ────────────────────────────────────────────────
- * Seven looks at most, each counted from the one before ({@link STATUS_CHECK_DELAYS_S}): the first
+ * Seven looks at most, each at its own time after the send ({@link STATUS_CHECK_AFTER_S}): the first
  * about a minute after the send ({@link STATUS_CHECK_FIRST_S}, the default of the worker's
  * `statusFirstCheckS`, `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99), then about 5 and 30 minutes, 3, 12
  * and 24 hours after the send, and a last one just before {@link STATUS_CHECK_CEILING_MS} (48 h);
@@ -90,25 +90,25 @@ export const MESSAGE_FAILURE_DETAIL: Readonly<Record<(typeof AGENCY_ACTION_RUN_M
 };
 
 /**
- * After the `n`th look (1-based), the next waits this long (MV73, MV82): looks at about 1 and 5
- * minutes, 30 minutes, 3, 12 and 24 hours, and 47 h 59 min after the send.
+ * The full schedule's looks after the first, by the time since the send (MV73, MV82): about 5 and
+ * 30 minutes, 3, 12 and 24 hours, and 47 h 59 min after it. Timed from the send, not from the look
+ * before, so a first look later than a minute (a configured `statusFirstCheckSeconds`, MV99, or the
+ * fallback's 15 minutes before events stopped flowing, MV126) still reaches the last look just
+ * before the ceiling.
  */
-export const STATUS_CHECK_DELAYS_S = [240, 1500, 9000, 32400, 43200, 86340] as const;
-/** The wait after the list runs out: past the ceiling, so the checks stop. */
-const STATUS_CHECK_LATER_S = 86400;
+export const STATUS_CHECK_AFTER_S = [300, 1800, 10800, 43200, 86400, 172740] as const;
 /** The first look, after the send: the default of `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS` (MV99). */
 export const STATUS_CHECK_FIRST_S = 60;
 /** No look past this long after `sent_at` (MV73). */
 export const STATUS_CHECK_CEILING_MS = 48 * 3600 * 1000;
 
 /**
- * When to look at a run again after look `checks` (1-based), or null when that would be past the
- * ceiling (48 h after `sentAt`): the checks stop there. `now` and `sentAt` in milliseconds.
+ * The next look on the full schedule after a look at `now` (MV73): the first of
+ * {@link STATUS_CHECK_AFTER_S} after the send more than a minute after `now`, or null when none is
+ * left before the ceiling (48 h after `sentAt`): the checks stop there. `now` and `sentAt` in ms.
  */
-export function nextCheckAt(checks: number, sentAt: number, now: number): Date | null {
-  const wait = checks >= 1 && checks <= STATUS_CHECK_DELAYS_S.length ? STATUS_CHECK_DELAYS_S[checks - 1]! : STATUS_CHECK_LATER_S;
-  const at = now + wait * 1000;
-  return at > sentAt + STATUS_CHECK_CEILING_MS ? null : new Date(at);
+export function nextCheckAt(sentAt: number, now: number): Date | null {
+  return nextMarkAt(STATUS_CHECK_AFTER_S, sentAt, now);
 }
 
 /** The ceiling's line on a run still `sent` (MV73). */
@@ -130,7 +130,7 @@ export const STATUS_CHECK_FALLBACK_AFTER_S = [900, 10800, 86400, 172740] as cons
  */
 export const STATUS_CHECK_MAX_LOOKS = 7;
 
-/** A look up to this long before a fallback mark counts as that mark's: the next look is the mark after it. */
+/** A look up to this long before a mark (either schedule's) counts as that mark's: the next look is the mark after it. */
 const FALLBACK_SLACK_MS = 60_000;
 
 /**
@@ -139,7 +139,12 @@ const FALLBACK_SLACK_MS = 60_000;
  * `sentAt` in milliseconds.
  */
 export function nextFallbackCheckAt(sentAt: number, now: number): Date | null {
-  for (const after of STATUS_CHECK_FALLBACK_AFTER_S) {
+  return nextMarkAt(STATUS_CHECK_FALLBACK_AFTER_S, sentAt, now);
+}
+
+/** Both schedules' rule: the first mark after the send more than a minute after `now`, none past the ceiling. */
+function nextMarkAt(marksS: readonly number[], sentAt: number, now: number): Date | null {
+  for (const after of marksS) {
     const at = sentAt + after * 1000;
     if (at > now + FALLBACK_SLACK_MS) return at > sentAt + STATUS_CHECK_CEILING_MS ? null : new Date(at);
   }

@@ -61,20 +61,39 @@ describe('when to look again (MV73)', () => {
   const sent = 0;
   it('seven looks at most: about 1 and 5 minutes, 30 minutes, 3, 12 and 24 hours, and just before 48 hours (MV73, MV82)', () => {
     // Each look on time: the next is due when the schedule says, counted from the send.
-    let at = 60_000;
-    const looks = [at];
-    for (let n = 1; ; n++) {
-      const next = nextCheckAt(n, sent, at);
-      if (next === null) break;
-      at = next.getTime();
-      looks.push(at);
-    }
-    expect(looks.map((ms) => Math.round(ms / 60_000))).toEqual([1, 5, 30, 180, 720, 1440, 2879]);
+    const looksFrom = (first: number): number[] => {
+      let at = first;
+      const looks = [at];
+      for (;;) {
+        const next = nextCheckAt(sent, at);
+        if (next === null) break;
+        at = next.getTime();
+        looks.push(at);
+      }
+      return looks.map((ms) => Math.round(ms / 60_000));
+    };
+    expect(looksFrom(60_000)).toEqual([1, 5, 30, 180, 720, 1440, 2879]);
   });
-  it('never past 48 hours after the send', () => {
-    expect(nextCheckAt(6, sent, STATUS_CHECK_CEILING_MS - 86_340_000)).toEqual(new Date(STATUS_CHECK_CEILING_MS));
-    expect(nextCheckAt(6, sent, STATUS_CHECK_CEILING_MS - 86_339_000)).toBeNull();
-    expect(nextCheckAt(7, sent, 1_000)).toEqual(new Date(86_401_000));
+  it('each look is timed from the send, so a later first look still ends just before 48 hours (MV99: a configured first look)', () => {
+    const looksFrom = (first: number): number[] => {
+      let at = first;
+      const looks = [at];
+      for (let next = nextCheckAt(sent, at); next !== null; next = nextCheckAt(sent, at)) {
+        at = next.getTime();
+        looks.push(at);
+      }
+      return looks.map((ms) => Math.round(ms / 60_000));
+    };
+    // AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS at its most (600): the checks still reach 47 h 59 min.
+    expect(looksFrom(600_000)).toEqual([10, 30, 180, 720, 1440, 2879]);
+    // A run moved to the full schedule after the fallback's 15-minute first look (events stopped flowing, MV126).
+    expect(looksFrom(15 * 60_000)).toEqual([15, 30, 180, 720, 1440, 2879]);
+  });
+  it('a late look skips to the next mark; never past 48 hours after the send', () => {
+    expect(nextCheckAt(sent, 2 * 3600_000)).toEqual(new Date(3 * 3600_000));
+    expect(nextCheckAt(sent, 24 * 3600_000)).toEqual(new Date(172_740_000));
+    expect(nextCheckAt(sent, 172_740_000 - 60_000)).toBeNull();
+    expect(nextCheckAt(sent, STATUS_CHECK_CEILING_MS)).toBeNull();
   });
   it('an account at its full sending pace needs fewer reads a minute than the check allows (MV82)', () => {
     // 20 sends a minute (MV54) × at most 7 looks each, against 50 per 15 s pass.
@@ -140,13 +159,13 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     expect(repo.claimStatusChecks).toHaveBeenCalledWith(200, 50, 120_000);
   });
 
-  it('a delivered message moves the run, its time kept, the next look after the backoff', async () => {
+  it('a delivered message moves the run, its time kept, the next look at the schedule\'s next mark after the send', async () => {
     const { check, writes, getMessage } = setup([claim({ checks: 2 })], async () => message('delivered'));
     expect(await check.tick()).toMatchObject({ moved: 1 });
     expect(getMessage).toHaveBeenCalledWith('k', 'msg_1');
     expect(writes[0]).toEqual({ id: 'r1', checks: 2, move: {
       status: 'delivered', reason: null, detail: null,
-      deliveredAt: new Date('2026-11-29T10:00:00.000Z'), readAt: null, nextCheckAt: new Date(NOW + 1_500_000), requestId: 'req_r',
+      deliveredAt: new Date('2026-11-29T10:00:00.000Z'), readAt: null, nextCheckAt: new Date(NOW + 180_000), requestId: 'req_r',
     } });
   });
 
@@ -203,7 +222,7 @@ describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
     expect(gone.writes[0]!.move).toMatchObject({ nextCheckAt: null, requestId: 'req_g' });
     const busy = setup([claim()], async () => { throw new IntegrationTransportError({ code: 'rate_limited', message: 'x', status: 429, requestId: 'req_429', retryable: true }); });
     expect(await busy.check.tick()).toMatchObject({ error: 1 });
-    expect(busy.writes[0]!.move).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 240_000), requestId: 'req_429' });
+    expect(busy.writes[0]!.move).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 180_000), requestId: 'req_429' });
   });
 
   it('a failed read keeps MagickVoice\'s request id (a 5xx, a 429; MV69); an error that is not the port\'s has none', async () => {
@@ -245,7 +264,7 @@ describe('the status check as a fallback (MV125–MV127)', () => {
     expect(nextLookAt({ checks: 7 }, 0, 0, 'full')).toBeNull();
     expect(nextLookAt({ checks: 7 }, 0, 0, 'fallback')).toBeNull();
     expect(nextLookAt({ checks: 1 }, 2 * MIN, 0, 'fallback')).toEqual(new Date(15 * MIN));
-    expect(nextLookAt({ checks: 1 }, 2 * MIN, 0, 'full')).toEqual(new Date(6 * MIN));
+    expect(nextLookAt({ checks: 1 }, 2 * MIN, 0, 'full')).toEqual(new Date(5 * MIN));
   });
 
   const NOW = 1_000_000_000;
@@ -262,11 +281,11 @@ describe('the status check as a fallback (MV125–MV127)', () => {
     expect(on.eventsFlowing).toHaveBeenCalledTimes(1);
     const off = setup([claim()], async () => sentMessage, { flowing: async () => false });
     await off.check.tick();
-    expect(off.writes[0]!.move.nextCheckAt).toEqual(new Date(NOW + 4 * MIN));
+    expect(off.writes[0]!.move.nextCheckAt).toEqual(new Date(NOW + 3 * MIN));
     // A read of the flow that fails is "not flowing": the poll looks more, never less.
     const broken = setup([claim()], async () => sentMessage, { flowing: async () => { throw new Error('db down'); } });
     await broken.check.tick();
-    expect(broken.writes[0]!.move.nextCheckAt).toEqual(new Date(NOW + 4 * MIN));
+    expect(broken.writes[0]!.move.nextCheckAt).toEqual(new Date(NOW + 3 * MIN));
   });
 
   it('the hard stop: a claim past the bound asks nothing and stops; the look that reaches it asks and stops with the note', async () => {

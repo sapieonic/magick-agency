@@ -250,7 +250,7 @@ type Schedule = 'full' | 'fallback';
  */
 export function nextLookAt(run: Pick<ClaimedStatusCheck, 'checks'>, now: number, sentAt: number, schedule: Schedule): Date | null {
   if (run.checks >= STATUS_CHECK_MAX_LOOKS) return null;
-  return schedule === 'fallback' ? nextFallbackCheckAt(sentAt, now) : nextCheckAt(run.checks, sentAt, now);
+  return schedule === 'fallback' ? nextFallbackCheckAt(sentAt, now) : nextCheckAt(sentAt, now);
 }
 
 /**
