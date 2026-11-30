@@ -413,7 +413,7 @@ describe('the status check (MV70–MV74)', () => {
     const f = fake();
     await sent(f);
     await q(`UPDATE agency_action_runs SET checks = 998, next_check_at = now() - interval '1 second'`);
-    const reads = () => f.calls.filter((c) => c.method === 'retrieveMessage').length;
+    const reads = () => f.calls.filter((c) => c.method === 'getMessage').length;
     expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, stopped: 1 });
     expect(reads()).toBe(0);
     expect(await only()).toMatchObject({ status: 'sent', checks: 999, next_check_at: null, reason: 'delivery_status_unchecked' });
@@ -491,7 +491,7 @@ describe('the status check (MV70–MV74)', () => {
     expect(await statusCheck(f, { now: () => later }).tick()).toMatchObject({ stopped: 1 });
     expect(await only()).toMatchObject({ status: 'sent', reason: 'delivery_status_unchecked', next_check_at: null,
       detail: 'Stopped checking delivery 48 hours after it was sent' });
-    expect(f.calls.filter((c) => c.method === 'retrieveMessage')).toEqual([]);
+    expect(f.calls.filter((c) => c.method === 'getMessage')).toEqual([]);
   });
 
   it('at most its per-account bound per pass: one busy account never takes another\'s turn', async () => {

@@ -137,7 +137,7 @@ review's fixes, MV85–MV95 the rule editor, MV96–MV97 the send's answer after
   (`agency/integrations/integration-transport.ts`): `me(key)` and, from phase 2, the v1 messaging
   operations as the SDK 0.2 names them, `listConnections`, `getConnection`, `listTemplates`,
   `getTemplate`, `sendMessage` (the run's idempotency key as `Idempotency-Key`) and
-  `retrieveMessage` (the answers the API's own shapes with the answer's request id), each one try,
+  `getMessage` (the answers the API's own shapes with the answer's request id), each one try,
   throwing `IntegrationTransportError` with a code from the closed list (the v1 API's twelve and the
   client's `connection_error`, `timeout`, `unexpected_response`, shared with the wire contract in
   `packages/contracts/src/api/agency/integrations.ts`, which also states each code's status and
@@ -150,6 +150,9 @@ review's fixes, MV85–MV95 the rule editor, MV96–MV97 the send's answer after
   were scripted, the channel off, out of credits not stored; messages moved forward only by
   `moveMessage`; both records bounded, the latest 1000 calls and keys by default);
   `magickvoice-fetch-transport.ts` calls MagickVoice. `AGENCY_MAGICKVOICE_TRANSPORT` picks one.
+  **Amended (2026-11-30):** the message read is `getMessage` (was `retrieveMessage`), as the SDK 0.3
+  renames `messages.retrieve` to `messages.get`: the port, both transports, the status check and
+  their tests; the same `GET /integrations/v1/messages/{id}`, no change in behaviour.
 - **MV16. The fetch transport is the one file that calls MagickVoice.** `GET
   {baseUrl}/integrations/v1/me` over the global `fetch`, the key as a bearer token, no redirects, no
   retries, aborted after `timeoutMs` with the body read included, the body cut at 64 KiB. An error
@@ -407,7 +410,7 @@ a pass claims at most 25 due runs and sends them one by one through the `Integra
 
 | Dependency | Wired to |
 |---|---|
-| `transport: IntegrationTransport` | the configured adapter (`AGENCY_MAGICKVOICE_TRANSPORT`): the fake in tests; the fetch transport in production and the e2e stack (`sendMessage`, `retrieveMessage`, MV68–MV74; the e2e simulator answers the v1 messaging routes too, `docs/e2e.md` §2) |
+| `transport: IntegrationTransport` | the configured adapter (`AGENCY_MAGICKVOICE_TRANSPORT`): the fake in tests; the fetch transport in production and the e2e stack (`sendMessage`, `getMessage`, MV68–MV74; the e2e simulator answers the v1 messaging routes too, `docs/e2e.md` §2) |
 | `resolveApiKey(tenantId, accountId): Promise<OpenedIntegrationKey>` | the account's live link, its key unsealed (`openKey`): `{ kind: 'key', apiKey }`, or why there is none, `not_linked`, `link_failed` or `key_unreadable` (MV41) |
 | `isEnabled(tenantId, accountId): Promise<boolean>` | the `agency_automations_enabled` flag for the run's tenant and account (the flag has an account scope; `gate.ts`, the read the outcome-save hook makes too) |
 | `safety: ActionRunSendSafety` | the safety checks just before each send (`action-run-send-safety.ts`, MV49–MV55): required, so no worker sends without them |
@@ -476,6 +479,8 @@ flag (MV40); retention (MV39).
   `sendMessage` passes the run's `idempotency_key` as the SDK's `idempotencyKey`. The SDK's unknown
   error code (kept raw) maps to `unexpected_response` with the same `retryable` (MV16's one
   difference); its `details` give `validationReason` and `variables` as the adapter reads them.
+  **Amended (2026-11-30):** the SDK 0.3 renames `messages.retrieve` to `messages.get`; the port's
+  `getMessage` already carries the new name (MV15 amended), so the swap maps it one to one.
 - **The rule editor (built, MV85–MV95)** in campaign Settings, New campaign and the template
   editor (MV34, CT24), and the refusal keys (`automation_rules[n]…`) marked on its fields.
 - **Reading the run log**: built (§7 "Reading the run log", MV56–MV63): the campaign's Automations tab and a call's runs on its Call page.

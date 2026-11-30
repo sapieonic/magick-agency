@@ -23,7 +23,7 @@
  *    parameter `components_required`, a missing then an unknown variable (the keys named), each a
  *    `422 validation_failed` with `details.reason`; out of credits (`setOutOfCredits`) `402
  *    insufficient_credits`, not stored.
- *  - `retrieveMessage(key, id)`: the message as it stands, to any key of the account that sent it
+ *  - `getMessage(key, id)`: the message as it stands, to any key of the account that sent it
  *    (its identity's account); `moveMessage(id, status, failure?)` moves it, forward only (`queued →
  *    sent → delivered → read`, or `failed`), as MagickVoice's does. An unknown id, or another
  *    account's message, is `not_found`.
@@ -57,14 +57,14 @@ import {
 
 /** The port's operations, as the fake records them. */
 export type FakeTransportMethod =
-  | 'me' | 'listConnections' | 'getConnection' | 'listTemplates' | 'getTemplate' | 'sendMessage' | 'retrieveMessage';
+  | 'me' | 'listConnections' | 'getConnection' | 'listTemplates' | 'getTemplate' | 'sendMessage' | 'getMessage';
 
 export interface FakeTransportCall {
   method: FakeTransportMethod;
   keyPrefix: string;
   /** `sendMessage`'s request, as sent. */
   request?: IntegrationSendMessageRequest;
-  /** A list's query, or the id a `get…` / `retrieveMessage` asked for. */
+  /** A list's query, or the id a `get…` / `getMessage` asked for. */
   query?: Record<string, unknown>;
   id?: string;
 }
@@ -462,9 +462,9 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     return { data: structuredClone(this.byKey.get(request.idempotencyKey)!.message!), requestId: `req_fake_${this.sentCount}`, replayed: false };
   }
 
-  async retrieveMessage(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationMessage>> {
-    this.record({ method: 'retrieveMessage', keyPrefix: prefixOf(apiKey), id });
-    this.throwIfScripted(apiKey, 'retrieveMessage');
+  async getMessage(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationMessage>> {
+    this.record({ method: 'getMessage', keyPrefix: prefixOf(apiKey), id });
+    this.throwIfScripted(apiKey, 'getMessage');
     const key = this.byId.get(id);
     const stored = key === undefined ? undefined : this.byKey.get(key);
     // Any key of the message's MagickVoice account reads it, as MagickVoice answers (a key replaced on

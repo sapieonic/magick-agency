@@ -210,7 +210,7 @@ type Send = (key: string, req: unknown) => Promise<{ externalId: string; status?
 /** A port double whose `sendMessage` answers what `send` does as MagickVoice's message. */
 function port(send: Send = async () => ({ externalId: 'x' })) {
   return {
-    me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), retrieveMessage: vi.fn(),
+    me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), getMessage: vi.fn(),
     sendMessage: vi.fn(async (key: string, req: unknown) => {
       const a = await send(key, req);
       return { data: message(a.externalId, a.status, a.failure ?? null), requestId: 'req_send_1', replayed: false };

@@ -19,7 +19,7 @@
  *  2. The automations off for the account, or a link that cannot be used now (its last check
  *     failed, its key does not open here): held, asked again after the next wait, nothing asked of
  *     MagickVoice. No live link: the checks stop (as 1).
- *  3. `retrieveMessage`: the run moves to the run status of MagickVoice's word, forward only
+ *  3. `getMessage`: the run moves to the run status of MagickVoice's word, forward only
  *     (`movesForward`, MV72: read beats delivered beats sent; `failed` from `sent` only, its reason
  *     `message_<code>`); a final status ends the checks, otherwise the next look is due after the
  *     schedule (`nextCheckAt`, MV73). A message MagickVoice does not
@@ -181,7 +181,7 @@ export class ActionRunStatusCheck {
     let message: IntegrationMessage;
     let requestId: string | null;
     try {
-      const answer = await withinOrThrow(this.deps.transport.retrieveMessage(opened.apiKey, run.external_id), this.timeoutMs,
+      const answer = await withinOrThrow(this.deps.transport.getMessage(opened.apiKey, run.external_id), this.timeoutMs,
         () => new IntegrationTransportError({ code: 'timeout', message: 'the status read took too long', retryable: true }));
       message = answer.data;
       requestId = answer.requestId;
