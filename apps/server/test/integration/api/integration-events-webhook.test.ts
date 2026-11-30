@@ -41,6 +41,7 @@ const NEXT = 'whsec_agency_second_000000000000000';
 const OTHER_SECRET = 'whsec_other_tenant_00000000000000000';
 const PATH = '/integrations/magickvoice';
 const BASE = 'https://agency.example.com';
+const RECEIVER_PATH = '/api/v1/webhooks/magickvoice';
 
 let loaded: LoadApp;
 let floor: TenantFloor;
@@ -111,7 +112,7 @@ function event(runId: string, over: Record<string, unknown> = {}) {
 
 function deliver(linkId: string, body: unknown, secret: string | string[] = SECRET, opts: { timestampSec?: number; rawBody?: string } = {}) {
   const d = signedDelivery(body, secret, opts);
-  return loaded.app.inject({ method: 'POST', url: `/api/v1/webhooks/magickvoice/${linkId}`, headers: d.headers, payload: d.rawBody });
+  return loaded.app.inject({ method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: d.headers, payload: d.rawBody });
 }
 
 async function eventRows(linkId: string) {
@@ -169,7 +170,7 @@ describe('the signing secret routes (MV106–MV110)', () => {
   it('saves it sealed: the link answers its fingerprint and the receiver URL, never the secret, in the response, the row or the audit', async () => {
     const linkId = await connect(floor, KEY_A);
     const before = (await request('GET', PATH, admin())).json().link;
-    expect(before.webhook).toEqual({ receiver_url: `${BASE}/api/v1/webhooks/magickvoice/${linkId}`, secret: null, previous_secret_until: null });
+    expect(before.webhook).toEqual({ receiver_url: `${BASE}${RECEIVER_PATH}/${linkId}`, secret: null, previous_secret_until: null });
     const res = await putSecret(SECRET);
     expect(res.statusCode).toBe(200);
     const link = res.json().link;
@@ -261,11 +262,11 @@ describe('the receiver (MV111–MV116)', () => {
     const e = event(id);
     const good = signedDelivery(e, SECRET);
     const answers = [
-      await loaded.app.inject({ method: 'POST', url: `/api/v1/webhooks/magickvoice/${linkId}`, headers: good.headers, payload: good.rawBody.replace('msg_1', 'msg_9') }),
+      await loaded.app.inject({ method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: good.headers, payload: good.rawBody.replace('msg_1', 'msg_9') }),
       await deliver(linkId, e, SECRET, { timestampSec: Math.floor(Date.now() / 1000) - 301 }),
       await deliver(linkId, e, SECRET, { timestampSec: Math.floor(Date.now() / 1000) + 301 }),
       await deliver(linkId, e, OTHER_SECRET),
-      await loaded.app.inject({ method: 'POST', url: `/api/v1/webhooks/magickvoice/${linkId}`, headers: { 'content-type': 'application/json' }, payload: good.rawBody }),
+      await loaded.app.inject({ method: 'POST', url: `${RECEIVER_PATH}/${linkId}`, headers: { 'content-type': 'application/json' }, payload: good.rawBody }),
     ];
     for (const a of answers) expect(a.statusCode).toBe(401);
     expect(new Set(answers.map((a) => a.body)).size).toBe(1);
