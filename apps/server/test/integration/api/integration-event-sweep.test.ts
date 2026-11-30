@@ -450,6 +450,37 @@ describe('the status check as the fallback (MV125–MV127)', () => {
     expect(fake.calls.filter((c) => c.method === 'getAutomationRun')).toHaveLength(1);
   });
 
+  it('a fallback look racing its automation_run.finished: the event lands while the look reads, and the look\'s write is fenced off', async () => {
+    const linkId = await connect(floor, KEY_A, SECRET);
+    const { id, mvRun } = await startedRun(floor, KEY_A, { nextCheck: true });
+    const read = fake.getAutomationRun.bind(fake);
+    // MagickVoice finishes the run as the look reads it (still running); its event arrives before the look writes.
+    fake.getAutomationRun = async (key, runId) => {
+      const answer = await read(key, runId);
+      const event = fake.finishRun(mvRun, 'succeeded')!;
+      expect((await deliver(linkId, event)).statusCode).toBe(200);
+      return answer;
+    };
+    try {
+      expect(await check().tick()).toMatchObject({ fenced: 1, unchanged: 0 });
+    } finally {
+      fake.getAutomationRun = read;
+    }
+    expect(await runRow(id)).toMatchObject({ status: 'delivered', next_check_at: null });
+    expect(await eventRows(linkId)).toEqual([{ event_id: 'evt_fake_1', result: 'applied' }]);
+  });
+
+  it('the other way round: the look takes the outcome first, and the event then moves nothing', async () => {
+    const linkId = await connect(floor, KEY_A, SECRET);
+    const { id, mvRun } = await startedRun(floor, KEY_A, { nextCheck: true });
+    const event = fake.finishRun(mvRun, 'failed', { code: 'step_failed', message: 'x' })!;
+    expect(await check().tick()).toMatchObject({ moved: 1 });
+    expect(await runRow(id)).toMatchObject({ status: 'failed', reason: 'automation_failed' });
+    expect((await deliver(linkId, event)).statusCode).toBe(200);
+    expect(await runRow(id)).toMatchObject({ status: 'failed', reason: 'automation_failed', next_check_at: null });
+    expect(await eventRows(linkId)).toEqual([{ event_id: event.id, result: 'unchanged' }]);
+  });
+
   it('a started automation still running is looked at again on the thinned schedule', async () => {
     await connect(floor, KEY_A);
     const { id } = await startedRun(floor, KEY_A, { nextCheck: true });
