@@ -275,10 +275,12 @@ const magickvoiceSchema = z.object({
    * only (a trailing slash dropped), that MagickVoice posts a link's signed events to
    * (`<base>/api/v1/webhooks/<provider>/<link id>`, shown on Settings › Integrations). Unset: no
    * receiver URL is shown (the receiver still answers). `https:`, or `http:` for localhost only.
+   * The host is letters, digits, dots and hyphens only, with an optional `:port`: no user info
+   * (`https://a@evil`), percent-escapes or backslashes, which a URL parser may read as another host.
    */
   webhookBaseUrl: z.preprocess(blankAsUnset, z.string().optional()).superRefine((value, ctx) => {
     if (value === undefined) return;
-    const m = /^(https?):\/\/([^\s/?#:]+)(:\d+)?\/?$/.exec(value);
+    const m = /^(https?):\/\/([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(:\d{1,5})?\/?$/.exec(value);
     const local = m !== null && (m[2] === 'localhost' || m[2] === '127.0.0.1');
     if (!m || (m[1] === 'http' && !local)) {
       ctx.addIssue({
