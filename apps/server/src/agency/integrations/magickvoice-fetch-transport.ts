@@ -558,7 +558,6 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
 /** The headers a MagickVoice delivery carries (lower case, as Node reads them). */
 export const WEBHOOK_TIMESTAMP_HEADER = 'x-magick-timestamp';
 export const WEBHOOK_SIGNATURE_HEADER = 'x-magick-signature';
-export const WEBHOOK_DELIVERY_ID_HEADER = 'x-magick-delivery-id';
 /** How far a delivery's timestamp may be from now, either way: the SDK's default `toleranceSec`. */
 export const WEBHOOK_TOLERANCE_SEC = 300;
 /** At most this many `v1=` entries are compared: more is malformed (a rotation needs two). */

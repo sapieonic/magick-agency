@@ -223,7 +223,7 @@ describe('the signing secret routes (MV106–MV110)', () => {
     });
     const removed = await request('DELETE', `${PATH}/signing-secret`, admin());
     expect(removed.json().link.webhook).toMatchObject({ secret: null, previous_secret_until: null });
-    expect((await audits('agency_integration.signing_secret_removed'))).toHaveLength(1);
+    expect((await audits('agency_integration.signing_secret_removed')).map((a) => a.details.signing_secret_fingerprint)).toEqual([replaced.webhook.secret.fingerprint]);
     const again = await request('DELETE', `${PATH}/signing-secret`, admin());
     expect(again.statusCode).toBe(404);
     expect(again.json().code).toBe('integration_signing_secret_not_found');

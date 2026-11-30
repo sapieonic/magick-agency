@@ -104,9 +104,16 @@ export function signingSecretFingerprint(secret: string): string {
   return createHash('sha256').update(secret, 'utf8').digest('hex').slice(0, 12);
 }
 
-/** The receiver's path under the server's public base (MV106): the route `webhooks.ts` serves. */
+/**
+ * The prefix MagickVoice's events are posted under (MV106, MV111): the carrier webhooks' (the
+ * limiter's `webhook` bucket). The receiver's route is registered under it (`agency.plugin.ts`) and
+ * the receiver URL is built from it ({@link receiverUrlOf}): one definition for both.
+ */
+export const INTEGRATION_WEBHOOK_PREFIX = '/api/v1/webhooks';
+
+/** The receiver's URL under the server's public base (MV106): the route `webhooks/integration-events.ts` serves. */
 export function receiverUrlOf(baseUrl: string | null | undefined, linkId: string): string | null {
-  return baseUrl ? `${baseUrl.replace(/\/+$/, '')}/api/v1/webhooks/${MAGICKVOICE_PROVIDER}/${linkId}` : null;
+  return baseUrl ? `${baseUrl.replace(/\/+$/, '')}${INTEGRATION_WEBHOOK_PREFIX}/${MAGICKVOICE_PROVIDER}/${linkId}` : null;
 }
 
 /** The secrets a delivery may be signed with now (MV110): the current one, and the previous one in its grace. */
@@ -437,11 +444,14 @@ export class IntegrationLinkService {
   }
 
   /** Remove secret (MV109): both secrets erased; events are refused until one is saved. Never needs the flag. */
-  async clearSigningSecret(actor: IntegrationActor): Promise<IntegrationResult<AgencyIntegrationLinkRecord>> {
+  async clearSigningSecret(actor: IntegrationActor): Promise<IntegrationResult<{ row: AgencyIntegrationLinkRecord; removedFingerprint: string | null }>> {
     const link = await this.deps.repo.findLive(this.scope(actor));
     if (!link) return refuse('integration_not_found', NOT_FOUND);
     const cleared = await this.repo('clearWebhookSecret')({ ...this.scope(actor), userId: actor.userId });
-    return cleared ? { ok: true, value: cleared } : refuse('integration_signing_secret_not_found', NO_SECRET, { linkId: link.id });
+    // The removed secret's fingerprint, for the audit, from the link as it was just read.
+    return cleared
+      ? { ok: true, value: { row: cleared, removedFingerprint: link.webhook_secret_fingerprint } }
+      : refuse('integration_signing_secret_not_found', NO_SECRET, { linkId: link.id });
   }
 
   /**

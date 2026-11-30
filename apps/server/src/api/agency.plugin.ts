@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { INTEGRATION_WEBHOOK_PREFIX } from '../agency/integrations/integration-link-service.js';
 import type { AppContext } from '../app-context.js';
 import { ensureVoiceEngine } from '../bootstrap/voice.js';
 import { ensureAgencyRuntime, getAgencyRuntime } from '../bootstrap/agency.js';
@@ -403,8 +404,8 @@ export const agencyWebhooksPlugin: FastifyPluginAsync<{ ctx: AppContext | null }
   await app.register(integrationEventsWebhookRoutes, { prefix: INTEGRATION_WEBHOOK_PREFIX });
 };
 
-/** The prefix MagickVoice's events are posted under: the carrier webhooks' (the limiter's `webhook` bucket). */
-export const INTEGRATION_WEBHOOK_PREFIX = '/api/v1/webhooks';
+/** The prefix MagickVoice's events are posted under, as the receiver URL is built (`integration-link-service.ts`). */
+export { INTEGRATION_WEBHOOK_PREFIX };
 
 /** The running runtime, or a throw a handler turns into its own error answer. */
 function liveRuntime(): AgencyRuntime {

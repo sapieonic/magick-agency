@@ -301,14 +301,13 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
   app.delete(`${path}/signing-secret`, flagFreeGuards, async (request, reply) => {
     const actor = actorOf(request, reply);
     if (!actor) return reply;
-    const before = await service().get(actor);
     const result = await service().clearSigningSecret(actor);
     if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
     safeEmit('integration-link', () => trackIntegrationSigningSecretWrite('clear'));
-    audit(request, 'agency_integration.signing_secret_removed', result.value, {
-      signing_secret_fingerprint: before?.webhook_secret_fingerprint ?? null,
+    audit(request, 'agency_integration.signing_secret_removed', result.value.row, {
+      signing_secret_fingerprint: result.value.removedFingerprint,
     });
-    return reply.send(linkBody(result.value));
+    return reply.send(linkBody(result.value.row));
   });
 
   app.delete(path, flagFreeGuards, async (request, reply) => {
