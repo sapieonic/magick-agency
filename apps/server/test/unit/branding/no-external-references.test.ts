@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +9,7 @@ import {
   REFUSED_INTEGRATION_NAME_SAMPLES,
   maskAllowedIntegrationNames,
 } from '../../../../../tooling/brand-allowance.mjs';
+import { gitIgnoredFilter } from '../../../../../tooling/git-ignored.mjs';
 
 /**
  * Magick Agency is a self-contained application: no file in the repository — code,
@@ -134,19 +137,56 @@ function isLocalOnly(name: string): boolean {
     || name === 'google-services.json' || name === 'GoogleService-Info.plist';
 }
 
-function walk(dir: string, out: string[]): void {
+/**
+ * Every text file under `dir`, skipping SKIP_DIRS, the local copies and whatever else git ignores
+ * (`ignored`, `tooling/git-ignored.mjs`: a scratch folder, a test report, a tool's cache), which no
+ * commit contains.
+ */
+function walk(dir: string, out: string[], ignored: (path: string) => boolean): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (ignored(path)) continue;
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) walk(join(dir, entry.name), out);
+      if (!SKIP_DIRS.has(entry.name)) walk(path, out, ignored);
     } else if (TEXT_EXT.has(extname(entry.name)) && !isLocalOnly(entry.name)) {
-      out.push(join(dir, entry.name));
+      out.push(path);
     }
   }
 }
 
+/** `path:line` under `root` for every line `pattern` sees in the files the walk keeps. */
+function hitsUnder(root: string, files: readonly string[], pattern: RegExp, seen: (line: string) => string): string[] {
+  const hits: string[] = [];
+  for (const file of files) {
+    const rel = relative(root, file);
+    if (ALLOWED.has(rel)) continue;
+    readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      if (pattern.test(seen(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
+    });
+  }
+  return hits;
+}
+
+/**
+ * A throwaway git work tree under the OS temp dir: `files` written (path → text), `tracked` added
+ * to the index, `.gitignore` as given. Answers its root.
+ */
+function tempRepo(files: Record<string, string>, gitignore: string, tracked: readonly string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'brand-guard-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  git('init', '-q');
+  writeFileSync(join(dir, '.gitignore'), gitignore);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  if (tracked.length > 0) git('add', '-f', '--', ...tracked);
+  return dir;
+}
+
 describe('the repository is self-contained', () => {
   const files: string[] = [];
-  walk(repoRoot, files);
+  walk(repoRoot, files, gitIgnoredFilter(repoRoot));
 
   it('scans the whole tree, not an empty directory', () => {
     expect(files.length).toBeGreaterThan(500);
@@ -164,16 +204,40 @@ describe('the repository is self-contained', () => {
   });
 
   it.each(FORBIDDEN)('no file contains %s', (_label, pattern, seen = AS_WRITTEN) => {
-    const hits: string[] = [];
-    for (const file of files) {
-      const rel = relative(repoRoot, file);
-      if (ALLOWED.has(rel)) continue;
-      const lines = readFileSync(file, 'utf8').split('\n');
-      lines.forEach((line, i) => {
-        if (pattern.test(seen(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
-      });
+    expect(hitsUnder(repoRoot, files, pattern, seen)).toEqual([]);
+  });
+
+  it('skips what git ignores, and still scans a tracked file and an untracked one no rule covers', () => {
+    const LINE = 'see magick-master src\n';
+    const dir = tempRepo({
+      'playwright-report/index.md': LINE,
+      'tools/cache/notes.md': LINE,
+      'docs/draft.scratch.md': LINE,
+      'docs/kept.scratch.md': LINE,
+      'docs/new.md': LINE,
+      'docs/clean.md': 'nothing to see\n',
+    }, 'playwright-report/\ncache/\n*.scratch.md\n', ['docs/kept.scratch.md', 'docs/clean.md']);
+    try {
+      const kept: string[] = [];
+      walk(dir, kept, gitIgnoredFilter(dir));
+      const [, pattern] = FORBIDDEN.find(([label]) => label === 'another repository name')!;
+      expect(hitsUnder(dir, kept, pattern, AS_WRITTEN).map((hit) => hit.split(':')[0]).sort())
+        .toEqual([join('docs', 'kept.scratch.md'), join('docs', 'new.md')]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    expect(hits).toEqual([]);
+  });
+
+  it('outside a git work tree nothing is skipped (the walk scans what it always did)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brand-guard-nogit-'));
+    try {
+      mkdirSync(join(dir, 'scratch'));
+      writeFileSync(join(dir, 'scratch', 'a.md'), 'x\n');
+      const ignored = gitIgnoredFilter(join(dir, 'scratch'));
+      expect(ignored(join(dir, 'scratch', 'a.md'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('has a self-test for every pattern', () => {

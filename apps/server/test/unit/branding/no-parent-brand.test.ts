@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +16,7 @@ import {
   REFUSED_INTEGRATION_NAME_SAMPLES,
   maskAllowedIntegrationNames,
 } from '../../../../../tooling/brand-allowance.mjs';
+import { gitIgnoredFilter } from '../../../../../tooling/git-ignored.mjs';
 
 /**
  * The server sends nobody the parent product's name or link (decision B17: no
@@ -90,10 +93,15 @@ function stripComments(source: string): string {
   return out;
 }
 
-function walk(dir: string): string[] {
+/**
+ * Every `.ts` file under `dir`, skipping what git ignores (`ignored`, `tooling/git-ignored.mjs`): a
+ * path never committed is never shipped, and its text is not this repo's.
+ */
+function walk(dir: string, ignored: (path: string) => boolean): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
-    if (statSync(path).isDirectory()) return walk(path);
+    if (ignored(path)) return [];
+    if (statSync(path).isDirectory()) return walk(path, ignored);
     // `.ts` only: the `.json` files under `src/` are test-transcription fixtures
     // (e.g. `voicelink-carrier.fixture.json`) whose `description` names the
     // source repo, and JSON has no comment syntax to put that in.
@@ -106,18 +114,53 @@ function mentionsParentBrand(line: string): boolean {
   return PARENT_BRAND.test(maskAllowedIntegrationNames(line));
 }
 
-function parentBrandMentions(): string[] {
-  return SCANNED_ROOTS.flatMap((root) => walk(root)).flatMap((path) => {
-    const rel = relative(repoRoot, path);
+function parentBrandMentions(roots: readonly string[] = SCANNED_ROOTS, base = repoRoot): string[] {
+  const ignored = gitIgnoredFilter(base);
+  return roots.flatMap((root) => walk(root, ignored)).flatMap((path) => {
+    const rel = relative(base, path);
     return stripComments(readFileSync(path, 'utf8'))
       .split('\n')
       .flatMap((line, index) => (mentionsParentBrand(line) ? [`${rel}:${index + 1}: ${line.trim()}`] : []));
   });
 }
 
+/**
+ * A throwaway git work tree under the OS temp dir: `files` written (path → text), `tracked` added
+ * to the index, `.gitignore` as given. Answers its root.
+ */
+function tempRepo(files: Record<string, string>, gitignore: string, tracked: readonly string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'brand-guard-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  git('init', '-q');
+  writeFileSync(join(dir, '.gitignore'), gitignore);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  if (tracked.length > 0) git('add', '-f', '--', ...tracked);
+  return dir;
+}
+
 describe('no parent-product branding in what the server sends (B17)', () => {
   it('names the parent product nowhere in src or the shipped packages, outside comments', () => {
     expect(parentBrandMentions()).toEqual([]);
+  });
+
+  it('skips what git ignores, and still scans a tracked file and an untracked one no rule covers', () => {
+    const SENT = "export const s = 'Sent by Magick Voice';\n";
+    const dir = tempRepo({
+      'src/scratch/notes.ts': SENT,
+      'src/report.local.ts': SENT,
+      'src/tracked-ignored.ts': SENT,
+      'src/new-file.ts': SENT,
+      'src/clean.ts': 'export const x = 1;\n',
+    }, 'scratch/\n*.local.ts\ntracked-ignored.ts\n', ['src/tracked-ignored.ts', 'src/clean.ts']);
+    try {
+      expect(parentBrandMentions([join(dir, 'src')], dir).map((hit) => hit.split(':')[0]).sort())
+        .toEqual([join('src', 'new-file.ts'), join('src', 'tracked-ignored.ts')]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('defaults the brand to Magick Agency', () => {
