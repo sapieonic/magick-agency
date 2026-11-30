@@ -926,8 +926,8 @@ export function AgencyCampaignSettingsPage() {
     ...Object.keys(stationLive),
     ...(breakLimitsInvalid ? ['break_reasons'] : []),
   ];
-  /** The tabs holding a finding: what holds Save, what is said on a fact's row, and the server's answer. */
-  const invalidTabs = new Set([...holding, ...Object.keys(factsShown), ...Object.keys(fieldErrors)]
+  /** The tabs holding a finding: what holds Save, what is said on a fact's row, and the server's answer (its rule keys as they stand for the rules now, MV92). */
+  const invalidTabs = new Set([...holding, ...Object.keys(factsShown), ...Object.keys(rulesRefusal)]
     .map((field) => setupStepOfField(field, config.automationRules)));
   /*
     Contact assignment turned off after a campaign was set up with it: pacing still

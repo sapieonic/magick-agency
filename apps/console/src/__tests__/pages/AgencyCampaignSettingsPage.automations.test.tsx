@@ -524,6 +524,35 @@ describe('campaign settings — the rule editor', () => {
     expect(said(pickers()[0]!)).toContain('refused for On done');
   });
 
+  it('a stale refusal never marks a step: the steps needing a fix read the refusal as it stands for the rules now (MV92)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    const onStop: AgencyAutomationRule = {
+      id: 'on_stop', name: 'On stop', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    };
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, onStop] }));
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(apiError(400, {
+      error: 'Validation Error',
+      details: { 'automation_rules[0].action.template_name': 'refused for Thank payers' },
+    }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    saveSettings();
+    await waitFor(() => expect(currentTab()).toBe('purpose'));
+    const marked = (id: string) => document.querySelector(`[data-step-id="${id}"]`)!.hasAttribute('data-invalid');
+    expect(marked('purpose')).toBe(true);
+    expect(marked('agents')).toBe(false);
+
+    // The refused outcome rule goes: its refusal goes with it, and never marks On stop's step,
+    // though On stop is now automation_rules[0].
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    await act(async () => {});
+    fireEvent.click(purpose().getByRole('button', { name: 'Remove this message' }));
+    await act(async () => {});
+    expect(marked('agents')).toBe(false);
+    expect(marked('purpose')).toBe(false);
+  });
+
   it('a reader who cannot edit sees the campaign\u2019s own rules in words, read-only, and nothing is read (MV145)', async () => {
     mocks.flags = new Set([AUTOMATIONS]);
     mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'viewer' });
