@@ -481,9 +481,12 @@ describe('the variable catalogue\'s facts (MV64–MV67)', () => {
     const cat = automationVariableCatalogue();
     expect(cat.map((e) => e.key)).toEqual([
       'contact.*', 'call.disposition', 'call.disposition_label', 'call.notes', 'call.talk_seconds', 'call.callback_at',
-      'call.promise_date', 'call.promise_amount', 'call.ended_at', 'agent.name', 'campaign.name', 'campaign.pause_reason',
+      'call.promise_date', 'call.promise_amount', 'call.ended_at', 'agent.name', 'campaign.name', 'campaign.transition',
+      'campaign.pause_reason',
     ]);
     expect(cat.find((e) => e.key === 'campaign.pause_reason')!.triggers).toEqual(['campaign.paused']);
+    // The campaign triggers' own fact (MV145): what the campaign did, on the three campaign triggers only.
+    expect(cat.find((e) => e.key === 'campaign.transition')!.triggers).toEqual(['campaign.paused', 'campaign.stopped', 'campaign.completed']);
     expect(cat.find((e) => e.key === 'contact.*')!.triggers).toEqual(['call.dispositioned', 'call.unanswered']);
     expect(cat.find((e) => e.key === 'call.notes')!.triggers).toEqual(['call.dispositioned']);
     expect(cat.find((e) => e.key === 'campaign.name')!.triggers).toHaveLength(5);

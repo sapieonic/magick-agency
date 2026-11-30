@@ -99,6 +99,7 @@ export function setIntegrationSealerForTests(s: CredentialSealer | null | undefi
 export {
   FAKE_CAPABILITIES,
   FakeIntegrationTransport,
+  fakeAutomation,
   fakeBodyParameter,
   fakeConnection,
   fakeIdentity,

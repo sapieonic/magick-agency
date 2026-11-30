@@ -66,6 +66,7 @@ import { SETUP_STEPS, isSetupStepId, type SetupStepId } from '../../../utils/cam
 import { customersContinue } from '../../../utils/campaignSetup/ingestChips';
 import { isPurposePresetId, withPreset } from '../../../utils/campaignSetup/purposePresets';
 import { isAdvancedField, readyLine } from '../../../utils/campaignSetup/agentsTiming';
+import { isCampaignRulePath } from '../../../utils/integrations/automationRuleForm';
 import { StepCards } from '../../../components/campaign-setup';
 import { NameNumberStep } from './setup/NameNumberStep';
 import { CustomersStep } from './setup/CustomersStep';
@@ -562,7 +563,7 @@ export default function CampaignBuilderPage() {
         source: 'builder',
         field_error_count: Object.keys(findings).length,
       });
-      const first = findingsByStep(findings).keys().next();
+      const first = findingsByStep(findings, config.automationRules).keys().next();
       if (!first.done) goToFinding(first.value);
       return null;
     }
@@ -688,7 +689,11 @@ export default function CampaignBuilderPage() {
       const keys = Object.keys(rest);
       if (keys.length > 0) {
         setFieldErrors(rest);
-        setRefusedInAdvanced({ purpose: keys.some(isPurposeFoldField), agents: keys.some(isAdvancedField) });
+        setRefusedInAdvanced({
+          purpose: keys.some(isPurposeFoldField),
+          // A campaign trigger's rule is under Agents & timing's Advanced (MV145).
+          agents: keys.some((field) => isAdvancedField(field) || isCampaignRulePath(field, config.automationRules)),
+        });
       }
       if (nameRefusal !== undefined || callerIdsRefusal !== undefined) {
         // The name and the numbers are on Name & number, under their own fields.
@@ -696,7 +701,7 @@ export default function CampaignBuilderPage() {
         setCallerIdsError(callerIdsRefusal ?? null);
         goTo('basics');
       } else if (keys.length > 0) {
-        goTo(findingsByStep(rest).keys().next().value ?? 'agents');
+        goTo(findingsByStep(rest, config.automationRules).keys().next().value ?? 'agents');
       } else {
         setError(err instanceof Error ? err.message : 'Could not save the campaign.');
       }
@@ -806,7 +811,7 @@ export default function CampaignBuilderPage() {
     }
   }, [advanceAfterImport, finished, job, running, importing, error, step, goTo]);
 
-  const byStep = useMemo(() => findingsByStep(findings), [findings]);
+  const byStep = useMemo(() => findingsByStep(findings, config.automationRules), [findings, config.automationRules]);
   const configBlock = byStep.size > 0;
   const invalidSteps = useMemo(() => {
     const invalid = new Set<SetupStepId>(byStep.keys());
@@ -1041,6 +1046,7 @@ export default function CampaignBuilderPage() {
         ) : null}
 
         {step === 'agents' ? (
+          <AutomationEditorContext.Provider value={automationEditor}>
           <AgentsTimingStep
             mode="create"
             config={config}
@@ -1101,6 +1107,7 @@ export default function CampaignBuilderPage() {
             forceAdvancedOpen={refusedInAdvanced.agents || breakLimitsInvalid}
             sectionSources={sectionSources}
           />
+          </AutomationEditorContext.Provider>
         ) : null}
       </div>
 

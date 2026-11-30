@@ -30,6 +30,9 @@ export function setupStep(id: SetupStepId): SetupStep {
   return SETUP_STEPS.find((step) => step.id === id)!;
 }
 
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
+import { isCampaignRulePath } from '../integrations/automationRuleForm';
+
 // Keys a server refusal uses for Name & number's fields (`validateConfig` produces none of them).
 const BASICS_FIELDS = new Set(['name', 'caller_ids', 'telephony_provider', 'telephony_credential_id']);
 
@@ -40,11 +43,14 @@ const BASICS_FIELDS = new Set(['name', 'caller_ids', 'telephony_provider', 'tele
  * are on Name & number; the customer card on Customers (CS9); the buttons, the automatic outcomes
  * for unanswered calls and a template's script on Purpose & buttons (CS19); everything else
  * (hours, retries, wrap-up, assignment, inbound, the abandonment limit, recording, the call
- * summary, breaks, the daily target and the number display) on Agents & timing.
+ * summary, breaks, the daily target and the number display) on Agents & timing. An automation
+ * rule is on Purpose & buttons, but one on the campaign's own change (paused, stopped, completed) is
+ * under Agents & timing's Advanced (MV145): with `rules`, the campaign's list, its keys say which.
  */
-export function setupStepOfField(field: string): SetupStepId {
+export function setupStepOfField(field: string, rules: readonly AgencyAutomationRule[] = []): SetupStepId {
   if (BASICS_FIELDS.has(field)) return 'basics';
   if (field.startsWith('context_display')) return 'contacts';
+  if (isCampaignRulePath(field, rules)) return 'agents';
   if (
     field.startsWith('disposition_catalog')
     || field.startsWith('outcome_dispositions')

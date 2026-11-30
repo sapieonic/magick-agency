@@ -1,12 +1,17 @@
 import {
+  AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS,
   AGENCY_AUTOMATION_LIMITS,
+  type AgencyAutomationCampaignTriggerKind,
   type AgencyAutomationRule,
+  type AgencyAutomationRunAction,
   type AgencyAutomationVariableSource,
   type AgencyAutomationWhatsappAction,
 } from '@magick-agency/contracts/agency';
 import type { AgencyAutoDispositionOutcome, AgencyDispositionEntry } from '../../types/agency-campaign';
 import type {
   AgencyAutomationVariableCatalogueEntry,
+  AgencyIntegrationAutomation,
+  AgencyIntegrationAutomationUnselectableReason,
   AgencyIntegrationConnection,
   AgencyIntegrationTemplate,
   AgencyIntegrationTemplateUnsendableReason,
@@ -20,16 +25,27 @@ import { factAllowedOn, rulesWithMissingCodes } from '@magick-agency/domain/auto
  * following an edit of the buttons, what holds a save, and where a refusal's key lands. Pure: the
  * components are in `components/agency/automations/`.
  *
- * The editor writes the existing model (MV20–MV27) and nothing else: one rule per message, its
- * trigger naming ONE outcome (a button's code, or one unanswered outcome), its action a
- * `whatsapp_template`. Every other rule (a `run_automation`, which is phase 3's, MV75; a rule over
- * several outcomes; a campaign trigger; a code no button has) is shown as it is and saved as it is.
+ * The editor writes the existing model (MV20–MV27) and nothing else: one rule per message or
+ * automation, its trigger naming ONE outcome (a button's code, or one unanswered outcome) with a
+ * `whatsapp_template` or a `run_automation` action, or one campaign trigger with a `run_automation`
+ * action (MV140, MV145: a campaign trigger has no WhatsApp, MV26). Every other rule (a rule over
+ * several outcomes; a WhatsApp rule on a campaign trigger; a code no button has) is shown as it is
+ * and saved as it is.
  */
 
-/** What one editable rule is about: a button (by its code), or one outcome of an unanswered call. */
+/**
+ * What one editable rule is about: a button (by its code), one outcome of an unanswered call, or
+ * one of the campaign's own transitions (MV145: paused, stopped, completed).
+ */
 export type RuleTarget =
   | { kind: 'code'; code: string }
-  | { kind: 'unanswered'; outcome: AgencyAutoDispositionOutcome };
+  | { kind: 'unanswered'; outcome: AgencyAutoDispositionOutcome }
+  | { kind: 'campaign'; trigger: AgencyAutomationCampaignTriggerKind };
+
+/** Whether `kind` is one of the campaign's own triggers (paused, stopped, completed). */
+export function isCampaignTriggerKind(kind: string): kind is AgencyAutomationCampaignTriggerKind {
+  return (AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS as readonly string[]).includes(kind);
+}
 
 /** A rule with its place in the campaign's list: refusal keys and findings are by that place. */
 export interface IndexedRule {
@@ -37,20 +53,48 @@ export interface IndexedRule {
   index: number;
 }
 
-/** The one outcome a WhatsApp rule names, or null when it is not one this editor edits (MV85). */
+/**
+ * The one outcome or transition a rule names, or null when it is not one this editor edits (MV85,
+ * MV140): a WhatsApp message or an automation after ONE outcome, or an automation on ONE campaign
+ * trigger (a WhatsApp rule on a campaign trigger is refused by the server, MV26, and is not edited).
+ */
 export function targetOf(rule: AgencyAutomationRule): RuleTarget | null {
-  if (rule.action.kind !== 'whatsapp_template') return null;
   const t = rule.trigger;
+  if (isCampaignTriggerKind(t.kind)) return rule.action.kind === 'run_automation' ? { kind: 'campaign', trigger: t.kind } : null;
+  if (rule.action.kind !== 'whatsapp_template' && rule.action.kind !== 'run_automation') return null;
   if (t.kind === 'call.dispositioned') return t.codes.length === 1 ? { kind: 'code', code: t.codes[0]! } : null;
   if (t.kind === 'call.unanswered') return t.outcomes.length === 1 ? { kind: 'unanswered', outcome: t.outcomes[0]! } : null;
   return null;
+}
+
+/** Whether `rule` is on one of the campaign's own triggers (step 4's Advanced, MV145). */
+export function isCampaignRule(rule: AgencyAutomationRule | undefined): boolean {
+  return rule !== undefined && isCampaignTriggerKind(rule.trigger.kind);
+}
+
+/**
+ * Whether body path `field` is about a campaign-trigger rule (`automation_rules[n]…` with rule n on
+ * paused, stopped or completed): such a rule is edited on Agents & timing, under Advanced (MV145),
+ * so its findings and refusals are that step's, not Purpose & buttons'.
+ */
+export function isCampaignRulePath(field: string, rules: readonly AgencyAutomationRule[]): boolean {
+  const i = ruleIndexOf(field);
+  return i !== null && isCampaignRule(rules[i]);
 }
 
 /** Whether the console edits `rule` here: a WhatsApp message after one button these buttons have, or one unanswered outcome. */
 export function isEditableRule(rule: AgencyAutomationRule, dispositions: readonly AgencyDispositionEntry[]): boolean {
   const target = targetOf(rule);
   if (target === null) return false;
-  return target.kind === 'unanswered' || dispositions.some((d) => d.code === target.code);
+  return target.kind !== 'code' || dispositions.some((d) => d.code === target.code);
+}
+
+/** Whether two targets are the same outcome or transition. */
+function sameTarget(a: RuleTarget, b: RuleTarget): boolean {
+  if (a.kind === 'code' && b.kind === 'code') return a.code === b.code;
+  if (a.kind === 'unanswered' && b.kind === 'unanswered') return a.outcome === b.outcome;
+  if (a.kind === 'campaign' && b.kind === 'campaign') return a.trigger === b.trigger;
+  return false;
 }
 
 /** The rules about `target`, in list order, each with its index. */
@@ -58,10 +102,7 @@ export function rulesFor(rules: readonly AgencyAutomationRule[], target: RuleTar
   const out: IndexedRule[] = [];
   rules.forEach((rule, index) => {
     const t = targetOf(rule);
-    if (t === null || t.kind !== target.kind) return;
-    if (t.kind === 'code' ? t.code === (target as { code: string }).code : t.outcome === (target as { outcome: string }).outcome) {
-      out.push({ rule, index });
-    }
+    if (t !== null && sameTarget(t, target)) out.push({ rule, index });
   });
   return out;
 }
@@ -86,8 +127,8 @@ function defaultRuleName(what: string): string {
   return `WhatsApp after ${what.trim() || 'this outcome'}`.slice(0, AGENCY_AUTOMATION_LIMITS.rule_name_chars);
 }
 
-/** A new, empty WhatsApp rule about `target`: on, a campaign call, nothing picked yet (MV87). */
-export function newWhatsappRule(target: RuleTarget, what: string, id: string = newRuleId()): AgencyAutomationRule {
+/** A new, empty WhatsApp rule about `target`: on, a campaign call, nothing picked yet (MV87). A campaign's own change sends no WhatsApp (MV26). */
+export function newWhatsappRule(target: Exclude<RuleTarget, { kind: 'campaign' }>, what: string, id: string = newRuleId()): AgencyAutomationRule {
   return {
     id,
     name: defaultRuleName(what),
@@ -98,6 +139,74 @@ export function newWhatsappRule(target: RuleTarget, what: string, id: string = n
       : { kind: 'call.unanswered', outcomes: [target.outcome] },
     action: { kind: 'whatsapp_template', connection_id: '', template_name: '', language: '', variables: {} },
   };
+}
+
+/** "Automation after Will pay", "Automation when the campaign is paused": at most 80 characters. */
+function defaultAutomationRuleName(target: RuleTarget, what: string): string {
+  const name = target.kind === 'campaign' ? `Automation ${what.trim()}` : `Automation after ${what.trim() || 'this outcome'}`;
+  return name.slice(0, AGENCY_AUTOMATION_LIMITS.rule_name_chars);
+}
+
+/**
+ * A new, empty "run automation" rule about `target` (MV140, MV145): on, a campaign call, no
+ * automation picked yet and no values, its id made once as a message's is (MV87).
+ */
+export function newAutomationRule(target: RuleTarget, what: string, id: string = newRuleId()): AgencyAutomationRule {
+  return {
+    id,
+    name: defaultAutomationRuleName(target, what),
+    enabled: true,
+    call_types: ['campaign'],
+    trigger: target.kind === 'code'
+      ? { kind: 'call.dispositioned', codes: [target.code] }
+      : target.kind === 'unanswered'
+        ? { kind: 'call.unanswered', outcomes: [target.outcome] }
+        : { kind: target.trigger },
+    action: { kind: 'run_automation', automation_id: '', variables: {} },
+  };
+}
+
+/** The action of an automation rule (the automation editor is only ever given one). */
+export function automationAction(rule: AgencyAutomationRule): AgencyAutomationRunAction {
+  if (rule.action.kind !== 'run_automation') throw new Error('not an automation rule');
+  return rule.action;
+}
+
+/** `rule` with its automation action patched: the id, name, trigger and any conditions are kept (MV88). */
+export function withAutomationAction(rule: AgencyAutomationRule, patch: Partial<Omit<AgencyAutomationRunAction, 'kind'>>): AgencyAutomationRule {
+  return { ...rule, action: { ...automationAction(rule), ...patch } };
+}
+
+/**
+ * `rule` starting `automation` (MV142): its id, the map kept as it was; a map still empty takes the
+ * names the automation's sample declares, each not mapped yet, so the admin sees what it expects.
+ */
+export function withAutomation(rule: AgencyAutomationRule, automation: Pick<AgencyIntegrationAutomation, 'id' | 'variable_keys'>): AgencyAutomationRule {
+  const before = automationAction(rule).variables;
+  const variables = Object.keys(before).length > 0
+    ? before
+    : Object.fromEntries(automation.variable_keys.map((key) => [key, UNMAPPED]));
+  return withAutomationAction(rule, { automation_id: automation.id, variables });
+}
+
+/** A variable name a rule may give an automation (MV142): `[A-Za-z0-9_]`, at most 64. */
+export const AUTOMATION_VARIABLE_NAME_RE = /^[A-Za-z0-9_]{1,64}$/;
+
+/**
+ * Why `name` cannot be added to an automation's map, or null when it can: empty, not
+ * `[A-Za-z0-9_]{1,64}`, already in the map, or the map full (MV28's 20).
+ */
+export function automationVariableNameProblem(name: string, variables: Readonly<Record<string, unknown>>): string | null {
+  if (name === '') return RULE_COPY.nameEmpty;
+  if (!AUTOMATION_VARIABLE_NAME_RE.test(name)) return RULE_COPY.nameShape;
+  if (Object.hasOwn(variables, name)) return RULE_COPY.nameTaken;
+  if (Object.keys(variables).length >= AGENCY_AUTOMATION_LIMITS.variables_per_action) return RULE_COPY.tooManyValues;
+  return null;
+}
+
+/** The variable map with `name` taken out, the others kept in their order. */
+export function withoutVariable<T>(variables: Readonly<Record<string, T>>, name: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(variables).filter(([key]) => key !== name));
 }
 
 /** The action of a WhatsApp rule (the editor is only ever given one). */
@@ -116,7 +225,7 @@ export function withAction(rule: AgencyAutomationRule, patch: Partial<AgencyAuto
  * no "unset" source, and a key left out of the map would let a save through that MagickVoice then
  * refuses (`missing_variables`); held as an empty text, the save is held instead.
  */
-const UNMAPPED: AgencyAutomationVariableSource = Object.freeze({ source: 'literal', value: '' }) as AgencyAutomationVariableSource;
+export const UNMAPPED: AgencyAutomationVariableSource = Object.freeze({ source: 'literal', value: '' }) as AgencyAutomationVariableSource;
 
 /** The keys of the template's parameters a rule fills: the text ones (a media parameter has none). */
 function parameterKeys(template: AgencyIntegrationTemplate): string[] {
@@ -299,6 +408,13 @@ export const RULE_COPY = {
   staleParts: (parts: readonly string[]) =>
     `This message still fills ${parts.map((p) => `{{${p}}}`).join(', ')}, which the template no longer has, so MagickVoice would not send it. Pick another template and then this one again to update what goes in the message.`,
   tooMany: `A campaign can have up to ${AGENCY_AUTOMATION_LIMITS.rules_per_campaign} automation rules.`,
+  pickAutomation: 'Pick the MagickVoice automation to start.',
+  noCustomer: 'A campaign’s own change has no customer, so a column of the customer’s row cannot be used. Pick something else.',
+  notOnCampaign: 'This is not known for this change of the campaign. Pick something else.',
+  nameEmpty: 'Type a name for the value.',
+  nameShape: 'Use only letters, numbers and _ in the name, up to 64 characters.',
+  nameTaken: 'This automation already gets a value with this name.',
+  tooManyValues: `An automation can get up to ${AGENCY_AUTOMATION_LIMITS.variables_per_action} values.`,
 } as const;
 
 /** `automation_rules[2]`. */
@@ -353,6 +469,10 @@ export function automationRuleFindings(
   rules.forEach((rule, index) => {
     if (!isEditableRule(rule, dispositions)) return;
     const at = ruleAt(index);
+    if (rule.action.kind === 'run_automation') {
+      automationFindings(rule, rule.action, at, errors);
+      return;
+    }
     const action = whatsappAction(rule);
     if (action.connection_id.trim() === '') errors[`${at}.action.connection_id`] = RULE_COPY.pickConnection;
     if (action.template_name.trim() === '') errors[`${at}.action.template_name`] = RULE_COPY.pickTemplate;
@@ -367,18 +487,52 @@ export function automationRuleFindings(
     }
     for (const [key, source] of Object.entries(action.variables)) {
       if (template && !parameterKeys(template).includes(key)) continue;
-      const field = `${at}.action.variables.${key}`;
-      if (source.source === 'literal') {
-        if (source.value.trim() === '') errors[field] = RULE_COPY.unmapped;
-        else if (source.value.length > AGENCY_AUTOMATION_LIMITS.text_chars) errors[field] = RULE_COPY.textTooLong;
-      } else if (source.source === 'contact_field') {
-        if (source.field.trim() === '') errors[field] = RULE_COPY.pickColumn;
-      } else if (!factAllowedOn(source.fact, rule.trigger.kind)) {
-        errors[field] = RULE_COPY.notOnTrigger;
-      }
+      const problem = sourceProblem(source, rule.trigger.kind);
+      if (problem) errors[`${at}.action.variables.${key}`] = problem;
     }
   });
   return errors;
+}
+
+/** What is wrong with one value's source on a rule with `trigger`, or null (MV27, MV65, MV132). */
+function sourceProblem(source: AgencyAutomationVariableSource, trigger: string): string | null {
+  if (source.source === 'literal') {
+    if (source.value.trim() === '') return RULE_COPY.unmapped;
+    if (source.value.length > AGENCY_AUTOMATION_LIMITS.text_chars) return RULE_COPY.textTooLong;
+    return null;
+  }
+  if (source.source === 'contact_field') {
+    // A campaign's own change has no call and no customer (MV26).
+    if (isCampaignTriggerKind(trigger)) return RULE_COPY.noCustomer;
+    return source.field.trim() === '' ? RULE_COPY.pickColumn : null;
+  }
+  if (factAllowedOn(source.fact, trigger)) return null;
+  return isCampaignTriggerKind(trigger) ? RULE_COPY.notOnCampaign : RULE_COPY.notOnTrigger;
+}
+
+/**
+ * An automation rule's findings (MV140, MV142, MV145): an automation picked, each value's name a
+ * rule may use and its source on the rule's trigger (on a campaign trigger only the campaign's own
+ * facts: its name, what it did, and on a pause why, `factAllowedOn`), at most 20 values.
+ */
+function automationFindings(
+  rule: AgencyAutomationRule,
+  action: AgencyAutomationRunAction,
+  at: string,
+  errors: Record<string, string>,
+): void {
+  if (action.automation_id.trim() === '') errors[`${at}.action.automation_id`] = RULE_COPY.pickAutomation;
+  const entries = Object.entries(action.variables);
+  if (entries.length > AGENCY_AUTOMATION_LIMITS.variables_per_action) errors[`${at}.action.variables`] = RULE_COPY.tooManyValues;
+  for (const [key, source] of entries) {
+    const field = `${at}.action.variables.${key}`;
+    if (!AUTOMATION_VARIABLE_NAME_RE.test(key)) {
+      errors[field] = RULE_COPY.nameShape;
+      continue;
+    }
+    const problem = sourceProblem(source, rule.trigger.kind);
+    if (problem) errors[field] = problem;
+  }
 }
 
 function missingCodesMessage(codes: readonly string[], dispositions: readonly AgencyDispositionEntry[]): string {
@@ -393,6 +547,7 @@ function missingCodesMessage(codes: readonly string[], dispositions: readonly Ag
 export interface RuleFieldKeys {
   rule: string;
   trigger: string;
+  automation: string;
   connection: string;
   template: string;
   variable: (key: string) => string;
@@ -405,6 +560,7 @@ export function ruleFieldKeys(index: number): RuleFieldKeys {
   return {
     rule: at,
     trigger: `${at}.trigger`,
+    automation: `${at}.action.automation_id`,
     connection: `${at}.action.connection_id`,
     template: `${at}.action.template_name`,
     variable: (key) => `${at}.action.variables.${key}`,
@@ -442,7 +598,8 @@ export function ruleFieldMessages(
       // A part the editor shows no row for (one the template no longer has) is said on the rule.
       if (key === undefined) put(keys.rule, message);
       else put(keys.variable(key), message);
-    } else if (rest === '.action.connection_id') put(keys.connection, message);
+    } else if (rest === '.action.automation_id') put(keys.automation, message);
+    else if (rest === '.action.connection_id') put(keys.connection, message);
     else if (rest === '.action.template_name' || rest === '.action.language') put(keys.template, message);
     else if (rest.startsWith('.trigger')) put(keys.trigger, message);
     else if (rest === '.enabled') put(keys.enabled, message);
@@ -537,8 +694,32 @@ export function connectionLabel(c: AgencyIntegrationConnection): string {
   return c.phone_number ? `${c.name} · ${c.phone_number}` : c.name;
 }
 
-/** What a rule sends, in one line, for a button's summary: "Sends WhatsApp ‘payment_thanks’". */
-export function ruleSummary(rule: AgencyAutomationRule): string {
+/** Why an automation cannot be picked, in plain words (MV141). */
+export const UNSELECTABLE_WORDS: Readonly<Record<AgencyIntegrationAutomationUnselectableReason, string>> = {
+  paused: 'This automation is paused in MagickVoice, so it does not run until it is switched back on there.',
+  draft: 'This automation is still a draft in MagickVoice, so it does not run until it is published there.',
+  not_active: 'This automation is not active in MagickVoice, so it does not run until it is.',
+};
+
+/** Short form, in the picker's option. */
+export const UNSELECTABLE_SHORT: Readonly<Record<AgencyIntegrationAutomationUnselectableReason, string>> = {
+  paused: 'paused',
+  draft: 'draft',
+  not_active: 'not active',
+};
+
+/**
+ * What a rule does, in one line, for a button's summary: "Then sends WhatsApp ‘payment_thanks’",
+ * "Then starts the MagickVoice automation ‘Thank payers’" (its name where the list was read,
+ * `automationName`, else its id).
+ */
+export function ruleSummary(rule: AgencyAutomationRule, automationName?: (id: string) => string | null): string {
+  if (rule.action.kind === 'run_automation') {
+    const id = rule.action.automation_id;
+    const label = id ? (automationName?.(id) ?? id) : '';
+    const what = id ? `the MagickVoice automation ‘${label}’` : 'a MagickVoice automation (not set up yet)';
+    return rule.enabled ? `Then starts ${what}.` : `Would start ${what}, but it is switched off.`;
+  }
   const a = whatsappAction(rule);
   const what = a.template_name ? `WhatsApp ‘${a.template_name}’` : 'a WhatsApp message (not set up yet)';
   return rule.enabled ? `Then sends ${what}.` : `Would send ${what}, but it is switched off.`;

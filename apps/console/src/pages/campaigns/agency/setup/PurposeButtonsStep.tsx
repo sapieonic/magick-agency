@@ -40,6 +40,7 @@ import { UnansweredWhatsAppRules } from '../../../../components/agency/automatio
 import {
   firstOfCode,
   followCatalogEditRuleRows,
+  isCampaignRulePath,
   isRulePath,
   onlyRuleErrors,
   refusalForRulesNow,
@@ -214,7 +215,8 @@ export function PurposeButtonsStep({
   // ── Findings ────────────────────────────────────────────────────────────────
   const live = useMemo(() => {
     const all = validateConfig(config, editorOn && automation ? automation.checks : {});
-    return Object.fromEntries(Object.entries(all).filter(([field]) => isStepField(field)));
+    // A campaign trigger's rule is Agents & timing's, under Advanced (MV145).
+    return Object.fromEntries(Object.entries(all).filter(([field]) => isStepField(field) && !isCampaignRulePath(field, config.automationRules)));
   }, [config, editorOn, automation]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
@@ -247,6 +249,7 @@ export function PurposeButtonsStep({
     const rule = i === null ? undefined : rules[i];
     if (!rule || !isEditableRule(rule, dispositions)) return null;
     const target = targetOf(rule)!;
+    if (target.kind === 'campaign') return null;
     return target.kind === 'unanswered' ? 'fold' : dispositions.findIndex((d) => d.code === target.code);
   };
 
@@ -365,8 +368,8 @@ export function PurposeButtonsStep({
   const setRules = (automationRules: AgencyAutomationRule[]) => onChange({ ...config, automationRules });
   /** The server's refusal of the rules, kept apart from the live findings it wins over. */
   const ruleServer = useMemo(
-    () => onlyRuleErrors(fieldErrors),
-    [fieldErrors],
+    () => Object.fromEntries(Object.entries(onlyRuleErrors(fieldErrors)).filter(([field]) => !isCampaignRulePath(field, rules))),
+    [fieldErrors, rules],
   );
   const ruleLive = useMemo(
     () => Object.fromEntries(Object.entries(live).filter(([field]) => field.startsWith('automation_rules'))),
@@ -440,7 +443,9 @@ export function PurposeButtonsStep({
                 const first = firstOfCode(dispositions).includes(entry);
                 return {
                   fields: rowRuleFields(index),
-                  summaries: rulesListed ? rulesFor(rules, { kind: 'code', code: entry.code }).map(({ rule }) => ruleSummary(rule)) : [],
+                  summaries: rulesListed
+                    ? rulesFor(rules, { kind: 'code', code: entry.code }).map(({ rule }) => ruleSummary(rule, automation?.automationName))
+                    : [],
                   messagesOnRemove: rulesListed && dispositions.filter((d) => d.code === entry.code).length === 1
                     ? messagesAfter(rules, dispositions, entry.code)
                     : 0,

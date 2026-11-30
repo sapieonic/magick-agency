@@ -359,3 +359,50 @@ export interface AgencyIntegrationTemplatesResponse {
   /** The server's own variable catalogue, so the editor maps parameters from one list. */
   variables: AgencyAutomationVariableCatalogueEntry[];
 }
+
+// ── The rule editor's automation picker (docs/integrations.md MV140–MV143) ──────────────────────
+//
+//  - `GET /integrations/magickvoice/automations`        → {@link AgencyIntegrationAutomationsResponse}
+//  - `GET /integrations/magickvoice/automations/:id`    → {@link AgencyIntegrationAutomationResponse}
+//
+// The same floor, gates, cache and refusals as the connections and templates (MV77, MV80); an id
+// that is not a MagickVoice id is a 400 naming it, one the linked account does not have
+// `404 integration_automation_not_found`.
+
+/** Why an automation cannot be picked for a rule, when it cannot (MV141): only an `active` one runs. */
+export const AGENCY_INTEGRATION_AUTOMATION_UNSELECTABLE_REASONS = ['paused', 'draft', 'not_active'] as const;
+export type AgencyIntegrationAutomationUnselectableReason = (typeof AGENCY_INTEGRATION_AUTOMATION_UNSELECTABLE_REASONS)[number];
+
+/** One of the linked account's automations that start on `external.event`, as the picker needs it. */
+export interface AgencyIntegrationAutomation {
+  /** The `automation_id` a `run_automation` action names. */
+  id: string;
+  name: string;
+  /** As MagickVoice says it (`active`, `paused`, `draft`, or a later word). */
+  status: string;
+  /** True when a rule can start it now: `active`. */
+  selectable: boolean;
+  /** Why not, when not: `paused`, `draft`, or `not_active` for any other word. */
+  unselectable_reason: AgencyIntegrationAutomationUnselectableReason | null;
+  /** The event names it listens for, when it declares any (a rule sends its trigger's kind, MV26). */
+  event_names: string[] | null;
+  /**
+   * The variable names its sample payload declares (MV142), offered as the names of the rule's
+   * variable map: `[A-Za-z0-9_]`, at most 64 characters, at most 20; empty when it declares none.
+   */
+  variable_keys: string[];
+  /** ISO-8601, as MagickVoice sent it. */
+  updated_at: string;
+}
+
+export interface AgencyIntegrationAutomationsResponse {
+  automations: AgencyIntegrationAutomation[];
+  /** True when the account has more than the server reads (10 pages of 20): the list is cut there. */
+  truncated: boolean;
+  /** The server's own variable catalogue, so the editor maps values from one list (MV64). */
+  variables: AgencyAutomationVariableCatalogueEntry[];
+}
+
+export interface AgencyIntegrationAutomationResponse {
+  automation: AgencyIntegrationAutomation;
+}

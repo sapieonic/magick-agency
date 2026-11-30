@@ -85,6 +85,7 @@ import {
   AGENCY_FACT_KEY_MAX_CHARS,
   AGENCY_FACT_KEY_PATTERN,
   AGENCY_SCRIPT_FIXED_PLACEHOLDERS,
+  type AgencyAutomationRule,
 } from '@magick-agency/contracts/agency';
 import { useAgencyCarriers } from '../../hooks/useAgencyCarriers';
 import {
@@ -514,9 +515,12 @@ export function AgencyCampaignSettingsPage() {
    * Take the person to a finding, as New campaign's goToFinding does: the tab on screen when it
    * holds one, else the first tab that does, then its first field with a finding takes focus.
    */
+  /** The rules now, for where a finding is (a campaign trigger's rule is on Agents & timing, MV145). */
+  const rulesRef = useRef<readonly AgencyAutomationRule[]>([]);
+  rulesRef.current = config?.automationRules ?? [];
   const goToFinding = useCallback(
     (fields: readonly string[]) => {
-      const tabs = new Set(fields.map(setupStepOfField));
+      const tabs = new Set(fields.map((field) => setupStepOfField(field, rulesRef.current)));
       const target = tabs.has(tabRef.current) ? tabRef.current : SETUP_STEPS.find((step) => tabs.has(step.id))?.id;
       if (!target) return;
       showTab(target);
@@ -917,7 +921,8 @@ export function AgencyCampaignSettingsPage() {
     ...(breakLimitsInvalid ? ['break_reasons'] : []),
   ];
   /** The tabs holding a finding: what holds Save, what is said on a fact's row, and the server's answer. */
-  const invalidTabs = new Set([...holding, ...Object.keys(factsShown), ...Object.keys(fieldErrors)].map(setupStepOfField));
+  const invalidTabs = new Set([...holding, ...Object.keys(factsShown), ...Object.keys(fieldErrors)]
+    .map((field) => setupStepOfField(field, config.automationRules)));
   /*
     Contact assignment turned off after a campaign was set up with it: pacing still
     follows what the campaign stores (CA9 gates the surface, never the runtime), and
@@ -1149,6 +1154,7 @@ export function AgencyCampaignSettingsPage() {
                 ))}
               </div>
             )}
+            <AutomationEditorContext.Provider value={automationEditor}>
             <AgentsTimingStep
               mode="edit"
               config={config}
@@ -1197,6 +1203,7 @@ export function AgencyCampaignSettingsPage() {
               anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents' }}
               readOnly={!canEdit}
             />
+            </AutomationEditorContext.Provider>
           </div>
         </Fragment>
 

@@ -18,6 +18,10 @@ import { CallingHoursBlock } from './CallingHoursBlock';
 import { UnansweredRuleBlock } from './UnansweredRuleBlock';
 import { AgentScreenRows, RecordingRows, WrapupRow, type RecordingControls } from './AgentScreenRows';
 import type { SetupSectionSources } from './sectionSources';
+import { FieldError } from '../../../../components/common/FieldError';
+import { automationEditorShown, useAutomationEditorContext } from '../../../../components/agency/automations/AutomationEditorContext';
+import { CampaignAutomationRules } from '../../../../components/agency/automations/CampaignAutomationRules';
+import { isCampaignRulePath } from '../../../../utils/integrations/automationRuleForm';
 import styles from './AgentsTimingStep.module.css';
 
 export { readyLine } from '../../../../utils/campaignSetup/agentsTiming';
@@ -136,25 +140,45 @@ export function AgentsTimingStep({
     ) : block);
 
   /* ── Findings ───────────────────────────────────────────────────────────── */
+  const automation = useAutomationEditorContext();
+  /** The rule editor is on screen: the campaign's own rules are checked as typed (MV93, MV145). */
+  const editorOn = !readOnly && automationEditorShown(automation);
+  const rules = config.automationRules;
   const dailyTarget = agentScreen?.dailyTarget;
   const live = useMemo(() => {
     if (readOnly) return {};
-    const found = validateConfig(config);
+    // The rules' findings are Purpose & buttons', but a campaign trigger's are this step's (MV145).
+    const found = Object.fromEntries(
+      Object.entries(validateConfig(config, editorOn && automation ? automation.checks : {}))
+        .filter(([field]) => !field.startsWith('automation_rules') || isCampaignRulePath(field, config.automationRules)),
+    );
     const target = dailyTarget === undefined ? null : dailyTargetError(dailyTarget);
     return target ? { ...found, daily_target_calls: target } : found;
-  }, [readOnly, config, dailyTarget]);
+  }, [readOnly, config, dailyTarget, editorOn, automation]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
     () => new Set(Object.keys(live).filter((field) => !(field in fieldErrors))),
     [live, fieldErrors],
   );
   const errors = useConfigFieldErrors(merged, quiet);
+  /** The campaign rules' findings and the server's refusal of them, kept apart (MV92). */
+  const campaignRuleLive = useMemo(
+    () => Object.fromEntries(Object.entries(live).filter(([field]) => isCampaignRulePath(field, rules))),
+    [live, rules],
+  );
+  const campaignRuleServer = useMemo(
+    () => Object.fromEntries(Object.entries(fieldErrors).filter(([field]) => isCampaignRulePath(field, rules))),
+    [fieldErrors, rules],
+  );
+  /* A refusal of a campaign rule with the editor not on screen: said here, so the step that holds it says why. */
+  const hiddenCampaignRuleRefusals = editorOn ? [] : Object.entries(campaignRuleServer);
 
   const setRetry = (retryPolicy: CampaignConfigState['retryPolicy']) => onChange({ ...config, retryPolicy });
 
   /* ── Advanced ───────────────────────────────────────────────────────────── */
   const [ownOpen, setOwnOpen] = useState(false);
-  const advancedFinding = hasAdvancedFinding(merged, unansweredOutcomes);
+  const advancedFinding = hasAdvancedFinding(merged, unansweredOutcomes)
+    || Object.keys(merged).some((field) => isCampaignRulePath(field, rules));
   // A fold the page opened stays open once it lets go, as one the supervisor opened does.
   useEffect(() => {
     if (forceAdvancedOpen) setOwnOpen(true);
@@ -307,6 +331,21 @@ export function AgentsTimingStep({
                   />
                 )) : null}
                 {breakLimits ? sourced('breaks', breakLimits) : null}
+              </div>
+            ) : null}
+            {readOnly ? null : (
+              <CampaignAutomationRules
+                rules={rules}
+                onRulesChange={(automationRules) => onChange({ ...config, automationRules })}
+                live={campaignRuleLive}
+                server={campaignRuleServer}
+              />
+            )}
+            {hiddenCampaignRuleRefusals.length > 0 ? (
+              <div data-testid="campaign-automation-refusals">
+                {hiddenCampaignRuleRefusals.map(([field, message]) => (
+                  <FieldError key={field} id={`agents-${field.replace(/[^A-Za-z0-9_]/g, '_')}`} message={message} className="error-text" />
+                ))}
               </div>
             ) : null}
           </div>

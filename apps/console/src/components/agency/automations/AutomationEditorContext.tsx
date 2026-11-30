@@ -2,8 +2,15 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
-import { getIntegrationConnections, getIntegrationLink, getIntegrationTemplates, integrationReadMessage } from '../../../api/integrations';
+import {
+  getIntegrationAutomations,
+  getIntegrationConnections,
+  getIntegrationLink,
+  getIntegrationTemplates,
+  integrationReadMessage,
+} from '../../../api/integrations';
 import type {
+  AgencyIntegrationAutomationsResponse,
   AgencyIntegrationConnection,
   AgencyIntegrationTemplatesResponse,
 } from '../../../types/integrations';
@@ -49,6 +56,14 @@ export interface AutomationEditorValue {
   templates: EditorRead<AgencyIntegrationTemplatesResponse>;
   /** Ask for both reads; the first editor on screen does, and later calls do nothing. */
   load: () => void;
+  /**
+   * The linked account's automations and the variable catalogue (MV140): read when the first
+   * "run automation" editor on screen asks (`loadAutomations`), apart from the WhatsApp reads.
+   */
+  automations: EditorRead<AgencyIntegrationAutomationsResponse>;
+  loadAutomations: () => void;
+  /** An automation's name by its id, once the list was read; null when it is not listed (yet). */
+  automationName: (id: string) => string | null;
   /**
    * The roster's columns, for a `contact.*` value: the campaign's when known, else null (a
    * template has no roster, and a column is typed).
@@ -150,11 +165,13 @@ export function useAutomationEditor({
     an editor mounting in the same commit asks in its own effect, which runs before this hook's.
   */
   const [asked, setAsked] = useState(false);
+  const [askedAutomations, setAskedAutomations] = useState(false);
   const scopeKey = `${ready}|${tenant ?? ''}|${account ?? ''}`;
   const [seenScope, setSeenScope] = useState(scopeKey);
   if (seenScope !== scopeKey) {
     setSeenScope(scopeKey);
     setAsked(false);
+    setAskedAutomations(false);
   }
   const readConnections = useCallback(() => getIntegrationConnections(tenant, account), [tenant, account]);
   const readTemplates = useCallback(() => getIntegrationTemplates(tenant, account), [tenant, account]);
@@ -163,6 +180,16 @@ export function useAutomationEditor({
   const load = useCallback(() => {
     if (ready) setAsked(true);
   }, [ready]);
+  const readAutomations = useCallback(() => getIntegrationAutomations(tenant, account), [tenant, account]);
+  const automations = useEditorRead(readAutomations, (res) => res, ready && askedAutomations);
+  const loadAutomations = useCallback(() => {
+    if (ready) setAskedAutomations(true);
+  }, [ready]);
+  const automationList = automations.data?.automations;
+  const automationName = useCallback(
+    (id: string) => automationList?.find((a) => a.id === id)?.name ?? null,
+    [automationList],
+  );
 
   const templateList = templates.status === 'ready' ? (templates.data?.templates ?? null) : null;
   const checks = useMemo<ConfigCheckOptions>(
@@ -170,7 +197,10 @@ export function useAutomationEditor({
     [ready, templateList],
   );
   return useMemo(
-    () => ({ gate, connections, templates, load, columns, shown: ready, listed: listedBy(gate), checks }),
-    [gate, connections, templates, load, columns, ready, checks],
+    () => ({
+      gate, connections, templates, load, automations, loadAutomations, automationName,
+      columns, shown: ready, listed: listedBy(gate), checks,
+    }),
+    [gate, connections, templates, load, automations, loadAutomations, automationName, columns, ready, checks],
   );
 }

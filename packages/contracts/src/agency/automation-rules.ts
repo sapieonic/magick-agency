@@ -205,6 +205,7 @@ export const AGENCY_AUTOMATION_VARIABLE_CATALOGUE = [
   { key: 'call.ended_at', label: 'When the call ended', source: 'fact', fact: 'ended_at', example: '20 Nov, 3:00 PM' },
   { key: 'agent.name', label: 'Agent’s name', source: 'fact', fact: 'agent_name', example: 'Asha Rao' },
   { key: 'campaign.name', label: 'Campaign name', source: 'fact', fact: 'campaign_name', example: 'Diwali dues' },
+  { key: 'campaign.transition', label: 'What the campaign did (paused, stopped or completed)', source: 'fact', fact: 'transition', example: 'paused' },
   { key: 'campaign.pause_reason', label: 'Why the campaign was paused', source: 'fact', fact: 'pause_reason', example: 'supervisor' },
 ] as const satisfies ReadonlyArray<{
   key: string;

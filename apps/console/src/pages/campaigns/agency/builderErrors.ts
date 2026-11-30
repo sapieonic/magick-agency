@@ -1,5 +1,6 @@
 import { SETUP_STEPS, setupStep, setupStepOfField, type SetupStepId } from '../../../utils/campaignSetup/setupSteps';
 import { joinAnd } from '../../../utils/agencyCampaignConfigForm';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 
 /*
   Where a config finding belongs in New campaign, and what the page says about it.
@@ -14,11 +15,14 @@ import { joinAnd } from '../../../utils/agencyCampaignConfigForm';
   the rule campaign Settings' tabs use too; this file counts findings by it and words the footer.
 */
 
-/** How many findings each step holds, in step order. Steps with none are left out. */
-export function findingsByStep(errors: Record<string, string>): Map<SetupStepId, number> {
+/**
+ * How many findings each step holds, in step order. Steps with none are left out. `rules`: the
+ * campaign's automation rules, so a campaign trigger's finding counts on Agents & timing (MV145).
+ */
+export function findingsByStep(errors: Record<string, string>, rules: readonly AgencyAutomationRule[] = []): Map<SetupStepId, number> {
   const counts = new Map<SetupStepId, number>();
   for (const field of Object.keys(errors)) {
-    const step = setupStepOfField(field);
+    const step = setupStepOfField(field, rules);
     counts.set(step, (counts.get(step) ?? 0) + 1);
   }
   const ordered = new Map<SetupStepId, number>();

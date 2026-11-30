@@ -32,7 +32,7 @@ const RUN: AgencyAutomationRunRow = {
   id: 'r-1', rule_id: 'thanks', rule_name: 'Thank payers', trigger: 'call.dispositioned', action_kind: 'whatsapp_template',
   call_type: 'campaign', status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice', tries: 1,
   next_attempt_at: '2026-11-20T09:30:00.000Z', sent_at: null, finished_at: '2026-11-20T09:31:00.000Z',
-  created_at: '2026-11-20T09:30:00.000Z', external_id: null, attempt_id: 'att-1', transition_at: null,
+  created_at: '2026-11-20T09:30:00.000Z', external_id: null, attempt_id: 'att-1', transition_at: null, pause_reason: null,
   contact: { contact_id: 'k-1', name: 'Meera Iyer', phone_e164: '+919811122233' },
   whatsapp: { template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1' }, automation: null,
 };

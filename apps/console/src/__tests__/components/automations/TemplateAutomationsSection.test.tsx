@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getIntegrationLink: vi.fn(),
   getIntegrationConnections: vi.fn(),
   getIntegrationTemplates: vi.fn(),
+  getIntegrationAutomations: vi.fn(),
 }));
 
 vi.mock('../../../contexts/TenantContext', () => ({
@@ -29,6 +30,7 @@ vi.mock('../../../api/integrations', async (importOriginal) => ({
   getIntegrationLink: mocks.getIntegrationLink,
   getIntegrationConnections: mocks.getIntegrationConnections,
   getIntegrationTemplates: mocks.getIntegrationTemplates,
+  getIntegrationAutomations: mocks.getIntegrationAutomations,
 }));
 
 import { TemplateSectionEditors } from '../../../components/agency/campaignTemplates/TemplateSectionEditors';
@@ -75,15 +77,22 @@ beforeEach(() => {
   mocks.getIntegrationLink.mockResolvedValue({ link: { id: 'l-1' } });
   mocks.getIntegrationConnections.mockResolvedValue({ connections: [] });
   mocks.getIntegrationTemplates.mockResolvedValue({ templates: [], variables: automationVariableCatalogue() });
+  mocks.getIntegrationAutomations.mockResolvedValue({
+    automations: [{ id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z' }],
+    truncated: false, variables: automationVariableCatalogue(),
+  });
 });
 afterEach(cleanup);
 
 describe('an account template’s Automations section', () => {
-  it('offers a WhatsApp message after each of the template’s outcomes, and keeps a run_automation rule as it is', async () => {
+  it('offers a WhatsApp message and an automation after each of the template’s outcomes, and edits a stored automation in place (MV140)', async () => {
     await renderSection();
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Voicemail' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Callback' })).toBeTruthy();
-    expect(screen.getByTestId('other-rule-0').textContent).toContain('is kept as it is');
+    expect(screen.getByRole('button', { name: 'Then run a MagickVoice automation after Callback' })).toBeTruthy();
+    // The stored automation after Voicemail is in its own editor, with its automation picked.
+    expect((screen.getByTestId('rule-automation-0') as HTMLSelectElement).value).toBe('auto_1');
+    expect(screen.queryByTestId('other-automation-rules')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Then send WhatsApp after Callback' }));
     await act(async () => {});
     expect(latest.config.automationRules).toHaveLength(2);
@@ -91,12 +100,29 @@ describe('an account template’s Automations section', () => {
     expect(latest.config.automationRules![1]!.trigger).toEqual({ kind: 'call.dispositioned', codes: ['callback'] });
   });
 
+  it('offers an automation, never a WhatsApp message, on each of the campaign’s own changes (MV145)', async () => {
+    await renderSection();
+    const block = screen.getByTestId('template-campaign-automations');
+    expect(block.textContent).toContain('When this campaign is paused');
+    expect(block.textContent).toContain('When this campaign is stopped');
+    expect(block.textContent).toContain('When this campaign is completed');
+    expect(screen.queryByRole('button', { name: /Then send WhatsApp when/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Then run a MagickVoice automation when the campaign is stopped' }));
+    await act(async () => {});
+    expect(latest.config.automationRules![1]).toMatchObject({
+      name: 'Automation when the campaign is stopped', trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: '', variables: {} },
+    });
+  });
+
   it('says where to connect when the account is not linked, and lists what it holds', async () => {
     mocks.getIntegrationLink.mockResolvedValue({ link: null });
     await renderSection();
     expect(screen.getByTestId('automation-gate-not-linked')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Then send WhatsApp/ })).toBeNull();
-    expect(screen.getByTestId('other-rule-0')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Then run a MagickVoice automation/ })).toBeNull();
+    expect(screen.getByTestId('template-whatsapp-voicemail').textContent).toContain('Then starts the MagickVoice automation ‘auto_1’. It is kept as it is.');
+    expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
   });
 
   it('is empty with the flag off', async () => {

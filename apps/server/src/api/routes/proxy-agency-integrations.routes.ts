@@ -4,6 +4,8 @@ import { forwardAllowedQuery, unknownQueryParamsError } from '../../agency/agenc
 import {
   AGENCY_INTEGRATION_ERROR_STATUS,
   AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS,
+  type AgencyIntegrationAutomationResponse,
+  type AgencyIntegrationAutomationsResponse,
   type AgencyIntegrationConnectionsResponse,
   type AgencyIntegrationTemplatesResponse,
   type AgencyIntegrationLinkResponse,
@@ -59,6 +61,10 @@ import { sendRefusal, STATUS_TITLES } from './helpers/refusal.js';
  *    variable key, and the variable catalogue. These two need `agency.campaigns.write` (whoever
  *    edits a campaign's settings, where the rules are written), not the link's permission, then the
  *    account scope and the flag; they ask MagickVoice with the stored key, which never leaves.
+ *  - `GET    /integrations/magickvoice/automations`: the linked account's `external.event`
+ *    automations, read live, for the rule editor's "Then run automation" (MV140–MV143), and
+ *  - `GET    /integrations/magickvoice/automations/:id`: one of them. Both with the
+ *    connections' and templates' guards; neither takes a query.
  *
  * Every write is scoped by tenant and account in its own statement (the repository), so a link of
  * another tenant or account is the same 404 as none. Every write is audited (`agency_integration.*`,
@@ -102,6 +108,11 @@ const flagFreeGuards = { preHandler: [requirePermission('agency.integrations.man
  * flag. They ask MagickVoice, so only with automations on (MV19).
  */
 const editorGuards = { preHandler: [requirePermission('agency.campaigns.write'), accountAndFlag] };
+
+/** A MagickVoice id as a rule may name one (MV28): `[A-Za-z0-9_-]`, at most 128. */
+const automationParamsSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, 'must be a MagickVoice automation id (letters, digits, _ and -, at most 128)'),
+});
 
 /** `?language=`: a WhatsApp language code (`en`, `en_US`, `hi`); any other key is refused before it. */
 const templatesQuerySchema = z.object({
@@ -245,6 +256,27 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     const result = await getIntegrationCatalog().templates({ tenantId: request.tenantId!, accountId: request.accountId! }, parsed.data.language);
     if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
     const body: AgencyIntegrationTemplatesResponse = result.value;
+    return reply.send(body);
+  });
+
+  app.get(`${path}/automations`, editorGuards, async (request, reply) => {
+    // No query keys: any key is refused as every proxy route refuses an unknown one.
+    const forwarded = forwardAllowedQuery(request.query, []);
+    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    const result = await getIntegrationCatalog().automations({ tenantId: request.tenantId!, accountId: request.accountId! });
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    const body: AgencyIntegrationAutomationsResponse = result.value;
+    return reply.send(body);
+  });
+
+  app.get(`${path}/automations/:id`, editorGuards, async (request, reply) => {
+    const forwarded = forwardAllowedQuery(request.query, []);
+    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    const params = parseOr400(automationParamsSchema, request.params, reply, 'agency');
+    if (!params) return reply;
+    const result = await getIntegrationCatalog().automation({ tenantId: request.tenantId!, accountId: request.accountId! }, params.data.id);
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    const body: AgencyIntegrationAutomationResponse = result.value;
     return reply.send(body);
   });
 

@@ -165,6 +165,12 @@
   gap: 8px;
 }
 
+.addRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .addBtn {
   align-self: flex-start;
   display: inline-flex;
