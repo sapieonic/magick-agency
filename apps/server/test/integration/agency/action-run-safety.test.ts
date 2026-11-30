@@ -406,12 +406,15 @@ describe('the campaign stopped (MV55)', () => {
     expect(sent).toEqual([]);
   });
 
-  /** A run whose last send timed out (unclear, MV81), then the campaign stopped: due again now. */
+  /**
+   * A run whose last send timed out (unclear, MV81), then the campaign stopped a minute ago (its
+   * `stopping_at` stamped, as the transition does; inside MV98's limit): due again now.
+   */
   async function unclearAfterStop(campaign: Record<string, unknown> = {}) {
     const w = await world({ campaign });
     await enqueueRunsForAttempt(w.attempts[0]!);
     await q(`UPDATE agency_action_runs SET tries = 2, send_unclear = true, reason = 'timeout', next_attempt_at = now() - interval '1 second'`);
-    await q(`UPDATE agency_campaigns SET status = 'stopped' WHERE id = $1`, [w.campaignId]);
+    await q(`UPDATE agency_campaigns SET status = 'stopped', stopping_at = now() - interval '1 minute', ended_at = now() WHERE id = $1`, [w.campaignId]);
     return w;
   }
 
