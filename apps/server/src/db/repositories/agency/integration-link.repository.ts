@@ -409,21 +409,25 @@ export class AgencyIntegrationLinkRepository {
    * The end of a pass over the link (MV125): `error` null, it caught up with MagickVoice
    * (`events_polled_at` now, the error cleared); else why not (`behind` included), the last time
    * kept. `applyFailed`: an apply threw at the cursor, one more in a row (MV121 amended).
+   * `appliedClean`: the pass applied at the cursor and nothing threw (a stall included), so the
+   * passes in a row start again at 0: they count failures of one event, not passes at one cursor.
    * `retryAfterSeconds`: MagickVoice's wait on a 429, the link not taken before it (MV124 amended).
    * Under the pass's claim only.
    */
   async finishEventSweep(
     linkId: string, claimedAt: Date, error: string | null,
-    opts: { applyFailed?: boolean; retryAfterSeconds?: number | null } = {}, client?: Db,
+    opts: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null } = {}, client?: Db,
   ): Promise<boolean> {
     const { rowCount } = await this.db(client).query(
       `UPDATE agency_integration_links
           SET events_polled_at = CASE WHEN $3::varchar IS NULL THEN now() ELSE events_polled_at END,
               events_poll_error = $3::varchar,
-              events_apply_failures = CASE WHEN $4::boolean THEN LEAST(events_apply_failures + 1, 32000) ELSE events_apply_failures END,
+              events_apply_failures = CASE WHEN $4::boolean THEN LEAST(events_apply_failures + 1, 32000)
+                                           WHEN $6::boolean THEN 0 ELSE events_apply_failures END,
               events_retry_at = CASE WHEN $5::double precision IS NULL THEN NULL ELSE now() + make_interval(secs => $5::double precision) END
         WHERE id = $1::uuid AND events_claimed_at = $2::timestamptz`,
-      [linkId, claimedAt, error === null ? null : error.slice(0, 64), opts.applyFailed === true, opts.retryAfterSeconds ?? null],
+      [linkId, claimedAt, error === null ? null : error.slice(0, 64), opts.applyFailed === true, opts.retryAfterSeconds ?? null,
+        opts.appliedClean === true && opts.applyFailed !== true],
     );
     return (rowCount ?? 0) > 0;
   }

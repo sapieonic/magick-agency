@@ -92,7 +92,7 @@ export function eventsFreshSeconds(intervalS: number): number {
 export interface IntegrationEventSweepRepo {
   claimEventSweeps(limit: number, leaseMs: number): Promise<EventSweepLink[]>;
   moveEventsCursor(linkId: string, claimedAt: Date, from: string | null, to: string | null): Promise<boolean>;
-  finishEventSweep(linkId: string, claimedAt: Date, error: string | null, opts?: { applyFailed?: boolean; retryAfterSeconds?: number | null }): Promise<boolean>;
+  finishEventSweep(linkId: string, claimedAt: Date, error: string | null, opts?: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null }): Promise<boolean>;
 }
 
 export interface IntegrationEventSweepDeps extends Pick<ActionRunWorkerDeps, 'transport' | 'resolveApiKey' | 'isEnabled'> {
@@ -199,8 +199,14 @@ export class IntegrationEventSweep {
   }
 
   private async sweepLink(link: EventSweepLink, summary: EventSweepPassSummary): Promise<IntegrationEventSweepResult> {
-    const finish = (error: string | null, opts: { applyFailed?: boolean; retryAfterSeconds?: number | null } = {}) =>
+    const finish = (error: string | null, opts: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null } = {}) =>
       this.repo.finishEventSweep(link.id, link.events_claimed_at, error, opts);
+    // Whether an apply threw this pass (one gone past included). A pass that applied and ended with
+    // nothing thrown starts the failures in a row again (`appliedClean`, MV121 amended): they are
+    // one event's failures, not passes at one cursor, so an event that stalls after another's
+    // failures is never gone past for them.
+    let threw = false;
+    const clean = () => ({ appliedClean: !threw });
     if (!(await this.deps.isEnabled(link.tenant_id, link.account_id))) {
       await finish('automations_disabled');
       return 'held';
@@ -256,6 +262,7 @@ export class IntegrationEventSweep {
             return 'error';
           }
           outcome = 'unapplied';
+          threw = true;
           log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id, eventId: event.id, passes: link.events_apply_failures },
             'Events sweep could not apply an event pass after pass; gone past, its run left to the status check');
         }
@@ -266,7 +273,7 @@ export class IntegrationEventSweep {
       }
       if (stalled) {
         // MV121: the cursor never passes an event that was not applied. The sweep works: caught up but for it.
-        await finish(null);
+        await finish(null, clean());
         return 'stalled';
       }
       const from = cursor;
@@ -276,18 +283,18 @@ export class IntegrationEventSweep {
         cursor = to;
       }
       if (!answer.has_more) {
-        await finish(null);
+        await finish(null, clean());
         return 'caught_up';
       }
       // More, and no way on (MV124 amended): an error, never "caught up".
       if (to === null || to === from) {
         log.warn({ linkId: link.id }, 'MagickVoice said it has more events but gave no new cursor; the next pass reads again');
-        await finish('no_cursor');
+        await finish('no_cursor', clean());
         return 'error';
       }
     }
     // MV125 amended: answered, but behind: not flowing until a pass catches up.
-    await finish('behind');
+    await finish('behind', clean());
     return 'bounded';
   }
 

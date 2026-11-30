@@ -67,10 +67,11 @@ function setup(o: {
       state.failures = 0;
       return true;
     }),
-    finishEventSweep: vi.fn(async (_id: string, _at: Date, error: string | null, opts: { applyFailed?: boolean; retryAfterSeconds?: number | null } = {}) => {
+    finishEventSweep: vi.fn(async (_id: string, _at: Date, error: string | null, opts: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null } = {}) => {
       state.finished.push(error);
       state.error = error;
       if (opts.applyFailed) state.failures += 1;
+      else if (opts.appliedClean) state.failures = 0;
       state.retryAfter.push(opts.retryAfterSeconds);
       return true;
     }),

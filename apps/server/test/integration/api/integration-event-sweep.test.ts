@@ -29,6 +29,7 @@ import {
   setIntegrationTransportForTests,
 } from '../../../src/agency/integrations/index.js';
 import { signedDelivery } from '../../../src/agency/integrations/fake-integration-transport.js';
+import { defaultLinkEventDeps } from '../../../src/agency/integrations/integration-event-receiver.js';
 import { IntegrationEventSweep, eventsFreshSeconds } from '../../../src/agency/integrations/integration-event-sweep.js';
 import { MAGICKVOICE_PROVIDER } from '../../../src/agency/integrations/integration-link-service.js';
 import { ActionRunStatusCheck } from '../../../src/agency/integrations/action-run-status-check.js';
@@ -393,6 +394,48 @@ describe('isolation and holds (MV120)', () => {
     expect(await agencyIntegrationLinkRepository.moveEventsCursor(linkId, again!.events_claimed_at, null, 'evt_9')).toBe(true);
     const { rows } = await q('SELECT events_apply_failures FROM agency_integration_links WHERE id = $1', [linkId]);
     expect(rows[0]).toEqual({ events_apply_failures: 0 });
+  });
+
+  it('the failures in a row are one event\'s: an event that stalls after another\'s failures is never gone past for them (MV121 amended)', async () => {
+    const linkId = await connect(floor, KEY_A);
+    const e = await startedRun(floor);
+    const f = await startedRun(floor);
+    fake.finishRun(e.mvRun, 'succeeded');
+    fake.finishRun(f.mvRun, 'succeeded');
+    // The apply throws for the runs named here, as a fault in the database would.
+    const throwing = new Set<string>();
+    const real = defaultLinkEventDeps();
+    const events = {
+      ...real,
+      applyAutomationRunEvent: (client: Parameters<typeof real.applyAutomationRunEvent>[0], input: Parameters<typeof real.applyAutomationRunEvent>[1]) =>
+        throwing.has(input.runId) ? Promise.reject(new Error('apply fault')) : real.applyAutomationRunEvent(client, input),
+    };
+    const pass = async () => { await due(); return new IntegrationEventSweep({ ...deps(), events }, { pageSize: 2 }).tick(); };
+    const failures = async () => (await q('SELECT events_apply_failures FROM agency_integration_links WHERE id = $1', [linkId])).rows[0]!['events_apply_failures'];
+
+    // E throws on four passes in a row: one short of going past it.
+    throwing.add(e.id);
+    for (let n = 1; n <= 4; n++) expect(await pass()).toMatchObject({ error: 1 });
+    expect(await failures()).toBe(4);
+    // E applies; F's send is in flight, so the page stalls: nothing threw, the count starts again.
+    throwing.delete(e.id);
+    await q(`UPDATE agency_action_runs SET status = 'sending', sent_at = NULL, finished_at = NULL, external_id = NULL, claimed_at = now() WHERE id = $1`, [f.id]);
+    expect(await pass()).toMatchObject({ stalled: 1 });
+    expect(await runRow(e.id)).toMatchObject({ status: 'delivered' });
+    expect(await failures()).toBe(0);
+    // F's lease lapses, and its apply throws twice: F is not gone past, the cursor kept before the page.
+    await q(`UPDATE agency_action_runs SET claimed_at = now() - interval '10 minutes' WHERE id = $1`, [f.id]);
+    throwing.add(f.id);
+    for (let n = 1; n <= 2; n++) expect(await pass()).toMatchObject({ error: 1 });
+    expect(await failures()).toBe(2);
+    expect((await linkRow(linkId)).events_cursor).toBeNull();
+    expect(await runRow(f.id)).toMatchObject({ status: 'sending' });
+    // Once it applies, F's run takes its outcome and the cursor moves past the page.
+    throwing.delete(f.id);
+    expect(await pass()).toMatchObject({ caught_up: 1 });
+    expect(await runRow(f.id)).toMatchObject({ status: 'delivered', external_id: f.mvRun });
+    expect(await linkRow(linkId)).toMatchObject({ events_cursor: 'evt_fake_2', events_poll_error: null });
+    expect(await failures()).toBe(0);
   });
 });
 
