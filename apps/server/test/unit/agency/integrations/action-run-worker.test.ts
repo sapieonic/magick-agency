@@ -219,13 +219,13 @@ function port(send: Send = async () => ({ externalId: 'x' })) {
 }
 
 function worker(r: ActionRunWorkerRepo, send: Send, o: {
-  key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety;
+  key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety; statusFirstCheckS?: number;
 } = {}) {
   const transport = port(send);
   const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
   const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 },
-    o.maxTries === undefined ? {} : { maxTries: o.maxTries });
+    { ...(o.maxTries === undefined ? {} : { maxTries: o.maxTries }), ...(o.statusFirstCheckS === undefined ? {} : { statusFirstCheckS: o.statusFirstCheckS }) });
   return { w, transport, resolveApiKey, isEnabled };
 }
 
@@ -354,6 +354,12 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       requestId: 'req_send_1', status: 'sent', nextCheckAt: new Date(1_000_000 + 60_000),
       deliveredAt: null, readAt: null,
     });
+  });
+
+  it('the first status check is due `statusFirstCheckS` after the send, as configured (MV99)', async () => {
+    const r = repo([claimed()]);
+    await worker(r, async () => ({ externalId: 'm1' }), { statusFirstCheckS: 5 }).w.tick();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 5_000) }));
   });
 
   it('a message MagickVoice answers delivered or read is the run\'s own status; read is not followed (MV70)', async () => {
@@ -852,5 +858,17 @@ describe('startAutomationWorker (bootstrap)', () => {
     const stop = startAutomationWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
     await vi.waitFor(() => expect(r.claimDue).toHaveBeenCalled());
     await stop();
+  });
+
+  it('hands the configured first status check to the worker (MV99)', async () => {
+    const r = repo([claimed()]);
+    const transport = port(async () => ({ externalId: 'm_boot' }));
+    const stop = startAutomationWorker(
+      { safety: CLEAR, transport, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, repo: r, now: () => 1_000_000 },
+      null, { statusFirstCheckSeconds: 17 },
+    );
+    await vi.waitFor(() => expect(r.markSent).toHaveBeenCalled());
+    await stop();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm_boot', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 17_000) }));
   });
 });

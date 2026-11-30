@@ -291,6 +291,8 @@ export interface ActionRunWorkerOptions {
   sendTimeoutMs?: number;
   /** {@link ACTION_RUN_STOP_WAIT_MS}. */
   stopWaitMs?: number;
+  /** The status check's first look after a send, in seconds ({@link STATUS_CHECK_FIRST_S}; `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99). */
+  statusFirstCheckS?: number;
 }
 
 /** What one pass did, for its log line and the tests. */
@@ -317,6 +319,7 @@ export class ActionRunWorker {
   private readonly leaseMs: number;
   private readonly maxTries: number;
   private readonly sendTimeoutMs: number;
+  private readonly statusFirstCheckS: number;
 
   constructor(private readonly deps: ActionRunWorkerDeps, options: ActionRunWorkerOptions = {}) {
     this.repo = deps.repo ?? actionRunRepository;
@@ -326,6 +329,7 @@ export class ActionRunWorker {
     this.leaseMs = options.leaseMs ?? ACTION_RUN_LEASE_MS;
     this.maxTries = options.maxTries ?? ACTION_RUN_MAX_TRIES;
     this.sendTimeoutMs = options.sendTimeoutMs ?? ACTION_RUN_SEND_TIMEOUT_MS;
+    this.statusFirstCheckS = options.statusFirstCheckS ?? STATUS_CHECK_FIRST_S;
     // Each send is bounded by `sendTimeoutMs`, but a batch of them is not: `stop()` waits a bound,
     // and a run the pass had not finished stays `sending` until its lease lapses.
     this.loop = new PeriodicPass(() => this.pass(), {
@@ -492,8 +496,9 @@ export class ActionRunWorker {
     const written = await this.repo.markSent(run.id, run.tries, message.id, {
       requestId: result.requestId,
       status,
-      // MV73: the first status check about a minute after the send; a read message is not followed.
-      nextCheckAt: status === 'read' ? null : new Date(this.now() + STATUS_CHECK_FIRST_S * 1000),
+      // MV73, MV99: the first status check `statusFirstCheckS` after the send (about a minute by
+      // default); a read message is not followed.
+      nextCheckAt: status === 'read' ? null : new Date(this.now() + this.statusFirstCheckS * 1000),
       deliveredAt: dateOrNull(message.delivered_at),
       readAt: dateOrNull(message.read_at),
     });

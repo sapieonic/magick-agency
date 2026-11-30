@@ -180,6 +180,9 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     // docs/integrations.md §3); http is allowed for a loopback base URL.
     AGENCY_MAGICKVOICE_TRANSPORT: 'fetch',
     AGENCY_MAGICKVOICE_BASE_URL: `${sim}${INTEGRATIONS_API_PREFIX}`,
+    // The status check's first look 30 s after a send, not a minute (docs/integrations.md MV99, docs/e2e.md §2):
+    // not lower, or it could look before a spec has moved the message and leave the move to the second look.
+    AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS: '30',
 
     // Every feature on, so each spec reaches what it tests.
     FF_AGENCY_DIALER: 'true',

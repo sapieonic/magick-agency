@@ -145,7 +145,8 @@ MagickVoice goes through the `IntegrationTransport` port; `agency/integrations/m
 is the one file that calls it (MV15, MV16). The automations' safety limits are the block's `agency.automations` keys
 (`contactCap`, `contactCapHours`, `sendsPerMinute`; `AGENCY_AUTOMATION_CONTACT_CAP`,
 `AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, `AGENCY_AUTOMATION_SENDS_PER_MINUTE`; docs/integrations.md MV53,
-MV54), under the same one top-level key; no seam is added: the outcome-save hooks are calls inside the
+MV54), with the status check's first look (`statusFirstCheckSeconds`,
+`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99), under the same one top-level key; no seam is added: the outcome-save hooks are calls inside the
 agency area (`agency/integrations/outcome-hook.ts`).
 `api/routes/proxy-agency-automation-runs.routes.ts` (a campaign's automation run log, docs/integrations.md
 §7, MV56–MV63) is the same kind: `GET /proxy/agency/campaigns/:id/automation-runs`, its hooks the

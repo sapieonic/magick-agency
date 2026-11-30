@@ -87,13 +87,18 @@ export function configureAutomationWorker(deps: ActionRunWorkerDeps | null): voi
 export function startAutomationWorker(
   deps: ActionRunWorkerDeps | null,
   budgets: { sendTimeoutMs: number; readTimeoutMs: number } | null = null,
+  automations: { statusFirstCheckSeconds: number } | null = null,
 ): () => Promise<void> {
   if (!deps) {
     logger.info('Automation worker not started: no IntegrationTransport is configured');
     return async () => {};
   }
   // MV84: each deadline sits above the transport's own budget for that call, so the transport answers first.
-  const worker = new ActionRunWorker(deps, budgets ? { sendTimeoutMs: deadlineAboveBudgetMs(budgets.sendTimeoutMs) } : {});
+  const worker = new ActionRunWorker(deps, {
+    ...(budgets ? { sendTimeoutMs: deadlineAboveBudgetMs(budgets.sendTimeoutMs) } : {}),
+    // MV99: the status check's first look after a send, from the agency block's `automations` keys.
+    ...(automations ? { statusFirstCheckS: automations.statusFirstCheckSeconds } : {}),
+  });
   void worker.tick();
   worker.start();
   // MV74: the messages' status check, beside the worker with its injections (the port, the key, the
@@ -222,7 +227,7 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
   // The automation rules' outbox (MV36): claims due runs and sends them through the
   // IntegrationTransport, here in the primary only (once per deployment), as the sweeps above run.
   // The claim is SKIP LOCKED, so a second sender would take other rows, never the same one.
-  const stopAutomationWorker = startAutomationWorker(automationWorkerDeps, ctx.config.agency.magickvoice);
+  const stopAutomationWorker = startAutomationWorker(automationWorkerDeps, ctx.config.agency.magickvoice, ctx.config.agency.automations);
 
   // Main process only (this bootstrap never runs in a worker), so once per deployment.
   const insightsRollup = startInsightsRollupJob(ctx.config.agency.insightsRollup);
