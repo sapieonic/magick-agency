@@ -7,6 +7,18 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@magick-agency/observability')>()),
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
+// The hook-failure counter, watched (MV130: a failed enqueue is counted with its site).
+const { hookFailures } = vi.hoisted(() => ({ hookFailures: [] as string[] }));
+vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@magick-agency/observability/metrics/agency')>();
+  return {
+    ...actual,
+    trackActionRunHookFailure: (site: Parameters<typeof actual.trackActionRunHookFailure>[0]) => {
+      hookFailures.push(site);
+      actual.trackActionRunHookFailure(site);
+    },
+  };
+});
 // The render, watched: the action the hook rendered for a campaign trigger's `run_automation` run,
 // read here beside the payload the run stores (MV117).
 const { rendered } = vi.hoisted(() => ({ rendered: [] as Array<{ event: unknown; result: unknown }> }));
@@ -52,6 +64,7 @@ type CampaignTrigger = import('@magick-agency/contracts/agency').AgencyAutomatio
 beforeEach(async () => {
   await truncateAll();
   rendered.length = 0;
+  hookFailures.length = 0;
 });
 afterAll(closeTestPool);
 
@@ -139,6 +152,7 @@ describe('campaign.paused (MV130, MV132)', () => {
     const written = await runs();
     expect(written).toEqual([pendingRun('campaign.paused', 'on_paused', c, 'supervisor')]);
     expect(ms(written[0]!.transition_at)).toBe(ms(after.paused_at));
+    expect(hookFailures).toEqual([]);
     expect(renderedFor('campaign.paused')).toEqual([{
       ok: true,
       action: { kind: 'run_automation', automationId: 'auto_1', eventName: 'campaign.paused', variables: { name: c.name, status: 'paused', why: 'supervisor' } },
@@ -340,6 +354,7 @@ describe('the gate, the flag and the savepoint (MV130, MV47)', () => {
     }
     expect((await row(c.id)).status).toBe('paused');
     expect(await runs()).toEqual([]);
+    expect(hookFailures).toEqual(['campaign_paused']);
   });
 
   it('a stop whose enqueue throws still cancels the waiting call runs and commits', async () => {
@@ -362,6 +377,7 @@ describe('the gate, the flag and the savepoint (MV130, MV47)', () => {
     }
     expect((await actionRunRepository.findById(call!.id))!.status).toBe('cancelled');
     expect((await runs()).filter((r) => r.trigger === 'campaign.stopped')).toEqual([]);
+    expect(hookFailures).toEqual(['campaign_stopped']);
   });
 
   it('a transition whose transaction fails at COMMIT, after the hook, leaves neither the change nor a run', async () => {

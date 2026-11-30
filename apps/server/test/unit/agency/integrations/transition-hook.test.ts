@@ -1,0 +1,61 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+/**
+ * `transition-hook.ts`'s enqueue half over doubles (docs/integrations.md MV130, MV131): a row the
+ * status change wrote with no instant writes nothing, touches no transaction and is counted as a
+ * hook failure on its site. The savepoint's failure is pinned on real Postgres
+ * (`test/integration/agency/automation-transition-hooks.test.ts`).
+ */
+
+const { hookFailures, enqueue } = vi.hoisted(() => ({ hookFailures: [] as string[], enqueue: vi.fn() }));
+vi.mock('@magick-agency/observability', () => ({
+  createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+}));
+vi.mock('@magick-agency/observability/metrics/agency', () => ({
+  trackActionRunHookFailure: (site: string) => { hookFailures.push(site); },
+}));
+vi.mock('../../../../src/agency/integrations/action-run-enqueue.js', () => ({
+  enqueueRunsForTransition: enqueue,
+  underSavepoint: async (_client: unknown, _name: string, fn: () => Promise<unknown>) => fn(),
+}));
+vi.mock('../../../../src/agency/integrations/outcome-hook.js', () => ({ readAutomationGate: vi.fn(async () => true) }));
+
+const { enqueueTransitionRuns, transitionInstantOf } = await import('../../../../src/agency/integrations/transition-hook.js');
+
+beforeEach(() => {
+  hookFailures.length = 0;
+  enqueue.mockReset();
+  enqueue.mockResolvedValue({ pending: 1, skipped: 0, duplicates: 0 });
+});
+
+describe('enqueueTransitionRuns: a row with no instant (MV131)', () => {
+  it.each([
+    ['paused', 'campaign_paused', { id: 'c1', paused_at: null, ended_at: '2026-11-30T10:00:00Z' }],
+    ['stopped', 'campaign_stopped', { id: 'c1', paused_at: '2026-11-30T10:00:00Z', ended_at: null }],
+    ['completed', 'campaign_completed', { id: 'c1' }],
+  ] as const)('%s with no instant: null, no statement, no enqueue, counted on %s', async (status, site, row) => {
+    const client = { query: vi.fn() };
+    expect(transitionInstantOf(row, status)).toBeNull();
+    expect(await enqueueTransitionRuns(client, row, status)).toBeNull();
+    expect(client.query).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(hookFailures).toEqual([site]);
+  });
+
+  it('a row with its instant enqueues with it and the pause reason, and counts nothing', async () => {
+    const client = { query: vi.fn() };
+    const row = { id: 'c1', paused_at: '2026-11-30T10:00:00Z', pause_reason: 'supervisor' };
+    expect(await enqueueTransitionRuns(client, row, 'paused')).toEqual({ pending: 1, skipped: 0, duplicates: 0 });
+    expect(enqueue).toHaveBeenCalledWith(
+      { campaignId: 'c1', status: 'paused', transitionAt: '2026-11-30T10:00:00Z', pauseReason: 'supervisor' },
+      { client },
+    );
+    expect(hookFailures).toEqual([]);
+  });
+
+  it('an enqueue that throws: null, counted on its site', async () => {
+    enqueue.mockRejectedValueOnce(new Error('boom'));
+    expect(await enqueueTransitionRuns({ query: vi.fn() }, { id: 'c1', ended_at: '2026-11-30T10:00:00Z' }, 'completed')).toBeNull();
+    expect(hookFailures).toEqual(['campaign_completed']);
+  });
+});
