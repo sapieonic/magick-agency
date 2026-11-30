@@ -118,7 +118,7 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
     expect(sim.deliveries.map((d) => d.kind)).toEqual(['signed', 'body', 'wrong_secret', 'replay']);
   });
 
-  it('a message\'s event names it by data.id, carries its key, and the reader drops the number', async () => {
+  it('a message\'s event names it by data.message_id, carries its key, and the reader drops the number', async () => {
     const k = key('cd');
     sim.register(k, { account: { id: 'acc_m', name: 'M' }, templates: [{ name: 'hello', parameters: [] }] });
     const sent = await transport().sendMessage(k, {
@@ -127,6 +127,8 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
     });
     const { event } = sim.setMessageStatus(sent.data.id, 'delivered');
     expect(event).toMatchObject({ type: 'message.delivered', version: 1, account_id: 'acc_m', idempotency_key: 'run_m1' });
+    // The agreed shape, and nothing of the message besides it.
+    expect(event!.data).toEqual({ message_id: sent.data.id, to: '+919800000099', status: 'delivered', failure: null });
     expect(parseIntegrationEvent(JSON.parse(JSON.stringify(event)))).toEqual({
       id: event!.id, kind: 'message', type: 'message.delivered', version: 1, occurred_at: event!.occurred_at,
       account_id: 'acc_m', idempotency_key: 'run_m1', data: { message_id: sent.data.id, failure: null },

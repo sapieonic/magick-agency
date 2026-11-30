@@ -471,7 +471,8 @@ export class IntegrationsApiSim {
   /**
    * Moves a message on, as the provider's callbacks would (`SimMessaging.setMessageStatus`), and
    * records MagickVoice's `message.<status>` event: the envelope's `idempotency_key` the key the
-   * message was sent with, its `data` the message as `GET /messages/{id}` answers it.
+   * message was sent with, its `data` the agreed shape `{ message_id, to, status, failure }` (the
+   * server's fake writes the same; `failure` null unless the message failed).
    */
   setMessageStatus(id: string, status: SimMessageStatus, failure?: SimMessageFailureCode): { message: SimMessage; event: SimEvent | null } {
     for (const [apiKey, { messaging }] of this.keys) {
@@ -479,8 +480,11 @@ export class IntegrationsApiSim {
       const message = messaging.setMessageStatus(id, status, failure);
       if (status === 'queued') return { message, event: null };
       const sentWith = this.sends.find((s) => s.messageId === id && !s.replayed)?.idempotencyKey ?? null;
-      const { failure: f, ...rest } = message;
-      const data = { ...rest, failure: f === null ? null : { code: f.code, message: f.message } };
+      const f = message.failure;
+      const data = {
+        message_id: message.id, to: message.to, status: message.status,
+        failure: f === null ? null : { code: f.code, message: f.message },
+      };
       return { message, event: this.recordEvent(apiKey, `message.${status}` as SimEventType, sentWith, data) };
     }
     throw new Error(`e2e sim: no message ${id}`);
