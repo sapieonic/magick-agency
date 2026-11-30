@@ -255,12 +255,12 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     if (!parsed) return reply;
     const result = await service().setSigningSecret(actor, parsed.data.signing_secret);
     if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
-    const { row, replaced, unchanged } = result.value;
+    const { row, replaced, unchanged, previousFingerprint } = result.value;
     if (!unchanged) {
       safeEmit('integration-link', () => trackIntegrationSigningSecretWrite(replaced ? 'replace' : 'set'));
       audit(request, replaced ? 'agency_integration.signing_secret_replaced' : 'agency_integration.signing_secret_set', row, {
         ...secretDetails(row),
-        ...(replaced ? { previous_accepted_until: row.webhook_previous_secret_until?.toISOString() ?? null } : {}),
+        ...(replaced ? { previous_fingerprint: previousFingerprint, previous_accepted_until: row.webhook_previous_secret_until?.toISOString() ?? null } : {}),
       });
     }
     return reply.send(linkBody(row));

@@ -8,7 +8,7 @@
  * link's id, `magickvoice` and the key version (MV5), and never logged or returned: callers see
  * its prefix only. Refusals are values, not throws: the routes turn them into the wire's codes.
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   INTEGRATION_SIGNING_SECRET_PATTERN,
   INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE,
@@ -394,17 +394,24 @@ export class IntegrationLinkService {
    * Save or replace the signing secret MagickVoice signs this link's events with (MV108, MV110):
    * its shape checked first, then sealed under the link's next secret version with its own seal
    * context ({@link SIGNING_SECRET_SEAL_PROVIDER}). A secret already saved stays accepted for
-   * {@link SIGNING_SECRET_GRACE_MS}, so MagickVoice can be changed before or after. The same secret
-   * saved again changes nothing (`unchanged`). Nothing is sent to MagickVoice.
+   * {@link SIGNING_SECRET_GRACE_MS}, so MagickVoice can be changed before or after; only the one just
+   * replaced: a second Replace inside the grace drops the first secret at once (MV110). The same
+   * secret saved again changes nothing (`unchanged`): the saved one is opened and compared whole, in
+   * constant time, never by its short fingerprint. Nothing is sent to MagickVoice.
+   * `previousFingerprint`: the replaced secret's fingerprint, for the audit.
    */
-  async setSigningSecret(actor: IntegrationActor, secret: string): Promise<IntegrationResult<{ row: AgencyIntegrationLinkRecord; replaced: boolean; unchanged: boolean }>> {
+  async setSigningSecret(actor: IntegrationActor, secret: string): Promise<IntegrationResult<{
+    row: AgencyIntegrationLinkRecord; replaced: boolean; unchanged: boolean; previousFingerprint: string | null;
+  }>> {
     if (!INTEGRATION_SIGNING_SECRET_PATTERN.test(secret)) return refuse('integration_signing_secret_invalid', INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE);
     const sealer = this.deps.sealer();
     if (!sealer) return refuse('integration_store_unavailable', STORE_UNAVAILABLE);
     const link = await this.deps.repo.findLive(this.scope(actor));
     if (!link) return refuse('integration_not_found', NOT_FOUND);
     const fingerprint = signingSecretFingerprint(secret);
-    if (link.webhook_secret_fingerprint === fingerprint) return { ok: true, value: { row: link, replaced: false, unchanged: true } };
+    if (await this.isCurrentSigningSecret(link, secret)) {
+      return { ok: true, value: { row: link, replaced: false, unchanged: true, previousFingerprint: null } };
+    }
     const version = link.webhook_secret_version + 1;
     const sealed = await sealer.seal({ signing_secret: secret }, this.secretContext(link.tenant_id, link.id, version));
     const saved = await this.repo('setWebhookSecret')(
@@ -412,7 +419,21 @@ export class IntegrationLinkService {
       sealed, fingerprint, new Date(this.now().getTime() + SIGNING_SECRET_GRACE_MS),
     );
     if (!saved.ok) return refuse('integration_changed', CHANGED, { linkId: link.id });
-    return { ok: true, value: { row: saved.row, replaced: link.webhook_secret_ciphertext !== null, unchanged: false } };
+    const replaced = link.webhook_secret_ciphertext !== null;
+    return { ok: true, value: { row: saved.row, replaced, unchanged: false, previousFingerprint: replaced ? link.webhook_secret_fingerprint : null } };
+  }
+
+  /**
+   * Whether `secret` is the link's saved current secret: opened and compared whole with
+   * `timingSafeEqual` (equal lengths first). A secret that will not open here is not the same one,
+   * so the save goes ahead and seals the new one.
+   */
+  private async isCurrentSigningSecret(link: AgencyIntegrationLinkRecord, secret: string): Promise<boolean> {
+    const opened = await this.openSigningSecrets(link);
+    if (opened.kind !== 'secrets') return false;
+    const a = Buffer.from(opened.current, 'utf8');
+    const b = Buffer.from(secret, 'utf8');
+    return a.length === b.length && timingSafeEqual(a, b);
   }
 
   /** Remove secret (MV109): both secrets erased; events are refused until one is saved. Never needs the flag. */

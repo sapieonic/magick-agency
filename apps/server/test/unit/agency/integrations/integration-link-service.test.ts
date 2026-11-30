@@ -18,7 +18,7 @@ vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) =>
   trackIntegrationCheck: mocks.track,
 }));
 
-import { DISPLAY_NAME_MAX, IntegrationLinkService, displayName } from '../../../../src/agency/integrations/integration-link-service.js';
+import { DISPLAY_NAME_MAX, IntegrationLinkService, displayName, signingSecretFingerprint } from '../../../../src/agency/integrations/integration-link-service.js';
 import { FakeIntegrationTransport, fakeTransportError } from '../../../../src/agency/integrations/fake-integration-transport.js';
 import { CredentialSealer, EnvKeyringWrapper } from '../../../../src/telephony/credentials/credential-sealer.js';
 import type { AgencyIntegrationLinkRecord } from '../../../../src/db/repositories/agency.repository.js';
@@ -290,6 +290,23 @@ describe('IntegrationLinkService: the signing secret (MV108–MV110)', () => {
     await service.setSigningSecret(actor, SECRET);
     expect(await service.setSigningSecret(actor, SECRET)).toMatchObject({ ok: true, value: { unchanged: true } });
     expect(repo.setWebhookSecret).toHaveBeenCalledTimes(1);
+  });
+
+  it('"the same" is the whole secret, never its fingerprint: another secret with the same fingerprint is saved', async () => {
+    await service.connect(actor, KEY);
+    await service.setSigningSecret(actor, SECRET);
+    // A different secret whose 48-bit fingerprint collides with the saved one (forced here).
+    repo.patch({ webhook_secret_fingerprint: signingSecretFingerprint(NEXT) });
+    expect(await service.setSigningSecret(actor, NEXT)).toMatchObject({ ok: true, value: { unchanged: false, replaced: true } });
+    expect(repo.setWebhookSecret).toHaveBeenCalledTimes(2);
+    expect(await service.openSigningSecrets(repo.current()!)).toMatchObject({ kind: 'secrets', current: NEXT });
+  });
+
+  it('a replace answers the replaced secret\'s fingerprint, for the audit', async () => {
+    await service.connect(actor, KEY);
+    await service.setSigningSecret(actor, SECRET);
+    const before = repo.current()!.webhook_secret_fingerprint;
+    expect(await service.setSigningSecret(actor, NEXT)).toMatchObject({ ok: true, value: { replaced: true, previousFingerprint: before } });
   });
 
   it('a save raced by another is integration_changed', async () => {

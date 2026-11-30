@@ -84,7 +84,7 @@ export const INTEGRATIONS_COPY = {
   saveSecret: 'Save secret',
   savingSecret: 'Saving…',
   replaceSecret: 'Replace secret',
-  replaceSecretHelp: 'Paste the new signing secret. The old one keeps working for 24 hours, so you can change MagickVoice before or after.',
+  replaceSecretHelp: 'Paste the new signing secret. The old one keeps working for 24 hours, so you can change MagickVoice before or after. If you replace it again within those 24 hours, the oldest secret stops working at once.',
   removeSecret: 'Remove secret',
   removeSecretTitle: 'Remove the signing secret?',
   removeSecretMessage: 'Updates from MagickVoice will be turned away until a new secret is saved. Messages and automations are still sent.',
