@@ -94,6 +94,9 @@ describe('judgeActionRun (MV49)', () => {
     // The configured limit, and its line.
     expect(await judgeActionRun('send', unclear(new Date(NOW.getTime() - 2 * H)), reads(), { ...LIMITS, unclearAfterStopHours: 1 }, NOW))
       .toEqual({ kind: 'cancel', reason: 'unclear_send_after_stop', detail: unclearAfterStopDetail(1) });
+    // An automation's start is said in its own words.
+    expect(await judgeActionRun('send', { ...unclear(null), actionKind: 'run_automation' }, reads(), LIMITS, NOW))
+      .toEqual({ kind: 'cancel', reason: 'unclear_send_after_stop', detail: unclearAfterStopDetail(24, 'run_automation') });
     // Never for a running campaign, a clear send, or at the enqueue.
     expect(await judgeActionRun('send', unclear(new Date(NOW.getTime() - 30 * H), 'running'), reads(), LIMITS, NOW)).toEqual({ kind: 'clear' });
     expect((await judgeActionRun('send', subject({ campaignStatus: 'stopped', sendUnclear: false, stoppedAt: null }), reads(), LIMITS, NOW)))
@@ -104,6 +107,7 @@ describe('judgeActionRun (MV49)', () => {
   it('the limit\'s line and its clock (MV98)', () => {
     expect(unclearAfterStopDetail(24)).toBe("Campaign stopped and this message's earlier send could not be confirmed within 24 hours, so it was not sent again");
     expect(unclearAfterStopDetail(1)).toBe("Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again");
+    expect(unclearAfterStopDetail(24, 'run_automation')).toBe("Campaign stopped and this automation's earlier start could not be confirmed within 24 hours, so it was not started again");
     expect(unclearAfterStopPassed(new Date(0), 1, new Date(3_599_999))).toBe(false);
     expect(unclearAfterStopPassed(new Date(0), 1, new Date(3_600_000))).toBe(true);
     expect(unclearAfterStopPassed(null, 1, new Date(0))).toBe(true);

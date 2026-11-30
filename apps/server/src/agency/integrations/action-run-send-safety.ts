@@ -111,6 +111,7 @@ export function createActionRunSendSafety(opts: {
         const subject = {
           ...safetySubjectOf(f, cap, f.attempt_id !== null),
           sendUnclear: run.send_unclear === true,
+          actionKind: run.action_kind,
           stoppedAt: f.campaign_stopped_at instanceof Date ? f.campaign_stopped_at : null,
         };
         return judgeActionRun('send', subject, reads, limits(),

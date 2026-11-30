@@ -471,7 +471,7 @@ export interface AutomationRunCheckWrite {
 /**
  * MV98's sweep ({@link ActionRunRepository.cancelUnclearAfterStop}), exported so its plan on
  * `idx_agency_action_runs_unclear` (0085) is pinned against this very statement. `$1` the hours,
- * `$2` the line, `$3` the lease in ms, `$4` the batch.
+ * `$2` a message's line, `$3` the lease in ms, `$4` the batch, `$5` an automation's line.
  */
 export const ACTION_RUN_UNCLEAR_SWEEP_SQL = `WITH picked AS MATERIALIZED (
          SELECT r.id
@@ -487,7 +487,8 @@ export const ACTION_RUN_UNCLEAR_SWEEP_SQL = `WITH picked AS MATERIALIZED (
           FOR UPDATE OF r SKIP LOCKED
        )
        UPDATE agency_action_runs t
-          SET status = 'cancelled', reason = 'unclear_send_after_stop', detail = $2,
+          SET status = 'cancelled', reason = 'unclear_send_after_stop',
+              detail = CASE WHEN t.action_kind = 'run_automation' THEN $5 ELSE $2 END,
               finished_at = now(), updated_at = now()
          FROM picked
         WHERE t.id = picked.id AND t.send_unclear
@@ -642,8 +643,11 @@ export class ActionRunRepository {
    * and not finished. A lease is `leaseMs`, the claim's (the worker passes its own, as to
    * {@link claimDue}). Answers how many were cancelled.
    */
-  async cancelUnclearAfterStop(hours: number, detail: string, leaseMs: number, limit = 500): Promise<number> {
-    const { rowCount } = await getPool().query(ACTION_RUN_UNCLEAR_SWEEP_SQL, [hours, clip(detail, 500), leaseMs, limit]);
+  async cancelUnclearAfterStop(
+    hours: number, detail: Record<AgencyAutomationActionKind, string>, leaseMs: number, limit = 500,
+  ): Promise<number> {
+    const { rowCount } = await getPool().query(ACTION_RUN_UNCLEAR_SWEEP_SQL,
+      [hours, clip(detail.whatsapp_template, 500), leaseMs, limit, clip(detail.run_automation, 500)]);
     return rowCount ?? 0;
   }
 

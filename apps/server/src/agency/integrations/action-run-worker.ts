@@ -215,16 +215,19 @@ const RULE_INVALID_DETAILS: Record<ClaimedActionRun['action_kind'], string> = {
 
 /** What a run's line adds when it is closed without a resend while its last send is unclear (MV48, MV81). */
 export const EARLIER_SEND_MAY_HAVE_GONE = 'An earlier try may already have sent this message.';
+/** {@link EARLIER_SEND_MAY_HAVE_GONE} for a `run_automation` run's start. */
+export const EARLIER_START_MAY_HAVE_GONE = 'An earlier try may already have started this automation.';
 
 /**
  * The line of a run closed `skipped` or `cancelled` without a send: `detail`, and, when its last
  * send is unclear (`send_unclear`), that the earlier send may have reached the customer, so the log
  * never says nothing was sent over a message that may have been.
  */
-export function closingDetail(run: Pick<ClaimedActionRun, 'send_unclear'>, detail: string): string {
+export function closingDetail(run: Pick<ClaimedActionRun, 'send_unclear'> & { action_kind?: ClaimedActionRun['action_kind'] }, detail: string): string {
   if (!run.send_unclear) return detail;
   const line = detail.trim().replace(/[.\s]+$/, '');
-  return `${line.charAt(0).toUpperCase()}${line.slice(1)}. ${EARLIER_SEND_MAY_HAVE_GONE}`;
+  const mayHaveGone = run.action_kind === 'run_automation' ? EARLIER_START_MAY_HAVE_GONE : EARLIER_SEND_MAY_HAVE_GONE;
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}. ${mayHaveGone}`;
 }
 
 /** The line of a run claimed past its last try (MV37): that send's worker died mid-send. */
@@ -312,9 +315,9 @@ export interface ActionRunWorkerRepo {
   /**
    * MV98's sweep: cancel the waiting runs (pending, or sending with a lapsed lease) whose last send
    * is unclear and whose campaign stopped `hours` or more ago, a lease being `leaseMs` (the
-   * claim's). Answers how many.
+   * claim's), each closed with its action's line. Answers how many.
    */
-  cancelUnclearAfterStop(hours: number, detail: string, leaseMs: number): Promise<number>;
+  cancelUnclearAfterStop(hours: number, detail: Record<ClaimedActionRun['action_kind'], string>, leaseMs: number): Promise<number>;
   markSent(id: string, tries: number, externalId: string, accepted?: ActionRunAccepted): Promise<boolean>;
   scheduleRetry(id: string, tries: number, nextAttemptAt: Date, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
   markFailed(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean>;
@@ -442,7 +445,9 @@ export class ActionRunWorker {
     // Stop (a backoff, a deferral, a lapsed lease) are closed, so none is left waiting in the log.
     // Not counted in the pass's summary (none of them was claimed); counted on the metric.
     try {
-      const swept = await this.repo.cancelUnclearAfterStop(this.unclearAfterStopHours(), this.unclearAfterStopLine(), this.leaseMs);
+      const swept = await this.repo.cancelUnclearAfterStop(this.unclearAfterStopHours(), {
+        whatsapp_template: this.unclearAfterStopLine('whatsapp_template'), run_automation: this.unclearAfterStopLine('run_automation'),
+      }, this.leaseMs);
       if (swept > 0) emit(() => trackActionRunCancelled('unclear_send_after_stop', swept));
     } catch (err) {
       log.warn({ err }, 'Automation worker could not close the unclear sends past the Stop limit; the next pass will retry');
@@ -608,7 +613,7 @@ export class ActionRunWorker {
    */
   private async renewBeforeSend(run: ClaimedActionRun, keyRef: string): Promise<'renewed' | 'fenced' | 'cancelled'> {
     const renewed = await this.repo.renewLease(run.id, run.tries, keyRef,
-      { hours: this.unclearAfterStopHours(), detail: this.unclearAfterStopLine() });
+      { hours: this.unclearAfterStopHours(), detail: this.unclearAfterStopLine(run.action_kind) });
     if (renewed === 'unclear_send_after_stop') {
       emit(() => trackActionRunCancelled('unclear_send_after_stop'));
       return 'cancelled';
@@ -694,9 +699,9 @@ export class ActionRunWorker {
     return this.unclearAfterStopHoursOverride ?? actionRunSafetyLimits().unclearAfterStopHours;
   }
 
-  /** MV98's whole line on a run it closes: the limit's, then that an earlier try may have sent it. */
-  private unclearAfterStopLine(): string {
-    return closingDetail({ send_unclear: true }, unclearAfterStopDetail(this.unclearAfterStopHours()));
+  /** MV98's whole line on a run it closes, in its action's words: the limit's, then that an earlier try may have sent or started it. */
+  private unclearAfterStopLine(actionKind: ClaimedActionRun['action_kind']): string {
+    return closingDetail({ send_unclear: true, action_kind: actionKind }, unclearAfterStopDetail(this.unclearAfterStopHours(), actionKind));
   }
 
   /** The send, given up on after `sendTimeoutMs` as a retryable `timeout` (the port's own code). */

@@ -86,6 +86,8 @@ export interface ActionRunSafetySubject {
    * record, so the limit counts as passed.
    */
   stoppedAt?: Date | null;
+  /** The run's action, for the words of a line about it (a message's send, an automation's start). Absent: a message. */
+  actionKind?: 'whatsapp_template' | 'run_automation';
 }
 
 /** What the checks decided. */
@@ -174,8 +176,11 @@ export const ACTION_RUN_SAFETY_DETAIL = {
  * confirmed within 24 hours, so it was not sent again". The worker's `closingDetail` adds "An earlier
  * try may already have sent this message." (the run's last send is unclear by definition).
  */
-export function unclearAfterStopDetail(hours: number): string {
-  return `Campaign stopped and this message's earlier send could not be confirmed within ${hours === 1 ? 'an hour' : `${hours} hours`}, so it was not sent again`;
+export function unclearAfterStopDetail(hours: number, actionKind: 'whatsapp_template' | 'run_automation' = 'whatsapp_template'): string {
+  const within = hours === 1 ? 'an hour' : `${hours} hours`;
+  return actionKind === 'run_automation'
+    ? `Campaign stopped and this automation's earlier start could not be confirmed within ${within}, so it was not started again`
+    : `Campaign stopped and this message's earlier send could not be confirmed within ${within}, so it was not sent again`;
 }
 
 /** Whether MV98's limit has passed: `stoppedAt` plus `hours` reached by `now`, or no Stop time on record. */
@@ -214,7 +219,7 @@ export async function judgeActionRun<S extends ActionRunSafetyStage>(
       }
       // MV98: the unclear send's pass of the Stop ends once the limit has gone by since the Stop.
       if (unclearAfterStopPassed(subject.stoppedAt, limits.unclearAfterStopHours, now)) {
-        return { kind: 'cancel', reason: 'unclear_send_after_stop', detail: unclearAfterStopDetail(limits.unclearAfterStopHours) };
+        return { kind: 'cancel', reason: 'unclear_send_after_stop', detail: unclearAfterStopDetail(limits.unclearAfterStopHours, subject.actionKind) };
       }
     }
     if (outcomeSuppresses(subject.catalog, subject.outcomeCode)) {

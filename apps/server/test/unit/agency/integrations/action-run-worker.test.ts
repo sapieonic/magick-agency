@@ -37,10 +37,10 @@ const {
   retryDelayMs,
 } = await import('../../../../src/agency/integrations/action-run-backoff.js');
 const {
-  ACCEPTED_UNREAD_AUTOMATION_DETAIL, ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, KEY_ROTATED_DETAIL, closingDetail,
+  ACCEPTED_UNREAD_AUTOMATION_DETAIL, ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, EARLIER_START_MAY_HAVE_GONE, KEY_ROTATED_DETAIL, closingDetail,
   sendMayHaveLanded, triesExhaustedDetail,
 } = await import('../../../../src/agency/integrations/action-run-worker.js');
-const { ACTION_RUN_SAFETY_DETAIL, actionRunSafetyLimits, contactCapDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
+const { ACTION_RUN_SAFETY_DETAIL, actionRunSafetyLimits, contactCapDetail, unclearAfterStopDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
 const { ACTION_RUN_LEASE_MS } = await import('../../../../src/db/repositories/agency/action-run-cancel-sql.js');
 const { AGENCY_ACTION_RUN_DETAIL_MAX } = await import('@magick-agency/contracts/api/agency/automation-runs');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
@@ -180,7 +180,7 @@ function repo(runs: ClaimedActionRun[], written = true) {
     claimDue: vi.fn(async () => runs),
     renewLease: vi.fn(async (_id: string, _tries: number, _keyRef: string, _afterStop?: { hours: number; detail: string }):
       Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'> => (written ? 'renewed' : 'fenced')),
-    cancelUnclearAfterStop: vi.fn(async (_hours: number, _detail: string) => 0),
+    cancelUnclearAfterStop: vi.fn(async (_hours: number, _detail: Record<'whatsapp_template' | 'run_automation', string>, _leaseMs: number) => 0),
     markSent: vi.fn(async () => written),
     scheduleRetry: vi.fn(async () => written),
     markFailed: vi.fn(async () => written),
@@ -277,6 +277,26 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     expect(await w.tick()).toMatchObject({ skipped: 1, sent: 0 });
     expect(r.markSkipped).toHaveBeenCalledWith(RUN_ID, 3, 'dnc_listed', 'The number is on the do-not-call list. An earlier try may already have sent this message.');
     expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("closingDetail and MV98's line say an automation's start in its own words", () => {
+    expect(closingDetail({ send_unclear: true, action_kind: 'run_automation' }, 'Campaign stopped'))
+      .toBe(`Campaign stopped. ${EARLIER_START_MAY_HAVE_GONE}`);
+    expect(EARLIER_START_MAY_HAVE_GONE).not.toMatch(/message/);
+    expect(closingDetail({ send_unclear: true, action_kind: 'run_automation' }, unclearAfterStopDetail(168, 'run_automation')).length)
+      .toBeLessThanOrEqual(AGENCY_ACTION_RUN_DETAIL_MAX);
+  });
+
+  it('an unclear start on a campaign stopped past the limit is renewed with an automation\'s line (MV98)', async () => {
+    const r = repo([claimed({
+      action_kind: 'run_automation', tries: 2, send_unclear: true, key_ref: 'link_1:1',
+      payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: {} },
+    })]);
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
+    await w.tick();
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:1', expect.objectContaining({
+      detail: expect.stringMatching(/^Campaign stopped and this automation's earlier start could not be confirmed within .* so it was not started again\. An earlier try may already have started this automation\.$/),
+    }));
   });
 
   it('closingDetail: the line as it is for a definite run; for an unclear one, a sentence added, within the wire\'s cap', () => {
@@ -1000,7 +1020,10 @@ describe('ActionRunWorker: the unclear sends after a Stop (MV98)', () => {
     metrics.emitted.length = 0;
     // Not claimed, so not in the pass's summary; counted on the cancelled metric.
     expect(await w.tick()).toEqual({ claimed: 0, sent: 0, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 });
-    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(24, 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.', ACTION_RUN_LEASE_MS);
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(24, {
+      whatsapp_template: 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.',
+      run_automation: 'Campaign stopped and this automation\'s earlier start could not be confirmed within 24 hours, so it was not started again. An earlier try may already have started this automation.',
+    }, ACTION_RUN_LEASE_MS);
     expect(r.cancelUnclearAfterStop.mock.invocationCallOrder[0]!).toBeLessThan(r.claimDue.mock.invocationCallOrder[0]!);
     expect(metrics.emitted).toContain('cancelled');
   });
@@ -1008,7 +1031,9 @@ describe('ActionRunWorker: the unclear sends after a Stop (MV98)', () => {
   it('the limit is the worker\'s option when given (a test\'s), and the line says it; the lease is the worker\'s own', async () => {
     const r = repo([]);
     await new ActionRunWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r }, { unclearAfterStopHours: 1 }).tick();
-    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(1, expect.stringMatching(/^Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again\. /), ACTION_RUN_LEASE_MS);
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(1, expect.objectContaining({
+      whatsapp_template: expect.stringMatching(/^Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again\. /),
+    }), ACTION_RUN_LEASE_MS);
   });
 
   it('a sweep that throws does not stop the pass', async () => {
@@ -1058,7 +1083,7 @@ describe('startAutomationWorker (bootstrap)', () => {
     expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm_boot', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 17_000) }));
     // MV98: the sweep and the renewal read the limit the send's judge reads (one key, one source).
     const hours = actionRunSafetyLimits().unclearAfterStopHours;
-    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(hours, expect.stringContaining(`within ${hours} hours`), ACTION_RUN_LEASE_MS);
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(hours, expect.objectContaining({ whatsapp_template: expect.stringContaining(`within ${hours} hours`) }), ACTION_RUN_LEASE_MS);
     expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 1, 'link_1:1', expect.objectContaining({ hours }));
   });
 });
