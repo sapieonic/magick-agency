@@ -512,6 +512,16 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       }
     });
 
+    it('a start answered already cancelled because the automation did nothing says why (MV149)', async () => {
+      for (const [code, reason] of [['event_not_accepted', 'automation_event_not_accepted'], ['conditions_not_met', 'automation_conditions_not_met']] as const) {
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        transport.runAutomation.mockResolvedValue(started('cancelled', { code, message: 'MagickVoice text' }));
+        await w.tick();
+        expect(r.markCancelled, code).toHaveBeenCalledWith(expect.any(String), 1, reason, expect.stringContaining('so it did nothing'), expect.objectContaining({ externalId: 'mvrun_1' }));
+      }
+    });
+
     it('its failures are a send\'s: a 5xx tried again under the same key, a 422 final, a 404 final', async () => {
       const cases: Array<[InstanceType<typeof IntegrationTransportError>, 'retried' | 'failed', string]> = [
         [err(503, 'service_unavailable'), 'retried', 'service_unavailable'],

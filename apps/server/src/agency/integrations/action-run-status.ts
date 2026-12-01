@@ -164,14 +164,22 @@ const ERROR_CODE = /^[a-z0-9_.-]{1,64}$/i;
  * status and error code (its `automation_run.finished`, a look, or a start answered already
  * finished): `succeeded` is the run's `delivered` (the console's "Completed", MV115); `failed` is
  * `failed` (`automation_failed`, the error's code in the server's line, never its message);
- * `cancelled` is `cancelled` (`automation_cancelled`).
+ * `cancelled` is `cancelled`: `automation_event_not_accepted` or `automation_conditions_not_met`
+ * when MagickVoice's code says the automation chose to do nothing (MV149), else `automation_cancelled`.
  */
 export function automationRunOutcomeOf(status: 'succeeded' | 'failed' | 'cancelled', errorCode: string | null): {
   status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
 } {
   switch (status) {
     case 'succeeded': return { status: 'delivered', reason: null, detail: null };
-    case 'cancelled': return { status: 'cancelled', reason: 'automation_cancelled', detail: 'The MagickVoice automation was cancelled on MagickVoice' };
+    case 'cancelled':
+      if (errorCode === 'event_not_accepted') {
+        return { status: 'cancelled', reason: 'automation_event_not_accepted', detail: "The MagickVoice automation does not listen for this rule's event, so it did nothing" };
+      }
+      if (errorCode === 'conditions_not_met') {
+        return { status: 'cancelled', reason: 'automation_conditions_not_met', detail: "The MagickVoice automation's conditions did not match this run, so it did nothing" };
+      }
+      return { status: 'cancelled', reason: 'automation_cancelled', detail: 'The MagickVoice automation was cancelled on MagickVoice' };
     default:
       return {
         status: 'failed', reason: 'automation_failed',

@@ -444,6 +444,20 @@ describe('the receiver (MV111–MV116)', () => {
     expect(await runRow(cancelled)).toMatchObject({ status: 'cancelled', reason: 'automation_cancelled', external_id: 'mvrun_8' });
   });
 
+  it('an automation that did nothing (cancelled, event_not_accepted or conditions_not_met) says why on its run (MV149)', async () => {
+    const linkId = await linked();
+    const notListening = await unsentRun(floor, { status: 'pending', action: 'run_automation' });
+    const noMatch = await unsentRun(floor, { status: 'pending', action: 'run_automation' });
+    const cancelledWith = (runId: string, mv: string, code: string) => event(runId, {
+      type: 'automation_run.finished',
+      data: { id: mv, automation_id: 'auto_1', status: 'cancelled', error: { code, message: 'MagickVoice text' }, finished_at: new Date().toISOString(), event_name: 'call.dispositioned' },
+    });
+    expect((await deliver(linkId, cancelledWith(notListening, 'mvrun_11', 'event_not_accepted'))).statusCode).toBe(200);
+    expect((await deliver(linkId, cancelledWith(noMatch, 'mvrun_12', 'conditions_not_met'))).statusCode).toBe(200);
+    expect(await runRow(notListening)).toMatchObject({ status: 'cancelled', reason: 'automation_event_not_accepted', external_id: 'mvrun_11' });
+    expect(await runRow(noMatch)).toMatchObject({ status: 'cancelled', reason: 'automation_conditions_not_met', external_id: 'mvrun_12' });
+  });
+
   it("an automation's finish sets its run's outcome: succeeded completed, failed with its code", async () => {
     const linkId = await linked();
     const ok = await run(floor, { action: 'run_automation', externalId: 'mvrun_1' });

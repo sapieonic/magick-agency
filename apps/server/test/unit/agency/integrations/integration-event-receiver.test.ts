@@ -203,6 +203,18 @@ describe('the mappings (MV116)', () => {
     expect(automationRunOutcome(finished('cancelled'))).toMatchObject({ status: 'cancelled', reason: 'automation_cancelled' });
   });
 
+  it('a run MagickVoice ended cancelled because it did nothing says why: event_not_accepted, conditions_not_met (MV149)', () => {
+    expect(automationRunOutcome(finished('cancelled', { code: 'event_not_accepted', message: 'MagickVoice text' }))).toEqual({
+      status: 'cancelled', reason: 'automation_event_not_accepted', detail: "The MagickVoice automation does not listen for this rule's event, so it did nothing",
+    });
+    expect(automationRunOutcome(finished('cancelled', { code: 'conditions_not_met', message: 'MagickVoice text' }))).toEqual({
+      status: 'cancelled', reason: 'automation_conditions_not_met', detail: "The MagickVoice automation's conditions did not match this run, so it did nothing",
+    });
+    for (const code of ['cancelled', 'automation_paused', 'automation_deleted', 'engine_error']) {
+      expect(automationRunOutcome(finished('cancelled', { code, message: 'x' })), code).toMatchObject({ reason: 'automation_cancelled' });
+    }
+  });
+
   it("runIdOfKey reads Agency's run_<uuid> keys only", () => {
     expect(runIdOfKey(`run_${RUN_ID.toUpperCase()}`)).toBe(RUN_ID);
     expect(runIdOfKey('run_8f2c')).toBeNull();

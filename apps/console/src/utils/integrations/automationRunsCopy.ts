@@ -177,6 +177,8 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   // Phase 3: MagickVoice's word on an automation it started (MV116).
   automation_failed: 'The MagickVoice automation failed.',
   automation_cancelled: 'The MagickVoice automation was cancelled on MagickVoice.',
+  automation_event_not_accepted: 'The MagickVoice automation does not listen for this event, so it did nothing. Check the event names it listens for in MagickVoice.',
+  automation_conditions_not_met: 'The MagickVoice automation’s conditions did not match, so it did nothing.',
   delivery_status_unchecked: 'Sent. Delivery was not checked after 48 hours.',
   key_rotated_after_unclear_send: 'The MagickVoice key was replaced while this message’s send was unclear, so it was not sent again to avoid a duplicate.',
   unclear_send_after_stop: 'The campaign was stopped and an earlier send of this message could not be confirmed in time, so it was not sent again. It may already have gone.',

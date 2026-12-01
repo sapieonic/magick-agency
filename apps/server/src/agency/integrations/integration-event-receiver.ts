@@ -127,7 +127,7 @@ const MESSAGE_STATUS = {
  * What an `automation_run.finished` does to a `run_automation` run (MV116): `succeeded` is the
  * run's `delivered` (the console's "Completed": the run-log status list is unchanged, MV115);
  * `failed` is `failed` (`automation_failed`, the error's code in the server's line, never its
- * message); `cancelled` is `cancelled` (`automation_cancelled`).
+ * message); `cancelled` is `cancelled` (`automation_cancelled`, or why it did nothing, MV149).
  */
 export function automationRunOutcome(event: Extract<IntegrationEvent, { kind: 'automation_run' }>): {
   status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;

@@ -7,6 +7,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 const {
   STATUS_CHECK_CEILING_MS,
+  automationRunOutcomeOf,
   failureReasonOf,
   isStillTracked,
   movesForward,
@@ -317,6 +318,24 @@ describe('the status check as a fallback (MV125–MV127)', () => {
       expect(t.looks[0]!.look, status).toMatchObject({ ...want, nextCheckAt: null, requestId: 'req_a' });
       expect(t.writes).toEqual([]);
     }
+  });
+
+  it('a started automation MagickVoice ended cancelled because it did nothing says why, by its code (MV149)', async () => {
+    const cases = [
+      ['event_not_accepted', 'automation_event_not_accepted', "The MagickVoice automation does not listen for this rule's event, so it did nothing"],
+      ['conditions_not_met', 'automation_conditions_not_met', "The MagickVoice automation's conditions did not match this run, so it did nothing"],
+      ['cancelled', 'automation_cancelled', 'The MagickVoice automation was cancelled on MagickVoice'],
+      ['engine_error', 'automation_cancelled', 'The MagickVoice automation was cancelled on MagickVoice'],
+    ] as const;
+    for (const [code, reason, detail] of cases) {
+      const t = setup([auto()], async () => { throw new Error('no message read'); }, { automationRun: async () => runOf('cancelled', { code, message: 'MagickVoice text' }) });
+      expect(await t.check.tick(), code).toMatchObject({ moved: 1 });
+      expect(t.looks[0]!.look, code).toMatchObject({ status: 'cancelled', reason, detail, nextCheckAt: null });
+      expect(JSON.stringify(t.looks[0]!.look)).not.toContain('MagickVoice text');
+    }
+    // The same codes on a failed run are the failure's code, as before.
+    expect(automationRunOutcomeOf('failed', 'event_not_accepted')).toMatchObject({ status: 'failed', reason: 'automation_failed' });
+    expect(automationRunOutcomeOf('cancelled', null)).toMatchObject({ reason: 'automation_cancelled' });
   });
 
   it('a started automation still running is looked at again on the thinned schedule, flowing or not; at the end it stays Started, no note', async () => {

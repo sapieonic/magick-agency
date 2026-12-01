@@ -66,6 +66,10 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   // cancelled there. `automations_not_available` stays for the runs phase 2 wrote (MV75 amended).
   'automation_failed',
   'automation_cancelled',
+  // MV149: an automation run MagickVoice ended `cancelled` because it did nothing: the event name is
+  // not one it listens for (`event_not_accepted`), or its conditions did not match (`conditions_not_met`).
+  'automation_event_not_accepted',
+  'automation_conditions_not_met',
 ] as const;
 
 /**
@@ -135,6 +139,8 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'unclear_send_after_stop',
   'automation_failed',
   'automation_cancelled',
+  'automation_event_not_accepted',
+  'automation_conditions_not_met',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...INTEGRATION_VALIDATION_REASONS,
