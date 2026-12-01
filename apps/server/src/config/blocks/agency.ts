@@ -277,16 +277,19 @@ const magickvoiceSchema = z.object({
    * receiver URL is shown (the receiver still answers). `https:`, or `http:` for localhost only.
    * The host is letters, digits, dots and hyphens only, with an optional `:port`: no user info
    * (`https://a@evil`), percent-escapes or backslashes, which a URL parser may read as another host.
+   * On `https:` the port, if written, is 443 (MV153): MagickVoice refuses a webhook URL on any other
+   * https port, at the save and at each delivery. `http:` (localhost only) keeps any port.
    */
   webhookBaseUrl: z.preprocess(blankAsUnset, z.string().optional()).superRefine((value, ctx) => {
     if (value === undefined) return;
     const m = /^(https?):\/\/([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(:\d{1,5})?\/?$/.exec(value);
     const local = m !== null && (m[2] === 'localhost' || m[2] === '127.0.0.1');
-    if (!m || (m[1] === 'http' && !local)) {
+    const httpsOtherPort = m !== null && m[1] === 'https' && m[3] !== undefined && m[3] !== ':443';
+    if (!m || (m[1] === 'http' && !local) || httpsOtherPort) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL must be this server\'s public base URL, https://host with no path '
-          + '(http: only for localhost)',
+          + 'and no port but 443, which MagickVoice delivers to (http: only for localhost)',
       });
     }
   }).transform((value) => value?.replace(/\/+$/, '')),

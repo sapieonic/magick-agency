@@ -881,7 +881,8 @@ no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (d
    reachable from the server; `AGENCY_MAGICKVOICE_TRANSPORT` stays `fetch` (`fake` is for tests and
    the e2e stack only and checks nothing).
    **Delivery updates (MV106):** set `AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL` to this server's public
-   base URL (`https://host`, no path), reachable from MagickVoice. Settings › Integrations then shows
+   base URL (`https://host`, no path, no port but 443: MagickVoice delivers to https on 443 only,
+   MV153), reachable from MagickVoice. Settings › Integrations then shows
    each link's receiver URL (`<base>/api/v1/webhooks/<provider>/<link id>`) to paste into
    MagickVoice, with its signing secret. Unset, no URL is shown; messages are still followed by the
    status check, but a started automation's outcome is not (MV118).
