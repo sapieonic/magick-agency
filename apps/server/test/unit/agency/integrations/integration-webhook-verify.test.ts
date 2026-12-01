@@ -184,6 +184,13 @@ describe('parseIntegrationEvent: the envelope (MV107)', () => {
     expect(parseIntegrationEvent({ ...EVENT, version: 2, data: { whatever: 1 } })).toMatchObject({ kind: 'other', version: 2, data: null });
   });
 
+  it('an idempotency key is read up to 255 characters, MagickVoice\'s own bound; past it the envelope is not one (MV151)', () => {
+    const longest = 'k'.repeat(255);
+    expect(parseIntegrationEvent({ ...EVENT, idempotency_key: longest })).toMatchObject({ idempotency_key: longest });
+    expect(parseIntegrationEvent({ ...EVENT, idempotency_key: 'k'.repeat(200) })).not.toBeNull();
+    expect(parseIntegrationEvent({ ...EVENT, idempotency_key: 'k'.repeat(256) })).toBeNull();
+  });
+
   it('an idempotency key left out reads as null', () => {
     const { idempotency_key: _k, ...rest } = EVENT;
     expect(parseIntegrationEvent(rest)).toMatchObject({ idempotency_key: null });

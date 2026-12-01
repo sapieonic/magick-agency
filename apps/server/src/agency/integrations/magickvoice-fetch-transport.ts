@@ -678,7 +678,9 @@ const envelopeSchema = z.object({
   version: z.number().int().min(1),
   occurred_at: iso,
   account_id: id,
-  idempotency_key: nullish(z.string().max(128)),
+  // MV151: an Idempotency-Key is 1 to 255 printable ASCII characters at MagickVoice, and the
+  // envelope carries the one a message was sent with or a run started with, whichever integration's.
+  idempotency_key: nullish(z.string().max(255)),
   data: z.unknown(),
 });
 /**
