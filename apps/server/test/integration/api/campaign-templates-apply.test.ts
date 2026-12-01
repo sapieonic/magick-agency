@@ -377,3 +377,22 @@ describe('POST /campaign-templates/:id/apply (CT16)', () => {
     expect((await stored(draft)).wrapup_seconds).toBe(30);
   });
 });
+
+describe('a template rule holding a dotted value name, applied (MV142 amended, MV150)', () => {
+  const RUN = (name: string) => ({
+    id: 'r_done', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.completed' },
+    action: { kind: 'run_automation', automation_id: 'auto_1', variables: { [name]: { source: 'literal', value: 'x' } } },
+  });
+
+  it('the apply writes the rule as the template holds it: the template\'s names are kept, as at New campaign', async () => {
+    const tpl = await template({ automations: { automation_rules: [RUN('header_name')] } });
+    // As phase 2 stored it: the same rule, its value named with a dot.
+    await q(`UPDATE agency_campaign_templates SET sections = jsonb_set(sections, '{automations,automation_rules}', $2::jsonb) WHERE id = $1`, [tpl.id, JSON.stringify([RUN('header.name')])]);
+    await q(`UPDATE agency_campaign_template_versions SET sections = jsonb_set(sections, '{automations,automation_rules}', $2::jsonb) WHERE template_id = $1`, [tpl.id, JSON.stringify([RUN('header.name')])]);
+    const draft = await campaign();
+    const res = await apply(tpl.id, { campaign_ids: [draft], sections: ['automations'], expected_version: 1 });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as AgencyCampaignTemplateApplyResponse).results[0]).toMatchObject({ campaign_id: draft, result: 'applied' });
+    expect((await stored(draft)).automation_rules).toEqual([RUN('header.name')]);
+  });
+});

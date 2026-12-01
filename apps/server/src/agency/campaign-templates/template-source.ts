@@ -207,6 +207,23 @@ export function templateApplyRefsOf(header: unknown): TemplateSourceRefs | null 
   return { template: value['template'] as TemplateSourceRefs['template'], based_on: value['based_on'] as TemplateSourceRefs['based_on'] };
 }
 
+/**
+ * MV142 (amended) at the internal create: the automation rules whose value names are kept as they
+ * are, else undefined (every name is new). They are the body's own rules when its `template_source`
+ * says the automations section came from a template (`account` or `organisation`): the fill-in wrote
+ * them from the template version, which already held its names (a template's replace keeps them,
+ * MV142), so a dotted name phase 2 stored there makes the campaign as it made the template, and its
+ * run is skipped (MV150). A section the caller sent is `campaign`, judged as sent. Only the public
+ * create writes `template_source` (it strips a client's), so the record is the server's own; one
+ * that is not a record keeps nothing (the create refuses it). Pure.
+ */
+export function templateKeptRules(body: Record<string, unknown> | undefined): unknown {
+  const record = body?.['template_source'];
+  if (record === undefined || record === null || templateSourceIssue(record) !== null) return undefined;
+  const source = (record as AgencyCampaignTemplateSource).sections.automations;
+  return source === 'account' || source === 'organisation' ? body!['automation_rules'] : undefined;
+}
+
 // ── The shape ────────────────────────────────────────────────────────────────
 
 function plain(value: unknown): value is Record<string, unknown> {

@@ -514,3 +514,40 @@ describe('break_reasons on the create', () => {
     expect(Object.keys(bad.json().details)).toEqual(['break_reasons']);
   });
 });
+
+describe('a template rule holding a dotted value name (MV142 amended, MV150)', () => {
+  // Phase 2's shape took MV67's dotted names on any action, so a template version may hold one on a
+  // `run_automation` rule. The template keeps it (its replace passes its current rules as kept), and
+  // so does a campaign made from it: the rules are the template's, as `template_source` records.
+  const RUN = (name: string) => ({
+    id: 'r_done', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.completed' },
+    action: { kind: 'run_automation', automation_id: 'auto_1', variables: { [name]: { source: 'literal', value: 'x' } } },
+  });
+
+  async function dottedTemplate(): Promise<AgencyCampaignTemplate> {
+    const t = await template('account', { automations: { automation_rules: [RUN('header_name')] } });
+    // As phase 2 stored it: the same rule, its value named with a dot.
+    for (const table of ['agency_campaign_templates', 'agency_campaign_template_versions']) {
+      const key = table === 'agency_campaign_templates' ? 'id' : 'template_id';
+      await q(`UPDATE ${table} SET sections = jsonb_set(sections, '{automations,automation_rules}', $2::jsonb) WHERE ${key} = $1`,
+        [t.id, JSON.stringify([RUN('header.name')])]);
+    }
+    return t;
+  }
+
+  it('New campaign from that template is made, the rule kept as the template holds it', async () => {
+    const t = await dottedTemplate();
+    const id = await create({ ...BASE, template_id: t.id });
+    expect(await settings(id)).toMatchObject({
+      automation_rules: [RUN('header.name')],
+      template_source: { template: { id: t.id }, sections: { automations: 'account' } },
+    });
+  });
+
+  it('a body that sends its own rules is judged as sent: a new dotted name is still refused', async () => {
+    const t = await dottedTemplate();
+    const res = await sup('POST', '/campaigns', { ...BASE, template_id: t.id, automation_rules: [RUN('footer.name')] });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(Object.keys(res.json().details)).toEqual(['automation_rules[0].action.variables.footer.name']);
+  });
+});
