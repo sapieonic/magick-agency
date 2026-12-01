@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closePool, initDbPool } from '@magick-agency/db';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
-import { DEFAULTS, insertWebrtcCall } from '../../../../../packages/db/test/integration/setup/factories.js';
+import { DEFAULTS, insertTenant, insertWebrtcCall } from '../../../../../packages/db/test/integration/setup/factories.js';
 import { insertAttempt, insertCampaign, insertContact } from '../../../../../packages/db/test/integration/fixtures.js';
 
 /*
@@ -289,6 +289,37 @@ describe('agency retention purge (integration)', () => {
     expect(report.action_run_retention_days).toBe(40);
     expect(report.action_runs_deleted).toBe(2);
     expect((await pool.query('SELECT count(*)::int AS n FROM agency_action_runs')).rows[0]).toEqual({ n: 1 });
+  });
+
+  it('deletes the webhook receiver\'s de-dup rows received over 30 days ago, every run whatever the windows, and keeps the rest (MV114)', async () => {
+    const pool = getTestPool();
+    const tenant = (await insertTenant()).id as string;
+    const { rows: [link] } = await pool.query<{ id: string }>(
+      `INSERT INTO agency_integration_links (tenant_id, account_id, provider, external_integration_id, external_integration_name,
+         external_account_id, external_account_name, external_tenant_id, external_tenant_name, external_key_id, key_prefix,
+         created_by, updated_by, key_ciphertext, key_wrapped_dek, key_kek_id)
+       VALUES ($1, gen_random_uuid(), 'magickvoice', 'int_1', 'Agency link', 'acc_1', 'Collections', 'ten_1', 'Acme', 'key_1',
+         'mvk_live_3fa9c1', gen_random_uuid(), gen_random_uuid(), '\\x6374', '\\x64656b', 'env:v1')
+       RETURNING id`, [tenant]);
+    const insert = (eventId: string, daysAgo: number) => pool.query(
+      `INSERT INTO agency_integration_events (link_id, event_id, tenant_id, account_id, event_type, result, received_at)
+       SELECT id, $2, tenant_id, account_id, 'message.delivered', 'applied', now() - make_interval(days => $3::int)
+         FROM agency_integration_links WHERE id = $1`,
+      [link!.id, eventId, daysAgo]);
+    await insert('evt_old', 31);
+    await insert('evt_older', 120);
+    await insert('evt_inside', 29);
+    await insert('evt_new', 0);
+    // No window configured: the step runs all the same.
+    const dry = await runRetentionPurge({ dryRun: true });
+    expect(dry.integration_events_deleted).toBe(2);
+    expect((await pool.query('SELECT count(*)::int AS n FROM agency_integration_events')).rows[0]).toEqual({ n: 4 });
+    const report = await runRetentionPurge();
+    expect(report.integration_events_error).toBeUndefined();
+    expect(report.integration_events_deleted).toBe(2);
+    const kept = (await pool.query<{ event_id: string }>('SELECT event_id FROM agency_integration_events ORDER BY received_at')).rows.map((r) => r.event_id);
+    expect(kept).toEqual(['evt_inside', 'evt_new']);
+    expect((await runRetentionPurge()).integration_events_deleted).toBe(0);
   });
 
   it('deletes supervisor messages sent over 90 days ago, every run whatever the windows, and keeps the rest (LF5)', async () => {

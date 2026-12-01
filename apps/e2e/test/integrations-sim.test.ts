@@ -224,24 +224,24 @@ describe('the simulated MagickVoice v1 API: messaging', () => {
 
   it('moves a message forward only, and the read answers its status now', async () => {
     const { data } = await send(k);
-    expect(sim.setMessageStatus(data.id, 'delivered')).toMatchObject({ status: 'delivered' });
-    const read = await transport().retrieveMessage(k, data.id);
+    expect(sim.setMessageStatus(data.id, 'delivered').message).toMatchObject({ status: 'delivered' });
+    const read = await transport().getMessage(k, data.id);
     expect(read.data).toMatchObject({ id: data.id, status: 'delivered' });
     expect(read.data.sent_at).not.toBeNull();
     expect(read.data.delivered_at).not.toBeNull();
     expect(() => sim.setMessageStatus(data.id, 'sent')).toThrow(/cannot move/);
     expect(() => sim.setMessageStatus(data.id, 'failed')).toThrow(/cannot become failed/);
     sim.setMessageStatus(data.id, 'read');
-    expect((await transport().retrieveMessage(k, data.id)).data.status).toBe('read');
+    expect((await transport().getMessage(k, data.id)).data.status).toBe('read');
     // Another account cannot read it.
     const other = key('9a');
     sim.register(other, {});
-    await expect(transport().retrieveMessage(other, data.id)).rejects.toMatchObject({ code: 'not_found', status: 404 });
+    await expect(transport().getMessage(other, data.id)).rejects.toMatchObject({ code: 'not_found', status: 404 });
   });
 
   it('fails a queued message with its code', async () => {
     const { data } = await send(k);
     sim.setMessageStatus(data.id, 'failed', 'recipient_unavailable');
-    expect((await transport().retrieveMessage(k, data.id)).data).toMatchObject({ status: 'failed', failure: { code: 'recipient_unavailable' } });
+    expect((await transport().getMessage(k, data.id)).data).toMatchObject({ status: 'failed', failure: { code: 'recipient_unavailable' } });
   });
 });

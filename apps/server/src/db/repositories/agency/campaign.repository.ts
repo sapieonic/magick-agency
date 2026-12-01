@@ -46,6 +46,41 @@ import { cancelWaitingRunsForCampaign } from './action-run-cancel-sql.js';
  * reads the new row. Only when a row was written: a guard that matched nothing
  * changed nothing.
  */
+/** The campaign row's rules as the hook's gate reads them, before the change's transaction (MV130). */
+export interface CampaignTransitionGateRow {
+  tenant_id: string;
+  account_id: string | null;
+  automation_rules: unknown;
+}
+
+/**
+ * The campaign triggers' hook (docs/integrations.md MV130), registered at boot by
+ * `bootstrap/agency.ts` (`agency/integrations/transition-hook.ts`'s): this repository asks it at
+ * every status change and holds none of its rules. Unset (a test that does not register it): no
+ * hook, and every change is the statement it always was.
+ */
+export interface CampaignTransitionHook {
+  /** Whether reaching `to` fires a campaign trigger at all (`paused`, `stopped`, `completed`). */
+  fires(to: string): boolean;
+  /**
+   * Before the change's transaction: whether the hook runs for this change. `campaign` is the row's
+   * rules as read, `readFailed` the read's error when it failed (fail open). No rule that may fire:
+   * false, with no flag read. Never throws by contract; a throw is caught as a failure.
+   */
+  gate(id: string, to: string, campaign: CampaignTransitionGateRow | undefined, readFailed: unknown): Promise<boolean>;
+  /** Inside the transaction, after the change landed and after the Stop's cancel: the runs, behind a savepoint. */
+  enqueue(client: Pick<PoolClient, 'query'>, row: AgencyCampaignRecord, to: string): Promise<unknown>;
+  /** A gate that threw: logged and counted on its site; the change goes ahead without its runs. */
+  failed(err: unknown, id: string, to: string): void;
+}
+
+let campaignTransitionHook: CampaignTransitionHook | null = null;
+
+/** Register (or, with null, clear) the campaign triggers' hook ({@link CampaignTransitionHook}). */
+export function setCampaignTransitionHook(hook: CampaignTransitionHook | null): void {
+  campaignTransitionHook = hook;
+}
+
 function announceCampaignChanged(row: AgencyCampaignRecord | null | undefined): void {
   if (row) publishPacingInvalidation({ type: 'campaign_changed', campaignId: row.id });
 }
@@ -733,23 +768,82 @@ export class AgencyCampaignRepository {
     // pause goes through `pauseForAbandonment`, not here — so this is the one
     // place `'supervisor'` is written, and every other target clears the lot.
     const pausing = to === 'paused';
-    // ── Stop cancels the campaign's waiting automation runs (docs/integrations.md MV48) ──
-    // On the way into `stopping` and again into `stopped` (calls that ended while it drained may
-    // have enqueued more), in ONE transaction with the status change: the runs are cancelled if and
-    // only if the campaign stopped. Pausing does not cancel (a paused campaign resumes, and its
-    // customers' messages with it). Any other target is the one statement it always was.
-    const stopping = to === 'stopping' || to === 'stopped';
+    return this.moveStatus(id, to, (db) => this.transitionStatusOn(db, id, from, to, pausing, patch));
+  }
+
+  /**
+   * Every status change's one shape (`transitionStatus`, `pauseForAbandonment`,
+   * `pauseForCarrierAccount`): `write` is the change's one conditional UPDATE, and two things ride
+   * on its transaction, each only when the change landed (a refused change does neither):
+   *
+   *  - **Stop cancels the campaign's waiting call runs** (docs/integrations.md MV48): on the way into
+   *    `stopping` and again into `stopped` (calls that ended while it drained may have enqueued
+   *    more). Pausing does not cancel (a paused campaign resumes, and its customers' messages with
+   *    it). A campaign trigger's run is never cancelled by it (MV134).
+   *  - **The campaign triggers** (MV130–MV133): reaching `paused`, `stopped` or `completed` enqueues
+   *    the runs of the campaign's rules on that trigger, after the cancel, under a savepoint, keyed
+   *    on the instant the row just written holds (`transition-hook.ts`). Gated before the
+   *    transaction: one read of the campaign's rules, and the flag only when one of them may fire
+   *    (no rule: no flag read and no transaction it would not have had). `stopping` fires nothing
+   *    (MV133): `campaign.stopped` fires once, when the leader writes `stopped`.
+   *
+   * With neither, the change is the one statement on the pool it always was.
+   */
+  private async moveStatus(
+    id: string,
+    to: string,
+    write: (db: Pick<PoolClient, 'query'>) => Promise<AgencyCampaignRecord[]>,
+  ): Promise<AgencyCampaignRecord | null> {
+    const cancels = to === 'stopping' || to === 'stopped';
+    const hook = await this.transitionHook(id, to);
     let cancelledRuns = 0;
-    const rows = stopping
+    const rows = cancels || hook
       ? await withTransaction(async (client) => {
-        const moved = await this.transitionStatusOn(client, id, from, to, pausing, patch);
-        if (moved[0]) cancelledRuns = await cancelWaitingRunsForCampaign(client, id);
+        const moved = await write(client);
+        if (moved[0]) {
+          if (cancels) cancelledRuns = await cancelWaitingRunsForCampaign(client, id);
+          if (hook) await hook.enqueue(client, moved[0]);
+        }
         return moved;
       }, { pool: getPool() })
-      : await this.transitionStatusOn(getPool(), id, from, to, pausing, patch);
+      : await write(getPool());
     if (cancelledRuns > 0) safeEmit('agency-campaign-repository', () => trackActionRunCancelled('campaign_stopped', cancelledRuns));
     announceCampaignChanged(rows[0]);
     return rows[0] ?? null;
+  }
+
+  /**
+   * The campaign-trigger hook for a change to `to` (MV130), or null when there is none to run: no
+   * hook registered, `to` fires no trigger, or the hook's gate says no (no enabled rule on the
+   * trigger, with no flag read; or `agency_automations_enabled` off for the account, read before
+   * the transaction, failing open, MV47). One read of the campaign's rules, only when `to` fires a
+   * trigger; a read that fails is handed to the gate, which fails open. A gate that throws never
+   * refuses the change: the hook logs and counts it, and the change goes ahead without its runs.
+   */
+  private async transitionHook(
+    id: string,
+    to: string,
+  ): Promise<{ enqueue(client: Pick<PoolClient, 'query'>, row: AgencyCampaignRecord): Promise<unknown> } | null> {
+    const hook = campaignTransitionHook;
+    if (!hook || !hook.fires(to)) return null;
+    let campaign: CampaignTransitionGateRow | undefined;
+    let readFailed: unknown;
+    try {
+      ({ rows: [campaign] } = await getPool().query<CampaignTransitionGateRow>(
+        `SELECT tenant_id::text AS tenant_id, account_id::text AS account_id, automation_rules
+           FROM agency_campaigns WHERE id = $1`,
+        [id],
+      ));
+    } catch (err) {
+      readFailed = err;
+    }
+    try {
+      if (!(await hook.gate(id, to, campaign, readFailed))) return null;
+    } catch (err) {
+      hook.failed(err, id, to);
+      return null;
+    }
+    return { enqueue: (client, row) => hook.enqueue(client, row, to) };
   }
 
   /** {@link transitionStatus}'s one statement, on `db`. */
@@ -864,7 +958,8 @@ export class AgencyCampaignRepository {
     campaignId: string,
     measuredPct: number,
   ): Promise<AgencyCampaignRecord | null> {
-    const { rows } = await getPool().query<AgencyCampaignRecord>(
+    // The campaign.paused trigger rides on it (MV130, `moveStatus`), its reason the row's.
+    return this.moveStatus(campaignId, 'paused', async (db) => (await db.query<AgencyCampaignRecord>(
       `UPDATE agency_campaigns
           SET status = 'paused',
               pause_reason = 'abandonment_ceiling',
@@ -885,9 +980,7 @@ export class AgencyCampaignRepository {
         WHERE id = $1 AND status = 'running'
       RETURNING *`,
       [campaignId, measuredPct],
-    );
-    announceCampaignChanged(rows[0]);
-    return rows[0] ?? null;
+    )).rows);
   }
 
   /**
@@ -905,7 +998,8 @@ export class AgencyCampaignRepository {
    * else), stopping or terminal. The caller then writes no audit row.
    */
   async pauseForCarrierAccount(campaignId: string, reason: CarrierAccountPauseReason): Promise<AgencyCampaignRecord | null> {
-    const { rows } = await getPool().query<AgencyCampaignRecord>(
+    // The campaign.paused trigger rides on it (MV130, `moveStatus`), its reason the row's.
+    return this.moveStatus(campaignId, 'paused', async (db) => (await db.query<AgencyCampaignRecord>(
       `UPDATE agency_campaigns
           SET status = 'paused',
               pause_reason = $2::varchar,
@@ -917,9 +1011,7 @@ export class AgencyCampaignRepository {
         WHERE id = $1 AND status = 'running'
       RETURNING *`,
       [campaignId, reason],
-    );
-    announceCampaignChanged(rows[0]);
-    return rows[0] ?? null;
+    )).rows);
   }
 
   /**

@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -49,9 +51,46 @@ function parentBrandMentions(): string[] {
   });
 }
 
+/**
+ * A throwaway git work tree under the OS temp dir: `files` written (path → text), `tracked` added
+ * to the index, `.gitignore` as given. Answers its root.
+ */
+function tempRepo(files: Record<string, string>, gitignore: string, tracked: readonly string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'brand-guard-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  git('init', '-q');
+  writeFileSync(join(dir, '.gitignore'), gitignore);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  if (tracked.length > 0) git('add', '-f', '--', ...tracked);
+  return dir;
+}
+
 describe('no parent-brand branding or links (B17)', () => {
   it('names the parent brand nowhere in shipped source, outside comments', () => {
     expect(parentBrandMentions()).toEqual([]);
+  });
+
+  it('skips what git ignores, and still scans a tracked file and an untracked one no rule covers', () => {
+    const SENT = "export const s = 'Back to Magick Voice';\n";
+    const dir = tempRepo({
+      'src/scratch/notes.ts': SENT,
+      'src/report.local.ts': SENT,
+      'src/tracked-ignored.ts': SENT,
+      'src/new-file.ts': SENT,
+      'src/clean.ts': 'export const x = 1;\n',
+    }, 'scratch/\n*.local.ts\ntracked-ignored.ts\n', ['src/tracked-ignored.ts', 'src/clean.ts']);
+    try {
+      const hits = shippedFiles(join(dir, 'src'), SCANNED_EXT)
+        .filter((path) => PARENT_BRAND.test(stripComments(readFileSync(path, 'utf8'))))
+        .map((path) => relative(dir, path))
+        .sort();
+      expect(hits).toEqual([join('src', 'new-file.ts'), join('src', 'tracked-ignored.ts')]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('is branded Magick Agency', () => {

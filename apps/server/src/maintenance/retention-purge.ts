@@ -36,6 +36,9 @@ import { AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS } from '@magick-agency/contrac
  *    `AGENCY_RETENTION_DAYS` when that is set and shorter, since a run's payload carries the
  *    customer's number and roster fields and must not outlive the call it was about. A run still
  *    pending or sending is never touched. Its failure is its own step's, as the messages step's;
+ *  - the webhook receiver's de-dup rows (MV114): on every run, `agency_integration_events` rows
+ *    received more than {@link INTEGRATION_EVENT_RETENTION_DAYS} (30) days ago are deleted, in
+ *    batches; a fixed window far beyond MagickVoice's redelivery. Its failure is its own step's;
  *  - it is invoked by a timer in `bootstrap/analysis.ts`.
  * Deletes are batched, in FK-safe order, and the run posts a Slack summary.
  */
@@ -153,6 +156,10 @@ export interface RetentionPurgeReport {
   action_run_retention_days: number;
   /** Why the run-log step failed this run, when it did; the other steps still ran. */
   action_runs_error?: string;
+  /** The webhook receiver's de-dup rows past 30 days deleted (MV114): every run. */
+  integration_events_deleted: number;
+  /** Why that step failed this run, when it did; the other steps still ran. */
+  integration_events_error?: string;
   error?: string;
 }
 
@@ -205,6 +212,7 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
     inbound_voicemails_failed: 0,
     supervisor_messages_deleted: 0,
     action_runs_deleted: 0,
+    integration_events_deleted: 0,
     action_run_retention_days: actionRunRetentionDays(config.retention),
   };
 
@@ -252,6 +260,16 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
       report.action_runs_error = err?.message ?? String(err);
       log.error({ err, runsDeleted: report.action_runs_deleted },
         'Deleting finished automation runs past their retention failed — the other retention steps still run; the next run carries on');
+    }
+
+    // The webhook receiver's de-dup rows (MV114): every run, a fixed window; its failure is its own.
+    try {
+      await purgeTarget(INTEGRATION_EVENTS_TARGET, new Date(Date.now() - INTEGRATION_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000), dryRun,
+        (rows) => { report.integration_events_deleted += rows; });
+    } catch (err: any) {
+      report.integration_events_error = err?.message ?? String(err);
+      log.error({ err, eventsDeleted: report.integration_events_deleted },
+        'Deleting MagickVoice event rows past their 30 days failed — the other retention steps still run; the next run carries on');
     }
 
     // Transcript window: null conversation_log + transcript_meta on agency_calls
@@ -482,6 +500,26 @@ async function purgeActionRuns(dryRun: boolean, report: RetentionPurgeReport): P
   }
 }
 
+/** How long the webhook receiver keeps an event's de-dup row (MV114): far past MagickVoice's redelivery window. */
+export const INTEGRATION_EVENT_RETENTION_DAYS = 30;
+
+/** One batch of the receiver's de-dup rows (MV114): $1 cutoff, $2 batch size, oldest first on `idx_agency_integration_events_received`. */
+export const DELETE_OLD_INTEGRATION_EVENTS_SQL = `WITH old_events AS MATERIALIZED (
+         SELECT link_id, event_id FROM agency_integration_events
+          WHERE received_at < $1
+          ORDER BY received_at
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED
+       )
+       DELETE FROM agency_integration_events e USING old_events
+        WHERE e.link_id = old_events.link_id AND e.event_id = old_events.event_id`;
+
+const INTEGRATION_EVENTS_TARGET: PurgeTarget = {
+  table: 'agency_integration_events',
+  countSql: 'SELECT count(*)::int AS n FROM agency_integration_events WHERE received_at < $1',
+  deleteSql: DELETE_OLD_INTEGRATION_EVENTS_SQL,
+};
+
 /** Voicemails deleted per batch: each is one object delete, so far fewer than a row batch. */
 const VOICEMAIL_BATCH_SIZE = 200;
 
@@ -554,7 +592,7 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
 
   const title = report.error
     ? ':rotating_light: Retention purge FAILED'
-    : report.unrequested_recordings_error || report.supervisor_messages_error || report.action_runs_error
+    : report.unrequested_recordings_error || report.supervisor_messages_error || report.action_runs_error || report.integration_events_error
       ? ':warning: Retention purge complete, one step failed'
       : report.dry_run
         ? ':mag: Retention purge — dry run'
@@ -579,6 +617,10 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
     `automation runs past their retention ${report.dry_run ? 'matched' : 'deleted'}: ${report.action_runs_deleted.toLocaleString()}`,
     report.action_runs_error
       ? `automation runs step FAILED (the other steps ran; the next run carries on): ${report.action_runs_error}`
+      : null,
+    `MagickVoice event rows past 30 days ${report.dry_run ? 'matched' : 'deleted'}: ${report.integration_events_deleted.toLocaleString()}`,
+    report.integration_events_error
+      ? `MagickVoice event rows step FAILED (the other steps ran; the next run carries on): ${report.integration_events_error}`
       : null,
     `inbound voicemails ${report.dry_run ? 'matched' : 'deleted'}: ${report.inbound_voicemails_deleted.toLocaleString()}`,
     report.inbound_voicemails_failed > 0

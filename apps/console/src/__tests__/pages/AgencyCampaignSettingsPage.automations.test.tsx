@@ -39,12 +39,14 @@ const mocks = vi.hoisted(() => ({
   getIntegrationLink: vi.fn(),
   getIntegrationConnections: vi.fn(),
   getIntegrationTemplates: vi.fn(),
+  getIntegrationAutomations: vi.fn(),
 }));
 vi.mock('../../api/integrations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/integrations')>()),
   getIntegrationLink: mocks.getIntegrationLink,
   getIntegrationConnections: mocks.getIntegrationConnections,
   getIntegrationTemplates: mocks.getIntegrationTemplates,
+  getIntegrationAutomations: mocks.getIntegrationAutomations,
 }));
 vi.mock('../../contexts/FeatureFlagsContext', () => ({
   useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flags.has(flag) }),
@@ -207,6 +209,14 @@ beforeEach(() => {
       ],
     },
   ], variables: automationVariableCatalogue() });
+  mocks.getIntegrationAutomations.mockResolvedValue({
+    automations: [
+      { id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: ['customer_name'], updated_at: '2026-11-01T10:00:00.000Z' },
+      { id: 'auto_old', name: 'Old flow', status: 'paused', selectable: false, unselectable_reason: 'paused', event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z' },
+    ],
+    truncated: false,
+    variables: automationVariableCatalogue(),
+  });
   // Governance fails OPEN, so the default posture here is every capability on —
   // matching a tenant whose map simply doesn't mention these keys.
   mocks.isCapabilityEnabled.mockReturnValue(true);
@@ -253,12 +263,13 @@ const THANK: AgencyAutomationRule = {
   },
 };
 
+/** Over two outcomes: a rule the editor does not edit (MV86), sent back as it came. */
 const RUN_AUTOMATION: AgencyAutomationRule = {
   id: 'start_flow',
   name: 'Start the dues flow',
   enabled: true,
   call_types: ['campaign'],
-  trigger: { kind: 'call.dispositioned', codes: ['callback'] },
+  trigger: { kind: 'call.dispositioned', codes: ['callback', 'voicemail'] },
   action: { kind: 'run_automation', automation_id: 'auto_42', variables: {} },
 };
 
@@ -368,4 +379,197 @@ describe('campaign settings — the rule editor', () => {
     expect(said.textContent).toBe('must be a MagickVoice id: letters, digits, _ and -');
     expect(said.getAttribute('role')).toBe('alert');
   });
+
+  it('"Then run automation" on a button: the automation picked and its values are sent in the PATCH, a paused one not offered (MV140, MV142)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    renderPage();
+    await openPurpose();
+    fireEvent.click(purpose().getByTestId('button-edit-1'));
+    fireEvent.click(purpose().getByRole('button', { name: 'Then run automation after Callback' }));
+    await act(async () => {});
+    const picker = purpose().getByLabelText('MagickVoice automation to start') as HTMLSelectElement;
+    expect(Array.from(picker.options).map((o) => [o.textContent, o.disabled])).toEqual([
+      ['Choose an automation', false], ['Dues flow', false], ['Old flow (paused)', true],
+    ]);
+    fireEvent.change(picker, { target: { value: 'auto_1' } });
+    // Its sample's names are offered; it starts with them, each to be filled in.
+    fireEvent.change(purpose().getByLabelText('customer_name'), { target: { value: 'contact' } });
+    fireEvent.change(purpose().getByLabelText('Column for customer_name'), { target: { value: 'name' } });
+    fireEvent.change(purpose().getByLabelText('Name of a new value'), { target: { value: 'agent' } });
+    fireEvent.click(purpose().getByRole('button', { name: 'Add value' }));
+    fireEvent.change(purpose().getByLabelText('agent'), { target: { value: 'fact:agent_name' } });
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    const body = mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: AgencyAutomationRule[] };
+    expect(body.automation_rules).toEqual([{
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: 'Automation after Callback', enabled: true, call_types: ['campaign'],
+      trigger: { kind: 'call.dispositioned', codes: ['callback'] },
+      action: {
+        kind: 'run_automation', automation_id: 'auto_1',
+        variables: { customer_name: { source: 'contact_field', field: 'name' }, agent: { source: 'fact', fact: 'agent_name' } },
+      },
+    }]);
+  });
+
+  it('the campaign’s own changes under Agents & timing › Advanced: run automation only, with the campaign’s facts only (MV145)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    openAgentsAdvanced();
+    await act(async () => {});
+    const block = within(tabPanel('agents')).getByTestId('campaign-automations');
+    expect(within(block).queryByRole('button', { name: /Then send WhatsApp/ })).toBeNull();
+    fireEvent.click(within(block).getByRole('button', { name: 'Then run automation when the campaign is paused' }));
+    await act(async () => {});
+    fireEvent.change(within(block).getByLabelText('MagickVoice automation to start'), { target: { value: 'auto_1' } });
+    const source = within(block).getByLabelText('customer_name') as HTMLSelectElement;
+    // Only the campaign's facts for a pause: its name, what it did, why; and fixed text. No column, no call's facts.
+    expect(Array.from(source.options).map((o) => o.value)).toEqual(['', 'fact:campaign_name', 'fact:transition', 'fact:pause_reason', 'literal']);
+    fireEvent.change(source, { target: { value: 'fact:pause_reason' } });
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    const body = mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: AgencyAutomationRule[] };
+    expect(body.automation_rules).toEqual([expect.objectContaining({
+      name: 'Automation when the campaign is paused', trigger: { kind: 'campaign.paused' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: { customer_name: { source: 'fact', fact: 'pause_reason' } } },
+    })]);
+  });
+
+  it('a stopped campaign’s rule is not offered the pause’s reason; one stored with it holds Save on Agents & timing', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [{
+      id: 'on_stop', name: 'On stop', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: { why: { source: 'fact', fact: 'pause_reason' } } },
+    }] }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    await act(async () => {});
+    const source = within(tabPanel('agents')).getByLabelText('why') as HTMLSelectElement;
+    expect(Array.from(source.options).map((o) => o.value)).toEqual(['', 'fact:campaign_name', 'fact:transition', 'fact:pause_reason', 'literal']);
+    expect(source.options[3]!.textContent).toContain('not known for this trigger');
+    expect(document.getElementById(source.getAttribute('aria-describedby')!)!.textContent)
+      .toBe('This is not known for this change of the campaign. Pick something else.');
+    // Another change makes the save bar show: Save is held on the finding, which is on Agents & timing.
+    fireEvent.change(screen.getByLabelText(/campaign name/i), { target: { value: 'Renamed' } });
+    expect((screen.getByRole('button', { name: /save changes/i }) as HTMLButtonElement).disabled).toBe(true);
+    // Advanced opened by itself, as the finding is inside it.
+    expect(agentsAdvanced().open).toBe(true);
+    expect(within(agentsAdvanced()).getByTestId('campaign-automations')).toBeTruthy();
+    fireEvent.change(source, { target: { value: 'fact:transition' } });
+    expect((screen.getByRole('button', { name: /save changes/i }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a server refusal of a campaign trigger’s rule brings Agents & timing forward, on its field', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, {
+      id: 'on_done', name: 'On done', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.completed' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    }] }));
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(apiError(400, {
+      error: 'Validation Error',
+      details: { 'automation_rules[1].action.automation_id': 'must be a MagickVoice id: letters, digits, _ and -' },
+    }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    saveSettings();
+    await waitFor(() => expect(currentTab()).toBe('agents'));
+    const picker = within(tabPanel('agents')).getByLabelText('MagickVoice automation to start');
+    expect(picker.getAttribute('aria-invalid')).toBe('true');
+    const said = document.getElementById(picker.getAttribute('aria-describedby')!.split(' ')[0]!)!;
+    expect(said.textContent).toBe('must be a MagickVoice id: letters, digits, _ and -');
+    expect(said.getAttribute('role')).toBe('alert');
+  });
+
+  it('a stale refusal never lands on another rule: removing the refused campaign rule leaves the next one clean; removing an outcome rule moves the refusal with its rule (MV92)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    const onStop: AgencyAutomationRule = {
+      id: 'on_stop', name: 'On stop', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    };
+    const onDone: AgencyAutomationRule = { ...onStop, id: 'on_done', name: 'On done', trigger: { kind: 'campaign.completed' } };
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, onStop, onDone] }));
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(apiError(400, {
+      error: 'Validation Error',
+      details: {
+        'automation_rules[1].action.automation_id': 'refused for On stop',
+        'automation_rules[2].action.automation_id': 'refused for On done',
+      },
+    }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    saveSettings();
+    await waitFor(() => expect(currentTab()).toBe('agents'));
+    const pickers = () => within(tabPanel('agents')).getAllByLabelText('MagickVoice automation to start');
+    const said = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' | ');
+    expect(said(pickers()[0]!)).toContain('refused for On stop');
+    expect(said(pickers()[1]!)).toContain('refused for On done');
+
+    // The outcome rule before them goes (on Purpose & buttons): each refusal moves with its own rule.
+    openTab('purpose');
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    await act(async () => {});
+    fireEvent.click(purpose().getByRole('button', { name: 'Remove this message' }));
+    openTab('agents');
+    await act(async () => {});
+    expect(said(pickers()[0]!)).toContain('refused for On stop');
+    expect(said(pickers()[1]!)).toContain('refused for On done');
+
+    // The refused On stop goes: On done keeps its own refusal and never takes On stop's.
+    fireEvent.click(within(tabPanel('agents')).getAllByRole('button', { name: 'Remove this automation' })[0]!);
+    await act(async () => {});
+    expect(pickers()).toHaveLength(1);
+    expect(said(pickers()[0]!)).not.toContain('refused for On stop');
+    expect(said(pickers()[0]!)).toContain('refused for On done');
+  });
+
+  it('a stale refusal never marks a step: the steps needing a fix read the refusal as it stands for the rules now (MV92)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    const onStop: AgencyAutomationRule = {
+      id: 'on_stop', name: 'On stop', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    };
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, onStop] }));
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(apiError(400, {
+      error: 'Validation Error',
+      details: { 'automation_rules[0].action.template_name': 'refused for Thank payers' },
+    }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    saveSettings();
+    await waitFor(() => expect(currentTab()).toBe('purpose'));
+    const marked = (id: string) => document.querySelector(`[data-step-id="${id}"]`)!.hasAttribute('data-invalid');
+    expect(marked('purpose')).toBe(true);
+    expect(marked('agents')).toBe(false);
+
+    // The refused outcome rule goes: its refusal goes with it, and never marks On stop's step,
+    // though On stop is now automation_rules[0].
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    await act(async () => {});
+    fireEvent.click(purpose().getByRole('button', { name: 'Remove this message' }));
+    await act(async () => {});
+    expect(marked('agents')).toBe(false);
+    expect(marked('purpose')).toBe(false);
+  });
+
+  it('a reader who cannot edit sees the campaign\u2019s own rules in words, read-only, and nothing is read (MV145)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'viewer' });
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, {
+      id: 'on_pause', name: 'Tell the team', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.paused' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    }] }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openAgentsAdvanced();
+    const block = within(tabPanel('agents')).getByTestId('campaign-automations-read-only');
+    expect(block.textContent).toContain('Tell the team');
+    expect(block.textContent).toContain('When this campaign is paused: Then starts the MagickVoice automation ‘auto_1’.');
+    expect(within(block).queryByRole('combobox')).toBeNull();
+    expect(within(block).queryByRole('button')).toBeNull();
+    expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
+    expect(mocks.getIntegrationLink).not.toHaveBeenCalled();
+  });
 });
+

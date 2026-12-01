@@ -17,7 +17,7 @@ const { ActionRunStatusCheck } = await import('../../../src/agency/integrations/
 const { ACTION_RUN_MAX_TRIES } = await import('../../../src/agency/integrations/action-run-backoff.js');
 const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integrations/action-run-status.js');
 const {
-  FakeIntegrationTransport, fakeConnection, fakeTemplate, fakeTransportError,
+  FakeIntegrationTransport, fakeAutomation, fakeConnection, fakeTemplate, fakeTransportError,
 } = await import('../../../src/agency/integrations/fake-integration-transport.js');
 const { createActionRunSendSafety } = await import('../../../src/agency/integrations/action-run-send-safety.js');
 const { agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
@@ -300,12 +300,47 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(sends(f)).toEqual([]);
   });
 
-  it('a run_automation run is written skipped automations_not_available at the enqueue, never pending; nothing sent (MV75)', async () => {
-    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
-    expect(await only()).toMatchObject({ status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet', tries: 0 });
+  it('a run_automation run is written pending and started under its run_<id> key with its event, variables and data; sent, followed on the fallback (MV117, MV127)', async () => {
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: { who: { source: 'contact_field', field: 'name' } } } })]);
+    const run = await only();
+    expect(run).toMatchObject({ status: 'pending', action_kind: 'run_automation', reason: null });
     const f = fake();
-    expect(await worker(f).tick()).toMatchObject({ claimed: 0 });
-    expect(f.calls).toEqual([]);
+    expect(await worker(f).tick()).toMatchObject({ claimed: 1, sent: 1 });
+    const started = f.calls.filter((c) => c.method === 'runAutomation');
+    expect(started).toHaveLength(1);
+    expect(started[0]!.automationRequest).toEqual({
+      idempotencyKey: `run_${run.id}`, automationId: 'auto_1', eventName: 'call.dispositioned', variables: { who: 'Ravi' },
+      data: expect.objectContaining({ campaign_name: 'Diwali dues', attempt_id: run.attempt_id, trigger: 'call.dispositioned', outcome: 'connected', disposition_code: 'will_pay' }),
+    });
+    expect(f.calls.some((c) => c.method === 'sendMessage')).toBe(false);
+    const sent = await only();
+    expect(sent).toMatchObject({ status: 'sent', external_id: 'fake_run_1', request_id: 'req_fake_run_1', send_unclear: false });
+    // MV127 (amending MV118): its first fallback look 15 minutes after the start, nothing to claim before.
+    expect(sent.next_check_at!.getTime() - sent.sent_at!.getTime()).toBeGreaterThan(14 * 60_000);
+    expect(sent.next_check_at!.getTime() - sent.sent_at!.getTime()).toBeLessThan(16 * 60_000);
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+  });
+
+  it('a run_automation start that timed out is tried again under the same key, and MagickVoice replays it into one run (MV81, MV96)', async () => {
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+    const f = fake();
+    f.failNext('service_unavailable', 'runAutomation');
+    expect(await worker(f).tick()).toMatchObject({ retried: 1 });
+    const retried = await only();
+    expect(retried).toMatchObject({ status: 'pending', reason: 'service_unavailable', send_unclear: true });
+    await q('UPDATE agency_action_runs SET next_attempt_at = now()');
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    const keys = f.calls.filter((c) => c.method === 'runAutomation').map((c) => c.automationRequest!.idempotencyKey);
+    expect(keys).toEqual([`run_${retried.id}`, `run_${retried.id}`]);
+    expect(f.automationRuns()).toHaveLength(1);
+  });
+
+  it('an automation MagickVoice does not have is failed not_found, final, no second try', async () => {
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'gone', variables: {} } })]);
+    const f = fake();
+    f.setAutomations(KEY, [fakeAutomation()]);
+    expect(await worker(f).tick()).toMatchObject({ failed: 1 });
+    expect(await only()).toMatchObject({ status: 'failed', reason: 'not_found', retryable: false });
   });
 });
 
@@ -413,7 +448,7 @@ describe('the status check (MV70–MV74)', () => {
     const f = fake();
     await sent(f);
     await q(`UPDATE agency_action_runs SET checks = 998, next_check_at = now() - interval '1 second'`);
-    const reads = () => f.calls.filter((c) => c.method === 'retrieveMessage').length;
+    const reads = () => f.calls.filter((c) => c.method === 'getMessage').length;
     expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, stopped: 1 });
     expect(reads()).toBe(0);
     expect(await only()).toMatchObject({ status: 'sent', checks: 999, next_check_at: null, reason: 'delivery_status_unchecked' });
@@ -491,7 +526,7 @@ describe('the status check (MV70–MV74)', () => {
     expect(await statusCheck(f, { now: () => later }).tick()).toMatchObject({ stopped: 1 });
     expect(await only()).toMatchObject({ status: 'sent', reason: 'delivery_status_unchecked', next_check_at: null,
       detail: 'Stopped checking delivery 48 hours after it was sent' });
-    expect(f.calls.filter((c) => c.method === 'retrieveMessage')).toEqual([]);
+    expect(f.calls.filter((c) => c.method === 'getMessage')).toEqual([]);
   });
 
   it('at most its per-account bound per pass: one busy account never takes another\'s turn', async () => {

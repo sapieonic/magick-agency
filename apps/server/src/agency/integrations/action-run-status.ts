@@ -17,12 +17,20 @@
  * a stale read raced by a newer one cannot undo it.
  *
  * ── When to look again (MV73) ────────────────────────────────────────────────
- * Seven looks at most, each counted from the one before ({@link STATUS_CHECK_DELAYS_S}): the first
- * about a minute after the send ({@link STATUS_CHECK_FIRST_S}), then about 5 and 30 minutes, 3, 12
+ * Seven looks at most, each at its own time after the send ({@link STATUS_CHECK_AFTER_S}): the first
+ * about a minute after the send ({@link STATUS_CHECK_FIRST_S}, the default of the worker's
+ * `statusFirstCheckS`, `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99), then about 5 and 30 minutes, 3, 12
  * and 24 hours after the send, and a last one just before {@link STATUS_CHECK_CEILING_MS} (48 h);
  * then a run still `sent` keeps `sent`, with `delivery_status_unchecked` and a line saying the checks
  * stopped. Thinned from a minute-by-minute start (MV82) so that an account sending at its full pace
  * (20 a minute, MV54) needs at most 140 reads a minute, inside the check's own pace.
+ *
+ * ── A fallback while events flow (MV126) ─────────────────────────────────────
+ * That full schedule is kept for an account whose events are not flowing (no events sweep finishing
+ * passes, MV125). While they flow, a message is looked at only about 15 minutes, 3 hours and 24
+ * hours after its send and once more before 48 hours ({@link STATUS_CHECK_FALLBACK_AFTER_S}), and a
+ * started automation always so (MV127). Whatever the schedules, at most
+ * {@link STATUS_CHECK_MAX_LOOKS} looks a run, and none past the 48-hour ceiling.
  */
 import {
   AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
@@ -82,27 +90,100 @@ export const MESSAGE_FAILURE_DETAIL: Readonly<Record<(typeof AGENCY_ACTION_RUN_M
 };
 
 /**
- * After the `n`th look (1-based), the next waits this long (MV73, MV82): looks at about 1 and 5
- * minutes, 30 minutes, 3, 12 and 24 hours, and 47 h 59 min after the send.
+ * The full schedule's looks after the first, by the time since the send (MV73, MV82): about 5 and
+ * 30 minutes, 3, 12 and 24 hours, and 47 h 59 min after it. Timed from the send, not from the look
+ * before, so a first look later than a minute (a configured `statusFirstCheckSeconds`, MV99, or the
+ * fallback's 15 minutes before events stopped flowing, MV126) still reaches the last look just
+ * before the ceiling.
  */
-export const STATUS_CHECK_DELAYS_S = [240, 1500, 9000, 32400, 43200, 86340] as const;
-/** The wait after the list runs out: past the ceiling, so the checks stop. */
-const STATUS_CHECK_LATER_S = 86400;
-/** The first look, after the send. */
+export const STATUS_CHECK_AFTER_S = [300, 1800, 10800, 43200, 86400, 172740] as const;
+/** The first look, after the send: the default of `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS` (MV99). */
 export const STATUS_CHECK_FIRST_S = 60;
 /** No look past this long after `sent_at` (MV73). */
 export const STATUS_CHECK_CEILING_MS = 48 * 3600 * 1000;
 
 /**
- * When to look at a run again after look `checks` (1-based), or null when that would be past the
- * ceiling (48 h after `sentAt`): the checks stop there. `now` and `sentAt` in milliseconds.
+ * The next look on the full schedule after a look at `now` (MV73): the first of
+ * {@link STATUS_CHECK_AFTER_S} after the send more than a minute after `now`, or null when none is
+ * left before the ceiling (48 h after `sentAt`): the checks stop there. `now` and `sentAt` in ms.
  */
-export function nextCheckAt(checks: number, sentAt: number, now: number): Date | null {
-  const wait = checks >= 1 && checks <= STATUS_CHECK_DELAYS_S.length ? STATUS_CHECK_DELAYS_S[checks - 1]! : STATUS_CHECK_LATER_S;
-  const at = now + wait * 1000;
-  return at > sentAt + STATUS_CHECK_CEILING_MS ? null : new Date(at);
+export function nextCheckAt(sentAt: number, now: number): Date | null {
+  return nextMarkAt(STATUS_CHECK_AFTER_S, sentAt, now);
 }
 
 /** The ceiling's line on a run still `sent` (MV73). */
 export const STATUS_UNCHECKED_DETAIL = 'Stopped checking delivery 48 hours after it was sent';
 
+/**
+ * The status check as a fallback (MV126): when events are flowing for the account (MV125: its link's
+ * events sweep finishing passes with MagickVoice answering), MagickVoice's events move the run
+ * within about a minute, so the poll only covers an event that never came. It then looks on this
+ * thinned schedule, by the time since the send: about 15 minutes, 3 hours and 24 hours after it, and
+ * a last look just before the 48-hour ceiling. A started automation (MV127) is always on it.
+ */
+export const STATUS_CHECK_FALLBACK_AFTER_S = [900, 10800, 86400, 172740] as const;
+
+/**
+ * The most looks (claims) the status check gives one run, whichever schedule it was on, look by
+ * look (MV126): the full schedule's seven. The look that reaches it is the last; a claim past it
+ * (a check whose process died and whose lease lapsed) stops the checks without asking.
+ */
+export const STATUS_CHECK_MAX_LOOKS = 7;
+
+/** A look up to this long before a mark (either schedule's) counts as that mark's: the next look is the mark after it. */
+const FALLBACK_SLACK_MS = 60_000;
+
+/**
+ * The next look on the thinned schedule after a look at `now` (MV126): the first mark after the
+ * send more than a minute after `now`, or null when none is left (the checks stop). `now` and
+ * `sentAt` in milliseconds.
+ */
+export function nextFallbackCheckAt(sentAt: number, now: number): Date | null {
+  return nextMarkAt(STATUS_CHECK_FALLBACK_AFTER_S, sentAt, now);
+}
+
+/** Both schedules' rule: the first mark after the send more than a minute after `now`, none past the ceiling. */
+function nextMarkAt(marksS: readonly number[], sentAt: number, now: number): Date | null {
+  for (const after of marksS) {
+    const at = sentAt + after * 1000;
+    if (at > now + FALLBACK_SLACK_MS) return at > sentAt + STATUS_CHECK_CEILING_MS ? null : new Date(at);
+  }
+  return null;
+}
+
+/** The first look after a send at `sentAt` (ms) on the thinned schedule (MV126, MV127). */
+export function firstFallbackCheckAt(sentAt: number): Date {
+  return new Date(sentAt + STATUS_CHECK_FALLBACK_AFTER_S[0] * 1000);
+}
+
+/** A MagickVoice error code as a run's line may carry it: its own closed-looking shape only. */
+const ERROR_CODE = /^[a-z0-9_.-]{1,64}$/i;
+
+/**
+ * What a finished MagickVoice automation run does to its `run_automation` run (MV116), by its final
+ * status and error code (its `automation_run.finished`, a look, or a start answered already
+ * finished): `succeeded` is the run's `delivered` (the console's "Completed", MV115); `failed` is
+ * `failed` (`automation_failed`, the error's code in the server's line, never its message);
+ * `cancelled` is `cancelled`: `automation_event_not_accepted` or `automation_conditions_not_met`
+ * when MagickVoice's code says the automation chose to do nothing (MV149), else `automation_cancelled`.
+ */
+export function automationRunOutcomeOf(status: 'succeeded' | 'failed' | 'cancelled', errorCode: string | null): {
+  status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
+} {
+  switch (status) {
+    case 'succeeded': return { status: 'delivered', reason: null, detail: null };
+    case 'cancelled':
+      if (errorCode === 'event_not_accepted') {
+        return { status: 'cancelled', reason: 'automation_event_not_accepted', detail: "The MagickVoice automation does not listen for this rule's event, so it did nothing" };
+      }
+      if (errorCode === 'conditions_not_met') {
+        return { status: 'cancelled', reason: 'automation_conditions_not_met', detail: "The MagickVoice automation's conditions did not match this run, so it did nothing" };
+      }
+      return { status: 'cancelled', reason: 'automation_cancelled', detail: 'The MagickVoice automation was cancelled on MagickVoice' };
+    default:
+      return {
+        status: 'failed', reason: 'automation_failed',
+        detail: `The MagickVoice automation failed${errorCode && ERROR_CODE.test(errorCode) ? ` (${errorCode})` : ''}`,
+      };
+  }
+}

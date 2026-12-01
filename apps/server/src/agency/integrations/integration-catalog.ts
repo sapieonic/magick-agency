@@ -20,21 +20,30 @@
  *    `422 integration_key_refused`, or `503 integration_unavailable` when a later try may cure it
  *    (`isRetryableCheckCode`), each with `reason` and `retryable`. MagickVoice's own message is
  *    never sent on.
+ *  - **The automations** (MV140–MV143): the account's `external.event` automations, each with
+ *    whether a rule can pick it (`active` only), the event names it declares and the variable names
+ *    its sample payload declares, with the variable catalogue; and one by id, `not_found` refused as
+ *    `404 integration_automation_not_found`.
  *  - **The templates** are answered with each parameter's `variable` key and a label for people,
  *    whether a rule can send it (approved, every parameter text), and the variable catalogue
  *    (`automationVariableCatalogue`, MV64) so the editor maps from the server's own list.
  */
 import type {
+  AgencyIntegrationAutomation,
+  AgencyIntegrationAutomationResponse,
+  AgencyIntegrationAutomationsResponse,
   AgencyIntegrationConnection,
   AgencyIntegrationConnectionsResponse,
   AgencyIntegrationTemplate,
   AgencyIntegrationTemplateParameter,
   AgencyIntegrationTemplatesResponse,
 } from '@magick-agency/contracts/api/agency/integrations';
+import { AGENCY_AUTOMATION_EXTERNAL_ID_RE, AGENCY_AUTOMATION_LIMITS, AGENCY_AUTOMATION_VALUE_NAME_RE } from '@magick-agency/contracts/agency';
 import { automationVariableCatalogue } from '@magick-agency/domain/automation-rules';
 import { integrationCheckMessage, isRetryableCheckCode } from './integration-messages.js';
 import {
   IntegrationTransportError,
+  type IntegrationAutomation,
   type IntegrationConnection,
   type IntegrationPage,
   type IntegrationTemplate,
@@ -96,6 +105,49 @@ export function toWireTemplate(t: IntegrationTemplate): AgencyIntegrationTemplat
   };
 }
 
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * The variable names an automation's sample payload declares (MV142). MagickVoice's v1 API defines
+ * `sample_payload` as `{ variables?: Record<string, string>, data?: object } | null`, so the names
+ * are the keys of its `variables` object. The fallback, a payload with no `variables` object read
+ * by its own top-level keys whose value is a text, a number or a true/false (an object or a list is
+ * the event's `data`, not a variable), is defensive: a payload of another shape still offers its
+ * names rather than none. Only names a rule may use (`[A-Za-z0-9_]{1,64}`), at most 20 (MV28), in
+ * the payload's order.
+ */
+export function sampleVariableKeys(sample: Record<string, unknown> | null): string[] {
+  if (!isPlainRecord(sample)) return [];
+  const nested = sample['variables'];
+  const source = isPlainRecord(nested) ? nested : sample;
+  const keys = Object.entries(source)
+    .filter(([key, value]) => AGENCY_AUTOMATION_VALUE_NAME_RE.test(key)
+      && (source === nested || ['string', 'number', 'boolean'].includes(typeof value)))
+    .map(([key]) => key);
+  return keys.slice(0, AGENCY_AUTOMATION_LIMITS.variables_per_action);
+}
+
+/** An automation as the picker needs it (MV141): only an `active` one can be picked. */
+export function toWireAutomation(a: IntegrationAutomation): AgencyIntegrationAutomation {
+  // An id the rules' schema would refuse (MV28's external id) cannot be picked, whatever its status.
+  const reason = !AGENCY_AUTOMATION_EXTERNAL_ID_RE.test(a.id) ? 'invalid_id'
+    : a.status === 'active' ? null : a.status === 'paused' ? 'paused' : a.status === 'draft' ? 'draft' : 'not_active';
+  return {
+    id: a.id, name: a.name, status: a.status, selectable: reason === null, unselectable_reason: reason,
+    event_names: a.event_names ? [...a.event_names] : null,
+    variable_keys: sampleVariableKeys(a.sample_payload),
+    updated_at: a.updated_at,
+  };
+}
+
+const AUTOMATION_NOT_FOUND: IntegrationRefusal = {
+  code: 'integration_automation_not_found',
+  message: 'The MagickVoice account has no automation with this id. It may have been deleted there.',
+};
+
 export function toWireConnection(c: IntegrationConnection): AgencyIntegrationConnection {
   return { id: c.id, name: c.name, channel: c.channel, status: c.status, active: c.status === 'active', phone_number: c.phone_number };
 }
@@ -148,6 +200,33 @@ export class IntegrationCatalog {
     });
   }
 
+  /** The account's `external.event` automations, and the variable catalogue (MV140). */
+  automations(scope: Scope): Promise<CatalogResult<AgencyIntegrationAutomationsResponse>> {
+    return this.cached(scope, 'automations', async (t, key) => {
+      const all = await allPages((cursor) => t.listAutomations(key, { limit: CATALOG_PAGE_SIZE, ...(cursor ? { cursor } : {}) }));
+      return { automations: all.items.map(toWireAutomation), truncated: all.truncated, variables: automationVariableCatalogue() };
+    });
+  }
+
+  /**
+   * One automation by id (MV140): one MagickVoice does not have is `integration_automation_not_found`.
+   * That answer is kept like a found one, for the cache's minute (MV143): the editor asks for a
+   * missing id each time a page opens, and MagickVoice is asked once a minute at most. Any other
+   * failure is never kept.
+   */
+  async automation(scope: Scope, id: string): Promise<CatalogResult<AgencyIntegrationAutomationResponse>> {
+    const result = await this.cached<AgencyIntegrationAutomationResponse | { missing: true }>(scope, `automation:${id}`, async (t, key) => {
+      try {
+        return { automation: toWireAutomation((await t.getAutomation(key, id)).data) };
+      } catch (err) {
+        if (err instanceof IntegrationTransportError && err.code === 'not_found') return { missing: true };
+        throw err;
+      }
+    });
+    if (!result.ok) return result;
+    return 'missing' in result.value ? { ok: false, refusal: AUTOMATION_NOT_FOUND } : { ok: true, value: result.value };
+  }
+
   /** Tests. */
   clear(): void {
     this.cache.clear();
@@ -172,14 +251,23 @@ export class IntegrationCatalog {
   }
 }
 
-/** Every page of a list, at most {@link CATALOG_MAX_PAGES}; `truncated` when MagickVoice had more (MV80). */
-async function allPages<T>(page: (cursor: string | null) => Promise<IntegrationPage<T>>): Promise<{ items: T[]; truncated: boolean }> {
+/**
+ * Every page of a list, at most {@link CATALOG_MAX_PAGES}; `truncated` when MagickVoice had more
+ * (MV80). A list that answers `has_more` (the automations, MV140) is read by it, so a page with more
+ * and no cursor to them is cut there and says so; one that does not end on `has_more: false` reads
+ * on by its cursor and ends at its last one. Only a `has_more` actually sent ends a read: a page that
+ * leaves it out (the adapter leaves it absent, MV158) is read on by its `next_cursor`.
+ */
+async function allPages<T>(
+  page: (cursor: string | null) => Promise<IntegrationPage<T> & { has_more?: boolean }>,
+): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < CATALOG_MAX_PAGES; i++) {
     const p = await page(cursor);
     items.push(...p.data);
-    if (p.next_cursor === null || p.next_cursor === cursor) return { items, truncated: false };
+    if (p.has_more === false) return { items, truncated: false };
+    if (p.next_cursor === null || p.next_cursor === cursor) return { items, truncated: p.has_more === true };
     cursor = p.next_cursor;
   }
   return { items, truncated: true };

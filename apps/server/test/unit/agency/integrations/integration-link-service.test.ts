@@ -18,7 +18,7 @@ vi.mock('@magick-agency/observability/metrics/agency', async (importOriginal) =>
   trackIntegrationCheck: mocks.track,
 }));
 
-import { DISPLAY_NAME_MAX, IntegrationLinkService, displayName } from '../../../../src/agency/integrations/integration-link-service.js';
+import { DISPLAY_NAME_MAX, IntegrationLinkService, displayName, signingSecretFingerprint } from '../../../../src/agency/integrations/integration-link-service.js';
 import { FakeIntegrationTransport, fakeTransportError } from '../../../../src/agency/integrations/fake-integration-transport.js';
 import { CredentialSealer, EnvKeyringWrapper } from '../../../../src/telephony/credentials/credential-sealer.js';
 import type { AgencyIntegrationLinkRecord } from '../../../../src/db/repositories/agency.repository.js';
@@ -41,12 +41,51 @@ function memoryRepo() {
         scopes: [], capabilities: {}, last_verified_at: new Date(), last_checked_at: new Date(), last_error_code: null,
         created_by: actor.userId, updated_by: actor.userId, created_at: new Date(), updated_at: new Date(),
         disconnected_at: null, disconnected_by: null,
+        webhook_secret_ciphertext: null, webhook_secret_wrapped_dek: null, webhook_secret_kek_id: null,
+        webhook_secret_fingerprint: null, webhook_secret_set_at: null, webhook_secret_version: 0,
+        webhook_previous_secret_ciphertext: null, webhook_previous_secret_wrapped_dek: null, webhook_previous_secret_kek_id: null,
+        webhook_previous_secret_version: null, webhook_previous_secret_until: null,
       };
       return { ok: true as const, row };
     }),
     recordCheck: vi.fn(async () => ({ ok: true as const, row: row! })),
     replaceKey: vi.fn(async () => ({ ok: true as const, row: row! })),
     disconnect: vi.fn(async () => row),
+    // The secret's writes as the repository makes them (0086): the previous secret kept on a replace.
+    setWebhookSecret: vi.fn(async (
+      s: { expectedSecretVersion: number },
+      sealed: { kekId: string; wrappedDek: Buffer; ciphertext: Buffer },
+      fingerprint: string,
+      graceUntil: Date,
+    ) => {
+      if (!row || row.webhook_secret_version !== s.expectedSecretVersion) return { ok: false as const, reason: 'changed' as const };
+      const had = row.webhook_secret_ciphertext !== null;
+      row = {
+        ...row,
+        webhook_previous_secret_ciphertext: row.webhook_secret_ciphertext,
+        webhook_previous_secret_wrapped_dek: row.webhook_secret_wrapped_dek,
+        webhook_previous_secret_kek_id: row.webhook_secret_kek_id,
+        webhook_previous_secret_version: had ? row.webhook_secret_version : null,
+        webhook_previous_secret_until: had ? graceUntil : null,
+        webhook_secret_ciphertext: sealed.ciphertext, webhook_secret_wrapped_dek: sealed.wrappedDek, webhook_secret_kek_id: sealed.kekId,
+        webhook_secret_fingerprint: fingerprint, webhook_secret_set_at: new Date(), webhook_secret_version: row.webhook_secret_version + 1,
+      };
+      return { ok: true as const, row };
+    }),
+    clearWebhookSecret: vi.fn(async () => {
+      if (!row || row.webhook_secret_ciphertext === null) return null;
+      row = {
+        ...row, webhook_secret_ciphertext: null, webhook_secret_wrapped_dek: null, webhook_secret_kek_id: null,
+        webhook_secret_fingerprint: null, webhook_secret_set_at: null, webhook_previous_secret_ciphertext: null,
+        webhook_previous_secret_wrapped_dek: null, webhook_previous_secret_kek_id: null, webhook_previous_secret_version: null,
+        webhook_previous_secret_until: null,
+      };
+      return row;
+    }),
+    /** Tests: the row as it stands. */
+    current: () => row,
+    /** Tests: write over the row (an aged grace). */
+    patch: (p: Partial<AgencyIntegrationLinkRecord>) => { row = { ...row!, ...p }; },
   };
 }
 
@@ -188,5 +227,101 @@ describe('IntegrationLinkService.openKey: the key, or why there is none (MV41)',
     expect(await service.openKey(actor)).toEqual({ kind: 'key_unreadable' });
     sealerOn = null;
     expect(await service.openKey(actor)).toEqual({ kind: 'key_unreadable' });
+  });
+});
+
+describe('IntegrationLinkService: the signing secret (MV108–MV110)', () => {
+  const SECRET = 'whsec_first_secret_00000000000000';
+  const NEXT = 'whsec_second_secret_0000000000000';
+
+  it('checks the shape first: too short, spaces or nothing are refused, nothing stored', async () => {
+    await service.connect(actor, KEY);
+    for (const bad of ['', 'short', `${SECRET} `, 'has spaces in the middle of it ok', 'x'.repeat(257)]) {
+      const r = await service.setSigningSecret(actor, bad);
+      expect(r.ok, bad).toBe(false);
+      if (!r.ok) expect(r.refusal.code).toBe('integration_signing_secret_invalid');
+    }
+    expect(repo.setWebhookSecret).not.toHaveBeenCalled();
+  });
+
+  it('no link: integration_not_found; no keyring: integration_store_unavailable', async () => {
+    expect(await service.setSigningSecret(actor, SECRET)).toMatchObject({ ok: false, refusal: { code: 'integration_not_found' } });
+    await service.connect(actor, KEY);
+    sealerOn = null;
+    expect(await service.setSigningSecret(actor, SECRET)).toMatchObject({ ok: false, refusal: { code: 'integration_store_unavailable' } });
+  });
+
+  it('seals it under its own context: it opens as the secret, and the sealed key never opens as a secret', async () => {
+    await service.connect(actor, KEY);
+    const saved = await service.setSigningSecret(actor, SECRET);
+    expect(saved).toMatchObject({ ok: true, value: { replaced: false, unchanged: false } });
+    const row = repo.current()!;
+    expect(row.webhook_secret_fingerprint).toMatch(/^[0-9a-f]{12}$/);
+    expect(row.webhook_secret_version).toBe(1);
+    expect(await service.openSigningSecrets(row)).toEqual({ kind: 'secrets', current: SECRET, previous: null });
+    // A secret sealed under the KEY's context (same link, same version 1, the key's provider): the
+    // secret's own context refuses it, so a sealed key can never open as a secret.
+    const underKeyContext = await sealerOn!.seal({ signing_secret: SECRET }, {
+      tenantId: row.tenant_id, credentialId: row.id, provider: 'magickvoice', secretVersion: 1,
+    });
+    repo.patch({
+      webhook_secret_ciphertext: underKeyContext.ciphertext, webhook_secret_wrapped_dek: underKeyContext.wrappedDek, webhook_secret_kek_id: underKeyContext.kekId,
+    });
+    expect(await service.openSigningSecrets(repo.current()!)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('a replace keeps the old secret for 24 hours; past them only the new one is offered', async () => {
+    await service.connect(actor, KEY);
+    await service.setSigningSecret(actor, SECRET);
+    const replaced = await service.setSigningSecret(actor, NEXT);
+    expect(replaced).toMatchObject({ ok: true, value: { replaced: true } });
+    const row = repo.current()!;
+    expect(row.webhook_secret_version).toBe(2);
+    const grace = row.webhook_previous_secret_until!.getTime() - Date.now();
+    expect(grace).toBeGreaterThan(23.9 * 3600 * 1000);
+    expect(grace).toBeLessThanOrEqual(24 * 3600 * 1000);
+    expect(await service.openSigningSecrets(row)).toEqual({ kind: 'secrets', current: NEXT, previous: SECRET });
+    repo.patch({ webhook_previous_secret_until: new Date(Date.now() - 1000) });
+    expect(await service.openSigningSecrets(repo.current()!)).toEqual({ kind: 'secrets', current: NEXT, previous: null });
+  });
+
+  it('the same secret saved again changes nothing', async () => {
+    await service.connect(actor, KEY);
+    await service.setSigningSecret(actor, SECRET);
+    expect(await service.setSigningSecret(actor, SECRET)).toMatchObject({ ok: true, value: { unchanged: true } });
+    expect(repo.setWebhookSecret).toHaveBeenCalledTimes(1);
+  });
+
+  it('"the same" is the whole secret, never its fingerprint: another secret with the same fingerprint is saved', async () => {
+    await service.connect(actor, KEY);
+    await service.setSigningSecret(actor, SECRET);
+    // A different secret whose 48-bit fingerprint collides with the saved one (forced here).
+    repo.patch({ webhook_secret_fingerprint: signingSecretFingerprint(NEXT) });
+    expect(await service.setSigningSecret(actor, NEXT)).toMatchObject({ ok: true, value: { unchanged: false, replaced: true } });
+    expect(repo.setWebhookSecret).toHaveBeenCalledTimes(2);
+    expect(await service.openSigningSecrets(repo.current()!)).toMatchObject({ kind: 'secrets', current: NEXT });
+  });
+
+  it('a replace answers the replaced secret\'s fingerprint, for the audit', async () => {
+    await service.connect(actor, KEY);
+    await service.setSigningSecret(actor, SECRET);
+    const before = repo.current()!.webhook_secret_fingerprint;
+    expect(await service.setSigningSecret(actor, NEXT)).toMatchObject({ ok: true, value: { replaced: true, previousFingerprint: before } });
+  });
+
+  it('a save raced by another is integration_changed', async () => {
+    await service.connect(actor, KEY);
+    repo.setWebhookSecret.mockResolvedValueOnce({ ok: false, reason: 'changed' });
+    expect(await service.setSigningSecret(actor, SECRET)).toMatchObject({ ok: false, refusal: { code: 'integration_changed' } });
+  });
+
+  it('remove erases both; with none it is integration_signing_secret_not_found; none saved opens as none', async () => {
+    await service.connect(actor, KEY);
+    expect(await service.openSigningSecrets(repo.current()!)).toEqual({ kind: 'none' });
+    expect(await service.clearSigningSecret(actor)).toMatchObject({ ok: false, refusal: { code: 'integration_signing_secret_not_found' } });
+    await service.setSigningSecret(actor, SECRET);
+    await service.setSigningSecret(actor, NEXT);
+    expect((await service.clearSigningSecret(actor)).ok).toBe(true);
+    expect(await service.openSigningSecrets(repo.current()!)).toEqual({ kind: 'none' });
   });
 });

@@ -8,6 +8,7 @@ import { StationTileIcon } from '../../../../components/agency/station/stationIc
 import type { ConfigFieldErrors } from '../configFieldErrors';
 import { OutcomeRuleEditor, rowEditorFields } from './OutcomeRuleEditor';
 import styles from './PurposeButtonsStep.module.css';
+import { NO_RULE_COUNTS, type RuleKindCounts } from '../../../../utils/integrations/automationRuleForm';
 
 /** A button row's WhatsApp messages, as the list shows them. */
 export interface AutomationRow {
@@ -15,8 +16,8 @@ export interface AutomationRow {
   fields: string[];
   /** What the row's WhatsApp messages send, a line each, under its summary. */
   summaries: string[];
-  /** How many WhatsApp messages go with the button if it is removed: said beside Remove. */
-  messagesOnRemove: number;
+  /** How many WhatsApp messages and automations go with the button if it is removed: said beside Remove. */
+  messagesOnRemove: RuleKindCounts;
   /** "Then send WhatsApp" for the open row; null where the row has none. */
   whatsapp: ReactNode;
 }
@@ -145,7 +146,7 @@ export function OutcomeButtonList({
                     errors={errors}
                     focusName={focusNameOf === index}
                     whatsapp={automation?.whatsapp ?? null}
-                    messagesOnRemove={automation?.messagesOnRemove ?? 0}
+                    messagesOnRemove={automation?.messagesOnRemove ?? NO_RULE_COUNTS}
                   />
                 </div>
               ) : null}

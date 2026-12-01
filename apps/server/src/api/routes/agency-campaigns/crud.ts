@@ -43,6 +43,7 @@ import {
 import {
   patchNamesSectionField,
   templateApplyRefsOf,
+  templateKeptRules,
   templateSourceApplied,
   templateSourceIssue,
   templateSourceRecompute,
@@ -220,7 +221,12 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // side becomes the default rather than nothing, so `{ calling_window_start:
     // '20:00' }` alone stores 20:00–20:00 and never dials. Validating the body in
     // isolation cannot see that, and the default path is the ordinary one.
-    if (configRejected(reply, body, CAMPAIGN_CONFIG_COLUMN_DEFAULTS)) return reply;
+    //
+    // MV142 (amended): a create has no stored rules, so every value name is new, except where the
+    // rules are a template's (`templateKeptRules`): a dotted name the template kept is kept on the
+    // campaign made from it too, its run skipped as MV150 says.
+    const kept = templateKeptRules(body);
+    if (configRejected(reply, body, kept ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: kept } : CAMPAIGN_CONFIG_COLUMN_DEFAULTS)) return reply;
 
     // Campaign templates (CT9): the record of the template the public create filled the body from.
     // Only the public layer writes it (it takes out any a client sent, `create-fill.ts`); a
@@ -435,7 +441,13 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // one adding that fact's `{key}` to the script, can each pass against the old row and leave a
     // script naming a key the card no longer has. The clients then show the `{word}` as written,
     // and a later save that sends the script is refused until the key is taken out or put back.
-    if (configRejected(reply, body, campaign)) return reply;
+    //
+    // MV142 (amended): the stored rules keep their value names. An apply's rules (CT16) are the
+    // template's as filled in, so the names the template kept are kept too, as at New campaign.
+    const base = applied !== null && body['automation_rules'] !== undefined
+      ? { ...campaign, kept_automation_rules: body['automation_rules'] }
+      : campaign;
+    if (configRejected(reply, body, base)) return reply;
     // BE-6: the roles and types against the campaign's customer list, after the shape check.
     if (await contextColumnsRejected(reply, body, campaign)) return reply;
     // BE-8: the script is stored with its texts trimmed (the rules counted them trimmed).

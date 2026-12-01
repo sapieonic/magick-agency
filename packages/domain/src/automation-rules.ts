@@ -20,6 +20,7 @@ import {
   AGENCY_AUTOMATION_DISPOSITIONED_FACTS,
   AGENCY_AUTOMATION_LIMITS,
   AGENCY_AUTOMATION_NO_DISPOSITION_CODE,
+  AGENCY_AUTOMATION_PAUSED_FACTS,
   AGENCY_AUTOMATION_TRIGGER_KINDS,
   AGENCY_AUTOMATION_VARIABLE_CATALOGUE,
   type AgencyAutomationCallTriggerKind,
@@ -73,7 +74,13 @@ export interface AutomationCallFacts {
 /** One thing that happened, as the rules read it. */
 export type AutomationEvent =
   | { kind: AgencyAutomationCallTriggerKind; call: AutomationCallFacts }
-  | { kind: AgencyAutomationCampaignTriggerKind; campaign_name: string; transition: string };
+  | {
+      kind: AgencyAutomationCampaignTriggerKind;
+      campaign_name: string;
+      transition: string;
+      /** Why the campaign paused (MV132), the row's `pause_reason`, on `campaign.paused` only; else absent. */
+      pause_reason?: string | null;
+    };
 
 const CALL_TRIGGERS: ReadonlySet<string> = new Set(AGENCY_AUTOMATION_CALL_TRIGGER_KINDS);
 const CAMPAIGN_FACTS: ReadonlySet<string> = new Set(AGENCY_AUTOMATION_CAMPAIGN_FACTS);
@@ -89,17 +96,24 @@ export function isCampaignFact(fact: string): boolean {
 }
 
 const DISPOSITIONED_FACTS: ReadonlySet<string> = new Set(AGENCY_AUTOMATION_DISPOSITIONED_FACTS);
+const PAUSED_FACTS: ReadonlySet<string> = new Set(AGENCY_AUTOMATION_PAUSED_FACTS);
+
+/** Whether `fact` is one only a pause carries (`pause_reason`, MV132). */
+export function isPausedFact(fact: string): boolean {
+  return PAUSED_FACTS.has(fact);
+}
 
 /**
- * Whether a variable may take `fact` on a rule with trigger `trigger` (MV27, MV65): `transition`
- * on a campaign trigger only; every call fact on a call trigger only, the outcome's own (notes,
- * call-back, promise) on `call.dispositioned` only; `campaign_name` on every trigger. The save's
- * check (the server's schema) and the catalogue's `triggers` read this one rule.
+ * Whether a variable may take `fact` on a rule with trigger `trigger` (MV27, MV65, MV132):
+ * `transition` on a campaign trigger only, `pause_reason` on `campaign.paused` only; every call
+ * fact on a call trigger only, the outcome's own (notes, call-back, promise) on
+ * `call.dispositioned` only; `campaign_name` on every trigger. The save's check (the server's
+ * schema) and the catalogue's `triggers` read this one rule.
  */
 export function factAllowedOn(fact: string, trigger: string): boolean {
   if (fact === 'campaign_name') return true;
-  if (!isCallTrigger(trigger)) return isCampaignFact(fact);
-  if (fact === 'transition') return false;
+  if (!isCallTrigger(trigger)) return isCampaignFact(fact) && (!PAUSED_FACTS.has(fact) || trigger === 'campaign.paused');
+  if (isCampaignFact(fact)) return false;
   return trigger === 'call.dispositioned' || !DISPOSITIONED_FACTS.has(fact);
 }
 
@@ -250,11 +264,25 @@ export function rulesMayFire(rules: unknown, event: { code?: string | null; outc
   });
 }
 
+/**
+ * Whether any of `rules` could fire on the campaign reaching `status` (MV130): an enabled rule whose
+ * trigger is `campaign.<status>`. The trigger test of {@link ruleFires} only, so it never says no
+ * where `ruleFires` would say yes: a transition that gets false skips the hook altogether (no flag
+ * read, no transaction it would not have had). Anything not a list of rules is none.
+ */
+export function rulesMayFireOnTransition(rules: unknown, status: string): boolean {
+  if (!Array.isArray(rules)) return false;
+  const kind = `campaign.${status}`;
+  return rules.some((rule: unknown) => isRecord(rule) && rule['enabled'] === true && isRecord(rule['trigger']) && rule['trigger']['kind'] === kind);
+}
+
 /** The value of `fact` for `event` as text, or null when the event has none (MV27). */
 export function factValue(fact: AgencyAutomationFact, event: AutomationEvent): string | null {
   if (!('call' in event)) {
     if (fact === 'campaign_name') return event.campaign_name;
     if (fact === 'transition') return event.transition;
+    // MV132: the reason on a pause only; a stop or completion has none (the save refuses it there).
+    if (fact === 'pause_reason') return event.kind === 'campaign.paused' ? trimmedOrNull(event.pause_reason) : null;
     return null;
   }
   const { call } = event;

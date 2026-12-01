@@ -1091,6 +1091,11 @@ export const AGENCY_TEAM_PERFORMANCE_ERROR_STATUS = {
  *  - `integration_mismatch` 409: the new key is for another MagickVoice integration or account (MV11).
  *  - `integration_changed` 409: the link was replaced or disconnected while this request ran.
  *  - `integration_store_unavailable` 503: the server has no key to seal with (no credential keyring).
+ *  - `integration_signing_secret_invalid` 400: the signing secret is not 24 to 256 printable
+ *    characters with no spaces (MV108); nothing was stored.
+ *  - `integration_signing_secret_not_found` 404: Remove secret on a link that has none (MV109).
+ *  - `integration_automation_not_found` 404: the rule editor asked for one automation the linked
+ *    MagickVoice account does not have (MV141).
  */
 export type AgencyIntegrationErrorCode =
   | 'integration_key_invalid'
@@ -1100,7 +1105,10 @@ export type AgencyIntegrationErrorCode =
   | 'integration_unavailable'
   | 'integration_mismatch'
   | 'integration_changed'
-  | 'integration_store_unavailable';
+  | 'integration_store_unavailable'
+  | 'integration_signing_secret_invalid'
+  | 'integration_signing_secret_not_found'
+  | 'integration_automation_not_found';
 
 export const AGENCY_INTEGRATION_ERROR_CODES = [
   'integration_key_invalid',
@@ -1111,6 +1119,9 @@ export const AGENCY_INTEGRATION_ERROR_CODES = [
   'integration_mismatch',
   'integration_changed',
   'integration_store_unavailable',
+  'integration_signing_secret_invalid',
+  'integration_signing_secret_not_found',
+  'integration_automation_not_found',
 ] as const satisfies readonly AgencyIntegrationErrorCode[];
 
 const _allIntegrationCodesListed: AllListed<AgencyIntegrationErrorCode, typeof AGENCY_INTEGRATION_ERROR_CODES> = true;
@@ -1125,4 +1136,7 @@ export const AGENCY_INTEGRATION_ERROR_STATUS = {
   integration_mismatch: 409,
   integration_changed: 409,
   integration_store_unavailable: 503,
+  integration_signing_secret_invalid: 400,
+  integration_signing_secret_not_found: 404,
+  integration_automation_not_found: 404,
 } as const satisfies Record<AgencyIntegrationErrorCode, number>;

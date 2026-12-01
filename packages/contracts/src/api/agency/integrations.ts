@@ -17,6 +17,8 @@ export {
  *  - `POST   /integrations/magickvoice/verify`  → {@link AgencyIntegrationLinkResponse} (the check's result is on the link)
  *  - `POST   /integrations/magickvoice/rotate`  {@link AgencyIntegrationKeyRequest} → {@link AgencyIntegrationLinkResponse}
  *  - `DELETE /integrations/magickvoice`         → 204
+ *  - `PUT    /integrations/magickvoice/signing-secret` {@link AgencyIntegrationSigningSecretRequest} → {@link AgencyIntegrationLinkResponse} (MV108)
+ *  - `DELETE /integrations/magickvoice/signing-secret` → {@link AgencyIntegrationLinkResponse} (MV109; whatever the flag says)
  *
  * Every route needs `agency.integrations.manage` (account admin) and an account context
  * (`400 account_scope_required`), then the `agency_automations_enabled` flag
@@ -97,7 +99,8 @@ export const MAGICKVOICE_ERROR_TABLE: Readonly<Record<MagickVoiceErrorCode, { st
 
 /**
  * Why MagickVoice refused a message as `422 validation_failed`: the envelope's `details.reason`
- * on `POST /integrations/v1/messages`, a closed list (docs/integrations.md MV68). The transport
+ * on `POST /integrations/v1/messages`, a closed list (docs/integrations.md MV68); and on
+ * `POST /integrations/v1/automations/{id}/runs`, `automation_paused` (MV148). The transport
  * reads it into the port's error (`validationReason`), and the automation worker makes it the run's
  * reason, final. A reason this list does not hold reads as none (the run's reason is then
  * `validation_failed`).
@@ -112,6 +115,8 @@ export const INTEGRATION_VALIDATION_REASONS = [
   'text_not_supported',
   'connection_inactive',
   'rejected_by_provider',
+  // MV148: a start of a paused automation.
+  'automation_paused',
 ] as const;
 export type IntegrationValidationReason = (typeof INTEGRATION_VALIDATION_REASONS)[number];
 
@@ -132,11 +137,16 @@ export const INTEGRATION_MESSAGE_FAILURE_CODES = [
 ] as const;
 export type IntegrationMessageFailureCode = (typeof INTEGRATION_MESSAGE_FAILURE_CODES)[number];
 
-/** The scopes a MagickVoice integration key can carry. */
+/**
+ * The scopes a MagickVoice integration key can carry. `automations.read` (listing a key's
+ * automations and reading a run, MV105) is this build's assumption of the scope's name; a scope this
+ * list lacks is still shown, as MagickVoice spells it (MV17).
+ */
 export const MAGICKVOICE_SCOPES = [
   'messaging.send',
   'messaging.read',
   'automations.trigger',
+  'automations.read',
   'events.read',
 ] as const;
 export type MagickVoiceScope = (typeof MAGICKVOICE_SCOPES)[number];
@@ -159,6 +169,49 @@ export interface AgencyIntegrationCheckError {
   message: string;
   /** True when trying again later may work (MagickVoice unreachable, slow or busy). */
   retryable: boolean;
+}
+
+/**
+ * A MagickVoice signing secret as an admin pastes it (MV108): 24 to 256 printable ASCII characters
+ * with no spaces. MagickVoice's format is not stated, so the check is the loosest that still turns
+ * away a sentence or a half-copied value; the server takes the secret as sent.
+ */
+export const INTEGRATION_SIGNING_SECRET_PATTERN = /^[\x21-\x7e]{24,256}$/;
+/** What a secret that does not match {@link INTEGRATION_SIGNING_SECRET_PATTERN} is told, in the form and by the server. */
+export const INTEGRATION_SIGNING_SECRET_SHAPE_MESSAGE =
+  'This does not look like a signing secret. Copy the whole secret from MagickVoice, all of it: 24 to 256 characters with no spaces.';
+
+/**
+ * The link's webhook receiver, as an account admin sees it (MV106–MV110): where MagickVoice sends
+ * its signed events for this link, and the signing secret it signs them with (never the secret:
+ * its fingerprint only).
+ */
+export interface AgencyIntegrationWebhook {
+  /**
+   * The address to paste into MagickVoice (`<base>/api/v1/webhooks/<provider>/<link id>`); null
+   * when this server's public base URL for it is not set (`AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL`).
+   */
+  receiver_url: string | null;
+  /** The current secret, or null when none is saved (events are then refused). */
+  secret: AgencyIntegrationSigningSecret | null;
+  /**
+   * ISO-8601: until when the secret replaced last is still accepted (MV110), so MagickVoice can be
+   * moved to the new one in either order; null when there is none.
+   */
+  previous_secret_until: string | null;
+}
+
+/** A saved signing secret, as shown: never the secret. */
+export interface AgencyIntegrationSigningSecret {
+  /** The first 12 hex characters of the secret's SHA-256: tells two secrets apart, reveals nothing. */
+  fingerprint: string;
+  /** ISO-8601: when it was saved. */
+  set_at: string;
+}
+
+/** Save or replace the signing secret (MV108). The secret is sealed at once and never sent back. */
+export interface AgencyIntegrationSigningSecretRequest {
+  signing_secret: string;
 }
 
 /** The account's live link, as an account admin sees it. */
@@ -188,6 +241,8 @@ export interface AgencyIntegrationLink {
   /** ISO-8601: when the link was made. */
   connected_at: string;
   updated_at: string;
+  /** The webhook receiver and its signing secret (MV106–MV110). */
+  webhook: AgencyIntegrationWebhook;
 }
 
 export interface AgencyIntegrationLinkResponse {
@@ -306,4 +361,54 @@ export interface AgencyIntegrationTemplatesResponse {
   truncated: boolean;
   /** The server's own variable catalogue, so the editor maps parameters from one list. */
   variables: AgencyAutomationVariableCatalogueEntry[];
+}
+
+// ── The rule editor's automation picker (docs/integrations.md MV140–MV143) ──────────────────────
+//
+//  - `GET /integrations/magickvoice/automations`        → {@link AgencyIntegrationAutomationsResponse}
+//  - `GET /integrations/magickvoice/automations/:id`    → {@link AgencyIntegrationAutomationResponse}
+//
+// The same floor, gates, cache and refusals as the connections and templates (MV77, MV80); an id
+// that is not a MagickVoice id is a 400 naming it, one the linked account does not have
+// `404 integration_automation_not_found`.
+
+/** Why an automation cannot be picked for a rule, when it cannot (MV141): only an `active` one runs. */
+export const AGENCY_INTEGRATION_AUTOMATION_UNSELECTABLE_REASONS = ['paused', 'draft', 'not_active', 'invalid_id'] as const;
+export type AgencyIntegrationAutomationUnselectableReason = (typeof AGENCY_INTEGRATION_AUTOMATION_UNSELECTABLE_REASONS)[number];
+
+/** One of the linked account's automations that start on `external.event`, as the picker needs it. */
+export interface AgencyIntegrationAutomation {
+  /** The `automation_id` a `run_automation` action names. */
+  id: string;
+  name: string;
+  /** As MagickVoice says it (`active`, `paused`, `draft`, or a later word). */
+  status: string;
+  /** True when a rule can start it now: `active`. */
+  selectable: boolean;
+  /**
+   * Why not, when not: `paused`, `draft`, `not_active` for any other word, or `invalid_id` for an id
+   * a rule cannot name (not `[A-Za-z0-9_-]`, at most 128, MV28), whatever its status.
+   */
+  unselectable_reason: AgencyIntegrationAutomationUnselectableReason | null;
+  /** The event names it listens for, when it declares any (a rule sends its trigger's kind, MV26). */
+  event_names: string[] | null;
+  /**
+   * The variable names its sample payload declares (MV142), offered as the names of the rule's
+   * variable map: `[A-Za-z0-9_]`, at most 64 characters, at most 20; empty when it declares none.
+   */
+  variable_keys: string[];
+  /** ISO-8601, as MagickVoice sent it. */
+  updated_at: string;
+}
+
+export interface AgencyIntegrationAutomationsResponse {
+  automations: AgencyIntegrationAutomation[];
+  /** True when the account has more than the server reads (10 pages of 20): the list is cut there. */
+  truncated: boolean;
+  /** The server's own variable catalogue, so the editor maps values from one list (MV64). */
+  variables: AgencyAutomationVariableCatalogueEntry[];
+}
+
+export interface AgencyIntegrationAutomationResponse {
+  automation: AgencyIntegrationAutomation;
 }

@@ -1,8 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { IntegrationCatalog } from '../../../../src/agency/integrations/integration-catalog.js';
+import { IntegrationEventSweep } from '../../../../src/agency/integrations/integration-event-sweep.js';
 import {
   createMagickVoiceFetchTransport,
+  AUTOMATIONS_PAGE_MAX_BODY_BYTES,
+  EVENTS_PAGE_MAX_BODY_BYTES,
   MAX_BODY_BYTES,
   MAX_NAME_LENGTH,
   neverSent,
@@ -401,6 +405,18 @@ function capture(status: number, body: unknown, headers: Record<string, string> 
   };
 }
 
+/** Phase 3's shapes (MV105), as the plan specifies them. */
+const AUTOMATION = { id: 'auto_1', name: 'Follow up payers', status: 'active', event_names: ['call.dispositioned'], sample_payload: { a: 1 }, updated_at: '2026-11-30T10:00:00.000Z' };
+const AUTOMATION_RUN = { id: 'mvrun_1', automation_id: 'auto_1', status: 'queued', error: null, created_at: '2026-11-30T10:00:00.000Z', finished_at: null };
+const RUN = {
+  idempotencyKey: 'run_8f2c', automationId: 'auto_1', eventName: 'call.dispositioned',
+  variables: { name: 'Ravi' }, data: { campaign_id: 'c1', trigger: 'call.dispositioned' },
+};
+const WIRE_EVENT = {
+  id: 'evt_1', type: 'message.delivered', version: 1, occurred_at: '2026-11-30T10:00:00.000Z', account_id: 'acc_1',
+  idempotency_key: 'run_8f2c', data: { message_id: 'msg_1', to: '+919800000001' },
+};
+
 /** Each operation of the port, called, with the body its 2xx answers. */
 const OPERATIONS = [
   ['listConnections', () => transport().listConnections(KEY), { data: [CONNECTION], next_cursor: null }],
@@ -408,8 +424,207 @@ const OPERATIONS = [
   ['listTemplates', () => transport().listTemplates(KEY), { data: [TEMPLATE], next_cursor: null }],
   ['getTemplate', () => transport().getTemplate(KEY, 'tpl_1'), TEMPLATE],
   ['sendMessage', () => transport().sendMessage(KEY, SEND), MESSAGE],
-  ['retrieveMessage', () => transport().retrieveMessage(KEY, 'msg_1'), MESSAGE],
+  ['getMessage', () => transport().getMessage(KEY, 'msg_1'), MESSAGE],
+  ['listAutomations', () => transport().listAutomations(KEY), { data: [AUTOMATION], has_more: false }],
+  ['getAutomation', () => transport().getAutomation(KEY, 'auto_1'), AUTOMATION],
+  ['runAutomation', () => transport().runAutomation(KEY, RUN), AUTOMATION_RUN],
+  ['getAutomationRun', () => transport().getAutomationRun(KEY, 'mvrun_1'), AUTOMATION_RUN],
+  ['listEvents', () => transport().listEvents(KEY), { data: [WIRE_EVENT], next_cursor: 'evt_1', has_more: false }],
 ] as const;
+
+describe('the MagickVoice fetch adapter: automations and events (SDK 0.3, MV105)', () => {
+  it('listAutomations: GET /automations, a page with has_more; getAutomation: GET /automations/{id}, one segment', async () => {
+    const c = capture(200, { data: [{ ...AUTOMATION, extra: 1 }], has_more: true });
+    handler = c.handler;
+    expect(await transport().listAutomations(KEY, { limit: 20, cursor: 'c1' })).toEqual({ data: [AUTOMATION], next_cursor: null, has_more: true, requestId: 'req_hdr' });
+    expect(c.got[0]).toMatchObject({ method: 'GET', url: '/integrations/v1/automations?cursor=c1&limit=20' });
+    handler = capture(200, AUTOMATION).handler;
+    expect((await transport().getAutomation(KEY, 'auto/1')).data).toEqual(AUTOMATION);
+    expect(seen.at(-1)!.url).toBe('/integrations/v1/automations/auto%2F1');
+  });
+
+  it("runAutomation: POST /automations/{id}/runs with the run's Idempotency-Key and { event_name, variables, data }; 202 is the run", async () => {
+    const c = capture(202, AUTOMATION_RUN);
+    handler = c.handler;
+    expect(await transport().runAutomation(KEY, RUN)).toEqual({ data: AUTOMATION_RUN, requestId: 'req_hdr', replayed: false });
+    const g = c.got[0]!;
+    expect(g).toMatchObject({ method: 'POST', url: '/integrations/v1/automations/auto_1/runs' });
+    expect(g.headers['idempotency-key']).toBe('run_8f2c');
+    expect(g.headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(JSON.parse(g.body)).toEqual({ event_name: 'call.dispositioned', variables: { name: 'Ravi' }, data: { campaign_id: 'c1', trigger: 'call.dispositioned' } });
+    handler = capture(202, AUTOMATION_RUN, { 'idempotent-replayed': 'true' }).handler;
+    expect((await transport().runAutomation(KEY, RUN)).replayed).toBe(true);
+  });
+
+  it('runAutomation answered 2xx whose body cannot be read is unexpected_response, retryable, as a send (MV96)', async () => {
+    handler = reply(202, 'not json');
+    expect(await failure(transport().runAutomation(KEY, RUN))).toMatchObject({ code: 'unexpected_response', status: 202, retryable: true });
+  });
+
+  it('getAutomationRun: GET /automation-runs/{id}', async () => {
+    const c = capture(200, { ...AUTOMATION_RUN, status: 'succeeded', finished_at: '2026-11-30T10:01:00.000Z' });
+    handler = c.handler;
+    expect((await transport().getAutomationRun(KEY, 'mvrun_1')).data.status).toBe('succeeded');
+    expect(c.got[0]!.url).toBe('/integrations/v1/automation-runs/mvrun_1');
+  });
+
+  it('listEvents: GET /events?after=&limit=, each entry read as an event (the number dropped); an entry that is not one is listed by its id, never failing the page (MV121 amended)', async () => {
+    const c = capture(200, { data: [WIRE_EVENT, { ...WIRE_EVENT, id: 'evt_2', type: 'brand.new' }], next_cursor: 'evt_2', has_more: true });
+    handler = c.handler;
+    const page = await transport().listEvents(KEY, { after: 'evt_0', limit: 50 });
+    expect(c.got[0]!.url).toBe('/integrations/v1/events?after=evt_0&limit=50');
+    expect(page).toMatchObject({ next_cursor: 'evt_2', has_more: true, requestId: 'req_hdr' });
+    expect(page.data.map((e) => [e.kind, e.id])).toEqual([['message', 'evt_1'], ['other', 'evt_2']]);
+    expect(page.unreadable).toEqual([]);
+    expect(JSON.stringify(page)).not.toContain('+9198');
+    handler = reply(200, {
+      data: [{ ...WIRE_EVENT, id: 'evt_3', data: {} }, WIRE_EVENT, { id: 42 }, 'junk', { ...WIRE_EVENT, id: 'x'.repeat(129), type: 7 }],
+      next_cursor: 'evt_9', has_more: false,
+    });
+    const mixed = await transport().listEvents(KEY);
+    expect(mixed.data.map((e) => e.id)).toEqual(['evt_1']);
+    expect(mixed.unreadable).toEqual([{ id: 'evt_3' }, { id: null }, { id: null }, { id: null }]);
+    expect(mixed.next_cursor).toBe('evt_9');
+    expect(JSON.stringify(mixed)).not.toContain('+9198');
+    // A page that is not a page is still unreadable.
+    handler = reply(200, { data: 'nope', next_cursor: null, has_more: false });
+    expect(await failure(transport().listEvents(KEY))).toMatchObject({ code: 'unexpected_response', retryable: false });
+  });
+});
+
+describe('a page that does not say has_more is read on by its cursor (MV158)', () => {
+  /**
+   * Pages of `pages[i]` by `?cursor=` / `?after=` (`c<i>`), each with its next cursor and NO has_more.
+   * `events`: as MagickVoice's events feed, a cursor is a position, kept on the last page and past it
+   * (the position after the last event served); else, as its automations list, null on the last page.
+   */
+  function paged(pages: unknown[][], events: boolean): Handler {
+    return (req, res) => {
+      const url = new URL(req.url!, 'http://x');
+      const at = url.searchParams.get('cursor') ?? url.searchParams.get('after');
+      const i = at === null ? 0 : Number(at.slice(1));
+      const data = pages[i] ?? [];
+      const next = events ? `c${Math.min(i + 1, pages.length)}` : (i + 1 < pages.length ? `c${i + 1}` : null);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data, next_cursor: next }));
+    };
+  }
+
+  it('the adapter leaves an absent has_more absent, never false', async () => {
+    handler = reply(200, { data: [AUTOMATION], next_cursor: 'c2' });
+    expect((await transport().listAutomations(KEY)).has_more).toBeUndefined();
+    handler = reply(200, { data: [WIRE_EVENT], next_cursor: 'c2' });
+    expect((await transport().listEvents(KEY)).has_more).toBeUndefined();
+    handler = reply(200, { data: [WIRE_EVENT], next_cursor: 'c2', has_more: null });
+    expect((await transport().listEvents(KEY)).has_more).toBeUndefined();
+    handler = reply(200, { data: [WIRE_EVENT], next_cursor: 'c2', has_more: false });
+    expect((await transport().listEvents(KEY)).has_more).toBe(false);
+  });
+
+  it('the automations picker: next_cursor set and has_more absent reads the next page; the last page ends it, not cut', async () => {
+    handler = paged([[{ ...AUTOMATION, id: 'auto_1' }], [{ ...AUTOMATION, id: 'auto_2' }]], false);
+    const catalog = new IntegrationCatalog({
+      linkRef: async () => ({ kind: 'ok', keyRef: 'link_1:1' }),
+      openKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }),
+      transport: () => transport(),
+    });
+    const res = await catalog.automations({ tenantId: 't', accountId: 'a' });
+    expect(res.ok && res.value).toMatchObject({ truncated: false, automations: [{ id: 'auto_1' }, { id: 'auto_2' }] });
+    expect(seen.map((r) => r.url)).toEqual([
+      expect.stringMatching(/^\/integrations\/v1\/automations\?limit=/),
+      expect.stringMatching(/^\/integrations\/v1\/automations\?cursor=c1&limit=/),
+    ]);
+  });
+
+  it('the events sweep: next_cursor set and has_more absent reads the next page, caught up once a page moves the cursor no further', async () => {
+    // MagickVoice's last page keeps the position after the last event served as its cursor.
+    handler = paged([[WIRE_EVENT], [{ ...WIRE_EVENT, id: 'evt_2' }]], true);
+    const moves: Array<[string | null, string | null]> = [];
+    const finished: Array<string | null> = [];
+    const sweep = new IntegrationEventSweep({
+      transport: transport(),
+      resolveApiKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }),
+      isEnabled: async () => true,
+      repo: {
+        claimEventSweeps: async () => [{
+          id: 'link_1', tenant_id: 't', account_id: 'a', external_account_id: 'acc_1', events_cursor: null,
+          events_claimed_at: new Date(), events_poll_error: null, events_apply_failures: 0,
+          events_apply_failed_event_id: null, events_apply_passed_event_ids: [],
+        }],
+        moveEventsCursor: async (_id, _at, from, to) => { moves.push([from, to]); return true; },
+        finishEventSweep: async (_id, _at, error) => { finished.push(error); return true; },
+      },
+      // Every event judged as the receiver would judge one naming no run of Agency's.
+      events: { transaction: async (fn) => fn({ query: async () => ({ rows: [] }) } as never), claimEvent: async () => true, setEventResult: async () => {},
+        applyMessageEvent: async () => 'unknown_run', applyAutomationRunEvent: async () => 'unknown_run' },
+    }, { pageSize: 1, maxPages: 10 });
+    expect(await sweep.tick()).toMatchObject({ caught_up: 1 });
+    expect(seen.map((r) => r.url)).toEqual([
+      '/integrations/v1/events?limit=1',
+      '/integrations/v1/events?after=c1&limit=1',
+      '/integrations/v1/events?after=c2&limit=1',
+    ]);
+    expect(moves).toEqual([[null, 'c1'], ['c1', 'c2']]);
+    expect(finished).toEqual([null]);
+  });
+});
+
+describe('the MagickVoice fetch adapter: the pages that are larger than one answer (MV147)', () => {
+  /** A `message.delivered` as MagickVoice sends it: the whole v1 Message plus `message_id`, about 800 bytes. */
+  const fullMessageEvent = (n: number) => ({
+    id: `0b6a1c2e-0000-4000-8000-${String(n).padStart(12, '0')}`, type: 'message.delivered', version: 1,
+    occurred_at: '2026-11-30T10:00:00.000Z', account_id: '5f1e2d3c-0000-4000-8000-000000000001', idempotency_key: `run_${'8f2c'.repeat(9)}`,
+    data: {
+      id: `9a8b7c6d-0000-4000-8000-${String(n).padStart(12, '0')}`, message_id: `9a8b7c6d-0000-4000-8000-${String(n).padStart(12, '0')}`,
+      connection_id: '1c2d3e4f-0000-4000-8000-000000000001', channel: 'whatsapp', to: '+919800000001', type: 'template',
+      template: { name: 'payment_reminder_with_a_long_descriptive_name_for_collections', language: 'en' }, status: 'delivered', failure: null,
+      created_at: '2026-11-30T09:59:00.000Z', updated_at: '2026-11-30T10:00:00.000Z', sent_at: '2026-11-30T09:59:01.000Z',
+      delivered_at: '2026-11-30T10:00:00.000Z', read_at: null, failed_at: null, padding: 'p'.repeat(250),
+    },
+  });
+
+  it('a full page of 100 events (MagickVoice\'s default, about 90 KB) is read; only past its own cap is it unexpected_response', async () => {
+    const full = { data: Array.from({ length: 100 }, (_, i) => fullMessageEvent(i + 1)), next_cursor: 'cur_100', has_more: true };
+    const bytes = Buffer.byteLength(JSON.stringify(full));
+    expect(bytes).toBeGreaterThan(74_000);
+    expect(bytes).toBeGreaterThan(MAX_BODY_BYTES);
+    handler = reply(200, full);
+    const page = await transport().listEvents(KEY, { limit: 100 });
+    expect(page.data).toHaveLength(100);
+    expect(page.unreadable).toEqual([]);
+    expect(page.next_cursor).toBe('cur_100');
+    handler = reply(200, JSON.stringify(full).padEnd(EVENTS_PAGE_MAX_BODY_BYTES + 1, ' '));
+    expect(await failure(transport().listEvents(KEY))).toMatchObject({ code: 'unexpected_response', status: 200, retryable: false });
+  });
+
+  it('a page of 20 automations each with a 16 KiB sample payload is read; one alone keeps the default cap', async () => {
+    const sample = { variables: { customer_name: 'Ravi' }, note: 'n'.repeat(16 * 1024 - 60) };
+    const twenty = { data: Array.from({ length: 20 }, (_, i) => ({ ...AUTOMATION, id: `auto_${i}`, sample_payload: sample })), next_cursor: null, has_more: false };
+    expect(Buffer.byteLength(JSON.stringify(twenty))).toBeGreaterThan(300 * 1024);
+    handler = reply(200, twenty);
+    expect((await transport().listAutomations(KEY, { limit: 20 })).data).toHaveLength(20);
+    handler = reply(200, JSON.stringify(twenty).padEnd(AUTOMATIONS_PAGE_MAX_BODY_BYTES + 1, ' '));
+    expect(await failure(transport().listAutomations(KEY))).toMatchObject({ code: 'unexpected_response', status: 200 });
+    // The worst page of 20: each automation with a 16 KiB sample, 50 event names of 128 characters and a long name, about 500 KB.
+    const worst = {
+      data: Array.from({ length: 20 }, (_, i) => ({
+        ...AUTOMATION, id: `auto_w${i}`, name: 'n'.repeat(1000), sample_payload: { blob: 'x'.repeat(16 * 1024 - 12) },
+        event_names: Array.from({ length: 50 }, (_, j) => `${String(j).padStart(2, '0')}${'e'.repeat(126)}`),
+      })),
+      next_cursor: null, has_more: false,
+    };
+    const worstBytes = Buffer.byteLength(JSON.stringify(worst));
+    expect(worstBytes).toBeGreaterThan(480_000);
+    expect(worstBytes).toBeLessThan(AUTOMATIONS_PAGE_MAX_BODY_BYTES);
+    handler = reply(200, worst);
+    expect((await transport().listAutomations(KEY, { limit: 20 })).data).toHaveLength(20);
+    // Every other answer keeps 64 KiB: one automation, or `/me`.
+    handler = reply(200, { ...AUTOMATION, sample_payload: sample });
+    expect((await transport().getAutomation(KEY, 'auto_1')).data.id).toBe('auto_1');
+    handler = reply(200, JSON.stringify({ ...AUTOMATION, sample_payload: { big: 'x'.repeat(MAX_BODY_BYTES) } }));
+    expect(await failure(transport().getAutomation(KEY, 'auto_1'))).toMatchObject({ code: 'unexpected_response' });
+  });
+});
 
 describe('the MagickVoice fetch adapter: connections and templates', () => {
   it('listConnections: GET /connections with its filters, the key as a bearer token, a page and its request id', async () => {
@@ -470,11 +685,11 @@ describe('the MagickVoice fetch adapter: messages', () => {
     expect(JSON.parse(c.got[0]!.body).template).toEqual({ name: 'payment_thanks', language: 'en' });
   });
 
-  it('retrieveMessage: GET /messages/{id}, the message and its status', async () => {
+  it('getMessage: GET /messages/{id}, the message and its status', async () => {
     const delivered = { ...MESSAGE, status: 'delivered', delivered_at: '2026-11-29T10:01:00.000Z' };
     const c = capture(200, delivered);
     handler = c.handler;
-    expect(await transport().retrieveMessage(KEY, 'msg_1')).toEqual({ data: delivered, requestId: 'req_hdr' });
+    expect(await transport().getMessage(KEY, 'msg_1')).toEqual({ data: delivered, requestId: 'req_hdr' });
     expect(c.got[0]!.url).toBe('/integrations/v1/messages/msg_1');
   });
 
@@ -494,6 +709,16 @@ describe('the MagickVoice fetch adapter: messages', () => {
   ])('reads the 422 reason %s', async (reason) => {
     handler = reply(422, { error: { code: 'validation_failed', message: 'm', request_id: 'r', details: { reason } } });
     expect((await failure(transport().sendMessage(KEY, SEND))).validationReason).toBe(reason);
+  });
+
+  it('reads a paused automation\'s 422 on a start: automation_paused, final, MagickVoice\'s message never the reason (MV148)', async () => {
+    handler = reply(422, { error: {
+      code: 'validation_failed', message: 'This automation is paused. Switch it on before starting a run.', request_id: 'r',
+      details: { reason: 'automation_paused' },
+    } });
+    expect(await failure(transport().runAutomation(KEY, RUN))).toMatchObject({
+      code: 'validation_failed', status: 422, retryable: false, validationReason: 'automation_paused',
+    });
   });
 
   it('a reason off the list, details that are not an object, or another code: no reason', async () => {
@@ -522,7 +747,7 @@ describe('the MagickVoice fetch adapter: every operation as the SDK raises it (M
     expect(await failure(call())).toMatchObject({ code: 'unexpected_response', status: 503, retryable: true });
   });
 
-  it.each(OPERATIONS.filter(([name]) => name !== 'sendMessage'))('%s: a 2xx that is not the operation\'s body is unexpected_response, not retryable', async (_name, call) => {
+  it.each(OPERATIONS.filter(([name]) => name !== 'sendMessage' && name !== 'runAutomation'))('%s: a 2xx that is not the operation\'s body is unexpected_response, not retryable', async (_name, call) => {
     handler = reply(200, { data: 'nope' });
     expect(await failure(call())).toMatchObject({ code: 'unexpected_response', retryable: false });
   });

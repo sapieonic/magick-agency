@@ -74,6 +74,8 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /api/v1/webhooks/voicelink/webrtc-status/:_', 'VoiceLink bridge webhook (carrier-facing)'],
   // The report renderer's signed callback (docs/reports.md RP13; the HMAC is the credential).
   ['POST /webhooks/reports/rendered', 'report renderer callback (HMAC-signed, no session)'],
+  // MagickVoice's signed events for one link (docs/integrations.md MV111; the HMAC is the credential).
+  ['POST /api/v1/webhooks/magickvoice/:_', 'MagickVoice event receiver (HMAC-signed, no session)'],
   ['POST /api/v1/webhooks/plivo/webrtc-answer/:_', 'Plivo answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/webrtc-status/:_', 'Plivo ring and hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/webrtc-recording/:_', 'Plivo recording-ready callback (carrier-facing)'],

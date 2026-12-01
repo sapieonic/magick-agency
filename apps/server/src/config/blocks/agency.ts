@@ -270,6 +270,29 @@ const magickvoiceSchema = z.object({
   sendTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(25_000)),
   readTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(30_000).default(10_000)),
   transport: z.preprocess(blankAsUnset, z.enum(['fetch', 'fake']).default('fetch')),
+  /**
+   * `AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL` (MV106): this server's public base URL, scheme and host
+   * only (a trailing slash dropped), that MagickVoice posts a link's signed events to
+   * (`<base>/api/v1/webhooks/<provider>/<link id>`, shown on Settings › Integrations). Unset: no
+   * receiver URL is shown (the receiver still answers). `https:`, or `http:` for localhost only.
+   * The host is letters, digits, dots and hyphens only, with an optional `:port`: no user info
+   * (`https://a@evil`), percent-escapes or backslashes, which a URL parser may read as another host.
+   * On `https:` the port, if written, is 443 (MV153): MagickVoice refuses a webhook URL on any other
+   * https port, at the save and at each delivery. `http:` (localhost only) keeps any port.
+   */
+  webhookBaseUrl: z.preprocess(blankAsUnset, z.string().optional()).superRefine((value, ctx) => {
+    if (value === undefined) return;
+    const m = /^(https?):\/\/([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(:\d{1,5})?\/?$/.exec(value);
+    const local = m !== null && (m[2] === 'localhost' || m[2] === '127.0.0.1');
+    const httpsOtherPort = m !== null && m[1] === 'https' && m[3] !== undefined && m[3] !== ':443';
+    if (!m || (m[1] === 'http' && !local) || httpsOtherPort) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL must be this server\'s public base URL, https://host with no path '
+          + 'and no port but 443, which MagickVoice delivers to (http: only for localhost)',
+      });
+    }
+  }).transform((value) => value?.replace(/\/+$/, '')),
   /** Set by the env reader when `NODE_ENV=production`: the fake transport is then refused at boot. */
   production: z.boolean().default(false),
 }).superRefine((data, ctx) => {
@@ -293,11 +316,35 @@ const magickvoiceSchema = z.object({
  *  - `sendsPerMinute` (`AGENCY_AUTOMATION_SENDS_PER_MINUTE`, default 20, 1–600): sends the worker
  *    makes per linked account in any minute. A run past it waits (`pace_limited`, its due time
  *    moved on, not a try); it is never skipped.
+ *  - `statusFirstCheckSeconds` (`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, default 60, 5–600,
+ *    MV99): how long after a send MagickVoice accepted the status check first looks at it. Every
+ *    later look is timed from the send (`STATUS_CHECK_AFTER_S`, MV73), so this moves the first look
+ *    only, never adds a read, and the last stays just before 48 hours. While the account's events
+ *    flow, the first look is the fallback's (MV126) and this does not move it. The e2e stack sets
+ *    it lower (`docs/e2e.md` §2).
+ *  - `unclearAfterStopHours` (`AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`, default 24, 1–168,
+ *    MV98): how long after a campaign's Stop a run whose last send is unclear may still be sent
+ *    again under its key (MV48 amended). Past it the run is `cancelled`
+ *    (`unclear_send_after_stop`), and nothing is sent.
+ *  - `eventsSweepSeconds` (`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS`, default 60, 10–3600, or 0 for
+ *    off, MV128): how often the events sweep reads each live link's MagickVoice events
+ *    (`GET /events`), the safety net under the webhook receiver (MV120). `0`: the sweep is not
+ *    started. The e2e stack sets 0, so the sweep never runs during a run there (`docs/e2e.md` §2).
+ *  - `eventsPageSize` (`AGENCY_AUTOMATION_EVENTS_PAGE_SIZE`, default 100, 1–100) and `eventsMaxPages`
+ *    (`AGENCY_AUTOMATION_EVENTS_MAX_PAGES`, default 10, 1–100): a page's size and the most pages one
+ *    link is read in one pass (MV124).
  */
 const automationsSchema = z.object({
   contactCap: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(20).default(1)),
   contactCapHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(720).default(24)),
   sendsPerMinute: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(600).default(20)),
+  statusFirstCheckSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(600).default(60)),
+  unclearAfterStopHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(168).default(24)),
+  eventsSweepSeconds: z.preprocess(blankAsUnset, z.coerce.number().int()
+    .refine((n) => n === 0 || (n >= 10 && n <= 3600), 'AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS must be 0 (off) or 10 to 3600')
+    .default(60)),
+  eventsPageSize: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(100)),
+  eventsMaxPages: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(10)),
 });
 
 const agencySchema = z.object({
@@ -360,12 +407,18 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         sendTimeoutMs: env['AGENCY_MAGICKVOICE_TIMEOUT_MS'],
         readTimeoutMs: env['AGENCY_MAGICKVOICE_READ_TIMEOUT_MS'],
         transport: env['AGENCY_MAGICKVOICE_TRANSPORT'],
+        webhookBaseUrl: env['AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL'],
         production: env['NODE_ENV'] === 'production',
       },
       automations: {
         contactCap: env['AGENCY_AUTOMATION_CONTACT_CAP'],
         contactCapHours: env['AGENCY_AUTOMATION_CONTACT_CAP_HOURS'],
         sendsPerMinute: env['AGENCY_AUTOMATION_SENDS_PER_MINUTE'],
+        statusFirstCheckSeconds: env['AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS'],
+        unclearAfterStopHours: env['AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS'],
+        eventsSweepSeconds: env['AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS'],
+        eventsPageSize: env['AGENCY_AUTOMATION_EVENTS_PAGE_SIZE'],
+        eventsMaxPages: env['AGENCY_AUTOMATION_EVENTS_MAX_PAGES'],
       },
     },
   };

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRulesRefusal } from '../../../hooks/useRulesRefusal';
 import { Link, useNavigate } from 'react-router-dom';
 import { AGENCY_PHONE_DISPLAY_DEFAULT, type AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
 import { getErrorMessage, splitRequestId } from '@magick-agency/web-ui/errors';
@@ -66,6 +67,7 @@ import { SETUP_STEPS, isSetupStepId, type SetupStepId } from '../../../utils/cam
 import { customersContinue } from '../../../utils/campaignSetup/ingestChips';
 import { isPurposePresetId, withPreset } from '../../../utils/campaignSetup/purposePresets';
 import { isAdvancedField, readyLine } from '../../../utils/campaignSetup/agentsTiming';
+import { isCampaignRulePath } from '../../../utils/integrations/automationRuleForm';
 import { StepCards } from '../../../components/campaign-setup';
 import { NameNumberStep } from './setup/NameNumberStep';
 import { CustomersStep } from './setup/CustomersStep';
@@ -245,6 +247,8 @@ export default function CampaignBuilderPage() {
    */
   const [buttonsReplaced, setButtonsReplaced] = useState(0);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  /** The refusal as it stands for the rules now, for every step that shows them (MV92, MV145). */
+  const rulesRefusal = useRulesRefusal(fieldErrors, config.automationRules);
   const [refusedInAdvanced, setRefusedInAdvanced] = useState<RefusedInAdvanced>(NOTHING_REFUSED);
   const [savingConfig, setSavingConfig] = useState(false);
   const [configSaved, setConfigSaved] = useState(false);
@@ -562,7 +566,7 @@ export default function CampaignBuilderPage() {
         source: 'builder',
         field_error_count: Object.keys(findings).length,
       });
-      const first = findingsByStep(findings).keys().next();
+      const first = findingsByStep(findings, config.automationRules).keys().next();
       if (!first.done) goToFinding(first.value);
       return null;
     }
@@ -688,7 +692,11 @@ export default function CampaignBuilderPage() {
       const keys = Object.keys(rest);
       if (keys.length > 0) {
         setFieldErrors(rest);
-        setRefusedInAdvanced({ purpose: keys.some(isPurposeFoldField), agents: keys.some(isAdvancedField) });
+        setRefusedInAdvanced({
+          purpose: keys.some(isPurposeFoldField),
+          // A campaign trigger's rule is under Agents & timing's Advanced (MV145).
+          agents: keys.some((field) => isAdvancedField(field) || isCampaignRulePath(field, config.automationRules)),
+        });
       }
       if (nameRefusal !== undefined || callerIdsRefusal !== undefined) {
         // The name and the numbers are on Name & number, under their own fields.
@@ -696,7 +704,7 @@ export default function CampaignBuilderPage() {
         setCallerIdsError(callerIdsRefusal ?? null);
         goTo('basics');
       } else if (keys.length > 0) {
-        goTo(findingsByStep(rest).keys().next().value ?? 'agents');
+        goTo(findingsByStep(rest, config.automationRules).keys().next().value ?? 'agents');
       } else {
         setError(err instanceof Error ? err.message : 'Could not save the campaign.');
       }
@@ -806,7 +814,7 @@ export default function CampaignBuilderPage() {
     }
   }, [advanceAfterImport, finished, job, running, importing, error, step, goTo]);
 
-  const byStep = useMemo(() => findingsByStep(findings), [findings]);
+  const byStep = useMemo(() => findingsByStep(findings, config.automationRules), [findings, config.automationRules]);
   const configBlock = byStep.size > 0;
   const invalidSteps = useMemo(() => {
     const invalid = new Set<SetupStepId>(byStep.keys());
@@ -1014,7 +1022,7 @@ export default function CampaignBuilderPage() {
                 setConfig(next);
                 markDirty();
               }}
-              fieldErrors={fieldErrors}
+              fieldErrors={rulesRefusal}
               onPresetApplied={(presetId) => {
                 // The save's `reordered` compares with the preset as applied, not the buttons it replaced.
                 if (isPurposePresetId(presetId)) {
@@ -1041,66 +1049,68 @@ export default function CampaignBuilderPage() {
         ) : null}
 
         {step === 'agents' ? (
-          <AgentsTimingStep
-            mode="create"
-            config={config}
-            onChange={(next) => {
-              setConfig(next);
-              markDirty();
-            }}
-            fieldErrors={fieldErrors}
-            staffing={{
-              agents: staffing.agents,
-              selected,
-              onChange: (ids) => {
-                setSelected(ids);
+          <AutomationEditorContext.Provider value={automationEditor}>
+            <AgentsTimingStep
+              mode="create"
+              config={config}
+              onChange={(next) => {
+                setConfig(next);
                 markDirty();
-              },
-              loading: staffing.loading,
-              error: staffing.error,
-              onRetry: () => void staffing.reload(),
-              invitePath: staffing.invitePath,
-            }}
-            recording={{
-              state: recording,
-              onChange: (next) => {
-                setRecording(next);
-                markDirty();
-              },
-              recordingEnabled,
-              analyticsEnabled,
-              profiles: analysisProfiles,
-              profilesLoading,
-              profilesError,
-              savedProfileId: resolveProfileId(savedForm.recording.profileId),
-            }}
-            agentScreen={{
-              dailyTarget: agentScreen.dailyTarget,
-              phoneDisplay: agentScreen.phoneDisplay,
-              onChange: (patch) => {
-                setAgentScreen((current) => ({ ...current, ...patch }));
-                markDirty();
-              },
-            }}
-            breakLimits={
-              <BreakLimitsEditor
-                value={breakReasons}
-                onChange={(next) => {
-                  setBreakReasons(next);
+              }}
+              fieldErrors={rulesRefusal}
+              staffing={{
+                agents: staffing.agents,
+                selected,
+                onChange: (ids) => {
+                  setSelected(ids);
                   markDirty();
-                }}
-                serverError={fieldErrors['break_reasons'] ?? null}
-                icons
-                fieldErrors={fieldErrors}
-              />
-            }
-            assignment={assignmentEnabled ? { modeLocked: false } : undefined}
-            inbound={inboundEnabled}
-            // The automatic outcomes for unanswered calls are under step 3's Advanced.
-            unansweredOutcomes={false}
-            forceAdvancedOpen={refusedInAdvanced.agents || breakLimitsInvalid}
-            sectionSources={sectionSources}
-          />
+                },
+                loading: staffing.loading,
+                error: staffing.error,
+                onRetry: () => void staffing.reload(),
+                invitePath: staffing.invitePath,
+              }}
+              recording={{
+                state: recording,
+                onChange: (next) => {
+                  setRecording(next);
+                  markDirty();
+                },
+                recordingEnabled,
+                analyticsEnabled,
+                profiles: analysisProfiles,
+                profilesLoading,
+                profilesError,
+                savedProfileId: resolveProfileId(savedForm.recording.profileId),
+              }}
+              agentScreen={{
+                dailyTarget: agentScreen.dailyTarget,
+                phoneDisplay: agentScreen.phoneDisplay,
+                onChange: (patch) => {
+                  setAgentScreen((current) => ({ ...current, ...patch }));
+                  markDirty();
+                },
+              }}
+              breakLimits={
+                <BreakLimitsEditor
+                  value={breakReasons}
+                  onChange={(next) => {
+                    setBreakReasons(next);
+                    markDirty();
+                  }}
+                  serverError={fieldErrors['break_reasons'] ?? null}
+                  icons
+                  fieldErrors={fieldErrors}
+                />
+              }
+              assignment={assignmentEnabled ? { modeLocked: false } : undefined}
+              inbound={inboundEnabled}
+              // The automatic outcomes for unanswered calls are under step 3's Advanced.
+              unansweredOutcomes={false}
+              forceAdvancedOpen={refusedInAdvanced.agents || breakLimitsInvalid}
+              sectionSources={sectionSources}
+            />
+          </AutomationEditorContext.Provider>
         ) : null}
       </div>
 

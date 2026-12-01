@@ -8,7 +8,7 @@ import {
 } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { AgencyActionRunReason } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { AutomationRenderRefusal } from '@magick-agency/domain/automation-rules';
-import type { ActionRunDeferReason, ActionRunSkipReason } from '@magick-agency/observability/metrics/agency';
+import type { ActionRunCancelReason, ActionRunDeferReason, ActionRunSkipReason } from '@magick-agency/observability/metrics/agency';
 import type { MagickVoiceErrorCode as IntegrationTransportErrorCode } from '@magick-agency/contracts/api/agency/integrations';
 import { parseAutomationRunsQuery, toAutomationRunRow, wireRunDetail } from '../../../../src/agency/integrations/automation-run-log.js';
 import type { ActionRunLogRow } from '../../../../src/db/repositories/agency.repository.js';
@@ -27,7 +27,7 @@ function row(over: Partial<ActionRunLogRow> = {}): ActionRunLogRow {
     status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice', tries: 1,
     next_attempt_at: new Date('2026-11-20T09:30:00Z'), sent_at: null, finished_at: new Date('2026-11-20T09:31:00Z'),
     created_at: new Date('2026-11-20T09:30:00Z'), external_id: null, attempt_id: ATTEMPT, transition_at: null,
-    template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1', automation_id: null,
+    template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1', automation_id: null, pause_reason: null,
     contact_id: 'c0000000-0000-4000-8000-000000000001', phone_e164: '+919811122233',
     contact_context: { 'Customer Name': 'Meera Iyer' }, name_display: null,
     ...over,
@@ -75,7 +75,7 @@ describe('toAutomationRunRow', () => {
       trigger: 'call.dispositioned', action_kind: 'whatsapp_template', call_type: 'campaign',
       status: 'failed', reason: 'integration_not_linked', detail: 'this account is not connected to MagickVoice', tries: 1,
       next_attempt_at: '2026-11-20T09:30:00.000Z', sent_at: null, finished_at: '2026-11-20T09:31:00.000Z',
-      created_at: '2026-11-20T09:30:00.000Z', external_id: null, attempt_id: ATTEMPT, transition_at: null,
+      created_at: '2026-11-20T09:30:00.000Z', external_id: null, attempt_id: ATTEMPT, transition_at: null, pause_reason: null,
       contact: { contact_id: 'c0000000-0000-4000-8000-000000000001', name: 'Meera Iyer', phone_e164: '+919811122233' },
       whatsapp: { template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1' },
       automation: null,
@@ -86,6 +86,13 @@ describe('toAutomationRunRow', () => {
     const wire = toAutomationRunRow(row({ action_kind: 'run_automation', template_name: null, language: null, connection_id: null, automation_id: 'auto_1' }));
     expect(wire.whatsapp).toBeNull();
     expect(wire.automation).toEqual({ automation_id: 'auto_1' });
+  });
+
+  it('a pause\'s run carries its reason when the contract lists it, never a code off the list (MV144)', () => {
+    const paused = { trigger: 'campaign.paused' as const, attempt_id: null, transition_at: new Date('2026-11-20T12:00:00Z'), action_kind: 'run_automation' as const };
+    expect(toAutomationRunRow(row({ ...paused, pause_reason: 'abandonment_ceiling' })).pause_reason).toBe('abandonment_ceiling');
+    expect(toAutomationRunRow(row({ ...paused, pause_reason: 'Dear customer' })).pause_reason).toBeNull();
+    expect(toAutomationRunRow(row({ ...paused, pause_reason: null })).pause_reason).toBeNull();
   });
 
   it('no contact without the call or its number; a contact with no name column has no name', () => {
@@ -131,7 +138,8 @@ describe('the reasons the server writes', () => {
   const _transport: Missing<IntegrationTransportErrorCode> extends never ? true : false = true;
   const _skip: Missing<ActionRunSkipReason> extends never ? true : false = true;
   const _defer: Missing<ActionRunDeferReason> extends never ? true : false = true;
-  void [_render, _transport, _skip, _defer];
+  const _cancel: Missing<ActionRunCancelReason> extends never ? true : false = true;
+  void [_render, _transport, _skip, _defer, _cancel];
 
   const WRITERS = [
     'action-run-worker.ts',
@@ -142,8 +150,12 @@ describe('the reasons the server writes', () => {
     'action-run-status.ts',
     'action-run-status-check.ts',
     'outcome-hook.ts',
+    // Phase 3: the webhook receiver's writes (MV112, MV116).
+    'integration-event-receiver.ts',
     '../../db/repositories/agency/action-run-cancel-sql.ts',
   ];
+  /** The repository writes its own reasons in SQL only (MV98: the renewal's and the sweep's). */
+  const SQL_WRITERS = ['../../db/repositories/agency/action-run.repository.ts'];
   const source = (file: string) =>
     readFileSync(fileURLToPath(new URL(`../../../../src/agency/integrations/${file}`, import.meta.url)), 'utf8');
 
@@ -157,8 +169,12 @@ describe('the reasons the server writes', () => {
       for (const m of text.matchAll(/reason = '([a-z_]+)'/g)) found.add(m[1]!);
       for (const m of text.matchAll(/reason:\s*\w+\s*\?\s*'([a-z_]+)'/g)) found.add(m[1]!);
     }
+    for (const file of SQL_WRITERS) {
+      const text = source(file);
+      for (const m of text.matchAll(/reason = (?:CASE WHEN [\w.]+ THEN )?'([a-z_]+)'/g)) found.add(m[1]!);
+    }
     // Not vacuous: the worker's own reasons were read.
-    expect([...found]).toEqual(expect.arrayContaining(['automations_not_available', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped']));
+    expect([...found]).toEqual(expect.arrayContaining(['automation_failed', 'automation_cancelled', 'delivery_status_unchecked', 'automations_disabled', 'integration_not_linked', 'internal_error', 'unexpected_error', 'tries_exhausted', 'dnc_listed', 'pace_limited', 'campaign_stopped', 'unclear_send_after_stop']));
     const known = new Set<string>(AGENCY_ACTION_RUN_REASONS);
     expect([...found].filter((r) => !known.has(r))).toEqual([]);
   });

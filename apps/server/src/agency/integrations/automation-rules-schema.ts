@@ -25,8 +25,11 @@ import {
   AGENCY_AUTOMATION_LIMITS as L,
   AGENCY_AUTOMATION_TRIGGER_KINDS,
   AGENCY_AUTOMATION_VARIABLE_SOURCES,
+  AGENCY_AUTOMATION_EXTERNAL_ID_RE as EXTERNAL_ID_RE,
+  AGENCY_AUTOMATION_VALUE_NAME_MESSAGE,
+  AGENCY_AUTOMATION_VALUE_NAME_RE,
 } from '@magick-agency/contracts/agency';
-import { factAllowedOn, isCallTrigger, isCampaignFact } from '@magick-agency/domain/automation-rules';
+import { factAllowedOn, isCallTrigger, isCampaignFact, isPausedFact } from '@magick-agency/domain/automation-rules';
 import { DISPOSITION_CODE_RE } from '../disposition-code.js';
 
 /** A campaign config issue: the field path and the message (`campaign-config.ts`'s shape). */
@@ -40,11 +43,10 @@ export const AUTOMATION_RULE_ID_RE = new RegExp(`^[a-z0-9_-]{1,${L.rule_id_chars
 /**
  * A template's or automation's variable name: `1`, `first_name`, and (MV67) a template parameter's
  * `variable` key as MagickVoice lists it, `header.<key>` and `button.<index>.<key>`: up to three
- * dot-separated parts of letters, digits and `_`, at most {@link L.variable_name_chars} in all.
+ * dot-separated parts of letters, digits and `_`, at most {@link L.variable_name_chars} in all. An
+ * automation's own names are narrower still (`AGENCY_AUTOMATION_VALUE_NAME_RE`, MV142).
  */
 export const VARIABLE_NAME_RE = new RegExp(`^(?=.{1,${L.variable_name_chars}}$)[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+){0,2}$`);
-/** A MagickVoice id. */
-const EXTERNAL_ID_RE = new RegExp(`^[A-Za-z0-9_-]{1,${L.external_id_chars}}$`);
 /** A WhatsApp template's name, as Meta allows it. */
 const TEMPLATE_NAME_RE = new RegExp(`^[a-z0-9_]{1,${L.template_name_chars}}$`);
 /** A WhatsApp language code: `en`, `en_US`, `hi`, `pt_BR`. */
@@ -188,12 +190,17 @@ const ruleSchema = z.object({
   }
   for (const [name, source] of Object.entries(rule.action.variables)) {
     const path = ['action', 'variables', name];
+    // MV142's plain names for an automation are judged against the stored rules, not here
+    // (`automationValueNameIssues`): a name phase 2 stored is kept as it is.
     if (!callTrigger && source.source === 'contact_field') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: 'a campaign trigger has no customer: use campaign_name, transition or a literal' });
     } else if (source.source === 'fact' && callTrigger && source.fact === 'transition') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: "'transition' is a campaign trigger's: a call has no transition" });
+    } else if (source.source === 'fact' && isPausedFact(source.fact) && rule.trigger.kind !== 'campaign.paused') {
+      // MV132: only a pause has a reason.
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a pause's: use it on a campaign.paused rule` });
     } else if (source.source === 'fact' && !callTrigger && !isCampaignFact(source.fact)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a call's: a campaign trigger has campaign_name and transition` });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a call's: a campaign trigger has campaign_name, transition and, on a pause, pause_reason` });
     } else if (source.source === 'fact' && !factAllowedOn(source.fact, rule.trigger.kind)) {
       // MV65: an unanswered call has no notes, call-back or promise.
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is an outcome's: an unanswered call has none. Use it on a call.dispositioned rule` });
@@ -216,6 +223,35 @@ function fieldOf(path: ReadonlyArray<string | number>): string {
   let out = 'automation_rules';
   for (const part of path) out += typeof part === 'number' ? `[${part}]` : `.${part}`;
   return out;
+}
+
+/**
+ * MV142 (amended): a `run_automation` rule's value names are plain (`[A-Za-z0-9_]`, at most 64):
+ * MV67's dotted forms are a template's parameter keys, which an automation does not have. Phase 2's
+ * shape took a dotted name on any action (`VARIABLE_NAME_RE`), so a stored rule may hold one: a name
+ * `kept` already holds on the same rule (by id, a `run_automation` rule) is kept as it is; only a new
+ * name, or one on a rule that did not have it, is refused. `rules` has passed the shape check.
+ */
+export function automationValueNameIssues(rules: unknown, kept: unknown): AutomationRuleIssue[] {
+  if (!Array.isArray(rules)) return [];
+  const keptNames = new Map<string, ReadonlySet<string>>();
+  for (const k of Array.isArray(kept) ? kept : []) {
+    const rule = k as { id?: unknown; action?: { kind?: unknown; variables?: unknown } } | null;
+    if (rule && typeof rule.id === 'string' && rule.action?.kind === 'run_automation'
+      && rule.action.variables !== null && typeof rule.action.variables === 'object') {
+      keptNames.set(rule.id, new Set(Object.keys(rule.action.variables)));
+    }
+  }
+  const issues: AutomationRuleIssue[] = [];
+  rules.forEach((r, i) => {
+    const rule = r as { id: string; action: { kind: string; variables: Record<string, unknown> } };
+    if (rule.action.kind !== 'run_automation') return;
+    for (const name of Object.keys(rule.action.variables)) {
+      if (AGENCY_AUTOMATION_VALUE_NAME_RE.test(name) || keptNames.get(rule.id)?.has(name)) continue;
+      issues.push({ field: fieldOf([i, 'action', 'variables', name]), message: AGENCY_AUTOMATION_VALUE_NAME_MESSAGE });
+    }
+  });
+  return issues;
 }
 
 /** The shape issues of `value` as `automation_rules`, keyed by field path; empty when well-formed. */

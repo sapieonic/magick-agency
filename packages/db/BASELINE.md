@@ -2196,6 +2196,64 @@ under SHARE UPDATE EXCLUSIVE, as 0076 validates 0075's. **Down** is a no-op (`SE
 drops them. **Tests**: `test/integration/db/action-run-sends-migration.test.ts` (each CHECK added NOT
 VALID by 0083, validated by 0084) and the down → up inventory suite.
 
+### 0085 — `migrations/0085_action_run_unclear_index.sql`
+
+The automation worker's sweep after a campaign's Stop (`docs/integrations.md` MV98).
+**`idx_agency_action_runs_unclear`** `(campaign_id) WHERE send_unclear AND status IN ('pending',
+'sending')`: the runs whose last send is unclear and not finished, a handful at any moment, which the
+sweep reads every pass to cancel those whose campaign stopped longer ago than
+`AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`. `IF NOT EXISTS` under `SET LOCAL lock_timeout = '10s'`, as
+0082. **Down** drops it. **Tests**: `test/integration/db/action-run-unclear-index-migration.test.ts`
+(the definition, the sweep's plan reads it, the lock timeout, down then up), the server's
+`test/integration/agency/action-run-unclear-after-stop.test.ts` and the down → up inventory suite.
+
+### 0086 — `migrations/0086_integration_link_signing_secret.sql`
+
+The signing secret MagickVoice signs a link's events with, on `agency_integration_links`
+(docs/integrations.md MV106–MV110): the current secret sealed (`webhook_secret_ciphertext`,
+`_wrapped_dek`, `_kek_id`, with its `_fingerprint` and `_set_at`; all or none,
+`ck_agency_integration_links_webhook_secret`), its `webhook_secret_version` (0 before any, part of the
+seal's context and the save's fence), and the secret a Replace secret displaced with its version and
+`webhook_previous_secret_until` (all or none, only beside a current one,
+`ck_agency_integration_links_webhook_previous`; an older version, `_webhook_version`). A disconnected
+link holds none (`_webhook_disconnected`). The CHECKs are validated in place: a small table.
+**Down** drops the columns. **Tests**: `test/integration/db/integration-signing-secret-migration.test.ts`
+and the down → up inventory suite.
+
+### 0087 — `migrations/0087_integration_events.sql`
+
+`agency_integration_events`: the webhook receiver's de-dup (MV111–MV114), one row per `(link_id,
+event_id)` (`pk_agency_integration_events`), the link's tenant and account, MagickVoice's event type
+and what the receiver did (`result`, a CHECK), `received_at` read by the retention purge's batches
+(`idx_agency_integration_events_received`, 30 days). Cascades with the link's row. Never the body.
+**Down** drops the table. **Tests**: as 0086's.
+
+### 0088 — `migrations/0088_integration_link_events_cursor.sql`
+
+The events sweep's place on `agency_integration_links` (docs/integrations.md MV120–MV125):
+`events_cursor` (MagickVoice's opaque cursor, every event before it applied; NULL from the oldest event
+MagickVoice keeps; 1–2048 characters, `ck_agency_integration_links_events_cursor`), `events_claimed_at`
+(the sweep's claim, to the millisecond: its order and its writes' fence), `events_polled_at` and
+`events_poll_error` (the last pass that caught up, and why the last one did not, `behind` included:
+whether events flow), `events_apply_failures` (passes in a row whose apply threw at the cursor, 0 or
+more, `ck_agency_integration_links_events_apply_failures`; at five the event is gone past, MV121) and
+`events_retry_at` (MagickVoice's `Retry-After` on the events read, MV124). No index: a small table.
+The CHECKs are validated in place. **Down** drops the columns. **Tests**:
+`test/integration/db/integration-events-cursor-migration.test.ts` and the down → up inventory suite.
+
+### 0089 — `migrations/0089_integration_link_events_failed_event.sql`
+
+Which event the events sweep's apply failures belong to (docs/integrations.md MV121 amended, MV157),
+on `agency_integration_links`: `events_apply_failed_event_id` (the MagickVoice event whose apply threw
+on the passes `events_apply_failures` counts; 1–128 characters or NULL,
+`ck_agency_integration_links_events_apply_failed`) and `events_apply_passed_event_ids` (the events at
+the cursor the sweep went past, so a pass that reads the page again goes past them uncounted; at most
+100, `ck_agency_integration_links_events_apply_passed`). Before it, a fifth failed pass went past every
+event on the page whose apply threw; now only the one that built up the count. 0088 is not edited.
+The CHECKs are validated in place. **Down** drops the columns and puts back 0088's comment on
+`events_apply_failures`. **Tests**: `test/integration/db/integration-events-failed-event-migration.test.ts`
+and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

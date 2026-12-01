@@ -4,7 +4,7 @@
  * through the `IntegrationTransport` port (`integration-transport.ts`).
  *
  * Every operation of the port (`me`, `listConnections`, `getConnection`, `listTemplates`,
- * `getTemplate`, `sendMessage`, `retrieveMessage`: `{baseUrl}/integrations/v1/…`, the v1 API's
+ * `getTemplate`, `sendMessage`, `getMessage`: `{baseUrl}/integrations/v1/…`, the v1 API's
  * paths) goes through one request routine ({@link request}) over the global `fetch`, with the key
  * as a bearer token, one try, no retries (the caller decides), aborted after `timeoutMs` (the
  * body read included), the body read as a stream and cut at {@link MAX_BODY_BYTES}. `sendMessage`
@@ -55,13 +55,32 @@
  *
  * The key is never logged and never put in an error message: errors carry MagickVoice's message
  * (the key cut out), its request id and the status.
+ *
+ * ── Phase 3 (SDK 0.3, MV105–MV107) ───────────────────────────────────────────
+ * `listAutomations`, `getAutomation`, `runAutomation` (the caller's `Idempotency-Key`, a replay
+ * read as `sendMessage`'s), `getAutomationRun` and `listEvents` go through the same routine and
+ * error rules. {@link verifyWebhook} mirrors the SDK's `webhooks.verify(rawBody, headers, secret,
+ * { toleranceSec: 300 })` exactly, and {@link parseIntegrationEvent} is the one reader of an
+ * event's envelope (a delivery's body and an events page alike), so every MagickVoice wire shape
+ * stays in this file and the SDK swap changes it alone.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import {
   MAGICKVOICE_API_ERROR_CODES,
   MAGICKVOICE_ERROR_TABLE,
   INTEGRATION_VALIDATION_REASONS,
+  INTEGRATION_AUTOMATION_RUN_FINISHED,
+  INTEGRATION_MESSAGE_EVENT_TYPES,
   IntegrationTransportError,
+  IntegrationWebhookSignatureError,
+  type IntegrationAutomation,
+  type IntegrationAutomationRun,
+  type IntegrationAutomationsPage,
+  type IntegrationEvent,
+  type IntegrationEventsPage,
+  type IntegrationRunAutomationRequest,
+  type IntegrationRunAutomationResult,
   type IntegrationConnection,
   type IntegrationIdentity,
   type IntegrationMessage,
@@ -87,10 +106,28 @@ export interface MagickVoiceFetchTransportOptions {
 }
 
 /**
- * The most of a response body the adapter reads: a `/me` body is well under 4 KiB, a message under
- * 2 KiB; a list page is asked for at a size that fits (the routes' `limit`).
+ * The most of a response body the adapter reads by default: a `/me` body is well under 4 KiB, a
+ * message under 2 KiB, one automation under 20 KiB (its `sample_payload` at most 16 KiB); a page of
+ * connections or templates is asked for at a size that fits (the routes' `limit`). Two pages have
+ * their own cap (MV147): {@link EVENTS_PAGE_MAX_BODY_BYTES}, {@link AUTOMATIONS_PAGE_MAX_BODY_BYTES}.
  */
 export const MAX_BODY_BYTES = 64 * 1024;
+
+/**
+ * MV147: a page of `GET /events`. MagickVoice's events are about 740 to 900 bytes each (a message's
+ * data is the v1 Message, which holds no text body; an automation run's a fixed line), and the
+ * sweep asks for 100 a page (MagickVoice's default too), about 90 KB: 512 KiB leaves more than five
+ * times that.
+ */
+export const EVENTS_PAGE_MAX_BODY_BYTES = 512 * 1024;
+
+/**
+ * MV147: a page of `GET /automations`. One automation is at most about 25 KB: its `sample_payload`
+ * up to 16 KiB, up to 50 `event_names` of up to 128 characters, its name, with JSON's quoting. The
+ * catalogue asks for 20 a page (`CATALOG_PAGE_SIZE`): about 500 KB at the worst, so 1 MiB leaves
+ * about twice that.
+ */
+export const AUTOMATIONS_PAGE_MAX_BODY_BYTES = 1024 * 1024;
 
 const API_CODES = new Set<string>(MAGICKVOICE_API_ERROR_CODES);
 
@@ -122,6 +159,12 @@ const nullish = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transfor
 const iso = z.string().max(64);
 const isoOrNull = nullish(iso);
 const text = (max: number) => z.string().max(max);
+/**
+ * A page's `has_more` (MV158): MagickVoice's v1 sends it on every automations and events page, as a
+ * boolean. One that is absent (or null) is left absent, never read as false: the reader then goes on
+ * by the page's `next_cursor`, so a page that leaves it out never ends a read early.
+ */
+const hasMore = z.boolean().nullish().transform((v): boolean | undefined => v ?? undefined);
 const textOrNull = (max: number) => nullish(z.string().max(max));
 
 /** `Connection` (open: unknown fields are dropped, never refused). */
@@ -148,6 +191,23 @@ const messageSchema = z.object({
   created_at: iso, updated_at: iso, sent_at: isoOrNull, delivered_at: isoOrNull, read_at: isoOrNull, failed_at: isoOrNull,
 });
 const pageOf = <T extends z.ZodTypeAny>(item: T) => z.object({ data: z.array(item).max(100), next_cursor: nullish(z.string().max(2048)) });
+
+/** `Automation` (MV105). */
+const automationSchema = z.object({
+  id, name: text(MAX_NAME_LENGTH), status: text(32),
+  event_names: nullish(z.array(text(128)).max(50)),
+  sample_payload: nullish(z.record(z.string(), z.unknown())),
+  updated_at: iso,
+});
+/** `AutomationRun`. */
+const automationRunSchema = z.object({
+  id, automation_id: id, status: text(32),
+  error: nullish(z.object({ code: text(64), message: text(2048) })),
+  created_at: iso, finished_at: isoOrNull,
+});
+const automationsPageSchema = z.object({
+  data: z.array(automationSchema).max(100), next_cursor: nullish(z.string().max(2048)), has_more: hasMore,
+});
 
 const VALIDATION_REASONS = new Set<string>(INTEGRATION_VALIDATION_REASONS);
 /** A template key as `details.variables` names one: kept only in this shape, at most 20 (never a value). */
@@ -252,8 +312,8 @@ function validationDetails(code: string, details: Record<string, unknown> | null
 
 class BodyTooLarge extends Error {}
 
-/** The body as text, read as a stream and refused past {@link MAX_BODY_BYTES}. */
-async function readCapped(response: Response): Promise<string> {
+/** The body as text, read as a stream and refused past `maxBytes` ({@link MAX_BODY_BYTES} unless the call says). */
+async function readCapped(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -262,7 +322,7 @@ async function readCapped(response: Response): Promise<string> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel().catch(() => {});
       throw new BodyTooLarge();
     }
@@ -331,6 +391,8 @@ interface Call {
   unreadableOkRetryable?: boolean;
   /** This call's budget, when not the reads' `timeoutMs` (a send's). */
   timeoutMs?: number;
+  /** The most of the body read, when not {@link MAX_BODY_BYTES} (a page of events or automations, MV147). */
+  maxBodyBytes?: number;
 }
 
 /**
@@ -378,12 +440,13 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
 
   /**
    * One try of `call` (module note): the key as a bearer token, no redirect followed, the whole
-   * call (the body read included) bounded by `timeoutMs`, the body cut at {@link MAX_BODY_BYTES};
+   * call (the body read included) bounded by `timeoutMs`, the body cut at the call's cap ({@link MAX_BODY_BYTES} by default);
    * a non-2xx is the SDK's error, a 2xx the operation's body or `unexpected_response`.
    */
   async function request<T>(apiKey: string, call: Call, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<Answer<T>> {
     const controller = new AbortController();
     const budgetMs = call.timeoutMs ?? options.timeoutMs;
+    const maxBytes = call.maxBodyBytes ?? MAX_BODY_BYTES;
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -408,11 +471,11 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
           await response.body?.cancel().catch(() => {});
           throw unexpected(response.status, response.headers.get('x-request-id'), 'a redirect', false, null);
         }
-        raw = await readCapped(response);
+        raw = await readCapped(response, maxBytes);
       } catch (err) {
         if (err instanceof IntegrationTransportError) throw err;
         if (err instanceof BodyTooLarge && response) {
-          throw unexpected(response.status, response.headers.get('x-request-id'), `a body over ${MAX_BODY_BYTES} bytes`,
+          throw unexpected(response.status, response.headers.get('x-request-id'), `a body over ${maxBytes} bytes`,
             response.ok ? call.unreadableOkRetryable === true : statusRetryable(response.status),
             response.ok ? null : parseRetryAfter(response.headers.get('retry-after')));
         }
@@ -477,8 +540,224 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
       }, messageSchema);
       return { data: answer.data as IntegrationMessage, requestId: answer.requestId, replayed: answer.replayed };
     },
-    async retrieveMessage(apiKey, messageId) {
+    async getMessage(apiKey, messageId) {
       return one(await request(apiKey, { method: 'GET', path: `/messages/${seg(messageId)}`, what: 'a message' }, messageSchema)) as IntegrationResponse<IntegrationMessage>;
+    },
+    async listAutomations(apiKey, query = {}): Promise<IntegrationAutomationsPage> {
+      const answer = await request(apiKey, {
+        method: 'GET', path: '/automations', what: 'a page of automations', query: { cursor: query.cursor, limit: query.limit },
+        maxBodyBytes: AUTOMATIONS_PAGE_MAX_BODY_BYTES,
+      }, automationsPageSchema);
+      return {
+        data: answer.data.data as IntegrationAutomation[], next_cursor: answer.data.next_cursor, has_more: answer.data.has_more,
+        requestId: answer.requestId,
+      };
+    },
+    async getAutomation(apiKey, automationId) {
+      return one(await request(apiKey, {
+        method: 'GET', path: `/automations/${seg(automationId)}`, what: 'an automation',
+      }, automationSchema)) as IntegrationResponse<IntegrationAutomation>;
+    },
+    async runAutomation(apiKey, req: IntegrationRunAutomationRequest): Promise<IntegrationRunAutomationResult> {
+      const answer = await request(apiKey, {
+        method: 'POST', path: `/automations/${seg(req.automationId)}/runs`, what: 'an automation run',
+        idempotencyKey: req.idempotencyKey, unreadableOkRetryable: true,
+        timeoutMs: options.sendTimeoutMs ?? options.timeoutMs,
+        body: { event_name: req.eventName, variables: req.variables, data: req.data },
+      }, automationRunSchema);
+      return { data: answer.data as IntegrationAutomationRun, requestId: answer.requestId, replayed: answer.replayed };
+    },
+    async getAutomationRun(apiKey, runId) {
+      return one(await request(apiKey, {
+        method: 'GET', path: `/automation-runs/${seg(runId)}`, what: 'an automation run',
+      }, automationRunSchema)) as IntegrationResponse<IntegrationAutomationRun>;
+    },
+    async listEvents(apiKey, query = {}): Promise<IntegrationEventsPage> {
+      const answer = await request(apiKey, {
+        method: 'GET', path: '/events', what: 'a page of events', query: { after: query.after, limit: query.limit },
+        maxBodyBytes: EVENTS_PAGE_MAX_BODY_BYTES,
+      }, eventsPageSchema);
+      return { ...answer.data, requestId: answer.requestId };
     },
   };
 }
+
+// ── Signed deliveries (`webhooks.verify`, MV107) ─────────────────────────────────────────────────
+
+/** The headers a MagickVoice delivery carries (lower case, as Node reads them). */
+export const WEBHOOK_TIMESTAMP_HEADER = 'x-magick-timestamp';
+export const WEBHOOK_SIGNATURE_HEADER = 'x-magick-signature';
+/** How far a delivery's timestamp may be from now, either way: the SDK's default `toleranceSec`. */
+export const WEBHOOK_TOLERANCE_SEC = 300;
+/** At most this many `v1=` entries are compared: more is malformed (a rotation needs two). */
+const MAX_SIGNATURES = 8;
+/** The largest body read as an event: a delivery is one event, well under this. */
+export const MAX_EVENT_BODY_BYTES = 64 * 1024;
+
+const TIMESTAMP = /^\d{1,12}$/;
+const HEX_SIGNATURE = /^[0-9a-f]{64}$/;
+
+/** A delivery's headers: Node's (lower-case keys) or a `Headers`. */
+export type WebhookHeaders = Readonly<Record<string, string | string[] | undefined>> | Headers;
+
+function headerOf(headers: WebhookHeaders, name: string): string | null {
+  if (typeof (headers as Headers).get === 'function') return (headers as Headers).get(name);
+  const record = headers as Readonly<Record<string, string | string[] | undefined>>;
+  let value = record[name];
+  if (value === undefined) {
+    const key = Object.keys(record).find((k) => k.toLowerCase() === name);
+    value = key === undefined ? undefined : record[key];
+  }
+  // A header sent twice is not one delivery's: read as absent (missing_headers).
+  if (Array.isArray(value)) return value.length === 1 ? value[0]! : null;
+  return value ?? null;
+}
+
+/** `t=<ts>,v1=<hex>[,v1=<hex>…]`: the timestamp and every `v1` signature, or null when malformed. Other schemes are ignored. */
+function parseSignatureHeader(value: string): { t: string; v1: string[] } | null {
+  let t: string | null = null;
+  const v1: string[] = [];
+  for (const part of value.split(',')) {
+    const item = part.trim();
+    const eq = item.indexOf('=');
+    if (eq <= 0) return null;
+    const key = item.slice(0, eq);
+    const val = item.slice(eq + 1);
+    if (key === 't') {
+      if (t !== null || !TIMESTAMP.test(val)) return null;
+      t = val;
+    } else if (key === 'v1') {
+      if (!HEX_SIGNATURE.test(val)) return null;
+      v1.push(val);
+    }
+  }
+  if (t === null || v1.length === 0 || v1.length > MAX_SIGNATURES) return null;
+  return { t, v1 };
+}
+
+/**
+ * The SDK's `webhooks.verify(rawBody, headers, secret, { toleranceSec })`, mirrored (MV107): the
+ * event a signed delivery carries, or an {@link IntegrationWebhookSignatureError} with a closed
+ * reason. In order:
+ *  1. `X-Magick-Timestamp` and `X-Magick-Signature` present, once each (`missing_headers`);
+ *  2. the signature header `t=<ts>,v1=<hex>`, several `v1=` allowed (a secret being rotated on
+ *     MagickVoice's side signs with both), and its `t` equal to the timestamp header (`malformed`);
+ *  3. the timestamp within `toleranceSec` of now, either way (`expired`: too old or too far ahead);
+ *  4. HMAC-SHA256 with `secret` over `<ts>.<rawBody>`, the exact bytes received, compared with
+ *     `timingSafeEqual` on equal-length buffers against each `v1` (`mismatch`);
+ *  5. the body parsed and shape-checked as an event ({@link parseIntegrationEvent}; `invalid_payload`).
+ * The signature is checked before the body is parsed: nothing an unsigned body says is read.
+ */
+export function verifyWebhook(
+  rawBody: string | Buffer,
+  headers: WebhookHeaders,
+  secret: string,
+  options: { toleranceSec?: number; nowMs?: number } = {},
+): IntegrationEvent {
+  const timestamp = headerOf(headers, WEBHOOK_TIMESTAMP_HEADER);
+  const signature = headerOf(headers, WEBHOOK_SIGNATURE_HEADER);
+  if (timestamp === null || signature === null || timestamp === '' || signature === '') {
+    throw new IntegrationWebhookSignatureError('missing_headers');
+  }
+  const parsed = parseSignatureHeader(signature);
+  if (parsed === null || !TIMESTAMP.test(timestamp) || parsed.t !== timestamp) throw new IntegrationWebhookSignatureError('malformed');
+  const tolerance = options.toleranceSec ?? WEBHOOK_TOLERANCE_SEC;
+  const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
+  if (Math.abs(nowSec - Number(timestamp)) > tolerance) throw new IntegrationWebhookSignatureError('expired');
+  const body = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
+  const expected = createHmac('sha256', secret).update(`${timestamp}.`).update(body).digest();
+  let matched = false;
+  for (const candidate of parsed.v1) {
+    const given = Buffer.from(candidate, 'hex');
+    // Every entry is compared (no early exit), each on equal lengths (32 bytes, the header's shape).
+    if (given.length === expected.length && timingSafeEqual(given, expected)) matched = true;
+  }
+  if (!matched) throw new IntegrationWebhookSignatureError('mismatch');
+  if (body.length > MAX_EVENT_BODY_BYTES) throw new IntegrationWebhookSignatureError('invalid_payload');
+  const event = parseIntegrationEvent(parseJson(body.toString('utf8')));
+  if (event === null) throw new IntegrationWebhookSignatureError('invalid_payload');
+  return event;
+}
+
+const envelopeSchema = z.object({
+  id: z.string().min(1).max(128),
+  type: z.string().min(1).max(64),
+  version: z.number().int().min(1),
+  occurred_at: iso,
+  account_id: id,
+  // MV151: an Idempotency-Key is 1 to 255 printable ASCII characters at MagickVoice, and the
+  // envelope carries the one a message was sent with or a run started with, whichever integration's.
+  idempotency_key: nullish(z.string().max(255)),
+  data: z.unknown(),
+});
+/**
+ * A `message.*` event's data. The message's id is read from `data.message_id` (this build's
+ * assumption of the field's name, MV107); `data.id` only when `message_id` is absent (it costs nothing). `data.to` (the
+ * customer's number) is dropped here, so it never reaches a log or a row.
+ */
+const messageEventDataSchema = z.object({
+  message_id: id.optional(),
+  id: id.optional(),
+  failure: nullish(z.object({ code: text(64) })),
+}).refine((d) => d.message_id !== undefined || d.id !== undefined, 'a message event names its message');
+const automationRunEventDataSchema = z.object({
+  id,
+  automation_id: id,
+  status: z.enum(['succeeded', 'failed', 'cancelled']),
+  error: nullish(z.object({ code: text(64), message: text(2048) })),
+  finished_at: isoOrNull,
+});
+const MESSAGE_EVENT_TYPES: ReadonlySet<string> = new Set(INTEGRATION_MESSAGE_EVENT_TYPES);
+
+/**
+ * An event's envelope `{ id, type, version: 1, occurred_at, account_id, idempotency_key, data }`
+ * as Agency reads it, or null when it is not one. A known type at version 1 must have its data's
+ * shape; a type or version this build does not know is `kind: 'other'` with no data, so an event
+ * MagickVoice adds later is accepted and ignored rather than refused (and redelivered for ever).
+ */
+export function parseIntegrationEvent(value: unknown): IntegrationEvent | null {
+  const envelope = envelopeSchema.safeParse(value);
+  if (!envelope.success) return null;
+  const e = envelope.data;
+  const base = { id: e.id, occurred_at: e.occurred_at, account_id: e.account_id, idempotency_key: e.idempotency_key };
+  if (e.version === 1 && MESSAGE_EVENT_TYPES.has(e.type)) {
+    const data = messageEventDataSchema.safeParse(e.data);
+    if (!data.success) return null;
+    return {
+      ...base, kind: 'message', type: e.type as (typeof INTEGRATION_MESSAGE_EVENT_TYPES)[number], version: 1,
+      data: { message_id: (data.data.message_id ?? data.data.id)!, failure: data.data.failure },
+    };
+  }
+  if (e.version === 1 && e.type === INTEGRATION_AUTOMATION_RUN_FINISHED) {
+    const data = automationRunEventDataSchema.safeParse(e.data);
+    if (!data.success) return null;
+    return { ...base, kind: 'automation_run', type: INTEGRATION_AUTOMATION_RUN_FINISHED, version: 1, data: data.data };
+  }
+  return { ...base, kind: 'other', type: e.type, version: e.version, data: null };
+}
+
+/** An unreadable entry's `id`, when it has one that reads as an event id; never anything else of it. */
+function unreadableIdOf(raw: unknown): string | null {
+  const id = typeof raw === 'object' && raw !== null ? (raw as { id?: unknown }).id : undefined;
+  return typeof id === 'string' && id.length >= 1 && id.length <= 128 ? id : null;
+}
+
+/**
+ * `GET /events`'s page. Each entry is read on its own (MV121 amended): one that is not an event (a shape
+ * this build cannot read) is listed in `unreadable` by its id and never fails the page, so one bad
+ * entry can never hold a link's cursor for ever. A page that is not a page is `unexpected_response`.
+ */
+const eventsPageSchema = z.object({
+  data: z.array(z.unknown()).max(100),
+  next_cursor: nullish(z.string().max(2048)),
+  has_more: hasMore,
+}).transform((page) => {
+  const events: IntegrationEvent[] = [];
+  const unreadable: Array<{ id: string | null }> = [];
+  for (const raw of page.data) {
+    const event = parseIntegrationEvent(raw);
+    if (event === null) unreadable.push({ id: unreadableIdOf(raw) });
+    else events.push(event);
+  }
+  return { data: events, unreadable, next_cursor: page.next_cursor, has_more: page.has_more };
+});

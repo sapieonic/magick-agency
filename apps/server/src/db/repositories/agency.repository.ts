@@ -412,6 +412,8 @@ export {
 } from './agency/integration-link.repository.js';
 export type {
   AgencyIntegrationLinkRecord,
+  EventSweepFinish,
+  EventSweepLink,
   IntegrationLinkCheck,
   IntegrationLinkIdentityColumns,
   IntegrationLinkInsert,
@@ -421,6 +423,14 @@ export type {
   SealedKeyColumns,
 } from './agency/integration-link.repository.js';
 export { ActionRunRepository, actionRunRepository, ACTION_RUN_CLAIM_SQL, ACTION_RUN_LEASE_MS, ACTION_RUN_STATUS_CLAIM_SQL, ACTION_RUN_CHECKS_CAP, ACTION_RUN_CHECKS_STOP_AT } from './agency/action-run.repository.js';
-export type { ActionRunAccepted, ActionRunAttemptFacts, ActionRunInsert, ActionRunRecord, ActionRunSendFacts, ActionRunStatusMove, ActionRunTransportAnswer, ClaimedActionRun, ClaimedStatusCheck } from './agency/action-run.repository.js';
+export type { ActionRunAccepted, ActionRunAttemptFacts, ActionRunCampaignFacts, ActionRunInsert, ActionRunRecord, ActionRunSendFacts, ActionRunStatusMove, ActionRunTransportAnswer, ClaimedActionRun, ClaimedStatusCheck } from './agency/action-run.repository.js';
 export { ActionRunLogRepository, actionRunLogRepository, actionRunLogStatement } from './agency/action-run-log.repository.js';
 export type { ActionRunLogFilters, ActionRunLogInput, ActionRunLogRow } from './agency/action-run-log.repository.js';
+// Phase 3 (docs/integrations.md MV111–MV116): the webhook receiver's de-dup, and the events' moves.
+export { movesForwardSql } from './agency/action-run.repository.js';
+export type { ActionRunEventResult, AutomationRunCheckWrite } from './agency/action-run.repository.js';
+export {
+  AgencyIntegrationEventRepository,
+  agencyIntegrationEventRepository,
+} from './agency/integration-event.repository.js';
+export type { IntegrationEventResult } from './agency/integration-event.repository.js';

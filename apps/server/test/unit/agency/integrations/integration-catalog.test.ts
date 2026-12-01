@@ -6,8 +6,15 @@ import {
   IntegrationCatalog,
   parameterLabel,
   refusalOf,
+  sampleVariableKeys,
+  toWireAutomation,
 } from '../../../../src/agency/integrations/integration-catalog.js';
-import { FakeIntegrationTransport, fakeTemplate, fakeTransportError } from '../../../../src/agency/integrations/fake-integration-transport.js';
+import {
+  FakeIntegrationTransport,
+  fakeAutomation,
+  fakeTemplate,
+  fakeTransportError,
+} from '../../../../src/agency/integrations/fake-integration-transport.js';
 
 /**
  * The rule editor's reads (docs/integrations.md MV77–MV80) over the fake: the labels, the page
@@ -125,5 +132,92 @@ describe('IntegrationCatalog', () => {
     ref.current = 'link_2:2';
     await c.connections(scope());
     expect(fake.calls).toHaveLength(3);
+  });
+
+  describe('automations (MV140–MV143)', () => {
+    it('answers each automation as the picker needs it: only an active one selectable, with why not', () => {
+      expect(toWireAutomation(fakeAutomation({ id: 'a1', name: 'Payers', status: 'active', event_names: ['call.dispositioned'] }))).toEqual({
+        id: 'a1', name: 'Payers', status: 'active', selectable: true, unselectable_reason: null,
+        event_names: ['call.dispositioned'], variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z',
+      });
+      expect(toWireAutomation(fakeAutomation({ status: 'paused' }))).toMatchObject({ selectable: false, unselectable_reason: 'paused' });
+      expect(toWireAutomation(fakeAutomation({ status: 'draft' }))).toMatchObject({ selectable: false, unselectable_reason: 'draft' });
+      expect(toWireAutomation(fakeAutomation({ status: 'archived' }))).toMatchObject({ selectable: false, unselectable_reason: 'not_active' });
+    });
+
+    it('offers the sample payload\'s variable names: its `variables` object, else its own scalar keys, as a rule may name them', () => {
+      expect(sampleVariableKeys(null)).toEqual([]);
+      expect(sampleVariableKeys({ variables: { customer_name: 'Ravi', amount: 1200, 'bad-name': 'x' }, data: { a: 1 } }))
+        .toEqual(['customer_name', 'amount']);
+      expect(sampleVariableKeys({ customer_name: 'Ravi', paid: true, nested: { a: 1 }, list: [1], 'bad.name': 'x' }))
+        .toEqual(['customer_name', 'paid']);
+      const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, 'v']));
+      expect(sampleVariableKeys(many)).toHaveLength(20);
+      expect(sampleVariableKeys({ ['x'.repeat(65)]: 'v', ok: 'v' })).toEqual(['ok']);
+    });
+
+    it('lists every page up to its bound, cut there and saying so, with the variable catalogue', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, Array.from({ length: 250 }, (_, i) => fakeAutomation({ id: `a${i}`, name: `A ${i}` })));
+      const res = await catalog(fake).automations(scope());
+      expect(res.ok && res.value.automations).toHaveLength(CATALOG_MAX_PAGES * 20);
+      expect(res.ok && res.value.truncated).toBe(true);
+      expect(fake.calls).toHaveLength(CATALOG_MAX_PAGES);
+      expect(fake.calls.every((c) => c.method === 'listAutomations')).toBe(true);
+      expect(res.ok && res.value.variables.some((v) => v.key === 'campaign.transition')).toBe(true);
+      fake.setAutomations(KEY, [fakeAutomation()]);
+      const fits = await catalog(fake).automations(scope(1));
+      expect(fits.ok && fits.value).toMatchObject({ truncated: false, automations: [{ id: 'auto_fake_1' }] });
+    });
+
+    it('a page that says there is more but gives no cursor is cut there and says so', async () => {
+      const fake = new FakeIntegrationTransport();
+      vi.spyOn(fake, 'listAutomations').mockResolvedValue({ data: [fakeAutomation()], next_cursor: null, has_more: true, requestId: null });
+      const res = await catalog(fake).automations(scope());
+      expect(res.ok && res.value).toMatchObject({ truncated: true, automations: [{ id: 'auto_fake_1' }] });
+    });
+
+    it('one by id; one MagickVoice does not have is integration_automation_not_found; another failure in the link routes\' words', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1', status: 'paused' })]);
+      const c = catalog(fake);
+      expect(await c.automation(scope(), 'a1')).toMatchObject({ ok: true, value: { automation: { id: 'a1', selectable: false, unselectable_reason: 'paused' } } });
+      expect(await c.automation(scope(), 'gone')).toMatchObject({ ok: false, refusal: { code: 'integration_automation_not_found' } });
+      fake.failNext('service_unavailable');
+      expect(await c.automation(scope(), 'other')).toMatchObject({ ok: false, refusal: { code: 'integration_unavailable', reason: 'service_unavailable', retryable: true } });
+      fake.failNext('permission_denied');
+      expect(await c.automations(scope(3))).toMatchObject({ ok: false, refusal: { code: 'integration_key_refused', retryable: false } });
+    });
+
+    it('a missing id is kept for the cache\'s minute too: MagickVoice is asked once (MV143)', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation()]);
+      const c = catalog(fake);
+      for (let i = 0; i < 3; i++) {
+        expect(await c.automation(scope(), 'gone')).toMatchObject({ ok: false, refusal: { code: 'integration_automation_not_found' } });
+      }
+      expect(fake.calls.filter((call) => call.method === 'getAutomation')).toHaveLength(1);
+    });
+
+    it('an id a rule cannot name is not selectable, whatever its status (MV141)', () => {
+      expect(toWireAutomation(fakeAutomation({ id: 'auto.1', status: 'active' }))).toMatchObject({ selectable: false, unselectable_reason: 'invalid_id' });
+      expect(toWireAutomation(fakeAutomation({ id: 'x'.repeat(129), status: 'active' }))).toMatchObject({ selectable: false, unselectable_reason: 'invalid_id' });
+      expect(toWireAutomation(fakeAutomation({ id: 'auto-1_A', status: 'active' }))).toMatchObject({ selectable: true });
+    });
+
+    it('cached per link and key version like the other reads, never served after a disconnect', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation()]);
+      const ref = { current: 'link_1:1' as string | null };
+      const c = catalog(fake, ref);
+      await c.automations(scope());
+      await c.automations(scope());
+      await c.automation(scope(), 'auto_fake_1');
+      await c.automation(scope(), 'auto_fake_1');
+      expect(fake.calls).toHaveLength(2);
+      ref.current = null;
+      expect(await c.automations(scope())).toMatchObject({ ok: false, refusal: { code: 'integration_not_found' } });
+      expect(fake.calls).toHaveLength(2);
+    });
   });
 });

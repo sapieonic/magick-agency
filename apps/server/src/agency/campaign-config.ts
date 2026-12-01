@@ -36,7 +36,7 @@ import {
   isAllowedAbandonmentGraceMs,
 } from '@magick-agency/domain/abandonment-predicate';
 import { rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
-import { automationRulesShapeIssues } from './integrations/automation-rules-schema.js';
+import { automationRulesShapeIssues, automationValueNameIssues } from './integrations/automation-rules-schema.js';
 import { contextDisplayIssues } from './customer-facts.js';
 import { agentScriptIssues } from './agent-script.js';
 import { stationTileIssues } from './station-tiles.js';
@@ -211,6 +211,8 @@ export const CAMPAIGN_CONFIG_COLUMN_DEFAULTS = {
   // catalog it will actually store (`validateOutcomeDispositions`): none sent ⇒ `[]`.
   disposition_catalog: [],
   outcome_dispositions: {},
+  // None stored on a create: every value name a rule brings is new (MV142).
+  automation_rules: [],
 } as const;
 
 // The default abandonment ceiling. Lives in the leaf the repository also imports
@@ -246,9 +248,16 @@ export interface CampaignConfigBase {
   outcome_dispositions?: unknown;
   /**
    * MV29: the stored automation rules (a PATCH's row, a retry's parent), so a catalog edit that
-   * takes away a code a rule fires on is refused. Absent on a create: none.
+   * takes away a code a rule fires on is refused. Absent on a create: none. Also the rules whose
+   * value names are kept as stored (MV142 amended); absent, the internal handler is not judging
+   * (the public layer), and the names are left to it.
    */
   automation_rules?: unknown;
+  /**
+   * MV142 (amended): the rules whose stored value names are kept, when they are not
+   * {@link automation_rules} (a template's replace: its current version's rules).
+   */
+  kept_automation_rules?: unknown;
   /**
    * AS19: the stored display and script (a PATCH's row, a retry's parent), so a body that changes
    * one is checked against the other (`agentScriptIssues`): the script's `{key}`s against the
@@ -973,6 +982,12 @@ export function validateAutomationRules(
   if (hasRules) {
     const shape = automationRulesShapeIssues(record['automation_rules']);
     if (shape.length > 0) return shape;
+    // MV142 (amended): only where the stored rules are known (the internal handler's base).
+    const kept = base.kept_automation_rules ?? base.automation_rules;
+    if (kept !== undefined) {
+      const names = automationValueNameIssues(record['automation_rules'], kept);
+      if (names.length > 0) return names;
+    }
   }
   const rules = hasRules ? record['automation_rules'] : base.automation_rules;
   const catalog = hasCatalog ? record['disposition_catalog'] : base.disposition_catalog;

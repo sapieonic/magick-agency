@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
+import { gitIgnoredFilter } from '../../../../../tooling/git-ignored.mjs';
 
 /**
  * The source scanner the branding guards share (`noParentBrand.test.ts`,
@@ -57,11 +58,20 @@ export function stripComments(source: string): string {
   return out;
 }
 
-/** Every file under `dir` with one of `extensions`, skipping `__tests__` folders and test files. */
-export function shippedFiles(dir: string, extensions: ReadonlySet<string>): string[] {
+/**
+ * Every file under `dir` with one of `extensions`, skipping `__tests__` folders, test files and
+ * whatever git ignores (`ignored`, asked of git once per call from the top).
+ */
+export function shippedFiles(
+  dir: string,
+  extensions: ReadonlySet<string>,
+  ignored: (path: string) => boolean = gitIgnoredFilter(dir),
+): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
-    if (statSync(path).isDirectory()) return entry === '__tests__' ? [] : shippedFiles(path, extensions);
+    // What git ignores is never committed, so never shipped (`tooling/git-ignored.mjs`).
+    if (ignored(path)) return [];
+    if (statSync(path).isDirectory()) return entry === '__tests__' ? [] : shippedFiles(path, extensions, ignored);
     if (/\.test\.tsx?$/.test(entry)) return [];
     return extensions.has(extname(entry)) ? [path] : [];
   });

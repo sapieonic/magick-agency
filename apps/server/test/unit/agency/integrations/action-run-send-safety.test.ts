@@ -9,7 +9,7 @@ import type { ActionRunSendFacts, ClaimedActionRun } from '../../../../src/db/re
  */
 
 const NOW = new Date('2026-11-30T06:00:00.000Z');
-const LIMITS = { contactCap: 5, contactCapHours: 24, sendsPerMinute: 2 };
+const LIMITS = { contactCap: 5, contactCapHours: 24, sendsPerMinute: 2, unclearAfterStopHours: 24 };
 
 function run(id: string, account = 'a1'): ClaimedActionRun {
   return {
@@ -24,7 +24,7 @@ function facts(id: string, to: string, account = 'a1', campaign = 'c1'): ActionR
     attempt_id: `att_${id}`, payload_to: to, payload_template: 'thanks', campaign_status: 'running',
     disposition_catalog: [{ code: 'will_pay', label: 'Will pay' }], calling_window_start: '00:00', calling_window_end: '23:59',
     calling_days: [1, 2, 3, 4, 5, 6, 7], default_timezone: 'Asia/Kolkata', contact_id: `ct_${id}`, phone_e164: to,
-    contact_timezone: null, disposition_code: 'will_pay', auto_disposition_code: null, db_now: NOW,
+    contact_timezone: null, disposition_code: 'will_pay', auto_disposition_code: null, campaign_stopped_at: null, db_now: NOW,
   };
 }
 
@@ -74,12 +74,23 @@ describe('the send\'s safety checks, per pass', () => {
   });
 
   it('the run\'s send_unclear reaches the judge: such a run passes the Stop and meets the other checks (MV48)', async () => {
-    const stopped = { ...facts('r1', '+919800000001'), campaign_status: 'stopped' };
+    const stopped = { ...facts('r1', '+919800000001'), campaign_status: 'stopped', campaign_stopped_at: new Date(NOW.getTime() - 60_000) };
     const { safety } = doubles([stopped], { suppressed: ['+919800000001'] });
     expect(await safety.beforeSend(run('r1'), NOW)).toMatchObject({ kind: 'cancel', reason: 'campaign_stopped' });
     expect(await safety.beforeSend({ ...run('r1'), send_unclear: true }, NOW)).toMatchObject({ kind: 'skip', reason: 'dnc_listed' });
     const { safety: clear } = doubles([stopped]);
     expect(await clear.beforeSend({ ...run('r1'), send_unclear: true }, NOW)).toEqual({ kind: 'clear' });
+  });
+
+  it('the campaign\'s Stop time reaches the judge: an unclear send past the limit is cancelled (MV98)', async () => {
+    const H = 3_600_000;
+    const at = (ms: number) => ({ ...facts('r1', '+919800000001'), campaign_status: 'stopped', campaign_stopped_at: new Date(NOW.getTime() - ms) });
+    const unclear = { ...run('r1'), send_unclear: true };
+    expect(await doubles([at(24 * H)]).safety.beforeSend(unclear, NOW)).toMatchObject({ kind: 'cancel', reason: 'unclear_send_after_stop' });
+    expect(await doubles([at(23 * H)]).safety.beforeSend(unclear, NOW)).toEqual({ kind: 'clear' });
+    // Judged by the database's clock (the facts' `db_now`), not the app's.
+    expect(await doubles([{ ...at(23 * H), db_now: new Date(NOW.getTime() + H) }]).safety.beforeSend(unclear, NOW))
+      .toMatchObject({ kind: 'cancel', reason: 'unclear_send_after_stop' });
   });
 
   it('a run whose row is gone is clear (its fenced writes find nothing)', async () => {

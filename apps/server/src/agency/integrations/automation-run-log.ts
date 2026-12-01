@@ -11,7 +11,9 @@
 import {
   AGENCY_ACTION_RUN_STATUSES,
   AGENCY_AUTOMATION_LIMITS,
+  AGENCY_AUTOMATION_PAUSE_REASONS,
   type AgencyActionRunStatus,
+  type AgencyAutomationPauseReason,
 } from '@magick-agency/contracts/agency';
 import {
   AGENCY_ACTION_RUN_DETAIL_MAX,
@@ -77,6 +79,13 @@ export function wireRunDetail(reason: string | null, detail: string | null): str
  * (`matchName`, AS19 S1) and its number is sent as the campaign Call log sends it to the same
  * reader, in full (MV60): this route is floored at `agency.supervise`, as the Call log is.
  */
+/** A pause reason the contract lists, else null: a code off the closed list never reaches the wire (MV144). */
+function pauseReasonOf(value: string | null): AgencyAutomationPauseReason | null {
+  return value !== null && (AGENCY_AUTOMATION_PAUSE_REASONS as readonly string[]).includes(value)
+    ? (value as AgencyAutomationPauseReason)
+    : null;
+}
+
 export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow {
   return {
     id: row.id,
@@ -96,6 +105,7 @@ export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow
     external_id: row.external_id,
     attempt_id: row.attempt_id,
     transition_at: iso(row.transition_at),
+    pause_reason: pauseReasonOf(row.pause_reason),
     contact: row.contact_id && row.phone_e164
       ? { contact_id: row.contact_id, name: matchName(row.contact_context, row.name_display) ?? null, phone_e164: row.phone_e164 }
       : null,

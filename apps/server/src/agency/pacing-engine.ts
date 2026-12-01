@@ -2996,6 +2996,9 @@ export class PacingEngine {
     // A stopping campaign whose in-flight attempts have drained is stopped; a
     // running one that has run out of work is completed.
     const to = campaign.status === 'stopping' ? 'stopped' : 'completed';
+    // The campaign trigger (`campaign.stopped`, `campaign.completed`, docs/integrations.md MV130,
+    // MV133) is enqueued by `transitionStatus` on this change's own transaction, keyed on the
+    // `ended_at` it stamps: nothing to do here, and a lost race enqueues nothing.
     // No patch. `ended_at` (and its legacy twin `completed_at`) are derived from
     // the TARGET STATUS inside `transitionStatus`, so the leader carries no
     // opinion about them — and the actor is derived

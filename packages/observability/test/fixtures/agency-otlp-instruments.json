@@ -69,7 +69,7 @@
   {
     "name": "agency_action_run_hook_failures_total",
     "kind": "Counter",
-    "description": "Outcome saves whose automation enqueue failed and was rolled back to its savepoint (the outcome kept, the runs not written), by save site",
+    "description": "Outcome saves and campaign transitions whose automation enqueue failed and was rolled back to its savepoint (the outcome or the transition kept, the runs not written), by site",
     "attributes": [
       "site"
     ]
@@ -85,7 +85,7 @@
   {
     "name": "agency_action_runs_cancelled_total",
     "kind": "Counter",
-    "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off, or the campaign stopped)",
+    "description": "Automation runs dropped before a send, by reason (the tenant's automations switched off, the campaign stopped, or the campaign stopped and an unclear send was not confirmed in time)",
     "attributes": [
       "reason"
     ]
@@ -152,7 +152,7 @@
   {
     "name": "agency_action_runs_status_moved_total",
     "kind": "Counter",
-    "description": "Automation runs a status check moved forward, by the status reached (delivered, read, failed)",
+    "description": "Automation runs a status check moved forward, by the status reached (delivered, read, failed, cancelled)",
     "attributes": [
       "status"
     ]
@@ -603,6 +603,40 @@
     "attributes": [
       "kind",
       "outcome"
+    ]
+  },
+  {
+    "name": "agency_integration_event_sweeps_total",
+    "kind": "Counter",
+    "description": "Events sweep passes over a link, by how they ended (caught_up, bounded, stalled, held, cursor_expired, error, fenced)",
+    "attributes": [
+      "result"
+    ]
+  },
+  {
+    "name": "agency_integration_events_polled_total",
+    "kind": "Counter",
+    "description": "MagickVoice events the events sweep read and applied through the receiver's path, by event type (five, other, none) and result",
+    "attributes": [
+      "type",
+      "result"
+    ]
+  },
+  {
+    "name": "agency_integration_events_total",
+    "kind": "Counter",
+    "description": "MagickVoice webhook deliveries to a link's receiver, by event type (five, other, none) and result (applied, unchanged, duplicate, unknown_run, ignored, not_ready, or the refusal)",
+    "attributes": [
+      "type",
+      "result"
+    ]
+  },
+  {
+    "name": "agency_integration_signing_secret_writes_total",
+    "kind": "Counter",
+    "description": "MagickVoice signing-secret writes on Settings › Integrations, by kind (set, replace, clear)",
+    "attributes": [
+      "kind"
     ]
   },
   {

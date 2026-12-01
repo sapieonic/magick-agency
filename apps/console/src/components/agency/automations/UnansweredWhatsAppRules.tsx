@@ -31,9 +31,9 @@ export function UnansweredWhatsAppRules({ rules, onRulesChange, live, server, ga
   if (gate.state !== 'ready' && listed.length === 0 && !gateLine) return null;
   return (
     <div className={styles.block} data-testid="unanswered-whatsapp">
-      <h3 className={styles.blockTitle}>WhatsApp after an unanswered call</h3>
+      <h3 className={styles.blockTitle}>WhatsApp or an automation after an unanswered call</h3>
       <p className={styles.note}>
-        Send the customer a WhatsApp message when a call ends this way. It is sent once per call, within the campaign’s calling hours.
+        Send the customer a WhatsApp message, or start a MagickVoice automation, when a call ends this way. It happens once per call, within the campaign’s calling hours.
       </p>
       {gateLine ? <GateLine gate={ctx.gate} /> : null}
       <OutcomeRulesList

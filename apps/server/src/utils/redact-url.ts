@@ -138,13 +138,19 @@ export const OUTGOING_REDACTED_QUERY_PARAMS: readonly string[] = [
   ...INSTRUMENTATION_DEFAULT_REDACTED_QUERY_PARAMS,
   'token',
   'hub.verify_token',
+  // MagickVoice's events cursor (`GET /integrations/v1/events?after=`, docs/integrations.md MV124):
+  // opaque, and never exported, as it is never logged. Outgoing requests only.
+  'after',
 ];
+
+/** Keys redacted on outgoing requests only (never on this server's own incoming URLs): the events cursor. */
+const OUTGOING_ONLY_REDACTED_QUERY_KEYS: ReadonlySet<string> = new Set(['after']);
 
 const SIGNED_URL_QUERY_KEYS: ReadonlySet<string> = new Set(
   INSTRUMENTATION_DEFAULT_REDACTED_QUERY_PARAMS.map((key) => key.toLowerCase()),
 );
 
-function isRedactedQueryKey(rawKey: string): boolean {
+function isRedactedQueryKey(rawKey: string, extra?: ReadonlySet<string>): boolean {
   let key = rawKey;
   try {
     key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
@@ -152,7 +158,7 @@ function isRedactedQueryKey(rawKey: string): boolean {
     // A malformed escape: match the raw key.
   }
   key = key.toLowerCase();
-  return isSecretQueryKey(key) || SIGNED_URL_QUERY_KEYS.has(key);
+  return isSecretQueryKey(key) || SIGNED_URL_QUERY_KEYS.has(key) || (extra?.has(key) ?? false);
 }
 
 /**
@@ -162,11 +168,11 @@ function isRedactedQueryKey(rawKey: string): boolean {
  * `?%74oken=…` (which Fastify decodes to `token`) gets past it. Every other pair is kept byte for
  * byte. Returns the input unchanged, by identity, when nothing matched.
  */
-export function redactQuery(query: string): string {
+export function redactQuery(query: string, extra?: ReadonlySet<string>): string {
   let changed = false;
   const parts = query.split('&').map((part) => {
     const eq = part.indexOf('=');
-    if (eq <= 0 || !isRedactedQueryKey(part.slice(0, eq))) return part;
+    if (eq <= 0 || !isRedactedQueryKey(part.slice(0, eq), extra)) return part;
     if (part.slice(eq + 1) === REDACTED_QUERY_VALUE) return part;
     changed = true;
     return `${part.slice(0, eq)}=${REDACTED_QUERY_VALUE}`;
@@ -275,7 +281,8 @@ export function redactedRequestSpanAttributes(request: {
  * `url.full` and `url.query` (`build/src/undici.js`@0.33.0). `recording-proxy.ts` fetches carrier
  * recording URLs and follows redirects hop by hop, so a pre-signed redirect would export its
  * signature. Shaped for that instrumentation's `startSpanHook`, whose attributes are applied
- * over its own. Redacts query values by `redactQuery`'s rule; returns `{}` when nothing matched.
+ * over its own. Redacts query values by `redactQuery`'s rule, and MagickVoice's events cursor
+ * (`after`); returns `{}` when nothing matched.
  * `url.query` keeps the instrumentation's shape (with its `?`).
  */
 export function redactedOutgoingSpanAttributes(request: {
@@ -290,7 +297,7 @@ export function redactedOutgoingSpanAttributes(request: {
     return {};
   }
   if (url.search === '') return {};
-  const query = redactQuery(url.search.slice(1));
+  const query = redactQuery(url.search.slice(1), OUTGOING_ONLY_REDACTED_QUERY_KEYS);
   if (query === url.search.slice(1)) return {};
   return {
     'url.full': `${url.origin}${url.pathname}?${query}`,

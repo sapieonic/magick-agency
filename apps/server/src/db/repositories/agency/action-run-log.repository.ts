@@ -75,6 +75,8 @@ export interface ActionRunLogRow {
   language: string | null;
   connection_id: string | null;
   automation_id: string | null;
+  /** A rendered `campaign.paused` run's pause reason, picked from its `data` by key (MV144). */
+  pause_reason: string | null;
   /** The call's roster contact, when the call and the contact are still there. */
   contact_id: string | null;
   phone_e164: string | null;
@@ -94,7 +96,8 @@ const RUN_LOG_COLUMNS = `r.id::text AS id, r.rule_id, NULLIF(btrim(r.rule->>'nam
   CASE WHEN r.action_kind = 'whatsapp_template'
        THEN COALESCE(r.payload->>'connectionId', r.rule#>>'{action,connection_id}') END AS connection_id,
   CASE WHEN r.action_kind = 'run_automation'
-       THEN COALESCE(r.payload->>'automationId', r.rule#>>'{action,automation_id}') END AS automation_id`;
+       THEN COALESCE(r.payload->>'automationId', r.rule#>>'{action,automation_id}') END AS automation_id,
+  CASE WHEN r.trigger = 'campaign.paused' THEN r.payload#>>'{data,pause_reason}' END AS pause_reason`;
 
 /**
  * The read's statement and its values (module note): exported so the plan test EXPLAINs exactly

@@ -4,11 +4,16 @@ import { forwardAllowedQuery, unknownQueryParamsError } from '../../agency/agenc
 import {
   AGENCY_INTEGRATION_ERROR_STATUS,
   AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS,
+  type AgencyIntegrationAutomationResponse,
+  type AgencyIntegrationAutomationsResponse,
   type AgencyIntegrationConnectionsResponse,
   type AgencyIntegrationTemplatesResponse,
   type AgencyIntegrationLinkResponse,
   type AgencyIntegrationRefusalBody,
 } from '@magick-agency/contracts/api/agency/integrations';
+import { trackIntegrationSigningSecretWrite } from '@magick-agency/observability/metrics/agency';
+import { config } from '../../config/index.js';
+import { safeEmit } from '../../utils/safe-emit.js';
 import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
@@ -46,12 +51,20 @@ import { sendRefusal, STATUS_TITLES } from './helpers/refusal.js';
  *  - `POST   /integrations/magickvoice/verify`: re-check the stored key; the result is on the link.
  *  - `POST   /integrations/magickvoice/rotate` `{ api_key }`: replace the key (same integration and account, MV11).
  *  - `DELETE /integrations/magickvoice`: disconnect. 204. Not flag-gated.
+ *  - `PUT    /integrations/magickvoice/signing-secret` `{ signing_secret }`: save or replace the
+ *    secret MagickVoice signs this link's events with (MV108, MV110). Flag-gated as a connect is.
+ *  - `DELETE /integrations/magickvoice/signing-secret`: remove it (MV109). Not flag-gated: erasing a
+ *    stored secret never depends on the feature, as Disconnect.
  *  - `GET    /integrations/magickvoice/connections`: the linked account's WhatsApp Business numbers,
  *    read live (MV77–MV80), for the rule editor.
  *  - `GET    /integrations/magickvoice/templates?language=`: its templates with each parameter's
  *    variable key, and the variable catalogue. These two need `agency.campaigns.write` (whoever
  *    edits a campaign's settings, where the rules are written), not the link's permission, then the
  *    account scope and the flag; they ask MagickVoice with the stored key, which never leaves.
+ *  - `GET    /integrations/magickvoice/automations`: the linked account's `external.event`
+ *    automations, read live, for the rule editor's "Then run automation" (MV140–MV143), and
+ *  - `GET    /integrations/magickvoice/automations/:id`: one of them. Both with the
+ *    connections' and templates' guards; neither takes a query.
  *
  * Every write is scoped by tenant and account in its own statement (the repository), so a link of
  * another tenant or account is the same 404 as none. Every write is audited (`agency_integration.*`,
@@ -60,6 +73,7 @@ import { sendRefusal, STATUS_TITLES } from './helpers/refusal.js';
  */
 
 const keySchema = z.object({ api_key: z.string().max(200) }).strip();
+const secretSchema = z.object({ signing_secret: z.string().max(1000) }).strip();
 
 const FEATURE_DISABLED = {
   error: 'Feature Not Enabled', code: 'feature_disabled', message: 'Automations are not switched on for this account.',
@@ -94,6 +108,11 @@ const flagFreeGuards = { preHandler: [requirePermission('agency.integrations.man
  * flag. They ask MagickVoice, so only with automations on (MV19).
  */
 const editorGuards = { preHandler: [requirePermission('agency.campaigns.write'), accountAndFlag] };
+
+/** A MagickVoice id as a rule may name one (MV28): `[A-Za-z0-9_-]`, at most 128. */
+const automationParamsSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, 'must be a MagickVoice automation id (letters, digits, _ and -, at most 128)'),
+});
 
 /** `?language=`: a WhatsApp language code (`en`, `en_US`, `hi`); any other key is refused before it. */
 const templatesQuerySchema = z.object({
@@ -161,7 +180,14 @@ function auditRefusal(request: FastifyRequest, action: PlatformAuditAction, refu
   });
 }
 
-const linkBody = (row: AgencyIntegrationLinkRecord | null): AgencyIntegrationLinkResponse => ({ link: row ? toWireLink(row) : null });
+/** The link on the wire, with the receiver URL on this server's public base (MV106). */
+const linkBody = (row: AgencyIntegrationLinkRecord | null): AgencyIntegrationLinkResponse =>
+  ({ link: row ? toWireLink(row, config.agency.magickvoice.webhookBaseUrl ?? null) : null });
+
+/** An audit row's details for a signing-secret write: the fingerprint, never the secret. */
+function secretDetails(row: AgencyIntegrationLinkRecord): Record<string, unknown> {
+  return { signing_secret_fingerprint: row.webhook_secret_fingerprint, signing_secret_version: row.webhook_secret_version };
+}
 
 export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', sessionMiddleware);
@@ -231,6 +257,57 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
     if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
     const body: AgencyIntegrationTemplatesResponse = result.value;
     return reply.send(body);
+  });
+
+  app.get(`${path}/automations`, editorGuards, async (request, reply) => {
+    // No query keys: any key is refused as every proxy route refuses an unknown one.
+    const forwarded = forwardAllowedQuery(request.query, []);
+    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    const result = await getIntegrationCatalog().automations({ tenantId: request.tenantId!, accountId: request.accountId! });
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    const body: AgencyIntegrationAutomationsResponse = result.value;
+    return reply.send(body);
+  });
+
+  app.get(`${path}/automations/:id`, editorGuards, async (request, reply) => {
+    const forwarded = forwardAllowedQuery(request.query, []);
+    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    const params = parseOr400(automationParamsSchema, request.params, reply, 'agency');
+    if (!params) return reply;
+    const result = await getIntegrationCatalog().automation({ tenantId: request.tenantId!, accountId: request.accountId! }, params.data.id);
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    const body: AgencyIntegrationAutomationResponse = result.value;
+    return reply.send(body);
+  });
+
+  app.put(`${path}/signing-secret`, guards, async (request, reply) => {
+    const actor = actorOf(request, reply);
+    if (!actor) return reply;
+    const parsed = parseOr400(secretSchema, request.body, reply, 'agency');
+    if (!parsed) return reply;
+    const result = await service().setSigningSecret(actor, parsed.data.signing_secret);
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    const { row, replaced, unchanged, previousFingerprint } = result.value;
+    if (!unchanged) {
+      safeEmit('integration-link', () => trackIntegrationSigningSecretWrite(replaced ? 'replace' : 'set'));
+      audit(request, replaced ? 'agency_integration.signing_secret_replaced' : 'agency_integration.signing_secret_set', row, {
+        ...secretDetails(row),
+        ...(replaced ? { previous_fingerprint: previousFingerprint, previous_accepted_until: row.webhook_previous_secret_until?.toISOString() ?? null } : {}),
+      });
+    }
+    return reply.send(linkBody(row));
+  });
+
+  app.delete(`${path}/signing-secret`, flagFreeGuards, async (request, reply) => {
+    const actor = actorOf(request, reply);
+    if (!actor) return reply;
+    const result = await service().clearSigningSecret(actor);
+    if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
+    safeEmit('integration-link', () => trackIntegrationSigningSecretWrite('clear'));
+    audit(request, 'agency_integration.signing_secret_removed', result.value.row, {
+      signing_secret_fingerprint: result.value.removedFingerprint,
+    });
+    return reply.send(linkBody(result.value.row));
   });
 
   app.delete(path, flagFreeGuards, async (request, reply) => {

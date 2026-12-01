@@ -1,15 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Trash2 } from 'lucide-react';
-import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
+import { useEffect, useId, useRef, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { AGENCY_AUTOMATION_LIMITS, type AgencyAutomationRule, type AgencyAutomationVariableSource } from '@magick-agency/contracts/agency';
 import type { AgencyIntegrationTemplate, AgencyIntegrationTemplateParameter } from '../../../types/integrations';
-import { useConfigFieldErrors } from '../../../pages/campaigns/agency/configFieldErrors';
 import {
   catalogueFor,
   choiceOf,
   connectionLabel,
-  ruleFieldKeys,
-  ruleFieldMessages,
   sourceOfChoice,
   templateKey,
   templateLabel,
@@ -21,6 +17,7 @@ import {
   withTemplate,
 } from '../../../utils/integrations/automationRuleForm';
 import { useAutomationEditorContext } from './AutomationEditorContext';
+import { ReadState, RuleEditorShell, useAutoFocusOnce, useRuleFieldErrors } from './RuleEditorShell';
 import styles from './AutomationRules.module.css';
 
 export interface WhatsAppRuleEditorProps {
@@ -55,13 +52,7 @@ export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live
   useEffect(() => { ctx?.load(); }, [ctx]);
   const idBase = useId();
   const firstRef = useRef<HTMLSelectElement>(null);
-  useEffect(() => {
-    if (!autoFocus) return;
-    firstRef.current?.focus();
-    onAutoFocused?.();
-    // Once, as it opens: a new `onAutoFocused` each render asks nothing again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoFocus]);
+  useAutoFocusOnce(firstRef, autoFocus, onAutoFocused);
   /** Rows set to "Fixed text" whose text is still empty: shown as fixed text, not as "Choose". */
   const [literalRows, setLiteralRows] = useState<ReadonlySet<string>>(new Set());
 
@@ -76,12 +67,7 @@ export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live
     : Object.keys(action.variables).map((key) => ({ variable: key, label: `{{${key}}}`, component: 'body', type: 'text', example: null }));
   const variableKeys = params.map((p) => p.variable!);
 
-  const keys = ruleFieldKeys(index);
-  const merged = useMemo(() => ruleFieldMessages({ ...live, ...server }, index, variableKeys), [live, server, index, variableKeys.join('\u0000')]);
-  const fromServer = useMemo(() => ruleFieldMessages(server, index, variableKeys), [server, index, variableKeys.join('\u0000')]);
-  const quiet = useMemo(() => new Set(Object.keys(merged).filter((f) => !(f in fromServer))), [merged, fromServer]);
-  const errors = useConfigFieldErrors(merged, quiet);
-  const invalid = (field: string) => (errors.message(field) !== null ? true : undefined);
+  const { keys, merged, errors, invalid } = useRuleFieldErrors(live, server, index, variableKeys);
 
   const set = (next: AgencyAutomationRule) => onChange(next);
   const setVariable = (key: string, source: AgencyAutomationVariableSource) =>
@@ -269,76 +255,21 @@ export function WhatsAppRuleEditor({ rule, index, what, onChange, onRemove, live
   );
 
   const preview = template ? <ExamplePreview template={template} rule={rule} catalogue={catalogue} index={index} /> : null;
-  const conditions = rule.conditions?.length ?? 0;
 
   return (
-    <fieldset className={styles.rule} data-invalid={Object.keys(merged).length > 0 || undefined} data-testid={`rule-editor-${index}`}>
-      <legend className={styles.legend}>WhatsApp message after {what}</legend>
-      {errors.render(keys.rule)}
-      {errors.render(keys.trigger)}
-      <div className={styles.row}>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={rule.enabled}
-            onChange={(e) => set({ ...rule, enabled: e.target.checked })}
-            aria-describedby={errors.describedBy(keys.enabled)}
-            data-testid={`rule-enabled-${index}`}
-          />
-          Send this message
-        </label>
-        <div className={styles.field}>
-          <label htmlFor={`${idBase}-name`}>Name in the Automations log</label>
-          <input
-            id={`${idBase}-name`}
-            type="text"
-            value={rule.name ?? ''}
-            maxLength={AGENCY_AUTOMATION_LIMITS.rule_name_chars}
-            onChange={(e) => {
-              const name = e.target.value;
-              // An empty name is left out (the server refuses an empty one): the log then shows the id.
-              const { name: _name, ...rest } = rule;
-              void _name;
-              set(name.trim() === '' ? rest : { ...rule, name });
-            }}
-            aria-invalid={invalid(keys.name)}
-            aria-describedby={errors.describedBy(keys.name)}
-            data-testid={`rule-name-${index}`}
-          />
-          {errors.render(keys.name)}
-        </div>
-      </div>
-      {errors.render(keys.enabled)}
+    <RuleEditorShell
+      rule={rule} index={index} idBase={idBase} legend={`WhatsApp message after ${what}`} testId={`rule-editor-${index}`}
+      enabledLabel="Send this message" removeLabel="Remove this message"
+      merged={merged} errors={errors} keys={keys} invalid={invalid} onChange={set} onRemove={onRemove}
+    >
       <div className={styles.row}>
         {connectionField}
         {templateField}
       </div>
       {variablesBlock}
       {preview}
-      {conditions > 0 ? (
-        <p className={styles.note} data-testid={`rule-conditions-${index}`}>
-          This rule also has {conditions === 1 ? 'a condition' : `${conditions} conditions`} set outside this screen. {conditions === 1 ? 'It is' : 'They are'} kept as {conditions === 1 ? 'it is' : 'they are'}.
-        </p>
-      ) : null}
-      <div className={styles.actions}>
-        <button type="button" className="btn-danger" onClick={onRemove} data-testid={`rule-remove-${index}`}>
-          <Trash2 size={14} aria-hidden="true" /> Remove this message
-        </button>
-      </div>
-    </fieldset>
+    </RuleEditorShell>
   );
-}
-
-/** A read's loading line, or its refusal in the server's words with Try again. */
-function ReadState({ read, loading, what }: {
-  read: { status: string; message: string | null; retry: () => void } | undefined;
-  loading: string;
-  what: string;
-}) {
-  if (!read) return null;
-  if (read.status === 'loading') return <p className={styles.status} role="status">{loading}</p>;
-  if (read.status === 'error') return <ErrorAlert message={`Could not load ${what}. ${read.message ?? ''}`.trim()} onRetry={read.retry} />;
-  return null;
 }
 
 /** The roster column a `contact.*` value is read from: picked from the campaign's columns, else typed. */

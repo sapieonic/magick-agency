@@ -145,8 +145,12 @@ MagickVoice goes through the `IntegrationTransport` port; `agency/integrations/m
 is the one file that calls it (MV15, MV16). The automations' safety limits are the block's `agency.automations` keys
 (`contactCap`, `contactCapHours`, `sendsPerMinute`; `AGENCY_AUTOMATION_CONTACT_CAP`,
 `AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, `AGENCY_AUTOMATION_SENDS_PER_MINUTE`; docs/integrations.md MV53,
-MV54), under the same one top-level key; no seam is added: the outcome-save hooks are calls inside the
-agency area (`agency/integrations/outcome-hook.ts`).
+MV54), with the status check's first look (`statusFirstCheckSeconds`,
+`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99) and the limit on an unclear send after a Stop
+(`unclearAfterStopHours`, `AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`, MV98), under the same one top-level key; no seam is added: the outcome-save hooks are calls inside the
+agency area (`agency/integrations/outcome-hook.ts`), and so are the campaign-transition hooks
+(`agency/integrations/transition-hook.ts`, asked by `campaign.repository.ts`'s status changes through the hook slot
+`setCampaignTransitionHook`, which `bootstrap/agency.ts`'s `startAgency` fills at boot, MV130; a slot inside the agency area, not a seam).
 `api/routes/proxy-agency-automation-runs.routes.ts` (a campaign's automation run log, docs/integrations.md
 §7, MV56–MV63) is the same kind: `GET /proxy/agency/campaigns/:id/automation-runs`, its hooks the
 session, the tenant context and `Cache-Control: no-store`, `agency.supervise` then the account scope and
@@ -154,6 +158,27 @@ the dialer's flag (not `agency_automations_enabled`, MV57), its one path id chec
 (`accountCampaignOrRefuse`: the uniform 404; no wrapper id guard), served from SQL by
 `ActionRunLogRepository` (no `callCore`), its query validated with its own 400. It adds one index
 (`0081`); no config key, bootstrap or seam.
+Phase 3 (docs/integrations.md §10, MV105–MV119) adds to the link's plugin `PUT` and `DELETE
+/proxy/agency/integrations/magickvoice/signing-secret` (the link's permission and account scope;
+`PUT` behind the flag, `DELETE` not, MV19), and a second session-less agency surface,
+`api/routes/webhooks/integration-events.ts`: MagickVoice's signed events at
+`POST /api/v1/webhooks/<provider>/:linkId`, registered by `agencyWebhooksPlugin` (`api/agency.plugin.ts`,
+beside the report renderer's callback) under the carrier webhooks' prefix, so the limiter's
+`webhook` bucket. Its own encapsulated JSON parser keeps the raw bytes (the signature is over
+them), as the report callback's does; the route table lists it as a server-only surface
+(`test/unit/api/agency-route-table.test.ts`), and the voice route table leaves it out. It adds the
+agency block's `agency.magickvoice.webhookBaseUrl` key (`AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL`, MV106)
+under the block's one top-level key, `0086` and `0087`, and a retention-purge step (MV114); no
+bootstrap or seam.
+Phase 3's A2 (docs/integrations.md §11, MV120–MV129) adds background work to the agency area's
+bootstrap: the events sweep (`agency/integrations/integration-event-sweep.ts`), started by the same
+call as the worker and the status check (`startAutomationWorker`, `bootstrap/agency.ts`), with their
+injections, in the primary only, and stopped with them. It adds the agency block's
+`agency.automations` keys `eventsSweepSeconds`, `eventsPageSize` and `eventsMaxPages`
+(`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS`, `AGENCY_AUTOMATION_EVENTS_PAGE_SIZE`,
+`AGENCY_AUTOMATION_EVENTS_MAX_PAGES`, MV128; `eventsSweepSeconds` 0 is off, the sweep not started) under the block's one top-level key, an optional
+`eventsFlowing` injection of the worker and the status check (MV125), and `0088` (with `0089`, MV157); no route, plugin
+or seam.
 
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on

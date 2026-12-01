@@ -238,7 +238,8 @@ describe('exactly one writer performs the transition', () => {
   it('guards the UPDATE on the expected status, so the second writer matches no row', async () => {
     pool.query.mockResolvedValue({ rows: [] });
     await new AgencyCampaignRepository().transitionStatus('camp-1', ['running'], 'completed', {});
-    const sql = sqlOf();
+    // The status change, past the read of the campaign's rules that gates its automation hook (MV130).
+    const sql = sqlOf(pool.query.mock.calls.findIndex(([text]) => String(text).includes('UPDATE agency_campaigns')));
 
     // The exclusivity is the WHERE clause, not application-level sequencing:
     // whoever's UPDATE matches the row wins, and the loser's matches nothing.

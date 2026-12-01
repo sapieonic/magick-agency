@@ -142,6 +142,16 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
     expect(issues([campaignRule({ action: { kind: 'run_automation', automation_id: 'a', variables: { c: { source: 'fact', fact: 'campaign_name' }, t: { source: 'fact', fact: 'transition' } } } })])).toEqual([]);
   });
 
+  it('the pause reason is a pause\'s: taken on campaign.paused, refused on every other trigger, keyed on its fact (MV132)', () => {
+    const why = { action: { kind: 'run_automation', automation_id: 'a', variables: { why: { source: 'fact', fact: 'pause_reason' } } } };
+    expect(issues([rule({ ...why, trigger: { kind: 'campaign.paused' } })])).toEqual([]);
+    for (const trigger of [{ kind: 'campaign.stopped' }, { kind: 'campaign.completed' }, { kind: 'call.dispositioned', codes: ['will_pay'] }, { kind: 'call.unanswered', outcomes: ['no_answer'] }]) {
+      const found = issues([rule({ ...why, trigger })]);
+      expect(found.map((i) => i.field), trigger.kind).toEqual(['automation_rules[0].action.variables.why.fact']);
+      expect(found[0]!.message, trigger.kind).toContain('campaign.paused');
+    }
+  });
+
   it('a template parameter\'s variable key is a variable name: header.<key> and button.<index>.<key> (MV67)', () => {
     const wa = (variables: Record<string, unknown>) => rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables } });
     const lit = { source: 'literal', value: 'x' };
@@ -150,6 +160,35 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
       expect(fields([wa({ [bad]: lit })]), bad).toEqual([`automation_rules[0].action.variables.${bad}`]);
     }
     expect(issues([wa({ ['x'.repeat(64)]: lit })])).toEqual([]);
+  });
+
+  it('an automation\'s value names are plain where the stored rules are known: a new dotted name refused, a stored one kept (MV142 amended)', () => {
+    const run = (variables: Record<string, unknown>, id = 'r1') => campaignRule({ id, action: { kind: 'run_automation', automation_id: 'a', variables } });
+    const lit = { source: 'literal', value: 'x' };
+    const NAME = 'Use only letters, numbers and _ in the name, up to 64 characters.';
+    const stored = (rules: unknown[], base: Record<string, unknown> = CAMPAIGN_CONFIG_COLUMN_DEFAULTS) =>
+      validateStored({ automation_rules: rules }, base);
+    // The shape alone takes a dotted name on any action: phase 2 stored such names (VARIABLE_NAME_RE).
+    expect(issues([run({ 'header.name': lit })])).toEqual([]);
+    // A create: nothing stored, so every dotted name is new and refused, in the console's words.
+    expect(stored([run({ customer_name: lit, A_1: lit, ['x'.repeat(64)]: lit })])).toEqual([]);
+    for (const dotted of ['header.name', 'button.0.code', 'a.b']) {
+      expect(stored([run({ [dotted]: lit })]), dotted).toEqual([{ field: `automation_rules[0].action.variables.${dotted}`, message: NAME }]);
+    }
+    // A PATCH that keeps the stored rule's dotted name: kept as it is, untouched or with its source changed.
+    const before = [run({ 'header.name': lit })];
+    expect(stored([run({ 'header.name': { source: 'literal', value: 'changed' } })], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, automation_rules: before })).toEqual([]);
+    // A new dotted name on that rule, or the stored name moved to another rule: refused.
+    expect(stored([run({ 'header.name': lit, 'header.other': lit })], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, automation_rules: before }))
+      .toEqual([{ field: 'automation_rules[0].action.variables.header.other', message: NAME }]);
+    expect(stored([run({ 'header.name': lit }, 'r2')], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, automation_rules: before }))
+      .toEqual([{ field: 'automation_rules[0].action.variables.header.name', message: NAME }]);
+    // A template's replace keeps its current version's names (`kept_automation_rules`).
+    expect(stored([run({ 'header.name': lit })], { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: before })).toEqual([]);
+    // The public layer holds no stored rules: it leaves the names to the internal handler.
+    expect(validatePublic({ automation_rules: [run({ 'header.name': lit })] })).toEqual([]);
+    // A name the shared rule refuses is refused by the shape, on any action.
+    expect(fields([run({ 'first name': lit })])).toEqual(['automation_rules[0].action.variables.first name']);
   });
 
   it('the outcome\'s own facts on a call.dispositioned rule only: an unanswered call has no notes, call-back or promise (MV65)', () => {

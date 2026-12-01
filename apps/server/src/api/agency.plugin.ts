@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { INTEGRATION_WEBHOOK_PREFIX } from '../agency/integrations/integration-link-service.js';
 import type { AppContext } from '../app-context.js';
 import { ensureVoiceEngine } from '../bootstrap/voice.js';
 import { ensureAgencyRuntime, getAgencyRuntime } from '../bootstrap/agency.js';
@@ -39,6 +40,7 @@ import { proxyAgencyPushDeviceRoutes } from './routes/proxy-agency-push-devices.
 import { proxyAgencyInboundRingRoutes } from './routes/proxy-agency-inbound-ring.routes.js';
 import { inboundRefusalBody } from './routes/agency/inbound-answer.js';
 import { reportRenderedWebhookRoutes } from './routes/webhooks/report-rendered.js';
+import { integrationEventsWebhookRoutes } from './routes/webhooks/integration-events.js';
 import { agencyConfigSchema } from '../config/blocks/agency.js';
 import type { AgencyCampaignRouteDeps } from './routes/agency-campaigns.routes.js';
 import { callAnalysisProfilesRoutes } from './routes/call-analysis-profiles.routes.js';
@@ -381,11 +383,13 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
 };
 
 /**
- * The agency area's one session-less surface: the report renderer's signed callback,
- * `POST /webhooks/reports/rendered` (`routes/webhooks/report-rendered.ts`, docs/reports.md RP13).
- * Its own plugin, registered by `app.ts` beside {@link agencyPlugin}, because everything that
- * plugin registers is a console route behind a session (the agent-reach and route-table suites
- * hold it to that); this one is authenticated by its HMAC signature alone.
+ * The agency area's session-less surfaces: the report renderer's signed callback,
+ * `POST /webhooks/reports/rendered` (`routes/webhooks/report-rendered.ts`, docs/reports.md RP13),
+ * and MagickVoice's signed events for a link, `POST /api/v1/webhooks/<provider>/:linkId`
+ * (`routes/webhooks/integration-events.ts`, docs/integrations.md MV111). Their own plugin,
+ * registered by `app.ts` beside {@link agencyPlugin}, because everything that plugin registers is a
+ * console route behind a session (the agent-reach and route-table suites hold it to that); each is
+ * authenticated by its HMAC signature alone.
  */
 export const AGENCY_WEBHOOK_PREFIX = '/webhooks';
 
@@ -397,7 +401,11 @@ export const agencyWebhooksPlugin: FastifyPluginAsync<{ ctx: AppContext | null }
     previousCallbackSecret: reports.callbackSecretPrevious,
     retentionDays: reports.retentionDays,
   });
+  await app.register(integrationEventsWebhookRoutes, { prefix: INTEGRATION_WEBHOOK_PREFIX });
 };
+
+/** The prefix MagickVoice's events are posted under, as the receiver URL is built (`integration-link-service.ts`). */
+export { INTEGRATION_WEBHOOK_PREFIX };
 
 /** The running runtime, or a throw a handler turns into its own error answer. */
 function liveRuntime(): AgencyRuntime {

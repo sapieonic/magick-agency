@@ -1,5 +1,5 @@
 import type { AgencyActionRunReason, AgencyActionRunStatus, AgencyAutomationRunRow } from '../../types/automation-runs';
-import type { AgencyAutomationTriggerKind } from '@magick-agency/contracts/agency';
+import type { AgencyAutomationPauseReason, AgencyAutomationTriggerKind } from '@magick-agency/contracts/agency';
 import { formatCheckedAt } from './integrationsCopy';
 
 /**
@@ -41,6 +41,31 @@ export const AUTOMATION_RUN_STATUS_LABELS: Readonly<Record<AgencyActionRunStatus
   cancelled: 'Cancelled',
 };
 
+/**
+ * A `run_automation` run's two statuses in its own words (MV115): MagickVoice took the start
+ * (`sent`, "Started") and the automation finished well (`delivered`, "Completed"). The run log's
+ * status list is the same for both kinds of rule; only the words differ.
+ */
+export const AUTOMATION_RUN_AUTOMATION_STATUS_LABELS: Readonly<Partial<Record<AgencyActionRunStatus, string>>> = {
+  sent: 'Started',
+  delivered: 'Completed',
+};
+
+/** The Status filter's words where one status reads two ways (a message's, an automation's). */
+export const AUTOMATION_RUN_FILTER_LABELS: Readonly<Partial<Record<AgencyActionRunStatus, string>>> = {
+  sent: 'Sent or started',
+  delivered: 'Delivered or completed',
+};
+
+/** A run's status in words, by the kind of rule it is (MV62, MV115). */
+export function automationRunStatusLabel(status: AgencyActionRunStatus, actionKind?: AgencyAutomationRunRow['action_kind']): string {
+  if (actionKind === 'run_automation') {
+    const own = AUTOMATION_RUN_AUTOMATION_STATUS_LABELS[status];
+    if (own) return own;
+  }
+  return AUTOMATION_RUN_STATUS_LABELS[status] ?? status;
+}
+
 /** The chips' order in the Status filter: as a run moves, then the ways it can stop. */
 export const AUTOMATION_RUN_STATUS_ORDER: readonly AgencyActionRunStatus[] = [
   'pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled',
@@ -79,6 +104,29 @@ export const AUTOMATION_TRIGGER_LABELS: Readonly<Record<AgencyAutomationTriggerK
   'campaign.stopped': 'When the campaign is stopped',
   'campaign.completed': 'When the campaign is completed',
 };
+
+/**
+ * Why the campaign paused, for a `campaign.paused` run (MV144): keyed on the contract's closed list
+ * (`AGENCY_AUTOMATION_PAUSE_REASONS`), so a reason added there without words here does not compile.
+ */
+export const AUTOMATION_PAUSE_REASON_WORDS: Readonly<Record<AgencyAutomationPauseReason, string>> = {
+  supervisor: 'paused by a supervisor',
+  abandonment_ceiling: 'paused because too many calls were abandoned',
+  carrier_auth: 'paused because the carrier did not accept the account’s details',
+  carrier_account_unavailable: 'paused because the carrier account is not available',
+  carrier_refusing_calls: 'paused because the carrier was refusing calls',
+};
+
+/**
+ * What made the rule fire, for the run log's Rule column (MV144): the trigger in words, and for a
+ * campaign's pause why it paused, when the run carries it ("When the campaign is paused: paused by a
+ * supervisor").
+ */
+export function automationRunTriggerLine(run: Pick<AgencyAutomationRunRow, 'trigger' | 'pause_reason'>): string {
+  const when = AUTOMATION_TRIGGER_LABELS[run.trigger] ?? run.trigger;
+  const why = run.trigger === 'campaign.paused' && run.pause_reason ? AUTOMATION_PAUSE_REASON_WORDS[run.pause_reason] : undefined;
+  return why ? `${when}: ${why}` : when;
+}
 
 /**
  * What happened, in the page's own words, for every reason a run can carry (MV62). Keyed on the
@@ -125,9 +173,15 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   timeout: 'MagickVoice took too long to answer.',
   unexpected_response: 'MagickVoice sent an answer we could not read.',
   // Phase 2's send and its delivery checks (MV68–MV76).
-  automations_not_available: 'Starting a MagickVoice automation is not available yet, so nothing was sent.',
+  automations_not_available: 'Starting a MagickVoice automation was not available yet when this rule fired, so nothing was sent.',
+  // Phase 3: MagickVoice's word on an automation it started (MV116).
+  automation_failed: 'The MagickVoice automation failed.',
+  automation_cancelled: 'The MagickVoice automation was cancelled on MagickVoice.',
+  automation_event_not_accepted: 'The MagickVoice automation does not listen for this event, so it did nothing. Check the event names it listens for in MagickVoice.',
+  automation_conditions_not_met: 'The MagickVoice automation’s conditions did not match, so it did nothing.',
   delivery_status_unchecked: 'Sent. Delivery was not checked after 48 hours.',
   key_rotated_after_unclear_send: 'The MagickVoice key was replaced while this message’s send was unclear, so it was not sent again to avoid a duplicate.',
+  unclear_send_after_stop: 'The campaign was stopped and an earlier send of this message could not be confirmed in time, so it was not sent again. It may already have gone.',
   // MagickVoice refused the message (its 422 reasons).
   template_not_found: 'MagickVoice has no approved template of this name and language.',
   template_not_approved: 'The template is not approved on WhatsApp yet.',
@@ -138,6 +192,8 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   text_not_supported: 'This WhatsApp number sends templates only.',
   connection_inactive: 'The WhatsApp number the rule sends from is not active.',
   rejected_by_provider: 'WhatsApp refused the message.',
+  // MagickVoice refused the start of an automation (MV148).
+  automation_paused: 'The MagickVoice automation is paused, so it was not started. Switch it back on in MagickVoice.',
   // MagickVoice accepted the message, then WhatsApp could not deliver it.
   message_outside_service_window: 'WhatsApp would not deliver it: the customer has not messaged this number recently enough.',
   message_recipient_unavailable: 'WhatsApp could not deliver it to this number.',
@@ -154,6 +210,23 @@ export const AUTOMATION_RUN_UNKNOWN_RETRYING = 'Something went wrong. It will be
 export const AUTOMATION_RUN_UNKNOWN_FINAL = 'Something went wrong and it was not sent.';
 
 const REASON_WORDS: Readonly<Record<string, string>> = AUTOMATION_RUN_REASON_WORDS;
+
+/**
+ * The reasons whose words name a message, in an automation's words for a `run_automation` run:
+ * what the server's own line says for it (`unclearAfterStopDetail`, `KEY_ROTATED_DETAIL`).
+ */
+export const AUTOMATION_RUN_AUTOMATION_REASON_WORDS: Readonly<Partial<Record<AgencyActionRunReason, string>>> = {
+  delivery_status_unchecked: 'Started. Whether it finished was not checked after 48 hours.',
+  key_rotated_after_unclear_send: 'The MagickVoice key was replaced while this automation’s start was unclear, so it was not started again to avoid a duplicate.',
+  unclear_send_after_stop: 'The campaign was stopped and an earlier start of this automation could not be confirmed in time, so it was not started again. It may already have started.',
+};
+const AUTOMATION_REASON_WORDS: Readonly<Record<string, string>> = AUTOMATION_RUN_AUTOMATION_REASON_WORDS as Record<string, string>;
+
+/** The page's words for `reason` on a run of `actionKind`, if it has any. */
+function reasonWords(reason: string, actionKind: AgencyAutomationRunRow['action_kind']): string | undefined {
+  if (actionKind === 'run_automation' && Object.hasOwn(AUTOMATION_REASON_WORDS, reason)) return AUTOMATION_REASON_WORDS[reason];
+  return Object.hasOwn(REASON_WORDS, reason) ? REASON_WORDS[reason] : undefined;
+}
 
 /** The statuses a reason line is said on: a run waiting for another try, or one that stopped unsent. */
 const RETRYING: ReadonlySet<AgencyActionRunStatus> = new Set(['pending', 'sending']);
@@ -174,11 +247,12 @@ function nextTryAt(run: Pick<AgencyAutomationRunRow, 'status' | 'tries' | 'next_
  * for a run waiting for a try that it will be tried again, and when whenever the row says ("It
  * will be tried again at 20 Nov, 3:00 PM.", on the reader's clock as the log's other times; a
  * pending run's `next_attempt_at`, its first try included). A reason with no words reads as the
- * generic line. None for a run that went, or one with no reason.
+ * generic line. None for a run that went, or one with no reason. A reason whose words name a
+ * message is said in an automation's words on a `run_automation` run.
  */
-export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at'>): string | null {
+export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at' | 'action_kind'>): string | null {
   if (!run.reason) return null;
-  const words = Object.hasOwn(REASON_WORDS, run.reason) ? REASON_WORDS[run.reason] : undefined;
+  const words = reasonWords(run.reason, run.action_kind);
   // A sent run says one thing only: that its delivery checks stopped (MV73).
   if (run.status === 'sent') return run.reason === 'delivery_status_unchecked' ? (words ?? null) : null;
   if (!(RETRYING.has(run.status) || UNSENT.has(run.status))) return null;

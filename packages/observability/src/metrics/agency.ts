@@ -1433,6 +1433,82 @@ export function trackIntegrationCheck(kind: IntegrationCheckKind, outcome: Integ
   agencyIntegrationChecksTotal.inc({ kind, outcome });
 }
 
+// ─── MagickVoice's signed events (docs/integrations.md MV106–MV116) ──────────
+
+/** A signing-secret write (MV108–MV110): the first save, a replace (the old one kept in its grace), a removal. */
+export type IntegrationSigningSecretWrite = 'set' | 'replace' | 'clear';
+
+export const agencyIntegrationSigningSecretWritesTotal = counter<'kind'>(meter, 'agency_integration_signing_secret_writes_total', {
+  description: 'MagickVoice signing-secret writes on Settings › Integrations, by kind (set, replace, clear)',
+});
+
+export function trackIntegrationSigningSecretWrite(kind: IntegrationSigningSecretWrite): void {
+  agencyIntegrationSigningSecretWritesTotal.inc({ kind });
+}
+
+/** An event's type: MagickVoice's five, `other` (a type or version this build does not know), `none` (refused before it was read). */
+export type IntegrationEventTypeLabel =
+  | 'message.sent' | 'message.delivered' | 'message.read' | 'message.failed' | 'automation_run.finished' | 'other' | 'none';
+/**
+ * What the receiver did with one delivery: `applied` (a run moved), `unchanged` (the run stands:
+ * behind it or final), `duplicate` (an event id seen before), `unknown_run` (no run of this link's
+ * account by that key), `ignored` (an `other` event), `not_ready` (the run not yet recorded sent:
+ * 503, delivered again); refusals: `not_found` (no live link), `no_secret`, `store_unavailable`
+ * (the secret will not open here), `missing_headers`, `malformed`, `expired`, `mismatch`,
+ * `invalid_payload` (the signature error's reasons), `account_mismatch`, `error` (the apply threw).
+ */
+export type IntegrationEventResultLabel =
+  | 'applied' | 'unchanged' | 'duplicate' | 'unknown_run' | 'ignored' | 'not_ready'
+  | 'not_found' | 'no_secret' | 'store_unavailable'
+  | 'missing_headers' | 'malformed' | 'expired' | 'mismatch' | 'invalid_payload'
+  | 'account_mismatch' | 'error';
+
+export const agencyIntegrationEventsTotal = counter<'type' | 'result'>(meter, 'agency_integration_events_total', {
+  description: 'MagickVoice webhook deliveries to a link\'s receiver, by event type (five, other, none) and result (applied, unchanged, duplicate, unknown_run, ignored, not_ready, or the refusal)',
+});
+
+export function trackIntegrationEvent(type: IntegrationEventTypeLabel, result: IntegrationEventResultLabel): void {
+  agencyIntegrationEventsTotal.inc({ type, result });
+}
+
+/**
+ * What the events sweep (MV120–MV124) did with one event it read from `GET /events`: the receiver's
+ * results (`applied`, `unchanged`, `duplicate`: a pushed copy came first, `unknown_run`, `ignored`,
+ * `not_ready`: the run's send in flight, the cursor kept before it), `account_mismatch` (an event of
+ * another MagickVoice account; never expected), `error` (the apply threw), `unreadable` (an entry
+ * this build cannot read; type `none`) and `unapplied` (an apply that kept throwing, gone past,
+ * MV121 amended).
+ */
+export type IntegrationEventPolledResultLabel =
+  | 'applied' | 'unchanged' | 'duplicate' | 'unknown_run' | 'ignored' | 'not_ready' | 'account_mismatch' | 'error'
+  | 'unreadable' | 'unapplied';
+
+export const agencyIntegrationEventsPolledTotal = counter<'type' | 'result'>(meter, 'agency_integration_events_polled_total', {
+  description: 'MagickVoice events the events sweep read and applied through the receiver\'s path, by event type (five, other, none) and result',
+});
+
+export function trackIntegrationEventPolled(type: IntegrationEventTypeLabel, result: IntegrationEventPolledResultLabel): void {
+  agencyIntegrationEventsPolledTotal.inc({ type, result });
+}
+
+/**
+ * How one link's pass of the events sweep ended (MV120–MV124): `caught_up` (MagickVoice had no
+ * more), `bounded` (the pass's page bound reached; the next pass goes on), `stalled` (an event about
+ * a send in flight: the cursor kept before its page), `held` (the automations off, the link or its
+ * key not usable now: nothing asked), `cursor_expired` (MagickVoice no longer had the cursor: the
+ * sweep starts again from its oldest event, MV122), `error` (MagickVoice did not answer usefully, or
+ * an apply threw), `fenced` (another pass moved the cursor or took the link).
+ */
+export type IntegrationEventSweepResult = 'caught_up' | 'bounded' | 'stalled' | 'held' | 'cursor_expired' | 'error' | 'fenced';
+
+export const agencyIntegrationEventSweepsTotal = counter<'result'>(meter, 'agency_integration_event_sweeps_total', {
+  description: 'Events sweep passes over a link, by how they ended (caught_up, bounded, stalled, held, cursor_expired, error, fenced)',
+});
+
+export function trackIntegrationEventSweep(result: IntegrationEventSweepResult): void {
+  agencyIntegrationEventSweepsTotal.inc({ result });
+}
+
 // ─── Automation rules' outbox (docs/integrations.md §8, MV36–MV41) ───────────
 //
 // The run log the automation worker sends (`agency_action_runs`, 0080), counted by the primary
@@ -1459,10 +1535,11 @@ export type ActionRunFailureClass =
   // MV81: the key replaced while a send's outcome was unclear.
   | 'key_rotated';
 /**
- * Why a run was dropped before a send: the account's automations switched off (MV39), or its
- * campaign stopped (MV48, MV55).
+ * Why a run was dropped before a send: the account's automations switched off (MV39), its
+ * campaign stopped (MV48, MV55), or its campaign stopped and its unclear send was not confirmed
+ * within `AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS` (MV98).
  */
-export type ActionRunCancelReason = 'automations_disabled' | 'campaign_stopped';
+export type ActionRunCancelReason = 'automations_disabled' | 'campaign_stopped' | 'unclear_send_after_stop';
 /** Where a safety check stopped or held a run (MV49): as it was written, or just before its send. */
 export type ActionRunSafetyStage = 'enqueue' | 'send';
 /** Why a safety check skipped a run (MV49–MV55): a closed list, the run's `reason`. */
@@ -1470,7 +1547,9 @@ export type ActionRunSkipReason =
   | 'dnc_listed' | 'dnc_unavailable' | 'number_unverifiable' | 'outcome_suppressed' | 'contact_cap_reached'
   | 'no_calling_window' | 'campaign_stopped' | 'call_not_found'
   // MV75: a `run_automation` run, never sent in phase 2.
-  | 'automations_not_available';
+  | 'automations_not_available'
+  // MV150: a `run_automation` run whose rule holds a value name MagickVoice refuses.
+  | 'rule_invalid';
 /**
  * What one status check did (MV70–MV74): `moved` (the run's status went forward), `unchanged`
  * (asked, no move), `held` (not asked: the automations off, a link or key that cannot be used now),
@@ -1478,12 +1557,20 @@ export type ActionRunSkipReason =
  * the ceiling, a message MagickVoice no longer has, or no live link).
  */
 export type ActionRunStatusCheckResult = 'moved' | 'unchanged' | 'held' | 'error' | 'stopped';
-/** The status a check moved a run to. */
-export type ActionRunStatusMoveLabel = 'delivered' | 'read' | 'failed';
+/** The status a check moved a run to; `cancelled` an automation's (MV127). */
+export type ActionRunStatusMoveLabel = 'delivered' | 'read' | 'failed' | 'cancelled';
 /** Why a safety check held a run for later without counting a try (MV52, MV54). */
 export type ActionRunDeferReason = 'outside_calling_hours' | 'pace_limited';
 /** The outcome-save site whose enqueue failed and was rolled back to its savepoint (MV47). */
-export type ActionRunHookSite = 'disposition' | 'dnc_mark' | 'lapsed_wrapup' | 'unanswered';
+/**
+ * Where an automation enqueue ran under its savepoint: the outcome-save sites (MV42–MV45), and the
+ * campaign's transitions by the trigger they fire (MV130): `campaign_paused` (every pause: a
+ * supervisor's, the abandonment guardrail's, the carrier account's), `campaign_stopped`,
+ * `campaign_completed`. A closed list, so the label stays bounded.
+ */
+export type ActionRunHookSite =
+  | 'disposition' | 'dnc_mark' | 'lapsed_wrapup' | 'unanswered'
+  | 'campaign_paused' | 'campaign_stopped' | 'campaign_completed';
 
 export const agencyActionRunsEnqueuedTotal = counter<'trigger' | 'result'>(meter, 'agency_action_runs_enqueued_total', {
   description: 'Automation rules that fired, by trigger and what the enqueue did: pending (to send), skipped (a variable had no value) or duplicate (the de-dup key already held a run)',
@@ -1506,7 +1593,7 @@ export const agencyActionRunsRetriedTotal = counter<'action' | 'reason'>(meter, 
 });
 
 export const agencyActionRunsCancelledTotal = counter<'reason'>(meter, 'agency_action_runs_cancelled_total', {
-  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off, or the campaign stopped)',
+  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off, the campaign stopped, or the campaign stopped and an unclear send was not confirmed in time)',
 });
 
 export const agencyActionRunsSkippedTotal = counter<'stage' | 'reason'>(meter, 'agency_action_runs_skipped_total', {
@@ -1518,7 +1605,7 @@ export const agencyActionRunsDeferredTotal = counter<'stage' | 'reason'>(meter, 
 });
 
 export const agencyActionRunHookFailuresTotal = counter<'site'>(meter, 'agency_action_run_hook_failures_total', {
-  description: 'Outcome saves whose automation enqueue failed and was rolled back to its savepoint (the outcome kept, the runs not written), by save site',
+  description: 'Outcome saves and campaign transitions whose automation enqueue failed and was rolled back to its savepoint (the outcome or the transition kept, the runs not written), by site',
 });
 
 export const agencyActionRunClaimLagSeconds = histogram(meter, 'agency_action_run_claim_lag_seconds', {
@@ -1578,7 +1665,7 @@ export const agencyActionRunStatusChecksTotal = counter<'result'>(meter, 'agency
 });
 
 export const agencyActionRunsStatusMovedTotal = counter<'status'>(meter, 'agency_action_runs_status_moved_total', {
-  description: 'Automation runs a status check moved forward, by the status reached (delivered, read, failed)',
+  description: 'Automation runs a status check moved forward, by the status reached (delivered, read, failed, cancelled)',
 });
 
 /** One status check made (or held). */

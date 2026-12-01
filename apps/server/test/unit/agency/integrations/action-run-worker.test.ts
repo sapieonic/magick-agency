@@ -37,9 +37,11 @@ const {
   retryDelayMs,
 } = await import('../../../../src/agency/integrations/action-run-backoff.js');
 const {
-  ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, closingDetail, sendMayHaveLanded, triesExhaustedDetail,
+  ACCEPTED_UNREAD_AUTOMATION_DETAIL, ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, EARLIER_START_MAY_HAVE_GONE, KEY_ROTATED_DETAIL, closingDetail,
+  automationNamesRefused, automationNamesRefusedDetail, sendMayHaveLanded, triesExhaustedDetail,
 } = await import('../../../../src/agency/integrations/action-run-worker.js');
-const { ACTION_RUN_SAFETY_DETAIL, contactCapDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
+const { ACTION_RUN_SAFETY_DETAIL, actionRunSafetyLimits, contactCapDetail, unclearAfterStopDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
+const { ACTION_RUN_LEASE_MS } = await import('../../../../src/db/repositories/agency/action-run-cancel-sql.js');
 const { AGENCY_ACTION_RUN_DETAIL_MAX } = await import('@magick-agency/contracts/api/agency/automation-runs');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { startAutomationWorker } = await import('../../../../src/bootstrap/agency.js');
@@ -154,6 +156,17 @@ describe('classifySendError: what is final (MV38)', () => {
     expect(classifySendError(reused)).toMatchObject({ retryable: false, class: 'client_error' });
   });
 
+  it('a paused automation\'s start is final, its reason automation_paused in the server\'s own line, never MagickVoice\'s message (MV148)', () => {
+    const paused = new IntegrationTransportError({
+      code: 'validation_failed', message: 'This automation is paused. Switch it on before starting a run.', status: 422, retryable: false,
+      validationReason: 'automation_paused',
+    });
+    expect(classifySendError(paused)).toMatchObject({
+      retryable: false, class: 'client_error', reason: 'automation_paused',
+      detail: 'The MagickVoice automation is paused, so it was not started',
+    });
+  });
+
   it('keeps the code as the reason, the message as the detail, and the Retry-After', () => {
     expect(classifySendError(err(429, 'rate_limited', 42))).toEqual({
       retryable: true, class: 'rate_limited', reason: 'rate_limited', detail: 'rate_limited!', retryAfterSeconds: 42,
@@ -176,7 +189,9 @@ function claimed(over: Partial<ClaimedActionRun> = {}): ClaimedActionRun {
 function repo(runs: ClaimedActionRun[], written = true) {
   const r = {
     claimDue: vi.fn(async () => runs),
-    renewLease: vi.fn(async () => written),
+    renewLease: vi.fn(async (_id: string, _tries: number, _keyRef: string, _afterStop?: { hours: number; detail: string }):
+      Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'> => (written ? 'renewed' : 'fenced')),
+    cancelUnclearAfterStop: vi.fn(async (_hours: number, _detail: Record<'whatsapp_template' | 'run_automation', string>, _leaseMs: number) => 0),
     markSent: vi.fn(async () => written),
     scheduleRetry: vi.fn(async () => written),
     markFailed: vi.fn(async () => written),
@@ -210,7 +225,8 @@ type Send = (key: string, req: unknown) => Promise<{ externalId: string; status?
 /** A port double whose `sendMessage` answers what `send` does as MagickVoice's message. */
 function port(send: Send = async () => ({ externalId: 'x' })) {
   return {
-    me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), retrieveMessage: vi.fn(),
+    me: vi.fn(), listConnections: vi.fn(), getConnection: vi.fn(), listTemplates: vi.fn(), getTemplate: vi.fn(), getMessage: vi.fn(),
+    listAutomations: vi.fn(), getAutomation: vi.fn(), runAutomation: vi.fn(), getAutomationRun: vi.fn(), listEvents: vi.fn(),
     sendMessage: vi.fn(async (key: string, req: unknown) => {
       const a = await send(key, req);
       return { data: message(a.externalId, a.status, a.failure ?? null), requestId: 'req_send_1', replayed: false };
@@ -219,13 +235,15 @@ function port(send: Send = async () => ({ externalId: 'x' })) {
 }
 
 function worker(r: ActionRunWorkerRepo, send: Send, o: {
-  key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety;
+  key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety; statusFirstCheckS?: number;
+  eventsFlowing?: (tenantId: string, accountId: string) => Promise<boolean>;
 } = {}) {
   const transport = port(send);
   const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
-  const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000 },
-    o.maxTries === undefined ? {} : { maxTries: o.maxTries });
+  const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000,
+    ...(o.eventsFlowing ? { eventsFlowing: o.eventsFlowing } : {}) },
+    { ...(o.maxTries === undefined ? {} : { maxTries: o.maxTries }), ...(o.statusFirstCheckS === undefined ? {} : { statusFirstCheckS: o.statusFirstCheckS }) });
   return { w, transport, resolveApiKey, isEnabled };
 }
 
@@ -270,6 +288,26 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
     expect(await w.tick()).toMatchObject({ skipped: 1, sent: 0 });
     expect(r.markSkipped).toHaveBeenCalledWith(RUN_ID, 3, 'dnc_listed', 'The number is on the do-not-call list. An earlier try may already have sent this message.');
     expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("closingDetail and MV98's line say an automation's start in its own words", () => {
+    expect(closingDetail({ send_unclear: true, action_kind: 'run_automation' }, 'Campaign stopped'))
+      .toBe(`Campaign stopped. ${EARLIER_START_MAY_HAVE_GONE}`);
+    expect(EARLIER_START_MAY_HAVE_GONE).not.toMatch(/message/);
+    expect(closingDetail({ send_unclear: true, action_kind: 'run_automation' }, unclearAfterStopDetail(168, 'run_automation')).length)
+      .toBeLessThanOrEqual(AGENCY_ACTION_RUN_DETAIL_MAX);
+  });
+
+  it('an unclear start on a campaign stopped past the limit is renewed with an automation\'s line (MV98)', async () => {
+    const r = repo([claimed({
+      action_kind: 'run_automation', tries: 2, send_unclear: true, key_ref: 'link_1:1',
+      payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: {} },
+    })]);
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
+    await w.tick();
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:1', expect.objectContaining({
+      detail: expect.stringMatching(/^Campaign stopped and this automation's earlier start could not be confirmed within .* so it was not started again\. An earlier try may already have started this automation\.$/),
+    }));
   });
 
   it('closingDetail: the line as it is for a definite run; for an unclear one, a sentence added, within the wire\'s cap', () => {
@@ -356,6 +394,26 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     });
   });
 
+  it('the first status check is due `statusFirstCheckS` after the send, as configured (MV99)', async () => {
+    const r = repo([claimed()]);
+    await worker(r, async () => ({ externalId: 'm1' }), { statusFirstCheckS: 5 }).w.tick();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 5_000) }));
+  });
+
+  it('while events flow for the account the first look is the fallback\'s, 15 minutes on; not flowing, or a read that fails, the full schedule\'s (MV126)', async () => {
+    const flowing = vi.fn(async () => true);
+    const r = repo([claimed(), claimed({ id: '22222222-2222-4222-8222-222222222222' })]);
+    await worker(r, async () => ({ externalId: 'm1' }), { eventsFlowing: flowing }).w.tick();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 900_000) }));
+    expect(flowing).toHaveBeenCalledTimes(1);
+    const off = repo([claimed()]);
+    await worker(off, async () => ({ externalId: 'm1' }), { eventsFlowing: async () => false }).w.tick();
+    expect(off.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 60_000) }));
+    const broken = repo([claimed()]);
+    await worker(broken, async () => ({ externalId: 'm1' }), { eventsFlowing: async () => { throw new Error('db down'); } }).w.tick();
+    expect(broken.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm1', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 60_000) }));
+  });
+
   it('a message MagickVoice answers delivered or read is the run\'s own status; read is not followed (MV70)', async () => {
     const r = repo([claimed()]);
     await worker(r, async () => ({ externalId: 'm1', status: 'delivered' })).w.tick();
@@ -411,13 +469,156 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     expect(classifySendError(err(402, 'insufficient_credits'))).toMatchObject({ retryable: true, class: 'insufficient_credits' });
   });
 
-  it('a stored run_automation run (the enqueue writes none pending, MV75) is never sent: rule_invalid', async () => {
-    const auto = claimed({ action_kind: 'run_automation', payload: { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: {} } });
-    const r = repo([auto]);
-    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
-    expect(await w.tick()).toMatchObject({ failed: 1, sent: 0 });
-    expect(r.markFailed).toHaveBeenCalledWith(auto.id, 1, 'rule_invalid', expect.any(String));
-    expect(transport.sendMessage).not.toHaveBeenCalled();
+  describe('a run_automation run (MV117, MV118)', () => {
+    const DATA = { campaign_id: 'c1', campaign_name: 'Collections', attempt_id: 'att1', trigger: 'call.dispositioned' };
+    const autoRun = (over: Partial<ClaimedActionRun> = {}) => claimed({
+      action_kind: 'run_automation',
+      payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { name: 'Ravi' }, data: DATA },
+      ...over,
+    });
+    const started = (status = 'queued', error: { code: string; message: string } | null = null) => ({
+      data: { id: 'mvrun_1', automation_id: 'auto_1', status, error, created_at: '2026-11-30T10:00:00.000Z', finished_at: null },
+      requestId: 'req_run_1', replayed: false,
+    });
+
+    it('starts it under the run\'s key with the stored event name, variables and data; sent, MagickVoice\'s run id kept, followed on the fallback (MV127)', async () => {
+      const run = autoRun();
+      const r = repo([run]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      transport.runAutomation.mockResolvedValue(started());
+      expect(await w.tick()).toMatchObject({ sent: 1, failed: 0 });
+      expect(transport.runAutomation).toHaveBeenCalledWith('mv_key', {
+        idempotencyKey: `run_${run.id}`, automationId: 'auto_1', eventName: 'call.dispositioned', variables: { name: 'Ravi' }, data: DATA,
+      });
+      expect(transport.sendMessage).not.toHaveBeenCalled();
+      expect(r.renewLease).toHaveBeenCalledWith(run.id, 1, 'link_1:1', expect.objectContaining({ hours: expect.any(Number), detail: expect.any(String) }));
+      expect(r.markSent).toHaveBeenCalledWith(run.id, 1, 'mvrun_1', { requestId: 'req_run_1', status: 'sent', nextCheckAt: new Date(1_000_000 + 900_000), deliveredAt: null, readAt: null });
+      expect(metrics.sent).toContain('run_automation');
+    });
+
+    it('a run answered already finished is written as its event would write it', async () => {
+      for (const [status, expectWrite] of [['succeeded', 'markSent'], ['failed', 'markFailed'], ['cancelled', 'markCancelled']] as const) {
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        transport.runAutomation.mockResolvedValue(started(status, status === 'failed' ? { code: 'step_failed', message: 'x' } : null));
+        await w.tick();
+        expect(r[expectWrite], status).toHaveBeenCalled();
+        if (status === 'succeeded') expect((r.markSent.mock.calls[0] as unknown[])[3]).toMatchObject({ status: 'delivered', nextCheckAt: null });
+        if (status === 'failed') {
+          expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'automation_failed', 'The MagickVoice automation failed (step_failed)',
+            expect.objectContaining({ externalId: 'mvrun_1' }));
+        }
+        if (status === 'cancelled') expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automation_cancelled', expect.any(String), expect.anything());
+      }
+    });
+
+    it('a rule holding a value name MagickVoice refuses (a stored dotted name) is skipped rule_invalid, naming it; MagickVoice is never called (MV150)', async () => {
+      const r = repo([autoRun({ payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { name: 'Ravi', 'header.name': 'x' }, data: DATA } })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick()).toMatchObject({ skipped: 1, sent: 0 });
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+      expect(r.markSkipped).toHaveBeenCalledWith(expect.any(String), 1, 'rule_invalid',
+        "MagickVoice takes value names of letters, numbers and _ only, so the automation was not started. Give the value a new name in the rule: 'header.name'");
+      expect(JSON.stringify(r.markSkipped.mock.calls)).not.toContain('Ravi');
+      expect(automationNamesRefused({ variables: { a_1: '', 'a.b': '', 'button.0.code': '', ['x'.repeat(65)]: '' } })).toEqual(['a.b', 'button.0.code', 'x'.repeat(65)]);
+      expect(automationNamesRefusedDetail(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toContain("Give each value a new name in the rule: 'a', 'b', 'c' and 4 more");
+    });
+
+    it('the MV150 line stays within the run log\'s detail limit with five 64-character names, the instruction whole and before the names', () => {
+      const names = Array.from({ length: 5 }, (_, i) => `${String(i)}.${'n'.repeat(62)}`);
+      expect(names.every((n) => n.length === 64)).toBe(true);
+      const line = automationNamesRefusedDetail(names);
+      expect(line.length).toBeLessThanOrEqual(AGENCY_ACTION_RUN_DETAIL_MAX);
+      const instruction = 'Give each value a new name in the rule';
+      expect(line.slice(0, AGENCY_ACTION_RUN_DETAIL_MAX)).toContain(instruction);
+      // Everything after the instruction is the names: each cut to 24 characters, three shown, the rest counted.
+      expect(line.slice(line.indexOf(instruction) + instruction.length)).toBe(`: '0.${'n'.repeat(21)}…', '1.${'n'.repeat(21)}…', '2.${'n'.repeat(21)}…' and 2 more`);
+    });
+
+    it('a start answered already cancelled because the automation did nothing says why (MV149)', async () => {
+      for (const [code, reason] of [['event_not_accepted', 'automation_event_not_accepted'], ['conditions_not_met', 'automation_conditions_not_met']] as const) {
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        transport.runAutomation.mockResolvedValue(started('cancelled', { code, message: 'MagickVoice text' }));
+        await w.tick();
+        expect(r.markCancelled, code).toHaveBeenCalledWith(expect.any(String), 1, reason, expect.stringContaining('so it did nothing'), expect.objectContaining({ externalId: 'mvrun_1' }));
+      }
+    });
+
+    it('its failures are a send\'s: a 5xx tried again under the same key, a 422 final, a 404 final', async () => {
+      const cases: Array<[InstanceType<typeof IntegrationTransportError>, 'retried' | 'failed', string]> = [
+        [err(503, 'service_unavailable'), 'retried', 'service_unavailable'],
+        [err(422, 'validation_failed'), 'failed', 'validation_failed'],
+        [err(404, 'not_found'), 'failed', 'not_found'],
+      ];
+      for (const [e, outcome, reason] of cases) {
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        transport.runAutomation.mockRejectedValue(e);
+        expect(await w.tick(), reason).toMatchObject({ [outcome]: 1 });
+        const write = outcome === 'retried' ? r.scheduleRetry : r.markFailed;
+        expect((write.mock.calls[0] as unknown[])[outcome === 'retried' ? 3 : 2], reason).toBe(reason);
+      }
+    });
+
+    it('MV81 holds: a start whose last try was unclear is never made again under a replaced key', async () => {
+      const r = repo([autoRun({ tries: 2, send_unclear: true, key_ref: 'link_1:1' })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { key: { kind: 'key', apiKey: 'new_key', keyRef: 'link_1:2' } });
+      expect(await w.tick()).toMatchObject({ failed: 1 });
+      expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 2, 'key_rotated_after_unclear_send', KEY_ROTATED_DETAIL.run_automation);
+      expect(KEY_ROTATED_DETAIL.run_automation).toContain("automation's start");
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+    });
+
+    it('a start claimed again before it is made is fenced: nothing started (the renewal\'s answer, MV36)', async () => {
+      const r = repo([autoRun()], false);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick()).toMatchObject({ fenced: 1, sent: 0 });
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+    });
+
+    it('an unclear start on a campaign stopped past the limit is cancelled by the renewal: nothing started (MV98)', async () => {
+      const r = repo([autoRun({ tries: 2, send_unclear: true, key_ref: 'link_1:1' })]);
+      r.renewLease.mockResolvedValue('unclear_send_after_stop');
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick()).toMatchObject({ cancelled: 1, sent: 0 });
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+    });
+
+    it('a start accepted whose answer is never read says so in an automation\'s words (MV96)', async () => {
+      const r = repo([autoRun({ tries: ACTION_RUN_MAX_TRIES })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      transport.runAutomation.mockRejectedValue(new IntegrationTransportError({ code: 'unexpected_response', message: 'unreadable', status: 202, retryable: true, requestId: 'req_u' }));
+      expect(await w.tick()).toMatchObject({ sent: 1, failed: 0 });
+      expect(r.markAcceptedUnread).toHaveBeenCalledWith(expect.any(String), ACTION_RUN_MAX_TRIES, 'req_u', ACCEPTED_UNREAD_AUTOMATION_DETAIL);
+      expect(ACCEPTED_UNREAD_AUTOMATION_DETAIL).not.toMatch(/message/);
+    });
+
+    it('a start answered failed at once is counted failed, not sent, as a message accepted and failed is', async () => {
+      const r = repo([autoRun()]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      transport.runAutomation.mockResolvedValue(started('failed', { code: 'step_failed', message: 'x' }));
+      metrics.sent.length = 0;
+      metrics.emitted.length = 0;
+      expect(await w.tick()).toMatchObject({ failed: 1, sent: 0 });
+      expect(metrics.sent).not.toContain('run_automation');
+      expect(metrics.emitted).toContain('failed');
+    });
+
+    it('a stored payload that is not a whole automation start is never started: rule_invalid', async () => {
+      for (const payload of [
+        { kind: 'run_automation', automationId: '', eventName: 'call.dispositioned', variables: {} },
+        { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: { x: ' ' } },
+        { kind: 'run_automation', automationId: 'a', eventName: 'call.dispositioned', variables: {}, data: [1] },
+        { kind: 'whatsapp_template' },
+      ]) {
+        const r = repo([autoRun({ payload })]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        expect(await w.tick(), JSON.stringify(payload)).toMatchObject({ failed: 1 });
+        expect(r.markFailed).toHaveBeenCalledWith(expect.any(String), 1, 'rule_invalid', expect.any(String));
+        expect(transport.runAutomation).not.toHaveBeenCalled();
+      }
+    });
   });
 
   it('a stored payload that is not a whole WhatsApp message, or holds a blank value, is never sent (MV27)', async () => {
@@ -463,7 +664,7 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
     // A definite previous answer under the old key: the new key may send (nothing was sent before).
     const definite = repo([claimed({ tries: 2, send_unclear: false, key_ref: 'link_1:1' })]);
     expect(await worker(definite, async () => ({ externalId: 'x' }), { key: { kind: 'key', apiKey: 'new_key', keyRef: 'link_1:2' } }).w.tick()).toMatchObject({ sent: 1 });
-    expect(definite.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:2');
+    expect(definite.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:2', expect.anything());
   });
 
   it('which failures leave a send unclear (MV81, MV97)', () => {
@@ -620,17 +821,31 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
   it('renews the lease right before the send; a run claimed again meanwhile is not sent (MV36)', async () => {
     const r = repo([claimed({ tries: 2 })]);
     const order: string[] = [];
-    r.renewLease.mockImplementation(async () => { order.push('renew'); return true; });
+    r.renewLease.mockImplementation(async () => { order.push('renew'); return 'renewed'; });
     const { w } = worker(r, async () => { order.push('send'); return { externalId: 'x' }; });
     await w.tick();
     expect(order).toEqual(['renew', 'send']);
-    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:1');
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 2, 'link_1:1', expect.anything());
 
     const lost = repo([claimed()]);
-    lost.renewLease.mockResolvedValue(false);
+    lost.renewLease.mockResolvedValue('fenced');
     const { w: w2, transport } = worker(lost, async () => ({ externalId: 'x' }));
     expect(await w2.tick()).toMatchObject({ fenced: 1, sent: 0 });
     expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('the renewal is MV98\'s last word: past the limit it cancels the run and nothing is sent', async () => {
+    const run = claimed({ tries: 2, send_unclear: true, key_ref: 'link_1:1' });
+    const r = repo([run]);
+    r.renewLease.mockResolvedValue('unclear_send_after_stop');
+    const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+    metrics.emitted.length = 0;
+    expect(await w.tick()).toMatchObject({ cancelled: 1, sent: 0, fenced: 0 });
+    expect(transport.sendMessage).not.toHaveBeenCalled();
+    expect(r.markSent).not.toHaveBeenCalled();
+    // The limit and the whole line go with the renewal, so the statement can close the run itself.
+    expect(r.renewLease).toHaveBeenCalledWith(run.id, 2, 'link_1:1', { hours: 24, detail: 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.' });
+    expect(metrics.emitted).toContain('cancelled');
   });
 
   it('a send past its deadline is a timeout, tried again; the pass does not hang on it', async () => {
@@ -841,10 +1056,56 @@ describe('ActionRunWorker: a metric that throws (MV36)', () => {
   });
 });
 
+describe('ActionRunWorker: the unclear sends after a Stop (MV98)', () => {
+  it('every pass first closes the waiting unclear sends past the limit, with the whole line, and counts them', async () => {
+    const r = repo([]);
+    r.cancelUnclearAfterStop.mockResolvedValue(2);
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
+    metrics.emitted.length = 0;
+    // Not claimed, so not in the pass's summary; counted on the cancelled metric.
+    expect(await w.tick()).toEqual({ claimed: 0, sent: 0, retried: 0, failed: 0, cancelled: 0, skipped: 0, deferred: 0, fenced: 0 });
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(24, {
+      whatsapp_template: 'Campaign stopped and this message\'s earlier send could not be confirmed within 24 hours, so it was not sent again. An earlier try may already have sent this message.',
+      run_automation: 'Campaign stopped and this automation\'s earlier start could not be confirmed within 24 hours, so it was not started again. An earlier try may already have started this automation.',
+    }, ACTION_RUN_LEASE_MS);
+    expect(r.cancelUnclearAfterStop.mock.invocationCallOrder[0]!).toBeLessThan(r.claimDue.mock.invocationCallOrder[0]!);
+    expect(metrics.emitted).toContain('cancelled');
+  });
+
+  it('the limit is the worker\'s option when given (a test\'s), and the line says it; the lease is the worker\'s own', async () => {
+    const r = repo([]);
+    await new ActionRunWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r }, { unclearAfterStopHours: 1 }).tick();
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(1, expect.objectContaining({
+      whatsapp_template: expect.stringMatching(/^Campaign stopped and this message's earlier send could not be confirmed within an hour, so it was not sent again\. /),
+    }), ACTION_RUN_LEASE_MS);
+  });
+
+  it('a sweep that throws does not stop the pass', async () => {
+    const r = repo([claimed()]);
+    r.cancelUnclearAfterStop.mockRejectedValue(new Error('db gone'));
+    const { w } = worker(r, async () => ({ externalId: 'x' }));
+    expect(await w.tick()).toMatchObject({ claimed: 1, sent: 1 });
+  });
+});
+
 describe('startAutomationWorker (bootstrap)', () => {
   it('without its injections it starts nothing', async () => {
     const stop = startAutomationWorker(null);
     await expect(stop()).resolves.toBeUndefined();
+  });
+
+  it('the events sweep is started with them, and not with eventsSweepSeconds 0 (MV128)', async () => {
+    const { IntegrationEventSweep } = await import('../../../../src/agency/integrations/integration-event-sweep.js');
+    const start = vi.spyOn(IntegrationEventSweep.prototype, 'start');
+    try {
+      const deps = () => ({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: repo([]) });
+      await startAutomationWorker(deps(), null, { statusFirstCheckSeconds: 60, eventsSweepSeconds: 0 })();
+      expect(start).not.toHaveBeenCalled();
+      await startAutomationWorker(deps(), null, { statusFirstCheckSeconds: 60, eventsSweepSeconds: 60 })();
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      start.mockRestore();
+    }
   });
 
   it('with them it runs a pass now and stops cleanly', async () => {
@@ -852,5 +1113,21 @@ describe('startAutomationWorker (bootstrap)', () => {
     const stop = startAutomationWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
     await vi.waitFor(() => expect(r.claimDue).toHaveBeenCalled());
     await stop();
+  });
+
+  it('hands the configured first status check to the worker (MV99)', async () => {
+    const r = repo([claimed()]);
+    const transport = port(async () => ({ externalId: 'm_boot' }));
+    const stop = startAutomationWorker(
+      { safety: CLEAR, transport, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, repo: r, now: () => 1_000_000 },
+      null, { statusFirstCheckSeconds: 17 },
+    );
+    await vi.waitFor(() => expect(r.markSent).toHaveBeenCalled());
+    await stop();
+    expect(r.markSent).toHaveBeenCalledWith(expect.any(String), 1, 'm_boot', expect.objectContaining({ nextCheckAt: new Date(1_000_000 + 17_000) }));
+    // MV98: the sweep and the renewal read the limit the send's judge reads (one key, one source).
+    const hours = actionRunSafetyLimits().unclearAfterStopHours;
+    expect(r.cancelUnclearAfterStop).toHaveBeenCalledWith(hours, expect.objectContaining({ whatsapp_template: expect.stringContaining(`within ${hours} hours`) }), ACTION_RUN_LEASE_MS);
+    expect(r.renewLease).toHaveBeenCalledWith(expect.any(String), 1, 'link_1:1', expect.objectContaining({ hours }));
   });
 });

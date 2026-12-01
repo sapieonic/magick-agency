@@ -5,7 +5,8 @@
 import { urls } from '../env.js';
 import type { PersonaName, SimCall } from '../sim/voicelink.js';
 import type { SentMail } from '../sim/vendors.js';
-import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimSend } from '../sim/integrations.js';
+import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimRunStart, SimSend } from '../sim/integrations.js';
+import type { SimAutomation, SimAutomationInput, SimAutomationRun, SimDelivery, SimEvent, SimRunStatus, SimTamper } from '../sim/integrations-events.js';
 import type {
   SimConnection, SimConnectionInput, SimMessage, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplate, SimTemplateInput,
 } from '../sim/integrations-messaging.js';
@@ -74,7 +75,38 @@ export const sim = {
     (await call<{ message?: SimMessage }>('GET', `/_sim/integrations/messages/${encodeURIComponent(id)}`)).message ?? null,
   /** Move a message on, as WhatsApp's callbacks would (forward only; `failed` with a failure code). */
   setIntegrationMessageStatus: async (id: string, status: SimMessageStatus, failure?: SimMessageFailureCode) =>
-    (await call<{ message: SimMessage }>('POST', `/_sim/integrations/messages/${encodeURIComponent(id)}/status`, { status, failure })).message,
+    (await sim.moveIntegrationMessage(id, status, { failure, deliver: false })).message,
+  /**
+   * Move a message on and record MagickVoice's `message.<status>` event; with a webhook set on its
+   * account, the event is delivered, signed, before this resolves (unless `deliver: false`).
+   */
+  moveIntegrationMessage: (id: string, status: SimMessageStatus, opts: { failure?: SimMessageFailureCode; deliver?: boolean } = {}) =>
+    call<{ message: SimMessage; event: SimEvent | null; delivery: SimDelivery | null }>(
+      'POST', `/_sim/integrations/messages/${encodeURIComponent(id)}/status`, { status, ...opts }),
+  /** Add an automation (on `external.event`, `active` unless said) to the account behind `apiKey`. */
+  addIntegrationAutomation: async (apiKey: string, automation: SimAutomationInput) =>
+    (await call<{ automation: SimAutomation }>('POST', '/_sim/integrations/automations', { apiKey, ...automation })).automation,
+  /** Where MagickVoice posts that account's events and the secret it signs them with (null: none). */
+  setIntegrationWebhook: (apiKey: string, webhook: { url: string; secret: string } | null) =>
+    call<{ ok: true }>('POST', '/_sim/integrations/webhook', webhook === null ? { apiKey, url: null } : { apiKey, ...webhook }),
+  /** Every `POST /automations/{id}/runs` MagickVoice received (optionally one key's): body, `Idempotency-Key`, answer. */
+  integrationRunStarts: async (keyPrefix?: string) =>
+    (await call<{ runs: SimRunStart[] }>('GET', `/_sim/integrations/runs${keyPrefix ? `?keyPrefix=${encodeURIComponent(keyPrefix)}` : ''}`)).runs,
+  integrationRun: async (id: string) =>
+    (await call<{ run?: SimAutomationRun }>('GET', `/_sim/integrations/automation-runs/${encodeURIComponent(id)}`)).run ?? null,
+  /** End a run and record its `automation_run.finished`; delivered as a message's event is. */
+  finishIntegrationRun: (id: string, status: SimRunStatus, opts: { error?: { code: string; message: string }; deliver?: boolean } = {}) =>
+    call<{ run: SimAutomationRun; event: SimEvent; delivery: SimDelivery | null }>(
+      'POST', `/_sim/integrations/automation-runs/${encodeURIComponent(id)}/finish`, { status, ...opts }),
+  integrationEvents: async () => (await call<{ events: SimEvent[] }>('GET', '/_sim/integrations/events')).events,
+  /** Deliver a recorded event to its account's webhook, signed, or spoiled (`body` changed after signing, `wrong_secret`). */
+  deliverIntegrationEvent: async (eventId: string, tamper?: SimTamper) =>
+    (await call<{ delivery: SimDelivery }>('POST', `/_sim/integrations/events/${encodeURIComponent(eventId)}/deliver`, tamper ? { tamper } : {})).delivery,
+  /** Every POST made to a webhook, with the server's answer. */
+  integrationDeliveries: async () => (await call<{ deliveries: SimDelivery[] }>('GET', '/_sim/integrations/deliveries')).deliveries,
+  /** POST delivery `seq` again, its bytes and headers verbatim. */
+  replayIntegrationDelivery: async (seq: number) =>
+    (await call<{ delivery: SimDelivery }>('POST', `/_sim/integrations/deliveries/${seq}/replay`)).delivery,
   carrierRequests: async () =>
     (await call<{ requests: Array<{ route: string; status: number; body?: Record<string, string> }> }>('GET', '/_sim/carrier/requests')).requests,
 };

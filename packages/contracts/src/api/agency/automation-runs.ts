@@ -2,6 +2,7 @@ import type {
   AgencyActionRunStatus,
   AgencyAutomationActionKind,
   AgencyAutomationCallType,
+  AgencyAutomationPauseReason,
   AgencyAutomationTriggerKind,
 } from '../../agency/automation-rules';
 import type { AgencyKeysetPage } from '../../agency/spine';
@@ -59,6 +60,16 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   'delivery_status_unchecked',
   // MV81: the key replaced while a send's outcome was unclear; never sent again.
   'key_rotated_after_unclear_send',
+  // MV98: the campaign stopped and a send's unclear outcome was not confirmed in time; never sent again.
+  'unclear_send_after_stop',
+  // Phase 3 (MV116): MagickVoice's `automation_run.finished` said the automation failed or was
+  // cancelled there. `automations_not_available` stays for the runs phase 2 wrote (MV75 amended).
+  'automation_failed',
+  'automation_cancelled',
+  // MV149: an automation run MagickVoice ended `cancelled` because it did nothing: the event name is
+  // not one it listens for (`event_not_accepted`), or its conditions did not match (`conditions_not_met`).
+  'automation_event_not_accepted',
+  'automation_conditions_not_met',
 ] as const;
 
 /**
@@ -125,6 +136,11 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'automations_not_available',
   'delivery_status_unchecked',
   'key_rotated_after_unclear_send',
+  'unclear_send_after_stop',
+  'automation_failed',
+  'automation_cancelled',
+  'automation_event_not_accepted',
+  'automation_conditions_not_met',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...INTEGRATION_VALIDATION_REASONS,
@@ -202,6 +218,12 @@ export interface AgencyAutomationRunRow {
   attempt_id: string | null;
   /** ISO-8601: the campaign transition the run is about (a campaign trigger), else null. */
   transition_at: string | null;
+  /**
+   * Why the campaign paused, on a `campaign.paused` run that was rendered: the row's code as the
+   * run's `data` carries it (MV117, MV132), one of `AGENCY_AUTOMATION_PAUSE_REASONS`; null on every
+   * other run, a skipped one, or a code this build does not list (MV144).
+   */
+  pause_reason: AgencyAutomationPauseReason | null;
   contact: AgencyAutomationRunContact | null;
   /** Set on a `whatsapp_template` run, null otherwise. */
   whatsapp: AgencyAutomationRunWhatsapp | null;

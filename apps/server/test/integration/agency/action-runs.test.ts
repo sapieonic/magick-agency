@@ -209,12 +209,17 @@ describe('enqueueRunsForTransition (MV30, MV31)', () => {
     const w = await world([stopped, rule({ id: 'paused', trigger: { kind: 'campaign.paused' }, action: stopped.action })]);
     const at = new Date('2026-11-28T10:00:00Z');
     const all = await Promise.all(Array.from({ length: 6 }, () => enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: at })));
-    // MV75 (amended): a run_automation run is written skipped at the enqueue, never pending.
-    expect(all.reduce((n, s) => n + s.skipped, 0)).toBe(1);
+    // MV117 (MV75 amended 2026-11-30): a run_automation run is written pending, its payload the
+    // rendered action and the transition's data.
+    expect(all.reduce((n, s) => n + s.pending, 0)).toBe(1);
     expect(all.reduce((n, s) => n + s.duplicates, 0)).toBe(5);
     expect((await runs())[0]).toMatchObject({
-      rule_id: 'stopped', trigger: 'campaign.stopped', attempt_id: null, transition_at: at,
-      status: 'skipped', reason: 'automations_not_available', detail: 'Automations are not available yet', payload: {},
+      rule_id: 'stopped', trigger: 'campaign.stopped', attempt_id: null, transition_at: at, status: 'pending', reason: null,
+      payload: {
+        kind: 'run_automation', automationId: 'auto_9', eventName: 'campaign.stopped',
+        variables: { c: expect.any(String), t: 'stopped' },
+        data: { campaign_id: w.campaignId, campaign_name: expect.any(String), transition: 'stopped', transition_at: at.toISOString(), trigger: 'campaign.stopped' },
+      },
     });
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: new Date('2026-11-28T11:00:00Z') });
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'completed', transitionAt: at });
@@ -230,7 +235,7 @@ describe('the transition instant, to the millisecond (MV31)', () => {
     expect(rows[0].text).toContain('.123456');
     const first = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].text as string });
     const again = await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'paused', transitionAt: rows[0].paused_at as Date });
-    expect([first.skipped, again.duplicates]).toEqual([1, 1]);
+    expect([first.pending, again.duplicates]).toEqual([1, 1]);
     const { rows: stored } = await q(`SELECT transition_at::text AS t FROM agency_action_runs`);
     expect(stored.map((r) => r.t)).toEqual(['2026-11-28 10:00:00.123+00']);
   });
@@ -297,8 +302,8 @@ describe('the claim (MV36)', () => {
     const [id] = await pendingRuns(1);
     const [claimed] = await actionRunRepository.claimDue(1, 60_000);
     await q(`UPDATE agency_action_runs SET claimed_at = now() - interval '50 seconds' WHERE id = $1`, [id]);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1, 'link_1:1')).toBe(false);
-    expect(await actionRunRepository.renewLease(id!, claimed!.tries, 'link_1:1')).toBe(true);
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries + 1, 'link_1:1')).toBe('fenced');
+    expect(await actionRunRepository.renewLease(id!, claimed!.tries, 'link_1:1')).toBe('renewed');
     expect(await actionRunRepository.findById(id!)).toMatchObject({ key_ref: 'link_1:1', send_unclear: true });
     // Renewed: no longer past a 60 s lease.
     await q(`UPDATE agency_action_runs SET claimed_at = claimed_at - interval '30 seconds' WHERE id = $1`, [id]);
@@ -411,10 +416,10 @@ describe('the worker end to end (MV36–MV41)', () => {
     await enqueueRunsForAttempt(w.attemptId);
     const { t, sent } = transport([]);
     const off = new ActionRunWorker({ safety: CLEAR, transport: t, resolveApiKey: async () => ({ kind: 'key', apiKey: 'k', keyRef: 'link_1:1' }), isEnabled: async (tenant) => tenant !== w.tenantId });
-    // The run_automation run was written skipped at the enqueue (MV75); the WhatsApp one is cancelled by the gate.
-    expect(await off.tick()).toMatchObject({ claimed: 1, cancelled: 1, skipped: 0 });
+    // MV117: the run_automation run is written pending too, and the gate cancels both.
+    expect(await off.tick()).toMatchObject({ claimed: 2, cancelled: 2, skipped: 0 });
     expect((await runs()).map((r) => [r.rule_id, r.status, r.reason])).toEqual([
-      ['thanks', 'cancelled', 'automations_disabled'], ['two', 'skipped', 'automations_not_available'],
+      ['thanks', 'cancelled', 'automations_disabled'], ['two', 'cancelled', 'automations_disabled'],
     ]);
 
     await truncateAll();

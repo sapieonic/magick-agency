@@ -195,18 +195,20 @@ export function storedTemplateSections(sections: AgencyCampaignTemplateSections)
  * CT4 (module note): the issues a campaign create would raise for these sections, else null. A
  * `null` on a NOT NULL field ({@link sectionNullIssues}) is refused first: both validators let it
  * through, and a campaign's write would store it or fail on it. Pure: the checks that read the
- * database are {@link sectionAccountIssues}.
+ * database are {@link sectionAccountIssues}. `kept`: the sections a replace replaces, whose
+ * automation rules keep the value names they stored (MV142 amended); none on a create.
  */
-export function sectionConfigIssues(sections: AgencyCampaignTemplateSections): SectionIssues | null {
+export function sectionConfigIssues(sections: AgencyCampaignTemplateSections, kept?: AgencyCampaignTemplateSections): SectionIssues | null {
   const nulls = issuesOf(sectionNullIssues(sections));
   if (nulls) return nulls;
   const body = sectionsAsCampaignBody(sections);
   // A template that leaves the outcomes to the chain has no catalog to judge its automation rules'
   // codes by: the fill-in leaves out a rule the filled-in catalog cannot fire (MV35), so the check
   // here is the rules' shape alone. With the outcomes set, the codes are checked against them.
+  const keptRules = kept ? sectionsAsCampaignBody(kept)['automation_rules'] ?? [] : [];
   const base = sections.outcomes === undefined
-    ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, disposition_catalog: undefined }
-    : CAMPAIGN_CONFIG_COLUMN_DEFAULTS;
+    ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, disposition_catalog: undefined, kept_automation_rules: keptRules }
+    : { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: keptRules };
   // The public layer's first (the console's wording), then the internal handler's; first per field wins.
   return issuesOf(issuesToDetails([
     ...validatePublicConfig(body),

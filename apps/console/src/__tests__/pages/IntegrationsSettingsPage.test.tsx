@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   verifyIntegration: vi.fn(),
   rotateIntegrationKey: vi.fn(),
   disconnectIntegration: vi.fn(),
+  saveSigningSecret: vi.fn(),
+  removeSigningSecret: vi.fn(),
   showToast: vi.fn(),
   flagsOn: true,
   flagStatus: 'ready' as 'ready' | 'loading' | 'error',
@@ -44,6 +46,8 @@ vi.mock('../../api/integrations', () => ({
   verifyIntegration: mocks.verifyIntegration,
   rotateIntegrationKey: mocks.rotateIntegrationKey,
   disconnectIntegration: mocks.disconnectIntegration,
+  saveSigningSecret: mocks.saveSigningSecret,
+  removeSigningSecret: mocks.removeSigningSecret,
 }));
 
 import IntegrationsSettingsPage from '../../pages/settings/IntegrationsSettingsPage';
@@ -51,6 +55,7 @@ import type { AgencyIntegrationLink } from '../../types/integrations';
 import { INTEGRATIONS_COPY as COPY, formatCheckedAt } from '../../utils/integrations/integrationsCopy';
 
 const KEY = `mvk_live_${'a1'.repeat(20)}`;
+const RECEIVER = 'https://agency.example.com/api/v1/webhooks/magickvoice/0b7e1f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b';
 const NEW_KEY = `mvk_live_${'b2'.repeat(20)}`;
 
 /** MagickVoice's `/me` capabilities: its whole catalogue of features, by dotted key (MV17). */
@@ -77,6 +82,7 @@ const LINK: AgencyIntegrationLink = {
   last_error: null,
   connected_at: '2026-11-20T09:30:00.000Z',
   updated_at: '2026-11-20T09:30:00.000Z',
+  webhook: { receiver_url: RECEIVER, secret: null, previous_secret_until: null },
 };
 
 const FAILED: AgencyIntegrationLink = {
@@ -109,7 +115,7 @@ beforeEach(() => {
   mocks.role = 'account_admin';
   mocks.flagsOn = true;
   mocks.flagStatus = 'ready';
-  for (const fn of [mocks.getIntegrationLink, mocks.connectIntegration, mocks.verifyIntegration, mocks.rotateIntegrationKey, mocks.disconnectIntegration, mocks.showToast, mocks.reloadFlags]) {
+  for (const fn of [mocks.getIntegrationLink, mocks.connectIntegration, mocks.verifyIntegration, mocks.rotateIntegrationKey, mocks.disconnectIntegration, mocks.saveSigningSecret, mocks.removeSigningSecret, mocks.showToast, mocks.reloadFlags]) {
     fn.mockReset();
   }
 });
@@ -416,5 +422,106 @@ describe('Settings › Integrations: automations switched off (MV19)', () => {
     expect(document.body.textContent).not.toContain(COPY.switchedOff);
     fireEvent.click(screen.getByRole('button', { name: /try again|retry/i }));
     expect(mocks.reloadFlags).toHaveBeenCalled();
+  });
+});
+
+describe('Settings › Integrations: delivery updates from MagickVoice (MV106–MV110)', () => {
+  const SECRET = 'whsec_pasted_secret_000000000000';
+  const SAVED: AgencyIntegrationLink = {
+    ...LINK,
+    webhook: { receiver_url: RECEIVER, secret: { fingerprint: '3fa9c1d2e4b5', set_at: '2026-11-30T09:30:00.000Z' }, previous_secret_until: null },
+  };
+  const secretInput = () => screen.getByTestId('integration-secret-input') as HTMLInputElement;
+
+  it('shows the address to paste into MagickVoice with Copy, and a password field for the secret', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await renderPage(LINK);
+    const events = screen.getByTestId('integration-events');
+    expect(within(events).getByRole('heading', { level: 3, name: COPY.eventsTitle })).toBeTruthy();
+    expect(screen.getByTestId('integration-receiver-url').textContent).toBe(RECEIVER);
+    expect(screen.getByTestId('integration-secret-state').textContent).toBe(COPY.secretNone);
+    // MV109 amended (MV120): only pushed updates are turned away; the regular check still brings them.
+    expect(COPY.secretNone).toBe('No signing secret saved. Updates MagickVoice pushes are turned away, but they still arrive '
+      + 'through the regular check with your key within a few minutes, if the key can read events.');
+    expect(secretInput().type).toBe('password');
+    expect(secretInput().classList.contains('ph-sensitive')).toBe(true);
+    expect(screen.getByLabelText(COPY.secretLabel)).toBe(secretInput());
+    await act(async () => { fireEvent.click(screen.getByTestId('integration-copy-receiver')); });
+    expect(writeText).toHaveBeenCalledWith(RECEIVER);
+    expect(screen.getByTestId('integration-copy-receiver').textContent).toBe(COPY.copied);
+  });
+
+  it('says when the server has no address for MagickVoice', async () => {
+    await renderPage({ ...LINK, webhook: { ...LINK.webhook, receiver_url: null } });
+    expect(screen.getByTestId('integration-receiver-missing').textContent).toBe(COPY.receiverMissing);
+  });
+
+  it('checks the shape first and sends nothing for a secret that cannot be one', async () => {
+    await renderPage(LINK);
+    fireEvent.change(secretInput(), { target: { value: 'too short' } });
+    await act(async () => { fireEvent.click(screen.getByTestId('integration-save-secret')); });
+    expect(mocks.saveSigningSecret).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe(COPY.secretShape);
+  });
+
+  it('saves the secret trimmed, then shows its fingerprint only, with Replace secret and Remove secret', async () => {
+    mocks.saveSigningSecret.mockResolvedValue({ ok: true, link: SAVED });
+    await renderPage(LINK);
+    fireEvent.change(secretInput(), { target: { value: `  ${SECRET}\n` } });
+    await act(async () => { fireEvent.click(screen.getByTestId('integration-save-secret')); });
+    expect(mocks.saveSigningSecret).toHaveBeenCalledWith(SECRET, 't-1', 'a-1');
+    expect(mocks.showToast).toHaveBeenCalledWith(COPY.secretSavedToast, 'success');
+    expect(screen.queryByTestId('integration-secret-input')).toBeNull();
+    const state = screen.getByTestId('integration-secret-state').textContent!;
+    expect(state).toContain('3fa9c1d2e4b5');
+    expect(state).toContain(formatCheckedAt('2026-11-30T09:30:00.000Z'));
+    expect(document.body.textContent).not.toContain(SECRET);
+    expect(screen.getByTestId('integration-replace-secret')).toBeTruthy();
+  });
+
+  it("a refused save shows the server's words under the field", async () => {
+    mocks.saveSigningSecret.mockResolvedValue({ ok: false, refusal: { code: 'integration_changed', status: 409, message: 'The MagickVoice link was changed while this was being saved.' } });
+    await renderPage(LINK);
+    fireEvent.change(secretInput(), { target: { value: SECRET } });
+    await act(async () => { fireEvent.click(screen.getByTestId('integration-save-secret')); });
+    expect(screen.getByRole('alert').textContent).toContain('The MagickVoice link was changed while this was being saved.');
+  });
+
+  it('Replace secret opens the field with its 24-hour words; the old secret\'s grace is shown', async () => {
+    await renderPage({ ...SAVED, webhook: { ...SAVED.webhook, previous_secret_until: '2026-12-01T09:30:00.000Z' } });
+    expect(screen.getByTestId('integration-secret-previous').textContent).toContain(formatCheckedAt('2026-12-01T09:30:00.000Z'));
+    fireEvent.click(screen.getByTestId('integration-replace-secret'));
+    expect(document.body.textContent).toContain(COPY.replaceSecretHelp);
+    expect(secretInput()).toBeTruthy();
+  });
+
+  it('Remove secret asks first, then removes it', async () => {
+    mocks.removeSigningSecret.mockResolvedValue({ ok: true, link: LINK });
+    await renderPage(SAVED);
+    fireEvent.click(screen.getByTestId('integration-remove-secret'));
+    expect(mocks.removeSigningSecret).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain(COPY.removeSecretMessage);
+    expect(COPY.removeSecretMessage).toContain('They still arrive through the regular check with your key within a few minutes');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: COPY.removeSecret })); });
+    expect(mocks.removeSigningSecret).toHaveBeenCalledWith('t-1', 'a-1');
+    expect(screen.getByTestId('integration-secret-state').textContent).toBe(COPY.secretNone);
+  });
+
+  it('with automations off: no field and no Replace secret, but Remove secret stays (erasing never needs the flag)', async () => {
+    mocks.flagsOn = false;
+    await renderPage(SAVED);
+    expect(screen.queryByTestId('integration-secret-input')).toBeNull();
+    expect(screen.queryByTestId('integration-replace-secret')).toBeNull();
+    expect(screen.getByTestId('integration-remove-secret')).toBeTruthy();
+    cleanup();
+    await renderPage(LINK);
+    expect(screen.queryByTestId('integration-secret-input')).toBeNull();
+  });
+
+  it('names the automations scope in plain words', async () => {
+    await renderPage({ ...LINK, scopes: ['automations.read'] });
+    expect(screen.getByTestId('integration-scopes').textContent).toBe('Read automations and how their runs went');
   });
 });

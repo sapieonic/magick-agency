@@ -11,8 +11,14 @@
  *                 │                     │ ──markSkipped──► skipped (a safety check said never, MV49)
  *   insert ──► skipped (a variable had no value, or a safety check said never; never claimed)
  *   pending ──cancelWaitingRunsForCampaign (the campaign's status change)──► cancelled (the campaign stopped, MV48)
+ *   pending / lapsed sending, its last send unclear ──cancelUnclearAfterStop (the worker's sweep)──►
+ *        cancelled (the campaign stopped longer ago than MV98's limit; `renewLease` refuses such a send too)
  *   sent ──claimStatusChecks / recordStatusCheck──► delivered ──► read ; sent ──► failed
  *        (the status check, MV70–MV75: MagickVoice's word for the message, forward only)
+ *   sent ──applyMessageEvent──► delivered ──► read ; sent ──► failed
+ *        (MagickVoice's signed `message.*` events, MV112: the same rule, {@link movesForwardSql})
+ *   sent ──applyAutomationRunEvent──► delivered (completed) ; ──► failed ; ──► cancelled
+ *        (a `run_automation` run's `automation_run.finished`, MV116)
  *
  * ── The claim and its fence ─────────────────────────────────────────────────
  * {@link ActionRunRepository.claimDue} picks with `WITH picked AS MATERIALIZED (SELECT … FOR UPDATE
@@ -31,7 +37,7 @@
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
 import { getPool } from '@magick-agency/db';
-import { ACTION_RUN_LEASE_MS } from './action-run-cancel-sql.js';
+import { ACTION_RUN_LEASE_MS, leaseHeldSql, leaseLapsedSql } from './action-run-cancel-sql.js';
 import type { PoolClient } from 'pg';
 import type {
   AgencyActionRunStatus,
@@ -128,6 +134,8 @@ export interface ClaimedStatusCheck {
   tenant_id: string;
   account_id: string;
   external_id: string;
+  /** A message's (MV73) or a started automation's (MV127): which read the look makes. */
+  action_kind: AgencyAutomationActionKind;
   status: 'sent' | 'delivered';
   sent_at: Date;
   /** The status reads made, this one included: the fence. */
@@ -146,6 +154,30 @@ export interface ActionRunStatusMove {
   /** The answer's request id, when MagickVoice was asked. */
   requestId: string | null;
 }
+
+/**
+ * MV72's rule in SQL, the one definition the status check's write and the event receiver's share:
+ * may a run whose `status` is `sent` or `delivered` take the status `to` (a parameter reference)?
+ * Staying put, or `read`, or `delivered` from `sent`, or `failed` from `sent` only: a message
+ * MagickVoice has said was delivered reached the customer. The caller also holds `status IN ('sent',
+ * 'delivered')`.
+ */
+export const movesForwardSql = (to: string): string =>
+  `(${to} = status OR ${to} = 'read' OR (${to} = 'delivered' AND status = 'sent') OR (${to} = 'failed' AND status = 'sent'))`;
+
+/** What applying one event to a run did (MV112, MV116). */
+export type ActionRunEventResult =
+  /** The run moved. */
+  | 'applied'
+  /** The run is there but the event moves nothing (behind it, the same status, or a run already final). */
+  | 'unchanged'
+  /**
+   * No run of this tenant and account, of this action, with this id and (when it has one) this
+   * MagickVoice id; or a run no send was ever begun for (MV113 amended: no genuine event names it).
+   */
+  | 'unknown_run'
+  /** The run's send is in flight (`sending` inside its lease): the event is early, and asked again later (MV113). */
+  | 'not_ready';
 
 /** {@link ClaimedActionRun}'s columns, from alias `r`. */
 const CLAIMED_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id,
@@ -256,8 +288,8 @@ export const ACTION_RUN_STATUS_CLAIM_SQL = `
          checks = r.checks + 1, updated_at = now()
     FROM picked
    WHERE r.id = picked.id
-  RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.status,
-            r.sent_at, r.checks`;
+  RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.action_kind,
+            r.status, r.sent_at, r.checks`;
 
 /**
  * "A send in the last minute" (MV54), the one definition the claim's room and the pace's read
@@ -269,7 +301,16 @@ const SENT_IN_THE_LAST_MINUTE = sentInTheLastMinute();
 
 /** A run the claim may take: due `pending`, or `sending` whose lease (`$2`, ms) lapsed. */
 const CLAIMABLE = (alias: string) => `((${alias}.status = 'pending' AND ${alias}.next_attempt_at <= now())
-        OR (${alias}.status = 'sending' AND ${alias}.claimed_at < now() - make_interval(secs => $2::double precision / 1000)))`;
+        OR (${alias}.status = 'sending' AND ${leaseLapsedSql(`${alias}.`, '$2')}))`;
+
+/**
+ * MV98's limit in SQL: the campaign (`alias`, with its dot) was stopped `param` hours or more ago,
+ * by its Stop time (`stopping_at`, else `ended_at`); neither on record counts as passed.
+ * `unclearAfterStopPassed` (`action-run-safety.ts`) is the same rule for the send's judge.
+ */
+const stoppedPastSql = (alias: string, param: string): string =>
+  `(COALESCE(${alias}stopping_at, ${alias}ended_at) IS NULL
+                 OR COALESCE(${alias}stopping_at, ${alias}ended_at) <= now() - make_interval(hours => ${param}::int))`;
 
 /**
  * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace (sends per
@@ -394,6 +435,8 @@ export interface ActionRunSendFacts {
   contact_timezone: string | null;
   disposition_code: string | null;
   auto_disposition_code: string | null;
+  /** When Stop was pressed (`stopping_at`, else `ended_at`); null while the campaign was never stopped (MV98). */
+  campaign_stopped_at: Date | null;
   /** The database's `now()` (MV52). */
   db_now: Date;
 }
@@ -415,6 +458,49 @@ export interface ActionRunCampaignFacts {
   campaign_name: string;
   automation_rules: unknown;
 }
+
+/** A started automation's look, as {@link ActionRunRepository.recordAutomationRunCheck} writes it (MV127). */
+export interface AutomationRunCheckWrite {
+  status: 'sent' | 'delivered' | 'failed' | 'cancelled';
+  reason: string | null;
+  detail: string | null;
+  nextCheckAt: Date | null;
+  requestId: string | null;
+}
+
+/**
+ * MV98's sweep ({@link ActionRunRepository.cancelUnclearAfterStop}), exported so its plan on
+ * `idx_agency_action_runs_unclear` (0085) is pinned against this very statement. `$1` the hours,
+ * `$2` a message's line, `$3` the lease in ms, `$4` the batch, `$5` an automation's line.
+ */
+export const ACTION_RUN_UNCLEAR_SWEEP_SQL = `WITH picked AS MATERIALIZED (
+         SELECT r.id
+           FROM agency_action_runs r
+           JOIN agency_campaigns k ON k.id = r.campaign_id
+          WHERE r.send_unclear AND r.status IN ('pending', 'sending') AND r.attempt_id IS NOT NULL
+            AND (r.status = 'pending'
+                 OR ${leaseLapsedSql('r.', '$3')})
+            AND k.status IN ('stopping', 'stopped')
+            AND ${stoppedPastSql('k.', '$1')}
+          ORDER BY r.id
+          LIMIT $4::int
+          FOR UPDATE OF r SKIP LOCKED
+       )
+       UPDATE agency_action_runs t
+          SET status = 'cancelled', reason = 'unclear_send_after_stop',
+              detail = CASE WHEN t.action_kind = 'run_automation' THEN $5 ELSE $2 END,
+              finished_at = now(), updated_at = now()
+         FROM picked
+        WHERE t.id = picked.id AND t.send_unclear
+          AND (t.status = 'pending'
+               OR (t.status = 'sending' AND ${leaseLapsedSql('t.', '$3')}))`;
+
+/**
+ * When a send a verified event proves landed happened (MV113 amended): the event's `occurred_at`
+ * (`$4` of {@link ActionRunRepository.recordLanded}), never later than the database's now; now when
+ * the event gave none.
+ */
+const LANDED_AT = 'LEAST(COALESCE($4::timestamptz, now()), now())';
 
 export class ActionRunRepository {
   /**
@@ -505,14 +591,64 @@ export class ActionRunRepository {
 
   /**
    * Renew the claim's lease right before a send (MV36), and record the key it goes under (MV81):
-   * `key_ref`, and `send_unclear` set until MagickVoice's answer clears it. False when fenced.
+   * `key_ref`, and `send_unclear` set until MagickVoice's answer clears it. `fenced` when the run
+   * was claimed again.
+   *
+   * With `afterStop` (MV98), the last write before the send is also the time limit's last word, by
+   * the database's clock and in the same statement: a call's run whose last send is unclear, on a
+   * campaign stopped `afterStop.hours` or more ago (`stopping_at`, else `ended_at`; neither on
+   * record counts as passed), is `cancelled` (`unclear_send_after_stop`, `afterStop.detail`)
+   * instead of renewed, and the answer says so: the worker sends nothing. So however long a pass
+   * takes after its safety read, no such run is sent past the limit.
    */
-  async renewLease(id: string, tries: number, keyRef: string): Promise<boolean> {
-    const { rowCount } = await getPool().query(
-      `UPDATE agency_action_runs SET claimed_at = now(), key_ref = $3, send_unclear = true, updated_at = now() WHERE ${FENCE}`,
-      [id, tries, keyRef.slice(0, 80)],
+  async renewLease(
+    id: string, tries: number, keyRef: string, afterStop?: { hours: number; detail: string },
+  ): Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'> {
+    const { rows } = await getPool().query<{ past: boolean }>(
+      `WITH target AS (
+         SELECT r.id,
+                ($4::int IS NOT NULL AND r.send_unclear AND r.attempt_id IS NOT NULL
+                 AND k.status IN ('stopping', 'stopped')
+                 AND ${stoppedPastSql('k.', '$4')}) AS past
+           FROM agency_action_runs r
+           JOIN agency_campaigns k ON k.id = r.campaign_id
+          WHERE r.id = $1::uuid AND r.status = 'sending' AND r.tries = $2::smallint
+       )
+       UPDATE agency_action_runs t
+          SET status = CASE WHEN target.past THEN 'cancelled' ELSE t.status END,
+              reason = CASE WHEN target.past THEN 'unclear_send_after_stop' ELSE t.reason END,
+              detail = CASE WHEN target.past THEN $5 ELSE t.detail END,
+              finished_at = CASE WHEN target.past THEN now() ELSE t.finished_at END,
+              claimed_at = CASE WHEN target.past THEN t.claimed_at ELSE now() END,
+              key_ref = CASE WHEN target.past THEN t.key_ref ELSE $3 END,
+              send_unclear = CASE WHEN target.past THEN t.send_unclear ELSE true END,
+              updated_at = now()
+         FROM target
+        WHERE t.id = target.id AND t.status = 'sending' AND t.tries = $2::smallint
+      RETURNING target.past`,
+      [id, tries, keyRef.slice(0, 80), afterStop?.hours ?? null, clip(afterStop?.detail ?? null, 500)],
     );
-    return (rowCount ?? 0) > 0;
+    if (rows.length === 0) return 'fenced';
+    return rows[0]!.past ? 'unclear_send_after_stop' : 'renewed';
+  }
+
+  /**
+   * MV98's sweep: cancel the call runs whose last send is unclear (`send_unclear`) and whose
+   * campaign was stopped `hours` or more ago (`stopping_at`, else `ended_at`; neither on record
+   * counts as passed), while they wait: `pending` (due now or later, waiting out a backoff or a
+   * deferral) or `sending` with a lapsed lease (no send in flight, MV36); never a `sending` run
+   * inside its lease. `cancelled`, `unclear_send_after_stop`, `detail`. At most `limit` a call,
+   * picked `FOR UPDATE SKIP LOCKED` (a run the worker holds is left to its fenced writes).
+   * Reads `idx_agency_action_runs_unclear` (0085), which holds only the runs whose send is unclear
+   * and not finished. A lease is `leaseMs`, the claim's (the worker passes its own, as to
+   * {@link claimDue}). Answers how many were cancelled.
+   */
+  async cancelUnclearAfterStop(
+    hours: number, detail: Record<AgencyAutomationActionKind, string>, leaseMs: number, limit = 500,
+  ): Promise<number> {
+    const { rowCount } = await getPool().query(ACTION_RUN_UNCLEAR_SWEEP_SQL,
+      [hours, clip(detail.whatsapp_template, 500), leaseMs, limit, clip(detail.run_automation, 500)]);
+    return rowCount ?? 0;
   }
 
   /**
@@ -591,16 +727,173 @@ export class ActionRunRepository {
               next_check_at = $8::timestamptz, request_id = COALESCE($9, request_id),
               finished_at = CASE WHEN $3 = 'failed' THEN now() ELSE finished_at END, updated_at = now()
         WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status IN ('sent', 'delivered')
-          AND ($3 = status OR $3 = 'read' OR ($3 = 'delivered' AND status = 'sent') OR ($3 = 'failed' AND status = 'sent'))`,
+          AND ${movesForwardSql('$3')}`,
       [id, checks, move.status, clip(move.reason, 64), clip(move.detail, 500), move.deliveredAt,
         move.readAt, move.nextCheckAt, clip(move.requestId, 128)],
     );
     return (rowCount ?? 0) > 0;
   }
 
-  /** Dropped before a send. False when fenced. */
-  async markCancelled(id: string, tries: number, reason: string, detail: string | null): Promise<boolean> {
-    return this.finish(id, tries, 'cancelled', reason, detail);
+  /**
+   * A started automation's look (MV127), fenced as {@link recordStatusCheck} is on its claim's
+   * `checks` and on the run still followed: still running, `sent` looked at again at `nextCheckAt`
+   * (null: the checks stop, the run left "Started"); finished, its outcome as its
+   * `automation_run.finished` would write it (MV116), from `sent` only. False when fenced or refused.
+   */
+  async recordAutomationRunCheck(id: string, checks: number, look: AutomationRunCheckWrite): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs
+          SET status = $3::varchar, reason = $4, detail = $5,
+              delivered_at = CASE WHEN $3::varchar = 'delivered' THEN now() ELSE delivered_at END,
+              next_check_at = $6::timestamptz, request_id = COALESCE($7, request_id),
+              finished_at = CASE WHEN $3::varchar = 'sent' THEN finished_at ELSE now() END, updated_at = now()
+        WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status = 'sent'
+          AND action_kind = 'run_automation'`,
+      [id, checks, look.status, clip(look.reason, 64), clip(look.detail, 500), look.nextCheckAt, clip(look.requestId, 128)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /** Dropped before a send, or (with `answer`) cancelled on MagickVoice at once (MV116). False when fenced. */
+  async markCancelled(id: string, tries: number, reason: string, detail: string | null, answer?: ActionRunTransportAnswer): Promise<boolean> {
+    return this.finish(id, tries, 'cancelled', reason, detail, answer);
+  }
+
+  /**
+   * The run an event names, locked for the event's transaction (MV112, MV116): by its id (the event's
+   * `idempotency_key` is `run_<id>`), the link's tenant and account, and the action, so a link of
+   * another account can never reach it. A run with MagickVoice's id set must carry the event's.
+   * The lock also keeps the worker's claim (`SKIP LOCKED`) off it while the event is applied.
+   *
+   * `stage` (MV113 amended): `recorded`, the run was recorded sent (`sent_at` set; the event moves it
+   * forward by the usual rule); `in_flight`, a `sending` run inside its lease (its worker's write is
+   * coming: the event is early); `landed`, a send under its key was begun (`key_ref` set) and the run
+   * was never recorded sent: waiting again (`pending`), its worker gone (`sending`, its lease
+   * lapsed), or closed without MagickVoice's answer (MV81's key replaced, the tries used, MV98's limit,
+   * a later check), so the signed event is the proof the send landed and records it; `never_sent`,
+   * no send was ever begun, so no genuine event can name it.
+   */
+  private async lockEventRun(
+    client: Queryable,
+    input: { tenantId: string; accountId: string; runId: string; actionKind: AgencyAutomationActionKind; externalId: string },
+  ): Promise<{ status: AgencyActionRunStatus; stage: 'recorded' | 'in_flight' | 'landed' | 'never_sent' } | null> {
+    const { rows } = await client.query<{ status: AgencyActionRunStatus; external_id: string | null; stage: 'recorded' | 'in_flight' | 'landed' | 'never_sent' }>(
+      `SELECT status, external_id,
+              CASE WHEN sent_at IS NOT NULL THEN 'recorded'
+                   WHEN status = 'sending' AND ${leaseHeldSql('', '$5')} THEN 'in_flight'
+                   WHEN key_ref IS NOT NULL THEN 'landed'
+                   ELSE 'never_sent' END AS stage
+         FROM agency_action_runs
+        WHERE id = $1::uuid AND tenant_id = $2::uuid AND account_id = $3::uuid AND action_kind = $4
+        FOR UPDATE`,
+      [input.runId, input.tenantId, input.accountId, input.actionKind, ACTION_RUN_LEASE_MS],
+    );
+    const row = rows[0];
+    if (!row || (row.external_id !== null && row.external_id !== input.externalId)) return null;
+    return { status: row.status, stage: row.stage };
+  }
+
+  /**
+   * The send a verified event proves landed (MV113 amended), recorded on the receiver's transaction
+   * as the worker's `markSent` would have, at the event's status: MagickVoice's id, `sent_at` and
+   * `finished_at`, `send_unclear` cleared and the transport's answer columns reset, out of the
+   * worker's queue (no longer `pending` or `sending`). `set` carries the status's own columns, its
+   * parameters from `$5`, and may write {@link LANDED_AT}. `sent_at` (and the delivered and read
+   * times `set` writes) is the event's `occurred_at`, never later than now: a late event, or one
+   * read back by the sweep, does not move the send into the pace's minute, the contact cap's
+   * window, the 48-hour ceiling or the run log's order as if it had just happened (MV113 amended).
+   * Guarded on the stage it was locked at (never recorded sent, a send begun, not in flight).
+   */
+  private async recordLanded(
+    client: Queryable, runId: string, externalId: string, occurredAt: string | null | undefined, set: string, values: unknown[],
+  ): Promise<boolean> {
+    const at = occurredAt && !Number.isNaN(Date.parse(occurredAt)) ? new Date(occurredAt) : null;
+    const { rowCount } = await client.query(
+      `UPDATE agency_action_runs
+          SET external_id = $2, send_unclear = false, error_code = NULL, retryable = NULL,
+              sent_at = ${LANDED_AT}, finished_at = now(), checks = 0, updated_at = now(), ${set}
+        WHERE id = $1::uuid AND sent_at IS NULL AND key_ref IS NOT NULL
+          AND NOT (status = 'sending' AND ${leaseHeldSql('', '$3')})`,
+      [runId, externalId.slice(0, 128), ACTION_RUN_LEASE_MS, at, ...values],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * A `message.*` event's move (MV112), on the receiver's transaction: forward only by
+   * {@link movesForwardSql} (the status check's own rule), `read` and `failed` ending the status
+   * check (`next_check_at` NULL), `delivered` leaving it to look for `read`. A failure takes its
+   * reason and line; a run accepted with its answer unread (MV96) takes MagickVoice's id here.
+   */
+  async applyMessageEvent(client: Queryable, input: {
+    tenantId: string; accountId: string; runId: string; messageId: string;
+    status: 'sent' | 'delivered' | 'read' | 'failed'; reason: string | null; detail: string | null;
+    /** The event's `occurred_at`: a landed send's times (MV113 amended). */
+    occurredAt?: string | null;
+  }): Promise<ActionRunEventResult> {
+    const run = await this.lockEventRun(client, { ...input, actionKind: 'whatsapp_template', externalId: input.messageId });
+    if (!run || run.stage === 'never_sent') return 'unknown_run';
+    if (run.stage === 'in_flight') return 'not_ready';
+    if (run.stage === 'landed') {
+      // The message landed at the event's status: `sent` and `delivered` are followed by the status
+      // check from now (`read` and `failed` are final), a failure takes its reason and line.
+      const landed = await this.recordLanded(client, input.runId, input.messageId, input.occurredAt,
+        `status = $5::varchar, reason = CASE WHEN $5::varchar = 'failed' THEN $6 ELSE NULL END,
+              detail = CASE WHEN $5::varchar = 'failed' THEN $7 ELSE NULL END,
+              delivered_at = CASE WHEN $5::varchar IN ('delivered', 'read') THEN ${LANDED_AT} ELSE NULL END,
+              read_at = CASE WHEN $5::varchar = 'read' THEN ${LANDED_AT} ELSE NULL END,
+              next_check_at = CASE WHEN $5::varchar IN ('sent', 'delivered') THEN now() ELSE NULL END`,
+        [input.status, clip(input.reason, 64), clip(input.detail, 500)]);
+      return landed ? 'applied' : 'unchanged';
+    }
+    const { rowCount } = await client.query(
+      `UPDATE agency_action_runs
+          SET status = $2::varchar, external_id = COALESCE(external_id, $3),
+              reason = CASE WHEN $2::varchar = 'failed' THEN $4 ELSE NULL END,
+              detail = CASE WHEN $2::varchar = 'failed' THEN $5 ELSE NULL END,
+              delivered_at = CASE WHEN $2::varchar IN ('delivered', 'read') THEN COALESCE(delivered_at, now()) ELSE delivered_at END,
+              read_at = CASE WHEN $2::varchar = 'read' THEN COALESCE(read_at, now()) ELSE read_at END,
+              next_check_at = CASE WHEN $2::varchar IN ('read', 'failed') THEN NULL ELSE next_check_at END,
+              finished_at = CASE WHEN $2::varchar = 'failed' THEN now() ELSE finished_at END,
+              updated_at = now()
+        WHERE id = $1::uuid AND status IN ('sent', 'delivered') AND $2::varchar <> status AND ${movesForwardSql('$2::varchar')}`,
+      [input.runId, input.status, input.messageId.slice(0, 128), clip(input.reason, 64), clip(input.detail, 500)],
+    );
+    return (rowCount ?? 0) > 0 ? 'applied' : 'unchanged';
+  }
+
+  /**
+   * An `automation_run.finished` event (MV116), on the receiver's transaction: a `run_automation`
+   * run `sent` (started) becomes `delivered` (the console's "Completed") on `succeeded`, `failed`
+   * (`automation_failed`) or `cancelled` (`automation_cancelled`) with its line; from `sent` only,
+   * so a second event never moves it again.
+   */
+  async applyAutomationRunEvent(client: Queryable, input: {
+    tenantId: string; accountId: string; runId: string; automationRunId: string;
+    status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
+    /** The event's `occurred_at`: a landed start's times (MV113 amended). */
+    occurredAt?: string | null;
+  }): Promise<ActionRunEventResult> {
+    const run = await this.lockEventRun(client, { ...input, actionKind: 'run_automation', externalId: input.automationRunId });
+    if (!run || run.stage === 'never_sent') return 'unknown_run';
+    if (run.stage === 'in_flight') return 'not_ready';
+    if (run.stage === 'landed') {
+      // The automation started under the run's key and has finished: its outcome, directly.
+      const landed = await this.recordLanded(client, input.runId, input.automationRunId, input.occurredAt,
+        `status = $5::varchar, reason = $6, detail = $7,
+              delivered_at = CASE WHEN $5::varchar = 'delivered' THEN ${LANDED_AT} ELSE NULL END, read_at = NULL, next_check_at = NULL`,
+        [input.status, clip(input.reason, 64), clip(input.detail, 500)]);
+      return landed ? 'applied' : 'unchanged';
+    }
+    const { rowCount } = await client.query(
+      `UPDATE agency_action_runs
+          SET status = $2::varchar, external_id = COALESCE(external_id, $3), reason = $4, detail = $5,
+              delivered_at = CASE WHEN $2::varchar = 'delivered' THEN now() ELSE delivered_at END,
+              next_check_at = NULL, finished_at = now(), updated_at = now()
+        WHERE id = $1::uuid AND status = 'sent'`,
+      [input.runId, input.status, input.automationRunId.slice(0, 128), clip(input.reason, 64), clip(input.detail, 500)],
+    );
+    return (rowCount ?? 0) > 0 ? 'applied' : 'unchanged';
   }
 
   /**
@@ -668,7 +961,8 @@ export class ActionRunRepository {
               k.status AS campaign_status, k.disposition_catalog, k.calling_window_start::text AS calling_window_start,
               k.calling_window_end::text AS calling_window_end, k.calling_days, k.default_timezone,
               c.id::text AS contact_id, c.phone_e164, c.timezone AS contact_timezone,
-              a.disposition_code, a.auto_disposition_code, now() AS db_now
+              a.disposition_code, a.auto_disposition_code,
+              COALESCE(k.stopping_at, k.ended_at) AS campaign_stopped_at, now() AS db_now
          FROM agency_action_runs r
          JOIN agency_campaigns k ON k.id = r.campaign_id
          LEFT JOIN agency_call_attempts a ON a.id = r.attempt_id

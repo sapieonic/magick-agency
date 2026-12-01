@@ -21,8 +21,9 @@ On GitHub, run the **E2E (golden)** workflow (`.github/workflows/e2e.yml`) from 
 `gh workflow run e2e.yml --ref <branch> -f grep="..."`. The HTML report, the traces and videos of
 failed specs and the server log are uploaded as an artifact; the run's summary has the counts.
 
-A full run takes about 5 minutes on a laptop-class machine (the specs about 4½, of which about
-1½ is `16-whatsapp-after-outcome` waiting for the status check, §2). Ports:
+A full run takes about 4 minutes (timed 2026-11-30 with specs 17 and 18: the specs about 3¼,
+of which about 45 s is `16-whatsapp-after-outcome` waiting for the status check's first look, §2;
+17 and 18 together about 30 s, since their runs move on signed events, not looks). Ports:
 server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
 `E2E_<NAME>_PORT`), on the project's Postgres (5436, database `magick_agency_e2e`) and Redis
 (6383, db 15). The dev stack (3021, 5175, 5176) can stay up beside it.
@@ -46,6 +47,7 @@ server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
    ├─ api.mailjet.com (preload) ──────────► simulator: mailbox
    ├─ POST_CALL_ANALYSIS_BASE_URL, GOOGLE_GEMINI_BASE_URL ► simulator: AI
    ├─ AGENCY_MAGICKVOICE_BASE_URL (fetch transport) ───► simulator: MagickVoice's v1 API (/mv)
+   │         ◄── signed events POSTed to the link's receiver (AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL = :3031)
    └─ recording.e2e.invalid (preload) ────► simulator: recordings
 ```
 
@@ -96,7 +98,9 @@ The control API is `http://127.0.0.1:3041/_sim/*` (`src/sim/index.ts`); specs us
 
 **MagickVoice.** `src/sim/integrations.ts` serves MagickVoice's v1 API under `/mv`: `GET /me`,
 the messaging reads (`GET /connections`, `/connections/:id`, `/templates`, `/templates/:id`,
-`/messages`, `/messages/:id`) and the send (`POST /messages`), in MagickVoice's shapes and order
+`/messages`, `/messages/:id`), the send (`POST /messages`), the automations (`GET /automations`,
+`/automations/:id`), a run's start (`POST /automations/:id/runs`), a run (`GET /automation-runs/:id`)
+and the account's events (`GET /events?after=&limit=`), in MagickVoice's shapes and order
 (`src/sim/integrations-messaging.ts`, which takes the server's fake transport's rules for a
 message's status moves, a send's variables and what is stored under a key, and the contract's
 statuses, failure codes and 422 reasons; what the specs import at run time is in the import-free
@@ -114,6 +118,40 @@ transport (`AGENCY_MAGICKVOICE_TRANSPORT=fetch`,
 `AGENCY_MAGICKVOICE_BASE_URL=http://127.0.0.1:3041/mv`; `http:` is allowed for a loopback base
 URL), never the in-process fake.
 
+**Automations and events** (`src/sim/integrations-events.ts`), as MagickVoice's v1 answers them
+(docs/integrations.md §13). An account's automations are on `external.event`, `active` unless the
+spec says `paused` (there is no other status); `event_names` and `sample_payload` are null when it
+has none. `GET /automations` answers `{data, next_cursor, has_more}`, newest made first (when it
+was made, then its id, descending; `editAutomation` changes one and it keeps its place), 25 a page
+unless asked (scope `automations.read`). `GET /events` takes a blank `limit` as unset (100 a page);
+one not a whole number from 1 to 100 is a `400`. The automations' reads and a start need the
+account's `automations` capability (`403 capability_disabled`, `details.capability`); the events list
+does not. A start (scope `automations.trigger`) checks the body (`event_name` letters, digits and
+`. _ : -`, 1 to 128; at most 50 `variables`, each name `[A-Za-z0-9_]{1,64}` and each value a text of
+at most 2000; `data` an object of at most 16 KiB as JSON; a `400` naming the fields, before the
+claim), then claims the `Idempotency-Key` exactly as a send does (missing `400`, the same request
+replayed with `Idempotent-Replayed: true`, another under it `409`), then an unknown automation `404
+not_found`, the capability `403`, a paused one `422 validation_failed` with `details.reason`
+`automation_paused`, each stored; accepted, `202` a `queued` run, or, when the automation lists
+event names and not this one, a run already `cancelled` with `error.code` `event_not_accepted` and
+its `automation_run.finished` recorded. A run moves only when a spec finishes it. Every message move
+and run finish records MagickVoice's event in its envelope (`{id, type, version: 1, occurred_at,
+account_id, idempotency_key, data}`: for a message `data` is the whole message as `GET
+/messages/:id` answers it plus `message_id`, the key the one it was sent with; for a run `{id,
+automation_id, status, error, finished_at, event_name}`, `error` null when it succeeded and
+otherwise one of MagickVoice's six codes: unless the spec says, `cancelled` for a cancelled run and
+`engine_error` for a failed one). `GET /events` (scope
+`events.read`) lists the account's events oldest first, 100 a page unless asked; `next_cursor` is
+the last event's id, kept on an empty last page; a cursor is a position, so one whose event is no
+longer kept still serves the events after it, and only a malformed one is `400 invalid_request`.
+**Signed delivery:** once a spec gives an account a webhook (the
+link's receiver URL, which the server shows because the stack sets
+`AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL` to its own origin, and the signing secret the spec saved on
+Agency), each event is POSTed there as it is recorded, signed as MagickVoice signs it:
+`X-Magick-Timestamp` (unix seconds), `X-Magick-Signature: t=<ts>,v1=<hex HMAC-SHA256 of
+"<ts>.<rawBody>">`, `X-Magick-Delivery-Id`. The signer is written apart from the server's verifier;
+the unit tests check it against `verifyWebhook` and its pinned vector.
+
 Each key a spec registers is its own MagickVoice account, so specs never see each other's
 connections, templates or messages. Through `sim-client.ts`:
 
@@ -123,11 +161,29 @@ connections, templates or messages. Through `sim-client.ts`:
 | `sim.addIntegrationConnection(key, connection)`, `sim.addIntegrationTemplate(key, template)`, `sim.setIntegrationCredits(key, n)`, `sim.failNextIntegrationSend(key, failure)` | `POST /_sim/integrations/connections`, `…/templates`, `…/credits`, `…/send-failures` | script that account after it is registered; a send failure answers the account's next send once instead of its own answer: `rate_limited` (429, not stored), `service_unavailable` (503) or `internal_error` (500), neither stored, or `rejected_by_provider` (a 422 stored under the key) |
 | `sim.integrationRequests()` | `GET /_sim/integrations/requests` | every request that reached the API: method, path, status, the key by its prefix only |
 | `sim.integrationSends(keyPrefix?)` | `GET /_sim/integrations/sends?keyPrefix=` | every `POST /messages` past the key: the body as sent (`to`, the template, its variables), the `Idempotency-Key`, the status, the code and 422 reason of a refusal, the message id, whether it was a replay; never the key |
-| `sim.integrationMessage(id)`, `sim.setIntegrationMessageStatus(id, status, failure?)` | `GET /_sim/integrations/messages/:id`, `POST …/:id/status` | read a message; move it on as WhatsApp's callbacks would (`sent`, `delivered`, `read`, or `failed` with a failure code from `queued` or `sent`), forward only |
+| `sim.integrationMessage(id)`, `sim.setIntegrationMessageStatus(id, status, failure?)` | `GET /_sim/integrations/messages/:id`, `POST …/:id/status` | read a message; move it on as WhatsApp's callbacks would (`sent`, `delivered`, `read`, or `failed` with a failure code from `queued` or `sent`), forward only; its event is recorded, not delivered |
+| `sim.moveIntegrationMessage(id, status, { failure?, deliver? })` | `POST /_sim/integrations/messages/:id/status` | the same move; its `message.<status>` event delivered to the account's webhook, if it has one, before the call resolves (`deliver: false` records it only): `{ message, event, delivery }` |
+| `sim.addIntegrationAutomation(key, automation)` (or `automations` at registration) | `POST /_sim/integrations/automations` | an automation in that account (`{ id, name, status?, event_names?, sample_payload? }`) |
+| `sim.setIntegrationWebhook(key, { url, secret } \| null)` | `POST /_sim/integrations/webhook` | where that account's events are POSTed and the secret they are signed with (a loopback URL); null: recorded only |
+| `sim.integrationRunStarts(keyPrefix?)`, `sim.integrationRun(id)` | `GET /_sim/integrations/runs?keyPrefix=`, `GET …/automation-runs/:id` | every start past the key (the automation, the body as sent, the `Idempotency-Key`, the status and code, the run id, whether a replay); one run |
+| `sim.finishIntegrationRun(id, status, { error?, deliver? })` | `POST /_sim/integrations/automation-runs/:id/finish` | end a `queued` run `succeeded`, `failed` or `cancelled` (with `error`, a code of MagickVoice's six; by default `cancelled` for a cancelled run and `engine_error` for a failed one, with MagickVoice's line); its `automation_run.finished` delivered as a message's event is |
+| `sim.integrationEvents()`, `sim.deliverIntegrationEvent(eventId, tamper?)` | `GET /_sim/integrations/events`, `POST …/events/:id/deliver` | the events recorded; POST one to its account's webhook now, signed, or spoiled: `body` (a field added after signing) or `wrong_secret` |
+| `sim.integrationDeliveries()`, `sim.replayIntegrationDelivery(seq)` | `GET /_sim/integrations/deliveries`, `POST …/deliveries/:seq/replay` | every POST to a webhook (`seq`, the delivery id, the event, `kind`: `signed`, `replay`, `body`, `wrong_secret`, the server's status and answer); POST one again, its bytes and headers verbatim |
 
-The automation worker's pass (5 s) and the status check's schedule have no settings: the first
-status check is about a minute after the send and a check pass runs every 30 s (MV73, MV74), so a
-spec waits up to about 90 s on the run log for a move it made in the simulator.
+The automation worker's pass (5 s) and the status check's pass (15 s) have no settings. The status
+check's first look after a send is a setting (`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99):
+the stack sets 30 s (`src/env.ts`; 60 s by default), so a spec waits up to about 45 s on the run log
+for a move it made in the simulator. Not lower: `16-whatsapp-after-outcome` moves the message only
+once it sees Sent in the run log, and a first look made before that move would leave the change to
+the second look, five minutes after the send (MV73: every look is timed from the send). `18-signed-events` moves its message by a signed event a
+few seconds after the send, well inside those 30 s, and checks no `GET /messages/:id` was made by then.
+A started automation's first look is 15 minutes after its start (MV127), so in a run only its
+`automation_run.finished` moves it. The events sweep is off
+(`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS=0`, MV129): it is not started, so it never reads
+`GET /events` during a run (`15-integrations` pins the requests a key made, and 17 and 18 show the
+receiver alone moved a run); with no sweep the account's events never flow, so the status check keeps
+its full schedule and its first look above (MV125, MV126). The simulator serves `GET /events`, but no
+spec drives the sweep yet.
 
 ## 3. Seeding
 
@@ -172,6 +228,8 @@ db 15 while another client is on it; the integration runs stop at db 14 (`toolin
 | `14-two-agents` | two agents get different customers at the same time, each with their own audio |
 | `15-integrations` | an account admin pastes a MagickVoice key in Settings › Integrations and sees Connected with the MagickVoice account, the key's scopes and three features in plain words, checked by the real fetch transport; a revoked key is refused with the server's words and nothing is connected |
 | `16-whatsapp-after-outcome` | an account linked to MagickVoice; an account admin adds the campaign's rule in Settings › Purpose & buttons › "Then send WhatsApp" (the number and the template picked from what the server read from MagickVoice, the browser never calling it; a roster column, the agent's name, the outcome, a fixed text and the call's end mapped; saved, and the stored rule checked): the agent saves Interested in the station; MagickVoice receives one send through the real fetch transport with the rendered values (a roster column, the agent's name, the outcome's label, a fixed text, the call's end as "29 Nov, 3:00 PM") and `run_<id>` as its `Idempotency-Key`; the campaign's Automations tab shows it Sent, then Delivered after the simulated delivery and the status check. A suppress outcome (Do not call) and a number put on the Do Not Call list during the call are Skipped with their reason, and closed calling hours leave it Waiting until the next opening, its line saying when it is tried ("It will be tried again at 20 Nov, 3:00 PM."); those three seed their rule through the campaign's settings API, and none of them sends anything |
+| `17-automations` | an account admin saves the signing secret on Settings › Integrations and gives the simulator the receiver URL the page shows; a supervisor adds "Then run automation" on Interested (Purpose & buttons), picking from the automations the server read (a paused one listed, not offered), the sample payload's names offered as rows, mapped to the agent's name, the outcome and a fixed text; the agent saves Interested: MagickVoice receives one start under `run_<id>` with those values and the event's `data`; the Automations tab says Started, then Completed once the simulator posts the signed `automation_run.finished`, with no look at the run made. A "When this campaign is paused" automation (Agents & timing › Advanced) with the pause's reason and the campaign's name: a supervisor's pause starts it with `pause_reason` `supervisor` in its values and `data`; the Rule column says "When the campaign is paused: paused by a supervisor"; a failed finish reads Failed, MagickVoice's own words never shown |
+| `18-signed-events` | (rules seeded through the settings API) a signed `message.delivered` moves a WhatsApp run to Delivered as the receiver answers, with no `GET /messages/:id` made; an `automation_run.finished` with its body changed after signing and one signed with another secret are each refused 401 with the same body, moving nothing; the genuine one then makes it Completed, and that delivery replayed byte for byte is answered 200 and changes nothing |
 
 **Not covered yet** (the simulator has the pieces for some): inbound calls and Plivo (the preload
 already sends `api.plivo.com` to the simulator; it needs the server's Plivo mock mounted on it and
@@ -201,5 +259,5 @@ same pull request; the suite is the agreed description of how the product behave
 Regular CI never runs the browser suite. Because `apps/e2e` imports the server's carrier mock, a
 change to the server (or a package it depends on) lints the e2e package and runs its unit tests
 (`apps/e2e/test/`: the fake Firebase against `firebase-admin`'s emulator mode, the fake S3 through
-the AWS SDK, the simulated MagickVoice API through the server's fetch transport, the personas, the preload's redirects and refusal, the target guards), which takes
+the AWS SDK, the simulated MagickVoice API through the server's fetch transport (its automations, runs and events too) and its signer through the server's `verifyWebhook`, the personas, the preload's redirects and refusal, the target guards), which takes
 seconds and keeps the suite compiling (`tooling/ci-scope.test.mjs` pins this).

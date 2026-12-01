@@ -32,12 +32,16 @@ import { automationsEnabled } from './gate.js';
 
 const log = createChildLogger({ component: 'agency-automation-hook' });
 
-/** The flag for the call's account, failing open (module note). Never throws. */
-export async function readAutomationGate(tenantId: string, accountId: string): Promise<boolean> {
+/**
+ * The flag for the account, failing open (module note). Never throws. `at` names where it was read
+ * for the log: an outcome save (the default) or a campaign transition (`transition-hook.ts`).
+ */
+export async function readAutomationGate(tenantId: string, accountId: string, at: 'outcome_save' | 'campaign_transition' = 'outcome_save'): Promise<boolean> {
   try {
     return await automationsEnabled(tenantId, accountId);
   } catch (err) {
-    log.warn({ err, tenantId, accountId }, 'Could not read agency_automations_enabled at an outcome save; enqueuing anyway (the worker checks it again before any send)');
+    const where = at === 'campaign_transition' ? 'at a campaign transition' : 'at an outcome save';
+    log.warn({ err, tenantId, accountId, at }, `Could not read agency_automations_enabled ${where}; enqueuing anyway (the worker checks it again before any send)`);
     return true;
   }
 }

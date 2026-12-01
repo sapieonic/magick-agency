@@ -75,4 +75,25 @@ describe('agency.magickvoice config', () => {
     expect(block({ NODE_ENV: 'production' }).data?.agency.magickvoice).toMatchObject({ transport: 'fetch', production: true });
     expect(magickvoice({ NODE_ENV: 'test', AGENCY_MAGICKVOICE_TRANSPORT: 'fake' }).transport).toBe('fake');
   });
+
+  it('the receiver base (MV106): unset by default, scheme and host only, a trailing slash dropped, http: for localhost only', () => {
+    expect(magickvoice().webhookBaseUrl).toBeUndefined();
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: '' }).webhookBaseUrl).toBeUndefined();
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: 'https://agency.example.com/' }).webhookBaseUrl).toBe('https://agency.example.com');
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: 'http://localhost:3021' }).webhookBaseUrl).toBe('http://localhost:3021');
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: 'http://127.0.0.1:3021' }).webhookBaseUrl).toBe('http://127.0.0.1:3021');
+    expect(magickvoice({ AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: 'https://agency-1.example.com:443' }).webhookBaseUrl).toBe('https://agency-1.example.com:443');
+    for (const bad of [
+      // MV153: MagickVoice delivers to https on 443 only, so another https port is refused at boot.
+      'https://agency-1.example.com:8443', 'https://agency.example.com:80', 'https://agency.example.com:4430', 'https://localhost:3021',
+      'http://agency.example.com', 'https://agency.example.com/api', 'agency.example.com', 'https://a.example.com?x=1', 'ftp://a.example.com',
+      // Not a hostname: user info, a percent-escape, a backslash, an underscore, a port that is not one.
+      'https://a@evil.example.com', 'https://agency.example.com@evil.example.com', 'https://agency%2eexample.com',
+      'https://agency.example.com\\@evil.example.com', 'https://agency_x.example.com', 'https://agency.example.com:',
+      'https://agency.example.com:123456', 'https://-agency.example.com', 'http://localhost.evil.example.com',
+    ]) {
+      const result = parseConfig({ ...base, AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL: bad });
+      expect(result.ok, bad).toBe(false);
+    }
+  });
 });

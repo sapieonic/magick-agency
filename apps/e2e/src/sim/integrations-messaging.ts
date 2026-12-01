@@ -101,6 +101,8 @@ export const SIM_VALIDATION_MESSAGES: Readonly<Record<SimValidationReason, strin
   text_not_supported: 'This connection sends approved templates only, not free text.',
   connection_inactive: 'This connection cannot send right now.',
   rejected_by_provider: 'The message was refused by the messaging service.',
+  // A start of a paused automation (docs/integrations.md MV148), not a send's.
+  automation_paused: 'This automation is paused. Switch it on before starting a run.',
 };
 
 /** MagickVoice's own words for a delivery failure, by code. */
@@ -397,6 +399,11 @@ export class SimMessaging {
     );
   }
 
+  /**
+   * `GET /messages/{id}` as the API answers it (the port's `getMessage`). Named `retrieveMessage` on
+   * purpose: the simulator's own `getMessage` above is the specs' raw read of its store, a different
+   * thing, and the simulator's names are not the port's.
+   */
   retrieveMessage(id: string): SimOutcome<SimMessage> {
     const m = this.messages.find((x) => x.id === id);
     return m ? { ok: true, value: structuredClone(m) } : refusal(404, 'not_found', 'No such message.');
