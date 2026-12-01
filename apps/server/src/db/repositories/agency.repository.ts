@@ -412,6 +412,7 @@ export {
 } from './agency/integration-link.repository.js';
 export type {
   AgencyIntegrationLinkRecord,
+  EventSweepFinish,
   EventSweepLink,
   IntegrationLinkCheck,
   IntegrationLinkIdentityColumns,

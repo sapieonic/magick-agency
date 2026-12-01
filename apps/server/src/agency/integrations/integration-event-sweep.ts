@@ -26,8 +26,11 @@
  *     flight (`not_ready`) applies the rest and keeps the cursor before the page: the next pass reads
  *     it again, the events already applied are duplicates, and that one is applied once its run is
  *     recorded or its lease lapses. An apply that throws stops the link with the cursor before the page,
- *     counted on the link; after {@link EVENT_SWEEP_MAX_APPLY_FAILURES} such passes in a row at one
- *     cursor the next pass goes past the event (`unapplied`, logged by its id). An entry this build
+ *     counted on the link as that event's (`events_apply_failed_event_id`; another event's throw
+ *     starts the count again at 1 for it); after {@link EVENT_SWEEP_MAX_APPLY_FAILURES} such passes
+ *     in a row the next pass goes past THAT event only (`unapplied`, logged by its id, kept in
+ *     `events_apply_passed_event_ids` so a pass that reads the page again goes past it uncounted),
+ *     and any other event that throws still stops the pass and is counted (MV157). An entry this build
  *     cannot read is judged `unreadable` and gone past (MV121 amended). A page that says there is more
  *     but gives no new cursor is an error (`no_cursor`); a pass that stops at its page bound is
  *     `behind`, not caught up (MV124, MV125 amended).
@@ -52,7 +55,7 @@ import {
   type IntegrationEventSweepResult,
   type IntegrationEventTypeLabel,
 } from '@magick-agency/observability/metrics/agency';
-import { agencyIntegrationLinkRepository, type EventSweepLink } from '../../db/repositories/agency.repository.js';
+import { agencyIntegrationLinkRepository, type EventSweepFinish, type EventSweepLink } from '../../db/repositories/agency.repository.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { PeriodicPass, withinOrThrow } from './pass-kit.js';
 import { applyLinkEvent, defaultLinkEventDeps, eventTypeLabel, type LinkEventDeps, type LinkEventOutcome } from './integration-event-receiver.js';
@@ -75,7 +78,7 @@ export const EVENT_SWEEP_CONCURRENCY = 8;
 export const EVENT_SWEEP_READ_TIMEOUT_MS = 15_000;
 /** How long `stop()` waits for the pass in flight. */
 export const EVENT_SWEEP_STOP_WAIT_MS = 10_000;
-/** Passes in a row an event's apply may throw at one cursor before the sweep goes past it (MV121 amended). */
+/** Passes in a row one event's apply may throw before the sweep goes past that event (MV121 amended, MV157). */
 export const EVENT_SWEEP_MAX_APPLY_FAILURES = 5;
 /** The longest `Retry-After` the sweep keeps a link for (MV124 amended). */
 export const EVENT_SWEEP_MAX_RETRY_AFTER_S = 3600;
@@ -92,7 +95,7 @@ export function eventsFreshSeconds(intervalS: number): number {
 export interface IntegrationEventSweepRepo {
   claimEventSweeps(limit: number, leaseMs: number): Promise<EventSweepLink[]>;
   moveEventsCursor(linkId: string, claimedAt: Date, from: string | null, to: string | null): Promise<boolean>;
-  finishEventSweep(linkId: string, claimedAt: Date, error: string | null, opts?: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null }): Promise<boolean>;
+  finishEventSweep(linkId: string, claimedAt: Date, error: string | null, opts?: EventSweepFinish): Promise<boolean>;
 }
 
 export interface IntegrationEventSweepDeps extends Pick<ActionRunWorkerDeps, 'transport' | 'resolveApiKey' | 'isEnabled'> {
@@ -199,12 +202,17 @@ export class IntegrationEventSweep {
   }
 
   private async sweepLink(link: EventSweepLink, summary: EventSweepPassSummary): Promise<IntegrationEventSweepResult> {
-    const finish = (error: string | null, opts: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null } = {}) =>
-      this.repo.finishEventSweep(link.id, link.events_claimed_at, error, opts);
+    let cursor = link.events_cursor;
+    // The events at the link's cursor gone past (MV157): those gone past before, and any this pass.
+    // Written with the pass's end only while the cursor is still the one they are at.
+    const passed = new Set(link.events_apply_passed_event_ids);
+    let passedMore = false;
+    const finish = (error: string | null, opts: EventSweepFinish = {}) =>
+      this.repo.finishEventSweep(link.id, link.events_claimed_at, error, {
+        ...opts, ...(passedMore && cursor === link.events_cursor ? { passedEventIds: [...passed] } : {}),
+      });
     // Whether an apply threw this pass (one gone past included). A pass that applied and ended with
-    // nothing thrown starts the failures in a row again (`appliedClean`, MV121 amended): they are
-    // one event's failures, not passes at one cursor, so an event that stalls after another's
-    // failures is never gone past for them.
+    // nothing thrown starts the failures in a row again (`appliedClean`, MV121 amended).
     let threw = false;
     const clean = () => ({ appliedClean: !threw });
     if (!(await this.deps.isEnabled(link.tenant_id, link.account_id))) {
@@ -223,7 +231,6 @@ export class IntegrationEventSweep {
       return 'held';
     }
 
-    let cursor = link.events_cursor;
     for (let page = 0; page < this.maxPages; page += 1) {
       let answer: IntegrationEventsPage;
       try {
@@ -244,9 +251,13 @@ export class IntegrationEventSweep {
         log.warn({ linkId: link.id, eventId: entry.id }, 'Events sweep read an entry it cannot read as an event; gone past');
       }
 
-      // MV121 amended: an apply that threw at this cursor on `maxApplyFailures` passes in a row is gone
-      // past on this, the first, page; the cursor moving starts the count again.
-      const goPastFailures = page === 0 && cursor === link.events_cursor && link.events_apply_failures >= this.maxApplyFailures;
+      // MV121 amended, MV157: only the event whose apply threw on `maxApplyFailures` passes in a row
+      // is gone past (and one gone past before at this cursor, never counted again); any other throw
+      // stops the pass with the cursor before the page, counted as that event's. The page is the
+      // cursor's own (the first, the cursor unmoved): a move starts the count again.
+      const atStoredCursor = page === 0 && cursor === link.events_cursor;
+      const goesPast = (eventId: string) => atStoredCursor && (passed.has(eventId)
+        || (eventId === link.events_apply_failed_event_id && link.events_apply_failures >= this.maxApplyFailures));
       let stalled = false;
       for (const event of answer.data) {
         summary.events += 1;
@@ -254,17 +265,21 @@ export class IntegrationEventSweep {
         try {
           outcome = await applyLinkEvent(link, event, this.events);
         } catch (err) {
-          if (!goPastFailures) {
+          if (!goesPast(event.id)) {
             emit(() => trackIntegrationEventPolled(eventTypeLabel(event), 'error'));
             log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id, eventId: event.id },
               'Events sweep could not apply an event; its cursor is kept and the next pass tries again');
-            await finish('apply_failed', { applyFailed: true });
+            await finish('apply_failed', { failedEventId: event.id });
             return 'error';
           }
           outcome = 'unapplied';
           threw = true;
-          log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id, eventId: event.id, passes: link.events_apply_failures },
-            'Events sweep could not apply an event pass after pass; gone past, its run left to the status check');
+          if (!passed.has(event.id)) {
+            passed.add(event.id);
+            passedMore = true;
+            log.warn({ err: err instanceof Error ? { name: err.name } : null, linkId: link.id, eventId: event.id, passes: link.events_apply_failures },
+              'Events sweep could not apply an event pass after pass; gone past, its run left to the status check');
+          }
         }
         const label = outcome as IntegrationEventPolledResultLabel;
         emit(() => trackIntegrationEventPolled(eventTypeLabel(event), label));

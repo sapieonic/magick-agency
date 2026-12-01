@@ -177,7 +177,7 @@ injections, in the primary only, and stopped with them. It adds the agency block
 `agency.automations` keys `eventsSweepSeconds`, `eventsPageSize` and `eventsMaxPages`
 (`AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS`, `AGENCY_AUTOMATION_EVENTS_PAGE_SIZE`,
 `AGENCY_AUTOMATION_EVENTS_MAX_PAGES`, MV128; `eventsSweepSeconds` 0 is off, the sweep not started) under the block's one top-level key, an optional
-`eventsFlowing` injection of the worker and the status check (MV125), and `0088`; no route, plugin
+`eventsFlowing` injection of the worker and the status check (MV125), and `0088` (with `0089`, MV157); no route, plugin
 or seam.
 
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`

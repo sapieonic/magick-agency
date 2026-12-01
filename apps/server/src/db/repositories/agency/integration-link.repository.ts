@@ -77,8 +77,11 @@ export interface AgencyIntegrationLinkRecord {
   /** When a sweep pass last finished with MagickVoice answering, and why the last one did not (MV125). */
   events_polled_at?: Date | null;
   events_poll_error?: string | null;
-  /** Passes in a row whose apply threw at this cursor (MV121 amended), and MagickVoice's Retry-After on the read (MV124 amended). */
+  /** Passes in a row whose apply of one event threw (MV121 amended, MV157), and MagickVoice's Retry-After on the read (MV124 amended). */
   events_apply_failures?: number;
+  /** The event those passes are of, and the events at this cursor gone past (0089, MV157). */
+  events_apply_failed_event_id?: string | null;
+  events_apply_passed_event_ids?: string[];
   events_retry_at?: Date | null;
 }
 
@@ -93,8 +96,22 @@ export interface EventSweepLink {
   events_claimed_at: Date;
   /** Why the pass before did not catch up (`cursor_refused` asks a second refusal before a drop, MV122). */
   events_poll_error: string | null;
-  /** Passes in a row whose apply threw at this cursor (MV121 amended). */
+  /** Passes in a row whose apply of {@link events_apply_failed_event_id} threw (MV121 amended, MV157). */
   events_apply_failures: number;
+  /** The event the failures in a row are of; null: none (MV157). */
+  events_apply_failed_event_id: string | null;
+  /** The events at this cursor the sweep has gone past, judged so again without a count (MV157). */
+  events_apply_passed_event_ids: string[];
+}
+
+/** How a sweep pass over a link ended, beside its error ({@link AgencyIntegrationLinkRepository.finishEventSweep}). */
+export interface EventSweepFinish {
+  /** The event whose apply threw and stopped the pass (MV157). */
+  failedEventId?: string;
+  /** The events at the cursor gone past so far (MV157); absent, left as stored. */
+  passedEventIds?: string[];
+  appliedClean?: boolean;
+  retryAfterSeconds?: number | null;
 }
 
 /** What MagickVoice said about a key, as stored. */
@@ -383,7 +400,8 @@ export class AgencyIntegrationLinkRepository {
          FROM picked
         WHERE l.id = picked.id
        RETURNING l.id::text AS id, l.tenant_id::text AS tenant_id, l.account_id::text AS account_id,
-                 l.external_account_id, l.events_cursor, l.events_claimed_at, l.events_poll_error, l.events_apply_failures`,
+                 l.external_account_id, l.events_cursor, l.events_claimed_at, l.events_poll_error, l.events_apply_failures,
+                 l.events_apply_failed_event_id, l.events_apply_passed_event_ids`,
       [limit, leaseMs],
     );
     return rows;
@@ -393,11 +411,13 @@ export class AgencyIntegrationLinkRepository {
    * Moves the link's cursor from `from` to `to` (MV121), only under the pass's claim (`claimedAt`)
    * and only from the cursor the pass read: a pass whose claim another took, or whose cursor another
    * pass moved, writes nothing (false). `to` null: back to none (a cursor MagickVoice no longer had, MV122).
-   * A move starts the apply failures again (MV121 amended): they count at one cursor.
+   * A move starts the apply failures again, and forgets the events gone past (MV121 amended, MV157):
+   * they are of the page behind it.
    */
   async moveEventsCursor(linkId: string, claimedAt: Date, from: string | null, to: string | null, client?: Db): Promise<boolean> {
     const { rowCount } = await this.db(client).query(
-      `UPDATE agency_integration_links SET events_cursor = $4, events_apply_failures = 0
+      `UPDATE agency_integration_links SET events_cursor = $4, events_apply_failures = 0,
+              events_apply_failed_event_id = NULL, events_apply_passed_event_ids = '{}'
         WHERE id = $1::uuid AND status = 'connected' AND events_claimed_at = $2::timestamptz
           AND events_cursor IS NOT DISTINCT FROM $3::text`,
       [linkId, claimedAt, from, to],
@@ -408,26 +428,32 @@ export class AgencyIntegrationLinkRepository {
   /**
    * The end of a pass over the link (MV125): `error` null, it caught up with MagickVoice
    * (`events_polled_at` now, the error cleared); else why not (`behind` included), the last time
-   * kept. `applyFailed`: an apply threw at the cursor, one more in a row (MV121 amended).
-   * `appliedClean`: the pass applied at the cursor and nothing threw (a stall included), so the
-   * passes in a row start again at 0: they count failures of one event, not passes at one cursor.
+   * kept. `failedEventId`: that event's apply threw and stopped the pass: one more in a row when the
+   * failures counted are that event's, else 1 for it (MV121 amended, MV157). `passedEventIds`: the
+   * events at the cursor gone past so far, written as given (MV157). `appliedClean`: the pass
+   * applied at the cursor and nothing threw (a stall included), so the count starts again at 0.
    * `retryAfterSeconds`: MagickVoice's wait on a 429, the link not taken before it (MV124 amended).
    * Under the pass's claim only.
    */
   async finishEventSweep(
     linkId: string, claimedAt: Date, error: string | null,
-    opts: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null } = {}, client?: Db,
+    opts: EventSweepFinish = {}, client?: Db,
   ): Promise<boolean> {
     const { rowCount } = await this.db(client).query(
       `UPDATE agency_integration_links
           SET events_polled_at = CASE WHEN $3::varchar IS NULL THEN now() ELSE events_polled_at END,
               events_poll_error = $3::varchar,
-              events_apply_failures = CASE WHEN $4::boolean THEN LEAST(events_apply_failures + 1, 32000)
-                                           WHEN $6::boolean THEN 0 ELSE events_apply_failures END,
+              events_apply_failures = CASE
+                WHEN $4::text IS NOT NULL THEN
+                  CASE WHEN events_apply_failed_event_id = $4::text THEN LEAST(events_apply_failures + 1, 32000) ELSE 1 END
+                WHEN $6::boolean THEN 0 ELSE events_apply_failures END,
+              events_apply_failed_event_id = CASE WHEN $4::text IS NOT NULL THEN $4::text
+                WHEN $6::boolean THEN NULL ELSE events_apply_failed_event_id END,
+              events_apply_passed_event_ids = COALESCE($7::text[], events_apply_passed_event_ids),
               events_retry_at = CASE WHEN $5::double precision IS NULL THEN NULL ELSE now() + make_interval(secs => $5::double precision) END
         WHERE id = $1::uuid AND events_claimed_at = $2::timestamptz`,
-      [linkId, claimedAt, error === null ? null : error.slice(0, 64), opts.applyFailed === true, opts.retryAfterSeconds ?? null,
-        opts.appliedClean === true && opts.applyFailed !== true],
+      [linkId, claimedAt, error === null ? null : error.slice(0, 64), opts.failedEventId ?? null, opts.retryAfterSeconds ?? null,
+        opts.appliedClean === true && opts.failedEventId === undefined, opts.passedEventIds ?? null],
     );
     return (rowCount ?? 0) > 0;
   }

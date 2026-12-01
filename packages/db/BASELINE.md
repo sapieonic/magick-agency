@@ -2241,6 +2241,19 @@ more, `ck_agency_integration_links_events_apply_failures`; at five the event is 
 The CHECKs are validated in place. **Down** drops the columns. **Tests**:
 `test/integration/db/integration-events-cursor-migration.test.ts` and the down → up inventory suite.
 
+### 0089 — `migrations/0089_integration_link_events_failed_event.sql`
+
+Which event the events sweep's apply failures belong to (docs/integrations.md MV121 amended, MV157),
+on `agency_integration_links`: `events_apply_failed_event_id` (the MagickVoice event whose apply threw
+on the passes `events_apply_failures` counts; 1–128 characters or NULL,
+`ck_agency_integration_links_events_apply_failed`) and `events_apply_passed_event_ids` (the events at
+the cursor the sweep went past, so a pass that reads the page again goes past them uncounted; at most
+100, `ck_agency_integration_links_events_apply_passed`). Before it, a fifth failed pass went past every
+event on the page whose apply threw; now only the one that built up the count. 0088 is not edited.
+The CHECKs are validated in place. **Down** drops the columns and puts back 0088's comment on
+`events_apply_failures`. **Tests**: `test/integration/db/integration-events-failed-event-migration.test.ts`
+and the down → up inventory suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

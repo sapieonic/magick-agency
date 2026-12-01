@@ -34,11 +34,14 @@ function link(o: Record<string, unknown> = {}) {
   });
 }
 
+/** 0089 adds two `events_apply_` columns of its own (`integration-events-failed-event-migration.test.ts`). */
+const LATER = new Set(['events_apply_failed_event_id', 'events_apply_passed_event_ids']);
+
 async function columns(prefix: string) {
   const { rows } = await pool().query<{ column_name: string; data_type: string; is_nullable: string; column_default: string | null }>(
     `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'agency_integration_links' ORDER BY ordinal_position`);
-  return rows.filter((r) => r.column_name.startsWith(prefix))
+  return rows.filter((r) => r.column_name.startsWith(prefix) && !LATER.has(r.column_name))
     .map((r) => `${r.column_name} ${r.data_type}${r.is_nullable === 'NO' ? ' not null' : ''}${r.column_default ? ` default ${r.column_default}` : ''}`);
 }
 

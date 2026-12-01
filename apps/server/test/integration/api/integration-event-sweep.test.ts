@@ -389,19 +389,25 @@ describe('isolation and holds (MV120)', () => {
     expect(await agencyIntegrationLinkRepository.eventsFlowing(FLOOR_LINK(), 180)).toBe(true);
   });
 
-  it('an apply that threw is counted on the link under the pass\'s claim; the cursor moving starts the count again (MV121 amended)', async () => {
+  it('an apply that threw is counted on the link as its event\'s, under the pass\'s claim; the cursor moving starts the count again (MV121 amended, MV157)', async () => {
     const linkId = await connect(floor, KEY_A);
     const [claim] = await agencyIntegrationLinkRepository.claimEventSweeps(10, 60_000);
-    expect(claim).toMatchObject({ events_apply_failures: 0, events_poll_error: null });
-    await agencyIntegrationLinkRepository.finishEventSweep(linkId, claim!.events_claimed_at, 'apply_failed', { applyFailed: true });
+    expect(claim).toMatchObject({ events_apply_failures: 0, events_poll_error: null, events_apply_failed_event_id: null, events_apply_passed_event_ids: [] });
+    await agencyIntegrationLinkRepository.finishEventSweep(linkId, claim!.events_claimed_at, 'apply_failed', { failedEventId: 'evt_3' });
     await due();
     const [again] = await agencyIntegrationLinkRepository.claimEventSweeps(10, 60_000);
-    expect(again).toMatchObject({ events_apply_failures: 1, events_poll_error: 'apply_failed' });
+    expect(again).toMatchObject({ events_apply_failures: 1, events_poll_error: 'apply_failed', events_apply_failed_event_id: 'evt_3' });
     // Another pass's claim cannot count.
-    expect(await agencyIntegrationLinkRepository.finishEventSweep(linkId, claim!.events_claimed_at, 'apply_failed', { applyFailed: true })).toBe(false);
+    expect(await agencyIntegrationLinkRepository.finishEventSweep(linkId, claim!.events_claimed_at, 'apply_failed', { failedEventId: 'evt_3' })).toBe(false);
+    // The same event again: one more; another event: 1, for it; the events gone past written as given.
+    expect(await agencyIntegrationLinkRepository.finishEventSweep(linkId, again!.events_claimed_at, 'apply_failed', { failedEventId: 'evt_3' })).toBe(true);
+    const state = async () => (await q(
+      'SELECT events_apply_failures, events_apply_failed_event_id, events_apply_passed_event_ids FROM agency_integration_links WHERE id = $1', [linkId])).rows[0];
+    expect(await state()).toEqual({ events_apply_failures: 2, events_apply_failed_event_id: 'evt_3', events_apply_passed_event_ids: [] });
+    await agencyIntegrationLinkRepository.finishEventSweep(linkId, again!.events_claimed_at, 'apply_failed', { failedEventId: 'evt_4', passedEventIds: ['evt_3'] });
+    expect(await state()).toEqual({ events_apply_failures: 1, events_apply_failed_event_id: 'evt_4', events_apply_passed_event_ids: ['evt_3'] });
     expect(await agencyIntegrationLinkRepository.moveEventsCursor(linkId, again!.events_claimed_at, null, 'evt_9')).toBe(true);
-    const { rows } = await q('SELECT events_apply_failures FROM agency_integration_links WHERE id = $1', [linkId]);
-    expect(rows[0]).toEqual({ events_apply_failures: 0 });
+    expect(await state()).toEqual({ events_apply_failures: 0, events_apply_failed_event_id: null, events_apply_passed_event_ids: [] });
   });
 
   it('the failures in a row are one event\'s: an event that stalls after another\'s failures is never gone past for them (MV121 amended)', async () => {
@@ -444,6 +450,71 @@ describe('isolation and holds (MV120)', () => {
     expect(await runRow(f.id)).toMatchObject({ status: 'delivered', external_id: f.mvRun });
     expect(await linkRow(linkId)).toMatchObject({ events_cursor: 'evt_fake_2', events_poll_error: null });
     expect(await failures()).toBe(0);
+  });
+});
+
+describe('only the event that built up the count is gone past (MV121 amended, MV157)', () => {
+  /** Runs started and finished on the fake, one event each; the apply throws for the runs in `throwing`. */
+  async function setupThrowing(count: number) {
+    const linkId = await connect(floor, KEY_A);
+    const runs = [];
+    for (let n = 0; n < count; n++) runs.push(await startedRun(floor));
+    for (const r of runs) fake.finishRun(r.mvRun, 'succeeded');
+    const throwing = new Set<string>();
+    const real = defaultLinkEventDeps();
+    const events = {
+      ...real,
+      applyAutomationRunEvent: (client: Parameters<typeof real.applyAutomationRunEvent>[0], input: Parameters<typeof real.applyAutomationRunEvent>[1]) =>
+        throwing.has(input.runId) ? Promise.reject(new Error('apply fault')) : real.applyAutomationRunEvent(client, input),
+    };
+    const pass = async () => { await due(); return new IntegrationEventSweep({ ...deps(), events }, { pageSize: 10 }).tick(); };
+    const state = async () => (await q(
+      'SELECT events_cursor, events_apply_failures, events_apply_failed_event_id, events_apply_passed_event_ids FROM agency_integration_links WHERE id = $1',
+      [linkId])).rows[0] as { events_cursor: string | null; events_apply_failures: number; events_apply_failed_event_id: string | null; events_apply_passed_event_ids: string[] };
+    return { linkId, runs, throwing, pass, state };
+  }
+
+  it('one stuck event goes past; others that throw on the same pass stop it, the cursor kept before them, and apply later', async () => {
+    const t = await setupThrowing(4);
+    const [e1, stuck, e3, e4] = t.runs as [typeof t.runs[0], typeof t.runs[0], typeof t.runs[0], typeof t.runs[0]];
+    t.throwing.add(stuck.id);
+    for (let n = 1; n <= 5; n++) expect(await t.pass(), `pass ${n}`).toMatchObject({ error: 1 });
+    expect(await t.state()).toMatchObject({ events_cursor: null, events_apply_failures: 5, events_apply_failed_event_id: 'evt_fake_2' });
+    expect(await runRow(e1.id)).toMatchObject({ status: 'delivered' });
+    // Pass 6: the database still times out, and the events after the stuck one throw too.
+    t.throwing.add(e3.id);
+    t.throwing.add(e4.id);
+    expect(await t.pass()).toMatchObject({ error: 1 });
+    // The stuck one is gone past; E3 stopped the pass, its count its own; the cursor kept before them.
+    expect(await t.state()).toEqual({
+      events_cursor: null, events_apply_failures: 1, events_apply_failed_event_id: 'evt_fake_3', events_apply_passed_event_ids: ['evt_fake_2'],
+    });
+    expect(await runRow(e3.id)).toMatchObject({ status: 'sent' });
+    expect(await runRow(e4.id)).toMatchObject({ status: 'sent' });
+    // The fault clears for E3 and E4: the stuck one stays gone past (never counted again), they apply,
+    // and the cursor moves past the page.
+    t.throwing.delete(e3.id);
+    t.throwing.delete(e4.id);
+    expect(await t.pass()).toMatchObject({ caught_up: 1 });
+    expect(await runRow(e3.id)).toMatchObject({ status: 'delivered' });
+    expect(await runRow(e4.id)).toMatchObject({ status: 'delivered' });
+    expect(await runRow(stuck.id)).toMatchObject({ status: 'sent' });
+    expect(await t.state()).toEqual({
+      events_cursor: 'evt_fake_4', events_apply_failures: 0, events_apply_failed_event_id: null, events_apply_passed_event_ids: [],
+    });
+  });
+
+  it('two stuck events on one page: each builds up its own count and is gone past in turn; the link goes on', async () => {
+    const t = await setupThrowing(3);
+    const [, a, b] = t.runs as [typeof t.runs[0], typeof t.runs[0], typeof t.runs[0]];
+    t.throwing.add(a.id);
+    t.throwing.add(b.id);
+    for (let n = 1; n <= 5; n++) expect(await t.pass(), `A, pass ${n}`).toMatchObject({ error: 1 });
+    // A gone past; B stops the pass, then builds up its own five while A stays gone past.
+    for (let n = 1; n <= 5; n++) expect(await t.pass(), `B, pass ${n}`).toMatchObject({ error: 1 });
+    expect(await t.state()).toMatchObject({ events_cursor: null, events_apply_failures: 5, events_apply_failed_event_id: 'evt_fake_3', events_apply_passed_event_ids: ['evt_fake_2'] });
+    expect(await t.pass()).toMatchObject({ caught_up: 1 });
+    expect(await t.state()).toMatchObject({ events_cursor: 'evt_fake_3', events_apply_failures: 0, events_apply_passed_event_ids: [] });
   });
 });
 

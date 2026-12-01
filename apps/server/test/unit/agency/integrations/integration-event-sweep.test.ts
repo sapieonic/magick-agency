@@ -13,6 +13,7 @@ const { IntegrationEventSweep, cursorGone, eventsFreshSeconds } = await import('
 const { FakeIntegrationTransport, fakeTransportError } = await import('../../../../src/agency/integrations/fake-integration-transport.js');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 type EventSweepLink = import('../../../../src/db/repositories/agency.repository.js').EventSweepLink;
+type EventSweepFinish = import('../../../../src/db/repositories/agency.repository.js').EventSweepFinish;
 type OpenedIntegrationKey = import('../../../../src/agency/integrations/integration-link-service.js').OpenedIntegrationKey;
 type LinkEventDeps = import('../../../../src/agency/integrations/integration-event-receiver.js').LinkEventDeps;
 type Fake = InstanceType<typeof FakeIntegrationTransport>;
@@ -50,28 +51,41 @@ function setup(o: {
   const fake = new FakeIntegrationTransport();
   const link: EventSweepLink = {
     id: LINK, tenant_id: 't1', account_id: 'a1', external_account_id: 'acc_fake_1', events_cursor: o.cursor ?? null, events_claimed_at: CLAIMED,
-    events_poll_error: null, events_apply_failures: 0,
+    events_poll_error: null, events_apply_failures: 0, events_apply_failed_event_id: null, events_apply_passed_event_ids: [],
   };
   const state = {
     cursor: link.events_cursor, finished: [] as Array<string | null>, claims: 0, error: null as string | null, failures: 0,
+    failedEvent: null as string | null, passed: [] as string[],
     retryAfter: [] as Array<number | null | undefined>,
   };
   const repo = {
     claimEventSweeps: vi.fn(async (_limit: number, _leaseMs: number) => {
       state.claims += 1;
-      return [{ ...link, events_cursor: state.cursor, events_poll_error: state.error, events_apply_failures: state.failures }];
+      return [{
+        ...link, events_cursor: state.cursor, events_poll_error: state.error, events_apply_failures: state.failures,
+        events_apply_failed_event_id: state.failedEvent, events_apply_passed_event_ids: [...state.passed],
+      }];
     }),
     moveEventsCursor: vi.fn(async (_id: string, _at: Date, from: string | null, to: string | null) => {
       if (o.moveRefused || from !== state.cursor) return false;
       state.cursor = to;
       state.failures = 0;
+      state.failedEvent = null;
+      state.passed = [];
       return true;
     }),
-    finishEventSweep: vi.fn(async (_id: string, _at: Date, error: string | null, opts: { applyFailed?: boolean; appliedClean?: boolean; retryAfterSeconds?: number | null } = {}) => {
+    finishEventSweep: vi.fn(async (_id: string, _at: Date, error: string | null, opts: EventSweepFinish = {}) => {
       state.finished.push(error);
       state.error = error;
-      if (opts.applyFailed) state.failures += 1;
-      else if (opts.appliedClean) state.failures = 0;
+      // As the repository's statement: the count is one event's (MV157).
+      if (opts.failedEventId !== undefined) {
+        state.failures = state.failedEvent === opts.failedEventId ? state.failures + 1 : 1;
+        state.failedEvent = opts.failedEventId;
+      } else if (opts.appliedClean) {
+        state.failures = 0;
+        state.failedEvent = null;
+      }
+      if (opts.passedEventIds) state.passed = [...opts.passedEventIds];
       state.retryAfter.push(opts.retryAfterSeconds);
       return true;
     }),
@@ -179,6 +193,24 @@ describe('the events sweep: paging and the cursor (MV120, MV121)', () => {
     expect(t.state).toMatchObject({ cursor: 'evt_fake_4', failures: 0 });
     expect(t.applied).toEqual([1, 3, 4].map(RUN));
     expect(JSON.stringify(logged.lines)).toContain('gone past, its run left to the status check');
+  });
+
+  it('only the event that built up the count is gone past: others that throw on that pass stop it and keep the cursor before them (MV157)', async () => {
+    let fault = false;
+    const t = setup({ pageSize: 10, answer: (n) => (n === 2 || (fault && n >= 3) ? 'throw' : 'applied') });
+    await events(t.fake, 1, 5);
+    for (let pass = 1; pass <= 5; pass++) expect(await t.sweep.tick(), `pass ${pass}`).toMatchObject({ error: 1 });
+    expect(t.state).toMatchObject({ failures: 5, failedEvent: 'evt_fake_2', cursor: null });
+    // Pass 6: the database still times out, so every event after the stuck one throws too.
+    fault = true;
+    expect(await t.sweep.tick()).toMatchObject({ error: 1 });
+    expect(t.state).toMatchObject({ cursor: null, failures: 1, failedEvent: 'evt_fake_3', passed: ['evt_fake_2'] });
+    expect(t.applied).toEqual([RUN(1)]);
+    // The fault clears: the stuck one is gone past uncounted, the others apply, the cursor moves on.
+    fault = false;
+    expect(await t.sweep.tick()).toMatchObject({ caught_up: 1 });
+    expect(t.applied).toEqual([1, 3, 4, 5].map(RUN));
+    expect(t.state).toMatchObject({ cursor: 'evt_fake_5', failures: 0, failedEvent: null, passed: [] });
   });
 
   it('an entry MagickVoice sends that this build cannot read is judged unreadable and gone past, never holding the cursor', async () => {
