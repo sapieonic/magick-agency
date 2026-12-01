@@ -223,6 +223,9 @@ describe('a cursor MagickVoice no longer has (MV122)', () => {
     await t.sweep.tick();
     t.fake.expireEvents();
     await events(t.fake, 3, 1);
+    // MagickVoice serves an aged-out cursor's later events (MV152); a refusal of it is scripted.
+    t.fake.failNext('invalid_request', 'listEvents');
+    t.fake.failNext('invalid_request', 'listEvents');
     expect(await t.sweep.tick()).toMatchObject({ error: 1, cursor_expired: 0 });
     expect(t.state).toMatchObject({ cursor: 'evt_fake_2', finished: [null, 'cursor_refused'] });
     expect(await t.sweep.tick()).toMatchObject({ cursor_expired: 1 });
@@ -230,6 +233,19 @@ describe('a cursor MagickVoice no longer has (MV122)', () => {
     expect(await t.sweep.tick()).toMatchObject({ caught_up: 1, events: 1 });
     expect(t.reads().at(-1)).toEqual({ limit: 2 });
     expect(t.applied).toEqual([1, 2, 3].map(RUN));
+  });
+
+  it('MagickVoice\'s own answer to an aged-out cursor: the events after it, read and applied; nothing refused, nothing dropped (MV152)', async () => {
+    const t = setup();
+    await events(t.fake, 1, 2);
+    await t.sweep.tick();
+    expect(t.state.cursor).toBe('evt_fake_2');
+    t.fake.expireEvents();
+    await events(t.fake, 3, 2);
+    expect(await t.sweep.tick()).toMatchObject({ caught_up: 1, events: 2, error: 0, cursor_expired: 0 });
+    expect(t.state).toMatchObject({ cursor: 'evt_fake_4', finished: [null, null] });
+    expect(t.reads().at(-1)).toEqual({ after: 'evt_fake_2', limit: 2 });
+    expect(t.applied).toEqual([1, 2, 3, 4].map(RUN));
   });
 
   it('one refusal, then a good read: the cursor is kept', async () => {
@@ -324,6 +340,7 @@ describe('held, refused, fair, quiet (MV120, MV124)', () => {
     await t.sweep.tick();
     t.fake.expireEvents();
     t.state.cursor = 'evt_fake_3';
+    t.fake.failNext('invalid_request', 'listEvents');
     await t.sweep.tick();
     const text = JSON.stringify(logged.lines);
     expect(logged.lines.length).toBeGreaterThan(0);

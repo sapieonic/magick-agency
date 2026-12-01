@@ -264,6 +264,10 @@ describe('the cursor (MV121)', () => {
     const second = await startedRun(floor);
     fake.finishRun(second.mvRun, 'succeeded');
     await due();
+    // MagickVoice answers an aged-out cursor with the events after it (MV152); a refusal is MV122's
+    // defence, scripted here, twice.
+    fake.failNext('invalid_request', 'listEvents');
+    fake.failNext('invalid_request', 'listEvents');
     // One refusal is not enough (MV122 amended): the cursor is kept, the link not flowing.
     expect(await sweeper().tick()).toMatchObject({ error: 1 });
     expect(await linkRow(linkId)).toMatchObject({ events_cursor: 'evt_fake_1', events_poll_error: 'cursor_refused' });

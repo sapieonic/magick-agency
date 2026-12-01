@@ -34,12 +34,15 @@
  *    `fake_run_<n>` (`queued`) with MagickVoice's idempotency, as `sendMessage`'s: the same request
  *    under a key replays the original run (`replayed: true`), another request under it is `409
  *    idempotency_key_reused`; an automation not scripted is `404 not_found` where automations were
- *    scripted, one not `active` a `422 validation_failed` (no listed reason: an assumption, MV105).
- *    `finishRun(id, status, error?)` ends a run, forward only; `getAutomationRun` reads it.
+ *    scripted, one not `active` a `422 validation_failed` with `details.reason` `automation_paused`
+ *    (MV148); one that lists event names and not the start's, a run ended `cancelled`
+ *    `event_not_accepted` at once (MV149). `finishRun(id, status, error?)` ends a run, forward only,
+ *    an error on every run that did not succeed (`engine_error` unless said); `getAutomationRun` reads it.
  *  - Events: every move of a message (`moveMessage`, and an `acceptAs` past `queued`) and every
  *    `finishRun` records MagickVoice's event (`message.*`, `automation_run.finished`) with the
  *    account's id and the send's idempotency key; `listEvents` pages them after a cursor (an event's
- *    id), a cursor no longer kept (`expireEvents`, MagickVoice's retention) refused `400 invalid_request`;
+ *    id), 100 a page unless asked, a cursor whose event aged out (`expireEvents`, MagickVoice's
+ *    retention) serving the events after it as MagickVoice does (MV152), a refusal scripted with `failNext`;
  *    `events()` lists them. {@link signedDelivery} signs one as MagickVoice's webhook would, for
  *    tests and the e2e simulator.
  *
@@ -366,20 +369,28 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   }
 
   /**
-   * End run `id` as MagickVoice would (`succeeded`, `failed` with its error, `cancelled`) and record
-   * its `automation_run.finished` event; a run already finished is left as it is. The event, or null.
+   * End run `id` as MagickVoice would (`succeeded`, `failed` or `cancelled`) and record its
+   * `automation_run.finished` event; a run already finished is left as it is. The event, or null. A
+   * run that did not succeed always carries an error, as MagickVoice's does: `engine_error` unless
+   * said (its codes: `conditions_not_met`, `event_not_accepted`, `automation_paused`,
+   * `automation_deleted`, `cancelled`, `engine_error`; MV149).
    */
   finishRun(id: string, status: 'succeeded' | 'failed' | 'cancelled', error: { code: string; message: string } | null = null): IntegrationEvent | null {
     const key = this.runIds.get(id);
     const stored = key === undefined ? undefined : this.runsByKey.get(key);
     if (!stored?.run || ['succeeded', 'failed', 'cancelled'].includes(stored.run.status)) return null;
+    return this.endRun(stored, key!, status, status === 'succeeded' ? null : (error ?? { code: 'engine_error', message: 'fake engine error' }));
+  }
+
+  private endRun(stored: StoredRun, key: string, status: 'succeeded' | 'failed' | 'cancelled', error: { code: string; message: string } | null): IntegrationEvent {
+    const run = stored.run!;
     const at = new Date().toISOString();
-    stored.run.status = status;
-    stored.run.finished_at = at;
-    stored.run.error = status === 'failed' ? (error ?? { code: 'unknown', message: 'fake failure' }) : null;
-    return this.recordEvent(stored.apiKey, key!, {
+    run.status = status;
+    run.finished_at = at;
+    run.error = error;
+    return this.recordEvent(stored.apiKey, key, {
       kind: 'automation_run', type: 'automation_run.finished', version: 1,
-      data: { id, automation_id: stored.run.automation_id, status, error: stored.run.error, finished_at: at },
+      data: { id: run.id, automation_id: run.automation_id, status, error, finished_at: at },
     });
   }
 
@@ -658,7 +669,9 @@ export class FakeIntegrationTransport implements IntegrationTransport {
    * another request under it is `409 idempotency_key_reused`), then the checks where automations
    * were scripted (an unknown id `404 not_found`, one not `active` `422 validation_failed` with
    * `details.reason` `automation_paused`, MV148), each
-   * stored for the key; then a run `fake_run_<n>`, `queued`.
+   * stored for the key; then a run `fake_run_<n>`, `queued`; or, where a scripted automation lists
+   * event names and not this one, the run ended `cancelled` at once with `event_not_accepted` and its
+   * `automation_run.finished` recorded, as MagickVoice answers (MV149).
    */
   async runAutomation(apiKey: string, request: IntegrationRunAutomationRequest): Promise<IntegrationRunAutomationResult> {
     this.record({ method: 'runAutomation', keyPrefix: prefixOf(apiKey), automationRequest: structuredClone(request) });
@@ -672,8 +685,11 @@ export class FakeIntegrationTransport implements IntegrationTransport {
       return { data: structuredClone(stored.run!), requestId: 'req_fake_original', replayed: true };
     }
     const scripted = this.automations.get(apiKey) ?? (this.defaultAutomations.length > 0 ? this.defaultAutomations : null);
+    let listens = true;
     if (scripted !== null) {
       const automation = scripted.find((a) => a.id === request.automationId);
+      const names = automation?.event_names;
+      listens = !names || names.length === 0 || names.includes(request.eventName);
       // MagickVoice's v1 has two statuses, `active` and `paused`: one not active is paused (MV148).
       const err = !automation ? fakeTransportError('not_found') : automation.status !== 'active' ? fakeValidationError('automation_paused') : null;
       if (err) {
@@ -686,8 +702,14 @@ export class FakeIntegrationTransport implements IntegrationTransport {
       id: `fake_run_${this.runCount}`, automation_id: request.automationId, status: 'queued', error: null,
       created_at: new Date().toISOString(), finished_at: null,
     };
-    this.storeRun(request.idempotencyKey, { apiKey, fingerprint, run, error: null });
+    const entry: StoredRun = { apiKey, fingerprint, run, error: null };
+    this.storeRun(request.idempotencyKey, entry);
     this.runIds.set(run.id, request.idempotencyKey);
+    if (!listens) {
+      this.endRun(entry, request.idempotencyKey, 'cancelled', {
+        code: 'event_not_accepted', message: 'The automation does not listen for this event name, so it did nothing.',
+      });
+    }
     return { data: structuredClone(run), requestId: `req_fake_run_${this.runCount}`, replayed: false };
   }
 
@@ -700,20 +722,24 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     return { data: structuredClone(stored.run), requestId: 'req_fake' };
   }
 
-  /** `GET /events?after=&limit=`: the key account's events after the cursor (an event's id), oldest first. */
+  /**
+   * `GET /events?after=&limit=`: the key account's events after the cursor, oldest first, 100 a page
+   * unless asked. A cursor is a position (the fake's is an event's id, `evt_fake_<n>`), as
+   * MagickVoice's is: one whose event aged out (`expireEvents`) still serves the events after it,
+   * never refused (MV152); only one that is not a cursor is `400 invalid_request`. A refusal of a
+   * cursor (MV122) is scripted with `failNext`.
+   */
   async listEvents(apiKey: string, query: { after?: string; limit?: number } = {}): Promise<IntegrationEventsPage> {
     this.record({ method: 'listEvents', keyPrefix: prefixOf(apiKey), query: { ...query } });
     this.throwIfScripted(apiKey, 'listEvents');
     const account = this.accountOf(apiKey);
     const mine = this.eventLog.filter((e) => e.account_id === account);
-    const at = query.after === undefined ? -1 : mine.findIndex((e) => e.id === query.after);
-    // A cursor MagickVoice no longer keeps (its event aged out, `expireEvents`) is refused, as this
-    // build assumes MagickVoice refuses one (`400 invalid_request`, MV122), never read from the start.
-    if (query.after !== undefined && at < 0) throw fakeTransportError('invalid_request');
-    const start = at + 1;
-    const limit = Math.min(Math.max(query.limit ?? 25, 1), 100);
-    const data = mine.slice(start, start + limit);
-    const hasMore = start + limit < mine.length;
+    const position = query.after === undefined ? 0 : /^evt_fake_(\d{1,12})$/.exec(query.after)?.[1];
+    if (position === undefined) throw fakeTransportError('invalid_request');
+    const after = mine.filter((e) => Number(e.id.slice('evt_fake_'.length)) > Number(position));
+    const limit = Math.min(Math.max(query.limit ?? 100, 1), 100);
+    const data = after.slice(0, limit);
+    const hasMore = after.length > limit;
     return {
       data: structuredClone(data), unreadable: [], next_cursor: data.length > 0 ? data[data.length - 1]!.id : (query.after ?? null),
       has_more: hasMore, requestId: 'req_fake',

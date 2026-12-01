@@ -87,6 +87,33 @@ describe('the fake: automations, runs and events (MV105)', () => {
     expect(fake.events()).toEqual([]);
   });
 
+  it('as MagickVoice answers (MV149, MV152): a start the automation does not listen for ends cancelled at once; a run not succeeded always has an error', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, [fakeAutomation({ event_names: ['call.dispositioned'] }), fakeAutomation({ id: 'auto_any', event_names: [] })]);
+    const ignored = await fake.runAutomation(KEY, { ...RUN, eventName: 'campaign.paused' });
+    expect(ignored.data).toMatchObject({ status: 'cancelled', error: { code: 'event_not_accepted' }, finished_at: expect.any(String) });
+    expect(fake.events().at(-1)).toMatchObject({ type: 'automation_run.finished', data: { id: ignored.data.id, status: 'cancelled', error: { code: 'event_not_accepted' } } });
+    expect((await fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_a2' })).data.status).toBe('queued');
+    const any = await fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_a3', automationId: 'auto_any', eventName: 'anything' });
+    expect(any.data.status).toBe('queued');
+    expect(fake.finishRun(any.data.id, 'cancelled')).toMatchObject({ data: { status: 'cancelled', error: { code: 'engine_error' } } });
+  });
+
+  it('listEvents: 100 a page unless asked; a cursor whose event aged out serves the events after it; one that is not a cursor is invalid_request (MV152)', async () => {
+    const fake = new FakeIntegrationTransport();
+    for (let i = 0; i < 105; i++) {
+      const { data: run } = await fake.runAutomation(KEY, { ...RUN, idempotencyKey: `run_p${i}` });
+      fake.finishRun(run.id, 'succeeded');
+    }
+    const page = await fake.listEvents(KEY);
+    expect(page.data).toHaveLength(100);
+    expect(page).toMatchObject({ has_more: true, next_cursor: 'evt_fake_100' });
+    fake.expireEvents(102);
+    const after = await fake.listEvents(KEY, { after: 'evt_fake_2' });
+    expect(after.data.map((e) => e.id)).toEqual(['evt_fake_103', 'evt_fake_104', 'evt_fake_105']);
+    await expect(fake.listEvents(KEY, { after: 'not-a-cursor' })).rejects.toMatchObject({ code: 'invalid_request', status: 400 });
+  });
+
   it('signedDelivery signs an event as MagickVoice does, and verifyWebhook reads it back as the same event', async () => {
     const fake = new FakeIntegrationTransport();
     const { data: m } = await fake.sendMessage(KEY, SEND);

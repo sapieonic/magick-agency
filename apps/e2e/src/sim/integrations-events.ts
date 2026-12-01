@@ -38,18 +38,46 @@ export function simDeliveryHeaders(rawBody: string, secret: string, timestampSec
   };
 }
 
-export type SimAutomationStatus = 'active' | 'paused' | 'draft';
+/** MagickVoice's v1 automation is on or off: `active` or `paused`, nothing else (docs/integrations.md MV148). */
+export type SimAutomationStatus = 'active' | 'paused';
 
-/** An automation on `external.event`, in MagickVoice's shape. */
+/** An automation on `external.event`, in MagickVoice's shape: `event_names` and `sample_payload` null when it has none. */
 export interface SimAutomation {
   id: string;
   name: string;
   status: SimAutomationStatus;
-  event_names?: string[];
-  sample_payload?: Record<string, unknown>;
+  event_names: string[] | null;
+  sample_payload: Record<string, unknown> | null;
   updated_at: string;
 }
-export type SimAutomationInput = Partial<SimAutomation> & { id: string; name: string };
+export type SimAutomationInput = { id: string; name: string } & Partial<{
+  status: SimAutomationStatus;
+  event_names: string[] | null;
+  sample_payload: Record<string, unknown> | null;
+  updated_at: string;
+}>;
+
+/**
+ * The codes MagickVoice gives a run that ended `failed` or `cancelled` (`error.code`), a closed list,
+ * each with the line it sends; `engine_error` when nothing more is known (MV149).
+ */
+export const SIM_RUN_ERROR_MESSAGES = {
+  conditions_not_met: "The automation's conditions did not match this run, so it did nothing.",
+  event_not_accepted: 'The automation does not listen for this event name, so it did nothing.',
+  automation_paused: 'The automation was paused before this run finished.',
+  automation_deleted: 'The automation was deleted before this run finished.',
+  cancelled: 'A person stopped this run.',
+  engine_error: 'The run could not continue. Quote the run id if you contact support.',
+} as const;
+export type SimRunErrorCode = keyof typeof SIM_RUN_ERROR_MESSAGES;
+export const SIM_RUN_ERROR_CODES = Object.keys(SIM_RUN_ERROR_MESSAGES) as SimRunErrorCode[];
+
+/** A start's body as MagickVoice checks it (MV150): the event name, the names and values, `data`'s size. */
+export const SIM_EVENT_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
+export const SIM_VARIABLE_NAME = /^[A-Za-z0-9_]{1,64}$/;
+export const SIM_MAX_VARIABLES = 50;
+export const SIM_MAX_VARIABLE_LENGTH = 2000;
+export const SIM_MAX_DATA_BYTES = 16 * 1024;
 
 export type SimRunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export const SIM_RUN_FINISHED: readonly SimRunStatus[] = ['succeeded', 'failed', 'cancelled'];
@@ -59,7 +87,8 @@ export interface SimAutomationRun {
   id: string;
   automation_id: string;
   status: SimRunStatus;
-  error: { code: string; message: string } | null;
+  /** Set when `failed` or `cancelled`, a code of {@link SIM_RUN_ERROR_CODES}; else null. */
+  error: { code: SimRunErrorCode; message: string } | null;
   created_at: string;
   finished_at: string | null;
 }
@@ -98,9 +127,12 @@ export interface SimDelivery {
   answer: string;
 }
 
-/** `{ data, has_more }` for a list; `cursor` is the offset of the next page (opaque to the caller). */
+/**
+ * `{ data, has_more }` for a list; `cursor` is the offset of the next page (opaque to the caller).
+ * MagickVoice's lists give 25 a page unless asked (at most 100).
+ */
 export function simPage<T>(items: readonly T[], query: Record<string, string>): { data: T[]; next_cursor: string | null; has_more: boolean } | null {
-  const limit = query['limit'] === undefined ? 20 : Number(query['limit']);
+  const limit = query['limit'] === undefined ? 25 : Number(query['limit']);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return null;
   let start = 0;
   if (query['cursor'] !== undefined) {

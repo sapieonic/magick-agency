@@ -105,6 +105,9 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
       id: event.id, kind: 'automation_run', account_id: 'acc_x', idempotency_key: RUN_REQUEST.idempotencyKey,
       data: { id: started.data.id, automation_id: 'auto_1', status: 'succeeded', error: null },
     });
+    // MagickVoice's data: { id, automation_id, status, error?, finished_at, event_name }, no error when it succeeded.
+    expect(Object.keys(JSON.parse(got.rawBody).data).sort()).toEqual(['automation_id', 'event_name', 'finished_at', 'id', 'status']);
+    expect(JSON.parse(got.rawBody).data.event_name).toBe('call.dispositioned');
 
     await sim.deliver(event.id, 'body');
     expect(reasonOf(() => verifyWebhook(received[1]!.rawBody, received[1]!.headers, SECRET))).toBe('mismatch');
@@ -118,7 +121,7 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
     expect(sim.deliveries.map((d) => d.kind)).toEqual(['signed', 'body', 'wrong_secret', 'replay']);
   });
 
-  it('a message\'s event names it by data.message_id, carries its key, and the reader drops the number', async () => {
+  it('a message\'s event is the whole v1 Message plus message_id, carries its key, and the reader drops the number', async () => {
     const k = key('cd');
     sim.register(k, { account: { id: 'acc_m', name: 'M' }, templates: [{ name: 'hello', parameters: [] }] });
     const sent = await transport().sendMessage(k, {
@@ -127,8 +130,10 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
     });
     const { event } = sim.setMessageStatus(sent.data.id, 'delivered');
     expect(event).toMatchObject({ type: 'message.delivered', version: 1, account_id: 'acc_m', idempotency_key: 'run_m1' });
-    // The agreed shape, and nothing of the message besides it.
-    expect(event!.data).toEqual({ message_id: sent.data.id, to: '+919800000099', status: 'delivered', failure: null });
+    // The message as GET /messages/{id} answers it, plus message_id.
+    const asRead = (await transport().getMessage(k, sent.data.id)).data;
+    expect(event!.data).toEqual({ ...asRead, message_id: sent.data.id });
+    expect(event!.data).toMatchObject({ to: '+919800000099', status: 'delivered', failure: null, type: 'template', channel: 'whatsapp' });
     expect(parseIntegrationEvent(JSON.parse(JSON.stringify(event)))).toEqual({
       id: event!.id, kind: 'message', type: 'message.delivered', version: 1, occurred_at: event!.occurred_at,
       account_id: 'acc_m', idempotency_key: 'run_m1', data: { message_id: sent.data.id, failure: null },
@@ -142,22 +147,44 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
     const { event } = sim.finishRun(run.data.id, 'failed');
     await expect(sim.deliver(event.id)).rejects.toThrow(/no webhook/);
   });
+
+  it('a run that did not succeed always carries one of MagickVoice\'s six codes, engine_error unless said', async () => {
+    const k = key('a1');
+    sim.register(k, { scopes: SCOPES, automations: [{ id: 'auto_1', name: 'A' }] });
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: `run_e${i}` })).data.id);
+    expect(sim.finishRun(ids[0]!, 'cancelled').event.data).toMatchObject({
+      status: 'cancelled', error: { code: 'engine_error', message: 'The run could not continue. Quote the run id if you contact support.' },
+    });
+    expect(sim.finishRun(ids[1]!, 'failed', { code: 'automation_deleted' }).run.error).toEqual({
+      code: 'automation_deleted', message: 'The automation was deleted before this run finished.',
+    });
+    expect(() => sim.finishRun(ids[2]!, 'failed', { code: 'step_failed', message: 'x' })).toThrow(/one of conditions_not_met/);
+  });
 });
 
 describe('the simulated automations and runs, as the fetch transport reads them', () => {
-  it('lists the automations page by page and answers one; an unknown one 404', async () => {
+  it('lists the automations newest first, page by page, none as null, and answers one; an unknown one 404', async () => {
     const k = key('ab');
     sim.register(k, {
       scopes: SCOPES,
       automations: [
-        { id: 'auto_1', name: 'Follow up', event_names: ['call.dispositioned'], sample_payload: { variables: { customer: 'x' } } },
-        { id: 'auto_2', name: 'Old flow', status: 'paused' },
+        { id: 'auto_1', name: 'Follow up', event_names: ['call.dispositioned'], sample_payload: { variables: { customer: 'x' } }, updated_at: '2026-11-20T10:00:00.000Z' },
+        { id: 'auto_2', name: 'Old flow', status: 'paused', event_names: [], sample_payload: {}, updated_at: '2026-11-10T10:00:00.000Z' },
       ],
     });
     const first = await transport().listAutomations(k, { limit: 1 });
     expect(first).toMatchObject({ data: [{ id: 'auto_1', status: 'active', event_names: ['call.dispositioned'] }], has_more: true });
     const second = await transport().listAutomations(k, { limit: 1, cursor: first.next_cursor! });
-    expect(second).toMatchObject({ data: [{ id: 'auto_2', status: 'paused' }], has_more: false, next_cursor: null });
+    expect(second).toMatchObject({ data: [{ id: 'auto_2', status: 'paused', event_names: null, sample_payload: null }], has_more: false, next_cursor: null });
+    // Newest updated_at first, whatever order they were added in; 25 a page unless asked.
+    sim.addAutomation(k, { id: 'auto_3', name: 'Newest', updated_at: '2026-11-25T10:00:00.000Z' });
+    for (let i = 0; i < 25; i++) sim.addAutomation(k, { id: `auto_old_${String(i).padStart(2, '0')}`, name: 'Older', updated_at: '2026-01-01T00:00:00.000Z' });
+    const page = await transport().listAutomations(k);
+    expect(page.data).toHaveLength(25);
+    expect(page.data.slice(0, 3).map((a) => a.id)).toEqual(['auto_3', 'auto_1', 'auto_2']);
+    expect(page.has_more).toBe(true);
+    expect(() => sim.addAutomation(k, { id: 'auto_draft', name: 'Draft', status: 'draft' as never })).toThrow(/active or paused/);
     expect((await transport().getAutomation(k, 'auto_2')).data.name).toBe('Old flow');
     await expect(transport().getAutomation(k, 'auto_9')).rejects.toMatchObject({ code: 'not_found', status: 404 });
   });
@@ -169,6 +196,57 @@ describe('the simulated automations and runs, as the fetch transport reads them'
     await expect(transport().runAutomation(k, RUN_REQUEST)).rejects.toMatchObject({ code: 'permission_denied' });
     await expect(transport().listEvents(k)).rejects.toMatchObject({ code: 'permission_denied' });
     expect(sim.runStarts).toEqual([]);
+  });
+
+  it('needs the automations capability for the automations\' reads and a start, not for the events list', async () => {
+    const k = key('ef');
+    sim.register(k, { scopes: SCOPES, capabilities: { automations: false }, automations: [{ id: 'auto_1', name: 'A' }] });
+    const off = { code: 'capability_disabled', status: 403 };
+    await expect(transport().listAutomations(k)).rejects.toMatchObject(off);
+    await expect(transport().getAutomation(k, 'auto_1')).rejects.toMatchObject(off);
+    await expect(transport().getAutomationRun(k, 'run_sim_1')).rejects.toMatchObject(off);
+    await expect(transport().runAutomation(k, RUN_REQUEST)).rejects.toMatchObject(off);
+    await expect(transport().listEvents(k)).resolves.toMatchObject({ data: [] });
+    // Still not found first: an unknown automation is 404, capability or not.
+    await expect(transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: 'run_c2', automationId: 'auto_9' })).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('checks a start\'s body as MagickVoice does: 400 naming each field, never claiming the key', async () => {
+    const k = key('a2');
+    sim.register(k, { scopes: SCOPES, automations: [{ id: 'auto_1', name: 'A' }] });
+    const refused = async (body: { eventName?: string; variables?: Record<string, string>; data?: Record<string, unknown> }, field: string) => {
+      const err = await transport().runAutomation(k, { ...RUN_REQUEST, ...body }).then(() => null, (e: unknown) => e);
+      expect(err, field).toMatchObject({ code: 'invalid_request', status: 400 });
+      expect(sim.runStarts.at(-1)!.status, field).toBe(400);
+    };
+    await refused({ eventName: 'call outcome' }, 'event_name');
+    await refused({ eventName: 'e'.repeat(129) }, 'event_name');
+    await refused({ variables: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`v${i}`, 'x'])) }, 'variables');
+    await refused({ variables: { 'header.name': 'x' } }, 'variables.header.name');
+    await refused({ variables: { long: 'x'.repeat(2001) } }, 'variables.long');
+    await refused({ data: { blob: 'x'.repeat(16 * 1024) } }, 'data');
+    // At the bounds it is taken.
+    const ok = await transport().runAutomation(k, {
+      ...RUN_REQUEST, eventName: 'call.outcome:v1-x', data: { blob: 'x'.repeat(16 * 1024 - 20) },
+      variables: Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`v_${i}`, 'x'.repeat(2000)])),
+    });
+    expect(ok.data.status).toBe('queued');
+  });
+
+  it('a start whose event name the automation does not list is recorded and ends cancelled, event_not_accepted, with its finish', async () => {
+    const k = key('a3');
+    sim.register(k, { scopes: SCOPES, automations: [{ id: 'auto_1', name: 'A', event_names: ['call.dispositioned'] }, { id: 'auto_2', name: 'Any' }] });
+    const run = await transport().runAutomation(k, { ...RUN_REQUEST, eventName: 'campaign.paused' });
+    expect(run.data).toMatchObject({
+      status: 'cancelled', finished_at: expect.any(String),
+      error: { code: 'event_not_accepted', message: 'The automation does not listen for this event name, so it did nothing.' },
+    });
+    const finished = sim.events().filter((e) => e.type === 'automation_run.finished');
+    expect(finished).toHaveLength(1);
+    expect(finished[0]!.data).toMatchObject({ id: run.data.id, status: 'cancelled', error: { code: 'event_not_accepted' }, event_name: 'campaign.paused' });
+    // A listed name, or an automation with no names, runs.
+    expect((await transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: 'run_n2' })).data.status).toBe('queued');
+    expect((await transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: 'run_n3', automationId: 'auto_2', eventName: 'anything' })).data.status).toBe('queued');
   });
 
   it('starts a run under its Idempotency-Key: 202 queued; the same request replayed; another under the key 409', async () => {
@@ -188,24 +266,25 @@ describe('the simulated automations and runs, as the fetch transport reads them'
       body: { event_name: 'call.dispositioned', variables: { customer: 'Anil' }, data: { campaign_id: 'c1', outcome: 'interested' } },
     });
     expect((await transport().getAutomationRun(k, run.data.id)).data.status).toBe('queued');
-    sim.finishRun(run.data.id, 'failed', { code: 'step_failed', message: 'A step failed.' });
-    expect((await transport().getAutomationRun(k, run.data.id)).data).toMatchObject({ status: 'failed', error: { code: 'step_failed' } });
+    sim.finishRun(run.data.id, 'failed', { code: 'engine_error', message: 'A step failed.' });
+    expect((await transport().getAutomationRun(k, run.data.id)).data).toMatchObject({ status: 'failed', error: { code: 'engine_error' } });
     expect(() => sim.finishRun(run.data.id, 'succeeded')).toThrow(/already finished/);
   });
 
-  it('refuses an unknown automation 404 and one not active 422, each stored for its key', async () => {
+  it('refuses an unknown automation 404 and a paused one 422 automation_paused, each stored for its key', async () => {
     const k = key('ab');
-    sim.register(k, { scopes: SCOPES, automations: [{ id: 'auto_2', name: 'Draft', status: 'draft' }] });
+    sim.register(k, { scopes: SCOPES, automations: [{ id: 'auto_2', name: 'Old', status: 'paused' }] });
     await expect(transport().runAutomation(k, RUN_REQUEST)).rejects.toMatchObject({ code: 'not_found', status: 404 });
-    const draft = { ...RUN_REQUEST, idempotencyKey: 'run_2', automationId: 'auto_2' };
-    await expect(transport().runAutomation(k, draft)).rejects.toMatchObject({ code: 'validation_failed', status: 422 });
-    await expect(transport().runAutomation(k, draft)).rejects.toMatchObject({ code: 'validation_failed', status: 422 });
+    const paused = { ...RUN_REQUEST, idempotencyKey: 'run_2', automationId: 'auto_2' };
+    const want = { code: 'validation_failed', status: 422, validationReason: 'automation_paused' };
+    await expect(transport().runAutomation(k, paused)).rejects.toMatchObject(want);
+    await expect(transport().runAutomation(k, paused)).rejects.toMatchObject(want);
     expect(sim.runStarts.map((r) => [r.status, r.replayed])).toEqual([[404, false], [422, false], [422, true]]);
   });
 });
 
 describe('the simulated events list', () => {
-  it('pages the account\'s events oldest first on a stable cursor, kept on an empty last page; an unknown cursor 400', async () => {
+  it('pages the account\'s events oldest first on a stable cursor, kept on an empty last page; only a malformed cursor 400', async () => {
     const k = key('ab');
     const other = key('cd');
     sim.register(k, { account: { id: 'acc_a', name: 'A' }, scopes: SCOPES, automations: [{ id: 'auto_1', name: 'A' }] });
@@ -227,5 +306,27 @@ describe('the simulated events list', () => {
     const empty = await transport().listEvents(k, { after: page2.next_cursor!, limit: 2 });
     expect(empty).toMatchObject({ data: [], has_more: false, next_cursor: ids[2] });
     await expect(transport().listEvents(k, { after: 'evt_gone' })).rejects.toMatchObject({ code: 'invalid_request', status: 400 });
+    // 100 a page unless asked.
+    for (let i = 3; i < 104; i++) {
+      const run = await transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: `run_${i}` });
+      ids.push(sim.finishRun(run.data.id, 'succeeded').event.id);
+    }
+    const full = await transport().listEvents(k);
+    expect(full.data).toHaveLength(100);
+    expect(full.has_more).toBe(true);
+  });
+
+  it('an old cursor whose event MagickVoice no longer keeps serves the events after it, never a 400', async () => {
+    const k = key('a4');
+    sim.register(k, { scopes: SCOPES, automations: [{ id: 'auto_1', name: 'A' }] });
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const run = await transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: `run_o${i}` });
+      ids.push(sim.finishRun(run.data.id, 'succeeded').event.id);
+    }
+    sim.forgetEvents(k, 2);
+    const page = await transport().listEvents(k, { after: ids[0]! });
+    expect(page.data.map((e) => e.id)).toEqual(ids.slice(2));
+    expect(page).toMatchObject({ has_more: false, next_cursor: ids[3] });
   });
 });

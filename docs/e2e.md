@@ -118,19 +118,30 @@ transport (`AGENCY_MAGICKVOICE_TRANSPORT=fetch`,
 `AGENCY_MAGICKVOICE_BASE_URL=http://127.0.0.1:3041/mv`; `http:` is allowed for a loopback base
 URL), never the in-process fake.
 
-**Automations and events** (`src/sim/integrations-events.ts`). An account's automations are on
-`external.event` (`active` unless the spec says `paused` or `draft`); `GET /automations` answers
-`{data, next_cursor, has_more}` (scope `automations.read`). A start (scope `automations.trigger`)
-checks the body's shape (`event_name`, `variables` of text, `data` an object; a `400` before the
+**Automations and events** (`src/sim/integrations-events.ts`), as MagickVoice's v1 answers them
+(docs/integrations.md §13). An account's automations are on `external.event`, `active` unless the
+spec says `paused` (there is no other status); `event_names` and `sample_payload` are null when it
+has none. `GET /automations` answers `{data, next_cursor, has_more}`, newest `updated_at` first, 25
+a page unless asked (scope `automations.read`). The automations' reads and a start need the
+account's `automations` capability (`403 capability_disabled`, `details.capability`); the events list
+does not. A start (scope `automations.trigger`) checks the body (`event_name` letters, digits and
+`. _ : -`, 1 to 128; at most 50 `variables`, each name `[A-Za-z0-9_]{1,64}` and each value a text of
+at most 2000; `data` an object of at most 16 KiB as JSON; a `400` naming the fields, before the
 claim), then claims the `Idempotency-Key` exactly as a send does (missing `400`, the same request
 replayed with `Idempotent-Replayed: true`, another under it `409`), then an unknown automation `404
-not_found`, one not active `422 validation_failed`, each stored; accepted, `202` a `queued` run. A
-run moves only when a spec finishes it. Every message move and run finish records MagickVoice's
-event in its envelope (`{id, type, version: 1, occurred_at, account_id, idempotency_key, data}`:
-for a message `data` is the message as `GET /messages/:id` answers it, the key the one it was sent
-with; for a run, the run). `GET /events` (scope `events.read`) lists the account's events oldest
-first; `next_cursor` is the last event's id, kept on an empty last page; an `after` it does not
-have is `400 invalid_request`. **Signed delivery:** once a spec gives an account a webhook (the
+not_found`, the capability `403`, a paused one `422 validation_failed` with `details.reason`
+`automation_paused`, each stored; accepted, `202` a `queued` run, or, when the automation lists
+event names and not this one, a run already `cancelled` with `error.code` `event_not_accepted` and
+its `automation_run.finished` recorded. A run moves only when a spec finishes it. Every message move
+and run finish records MagickVoice's event in its envelope (`{id, type, version: 1, occurred_at,
+account_id, idempotency_key, data}`: for a message `data` is the whole message as `GET
+/messages/:id` answers it plus `message_id`, the key the one it was sent with; for a run `{id,
+automation_id, status, error?, finished_at, event_name}`, `error` left out when it succeeded and
+otherwise one of MagickVoice's six codes, `engine_error` unless the spec says). `GET /events` (scope
+`events.read`) lists the account's events oldest first, 100 a page unless asked; `next_cursor` is
+the last event's id, kept on an empty last page; a cursor is a position, so one whose event is no
+longer kept still serves the events after it, and only a malformed one is `400 invalid_request`.
+**Signed delivery:** once a spec gives an account a webhook (the
 link's receiver URL, which the server shows because the stack sets
 `AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL` to its own origin, and the signing secret the spec saved on
 Agency), each event is POSTed there as it is recorded, signed as MagickVoice signs it:
@@ -152,7 +163,7 @@ connections, templates or messages. Through `sim-client.ts`:
 | `sim.addIntegrationAutomation(key, automation)` (or `automations` at registration) | `POST /_sim/integrations/automations` | an automation in that account (`{ id, name, status?, event_names?, sample_payload? }`) |
 | `sim.setIntegrationWebhook(key, { url, secret } \| null)` | `POST /_sim/integrations/webhook` | where that account's events are POSTed and the secret they are signed with (a loopback URL); null: recorded only |
 | `sim.integrationRunStarts(keyPrefix?)`, `sim.integrationRun(id)` | `GET /_sim/integrations/runs?keyPrefix=`, `GET …/automation-runs/:id` | every start past the key (the automation, the body as sent, the `Idempotency-Key`, the status and code, the run id, whether a replay); one run |
-| `sim.finishIntegrationRun(id, status, { error?, deliver? })` | `POST /_sim/integrations/automation-runs/:id/finish` | end a `queued` run `succeeded`, `failed` (with `error`, default `step_failed`) or `cancelled`; its `automation_run.finished` delivered as a message's event is |
+| `sim.finishIntegrationRun(id, status, { error?, deliver? })` | `POST /_sim/integrations/automation-runs/:id/finish` | end a `queued` run `succeeded`, `failed` or `cancelled` (with `error`, a code of MagickVoice's six, default `engine_error` with MagickVoice's line); its `automation_run.finished` delivered as a message's event is |
 | `sim.integrationEvents()`, `sim.deliverIntegrationEvent(eventId, tamper?)` | `GET /_sim/integrations/events`, `POST …/events/:id/deliver` | the events recorded; POST one to its account's webhook now, signed, or spoiled: `body` (a field added after signing) or `wrong_secret` |
 | `sim.integrationDeliveries()`, `sim.replayIntegrationDelivery(seq)` | `GET /_sim/integrations/deliveries`, `POST …/deliveries/:seq/replay` | every POST to a webhook (`seq`, the delivery id, the event, `kind`: `signed`, `replay`, `body`, `wrong_secret`, the server's status and answer); POST one again, its bytes and headers verbatim |
 

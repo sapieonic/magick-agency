@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import {
   SIM_DEFAULT_CONNECTION,
+  SIM_VALIDATION_MESSAGES,
   SimMessaging,
   rateLimited,
   type SimConnection,
@@ -45,7 +46,14 @@ import {
   validateSendBody,
 } from './integrations-messaging.js';
 import {
+  SIM_EVENT_NAME,
+  SIM_MAX_DATA_BYTES,
+  SIM_MAX_VARIABLE_LENGTH,
+  SIM_MAX_VARIABLES,
+  SIM_RUN_ERROR_CODES,
+  SIM_RUN_ERROR_MESSAGES,
   SIM_RUN_FINISHED,
+  SIM_VARIABLE_NAME,
   simDeliveryHeaders,
   simPage,
   type SimAutomation,
@@ -54,6 +62,7 @@ import {
   type SimDelivery,
   type SimEvent,
   type SimEventType,
+  type SimRunErrorCode,
   type SimRunStatus,
   type SimTamper,
 } from './integrations-events.js';
@@ -140,13 +149,23 @@ export interface SimRunStart {
   replayed: boolean;
 }
 
+/** A run as the simulator keeps it: the run, the key it was started under and its event name. */
+interface StoredRun {
+  run: SimAutomationRun;
+  idempotencyKey: string;
+  eventName: string;
+}
+
+/** The number of an event id the simulator issued (`evt_sim_<n>`). */
+const eventSeqOf = (id: string): number => Number(id.slice('evt_sim_'.length));
+
 interface Registered {
   identity: Required<Omit<SimIdentityInput, 'connections' | 'templates' | 'credits' | 'automations'>> & { keyId: string };
   refusal: SimRefusal | null;
   messaging: SimMessaging;
   automations: SimAutomation[];
   /** Run id -> the run and the Idempotency-Key it was started with. */
-  runs: Map<string, { run: SimAutomationRun; idempotencyKey: string }>;
+  runs: Map<string, StoredRun>;
   /** The account's events, oldest first (`GET /events`). */
   events: SimEvent[];
   /** Where MagickVoice posts the account's events, and the secret it signs them with; null: no webhook. */
@@ -238,17 +257,30 @@ function automationRoute(method: string, path: string): { op: AutomationOp; id?:
 }
 
 /** A run's body as MagickVoice checks it: `event_name` (1–128), `variables` (text values), `data` (an object). */
+/**
+ * A start's body as MagickVoice checks it, a `400 invalid_request` naming the fields: `event_name`
+ * letters, digits and `. _ : -`, 1 to 128; `variables` at most 50, each name `[A-Za-z0-9_]{1,64}`, each
+ * value a text of at most 2000; `data` an object of at most 16 KiB as JSON; no other key.
+ */
 function validateRunBody(body: unknown): { status: number; code: string; message: string; details?: Record<string, unknown> } | null {
   const fields: string[] = [];
   if (typeof body !== 'object' || body === null || Array.isArray(body)) fields.push('(body)');
   else {
     const b = body as Record<string, unknown>;
-    if (typeof b['event_name'] !== 'string' || b['event_name'].length < 1 || b['event_name'].length > 128) fields.push('event_name');
+    if (typeof b['event_name'] !== 'string' || !SIM_EVENT_NAME.test(b['event_name'])) fields.push('event_name');
     const vars = b['variables'];
-    if (vars !== undefined && (typeof vars !== 'object' || vars === null || Array.isArray(vars)
-      || Object.values(vars as Record<string, unknown>).some((v) => typeof v !== 'string'))) fields.push('variables');
+    if (vars !== undefined) {
+      const entries = typeof vars === 'object' && vars !== null && !Array.isArray(vars) ? Object.entries(vars as Record<string, unknown>) : null;
+      if (entries === null || entries.length > SIM_MAX_VARIABLES) fields.push('variables');
+      else {
+        for (const [name, value] of entries) {
+          if (!SIM_VARIABLE_NAME.test(name) || typeof value !== 'string' || value.length > SIM_MAX_VARIABLE_LENGTH) fields.push(`variables.${name}`);
+        }
+      }
+    }
     const data = b['data'];
-    if (data !== undefined && (typeof data !== 'object' || data === null || Array.isArray(data))) fields.push('data');
+    if (data !== undefined && (typeof data !== 'object' || data === null || Array.isArray(data)
+      || Buffer.byteLength(JSON.stringify(data)) > SIM_MAX_DATA_BYTES)) fields.push('data');
     if (Object.keys(b).some((k) => !['event_name', 'variables', 'data'].includes(k))) fields.push('(body)');
   }
   return fields.length === 0 ? null : { status: 400, code: 'invalid_request', message: 'The request is not valid.', details: { fields } };
@@ -333,7 +365,16 @@ export class IntegrationsApiSim {
   addAutomation(apiKey: string, input: SimAutomationInput): SimAutomation {
     const known = this.known(apiKey);
     if (known.automations.some((a) => a.id === input.id)) throw new Error(`e2e sim: automation ${input.id} is already there`);
-    const automation: SimAutomation = { status: 'active', updated_at: '2026-11-01T10:00:00.000Z', ...input };
+    if (input.status !== undefined && input.status !== 'active' && input.status !== 'paused') {
+      throw new Error('e2e sim: an automation is active or paused');
+    }
+    const automation: SimAutomation = {
+      id: input.id, name: input.name, status: input.status ?? 'active',
+      // MagickVoice answers none as null, never an empty list or object.
+      event_names: input.event_names && input.event_names.length > 0 ? [...input.event_names] : null,
+      sample_payload: input.sample_payload && Object.keys(input.sample_payload).length > 0 ? structuredClone(input.sample_payload) : null,
+      updated_at: input.updated_at ?? '2026-11-01T10:00:00.000Z',
+    };
     known.automations.push(automation);
     return structuredClone(automation);
   }
@@ -348,6 +389,11 @@ export class IntegrationsApiSim {
       throw new Error('e2e sim: a webhook is a loopback http URL and a secret');
     }
     this.known(apiKey).webhook = webhook === null ? null : { ...webhook };
+  }
+
+  /** MagickVoice's retention: that account's oldest `count` events are no longer kept (or listed). */
+  forgetEvents(apiKey: string, count: number): void {
+    this.known(apiKey).events.splice(0, count);
   }
 
   /** Every event recorded, oldest first, whichever account emitted it. */
@@ -378,23 +424,40 @@ export class IntegrationsApiSim {
   }
 
   /**
-   * Ends run `id` as MagickVoice would (`succeeded`, `failed` with its error, `cancelled`), from
-   * `queued` or `running` only, and records its `automation_run.finished` event.
+   * Ends run `id` as MagickVoice would (`succeeded`, `failed` or `cancelled`), from `queued` or
+   * `running` only, and records its `automation_run.finished` event. A run that did not succeed
+   * always carries an error: a code of MagickVoice's six (`engine_error` unless said) with
+   * MagickVoice's line for it, unless the spec gives its own.
    */
-  finishRun(id: string, status: SimRunStatus, error?: { code: string; message: string }): { run: SimAutomationRun; event: SimEvent } {
+  finishRun(id: string, status: SimRunStatus, error?: { code: string; message?: string }): { run: SimAutomationRun; event: SimEvent } {
     if (!SIM_RUN_FINISHED.includes(status)) throw new Error(`e2e sim: a run finishes succeeded, failed or cancelled, not ${String(status)}`);
+    if (error && !(SIM_RUN_ERROR_CODES as string[]).includes(error.code)) {
+      throw new Error(`e2e sim: a run's error code is one of ${SIM_RUN_ERROR_CODES.join(', ')}, not ${error.code}`);
+    }
     for (const [apiKey, k] of this.keys) {
       const stored = k.runs.get(id);
       if (!stored) continue;
       if (SIM_RUN_FINISHED.includes(stored.run.status)) throw new Error(`e2e sim: run ${id} has already finished`);
-      const at = new Date().toISOString();
-      stored.run.status = status;
-      stored.run.finished_at = at;
-      stored.run.error = status === 'failed' ? (error ?? { code: 'step_failed', message: 'A step of the automation failed.' }) : null;
-      const event = this.recordEvent(apiKey, 'automation_run.finished', stored.idempotencyKey, { ...stored.run });
-      return { run: structuredClone(stored.run), event };
+      const code = (error?.code ?? 'engine_error') as SimRunErrorCode;
+      return this.endRun(apiKey, stored, status, status === 'succeeded' ? null : { code, message: error?.message ?? SIM_RUN_ERROR_MESSAGES[code] });
     }
     throw new Error(`e2e sim: no run ${id}`);
+  }
+
+  /**
+   * A run ended, and its `automation_run.finished` recorded: `data` is `{ id, automation_id, status,
+   * error?, finished_at, event_name }`, `error` left out when it succeeded.
+   */
+  private endRun(apiKey: string, stored: StoredRun, status: SimRunStatus, error: SimAutomationRun['error']): { run: SimAutomationRun; event: SimEvent } {
+    const at = new Date().toISOString();
+    stored.run.status = status;
+    stored.run.finished_at = at;
+    stored.run.error = error;
+    const { id, automation_id: automationId } = stored.run;
+    const event = this.recordEvent(apiKey, 'automation_run.finished', stored.idempotencyKey, {
+      id, automation_id: automationId, status, ...(error ? { error } : {}), finished_at: at, event_name: stored.eventName,
+    });
+    return { run: structuredClone(stored.run), event };
   }
 
   /**
@@ -471,8 +534,8 @@ export class IntegrationsApiSim {
   /**
    * Moves a message on, as the provider's callbacks would (`SimMessaging.setMessageStatus`), and
    * records MagickVoice's `message.<status>` event: the envelope's `idempotency_key` the key the
-   * message was sent with, its `data` the agreed shape `{ message_id, to, status, failure }` (the
-   * server's fake writes the same; `failure` null unless the message failed).
+   * message was sent with, its `data` the whole v1 Message as `GET /messages/{id}` answers it, plus
+   * `message_id` (its id again).
    */
   setMessageStatus(id: string, status: SimMessageStatus, failure?: SimMessageFailureCode): { message: SimMessage; event: SimEvent | null } {
     for (const [apiKey, { messaging }] of this.keys) {
@@ -480,11 +543,7 @@ export class IntegrationsApiSim {
       const message = messaging.setMessageStatus(id, status, failure);
       if (status === 'queued') return { message, event: null };
       const sentWith = this.sends.find((s) => s.messageId === id && !s.replayed)?.idempotencyKey ?? null;
-      const f = message.failure;
-      const data = {
-        message_id: message.id, to: message.to, status: message.status,
-        failure: f === null ? null : { code: f.code, message: f.message },
-      };
+      const data = { ...structuredClone(message), message_id: message.id };
       return { message, event: this.recordEvent(apiKey, `message.${status}` as SimEventType, sentWith, data) };
     }
     throw new Error(`e2e sim: no message ${id}`);
@@ -639,14 +698,20 @@ export class IntegrationsApiSim {
   }
 
   /**
-   * The automations and events routes, past the key and its scope: `GET /automations` (`{data,
-   * next_cursor, has_more}`), `GET /automations/{id}`, `POST /automations/{id}/runs` (the body's
-   * shape `400` before the `Idempotency-Key` is claimed; then the claim as a send's: missing `400`, a
-   * stored answer replayed with `Idempotent-Replayed: true`, another request under it `409`; then an
-   * unknown automation `404 not_found`, one not `active` `422 validation_failed`, each stored; then
-   * `202` a `queued` run), `GET /automation-runs/{id}` and `GET /events?after=&limit=` (the account's
-   * events oldest first; `next_cursor` the last event's id, kept on an empty last page; an `after`
-   * it does not have `400 invalid_request`).
+   * The automations and events routes, past the key and its scope. The automations' reads (`GET
+   * /automations`, `/automations/{id}`, `/automation-runs/{id}`) need the account's `automations`
+   * capability (`403 capability_disabled`, `details.capability`); the events list does not.
+   * `GET /automations`: `{data, next_cursor, has_more}`, newest `updated_at` first, 25 a page unless
+   * asked. `POST /automations/{id}/runs`: the body's shape `400` before the `Idempotency-Key` is
+   * claimed; then the claim as a send's (missing `400`, a stored answer replayed with
+   * `Idempotent-Replayed: true`, another request under it `409`); then an unknown automation `404
+   * not_found`, the capability `403`, a paused one `422 validation_failed` with `details.reason`
+   * `automation_paused`, each stored; then `202`: a `queued` run, or one already `cancelled` with
+   * `event_not_accepted` (its `automation_run.finished` recorded) when the automation lists event
+   * names and not this one. `GET /events?after=&limit=`: the account's events oldest first, 100 a
+   * page unless asked; `next_cursor` the last event's id, kept on an empty last page; an `after`
+   * the simulator issued is a position, so one whose event is gone still serves the events after it,
+   * and only a malformed one is `400 invalid_request`.
    */
   private handleAutomations(
     known: Registered,
@@ -659,9 +724,14 @@ export class IntegrationsApiSim {
   ): void {
     const query = Object.fromEntries(new URLSearchParams(req.search));
     const badQuery = (allowed: string[]) => Object.keys(query).some((k) => !allowed.includes(k));
+    const automationsOff = () => known.identity.capabilities['automations'] === false;
+    const refuseOff = () => refuse(403, 'capability_disabled', 'Automations are not enabled for this account.', { capability: 'automations' });
+    if (route.op !== 'listEvents' && route.op !== 'runAutomation' && automationsOff()) return refuseOff();
     switch (route.op) {
       case 'listAutomations': {
-        const page = badQuery(['cursor', 'limit']) ? null : simPage(known.automations, query);
+        const newestFirst = [...known.automations].sort((a, b) =>
+          (a.updated_at === b.updated_at ? (a.id < b.id ? 1 : -1) : (a.updated_at < b.updated_at ? 1 : -1)));
+        const page = badQuery(['cursor', 'limit']) ? null : simPage(newestFirst, query);
         return page ? answer(200, page) : refuse(400, 'invalid_request', 'The request is not valid.', { fields: ['cursor', 'limit'] });
       }
       case 'getAutomation': {
@@ -673,16 +743,20 @@ export class IntegrationsApiSim {
         return r ? answer(200, r.run) : refuse(404, 'not_found', 'No such automation run.');
       }
       case 'listEvents': {
-        const limit = query['limit'] === undefined ? 25 : Number(query['limit']);
+        const limit = query['limit'] === undefined ? 100 : Number(query['limit']);
         if (badQuery(['after', 'limit']) || !Number.isInteger(limit) || limit < 1 || limit > 100) {
           return refuse(400, 'invalid_request', 'The request is not valid.', { fields: ['after', 'limit'] });
         }
         const after = query['after'];
-        const at = after === undefined ? -1 : known.events.findIndex((e) => e.id === after);
-        if (after !== undefined && at < 0) return refuse(400, 'invalid_request', 'cursor is not valid; pass back a next_cursor exactly as it was returned');
-        const data = known.events.slice(at + 1, at + 1 + limit);
+        // A cursor is a position: the events after it, whether or not its own event is still kept.
+        const position = after === undefined ? 0 : /^evt_sim_(\d{1,12})$/.exec(after)?.[1];
+        if (position === undefined) {
+          return refuse(400, 'invalid_request', 'cursor is not valid; pass back a next_cursor exactly as it was returned', { fields: ['after'] });
+        }
+        const rest = known.events.filter((e) => eventSeqOf(e.id) > Number(position));
+        const data = rest.slice(0, limit);
         return answer(200, {
-          data, next_cursor: data.length > 0 ? data[data.length - 1]!.id : (after ?? null), has_more: at + 1 + limit < known.events.length,
+          data, next_cursor: data.length > 0 ? data[data.length - 1]!.id : (after ?? null), has_more: rest.length > limit,
         });
       }
       case 'runAutomation': break;
@@ -732,19 +806,30 @@ export class IntegrationsApiSim {
       return text;
     };
     const automation = known.automations.find((a) => a.id === automationId);
-    if (!automation || automation.status !== 'active') {
-      const [status, code, message] = !automation
-        ? [404, 'not_found', 'No such automation.'] as const
-        : [422, 'validation_failed', 'This automation is not active.'] as const;
+    const refusal: [number, string, string, Record<string, unknown>?] | null = !automation
+      ? [404, 'not_found', 'No such automation.']
+      : automationsOff()
+        ? [403, 'capability_disabled', 'Automations are not enabled for this account.', { capability: 'automations' }]
+        : automation.status !== 'active'
+          ? [422, 'validation_failed', SIM_VALIDATION_MESSAGES.automation_paused, { reason: 'automation_paused' }]
+          : null;
+    if (refusal) {
+      const [status, code, message, details] = refusal;
       record(status, { code });
-      return answer(status, null, {}, store(status, { error: { code, message, request_id: requestId } }));
+      return answer(status, null, {}, store(status, { error: { code, message, request_id: requestId, ...(details ? { details } : {}) } }));
     }
+    const eventName = (body as { event_name: string }).event_name;
     this.runSeq += 1;
     const run: SimAutomationRun = {
       id: `run_sim_${this.runSeq}`, automation_id: automationId, status: 'queued', error: null,
       created_at: new Date().toISOString(), finished_at: null,
     };
-    known.runs.set(run.id, { run, idempotencyKey: idemKey });
+    const kept: StoredRun = { run, idempotencyKey: idemKey, eventName };
+    known.runs.set(run.id, kept);
+    // An automation that lists event names, and not this one, records the run and does nothing.
+    if (automation!.event_names !== null && !automation!.event_names.includes(eventName)) {
+      this.endRun(bearer, kept, 'cancelled', { code: 'event_not_accepted', message: SIM_RUN_ERROR_MESSAGES.event_not_accepted });
+    }
     record(202, { runId: run.id });
     answer(202, null, {}, store(202, run));
   }

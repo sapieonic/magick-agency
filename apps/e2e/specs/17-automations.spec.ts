@@ -185,7 +185,7 @@ test('pausing a campaign starts its own automation with the reason', async ({ wo
   });
   await expectRunInLog(sup, world, campaign.id, 'Started', ['When the campaign is paused: paused by a supervisor', 'MagickVoice automation auto_paused']);
 
-  const { delivery } = await sim.finishIntegrationRun(start!.runId!, 'failed', { error: { code: 'step_failed', message: 'The team lead has no number.' } });
+  const { delivery } = await sim.finishIntegrationRun(start!.runId!, 'failed', { error: { code: 'engine_error', message: 'The team lead has no number.' } });
   expect(delivery).toMatchObject({ status: 200 });
   await expectRunInLog(sup, world, campaign.id, 'Failed', ['When the campaign is paused: paused by a supervisor'], 15_000);
   expect((await runsOf(supervisorApi, campaign.id))[0]).toMatchObject({ status: 'failed', reason: 'automation_failed' });
