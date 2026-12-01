@@ -55,6 +55,11 @@ export type SimAutomationInput = { id: string; name: string } & Partial<{
   event_names: string[] | null;
   sample_payload: Record<string, unknown> | null;
   updated_at: string;
+  /**
+   * When it was made, which orders `GET /automations` (newest first). Not on the wire: MagickVoice's
+   * v1 automation does not carry it. Unless said, each one added is made a second after the one before.
+   */
+  created_at: string;
 }>;
 
 /**

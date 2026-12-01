@@ -121,8 +121,10 @@ URL), never the in-process fake.
 **Automations and events** (`src/sim/integrations-events.ts`), as MagickVoice's v1 answers them
 (docs/integrations.md §13). An account's automations are on `external.event`, `active` unless the
 spec says `paused` (there is no other status); `event_names` and `sample_payload` are null when it
-has none. `GET /automations` answers `{data, next_cursor, has_more}`, newest `updated_at` first, 25
-a page unless asked (scope `automations.read`). The automations' reads and a start need the
+has none. `GET /automations` answers `{data, next_cursor, has_more}`, newest made first (when it
+was made, then its id, descending; `editAutomation` changes one and it keeps its place), 25 a page
+unless asked (scope `automations.read`). `GET /events` takes a blank `limit` as unset (100 a page);
+one not a whole number from 1 to 100 is a `400`. The automations' reads and a start need the
 account's `automations` capability (`403 capability_disabled`, `details.capability`); the events list
 does not. A start (scope `automations.trigger`) checks the body (`event_name` letters, digits and
 `. _ : -`, 1 to 128; at most 50 `variables`, each name `[A-Za-z0-9_]{1,64}` and each value a text of

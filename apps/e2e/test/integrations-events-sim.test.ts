@@ -173,17 +173,17 @@ describe('the simulated automations and runs, as the fetch transport reads them'
     sim.register(k, {
       scopes: SCOPES,
       automations: [
-        { id: 'auto_1', name: 'Follow up', event_names: ['call.dispositioned'], sample_payload: { variables: { customer: 'x' } }, updated_at: '2026-11-20T10:00:00.000Z' },
-        { id: 'auto_2', name: 'Old flow', status: 'paused', event_names: [], sample_payload: {}, updated_at: '2026-11-10T10:00:00.000Z' },
+        { id: 'auto_1', name: 'Follow up', event_names: ['call.dispositioned'], sample_payload: { variables: { customer: 'x' } }, updated_at: '2026-11-20T10:00:00.000Z', created_at: '2026-11-20T10:00:00.000Z' },
+        { id: 'auto_2', name: 'Old flow', status: 'paused', event_names: [], sample_payload: {}, updated_at: '2026-11-10T10:00:00.000Z', created_at: '2026-11-10T10:00:00.000Z' },
       ],
     });
     const first = await transport().listAutomations(k, { limit: 1 });
     expect(first).toMatchObject({ data: [{ id: 'auto_1', status: 'active', event_names: ['call.dispositioned'] }], has_more: true });
     const second = await transport().listAutomations(k, { limit: 1, cursor: first.next_cursor! });
     expect(second).toMatchObject({ data: [{ id: 'auto_2', status: 'paused', event_names: null, sample_payload: null }], has_more: false, next_cursor: null });
-    // Newest updated_at first, whatever order they were added in; 25 a page unless asked.
-    sim.addAutomation(k, { id: 'auto_3', name: 'Newest', updated_at: '2026-11-25T10:00:00.000Z' });
-    for (let i = 0; i < 25; i++) sim.addAutomation(k, { id: `auto_old_${String(i).padStart(2, '0')}`, name: 'Older', updated_at: '2026-01-01T00:00:00.000Z' });
+    // Newest made first, whatever order they were added in; 25 a page unless asked.
+    sim.addAutomation(k, { id: 'auto_3', name: 'Newest', created_at: '2026-11-25T10:00:00.000Z' });
+    for (let i = 0; i < 25; i++) sim.addAutomation(k, { id: `auto_old_${String(i).padStart(2, '0')}`, name: 'Older', created_at: '2026-01-01T00:00:00.000Z' });
     const page = await transport().listAutomations(k);
     expect(page.data).toHaveLength(25);
     expect(page.data.slice(0, 3).map((a) => a.id)).toEqual(['auto_3', 'auto_1', 'auto_2']);
@@ -191,6 +191,35 @@ describe('the simulated automations and runs, as the fetch transport reads them'
     expect(() => sim.addAutomation(k, { id: 'auto_draft', name: 'Draft', status: 'draft' as never })).toThrow(/active or paused/);
     expect((await transport().getAutomation(k, 'auto_2')).data.name).toBe('Old flow');
     await expect(transport().getAutomation(k, 'auto_9')).rejects.toMatchObject({ code: 'not_found', status: 404 });
+  });
+
+  it('pages by when each was made: an automation edited between pages keeps its place, none skipped or served twice', async () => {
+    const k = key('a7');
+    sim.register(k, {
+      scopes: SCOPES,
+      automations: [
+        { id: 'auto_a', name: 'A', created_at: '2026-11-01T10:00:00.000Z', updated_at: '2026-11-01T10:00:00.000Z' },
+        { id: 'auto_b', name: 'B', created_at: '2026-11-02T10:00:00.000Z', updated_at: '2026-11-02T10:00:00.000Z' },
+        { id: 'auto_c', name: 'C', created_at: '2026-11-03T10:00:00.000Z', updated_at: '2026-11-03T10:00:00.000Z' },
+      ],
+    });
+    const first = await transport().listAutomations(k, { limit: 1 });
+    expect(first.data.map((a) => a.id)).toEqual(['auto_c']);
+    // The oldest is edited: newest by updated_at now, but its place is by when it was made.
+    sim.editAutomation(k, 'auto_a', { name: 'A, renamed', updated_at: '2026-11-30T10:00:00.000Z' });
+    const rest = await transport().listAutomations(k, { limit: 5, cursor: first.next_cursor! });
+    expect(rest.data.map((a) => [a.id, a.name])).toEqual([['auto_b', 'B'], ['auto_a', 'A, renamed']]);
+    expect(rest.data[1]).not.toHaveProperty('created_at');
+  });
+
+  it('GET /events: a blank limit is unset (100 a page); one not a whole number from 1 to 100 is a 400', async () => {
+    const k = key('a8');
+    sim.register(k, { scopes: SCOPES });
+    const get = (limit: string) => fetch(`${baseUrl}/integrations/v1/events?limit=${limit}`, { headers: { authorization: `Bearer ${k}` } });
+    const blank = await get('');
+    expect(blank.status).toBe(200);
+    expect(await blank.json()).toMatchObject({ data: [], has_more: false });
+    for (const bad of ['abc', '0', '101', '2.5']) expect((await get(bad)).status, bad).toBe(400);
   });
 
   it('needs the scopes: automations.read to list, automations.trigger to start, events.read for events', async () => {

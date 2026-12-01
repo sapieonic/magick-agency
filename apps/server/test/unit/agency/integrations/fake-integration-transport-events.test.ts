@@ -32,6 +32,19 @@ describe('the fake: automations, runs and events (MV105)', () => {
     await expect(fake.getAutomation(KEY, 'nope')).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('serves the scripted list as MagickVoice orders it, newest made first: one edited between pages keeps its place', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, ['auto_c', 'auto_b', 'auto_a'].map((id) => fakeAutomation({ id, name: id })));
+    const first = await fake.listAutomations(KEY, { limit: 1 });
+    expect(first.data.map((a) => a.id)).toEqual(['auto_c']);
+    const edited = fake.editAutomation(KEY, 'auto_a', { name: 'A, renamed', status: 'paused' });
+    expect(edited).toMatchObject({ id: 'auto_a', name: 'A, renamed', status: 'paused' });
+    expect(edited.updated_at > '2026-11-01T10:00:00.000Z').toBe(true);
+    const rest = await fake.listAutomations(KEY, { limit: 5, cursor: first.next_cursor! });
+    expect(rest.data.map((a) => [a.id, a.name])).toEqual([['auto_b', 'auto_b'], ['auto_a', 'A, renamed']]);
+    expect(() => fake.editAutomation(KEY, 'auto_gone', { name: 'x' })).toThrow(/no automation auto_gone/);
+  });
+
   it("runAutomation keeps MagickVoice's idempotency: the same request replays the original run, another under the key is idempotency_key_reused", async () => {
     const fake = new FakeIntegrationTransport();
     const first = await fake.runAutomation(KEY, RUN);

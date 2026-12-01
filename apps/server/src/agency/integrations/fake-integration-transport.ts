@@ -30,7 +30,9 @@
  *  - Failures: `failKey` (every call with a key), `failNext` (the next call, or the next call of
  *    one method), queued in order.
  *  - Phase 3 (MV105): `listAutomations` / `getAutomation` answer what was scripted
- *    (`setAutomations`, `setDefaultAutomations`); `runAutomation(key, request)` starts a run
+ *    (`setAutomations`, `setDefaultAutomations`), the list in the order given, which stands for
+ *    MagickVoice's: newest made first (MV152 amended); `editAutomation` changes one in place, so it
+ *    keeps its place between pages as MagickVoice's does; `runAutomation(key, request)` starts a run
  *    `fake_run_<n>` (`queued`) with MagickVoice's idempotency, as `sendMessage`'s: the same request
  *    under a key replays the original run (`replayed: true`), another request under it is `409
  *    idempotency_key_reused`; an automation not scripted is `404 not_found` where automations were
@@ -354,6 +356,17 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   /** The automations this key's account has. */
   setAutomations(apiKey: string, automations: IntegrationAutomation[]): void {
     this.automations.set(apiKey, structuredClone(automations));
+  }
+
+  /**
+   * An automation changed in MagickVoice, its `updated_at` moved on (now, unless said). It keeps its
+   * place in the list: MagickVoice's v1 orders `GET /automations` by when each was made (MV152 amended).
+   */
+  editAutomation(apiKey: string, id: string, change: Partial<Omit<IntegrationAutomation, 'id'>>): IntegrationAutomation {
+    const found = this.automationsOf(apiKey).find((a) => a.id === id);
+    if (!found) throw new Error(`fake: no automation ${id}`);
+    Object.assign(found, change, { updated_at: change.updated_at ?? new Date().toISOString() });
+    return structuredClone(found);
   }
 
   /** The automations of a key with none set. */

@@ -314,8 +314,13 @@ export class IntegrationsApiSim {
   private seq = 0;
   /** Ids for templates and messages, unique across every key's account. */
   private ids = 0;
+  /** When each automation was made (its order in `GET /automations`), kept off the wire. */
+  private automationMade = new WeakMap<SimAutomation, string>();
+  private automationsMade = 0;
 
   reset(): void {
+    this.automationMade = new WeakMap();
+    this.automationsMade = 0;
     this.requests.length = 0;
     this.sends.length = 0;
     this.runStarts.length = 0;
@@ -375,7 +380,19 @@ export class IntegrationsApiSim {
       updated_at: input.updated_at ?? '2026-11-01T10:00:00.000Z',
     };
     known.automations.push(automation);
+    this.automationMade.set(automation, input.created_at ?? new Date(Date.UTC(2026, 10, 1) + this.automationsMade++ * 1000).toISOString());
     return structuredClone(automation);
+  }
+
+  /**
+   * An automation changed in MagickVoice (its name, status, event names or sample payload), its
+   * `updated_at` moved on: it keeps its place in `GET /automations`, which is by when it was made.
+   */
+  editAutomation(apiKey: string, id: string, change: Partial<Omit<SimAutomation, 'id'>>): SimAutomation {
+    const found = this.known(apiKey).automations.find((a) => a.id === id);
+    if (!found) throw new Error(`e2e sim: no automation ${id}`);
+    Object.assign(found, change, { updated_at: change.updated_at ?? new Date().toISOString() });
+    return structuredClone(found);
   }
 
   /**
@@ -700,15 +717,15 @@ export class IntegrationsApiSim {
    * The automations and events routes, past the key and its scope. The automations' reads (`GET
    * /automations`, `/automations/{id}`, `/automation-runs/{id}`) need the account's `automations`
    * capability (`403 capability_disabled`, `details.capability`); the events list does not.
-   * `GET /automations`: `{data, next_cursor, has_more}`, newest `updated_at` first, 25 a page unless
-   * asked. `POST /automations/{id}/runs`: the body's shape `400` before the `Idempotency-Key` is
+   * `GET /automations`: `{data, next_cursor, has_more}`, newest made first (`created_at`, then `id`,
+   * descending; an edit keeps an automation's place), 25 a page unless asked. `POST /automations/{id}/runs`: the body's shape `400` before the `Idempotency-Key` is
    * claimed; then the claim as a send's (missing `400`, a stored answer replayed with
    * `Idempotent-Replayed: true`, another request under it `409`); then an unknown automation `404
    * not_found`, the capability `403`, a paused one `422 validation_failed` with `details.reason`
    * `automation_paused`, each stored; then `202`: a `queued` run, or one already `cancelled` with
    * `event_not_accepted` (its `automation_run.finished` recorded) when the automation lists event
    * names and not this one. `GET /events?after=&limit=`: the account's events oldest first, 100 a
-   * page unless asked; `next_cursor` the last event's id, kept on an empty last page; an `after`
+   * page unless asked (a blank `limit` is unset; one not a whole number from 1 to 100 is a `400`); `next_cursor` the last event's id, kept on an empty last page; an `after`
    * the simulator issued is a position, so one whose event is gone still serves the events after it,
    * and only a malformed one is `400 invalid_request`.
    */
@@ -728,8 +745,10 @@ export class IntegrationsApiSim {
     if (route.op !== 'listEvents' && route.op !== 'runAutomation' && automationsOff()) return refuseOff();
     switch (route.op) {
       case 'listAutomations': {
+        // Newest made first, `(created_at DESC, id DESC)`: an edit between pages keeps its place.
+        const made = (a: SimAutomation) => this.automationMade.get(a) ?? '';
         const newestFirst = [...known.automations].sort((a, b) =>
-          (a.updated_at === b.updated_at ? (a.id < b.id ? 1 : -1) : (a.updated_at < b.updated_at ? 1 : -1)));
+          (made(a) === made(b) ? (a.id < b.id ? 1 : -1) : (made(a) < made(b) ? 1 : -1)));
         const page = badQuery(['cursor', 'limit']) ? null : simPage(newestFirst, query);
         return page ? answer(200, page) : refuse(400, 'invalid_request', 'The request is not valid.', { fields: ['cursor', 'limit'] });
       }
@@ -742,7 +761,8 @@ export class IntegrationsApiSim {
         return r ? answer(200, r.run) : refuse(404, 'not_found', 'No such automation run.');
       }
       case 'listEvents': {
-        const limit = query['limit'] === undefined ? 100 : Number(query['limit']);
+        // A blank `limit` is unset, as MagickVoice reads it; anything else must be 1–100.
+        const limit = query['limit'] === undefined || query['limit'].trim() === '' ? 100 : Number(query['limit']);
         if (badQuery(['after', 'limit']) || !Number.isInteger(limit) || limit < 1 || limit > 100) {
           return refuse(400, 'invalid_request', 'The request is not valid.', { fields: ['after', 'limit'] });
         }
