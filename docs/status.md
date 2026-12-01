@@ -2993,8 +2993,8 @@ account. Built on the contracts, the database, the server and the console behind
 | Server | `/proxy/agency/integrations/magickvoice` (get, connect, verify, rotate, disconnect), the service and repository, the transport port with the fetch transport (the one file that calls MagickVoice) and the fake (tests, e2e); config `agency.magickvoice.*`; audit `agency_integration.*` |
 | Console | Settings › Integrations ("This account"), its search entry |
 
-Not built: sending to MagickVoice (the fetch transport's `send` refuses; the automations' outbox sends
-through the fake, MV20 onwards). The e2e stack checks keys with the real fetch transport against the
+Sending to MagickVoice, not built in this entry, followed: the messages API in phase 2 part 2, and
+the signed events, `run_automation` and the campaign triggers in phase 3 (both below). The e2e stack checks keys with the real fetch transport against the
 simulator's copy of the v1 API (spec 15). Not verified: no call to a real MagickVoice account yet; the
 `dart test` of `agency_wire` ran outside the Flutter workspace (the platform fixture gains one flag
 key). The MV rulings are this build's, for Manas to confirm.
@@ -3085,6 +3085,42 @@ are in the PR.
 Not built: conditions in the editor (rules with conditions keep them), `run_automation` (phase 3),
 the campaign triggers (phase 3). Not verified: against a real MagickVoice account, in a real browser.
 Open for Manas: CS22–CS25, CT24–CT26 and MV85–MV95 (defaults).
+
+### MagickVoice automations, phase 3: signed events, automations and the campaign triggers 2026-12-01 (MV105–MV155, [`integrations.md`](integrations.md) §9–§13)
+
+MagickVoice tells Agency what happened to what it was asked to do, and Agency starts MagickVoice
+automations (tracks A1–A7). Each event is a signed POST to the link's own receiver URL, checked with
+the link's sealed signing secret, recorded once by its id and applied to the run it names, forward
+only; an events sweep reads each live link's `GET /integrations/v1/events` through the receiver's own
+path as its safety net, and the status check becomes a bounded fallback. `run_automation` runs are
+started for real, from a call's outcome and from the campaign's own changes to paused, stopped and
+completed. The console picks an automation beside "Then send WhatsApp". A wire review against
+MagickVoice's own v1 brought the adapter, the fake and the e2e simulator to what it answers
+(MV147–MV155). The test counts are in the PR.
+
+| Part | What |
+|---|---|
+| Data | 0085 the unclear-send index (MV98); 0086 the link's sealed signing secret and its 24-hour grace; 0087 `agency_integration_events` (de-dup by event id); 0088 the link's events cursor and the sweep's state on it (its claim, last read, error, failure count and retry time) |
+| Server | the signed receiver (`POST /api/v1/webhooks/<provider>/:linkId`, raw body, signature before parse; MV105–MV119); the signing secret's save, replace and remove; the events sweep (MV120–MV129); the status check as the fallback, at most seven looks, none after 48 hours (MV126, MV127); the transition hooks on `paused`, `stopped` and `completed` with the pause's reason (MV130–MV135); `run_automation` live (`POST /automations/{id}/runs` under the run's key); the picker's reads of the linked account's automations (MV140–MV146); the port's automations and events on the fetch adapter and the fake |
+| Console | Settings › Integrations' "Delivery updates from MagickVoice" (the receiver URL, the signing secret); "Then run automation" on each outcome; "When this campaign is paused / stopped / completed" under Agents & timing's Advanced and in an account template's Automations section; the run log's automation results and a pause's reason |
+| E2E | the simulator's automations, runs, events and signed deliveries; specs 17 and 18 |
+
+Not built: the SDK swap (one file, `magickvoice-fetch-transport.ts`, once `@magickvoice/sdk` can be
+installed), conditions in the editor, other call types. Not verified: against a real MagickVoice
+account (built to its v1 through the fake and the simulator), in a real browser. Open for Manas:
+
+- **The capability gate is inert.** `GOVERNANCE_ENABLED` is off on MagickVoice, so its
+  `integrations` capability gate on the v1 API refuses nothing today; switching governance on there
+  makes it bite for accounts without the capability.
+- **Publishing the SDK:** its licence, the npm org and a publish token (§9, "The SDK swap").
+- **The host:** whether `https://api.magickvoice.com` is MagickVoice's real API host (the default of
+  `AGENCY_MAGICKVOICE_BASE_URL`, §5).
+- **MV148–MV155** aligned with MagickVoice's final behaviour (a paused automation's start, an
+  automation that did nothing, value names at run time, the envelope's key length, the fake and the
+  simulator, the receiver base's port, a run and the events feed scoped to the integration).
+- Still open from earlier: the MV rulings themselves (this build's, to confirm), a safe, expiring
+  recording link (MV66), 402 retried for an hour (MV76), and the assumptions MagickVoice has not
+  stated (an events retention of at least 7 days, MV122; a redelivery window of days, MV114).
 
 ## Not built
 
