@@ -122,9 +122,10 @@ export const MAX_BODY_BYTES = 64 * 1024;
 export const EVENTS_PAGE_MAX_BODY_BYTES = 512 * 1024;
 
 /**
- * MV147: a page of `GET /automations`. Each automation's `sample_payload` may be up to 16 KiB, and
- * the catalogue asks for 20 a page (`CATALOG_PAGE_SIZE`): about 330 KiB at most, so 1 MiB leaves
- * three times that.
+ * MV147: a page of `GET /automations`. One automation is at most about 25 KB: its `sample_payload`
+ * up to 16 KiB, up to 50 `event_names` of up to 128 characters, its name, with JSON's quoting. The
+ * catalogue asks for 20 a page (`CATALOG_PAGE_SIZE`): about 500 KB at the worst, so 1 MiB leaves
+ * about twice that.
  */
 export const AUTOMATIONS_PAGE_MAX_BODY_BYTES = 1024 * 1024;
 

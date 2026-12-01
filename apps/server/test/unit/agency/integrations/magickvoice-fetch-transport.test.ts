@@ -526,6 +526,19 @@ describe('the MagickVoice fetch adapter: the pages that are larger than one answ
     expect((await transport().listAutomations(KEY, { limit: 20 })).data).toHaveLength(20);
     handler = reply(200, JSON.stringify(twenty).padEnd(AUTOMATIONS_PAGE_MAX_BODY_BYTES + 1, ' '));
     expect(await failure(transport().listAutomations(KEY))).toMatchObject({ code: 'unexpected_response', status: 200 });
+    // The worst page of 20: each automation with a 16 KiB sample, 50 event names of 128 characters and a long name, about 500 KB.
+    const worst = {
+      data: Array.from({ length: 20 }, (_, i) => ({
+        ...AUTOMATION, id: `auto_w${i}`, name: 'n'.repeat(1000), sample_payload: { blob: 'x'.repeat(16 * 1024 - 12) },
+        event_names: Array.from({ length: 50 }, (_, j) => `${String(j).padStart(2, '0')}${'e'.repeat(126)}`),
+      })),
+      next_cursor: null, has_more: false,
+    };
+    const worstBytes = Buffer.byteLength(JSON.stringify(worst));
+    expect(worstBytes).toBeGreaterThan(480_000);
+    expect(worstBytes).toBeLessThan(AUTOMATIONS_PAGE_MAX_BODY_BYTES);
+    handler = reply(200, worst);
+    expect((await transport().listAutomations(KEY, { limit: 20 })).data).toHaveLength(20);
     // Every other answer keeps 64 KiB: one automation, or `/me`.
     handler = reply(200, { ...AUTOMATION, sample_payload: sample });
     expect((await transport().getAutomation(KEY, 'auto_1')).data.id).toBe('auto_1');
