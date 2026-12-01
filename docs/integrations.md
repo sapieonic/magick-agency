@@ -868,7 +868,7 @@ review of Agency's adapter, fake and e2e simulator against it found where this b
 (§10, §11, §12) differ from what MagickVoice answers. These rulings bring Agency to it; the
 assumptions they correct are marked in place.
 
-### Rulings MV147–
+### Rulings MV147–MV152
 
 | ID | Topic | Rule |
 |---|---|---|
