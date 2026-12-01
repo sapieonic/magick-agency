@@ -297,7 +297,10 @@ export class IntegrationEventSweep {
         if (!(await this.repo.moveEventsCursor(link.id, link.events_claimed_at, from, to))) return 'fenced';
         cursor = to;
       }
-      if (!answer.has_more) {
+      // MV158: a page that does not say `has_more` has more while its cursor moves on, so it never
+      // ends the read early; the page that moves it no further is the last.
+      const more = answer.has_more ?? (to !== null && to !== from);
+      if (!more) {
         await finish(null, clean());
         return 'caught_up';
       }

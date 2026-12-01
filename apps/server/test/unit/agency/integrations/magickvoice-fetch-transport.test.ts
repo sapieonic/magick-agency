@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { IntegrationCatalog } from '../../../../src/agency/integrations/integration-catalog.js';
+import { IntegrationEventSweep } from '../../../../src/agency/integrations/integration-event-sweep.js';
 import {
   createMagickVoiceFetchTransport,
   AUTOMATIONS_PAGE_MAX_BODY_BYTES,
@@ -487,6 +489,83 @@ describe('the MagickVoice fetch adapter: automations and events (SDK 0.3, MV105)
     // A page that is not a page is still unreadable.
     handler = reply(200, { data: 'nope', next_cursor: null, has_more: false });
     expect(await failure(transport().listEvents(KEY))).toMatchObject({ code: 'unexpected_response', retryable: false });
+  });
+});
+
+describe('a page that does not say has_more is read on by its cursor (MV158)', () => {
+  /**
+   * Pages of `pages[i]` by `?cursor=` / `?after=` (`c<i>`), each with its next cursor and NO has_more.
+   * `events`: as MagickVoice's events feed, a cursor is a position, kept on the last page and past it
+   * (the position after the last event served); else, as its automations list, null on the last page.
+   */
+  function paged(pages: unknown[][], events: boolean): Handler {
+    return (req, res) => {
+      const url = new URL(req.url!, 'http://x');
+      const at = url.searchParams.get('cursor') ?? url.searchParams.get('after');
+      const i = at === null ? 0 : Number(at.slice(1));
+      const data = pages[i] ?? [];
+      const next = events ? `c${Math.min(i + 1, pages.length)}` : (i + 1 < pages.length ? `c${i + 1}` : null);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data, next_cursor: next }));
+    };
+  }
+
+  it('the adapter leaves an absent has_more absent, never false', async () => {
+    handler = reply(200, { data: [AUTOMATION], next_cursor: 'c2' });
+    expect((await transport().listAutomations(KEY)).has_more).toBeUndefined();
+    handler = reply(200, { data: [WIRE_EVENT], next_cursor: 'c2' });
+    expect((await transport().listEvents(KEY)).has_more).toBeUndefined();
+    handler = reply(200, { data: [WIRE_EVENT], next_cursor: 'c2', has_more: null });
+    expect((await transport().listEvents(KEY)).has_more).toBeUndefined();
+    handler = reply(200, { data: [WIRE_EVENT], next_cursor: 'c2', has_more: false });
+    expect((await transport().listEvents(KEY)).has_more).toBe(false);
+  });
+
+  it('the automations picker: next_cursor set and has_more absent reads the next page; the last page ends it, not cut', async () => {
+    handler = paged([[{ ...AUTOMATION, id: 'auto_1' }], [{ ...AUTOMATION, id: 'auto_2' }]], false);
+    const catalog = new IntegrationCatalog({
+      linkRef: async () => ({ kind: 'ok', keyRef: 'link_1:1' }),
+      openKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }),
+      transport: () => transport(),
+    });
+    const res = await catalog.automations({ tenantId: 't', accountId: 'a' });
+    expect(res.ok && res.value).toMatchObject({ truncated: false, automations: [{ id: 'auto_1' }, { id: 'auto_2' }] });
+    expect(seen.map((r) => r.url)).toEqual([
+      expect.stringMatching(/^\/integrations\/v1\/automations\?limit=/),
+      expect.stringMatching(/^\/integrations\/v1\/automations\?cursor=c1&limit=/),
+    ]);
+  });
+
+  it('the events sweep: next_cursor set and has_more absent reads the next page, caught up once a page moves the cursor no further', async () => {
+    // MagickVoice's last page keeps the position after the last event served as its cursor.
+    handler = paged([[WIRE_EVENT], [{ ...WIRE_EVENT, id: 'evt_2' }]], true);
+    const moves: Array<[string | null, string | null]> = [];
+    const finished: Array<string | null> = [];
+    const sweep = new IntegrationEventSweep({
+      transport: transport(),
+      resolveApiKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }),
+      isEnabled: async () => true,
+      repo: {
+        claimEventSweeps: async () => [{
+          id: 'link_1', tenant_id: 't', account_id: 'a', external_account_id: 'acc_1', events_cursor: null,
+          events_claimed_at: new Date(), events_poll_error: null, events_apply_failures: 0,
+          events_apply_failed_event_id: null, events_apply_passed_event_ids: [],
+        }],
+        moveEventsCursor: async (_id, _at, from, to) => { moves.push([from, to]); return true; },
+        finishEventSweep: async (_id, _at, error) => { finished.push(error); return true; },
+      },
+      // Every event judged as the receiver would judge one naming no run of Agency's.
+      events: { transaction: async (fn) => fn({ query: async () => ({ rows: [] }) } as never), claimEvent: async () => true, setEventResult: async () => {},
+        applyMessageEvent: async () => 'unknown_run', applyAutomationRunEvent: async () => 'unknown_run' },
+    }, { pageSize: 1, maxPages: 10 });
+    expect(await sweep.tick()).toMatchObject({ caught_up: 1 });
+    expect(seen.map((r) => r.url)).toEqual([
+      '/integrations/v1/events?limit=1',
+      '/integrations/v1/events?after=c1&limit=1',
+      '/integrations/v1/events?after=c2&limit=1',
+    ]);
+    expect(moves).toEqual([[null, 'c1'], ['c1', 'c2']]);
+    expect(finished).toEqual([null]);
   });
 });
 

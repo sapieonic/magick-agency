@@ -159,6 +159,12 @@ const nullish = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transfor
 const iso = z.string().max(64);
 const isoOrNull = nullish(iso);
 const text = (max: number) => z.string().max(max);
+/**
+ * A page's `has_more` (MV158): MagickVoice's v1 sends it on every automations and events page, as a
+ * boolean. One that is absent (or null) is left absent, never read as false: the reader then goes on
+ * by the page's `next_cursor`, so a page that leaves it out never ends a read early.
+ */
+const hasMore = z.boolean().nullish().transform((v): boolean | undefined => v ?? undefined);
 const textOrNull = (max: number) => nullish(z.string().max(max));
 
 /** `Connection` (open: unknown fields are dropped, never refused). */
@@ -200,7 +206,7 @@ const automationRunSchema = z.object({
   created_at: iso, finished_at: isoOrNull,
 });
 const automationsPageSchema = z.object({
-  data: z.array(automationSchema).max(100), next_cursor: nullish(z.string().max(2048)), has_more: z.boolean().default(false),
+  data: z.array(automationSchema).max(100), next_cursor: nullish(z.string().max(2048)), has_more: hasMore,
 });
 
 const VALIDATION_REASONS = new Set<string>(INTEGRATION_VALIDATION_REASONS);
@@ -744,7 +750,7 @@ function unreadableIdOf(raw: unknown): string | null {
 const eventsPageSchema = z.object({
   data: z.array(z.unknown()).max(100),
   next_cursor: nullish(z.string().max(2048)),
-  has_more: z.boolean().default(false),
+  has_more: hasMore,
 }).transform((page) => {
   const events: IntegrationEvent[] = [];
   const unreadable: Array<{ id: string | null }> = [];

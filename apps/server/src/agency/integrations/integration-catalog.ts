@@ -254,7 +254,9 @@ export class IntegrationCatalog {
 /**
  * Every page of a list, at most {@link CATALOG_MAX_PAGES}; `truncated` when MagickVoice had more
  * (MV80). A list that answers `has_more` (the automations, MV140) is read by it, so a page with more
- * and no cursor to them is cut there and says so; one that does not ends at its last cursor.
+ * and no cursor to them is cut there and says so; one that does not end on `has_more: false` reads
+ * on by its cursor and ends at its last one. Only a `has_more` actually sent ends a read: a page that
+ * leaves it out (the adapter leaves it absent, MV158) is read on by its `next_cursor`.
  */
 async function allPages<T>(
   page: (cursor: string | null) => Promise<IntegrationPage<T> & { has_more?: boolean }>,

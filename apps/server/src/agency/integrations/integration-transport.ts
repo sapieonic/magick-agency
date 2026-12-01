@@ -251,9 +251,12 @@ export interface IntegrationAutomation {
   updated_at: string;
 }
 
-/** A page of automations: `has_more` as MagickVoice answers it, `next_cursor` when it sends one. */
+/**
+ * A page of automations: `has_more` as MagickVoice answers it, `next_cursor` when it sends one.
+ * `has_more` absent: not said (MagickVoice's v1 always says it), and the reader goes on by the cursor (MV158).
+ */
 export interface IntegrationAutomationsPage extends IntegrationPage<IntegrationAutomation> {
-  has_more: boolean;
+  has_more?: boolean;
 }
 
 /** One run of an automation (`queued → running → succeeded | failed | cancelled`). */
@@ -352,7 +355,8 @@ export interface IntegrationEventsPage {
   /** The entries that are not readable events, in page order: their `id` (a string of 1–128), else null. Never the body. */
   unreadable: Array<{ id: string | null }>;
   next_cursor: string | null;
-  has_more: boolean;
+  /** Absent: not said (MagickVoice's v1 always says it); the sweep goes on by the cursor (MV158). */
+  has_more?: boolean;
   requestId: string | null;
 }
 
