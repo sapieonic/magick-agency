@@ -69,6 +69,18 @@ describe('the fake: automations, runs and events (MV105)', () => {
     await expect(fake.getAutomationRun(OTHER, run.id)).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('getAutomationRun is scoped to the integration that started the run: another integration on the same account is not_found (MV154)', async () => {
+    const fake = new FakeIntegrationTransport();
+    const SAME_INTEGRATION = `mvk_live_${'ef'.repeat(20)}`;
+    fake.setIdentity(KEY, { integration: { id: 'int_a', name: 'A' } });
+    const { data: run } = await fake.runAutomation(KEY, RUN);
+    fake.setIdentity(OTHER, { integration: { id: 'int_b', name: 'B' } });
+    await expect(fake.getAutomationRun(OTHER, run.id)).rejects.toMatchObject({ code: 'not_found', status: 404 });
+    // A replaced key of the same integration still reads it.
+    fake.setIdentity(SAME_INTEGRATION, { integration: { id: 'int_a', name: 'A' } });
+    expect((await fake.getAutomationRun(SAME_INTEGRATION, run.id)).data.id).toBe(run.id);
+  });
+
   it("a message's moves are events; listEvents pages the account's after a cursor", async () => {
     const fake = new FakeIntegrationTransport();
     const { data: m } = await fake.sendMessage(KEY, SEND);

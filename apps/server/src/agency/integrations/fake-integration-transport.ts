@@ -725,7 +725,10 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.throwIfScripted(apiKey, 'getAutomationRun');
     const key = this.runIds.get(id);
     const stored = key === undefined ? undefined : this.runsByKey.get(key);
-    if (!stored?.run || this.accountOf(stored.apiKey) !== this.accountOf(apiKey)) throw fakeTransportError('not_found');
+    // MagickVoice scopes a run to the integration that started it: any key of that integration reads
+    // it (a replaced key included); another integration's key, even on the same account, does not.
+    if (!stored?.run || this.integrationOf(stored.apiKey) !== this.integrationOf(apiKey)
+      || this.accountOf(stored.apiKey) !== this.accountOf(apiKey)) throw fakeTransportError('not_found');
     return { data: structuredClone(stored.run), requestId: 'req_fake' };
   }
 
@@ -765,6 +768,11 @@ export class FakeIntegrationTransport implements IntegrationTransport {
       if (gone) this.runIds.delete(gone.id);
       this.runsByKey.delete(oldest);
     }
+  }
+
+  /** The MagickVoice integration a key belongs to: its identity's, else the default identity's. */
+  private integrationOf(apiKey: string): string {
+    return (this.identities.get(apiKey) ?? this.defaultIdentity).integration.id;
   }
 
   /** The MagickVoice account a key acts on: its identity's, else the default identity's. */
