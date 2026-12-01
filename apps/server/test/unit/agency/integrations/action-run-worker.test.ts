@@ -518,10 +518,21 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       expect(await w.tick()).toMatchObject({ skipped: 1, sent: 0 });
       expect(transport.runAutomation).not.toHaveBeenCalled();
       expect(r.markSkipped).toHaveBeenCalledWith(expect.any(String), 1, 'rule_invalid',
-        "MagickVoice takes value names of letters, numbers and _ only, and this rule's name 'header.name' is not, so the automation was not started. Give the value a new name in the rule");
+        "MagickVoice takes value names of letters, numbers and _ only, so the automation was not started. Give the value a new name in the rule: 'header.name'");
       expect(JSON.stringify(r.markSkipped.mock.calls)).not.toContain('Ravi');
       expect(automationNamesRefused({ variables: { a_1: '', 'a.b': '', 'button.0.code': '', ['x'.repeat(65)]: '' } })).toEqual(['a.b', 'button.0.code', 'x'.repeat(65)]);
-      expect(automationNamesRefusedDetail(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toContain("names 'a', 'b', 'c', 'd', 'e' and 2 more are not");
+      expect(automationNamesRefusedDetail(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toContain("Give each value a new name in the rule: 'a', 'b', 'c' and 4 more");
+    });
+
+    it('the MV150 line stays within the run log\'s detail limit with five 64-character names, the instruction whole and before the names', () => {
+      const names = Array.from({ length: 5 }, (_, i) => `${String(i)}.${'n'.repeat(62)}`);
+      expect(names.every((n) => n.length === 64)).toBe(true);
+      const line = automationNamesRefusedDetail(names);
+      expect(line.length).toBeLessThanOrEqual(AGENCY_ACTION_RUN_DETAIL_MAX);
+      const instruction = 'Give each value a new name in the rule';
+      expect(line.slice(0, AGENCY_ACTION_RUN_DETAIL_MAX)).toContain(instruction);
+      // Everything after the instruction is the names: each cut to 24 characters, three shown, the rest counted.
+      expect(line.slice(line.indexOf(instruction) + instruction.length)).toBe(`: '0.${'n'.repeat(21)}…', '1.${'n'.repeat(21)}…', '2.${'n'.repeat(21)}…' and 2 more`);
     });
 
     it('a start answered already cancelled because the automation did nothing says why (MV149)', async () => {

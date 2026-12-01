@@ -175,11 +175,21 @@ export function automationNamesRefused(request: Pick<IntegrationRunAutomationReq
   return Object.keys(request.variables).filter((name) => !AGENCY_AUTOMATION_VALUE_NAME_RE.test(name));
 }
 
-/** MV150's line: the names (never a value), at most five, and what to do. */
+/** MV150: the most names the line shows, and the most characters of each (an ellipsis past it). */
+const NAMES_SHOWN = 3;
+const NAME_SHOWN_CHARS = 24;
+
+/**
+ * MV150's line: why, then what to do, then the names (never a value), at most
+ * {@link NAMES_SHOWN}, each cut to {@link NAME_SHOWN_CHARS} characters, so the line stays well
+ * inside the run log's `AGENCY_ACTION_RUN_DETAIL_MAX` and the instruction is never cut off.
+ */
 export function automationNamesRefusedDetail(names: readonly string[]): string {
-  const shown = names.slice(0, 5).map((n) => `'${n.slice(0, 64)}'`).join(', ');
-  const more = names.length > 5 ? ` and ${names.length - 5} more` : '';
-  return `MagickVoice takes value names of letters, numbers and _ only, and this rule's ${names.length === 1 ? 'name' : 'names'} ${shown}${more} ${names.length === 1 ? 'is' : 'are'} not, so the automation was not started. Give the value a new name in the rule`;
+  const cut = (n: string) => (n.length > NAME_SHOWN_CHARS ? `${n.slice(0, NAME_SHOWN_CHARS - 1)}…` : n);
+  const shown = names.slice(0, NAMES_SHOWN).map((n) => `'${cut(n)}'`).join(', ');
+  const more = names.length > NAMES_SHOWN ? ` and ${names.length - NAMES_SHOWN} more` : '';
+  const what = names.length === 1 ? 'Give the value a new name in the rule' : 'Give each value a new name in the rule';
+  return `MagickVoice takes value names of letters, numbers and _ only, so the automation was not started. ${what}: ${shown}${more}`;
 }
 
 /** The answer a failed try leaves on the run (MV69): the port error's request id, code and the worker's `retryable`. */
