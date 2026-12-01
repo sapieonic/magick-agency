@@ -48,7 +48,7 @@ describe('the fake: automations, runs and events (MV105)', () => {
     const fake = new FakeIntegrationTransport();
     fake.setAutomations(KEY, [fakeAutomation({ id: 'paused', status: 'paused' })]);
     await expect(fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_x', automationId: 'gone' })).rejects.toMatchObject({ code: 'not_found' });
-    await expect(fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_y', automationId: 'paused' })).rejects.toMatchObject({ code: 'validation_failed' });
+    await expect(fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_y', automationId: 'paused' })).rejects.toMatchObject({ code: 'validation_failed', validationReason: 'automation_paused' });
     // Stored: the same request is refused the same way even once the automation exists.
     fake.setAutomations(KEY, [fakeAutomation({ id: 'gone' })]);
     await expect(fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_x', automationId: 'gone' })).rejects.toMatchObject({ code: 'not_found' });

@@ -190,6 +190,8 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   text_not_supported: 'This WhatsApp number sends templates only.',
   connection_inactive: 'The WhatsApp number the rule sends from is not active.',
   rejected_by_provider: 'WhatsApp refused the message.',
+  // MagickVoice refused the start of an automation (MV148).
+  automation_paused: 'The MagickVoice automation is paused, so it was not started. Switch it back on in MagickVoice.',
   // MagickVoice accepted the message, then WhatsApp could not deliver it.
   message_outside_service_window: 'WhatsApp would not deliver it: the customer has not messaged this number recently enough.',
   message_recipient_unavailable: 'WhatsApp could not deliver it to this number.',

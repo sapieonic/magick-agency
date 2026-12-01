@@ -99,7 +99,8 @@ export const MAGICKVOICE_ERROR_TABLE: Readonly<Record<MagickVoiceErrorCode, { st
 
 /**
  * Why MagickVoice refused a message as `422 validation_failed`: the envelope's `details.reason`
- * on `POST /integrations/v1/messages`, a closed list (docs/integrations.md MV68). The transport
+ * on `POST /integrations/v1/messages`, a closed list (docs/integrations.md MV68); and on
+ * `POST /integrations/v1/automations/{id}/runs`, `automation_paused` (MV148). The transport
  * reads it into the port's error (`validationReason`), and the automation worker makes it the run's
  * reason, final. A reason this list does not hold reads as none (the run's reason is then
  * `validation_failed`).
@@ -114,6 +115,8 @@ export const INTEGRATION_VALIDATION_REASONS = [
   'text_not_supported',
   'connection_inactive',
   'rejected_by_provider',
+  // MV148: a start of a paused automation.
+  'automation_paused',
 ] as const;
 export type IntegrationValidationReason = (typeof INTEGRATION_VALIDATION_REASONS)[number];
 

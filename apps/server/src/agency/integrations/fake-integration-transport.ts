@@ -656,7 +656,8 @@ export class FakeIntegrationTransport implements IntegrationTransport {
    * `POST /automations/{id}/runs` in the order `sendMessage` keeps (MV105, MV76): the scripted
    * failures first, then the Idempotency-Key claimed (the same request replays the original run,
    * another request under it is `409 idempotency_key_reused`), then the checks where automations
-   * were scripted (an unknown id `404 not_found`, one not `active` `422 validation_failed`), each
+   * were scripted (an unknown id `404 not_found`, one not `active` `422 validation_failed` with
+   * `details.reason` `automation_paused`, MV148), each
    * stored for the key; then a run `fake_run_<n>`, `queued`.
    */
   async runAutomation(apiKey: string, request: IntegrationRunAutomationRequest): Promise<IntegrationRunAutomationResult> {
@@ -673,7 +674,8 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     const scripted = this.automations.get(apiKey) ?? (this.defaultAutomations.length > 0 ? this.defaultAutomations : null);
     if (scripted !== null) {
       const automation = scripted.find((a) => a.id === request.automationId);
-      const err = !automation ? fakeTransportError('not_found') : automation.status !== 'active' ? fakeTransportError('validation_failed') : null;
+      // MagickVoice's v1 has two statuses, `active` and `paused`: one not active is paused (MV148).
+      const err = !automation ? fakeTransportError('not_found') : automation.status !== 'active' ? fakeValidationError('automation_paused') : null;
       if (err) {
         this.storeRun(request.idempotencyKey, { apiKey, fingerprint, run: null, error: err });
         throw err;

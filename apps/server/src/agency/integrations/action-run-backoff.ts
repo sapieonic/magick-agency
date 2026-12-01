@@ -47,6 +47,8 @@ const VALIDATION_DETAIL: Readonly<Record<IntegrationValidationReason, string>> =
   text_not_supported: 'This WhatsApp number sends templates only',
   connection_inactive: 'The WhatsApp number the rule sends from is not active',
   rejected_by_provider: 'WhatsApp refused the message',
+  // MV148: an automation start's one reason.
+  automation_paused: 'The MagickVoice automation is paused, so it was not started',
 };
 import type { ActionRunFailureClass } from '@magick-agency/observability/metrics/agency';
 

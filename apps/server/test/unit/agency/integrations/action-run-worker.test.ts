@@ -156,6 +156,17 @@ describe('classifySendError: what is final (MV38)', () => {
     expect(classifySendError(reused)).toMatchObject({ retryable: false, class: 'client_error' });
   });
 
+  it('a paused automation\'s start is final, its reason automation_paused in the server\'s own line, never MagickVoice\'s message (MV148)', () => {
+    const paused = new IntegrationTransportError({
+      code: 'validation_failed', message: 'This automation is paused. Switch it on before starting a run.', status: 422, retryable: false,
+      validationReason: 'automation_paused',
+    });
+    expect(classifySendError(paused)).toMatchObject({
+      retryable: false, class: 'client_error', reason: 'automation_paused',
+      detail: 'The MagickVoice automation is paused, so it was not started',
+    });
+  });
+
   it('keeps the code as the reason, the message as the detail, and the Retry-After', () => {
     expect(classifySendError(err(429, 'rate_limited', 42))).toEqual({
       retryable: true, class: 'rate_limited', reason: 'rate_limited', detail: 'rate_limited!', retryAfterSeconds: 42,

@@ -619,6 +619,16 @@ describe('the MagickVoice fetch adapter: messages', () => {
     expect((await failure(transport().sendMessage(KEY, SEND))).validationReason).toBe(reason);
   });
 
+  it('reads a paused automation\'s 422 on a start: automation_paused, final, MagickVoice\'s message never the reason (MV148)', async () => {
+    handler = reply(422, { error: {
+      code: 'validation_failed', message: 'This automation is paused. Switch it on before starting a run.', request_id: 'r',
+      details: { reason: 'automation_paused' },
+    } });
+    expect(await failure(transport().runAutomation(KEY, RUN))).toMatchObject({
+      code: 'validation_failed', status: 422, retryable: false, validationReason: 'automation_paused',
+    });
+  });
+
   it('a reason off the list, details that are not an object, or another code: no reason', async () => {
     handler = reply(422, { error: { code: 'validation_failed', message: 'm', request_id: 'r', details: { reason: 'new_reason' } } });
     expect(await failure(transport().sendMessage(KEY, SEND))).toMatchObject({ code: 'validation_failed', validationReason: null, variables: null });

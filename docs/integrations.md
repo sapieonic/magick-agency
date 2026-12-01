@@ -769,7 +769,8 @@ segment after the parameter, `..`).
 Built to its specification through the fake, not against a running MagickVoice. Assumed: the envelope and
 the signature as §10 reads them; a message event's id at `data.message_id`; an automation's list
 answered `{data, has_more}`; a start of an automation that is not active refused `422
-validation_failed` with no listed reason (the run's reason `validation_failed`, final); the events
+validation_failed` with no listed reason (the run's reason `validation_failed`, final) (**corrected
+2026-12-01, MV148:** MagickVoice names it, `details.reason` `automation_paused`); the events
 list's retention of at least 7 days; a redelivery window of days (MV114's 30). A correction changes
 `magickvoice-fetch-transport.ts` and the fake.
 
@@ -870,6 +871,7 @@ assumptions they correct are marked in place.
 | ID | Topic | Rule |
 |---|---|---|
 | MV147 | A page's size | The adapter reads at most 64 KiB of an answer (`MAX_BODY_BYTES`), unchanged for every answer but two pages, which have their own cap through the call (`maxBodyBytes`): `GET /events` 512 KiB (`EVENTS_PAGE_MAX_BODY_BYTES`): MagickVoice's events are about 740 to 900 bytes each, and a page of 100 (the sweep's size and MagickVoice's default) is 74 to 90 KB, so at 64 KiB a backlog's full page was `unexpected_response` on every pass and the sweep never moved; `GET /automations` 1 MiB (`AUTOMATIONS_PAGE_MAX_BODY_BYTES`): each automation's `sample_payload` may be up to 16 KiB, at 20 a page (`CATALOG_PAGE_SIZE`) about 330 KiB. Each leaves at least three times its largest page. Past its cap an answer is still `unexpected_response` (retryable only on a 429 or 5xx), read as a stream and cut, never held whole |
+| MV148 | A paused automation's start | MagickVoice refuses a start of a paused automation `422 validation_failed` with `details.reason` `automation_paused` (its v1 automations are `active` or `paused`; there is no other). `automation_paused` joins `INTEGRATION_VALIDATION_REASONS` (MV68's closed list, now the start's too), so the adapter reads it as the error's `validationReason` and the worker makes it the run's reason, final, with the server's own line ("The MagickVoice automation is paused, so it was not started", `VALIDATION_DETAIL`) and the console's words ("The MagickVoice automation is paused, so it was not started. Switch it back on in MagickVoice."); MagickVoice's message is never shown (MV68). Before this, the run read `validation_failed` with MagickVoice's message as its detail, which the route never sent (not a detail reason) and the console said as a generic refusal. The fake refuses a start of a scripted automation not `active` the same way |
 
 ## Routes and wire
 
