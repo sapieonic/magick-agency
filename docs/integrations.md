@@ -858,6 +858,19 @@ The sample payload's names are read as MV142 says; the list's `has_more` without
 cut. A correction changes `integration-catalog.ts`'s `sampleVariableKeys` or the adapter, not the
 console.
 
+## 13. Against MagickVoice's own v1 (wire review, 2026-12-01)
+
+MagickVoice's Phase 3 is now built and its public v1 API specified for it. A
+review of Agency's adapter, fake and e2e simulator against it found where this build's assumptions
+(§10, §11, §12) differ from what MagickVoice answers. These rulings bring Agency to it; the
+assumptions they correct are marked in place.
+
+### Rulings MV147–
+
+| ID | Topic | Rule |
+|---|---|---|
+| MV147 | A page's size | The adapter reads at most 64 KiB of an answer (`MAX_BODY_BYTES`), unchanged for every answer but two pages, which have their own cap through the call (`maxBodyBytes`): `GET /events` 512 KiB (`EVENTS_PAGE_MAX_BODY_BYTES`): MagickVoice's events are about 740 to 900 bytes each, and a page of 100 (the sweep's size and MagickVoice's default) is 74 to 90 KB, so at 64 KiB a backlog's full page was `unexpected_response` on every pass and the sweep never moved; `GET /automations` 1 MiB (`AUTOMATIONS_PAGE_MAX_BODY_BYTES`): each automation's `sample_payload` may be up to 16 KiB, at 20 a page (`CATALOG_PAGE_SIZE`) about 330 KiB. Each leaves at least three times its largest page. Past its cap an answer is still `unexpected_response` (retryable only on a 429 or 5xx), read as a stream and cut, never held whole |
+
 ## Routes and wire
 
 `packages/contracts/src/api/agency/integrations.ts`; refusals in `packages/contracts/src/errors.ts`

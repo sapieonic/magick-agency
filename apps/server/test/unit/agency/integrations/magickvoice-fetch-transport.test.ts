@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   createMagickVoiceFetchTransport,
+  AUTOMATIONS_PAGE_MAX_BODY_BYTES,
+  EVENTS_PAGE_MAX_BODY_BYTES,
   MAX_BODY_BYTES,
   MAX_NAME_LENGTH,
   neverSent,
@@ -485,6 +487,50 @@ describe('the MagickVoice fetch adapter: automations and events (SDK 0.3, MV105)
     // A page that is not a page is still unreadable.
     handler = reply(200, { data: 'nope', next_cursor: null, has_more: false });
     expect(await failure(transport().listEvents(KEY))).toMatchObject({ code: 'unexpected_response', retryable: false });
+  });
+});
+
+describe('the MagickVoice fetch adapter: the pages that are larger than one answer (MV147)', () => {
+  /** A `message.delivered` as MagickVoice sends it: the whole v1 Message plus `message_id`, about 800 bytes. */
+  const fullMessageEvent = (n: number) => ({
+    id: `0b6a1c2e-0000-4000-8000-${String(n).padStart(12, '0')}`, type: 'message.delivered', version: 1,
+    occurred_at: '2026-11-30T10:00:00.000Z', account_id: '5f1e2d3c-0000-4000-8000-000000000001', idempotency_key: `run_${'8f2c'.repeat(9)}`,
+    data: {
+      id: `9a8b7c6d-0000-4000-8000-${String(n).padStart(12, '0')}`, message_id: `9a8b7c6d-0000-4000-8000-${String(n).padStart(12, '0')}`,
+      connection_id: '1c2d3e4f-0000-4000-8000-000000000001', channel: 'whatsapp', to: '+919800000001', type: 'template',
+      template: { name: 'payment_reminder_with_a_long_descriptive_name_for_collections', language: 'en' }, status: 'delivered', failure: null,
+      created_at: '2026-11-30T09:59:00.000Z', updated_at: '2026-11-30T10:00:00.000Z', sent_at: '2026-11-30T09:59:01.000Z',
+      delivered_at: '2026-11-30T10:00:00.000Z', read_at: null, failed_at: null, padding: 'p'.repeat(250),
+    },
+  });
+
+  it('a full page of 100 events (MagickVoice\'s default, about 90 KB) is read; only past its own cap is it unexpected_response', async () => {
+    const full = { data: Array.from({ length: 100 }, (_, i) => fullMessageEvent(i + 1)), next_cursor: 'cur_100', has_more: true };
+    const bytes = Buffer.byteLength(JSON.stringify(full));
+    expect(bytes).toBeGreaterThan(74_000);
+    expect(bytes).toBeGreaterThan(MAX_BODY_BYTES);
+    handler = reply(200, full);
+    const page = await transport().listEvents(KEY, { limit: 100 });
+    expect(page.data).toHaveLength(100);
+    expect(page.unreadable).toEqual([]);
+    expect(page.next_cursor).toBe('cur_100');
+    handler = reply(200, JSON.stringify(full).padEnd(EVENTS_PAGE_MAX_BODY_BYTES + 1, ' '));
+    expect(await failure(transport().listEvents(KEY))).toMatchObject({ code: 'unexpected_response', status: 200, retryable: false });
+  });
+
+  it('a page of 20 automations each with a 16 KiB sample payload is read; one alone keeps the default cap', async () => {
+    const sample = { variables: { customer_name: 'Ravi' }, note: 'n'.repeat(16 * 1024 - 60) };
+    const twenty = { data: Array.from({ length: 20 }, (_, i) => ({ ...AUTOMATION, id: `auto_${i}`, sample_payload: sample })), next_cursor: null, has_more: false };
+    expect(Buffer.byteLength(JSON.stringify(twenty))).toBeGreaterThan(300 * 1024);
+    handler = reply(200, twenty);
+    expect((await transport().listAutomations(KEY, { limit: 20 })).data).toHaveLength(20);
+    handler = reply(200, JSON.stringify(twenty).padEnd(AUTOMATIONS_PAGE_MAX_BODY_BYTES + 1, ' '));
+    expect(await failure(transport().listAutomations(KEY))).toMatchObject({ code: 'unexpected_response', status: 200 });
+    // Every other answer keeps 64 KiB: one automation, or `/me`.
+    handler = reply(200, { ...AUTOMATION, sample_payload: sample });
+    expect((await transport().getAutomation(KEY, 'auto_1')).data.id).toBe('auto_1');
+    handler = reply(200, JSON.stringify({ ...AUTOMATION, sample_payload: { big: 'x'.repeat(MAX_BODY_BYTES) } }));
+    expect(await failure(transport().getAutomation(KEY, 'auto_1'))).toMatchObject({ code: 'unexpected_response' });
   });
 });
 

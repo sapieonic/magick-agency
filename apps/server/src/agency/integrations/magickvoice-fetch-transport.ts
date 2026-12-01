@@ -106,10 +106,27 @@ export interface MagickVoiceFetchTransportOptions {
 }
 
 /**
- * The most of a response body the adapter reads: a `/me` body is well under 4 KiB, a message under
- * 2 KiB; a list page is asked for at a size that fits (the routes' `limit`).
+ * The most of a response body the adapter reads by default: a `/me` body is well under 4 KiB, a
+ * message under 2 KiB, one automation under 20 KiB (its `sample_payload` at most 16 KiB); a page of
+ * connections or templates is asked for at a size that fits (the routes' `limit`). Two pages have
+ * their own cap (MV147): {@link EVENTS_PAGE_MAX_BODY_BYTES}, {@link AUTOMATIONS_PAGE_MAX_BODY_BYTES}.
  */
 export const MAX_BODY_BYTES = 64 * 1024;
+
+/**
+ * MV147: a page of `GET /events`. MagickVoice's events are about 740 to 900 bytes each (a message's
+ * data is the v1 Message, which holds no text body; an automation run's a fixed line), and the
+ * sweep asks for 100 a page (MagickVoice's default too), about 90 KB: 512 KiB leaves more than five
+ * times that.
+ */
+export const EVENTS_PAGE_MAX_BODY_BYTES = 512 * 1024;
+
+/**
+ * MV147: a page of `GET /automations`. Each automation's `sample_payload` may be up to 16 KiB, and
+ * the catalogue asks for 20 a page (`CATALOG_PAGE_SIZE`): about 330 KiB at most, so 1 MiB leaves
+ * three times that.
+ */
+export const AUTOMATIONS_PAGE_MAX_BODY_BYTES = 1024 * 1024;
 
 const API_CODES = new Set<string>(MAGICKVOICE_API_ERROR_CODES);
 
@@ -288,8 +305,8 @@ function validationDetails(code: string, details: Record<string, unknown> | null
 
 class BodyTooLarge extends Error {}
 
-/** The body as text, read as a stream and refused past {@link MAX_BODY_BYTES}. */
-async function readCapped(response: Response): Promise<string> {
+/** The body as text, read as a stream and refused past `maxBytes` ({@link MAX_BODY_BYTES} unless the call says). */
+async function readCapped(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -298,7 +315,7 @@ async function readCapped(response: Response): Promise<string> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel().catch(() => {});
       throw new BodyTooLarge();
     }
@@ -367,6 +384,8 @@ interface Call {
   unreadableOkRetryable?: boolean;
   /** This call's budget, when not the reads' `timeoutMs` (a send's). */
   timeoutMs?: number;
+  /** The most of the body read, when not {@link MAX_BODY_BYTES} (a page of events or automations, MV147). */
+  maxBodyBytes?: number;
 }
 
 /**
@@ -414,12 +433,13 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
 
   /**
    * One try of `call` (module note): the key as a bearer token, no redirect followed, the whole
-   * call (the body read included) bounded by `timeoutMs`, the body cut at {@link MAX_BODY_BYTES};
+   * call (the body read included) bounded by `timeoutMs`, the body cut at the call's cap ({@link MAX_BODY_BYTES} by default);
    * a non-2xx is the SDK's error, a 2xx the operation's body or `unexpected_response`.
    */
   async function request<T>(apiKey: string, call: Call, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<Answer<T>> {
     const controller = new AbortController();
     const budgetMs = call.timeoutMs ?? options.timeoutMs;
+    const maxBytes = call.maxBodyBytes ?? MAX_BODY_BYTES;
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -444,11 +464,11 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
           await response.body?.cancel().catch(() => {});
           throw unexpected(response.status, response.headers.get('x-request-id'), 'a redirect', false, null);
         }
-        raw = await readCapped(response);
+        raw = await readCapped(response, maxBytes);
       } catch (err) {
         if (err instanceof IntegrationTransportError) throw err;
         if (err instanceof BodyTooLarge && response) {
-          throw unexpected(response.status, response.headers.get('x-request-id'), `a body over ${MAX_BODY_BYTES} bytes`,
+          throw unexpected(response.status, response.headers.get('x-request-id'), `a body over ${maxBytes} bytes`,
             response.ok ? call.unreadableOkRetryable === true : statusRetryable(response.status),
             response.ok ? null : parseRetryAfter(response.headers.get('retry-after')));
         }
@@ -519,6 +539,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
     async listAutomations(apiKey, query = {}): Promise<IntegrationAutomationsPage> {
       const answer = await request(apiKey, {
         method: 'GET', path: '/automations', what: 'a page of automations', query: { cursor: query.cursor, limit: query.limit },
+        maxBodyBytes: AUTOMATIONS_PAGE_MAX_BODY_BYTES,
       }, automationsPageSchema);
       return {
         data: answer.data.data as IntegrationAutomation[], next_cursor: answer.data.next_cursor, has_more: answer.data.has_more,
@@ -547,6 +568,7 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
     async listEvents(apiKey, query = {}): Promise<IntegrationEventsPage> {
       const answer = await request(apiKey, {
         method: 'GET', path: '/events', what: 'a page of events', query: { after: query.after, limit: query.limit },
+        maxBodyBytes: EVENTS_PAGE_MAX_BODY_BYTES,
       }, eventsPageSchema);
       return { ...answer.data, requestId: answer.requestId };
     },
