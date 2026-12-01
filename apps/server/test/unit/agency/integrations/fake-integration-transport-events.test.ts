@@ -81,6 +81,30 @@ describe('the fake: automations, runs and events (MV105)', () => {
     expect((await fake.getAutomationRun(SAME_INTEGRATION, run.id)).data.id).toBe(run.id);
   });
 
+  it("Disconnect, then Connect another integration on the same account: the new integration's feed does not see the old one's events (MV155)", async () => {
+    const fake = new FakeIntegrationTransport();
+    const REPLACED = `mvk_live_${'ef'.repeat(20)}`;
+    fake.setIdentity(KEY, { integration: { id: 'int_a', name: 'A' } });
+    const { data: m } = await fake.sendMessage(KEY, SEND);
+    fake.moveMessage(m.id, 'delivered');
+    const { data: run } = await fake.runAutomation(KEY, RUN);
+    fake.finishRun(run.id, 'succeeded');
+    // The account's link is disconnected and connected again with another integration's key.
+    fake.setIdentity(OTHER, { integration: { id: 'int_b', name: 'B' } });
+    const { data: later } = await fake.sendMessage(OTHER, { ...SEND, idempotencyKey: 'run_2' });
+    fake.moveMessage(later.id, 'read');
+    const theirs = await fake.listEvents(OTHER);
+    expect(theirs.data.map((e) => [e.type, e.idempotency_key])).toEqual([['message.read', 'run_2']]);
+    expect(theirs.has_more).toBe(false);
+    expect((await fake.listEvents(OTHER, { after: 'evt_fake_0' })).data.map((e) => e.id)).toEqual(theirs.data.map((e) => e.id));
+    // The first integration's own feed is whole, and a replaced key of it reads the same feed.
+    const mine = (await fake.listEvents(KEY)).data.map((e) => e.type);
+    expect(mine).toEqual(['message.delivered', 'automation_run.finished']);
+    fake.setIdentity(REPLACED, { integration: { id: 'int_a', name: 'A' } });
+    expect((await fake.listEvents(REPLACED)).data.map((e) => e.type)).toEqual(mine);
+    expect(fake.events()).toHaveLength(3);
+  });
+
   it("a message's moves are events; listEvents pages the account's after a cursor", async () => {
     const fake = new FakeIntegrationTransport();
     const { data: m } = await fake.sendMessage(KEY, SEND);

@@ -41,7 +41,8 @@
  *    when failed); `getAutomationRun` reads it.
  *  - Events: every move of a message (`moveMessage`, and an `acceptAs` past `queued`) and every
  *    `finishRun` records MagickVoice's event (`message.*`, `automation_run.finished`) with the
- *    account's id and the send's idempotency key; `listEvents` pages them after a cursor (an event's
+ *    account's id and the send's idempotency key, kept for the integration of the key that sent it;
+ *    `listEvents` pages the key's integration's own (MV155) after a cursor (an event's
  *    id), 100 a page unless asked, a cursor whose event aged out (`expireEvents`, MagickVoice's
  *    retention) serving the events after it as MagickVoice does (MV152), a refusal scripted with `failNext`;
  *    `events()` lists them. {@link signedDelivery} signs one as MagickVoice's webhook would, for
@@ -342,6 +343,12 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   private runCount = 0;
   /** The events MagickVoice would have sent, oldest first (the latest `maxIdempotencyKeys`). */
   private readonly eventLog: IntegrationEvent[] = [];
+  /**
+   * Event id → the MagickVoice integration whose key the event was recorded for. MagickVoice's
+   * `GET /events` serves an integration's own feed (MV155), so the fake keeps it beside the event
+   * rather than on it: the envelope carries no integration.
+   */
+  private readonly eventIntegrations = new Map<string, string>();
   private eventCount = 0;
 
   /** The automations this key's account has. */
@@ -365,7 +372,11 @@ export class FakeIntegrationTransport implements IntegrationTransport {
    * (MV152); a refusal of a cursor (MV122) is scripted with `failNext`.
    */
   expireEvents(count = this.eventLog.length): void {
-    this.eventLog.splice(0, count);
+    this.forgetEvents(this.eventLog.splice(0, count));
+  }
+
+  private forgetEvents(gone: IntegrationEvent[]): void {
+    for (const e of gone) this.eventIntegrations.delete(e.id);
   }
 
   /** The events recorded, oldest first. */
@@ -401,7 +412,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     });
   }
 
-  /** Records one event as MagickVoice would emit it for `apiKey`'s account. */
+  /** Records one event as MagickVoice would emit it for `apiKey`'s account and integration. */
   private recordEvent(
     apiKey: string,
     idempotencyKey: string,
@@ -413,7 +424,10 @@ export class FakeIntegrationTransport implements IntegrationTransport {
       idempotency_key: idempotencyKey, ...body,
     } as IntegrationEvent;
     this.eventLog.push(event);
-    if (this.eventLog.length > this.maxIdempotencyKeys) this.eventLog.splice(0, this.eventLog.length - this.maxIdempotencyKeys);
+    this.eventIntegrations.set(event.id, this.integrationOf(apiKey));
+    if (this.eventLog.length > this.maxIdempotencyKeys) {
+      this.forgetEvents(this.eventLog.splice(0, this.eventLog.length - this.maxIdempotencyKeys));
+    }
     return structuredClone(event);
   }
 
@@ -558,6 +572,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.runIds.clear();
     this.runCount = 0;
     this.eventLog.length = 0;
+    this.eventIntegrations.clear();
     this.eventCount = 0;
   }
 
@@ -733,7 +748,9 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   }
 
   /**
-   * `GET /events?after=&limit=`: the key account's events after the cursor, oldest first, 100 a page
+   * `GET /events?after=&limit=`: the events of the key's integration (on its account) after the
+   * cursor, as MagickVoice scopes its feed (MV155): another integration's, even on the same account,
+   * are never served. Oldest first, 100 a page
    * unless asked. A cursor is a position (the fake's is an event's id, `evt_fake_<n>`), as
    * MagickVoice's is: one whose event aged out (`expireEvents`) still serves the events after it,
    * never refused (MV152); only one that is not a cursor is `400 invalid_request`. A refusal of a
@@ -743,7 +760,8 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.record({ method: 'listEvents', keyPrefix: prefixOf(apiKey), query: { ...query } });
     this.throwIfScripted(apiKey, 'listEvents');
     const account = this.accountOf(apiKey);
-    const mine = this.eventLog.filter((e) => e.account_id === account);
+    const integration = this.integrationOf(apiKey);
+    const mine = this.eventLog.filter((e) => e.account_id === account && this.eventIntegrations.get(e.id) === integration);
     const position = query.after === undefined ? 0 : /^evt_fake_(\d{1,12})$/.exec(query.after)?.[1];
     if (position === undefined) throw fakeTransportError('invalid_request');
     const after = mine.filter((e) => Number(e.id.slice('evt_fake_'.length)) > Number(position));
