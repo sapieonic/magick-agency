@@ -256,7 +256,6 @@ function automationRoute(method: string, path: string): { op: AutomationOp; id?:
   return null;
 }
 
-/** A run's body as MagickVoice checks it: `event_name` (1–128), `variables` (text values), `data` (an object). */
 /**
  * A start's body as MagickVoice checks it, a `400 invalid_request` naming the fields: `event_name`
  * letters, digits and `. _ : -`, 1 to 128; `variables` at most 50, each name `[A-Za-z0-9_]{1,64}`, each
@@ -426,8 +425,8 @@ export class IntegrationsApiSim {
   /**
    * Ends run `id` as MagickVoice would (`succeeded`, `failed` or `cancelled`), from `queued` or
    * `running` only, and records its `automation_run.finished` event. A run that did not succeed
-   * always carries an error: a code of MagickVoice's six (`engine_error` unless said) with
-   * MagickVoice's line for it, unless the spec gives its own.
+   * always carries an error: a code of MagickVoice's six with MagickVoice's line for it, unless the
+   * spec gives its own; unless said, `cancelled` for a cancelled run and `engine_error` for a failed one.
    */
   finishRun(id: string, status: SimRunStatus, error?: { code: string; message?: string }): { run: SimAutomationRun; event: SimEvent } {
     if (!SIM_RUN_FINISHED.includes(status)) throw new Error(`e2e sim: a run finishes succeeded, failed or cancelled, not ${String(status)}`);
@@ -438,7 +437,7 @@ export class IntegrationsApiSim {
       const stored = k.runs.get(id);
       if (!stored) continue;
       if (SIM_RUN_FINISHED.includes(stored.run.status)) throw new Error(`e2e sim: run ${id} has already finished`);
-      const code = (error?.code ?? 'engine_error') as SimRunErrorCode;
+      const code = (error?.code ?? (status === 'cancelled' ? 'cancelled' : 'engine_error')) as SimRunErrorCode;
       return this.endRun(apiKey, stored, status, status === 'succeeded' ? null : { code, message: error?.message ?? SIM_RUN_ERROR_MESSAGES[code] });
     }
     throw new Error(`e2e sim: no run ${id}`);
@@ -446,7 +445,7 @@ export class IntegrationsApiSim {
 
   /**
    * A run ended, and its `automation_run.finished` recorded: `data` is `{ id, automation_id, status,
-   * error?, finished_at, event_name }`, `error` left out when it succeeded.
+   * error, finished_at, event_name }`, `error` null when it succeeded, as MagickVoice sends it.
    */
   private endRun(apiKey: string, stored: StoredRun, status: SimRunStatus, error: SimAutomationRun['error']): { run: SimAutomationRun; event: SimEvent } {
     const at = new Date().toISOString();
@@ -455,7 +454,7 @@ export class IntegrationsApiSim {
     stored.run.error = error;
     const { id, automation_id: automationId } = stored.run;
     const event = this.recordEvent(apiKey, 'automation_run.finished', stored.idempotencyKey, {
-      id, automation_id: automationId, status, ...(error ? { error } : {}), finished_at: at, event_name: stored.eventName,
+      id, automation_id: automationId, status, error, finished_at: at, event_name: stored.eventName,
     });
     return { run: structuredClone(stored.run), event };
   }

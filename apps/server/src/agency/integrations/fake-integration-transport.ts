@@ -37,7 +37,8 @@
  *    scripted, one not `active` a `422 validation_failed` with `details.reason` `automation_paused`
  *    (MV148); one that lists event names and not the start's, a run ended `cancelled`
  *    `event_not_accepted` at once (MV149). `finishRun(id, status, error?)` ends a run, forward only,
- *    an error on every run that did not succeed (`engine_error` unless said); `getAutomationRun` reads it.
+ *    an error on every run that did not succeed (unless said, `cancelled` when cancelled, `engine_error`
+ *    when failed); `getAutomationRun` reads it.
  *  - Events: every move of a message (`moveMessage`, and an `acceptAs` past `queued`) and every
  *    `finishRun` records MagickVoice's event (`message.*`, `automation_run.finished`) with the
  *    account's id and the send's idempotency key; `listEvents` pages them after a cursor (an event's
@@ -358,7 +359,11 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     return [...this.runsByKey.values()].flatMap((e) => (e.run ? [structuredClone(e.run)] : []));
   }
 
-  /** MagickVoice's retention, for tests: the oldest `count` events recorded are forgotten (all by default), so a cursor at one of them is refused. */
+  /**
+   * MagickVoice's retention, for tests: the oldest `count` events recorded are forgotten (all by
+   * default). A cursor at a forgotten event still serves the events after it, as MagickVoice's does
+   * (MV152); a refusal of a cursor (MV122) is scripted with `failNext`.
+   */
   expireEvents(count = this.eventLog.length): void {
     this.eventLog.splice(0, count);
   }
@@ -371,15 +376,17 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   /**
    * End run `id` as MagickVoice would (`succeeded`, `failed` or `cancelled`) and record its
    * `automation_run.finished` event; a run already finished is left as it is. The event, or null. A
-   * run that did not succeed always carries an error, as MagickVoice's does: `engine_error` unless
-   * said (its codes: `conditions_not_met`, `event_not_accepted`, `automation_paused`,
-   * `automation_deleted`, `cancelled`, `engine_error`; MV149).
+   * run that did not succeed always carries an error, as MagickVoice's does (its codes:
+   * `conditions_not_met`, `event_not_accepted`, `automation_paused`, `automation_deleted`,
+   * `cancelled`, `engine_error`; MV149): unless said, `cancelled` for a cancelled run and
+   * `engine_error` for a failed one.
    */
   finishRun(id: string, status: 'succeeded' | 'failed' | 'cancelled', error: { code: string; message: string } | null = null): IntegrationEvent | null {
     const key = this.runIds.get(id);
     const stored = key === undefined ? undefined : this.runsByKey.get(key);
     if (!stored?.run || ['succeeded', 'failed', 'cancelled'].includes(stored.run.status)) return null;
-    return this.endRun(stored, key!, status, status === 'succeeded' ? null : (error ?? { code: 'engine_error', message: 'fake engine error' }));
+    const byDefault = status === 'cancelled' ? { code: 'cancelled', message: 'fake cancel' } : { code: 'engine_error', message: 'fake engine error' };
+    return this.endRun(stored, key!, status, status === 'succeeded' ? null : (error ?? byDefault));
   }
 
   private endRun(stored: StoredRun, key: string, status: 'succeeded' | 'failed' | 'cancelled', error: { code: string; message: string } | null): IntegrationEvent {

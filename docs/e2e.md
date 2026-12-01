@@ -136,8 +136,9 @@ its `automation_run.finished` recorded. A run moves only when a spec finishes it
 and run finish records MagickVoice's event in its envelope (`{id, type, version: 1, occurred_at,
 account_id, idempotency_key, data}`: for a message `data` is the whole message as `GET
 /messages/:id` answers it plus `message_id`, the key the one it was sent with; for a run `{id,
-automation_id, status, error?, finished_at, event_name}`, `error` left out when it succeeded and
-otherwise one of MagickVoice's six codes, `engine_error` unless the spec says). `GET /events` (scope
+automation_id, status, error, finished_at, event_name}`, `error` null when it succeeded and
+otherwise one of MagickVoice's six codes: unless the spec says, `cancelled` for a cancelled run and
+`engine_error` for a failed one). `GET /events` (scope
 `events.read`) lists the account's events oldest first, 100 a page unless asked; `next_cursor` is
 the last event's id, kept on an empty last page; a cursor is a position, so one whose event is no
 longer kept still serves the events after it, and only a malformed one is `400 invalid_request`.
@@ -163,7 +164,7 @@ connections, templates or messages. Through `sim-client.ts`:
 | `sim.addIntegrationAutomation(key, automation)` (or `automations` at registration) | `POST /_sim/integrations/automations` | an automation in that account (`{ id, name, status?, event_names?, sample_payload? }`) |
 | `sim.setIntegrationWebhook(key, { url, secret } \| null)` | `POST /_sim/integrations/webhook` | where that account's events are POSTed and the secret they are signed with (a loopback URL); null: recorded only |
 | `sim.integrationRunStarts(keyPrefix?)`, `sim.integrationRun(id)` | `GET /_sim/integrations/runs?keyPrefix=`, `GET …/automation-runs/:id` | every start past the key (the automation, the body as sent, the `Idempotency-Key`, the status and code, the run id, whether a replay); one run |
-| `sim.finishIntegrationRun(id, status, { error?, deliver? })` | `POST /_sim/integrations/automation-runs/:id/finish` | end a `queued` run `succeeded`, `failed` or `cancelled` (with `error`, a code of MagickVoice's six, default `engine_error` with MagickVoice's line); its `automation_run.finished` delivered as a message's event is |
+| `sim.finishIntegrationRun(id, status, { error?, deliver? })` | `POST /_sim/integrations/automation-runs/:id/finish` | end a `queued` run `succeeded`, `failed` or `cancelled` (with `error`, a code of MagickVoice's six; by default `cancelled` for a cancelled run and `engine_error` for a failed one, with MagickVoice's line); its `automation_run.finished` delivered as a message's event is |
 | `sim.integrationEvents()`, `sim.deliverIntegrationEvent(eventId, tamper?)` | `GET /_sim/integrations/events`, `POST …/events/:id/deliver` | the events recorded; POST one to its account's webhook now, signed, or spoiled: `body` (a field added after signing) or `wrong_secret` |
 | `sim.integrationDeliveries()`, `sim.replayIntegrationDelivery(seq)` | `GET /_sim/integrations/deliveries`, `POST …/deliveries/:seq/replay` | every POST to a webhook (`seq`, the delivery id, the event, `kind`: `signed`, `replay`, `body`, `wrong_secret`, the server's status and answer); POST one again, its bytes and headers verbatim |
 

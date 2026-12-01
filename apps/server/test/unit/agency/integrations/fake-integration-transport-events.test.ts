@@ -96,7 +96,9 @@ describe('the fake: automations, runs and events (MV105)', () => {
     expect((await fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_a2' })).data.status).toBe('queued');
     const any = await fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_a3', automationId: 'auto_any', eventName: 'anything' });
     expect(any.data.status).toBe('queued');
-    expect(fake.finishRun(any.data.id, 'cancelled')).toMatchObject({ data: { status: 'cancelled', error: { code: 'engine_error' } } });
+    expect(fake.finishRun(any.data.id, 'cancelled')).toMatchObject({ data: { status: 'cancelled', error: { code: 'cancelled' } } });
+    const failing = await fake.runAutomation(KEY, { ...RUN, idempotencyKey: 'run_a4' });
+    expect(fake.finishRun(failing.data.id, 'failed')).toMatchObject({ data: { status: 'failed', error: { code: 'engine_error' } } });
   });
 
   it('listEvents: 100 a page unless asked; a cursor whose event aged out serves the events after it; one that is not a cursor is invalid_request (MV152)', async () => {

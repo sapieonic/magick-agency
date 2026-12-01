@@ -105,8 +105,9 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
       id: event.id, kind: 'automation_run', account_id: 'acc_x', idempotency_key: RUN_REQUEST.idempotencyKey,
       data: { id: started.data.id, automation_id: 'auto_1', status: 'succeeded', error: null },
     });
-    // MagickVoice's data: { id, automation_id, status, error?, finished_at, event_name }, no error when it succeeded.
-    expect(Object.keys(JSON.parse(got.rawBody).data).sort()).toEqual(['automation_id', 'event_name', 'finished_at', 'id', 'status']);
+    // MagickVoice's data: { id, automation_id, status, error, finished_at, event_name }, error null when it succeeded.
+    expect(Object.keys(JSON.parse(got.rawBody).data).sort()).toEqual(['automation_id', 'error', 'event_name', 'finished_at', 'id', 'status']);
+    expect(JSON.parse(got.rawBody).data.error).toBeNull();
     expect(JSON.parse(got.rawBody).data.event_name).toBe('call.dispositioned');
 
     await sim.deliver(event.id, 'body');
@@ -148,13 +149,16 @@ describe('the simulator\'s signer, against the server\'s verifier', () => {
     await expect(sim.deliver(event.id)).rejects.toThrow(/no webhook/);
   });
 
-  it('a run that did not succeed always carries one of MagickVoice\'s six codes, engine_error unless said', async () => {
+  it('a run that did not succeed always carries one of MagickVoice\'s six codes: unless said, cancelled when cancelled, engine_error when failed', async () => {
     const k = key('a1');
     sim.register(k, { scopes: SCOPES, automations: [{ id: 'auto_1', name: 'A' }] });
     const ids: string[] = [];
-    for (let i = 0; i < 3; i++) ids.push((await transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: `run_e${i}` })).data.id);
+    for (let i = 0; i < 4; i++) ids.push((await transport().runAutomation(k, { ...RUN_REQUEST, idempotencyKey: `run_e${i}` })).data.id);
     expect(sim.finishRun(ids[0]!, 'cancelled').event.data).toMatchObject({
-      status: 'cancelled', error: { code: 'engine_error', message: 'The run could not continue. Quote the run id if you contact support.' },
+      status: 'cancelled', error: { code: 'cancelled', message: 'A person stopped this run.' },
+    });
+    expect(sim.finishRun(ids[3]!, 'failed').event.data).toMatchObject({
+      status: 'failed', error: { code: 'engine_error', message: 'The run could not continue. Quote the run id if you contact support.' },
     });
     expect(sim.finishRun(ids[1]!, 'failed', { code: 'automation_deleted' }).run.error).toEqual({
       code: 'automation_deleted', message: 'The automation was deleted before this run finished.',
