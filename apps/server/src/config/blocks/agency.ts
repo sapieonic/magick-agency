@@ -317,9 +317,11 @@ const magickvoiceSchema = z.object({
  *    makes per linked account in any minute. A run past it waits (`pace_limited`, its due time
  *    moved on, not a try); it is never skipped.
  *  - `statusFirstCheckSeconds` (`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, default 60, 5–600,
- *    MV99): how long after a send MagickVoice accepted the status check first looks at it. The later
- *    looks keep their waits, each counted from the look before (MV73), so this moves the whole
- *    schedule and never adds a read. The e2e stack sets it lower (`docs/e2e.md` §2).
+ *    MV99): how long after a send MagickVoice accepted the status check first looks at it. Every
+ *    later look is timed from the send (`STATUS_CHECK_AFTER_S`, MV73), so this moves the first look
+ *    only, never adds a read, and the last stays just before 48 hours. While the account's events
+ *    flow, the first look is the fallback's (MV126) and this does not move it. The e2e stack sets
+ *    it lower (`docs/e2e.md` §2).
  *  - `unclearAfterStopHours` (`AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`, default 24, 1–168,
  *    MV98): how long after a campaign's Stop a run whose last send is unclear may still be sent
  *    again under its key (MV48 amended). Past it the run is `cancelled`

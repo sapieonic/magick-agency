@@ -111,11 +111,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The variable names an automation's sample payload declares (MV142): the keys of its `variables`
- * object when it has one, else its own top-level keys whose value is a text, a number or a
- * true/false (an object or a list is the event's `data`, not a variable). Only names a rule may
- * use (`[A-Za-z0-9_]{1,64}`), at most 20 (MV28), in the payload's order. Assumed from MagickVoice's
- * spec, which says only that `sample_payload` is an example of what the automation expects.
+ * The variable names an automation's sample payload declares (MV142). MagickVoice's v1 API defines
+ * `sample_payload` as `{ variables?: Record<string, string>, data?: object } | null`, so the names
+ * are the keys of its `variables` object. The fallback, a payload with no `variables` object read
+ * by its own top-level keys whose value is a text, a number or a true/false (an object or a list is
+ * the event's `data`, not a variable), is defensive: a payload of another shape still offers its
+ * names rather than none. Only names a rule may use (`[A-Za-z0-9_]{1,64}`), at most 20 (MV28), in
+ * the payload's order.
  */
 export function sampleVariableKeys(sample: Record<string, unknown> | null): string[] {
   if (!isPlainRecord(sample)) return [];

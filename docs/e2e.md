@@ -173,7 +173,7 @@ check's first look after a send is a setting (`AGENCY_AUTOMATION_STATUS_FIRST_CH
 the stack sets 30 s (`src/env.ts`; 60 s by default), so a spec waits up to about 45 s on the run log
 for a move it made in the simulator. Not lower: `16-whatsapp-after-outcome` moves the message only
 once it sees Sent in the run log, and a first look made before that move would leave the change to
-the second look, four minutes later (MV73). `18-signed-events` moves its message by a signed event a
+the second look, five minutes after the send (MV73: every look is timed from the send). `18-signed-events` moves its message by a signed event a
 few seconds after the send, well inside those 30 s, and checks no `GET /messages/:id` was made by then.
 A started automation's first look is 15 minutes after its start (MV127), so in a run only its
 `automation_run.finished` moves it. The events sweep is off
