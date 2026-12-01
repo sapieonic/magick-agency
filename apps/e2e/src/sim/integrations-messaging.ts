@@ -101,6 +101,8 @@ export const SIM_VALIDATION_MESSAGES: Readonly<Record<SimValidationReason, strin
   text_not_supported: 'This connection sends approved templates only, not free text.',
   connection_inactive: 'This connection cannot send right now.',
   rejected_by_provider: 'The message was refused by the messaging service.',
+  // A start of a paused automation (docs/integrations.md MV148), not a send's.
+  automation_paused: 'This automation is paused. Switch it on before starting a run.',
 };
 
 /** MagickVoice's own words for a delivery failure, by code. */
