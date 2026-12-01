@@ -1547,7 +1547,9 @@ export type ActionRunSkipReason =
   | 'dnc_listed' | 'dnc_unavailable' | 'number_unverifiable' | 'outcome_suppressed' | 'contact_cap_reached'
   | 'no_calling_window' | 'campaign_stopped' | 'call_not_found'
   // MV75: a `run_automation` run, never sent in phase 2.
-  | 'automations_not_available';
+  | 'automations_not_available'
+  // MV150: a `run_automation` run whose rule holds a value name MagickVoice refuses.
+  | 'rule_invalid';
 /**
  * What one status check did (MV70–MV74): `moved` (the run's status went forward), `unchanged`
  * (asked, no move), `held` (not asked: the automations off, a link or key that cannot be used now),

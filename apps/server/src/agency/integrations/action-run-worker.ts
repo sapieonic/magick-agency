@@ -66,6 +66,7 @@
  * bounded time (`stopWaitMs`) for the pass in flight.
  */
 import { createChildLogger } from '@magick-agency/observability';
+import { AGENCY_AUTOMATION_VALUE_NAME_RE } from '@magick-agency/contracts/agency';
 import {
   trackActionRunCancelled,
   trackActionRunClaimed,
@@ -163,6 +164,22 @@ export function automationRequestOf(run: Pick<ClaimedActionRun, 'payload' | 'ide
     variables,
     data: (data ?? {}) as Record<string, unknown>,
   };
+}
+
+/**
+ * MV150: the value names of an automation start that MagickVoice would refuse (`400`: it takes
+ * `[A-Za-z0-9_]{1,64}` only), in order; none for a start it takes. A stored rule may keep a dotted
+ * name phase 2 allowed (MV142 amended), so the save is never refused for it; its run is.
+ */
+export function automationNamesRefused(request: Pick<IntegrationRunAutomationRequest, 'variables'>): string[] {
+  return Object.keys(request.variables).filter((name) => !AGENCY_AUTOMATION_VALUE_NAME_RE.test(name));
+}
+
+/** MV150's line: the names (never a value), at most five, and what to do. */
+export function automationNamesRefusedDetail(names: readonly string[]): string {
+  const shown = names.slice(0, 5).map((n) => `'${n.slice(0, 64)}'`).join(', ');
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : '';
+  return `MagickVoice takes value names of letters, numbers and _ only, and this rule's ${names.length === 1 ? 'name' : 'names'} ${shown}${more} ${names.length === 1 ? 'is' : 'are'} not, so the automation was not started. Give the value a new name in the rule`;
 }
 
 /** The answer a failed try leaves on the run (MV69): the port error's request id, code and the worker's `retryable`. */
@@ -559,6 +576,15 @@ export class ActionRunWorker {
     if (request === null) {
       return counted(await this.repo.markFailed(run.id, run.tries, 'rule_invalid', RULE_INVALID_DETAILS[run.action_kind]), 'failed',
         () => trackActionRunFailed(action, 'client_error'));
+    }
+    // MV150: a value name MagickVoice refuses (a dotted one a stored rule kept, MV142) is never sent:
+    // the start would be a 400, final, on every try. Skipped, the rule named as the problem.
+    if ('automationId' in request) {
+      const refused = automationNamesRefused(request);
+      if (refused.length > 0) {
+        return counted(await this.repo.markSkipped(run.id, run.tries, 'rule_invalid', automationNamesRefusedDetail(refused)), 'skipped',
+          () => trackActionRunSkipped('send', 'rule_invalid'));
+      }
     }
     const renewed = await this.renewBeforeSend(run, opened.keyRef);
     if (renewed !== 'renewed') return renewed;

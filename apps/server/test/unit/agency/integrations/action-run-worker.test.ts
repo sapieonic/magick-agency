@@ -38,7 +38,7 @@ const {
 } = await import('../../../../src/agency/integrations/action-run-backoff.js');
 const {
   ACCEPTED_UNREAD_AUTOMATION_DETAIL, ACCEPTED_UNREAD_DETAIL, ActionRunWorker, EARLIER_SEND_MAY_HAVE_GONE, EARLIER_START_MAY_HAVE_GONE, KEY_ROTATED_DETAIL, closingDetail,
-  sendMayHaveLanded, triesExhaustedDetail,
+  automationNamesRefused, automationNamesRefusedDetail, sendMayHaveLanded, triesExhaustedDetail,
 } = await import('../../../../src/agency/integrations/action-run-worker.js');
 const { ACTION_RUN_SAFETY_DETAIL, actionRunSafetyLimits, contactCapDetail, unclearAfterStopDetail } = await import('../../../../src/agency/integrations/action-run-safety.js');
 const { ACTION_RUN_LEASE_MS } = await import('../../../../src/db/repositories/agency/action-run-cancel-sql.js');
@@ -510,6 +510,18 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
         }
         if (status === 'cancelled') expect(r.markCancelled).toHaveBeenCalledWith(expect.any(String), 1, 'automation_cancelled', expect.any(String), expect.anything());
       }
+    });
+
+    it('a rule holding a value name MagickVoice refuses (a stored dotted name) is skipped rule_invalid, naming it; MagickVoice is never called (MV150)', async () => {
+      const r = repo([autoRun({ payload: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { name: 'Ravi', 'header.name': 'x' }, data: DATA } })]);
+      const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+      expect(await w.tick()).toMatchObject({ skipped: 1, sent: 0 });
+      expect(transport.runAutomation).not.toHaveBeenCalled();
+      expect(r.markSkipped).toHaveBeenCalledWith(expect.any(String), 1, 'rule_invalid',
+        "MagickVoice takes value names of letters, numbers and _ only, and this rule's name 'header.name' is not, so the automation was not started. Give the value a new name in the rule");
+      expect(JSON.stringify(r.markSkipped.mock.calls)).not.toContain('Ravi');
+      expect(automationNamesRefused({ variables: { a_1: '', 'a.b': '', 'button.0.code': '', ['x'.repeat(65)]: '' } })).toEqual(['a.b', 'button.0.code', 'x'.repeat(65)]);
+      expect(automationNamesRefusedDetail(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toContain("names 'a', 'b', 'c', 'd', 'e' and 2 more are not");
     });
 
     it('a start answered already cancelled because the automation did nothing says why (MV149)', async () => {
