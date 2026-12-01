@@ -3086,7 +3086,7 @@ Not built: conditions in the editor (rules with conditions keep them), `run_auto
 the campaign triggers (phase 3). Not verified: against a real MagickVoice account, in a real browser.
 Open for Manas: CS22–CS25, CT24–CT26 and MV85–MV95 (defaults).
 
-### MagickVoice automations, phase 3: signed events, automations and the campaign triggers 2026-12-01 (MV105–MV155, [`integrations.md`](integrations.md) §9–§13)
+### MagickVoice automations, phase 3: signed events, automations and the campaign triggers 2026-12-01 (MV105–MV158, [`integrations.md`](integrations.md) §9–§13)
 
 MagickVoice tells Agency what happened to what it was asked to do, and Agency starts MagickVoice
 automations (tracks A1–A7). Each event is a signed POST to the link's own receiver URL, checked with
@@ -3096,7 +3096,9 @@ path as its safety net, and the status check becomes a bounded fallback. `run_au
 started for real, from a call's outcome and from the campaign's own changes to paused, stopped and
 completed. The console picks an automation beside "Then send WhatsApp". A wire review against
 MagickVoice's own v1 brought the adapter, the fake and the e2e simulator to what it answers
-(MV147–MV155). The test counts are in the PR.
+(MV147–MV155); the review's fixes are MV156–MV158 (a template's kept value names on a campaign made
+from it, only the stuck event gone past by the events sweep, a page without `has_more` read on by its
+cursor). The test counts are in the PR.
 
 | Part | What |
 |---|---|
@@ -3109,9 +3111,9 @@ Not built: the SDK swap (one file, `magickvoice-fetch-transport.ts`, once `@magi
 installed), conditions in the editor, other call types. Not verified: against a real MagickVoice
 account (built to its v1 through the fake and the simulator), in a real browser. Open for Manas:
 
-- **The capability gate is inert.** `GOVERNANCE_ENABLED` is off on MagickVoice, so its
-  `integrations` capability gate on the v1 API refuses nothing today; switching governance on there
-  makes it bite for accounts without the capability.
+- **The capability gate is inert.** MagickVoice does not enforce the `integrations` capability on
+  the v1 API yet, so it refuses nothing today; once MagickVoice enforces it, an account without the
+  capability is refused (`403 capability_disabled`).
 - **Publishing the SDK:** its licence, the npm org and a publish token (§9, "The SDK swap").
 - **The host:** whether `https://api.magickvoice.com` is MagickVoice's real API host (the default of
   `AGENCY_MAGICKVOICE_BASE_URL`, §5).
