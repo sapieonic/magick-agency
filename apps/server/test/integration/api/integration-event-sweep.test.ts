@@ -201,7 +201,9 @@ describe('one path with the receiver: a pushed and a polled copy are one (MV123)
 
 describe('what is claimed (MV123 amended)', () => {
   it('an event that cannot name a run of Agency\'s is judged without a de-dup row; one naming a run of another account is claimed per link', async () => {
-    fake.setIdentity(KEY_O, { integration: { id: 'int_2', name: 'Other link' }, account: { id: 'acc_1', name: 'Collections' } });
+    // Keys of one MagickVoice integration on two Agency accounts: MagickVoice serves an integration's
+    // own feed (MV155), so only keys of the same integration read the same events.
+    fake.setIdentity(KEY_O, { integration: { id: 'int_1', name: 'Agency link' }, account: { id: 'acc_1', name: 'Collections' } });
     const mine = await connect(floor, KEY_A);
     const theirs = await connect(other, KEY_O);
     // MagickVoice's other traffic on the account: an automation started without one of Agency's keys.
@@ -307,8 +309,10 @@ describe('isolation and holds (MV120)', () => {
     expect(await runRow(theirs.id)).toMatchObject({ status: 'cancelled', reason: 'automation_cancelled' });
   });
 
-  it('two links on one MagickVoice account: the other account\'s link reads the event and cannot move this account\'s run', async () => {
-    fake.setIdentity(KEY_O, { integration: { id: 'int_2', name: 'Other link' }, account: { id: 'acc_1', name: 'Collections' } });
+  it('two links on one MagickVoice integration: the other account\'s link reads the event and cannot move this account\'s run (MV155)', async () => {
+    // Keys of one MagickVoice integration on two Agency accounts: MagickVoice serves an integration's
+    // own feed (MV155), so only keys of the same integration read the same events.
+    fake.setIdentity(KEY_O, { integration: { id: 'int_1', name: 'Agency link' }, account: { id: 'acc_1', name: 'Collections' } });
     const mineLink = await connect(floor, KEY_A);
     const theirLink = await connect(other, KEY_O);
     await setFlag(floor, false);
