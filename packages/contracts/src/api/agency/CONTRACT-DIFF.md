@@ -358,7 +358,7 @@ served by the public API layer itself and have no dialer counterpart. `AgencyCoa
 `AGENCY_COACHING_ERROR_CODES` / `AGENCY_COACHING_ERROR_STATUS` are declared in `../../errors.ts` (§12)
 and re-exported. It embeds Compare's console shapes unchanged (`AgencyCompareValue`,
 `AgencyCompareCohortMetric`, `AgencyCompareMetricInfo`, `AgencyCompareOutcomeCode`; the result is a
-narrowed `AgencyCompareMetricRef`) and reads `DialerSpeakerRole` from `webrtc-call.ts`. The mobile app
+narrowed `AgencyCompareMetricRef`) and reads `DialerSpeakerRole` from `webrtc-call.ts`. The call style block is also carried, enriched by the public API layer, as `style` on the attempt detail `AgencyAttemptCallDetail` and the soft-phone detail `AgencyManualCallDetail` (never on the inbound detail, D7). The mobile app
 reads none of it (no fixture, not in `literals.json`).
 
 Team performance (`team-performance.ts`, docs/team-performance.md) is console-side only too: the
