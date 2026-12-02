@@ -265,8 +265,12 @@ For agents A and B with `k` conversions of `n` conversations each:
    agents' combined mix. The adjusted gap must keep its sign and stay at least 5 points, and its
    95% interval (the normal approximation over the bands) must stay above zero. Else
    `not_clear` with reason `mix_differs`.
-5. **Verdict.** All four hold: `clear`, with `weaker_agent_id`. Step 2 or 3 fails with `d ≥ 5`:
-   `not_clear` (`could_be_chance`). `d < 5`: `level` ("about level").
+5. **Verdict.** All four hold: `clear`, with `weaker_agent_id`. Step 2 fails with `d ≥ 5`:
+   `not_clear` (`could_be_chance`). `d < 5`: `level` ("about level") only when the whole interval
+   lies within 5 points either way; otherwise `not_clear`, with `could_be_chance` when the interval
+   reaches zero and `under_min_gap` when it lies wholly above zero (more than chance, but under the
+   gap worth naming, and it may still reach it; the page says so and never "could be chance" then:
+   "Why this?" shows the chance step held).
 
 Each agent's standing against the rest of the campaign is also returned, by Compare's own
 `clear_gap` and `stands_out` rules, so the page can say "Rohit is also below the rest of the team"
@@ -858,7 +862,7 @@ Main types:
   scored, eligible, capped, older_version }, facets: Record<FacetKey, { value, numerator,
   denominator, interval, reportable, withheld }>, strengths: FacetKey[] }],
   verdict: { code: 'clear' | 'not_clear' | 'level' | 'too_few', weaker_agent_id, gap, interval,
-  adjusted_gap, adjusted_interval, reason: 'could_be_chance' | 'mix_differs' | null, notes:
+  adjusted_gap, adjusted_interval, reason: 'could_be_chance' | 'mix_differs' | 'under_min_gap' | null, notes:
   ('different_hours')[] }, alike: { first_dial_share, before_2pm_share, avg_call_seconds }[],
   cohort: { agents_rated, per_facet: Record<FacetKey, { p25, median, p75, pooled }>,
   band_talk_share: { low, high }, scored, eligible }, links: Record<FacetKey, { status: 'linked' |

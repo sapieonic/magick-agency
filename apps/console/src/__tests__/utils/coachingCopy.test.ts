@@ -180,6 +180,17 @@ describe('the headline (§5, §8.3 Region D)', () => {
     expect(verdictNotes(notClearResponse(), NAMES)).toContain('At these numbers the gap could be chance. Check a longer window.');
   });
 
+  it('says a gap more than chance but under the smallest gap is not chance (`under_min_gap`)', () => {
+    const small = coachingResponse({
+      verdict: { ...coachingResponse().verdict, code: 'not_clear', reason: 'under_min_gap', weaker_agent_id: null, gap: 0.04, interval: [0.0143, 0.0656], adjusted_gap: null, adjusted_interval: null,
+        checks: { floor: 'pass', chance: 'pass', size: 'fail', mix: 'not_reached' } },
+    });
+    const notes = verdictNotes(small, NAMES);
+    expect(notes).toContain('The gap is more than chance, but smaller than the 5 points this page needs to name anyone, and it could still reach 5 points. Check a longer window.');
+    expect(notes.join(' ')).not.toContain('could be chance');
+    expect(whySteps(small, NAMES).map((s) => s.held)).toEqual([true, true, false, null]);
+  });
+
   it('says whose calls were mostly first dials when the mix differs (§5.3)', () => {
     const r = coachingResponse();
     r.agents[0].alike.first_dial_share = 0.7;

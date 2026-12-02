@@ -424,6 +424,10 @@ export function verdictNotes(response: AgencyCoachingResponse, names: readonly [
   if (verdict.code === 'not_clear' && verdict.reason === 'could_be_chance') {
     out.push(`At these numbers the gap could be chance. Check a longer window.`);
   }
+  if (verdict.code === 'not_clear' && verdict.reason === 'under_min_gap') {
+    const minGap = pointsWords(response.result.definition.min_gap ?? 0.05);
+    out.push(`The gap is more than chance, but smaller than the ${minGap} this page needs to name anyone, and it could still reach ${minGap}. Check a longer window.`);
+  }
   if (verdict.code === 'level') out.push(`The gap is smaller than the ${pointsWords(response.result.definition.min_gap ?? 0.05)} this page needs to name anyone.`);
   out.push(...standingWords(response, names, result.plural));
   if (verdict.notes.includes('different_hours')) {

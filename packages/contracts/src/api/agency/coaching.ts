@@ -555,9 +555,16 @@ export interface AgencyCoachingAgent {
 export type StyleVerdictCode = 'clear' | 'not_clear' | 'level' | 'too_few';
 export const STYLE_VERDICT_CODES = ['clear', 'not_clear', 'level', 'too_few'] as const satisfies readonly StyleVerdictCode[];
 
-/** Why `not_clear`: the interval reaches zero (`could_be_chance`), or the gap does not hold once their calls are weighted to the same mix (`mix_differs`). */
-export type StyleVerdictReason = 'could_be_chance' | 'mix_differs';
-export const STYLE_VERDICT_REASONS = ['could_be_chance', 'mix_differs'] as const satisfies readonly StyleVerdictReason[];
+/**
+ * Why `not_clear`:
+ * - `could_be_chance`: the gap's interval reaches zero;
+ * - `mix_differs`: the gap does not hold once their calls are weighted to the same mix;
+ * - `under_min_gap`: the interval lies wholly above zero (more than chance) but the gap is under the
+ *   result's smallest gap, and its interval reaches that gap, so neither "weaker" nor "about level"
+ *   is shown.
+ */
+export type StyleVerdictReason = 'could_be_chance' | 'mix_differs' | 'under_min_gap';
+export const STYLE_VERDICT_REASONS = ['could_be_chance', 'mix_differs', 'under_min_gap'] as const satisfies readonly StyleVerdictReason[];
 
 /** Notes beside any verdict: `different_hours` when their shares of calls before 2:00 PM differ by more than {@link STYLE_DIFFERENT_HOURS_GAP} (§6.3). */
 export type StyleVerdictNote = 'different_hours';
@@ -603,7 +610,7 @@ export interface AgencyCoachingVerdict {
   gap: number | null;
   /** 95% interval of `gap` (`rateDifferenceInterval`). */
   interval: [number, number] | null;
-  /** The gap with both agents' conversations weighted to their combined call mix; null when the check did not run (`level`, `too_few`, or `could_be_chance`). */
+  /** The gap with both agents' conversations weighted to their combined call mix; null when the check did not run (`level`, `too_few`, `could_be_chance` or `under_min_gap`). */
   adjusted_gap: number | null;
   /** 95% interval of `adjusted_gap` (the normal approximation over the bands). */
   adjusted_interval: [number, number] | null;

@@ -6,7 +6,7 @@ import { styleStanding, styleVerdict, type StyleVerdictAgent } from '../../../sr
 
 /*
  * styleVerdict (docs/talking-style.md §5). Mutation-checked: the interval end used (and the point
- * estimate in its place), the mix step, the gap threshold.
+ * estimate in its place), the mix step, the gap threshold, the reason under the smallest gap.
  */
 
 const MIN_GAP = 0.05;
@@ -72,8 +72,24 @@ describe('styleVerdict (§5.2)', () => {
 
   it('GUARD the gap threshold: exactly 5 points (0.30 − 0.25 in floating point) is clear; 4.9 is not', () => {
     expect(verdict(oneBand('a', 3000, 10_000), oneBand('b', 2500, 10_000))).toMatchObject({ code: 'clear', weaker_agent_id: 'b' });
-    // 4.9 points with an interval reaching past 5: not clear, and not "about level" either.
-    expect(verdict(oneBand('a', 2990, 10_000), oneBand('b', 2500, 10_000))).toMatchObject({ code: 'not_clear', reason: 'could_be_chance' });
+    // 4.9 points with an interval reaching past 5: not clear, and not "about level" either. Its
+    // interval is clear of zero, so the reason is the size, not chance.
+    expect(verdict(oneBand('a', 2990, 10_000), oneBand('b', 2500, 10_000))).toMatchObject({ code: 'not_clear', reason: 'under_min_gap' });
+  });
+
+  it('GUARD the reason under the smallest gap: more than chance but under it is under_min_gap, never could_be_chance', () => {
+    // 480/2000 against 400/2000: 4 points, likely 1.4 to 6.6. Chance holds, size does not, and the
+    // interval reaches 5 points, so it is neither weaker nor about level.
+    const v = verdict(oneBand('a', 480, 2000), oneBand('b', 400, 2000));
+    expect(v.gap).toBeCloseTo(0.04, 3);
+    expect(v.interval![0]).toBeCloseTo(0.0143, 3);
+    expect(v.interval![1]).toBeCloseTo(0.0656, 3);
+    expect(v).toMatchObject({ code: 'not_clear', reason: 'under_min_gap', weaker_agent_id: null, adjusted_gap: null });
+    expect(v.checks).toEqual({ floor: 'pass', chance: 'pass', size: 'fail', mix: 'not_reached' });
+    // With an interval reaching zero as well, the same small gap is chance.
+    const w = verdict(oneBand('a', 48, 200), oneBand('b', 40, 200));
+    expect(w).toMatchObject({ code: 'not_clear', reason: 'could_be_chance' });
+    expect(w.checks).toEqual({ floor: 'pass', chance: 'fail', size: 'fail', mix: 'not_reached' });
   });
 
   it('level: a gap under 5 points whose whole interval lies within 5 points either way', () => {

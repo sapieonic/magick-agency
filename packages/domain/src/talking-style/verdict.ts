@@ -18,7 +18,9 @@
  * 5. **Verdict.** All four: `clear`, naming the other agent `weaker_agent_id`. A gap of at least
  *    `min_gap` failing step 2: `not_clear` (`could_be_chance`); failing step 4: `not_clear`
  *    (`mix_differs`). A gap under `min_gap`: `level` ("about level") only when its whole interval
- *    lies within `min_gap` either way; otherwise `not_clear` (`could_be_chance`). §5.3's one-week
+ *    lies within `min_gap` either way; otherwise `not_clear`, with `could_be_chance` when the interval
+ *    reaches zero and `under_min_gap` when it does not (more than chance, but under the gap worth
+ *    naming, and it may reach it: "could be chance" would contradict "Why this?"). §5.3's one-week
  *    example (3.9 points, likely −7.4 to 14.9) is "Not clear yet", and "about level is not claimed
  *    either": a small point gap with a wide interval has not shown the two are level.
  *
@@ -112,7 +114,7 @@ export function styleVerdict(input: StyleVerdictInput): AgencyCoachingVerdict {
     const withinEitherWay = raw.interval[0] > -minGap && raw.interval[1] < minGap;
     return withinEitherWay
       ? { ...base, ...unmixed, code: 'level', reason: null, weaker_agent_id: null }
-      : { ...base, ...unmixed, code: 'not_clear', reason: 'could_be_chance', weaker_agent_id: null };
+      : { ...base, ...unmixed, code: 'not_clear', reason: chance === 'pass' ? 'under_min_gap' : 'could_be_chance', weaker_agent_id: null };
   }
 
   // 2. The interval must lie wholly above zero.
