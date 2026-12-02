@@ -6,13 +6,16 @@ import { STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coachi
 import * as analysisMetrics from '@magick-agency/observability/metrics/analysis';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import { insertWebrtcCall } from '../../../../../packages/db/test/integration/setup/factories.js';
+import { agencyCallStyleRepository } from '../../../src/db/repositories/agency.repository.js';
 
 /*
  * The talking style reading through the real worker and runner over real Postgres
  * (docs/talking-style.md §10.3, TS18, TS22, TS27): a job taken into the sample (its snapshot carries
  * `style_rubric_version`, its `agency_call_style` row `queued`) is analysed with the checklist, and
  * the analysis and the reading are written in ONE completion transaction. A style part that is
- * unusable is stored `failed` and the analysis still completes; a cited turn that is not in the
+ * unusable is stored `failed` and the analysis still completes, and so does one whose write fails
+ * inside the completion transaction (the savepoint: `failed`, or `queued` when even that write
+ * fails); a cited turn that is not in the
  * transcript is dropped and counted; an erased call (its row gone) completes with no reading written
  * back; a job without a checklist asks for none and writes no reading. The transcriber and the
  * analysis service are fakes (no vendor is called).
@@ -150,6 +153,44 @@ describe('the talking style reading through the analysis worker', () => {
     expect(await jobs.findById(job.id)).toMatchObject({ status: 'completed' });
     expect((await callRow(call.id)).analysis_status).toBe('completed');
     expect(await styleRow(call.id)).toMatchObject({ status: 'failed', moments: [], timing_ok: null });
+    await w.gracefulShutdown();
+  });
+
+  it('the reading\'s write fails inside the completion transaction: the analysis commits, the row is written failed', async () => {
+    const { call, job } = await takenCall();
+    const real = agencyCallStyleRepository.recordReading.bind(agencyCallStyleRepository);
+    // The scored reading's statement errors on the completion's own client (the transaction is
+    // aborted up to the savepoint); the `failed` row is then written for real.
+    const write = vi.spyOn(agencyCallStyleRepository, 'recordReading').mockImplementation(async (client, callId, reading, tokens) => {
+      if (reading.status === 'scored') {
+        await client.query('SELECT 1 / 0');
+        throw new Error('unreachable');
+      }
+      return real(client, callId, reading, tokens);
+    });
+    const w = worker(analysisService(STYLE));
+    await sweep(w);
+    expect(write.mock.calls.map((c) => c[2].status)).toEqual(['scored', 'failed']);
+    expect(await jobs.findById(job.id)).toMatchObject({ status: 'completed' });
+    const row = await callRow(call.id);
+    expect(row.analysis_status).toBe('completed');
+    expect(row.call_analysis.common.summary).toBe('the summary');
+    expect(await styleRow(call.id)).toMatchObject({ status: 'failed', moments: [], timing_ok: null, greeted: null });
+    await w.gracefulShutdown();
+  });
+
+  it('even the failed row cannot be written: the analysis still commits and the row stays queued (unreadable, not lost)', async () => {
+    const { call, job } = await takenCall();
+    const write = vi.spyOn(agencyCallStyleRepository, 'recordReading').mockImplementation(async (client) => {
+      await client.query('SELECT 1 / 0');
+      throw new Error('unreachable');
+    });
+    const w = worker(analysisService(STYLE));
+    await sweep(w);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(await jobs.findById(job.id)).toMatchObject({ status: 'completed' });
+    expect((await callRow(call.id)).analysis_status).toBe('completed');
+    expect(await styleRow(call.id)).toMatchObject({ status: 'queued', scored_at: null });
     await w.gracefulShutdown();
   });
 
