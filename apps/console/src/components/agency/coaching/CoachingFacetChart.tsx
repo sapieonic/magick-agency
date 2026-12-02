@@ -20,6 +20,7 @@ import {
   LEGEND_MEDIAN,
   SHOW_DIFFERENCES,
   answerResultWords,
+  behindOtherGapInterval,
   facetChipWords,
   facetCountsWords,
   facetFigureWords,
@@ -168,7 +169,8 @@ function FacetRow({
   );
   const bothFigures = values.every((v) => v.reportable && v.value !== null) && def.unit === 'share';
   const otherFinding = findings.find((f) => f.code === 'behind_other');
-  const gap = bothFigures ? facetGapWords(Math.abs(values[0]!.value! - values[1]!.value!), otherFinding?.interval ?? null) : null;
+  // The finding's interval is of the behind agent's share minus the other's: turned round to the gap's.
+  const gap = bothFigures ? facetGapWords(Math.abs(values[0]!.value! - values[1]!.value!), behindOtherGapInterval(otherFinding?.interval ?? null)) : null;
   const link = shownOnly ? null : linkWords(facet, response.links[facet], answerResultWords(response.result));
 
   return (

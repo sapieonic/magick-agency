@@ -399,7 +399,12 @@ export function agentResultWords(agent: AgencyCoachingAgent, info: AgencyCompare
   return `${result.count(c.numerator)} in ${plural(denominator, 'conversation')}${range}`;
 }
 
-/** The stat block's range: "likely 4.7 to 12.1", or "could be anywhere from 7.4 points the other way to 14.9 points". */
+/**
+ * A gap's range: "likely 4.7 to 12.1", or "could be anywhere from 7.4 points the other way to 14.9
+ * points". `interval` is the GAP's, oriented as the gap is named (above zero is the named way round,
+ * below zero the other way): the verdict's is already; a `behind_other` finding's is of the agent's
+ * share minus the other's and is turned round first ({@link behindOtherGapInterval}).
+ */
 export function gapRangeWords(interval: [number, number] | null): string | null {
   if (!interval) return null;
   const [low, high] = interval;
@@ -596,8 +601,18 @@ export function facetCountsWords(facet: TalkingStyleFacetKey, rows: ReadonlyArra
 }
 
 /**
+ * A `behind_other` finding's interval as the gap's: the finding's is of `value − baseline` (the agent's
+ * share minus the other agent's, below zero when the agent is behind), the gap is the other agent's
+ * share minus the agent's, so the interval is negated and its ends swapped.
+ */
+export function behindOtherGapInterval(interval: [number, number] | null): [number, number] | null {
+  return interval ? [-interval[1], -interval[0]] : null;
+}
+
+/**
  * The expanded row's gap between the two, in whole points as the facets' shares are shown: "Gap 22
- * points, likely 15 to 29." The range only when the server sent one.
+ * points, likely 15 to 29." The range only when the server sent one, oriented as the gap
+ * ({@link gapRangeWords}).
  */
 export function facetGapWords(gap: number, interval: [number, number] | null): string {
   const range = gapRangeWords(interval);

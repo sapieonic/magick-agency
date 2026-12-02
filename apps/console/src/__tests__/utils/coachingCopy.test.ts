@@ -21,10 +21,12 @@ import {
   alsoWords,
   answerResultWords,
   asOfWords,
+  behindOtherGapInterval,
   cappedWords,
   evidenceLineWords,
   facetChipWords,
   facetFigureWords,
+  facetGapWords,
   firstDaysWords,
   gapRangeWords,
   headlineWords,
@@ -164,6 +166,15 @@ describe('the headline (§5, §8.3 Region D)', () => {
     expect(gapRangeWords([0.047, 0.121])).toBe('likely 4.7 to 12.1');
     expect(gapRangeWords([-0.074, 0.149])).toBe('could be anywhere from 7.4 points the other way to 14.9 points');
     expect(gapRangeWords(null)).toBeNull();
+  });
+
+  it('says a facet’s gap behind the other agent from the finding’s interval, which is of the agent minus the other (below zero)', () => {
+    // As the domain sends a clear `behind_other`: value − baseline, wholly below zero.
+    expect(behindOtherGapInterval([-0.29, -0.15])).toEqual([0.15, 0.29]);
+    expect(facetGapWords(0.22, behindOtherGapInterval([-0.29, -0.15]))).toBe('Gap 22 points, likely 15 to 29.');
+    // An interval that genuinely reaches past zero still says the other way, at the right end.
+    expect(facetGapWords(0.03, behindOtherGapInterval([-0.1, 0.05]))).toBe('Gap 3 points, could be anywhere from 5 points the other way to 10 points.');
+    expect(facetGapWords(0.22, behindOtherGapInterval(null))).toBe('Gap 22 points.');
   });
 
   it('notes the mix check, the standing against the team and different hours', () => {
