@@ -373,6 +373,8 @@ export class DialerAnalysisRunner {
       span?.setAttribute('analysis.audio_seconds', analysisAudioSeconds);
       const styleWrite = style === null ? null : styleReadingWriter({
         callId,
+        // The job's checklist version, the one the model was asked with (TS34), not this build's.
+        rubricVersion: style.version,
         raw: style.raw,
         entries,
         windowStart: transcriptWindowStart(analysisEntries, this.analysisService.maxTurns),

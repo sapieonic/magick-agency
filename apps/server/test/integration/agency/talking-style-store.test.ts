@@ -158,9 +158,9 @@ describe('the reading', () => {
     await styles.takeOrCap(s, 120, { dayStart: new Date(0), allowance: 1000 });
     const client = await getPool().connect();
     try {
-      expect(await styles.recordReading(client, s.call_id, reading, { prompt_tokens: 900, completion_tokens: 300 })).toBe(true);
-      expect(await styles.recordReading(client, s.call_id, { ...reading, status: 'failed', checklist: null, measured: null, moments: [] }, { prompt_tokens: 1, completion_tokens: 1 })).toBe(false);
-      expect(await styles.recordReading(client, randomUUID(), reading, { prompt_tokens: 1, completion_tokens: 1 })).toBe(false);
+      expect(await styles.recordReading(client, s.call_id, reading, { prompt_tokens: 900, completion_tokens: 300 }, 1)).toBe(true);
+      expect(await styles.recordReading(client, s.call_id, { ...reading, status: 'failed', checklist: null, measured: null, moments: [] }, { prompt_tokens: 1, completion_tokens: 1 }, 1)).toBe(false);
+      expect(await styles.recordReading(client, randomUUID(), reading, { prompt_tokens: 1, completion_tokens: 1 }, 1)).toBe(false);
     } finally {
       client.release();
     }

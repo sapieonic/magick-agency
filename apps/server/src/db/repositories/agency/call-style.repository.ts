@@ -18,7 +18,8 @@
  *    finalisation keeps the first decision, and answers it.
  *  - **The reading** ({@link AgencyCallStyleRepository.recordReading}): on the analysis's completion
  *    transaction's client, only a `queued` row moves (to `scored`, `no_speakers` or `failed`), so a
- *    rerun is a no-op and an erased call (its row deleted, 0093) is never written again.
+ *    rerun is a no-op and an erased call (its row deleted, 0093) is never written again. It carries
+ *    the checklist version the job was read with (its snapshot's), not this build's (TS34).
  *  - **Feedback**: one answer per call, facet and supervisor, the latest replacing the earlier
  *    (an upsert on `uq_agency_style_moment_feedback`); the demotion count per tenant and checklist
  *    version (TS24) on `idx_agency_style_moment_feedback_tenant`, and a facet's demotion recorded
@@ -252,9 +253,12 @@ export class AgencyCallStyleRepository {
 
   /**
    * Writes the reading on the completion transaction's `client` (module note): only a `queued` row
-   * moves. True when it did.
+   * moves. True when it did. `rubricVersion` is the checklist the call was READ with, the job's
+   * `style_rubric_version`, never this build's: a job enqueued before a version bump and read after
+   * it keeps its own version, so a read never counts it with the new checklist's calls (TS34). The
+   * measure version is this build's: `measureTalk` runs here, at write time.
    */
-  async recordReading(client: PoolClient, callId: string, reading: CallStyleReading, tokens: CallStyleTokens): Promise<boolean> {
+  async recordReading(client: PoolClient, callId: string, reading: CallStyleReading, tokens: CallStyleTokens, rubricVersion: number): Promise<boolean> {
     const m = reading.measured;
     const c = reading.checklist;
     const scored = reading.status === 'scored';
@@ -270,7 +274,7 @@ export class AgencyCallStyleRepository {
               moments = $31::jsonb, prompt_tokens = $32, completion_tokens = $33, scored_at = now()
         WHERE call_id = $1::uuid AND status = 'queued'`,
       [
-        callId, reading.status, STYLE_RUBRIC_VERSION, STYLE_MEASURE_VERSION, reading.detected_language,
+        callId, reading.status, rubricVersion, STYLE_MEASURE_VERSION, reading.detected_language,
         scored ? m?.timing_ok ?? false : null,
         scored ? m?.agent_talk_seconds ?? null : null,
         scored ? m?.customer_talk_seconds ?? null : null,

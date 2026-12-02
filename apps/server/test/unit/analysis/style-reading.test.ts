@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DialerTranscriptEntry } from '@magick-agency/contracts/api/agency/webrtc-call';
-import { moodShift, readCallStyle, type StyleReadingInput } from '../../../src/analysis/style-reading.js';
+import { STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coaching';
+import { moodShift, readCallStyle, STYLE_READING_VERSIONS, type StyleReadingInput } from '../../../src/analysis/style-reading.js';
+import { styleRubric } from '../../../src/analysis/style-rubric.js';
 
 /*
  * A call's talking style reading from the model's `style` object and the stored transcript
@@ -40,12 +42,21 @@ function raw(over: Record<string, unknown> = {}) {
 
 function input(over: Partial<StyleReadingInput> = {}): StyleReadingInput {
   return {
-    raw: raw(), entries: ENTRIES, windowStart: 0, diarizationFailed: false, detectedLanguage: 'hi',
+    rubricVersion: 1, raw: raw(), entries: ENTRIES, windowStart: 0, diarizationFailed: false, detectedLanguage: 'hi',
     turnSentiments: [], maxMoments: 16, ...over,
   };
 }
 
 describe('readCallStyle', () => {
+  it('validates by the job\'s checklist version: this build\'s has rules, a version without them is failed (TS34)', () => {
+    expect(styleRubric(STYLE_RUBRIC_VERSION)).not.toBeNull();
+    expect(STYLE_READING_VERSIONS).toContain(STYLE_RUBRIC_VERSION);
+    expect(readCallStyle(input({ rubricVersion: 1 })).reading.status).toBe('scored');
+    const unknown = readCallStyle(input({ rubricVersion: 99 }));
+    expect(unknown.reading).toMatchObject({ status: 'failed', checklist: null, moments: [] });
+    expect(unknown.dropped).toEqual({});
+  });
+
   it('a clean reading: the checklist, the derived opening, the moments in catalog order, the measured figures', () => {
     const { reading, dropped } = readCallStyle(input());
     expect(dropped).toEqual({});

@@ -5,8 +5,9 @@
  *
  *  - **No speakers** (`measureTalk`'s `speakers_ok` false: diarisation failed, or the agent or the
  *    customer never spoke): `no_speakers`, nothing else stored.
- *  - **The style part as a whole is unusable** (no `style` object, not an object): `failed`. The
- *    analysis itself still completes (§10.3).
+ *  - **The style part as a whole is unusable** (no `style` object, not an object), or was asked
+ *    with a checklist version this module has no rules for ({@link STYLE_READING_VERSIONS}):
+ *    `failed`. The analysis itself still completes (§10.3).
  *  - **A cited line must exist (TS18).** The model numbers turns from where the transcript it was
  *    shown starts (`transcriptWindowStart`; earlier turns of a very long call are omitted), so a
  *    cited `turn_index` is moved by that start to address the stored transcript. A cited turn out of
@@ -46,7 +47,18 @@ export interface StyleTurnSentiment {
   sentiment: { score: number };
 }
 
+/**
+ * The checklist versions this module can validate. The rules below are version 1's (§4.2's items,
+ * who each cites). A new checklist version (`style-rubric.ts`) that changes an item or who it cites
+ * adds its rules here beside version 1's, keyed by version, so a job asked with version 1 is still
+ * validated by version 1's rules after the build moves on (TS34). A version without rules here is
+ * `failed`: its answers cannot be checked (TS18).
+ */
+export const STYLE_READING_VERSIONS: readonly number[] = Object.freeze([1]);
+
 export interface StyleReadingInput {
+  /** The checklist version the model was asked with (the job's `style_rubric_version`). */
+  rubricVersion: number;
   /** The model's `style` object, unvalidated. */
   raw: unknown;
   /** The stored transcript the analysis was read from (`conversation_log`). */
@@ -114,7 +126,9 @@ export function readCallStyle(input: StyleReadingInput): StyleReadingResult {
   const detectedLanguage = languageOf(input.detectedLanguage);
   const measure = measureTalk(input.entries, { diarization_failed: input.diarizationFailed });
   if (!measure.speakers_ok) return { reading: unscored('no_speakers', null, detectedLanguage), dropped: {} };
-  if (!isRecord(input.raw)) return { reading: unscored('failed', null, detectedLanguage), dropped: {} };
+  if (!isRecord(input.raw) || !STYLE_READING_VERSIONS.includes(input.rubricVersion)) {
+    return { reading: unscored('failed', null, detectedLanguage), dropped: {} };
+  }
 
   const raw = input.raw;
   const dropped: Partial<Record<StyleDropReason, number>> = {};

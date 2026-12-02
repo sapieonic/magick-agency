@@ -26,6 +26,12 @@ const log = createChildLogger({ component: 'talking-style-writer' });
 
 export interface StyleWriterInput {
   callId: string;
+  /**
+   * The checklist version the model was asked with: the job's `style_rubric_version`, fixed at
+   * enqueue. The reading is validated by that version's rules and stored under it, whatever this
+   * build's `STYLE_RUBRIC_VERSION` is (TS34).
+   */
+  rubricVersion: number;
   /** The model's `style` object, unvalidated. */
   raw: unknown;
   entries: readonly DialerTranscriptEntry[];
@@ -59,7 +65,7 @@ export function styleReadingWriter(input: StyleWriterInput): StyleWriter {
   const attempt = async (client: PoolClient, reading: CallStyleReading): Promise<boolean> => {
     await client.query('SAVEPOINT talking_style');
     try {
-      const moved = await agencyCallStyleRepository.recordReading(client, input.callId, reading, tokens);
+      const moved = await agencyCallStyleRepository.recordReading(client, input.callId, reading, tokens, input.rubricVersion);
       await client.query('RELEASE SAVEPOINT talking_style');
       if (moved) written = reading;
       return true;
@@ -76,6 +82,7 @@ export function styleReadingWriter(input: StyleWriterInput): StyleWriter {
       try {
         const out = readCallStyle({
           raw: input.raw,
+          rubricVersion: input.rubricVersion,
           entries: input.entries,
           windowStart: input.windowStart,
           diarizationFailed: input.diarizationFailed,

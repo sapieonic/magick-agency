@@ -161,12 +161,12 @@ describe('the talking style reading through the analysis worker', () => {
     const real = agencyCallStyleRepository.recordReading.bind(agencyCallStyleRepository);
     // The scored reading's statement errors on the completion's own client (the transaction is
     // aborted up to the savepoint); the `failed` row is then written for real.
-    const write = vi.spyOn(agencyCallStyleRepository, 'recordReading').mockImplementation(async (client, callId, reading, tokens) => {
+    const write = vi.spyOn(agencyCallStyleRepository, 'recordReading').mockImplementation(async (client, callId, reading, tokens, rubricVersion) => {
       if (reading.status === 'scored') {
         await client.query('SELECT 1 / 0');
         throw new Error('unreachable');
       }
-      return real(client, callId, reading, tokens);
+      return real(client, callId, reading, tokens, rubricVersion);
     });
     const w = worker(analysisService(STYLE));
     await sweep(w);
