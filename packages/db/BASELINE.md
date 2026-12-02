@@ -2287,6 +2287,18 @@ call, facet and supervisor (`uq_agency_style_moment_feedback`); `facet` a model 
 `idx_agency_style_moment_feedback_tenant` serves the demotion count. **Down** drops the table.
 **Tests**: as 0090's.
 
+### 0093 — `migrations/0093_call_style_erasure.sql`
+
+A data-subject erasure takes the call's talking style with it (docs/talking-style.md §10.8, TS26). The
+trigger `trg_agency_calls_style_erasure` (AFTER UPDATE OF `analysis_status` ON `agency_calls`, for a row
+that BECOMES `deleted`) runs `agency_call_style_erasure()` in the erasure's own transaction: it deletes
+the call's `agency_call_style` row (its 0092 answers cascade) and removes the call from every coaching
+plan's `evidence` in the tenant, keeping the rest of the plan. The erasure is an operator's statement
+today, so the rule lives in the database where no path can miss it. `SET LOCAL lock_timeout = '10s'`
+(CREATE TRIGGER takes SHARE ROW EXCLUSIVE on `agency_calls`). **Down** drops the trigger and the
+function. **Tests**: `test/integration/db/call-style-erasure-migration.test.ts`, the trigger inventory
+in `baseline.test.ts` and the down → up suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

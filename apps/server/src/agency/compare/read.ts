@@ -89,7 +89,7 @@ import {
 } from '../../db/repositories/agency.repository.js';
 import { foldOccupancy, rosterParams } from '../agent-record.js';
 import { agentNamesOrNone, filterRowsByMembership, type RosterMembershipRef } from '../agency-agent-identity.js';
-import { BudgetedReads, SharedReads, type StatementBudget } from '../budgeted-read.js';
+import { BudgetedReads, SharedReads, TenantReadLimiter, type StatementBudget } from '../budgeted-read.js';
 import { localDates } from '../reports/datasets/shared.js';
 import {
   assembleCompareResponse,
@@ -190,6 +190,19 @@ export const COMPARE_POOL_SHARE_DIVISOR = 6;
 /** The process-wide limit for a pool of `poolMax`: its share, never fewer than one tenant's limit. */
 export function compareGlobalReadLimit(poolMax: number): number {
   return Math.max(COMPARE_TENANT_CONCURRENT_READS, Math.floor(poolMax / COMPARE_POOL_SHARE_DIVISOR));
+}
+
+let sharedLimiter: TenantReadLimiter | null = null;
+
+/**
+ * The process's ONE limiter for Compare agents' reads and Coaching's (docs/talking-style.md TS31,
+ * §10.5): `COMPARE_TENANT_CONCURRENT_READS` per tenant and {@link compareGlobalReadLimit} of the pool
+ * in the process, counted together, so the two pages cannot take twice as much between them. The
+ * routes' registrations share it; a test that builds a `CompareReads` with its own limits gets its own.
+ */
+export function compareFamilyLimiter(): TenantReadLimiter {
+  sharedLimiter ??= new TenantReadLimiter(COMPARE_TENANT_CONCURRENT_READS, () => compareGlobalReadLimit(getPool().options.max ?? DEFAULT_DB_POOL_MAX));
+  return sharedLimiter;
 }
 
 /** How long a cancelled statement may take to end before it is abandoned with its connection (`graceMs`). */
@@ -315,6 +328,8 @@ export class CompareReads {
     global?: number;
     timeoutMs?: number;
     maxEntries?: number;
+    /** A limiter shared with Coaching's reads ({@link compareFamilyLimiter}); absent: one of its own from `perTenant` and `global`. */
+    limiter?: TenantReadLimiter;
   } = {}) {
     this.deps = { ...defaultCompareReadDeps(), ...opts.deps };
     const ttlMs = opts.ttlMs ?? COMPARE_CACHE_TTL_MS;
@@ -323,6 +338,7 @@ export class CompareReads {
       deps: this.deps,
       perTenant: opts.perTenant ?? COMPARE_TENANT_CONCURRENT_READS,
       global: opts.global ?? (() => compareGlobalReadLimit(this.deps.poolMax())),
+      ...(opts.limiter ? { limiter: opts.limiter } : {}),
       timeoutMs: opts.timeoutMs ?? COMPARE_READ_TIMEOUT_MS,
       budget: COMPARE_STATEMENT_BUDGET,
       busy: () => new CompareRefusal('compare_busy'),

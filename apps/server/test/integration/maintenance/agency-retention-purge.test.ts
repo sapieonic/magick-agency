@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closePool, initDbPool } from '@magick-agency/db';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
@@ -78,6 +79,49 @@ describe('agency retention purge (integration)', () => {
     // Once forgotten, never deleted again.
     expect((await runRetentionPurge()).inbound_voicemails_deleted).toBe(0);
     expect(bucket.deleted).toHaveLength(1);
+  });
+
+  it('talking style (TS26, D14): a reading goes with its call, a plan the window after it closed or its review date; never gated by a flag', async () => {
+    cfg.config.retention.agencyRetentionDays = 85;
+    const pool = getTestPool();
+    const tenant = randomUUID();
+    const campaign = randomUUID();
+    await pool.query(`INSERT INTO tenants (id, name, slug, settings, status) VALUES ($1, 'T', $2, '{}', 'active')`, [tenant, `t-${tenant.slice(0, 8)}`]);
+    await pool.query(`INSERT INTO agency_campaigns (id, tenant_id, account_id, name, caller_ids, telephony_provider, status) VALUES ($1, $2, $3, 'C', ARRAY['+919000000001'], 'voicelink', 'running')`,
+      [campaign, tenant, DEFAULTS.accountId]);
+    const style = async (daysAgo: number) => {
+      const call = await insertWebrtcCall();
+      await age(call.id, daysAgo);
+      await pool.query(
+        `INSERT INTO agency_call_style (call_id, tenant_id, account_id, campaign_id, agent_user_id, call_kind, call_started_at, talk_seconds, status, rubric_version, measure_version)
+         SELECT id, $2, account_id, $3, gen_random_uuid(), 'manual', created_at, 120, 'capped', 1, 1 FROM agency_calls WHERE id = $1`,
+        [call.id, tenant, campaign]);
+      return call.id as string;
+    };
+    const oldCall = await style(90);
+    const recentCall = await style(10);
+    const plan = async (status: string, closedDaysAgo: number | null, reviewDaysAgo: number) => (await pool.query<{ id: string }>(
+      `INSERT INTO agency_coaching_plans (tenant_id, account_id, campaign_id, agent_user_id, created_by, status, focus_facets, baseline, shown, review_on, closed_at)
+       VALUES ($1, $2, $3, gen_random_uuid(), gen_random_uuid(), $4, '{acknowledged}', '{}', '{}', (now() - make_interval(days => $6))::date,
+               CASE WHEN $5::int IS NULL THEN NULL ELSE now() - make_interval(days => $5::int) END)
+       RETURNING id`, [tenant, DEFAULTS.accountId, campaign, status, closedDaysAgo, reviewDaysAgo])).rows[0]!.id;
+    const closedLongAgo = await plan('completed', 90, 100);
+    const closedRecently = await plan('cancelled', 10, 100);
+    const neverClosedPastReview = await plan('active', null, 90);
+    const activeInReview = await plan('active', null, -5);
+
+    const dry = await runRetentionPurge({ dryRun: true });
+    expect(dry).toMatchObject({ call_styles_deleted: 1, coaching_plans_deleted: 2 });
+    const report = await runRetentionPurge();
+    expect(report.error).toBeUndefined();
+    expect(report).toMatchObject({ call_styles_deleted: 1, coaching_plans_deleted: 2 });
+    const styles = (await pool.query<{ call_id: string }>('SELECT call_id FROM agency_call_style')).rows.map((r) => r.call_id);
+    expect(styles).toEqual([recentCall]);
+    expect((await pool.query('SELECT id FROM agency_calls WHERE id = $1', [oldCall])).rows).toEqual([]);
+    const plans = (await pool.query<{ id: string }>('SELECT id FROM agency_coaching_plans ORDER BY created_at')).rows.map((r) => r.id).sort();
+    expect(plans).toEqual([closedRecently, activeInReview].sort());
+    expect(plans).not.toContain(closedLongAgo);
+    expect(plans).not.toContain(neverClosedPastReview);
   });
 
   it('purges old jobs before old calls while preserving recent rows', async () => {

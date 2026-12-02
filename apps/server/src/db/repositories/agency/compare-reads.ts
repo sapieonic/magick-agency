@@ -84,11 +84,11 @@ const n = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v)
 
 /**
  * Every promise recorded (`dispositioned_at`) on the campaign in the window by a cohort agent, on
- * the three call tables, each by the agent who took the call: `(agent_user_id, promise_amount, at)`.
- * Each call table on its 0050 promise index (`idx_*_promise_written`: tenant, account,
- * `dispositioned_at`). Shared by {@link COMPARE_PROMISES_SQL} and {@link COMPARE_PROMISE_DAYS_SQL}.
+ * one call table, by the agent who took the call: `(agent_user_id, promise_amount, at)`. Each on its
+ * call table's 0050 promise index (`idx_*_promise_written`: tenant, account, `dispositioned_at`).
+ * Dialler attempts, soft-phone calls and inbound calls; {@link PROMISED_ROWS_SQL} is the three.
  */
-const PROMISED_ROWS_SQL = `
+const DIALLER_PROMISED_ROWS_SQL = `
     SELECT s.agent_user_id, p.promise_amount, p.dispositioned_at AS at
       FROM agency_call_attempts p
       JOIN agency_agent_sessions s ON s.id = p.reserved_agent_id
@@ -96,15 +96,15 @@ const PROMISED_ROWS_SQL = `
        AND p.dispositioned_at >= $4::timestamptz AND p.dispositioned_at < $5::timestamptz
        AND p.campaign_id = $1::uuid
        AND s.tenant_id = $2::uuid AND s.account_id = $3::uuid
-       AND s.agent_user_id = ANY($6::uuid[])
-    UNION ALL
+       AND s.agent_user_id = ANY($6::uuid[])`;
+const SOFTPHONE_PROMISED_ROWS_SQL = `
     SELECT m.agent_user_id, m.promise_amount, m.dispositioned_at
       FROM agency_manual_calls m
      WHERE m.tenant_id = $2::uuid AND m.account_id = $3::uuid AND m.promise_date IS NOT NULL
        AND m.dispositioned_at >= $4::timestamptz AND m.dispositioned_at < $5::timestamptz
        AND m.campaign_id = $1::uuid
-       AND m.agent_user_id = ANY($6::uuid[])
-    UNION ALL
+       AND m.agent_user_id = ANY($6::uuid[])`;
+const INBOUND_PROMISED_ROWS_SQL = `
     SELECT i.answered_by_user_id, i.promise_amount, i.dispositioned_at
       FROM agency_inbound_calls i
      WHERE i.tenant_id = $2::uuid AND i.account_id = $3::uuid AND i.promise_date IS NOT NULL
@@ -113,13 +113,15 @@ const PROMISED_ROWS_SQL = `
        AND i.answered_by_user_id = ANY($6::uuid[])`;
 
 /**
- * The cohort's promises (CP2, {@link PROMISED_ROWS_SQL}) and their soft-phone and inbound
- * conversations: the soft-phone ones on `idx_agency_manual_calls_campaign`, the inbound on
- * `idx_agency_inbound_calls_account_arrived`.
+ * The three call tables' promises. Shared by {@link COMPARE_PROMISES_SQL} and
+ * {@link COMPARE_PROMISE_DAYS_SQL}.
  */
-export const COMPARE_PROMISES_SQL = `
-  WITH promised AS (${PROMISED_ROWS_SQL}
-  ), conversations AS (
+const PROMISED_ROWS_SQL = `${DIALLER_PROMISED_ROWS_SQL}
+    UNION ALL${SOFTPHONE_PROMISED_ROWS_SQL}
+    UNION ALL${INBOUND_PROMISED_ROWS_SQL}`;
+
+/** Each cohort agent's soft-phone conversations on the campaign in the window, on `idx_agency_manual_calls_campaign`. */
+const SOFTPHONE_CONVERSATIONS_SQL = `
     SELECT m.agent_user_id, COUNT(*) AS n
       FROM agency_manual_calls m
      WHERE m.campaign_id = $1::uuid
@@ -127,8 +129,10 @@ export const COMPARE_PROMISES_SQL = `
        AND m.tenant_id = $2::uuid AND m.account_id = $3::uuid
        AND ${SOFTPHONE_CONNECTED_SQL}
        AND m.agent_user_id = ANY($6::uuid[])
-     GROUP BY m.agent_user_id
-    UNION ALL
+     GROUP BY m.agent_user_id`;
+
+/** Each cohort agent's answered inbound calls matched to the campaign in the window, on `idx_agency_inbound_calls_account_arrived`. */
+const INBOUND_CONVERSATIONS_SQL = `
     SELECT i.answered_by_user_id, COUNT(*)
       FROM agency_inbound_calls i
      WHERE i.tenant_id = $2::uuid AND i.account_id = $3::uuid
@@ -136,7 +140,13 @@ export const COMPARE_PROMISES_SQL = `
        AND i.outcome = 'answered'
        AND i.matched_campaign_id = $1::uuid
        AND i.answered_by_user_id = ANY($6::uuid[])
-     GROUP BY i.answered_by_user_id
+     GROUP BY i.answered_by_user_id`;
+
+/** Per agent: the promises of `promised` (their count and amounts) and the conversations of `conversations` beside the dialler's. */
+function promisesStatement(promised: string, conversations: string): string {
+  return `
+  WITH promised AS (${promised}
+  ), conversations AS (${conversations}
   )
   SELECT x.agent_user_id,
          SUM(x.promises)::text AS promises,
@@ -148,6 +158,23 @@ export const COMPARE_PROMISES_SQL = `
       SELECT agent_user_id, 0, NULL::numeric, n FROM conversations
     ) x
    GROUP BY x.agent_user_id`;
+}
+
+/**
+ * The cohort's promises (CP2, {@link PROMISED_ROWS_SQL}) and their soft-phone and inbound
+ * conversations.
+ */
+export const COMPARE_PROMISES_SQL = promisesStatement(PROMISED_ROWS_SQL, `${SOFTPHONE_CONVERSATIONS_SQL}
+    UNION ALL${INBOUND_CONVERSATIONS_SQL}`);
+
+/**
+ * Talking style coaching's promises (docs/talking-style.md §5.1, D7, TS13): Compare's statement with
+ * the inbound calls left out, on both sides. The promises of dialler attempts and soft-phone calls,
+ * and the soft-phone conversations beside the dialler's; so a campaign whose customers promise on
+ * inbound calls reads lower here than on Compare, and the page says so.
+ */
+export const COACHING_PROMISES_SQL = promisesStatement(`${DIALLER_PROMISED_ROWS_SQL}
+    UNION ALL${SOFTPHONE_PROMISED_ROWS_SQL}`, SOFTPHONE_CONVERSATIONS_SQL);
 
 /** The cohort's promises ({@link PROMISED_ROWS_SQL}) per local day of `dispositioned_at` in `$7` (the trend of `promises_rate`). */
 export const COMPARE_PROMISE_DAYS_SQL = `
@@ -319,11 +346,11 @@ export class AgencyCompareReadRepository {
     return rows.map((r) => ({ agent_user_id: r.agent_user_id, date: r.date, n: n(r.n) }));
   }
 
-  /** {@link COMPARE_PROMISES_SQL}. */
-  async promises(db: RosterQueryable, q: CompareCohortScope): Promise<ComparePromiseRow[]> {
+  /** {@link COMPARE_PROMISES_SQL}; with `inbound: false`, {@link COACHING_PROMISES_SQL} (talking style coaching leaves inbound calls out, D7). */
+  async promises(db: RosterQueryable, q: CompareCohortScope, opts: { inbound: boolean } = { inbound: true }): Promise<ComparePromiseRow[]> {
     if (q.agentIds.length === 0) return [];
     const { rows } = await db.query<{ agent_user_id: string; promises: string; amount: string; other_conversations: string }>(
-      COMPARE_PROMISES_SQL,
+      opts.inbound ? COMPARE_PROMISES_SQL : COACHING_PROMISES_SQL,
       scopeValues(q),
     );
     return rows.map((r) => ({

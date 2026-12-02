@@ -153,7 +153,7 @@ number flags are not client-exposed; the server registers a `validate` for each 
 
 | Place | Behaviour when off |
 |---|---|
-| Enqueue (`bridge-analysis-hooks.ts`, after gate 2) | The job's snapshot carries no `style_rubric_version`; the analysis runs exactly as today |
+| Enqueue (`bridge-analysis-hooks.ts`, after gate 2) | The job's snapshot carries no `style_rubric_version`; the analysis runs exactly as today. *As built: the gate runs after all of the analysis gates (§10.9 a)* |
 | Runner (`dialer-analysis-runner.ts`) | Reads the snapshot only; it does not read the flag again (TS27: a queued job finishes) |
 | Routes `/proxy/agency/coaching/*` and `/proxy/agency/my-coaching*` | `403 feature_disabled`, RBAC checked first (the Compare order) |
 | The attempt, soft-phone and inbound call detail reads | No `style` block in the answer |
@@ -164,7 +164,8 @@ number flags are not client-exposed; the server registers a `validate` for each 
 | Retention purge, erasure | **Not gated.** They always run |
 
 A flag store that cannot be read: the routes answer `503` (the listening routes' rule), and the
-enqueue gate treats it as off (fail closed: no cost without a clear yes).
+enqueue gate treats it as off (fail closed: no cost without a clear yes). *As built: the 503's body
+is `{ error, message }` with no code, as the contract's error union has none for it (§10.9 k).*
 
 ### 3.3 Stored data when it is turned off
 
@@ -243,7 +244,8 @@ rollup codes), **without inbound calls** (D7). Success and outcome sets are dial
 Compare too, so they match it; promises here count dialler and soft-phone calls only, so a
 campaign with inbound promises shows a lower figure than Compare, and the page says "Inbound calls
 are not counted here." The headline uses **all** the agent's dialler and soft-phone conversations,
-not only the scored ones.
+not only the scored ones. *As built: success and outcome sets are Compare's dialler figures exactly,
+soft-phone calls included only in the promises (§10.9 c).*
 
 ### 5.2 The rule (`styleVerdict`, `packages/domain/src/talking-style/verdict.ts`)
 
@@ -418,7 +420,8 @@ For each pointer:
   missed, that did not convert, with at least 60 s of talk and a valid moment; the most recent
   first, at most one per local day so they are not all from one bad afternoon.
 - **One contrast call** from the other agent (or, when the other agent has none, from an agent
-  who is `ahead` on the facet): the facet done, the call converted, most recent.
+  who is `ahead` on the facet): the facet done, the call converted, most recent. *As built: §10.9 g
+  (the measured facets' moment, the transcript rule).*
 - Each is a call id, a moment (`turn_index`, `start_seconds`) and the excerpt (the cited turn and
   one either side), read from the transcript at request time. A call whose transcript is gone is
   not offered.
@@ -889,6 +892,7 @@ campaign), `coaching_call_not_found` 404, `coaching_moment_invalid` 400. Flag of
 |---|---|
 | `0090_call_style.sql` | `agency_call_style`: `call_id uuid PRIMARY KEY` (the `webrtc_calls` id; correlation only, no FK, as the call tables do), `tenant_id`, `account_id`, `campaign_id`, `agent_user_id`, `call_kind` (`campaign`, `manual`, `inbound`), `attempt_id`, `attempt_number`, `call_started_at`, `talk_seconds`, `status` (`scored`, `no_speakers`, `too_short`, `capped`, `not_sampled`, `failed`), `rubric_version smallint`, `measure_version smallint`, `timing_ok boolean`, `detected_language text`; measured: `agent_talk_seconds`, `customer_talk_seconds`, `agent_words`, `customer_words`, `longest_stretch_seconds`, `longest_stretch_at`, `long_pauses smallint`; model: `greeted`, `gave_name`, `gave_company`, `gave_reason` (boolean), `right_party` (smallint: 1 yes, 0 no, null n.a.), `open_questions`, `closed_questions`, `open_question_early`, `acknowledged`, `hardship`, `empathy_shown`, `objections_raised`, `objections_answered`, `language_match`, `commitment_asked`, `next_step_confirmed`; derived: `mood_shift real`; `moments jsonb` (an array of `{ facet, kind, turn_index, start_seconds }`, at most 16; **no text**); `prompt_tokens`, `completion_tokens`, `scored_at`. CHECKs on the enumerations. Indexes: `(tenant_id, campaign_id, call_started_at)` where `status = 'scored'`; `(tenant_id, agent_user_id, call_started_at)`; `(tenant_id, scored_at)` for the daily cap count |
 | `0091_coaching_plans.sql` | `agency_coaching_plans`: `id`, `tenant_id`, `account_id`, `campaign_id`, `agent_user_id`, `created_by`, `status` (`active`, `completed`, `cancelled`), `focus_facets text[]` (1–3), `aims jsonb`, `baseline jsonb` (the window, each facet's figure and counts, the conversion, the rubric version), `shown jsonb` (the finding and pointer codes and numbers on screen when it was made, CP4), `note text` (≤ 500), `evidence jsonb` (the call ids and moments chosen to go through together), `review_on date`, `review_note`, `reviewed_at`, `closed_at`, timestamps. A unique partial index on `(tenant_id, campaign_id, agent_user_id) WHERE status = 'active'`. The agent's view adds `shared_at` and `acknowledged_at` in its own migration (D1) |
+| `0093_call_style_erasure.sql` (*as built*, §10.9 h) | The trigger that deletes a call's style row and takes the call out of plans' evidence when the call is erased (`analysis_status` becomes `deleted`) |
 | `0092_style_moment_feedback.sql` | `agency_style_moment_feedback`: `id`, `tenant_id`, `call_id`, `facet`, `turn_index`, `verdict` (`looks_right`, `did_happen`, `did_not_happen`, `wrong_line`), `rubric_version`, `created_by`, `created_at`; unique on `(call_id, facet, created_by)` |
 
 All three are new tables, so no lock on a large table (`db-hygiene.md`). Repositories:
@@ -1040,6 +1044,28 @@ feedback. Reading the page is not audited (Compare is not).
 | Data-subject erasure (`analysis_status = 'deleted'`) | The erasure path also deletes the call's `agency_call_style` row and removes the call from any plan's `evidence` | One transaction with the existing nulling |
 | What leaves the server to the AI vendor | Nothing new: the same transcript in the same request | The uploaded recording, when `input=audio`, is deleted after the request as today |
 
+### 10.9 As built (server, 2026-12-02)
+
+What the server does where this file left a choice open or the build differs from its text. Each
+item names the code; the tests are listed in `docs/modules.md`.
+
+| | As built |
+|---|---|
+| a | **The enqueue gate** (`apps/server/src/analysis/talking-style-gate.ts`) runs after ALL of the analysis gates, so a call the analysis skips (unanswered, under `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS`, not recorded) gets no style row at all, and coverage counts it in `conversations` with no status. `too_short` rows are the analysed calls under `talkingStyle.minTalkSeconds` (30). The tenant's three flags come from one strict snapshot; a store that cannot be read is off. The subject is read off the call tables: a dialler leg through its attempt and the session that took it, a soft-phone leg through its manual call; an inbound leg, or a leg of no campaign, gets nothing (D7). `call_started_at` is the leg's `created_at`, so the row ages out with its call on the same cutoff |
+| b | **The sample bucket** is the first four bytes of the SHA-256 of the lower-cased call id, unsigned, modulo 100; in the sample when under `agency_talking_style_sample_percent`. **The cap's count and insert** run in one transaction under a transaction advisory lock on the tenant (`pg_advisory_xact_lock(hashtextextended('agency_call_style_cap:' \|\| tenant))`), counting rows created since local midnight in the deciding campaign's zone with a taken status, on `idx_agency_call_style_taken`. A zone the cap cannot read allows nothing. A `queued` row whose job could not be enqueued is deleted again. Every insert is `ON CONFLICT (call_id) DO NOTHING` (a duplicate finalisation keeps the first decision) |
+| c | **The result** is Compare's own: the roster's attempt statement, `COMPARE_ROLLUP_CODES_SQL` for an outcome set, and Compare's promise statement composed without its inbound halves (`COACHING_PROMISES_SQL`, from the same SQL fragments), through Compare's `metricCounts` and `compareValue`. So success and outcome sets equal `POST /compare/query` exactly (dialler only, as they are there), and promises count dialler and soft-phone promises over dialler and soft-phone conversations. The call-mix bands and "How alike" are read from the attempts (`CONVERSATION_ATTEMPT_SQL`, by `dialed_at`) and the connected soft-phone calls; soft-phone calls form the mix's fourth band for promises only. A promise recorded in the window on a call dialled before it counts in the headline and not in a band, as on Compare |
+| d | **A style call's conversion** (the links, the evidence, a plan's calls) is its attempt's or its manual call's at read time: a promise, a success code of the campaign's catalog (`successDispositionSql`), or a code of the set. Soft-phone calls of the sample are converted on success and outcome sets too, though the headline's success is the dialler's |
+| e | **The checklist** (`analysis/style-rubric.ts`, version 1): every yes or no is `{ answer, turn_index }`, both null when it cannot be pointed to; every item cites an AGENT turn except `hardship`, which cites the CUSTOMER's; a "no" cites the agent turn where it should have happened. Objections are `{ raised, answered, turn_index }`, the turn the reply to the first unanswered objection. The model numbers turns from where the transcript it is shown starts; the reading adds that start back. When the earlier turns were omitted (`POST_CALL_ANALYSIS_MAX_TURNS`), the four opening booleans, `right_party`, the question counts and `open_question_early` are null. Moments are derived per facet: the opening's at the earliest of its four cited turns, `done` when all four are yes |
+| f | **The reading** (`analysis/style-reading.ts`, `style-writer.ts`) is written inside `completeWithAnalysis` (a new `alongside` option of the `packages/db` repository) under a savepoint: a reading that cannot be built or stored becomes `failed`; if even that fails, the row stays `queued` and the analysis commits. Only a `queued` row moves. `pace_wpm` and the talk share on the page are recomputed from the stored counts (agent words per minute of agent talk; seconds when timed, else words); pace is compared within the cohort's most common detected language. A `queued` row whose call's analysis ended `failed`, `skipped` or `expired` (or whose call is gone) is counted `unreadable` in coverage |
+| g | **Evidence**: one candidate statement (a branch per pointer, its own and its contrast, on `idx_agency_call_style_agent`), only calls whose transcript is still kept, then the chosen calls' transcripts read by primary key (at most twelve). `talk_share` and `longest_stretch` have no stored moment: their evidence is calls above the band / at 1.5 × the cohort median or more (own) and inside the band / under the median (contrast), and the moment is the agent turn the longest stretch starts at, found in the transcript. "An agent who is `ahead`" is Compare's `stands_out` over the cohort's figures on that facet |
+| h | **Erasure**: there is no erasure route in the repo (an erasure is an operator's statement); `0093_call_style_erasure.sql` adds a trigger on `agency_calls` that, when `analysis_status` becomes `deleted`, deletes the call's style row (its feedback cascades) and removes the call from every plan's `evidence` in the tenant, in the erasure's own transaction |
+| i | **Retention** (`maintenance/retention-purge.ts`): style rows on the `AGENCY_RETENTION_DAYS` cutoff by `call_started_at`, before the call rows; plans the window after `closed_at`, or after `review_on` (against the cutoff's UTC date) when never closed. Each is its own step; neither is gated by the flag; neither runs with the window unset |
+| j | **The read's guards** are Compare's mechanics (`agency/budgeted-read.ts`) with the SAME limiter instance (`compareFamilyLimiter()`: 2 per tenant, a sixth of the pool per process, Compare and Coaching together). The snapshot is keyed by tenant, account, campaign, window, zone, result id and checklist version; the evidence of a pair by the snapshot's key and the pair, both 30 s. The options, a plan's progress and the settings' counts each run under a slot of the same limiter, uncached but for the options' cohort |
+| k | **Routes**: exactly §10.6's, with these choices. `GET /coaching/plans` takes an optional `timezone` for `review_due` (UTC without one). A malformed `:callId` or `:id` is the family's 404 (`coaching_call_not_found`, `coaching_plan_not_found`). Feedback must name a moment the call's reading cited (its facet and turn) or it is `coaching_moment_invalid`. A plan's agents must be two distinct UUIDs (`coaching_agents_invalid`); its `evidence` kind and `attempt_id` are the store's, never the body's. `PATCH` `keep_going` and `change_focus` need a `review_on` today or later in the plan's zone; aims are in [0, 1] for a share facet and 1–3,600 seconds for `longest_stretch`. Audit actions: `agency_call.style_feedback_given`, `agency_coaching_plan.created`, `.reviewed`, `.completed`, `.cancelled`; none carries `campaign_id`, so a campaign's History never shows who is being coached |
+| l | **Contract additions** (agreed with the console): `AgencyCoachingPlanEvidence.attempt_id` (the dialler attempt, null for a soft-phone call or a plan saved before it), so the plan page can open a dialler evidence call |
+| m | **Plans' progress**: weeks of seven days from local midnight of the day the plan was made (in the zone it was made in), two before it to the current week (at most 26 after); a week's facet is `too_few` under `STYLE_PROGRESS_WEEK_MIN_CALLS`, `clear_improvement` when its Wilson interval lies wholly above the start figure, `moving_up` when better but not clear, else `not_moving`; `longest_stretch` (no interval) is never clear. The week's conversion counts the week's conversations' conversions (dialler, and soft phone for promises). A plan keeps the talk-share band it was made with (a stored field beside the baseline, not on the wire) |
+| n | **Metrics beyond §10.7**: `agency_style_moments_stored_total` (the dropped share's denominator); `agency_style_cap_reached_total` carries `tenant_id` (the three-day alert is per tenant); `agency_coaching_read_seconds{read}` has `query`, `evidence`, `options`, `plan`, `settings` |
+
 ---
 
 ## 11. Build plan: console, super-admin, mobile, reports
@@ -1105,9 +1131,9 @@ feedback. Reading the page is not audited (Compare is not).
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | The three flags; the contract; the domain rules; `0090`; the rubric in the prompt and schema; `measureTalk`; the runner's write; metrics and alerts; the cap (spread through the day) and the sample | This release |
-| 2 | The read and its guards; the routes; the Coaching tab (S1, S2, the states); the call page's Talking style panel (S3); "Not right?" (`0092`); the entries from Compare and Team performance; Settings › Talking style (read-only) | This release |
-| 3 | Plans (`0091`): S4, S5, for supervisors | This release |
+| 1 | The three flags; the contract; the domain rules; `0090`; the rubric in the prompt and schema; `measureTalk`; the runner's write; metrics and alerts; the cap (spread through the day) and the sample | **Server built** (2026-12-02; §10.9) |
+| 2 | The read and its guards; the routes; the Coaching tab (S1, S2, the states); the call page's Talking style panel (S3); "Not right?" (`0092`); the entries from Compare and Team performance; Settings › Talking style (read-only) | **Server built**: the read, the routes, `style` on the call detail reads (§10.9). The console's side is a separate change |
+| 3 | Plans (`0091`): S4, S5, for supervisors | **Server built**: the plan routes, progress and retention (§10.9) |
 | 4 | The agent's view: My coaching in the console (S6) and the app (S7), the My day card, excerpts for agents (TS19), sharing an example (TS20, D2) | Later (D1) |
 | 5 | The weekly coaching review (S8); the backfill | Later |
 | 6 | Only if asked: script points as facets through analysis profiles; facets that need a channel per leg (talk-over, response delay; ClickUp ticket, D15); across campaigns; the rollup or analytics child on its trigger; a record fit for appraisal (CP4) | Not planned |

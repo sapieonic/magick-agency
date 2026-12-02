@@ -1,0 +1,121 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coaching';
+import type { ConversationEntry } from '@magick-agency/db/models/conversation-entry.model';
+import { buildAnalysisPrompt, buildJsonSchema, transcriptWindowStart } from '../../../src/analysis/prompt-builder.js';
+import { STYLE_V1_CITED_ITEMS, styleRubric } from '../../../src/analysis/style-rubric.js';
+
+/*
+ * The talking style checklist on the analysis request (docs/talking-style.md §10.3, TS22, TS34).
+ *
+ * THE GUARD: a call whose job carries no `style_rubric_version` (the flag off for its tenant, or
+ * outside the sample) gets the request it got before talking style existed, byte for byte. The
+ * hashes below were taken from the prompt builder at c844d3c, before the checklist was added; any
+ * change to the request without a checklist turns them red.
+ */
+const log: ConversationEntry[] = [
+  { role: 'assistant', content: 'Namaste, main Rohit bol raha hoon Sahyog Finserv se.', timestamp: '' },
+  { role: 'user', content: 'Haan boliye.', timestamp: '' },
+  { role: 'assistant', content: 'Aapki EMI pending hai.', timestamp: '' },
+  { role: 'user', content: 'Maine pichhle hafte payment kar diya tha.', timestamp: '' },
+];
+const cfg = { custom_dimensions: [{ key: 'paid', type: 'boolean' as const, description: 'Customer says they paid' }] };
+const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+const BEFORE = {
+  system: '364a2fdf4f277141a6a0ac1c92ce19541876d80d68b6c6b4be1708f4b377b91f',
+  user: 'f25765edaa8d5abd542bbae287e210b3cdbe4b52af0699ee416953d59d0d089a',
+  schema: '9c09568dbd0d49cc489026925885eff0991551de18c86d9aadfe9152e09de181',
+};
+
+describe('without a checklist the request is what it was before talking style (the flag-off guard)', () => {
+  it.each([
+    ['no option', undefined],
+    ['styleRubricVersion null', null],
+  ] as const)('%s: the prompt and the schema hash as before', (_label, version) => {
+    const prompt = version === undefined
+      ? buildAnalysisPrompt(log, cfg, 200, 'Collections call')
+      : buildAnalysisPrompt(log, cfg, 200, 'Collections call', { styleRubricVersion: version });
+    const schema = version === undefined ? buildJsonSchema(cfg) : buildJsonSchema(cfg, { styleRubricVersion: version });
+    expect(sha(prompt.systemPrompt)).toBe(BEFORE.system);
+    expect(sha(prompt.userPrompt)).toBe(BEFORE.user);
+    expect(sha(JSON.stringify(schema))).toBe(BEFORE.schema);
+  });
+
+  it('a version this build has no checklist for asks for none', () => {
+    expect(styleRubric(999)).toBeNull();
+    expect(sha(buildAnalysisPrompt(log, cfg, 200, 'Collections call', { styleRubricVersion: 999 }).systemPrompt)).toBe(BEFORE.system);
+    expect(sha(JSON.stringify(buildJsonSchema(cfg, { styleRubricVersion: 999 })))).toBe(BEFORE.schema);
+  });
+});
+
+describe('with the current checklist', () => {
+  const prompt = buildAnalysisPrompt(log, cfg, 200, 'Collections call', { styleRubricVersion: STYLE_RUBRIC_VERSION });
+  const schema = buildJsonSchema(cfg, { styleRubricVersion: STYLE_RUBRIC_VERSION }).schema as {
+    properties: Record<string, { properties: Record<string, unknown>; required: string[]; additionalProperties: boolean }>;
+    required: string[];
+    additionalProperties: boolean;
+  };
+
+  it('appends the checklist after everything that was there, and leaves the transcript alone', () => {
+    const before = buildAnalysisPrompt(log, cfg, 200, 'Collections call');
+    expect(prompt.systemPrompt.startsWith(before.systemPrompt)).toBe(true);
+    expect(prompt.systemPrompt.slice(before.systemPrompt.length)).toBe(`\n\n${styleRubric(STYLE_RUBRIC_VERSION)!.prompt}`);
+    expect(prompt.userPrompt).toBe(before.userPrompt);
+  });
+
+  it('states the roles, so the checklist cannot be read backwards', () => {
+    expect(prompt.systemPrompt).toContain('AGENT is our caller (the agent) and CUSTOMER is the person called');
+  });
+
+  it('asks for a cited turn or null on every yes or no, and for no advice or score (TS7, TS17, TS18)', () => {
+    expect(prompt.systemPrompt).toContain('If you cannot point to a turn, or the item does not apply, give null for both');
+    expect(prompt.systemPrompt).toContain('Do not add advice, scores or comments');
+  });
+
+  it('has no conduct item (D9)', () => {
+    expect(prompt.systemPrompt.toLowerCase()).not.toMatch(/abus|threat|conduct/);
+    expect(Object.keys(schema.properties['style']!.properties).some((k) => /conduct|abus/.test(k))).toBe(false);
+  });
+
+  it('a third strict top-level object `style`, every item required, nothing extra', () => {
+    expect(schema.required).toEqual(['common', 'custom', 'style']);
+    expect(schema.additionalProperties).toBe(false);
+    const style = schema.properties['style']!;
+    expect(style.additionalProperties).toBe(false);
+    expect(new Set(style.required)).toEqual(new Set(Object.keys(style.properties)));
+    for (const item of STYLE_V1_CITED_ITEMS) {
+      expect(style.properties[item], item).toEqual({
+        type: 'object',
+        properties: { answer: { type: ['boolean', 'null'] }, turn_index: { type: ['integer', 'null'] } },
+        required: ['answer', 'turn_index'],
+        additionalProperties: false,
+      });
+    }
+    expect(style.properties['objections']).toMatchObject({ required: ['raised', 'answered', 'turn_index'], additionalProperties: false });
+  });
+
+  it('the common and custom objects are unchanged beside it', () => {
+    const before = buildJsonSchema(cfg).schema as { properties: Record<string, unknown> };
+    expect(schema.properties['common']).toEqual(before.properties['common']);
+    expect(schema.properties['custom']).toEqual(before.properties['custom']);
+  });
+});
+
+describe('transcriptWindowStart: where the transcript the model is shown starts', () => {
+  const turns = (n: number): ConversationEntry[] =>
+    Array.from({ length: n }, (_, i) => ({ role: i % 2 === 0 ? 'assistant' : 'user', content: `t${i}`, timestamp: '' }));
+
+  it('0 when every spoken turn is shown', () => {
+    expect(transcriptWindowStart(turns(10), 10)).toBe(0);
+  });
+
+  it('the maxTurns-th spoken entry from the end when earlier turns are omitted, matching the numbering the model sees', () => {
+    const t = turns(12);
+    const start = transcriptWindowStart(t, 5);
+    expect(start).toBe(7);
+    const { userPrompt } = buildAnalysisPrompt(t, { custom_dimensions: [] }, 5);
+    expect(userPrompt).toContain('[0] USER: t7');
+    expect(userPrompt).toContain('[4] USER: t11');
+  });
+});

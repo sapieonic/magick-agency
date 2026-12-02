@@ -120,6 +120,7 @@ export async function startAnalysis(ctx: AppContext, opts: StartAnalysisOptions 
           config: dialerAnalysis,
           recordingHosts: config.voicelinkRecording.allowedHosts,
           plivoRedirectHosts: config.plivoRecording.redirectHosts,
+          styleMaxMoments: config.talkingStyle.maxMoments,
         })
       : null;
 

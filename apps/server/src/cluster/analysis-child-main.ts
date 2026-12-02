@@ -80,6 +80,7 @@ export async function runAnalysisChildProcess(opts: AnalysisChildProcessOptions)
     config: analysisConfig,
     recordingHosts: opts.overrides?.recordingHosts ?? config.voicelinkRecording.allowedHosts,
     plivoRedirectHosts: config.plivoRecording.redirectHosts,
+    styleMaxMoments: config.talkingStyle.maxMoments,
   });
 
   let exiting = false;

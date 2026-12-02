@@ -970,6 +970,12 @@ export interface AgencyCoachingPlanShown {
 export interface AgencyCoachingPlanEvidence {
   call_id: string;
   call_kind: StyleCallKind;
+  /**
+   * The dialler attempt (the call page's id) for a `campaign` call; null for `manual`. Written by the
+   * server from the call's style row when the plan is saved (whatever a request sends is replaced, as
+   * `call_kind` is); null too on a plan saved before this field existed.
+   */
+  attempt_id: string | null;
   facet: TalkingStyleFacetKey;
   turn_index: number;
   start_seconds: number | null;

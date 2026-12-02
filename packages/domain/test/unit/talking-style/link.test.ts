@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandedRateDifference, styleLink, styleTalkShareBand, type StyleLinkAgentArms, type StyleLinkBand } from '../../../src/talking-style/link';
+import { bandedRateDifference, styleLink, styleTalkShareBand, styleTalkShareBandOf, type StyleLinkAgentArms, type StyleLinkBand } from '../../../src/talking-style/link';
 import { rateDifferenceInterval } from '../../../src/agent-compare/wilson';
 
 /* styleLink (docs/talking-style.md §6.1) and the talk-share band (§6.2). */
@@ -90,5 +90,14 @@ describe('styleTalkShareBand (§6.2)', () => {
 
   it('null with no converting call', () => {
     expect(styleTalkShareBand([])).toBeNull();
+  });
+
+  it('styleTalkShareBandOf takes the two percentiles the server read in SQL, and widens alike', () => {
+    expect(styleTalkShareBandOf(0.4, 0.6)).toEqual({ low: 0.4, high: 0.6 });
+    const narrow = styleTalkShareBandOf(0.515, 0.5325)!;
+    expect(narrow.high - narrow.low).toBeCloseTo(0.1, 12);
+    expect((narrow.low + narrow.high) / 2).toBeCloseTo((0.515 + 0.5325) / 2, 12);
+    expect(styleTalkShareBandOf(null, 0.6)).toBeNull();
+    expect(styleTalkShareBandOf(0.4, null)).toBeNull();
   });
 });

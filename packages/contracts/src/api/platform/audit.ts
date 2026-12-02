@@ -44,6 +44,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY = [
   { value: 'agency_call', label: 'Call' },
   // One campaign template, an organisation's or an account's (docs/campaign-templates.md CT9).
   { value: 'campaign_template', label: 'Campaign template' },
+  // One coaching plan (docs/talking-style.md TS28).
+  { value: 'agency_coaching_plan', label: 'Coaching plan' },
   // Capitalised as the Do Not Call page names its list.
   { value: 'dnc_entry', label: 'Do Not Call entry' },
   // "Invitation", not "Membership": the rows filed under it are about the token

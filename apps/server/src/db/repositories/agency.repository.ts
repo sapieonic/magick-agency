@@ -371,7 +371,7 @@ export { AgencyRosterPresenceRepository, agencyRosterPresenceRepository } from '
 // the cohort's other sources (one statement each for the whole cohort), and the saved views.
 export { rosterAttemptTotals, rosterOccupancyTotals } from './agency/agent-roster-stats.js';
 export type { RosterAttemptTotalsRow, RosterQueryable } from './agency/agent-roster-stats.js';
-export { AgencyCompareReadRepository, agencyCompareReadRepository, ZERO_CALLBACKS } from './agency/compare-reads.js';
+export { AgencyCompareReadRepository, agencyCompareReadRepository, COACHING_PROMISES_SQL, ZERO_CALLBACKS } from './agency/compare-reads.js';
 export type { CompareCallbackClasses, CompareCohortScope, CompareDayCountRow, ComparePromiseRow, CompareRollupCodeRow } from './agency/compare-reads.js';
 export { AgencyCompareViewRepository, agencyCompareViewRepository } from './agency/compare-view.repository.js';
 export type { CompareViewContent, CompareViewCreateResult, CompareViewRecord, CompareViewScope, CompareViewUpdate } from './agency/compare-view.repository.js';
@@ -434,3 +434,43 @@ export {
   agencyIntegrationEventRepository,
 } from './agency/integration-event.repository.js';
 export type { IntegrationEventResult } from './agency/integration-event.repository.js';
+// Talking style coaching (docs/talking-style.md): each call's reading and "Not right?", the
+// coaching plans, and the Coaching page's aggregate reads (run on the read's own client).
+export { AgencyCallStyleRepository, agencyCallStyleRepository, STYLE_TAKEN_SINCE_SQL } from './agency/call-style.repository.js';
+export type {
+  CallStyleReading,
+  CallStyleRecord,
+  CallStyleSubject,
+  CallStyleTokens,
+  StyleCapTerms,
+  StyleFeedbackCount,
+  StyleFeedbackRecord,
+  StyleUncappedDecision,
+} from './agency/call-style.repository.js';
+export { AgencyCoachingPlanRepository, agencyCoachingPlanRepository } from './agency/coaching-plan.repository.js';
+export type {
+  CoachingPlanChange,
+  CoachingPlanCreateResult,
+  CoachingPlanInsert,
+  CoachingPlanListRecord,
+  CoachingPlanRecord,
+  CoachingPlanScope,
+} from './agency/coaching-plan.repository.js';
+export { AgencyCoachingReadRepository, agencyCoachingReadRepository } from './agency/coaching-reads.js';
+export type {
+  CoachingResultSource,
+  CoachingScope,
+  StyleAgentCounts,
+  StyleAgentsRead,
+  StyleArmCounts,
+  StyleCoverageRow,
+  StyleEvidenceRequest,
+  StyleEvidenceRow,
+  StyleFacetCounts,
+  StyleLinkRow,
+  StyleMixRow,
+  StylePaceRow,
+  StyleRecentCallRow,
+  StyleWeekConversion,
+  StyleWeekCounts,
+} from './agency/coaching-reads.js';

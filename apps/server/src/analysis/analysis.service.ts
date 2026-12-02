@@ -26,6 +26,36 @@ export interface AnalysisAudio {
   mimeType: string;
 }
 
+/** What `analyze` and `analyzeCall` take besides the transcript and the dimensions. */
+export interface AnalyzeOptions {
+  context?: string | null;
+  audio?: AnalysisAudio;
+  /**
+   * Called after the upload and before every request, so a caller that fences a
+   * long job by liveness sees it alive. A throw aborts the analysis; give the
+   * error `nonRetryable` or the retry loop asks again.
+   */
+  heartbeat?: () => Promise<void>;
+  /** The job's talking style checklist version (TS22); absent or null: none is asked. */
+  styleRubricVersion?: number | null;
+}
+
+/**
+ * The talking style part of an answer, unvalidated: the checklist version asked and the model's
+ * `style` object as it came back (null when it sent none). The runner validates it against the
+ * transcript before anything is stored (TS18, `analysis/style-reading.ts`).
+ */
+export interface AnalysisStylePart {
+  version: number;
+  raw: unknown;
+}
+
+/** `analyzeCall`'s answer: the analysis as stored, and the style part beside it (null when none was asked). */
+export interface AnalysisOutcome {
+  result: CallAnalysisResult;
+  style: AnalysisStylePart | null;
+}
+
 export class PostCallAnalysisService {
   private readonly client: AiClient;
   private readonly timeoutMs: number;
@@ -44,9 +74,28 @@ export class PostCallAnalysisService {
     }
   }
 
+  /** The most spoken turns the model is shown (`transcriptWindowStart` needs it to read a cited turn). */
+  get maxTurns(): number {
+    return this.maxConversationTurns;
+  }
+
   /** True when `analyze` must be given the recording (`opts.audio`). */
   get needsAudio(): boolean {
     return this.input === 'audio';
+  }
+
+  /**
+   * The analysis alone (`analyzeCall` without a checklist): what every caller that does not read
+   * talking style gets, unchanged.
+   */
+  async analyze(
+    callId: string,
+    conversationLog: ConversationEntry[],
+    analyticsConfig: AnalyticsConfig,
+    opts?: AnalyzeOptions,
+  ): Promise<CallAnalysisResult> {
+    const { styleRubricVersion: _ignored, ...rest } = opts ?? {};
+    return (await this.analyzeCall(callId, conversationLog, analyticsConfig, rest)).result;
   }
 
   @Traced('analysis.run', {
@@ -56,21 +105,12 @@ export class PostCallAnalysisService {
       'analysis.custom_dimensions': analyticsConfig.custom_dimensions.length,
     }),
   })
-  async analyze(
+  async analyzeCall(
     callId: string,
     conversationLog: ConversationEntry[],
     analyticsConfig: AnalyticsConfig,
-    opts?: {
-      context?: string | null;
-      audio?: AnalysisAudio;
-      /**
-       * Called after the upload and before every request, so a caller that fences a
-       * long job by liveness sees it alive. A throw aborts the analysis; give the
-       * error `nonRetryable` or the retry loop asks again.
-       */
-      heartbeat?: () => Promise<void>;
-    },
-  ): Promise<CallAnalysisResult> {
+    opts?: AnalyzeOptions,
+  ): Promise<AnalysisOutcome> {
     const span = Traced.getSpan(this);
     span?.setAttribute('analysis.provider', this.client.provider);
     span?.setAttribute('analysis.model', this.client.model);
@@ -94,15 +134,20 @@ export class PostCallAnalysisService {
       );
     }
 
+    // The talking style checklist rides on the same request when the job carries a version (TS22);
+    // without one, the prompt and the schema are exactly what they were before it existed.
+    const styleRubricVersion = opts?.styleRubricVersion ?? null;
     const { systemPrompt, userPrompt } = buildAnalysisPrompt(
       conversationLog,
       analyticsConfig,
       this.maxConversationTurns,
       opts?.context,
-      { audio: this.input === 'audio' },
+      styleRubricVersion === null ? { audio: this.input === 'audio' } : { audio: this.input === 'audio', styleRubricVersion },
     );
 
-    const jsonSchema = buildJsonSchema(analyticsConfig);
+    const jsonSchema = styleRubricVersion === null
+      ? buildJsonSchema(analyticsConfig)
+      : buildJsonSchema(analyticsConfig, { styleRubricVersion });
 
     log.debug(
       { callId, provider: this.client.provider, model: this.client.model, turns: conversationLog.length },
@@ -117,7 +162,7 @@ export class PostCallAnalysisService {
       ? [{ type: 'file', file: recording }, { type: 'text', text: userPrompt }]
       : [{ type: 'text', text: userPrompt }];
 
-    let parsed: { result: { common: CallAnalysisResult['common']; custom: Record<string, unknown> }; usage: AiUsage };
+    let parsed: { result: { common: CallAnalysisResult['common']; custom: Record<string, unknown>; style?: unknown }; usage: AiUsage };
     try {
       parsed = await withRetry(
         async () => {
@@ -135,7 +180,7 @@ export class PostCallAnalysisService {
             throw new Error('Empty response from analysis LLM');
           }
 
-          let result: { common: CallAnalysisResult['common']; custom: Record<string, unknown> };
+          let result: { common: CallAnalysisResult['common']; custom: Record<string, unknown>; style?: unknown };
           try {
             result = JSON.parse(response.text);
           } catch {
@@ -192,6 +237,10 @@ export class PostCallAnalysisService {
       customDimensions: Object.keys(analysisResult.custom).length,
     }, 'Post-call analysis completed');
 
-    return analysisResult;
+    // The stored analysis keeps its shape: the style part travels beside it, never inside (TS22).
+    return {
+      result: analysisResult,
+      style: styleRubricVersion === null ? null : { version: styleRubricVersion, raw: parsed.result.style ?? null },
+    };
   }
 }

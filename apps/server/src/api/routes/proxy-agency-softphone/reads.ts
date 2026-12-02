@@ -11,6 +11,7 @@
  * (`users`, one query, degrading to NULL). The detail's media leg gets the attempt
  * detail's entitlement strip (`shapeMediaCall`) and the recording route its gate.
  */
+import { callDetailStyle } from '../../../agency/coaching/call-detail-style.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AgencyManualCall } from '@magick-agency/contracts/agency';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
@@ -166,13 +167,16 @@ export async function registerSoftphoneReadRoutes(app: FastifyInstance): Promise
     // Who listened to the call live (docs/listening.md LS13): `agency.supervise` only, like the media
     // leg; absent without a leg or when the read failed. The three reads run together.
     const mediaId = media && typeof media['id'] === 'string' ? media['id'] : null;
-    const [names, grants, listenSessions] = await Promise.all([
+    // The call's talking style (docs/talking-style.md §8.6), with the media leg (`agency.supervise`)
+    // and the flag on for the tenant; left out otherwise or when the read failed.
+    const [names, grants, listenSessions, style] = await Promise.all([
       namesInTenant([detail.call.agent_user_id, detail.call.dispositioned_by_user_id], request.tenantId!),
       media ? accountMediaGrants(request) : { recording: false, analytics: false },
       mediaId && request.accountId ? callListenSessions(request.tenantId!, request.accountId, mediaId) : null,
+      mediaId && request.accountId ? callDetailStyle({ tenantId: request.tenantId!, accountId: request.accountId }, mediaId, request.user?.id ?? null) : undefined,
     ]);
-    // An answer that names the supervisors who listened is never cached.
-    if (listenSessions) noStore(reply);
+    // An answer that names the supervisors who listened, or carries a style reading, is never cached.
+    if (listenSessions || style !== undefined) noStore(reply);
     return reply.send({
       ...detail,
       call: withAgentName(detail.call, names),
@@ -181,6 +185,7 @@ export async function registerSoftphoneReadRoutes(app: FastifyInstance): Promise
         : null,
       media: media ? shapeMediaCall(media, grants, publicRecordingPath(request.params.id)) : null,
       ...(listenSessions ? { listen_sessions: listenSessions } : {}),
+      ...(style !== undefined ? { style } : {}),
     });
   });
 

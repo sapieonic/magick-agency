@@ -364,6 +364,25 @@ describe('agency route table — the agent invariant', () => {
     }
   });
 
+  it('every talking style coaching route is on the table and refuses an agent (agency.supervise; D1: no agent view in this release)', async () => {
+    const coaching = agencyRoutes().filter((r) => r.url.includes('/coaching')).map((r) => r.key).sort();
+    expect(coaching).toEqual([
+      'GET /proxy/agency/coaching/calls/:callId',
+      'GET /proxy/agency/coaching/options',
+      'GET /proxy/agency/coaching/plans',
+      'GET /proxy/agency/coaching/plans/:id',
+      'GET /proxy/agency/coaching/settings',
+      'PATCH /proxy/agency/coaching/plans/:id',
+      'POST /proxy/agency/coaching/calls/:callId/feedback',
+      'POST /proxy/agency/coaching/plans',
+      'POST /proxy/agency/coaching/query',
+    ]);
+    for (const key of coaching) {
+      const [method, url] = key.split(' ') as [string, string];
+      expect(refusedByGuards(await callAsAgent(method, url)), key).toBe(true);
+    }
+  });
+
   it('the token-only ring routes answer a caller with no session and no ring the uniform 404 ring_not_offered', async () => {
     const tokenOnly = agencyRoutes().filter((r) => TOKEN_ONLY_ROUTES.includes(r.key)).map((r) => r.key).sort();
     expect(tokenOnly).toEqual([...TOKEN_ONLY_ROUTES].sort());

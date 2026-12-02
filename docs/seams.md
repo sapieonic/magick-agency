@@ -84,6 +84,20 @@ flag, served from SQL by `agency/team-performance/` (no `callCore`), its campaig
 own query schema. It owns one `TeamPerformanceReads` per registration (its cache and its limiter: per
 tenant and Compare's process-wide share), cleared when the app closes. No config key, bootstrap or
 seam is added; its limits are constants in the contract.
+`api/routes/proxy-agency-coaching.routes.ts` (talking style coaching, docs/talking-style.md §10.6)
+is the same kind, its routes in `api/routes/proxy-agency-coaching/` (`read.ts`, `calls.ts`,
+`plans.ts`, `settings.ts`, with `shared.ts`): `POST /coaching/query`, `GET /coaching/options`,
+`GET /coaching/calls/:callId`, `POST /coaching/calls/:callId/feedback`, `GET|POST /coaching/plans`,
+`GET|PATCH /coaching/plans/:id`, `GET /coaching/settings`, its hooks the session, the tenant
+context and `Cache-Control: no-store`, `agency.supervise` then `agency_talking_style_enabled`
+(`coachingGuards`), served from SQL by `agency/coaching/` (no `callCore`), its ids validated by its
+own routes (a malformed one is the family's 404). Its `CoachingReads` (one per registration) takes
+the process's ONE limiter with Compare's (`compareFamilyLimiter`, `BudgetedReads`' `limiter`), so
+the two pages are counted together. Its one config key is the analysis block's `talkingStyle` (the
+reading's, below). No seam or bootstrap is added: the reading rides the analysis hooks' existing
+enqueue (`analysis/talking-style-gate.ts`, the seam's signature unchanged) and the runner's
+completion transaction (`dialerAnalysisJobRepository.completeWithAnalysis`'s `alongside` write, a
+`packages/db` repository option, not a seam).
 `api/routes/proxy-agency-campaign-templates.routes.ts` (campaign templates, docs/campaign-templates.md
 §6) is the same kind, its routes in `api/routes/proxy-agency-campaign-templates/` (`read.ts`,
 `write.ts`, `apply.ts`, with `shared.ts` and `validate.ts`): the twelve
@@ -128,7 +142,7 @@ by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
 | `platform.ts` | `firebase`, `superAdmin`, `mailjet`, `brand`, `invites`, `localCache`, `consoleBaseUrl`, `auditPartitions`, `userRateLimit`, `mobile`, `push` |
 | `agency.ts` | `agency` |
 | `voice.ts` | `concurrency`, `telephony`, `telephonyCredentials`, `rateLimit`, `s3`, `staticCallTts`, `audio`, `analytics` |
-| `analysis.ts` | `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`, `recordingUrlSigningSecret`, `retention` |
+| `analysis.ts` | `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`, `recordingUrlSigningSecret`, `retention`, `talkingStyle` (docs/talking-style.md §10.7: `TALKING_STYLE_MIN_TALK_SECONDS`, `TALKING_STYLE_MAX_MOMENTS`) |
 
 A module that needs S3 reads `config.s3` rather than declaring its own key.
 

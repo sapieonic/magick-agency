@@ -233,6 +233,18 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // (`agency_listen_sessions`) is the record; these can be lost with the audit buffer.
   'agency_call.listen_started',
   'agency_call.listen_ended',
+  // ── Talking style coaching (docs/talking-style.md §10.6) ──────────────────────
+  // A supervisor's "Right" or "Not right?" on a call's cited moment (TS24), filed under the call
+  // (`agency_calls.id`); `details` the facet, the turn and the verdict. Ids and codes only.
+  'agency_call.style_feedback_given',
+  // A coaching plan created, reviewed (kept going, or its focus changed), completed or cancelled
+  // (TS28), filed under the plan (`agency_coaching_plans.id`); `details` the campaign, the agent's
+  // user id, the focus facets, the review date, the decision. Never the note. None of these carries
+  // `campaign_id`: a campaign's History does not show who is being coached.
+  'agency_coaching_plan.created',
+  'agency_coaching_plan.reviewed',
+  'agency_coaching_plan.completed',
+  'agency_coaching_plan.cancelled',
   // ── Campaign templates (docs/campaign-templates.md CT9) ───────────────────────
   // A template created, its content replaced (a new version: `details.sections_changed`, the
   // versions `from` and `to`), archived, restored, made its scope's default (`details.replaced`,
@@ -308,6 +320,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'agency_call',
   // One campaign template (`agency_campaign_templates.id`), an organisation's or an account's.
   'campaign_template',
+  // One coaching plan (`agency_coaching_plans.id`, docs/talking-style.md TS28).
+  'agency_coaching_plan',
   'dnc_entry',
   // The INVITATION, not the membership and not the user.
   //

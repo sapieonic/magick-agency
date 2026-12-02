@@ -475,6 +475,15 @@ export class DialerAnalysisJobRepository {
       call_analysis: CallAnalysisResult;
       analysis_audio_seconds: number;
     },
+    opts: {
+      /**
+       * A write that belongs to the same completion (the talking style reading, docs/talking-style.md
+       * §10.3), run on this transaction's client after the call row is written and before COMMIT.
+       * A throw rolls the whole completion back, so a caller whose write must never fail the analysis
+       * contains its own errors (the style writer runs under a savepoint).
+       */
+      alongside?: (client: PoolClient) => Promise<void>;
+    } = {},
   ): Promise<boolean> {
     const pool = getPool();
     const client = await pool.connect();
@@ -491,6 +500,7 @@ export class DialerAnalysisJobRepository {
          WHERE id = $1 AND analysis_status IS DISTINCT FROM 'deleted'`,
         [callId, JSON.stringify(result.call_analysis)],
       );
+      if (opts.alongside) await opts.alongside(client);
       await client.query(
         `UPDATE dialer_analysis_jobs
          SET status = 'completed',
