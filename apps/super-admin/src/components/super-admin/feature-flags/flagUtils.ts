@@ -4,6 +4,7 @@
  * registry page can import without pulling in component state.
  */
 import type { FeatureFlagCatalogEntry, FlagScopeType } from '@magick-agency/contracts/api/platform/super-admin';
+import { AGENCY_FLAG_REQUIRES, AGENCY_NUMBER_FLAG_RANGES } from '@magick-agency/contracts/flags';
 
 /** Tri-state selection derived from the presence/value of an override. */
 export type TriState = 'inherit' | 'on' | 'off';
@@ -26,6 +27,61 @@ export type TriState = 'inherit' | 'on' | 'off';
  */
 export function canEditAtScope(flag: FeatureFlagCatalogEntry, scope: FlagScopeType): boolean {
   return flag.scopes.includes(scope);
+}
+
+const SCOPE_SET_WORDS: Readonly<Record<FlagScopeType, string>> = {
+  global: 'platform-wide',
+  tenant: 'for the whole tenant',
+  account: 'for one account',
+};
+const SCOPE_PER_WORDS: Readonly<Record<FlagScopeType, string>> = { global: 'platform', tenant: 'tenant', account: 'account' };
+
+function joinOr(words: readonly string[]): string {
+  if (words.length <= 1) return words[0] ?? '';
+  return `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+}
+
+/**
+ * What a flag's row says where it cannot be set at this scope, from the catalog's `scopes` and
+ * `policy` (never by key), or null where it can:
+ * - at the global registry: "Per tenant only." for a flag with no global scope, and "Cannot be
+ *   rolled out in bulk." when its policy bars a bulk rollout (`agency_talking_style_enabled`:
+ *   "Per tenant only. Cannot be rolled out in bulk.");
+ * - at tenant or account scope: where it can be set, "Set for the whole tenant only".
+ */
+export function lockedScopeWords(flag: FeatureFlagCatalogEntry, scope: FlagScopeType): string | null {
+  if (canEditAtScope(flag, scope)) return null;
+  if (scope === 'global') {
+    const per = flag.scopes.filter((s) => s !== 'global').map((s) => SCOPE_PER_WORDS[s]);
+    const head = per.length > 0 ? `Per ${joinOr(per)} only.` : 'Not set here.';
+    return flag.policy?.bulk_allowed === false ? `${head} Cannot be rolled out in bulk.` : head;
+  }
+  if (flag.scopes.length === 0) return 'Not set here';
+  return `Set ${joinOr(flag.scopes.map((s) => SCOPE_SET_WORDS[s]))} only`;
+}
+
+/**
+ * The flags this one does nothing without (`AGENCY_FLAG_REQUIRES` in the contract's flag catalog),
+ * for the dependency hint. Empty for a flag with none, or one the catalog does not know.
+ */
+export function requiredFlags(flagKey: string): readonly string[] {
+  return (AGENCY_FLAG_REQUIRES as Readonly<Record<string, readonly string[] | undefined>>)[flagKey] ?? [];
+}
+
+/** The short name a dependency hint uses ("Call analysis"), else the flag's label. */
+const SHORT_LABELS: Record<string, string> = {
+  agency_call_analysis: 'Call analysis',
+  agency_talking_style_enabled: 'Talking style',
+};
+
+export function shortFlagLabel(key: string): string {
+  return SHORT_LABELS[key] ?? humanize(key);
+}
+
+/** "Call analysis is off for this tenant. Talking style needs it." */
+export function dependencyHint(flagKey: string, dependency: string, scope: FlagScopeType): string {
+  const where = scope === 'account' ? 'this account' : scope === 'tenant' ? 'this tenant' : 'the platform';
+  return `${shortFlagLabel(dependency)} is off for ${where}. ${shortFlagLabel(flagKey)} needs it.`;
 }
 
 /**
@@ -91,6 +147,9 @@ const TOKEN_LABELS: Record<string, string> = {
  * jargon. Prefer this over stretching `TOKEN_LABELS` when the fix is per-flag.
  */
 const KEY_LABELS: Record<string, string> = {
+  agency_talking_style_enabled: 'Talking style coaching',
+  agency_talking_style_sample_percent: 'Talking style: share of calls read',
+  agency_talking_style_daily_cap: 'Talking style: calls read per day, at most',
   prewarm_enabled: 'Pre-warm AI pipeline on ringing',
   prewarm_ring_delay_ms: 'Pre-warm ring delay (ms)',
   webrtc_max_duration_seconds: 'WebRTC max call duration (seconds)',
@@ -162,5 +221,10 @@ const NUMERIC_FLAG_BOUNDS: Record<string, NumericFlagBounds> = {
  * `Number.isInteger`, and the server re-validates on write.
  */
 export function numericBoundsFor(flagKey: string): NumericFlagBounds {
-  return NUMERIC_FLAG_BOUNDS[flagKey] ?? {};
+  const known = NUMERIC_FLAG_BOUNDS[flagKey];
+  if (known) return known;
+  // The agency number flags carry their ranges in the contract (`AGENCY_NUMBER_FLAG_RANGES`), the
+  // same table the server's `validate` is built from, so the dialog's bounds cannot drift from it.
+  const range = (AGENCY_NUMBER_FLAG_RANGES as Readonly<Record<string, { min: number; max: number } | undefined>>)[flagKey];
+  return range ? { min: range.min, max: range.max, step: 1, hint: `a whole number, ${range.min} to ${range.max}` } : {};
 }
