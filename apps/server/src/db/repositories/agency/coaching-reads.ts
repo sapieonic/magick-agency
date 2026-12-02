@@ -160,6 +160,14 @@ export interface StyleMixRow {
   talk_seconds: number;
 }
 
+/** One agent's soft-phone conversations on the campaign ending in one outcome code, and how many were a success. */
+export interface StyleSoftPhoneOutcomeRow {
+  agent_user_id: string;
+  disposition_code: string | null;
+  conversations: number;
+  successes: number;
+}
+
 /** A week of one agent's conversations on the campaign: their count and conversions (a plan's context). */
 export interface StyleWeekConversion {
   week: number;
@@ -506,8 +514,8 @@ export class AgencyCoachingReadRepository {
    * conversions on the result, those that started before 2:00 PM local time (in `timezone`), and their
    * talk seconds (TS13's "How alike"). Dialler: the roster's conversations (`CONVERSATION_ATTEMPT_SQL`,
    * `dialed_at` in the window), the agent's leg's talk; soft phone: its connected calls
-   * (`created_at` in the window) and their `talk_seconds`. Soft-phone conversions are counted for
-   * promises only: Compare's success and outcome-set figures are the dialler's.
+   * (`created_at` in the window) and their `talk_seconds`, converted on every result (D7): a promise,
+   * a success code of the campaign's catalog, or a code of the set.
    */
   async mix(db: RosterQueryable, q: CoachingScope & { agentIds: readonly string[]; result: CoachingResultSource; timezone: string }): Promise<StyleMixRow[]> {
     if (q.agentIds.length === 0) return [];
@@ -522,7 +530,7 @@ export class AgencyCoachingReadRepository {
     let codes: string | null = null;
     const codesParam = () => (codes ??= p.add([...(q.result.kind === 'outcomes' ? q.result.codes : [])]));
     const attemptConverted = convertedOn(q.result, 'a', 'c.disposition_catalog', codesParam);
-    const manualConverted = q.result.kind === 'promises' ? 'm.promise_date IS NOT NULL' : 'false';
+    const manualConverted = convertedOn(q.result, 'm', 'mc.disposition_catalog', codesParam);
     const { rows } = await db.query<Record<string, unknown>>(
       `SELECT s.agent_user_id,
               CASE WHEN a.attempt_number <= 1 THEN 'first_dial' WHEN a.attempt_number <= 3 THEN 'second_third' ELSE 'fourth_plus' END AS band,
@@ -546,6 +554,7 @@ export class AgencyCoachingReadRepository {
               count(*) FILTER (WHERE extract(hour FROM m.created_at AT TIME ZONE ${tz}::text) < ${BEFORE_HOUR})::int,
               coalesce(sum(m.talk_seconds), 0)::float8
          FROM agency_manual_calls m
+         JOIN agency_campaigns mc ON mc.id = m.campaign_id AND mc.tenant_id = m.tenant_id
         WHERE m.campaign_id = ${campaign}::uuid
           AND m.created_at >= ${from}::timestamptz AND m.created_at < ${to}::timestamptz
           AND m.tenant_id = ${tenant}::uuid AND m.account_id = ${account}::uuid
@@ -561,6 +570,37 @@ export class AgencyCoachingReadRepository {
       conversions: n(r['conversions']),
       before_2pm: n(r['before_2pm']),
       talk_seconds: n(r['talk_seconds']),
+    }));
+  }
+
+  /**
+   * Each cohort agent's soft-phone conversations on the campaign in the window, by outcome code (NULL:
+   * closed without one), with those a success code of the campaign's catalog (D7: the page's success
+   * and outcome-set results count soft-phone conversations beside the dialler's; inbound never). The
+   * conversations are Compare's soft-phone conversations (`SOFTPHONE_CONNECTED_SQL`, `created_at` in
+   * the window, on `idx_agency_manual_calls_campaign`), converted by the same join the links use
+   * (the call's code against the campaign's catalog).
+   */
+  async softPhoneOutcomes(db: RosterQueryable, q: CoachingScope & { agentIds: readonly string[] }): Promise<StyleSoftPhoneOutcomeRow[]> {
+    if (q.agentIds.length === 0) return [];
+    const { rows } = await db.query<Record<string, unknown>>(
+      `SELECT m.agent_user_id, m.disposition_code, count(*)::int AS conversations,
+              count(*) FILTER (WHERE ${successDispositionSql({ attempt: 'm', catalog: 'c.disposition_catalog' })})::int AS successes
+         FROM agency_manual_calls m
+         JOIN agency_campaigns c ON c.id = m.campaign_id AND c.tenant_id = m.tenant_id
+        WHERE m.campaign_id = $1::uuid
+          AND m.created_at >= $2::timestamptz AND m.created_at < $3::timestamptz
+          AND m.tenant_id = $4::uuid AND m.account_id = $5::uuid
+          AND ${SOFTPHONE_CONNECTED_SQL}
+          AND m.agent_user_id = ANY($6::uuid[])
+        GROUP BY m.agent_user_id, m.disposition_code`,
+      [q.campaignId, q.from, q.to, q.tenantId, q.accountId, [...q.agentIds]],
+    );
+    return rows.map((r) => ({
+      agent_user_id: String(r['agent_user_id']),
+      disposition_code: (r['disposition_code'] as string | null) ?? null,
+      conversations: n(r['conversations']),
+      successes: n(r['successes']),
     }));
   }
 
@@ -590,7 +630,7 @@ export class AgencyCoachingReadRepository {
     return rows.map((r) => ({ week: n(r['week']), ...readCounts(r) }));
   }
 
-  /** One agent's dialler (and, for promises, soft-phone) conversations and conversions per week from `start` (a plan's context). */
+  /** One agent's dialler and soft-phone conversations and conversions per week from `start` (a plan's context, D7). */
   async conversionWeeks(
     db: RosterQueryable,
     q: CoachingScope & { agentId: string; start: Date; result: CoachingResultSource },
@@ -606,15 +646,17 @@ export class AgencyCoachingReadRepository {
     let codes: string | null = null;
     const codesParam = () => (codes ??= p.add([...(q.result.kind === 'outcomes' ? q.result.codes : [])]));
     const attemptConverted = convertedOn(q.result, 'a', 'c.disposition_catalog', codesParam);
-    const softPhone = q.result.kind === 'promises' ? `
+    const manualConverted = convertedOn(q.result, 'm', 'mc.disposition_catalog', codesParam);
+    const softPhone = `
        UNION ALL
-       SELECT floor(extract(epoch FROM (m.created_at - ${start}::timestamptz)) / 604800)::int, m.promise_date IS NOT NULL
+       SELECT floor(extract(epoch FROM (m.created_at - ${start}::timestamptz)) / 604800)::int, (${manualConverted})
          FROM agency_manual_calls m
+         JOIN agency_campaigns mc ON mc.id = m.campaign_id AND mc.tenant_id = m.tenant_id
         WHERE m.campaign_id = ${campaign}::uuid
           AND m.created_at >= ${from}::timestamptz AND m.created_at < ${to}::timestamptz
           AND m.tenant_id = ${tenant}::uuid AND m.account_id = ${account}::uuid
           AND ${SOFTPHONE_CONNECTED_SQL}
-          AND m.agent_user_id = ${agent}::uuid` : '';
+          AND m.agent_user_id = ${agent}::uuid`;
     const { rows } = await db.query<Record<string, unknown>>(
       `SELECT week, count(*)::int AS conversations, count(*) FILTER (WHERE converted)::int AS conversions
          FROM (

@@ -19,7 +19,8 @@
  *
  * The snapshot (`readSnapshot`): Compare's cohort statement (`rosterAttemptTotals` scoped to the
  * campaign), the result's source (Compare's promises with the inbound calls left out, D7, or the
- * rollup's codes for an outcome set; success is the roster's own), the style aggregate (every facet's
+ * rollup's codes for an outcome set; success is the roster's own; for success and an outcome set,
+ * the agents' soft-phone conversations by code added to the dialler's, D7), the style aggregate (every facet's
  * counts per agent, pace per language, the converting calls' talk-share percentiles), the links' arms
  * (after the band and the stretch median are known), the coverage by status, the call-mix bands, and
  * the tenant's "Not right?" counts for the demotion (TS24); then, on the pool, the membership filter
@@ -62,7 +63,7 @@ import { rosterParams } from '../agent-record.js';
 import { agentNamesOrNone, type RosterMembershipRef } from '../agency-agent-identity.js';
 import { BudgetedReads, SharedReads, type TenantReadLimiter } from '../budgeted-read.js';
 import { COMPARE_STATEMENT_BUDGET, cohortMembership, compareFamilyLimiter, compareGlobalReadLimit, groupBy } from '../compare/read.js';
-import { bandOf, planCoaching, stretchMedianOf, coachingAnswer, type CoachingSnapshot } from './assemble.js';
+import { bandOf, planCoaching, stretchMedianOf, coachingAnswer, withSoftPhone, type CoachingSnapshot } from './assemble.js';
 import { chooseEvidence, evidenceRequests, outcomeLabeller, pointersWithEvidence } from './evidence.js';
 import { resultSource } from './validate.js';
 
@@ -334,6 +335,9 @@ export class CoachingReads {
       const cohortScope = { campaignId: q.campaignId, tenantId: q.tenantId, accountId: q.accountId, from: q.start, to: q.end, agentIds: ids };
       const promises = source.kind === 'promises' ? await agencyCompareReadRepository.promises(db, cohortScope, { inbound: false }) : null;
       const rollup = source.kind === 'outcomes' ? await agencyCompareReadRepository.rollupCodes(db, cohortScope) : null;
+      // Promises already count the soft phone (Compare's statement without inbound); success and an
+      // outcome set add the agents' soft-phone conversations to the dialler's (D7).
+      const softPhone = source.kind === 'promises' ? [] : await agencyCoachingReadRepository.softPhoneOutcomes(db, { ...scope, agentIds: ids });
       const style = await agencyCoachingReadRepository.styleAgents(db, { ...scope, rubricVersion: STYLE_RUBRIC_VERSION, result: source });
       const band = bandOf(style.converting_share_p25, style.converting_share_p75);
       const stretchMedian = stretchMedianOf(style.agents);
@@ -341,7 +345,7 @@ export class CoachingReads {
       const coverage = await agencyCoachingReadRepository.coverage(db, { ...scope, rubricVersion: STYLE_RUBRIC_VERSION, timezone: q.databaseTimezone });
       const mix = await agencyCoachingReadRepository.mix(db, { ...scope, agentIds: ids, result: source, timezone: q.databaseTimezone });
       const feedback = await agencyCallStyleRepository.feedbackCounts(q.tenantId, STYLE_RUBRIC_VERSION, db);
-      return { attempts, promises, rollup, style, band, stretchMedian, links, coverage, mix, feedback };
+      return { attempts, promises, rollup, softPhone, style, band, stretchMedian, links, coverage, mix, feedback };
     }, gone, this.timing('query'));
     if (gone.aborted) throw new CoachingAborted();
 
@@ -349,9 +353,10 @@ export class CoachingReads {
     const { rows } = cohortMembership(read.attempts, memberships, q.accountId);
     const promisesBy = new Map((read.promises ?? []).map((p) => [p.agent_user_id, p]));
     const rollupBy = groupBy(read.rollup ?? [], (r) => r.agent_user_id);
+    const softPhoneBy = groupBy(read.softPhone, (r) => r.agent_user_id);
     const cohort = rows.map((r) => ({
       agent_user_id: r.agent_user_id,
-      sources: {
+      sources: withSoftPhone({
         agent_user_id: r.agent_user_id,
         roster: r,
         occupancy: null,
@@ -359,7 +364,7 @@ export class CoachingReads {
         promises: read.promises === null ? null : { promises: 0, amount: 0, other_conversations: 0, ...promisesBy.get(r.agent_user_id) },
         callbacks: null,
         break_overruns: null,
-      },
+      }, softPhoneBy.get(r.agent_user_id) ?? [], source.kind),
     }));
     const names = await this.deps.names(cohort.map((a) => a.agent_user_id), q.tenantId);
     return {

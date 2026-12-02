@@ -623,7 +623,8 @@ export function linkWords(facet: TalkingStyleFacetKey, link: AgencyStyleLink | u
 export const FOOTNOTE =
   'These figures show what goes together on this campaign’s calls. They do not prove that one leads to the other. The list, the customer and the time of day also play a part.';
 
-export const INBOUND_NOTE = 'Inbound calls are not counted here.';
+/** Why this page's result can differ from Compare agents' (D7): soft-phone calls are counted, inbound calls are not. */
+export const INBOUND_NOTE = 'Soft-phone calls are counted here; inbound calls are not.';
 
 // ─── Pointers (Region G) ────────────────────────────────────────────────────
 

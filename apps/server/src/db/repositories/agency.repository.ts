@@ -472,6 +472,7 @@ export type {
   StyleMixRow,
   StylePaceRow,
   StyleRecentCallRow,
+  StyleSoftPhoneOutcomeRow,
   StyleWeekConversion,
   StyleWeekCounts,
 } from './agency/coaching-reads.js';

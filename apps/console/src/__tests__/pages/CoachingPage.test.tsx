@@ -253,7 +253,7 @@ describe('S1: a clear verdict', () => {
     expect(screen.getByTestId('coaching-working').textContent).toContain('Answers objections (74%, ahead of the team)');
     expect(screen.getByTestId('coaching-action-bar').textContent).toContain('checklist version 1 · 8,630 of 11,366 conversations analysed');
     expect(screen.getByTestId('coaching-start-plan').textContent).toBe('Start a coaching plan for Rohit Kulkarni');
-    expect(screen.getByTestId('coaching-footnote').textContent).toContain('Inbound calls are not counted here.');
+    expect(screen.getByTestId('coaching-footnote').textContent).toContain('Soft-phone calls are counted here; inbound calls are not.');
   });
 });
 

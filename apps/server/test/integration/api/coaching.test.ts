@@ -12,8 +12,9 @@ import { randomUUID } from 'node:crypto';
  *  - every figure the page serves equals the seed: conversion (promises: dialler + soft phone, no
  *    inbound), coverage by status, facets, the cohort's band, the link, the verdict, the pointer and
  *    its evidence (excerpts read from the transcripts at request time);
- *  - success and an outcome set equal `POST /compare/query`'s figures exactly; promises differ from
- *    Compare's by the inbound promise, as documented (§5.1);
+ *  - success and an outcome set are `POST /compare/query`'s dialler figures plus the agents'
+ *    soft-phone conversations (agent 5 has a soft-phone success, D7); promises differ from Compare's
+ *    by the inbound promise, as documented (§5.1);
  *  - a call's style and "Not right?" (one answer per supervisor, audited); the call detail carries it;
  *  - plans: created from the server's own read, one active plan under concurrent creates, progress,
  *    completion; the flag off answers 403 everywhere and the old rows come back when it is on again;
@@ -176,6 +177,17 @@ function seedOtherCallTypes(): void {
   });
   styles.push(styleRow({ callId: legId, agentId: a, kind: 'manual', attemptId: null, attemptNumber: null, at, open: true }));
   truth[0]!.conversations += 1; truth[0]!.promises += 1; truth[0]!.scored += 1; truth[0]!.open += 1;
+  // Agent 5: a soft-phone success ('interested'), not read for talking style. Counted in success and
+  // an outcome set's figures on this page (D7), never on Compare's (the dialler's).
+  const sp5 = randomUUID();
+  sessions.push({ id: sp5, tenant_id: floor.tenant, account_id: floor.account, campaign_id: null, agent_user_id: agent(5).id, kind: 'softphone', state: 'offline', joined_at: L(day, 17 * 3600 + 1800), left_at: L(day, 18 * 3600) });
+  const at5 = L(day, 17 * 3600 + 2200);
+  manual.push({
+    id: randomUUID(), tenant_id: floor.tenant, account_id: floor.account, session_id: sp5, agent_user_id: agent(5).id, campaign_id: c0,
+    destination_e164: '+919811110001', caller_id: '+919000000001', state: 'ended', outcome: 'connected',
+    dialed_at: at5, bridged_at: plus(at5, 10), ended_at: plus(at5, 200), created_at: at5, settled_at: plus(at5, 260), talk_seconds: 190,
+    disposition_code: 'interested', disposition_source: 'campaign', dispositioned_at: plus(at5, 260), promise_date: null, promise_amount: null,
+  });
   inbound.push({
     id: randomUUID(), tenant_id: floor.tenant, account_id: floor.account, provider_call_id: `pc-${randomUUID()}`,
     to_e164: '+919000000001', from_e164: '+919822220000', state: 'ended', outcome: 'answered',
@@ -412,20 +424,34 @@ describe('every figure equals the seed (promises: dialler and soft phone, never 
   });
 });
 
-describe('the result matches Compare where it is Compare\'s number (§5.1)', () => {
-  const compare = async (ref: AgencyCompareMetricRef): Promise<AgencyCompareResponse> => {
+describe('the result: Compare\'s number with the soft phone in and inbound out, on every result (§5.1, D7)', () => {
+  const compare = async (ref: AgencyCompareMetricRef, agentIds = [agent(0).id, agent(1).id]): Promise<AgencyCompareResponse> => {
     const res = await call(loaded.app, 'POST', '/proxy/agency/compare/query', sup(), floor,
-      { campaign_id: c0, agent_ids: [agent(0).id, agent(1).id], metrics: [ref], trend: null, from: FROM, to: TO, timezone: ZONE });
+      { campaign_id: c0, agent_ids: agentIds, metrics: [ref], trend: null, from: FROM, to: TO, timezone: ZONE });
     expect(res.statusCode, res.body).toBe(200);
     return res.json() as AgencyCompareResponse;
   };
 
-  it.each([['success', SUCCESS], ['an outcome set', WILL_PAY]] as const)('%s: each agent\'s value, the band and the pooled rate are Compare\'s exactly', async (_label, ref) => {
-    const [mine, theirs] = await Promise.all([ok(body({ result: ref })), compare(ref)]);
+  it.each([
+    // [label, result, agent 0's soft-phone conversations and conversions on it, agent 5's]
+    ['success', SUCCESS, [1, 0], [1, 1]],
+    ['an outcome set', WILL_PAY, [1, 1], [1, 0]],
+  ] as const)('%s: Compare\'s dialler figure plus each agent\'s soft-phone conversations (D7)', async (_label, ref, sp0, sp5) => {
+    const [mine, theirs] = await Promise.all([ok(body({ result: ref, agent_ids: [agent(0).id, agent(5).id] })), compare(ref, [agent(0).id, agent(5).id])]);
     const id = compareMetricId(ref);
-    for (const col of [0, 1] as const) expect(mine.agents[col].conversion).toEqual(theirs.agents[col]!.values[id]);
-    expect(mine.cohort.result).toEqual(theirs.cohort.per_metric[id]);
+    for (const [col, [conversations, conversions]] of [[0, sp0], [1, sp5]] as const) {
+      const dialler = theirs.agents[col]!.values[id]!;
+      expect(mine.agents[col].conversion.numerator).toBe(dialler.numerator + conversions);
+      expect(mine.agents[col].conversion.denominator).toBe(dialler.denominator! + conversations);
+    }
     expect(mine.result.id).toBe(id);
+    // The cohort's pooled rate counts them too.
+    expect(mine.cohort.result.agents_rated).toBe(theirs.cohort.per_metric[id]!.agents_rated);
+  });
+
+  it('success with no soft-phone call is Compare\'s figure exactly', async () => {
+    const [mine, theirs] = await Promise.all([ok(body({ result: SUCCESS, agent_ids: [agent(1).id, agent(2).id] })), compare(SUCCESS, [agent(1).id, agent(2).id])]);
+    for (const col of [0, 1] as const) expect(mine.agents[col].conversion).toEqual(theirs.agents[col]!.values[compareMetricId(SUCCESS)]);
   });
 
   it('promises: Compare counts the inbound promise and its conversation too, so it reads one more of one more', async () => {
@@ -528,7 +554,7 @@ describe('the options and the settings', () => {
     expect(res.statusCode, res.body).toBe(200);
     const s = res.json() as AgencyCoachingSettings;
     expect(s).toMatchObject({ sample_percent: 100, daily_cap: 200, timezone: ZONE });
-    expect(s.campaigns).toEqual([expect.objectContaining({ campaign_id: c0, records_calls: true, conversations_this_week: 8 * 60 + 1, scored_this_week: 8 * 60 + 1 })]);
+    expect(s.campaigns).toEqual([expect.objectContaining({ campaign_id: c0, records_calls: true, conversations_this_week: 8 * 60 + 2, scored_this_week: 8 * 60 + 1 })]);
     expectRefusal(await call(loaded.app, 'GET', '/proxy/agency/coaching/settings', sup(), floor), 'coaching_timezone_invalid');
   });
 });

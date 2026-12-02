@@ -5,7 +5,8 @@
  * pointers through the shared rules, never a second implementation of them:
  *
  *  - the result: Compare's own figures (`metricCounts`, `impossibleFigure`, `compareValue`,
- *    `compareCohortMetric`) over Compare's sources with the inbound calls left out (D7);
+ *    `compareCohortMetric`) over Compare's sources with the inbound calls left out and the soft-phone
+ *    conversations in, on every result (D7, {@link withSoftPhone});
  *  - the standing and the verdict: `styleStanding`, `styleVerdict` (`@magick-agency/domain/talking-style`);
  *  - the facets: `wilsonInterval`, `cohortPercentiles`, `styleFacetStatus`, `styleCoverageApart`;
  *  - the links, findings and pointers: `styleLink`, `styleFindings`, `stylePointers`.
@@ -51,12 +52,14 @@ import {
   type StylePointerPick,
 } from '@magick-agency/domain/talking-style';
 import type {
+  CoachingResultSource,
   StyleAgentCounts,
   StyleCoverageRow,
   StyleFacetCounts,
   StyleLinkRow,
   StyleMixRow,
   StylePaceRow,
+  StyleSoftPhoneOutcomeRow,
 } from '../../db/repositories/agency.repository.js';
 import { impossibleFigure, metricCounts, type CompareAgentSources } from '../compare/assemble.js';
 
@@ -204,6 +207,30 @@ export function stretchMedianOf(style: readonly StyleAgentCounts[]): number | nu
 /** The talk-share band from the converting calls' percentiles (§6.2). */
 export const bandOf = styleTalkShareBandOf;
 
+/**
+ * Compare's sources for one cohort agent with their soft-phone conversations added (D7, TS13): the
+ * page's result counts dialler AND soft-phone conversations, never inbound, on every result.
+ * Promises already do (Compare's promise statement without inbound, `other_conversations`); for
+ * success the soft-phone conversations and successes join the roster's `connected` and `successes`;
+ * for an outcome set they join the rollup's conversations by code. So this page's success and
+ * outcome-set figures can differ from Compare's (dialler only), and the page says so.
+ */
+export function withSoftPhone(
+  sources: CompareAgentSources,
+  softPhone: readonly StyleSoftPhoneOutcomeRow[],
+  kind: CoachingResultSource['kind'],
+): CompareAgentSources {
+  if (kind === 'promises' || softPhone.length === 0) return sources;
+  if (kind === 'success') {
+    const conversations = softPhone.reduce((n, r) => n + r.conversations, 0);
+    const successes = softPhone.reduce((n, r) => n + r.successes, 0);
+    return { ...sources, roster: { ...sources.roster, connected: sources.roster.connected + conversations, successes: sources.roster.successes + successes } };
+  }
+  const rollup = new Map(sources.rollup ?? []);
+  for (const r of softPhone) rollup.set(r.disposition_code, (rollup.get(r.disposition_code) ?? 0) + r.conversations);
+  return { ...sources, rollup };
+}
+
 /** A cohort agent's conversion on the result, as Compare figures it, withheld when its counts cannot both be right. */
 function conversionOf(metric: AgencyCompareMetricInfo, a: CompareAgentSources): AgencyCompareValue {
   const counts = metricCounts(metric, a);
@@ -232,14 +259,10 @@ export function planCoaching(
   // The mix bands, "How alike" and the coverage, per agent.
   const mixBy = new Map<string, StyleMixRow[]>();
   for (const r of snap.mix) mixBy.set(r.agent_user_id, [...(mixBy.get(r.agent_user_id) ?? []), r]);
-  const softPhoneInResult = metric.ref.kind === 'builtin' && metric.ref.key === 'promises_rate';
+  // Soft-phone calls are the mix's fourth band on every result (D7): the headline counts them too.
   const bandsOf = (agent: string): StyleMixCounts => {
     const out: Partial<Record<StyleMixBand, { numerator: number; denominator: number }>> = {};
-    for (const r of mixBy.get(agent) ?? []) {
-      // Compare's success and outcome-set figures are the dialler's: soft-phone calls stay out of their mix.
-      if (r.band === 'soft_phone' && !softPhoneInResult) continue;
-      out[r.band] = { numerator: r.conversions, denominator: r.conversations };
-    }
+    for (const r of mixBy.get(agent) ?? []) out[r.band] = { numerator: r.conversions, denominator: r.conversations };
     return out;
   };
   const conversationsOf = (agent: string) => (mixBy.get(agent) ?? []).reduce((s, r) => s + r.conversations, 0);
