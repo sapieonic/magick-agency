@@ -450,8 +450,9 @@ export class AgencyCoachingReadRepository {
    * Every cohort agent's style rows of the window by status (TS15, TS34), each half on its own
    * partial index (scored and not, 0090): scored with the current
    * checklist or an older one, and the rest. A `queued` row whose analysis ended without a reading
-   * (the call's analysis `failed`, `skipped` or `expired`, or the call gone) is unreadable, not
-   * waiting. And the local days (in `timezone`) of the window on which a call was capped.
+   * is unreadable, not waiting: the call's analysis `completed` (the reading is written in the same
+   * transaction, so it never came: a job without the checklist, or a write that failed twice),
+   * `failed`, `skipped` or `expired`, or the call gone. And the local days (in `timezone`) of the window on which a call was capped.
    */
   async coverage(db: RosterQueryable, q: CoachingScope & { rubricVersion: number; timezone: string }): Promise<{ agents: StyleCoverageRow[]; cappedDays: number }> {
     const values = [q.tenantId, q.campaignId, q.accountId, q.from, q.to, q.rubricVersion, q.timezone];
@@ -464,7 +465,7 @@ export class AgencyCoachingReadRepository {
             AND s.status = 'scored'
          UNION ALL
          SELECT s.agent_user_id, s.status, s.rubric_version, s.call_started_at,
-                (s.status = 'queued' AND (c.id IS NULL OR c.analysis_status IN ('failed', 'skipped', 'expired', 'deleted'))) AS dead
+                (s.status = 'queued' AND (c.id IS NULL OR c.analysis_status IN ('completed', 'failed', 'skipped', 'expired', 'deleted'))) AS dead
            FROM agency_call_style s
            LEFT JOIN agency_calls c ON s.status = 'queued' AND c.id = s.call_id
           WHERE s.tenant_id = $1::uuid AND s.campaign_id = $2::uuid AND s.account_id = $3::uuid

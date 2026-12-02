@@ -89,6 +89,7 @@ const { mockStyleRepo } = vi.hoisted(() => ({
 }));
 vi.mock('../../../src/db/repositories/agency.repository.js', () => ({ agencyCallStyleRepository: mockStyleRepo }));
 
+import * as analysisMetrics from '@magick-agency/observability/metrics/analysis';
 import { createBridgeAnalysisHooks } from '../../../src/analysis/bridge-analysis-hooks.js';
 import { setBridgeAnalysisHooks, getBridgeAnalysisHooks, resetBridgeAnalysisHooks, type BridgeCallFinalizedFacts } from '../../../src/seams/bridge-analysis-hooks.js';
 
@@ -139,7 +140,8 @@ beforeEach(() => {
   mockStyleRepo.release.mockResolvedValue(true);
   mockProfileRepo.findById.mockResolvedValue(null);
   mockProfileRepo.findDefault.mockResolvedValue(null);
-  mockJobRepo.enqueueFromCall.mockResolvedValue({ id: 'job-1', status: 'queued' });
+  // The new job, as the repository returns it: with the snapshot it was given.
+  mockJobRepo.enqueueFromCall.mockImplementation(async (input: { profile_snapshot: unknown }) => ({ id: 'job-1', status: 'queued', profile_snapshot: input.profile_snapshot }));
   mockGetWorker.mockReturnValue(mockWorker);
   mockRepo.findById.mockResolvedValue(callRow());
   mockRepo.update.mockResolvedValue(null);
@@ -431,6 +433,7 @@ describe('bridge analysis hooks — the talking style gate (docs/talking-style.m
       ...BEFORE_STYLE,
       profile_snapshot: { ...BEFORE_STYLE.profile_snapshot, style_rubric_version: 1 },
     });
+    expect(mockStyleRepo.release).not.toHaveBeenCalled();
   });
 
   it('flag on but capped, not sampled or too short: no checklist, the old snapshot', async () => {
@@ -441,6 +444,33 @@ describe('bridge analysis hooks — the talking style gate (docs/talking-style.m
     await hooks.onCallFinalized(facts({ talkTimeSeconds: 20 }));
     expect(mockStyleRepo.decide).toHaveBeenCalledWith(expect.anything(), 20, 'too_short');
     expect(mockJobRepo.enqueueFromCall.mock.calls[1]![0]).toStrictEqual(BEFORE_STYLE);
+  });
+
+  it('a gate that throws costs the call nothing: the plain analysis job is enqueued, the error counted', async () => {
+    const counted = vi.spyOn(analysisMetrics.agencyStyleCallsTotal, 'inc');
+    styleFlags.value = { enabled: true, sample: 100, cap: 200 };
+    mockStyleRepo.takeOrCap.mockRejectedValueOnce(new Error('cap transaction failed'));
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockJobRepo.enqueueFromCall).toHaveBeenCalledTimes(1);
+    expect(mockJobRepo.enqueueFromCall.mock.calls[0]![0]).toStrictEqual(BEFORE_STYLE);
+    expect(counted).toHaveBeenCalledWith({ status: 'gate_error' });
+    expect(mockStyleRepo.release).not.toHaveBeenCalled();
+    // Any part of the gate: the subject read too.
+    mockStyleRepo.findSubject.mockRejectedValueOnce(new Error('db down'));
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockJobRepo.enqueueFromCall.mock.calls[1]![0]).toStrictEqual(BEFORE_STYLE);
+    expect(counted).toHaveBeenCalledTimes(2);
+  });
+
+  it('a job that was already there without the checklist (a crash between job and row) gives the taken place back; one with it keeps it', async () => {
+    styleFlags.value = { enabled: true, sample: 100, cap: 200 };
+    mockJobRepo.enqueueFromCall.mockResolvedValueOnce({ id: 'job-old', status: 'queued', profile_snapshot: { custom_dimensions: [] } });
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockStyleRepo.release).toHaveBeenCalledWith('call-1');
+    mockStyleRepo.release.mockClear();
+    mockJobRepo.enqueueFromCall.mockResolvedValueOnce({ id: 'job-new', status: 'queued', profile_snapshot: { custom_dimensions: [], style_rubric_version: 1 } });
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockStyleRepo.release).not.toHaveBeenCalled();
   });
 
   it('a taken place whose job could not be enqueued is given back', async () => {

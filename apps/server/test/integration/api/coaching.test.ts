@@ -185,7 +185,7 @@ function seedOtherCallTypes(): void {
   });
 }
 
-/** Coverage rows that were never read: agent 2's capped calls on two days, agent 3's queued ones (one whose analysis failed). */
+/** Coverage rows that were never read: agent 2's capped calls on two days, agent 3's queued ones (one whose analysis failed, one whose completed without it). */
 function seedCoverage(): void {
   const unread = (agentIndex: number, status: string, at: Date): Row => ({
     ...styleRow({ callId: randomUUID(), agentId: agent(agentIndex).id, kind: 'manual', attemptId: null, attemptNumber: null, at, open: false }),
@@ -207,6 +207,14 @@ function seedCoverage(): void {
     created_at: L(DAYS[1]!, 15 * 3600), recording_requested: true, analysis_status: 'failed', conversation_log: null, metadata: {},
   });
   styles.push({ ...unread(3, 'queued', L(DAYS[1]!, 15 * 3600 + 5)), call_id: deadLeg });
+  // Its analysis completed without the reading (a job that never carried the checklist): not waiting either.
+  const orphanLeg = randomUUID();
+  legs.push({
+    id: orphanLeg, tenant_id: floor.tenant, account_id: floor.account, caller_id: '+919000000001', destination_phone: '+919811110000',
+    provider: 'voicelink', status: 'completed', campaign_id: c0, agency_attempt_id: null, origin: 'campaign', manual_call_id: null,
+    created_at: L(DAYS[1]!, 15 * 3600), recording_requested: true, analysis_status: 'completed', conversation_log: null, metadata: {},
+  });
+  styles.push({ ...unread(3, 'queued', L(DAYS[1]!, 15 * 3600 + 7)), call_id: orphanLeg });
 }
 
 // ── Requests ─────────────────────────────────────────────────────────────────
@@ -345,7 +353,8 @@ describe('every figure equals the seed (promises: dialler and soft phone, never 
     expect(res.agents[0].coverage).toEqual({ conversations: 61, scored: 61, older_version: 0, too_short: 0, capped: 0, not_sampled: 0, unreadable: 0, queued: 0 });
     const r23 = await ok(body({ agent_ids: [agent(2).id, agent(3).id] }));
     expect(r23.agents[0].coverage).toMatchObject({ conversations: 60, scored: 60, capped: 4, not_sampled: 1 });
-    expect(r23.agents[1].coverage).toMatchObject({ scored: 60, queued: 1, unreadable: 1 });
+    // One queued call still waiting; one whose analysis failed and one whose analysis completed without it are unreadable.
+    expect(r23.agents[1].coverage).toMatchObject({ scored: 60, queued: 1, unreadable: 2 });
     expect(res.cohort.coverage).toMatchObject({ capped: 4, capped_days: 2, scored: 8 * 60 + 1 });
   });
 

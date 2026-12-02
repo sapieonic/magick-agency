@@ -101,13 +101,18 @@ export function setDialerAnalysisMemoryReserved(bytes: number): void {
 // request's when it carried the checklist (the cost proxy, §10.4); a cited line that is not in the
 // transcript is dropped and counted by reason (TS18).
 
-/** How a call ended for talking style. */
-export type StyleCallsStatus = 'queued' | 'capped' | 'not_sampled' | 'too_short' | 'scored' | 'no_speakers' | 'failed';
+/**
+ * How a call ended for talking style; `gate_error` when the enqueue gate itself threw (the call was
+ * analysed without the checklist, and has no style row).
+ */
+export type StyleCallsStatus = 'queued' | 'capped' | 'not_sampled' | 'too_short' | 'scored' | 'no_speakers' | 'failed' | 'gate_error';
+/** Every {@link StyleCallsStatus}, for the dashboards' and alerts' guard. */
+export const STYLE_CALLS_STATUSES = ['queued', 'capped', 'not_sampled', 'too_short', 'scored', 'no_speakers', 'failed', 'gate_error'] as const satisfies readonly StyleCallsStatus[];
 /** Why a cited line was dropped (TS18). */
 export type StyleMomentDropReason = 'out_of_range' | 'wrong_speaker' | 'uncited' | 'inconsistent';
 
 export const agencyStyleCallsTotal = counter<'status'>(meter, 'agency_style_calls_total', {
-  description: 'Calls considered for talking style, by status: queued, capped, not_sampled or too_short at enqueue; scored, no_speakers or failed when the reading was written',
+  description: 'Calls considered for talking style, by status: queued, capped, not_sampled or too_short at enqueue (gate_error when the gate itself failed and the call was analysed without the checklist); scored, no_speakers or failed when the reading was written',
 });
 
 export const agencyStyleTokensTotal = counter<'kind'>(meter, 'agency_style_tokens_total', {

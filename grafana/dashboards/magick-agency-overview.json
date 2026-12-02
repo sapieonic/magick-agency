@@ -5397,7 +5397,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Calls the talking style sample considered, per minute, by status (`agency_style_calls_total`): decided at enqueue (queued: taken against the tenant's spread daily cap; capped: past it; not_sampled: outside agency_talking_style_sample_percent; too_short: under 30 s of talk), or written with the reading (scored, no_speakers, failed). Zero everywhere while no tenant has agency_talking_style_enabled. scored per minute is the cost driver (§10.4).",
+      "description": "Calls the talking style sample considered, per minute, by status (`agency_style_calls_total`): decided at enqueue (queued: taken against the tenant's spread daily cap; capped: past it; not_sampled: outside agency_talking_style_sample_percent; too_short: under 30 s of talk), or written with the reading (scored, no_speakers, failed); gate_error: the gate itself failed and the call was analysed without the checklist (read the warning 'Talking style gate failed', component=bridge-analysis-hooks). Zero everywhere while no tenant has agency_talking_style_enabled. scored per minute is the cost driver (§10.4).",
       "fieldConfig": {
         "defaults": {
           "color": {
