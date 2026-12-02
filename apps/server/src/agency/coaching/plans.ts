@@ -105,8 +105,9 @@ export function planToWire(
     baseline,
     shown: row.shown as unknown as AgencyCoachingPlanShown,
     note: row.note,
-    // A plan saved before `attempt_id` existed carries none: null, as for a soft-phone call.
-    evidence: row.evidence.map((e) => ({ ...e, attempt_id: e.attempt_id ?? null })),
+    // A plan saved before `attempt_id` or `manual_call_id` existed carries none: null (the page then
+    // says the call and does not link it).
+    evidence: row.evidence.map((e) => ({ ...e, attempt_id: e.attempt_id ?? null, manual_call_id: e.manual_call_id ?? null })),
     review_on: row.review_on,
     review_note: row.review_note,
     reviewed_at: row.reviewed_at === null ? null : new Date(row.reviewed_at).toISOString(),
@@ -223,6 +224,7 @@ export function planCall(row: StyleRecentCallRow, focus: readonly TalkingStyleFa
     call_id: row.call_id,
     call_kind: row.call_kind,
     attempt_id: row.call_kind === 'campaign' ? row.attempt_id : null,
+    manual_call_id: row.call_kind === 'manual' ? row.manual_call_id : null,
     started_at: row.call_started_at.toISOString(),
     outcome_label: labelOf(row.disposition_code),
     converted: row.converted,

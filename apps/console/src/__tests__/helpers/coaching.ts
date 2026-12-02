@@ -144,6 +144,7 @@ export function evidenceCall(over: Partial<AgencyStyleEvidenceCall> = {}): Agenc
     call_id: 'call-1',
     call_kind: 'campaign',
     attempt_id: 'att-1',
+    manual_call_id: null,
     agent_user_id: ROHIT,
     started_at: '2026-11-24T06:12:00.000Z',
     talk_seconds: 245,
@@ -351,7 +352,7 @@ export function coachingPlan(over: Partial<AgencyCoachingPlan> = {}): AgencyCoac
     },
     shown: { compared_with_agent_id: ANANYA, verdict: coachingResponse().verdict, findings: [], pointers: [], also: [] },
     note: 'Rohit, you connect well and customers stay on the line with you.',
-    evidence: [{ call_id: 'call-1', call_kind: 'campaign', attempt_id: 'att-1', facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' }],
+    evidence: [{ call_id: 'call-1', call_kind: 'campaign', attempt_id: 'att-1', manual_call_id: null, facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' }],
     review_on: '2026-12-12',
     review_note: null,
     reviewed_at: null,
@@ -384,7 +385,7 @@ export function coachingPlanDetail(over: Partial<AgencyCoachingPlan> = {}): Agen
       ],
     },
     recent_calls: [
-      { call_id: 'call-r1', call_kind: 'campaign', attempt_id: 'att-r1', started_at: '2026-12-01T05:00:00.000Z', outcome_label: 'Promise to pay', converted: true, facets: { objections_answered: true, open_question_early: false, talk_share: null } },
+      { call_id: 'call-r1', call_kind: 'campaign', attempt_id: 'att-r1', manual_call_id: null, started_at: '2026-12-01T05:00:00.000Z', outcome_label: 'Promise to pay', converted: true, facets: { objections_answered: true, open_question_early: false, talk_share: null } },
     ],
   };
 }

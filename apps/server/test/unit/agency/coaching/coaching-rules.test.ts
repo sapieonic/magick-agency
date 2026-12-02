@@ -130,7 +130,7 @@ describe('the snapshot\'s cache key (§10.5)', () => {
 
 describe('evidence (§7.4)', () => {
   const row = (slot: string, at: string, o: Partial<StyleEvidenceRow> = {}): StyleEvidenceRow => ({
-    slot, call_id: `${slot}-${at}`, call_kind: 'campaign', attempt_id: 'att', agent_user_id: A, call_started_at: new Date(at),
+    slot, call_id: `${slot}-${at}`, call_kind: 'campaign', attempt_id: 'att', manual_call_id: null, agent_user_id: A, call_started_at: new Date(at),
     talk_seconds: 120, disposition_code: null, converted: false,
     moments: [{ facet: 'acknowledged', kind: 'missed', turn_index: 2, start_seconds: 10 }], longest_stretch_at: 18, ...o,
   });

@@ -733,6 +733,11 @@ export interface AgencyStyleEvidenceCall {
   call_kind: StyleCallKind;
   /** The dialler attempt (the call page's id) for a `campaign` call; null for `manual`. */
   attempt_id: string | null;
+  /**
+   * The soft-phone call (the call page's id, `GET /softphone/calls/:id`) for a `manual` call; null for
+   * `campaign`. Not `call_id`: that is the call's media leg, which the soft-phone call page cannot load.
+   */
+  manual_call_id: string | null;
   /** Whose call it is (supervisor answers only). */
   agent_user_id: string;
   started_at: string;
@@ -1015,6 +1020,11 @@ export interface AgencyCoachingPlanEvidence {
    * {@link AgencyCoachingPlanEvidenceInput}); null too on a plan saved before this field existed.
    */
   attempt_id: string | null;
+  /**
+   * The soft-phone call (the call page's id) for a `manual` call; null for `campaign`. Written by the
+   * server from the call's leg when the plan is saved, as `attempt_id` is; null on a plan saved before it.
+   */
+  manual_call_id: string | null;
   facet: TalkingStyleFacetKey;
   turn_index: number;
   start_seconds: number | null;
@@ -1023,10 +1033,10 @@ export interface AgencyCoachingPlanEvidence {
 
 /**
  * A call to keep on a plan, as `POST /coaching/plans` takes it: the call, the facet and the moment.
- * Its `call_kind` and `attempt_id` are not sent: the server writes both from the call's style row
- * when the plan is saved ({@link AgencyCoachingPlanEvidence}).
+ * Its `call_kind`, `attempt_id` and `manual_call_id` are not sent: the server writes them from the
+ * call's style row and leg when the plan is saved ({@link AgencyCoachingPlanEvidence}).
  */
-export type AgencyCoachingPlanEvidenceInput = Omit<AgencyCoachingPlanEvidence, 'call_kind' | 'attempt_id'>;
+export type AgencyCoachingPlanEvidenceInput = Omit<AgencyCoachingPlanEvidence, 'call_kind' | 'attempt_id' | 'manual_call_id'>;
 
 /** A coaching plan. */
 export interface AgencyCoachingPlan {
@@ -1159,9 +1169,13 @@ export interface AgencyCoachingPlanProgress {
 
 /** One call scored since the plan started, with the focus facets' ticks (true done, false missed, null not applicable). */
 export interface AgencyCoachingPlanCall {
+  /** The call's media leg (the style row's key). */
   call_id: string;
   call_kind: StyleCallKind;
+  /** The dialler attempt (the call page's id) for a `campaign` call; null for `manual`. */
   attempt_id: string | null;
+  /** The soft-phone call (the call page's id) for a `manual` call; null for `campaign`. */
+  manual_call_id: string | null;
   started_at: string;
   outcome_label: string | null;
   converted: boolean;

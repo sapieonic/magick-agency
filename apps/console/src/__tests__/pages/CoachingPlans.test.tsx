@@ -134,20 +134,38 @@ describe('a plan’s progress', () => {
     expect(screen.getByTestId('coaching-plan-note-shown').textContent).toContain('you connect well');
   });
 
-  it('links each call to go through to its call page: a dialler call by its attempt, a soft-phone call by itself', async () => {
+  it('links each call to go through to its call page: a dialler call by its attempt, a soft-phone call by its manual call, never by its leg', async () => {
     const detail = coachingPlanDetail({
       evidence: [
-        { call_id: 'call-1', call_kind: 'campaign', attempt_id: 'att-1', facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' },
-        { call_id: 'call-2', call_kind: 'manual', attempt_id: null, facet: 'open_question_early', turn_index: 3, start_seconds: 20, kind: 'missed' },
-        // Kept before the attempt was recorded: said, not linked.
-        { call_id: 'call-3', call_kind: 'campaign', attempt_id: null, facet: 'talk_share', turn_index: 4, start_seconds: null, kind: 'missed' },
+        { call_id: 'leg-1', call_kind: 'campaign', attempt_id: 'att-1', manual_call_id: null, facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' },
+        { call_id: 'leg-2', call_kind: 'manual', attempt_id: null, manual_call_id: 'manual-2', facet: 'open_question_early', turn_index: 3, start_seconds: 20, kind: 'missed' },
+        // Kept before the page's id was recorded: said, not linked (a dialler call with no attempt never falls through to the soft-phone page).
+        { call_id: 'leg-3', call_kind: 'campaign', attempt_id: null, manual_call_id: null, facet: 'talk_share', turn_index: 4, start_seconds: null, kind: 'missed' },
+        { call_id: 'leg-4', call_kind: 'manual', attempt_id: null, manual_call_id: null, facet: 'acknowledged', turn_index: 5, start_seconds: 30, kind: 'missed' },
       ],
     });
     renderPlan(detail);
     const links = (await screen.findAllByRole('link')).map((a) => a.getAttribute('href'));
     expect(links).toContain(`/agency/campaigns/${CAMPAIGN}/attempts/att-1?moment=7`);
-    expect(links).toContain('/agency/softphone/calls/call-2?moment=3');
-    expect(links.some((h) => h?.includes('call-3'))).toBe(false);
+    expect(links).toContain('/agency/softphone/calls/manual-2?moment=3');
+    expect(links.some((h) => h?.includes('leg-'))).toBe(false);
+    expect(screen.getByText('Agent’s share of talk · missed').closest('a')).toBeNull();
+    expect(screen.getByText('Acknowledged before answering · missed · at 0:30').closest('a')).toBeNull();
+  });
+
+  it('links each call since it started the same way, and says a call with no page to open', async () => {
+    const detail = coachingPlanDetail();
+    const call = detail.recent_calls[0]!;
+    detail.recent_calls = [
+      call,
+      { ...call, call_id: 'leg-r2', call_kind: 'manual', attempt_id: null, manual_call_id: 'manual-r2', started_at: '2026-12-01T06:00:00.000Z' },
+      { ...call, call_id: 'leg-r3', call_kind: 'campaign', attempt_id: null, manual_call_id: null, started_at: '2026-12-01T07:00:00.000Z' },
+    ];
+    renderPlan(detail);
+    const rows = within(await screen.findByTestId('coaching-plan-calls')).getAllByRole('row').slice(1);
+    const href = (row: HTMLElement) => within(row).queryByRole('link')?.getAttribute('href') ?? null;
+    expect(rows.map(href)).toEqual([`/agency/campaigns/${CAMPAIGN}/attempts/att-r1`, '/agency/softphone/calls/manual-r2', null]);
+    expect(rows[2]!.textContent).toContain('1 Dec');
   });
 
   it('saves a review: keep going for 2 more weeks from today', async () => {

@@ -136,6 +136,7 @@ export function pointersWithEvidence(
         call_id: c.row.call_id,
         call_kind: c.row.call_kind,
         attempt_id: c.row.call_kind === 'campaign' ? c.row.attempt_id : null,
+        manual_call_id: c.row.call_kind === 'manual' ? c.row.manual_call_id : null,
         agent_user_id: c.row.agent_user_id,
         started_at: c.row.call_started_at.toISOString(),
         talk_seconds: c.row.talk_seconds,

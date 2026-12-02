@@ -27,6 +27,7 @@ import { CapabilityUnavailable } from '../../components/common/CapabilityUnavail
 import { CompareReadError } from '../../components/agency/compare/CompareReadError';
 import { CompareCard } from '../../components/agency/compare/CompareCard';
 import { PlanFacetProgress } from '../../components/agency/coaching/CoachingPlanProgress';
+import { styleCallPath } from '../../components/agency/coaching/CoachingPointers';
 import { COACHING_PLANS_PATH, TALKING_STYLE_FLAG } from '../../utils/coaching/coachingFlag';
 import {
   FACET_COPY,
@@ -82,12 +83,6 @@ export function CoachingPlanView({ tenantId, accountId, planId, now }: { tenantI
   const weeks = progress.weeks;
   const lastWeek = [...weeks].reverse().find((w) => w.offset > 0 && w.conversion.value !== null) ?? null;
   const isPromises = plan.baseline.result.kind === 'builtin' && plan.baseline.result.key === 'promises_rate';
-  const callPath = (call: { call_kind: string; attempt_id: string | null; call_id: string }, turn?: number) => {
-    const moment = turn === undefined ? '' : `?moment=${turn}`;
-    return call.call_kind === 'campaign' && call.attempt_id
-      ? `/agency/campaigns/${encodeURIComponent(plan.campaign_id)}/attempts/${encodeURIComponent(call.attempt_id)}${moment}`
-      : `/agency/softphone/calls/${encodeURIComponent(call.call_id)}${moment}`;
-  };
   const due = plan.status === 'active' && plan.review_on <= today;
 
   return (
@@ -123,12 +118,12 @@ export function CoachingPlanView({ tenantId, accountId, planId, now }: { tenantI
           <ul className={styles.also}>
             {plan.evidence.map((e) => {
               const words = [FACET_COPY[e.facet].name, e.kind === 'missed' ? 'missed' : 'done', atWords(e.start_seconds)].filter(Boolean).join(' · ');
-              // A dialler call's page is keyed by its attempt, a soft-phone call's by the call itself. A
-              // dialler call kept on a plan saved before the attempt was recorded has none: said, not linked.
-              const linkable = e.call_kind === 'manual' || e.attempt_id !== null;
+              // A dialler call's page is keyed by its attempt, a soft-phone call's by its manual call. A
+              // call kept on a plan saved before that id was recorded has none: said, not linked.
+              const path = styleCallPath(e, plan.campaign_id, e.turn_index);
               return (
                 <li key={`${e.call_id}-${e.facet}`}>
-                  {linkable ? <Link to={callPath(e, e.turn_index)}>{words}</Link> : words}
+                  {path ? <Link to={path}>{words}</Link> : words}
                 </li>
               );
             })}
@@ -153,23 +148,26 @@ export function CoachingPlanView({ tenantId, accountId, planId, now }: { tenantI
                 </tr>
               </thead>
               <tbody>
-                {recent.map((c) => (
-                  <tr key={c.call_id}>
-                    <th scope="row">
-                      <Link to={callPath(c)}>{whenWords(c.started_at)}</Link>
-                    </th>
-                    <td>{c.outcome_label ?? (c.converted ? result.single : result.missed)}</td>
-                    {plan.focus_facets.map((f) => {
-                      const v = c.facets[f];
-                      return (
-                        <td key={f}>
-                          <span aria-hidden="true">{v === true ? '✓' : v === false ? '✕' : '–'}</span>
-                          <span className="sr-only">{v === true ? 'done' : v === false ? 'missed' : 'not applicable'}</span>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {recent.map((c) => {
+                  const path = styleCallPath(c, plan.campaign_id);
+                  return (
+                    <tr key={c.call_id}>
+                      <th scope="row">
+                        {path ? <Link to={path}>{whenWords(c.started_at)}</Link> : whenWords(c.started_at)}
+                      </th>
+                      <td>{c.outcome_label ?? (c.converted ? result.single : result.missed)}</td>
+                      {plan.focus_facets.map((f) => {
+                        const v = c.facets[f];
+                        return (
+                          <td key={f}>
+                            <span aria-hidden="true">{v === true ? '✓' : v === false ? '✕' : '–'}</span>
+                            <span className="sr-only">{v === true ? 'done' : v === false ? 'missed' : 'not applicable'}</span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

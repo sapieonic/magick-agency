@@ -247,6 +247,26 @@ describe('S1: a clear verdict', () => {
     expect(screen.queryByText(/Needs a listen/)).toBeNull();
   });
 
+  it('opens a soft-phone evidence call by its manual call, never by its leg; a call with no page to open has no Open call', async () => {
+    const r = coachingResponse();
+    const [own, ...rest] = r.pointers[0]!.evidence;
+    r.pointers[0] = {
+      ...r.pointers[0]!,
+      evidence: [{ ...own!, call_id: 'leg-1', call_kind: 'manual', attempt_id: null, manual_call_id: 'manual-1' }, ...rest],
+      contrast: { ...r.pointers[0]!.contrast!, call_id: 'leg-9', call_kind: 'campaign', attempt_id: null, manual_call_id: null },
+    };
+    mocks.queryCoaching.mockResolvedValue(r);
+    await renderAnswer();
+    const first = screen.getAllByTestId('coaching-pointer')[0]!;
+    const opens = within(first).getAllByTestId('coaching-open-call').map((a) => a.getAttribute('href'));
+    expect(opens).toEqual([
+      '/agency/softphone/calls/manual-1?moment=7',
+      `/agency/campaigns/${CAMPAIGN}/attempts/att-2?moment=4`,
+      `/agency/campaigns/${CAMPAIGN}/attempts/att-3?moment=12`,
+    ]);
+    expect(within(within(first).getByTestId('coaching-contrast')).queryByTestId('coaching-open-call')).toBeNull();
+  });
+
   it('says the lines are not shown when the account withholds call analysis, keeping the calls and figures', async () => {
     const r = coachingResponse();
     r.excerpts_available = false;

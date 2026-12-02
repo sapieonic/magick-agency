@@ -167,8 +167,9 @@ export async function registerCoachingPlanRoutes(app: FastifyInstance, deps: Coa
     }
 
     // Evidence: the plan agent's own scored calls on the campaign, or a contrast call the page showed
-    // for one of their pointers; anything else is refused. The kind and the attempt are the store's,
-    // never the body's (the plan page links a dialler call by its attempt).
+    // for one of their pointers; anything else is refused. The kind, the attempt and the soft-phone call
+    // are the store's, never the body's (the plan page links a dialler call by its attempt, a soft-phone
+    // call by its manual call: neither page loads a call by its leg).
     const kinds = await deps.callKinds({ tenantId, accountId, campaignId: campaign.id, callIds: evidenceShape.map((e) => e.call_id) });
     const allowed = (callId: string): boolean => {
       const k = kinds.get(callId);
@@ -181,7 +182,7 @@ export async function registerCoachingPlanRoutes(app: FastifyInstance, deps: Coa
     }
     const evidence: AgencyCoachingPlanEvidence[] = evidenceShape.map((e) => {
       const k = kinds.get(e.call_id)!;
-      return { ...e, call_kind: k.call_kind, attempt_id: k.attempt_id };
+      return { ...e, call_kind: k.call_kind, attempt_id: k.attempt_id, manual_call_id: k.manual_call_id };
     });
 
     const created = await deps.plans.create({ tenantId, accountId }, {
