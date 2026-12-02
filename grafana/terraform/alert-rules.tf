@@ -597,6 +597,54 @@ locals {
       },
     ]
 
+    # ── Talking style coaching: the reading that rides on the analysis (docs/talking-style.md §10.7) ──
+    #
+    # Coaching, not dialling: warnings only. The counters exist once a tenant has the flag on and
+    # a call was read, so on a deployment without one these read no data (OK).
+    "talking_style" = [
+      {
+        uid  = "agy-style-failures-high"
+        name = "Talking style readings failing"
+        # failed over every reading written (scored, no_speakers, failed), over 30m, held 30m:
+        # a share, so no new-series guard (a first failure moves it only with readings beside it).
+        expr          = "sum by (service_name) (rate(agency_style_calls_total{status=\"failed\",${local.agency}}[30m])) / sum by (service_name) (rate(agency_style_calls_total{status=~\"scored|no_speakers|failed\",${local.agency}}[30m]))"
+        op            = "gt"
+        threshold     = 0.1
+        for           = "30m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "More than 10% of talking style readings are failing"
+        description   = "agency_style_calls_total{status=\"failed\"} has been over 10% of the readings written for 30m on {{ $labels.service_name }}: the model's style object could not be used (missing, not an object, or not stored), so those calls show no talking style. The analysis itself completed for every one of them: summaries are unaffected. Read the warnings 'Talking style reading could not be built' and 'could not be stored' (component=talking-style-writer). A new model or provider (POST_CALL_ANALYSIS_MODEL, POST_CALL_ANALYSIS_PROVIDER) that ignores the strict schema is the usual cause; a database error in the writer is the other. Runbook: docs/operations.md, 'Talking style coaching'."
+      },
+      {
+        uid  = "agy-style-moments-dropped"
+        name = "Talking style citing lines that are not there"
+        # dropped over dropped plus stored, 30m, held 30m: a share of cited lines (TS18).
+        expr          = "sum by (service_name) (rate(agency_style_moments_dropped_total{${local.agency}}[30m])) / (sum by (service_name) (rate(agency_style_moments_dropped_total{${local.agency}}[30m])) + sum by (service_name) (rate(agency_style_moments_stored_total{${local.agency}}[30m])))"
+        op            = "gt"
+        threshold     = 0.05
+        for           = "30m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "More than 5% of talking style citations are being dropped"
+        description   = "agency_style_moments_dropped_total has been over 5% of the cited lines for 30m on {{ $labels.service_name }}: the model cites turns that are not in the transcript (out_of_range), that are not the speaker the checklist names (wrong_speaker), gives a yes or no with no line (uncited), or counts that cannot be right (inconsistent). Each dropped item reads as not read for its call, so the figures thin out but stay honest. Read the reason label in Explore. The checklist (apps/server/src/analysis/style-rubric.ts) needs a look against the model in use: a change of wording is a new checklist version, never an edit. Runbook: docs/operations.md, 'Talking style coaching'."
+      },
+      {
+        uid  = "agy-style-cap-reached-3-days"
+        name = "A tenant at its talking style cap three days running"
+        # Calls capped in each of the last three days for one tenant: the first day carries the
+        # new-series guard (header); the other two are `and` filters.
+        expr          = "sum by (service_name, tenant_id) (((agency_style_cap_reached_total{${local.agency}} unless agency_style_cap_reached_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(agency_style_cap_reached_total{${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(agency_style_cap_reached_total{${local.agency}}[1d] offset 1d)) > 0) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(agency_style_cap_reached_total{${local.agency}}[1d] offset 2d)) > 0)"
+        op            = "gt"
+        threshold     = 0
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A tenant has hit its talking style daily cap three days running"
+        description   = "agency_style_cap_reached_total{tenant_id=\"{{ $labels.tenant_id }}\"} rose on each of the last three days on {{ $labels.service_name }}: the tenant keeps taking its whole spread allowance (agency_talking_style_daily_cap, default 200, over 8:00 AM to 9:00 PM in the campaign's zone) and later calls are stored capped. Nothing is broken; the Coaching page shows the capped days, and thin coverage makes comparisons 'Not clear yet'. Decide with the tenant: raise agency_talking_style_daily_cap (more calls read, more model tokens), or lower agency_talking_style_sample_percent to spread the reading more thinly. Runbook: docs/operations.md, 'Talking style coaching'."
+      },
+    ]
+
     "processes" = [
       {
         uid  = "agy-cluster-child-crash"

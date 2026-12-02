@@ -165,6 +165,9 @@ Every expression selects `${local.agency}` and nothing else.
 | `agy-pacing-history-dropped` | `agency_pacing_history_dropped_total`, any, with the new-series guard |
 | `agy-reports-pending-too-long` | `agency_reports_oldest_pending_seconds` above 900s for 10m: a report run queued, assembling or rendering for 25+ minutes, past one render re-send (`docs/reports.md`, RP13) |
 | `agy-reports-failing` | `agency_reports_runs_total{status="failed"}`, 4+ in 1h, with the new-series guard |
+| `agy-style-failures-high` | `agency_style_calls_total`: `failed` over the readings written (scored, no_speakers, failed) above 10% over 30m, for 30m: talking style readings the model's answer could not give (the analysis still completed) |
+| `agy-style-moments-dropped` | `agency_style_moments_dropped_total` over it plus `agency_style_moments_stored_total` above 5% over 30m, for 30m: the model cites lines that are not there (TS18); the checklist needs a look |
+| `agy-style-cap-reached-3-days` | `agency_style_cap_reached_total` by `tenant_id`, rising on each of the last three days (the first with the new-series guard): a tenant at its spread daily talking style cap three days running |
 | `agy-inbound-answer-fallback` | `agency_inbound_answer_seconds_count{result=~"fallback\|timed_out"}`, 2+ in 1h, with the new-series guard: callers told to try again |
 | `agy-inbound-answer-refused` | `agency_inbound_answer_seconds_count{result="refused"}`, 5+ in 15m, with the new-series guard |
 | `agy-inbound-calls-failed` | `agency_inbound_calls_total{outcome="failed"}`, 3+ in 1h, with the new-series guard |
@@ -234,6 +237,13 @@ and `service_name=~"$service_name"`. The rows:
   (`agency_compare_read_seconds`), and reads refused per minute by reason, busy or timed_out
   (`agency_compare_reads_refused_total`). No rule: they are the trigger in
   `docs/compare-agents.md` §7 for moving the read off the primary, not a service fault.
+- **Talking style coaching** (`docs/talking-style.md` §10.7): calls considered by status per
+  minute (`agency_style_calls_total`), the share of readings failed and of cited lines dropped,
+  tokens per call read (`agency_style_tokens_total`), calls capped by tenant per hour
+  (`agency_style_cap_reached_total`), the Coaching read's duration p95 by read and result
+  (`agency_coaching_read_seconds`), and reads refused and plans by event
+  (`agency_coaching_reads_refused_total`, `agency_coaching_plans_total`). Empty while no tenant has
+  `agency_talking_style_enabled`.
 - **Team performance**: a read's duration p95 by result (`agency_team_performance_read_seconds`),
   and reads refused per minute by reason, busy or timed_out
   (`agency_team_performance_reads_refused_total`). No rule: a steady timed_out is the evidence in

@@ -321,6 +321,47 @@
     ]
   },
   {
+    "name": "agency_coaching_plans_total",
+    "kind": "Counter",
+    "description": "Coaching plans by event: created, reviewed (kept going or focus changed), completed or cancelled",
+    "attributes": [
+      "event"
+    ]
+  },
+  {
+    "name": "agency_coaching_read_seconds",
+    "kind": "Histogram",
+    "description": "Seconds one Coaching read took against the database, by read (query, evidence, options, plan or settings) and result (ok, timed_out, aborted or failed); cached answers are not timed",
+    "unit": "s",
+    "advice": {
+      "explicitBucketBoundaries": [
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1,
+        1.5,
+        2,
+        3,
+        4,
+        6,
+        8
+      ]
+    },
+    "attributes": [
+      "read",
+      "result"
+    ]
+  },
+  {
+    "name": "agency_coaching_reads_refused_total",
+    "kind": "Counter",
+    "description": "Coaching reads refused by their guards, by reason: busy (the tenant, or the whole process, already runs its limit of Compare and Coaching reads together) or timed_out (the read passed its 3 s budget)",
+    "attributes": [
+      "reason"
+    ]
+  },
+  {
     "name": "agency_compare_read_seconds",
     "kind": "Histogram",
     "description": "Seconds one Compare agents read took against the database, by read (query or options) and result (ok, timed_out, aborted (the client went away) or failed); cached answers are not timed",
