@@ -61,7 +61,7 @@ const V1_PROMPT = `## Talking style checklist
 
 This is a call between one of our agents and a customer. In the transcript, ASSISTANT is our human agent who placed the call, and USER is the customer (a USER turn may occasionally be an unidentified speaker). Read what the ASSISTANT did. Answer only from the numbered turns of the transcript; never guess.
 
-For every yes or no item give \`answer\` (true or false) and \`turn_index\`, the number in square brackets of the ASSISTANT turn you read it from. For a "no", give the ASSISTANT turn where it should have happened. If you cannot point to a turn, or the item does not apply, give null for both. "The opening" is the first 30 seconds from the ASSISTANT's first turn (without timings, the ASSISTANT's first 3 turns); "early" is the first two minutes (without timings, the ASSISTANT's first 10 turns).
+For every yes or no item give \`answer\` (true or false) and \`turn_index\`, the number in square brackets of the ASSISTANT turn you read it from. For a "no", give the ASSISTANT turn where it should have happened (except item 9, hardship). If you cannot point to a turn, or the item does not apply, give null for both. "The opening" is the first 30 seconds from the ASSISTANT's first turn (without timings, the ASSISTANT's first 3 turns); "early" is the first two minutes (without timings, the ASSISTANT's first 10 turns).
 
 1. **greeted**: in the opening the ASSISTANT greets the USER.
 2. **gave_name**: in the opening the ASSISTANT says their own name.
@@ -71,7 +71,7 @@ For every yes or no item give \`answer\` (true or false) and \`turn_index\`, the
 6. **open_questions**, **closed_questions**: how many questions the ASSISTANT asked early that cannot be answered yes or no, and how many that can. Numbers, not turns.
 7. **open_question_early**: early, the ASSISTANT asks at least one question that cannot be answered yes or no. Cite the first such question.
 8. **acknowledged**: after the USER's longest turn, the ASSISTANT's next turn refers to what the USER said before moving on. Cite that next ASSISTANT turn.
-9. **hardship**: the USER mentions a hardship (job loss, illness, a death in the family, a delayed salary). For this item only, cite the USER turn where it is mentioned. False when none is mentioned.
+9. **hardship**: the USER mentions a hardship (job loss, illness, a death in the family, a delayed salary). For this item only, a "yes" cites the USER turn where it is mentioned. When none is mentioned, answer false with \`turn_index\` null: there is no turn to cite.
 10. **empathy_shown**: only when there is a hardship: the ASSISTANT acknowledges it in words before returning to the ask. Cite the ASSISTANT's reply. Null when there is no hardship.
 11. **objections**: \`raised\`, how many times the USER objected ("I already paid", "call later", "I cannot pay this month"); \`answered\`, how many of those the ASSISTANT's reply dealt with rather than repeating the ask; \`turn_index\`, the ASSISTANT reply to the first objection left unanswered, or to the first objection when all were answered. All null when there was no objection.
 12. **language_match**: after the USER's second turn, the ASSISTANT replies in the language the USER is using.

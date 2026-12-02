@@ -14,7 +14,10 @@
  *    range, or not the speaker the rubric names (the AGENT's turn for every item but `hardship`,
  *    which cites the CUSTOMER), is dropped and counted; a yes or no with no turn is dropped too
  *    (`uncited`). The item then counts as not read for the call (null), and so does every facet
- *    built on it.
+ *    built on it. The one exception is `hardship`'s no: "none mentioned" has no turn to cite, so it
+ *    is taken uncited (and null when earlier turns were omitted). Every other item's no is
+ *    something the agent did not do, cited at the ASSISTANT turn where it should have happened, the
+ *    `missed` moment the page shows (an objection count of 0 needs no turn either).
  *  - **Truncated early turns.** When the start is past 0 the opening and the early part were not
  *    shown to the model: the four opening booleans, `right_party`, the question counts and
  *    `open_question_early` are null, whatever it answered (§10.3).
@@ -154,6 +157,19 @@ export function readCallStyle(input: StyleReadingInput): StyleReadingResult {
     return { answer: item['answer'], turn };
   };
 
+  /**
+   * `hardship` is the one item whose "no" has nothing to cite: a yes cites the USER turn that
+   * mentions it, a no is the absence of any such turn (the checklist asks for `turn_index` null
+   * then). So a `false` is taken as it is and any turn given with it is ignored, neither checked nor
+   * dropped, except when earlier turns were omitted (`truncated`): a hardship may have been
+   * mentioned in a turn the model was not shown, so the no is not read (null), not dropped.
+   */
+  const hardshipOf = (): Cited => {
+    const item = raw['hardship'];
+    if (isRecord(item) && item['answer'] === false) return { answer: truncated ? null : false, turn: null };
+    return cited('hardship', 'customer');
+  };
+
   const count = (v: unknown): number | null =>
     typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 32_767 ? v : null;
 
@@ -165,7 +181,7 @@ export function readCallStyle(input: StyleReadingInput): StyleReadingResult {
   const rightParty = opening('right_party');
   const openEarly = opening('open_question_early');
   const acknowledged = cited('acknowledged');
-  const hardship = cited('hardship', 'customer');
+  const hardship = hardshipOf();
   // Empathy is read only when a hardship was (the column's CHECK, §4.2).
   const empathy: Cited = hardship.answer === true ? cited('empathy_shown') : { answer: null, turn: null };
   const language = cited('language_match');

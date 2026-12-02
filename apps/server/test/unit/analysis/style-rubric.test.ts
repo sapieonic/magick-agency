@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coaching';
 import type { ConversationEntry } from '@magick-agency/db/models/conversation-entry.model';
 import { buildAnalysisPrompt, buildJsonSchema, transcriptWindowStart } from '../../../src/analysis/prompt-builder.js';
+import { readCallStyle } from '../../../src/analysis/style-reading.js';
 import { STYLE_V1_CITED_ITEMS, styleRubric } from '../../../src/analysis/style-rubric.js';
 import { toAnalysisEntries } from '../../../src/core/dialer-analysis-runner.js';
 
@@ -90,6 +91,22 @@ describe('with the current checklist', () => {
   it('asks for a cited turn or null on every yes or no, and for no advice or score (TS7, TS17, TS18)', () => {
     expect(prompt.systemPrompt).toContain('If you cannot point to a turn, or the item does not apply, give null for both');
     expect(prompt.systemPrompt).toContain('Do not add advice, scores or comments');
+  });
+
+  it('asks for a "no hardship" with turn_index null, and the reading takes exactly that answer (the checklist and the validator agree)', () => {
+    const rubric = styleRubric(STYLE_RUBRIC_VERSION)!.prompt;
+    expect(rubric).toContain('When none is mentioned, answer false with `turn_index` null');
+    expect(rubric).toContain('give the ASSISTANT turn where it should have happened (except item 9, hardship)');
+    const entries = [
+      { role: 'agent' as const, content: 'Namaste, EMI ke baare mein.', start_seconds: 0, end_seconds: 3 },
+      { role: 'customer' as const, content: 'Haan boliye.', start_seconds: 3, end_seconds: 4 },
+    ];
+    const { reading, dropped } = readCallStyle({
+      rubricVersion: STYLE_RUBRIC_VERSION, entries, windowStart: 0, diarizationFailed: false, detectedLanguage: 'hi',
+      turnSentiments: [], maxMoments: 16, raw: { hardship: { answer: false, turn_index: null } },
+    });
+    expect(dropped).toEqual({});
+    expect(reading.checklist?.hardship).toBe(false);
   });
 
   it('has no conduct item (D9)', () => {

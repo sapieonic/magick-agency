@@ -99,6 +99,36 @@ describe('readCallStyle', () => {
     expect(reading.checklist?.empathy_shown).toBeNull();
   });
 
+  it('GUARD "no hardship" has nothing to cite: an uncited false is stored, never dropped; any turn given with it is ignored', () => {
+    // The checklist asks for turn_index null with a false hardship (item 9).
+    const uncited = readCallStyle(input({ raw: raw({ hardship: { answer: false, turn_index: null }, empathy_shown: none }) }));
+    expect(uncited.dropped).toEqual({});
+    expect(uncited.reading.checklist).toMatchObject({ hardship: false, empathy_shown: null });
+    // A model following the general "no" rule cites an ASSISTANT turn: still a no, still not a drop.
+    const agentTurn = readCallStyle(input({ raw: raw({ hardship: no(2), empathy_shown: none }) }));
+    expect(agentTurn.dropped).toEqual({});
+    expect(agentTurn.reading.checklist?.hardship).toBe(false);
+    // Out of range too: the no's turn is not a citation, so it is not checked.
+    expect(readCallStyle(input({ raw: raw({ hardship: no(99), empathy_shown: none }) })).dropped).toEqual({});
+    // No hardship moment is ever stored, and empathy is not read without a hardship.
+    expect(agentTurn.reading.moments.some((m) => m.facet === 'empathy_shown')).toBe(false);
+    // A yes still cites the customer's turn, checked as before.
+    expect(readCallStyle(input({ raw: raw({ hardship: { answer: true, turn_index: null } }) })).dropped).toEqual({ uncited: 1 });
+  });
+
+  it('"no hardship" on a truncated transcript is not read: the hardship may be in a turn the model was not shown', () => {
+    const { reading, dropped } = readCallStyle(input({
+      windowStart: 4,
+      raw: raw({ acknowledged: yes(0), commitment_asked: no(2), next_step_confirmed: yes(2), language_match: yes(0),
+        hardship: { answer: false, turn_index: null }, empathy_shown: none, objections: { raised: 0, answered: 0, turn_index: null } }),
+    }));
+    expect(dropped).toEqual({});
+    expect(reading.checklist?.hardship).toBeNull();
+    // A hardship the model was shown is still read.
+    expect(readCallStyle(input({ windowStart: 2, raw: raw({ hardship: yes(1), empathy_shown: no(2), acknowledged: yes(2), language_match: yes(0),
+      commitment_asked: no(4), next_step_confirmed: yes(4), objections: { raised: 0, answered: 0, turn_index: null } }) })).reading.checklist?.hardship).toBe(true);
+  });
+
   it('a USER turn the transcriber could not place may carry the customer\'s item, never the agent\'s', () => {
     const entries = ENTRIES.map((e, i) => (i === 3 || i === 4 ? { ...e, role: 'unknown' as const } : e));
     const { reading, dropped } = readCallStyle(input({ entries, raw: raw({ hardship: yes(3), acknowledged: yes(4), empathy_shown: no(6), objections: { raised: 0, answered: 0, turn_index: null } }) }));
