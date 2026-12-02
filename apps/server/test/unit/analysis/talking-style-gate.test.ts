@@ -29,8 +29,8 @@ function deps(over: Omit<Partial<StyleGateDeps>, 'flags'> & { flags?: StyleTenan
   return {
     flags: vi.fn(async () => { if (flags instanceof Error) throw flags; return flags; }),
     subject: vi.fn(async () => SUBJECT),
-    decide: vi.fn(async (_s, _t, status) => status),
-    takeOrCap: vi.fn(async () => 'queued' as const),
+    decide: vi.fn(async (_s, _t, status) => ({ status, inserted: true })),
+    takeOrCap: vi.fn(async () => ({ status: 'queued' as const, inserted: true })),
     minTalkSeconds: () => 30,
     // 12:00 noon in Kolkata: a little over a quarter of the calling day gone.
     now: () => new Date('2026-11-24T06:30:00Z'),
@@ -92,7 +92,7 @@ describe('decideTalkingStyle', () => {
 
   it('a capped call is counted with why: only a day whose whole cap was taken is `full` (the alert\'s); a cap of 0 is never counted', async () => {
     const counted = vi.spyOn(analysisMetrics.agencyStyleCapReachedTotal, 'inc');
-    const capped = { takeOrCap: vi.fn(async () => 'capped' as const) };
+    const capped = { takeOrCap: vi.fn(async () => ({ status: 'capped' as const, inserted: true })) };
     // Noon: the spread allowance (61 of 200).
     await decideTalkingStyle(facts, deps(capped));
     // 10:00 PM in Kolkata: the calling day is over, the allowance is the whole cap.
@@ -109,8 +109,28 @@ describe('decideTalkingStyle', () => {
     expect([styleCapReason(0, 200), styleCapReason(61, 200), styleCapReason(200, 200)]).toEqual(['before_day', 'spread', 'full']);
   });
 
+  it('GUARD a repeated finalisation counts nothing: the first decision\'s row is answered, no status, no cap reached', async () => {
+    const calls = vi.spyOn(analysisMetrics.agencyStyleCallsTotal, 'inc');
+    const capReached = vi.spyOn(analysisMetrics.agencyStyleCapReachedTotal, 'inc');
+    // 10:00 PM: a fresh decision would count a `full` cap reached, the alert's reason.
+    const late = () => new Date('2026-11-24T16:30:00Z');
+    const again = (status: 'capped' | 'queued') => vi.fn(async () => ({ status, inserted: false }));
+    expect(await decideTalkingStyle(facts, deps({ takeOrCap: again('capped'), now: late }))).toEqual({ status: 'capped', rubricVersion: null });
+    expect(await decideTalkingStyle(facts, deps({ takeOrCap: again('queued') }))).toEqual({ status: 'queued', rubricVersion: STYLE_RUBRIC_VERSION });
+    const decideAgain = vi.fn(async () => ({ status: 'too_short' as const, inserted: false }));
+    expect(await decideTalkingStyle({ ...facts, talkTimeSeconds: 10 }, deps({ decide: decideAgain }))).toEqual({ status: 'too_short', rubricVersion: null });
+    expect(calls).not.toHaveBeenCalled();
+    expect(capReached).not.toHaveBeenCalled();
+    // The first finalisation of the same call counts once.
+    await decideTalkingStyle(facts, deps({ takeOrCap: vi.fn(async () => ({ status: 'capped' as const, inserted: true })), now: late }));
+    expect(calls.mock.calls.map((c) => c[0])).toEqual([{ status: 'capped' }]);
+    expect(capReached.mock.calls.map((c) => c[0])).toEqual([{ tenant_id: 't1', reason: 'full' }]);
+    calls.mockRestore();
+    capReached.mockRestore();
+  });
+
   it('capped: no checklist', async () => {
-    const d = deps({ takeOrCap: vi.fn(async () => 'capped' as const) });
+    const d = deps({ takeOrCap: vi.fn(async () => ({ status: 'capped' as const, inserted: true })) });
     expect(await decideTalkingStyle(facts, d)).toEqual({ status: 'capped', rubricVersion: null });
   });
 

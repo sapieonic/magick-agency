@@ -135,8 +135,8 @@ beforeEach(() => {
     call_id: 'call-1', tenant_id: 't1', account_id: 'a1', campaign_id: 'camp-1', agent_user_id: 'u1', call_kind: 'campaign',
     attempt_id: 'att-1', attempt_number: 1, call_started_at: new Date(), timezone: 'Asia/Kolkata',
   });
-  mockStyleRepo.takeOrCap.mockResolvedValue('queued');
-  mockStyleRepo.decide.mockImplementation(async (_s: unknown, _t: unknown, status: string) => status);
+  mockStyleRepo.takeOrCap.mockResolvedValue({ status: 'queued', inserted: true });
+  mockStyleRepo.decide.mockImplementation(async (_s: unknown, _t: unknown, status: string) => ({ status, inserted: true }));
   mockStyleRepo.release.mockResolvedValue(true);
   mockProfileRepo.findById.mockResolvedValue(null);
   mockProfileRepo.findDefault.mockResolvedValue(null);
@@ -438,7 +438,7 @@ describe('bridge analysis hooks — the talking style gate (docs/talking-style.m
 
   it('flag on but capped, not sampled or too short: no checklist, the old snapshot', async () => {
     styleFlags.value = { enabled: true, sample: 100, cap: 200 };
-    mockStyleRepo.takeOrCap.mockResolvedValue('capped');
+    mockStyleRepo.takeOrCap.mockResolvedValue({ status: 'capped', inserted: true });
     await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
     expect(mockJobRepo.enqueueFromCall.mock.calls[0]![0]).toStrictEqual(BEFORE_STYLE);
     await hooks.onCallFinalized(facts({ talkTimeSeconds: 20 }));

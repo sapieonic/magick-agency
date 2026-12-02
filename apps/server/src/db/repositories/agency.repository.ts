@@ -445,6 +445,7 @@ export type {
   StyleCapTerms,
   StyleFeedbackCount,
   StyleFeedbackRecord,
+  StyleDecisionOutcome,
   StyleUncappedDecision,
 } from './agency/call-style.repository.js';
 export { AgencyCoachingPlanRepository, agencyCoachingPlanRepository } from './agency/coaching-plan.repository.js';

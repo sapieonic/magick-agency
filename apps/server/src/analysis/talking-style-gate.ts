@@ -20,13 +20,14 @@
  *     Over: `capped`.
  *
  * Every decision is written as a row (`agency_call_style`), so coverage tells "not read" from "not
- * yet", and counted (`agency_style_calls_total{status}`).
+ * yet", and counted (`agency_style_calls_total{status}`) once: a repeated finalisation of the same
+ * call finds the first decision's row and counts nothing, neither the status nor a cap reached.
  */
 import { createHash } from 'node:crypto';
 import { STYLE_CAP_TIMEZONE, STYLE_RUBRIC_VERSION, type StyleCallStatus } from '@magick-agency/contracts/api/agency/coaching';
 import { styleCapAllowance } from '@magick-agency/domain/talking-style/cap';
 import { agencyStyleCallsTotal, agencyStyleCapReachedTotal, type StyleCapReason } from '@magick-agency/observability/metrics/analysis';
-import type { CallStyleSubject, StyleCapTerms, StyleUncappedDecision } from '../db/repositories/agency.repository.js';
+import type { CallStyleSubject, StyleCapTerms, StyleDecisionOutcome, StyleUncappedDecision } from '../db/repositories/agency.repository.js';
 import { localDateOf, localInstant } from '../agency/reports/schedule.js';
 
 /** The tenant's talking style flags at enqueue. */
@@ -41,8 +42,9 @@ export interface StyleGateDeps {
   /** The tenant's three flags from one strict snapshot; REJECTS when the store cannot be read (read as off). */
   flags(tenantId: string): Promise<StyleTenantFlags>;
   subject(callId: string): Promise<CallStyleSubject | null>;
-  decide(subject: CallStyleSubject, talkSeconds: number, status: StyleUncappedDecision): Promise<StyleCallStatus>;
-  takeOrCap(subject: CallStyleSubject, talkSeconds: number, cap: StyleCapTerms): Promise<StyleCallStatus>;
+  /** The row's status, and whether this call wrote it (false: a repeated finalisation found the first decision). */
+  decide(subject: CallStyleSubject, talkSeconds: number, status: StyleUncappedDecision): Promise<StyleDecisionOutcome>;
+  takeOrCap(subject: CallStyleSubject, talkSeconds: number, cap: StyleCapTerms): Promise<StyleDecisionOutcome>;
   minTalkSeconds(): number;
   now(): Date;
   /** Logs a flag store that could not be read. */
@@ -108,20 +110,26 @@ export async function decideTalkingStyle(facts: StyleGateFacts, deps: StyleGateD
   if (subject === null || subject.tenant_id !== facts.tenantId) return NONE;
 
   const talk = facts.talkTimeSeconds;
-  let status: StyleCallStatus;
+  let outcome: StyleDecisionOutcome;
   if (talk < deps.minTalkSeconds()) {
-    status = await deps.decide(subject, talk, 'too_short');
+    outcome = await deps.decide(subject, talk, 'too_short');
   } else if (styleSampleBucket(subject.call_id) >= flags.samplePercent) {
-    status = await deps.decide(subject, talk, 'not_sampled');
+    outcome = await deps.decide(subject, talk, 'not_sampled');
   } else {
     // One clock per tenant (TS25): a tenant with campaigns in several zones has one day and one
     // allowance. A zone the cap cannot read would get no allowance (no cost without a clear yes).
     const terms = styleCapTerms(flags.dailyCap, deps.now(), STYLE_CAP_TIMEZONE) ?? { dayStart: deps.now(), allowance: 0 };
-    status = await deps.takeOrCap(subject, talk, terms);
+    outcome = await deps.takeOrCap(subject, talk, terms);
     // A cap of 0 reads nothing by choice: never counted. Otherwise why (`styleCapReason`): only a
-    // `full` day says the cap itself is too low, and only that is alerted on.
-    if (status === 'capped' && flags.dailyCap > 0) agencyStyleCapReachedTotal.inc({ tenant_id: facts.tenantId, reason: styleCapReason(terms.allowance, flags.dailyCap) });
+    // `full` day says the cap itself is too low, and only that is alerted on. A repeated
+    // finalisation (the row was already there) counts nothing: its reason would be read off THIS
+    // moment's allowance, not the one the call was capped against.
+    if (outcome.inserted && outcome.status === 'capped' && flags.dailyCap > 0) {
+      agencyStyleCapReachedTotal.inc({ tenant_id: facts.tenantId, reason: styleCapReason(terms.allowance, flags.dailyCap) });
+    }
   }
-  agencyStyleCallsTotal.inc({ status });
+  const { status } = outcome;
+  // Each call's decision is counted once, when it was written.
+  if (outcome.inserted) agencyStyleCallsTotal.inc({ status });
   return { status, rubricVersion: status === 'queued' ? STYLE_RUBRIC_VERSION : null };
 }

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
  *
  *  - the spread daily cap under concurrent enqueues: never more taken than the allowance, the
  *    count and the insert one critical section per tenant; calls taken yesterday do not count; a
- *    duplicate decision keeps the first; a place whose job was never enqueued is given back;
+ *    duplicate decision keeps the first, says it did not write it, and the gate counts nothing for
+ *    it; a place whose job was never enqueued is given back;
  *  - the reading moves only a `queued` row (a rerun, and an erased call, are no-ops);
  *  - feedback: one answer per call, facet and supervisor; the demotion count;
  *  - plans: one active plan per agent and campaign under concurrent creates; only an active plan changes;
@@ -25,6 +26,7 @@ import {
 } from '../../../src/db/repositories/agency.repository.js';
 import { decideTalkingStyle, styleCapTerms } from '../../../src/analysis/talking-style-gate.js';
 import { STYLE_CAP_TIMEZONE } from '@magick-agency/contracts/api/agency/coaching';
+import * as analysisMetrics from '@magick-agency/observability/metrics/analysis';
 
 const tenant = randomUUID();
 const account = randomUUID();
@@ -65,8 +67,9 @@ describe('the spread daily cap (TS25, D8)', () => {
   it('concurrent enqueues never take more than the allowance: the count and the insert are one critical section', async () => {
     const terms = { dayStart: new Date(Date.now() - 3600_000), allowance: 10 };
     const decisions = await Promise.all(Array.from({ length: 40 }, () => styles.takeOrCap(subject(), 120, terms)));
-    expect(decisions.filter((d) => d === 'queued')).toHaveLength(10);
-    expect(decisions.filter((d) => d === 'capped')).toHaveLength(30);
+    expect(decisions.filter((d) => d.status === 'queued')).toHaveLength(10);
+    expect(decisions.filter((d) => d.status === 'capped')).toHaveLength(30);
+    expect(decisions.every((d) => d.inserted)).toBe(true);
     expect(await taken()).toBe(10);
   });
 
@@ -76,7 +79,7 @@ describe('the spread daily cap (TS25, D8)', () => {
     const terms = styleCapTerms(200, nine, 'Asia/Kolkata')!;
     expect(terms.allowance).toBe(15);
     const decisions: string[] = [];
-    for (let i = 0; i < 20; i++) decisions.push(await styles.takeOrCap(subject(), 120, { ...terms, dayStart: new Date(Date.now() - 3600_000) }));
+    for (let i = 0; i < 20; i++) decisions.push((await styles.takeOrCap(subject(), 120, { ...terms, dayStart: new Date(Date.now() - 3600_000) })).status);
     expect(decisions.filter((d) => d === 'queued')).toHaveLength(15);
     expect(decisions.slice(15)).toEqual(['capped', 'capped', 'capped', 'capped', 'capped']);
   });
@@ -88,7 +91,7 @@ describe('the spread daily cap (TS25, D8)', () => {
     await styles.decide(subject(), 120, 'not_sampled');
     await styles.decide(subject(), 10, 'too_short');
     await styles.takeOrCap(subject(), 120, { dayStart: new Date(Date.now() - 3600_000), allowance: 0 });
-    expect(await styles.takeOrCap(subject(), 120, { dayStart: new Date(Date.now() - 3600_000), allowance: 1 })).toBe('queued');
+    expect((await styles.takeOrCap(subject(), 120, { dayStart: new Date(Date.now() - 3600_000), allowance: 1 })).status).toBe('queued');
   });
 
   it('one clock per tenant: campaigns in two zones share one day and one allowance (TS25)', async () => {
@@ -125,15 +128,48 @@ describe('the spread daily cap (TS25, D8)', () => {
     }
   });
 
-  it('a duplicate decision keeps the first; a place given back no longer counts', async () => {
+  it('a duplicate decision keeps the first and says it did not write it; a place given back no longer counts', async () => {
     const s = subject();
     const terms = { dayStart: new Date(Date.now() - 3600_000), allowance: 1 };
-    expect(await styles.takeOrCap(s, 120, terms)).toBe('queued');
-    expect(await styles.takeOrCap(s, 120, terms)).toBe('queued');
-    expect(await styles.decide(s, 120, 'not_sampled')).toBe('queued');
-    expect(await styles.takeOrCap(subject(), 120, terms)).toBe('capped');
+    expect(await styles.takeOrCap(s, 120, terms)).toEqual({ status: 'queued', inserted: true });
+    expect(await styles.takeOrCap(s, 120, terms)).toEqual({ status: 'queued', inserted: false });
+    expect(await styles.decide(s, 120, 'not_sampled')).toEqual({ status: 'queued', inserted: false });
+    const capped = subject();
+    expect(await styles.takeOrCap(capped, 120, terms)).toEqual({ status: 'capped', inserted: true });
+    expect(await styles.takeOrCap(capped, 120, terms)).toEqual({ status: 'capped', inserted: false });
+    const short = subject();
+    expect(await styles.decide(short, 10, 'too_short')).toEqual({ status: 'too_short', inserted: true });
+    expect(await styles.decide(short, 10, 'too_short')).toEqual({ status: 'too_short', inserted: false });
     expect(await styles.release(s.call_id)).toBe(true);
-    expect(await styles.takeOrCap(subject(), 120, terms)).toBe('queued');
+    expect((await styles.takeOrCap(subject(), 120, terms)).status).toBe('queued');
+  });
+
+  it('GUARD a second finalisation through the real gate counts nothing: no status, no cap reached (§10.9 n)', async () => {
+    const calls = vi.spyOn(analysisMetrics.agencyStyleCallsTotal, 'inc');
+    const capReached = vi.spyOn(analysisMetrics.agencyStyleCapReachedTotal, 'inc');
+    const late = new Date('2026-11-24T16:30:00Z'); // 10:00 PM on the cap's clock: the whole day's cap
+    const gate = (s: ReturnType<typeof subject>) => decideTalkingStyle({ callId: s.call_id, tenantId: tenant, talkTimeSeconds: 120 }, {
+      flags: async () => ({ enabled: true, samplePercent: 100, dailyCap: 1 }),
+      subject: async () => s,
+      decide: (sub, talk, status) => styles.decide(sub, talk, status),
+      takeOrCap: (sub, talk, cap) => styles.takeOrCap(sub, talk, { ...cap, dayStart: new Date(Date.now() - 3600_000) }),
+      minTalkSeconds: () => 30,
+      now: () => late,
+      flagsUnreadable: () => undefined,
+    });
+    const first = subject();
+    const second = subject();
+    expect((await gate(first)).status).toBe('queued');
+    expect((await gate(second)).status).toBe('capped');
+    expect(calls.mock.calls.map((c) => c[0])).toEqual([{ status: 'queued' }, { status: 'capped' }]);
+    expect(capReached).toHaveBeenCalledTimes(1);
+    // Both calls finalised again: the same answers, nothing counted.
+    expect((await gate(first)).status).toBe('queued');
+    expect((await gate(second)).status).toBe('capped');
+    expect(calls).toHaveBeenCalledTimes(2);
+    expect(capReached).toHaveBeenCalledTimes(1);
+    calls.mockRestore();
+    capReached.mockRestore();
   });
 });
 

@@ -15,7 +15,8 @@
  *    calls taken since local midnight and the insert are one critical section per tenant. The
  *    count reads `idx_agency_call_style_taken` (tenant, created_at) where the status is a taken one
  *    (`STYLE_CAP_TAKEN_STATUSES`). Every insert is `ON CONFLICT (call_id) DO NOTHING`: a duplicate
- *    finalisation keeps the first decision, and answers it.
+ *    finalisation keeps the first decision, and answers it with `inserted` false, so the gate counts
+ *    each call's decision once.
  *  - **The reading** ({@link AgencyCallStyleRepository.recordReading}): on the analysis's completion
  *    transaction's client, only a `queued` row moves (to `scored`, `no_speakers` or `failed`), so a
  *    rerun is a no-op and an erased call (its row deleted, 0093) is never written again. It carries
@@ -65,6 +66,16 @@ export interface CallStyleSubject {
 
 /** A decision taken at enqueue without the cap. */
 export type StyleUncappedDecision = 'too_short' | 'not_sampled';
+
+/**
+ * A decision at enqueue as stored: the row's status, and whether THIS call wrote it. A repeated
+ * finalisation of the same call finds the first decision's row (`inserted` false) and must count
+ * nothing again (the gate's metrics).
+ */
+export interface StyleDecisionOutcome {
+  status: StyleCallStatus;
+  inserted: boolean;
+}
 
 /** The cap's terms at the moment of the enqueue (`styleCapAllowance`). */
 export interface StyleCapTerms {
@@ -217,8 +228,8 @@ export class AgencyCallStyleRepository {
     };
   }
 
-  /** `too_short` or `not_sampled` (TS13, TS25): the row's status, the first decision's on a duplicate. */
-  async decide(subject: CallStyleSubject, talkSeconds: number, status: StyleUncappedDecision): Promise<StyleCallStatus> {
+  /** `too_short` or `not_sampled` (TS13, TS25): the row's status, the first decision's on a duplicate (`inserted` false). */
+  async decide(subject: CallStyleSubject, talkSeconds: number, status: StyleUncappedDecision): Promise<StyleDecisionOutcome> {
     return this.insertDecision(getPool(), subject, talkSeconds, status);
   }
 
@@ -226,13 +237,13 @@ export class AgencyCallStyleRepository {
    * A call in the sample, taken (`queued`) or `capped` against the spread daily cap (module note).
    * The count and the insert run under the tenant's advisory lock in one transaction, so concurrent
    * enqueues cannot overshoot the allowance. Answers the row's status (the first decision's on a
-   * duplicate).
+   * duplicate, `inserted` false).
    */
-  async takeOrCap(subject: CallStyleSubject, talkSeconds: number, cap: StyleCapTerms): Promise<StyleCallStatus> {
+  async takeOrCap(subject: CallStyleSubject, talkSeconds: number, cap: StyleCapTerms): Promise<StyleDecisionOutcome> {
     return withTransaction(async (client) => {
       await client.query(CAP_LOCK_SQL, [subject.tenant_id]);
       const existing = await this.statusOf(client, subject.call_id);
-      if (existing !== null) return existing;
+      if (existing !== null) return { status: existing, inserted: false };
       const { rows } = await client.query<{ n: number }>(STYLE_TAKEN_SINCE_SQL, [subject.tenant_id, cap.dayStart]);
       const taken = rows[0]?.n ?? 0;
       return this.insertDecision(client, subject, talkSeconds, taken < cap.allowance ? 'queued' : 'capped');
@@ -450,12 +461,15 @@ export class AgencyCallStyleRepository {
     s: CallStyleSubject,
     talkSeconds: number,
     status: 'queued' | 'capped' | StyleUncappedDecision,
-  ): Promise<StyleCallStatus> {
+  ): Promise<StyleDecisionOutcome> {
     const { rows } = await db.query<{ status: StyleCallStatus }>(INSERT_DECISION_SQL, [
       s.call_id, s.tenant_id, s.account_id, s.campaign_id, s.agent_user_id, s.call_kind, s.attempt_id, s.attempt_number,
       s.call_started_at, Math.max(0, Math.round(talkSeconds)), status, STYLE_RUBRIC_VERSION, STYLE_MEASURE_VERSION,
     ]);
-    return rows[0]?.status ?? (await this.statusOf(db, s.call_id)) ?? status;
+    // `ON CONFLICT DO NOTHING ... RETURNING` returns a row only when this statement inserted it.
+    const mine = rows[0]?.status;
+    if (mine !== undefined) return { status: mine, inserted: true };
+    return { status: (await this.statusOf(db, s.call_id)) ?? status, inserted: false };
   }
 }
 
