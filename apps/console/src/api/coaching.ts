@@ -96,7 +96,7 @@ export function listCoachingPlans(
   signal?: AbortSignal,
 ): Promise<AgencyCoachingPlanList> {
   return apiFetch<AgencyCoachingPlanList>(
-    `${PLANS}${toQuery({ campaign_id: query.campaign_id, agent_user_id: query.agent_user_id, status: query.status })}`,
+    `${PLANS}${toQuery({ campaign_id: query.campaign_id, agent_user_id: query.agent_user_id, status: query.status, timezone: query.timezone })}`,
     withSignal(signal),
     tenantId,
     accountId,

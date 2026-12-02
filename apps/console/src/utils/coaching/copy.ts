@@ -484,6 +484,11 @@ export function whySteps(response: AgencyCoachingResponse, names: readonly [stri
   const mixHeld = held(verdict.checks.mix);
   const range = gapRangeWords(verdict.interval);
   const adjustedRange = gapRangeWords(verdict.adjusted_interval);
+  // Soft-phone calls are named as a band only when either agent took one.
+  const softPhone = agents.some((a) => (a.alike.soft_phone_share ?? 0) > 0);
+  const mixBands = softPhone
+    ? 'first dials, second and third attempts, later attempts and soft-phone calls'
+    : 'first dials, second and third attempts and later attempts';
   return [
     {
       title: 'Enough conversations',
@@ -507,8 +512,8 @@ export function whySteps(response: AgencyCoachingResponse, names: readonly [stri
       title: 'The gap is not their call mix',
       text:
         verdict.adjusted_gap === null
-          ? 'Their calls are weighted to the same mix of first dials, second and third attempts, later attempts and soft-phone calls. Not checked here.'
-          : `Weighted to the same mix of first dials, second and third attempts, later attempts and soft-phone calls, the gap is ${pointsWords(verdict.adjusted_gap)}${adjustedRange ? `, ${adjustedRange}` : ''}.`,
+          ? `Their calls are weighted to the same mix of ${mixBands}. Not checked here.`
+          : `Weighted to the same mix of ${mixBands}, the gap is ${pointsWords(verdict.adjusted_gap)}${adjustedRange ? `, ${adjustedRange}` : ''}.`,
       held: mixHeld,
     },
   ];
@@ -669,7 +674,7 @@ export const CONTRAST_HEADING = 'A call that shows it';
 export const NO_EVIDENCE = 'No call of this window shows it with its lines still kept.';
 export const EXCERPT_GONE = 'The transcript is no longer kept, so the lines cannot be shown.';
 /** The account's `analyze_calls` is off: the call page withholds transcripts, so the lines are withheld here too. */
-export const EXCERPTS_WITHHELD = 'Lines from calls are not shown for this account, because viewing call analysis is turned off in its settings. The figures are still shown.';
+export const EXCERPTS_WITHHELD = 'Lines from calls are not shown for this account: viewing call analysis is turned off in its settings. The figures are still shown.';
 export const ALSO_HEADING = 'Also worth a look';
 export const OPEN_CALL = 'Open call';
 export const WHAT_GOOD_LOOKS_LIKE = 'What good looks like';

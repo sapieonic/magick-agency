@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ClipboardList, Users } from 'lucide-react';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
@@ -8,6 +9,7 @@ import { useFeatureFlagEnabled } from '../../hooks/useFeatureFlagEnabled';
 import { useCompareRead } from '../../hooks/useCompareRead';
 import { hasPermission } from '../../utils/permissions';
 import { coachingErrors, listCoachingPlans } from '../../api/coaching';
+import { browserZone } from '../../utils/reports/reportWindow';
 import { CapabilityUnavailable } from '../../components/common/CapabilityUnavailable';
 import { CompareReadError } from '../../components/agency/compare/CompareReadError';
 import { TALKING_STYLE_FLAG, coachingPlanPath } from '../../utils/coaching/coachingFlag';
@@ -33,7 +35,9 @@ export default function CoachingPlansPage() {
 }
 
 export function CoachingPlansView({ tenantId, accountId, now }: { tenantId: string; accountId: string; now?: Date }) {
-  const read = useCompareRead(`${tenantId}/${accountId}`, (signal) => listCoachingPlans({}, tenantId, accountId, signal));
+  // The reader's zone: a plan is due for review on its date where the reader is.
+  const [zone] = useState(browserZone);
+  const read = useCompareRead(`${tenantId}/${accountId}/${zone}`, (signal) => listCoachingPlans({ timezone: zone }, tenantId, accountId, signal));
   const plans = read.data?.plans ?? null;
   const at = now ?? new Date();
   return (

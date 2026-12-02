@@ -464,8 +464,9 @@ export const AGENCY_FLAGS = Object.freeze({
     policy: Object.freeze({
       warning:
         'Talking style coaching reads this tenant\'s call transcripts to describe how each agent '
-        + 'talks, and shows agents lines from their own calls. Turn it on only for a tenant that has call '
-        + 'analysis on, records its calls, and has told its agents that calls are reviewed for coaching.',
+        + 'talks, and shows supervisors lines from their agents\' calls (agents see nothing of it in this '
+        + 'release). Turn it on only for a tenant that has call analysis on, records its calls, and has told '
+        + 'its agents that calls are reviewed for coaching.',
       bulk_allowed: false,
       reason_required_to_enable: true,
     }),

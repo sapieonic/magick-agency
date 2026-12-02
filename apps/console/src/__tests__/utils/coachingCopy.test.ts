@@ -191,6 +191,14 @@ describe('the headline (§5, §8.3 Region D)', () => {
     expect(smallCohortWords(4)).toBe('This campaign has too few agents to compare against (4; needs 6).');
   });
 
+  it('names soft-phone calls among the mix’s bands only when either agent took one', () => {
+    const mixText = (r: ReturnType<typeof coachingResponse>) => whySteps(r, NAMES)[3]!.text;
+    expect(mixText(coachingResponse())).toBe('Weighted to the same mix of first dials, second and third attempts and later attempts, the gap is 8.1 points, likely 4.3 to 11.9.');
+    const sp = coachingResponse();
+    sp.agents[1].alike.soft_phone_share = 0.04;
+    expect(mixText(sp)).toContain('first dials, second and third attempts, later attempts and soft-phone calls');
+  });
+
   it('marks Why this?’s four steps as the server’s rule ran them (`verdict.checks`)', () => {
     expect(whySteps(coachingResponse(), NAMES).map((s) => s.held)).toEqual([true, true, true, true]);
     // §5.3’s 3.9-point example: under the 5 points needed, so the size step fails too.

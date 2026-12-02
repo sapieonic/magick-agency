@@ -78,6 +78,8 @@ describe('the Plans list', () => {
     expect(rows[0]!.textContent).toContain('28 Nov');
     expect(rows[0]!.textContent).toContain('12 Dec');
     expect(within(rows[0]!).getByRole('link', { name: 'Rohit Kulkarni' }).getAttribute('href')).toBe('/agency/coaching/plans/p-1');
+    // "Review due" is judged in the reader's zone, so the list sends it.
+    expect(mocks.listCoachingPlans.mock.calls[0]![0]).toEqual({ timezone: expect.stringMatching(/\w/) });
   });
 
   it('says there are none yet', async () => {

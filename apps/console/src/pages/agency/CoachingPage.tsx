@@ -132,7 +132,7 @@ export function CoachingView({ tenantId, accountId, company, now, settleMs = COM
 
   // ── The campaign's active plans, for "Plans (n)" ──
   const plansKey = state.campaignId ? `${tenantId}/${accountId}/${state.campaignId}` : null;
-  const plans = useCompareRead(plansKey, (signal) => listCoachingPlans({ campaign_id: state.campaignId!, status: 'active' }, tenantId, accountId, signal));
+  const plans = useCompareRead(plansKey, (signal) => listCoachingPlans({ campaign_id: state.campaignId!, status: 'active', timezone: zone }, tenantId, accountId, signal));
   const planCount = plans.dataKey === plansKey && plans.data ? plans.data.plans.length : null;
 
   // ── Agents: the URL's picks that are in this window's cohort ──

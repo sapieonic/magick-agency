@@ -254,7 +254,7 @@ describe('S1: a clear verdict', () => {
     mocks.queryCoaching.mockResolvedValue(r);
     await renderAnswer();
     expect(screen.getByTestId('coaching-excerpts-withheld').textContent).toBe(
-      'Lines from calls are not shown for this account, because viewing call analysis is turned off in its settings. The figures are still shown.',
+      'Lines from calls are not shown for this account: viewing call analysis is turned off in its settings. The figures are still shown.',
     );
     const first = screen.getAllByTestId('coaching-pointer')[0]!;
     expect(within(first).getAllByTestId('coaching-evidence')).toHaveLength(3);

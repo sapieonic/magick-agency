@@ -122,7 +122,7 @@ function agent(i: 0 | 1, over: Partial<AgencyCoachingAgent> = {}): AgencyCoachin
     conversion: { value: k / n, numerator: k, denominator: n, reportable: true, interval: [interval[0], interval[1]], withheld: null },
     vs_team: i === 0 ? 'no_clear_gap' : 'below',
     coverage: { conversations: n, scored, older_version: 0, too_short: 20, capped: 60, not_sampled: 0, unreadable: 10, queued: 2 },
-    alike: { first_dial_share: firsts, before_2pm_share: before2, avg_call_seconds: avg },
+    alike: { first_dial_share: firsts, before_2pm_share: before2, avg_call_seconds: avg, soft_phone_share: 0 },
     facets: facetsOf(i),
     strengths: i === 0 ? ['objections_answered', 'open_question_early'] : ['language_match', 'right_party'],
     ...over,

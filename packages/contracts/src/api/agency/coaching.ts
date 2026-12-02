@@ -517,6 +517,8 @@ export interface AgencyCoachingAlike {
   before_2pm_share: number | null;
   /** Talk seconds per conversation. */
   avg_call_seconds: number | null;
+  /** Soft-phone calls among the agent's conversations (the mix's fourth band); 0 with none. */
+  soft_phone_share: number | null;
 }
 
 /** An agent's standing on the result against the rest of the campaign, by Compare's own rules (§5.2): `below` is `clear_gap`, `above` is `stands_out`. */
@@ -1098,11 +1100,13 @@ export type AgencyUpdateCoachingPlanRequest =
   }
   | { action: 'cancel'; review_note?: string | null };
 
-/** `GET /proxy/agency/coaching/plans?campaign_id=&agent_user_id=&status=`. */
+/** `GET /proxy/agency/coaching/plans?campaign_id=&agent_user_id=&status=&timezone=`. */
 export interface AgencyCoachingPlanListQuery {
   campaign_id?: string;
   agent_user_id?: string;
   status?: StylePlanStatus;
+  /** The reader's zone: `review_due` is "today or earlier" in it (UTC without one). */
+  timezone?: string;
 }
 
 /** One row of the Plans list (§8.8). */

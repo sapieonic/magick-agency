@@ -277,6 +277,7 @@ export function planCoaching(
       first_dial_share: ratio(first, total),
       before_2pm_share: ratio(rows.reduce((s, r) => s + r.before_2pm, 0), total),
       avg_call_seconds: ratio(rows.reduce((s, r) => s + r.talk_seconds, 0), total),
+      soft_phone_share: ratio(rows.filter((r) => r.band === 'soft_phone').reduce((s, r) => s + r.conversations, 0), total),
     };
   };
   const coverageRows = new Map(snap.coverage.map((c) => [c.agent_user_id, c]));

@@ -125,11 +125,12 @@ describe('agency_talking_style_enabled: per tenant only', () => {
     expect((def as { envVar?: string }).envVar).toBeUndefined();
   });
 
-  it('is never bulk, needs a reason to turn on, and warns about transcripts and telling agents', () => {
+  it('is never bulk, needs a reason to turn on, and warns about transcripts and telling agents (D1: agents see nothing yet)', () => {
     expect(def.policy).toEqual({
       warning: 'Talking style coaching reads this tenant\'s call transcripts to describe how each agent talks, '
-        + 'and shows agents lines from their own calls. Turn it on only for a tenant that has call analysis on, '
-        + 'records its calls, and has told its agents that calls are reviewed for coaching.',
+        + 'and shows supervisors lines from their agents\' calls (agents see nothing of it in this release). '
+        + 'Turn it on only for a tenant that has call analysis on, records its calls, and has told its agents '
+        + 'that calls are reviewed for coaching.',
       bulk_allowed: false,
       reason_required_to_enable: true,
     });

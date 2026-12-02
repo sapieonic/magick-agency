@@ -375,6 +375,9 @@ describe('every figure equals the seed (promises: dialler and soft phone, never 
       expect(v.value).toBeCloseTo(truth[i]!.promises / truth[i]!.conversations, 12);
     }
     expect(res.agents[0].conversion).toMatchObject({ numerator: 16, denominator: 61 });
+    // "How alike": agent 0's one soft-phone call of 61 conversations; agent 1 took none.
+    expect(res.agents[0].alike.soft_phone_share).toBeCloseTo(1 / 61, 12);
+    expect(res.agents[1].alike.soft_phone_share).toBe(0);
   });
 
   it('coverage by status, the queued call whose analysis failed counted unreadable, and the capped days', async () => {
