@@ -632,16 +632,17 @@ locals {
       {
         uid  = "agy-style-cap-reached-3-days"
         name = "A tenant at its talking style cap three days running"
-        # Calls capped in each of the last three days for one tenant: the first day carries the
-        # new-series guard (header); the other two are `and` filters.
-        expr          = "sum by (service_name, tenant_id) (((agency_style_cap_reached_total{${local.agency}} unless agency_style_cap_reached_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(agency_style_cap_reached_total{${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(agency_style_cap_reached_total{${local.agency}}[1d] offset 1d)) > 0) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(agency_style_cap_reached_total{${local.agency}}[1d] offset 2d)) > 0)"
+        # Calls capped with the whole day's cap taken (reason="full"; a spread or not-yet-open
+        # allowance is the cap working, not too low) in each of the last three days for one tenant:
+        # the first day carries the new-series guard (header); the other two are `and` filters.
+        expr          = "sum by (service_name, tenant_id) (((agency_style_cap_reached_total{reason=\"full\",${local.agency}} unless agency_style_cap_reached_total{reason=\"full\",${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(agency_style_cap_reached_total{reason=\"full\",${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(agency_style_cap_reached_total{reason=\"full\",${local.agency}}[1d] offset 1d)) > 0) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(agency_style_cap_reached_total{reason=\"full\",${local.agency}}[1d] offset 2d)) > 0)"
         op            = "gt"
         threshold     = 0
         for           = "0s"
         severity      = "warning"
         no_data_state = "OK"
         summary       = "A tenant has hit its talking style daily cap three days running"
-        description   = "agency_style_cap_reached_total{tenant_id=\"{{ $labels.tenant_id }}\"} rose on each of the last three days on {{ $labels.service_name }}: the tenant keeps taking its whole spread allowance (agency_talking_style_daily_cap, default 200, over 8:00 AM to 9:00 PM in the campaign's zone) and later calls are stored capped. Nothing is broken; the Coaching page shows the capped days, and thin coverage makes comparisons 'Not clear yet'. Decide with the tenant: raise agency_talking_style_daily_cap (more calls read, more model tokens), or lower agency_talking_style_sample_percent to spread the reading more thinly. Runbook: docs/operations.md, 'Talking style coaching'."
+        description   = "agency_style_cap_reached_total{reason=\"full\",tenant_id=\"{{ $labels.tenant_id }}\"} rose on each of the last three days on {{ $labels.service_name }}: the tenant took its whole day's cap (agency_talking_style_daily_cap, default 200, spread over 8:00 AM to 9:00 PM India time, the one cap clock per tenant) and later calls are stored capped. Calls capped only by the spread through the day (reason spread or before_day) are the cap working and do not count here. Nothing is broken; the Coaching page shows the capped days, and thin coverage makes comparisons 'Not clear yet'. Decide with the tenant: raise agency_talking_style_daily_cap (more calls read, more model tokens), or lower agency_talking_style_sample_percent to spread the reading more thinly. Runbook: docs/operations.md, 'Talking style coaching'."
       },
     ]
 

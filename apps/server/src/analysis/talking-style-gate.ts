@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto';
 import { STYLE_CAP_TIMEZONE, STYLE_RUBRIC_VERSION, type StyleCallStatus } from '@magick-agency/contracts/api/agency/coaching';
 import { styleCapAllowance } from '@magick-agency/domain/talking-style/cap';
-import { agencyStyleCallsTotal, agencyStyleCapReachedTotal } from '@magick-agency/observability/metrics/analysis';
+import { agencyStyleCallsTotal, agencyStyleCapReachedTotal, type StyleCapReason } from '@magick-agency/observability/metrics/analysis';
 import type { CallStyleSubject, StyleCapTerms, StyleUncappedDecision } from '../db/repositories/agency.repository.js';
 import { localDateOf, localInstant } from '../agency/reports/schedule.js';
 
@@ -81,6 +81,16 @@ export function styleCapTerms(dailyCap: number, now: Date, timezone: string): St
   }
 }
 
+/**
+ * Why a call past its allowance was capped: `full` when the allowance is the whole day's cap (the
+ * calling day is over on the cap's clock, so the tenant took all of it), `before_day` when none of
+ * the day's allowance has opened yet, else `spread`.
+ */
+export function styleCapReason(allowance: number, dailyCap: number): StyleCapReason {
+  if (allowance >= dailyCap) return 'full';
+  return allowance <= 0 ? 'before_day' : 'spread';
+}
+
 const NONE: StyleGateDecision = Object.freeze({ status: null, rubricVersion: null });
 
 /** The gate (module note). Never throws for a flag store that cannot be read; a write that fails propagates. */
@@ -108,7 +118,9 @@ export async function decideTalkingStyle(facts: StyleGateFacts, deps: StyleGateD
     // allowance. A zone the cap cannot read would get no allowance (no cost without a clear yes).
     const terms = styleCapTerms(flags.dailyCap, deps.now(), STYLE_CAP_TIMEZONE) ?? { dayStart: deps.now(), allowance: 0 };
     status = await deps.takeOrCap(subject, talk, terms);
-    if (status === 'capped') agencyStyleCapReachedTotal.inc({ tenant_id: facts.tenantId });
+    // A cap of 0 reads nothing by choice: never counted. Otherwise why (`styleCapReason`): only a
+    // `full` day says the cap itself is too low, and only that is alerted on.
+    if (status === 'capped' && flags.dailyCap > 0) agencyStyleCapReachedTotal.inc({ tenant_id: facts.tenantId, reason: styleCapReason(terms.allowance, flags.dailyCap) });
   }
   agencyStyleCallsTotal.inc({ status });
   return { status, rubricVersion: status === 'queued' ? STYLE_RUBRIC_VERSION : null };

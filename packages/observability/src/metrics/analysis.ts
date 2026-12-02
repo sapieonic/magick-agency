@@ -128,6 +128,15 @@ export const agencyStyleMomentsStoredTotal = counter(meter, 'agency_style_moment
   description: 'Talking style cited lines stored with a reading (the dropped share is dropped over dropped plus stored)',
 });
 
-export const agencyStyleCapReachedTotal = counter<'tenant_id'>(meter, 'agency_style_cap_reached_total', {
-  description: 'Calls stored capped because the tenant had taken its spread daily talking style allowance, by tenant',
+/**
+ * Why a call was capped: `full` the tenant had taken its whole day's cap (the allowance is the cap,
+ * from 9:00 PM on the cap's clock); `spread` it had taken what the spread allowed so far today;
+ * `before_day` the day's allowance had not opened yet (before 8:00 AM, or its first place). Only
+ * `full` means the cap itself is too low: the three-day alert reads it alone.
+ */
+export type StyleCapReason = 'full' | 'spread' | 'before_day';
+export const STYLE_CAP_REASONS = ['full', 'spread', 'before_day'] as const satisfies readonly StyleCapReason[];
+
+export const agencyStyleCapReachedTotal = counter<'tenant_id' | 'reason'>(meter, 'agency_style_cap_reached_total', {
+  description: 'Calls stored capped by the tenant\'s spread daily talking style allowance, by tenant and reason: full (the whole day\'s cap taken), spread (what the spread allowed so far) or before_day (the day\'s allowance not open yet). A tenant with a cap of 0 is not counted',
 });

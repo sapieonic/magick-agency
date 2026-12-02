@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { STYLE_CAP_TIMEZONE, STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coaching';
 import type { CallStyleSubject } from '../../../src/db/repositories/agency.repository.js';
+import * as analysisMetrics from '@magick-agency/observability/metrics/analysis';
 import {
   decideTalkingStyle,
+  styleCapReason,
   styleCapTerms,
   styleSampleBucket,
   type StyleGateDeps,
@@ -86,6 +88,25 @@ describe('decideTalkingStyle', () => {
     const terms = vi.mocked(d.takeOrCap).mock.calls[0]![2];
     // 12:00 noon in Kolkata: 4 of the 13 calling hours gone, ⌊200 × 4/13⌋ = 61.
     expect(terms).toEqual({ dayStart: new Date('2026-11-23T18:30:00Z'), allowance: 61 });
+  });
+
+  it('a capped call is counted with why: only a day whose whole cap was taken is `full` (the alert\'s); a cap of 0 is never counted', async () => {
+    const counted = vi.spyOn(analysisMetrics.agencyStyleCapReachedTotal, 'inc');
+    const capped = { takeOrCap: vi.fn(async () => 'capped' as const) };
+    // Noon: the spread allowance (61 of 200).
+    await decideTalkingStyle(facts, deps(capped));
+    // 10:00 PM in Kolkata: the calling day is over, the allowance is the whole cap.
+    await decideTalkingStyle(facts, deps({ ...capped, now: () => new Date('2026-11-24T16:30:00Z') }));
+    // 7:00 AM: the day's allowance has not opened.
+    await decideTalkingStyle(facts, deps({ ...capped, now: () => new Date('2026-11-24T01:30:00Z') }));
+    await decideTalkingStyle(facts, deps({ ...capped, flags: { enabled: true, samplePercent: 100, dailyCap: 0 } }));
+    expect(counted.mock.calls.map((c) => c[0])).toEqual([
+      { tenant_id: 't1', reason: 'spread' },
+      { tenant_id: 't1', reason: 'full' },
+      { tenant_id: 't1', reason: 'before_day' },
+    ]);
+    counted.mockRestore();
+    expect([styleCapReason(0, 200), styleCapReason(61, 200), styleCapReason(200, 200)]).toEqual(['before_day', 'spread', 'full']);
   });
 
   it('capped: no checklist', async () => {

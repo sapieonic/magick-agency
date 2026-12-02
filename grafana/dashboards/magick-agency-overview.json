@@ -5580,7 +5580,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Calls stored capped because the tenant had taken its spread daily allowance (`agency_style_cap_reached_total` by tenant_id): the cap (agency_talking_style_daily_cap, default 200) is spread over 8:00 AM to 9:00 PM in the campaign's zone, so a busy morning caps early. A tenant capped three days running is alert agy-style-cap-reached-3-days: raise its cap or lower its sample if the coverage is too thin to compare agents.",
+      "description": "Calls stored capped by the tenant's spread daily allowance (`agency_style_cap_reached_total` by tenant_id and reason): the cap (agency_talking_style_daily_cap, default 200) is spread over 8:00 AM to 9:00 PM India time, one clock per tenant, so a busy morning caps early (reason spread or before_day: the cap working). reason full: the whole day's cap was taken. A tenant capped full three days running is alert agy-style-cap-reached-3-days: raise its cap or lower its sample if the coverage is too thin to compare agents.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -5627,9 +5627,9 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum by (tenant_id) (rate(agency_style_cap_reached_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) * 3600",
+          "expr": "sum by (tenant_id, reason) (rate(agency_style_cap_reached_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) * 3600",
           "interval": "1m",
-          "legendFormat": "{{tenant_id}}",
+          "legendFormat": "{{tenant_id}} {{reason}}",
           "refId": "A"
         }
       ]

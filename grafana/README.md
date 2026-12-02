@@ -167,7 +167,7 @@ Every expression selects `${local.agency}` and nothing else.
 | `agy-reports-failing` | `agency_reports_runs_total{status="failed"}`, 4+ in 1h, with the new-series guard |
 | `agy-style-failures-high` | `agency_style_calls_total`: `failed` over the readings written (scored, no_speakers, failed) above 10% over 30m, for 30m: talking style readings the model's answer could not give (the analysis still completed) |
 | `agy-style-moments-dropped` | `agency_style_moments_dropped_total` over it plus `agency_style_moments_stored_total` above 5% over 30m, for 30m: the model cites lines that are not there (TS18); the checklist needs a look |
-| `agy-style-cap-reached-3-days` | `agency_style_cap_reached_total` by `tenant_id`, rising on each of the last three days (the first with the new-series guard): a tenant at its spread daily talking style cap three days running |
+| `agy-style-cap-reached-3-days` | `agency_style_cap_reached_total{reason="full"}` by `tenant_id`, rising on each of the last three days (the first with the new-series guard): a tenant that took its whole daily talking style cap three days running (calls capped only by the spread through the day, `spread` or `before_day`, do not count) |
 | `agy-inbound-answer-fallback` | `agency_inbound_answer_seconds_count{result=~"fallback\|timed_out"}`, 2+ in 1h, with the new-series guard: callers told to try again |
 | `agy-inbound-answer-refused` | `agency_inbound_answer_seconds_count{result="refused"}`, 5+ in 15m, with the new-series guard |
 | `agy-inbound-calls-failed` | `agency_inbound_calls_total{outcome="failed"}`, 3+ in 1h, with the new-series guard |
