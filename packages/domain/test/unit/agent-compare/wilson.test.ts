@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMPARE_INTERVAL_Z } from '@magick-agency/contracts/api/agency/compare';
-import { wilsonInterval } from '../../../src/agent-compare/wilson';
+import { rateDifferenceInterval, wilsonInterval } from '../../../src/agent-compare/wilson';
 
 describe('wilsonInterval', () => {
   it.each([
@@ -46,5 +46,47 @@ describe('wilsonInterval', () => {
     [0, 0], [1, 0], [1, -5], [-1, 10], [11, 10], [Number.NaN, 10], [1, Number.POSITIVE_INFINITY],
   ])('null on %f of %f: nothing to measure, or a broken read', (k, n) => {
     expect(wilsonInterval(k, n)).toBeNull();
+  });
+});
+
+describe('rateDifferenceInterval (docs/talking-style.md §5.2, §5.3)', () => {
+  it.each([
+    // §5.3, to one decimal of a point: the worked examples on the page.
+    [212, 884, 131, 842, 0.084, 0.047, 0.121],
+    [19, 96, 14, 88, 0.039, -0.074, 0.149],
+  ])('%i of %i against %i of %i → %f, likely %f to %f', (kA, nA, kB, nB, d, low, high) => {
+    const r = rateDifferenceInterval(kA, nA, kB, nB)!;
+    expect(r.difference).toBeCloseTo(d, 3);
+    expect(r.interval[0]).toBeCloseTo(low, 3);
+    expect(r.interval[1]).toBeCloseTo(high, 3);
+  });
+
+  it('is built from the two Wilson intervals: lower uses A\'s low end and B\'s high end, upper the reverse', () => {
+    const [lA, uA] = wilsonInterval(212, 884)!;
+    const [lB, uB] = wilsonInterval(131, 842)!;
+    const pA = 212 / 884;
+    const pB = 131 / 842;
+    const r = rateDifferenceInterval(212, 884, 131, 842)!;
+    expect(r.interval[0]).toBeCloseTo(pA - pB - Math.hypot(pA - lA, uB - pB), 12);
+    expect(r.interval[1]).toBeCloseTo(pA - pB + Math.hypot(uA - pA, pB - lB), 12);
+  });
+
+  it('is symmetric: swapping the rates negates the difference and mirrors the interval', () => {
+    const ab = rateDifferenceInterval(19, 96, 14, 88)!;
+    const ba = rateDifferenceInterval(14, 88, 19, 96)!;
+    expect(ba.difference).toBeCloseTo(-ab.difference, 12);
+    expect(ba.interval[0]).toBeCloseTo(-ab.interval[1], 12);
+    expect(ba.interval[1]).toBeCloseTo(-ab.interval[0], 12);
+  });
+
+  it('holds the point difference inside its interval, and two equal rates straddle zero', () => {
+    const r = rateDifferenceInterval(50, 100, 50, 100)!;
+    expect(r.difference).toBe(0);
+    expect(r.interval[0]).toBeLessThan(0);
+    expect(r.interval[1]).toBeGreaterThan(0);
+  });
+
+  it.each([[0, 0, 5, 10], [5, 10, 0, 0], [11, 10, 1, 10]])('null when either rate has nothing to measure (%i/%i, %i/%i)', (kA, nA, kB, nB) => {
+    expect(rateDifferenceInterval(kA, nA, kB, nB)).toBeNull();
   });
 });
