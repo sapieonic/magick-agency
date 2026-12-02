@@ -30,12 +30,15 @@ import {
   firstDaysWords,
   gapRangeWords,
   headlineWords,
+  instantDay,
+  instantDayWords,
   linkWords,
   mixDiffersWords,
   momentTagWords,
   moodWords,
   nothingDiffersWords,
   olderChecklistWords,
+  planHeaderWords,
   planListStatusWords,
   pointersHeading,
   pointersSub,
@@ -327,9 +330,11 @@ describe('pointers, strengths and the action bar (Regions G to I)', () => {
     expect(asOfWords('2026-11-28T13:10:00.000Z', 1, 8630, 11366)).toBe('As of 28 Nov, 1:10 PM · checklist version 1 · 8,630 of 11,366 conversations analysed');
     expect(cappedWords(3, 1140)).toBe('On 3 days the daily limit was reached and 1,140 calls were not analysed.');
     expect(olderChecklistWords(412)).toBe('412 calls were analysed with an older checklist and are left out.');
-    expect(firstDaysWords('2026-12-01T03:30:00.000Z', 212)).toBe(
+    expect(firstDaysWords('2026-12-01T03:30:00.000Z', 212, 'UTC')).toBe(
       'Talking style started on 1 Dec. 212 calls analysed so far. Comparisons need at least 40 analysed calls for each agent.',
     );
+    // 1:00 AM IST on 1 Dec is 30 Nov in UTC: the reader's day, not the instant's UTC date.
+    expect(firstDaysWords('2026-11-30T19:30:00.000Z', 212, 'Asia/Kolkata')).toContain('Talking style started on 1 Dec.');
   });
 });
 
@@ -356,9 +361,18 @@ describe('the call page (S3) and plans (S5)', () => {
     expect(progressChipWords('talk_share', 'moving_up')).toBe('Moving towards the band');
     expect(progressChipWords('objections_answered', 'clear_improvement')).toBe('Clear improvement');
     const now = new Date('2026-12-08T10:00:00.000Z');
-    expect(planListStatusWords('active', false, '2026-11-28T10:00:00.000Z', now)).toBe('Week 2');
-    expect(planListStatusWords('active', true, '2026-11-20T10:00:00.000Z', now)).toBe('Review due');
-    expect(planListStatusWords('completed', false, '2026-11-10T10:00:00.000Z', now)).toBe('Completed');
+    expect(planListStatusWords('active', false, '2026-11-28T10:00:00.000Z', now, 'UTC')).toBe('Week 2');
+    expect(planListStatusWords('active', true, '2026-11-20T10:00:00.000Z', now, 'UTC')).toBe('Review due');
+    expect(planListStatusWords('completed', false, '2026-11-10T10:00:00.000Z', now, 'UTC')).toBe('Completed');
+    // Started 1:00 AM IST on 28 Nov; at 12:30 AM IST on 5 Dec it is the second week on the reader's days.
+    expect(planListStatusWords('active', false, '2026-11-27T19:30:00.000Z', new Date('2026-12-04T19:00:00.000Z'), 'Asia/Kolkata')).toBe('Week 2');
+  });
+
+  it('says an instant on the reader’s day, never its UTC date: 1:00 AM IST on 28 Nov is 28 Nov', () => {
+    expect(instantDay('2026-11-27T19:30:00.000Z', 'Asia/Kolkata')).toBe('2026-11-28');
+    expect(instantDay('2026-11-27T19:30:00.000Z', 'UTC')).toBe('2026-11-27');
+    expect(instantDayWords('2026-11-27T19:30:00.000Z', 'Asia/Kolkata')).toBe('28 Nov');
+    expect(planHeaderWords('2026-11-27T19:30:00.000Z', 'Meenal Deshpande', '2026-12-12', 'Asia/Kolkata')).toBe('Started 28 Nov by Meenal Deshpande · review on 12 Dec');
   });
 });
 

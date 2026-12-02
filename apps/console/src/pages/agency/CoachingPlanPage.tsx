@@ -89,7 +89,7 @@ export function CoachingPlanView({ tenantId, accountId, planId, now }: { tenantI
     <div className={compareStyles.page}>
       <PageHeader
         title={name}
-        subtitle={[campaign?.name ?? null, planHeaderWords(plan.created_at, plan.created_by.name, plan.review_on)].filter(Boolean).join(' · ')}
+        subtitle={[campaign?.name ?? null, planHeaderWords(plan.created_at, plan.created_by.name, plan.review_on, zone)].filter(Boolean).join(' · ')}
         actions={<span className={styles.statusChip} data-tone={due ? 'due' : undefined}>{due ? 'Review due' : PLAN_STATUS_WORDS[plan.status]}</span>}
       />
       {plan.note ? (
