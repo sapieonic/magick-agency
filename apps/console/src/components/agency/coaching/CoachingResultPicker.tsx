@@ -39,6 +39,10 @@ export function CoachingResultPicker({ value, recordsPromises, codes, onChange, 
   if (recordsPromises) options.push({ id: 'promises_rate', label: resultWords({ kind: 'builtin', key: 'promises_rate' }).menu });
   options.push({ id: 'success_rate', label: resultWords({ kind: 'builtin', key: 'success_rate' }).menu });
   if (value && value.kind === 'outcomes') options.push({ id: current, label: resultWords(value).menu });
+  // A result the URL holds that this campaign does not offer (Promises made on a catalog that records
+  // none): shown as held but not offered, so the menu does not pretend another result is chosen, and
+  // choosing that other result is a change. The page says why (and the server refuses it).
+  const unoffered = value !== null && !options.some((o) => o.id === current);
 
   return (
     <>
@@ -50,7 +54,7 @@ export function CoachingResultPicker({ value, recordsPromises, codes, onChange, 
           ref={selectRef}
           id={id}
           className={styles.resultSelect}
-          data-unchosen={value === null || undefined}
+          data-unchosen={value === null || unoffered || undefined}
           value={building ? SET : current}
           onChange={(e) => {
             const v = e.target.value;
@@ -64,6 +68,11 @@ export function CoachingResultPicker({ value, recordsPromises, codes, onChange, 
           data-testid="coaching-result"
         >
           {value === null && !building ? <option value="">{STATES.chooseResult}</option> : null}
+          {value !== null && unoffered && !building ? (
+            <option value={current} disabled>
+              {resultWords(value).menu}
+            </option>
+          ) : null}
           {options.map((o) => (
             <option key={o.id} value={o.id}>
               {o.label}

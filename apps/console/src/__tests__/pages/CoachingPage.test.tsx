@@ -152,6 +152,21 @@ describe('choosing what to compare (TS1, TS6, D4, D6)', () => {
     expect(within(menu).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose the result to compare on', 'Success', 'An outcome set…']);
   });
 
+  it('holds Promises made from the URL on a campaign that records none, not offered, so choosing Success is a change', async () => {
+    mocks.getCoachingOptions.mockResolvedValue(coachingOptions({ records_promises: false }));
+    renderView(`${TWO}&result=promises_rate`);
+    const menu = (await screen.findByTestId('coaching-result')) as HTMLSelectElement;
+    expect(menu.value).toBe('promises_rate');
+    const held = within(menu).getAllByRole('option').find((o) => (o as HTMLOptionElement).selected) as HTMLOptionElement;
+    expect(held.textContent).toBe('Promises made');
+    expect(held.disabled).toBe(true);
+    expect(menu.getAttribute('data-unchosen')).toBe('true');
+    expect(screen.getByText('This campaign records no promises. Choose Success or an outcome set.')).toBeTruthy();
+    fireEvent.change(menu, { target: { value: 'success_rate' } });
+    await waitFor(() => expect(where().get('result')).toBe('success_rate'));
+    expect(within(menu).getAllByRole('option').map((o) => o.textContent)).toEqual(['Success', 'An outcome set…']);
+  });
+
   it('builds an outcome set, higher is better', async () => {
     renderView(TWO);
     const menu = await screen.findByTestId('coaching-result');
