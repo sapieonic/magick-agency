@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/sapieonic/magick-agency/compare/web-ui-v0.5.0...web-ui-v0.6.0) (2026-12-01)
+
+
+### Features
+
+* **server:** WhatsApp after an outcome, through MagickVoice ([#141](https://github.com/sapieonic/magick-agency/issues/141)) ([295e18d](https://github.com/sapieonic/magick-agency/commit/295e18d6fbcd3215bb9bbbe1276c44a4ab12968d))
+
 ## [0.5.0](https://github.com/sapieonic/magick-agency/compare/web-ui-v0.4.0...web-ui-v0.5.0) (2026-11-26)
 
 

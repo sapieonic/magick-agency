@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.38.0](https://github.com/sapieonic/magick-agency/compare/console-v0.37.0...console-v0.38.0) (2026-12-01)
+
+
+### Features
+
+* **server,console,contracts,db,e2e:** MagickVoice phase 3: automations live, signed events, events sweep ([#142](https://github.com/sapieonic/magick-agency/issues/142)) ([bcf4ffb](https://github.com/sapieonic/magick-agency/commit/bcf4ffbf4e00b8ebd785af8193f0df3be05bf1ac))
+* **server,console,contracts,db:** link an account to MagickVoice, with the automation rules, run log and worker ([#139](https://github.com/sapieonic/magick-agency/issues/139)) ([29fb3b2](https://github.com/sapieonic/magick-agency/commit/29fb3b2807efe560b1b967f7936b0cd7e00917aa))
+* **server:** WhatsApp after an outcome, through MagickVoice ([#141](https://github.com/sapieonic/magick-agency/issues/141)) ([295e18d](https://github.com/sapieonic/magick-agency/commit/295e18d6fbcd3215bb9bbbe1276c44a4ab12968d))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.34.0
+    * @magick-agency/domain bumped to 0.19.0
+    * @magick-agency/web-ui bumped to 0.6.0
+
 ## [0.37.0](https://github.com/sapieonic/magick-agency/compare/console-v0.36.0...console-v0.37.0) (2026-11-28)
 
 

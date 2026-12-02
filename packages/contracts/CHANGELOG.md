@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.34.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.33.0...contracts-v0.34.0) (2026-12-01)
+
+
+### Features
+
+* **server,console,contracts,db,e2e:** MagickVoice phase 3: automations live, signed events, events sweep ([#142](https://github.com/sapieonic/magick-agency/issues/142)) ([bcf4ffb](https://github.com/sapieonic/magick-agency/commit/bcf4ffbf4e00b8ebd785af8193f0df3be05bf1ac))
+* **server,console,contracts,db:** link an account to MagickVoice, with the automation rules, run log and worker ([#139](https://github.com/sapieonic/magick-agency/issues/139)) ([29fb3b2](https://github.com/sapieonic/magick-agency/commit/29fb3b2807efe560b1b967f7936b0cd7e00917aa))
+* **server:** WhatsApp after an outcome, through MagickVoice ([#141](https://github.com/sapieonic/magick-agency/issues/141)) ([295e18d](https://github.com/sapieonic/magick-agency/commit/295e18d6fbcd3215bb9bbbe1276c44a4ab12968d))
+
 ## [0.33.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.32.0...contracts-v0.33.0) (2026-11-28)
 
 
