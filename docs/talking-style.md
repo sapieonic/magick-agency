@@ -895,7 +895,7 @@ campaign), `coaching_call_not_found` 404, `coaching_moment_invalid` 400. Flag of
 | `0093_call_style_erasure.sql` (*as built*, §10.9 h) | The trigger that deletes a call's style row and takes the call out of plans' evidence when the call is erased (`analysis_status` becomes `deleted`) |
 | `0092_style_moment_feedback.sql` | `agency_style_moment_feedback`: `id`, `tenant_id`, `call_id`, `facet`, `turn_index`, `verdict` (`looks_right`, `did_happen`, `did_not_happen`, `wrong_line`), `rubric_version`, `created_by`, `created_at`; unique on `(call_id, facet, created_by)`. *As built*, with `agency_style_facet_demotions` (tenant, rubric version, facet, `demoted_at`): a demotion recorded when first crossed, so it outlives the answers (TS24) |
 
-All three are new tables, so no lock on a large table (`db-hygiene.md`). Repositories:
+0090–0092 create new tables (0092 two), so no lock on a large table; 0093 adds a trigger on the hot `agency_calls` and waits at most 2 s for it (`db-hygiene.md`). Repositories:
 `apps/server/src/db/repositories/agency/call-style.repository.ts`,
 `coaching-plan.repository.ts`, `coaching-reads.ts`, from the `agency.repository.ts` barrel (B12).
 Migration tests in `packages/db/test/integration/db/`.
@@ -957,7 +957,7 @@ transcription already paid, and thin samples are what make comparisons "Not clea
 **Backfill** (phase 4): `POST /proxy/agency/coaching/backfill` (`agency.supervise`, the flag)
 queues style-only jobs for calls whose transcript is still kept and that have no style row, newest
 first, inside the daily cap. A style-only job is a new job kind in `dialer_analysis_jobs`
-(`kind = 'style_only'`, a new column in a later migration `0093`), transcript in, no recording
+(`kind = 'style_only'`, a new column in a later migration, after `0093`), transcript in, no recording
 fetch, no transcription.
 
 ### 10.5 The read (`apps/server/src/agency/coaching/`: `read.ts`, `assemble.ts`, `validate.ts`, `evidence.ts`)
