@@ -34,7 +34,7 @@ import {
   uuidOf,
   type PlanProblems,
 } from '../../../agency/coaching/validate.js';
-import { planBand, planCall, planRecord, planToWire, planWeeks, type StoredPlanBaseline } from '../../../agency/coaching/plans.js';
+import { planBand, planCall, planContrastCalls, planRecord, planToWire, planWeeks, type StoredPlanBaseline } from '../../../agency/coaching/plans.js';
 import { outcomeLabeller } from '../../../agency/coaching/evidence.js';
 import type { CoachingPlanChange, CoachingPlanRecord } from '../../../db/repositories/agency.repository.js';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
@@ -153,22 +153,36 @@ export async function registerCoachingPlanRoutes(app: FastifyInstance, deps: Coa
     const reviewOn = checkReviewOn(body.review_on, today, 'review_on', problems) ?? addDays(today, STYLE_PLAN_REVIEW_DEFAULT_DAYS);
     const evidenceShape = checkEvidenceShape(body.evidence ?? [], problems);
     if (Object.keys(problems).length > 0) return sendCoachingRefusal(reply, 'coaching_plan_invalid', { details: problems });
-    const kinds = await deps.callKinds({ tenantId, accountId, campaignId: campaign.id, callIds: evidenceShape.map((e) => e.call_id) });
-    if (!evidenceShape.every((e) => kinds.has(e.call_id))) {
-      return sendCoachingRefusal(reply, 'coaching_plan_invalid', { details: { evidence: 'a call was not read for talking style on this campaign' } });
-    }
-    // The kind and the attempt are the store's, never the body's (the plan page links a dialler call by its attempt).
-    const evidence: AgencyCoachingPlanEvidence[] = evidenceShape.map((e) => ({ ...e, ...kinds.get(e.call_id)! }));
 
     // The record is the server's own read of what the page showed (TS28, CP4).
     let record;
+    let contrasts: ReadonlySet<string>;
     try {
       const outcome = await deps.reads.query({ ...scope, agentIds: [agentId, otherId], result, codes: campaign.codes }, gone);
       if (outcome.kind === 'not_in_cohort') return sendCoachingRefusal(reply, 'coaching_agent_not_in_cohort');
       record = planRecord(outcome.response, agentId, result.ref as AgencyCoachingResultRef);
+      contrasts = planContrastCalls(outcome.response, agentId);
     } catch (err) {
       return sendReadRefusal(err, reply);
     }
+
+    // Evidence: the plan agent's own scored calls on the campaign, or a contrast call the page showed
+    // for one of their pointers; anything else is refused. The kind and the attempt are the store's,
+    // never the body's (the plan page links a dialler call by its attempt).
+    const kinds = await deps.callKinds({ tenantId, accountId, campaignId: campaign.id, callIds: evidenceShape.map((e) => e.call_id) });
+    const allowed = (callId: string): boolean => {
+      const k = kinds.get(callId);
+      return k !== undefined && k.scored && (k.agent_user_id === agentId || contrasts.has(callId));
+    };
+    if (!evidenceShape.every((e) => allowed(e.call_id))) {
+      return sendCoachingRefusal(reply, 'coaching_plan_invalid', {
+        details: { evidence: 'a call is not one of this agent\'s scored calls on this campaign, nor a contrast call shown for them' },
+      });
+    }
+    const evidence: AgencyCoachingPlanEvidence[] = evidenceShape.map((e) => {
+      const k = kinds.get(e.call_id)!;
+      return { ...e, call_kind: k.call_kind, attempt_id: k.attempt_id };
+    });
 
     const created = await deps.plans.create({ tenantId, accountId }, {
       campaignId: campaign.id, agentUserId: agentId, createdBy: userId, focusFacets: focus.focus, aims: focus.aims,

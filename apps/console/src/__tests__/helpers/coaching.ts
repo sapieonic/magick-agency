@@ -348,7 +348,7 @@ export function coachingPlan(over: Partial<AgencyCoachingPlan> = {}): AgencyCoac
     },
     shown: { compared_with_agent_id: ANANYA, verdict: coachingResponse().verdict, findings: [], pointers: [], also: [] },
     note: 'Rohit, you connect well and customers stay on the line with you.',
-    evidence: [{ call_id: 'call-1', call_kind: 'campaign', facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' }],
+    evidence: [{ call_id: 'call-1', call_kind: 'campaign', attempt_id: 'att-1', facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' }],
     review_on: '2026-12-12',
     review_note: null,
     reviewed_at: null,

@@ -464,6 +464,7 @@ export type {
   StyleAgentsRead,
   StyleArmCounts,
   StyleCoverageRow,
+  StyleEvidenceCallKind,
   StyleEvidenceRequest,
   StyleEvidenceRow,
   StyleFacetCounts,

@@ -44,6 +44,14 @@ export interface StoredPlanBaseline extends AgencyCoachingPlanBaseline {
 
 const JUDGED = TALKING_STYLE_FACET_KEYS.filter((k) => TALKING_STYLE_FACETS[k].kind === 'judged');
 
+/**
+ * The contrast calls the comparison showed for `agentId`'s pointers: the only calls of another agent a
+ * plan for them may keep as evidence (docs/talking-style.md §8.7).
+ */
+export function planContrastCalls(response: AgencyCoachingResponse, agentId: string): ReadonlySet<string> {
+  return new Set(response.pointers.filter((p) => p.agent_user_id === agentId && p.contrast !== null).map((p) => p.contrast!.call_id));
+}
+
 /** The plan's record of the comparison it was made from (module note), for `agentId` compared with the other picked agent. */
 export function planRecord(response: AgencyCoachingResponse, agentId: string, resultRef: AgencyCoachingResultRef):
   { baseline: StoredPlanBaseline; shown: AgencyCoachingPlanShown } {

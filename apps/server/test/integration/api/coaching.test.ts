@@ -530,15 +530,17 @@ describe('coaching plans (TS28, D11)', () => {
     focus_facets: ['open_question_early'], aims: [{ facet: 'open_question_early', target: 0.4 }], note: '  Let us work on this.  ', ...o,
   });
 
-  /** A dialler call of agent 1 and agent 0's soft-phone call, kept on the plan; the body's kind and attempt are not trusted. */
+  /** A dialler call of agent 1 and the contrast call the page showed for their pointer (agent 0's); the body's kind and attempt are not trusted. */
   const diallerLeg = () => legs.find((l) => l['origin'] === 'campaign' && styles.some((s) => s['call_id'] === l['id'] && s['agent_user_id'] === agent(1).id))!;
-  const softPhoneLeg = () => legs.find((l) => l['origin'] === 'manual' && l['tenant_id'] === floor.tenant)!;
+  let contrast: AgencyCoachingResponse['pointers'][number]['contrast'];
   const evidence = () => [
     { call_id: diallerLeg()['id'], call_kind: 'manual', attempt_id: randomUUID(), facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'missed' },
-    { call_id: softPhoneLeg()['id'], call_kind: 'campaign', attempt_id: randomUUID(), facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'done' },
+    { call_id: contrast!.call_id, call_kind: 'manual', attempt_id: randomUUID(), facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'done' },
   ];
 
   it('one active plan under concurrent creates; its record is the server\'s own read, never the client\'s', async () => {
+    contrast = (await ok(body({ agent_ids: [agent(1).id, agent(0).id] }))).pointers[0]!.contrast;
+    expect(contrast).toMatchObject({ agent_user_id: agent(0).id, call_kind: 'campaign' });
     const results = await Promise.all([0, 1, 2].map(() => call(loaded.app, 'POST', '/proxy/agency/coaching/plans', sup(), floor, planBody({ evidence: evidence() }))));
     const created = results.filter((r) => r.statusCode === 201);
     expect(created).toHaveLength(1);
@@ -559,7 +561,7 @@ describe('coaching plans (TS28, D11)', () => {
     // The evidence's kind and dialler attempt are the store's: the plan page links a dialler call by its attempt.
     expect(plan.evidence).toEqual([
       { call_id: diallerLeg()['id'], call_kind: 'campaign', attempt_id: diallerLeg()['agency_attempt_id'], facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'missed' },
-      { call_id: softPhoneLeg()['id'], call_kind: 'manual', attempt_id: null, facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'done' },
+      { call_id: contrast!.call_id, call_kind: 'campaign', attempt_id: contrast!.attempt_id, facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'done' },
     ]);
 
     const list = (await call(loaded.app, 'GET', `/proxy/agency/coaching/plans?campaign_id=${c0}`, sup(), floor)).json() as AgencyCoachingPlanList;
@@ -567,7 +569,7 @@ describe('coaching plans (TS28, D11)', () => {
 
     const detail = (await call(loaded.app, 'GET', `/proxy/agency/coaching/plans/${plan.id}`, sup(), floor)).json() as AgencyCoachingPlanDetail;
     expect(detail.plan.id).toBe(plan.id);
-    expect(detail.plan.evidence.map((e) => e.attempt_id)).toEqual([diallerLeg()['agency_attempt_id'], null]);
+    expect(detail.plan.evidence.map((e) => e.attempt_id)).toEqual([diallerLeg()['agency_attempt_id'], contrast!.attempt_id]);
     expect(detail.progress.weeks[0]).toMatchObject({ offset: -2 });
     expect(detail.progress.weeks.find((w) => w.offset === -1)!.facets.open_question_early).toMatchObject({ progress: null });
 
@@ -590,6 +592,22 @@ describe('coaching plans (TS28, D11)', () => {
       agent_user_id: agent(2).id, evidence: [{ call_id: randomUUID(), facet: 'open_question_early', turn_index: 2, kind: 'missed' }],
     }));
     expect(evidence.json()).toMatchObject({ code: 'coaching_plan_invalid', details: { evidence: expect.any(String) } });
+    // Another agent's call that was not shown as a contrast, or one of the agent's own calls that was
+    // never scored, is not the plan's to keep.
+    const notShown = legs.find((l) => l['origin'] === 'campaign' && styles.some((s) => s['call_id'] === l['id'] && s['agent_user_id'] === agent(3).id && s['status'] === 'scored'))!;
+    for (const callId of [notShown['id'], styles.find((s) => s['agent_user_id'] === agent(2).id && s['status'] === 'capped')!['call_id']]) {
+      const refused = await call(loaded.app, 'POST', '/proxy/agency/coaching/plans', sup(), floor, planBody({
+        agent_user_id: agent(2).id, evidence: [{ call_id: callId, facet: 'open_question_early', turn_index: 2, kind: 'missed' }],
+      }));
+      expect(refused.json(), String(callId)).toMatchObject({ code: 'coaching_plan_invalid', details: { evidence: expect.any(String) } });
+    }
+    // One of the agent's own scored calls is.
+    const own = legs.find((l) => l['origin'] === 'campaign' && styles.some((s) => s['call_id'] === l['id'] && s['agent_user_id'] === agent(2).id && s['status'] === 'scored'))!;
+    const kept = await call(loaded.app, 'POST', '/proxy/agency/coaching/plans', sup(), floor, planBody({
+      agent_user_id: agent(2).id, evidence: [{ call_id: own['id'], facet: 'open_question_early', turn_index: 2, kind: 'missed' }],
+    }));
+    expect(kept.statusCode, kept.body).toBe(201);
+    await q(`DELETE FROM agency_coaching_plans WHERE id = $1`, [(kept.json() as AgencyCoachingPlan).id]);
     expectRefusal(await call(loaded.app, 'GET', `/proxy/agency/coaching/plans/${randomUUID()}`, sup(), floor), 'coaching_plan_not_found');
     expectRefusal(await call(loaded.app, 'GET', '/proxy/agency/coaching/plans/nope', sup(), floor), 'coaching_plan_not_found');
   });

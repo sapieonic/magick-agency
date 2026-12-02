@@ -396,6 +396,8 @@ describe('S4: start a coaching plan', () => {
       note: 'Let us work on these.',
     });
     expect(body.evidence!.map((e) => e.call_id)).toEqual(['call-1', 'call-2', 'call-3', 'call-4']);
+    // The call's kind and attempt are the server's to write, never the client's to invent.
+    for (const e of body.evidence!) expect(Object.keys(e).sort()).toEqual(['call_id', 'facet', 'kind', 'start_seconds', 'turn_index']);
   });
 
   it('says an active plan exists, with a way to it', async () => {

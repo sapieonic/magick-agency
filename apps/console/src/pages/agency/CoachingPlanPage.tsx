@@ -123,11 +123,12 @@ export function CoachingPlanView({ tenantId, accountId, planId, now }: { tenantI
           <ul className={styles.also}>
             {plan.evidence.map((e) => {
               const words = [FACET_COPY[e.facet].name, e.kind === 'missed' ? 'missed' : 'done', atWords(e.start_seconds)].filter(Boolean).join(' · ');
-              // A dialler call's page is keyed by its attempt, which a plan's evidence does not carry: its
-              // line is said, not linked (a soft-phone call's page is keyed by the call itself).
+              // A dialler call's page is keyed by its attempt, a soft-phone call's by the call itself. A
+              // dialler call kept on a plan saved before the attempt was recorded has none: said, not linked.
+              const linkable = e.call_kind === 'manual' || e.attempt_id !== null;
               return (
                 <li key={`${e.call_id}-${e.facet}`}>
-                  {e.call_kind === 'manual' ? <Link to={callPath({ call_kind: e.call_kind, attempt_id: null, call_id: e.call_id }, e.turn_index)}>{words}</Link> : words}
+                  {linkable ? <Link to={callPath(e, e.turn_index)}>{words}</Link> : words}
                 </li>
               );
             })}

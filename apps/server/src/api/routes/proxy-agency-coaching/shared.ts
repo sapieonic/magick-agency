@@ -22,6 +22,7 @@ import {
   agencyCoachingReadRepository,
   type AgencyCallStyleRepository,
   type AgencyCoachingPlanRepository,
+  type StyleEvidenceCallKind,
 } from '../../../db/repositories/agency.repository.js';
 import { agentNamesOrNone } from '../../../agency/agency-agent-identity.js';
 import { CoachingAborted, CoachingReads, CoachingRefusal, type CoachingWindowScope } from '../../../agency/coaching/read.js';
@@ -66,9 +67,9 @@ export interface CoachingRouteDeps {
   reads: CoachingReads;
   plans: Pick<AgencyCoachingPlanRepository, 'create' | 'find' | 'list' | 'update' | 'activeFor'>;
   styles: Pick<AgencyCallStyleRepository, 'findForCall' | 'myFeedback' | 'upsertFeedback' | 'takenSince' | 'firstScoredAt'>;
-  /** The plan's evidence calls that were read for talking style on the campaign: their kinds and dialler attempts. */
+  /** The plan's evidence calls that were read for talking style on the campaign: their kinds, dialler attempts, agents and whether scored. */
   callKinds(q: { tenantId: string; accountId: string; campaignId: string; callIds: readonly string[] }):
-    Promise<Map<string, { call_kind: 'campaign' | 'manual'; attempt_id: string | null }>>;
+    Promise<Map<string, StyleEvidenceCallKind>>;
   /** `agency_talking_style_enabled` for the tenant; REJECTS when the store cannot be read (503). */
   styleEnabled(tenantId: string): Promise<boolean>;
   /** The tenant's number flags; REJECTS when the store cannot be read. */

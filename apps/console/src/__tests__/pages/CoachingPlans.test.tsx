@@ -132,6 +132,22 @@ describe('a plan’s progress', () => {
     expect(screen.getByTestId('coaching-plan-note-shown').textContent).toContain('you connect well');
   });
 
+  it('links each call to go through to its call page: a dialler call by its attempt, a soft-phone call by itself', async () => {
+    const detail = coachingPlanDetail({
+      evidence: [
+        { call_id: 'call-1', call_kind: 'campaign', attempt_id: 'att-1', facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' },
+        { call_id: 'call-2', call_kind: 'manual', attempt_id: null, facet: 'open_question_early', turn_index: 3, start_seconds: 20, kind: 'missed' },
+        // Kept before the attempt was recorded: said, not linked.
+        { call_id: 'call-3', call_kind: 'campaign', attempt_id: null, facet: 'talk_share', turn_index: 4, start_seconds: null, kind: 'missed' },
+      ],
+    });
+    renderPlan(detail);
+    const links = (await screen.findAllByRole('link')).map((a) => a.getAttribute('href'));
+    expect(links).toContain(`/agency/campaigns/${CAMPAIGN}/attempts/att-1?moment=7`);
+    expect(links).toContain('/agency/softphone/calls/call-2?moment=3');
+    expect(links.some((h) => h?.includes('call-3'))).toBe(false);
+  });
+
   it('saves a review: keep going for 2 more weeks from today', async () => {
     mocks.updateCoachingPlan.mockResolvedValue({});
     renderPlan();

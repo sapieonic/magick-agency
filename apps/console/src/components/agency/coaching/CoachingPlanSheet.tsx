@@ -10,7 +10,7 @@ import {
   isJudgedStyleFacet,
   type AgencyCoachingPlan,
   type AgencyCoachingPlanAim,
-  type AgencyCoachingPlanEvidence,
+  type AgencyCoachingPlanEvidenceInput,
   type AgencyCoachingResponse,
   type AgencyCoachingResultRef,
   type TalkingStyleFacetKey,
@@ -88,10 +88,11 @@ export function CoachingPlanSheet(props: CoachingPlanSheetProps) {
   const [aims, setAims] = useState<Partial<Record<TalkingStyleFacetKey, string>>>({});
   const [reviewOn, setReviewOn] = useState(() => addDaysToDay(today, STYLE_PLAN_REVIEW_DEFAULT_DAYS));
   const [note, setNote] = useState('');
-  const evidence: AgencyCoachingPlanEvidence[] = response.pointers
+  // The call's kind and dialler attempt are not sent: the server writes both from its own store.
+  const evidence: AgencyCoachingPlanEvidenceInput[] = response.pointers
     .filter((p) => p.agent_user_id === agent.agent_user_id)
     .flatMap((p) =>
-      p.evidence.map((e) => ({ call_id: e.call_id, call_kind: e.call_kind, facet: p.facet, turn_index: e.moment.turn_index, start_seconds: e.moment.start_seconds, kind: e.moment.kind })),
+      p.evidence.map((e) => ({ call_id: e.call_id, facet: p.facet, turn_index: e.moment.turn_index, start_seconds: e.moment.start_seconds, kind: e.moment.kind })),
     )
     .slice(0, STYLE_PLAN_EVIDENCE_MAX);
   const evidenceCalls = response.pointers.flatMap((p) => (p.agent_user_id === agent.agent_user_id ? p.evidence : []));

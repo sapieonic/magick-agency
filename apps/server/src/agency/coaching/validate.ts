@@ -22,7 +22,7 @@ import {
   coachingResultProblem,
   type AgencyCoachingErrorCode,
   type AgencyCoachingPlanAim,
-  type AgencyCoachingPlanEvidence,
+  type AgencyCoachingPlanEvidenceInput,
   type AgencyCoachingResultRef,
   type StyleMomentVerdict,
   type StylePlanStatus,
@@ -108,7 +108,6 @@ export const coachingFeedbackBodySchema = z.object({
 const aimSchema = z.object({ facet: z.string(), target: z.number() });
 const evidenceSchema = z.object({
   call_id: z.string(),
-  call_kind: z.string().optional(),
   facet: z.string(),
   turn_index: z.number(),
   start_seconds: z.number().nullable().optional(),
@@ -258,9 +257,9 @@ export function checkReviewOn(value: string | undefined, today: string, field: s
 export function checkEvidenceShape(
   items: ReadonlyArray<{ call_id: string; facet: string; turn_index: number; start_seconds?: number | null | undefined; kind: string }>,
   problems: PlanProblems,
-): Array<Omit<AgencyCoachingPlanEvidence, 'call_kind' | 'attempt_id'>> {
+): AgencyCoachingPlanEvidenceInput[] {
   if (items.length > STYLE_PLAN_EVIDENCE_MAX) { problems['evidence'] = `at most ${STYLE_PLAN_EVIDENCE_MAX} calls`; return []; }
-  const out: Array<Omit<AgencyCoachingPlanEvidence, 'call_kind' | 'attempt_id'>> = [];
+  const out: AgencyCoachingPlanEvidenceInput[] = [];
   for (const item of items) {
     const callId = uuidOf(item.call_id);
     const ok = callId !== null && JUDGED.has(item.facet) && Number.isInteger(item.turn_index) && item.turn_index >= 0

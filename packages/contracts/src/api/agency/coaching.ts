@@ -972,8 +972,8 @@ export interface AgencyCoachingPlanEvidence {
   call_kind: StyleCallKind;
   /**
    * The dialler attempt (the call page's id) for a `campaign` call; null for `manual`. Written by the
-   * server from the call's style row when the plan is saved (whatever a request sends is replaced, as
-   * `call_kind` is); null too on a plan saved before this field existed.
+   * server from the call's style row when the plan is saved (a request sends neither: it sends
+   * {@link AgencyCoachingPlanEvidenceInput}); null too on a plan saved before this field existed.
    */
   attempt_id: string | null;
   facet: TalkingStyleFacetKey;
@@ -981,6 +981,13 @@ export interface AgencyCoachingPlanEvidence {
   start_seconds: number | null;
   kind: StyleMomentKind;
 }
+
+/**
+ * A call to keep on a plan, as `POST /coaching/plans` takes it: the call, the facet and the moment.
+ * Its `call_kind` and `attempt_id` are not sent: the server writes both from the call's style row
+ * when the plan is saved ({@link AgencyCoachingPlanEvidence}).
+ */
+export type AgencyCoachingPlanEvidenceInput = Omit<AgencyCoachingPlanEvidence, 'call_kind' | 'attempt_id'>;
 
 /** A coaching plan. */
 export interface AgencyCoachingPlan {
@@ -1027,8 +1034,12 @@ export interface AgencyCreateCoachingPlanRequest {
   review_on?: string;
   /** Trimmed; at most {@link STYLE_PLAN_NOTE_MAX} characters. */
   note?: string | null;
-  /** At most {@link STYLE_PLAN_EVIDENCE_MAX}. */
-  evidence?: AgencyCoachingPlanEvidence[];
+  /**
+   * At most {@link STYLE_PLAN_EVIDENCE_MAX}: the plan agent's own scored calls on the campaign in the
+   * window, or the contrast call the page showed for one of their pointers; any other call is
+   * `coaching_plan_invalid`.
+   */
+  evidence?: AgencyCoachingPlanEvidenceInput[];
 }
 
 /**
