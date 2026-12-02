@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { Info, Clock, AlertTriangle, Mic, Download, MessageSquare } from 'lucide-react';
 import { useTenant } from '../../contexts/TenantContext';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
@@ -11,6 +11,7 @@ import {
   TranscriptSection,
   AnalysisStatusCard,
   type TranscriptSectionEntry,
+  type TranscriptTurnMark,
 } from './CallDetailSections';
 import { formatPhone, formatDate } from '@magick-agency/web-ui/format';
 import { callSeconds } from '../../utils/format/duration';
@@ -144,6 +145,27 @@ export interface CallFactCard {
   source?: string;
 }
 
+/** What a panel beside the call may do to the recording and the transcript. */
+export interface CallMediaControls {
+  /** Move the player to `seconds` (nothing when there is no recording to play). */
+  seek: (seconds: number) => void;
+  /** Scroll the transcript to a turn and pulse it once. */
+  showTurn: (turnIndex: number) => void;
+}
+
+/**
+ * The call page's Talking style panel and its marks on the transcript (`docs/talking-style.md`
+ * §8.6), passed by the attempt and soft-phone call pages only; absent, the page is as it was.
+ */
+export interface CallTalkingStyle {
+  /** The panel, under the summary; it gets the media controls for its "at 1:18" links. */
+  renderPanel: (controls: CallMediaControls) => ReactNode;
+  /** Tags on cited turns, by turn index. */
+  marks: ReadonlyMap<number, readonly TranscriptTurnMark[]>;
+  /** `?moment=`: the turn to scroll to and pulse once when the page opens. */
+  focusTurn: number | null;
+}
+
 export interface CallDetailViewProps {
   call: WebRtcCallRecord;
   /** Under the destination number — the caller's one-line "what happened". */
@@ -184,6 +206,8 @@ export interface CallDetailViewProps {
    * `formatDate`. The inbound Call page passes its own, so every time on it reads alike.
    */
   formatTimestamp?: (iso: string) => string;
+  /** The Talking style panel and its transcript marks; absent on every page but the attempt and soft-phone call pages. */
+  talkingStyle?: CallTalkingStyle;
 }
 
 /** Adapt a transcript turn to the shared TranscriptSection's shape. */
@@ -193,6 +217,7 @@ function toTranscriptEntries(entries: DialerTranscriptEntry[]): TranscriptSectio
     content: e.content,
     language: e.language,
     confidence: e.confidence,
+    ...(typeof e.start_seconds === 'number' ? { startSeconds: e.start_seconds } : {}),
   }));
 }
 
@@ -312,8 +337,21 @@ export function CallDetailView({
   onReload,
   analysisSource,
   formatTimestamp = formatDate,
+  talkingStyle,
 }: CallDetailViewProps) {
   const conversationLog = call.conversation_log ?? null;
+  // The Talking style panel's requests: a seek for the player, a turn for the transcript.
+  const [seekTo, setSeekTo] = useState<{ seconds: number; n: number } | null>(null);
+  const [pulse, setPulse] = useState<{ index: number; n: number } | null>(() =>
+    talkingStyle?.focusTurn != null ? { index: talkingStyle.focusTurn, n: 0 } : null,
+  );
+  const controls = useMemo<CallMediaControls>(
+    () => ({
+      seek: (seconds) => setSeekTo((prev) => ({ seconds, n: (prev?.n ?? 0) + 1 })),
+      showTurn: (index) => setPulse((prev) => ({ index, n: (prev?.n ?? 0) + 1 })),
+    }),
+    [],
+  );
   const transcriptEntries = useMemo(
     () => (conversationLog ? toTranscriptEntries(conversationLog) : []),
     [conversationLog],
@@ -449,6 +487,7 @@ export function CallDetailView({
         call={call}
         recordingEnabled={recordingEnabled}
         fetchRecording={fetchRecording}
+        seekTo={seekTo}
       />
 
       {/* ── Call summary (dialer call analysis) ───────────────────────────
@@ -484,9 +523,22 @@ export function CallDetailView({
         />
       )}
 
+      {/* The Talking style panel (docs/talking-style.md §8.6), under the summary. */}
+      {talkingStyle ? talkingStyle.renderPanel(controls) : null}
+
       {analysisEnabled && conversationLog && (
         <TranscriptSection
           entries={transcriptEntries}
+          marks={talkingStyle?.marks}
+          onTurnClick={
+            talkingStyle
+              ? (index) => {
+                  const start = transcriptEntries[index]?.startSeconds;
+                  if (start !== undefined) controls.seek(start);
+                }
+              : undefined
+          }
+          pulse={talkingStyle ? pulse : null}
           turnSentiments={call.call_analysis?.common?.turn_sentiments}
           // Diarization failed ⇒ pass NO labels and render turns unattributed.
           // A column of "Unknown" is worse than none. Applied HERE for every
@@ -555,10 +607,13 @@ function RecordingSection({
   call,
   recordingEnabled,
   fetchRecording,
+  seekTo = null,
 }: {
   call: WebRtcCallRecord;
   recordingEnabled: boolean;
   fetchRecording: RecordingFetcher;
+  /** A seek the Talking style panel asked for. */
+  seekTo?: { seconds: number; n: number } | null;
 }) {
   const { tenantId, accountId } = useTenant();
   const [outcome, setOutcome] = useState<RecordingOutcome | null>(null);
@@ -690,7 +745,7 @@ function RecordingSection({
         * gating on them would hide a working recording behind a stale failure.
         */}
       {isDirectUrl && playUrl ? (
-        <AudioWaveform src={playUrl} />
+        <AudioWaveform src={playUrl} seekTo={seekTo} />
       ) : loading ? (
         <div style={{ padding: '16px 0' }}>
           <LoadingSpinner size="sm" />
@@ -700,7 +755,7 @@ function RecordingSection({
       ) : outcome === null ? (
         <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Recording not available.</div>
       ) : outcome.status === 'ready' ? (
-        <AudioWaveform src={outcome.url} />
+        <AudioWaveform src={outcome.url} seekTo={seekTo} />
       ) : (
         <div style={{ fontSize: 13, color: 'var(--text-muted)' }} data-testid="recording-note">
           {RECORDING_ABSENCE_COPY[outcome.status]}

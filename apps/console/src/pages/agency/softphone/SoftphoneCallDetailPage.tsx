@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { formatPromise } from '../../../utils/format/promise';
 import { usePageCrumbs } from '../../../components/layout/PageCrumbs';
 import { ALL_CALLS_PATH } from '../../../utils/consoleNav';
@@ -31,6 +31,7 @@ import type {
   AgencyManualCallOverrides,
   AgencySoftphoneBootstrap,
 } from '../../../types/softphone';
+import { momentParam, useCallTalkingStyle } from '../../../components/agency/coaching/CallStylePanel';
 import styles from '../AgencyAttemptCallPage.module.css';
 
 const ROLE_LABELS = { agent: 'Agent', customer: 'Customer' };
@@ -269,6 +270,17 @@ export default function SoftphoneCallDetailPage() {
     campaign the call was logged to leads to that campaign's Call log, with the Soft phone chip on.
   */
   const current = detail && detail.call.id === callId ? detail : null;
+
+  // The Talking style panel (`docs/talking-style.md` §8.6), from the detail's own `style`; the
+  // page opened at `?moment=` scrolls the transcript to that turn and pulses it once.
+  const { search } = useLocation();
+  const talkingStyle = useCallTalkingStyle({
+    style: current ? current.style : undefined,
+    outcome: current ? manualCallOutcome(current.call, catalogForCall(current.call, bootstrap)).text : null,
+    moment: momentParam(search),
+    tenantId: tenantId ?? undefined,
+    accountId: accountId ?? undefined,
+  });
   const tag = current?.call.tag ?? null;
   usePageCrumbs([
     { label: 'All calls', to: ALL_CALLS_PATH },
@@ -337,6 +349,7 @@ export default function SoftphoneCallDetailPage() {
       fetchRecording={fetchRecording}
       onRetryAnalysis={undefined}
       onReload={() => void load()}
+      talkingStyle={talkingStyle}
     />
     {/* Supervisors who listened in live (`docs/listening.md` LS13). */}
     <ListenedToBy sessions={detail.listen_sessions} />

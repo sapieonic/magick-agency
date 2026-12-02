@@ -373,6 +373,76 @@
   transition: background-color var(--transition), border-color var(--transition);
 }
 
+/* A turn a talking style moment cites (docs/talking-style.md §8.6): a coloured left edge. */
+.messageRow[data-mark='done'] {
+  border-left-color: var(--success);
+}
+
+.messageRow[data-mark='missed'] {
+  border-left-color: var(--warning);
+}
+
+/* `?moment=`: the turn is pulsed once; with reduced motion it is only highlighted. */
+.messagePulse {
+  animation: turnPulse 1.6s ease-out 1;
+  background: var(--accent-subtle);
+}
+
+@keyframes turnPulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent-glow);
+  }
+  60% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .messagePulse {
+    animation: none;
+  }
+}
+
+.turnTime {
+  font: inherit;
+  font-size: 11px;
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.turnTag {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  border: 0;
+  border-radius: 999px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+.turnTag[data-kind='done'] {
+  background: var(--success-subtle);
+  color: var(--success);
+}
+
+.turnTag[data-kind='missed'] {
+  background: var(--warning-subtle);
+  color: var(--warning);
+}
+
+.turnTime:focus-visible,
+.turnTag:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .messageRowActive {
   background: var(--accent-subtle);
   border-left-color: var(--accent);

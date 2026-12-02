@@ -6,6 +6,13 @@ interface AudioWaveformProps {
   src: string;
   /** Callback when playback time changes — useful for transcript sync */
   onTimeUpdate?: (currentTime: number) => void;
+  /**
+   * A request to move the playhead to `seconds` (a new `n` is a new request, so asking for the
+   * same point twice seeks twice). The call page's Talking style panel sends one from its "at 1:18"
+   * links and a cited transcript turn (`docs/talking-style.md` §8.6). It moves the playhead only;
+   * playing stays the reader's own action.
+   */
+  seekTo?: { seconds: number; n: number } | null;
 }
 
 const BAR_COUNT = 80;
@@ -46,7 +53,7 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export function AudioWaveform({ src, onTimeUpdate }: AudioWaveformProps) {
+export function AudioWaveform({ src, onTimeUpdate, seekTo = null }: AudioWaveformProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const waveformRef = useRef<HTMLDivElement>(null);
   const [waveform, setWaveform] = useState<number[]>([]);
@@ -106,6 +113,15 @@ export function AudioWaveform({ src, onTimeUpdate }: AudioWaveformProps) {
       audio.removeEventListener('pause', handlePause);
     };
   }, [onTimeUpdate]);
+
+  // A seek asked from outside the player (the Talking style panel's time links).
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !seekTo || !Number.isFinite(seekTo.seconds)) return;
+    const time = Math.max(0, seekTo.seconds);
+    audio.currentTime = time;
+    setCurrentTime(time);
+  }, [seekTo]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatPromise } from '../../utils/format/promise';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Info, MessageSquare, PhoneOff, PhoneMissed, SearchX } from 'lucide-react';
 import { useTenant } from '../../contexts/TenantContext';
 import { CallAutomationRuns } from '../../components/agency/automations/CallAutomationRuns';
@@ -44,6 +44,7 @@ import {
 } from '../../types/agency-spine';
 import type { AgencyCampaign, AgencyDispositionEntry } from '../../types/agency-campaign';
 import { SYSTEM_DISPOSITION_HINTS, isSystemDispositionCode } from '../../utils/agency/systemDisposition';
+import { momentParam, useCallTalkingStyle } from '../../components/agency/coaching/CallStylePanel';
 import styles from './AgencyAttemptCallPage.module.css';
 
 /**
@@ -446,6 +447,17 @@ export default function AgencyAttemptCallPage() {
     [detail, campaign?.disposition_catalog],
   );
 
+  // The Talking style panel (`docs/talking-style.md` §8.6), from the detail's own `style`; the
+  // page opened at `?moment=` scrolls the transcript to that turn and pulses it once.
+  const { search } = useLocation();
+  const talkingStyle = useCallTalkingStyle({
+    style: detail && detail.attempt.id === attemptId ? detail.style : undefined,
+    outcome: detail ? attemptOutcomeLabel(detail.attempt.outcome) : null,
+    moment: momentParam(search),
+    tenantId: tenantId ?? undefined,
+    accountId: accountId ?? undefined,
+  });
+
   /*
    * Neither state below carries the attempt facts, and that is a limit rather
    * than an omission: one request serves the attempt and its call together, so
@@ -586,6 +598,7 @@ export default function AgencyAttemptCallPage() {
         // every time it was pressed.
         onRetryAnalysis={undefined}
         onReload={() => void load()}
+        talkingStyle={talkingStyle}
       />
       {/* Supervisors who listened in live (`docs/listening.md` LS13). */}
       <ListenedToBy sessions={detail.listen_sessions} />
