@@ -22,8 +22,12 @@
 -- test on `evidence`: a small table, a few plans per agent.
 --
 -- ── Locking ─────────────────────────────────────────────────────────────────────────────────────
--- CREATE TRIGGER takes SHARE ROW EXCLUSIVE on agency_calls (which the live server writes) until
--- commit: a short transaction, so `SET LOCAL lock_timeout = '10s'` first (db-hygiene.md).
+-- CREATE TRIGGER (and the Down's DROP TRIGGER) takes SHARE ROW EXCLUSIVE on agency_calls, the hot
+-- call table every live call, pacing tick and analysis completion writes, until commit. Waiting for
+-- it queues those writes behind this migration, so it waits at most 2 s (`SET LOCAL lock_timeout =
+-- '2s'`, shorter than the usual 10 s) and fails rather than stalling calls. On that failure retry the
+-- deploy (the migration runs again from the start), at a quiet moment if it keeps failing, after
+-- finding the holder as db-hygiene.md §6 says. Amended in place (this branch was never pushed).
 --
 -- ── Down ────────────────────────────────────────────────────────────────────────────────────────
 -- Drops the trigger and its function. Erasures after it leave the style row in place until the
@@ -31,7 +35,7 @@
 
 -- Up Migration
 
-SET LOCAL lock_timeout = '10s';
+SET LOCAL lock_timeout = '2s';
 
 CREATE OR REPLACE FUNCTION agency_call_style_erasure() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -61,7 +65,7 @@ COMMENT ON FUNCTION agency_call_style_erasure() IS
 
 -- Down Migration
 
-SET LOCAL lock_timeout = '10s';
+SET LOCAL lock_timeout = '2s';
 
 DROP TRIGGER IF EXISTS trg_agency_calls_style_erasure ON agency_calls;
 DROP FUNCTION IF EXISTS agency_call_style_erasure();

@@ -59,13 +59,13 @@ const count = async (sql: string, params: unknown[]) => (await pool().query<{ n:
 const evidenceOf = async (planId: string) =>
   (await pool().query<{ evidence: Array<{ call_id: string }> }>('SELECT evidence FROM agency_coaching_plans WHERE id = $1', [planId])).rows[0]!.evidence;
 
-describe('0093: Up and Down start with the lock timeout', () => {
+describe('0093: Up and Down start with a 2 s lock timeout (it locks the hot agency_calls, db-hygiene.md)', () => {
   it.each(['up', 'down'] as const)('%s', (part) => {
     const text = readFileSync(join(MIGRATIONS_DIR, FILE), 'utf8');
     const body = part === 'up'
       ? text.split(/^-- Down Migration/m)[0]!.split(/^-- Up Migration/m)[1]!
       : text.split(/^-- Down Migration/m)[1]!;
-    expect(body.replace(/--.*$/gm, '').trim().split(';')[0]).toBe("SET LOCAL lock_timeout = '10s'");
+    expect(body.replace(/--.*$/gm, '').trim().split(';')[0]).toBe("SET LOCAL lock_timeout = '2s'");
   });
 });
 
