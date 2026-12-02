@@ -8,9 +8,11 @@
  * For each JUDGED facet (a shown facet, or one demoted for the tenant by TS24, yields nothing), for
  * each of the two agents:
  *
- * - **Coverage guards first (TS15).** If either agent's analysed share of their conversations
- *   (`scored / conversations`) is under `STYLE_MIN_COVERAGE_RATIO` (half) of the other's, every
- *   judged facet of BOTH agents is `too_few` ({@link styleCoverageApart}). Otherwise an agent whose
+ * - **Coverage guards first (TS15).** If either agent's analysed share of their ELIGIBLE
+ *   conversations (`scored / eligible`, {@link styleEligibleConversations}: the calls that could
+ *   have been scored, never a call under 30 s of talk) is under `STYLE_MIN_COVERAGE_RATIO` (half) of
+ *   the other's, every judged facet of BOTH agents is `too_few` ({@link styleCoverageApart}).
+ *   Otherwise an agent whose
  *   figure is read on fewer than `STYLE_MIN_SCORED_CALLS` (40) calls, or has none, is `too_few` on
  *   that facet.
  * - **Against the team** (only when at least `COMPARE_MIN_RATED_COHORT` (6) cohort agents are
@@ -42,6 +44,7 @@ import {
   TALKING_STYLE_FACETS,
   TALKING_STYLE_FACET_KEYS,
   isJudgedStyleFacet,
+  type AgencyCoachingCoverage,
   type AgencyStyleFinding,
   type AgencyStyleWithheld,
   type TalkingStyleFacetKey,
@@ -70,10 +73,37 @@ export interface StyleFindingsFacet {
   cohort: readonly StyleFacetFigure[];
 }
 
-/** One agent's talking style coverage: scored calls of the current checklist, of their conversations. */
-export interface StyleCoverage {
-  scored: number;
-  conversations: number;
+/**
+ * One agent's talking style rows of the window by status (`AgencyCoachingCoverage` without the
+ * conversations): `scored` is the current checklist's.
+ */
+export type StyleCoverage = Pick<AgencyCoachingCoverage, StyleCoverageStatusKey>;
+type StyleCoverageStatusKey = Exclude<keyof AgencyCoachingCoverage, 'conversations'>;
+
+/**
+ * Which statuses are ELIGIBLE (TS15): a conversation that could have been scored. Every status
+ * the gate gives a call it judged long enough is: scored (with this checklist or an older one),
+ * capped and not sampled (the tenant's cost controls, not the call), unreadable (read but not
+ * scorable) and queued (not read yet). `too_short` never is: under 30 s of talk it can never be
+ * scored. A conversation with no row at all (the analysis skipped it: not recorded, under the
+ * analysis's own floor, or before the flag) is not eligible either, so it is not counted here.
+ * Every status key must be listed (`satisfies`), so a new status is a decision, not a default.
+ */
+const ELIGIBLE: Readonly<Record<StyleCoverageStatusKey, boolean>> = Object.freeze({
+  scored: true,
+  older_version: true,
+  capped: true,
+  not_sampled: true,
+  unreadable: true,
+  queued: true,
+  too_short: false,
+} satisfies Record<StyleCoverageStatusKey, boolean>);
+
+/** The agent's eligible conversations: the denominator of TS15's analysed share. */
+export function styleEligibleConversations(c: StyleCoverage): number {
+  let n = 0;
+  for (const key of Object.keys(ELIGIBLE) as StyleCoverageStatusKey[]) if (ELIGIBLE[key]) n += c[key];
+  return n;
 }
 
 export interface StyleFindingsInput {
@@ -86,11 +116,15 @@ export interface StyleFindingsInput {
   demoted?: readonly TalkingStyleFacetKey[];
 }
 
-const share = (c: StyleCoverage): number => (c.conversations > 0 ? c.scored / c.conversations : 0);
+const share = (c: StyleCoverage): number => {
+  const eligible = styleEligibleConversations(c);
+  return eligible > 0 ? c.scored / eligible : 0;
+};
 
 /**
- * TS15's ratio guard: either agent's analysed share is under `STYLE_MIN_COVERAGE_RATIO` of the
- * other's. Two agents with nothing analysed are not "apart" (each is `too_few` on its own count).
+ * TS15's ratio guard: either agent's analysed share of their eligible conversations is under
+ * `STYLE_MIN_COVERAGE_RATIO` of the other's. Two agents with nothing analysed are not "apart"
+ * (each is `too_few` on its own count).
  */
 export function styleCoverageApart(a: StyleCoverage, b: StyleCoverage): boolean {
   const sa = share(a);

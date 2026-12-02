@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TalkingStyleFacetKey } from '@magick-agency/contracts/api/agency/coaching';
 import {
   styleCoverageApart,
+  styleEligibleConversations,
   styleFacetStatus,
   styleFindings,
   type StyleCoverage,
@@ -11,14 +12,19 @@ import {
 
 /*
  * styleFindings (docs/talking-style.md §7.1, TS15). Mutation-checked: the coverage-ratio guard,
- * the 40-call floor, the six-agent guard.
+ * the 40-call floor, the six-agent guard, the ratio's denominator (eligible conversations, never
+ * the calls too short to score).
  */
 
 const share = (agent: string, k: number, n: number): StyleFacetFigure => ({ agent_user_id: agent, value: k / n, numerator: k, denominator: n, calls: n });
 const seconds = (agent: string, median: number, calls = 100): StyleFacetFigure => ({ agent_user_id: agent, value: median, numerator: null, denominator: calls, calls });
 /** Six other agents at 60% (300 of 500 each). */
 const REST = Array.from({ length: 6 }, (_, i) => share(`r${i}`, 300, 500));
-const EVEN: [StyleCoverage, StyleCoverage] = [{ scored: 700, conversations: 900 }, { scored: 650, conversations: 850 }];
+/** Coverage rows by status: `scored` of `eligible`, the rest of the eligible ones capped, plus `too_short`. */
+const cov = (scored: number, eligible: number, too_short = 0): StyleCoverage => ({
+  scored, older_version: 0, capped: eligible - scored, not_sampled: 0, unreadable: 0, queued: 0, too_short,
+});
+const EVEN: [StyleCoverage, StyleCoverage] = [cov(700, 900), cov(650, 850)];
 
 const run = (facet: TalkingStyleFacetKey, cohort: StyleFacetFigure[], extra: Partial<StyleFindingsInput> = {}) =>
   styleFindings({ facets: [{ facet, cohort }], picked: ['x', 'y'], coverage: EVEN, ...extra });
@@ -96,8 +102,8 @@ describe('the coverage guards (TS15)', () => {
 
   it('GUARD the ratio: an analysed share just under half the other\'s withholds BOTH agents\' facets', () => {
     const cohort = [share('x', 100, 250), share('y', 200, 250), ...REST];
-    const justOver: [StyleCoverage, StyleCoverage] = [{ scored: 300, conversations: 1000 }, { scored: 600, conversations: 1000 }];
-    const justUnder: [StyleCoverage, StyleCoverage] = [{ scored: 299, conversations: 1000 }, { scored: 600, conversations: 1000 }];
+    const justOver: [StyleCoverage, StyleCoverage] = [cov(300, 1000), cov(600, 1000)];
+    const justUnder: [StyleCoverage, StyleCoverage] = [cov(299, 1000), cov(600, 1000)];
     expect(codes(run('acknowledged', cohort, { coverage: justOver }), 'x')).toEqual(['behind_team', 'behind_other']);
     const under = run('acknowledged', cohort, { coverage: justUnder });
     expect(codes(under, 'x')).toEqual(['too_few']);
@@ -106,11 +112,27 @@ describe('the coverage guards (TS15)', () => {
     expect(codes(run('acknowledged', cohort, { coverage: [justUnder[1], justUnder[0]] }), 'y')).toEqual(['too_few']);
   });
 
+  it('GUARD the ratio is of ELIGIBLE conversations: calls too short to score never count against an agent (TS15)', () => {
+    // A: 200 conversations, 120 under 30 s, 40 scored of the 80 eligible (50%). B: 200 long
+    // conversations, 90 scored (45%). Of all conversations it would be 20% against 45%: apart.
+    const a = cov(40, 80, 120);
+    const b = cov(90, 200);
+    expect(styleEligibleConversations(a)).toBe(80);
+    expect(styleCoverageApart(a, b)).toBe(false);
+    const cohort = [share('x', 16, 40), share('y', 54, 90), ...REST];
+    expect(codes(run('acknowledged', cohort, { coverage: [a, b] }), 'x')).not.toContain('too_few');
+    expect(codes(run('acknowledged', cohort, { coverage: [a, b] }), 'y')).not.toContain('too_few');
+  });
+
+  it('eligible: every status but too_short, older checklists, the cap, the sample, unreadable and queued included', () => {
+    expect(styleEligibleConversations({ scored: 1, older_version: 2, capped: 4, not_sampled: 8, unreadable: 16, queued: 32, too_short: 64 })).toBe(63);
+  });
+
   it('styleCoverageApart: half is enough; nothing analysed on both sides is not apart', () => {
-    expect(styleCoverageApart({ scored: 300, conversations: 1000 }, { scored: 600, conversations: 1000 })).toBe(false);
-    expect(styleCoverageApart({ scored: 299, conversations: 1000 }, { scored: 600, conversations: 1000 })).toBe(true);
-    expect(styleCoverageApart({ scored: 0, conversations: 100 }, { scored: 0, conversations: 100 })).toBe(false);
-    expect(styleCoverageApart({ scored: 0, conversations: 0 }, { scored: 10, conversations: 100 })).toBe(true);
+    expect(styleCoverageApart(cov(300, 1000), cov(600, 1000))).toBe(false);
+    expect(styleCoverageApart(cov(299, 1000), cov(600, 1000))).toBe(true);
+    expect(styleCoverageApart(cov(0, 100), cov(0, 100))).toBe(false);
+    expect(styleCoverageApart(cov(0, 0), cov(10, 100))).toBe(true);
   });
 
   it('styleFacetStatus: the same guards as a figure\'s reportable and withheld', () => {
