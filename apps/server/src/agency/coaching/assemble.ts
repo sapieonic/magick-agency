@@ -90,7 +90,7 @@ export interface CoachingSnapshot {
 
 /** Everything but the evidence: what a plan records, and what the evidence is read for. */
 export interface CoachingPlanned {
-  response: Omit<AgencyCoachingResponse, 'pointers'>;
+  response: Omit<AgencyCoachingResponse, 'pointers' | 'excerpts_available'>;
   pointers: StylePointerPick[];
   /** Per facet, the cohort agents `ahead` on it by Compare's rule (the contrast call's fallback, §7.4). */
   ahead: Partial<Record<TalkingStyleFacetKey, string[]>>;
@@ -409,5 +409,22 @@ function addArms<T extends StyleLinkBand>(into: T, arms: { with: number; with_co
 
 /** The answer: the plan with its pointers' evidence calls. */
 export function coachingAnswer(planned: CoachingPlanned, pointers: AgencyStylePointer[]): AgencyCoachingResponse {
-  return { ...planned.response, pointers };
+  return { ...planned.response, pointers, excerpts_available: true };
+}
+
+/**
+ * The answer for an account whose `analyze_calls` is off: every evidence and contrast call's excerpt
+ * withheld (null), as the call page withholds the transcript, and `excerpts_available` false. The
+ * figures, the moments and the calls themselves stay.
+ */
+export function withoutExcerpts(response: AgencyCoachingResponse): AgencyCoachingResponse {
+  return {
+    ...response,
+    excerpts_available: false,
+    pointers: response.pointers.map((p) => ({
+      ...p,
+      evidence: p.evidence.map((e) => ({ ...e, excerpt: null })),
+      contrast: p.contrast === null ? null : { ...p.contrast, excerpt: null },
+    })),
+  };
 }

@@ -247,6 +247,28 @@ describe('S1: a clear verdict', () => {
     expect(screen.queryByText(/Needs a listen/)).toBeNull();
   });
 
+  it('says the lines are not shown when the account withholds call analysis, keeping the calls and figures', async () => {
+    const r = coachingResponse();
+    r.excerpts_available = false;
+    r.pointers = r.pointers.map((p) => ({ ...p, evidence: p.evidence.map((e) => ({ ...e, excerpt: null })), contrast: p.contrast && { ...p.contrast, excerpt: null } }));
+    mocks.queryCoaching.mockResolvedValue(r);
+    await renderAnswer();
+    expect(screen.getByTestId('coaching-excerpts-withheld').textContent).toBe(
+      'Lines from calls are not shown for this account, because viewing call analysis is turned off in its settings. The figures are still shown.',
+    );
+    const first = screen.getAllByTestId('coaching-pointer')[0]!;
+    expect(within(first).getAllByTestId('coaching-evidence')).toHaveLength(3);
+    expect(first.textContent).not.toContain('The transcript is no longer kept');
+    expect(within(first).queryByRole('button', { name: /Not right/ })).toBeNull();
+    expect(within(first).getAllByTestId('coaching-open-call')).toHaveLength(4);
+  });
+
+  it('says nothing about withheld lines when they are shown', async () => {
+    await renderAnswer();
+    expect(screen.queryByTestId('coaching-excerpts-withheld')).toBeNull();
+    expect(within(screen.getAllByTestId('coaching-pointer')[0]!).getAllByRole('button', { name: /Not right/ }).length).toBeGreaterThan(0);
+  });
+
   it('says Also worth a look, What is working, the action bar and the footnote', async () => {
     await renderAnswer();
     expect(screen.getByTestId('coaching-also').textContent).toContain('Open with who you are and why you are calling (61% against the team’s 82%)');

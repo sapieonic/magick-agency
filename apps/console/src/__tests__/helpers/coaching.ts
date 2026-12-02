@@ -180,6 +180,7 @@ export function coachingResponse(over: Partial<AgencyCoachingResponse> = {}): Ag
     rubric_version: 1,
     measure_version: 1,
     demoted: [],
+    excerpts_available: true,
     agents: [agent(0), agent(1)],
     verdict: {
       code: 'clear',

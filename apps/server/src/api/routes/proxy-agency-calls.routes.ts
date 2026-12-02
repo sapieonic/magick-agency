@@ -600,12 +600,13 @@ export async function proxyAgencyCallsRoutes(app: FastifyInstance): Promise<void
       // beside the agent's name; an answer that names the supervisors is never cached.
       const detail = stripped.body;
       const callId = isDetailEnvelope(detail) && detail.call && typeof detail.call['id'] === 'string' ? detail.call['id'] : null;
-      // The call's talking style (docs/talking-style.md §8.6): with the flag on for the tenant; the
-      // field is left out when it is off or the read failed.
+      // The call's talking style (docs/talking-style.md §8.6): with the flag on for the tenant and
+      // the owning account's `analyze_calls` on (the transcript's own rule: a reading is the call's
+      // analysis); the field is left out otherwise, or when the read failed.
       const [body, listenSessions, style] = await Promise.all([
         withAttemptAgentName(detail, tenantId),
         callId && request.accountId ? callListenSessions(tenantId, request.accountId, callId) : null,
-        callId && request.accountId ? callDetailStyle({ tenantId, accountId: request.accountId }, callId, request.user?.id ?? null) : undefined,
+        callId && request.accountId && analytics ? callDetailStyle({ tenantId, accountId: request.accountId }, callId, request.user?.id ?? null) : undefined,
       ]);
       if (!listenSessions && style === undefined) return reply.send(body);
       noStore(reply);

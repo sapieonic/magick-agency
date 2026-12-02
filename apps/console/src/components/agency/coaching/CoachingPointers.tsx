@@ -17,6 +17,7 @@ import {
   DRILL,
   EVIDENCE_HEADING,
   EXCERPT_GONE,
+  EXCERPTS_WITHHELD,
   FACET_COPY,
   NOTHING_WORKING_YET,
   NO_EVIDENCE,
@@ -120,6 +121,9 @@ export function CoachingPointers(props: CoachingPointersProps) {
           </div>
         ) : null}
         {!clear && pointers.length === 0 ? <p className={compareStyles.emptyNote}>Neither agent is clearly behind the team on any habit in this window.</p> : null}
+        {pointers.length > 0 && !response.excerpts_available ? (
+          <p className={compareStyles.hint} data-testid="coaching-excerpts-withheld">{EXCERPTS_WITHHELD}</p>
+        ) : null}
         {pointers.length > 0 ? (
           <ol className={styles.pointers} data-testid="coaching-pointers">
             {pointers.map((p) => (
@@ -254,6 +258,7 @@ function Pointer({
               campaignId={campaignId}
               tenantId={tenantId}
               accountId={accountId}
+              withheld={!response.excerpts_available}
             />
           ))}
           {pointer.contrast ? (
@@ -270,6 +275,7 @@ function Pointer({
                 campaignId={campaignId}
                 tenantId={tenantId}
                 accountId={accountId}
+                withheld={!response.excerpts_available}
               />
             </>
           ) : null}
@@ -290,6 +296,7 @@ function EvidenceCall({
   campaignId,
   tenantId,
   accountId,
+  withheld,
 }: {
   call: AgencyStyleEvidenceCall;
   open: boolean;
@@ -303,6 +310,8 @@ function EvidenceCall({
   campaignId: string;
   tenantId: string;
   accountId: string;
+  /** The account's lines are withheld (`excerpts_available` false): no excerpt, no Not right?. */
+  withheld: boolean;
 }) {
   const line = evidenceLineWords(call, result);
   const contrast = who !== undefined;
@@ -323,14 +332,14 @@ function EvidenceCall({
             </p>
           ))}
         </blockquote>
-      ) : (
+      ) : withheld ? null : (
         <p className={styles.grey}>{EXCERPT_GONE}</p>
       )}
       <div className={styles.evidenceActions}>
         <Link className={compareStyles.action} to={evidenceCallPath(call, campaignId)} data-testid="coaching-open-call">
           {OPEN_CALL}
         </Link>
-        {isModelFacet(facet) ? (
+        {isModelFacet(facet) && !withheld ? (
           <StyleFeedback
             callId={call.call_id}
             facet={facet}

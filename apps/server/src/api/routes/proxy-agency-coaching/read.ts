@@ -6,6 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { STYLE_RUBRIC_VERSION, type AgencyCoachingOptions } from '@magick-agency/contracts/api/agency/coaching';
 import { catalogRecordsPromises } from '@magick-agency/domain/agent-compare';
+import { withoutExcerpts } from '../../../agency/coaching/assemble.js';
 import { checkCoachingResult, coachingAgentIds, coachingOptionsQuerySchema, coachingQueryBodySchema } from '../../../agency/coaching/validate.js';
 import { clientGoneSignal } from '../proxy-agency-compare/shared.js';
 import { accountOrRefuse } from '../helpers/account-scope.js';
@@ -44,7 +45,10 @@ export async function registerCoachingReadRoutes(app: FastifyInstance, deps: Coa
     try {
       const outcome = await deps.reads.query({ ...scope, agentIds, result, codes: campaign.codes }, gone);
       if (outcome.kind === 'not_in_cohort') return sendCoachingRefusal(reply, 'coaching_agent_not_in_cohort');
-      return reply.send(outcome.response);
+      // The evidence's lines follow the call page's transcript rule: the account's `analyze_calls`
+      // (read per request, never cached with the answer).
+      const lines = await deps.analyticsGranted(tenantId, accountId);
+      return reply.send(lines ? outcome.response : withoutExcerpts(outcome.response));
     } catch (err) {
       return sendReadRefusal(err, reply);
     }

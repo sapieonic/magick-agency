@@ -33,6 +33,7 @@ import { localDateOf, localDayBounds } from '../../../agency/reports/schedule.js
 import { isRequestZone, postgresZoneName } from '../../../agency/zone.js';
 import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
 import { sendRefusal } from '../helpers/refusal.js';
+import { readAccountMediaGrants } from '../helpers/account-media-grants.js';
 import { CLIENT_CLOSED_STATUS } from '../proxy-agency-compare/shared.js';
 
 const log = createChildLogger({ component: 'proxy-agency-coaching' });
@@ -76,6 +77,11 @@ export interface CoachingRouteDeps {
   tenantFlags(tenantId: string): Promise<CoachingTenantFlags>;
   /** `agency_call_analysis` for the account (TS5). */
   analysisOn(tenantId: string, accountId: string): Promise<boolean>;
+  /**
+   * The account's `analyze_calls` (account settings): off, a call's reading and the evidence's lines
+   * are withheld, as the call page withholds the transcript. Fails closed (false) when unreadable.
+   */
+  analyticsGranted(tenantId: string, accountId: string): Promise<boolean>;
   /** The campaign if it is the tenant's AND the account's, else null. */
   campaign(tenantId: string, accountId: string, campaignId: string): Promise<CoachingCampaign | null>;
   names(userIds: readonly string[], tenantId: string): Promise<Map<string, string | null>>;
@@ -104,6 +110,12 @@ export function defaultCoachingRouteDeps(): CoachingRouteDeps {
       };
     },
     analysisOn: (tenantId, accountId) => getFeatureFlagService().isEnabled(analysisFlagFor('agency'), { tenantId, accountId }),
+    async analyticsGranted(tenantId, accountId) {
+      const grants = await readAccountMediaGrants(tenantId, accountId, (err) => {
+        log.error({ err, tenantId }, 'coaching: account settings resolve failed — excerpts and readings withheld (fail closed)');
+      });
+      return grants.analytics;
+    },
     async campaign(tenantId, accountId, campaignId) {
       const row = await agencyCampaignRepository.findById(campaignId);
       if (!row || row.tenant_id !== tenantId || row.account_id !== accountId) return null;

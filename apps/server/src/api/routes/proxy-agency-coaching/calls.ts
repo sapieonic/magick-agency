@@ -4,8 +4,9 @@
  * `POST /coaching/calls/:callId/feedback` ("Right" / "Not right?" on a cited moment; 204; audited).
  * Part of `proxy-agency-coaching.routes.ts`.
  *
- * A malformed id, a call of another account, an inbound call (never read, D7) and a call with no
- * reading are one answer: `404 coaching_call_not_found`. Feedback names a moment the call's reading
+ * A malformed id, a call of another account, an inbound call (never read, D7), a call with no
+ * reading, and any call of an account whose `analyze_calls` is off (a reading is the call's analysis,
+ * withheld as the transcript is) are one answer: `404 coaching_call_not_found`. Feedback names a moment the call's reading
  * actually cited (its facet and turn), or `400 coaching_moment_invalid`; one answer per call, facet
  * and supervisor, a second replacing the first.
  */
@@ -25,6 +26,9 @@ export async function registerCoachingCallRoutes(app: FastifyInstance, deps: Coa
     const callId = uuidOf(request.params.callId);
     if (callId === null) return sendCoachingRefusal(reply, 'coaching_call_not_found');
     const tenantId = request.tenantId!;
+    // A reading is the call's analysis: withheld, as the transcript is, when the account's
+    // `analyze_calls` is off (the same answer as no reading).
+    if (!(await deps.analyticsGranted(tenantId, accountId))) return sendCoachingRefusal(reply, 'coaching_call_not_found');
     const row = await deps.styles.findForCall({ tenantId, accountId }, callId);
     if (row === null) return sendCoachingRefusal(reply, 'coaching_call_not_found');
     const mine = request.user?.id ? await deps.styles.myFeedback({ tenantId }, callId, request.user.id) : [];
@@ -43,6 +47,7 @@ export async function registerCoachingCallRoutes(app: FastifyInstance, deps: Coa
     const userId = request.user?.id;
     if (!userId) return sendCoachingRefusal(reply, 'coaching_call_not_found');
 
+    if (!(await deps.analyticsGranted(tenantId, accountId))) return sendCoachingRefusal(reply, 'coaching_call_not_found');
     const row = await deps.styles.findForCall({ tenantId, accountId }, callId);
     if (row === null) return sendCoachingRefusal(reply, 'coaching_call_not_found');
     const moment = checkFeedback(parsed.data);

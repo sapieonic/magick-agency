@@ -1,8 +1,9 @@
 /**
  * `style` on the attempt and soft-phone call detail reads (docs/talking-style.md §8.6,
  * `AgencyAttemptCallDetail.style`, `AgencyManualCallDetail.style`): the call's talking style for an
- * `agency.supervise` caller (the routes call this only for one, with the media leg) when the tenant
- * has `agency_talking_style_enabled`. Null when the call has no reading; `undefined` (the field
+ * `agency.supervise` caller (the routes call this only for one, with the media leg, and only when the
+ * call's account has `analyze_calls` on, the rule the transcript is shown by) when the tenant has
+ * `agency_talking_style_enabled`. Null when the call has no reading; `undefined` (the field
  * absent) when the flag is off, its store cannot be read, or the read failed: the page then shows no
  * panel, and the call page itself is never refused for it. Inbound calls never have a reading (D7) and
  * their read never asks.

@@ -49,6 +49,7 @@ import {
 import { bulkInsert } from '../agency/insights-rollup-world.js';
 import { agencyInsightsRollupRepository } from '../../../src/db/repositories/agency.repository.js';
 import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
+import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { localDateOf, localInstant } from '../../../src/agency/reports/schedule.js';
 import { localDates } from '../../../src/agency/reports/datasets/shared.js';
 
@@ -170,6 +171,7 @@ function seedOtherCallTypes(): void {
     disposition_code: 'will_pay', disposition_source: 'campaign', dispositioned_at: plus(at, 360), promise_date: day, promise_amount: 500,
   });
   const legId = randomUUID();
+  manual.find((m) => m['id'] === manualId)!['webrtc_call_id'] = legId;
   legs.push({
     id: legId, tenant_id: floor.tenant, account_id: floor.account, caller_id: '+919000000001', destination_phone: '+919811110000',
     provider: 'voicelink', status: 'completed', campaign_id: null, agency_attempt_id: null, origin: 'manual', manual_call_id: manualId,
@@ -187,6 +189,7 @@ function seedOtherCallTypes(): void {
     destination_e164: '+919811110001', caller_id: '+919000000001', state: 'ended', outcome: 'connected',
     dialed_at: at5, bridged_at: plus(at5, 10), ended_at: plus(at5, 200), created_at: at5, settled_at: plus(at5, 260), talk_seconds: 190,
     disposition_code: 'interested', disposition_source: 'campaign', dispositioned_at: plus(at5, 260), promise_date: null, promise_amount: null,
+    webrtc_call_id: null,
   });
   inbound.push({
     id: randomUUID(), tenant_id: floor.tenant, account_id: floor.account, provider_call_id: `pc-${randomUUID()}`,
@@ -259,6 +262,12 @@ async function setFlag(tenant: string, key: string, value: unknown | null): Prom
   await getFeatureFlagService().invalidate({ tenantId: tenant });
 }
 
+async function setAnalyzeCalls(tenant: string, account: string, on: boolean | null): Promise<void> {
+  await q(`INSERT INTO account_settings (tenant_id, account_id, analyze_calls) VALUES ($1, $2, $3)
+           ON CONFLICT (tenant_id, account_id) DO UPDATE SET analyze_calls = EXCLUDED.analyze_calls`, [tenant, account, on]);
+  accountSettingsRepository.invalidate(tenant, account);
+}
+
 beforeAll(async () => {
   mocks.verifyIdToken.mockImplementation(verifyTestToken);
   loaded = await startLoadApp();
@@ -270,6 +279,9 @@ beforeAll(async () => {
     [c0, created, ZONE, JSON.stringify(C0_CATALOG)]);
   await q(`UPDATE agency_campaigns SET status = 'running', default_timezone = $2, record_calls = true WHERE id = $1`, [other.campaigns[0], ZONE]);
   for (const key of ['agency_compare_enabled', 'agency_call_analysis', 'agency_talking_style_enabled']) await setFlag(floor.tenant, key, true);
+  // Both accounts may see their calls' analysis (`analyze_calls`): the call page's transcript rule,
+  // which the readings and the evidence's lines follow.
+  for (const t of [floor, other]) await setAnalyzeCalls(t.tenant, t.account, true);
   // The other tenant: analysis on, talking style OFF (its default).
   await setFlag(other.tenant, 'agency_call_analysis', true);
 
@@ -294,6 +306,7 @@ beforeAll(async () => {
     ['destination_e164', 'text'], ['caller_id', 'text'], ['state', 'text'], ['outcome', 'text'], ['dialed_at', 'timestamptz'], ['bridged_at', 'timestamptz'],
     ['ended_at', 'timestamptz'], ['created_at', 'timestamptz'], ['settled_at', 'timestamptz'], ['talk_seconds', 'int'], ['disposition_code', 'text'],
     ['disposition_source', 'text'], ['dispositioned_at', 'timestamptz'], ['promise_date', 'date'], ['promise_amount', 'numeric'],
+    ['webrtc_call_id', 'uuid'],
   ], manual);
   await bulkInsert(pool, 'agency_inbound_calls', [
     ['id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['provider_call_id', 'text'], ['to_e164', 'text'], ['from_e164', 'text'],
@@ -535,6 +548,55 @@ describe('a call\'s talking style and "Not right?" (§8.6, TS24)', () => {
     await q(`UPDATE agency_calls SET conversation_log = NULL, transcript_meta = NULL WHERE id = $1`, [id]);
     const after = (await call(loaded.app, 'GET', `/proxy/agency/coaching/calls/${id}`, sup(), floor)).json() as AgencyCallStyle;
     expect(after).toMatchObject({ status: 'scored', transcript_kept: false, measured: { agent_words: 150 } });
+  });
+});
+
+describe('the account\'s call analysis access (`analyze_calls`) off: the lines and the readings are withheld, as the transcript is', () => {
+  it('the query keeps its figures and moments, every excerpt is null, and it says lines are not available', async () => {
+    await setAnalyzeCalls(floor.tenant, floor.account, false);
+    try {
+      const res = await ok(body());
+      expect(res.excerpts_available).toBe(false);
+      const p = res.pointers[0]!;
+      expect(p.evidence).toHaveLength(3);
+      for (const e of [...p.evidence, p.contrast!]) {
+        expect(e.excerpt).toBeNull();
+        expect(e.moment).toMatchObject({ turn_index: 2 });
+      }
+      expect(res.agents[0].conversion).toMatchObject({ numerator: 16, denominator: 61 });
+      // NULL inherits the default (off) too.
+      await setAnalyzeCalls(floor.tenant, floor.account, null);
+      expect((await ok(body())).excerpts_available).toBe(false);
+    } finally {
+      await setAnalyzeCalls(floor.tenant, floor.account, true);
+    }
+    const on = await ok(body());
+    expect(on.excerpts_available).toBe(true);
+    expect(on.pointers[0]!.evidence[0]!.excerpt).not.toBeNull();
+  });
+
+  it('the attempt\'s and the soft phone\'s call details leave `style` out; the call\'s reading and its feedback are 404', async () => {
+    const id = leg(3);
+    const attemptId = legs.find((l) => l['id'] === id)!['agency_attempt_id'] as string;
+    const manualId = manual.find((m) => m['agent_user_id'] === agent(0).id)!['id'] as string;
+    const attempt = () => call(loaded.app, 'GET', `/proxy/agency/campaigns/${c0}/attempts/${attemptId}`, sup(), floor);
+    const softPhone = () => call(loaded.app, 'GET', `/proxy/agency/softphone/calls/${manualId}`, sup(), floor);
+    expect((await attempt()).json()).toHaveProperty('style');
+    expect((await softPhone()).json()).toHaveProperty('style');
+    await setAnalyzeCalls(floor.tenant, floor.account, false);
+    try {
+      const a = await attempt();
+      expect(a.statusCode, a.body).toBe(200);
+      expect(a.json()).not.toHaveProperty('style');
+      const sp = await softPhone();
+      expect(sp.statusCode, sp.body).toBe(200);
+      expect(sp.json()).not.toHaveProperty('style');
+      expectRefusal(await call(loaded.app, 'GET', `/proxy/agency/coaching/calls/${id}`, sup(), floor), 'coaching_call_not_found');
+      expectRefusal(await call(loaded.app, 'POST', `/proxy/agency/coaching/calls/${id}/feedback`, sup(), floor,
+        { facet: 'open_question_early', turn_index: 2, verdict: 'looks_right' }), 'coaching_call_not_found');
+    } finally {
+      await setAnalyzeCalls(floor.tenant, floor.account, true);
+    }
   });
 });
 

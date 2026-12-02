@@ -668,6 +668,8 @@ export const EVIDENCE_HEADING = (name: string) => `${name}’s calls`;
 export const CONTRAST_HEADING = 'A call that shows it';
 export const NO_EVIDENCE = 'No call of this window shows it with its lines still kept.';
 export const EXCERPT_GONE = 'The transcript is no longer kept, so the lines cannot be shown.';
+/** The account's `analyze_calls` is off: the call page withholds transcripts, so the lines are withheld here too. */
+export const EXCERPTS_WITHHELD = 'Lines from calls are not shown for this account, because viewing call analysis is turned off in its settings. The figures are still shown.';
 export const ALSO_HEADING = 'Also worth a look';
 export const OPEN_CALL = 'Open call';
 export const WHAT_GOOD_LOOKS_LIKE = 'What good looks like';

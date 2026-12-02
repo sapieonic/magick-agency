@@ -781,6 +781,12 @@ export interface AgencyCoachingResponse {
   pointers: AgencyStylePointer[];
   /** At most {@link STYLE_ALSO_MAX}; with `clear` only. */
   also: AgencyStyleAlso[];
+  /**
+   * The evidence calls' lines may be shown: false when the account's `analyze_calls` is off (the
+   * rule the call page withholds a transcript by), and then every `excerpt` is null and the page
+   * says lines are not shown for this account.
+   */
+  excerpts_available: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
