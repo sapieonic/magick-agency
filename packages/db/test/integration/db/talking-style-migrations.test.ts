@@ -410,7 +410,7 @@ describe('0092 — agency_style_moment_feedback', () => {
 
   it('a model facet, a turn from 0, one of the three verdicts, a version from 1', async () => {
     const callId = (await style()).call_id as string;
-    for (const verdict of ['did_happen', 'did_not_happen', 'wrong_line']) await feedback(callId, { verdict, created_by: randomUUID() });
+    for (const verdict of ['looks_right', 'did_happen', 'did_not_happen', 'wrong_line']) await feedback(callId, { verdict, created_by: randomUUID() });
     await feedback(callId, { facet: 'right_party', turn_index: 0 });
     await expect(feedback(callId, { facet: 'talk_share' })).rejects.toMatchObject(refused('ck_agency_style_moment_feedback_facet'));
     await expect(feedback(callId, { facet: 'pace_wpm' })).rejects.toMatchObject(refused('ck_agency_style_moment_feedback_facet'));

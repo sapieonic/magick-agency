@@ -11,8 +11,9 @@
 --    read, and goes when its reading goes (the retention purge and the erasure path delete the style
 --    row with its call, §10.8). The unique index leads with it, so the cascade has its index.
 --  - `facet`: a facet the model reads and cites (`TALKING_STYLE_MODEL_FACET_KEYS`);
---    `turn_index`: the line the moment cited, 0 or more; `verdict`: `did_happen`, `did_not_happen`
---    or `wrong_line`.
+--    `turn_index`: the line the moment cited, 0 or more; `verdict`: `looks_right` (agrees with the
+--    reading) or a "Not right?": `did_happen`, `did_not_happen` or `wrong_line`. The disagreement rate
+--    of TS24 is the three "Not right?" answers over all four.
 --  - `rubric_version`: the checklist the reading came from; demotion lasts until it changes (TS24).
 --  - `tenant_id` (FK to tenants ON DELETE CASCADE), `account_id`, `created_by` (no FK, as the
 --    agency tables' actor columns). `created_at`: when the answer was last given.
@@ -48,7 +49,7 @@ CREATE TABLE agency_style_moment_feedback (
     'objections_answered', 'language_match', 'commitment_asked', 'next_step_confirmed'
   )),
   CONSTRAINT ck_agency_style_moment_feedback_turn CHECK (turn_index >= 0),
-  CONSTRAINT ck_agency_style_moment_feedback_verdict CHECK (verdict IN ('did_happen', 'did_not_happen', 'wrong_line')),
+  CONSTRAINT ck_agency_style_moment_feedback_verdict CHECK (verdict IN ('looks_right', 'did_happen', 'did_not_happen', 'wrong_line')),
   CONSTRAINT ck_agency_style_moment_feedback_version CHECK (rubric_version >= 1)
 );
 

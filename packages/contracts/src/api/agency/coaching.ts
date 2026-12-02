@@ -873,9 +873,15 @@ export interface AgencyCallStyleChecklist {
   next_step_confirmed: boolean | null;
 }
 
-/** "Not right?" (TS24): what the supervisor says about a moment. */
-export type StyleMomentVerdict = 'did_happen' | 'did_not_happen' | 'wrong_line';
-export const STYLE_MOMENT_VERDICTS = ['did_happen', 'did_not_happen', 'wrong_line'] as const satisfies readonly StyleMomentVerdict[];
+/**
+ * What a supervisor says about a moment (TS24). `looks_right` agrees with the reading; the other
+ * three are a "Not right?" and count as disagreements. A facet's disagreement rate is the
+ * disagreements over all answers for it in the tenant and rubric version.
+ */
+export type StyleMomentVerdict = 'looks_right' | 'did_happen' | 'did_not_happen' | 'wrong_line';
+export const STYLE_MOMENT_VERDICTS = ['looks_right', 'did_happen', 'did_not_happen', 'wrong_line'] as const satisfies readonly StyleMomentVerdict[];
+/** The answers that disagree with a reading (every verdict but `looks_right`). */
+export const STYLE_MOMENT_DISAGREEMENTS = ['did_happen', 'did_not_happen', 'wrong_line'] as const satisfies readonly StyleMomentVerdict[];
 
 /** A supervisor's own earlier feedback on a call's moment. */
 export interface AgencyStyleMomentFeedback {
