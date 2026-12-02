@@ -144,6 +144,7 @@ export function evidenceCall(over: Partial<AgencyStyleEvidenceCall> = {}): Agenc
     call_id: 'call-1',
     call_kind: 'campaign',
     attempt_id: 'att-1',
+    manual_call_id: null,
     agent_user_id: ROHIT,
     started_at: '2026-11-24T06:12:00.000Z',
     talk_seconds: 245,
@@ -212,7 +213,8 @@ export function coachingResponse(over: Partial<AgencyCoachingResponse> = {}): Ag
       { code: 'behind_team', agent_user_id: ROHIT, facet: 'empathy_shown', value: 0.41, baseline: 0.55, interval: [0.35, 0.48], count: 212 },
       { code: 'ahead', agent_user_id: ANANYA, facet: 'objections_answered', value: 0.74, baseline: 0.66, interval: [0.7, 0.78], count: 402 },
       { code: 'behind_team', agent_user_id: ROHIT, facet: 'objections_answered', value: 0.52, baseline: 0.66, interval: [0.47, 0.57], count: 388 },
-      { code: 'behind_other', agent_user_id: ROHIT, facet: 'objections_answered', value: 0.52, baseline: 0.74, interval: [0.15, 0.29], count: 388 },
+      // As the domain sends it: the interval of value − baseline, wholly below zero (the gap's is [0.15, 0.29]).
+      { code: 'behind_other', agent_user_id: ROHIT, facet: 'objections_answered', value: 0.52, baseline: 0.74, interval: [-0.29, -0.15], count: 388 },
       { code: 'behind_team', agent_user_id: ROHIT, facet: 'commitment_asked', value: 0.58, baseline: 0.72, interval: [0.54, 0.62], count: 655 },
       { code: 'behind_team', agent_user_id: ROHIT, facet: 'next_step_confirmed', value: 0.44, baseline: 0.6, interval: [0.4, 0.48], count: 655 },
     ],
@@ -351,7 +353,7 @@ export function coachingPlan(over: Partial<AgencyCoachingPlan> = {}): AgencyCoac
     },
     shown: { compared_with_agent_id: ANANYA, verdict: coachingResponse().verdict, findings: [], pointers: [], also: [] },
     note: 'Rohit, you connect well and customers stay on the line with you.',
-    evidence: [{ call_id: 'call-1', call_kind: 'campaign', attempt_id: 'att-1', facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' }],
+    evidence: [{ call_id: 'call-1', call_kind: 'campaign', attempt_id: 'att-1', manual_call_id: null, facet: 'objections_answered', turn_index: 7, start_seconds: 78, kind: 'missed' }],
     review_on: '2026-12-12',
     review_note: null,
     reviewed_at: null,
@@ -384,7 +386,7 @@ export function coachingPlanDetail(over: Partial<AgencyCoachingPlan> = {}): Agen
       ],
     },
     recent_calls: [
-      { call_id: 'call-r1', call_kind: 'campaign', attempt_id: 'att-r1', started_at: '2026-12-01T05:00:00.000Z', outcome_label: 'Promise to pay', converted: true, facets: { objections_answered: true, open_question_early: false, talk_share: null } },
+      { call_id: 'call-r1', call_kind: 'campaign', attempt_id: 'att-r1', manual_call_id: null, started_at: '2026-12-01T05:00:00.000Z', outcome_label: 'Promise to pay', converted: true, facets: { objections_answered: true, open_question_early: false, talk_share: null } },
     ],
   };
 }

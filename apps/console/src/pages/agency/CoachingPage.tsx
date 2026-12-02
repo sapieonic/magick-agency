@@ -41,6 +41,7 @@ import {
   asOfWords,
   cappedWords,
   firstDaysWords,
+  instantDay,
   mixDiffersWords,
   olderChecklistWords,
   planButtonWords,
@@ -215,7 +216,7 @@ export function CoachingView({ tenantId, accountId, company, now, settleMs = COM
     readyOpts && window && readyOpts.analysis_on && readyOpts.records_calls && pickedAgentsRows.some((a) => a.scored < STYLE_MIN_SCORED_CALLS)
       ? readyOpts.style_started_at === null
         ? 'never'
-        : readyOpts.style_started_at.slice(0, 10) >= window.from
+        : instantDay(readyOpts.style_started_at, zone) >= window.from
           ? 'started'
           : null
       : null;
@@ -323,7 +324,7 @@ export function CoachingView({ tenantId, accountId, company, now, settleMs = COM
 
       {firstDays && !analysisOff ? (
         <section className={compareStyles.card} data-testid="coaching-first-days">
-          <p className={compareStyles.emptyNote}>{firstDays === 'never' ? NOT_STARTED_WORDS : firstDaysWords(readyOpts!.style_started_at!, cohortScored)}</p>
+          <p className={compareStyles.emptyNote}>{firstDays === 'never' ? NOT_STARTED_WORDS : firstDaysWords(readyOpts!.style_started_at!, cohortScored, zone)}</p>
           <div className={styles.progressRows}>
             {pickedAgentsRows.map((a) => (
               <div key={a.agent_user_id} className={styles.progressRow}>

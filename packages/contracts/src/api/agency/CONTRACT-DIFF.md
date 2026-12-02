@@ -359,7 +359,10 @@ served by the public API layer itself and have no dialer counterpart. `AgencyCoa
 and re-exported. It embeds Compare's console shapes unchanged (`AgencyCompareValue`,
 `AgencyCompareCohortMetric`, `AgencyCompareMetricInfo`, `AgencyCompareOutcomeCode`; the result is a
 narrowed `AgencyCompareMetricRef`) and reads `DialerSpeakerRole` from `webrtc-call.ts`. The call style block is also carried, enriched by the public API layer, as `style` on the attempt detail `AgencyAttemptCallDetail` and the soft-phone detail `AgencyManualCallDetail` (never on the inbound detail, D7). The mobile app
-reads none of it (no fixture, not in `literals.json`).
+reads none of it (no fixture, not in `literals.json`). Each call it names (an evidence call, a plan's
+evidence and recent calls) carries its media leg (`call_id`, the style row's key) and the id of the call
+page it opens: `attempt_id` (the attempt call page's id) for a dialler call, `manual_call_id`
+(`AgencyManualCall.id`) for a soft-phone call.
 
 Team performance (`team-performance.ts`, docs/team-performance.md) is console-side only too: the
 read (`AgencyTeamPerformanceQuery`, `AgencyTeamPerformance` and its parts), its vocabularies

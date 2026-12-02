@@ -65,13 +65,27 @@ export interface CoachingPointersProps {
   compareLink: string | null;
 }
 
-/** The call page an evidence call opens, at its moment (`?moment=`). */
-export function evidenceCallPath(call: Pick<AgencyStyleEvidenceCall, 'call_kind' | 'attempt_id' | 'call_id' | 'moment'>, campaignId: string): string {
-  const moment = `?moment=${call.moment.turn_index}`;
-  if (call.call_kind === 'campaign' && call.attempt_id) {
-    return `/agency/campaigns/${encodeURIComponent(campaignId)}/attempts/${encodeURIComponent(call.attempt_id)}${moment}`;
+/**
+ * The call page a coached call opens (an evidence call, a plan's call), at its moment when given
+ * (`?moment=`): a dialler call's attempt page by its `attempt_id`, a soft-phone call's page by its
+ * `manual_call_id`. Never by `call_id`, the media leg, which neither page loads a call by. Null when
+ * the page's id is missing (a plan kept before it was recorded): the call is said, not linked.
+ */
+export function styleCallPath(
+  call: Pick<AgencyStyleEvidenceCall, 'call_kind' | 'attempt_id' | 'manual_call_id'>,
+  campaignId: string,
+  turnIndex?: number,
+): string | null {
+  const moment = turnIndex === undefined ? '' : `?moment=${turnIndex}`;
+  if (call.call_kind === 'campaign') {
+    return call.attempt_id ? `/agency/campaigns/${encodeURIComponent(campaignId)}/attempts/${encodeURIComponent(call.attempt_id)}${moment}` : null;
   }
-  return `/agency/softphone/calls/${encodeURIComponent(call.call_id)}${moment}`;
+  return call.manual_call_id ? `/agency/softphone/calls/${encodeURIComponent(call.manual_call_id)}${moment}` : null;
+}
+
+/** The call page an evidence call opens, at its moment; null when it has no page to open. */
+export function evidenceCallPath(call: Pick<AgencyStyleEvidenceCall, 'call_kind' | 'attempt_id' | 'manual_call_id' | 'moment'>, campaignId: string): string | null {
+  return styleCallPath(call, campaignId, call.moment.turn_index);
 }
 
 function isModelFacet(facet: TalkingStyleFacetKey): facet is TalkingStyleModelFacetKey {
@@ -315,6 +329,7 @@ function EvidenceCall({
 }) {
   const line = evidenceLineWords(call, result);
   const contrast = who !== undefined;
+  const path = evidenceCallPath(call, campaignId);
   return (
     <details
       className={styles.evidenceCall}
@@ -336,9 +351,11 @@ function EvidenceCall({
         <p className={styles.grey}>{EXCERPT_GONE}</p>
       )}
       <div className={styles.evidenceActions}>
-        <Link className={compareStyles.action} to={evidenceCallPath(call, campaignId)} data-testid="coaching-open-call">
-          {OPEN_CALL}
-        </Link>
+        {path ? (
+          <Link className={compareStyles.action} to={path} data-testid="coaching-open-call">
+            {OPEN_CALL}
+          </Link>
+        ) : null}
         {isModelFacet(facet) && !withheld ? (
           <StyleFeedback
             callId={call.call_id}

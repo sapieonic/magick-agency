@@ -182,6 +182,8 @@ export interface StyleEvidenceRow {
   call_id: string;
   call_kind: 'campaign' | 'manual';
   attempt_id: string | null;
+  /** The soft-phone call (its call page's id) for a `manual` row, off the leg; null for `campaign`. */
+  manual_call_id: string | null;
   agent_user_id: string;
   call_started_at: Date;
   talk_seconds: number;
@@ -196,6 +198,8 @@ export interface StyleEvidenceCallKind {
   call_kind: 'campaign' | 'manual';
   /** The dialler attempt; null for a soft-phone call. */
   attempt_id: string | null;
+  /** The soft-phone call, off the leg; null for a dialler call. */
+  manual_call_id: string | null;
   /** Whose call it is. */
   agent_user_id: string;
   /** Its reading is `scored`. */
@@ -207,6 +211,8 @@ export interface StyleRecentCallRow {
   call_id: string;
   call_kind: 'campaign' | 'manual';
   attempt_id: string | null;
+  /** The soft-phone call, off the leg; null for a dialler call. */
+  manual_call_id: string | null;
   call_started_at: Date;
   disposition_code: string | null;
   converted: boolean;
@@ -729,7 +735,8 @@ export class AgencyCoachingReadRepository {
       }
       const prefer = r.prefer ? p.add(r.prefer) : null;
       branches.push(`(
-        SELECT ${p.add(r.slot)}::text AS slot, s.call_id, s.call_kind, s.attempt_id, s.agent_user_id, s.call_started_at,
+        SELECT ${p.add(r.slot)}::text AS slot, s.call_id, s.call_kind, s.attempt_id,
+               CASE WHEN s.call_kind = 'manual' THEN lc.manual_call_id END AS manual_call_id, s.agent_user_id, s.call_started_at,
                s.talk_seconds, COALESCE(a.disposition_code, m.disposition_code) AS disposition_code,
                (${converted}) AS converted, s.moments, s.longest_stretch_at
           FROM agency_call_style s
@@ -775,7 +782,7 @@ export class AgencyCoachingReadRepository {
     const converted = styleConvertedSql(q.result, codesParam);
     const limit = p.add(q.limit);
     const { rows } = await db.query<Record<string, unknown>>(
-      `SELECT s.call_id, s.call_kind, s.attempt_id, s.call_started_at,
+      `SELECT s.call_id, s.call_kind, s.attempt_id, lc.manual_call_id, s.call_started_at,
               COALESCE(a.disposition_code, m.disposition_code) AS disposition_code, (${converted}) AS converted,
               s.greeted, s.gave_name, s.gave_company, s.gave_reason, s.right_party, s.open_question_early, s.acknowledged,
               s.hardship, s.empathy_shown, s.objections_raised, s.objections_answered, s.language_match,
@@ -798,6 +805,7 @@ export class AgencyCoachingReadRepository {
       call_id: String(r['call_id']),
       call_kind: r['call_kind'] as 'campaign' | 'manual',
       attempt_id: (r['attempt_id'] as string | null) ?? null,
+      manual_call_id: (r['manual_call_id'] as string | null) ?? null,
       call_started_at: r['call_started_at'] as Date,
       disposition_code: (r['disposition_code'] as string | null) ?? null,
       converted: r['converted'] === true,
@@ -841,20 +849,24 @@ export class AgencyCoachingReadRepository {
 
   /**
    * The given calls' style rows on the campaign in the account (a plan's evidence, checked before it
-   * is kept): their kind and dialler attempt (null for a soft-phone call), whose call each is and
-   * whether it was scored, by call id. A call not read for talking style there is absent.
+   * is kept): their kind, dialler attempt (null for a soft-phone call) and soft-phone call (off the
+   * leg, by its primary key; null for a dialler call), whose call each is and whether it was scored,
+   * by call id. A call not read for talking style there is absent.
    */
   async callKinds(db: RosterQueryable, q: { tenantId: string; accountId: string; campaignId: string; callIds: readonly string[] }):
     Promise<Map<string, StyleEvidenceCallKind>> {
     if (q.callIds.length === 0) return new Map();
-    const { rows } = await db.query<{ call_id: string; call_kind: 'campaign' | 'manual'; attempt_id: string | null; agent_user_id: string; status: string }>(
-      `SELECT call_id, call_kind, attempt_id, agent_user_id, status FROM agency_call_style
-        WHERE call_id = ANY($1::uuid[]) AND tenant_id = $2::uuid AND account_id = $3::uuid AND campaign_id = $4::uuid`,
+    const { rows } = await db.query<{ call_id: string; call_kind: 'campaign' | 'manual'; attempt_id: string | null; manual_call_id: string | null; agent_user_id: string; status: string }>(
+      `SELECT s.call_id, s.call_kind, s.attempt_id, lc.manual_call_id, s.agent_user_id, s.status
+         FROM agency_call_style s
+         LEFT JOIN agency_calls lc ON s.call_kind = 'manual' AND lc.id = s.call_id AND lc.tenant_id = s.tenant_id
+        WHERE s.call_id = ANY($1::uuid[]) AND s.tenant_id = $2::uuid AND s.account_id = $3::uuid AND s.campaign_id = $4::uuid`,
       [[...q.callIds], q.tenantId, q.accountId, q.campaignId],
     );
     return new Map(rows.map((r) => [r.call_id, {
       call_kind: r.call_kind,
       attempt_id: r.call_kind === 'campaign' ? r.attempt_id : null,
+      manual_call_id: r.call_kind === 'manual' ? r.manual_call_id : null,
       agent_user_id: r.agent_user_id,
       scored: r.status === 'scored',
     }]));

@@ -105,8 +105,9 @@ export function planToWire(
     baseline,
     shown: row.shown as unknown as AgencyCoachingPlanShown,
     note: row.note,
-    // A plan saved before `attempt_id` existed carries none: null, as for a soft-phone call.
-    evidence: row.evidence.map((e) => ({ ...e, attempt_id: e.attempt_id ?? null })),
+    // A plan saved before `attempt_id` or `manual_call_id` existed carries none: null (the page then
+    // says the call and does not link it).
+    evidence: row.evidence.map((e) => ({ ...e, attempt_id: e.attempt_id ?? null, manual_call_id: e.manual_call_id ?? null })),
     review_on: row.review_on,
     review_note: row.review_note,
     reviewed_at: row.reviewed_at === null ? null : new Date(row.reviewed_at).toISOString(),
@@ -114,6 +115,15 @@ export function planToWire(
     created_at: new Date(row.created_at).toISOString(),
     updated_at: new Date(row.updated_at).toISOString(),
   };
+}
+
+/**
+ * A "Change focus" review's aims (`PATCH`, docs/talking-style.md §8.8): the aims it sends replace the
+ * plan's (an empty list clears them); left out, the plan keeps its aims for the habits still in focus
+ * and drops those of the habits taken off.
+ */
+export function changeFocusAims<A extends { facet: string }>(sent: readonly A[] | undefined, stored: readonly A[], focus: readonly string[]): A[] {
+  return sent !== undefined ? [...sent] : stored.filter((a) => focus.includes(a.facet));
 }
 
 /** The band a stored plan was made with. */
@@ -223,6 +233,7 @@ export function planCall(row: StyleRecentCallRow, focus: readonly TalkingStyleFa
     call_id: row.call_id,
     call_kind: row.call_kind,
     attempt_id: row.call_kind === 'campaign' ? row.attempt_id : null,
+    manual_call_id: row.call_kind === 'manual' ? row.manual_call_id : null,
     started_at: row.call_started_at.toISOString(),
     outcome_label: labelOf(row.disposition_code),
     converted: row.converted,

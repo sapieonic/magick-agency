@@ -275,6 +275,20 @@ const STYLE_COLUMNS: Array<[string, string]> = [
   ['next_step_confirmed', 'boolean'], ['mood_shift', 'real'], ['moments', 'jsonb'], ['scored_at', 'timestamptz'],
 ];
 
+/** The soft-phone calls' and the call legs' columns as the seed writes them. */
+const MANUAL_COLUMNS: Array<[string, string]> = [
+  ['id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['session_id', 'uuid'], ['agent_user_id', 'uuid'], ['campaign_id', 'uuid'],
+  ['destination_e164', 'text'], ['caller_id', 'text'], ['state', 'text'], ['outcome', 'text'], ['dialed_at', 'timestamptz'], ['bridged_at', 'timestamptz'],
+  ['ended_at', 'timestamptz'], ['created_at', 'timestamptz'], ['settled_at', 'timestamptz'], ['talk_seconds', 'int'], ['disposition_code', 'text'],
+  ['disposition_source', 'text'], ['dispositioned_at', 'timestamptz'], ['promise_date', 'date'], ['promise_amount', 'numeric'],
+  ['webrtc_call_id', 'uuid'],
+];
+const LEG_COLUMNS: Array<[string, string]> = [
+  ['id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['caller_id', 'text'], ['destination_phone', 'text'], ['provider', 'text'],
+  ['status', 'text'], ['campaign_id', 'uuid'], ['agency_attempt_id', 'uuid'], ['origin', 'text'], ['manual_call_id', 'uuid'],
+  ['created_at', 'timestamptz'], ['recording_requested', 'boolean'], ['analysis_status', 'text'], ['conversation_log', 'jsonb'], ['metadata', 'jsonb'],
+];
+
 async function setAnalyzeCalls(tenant: string, account: string, on: boolean | null): Promise<void> {
   await q(`INSERT INTO account_settings (tenant_id, account_id, analyze_calls) VALUES ($1, $2, $3)
            ON CONFLICT (tenant_id, account_id) DO UPDATE SET analyze_calls = EXCLUDED.analyze_calls`, [tenant, account, on]);
@@ -314,13 +328,7 @@ beforeAll(async () => {
     ['wrapup_started_at', 'timestamptz'], ['wrapup_ended_at', 'timestamptz'], ['wrapup_resolution', 'text'],
     ['dispositioned_at', 'timestamptz'], ['promise_date', 'date'], ['promise_amount', 'numeric'],
   ], attempts);
-  await bulkInsert(pool, 'agency_manual_calls', [
-    ['id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['session_id', 'uuid'], ['agent_user_id', 'uuid'], ['campaign_id', 'uuid'],
-    ['destination_e164', 'text'], ['caller_id', 'text'], ['state', 'text'], ['outcome', 'text'], ['dialed_at', 'timestamptz'], ['bridged_at', 'timestamptz'],
-    ['ended_at', 'timestamptz'], ['created_at', 'timestamptz'], ['settled_at', 'timestamptz'], ['talk_seconds', 'int'], ['disposition_code', 'text'],
-    ['disposition_source', 'text'], ['dispositioned_at', 'timestamptz'], ['promise_date', 'date'], ['promise_amount', 'numeric'],
-    ['webrtc_call_id', 'uuid'],
-  ], manual);
+  await bulkInsert(pool, 'agency_manual_calls', MANUAL_COLUMNS, manual);
   await bulkInsert(pool, 'agency_inbound_calls', [
     ['id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['provider_call_id', 'text'], ['to_e164', 'text'], ['from_e164', 'text'],
     ['state', 'text'], ['outcome', 'text'], ['arrived_at', 'timestamptz'], ['bridged_at', 'timestamptz'], ['ended_at', 'timestamptz'],
@@ -332,11 +340,7 @@ beforeAll(async () => {
     provider: 'voicelink', status: 'completed', campaign_id: other.campaigns[0], agency_attempt_id: null, origin: 'campaign', manual_call_id: null,
     created_at: otherAt, recording_requested: true, analysis_status: 'completed', conversation_log: transcript(true), metadata: {},
   });
-  await bulkInsert(pool, 'agency_calls', [
-    ['id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['caller_id', 'text'], ['destination_phone', 'text'], ['provider', 'text'],
-    ['status', 'text'], ['campaign_id', 'uuid'], ['agency_attempt_id', 'uuid'], ['origin', 'text'], ['manual_call_id', 'uuid'],
-    ['created_at', 'timestamptz'], ['recording_requested', 'boolean'], ['analysis_status', 'text'], ['conversation_log', 'jsonb'], ['metadata', 'jsonb'],
-  ], legs);
+  await bulkInsert(pool, 'agency_calls', LEG_COLUMNS, legs);
   styles.push({
     ...styleRow({ callId: otherLeg, agentId: other.agents[0]!.id, kind: 'manual', attemptId: null, attemptNumber: null, at: otherAt, open: true }),
     tenant_id: other.tenant, account_id: other.account, campaign_id: other.campaigns[0],
@@ -430,6 +434,7 @@ describe('every figure equals the seed (promises: dialler and soft phone, never 
     for (const e of p.evidence) {
       expect(e).toMatchObject({ agent_user_id: agent(1).id, converted: false, call_kind: 'campaign', moment: { turn_index: 2, kind: 'missed' } });
       expect(e.attempt_id).toEqual(expect.any(String));
+      expect(e.manual_call_id).toBeNull();
       // The cited turn and one either side, read from the transcript now (TS26).
       expect(e.excerpt!.map((t) => [t.turn_index, t.role, t.cited])).toEqual([[1, 'customer', false], [2, 'agent', true], [3, 'customer', false]]);
       expect(e.excerpt![1]!.content).toBe('Aapki EMI pending hai, aaj bhar denge?');
@@ -695,8 +700,8 @@ describe('coaching plans (TS28, D11)', () => {
     expect(plan.review_on).toBe(shiftDate(TODAY, 14));
     // The evidence's kind and dialler attempt are the store's: the plan page links a dialler call by its attempt.
     expect(plan.evidence).toEqual([
-      { call_id: diallerLeg()['id'], call_kind: 'campaign', attempt_id: diallerLeg()['agency_attempt_id'], facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'missed' },
-      { call_id: contrast!.call_id, call_kind: 'campaign', attempt_id: contrast!.attempt_id, facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'done' },
+      { call_id: diallerLeg()['id'], call_kind: 'campaign', attempt_id: diallerLeg()['agency_attempt_id'], manual_call_id: null, facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'missed' },
+      { call_id: contrast!.call_id, call_kind: 'campaign', attempt_id: contrast!.attempt_id, manual_call_id: null, facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'done' },
     ]);
 
     const list = (await call(loaded.app, 'GET', `/proxy/agency/coaching/plans?campaign_id=${c0}`, sup(), floor)).json() as AgencyCoachingPlanList;
@@ -715,6 +720,29 @@ describe('coaching plans (TS28, D11)', () => {
     await drainAudits();
     const { rows } = await q(`SELECT action FROM platform_audit_log WHERE resource_id = $1 ORDER BY created_at`, [plan.id]);
     expect(rows.map((r) => r.action)).toEqual(['agency_coaching_plan.created', 'agency_coaching_plan.completed']);
+  });
+
+  it('a review that changes focus keeps the aims of the habits still in focus unless it sends its own', async () => {
+    const created = await call(loaded.app, 'POST', '/proxy/agency/coaching/plans', sup(), floor, planBody({
+      agent_user_id: agent(3).id, focus_facets: ['open_question_early', 'acknowledged'],
+      aims: [{ facet: 'open_question_early', target: 0.4 }, { facet: 'acknowledged', target: 0.8 }],
+    }));
+    expect(created.statusCode, created.body).toBe(201);
+    const id = (created.json() as AgencyCoachingPlan).id;
+    const patch = (b: Record<string, unknown>) => call(loaded.app, 'PATCH', `/proxy/agency/coaching/plans/${id}`, sup(), floor,
+      { action: 'review', decision: 'change_focus', review_on: shiftDate(TODAY, 14), ...b });
+    try {
+      // No aims sent: open_question_early's is kept, acknowledged's goes with its habit.
+      const kept = await patch({ focus_facets: ['open_question_early', 'opening_complete'] });
+      expect(kept.statusCode, kept.body).toBe(200);
+      expect(kept.json()).toMatchObject({ focus_facets: ['open_question_early', 'opening_complete'], aims: [{ facet: 'open_question_early', target: 0.4 }] });
+      // Sent, they replace the plan's; an empty list clears them.
+      const replaced = await patch({ focus_facets: ['open_question_early', 'opening_complete'], aims: [{ facet: 'opening_complete', target: 0.9 }] });
+      expect(replaced.json()).toMatchObject({ aims: [{ facet: 'opening_complete', target: 0.9 }] });
+      expect((await patch({ focus_facets: ['opening_complete'], aims: [] })).json()).toMatchObject({ aims: [] });
+    } finally {
+      await q(`DELETE FROM agency_coaching_plans WHERE id = $1`, [id]);
+    }
   });
 
   it('invalid plans are 400 with the field named; an unknown or malformed plan is 404', async () => {
@@ -868,5 +896,71 @@ describe('a demotion is sticky (TS24): it outlives the answers that made it, unt
       await q(`DELETE FROM agency_style_facet_demotions WHERE tenant_id = $1`, [floor.tenant]);
       await q(`DELETE FROM agency_style_moment_feedback WHERE tenant_id = $1`, [floor.tenant]);
     }
+  });
+});
+
+describe('a soft-phone call is opened by its manual call, never by its leg (the soft-phone call page loads a manual call)', () => {
+  // Agent 0's soft-phone promise of a moment ago, with the open question: the newest call that shows
+  // the habit and converted, so the contrast for agent 1's pointer in a window up to today.
+  const manualId = randomUUID();
+  const legId = randomUUID();
+  const at = new Date(Date.now() - 1000);
+  let planId: string | null = null;
+
+  beforeAll(async () => {
+    const session = sessions.find((x) => x['agent_user_id'] === agent(0).id && x['kind'] === 'softphone')!;
+    const pool = getTestPool();
+    await bulkInsert(pool, 'agency_manual_calls', MANUAL_COLUMNS, [{
+      id: manualId, tenant_id: floor.tenant, account_id: floor.account, session_id: session['id'], agent_user_id: agent(0).id, campaign_id: c0,
+      destination_e164: '+919811110002', caller_id: '+919000000001', state: 'ended', outcome: 'connected',
+      dialed_at: at, bridged_at: at, ended_at: at, created_at: at, settled_at: at, talk_seconds: 290,
+      disposition_code: 'will_pay', disposition_source: 'campaign', dispositioned_at: at, promise_date: TODAY, promise_amount: 500, webrtc_call_id: legId,
+    }]);
+    await bulkInsert(pool, 'agency_calls', LEG_COLUMNS, [{
+      id: legId, tenant_id: floor.tenant, account_id: floor.account, caller_id: '+919000000001', destination_phone: '+919811110002',
+      provider: 'voicelink', status: 'completed', campaign_id: null, agency_attempt_id: null, origin: 'manual', manual_call_id: manualId,
+      created_at: at, recording_requested: true, analysis_status: 'completed', conversation_log: transcript(true), metadata: {},
+    }]);
+    await bulkInsert(pool, 'agency_call_style', STYLE_COLUMNS, [styleRow({ callId: legId, agentId: agent(0).id, kind: 'manual', attemptId: null, attemptNumber: null, at, open: true })]);
+  });
+
+  afterAll(async () => {
+    if (planId) await q(`DELETE FROM agency_coaching_plans WHERE id = $1`, [planId]);
+    await q(`DELETE FROM agency_call_style WHERE call_id = $1`, [legId]);
+    await q(`DELETE FROM agency_calls WHERE id = $1`, [legId]);
+    await q(`DELETE FROM agency_manual_calls WHERE id = $1`, [manualId]);
+  });
+
+  it('an evidence call carries its manual call; the soft-phone call page loads by it and not by the leg', async () => {
+    const res = await ok(body({ agent_ids: [agent(1).id, agent(0).id], to: TODAY }));
+    expect(res.pointers[0]!.contrast).toMatchObject({ call_id: legId, call_kind: 'manual', attempt_id: null, manual_call_id: manualId, agent_user_id: agent(0).id });
+    for (const e of res.pointers[0]!.evidence) expect(e).toMatchObject({ call_kind: 'campaign', manual_call_id: null });
+    const page = await call(loaded.app, 'GET', `/proxy/agency/softphone/calls/${manualId}`, sup(), floor);
+    expect(page.statusCode, page.body).toBe(200);
+    // The page's Talking style panel (and its "Not right?") is the leg's reading.
+    expect((page.json() as { style: AgencyCallStyle }).style).toMatchObject({ call_id: legId, call_kind: 'manual' });
+    expect((await call(loaded.app, 'GET', `/proxy/agency/softphone/calls/${legId}`, sup(), floor)).statusCode).toBe(404);
+  });
+
+  it('a plan keeps a soft-phone evidence call\'s manual call, the store\'s and not the body\'s, and its recent calls carry it', async () => {
+    const dialler = legs.find((l) => l['origin'] === 'campaign' && styles.some((x) => x['call_id'] === l['id'] && x['agent_user_id'] === agent(0).id && x['status'] === 'scored'))!;
+    const created = await call(loaded.app, 'POST', '/proxy/agency/coaching/plans', sup(), floor, {
+      campaign_id: c0, agent_user_id: agent(0).id, compared_with_agent_id: agent(1).id, result: PROMISES, from: FROM, to: TO, timezone: ZONE,
+      focus_facets: ['open_question_early'],
+      evidence: [
+        { call_id: legId, manual_call_id: randomUUID(), facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'done' },
+        { call_id: dialler['id'], facet: 'open_question_early', turn_index: 2, start_seconds: 10, kind: 'missed' },
+      ],
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const plan = created.json() as AgencyCoachingPlan;
+    planId = plan.id;
+    expect(plan.evidence.map((e) => [e.call_kind, e.attempt_id, e.manual_call_id])).toEqual([
+      ['manual', null, manualId],
+      ['campaign', dialler['agency_attempt_id'], null],
+    ]);
+    const detail = (await call(loaded.app, 'GET', `/proxy/agency/coaching/plans/${plan.id}`, sup(), floor)).json() as AgencyCoachingPlanDetail;
+    expect(detail.plan.evidence.map((e) => e.manual_call_id)).toEqual([manualId, null]);
+    expect(detail.recent_calls).toEqual([expect.objectContaining({ call_id: legId, call_kind: 'manual', attempt_id: null, manual_call_id: manualId })]);
   });
 });

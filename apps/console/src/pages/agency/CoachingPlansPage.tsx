@@ -13,7 +13,7 @@ import { browserZone } from '../../utils/reports/reportWindow';
 import { CapabilityUnavailable } from '../../components/common/CapabilityUnavailable';
 import { CompareReadError } from '../../components/agency/compare/CompareReadError';
 import { TALKING_STYLE_FLAG, coachingPlanPath } from '../../utils/coaching/coachingFlag';
-import { FACET_COPY, PLAN, STATES, dayWords, planListStatusWords } from '../../utils/coaching/copy';
+import { FACET_COPY, PLAN, STATES, dayWords, instantDayWords, planListStatusWords } from '../../utils/coaching/copy';
 import compareStyles from '../../components/agency/compare/Compare.module.css';
 import styles from '../../components/agency/coaching/Coaching.module.css';
 
@@ -35,7 +35,7 @@ export default function CoachingPlansPage() {
 }
 
 export function CoachingPlansView({ tenantId, accountId, now }: { tenantId: string; accountId: string; now?: Date }) {
-  // The reader's zone: a plan is due for review on its date where the reader is.
+  // The reader's zone: a plan is due for review on its date where the reader is, and started on its day there.
   const [zone] = useState(browserZone);
   const read = useCompareRead(`${tenantId}/${accountId}/${zone}`, (signal) => listCoachingPlans({ timezone: zone }, tenantId, accountId, signal));
   const plans = read.data?.plans ?? null;
@@ -62,7 +62,7 @@ export function CoachingPlansView({ tenantId, accountId, now }: { tenantId: stri
               </thead>
               <tbody>
                 {plans.map((p) => {
-                  const status = planListStatusWords(p.status, p.review_due, p.created_at, at);
+                  const status = planListStatusWords(p.status, p.review_due, p.created_at, at, zone);
                   return (
                     <tr key={p.id} data-testid="coaching-plan-row">
                       <th scope="row">
@@ -70,7 +70,7 @@ export function CoachingPlansView({ tenantId, accountId, now }: { tenantId: stri
                       </th>
                       <td>{p.campaign_name}</td>
                       <td>{p.focus_facets.map((f) => FACET_COPY[f].name).join(' · ')}</td>
-                      <td>{dayWords(p.created_at.slice(0, 10))}</td>
+                      <td>{instantDayWords(p.created_at, zone)}</td>
                       <td>{dayWords(p.review_on)}</td>
                       <td>
                         <span className={styles.statusChip} data-tone={p.review_due && p.status === 'active' ? 'due' : undefined}>

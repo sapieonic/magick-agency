@@ -24,6 +24,7 @@ import { formatCount, pct, plural } from '../format/number';
 import { durationWords } from '../format/duration';
 import { dateFormatter, upperDayPeriod } from '../format/date';
 import { formatReportDay } from '../reports/reportCopy';
+import { zoneDay } from '../agency/insights/range';
 
 /**
  * Every sentence of the Coaching page, the call page's Talking style panel, the plans and Settings ›
@@ -88,6 +89,20 @@ export function whenWords(iso: string): string {
 /** A local day: "12 Dec". */
 export function dayWords(day: string): string {
   return formatReportDay(day, false);
+}
+
+/**
+ * The day an instant falls on in `zone` (the reader's, the page's zone): `2026-11-27T19:30:00Z` is
+ * 28 Nov at 1:00 AM in Kolkata. Never the instant's UTC date (`iso.slice(0, 10)`), which is the day
+ * before for the first five and a half hours of an Indian day.
+ */
+export function instantDay(iso: string, zone: string): string {
+  return zoneDay(zone, new Date(iso));
+}
+
+/** An instant's day in `zone` as words: "28 Nov". */
+export function instantDayWords(iso: string, zone: string): string {
+  return dayWords(instantDay(iso, zone));
 }
 
 /** "1 Nov to 28 Nov". */
@@ -399,7 +414,12 @@ export function agentResultWords(agent: AgencyCoachingAgent, info: AgencyCompare
   return `${result.count(c.numerator)} in ${plural(denominator, 'conversation')}${range}`;
 }
 
-/** The stat block's range: "likely 4.7 to 12.1", or "could be anywhere from 7.4 points the other way to 14.9 points". */
+/**
+ * A gap's range: "likely 4.7 to 12.1", or "could be anywhere from 7.4 points the other way to 14.9
+ * points". `interval` is the GAP's, oriented as the gap is named (above zero is the named way round,
+ * below zero the other way): the verdict's is already; a `behind_other` finding's is of the agent's
+ * share minus the other's and is turned round first ({@link behindOtherGapInterval}).
+ */
 export function gapRangeWords(interval: [number, number] | null): string | null {
   if (!interval) return null;
   const [low, high] = interval;
@@ -600,8 +620,18 @@ export function facetCountsWords(facet: TalkingStyleFacetKey, rows: ReadonlyArra
 }
 
 /**
+ * A `behind_other` finding's interval as the gap's: the finding's is of `value − baseline` (the agent's
+ * share minus the other agent's, below zero when the agent is behind), the gap is the other agent's
+ * share minus the agent's, so the interval is negated and its ends swapped.
+ */
+export function behindOtherGapInterval(interval: [number, number] | null): [number, number] | null {
+  return interval ? [-interval[1], -interval[0]] : null;
+}
+
+/**
  * The expanded row's gap between the two, in whole points as the facets' shares are shown: "Gap 22
- * points, likely 15 to 29." The range only when the server sent one.
+ * points, likely 15 to 29." The range only when the server sent one, oriented as the gap
+ * ({@link gapRangeWords}).
  */
 export function facetGapWords(gap: number, interval: [number, number] | null): string {
   const range = gapRangeWords(interval);
@@ -772,9 +802,9 @@ export const STATES = {
   noOutcomes: 'Choose at least one outcome.',
 } as const;
 
-/** §8.5 "First days after turning on". */
-export function firstDaysWords(startedAt: string, scored: number): string {
-  return `Talking style started on ${dayWords(startedAt.slice(0, 10))}. ${plural(scored, 'call')} analysed so far. Comparisons need at least ${STYLE_MIN_SCORED_CALLS} analysed calls for each agent.`;
+/** §8.5 "First days after turning on", the start on the reader's day (`zone`). */
+export function firstDaysWords(startedAt: string, scored: number, zone: string): string {
+  return `Talking style started on ${instantDayWords(startedAt, zone)}. ${plural(scored, 'call')} analysed so far. Comparisons need at least ${STYLE_MIN_SCORED_CALLS} analysed calls for each agent.`;
 }
 
 export const NOT_STARTED_WORDS = 'No calls have been analysed for talking style yet. Comparisons need at least 40 analysed calls for each agent.';
@@ -954,16 +984,18 @@ export const PLAN_STATUS_WORDS: Readonly<Record<StylePlanStatus, string>> = {
 };
 
 /** The Plans list's status: "Week 2", "Review due", "Completed". */
-export function planListStatusWords(status: StylePlanStatus, reviewDue: boolean, createdAt: string, now: Date): string {
+/** A plan's status in the list; an active plan's week counts the reader's days (`zone`) from the day it started. */
+export function planListStatusWords(status: StylePlanStatus, reviewDue: boolean, createdAt: string, now: Date, zone: string): string {
   if (status !== 'active') return PLAN_STATUS_WORDS[status];
   if (reviewDue) return 'Review due';
-  const days = Math.max(0, Math.floor((now.getTime() - new Date(createdAt).getTime()) / 86_400_000));
+  const day = (d: string) => Date.parse(`${d}T00:00:00Z`);
+  const days = Math.max(0, Math.round((day(zoneDay(zone, now)) - day(instantDay(createdAt, zone))) / 86_400_000));
   return `Week ${Math.floor(days / 7) + 1}`;
 }
 
-/** "Started 28 Nov by Meenal Deshpande · review on 12 Dec". */
-export function planHeaderWords(createdAt: string, by: string | null, reviewOn: string): string {
-  return `Started ${dayWords(createdAt.slice(0, 10))}${by ? ` by ${by}` : ''} · review on ${dayWords(reviewOn)}`;
+/** "Started 28 Nov by Meenal Deshpande · review on 12 Dec", the start on the reader's day (`zone`). */
+export function planHeaderWords(createdAt: string, by: string | null, reviewOn: string, zone: string): string {
+  return `Started ${instantDayWords(createdAt, zone)}${by ? ` by ${by}` : ''} · review on ${dayWords(reviewOn)}`;
 }
 
 export function progressChipWords(facet: TalkingStyleFacetKey, code: StyleProgressCode): string {
