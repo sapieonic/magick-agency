@@ -170,6 +170,7 @@ describe('super-admin feature-flags routes', () => {
         'agency_inbound_ring_enabled', 'agency_live_listen_enabled', 'agency_live_listen_unrecorded',
         'agency_floor_assist_enabled', 'agency_compare_enabled', 'agency_team_performance_enabled',
         'agency_campaign_templates_enabled', 'agency_automations_enabled',
+        'agency_talking_style_enabled', 'agency_talking_style_sample_percent', 'agency_talking_style_daily_cap',
       ]);
     });
 
@@ -378,11 +379,12 @@ describe('super-admin feature-flags routes', () => {
       reason_required_to_enable: true,
     };
 
-    it('the catalog and the detail read carry its policy; other flags carry none', async () => {
+    it('the catalog and the detail read carry its policy; other flags carry none but talking style\'s', async () => {
       const catalog = (await app.inject({ method: 'GET', url: '/super-admin/feature-flags', headers: authHeaders() })).json();
       const byKey = new Map<string, unknown>(catalog.flags.map((f: { key: string }) => [f.key, f]));
       expect((byKey.get(FLAG) as { policy?: unknown }).policy).toEqual(POLICY);
-      for (const [key, entry] of byKey) if (key !== FLAG) expect(entry, key).not.toHaveProperty('policy');
+      const withPolicy = new Set([FLAG, 'agency_talking_style_enabled']);
+      for (const [key, entry] of byKey) if (!withPolicy.has(key)) expect(entry, key).not.toHaveProperty('policy');
       const detail = (await app.inject({ method: 'GET', url: `/super-admin/feature-flags/${FLAG}`, headers: authHeaders() })).json();
       expect(detail.flag.policy).toEqual(POLICY);
     });
@@ -446,6 +448,76 @@ describe('super-admin feature-flags routes', () => {
         headers: authHeaders(), payload: { scope_type: 'tenant', tenant_id: TENANT_1 },
       });
       expect(res.statusCode).toBe(200);
+    });
+  });
+
+  // Talking style coaching (docs/talking-style.md TS4, TS25, D3): the switch is per tenant only, with
+  // a handling policy; its two cost controls are tenant-only numbers with a range.
+  describe('talking style flags', () => {
+    const FLAG = 'agency_talking_style_enabled';
+    const put = (flag: string, payload: object) => app.inject({
+      method: 'PUT', url: `/super-admin/feature-flags/${flag}/overrides`, headers: authHeaders(), payload,
+    });
+
+    it('the catalog serves the switch as tenant-only with its policy, and the numbers as tenant-only', async () => {
+      const catalog = (await app.inject({ method: 'GET', url: '/super-admin/feature-flags', headers: authHeaders() })).json();
+      const byKey = new Map<string, Record<string, unknown>>(catalog.flags.map((f: { key: string }) => [f.key, f]));
+      expect(byKey.get(FLAG)).toMatchObject({
+        type: 'boolean', default: false, scopes: ['tenant'], client_exposed: true,
+        policy: { warning: expect.stringMatching(/told its agents/), bulk_allowed: false, reason_required_to_enable: true },
+      });
+      expect(byKey.get('agency_talking_style_sample_percent')).toMatchObject({ type: 'number', default: 100, scopes: ['tenant'], client_exposed: false });
+      expect(byKey.get('agency_talking_style_daily_cap')).toMatchObject({ type: 'number', default: 200, scopes: ['tenant'], client_exposed: false });
+    });
+
+    it.each([
+      ['global', { scope_type: 'global' }],
+      ['account', { scope_type: 'account', tenant_id: TENANT_1, account_id: ACC_1 }],
+    ])('a %s override of any of the three is refused 422 Invalid Scope, on or off', async (_name, scope) => {
+      for (const [flag, value] of [[FLAG, true], [FLAG, false], ['agency_talking_style_sample_percent', 50], ['agency_talking_style_daily_cap', 100]] as const) {
+        const res = await put(flag, { ...scope, value, reason: 'pilot' });
+        expect(res.statusCode, `${flag} ${String(value)}`).toBe(422);
+        expect(res.json()).toMatchObject({ error: 'Invalid Scope' });
+      }
+      expect(mocks.flagRepo.upsert).not.toHaveBeenCalled();
+    });
+
+    it('turning it ON for a tenant needs a reason; with one it is written', async () => {
+      const bare = await put(FLAG, { scope_type: 'tenant', tenant_id: TENANT_1, value: true });
+      expect(bare.statusCode).toBe(400);
+      expect(bare.json()).toMatchObject({ code: 'flag_reason_required' });
+      expect(mocks.flagRepo.upsert).not.toHaveBeenCalled();
+      const ok = await put(FLAG, { scope_type: 'tenant', tenant_id: TENANT_1, value: true, reason: 'Pilot agreed with ops head, 1 Dec' });
+      expect(ok.statusCode).toBe(200);
+      expect(mocks.flagRepo.upsert).toHaveBeenCalledWith(expect.objectContaining({ flag_key: FLAG, scope_type: 'tenant', value: true }));
+    });
+
+    it('a bulk rollout of the switch is refused 422 whatever the value', async () => {
+      for (const value of [true, false]) {
+        const res = await app.inject({
+          method: 'POST', url: `/super-admin/feature-flags/${FLAG}/overrides/bulk`,
+          headers: authHeaders(), payload: { tenant_ids: [T1, T2], value, reason: 'all of them' },
+        });
+        expect(res.statusCode).toBe(422);
+        expect(res.json()).toMatchObject({ code: 'flag_bulk_not_allowed' });
+      }
+      expect(mocks.flagRepo.upsert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['agency_talking_style_sample_percent', 0, 422],
+      ['agency_talking_style_sample_percent', 101, 422],
+      ['agency_talking_style_sample_percent', 12.5, 422],
+      ['agency_talking_style_sample_percent', true, 422],
+      ['agency_talking_style_sample_percent', 1, 200],
+      ['agency_talking_style_daily_cap', 100_001, 422],
+      ['agency_talking_style_daily_cap', -1, 422],
+      ['agency_talking_style_daily_cap', 0, 200],
+      ['agency_talking_style_daily_cap', 100_000, 200],
+    ] as const)('%s = %s for a tenant answers %i', async (flag, value, status) => {
+      const res = await put(flag, { scope_type: 'tenant', tenant_id: TENANT_1, value });
+      expect(res.statusCode).toBe(status);
+      if (status === 422) expect(res.json()).toMatchObject({ error: 'Invalid Value' });
     });
   });
 
