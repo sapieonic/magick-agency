@@ -262,6 +262,19 @@ async function setFlag(tenant: string, key: string, value: unknown | null): Prom
   await getFeatureFlagService().invalidate({ tenantId: tenant });
 }
 
+/** The style rows' columns as the seed writes them. */
+const STYLE_COLUMNS: Array<[string, string]> = [
+  ['call_id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['campaign_id', 'uuid'], ['agent_user_id', 'uuid'], ['call_kind', 'text'],
+  ['attempt_id', 'uuid'], ['attempt_number', 'int'], ['call_started_at', 'timestamptz'], ['talk_seconds', 'int'], ['status', 'text'],
+  ['rubric_version', 'smallint'], ['measure_version', 'smallint'], ['timing_ok', 'boolean'], ['agent_talk_seconds', 'real'],
+  ['customer_talk_seconds', 'real'], ['agent_words', 'int'], ['customer_words', 'int'], ['longest_stretch_seconds', 'real'],
+  ['longest_stretch_at', 'real'], ['long_pauses', 'smallint'], ['greeted', 'boolean'], ['gave_name', 'boolean'], ['gave_company', 'boolean'],
+  ['gave_reason', 'boolean'], ['right_party', 'smallint'], ['open_questions', 'smallint'], ['closed_questions', 'smallint'],
+  ['open_question_early', 'boolean'], ['acknowledged', 'boolean'], ['hardship', 'boolean'], ['empathy_shown', 'boolean'],
+  ['objections_raised', 'smallint'], ['objections_answered', 'smallint'], ['language_match', 'boolean'], ['commitment_asked', 'boolean'],
+  ['next_step_confirmed', 'boolean'], ['mood_shift', 'real'], ['moments', 'jsonb'], ['scored_at', 'timestamptz'],
+];
+
 async function setAnalyzeCalls(tenant: string, account: string, on: boolean | null): Promise<void> {
   await q(`INSERT INTO account_settings (tenant_id, account_id, analyze_calls) VALUES ($1, $2, $3)
            ON CONFLICT (tenant_id, account_id) DO UPDATE SET analyze_calls = EXCLUDED.analyze_calls`, [tenant, account, on]);
@@ -328,17 +341,7 @@ beforeAll(async () => {
     ...styleRow({ callId: otherLeg, agentId: other.agents[0]!.id, kind: 'manual', attemptId: null, attemptNumber: null, at: otherAt, open: true }),
     tenant_id: other.tenant, account_id: other.account, campaign_id: other.campaigns[0],
   });
-  await bulkInsert(pool, 'agency_call_style', [
-    ['call_id', 'uuid'], ['tenant_id', 'uuid'], ['account_id', 'uuid'], ['campaign_id', 'uuid'], ['agent_user_id', 'uuid'], ['call_kind', 'text'],
-    ['attempt_id', 'uuid'], ['attempt_number', 'int'], ['call_started_at', 'timestamptz'], ['talk_seconds', 'int'], ['status', 'text'],
-    ['rubric_version', 'smallint'], ['measure_version', 'smallint'], ['timing_ok', 'boolean'], ['agent_talk_seconds', 'real'],
-    ['customer_talk_seconds', 'real'], ['agent_words', 'int'], ['customer_words', 'int'], ['longest_stretch_seconds', 'real'],
-    ['longest_stretch_at', 'real'], ['long_pauses', 'smallint'], ['greeted', 'boolean'], ['gave_name', 'boolean'], ['gave_company', 'boolean'],
-    ['gave_reason', 'boolean'], ['right_party', 'smallint'], ['open_questions', 'smallint'], ['closed_questions', 'smallint'],
-    ['open_question_early', 'boolean'], ['acknowledged', 'boolean'], ['hardship', 'boolean'], ['empathy_shown', 'boolean'],
-    ['objections_raised', 'smallint'], ['objections_answered', 'smallint'], ['language_match', 'boolean'], ['commitment_asked', 'boolean'],
-    ['next_step_confirmed', 'boolean'], ['mood_shift', 'real'], ['moments', 'jsonb'], ['scored_at', 'timestamptz'],
-  ], styles);
+  await bulkInsert(pool, 'agency_call_style', STYLE_COLUMNS, styles);
 
   // A second account in the same tenant, with its own supervisor.
   accountB = randomUUID();
@@ -474,6 +477,32 @@ describe('the result: Compare\'s number with the soft phone in and inbound out, 
     expect(c.denominator).toBe(mine.agents[0].conversion.denominator! + 1);
     // Agent 1 took no inbound call: the same on both pages.
     expect(theirs.agents[1]!.values[compareMetricId(PROMISES)]).toEqual(mine.agents[1].conversion);
+  });
+});
+
+describe('the longest-stretch line is the cohort\'s (the arms and the findings agree)', () => {
+  it('agents with readings on the campaign but outside the cohort never move the line the arms are cut at', async () => {
+    // Nine agents who are not the account's members (so never in the cohort), each with 40 scored
+    // calls of a 100 s longest stretch: over everyone the median of medians would be 100 s; the
+    // cohort's eight agents are all at 20 s.
+    const outsiders = Array.from({ length: 9 }, () => randomUUID());
+    const rows = outsiders.flatMap((agentId) => Array.from({ length: 40 }, (_, k) => ({
+      ...styleRow({ callId: randomUUID(), agentId, kind: 'manual', attemptId: null, attemptNumber: null, at: L(DAYS[1]!, 12 * 3600 + k), open: false }),
+      longest_stretch_seconds: 100,
+    })));
+    await bulkInsert(getTestPool(), 'agency_call_style', STYLE_COLUMNS, rows);
+    try {
+      // A result no earlier test asked for: a fresh snapshot.
+      const res = await ok(body({ result: { kind: 'outcomes', codes: ['will_pay', 'interested'], better: 'higher', label: 'Either' } }));
+      expect(res.cohort.per_facet.longest_stretch.median).toBe(20);
+      const link = res.links.longest_stretch!;
+      // Cut at 20 s: no call is under it; the outsiders' 100 s calls are over 1.5 × 20 s. Cut at the
+      // everyone median (100 s), every cohort call would be "with" and none "without".
+      expect(link.with.denominator).toBe(0);
+      expect(link.without.denominator).toBe(outsiders.length * 40);
+    } finally {
+      await q('DELETE FROM agency_call_style WHERE agent_user_id = ANY($1::uuid[])', [outsiders]);
+    }
   });
 });
 

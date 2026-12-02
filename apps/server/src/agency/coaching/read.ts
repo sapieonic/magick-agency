@@ -361,17 +361,21 @@ export class CoachingReads {
       const softPhone = source.kind === 'promises' ? [] : await agencyCoachingReadRepository.softPhoneOutcomes(db, { ...scope, agentIds: ids });
       const style = await agencyCoachingReadRepository.styleAgents(db, { ...scope, rubricVersion: STYLE_RUBRIC_VERSION, result: source });
       const band = bandOf(style.converting_share_p25, style.converting_share_p75);
-      const stretchMedian = stretchMedianOf(style.agents);
+      // The cohort (Compare's membership filter) before the links, so the longest-stretch arms are
+      // cut at the COHORT's median, the one the findings judge against: an agent with style rows on
+      // the campaign but outside the cohort never moves the line.
+      const memberships = await this.deps.memberships(ids, q.tenantId);
+      const cohortIds = new Set(cohortMembership(attempts, memberships, q.accountId).rows.map((r) => r.agent_user_id));
+      const stretchMedian = stretchMedianOf(style.agents.filter((a) => cohortIds.has(a.agent_user_id)));
       const links = await agencyCoachingReadRepository.styleLinks(db, { ...scope, rubricVersion: STYLE_RUBRIC_VERSION, result: source, band, stretchMedian });
       const coverage = await agencyCoachingReadRepository.coverage(db, { ...scope, rubricVersion: STYLE_RUBRIC_VERSION, timezone: q.databaseTimezone });
       const mix = await agencyCoachingReadRepository.mix(db, { ...scope, agentIds: ids, result: source, timezone: q.databaseTimezone });
       const feedback = await agencyCallStyleRepository.feedbackCounts(q.tenantId, STYLE_RUBRIC_VERSION, db);
-      return { attempts, promises, rollup, softPhone, style, band, stretchMedian, links, coverage, mix, feedback };
+      return { attempts, memberships, promises, rollup, softPhone, style, band, stretchMedian, links, coverage, mix, feedback };
     }, gone, this.timing('query'));
     if (gone.aborted) throw new CoachingAborted();
 
-    const memberships = await this.deps.memberships(read.attempts.map((r) => r.agent_user_id), q.tenantId);
-    const { rows } = cohortMembership(read.attempts, memberships, q.accountId);
+    const { rows } = cohortMembership(read.attempts, read.memberships, q.accountId);
     const promisesBy = new Map((read.promises ?? []).map((p) => [p.agent_user_id, p]));
     const rollupBy = groupBy(read.rollup ?? [], (r) => r.agent_user_id);
     const softPhoneBy = groupBy(read.softPhone, (r) => r.agent_user_id);

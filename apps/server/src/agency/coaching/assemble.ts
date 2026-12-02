@@ -198,7 +198,10 @@ export function cohortFacet(facet: TalkingStyleFacetKey, figures: readonly Style
   return { ...cohortPercentiles(rated), pooled: share && den > 0 ? num / den : null, agents_rated: rated.length };
 }
 
-/** The cohort median the longest-stretch arms and evidence are cut at (findings' own median). */
+/**
+ * The cohort median the longest-stretch arms and evidence are cut at (findings' own median): give it
+ * the cohort's agents only, as `cohortFigures` does the findings, or the two disagree.
+ */
 export function stretchMedianOf(style: readonly StyleAgentCounts[]): number | null {
   const figures = style.map((c) => ({ agent_user_id: c.agent_user_id, ...facetFigure('longest_stretch', c, { inband: 0, pace: null }) }));
   return cohortFacet('longest_stretch', figures).median;
