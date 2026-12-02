@@ -129,6 +129,9 @@ const ALL_MIGRATIONS = [
   '0087_integration_events',
   '0088_integration_link_events_cursor',
   '0089_integration_link_events_failed_event',
+  '0090_call_style',
+  '0091_coaching_plans',
+  '0092_style_moment_feedback',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

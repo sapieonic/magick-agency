@@ -478,7 +478,7 @@ export interface AgencyStyleFacetValue {
 /**
  * One agent's talking style coverage in the window: their dialler and soft-phone conversations
  * (`conversations`, the result's denominator) and what became of each for talking style. The rest
- * (`conversations` minus the others) is not read yet. "Calls analysed for talking style" is
+ * (`conversations` minus the others) has no style row yet. "Calls analysed for talking style" is
  * `scored` of `conversations`; the coverage guard compares `scored / conversations` (TS15).
  */
 export interface AgencyCoachingCoverage {
@@ -495,6 +495,8 @@ export interface AgencyCoachingCoverage {
   not_sampled: number;
   /** Read but not scorable: speakers not told apart (`no_speakers`) or the style part failed (`failed`). */
   unreadable: number;
+  /** Taken, the analysis not finished yet (`queued`). */
+  queued: number;
 }
 
 /** "How alike their calls were" (TS13, §8.3 Region E), as fractions and seconds over the agent's conversations. */
@@ -810,13 +812,19 @@ export interface AgencyCoachingOptions {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * What became of a call for talking style (the `agency_call_style.status` column):
- * `scored`; `no_speakers` (diarisation failed, or one side never spoke); `too_short` (under
- * {@link STYLE_MIN_TALK_SECONDS}); `capped` (past the daily allowance); `not_sampled` (outside the
- * sample); `failed` (the style part failed validation; the analysis itself completed).
+ * What became of a call for talking style (the `agency_call_style.status` column, 0090):
+ * `queued` (taken into the sample at enqueue and counted against the daily cap from then; the
+ * analysis has not finished), then `scored`, `no_speakers` (diarisation failed, or one side never
+ * spoke) or `failed` (the style part failed validation; the analysis itself completed); or, decided
+ * at enqueue and never read, `too_short` (under {@link STYLE_MIN_TALK_SECONDS}), `capped` (past the
+ * daily allowance) and `not_sampled` (outside the sample). The daily cap counts `queued`, `scored`,
+ * `no_speakers` and `failed` ({@link STYLE_CAP_TAKEN_STATUSES}).
  */
-export type StyleCallStatus = 'scored' | 'no_speakers' | 'too_short' | 'capped' | 'not_sampled' | 'failed';
-export const STYLE_CALL_STATUSES = ['scored', 'no_speakers', 'too_short', 'capped', 'not_sampled', 'failed'] as const satisfies readonly StyleCallStatus[];
+export type StyleCallStatus = 'queued' | 'scored' | 'no_speakers' | 'too_short' | 'capped' | 'not_sampled' | 'failed';
+export const STYLE_CALL_STATUSES = ['queued', 'scored', 'no_speakers', 'too_short', 'capped', 'not_sampled', 'failed'] as const satisfies readonly StyleCallStatus[];
+
+/** The statuses of a call the tenant TOOK for talking style: what the daily cap counts (TS25). */
+export const STYLE_CAP_TAKEN_STATUSES = ['queued', 'scored', 'no_speakers', 'failed'] as const satisfies readonly StyleCallStatus[];
 
 /** One cited line: a model facet's moment, validated against the transcript before it was stored (TS18). Never text. */
 export interface AgencyStyleMoment {

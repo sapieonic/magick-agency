@@ -3,6 +3,7 @@ import {
   COACHING_RESULT_BUILTIN_KEYS,
   STYLE_CALL_KINDS,
   STYLE_CALL_STATUSES,
+  STYLE_CAP_TAKEN_STATUSES,
   STYLE_MIN_COVERAGE_RATIO,
   STYLE_MIN_SCORED_CALLS,
   STYLE_MIN_TALK_SECONDS,
@@ -142,7 +143,9 @@ describe('constants (§10.1, D8)', () => {
 
   it('call kinds are dialler and soft phone, never inbound (D7); statuses include capped and not_sampled', () => {
     expect([...STYLE_CALL_KINDS]).toEqual(['campaign', 'manual']);
-    expect([...STYLE_CALL_STATUSES]).toEqual(['scored', 'no_speakers', 'too_short', 'capped', 'not_sampled', 'failed']);
+    expect([...STYLE_CALL_STATUSES]).toEqual(['queued', 'scored', 'no_speakers', 'too_short', 'capped', 'not_sampled', 'failed']);
+    // The daily cap counts the calls TAKEN: queued and every reading's outcome, never those decided at enqueue.
+    expect([...STYLE_CAP_TAKEN_STATUSES]).toEqual(['queued', 'scored', 'no_speakers', 'failed']);
   });
 
   it('is in the console layer, as Compare is', () => {

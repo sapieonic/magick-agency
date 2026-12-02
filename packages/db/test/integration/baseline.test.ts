@@ -95,6 +95,9 @@ const EXPECTED_TABLES = [
   'agency_action_runs',
   // the webhook receiver's de-dup of MagickVoice's events (0087, docs/integrations.md MV111)
   'agency_integration_events',
+  // talking style coaching: each call's reading, the coaching plans and "Not right?" (0090–0092,
+  // docs/talking-style.md §10.2)
+  'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
