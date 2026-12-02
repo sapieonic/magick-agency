@@ -515,6 +515,17 @@ export const AGENCY_NUMBER_FLAG_RANGES = Object.freeze({
   agency_talking_style_daily_cap: Object.freeze({ min: 0, max: 100_000 }),
 } as const satisfies Record<AgencyNumberFlagKey, { min: number; max: number }>);
 
+/**
+ * The flags another flag does nothing without: turned on with one of these resolving off, it reads
+ * nothing (talking style coaching reads transcripts, so it needs call analysis, TS5). Advisory, for
+ * the super-admin screens' dependency hint ("Call analysis is off for this tenant. Talking style
+ * needs it."): no write is refused for it, and resolution does not read it. Keyed by the dependent
+ * flag; each value lists agency flag keys.
+ */
+export const AGENCY_FLAG_REQUIRES: Readonly<Partial<Record<AgencyFlagKey, readonly AgencyFlagKey[]>>> = Object.freeze({
+  agency_talking_style_enabled: Object.freeze(['agency_call_analysis'] as const),
+});
+
 /** Is `value` allowed for a number flag: a whole number inside its {@link AGENCY_NUMBER_FLAG_RANGES} entry. */
 export function agencyNumberFlagValueOk(key: AgencyNumberFlagKey, value: unknown): boolean {
   const range = AGENCY_NUMBER_FLAG_RANGES[key];

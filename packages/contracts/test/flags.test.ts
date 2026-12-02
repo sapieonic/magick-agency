@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENCY_FLAGS,
   AGENCY_FLAG_KEYS,
+  AGENCY_FLAG_REQUIRES,
   AGENCY_NUMBER_FLAG_RANGES,
   agencyNumberFlagValueOk,
   type AgencyClientFlagMap,
@@ -145,6 +146,23 @@ describe('agency_talking_style_enabled: per tenant only', () => {
       expect(AGENCY_FLAGS[key].scopes).toEqual(['tenant']);
       expect('envVar' in AGENCY_FLAGS[key]).toBe(false);
       expect('clientExposed' in AGENCY_FLAGS[key]).toBe(false);
+    }
+  });
+});
+
+describe('flag dependencies (the super-admin hint)', () => {
+  it('are exactly talking style on call analysis (SNAPSHOT)', () => {
+    expect(AGENCY_FLAG_REQUIRES).toEqual({ agency_talking_style_enabled: ['agency_call_analysis'] });
+    expect(Object.isFrozen(AGENCY_FLAG_REQUIRES)).toBe(true);
+  });
+
+  it('name only agency flags, and never the flag itself', () => {
+    for (const [key, deps] of Object.entries(AGENCY_FLAG_REQUIRES)) {
+      expect(AGENCY_FLAG_KEYS as readonly string[]).toContain(key);
+      for (const dep of deps ?? []) {
+        expect(AGENCY_FLAG_KEYS as readonly string[]).toContain(dep);
+        expect(dep).not.toBe(key);
+      }
     }
   });
 });
