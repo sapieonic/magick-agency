@@ -61,6 +61,7 @@ describe('the pages', () => {
       'Team performance',
       'Analytics',
       'Compare agents',
+      'Coaching',
       'Exports',
       'Do Not Call',
       'Take calls',
@@ -69,7 +70,17 @@ describe('the pages', () => {
   });
 
   it('offers a supervisor every page with everything on', () => {
-    expect(titles(pageResults([], ALL_ON('account_admin')))).toHaveLength(16);
+    expect(titles(pageResults([], ALL_ON('account_admin')))).toHaveLength(17);
+  });
+
+  it('finds Coaching for a supervisor with talking style on, and never for a viewer or with it off', () => {
+    const keys = (q: string, gate: GateInput) => pageResults(searchTokens(q), gate).map((r) => r.key);
+    for (const q of ['coaching', 'talking style', 'coaching plan']) {
+      expect(keys(q, ALL_ON('account_admin')), q).toContain('page:reports:coaching');
+    }
+    expect(keys('talking style', ALL_ON('viewer'))).not.toContain('page:reports:coaching');
+    const off = ALL_ON('account_admin', { isFlagEnabled: (f) => f !== 'agency_talking_style_enabled' });
+    expect(keys('talking style', off)).not.toContain('page:reports:coaching');
   });
 
   it('finds Team performance for a supervisor with its flag on, and never for a viewer or with it off', () => {

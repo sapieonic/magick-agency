@@ -48,6 +48,8 @@ const FLAGS = [
 const TEAM_FLAG = 'agency_team_performance_enabled';
 /** Held on for every reader (see `READERS`). */
 const AUTOMATIONS_FLAG = 'agency_automations_enabled';
+/** Talking style coaching (`docs/talking-style.md` TS4): swept both ways only for a supervisor (`styleFlagFor`). */
+const STYLE_FLAG = 'agency_talking_style_enabled';
 const CAPABILITIES = ['agency', 'agency.analytics'] as const;
 const ROLES: (Role | undefined)[] = ['tenant_owner', 'tenant_admin', 'account_admin', 'operator', 'viewer', 'agent', undefined];
 
@@ -90,6 +92,15 @@ function teamFlagFor(role: Role | undefined, flags: readonly string[], caps: rea
   return reachable ? [true, false] : [true];
 }
 
+/**
+ * The talking style flag's values a reader is swept with: both only for a reader who supervises
+ * with the agency capability, the floor of the two gates that read it (Reports › Coaching and
+ * Settings › Talking style); elsewhere it is held on.
+ */
+function styleFlagFor(role: Role | undefined, caps: readonly string[]): boolean[] {
+  return hasPermission(role, 'agency.supervise') && caps.includes('agency') ? [true, false] : [true];
+}
+
 const READERS: Reader[] = ROLES.flatMap((role) =>
   subsets(FLAGS).flatMap((swept) =>
     subsets(CAPABILITIES).flatMap((caps) =>
@@ -97,8 +108,8 @@ const READERS: Reader[] = ROLES.flatMap((role) =>
       // sweep does not do every other reader's work twice. The automations flag is held on: the one
       // offer that reads it, search's campaign Automations screen, is offered only with it on, and
       // the route it opens reads no flag (MV57); Settings › Integrations ignores it (MV19).
-      teamFlagFor(role, swept, caps).flatMap((team) => {
-        const flags = [...swept, ...(team ? [TEAM_FLAG] : []), AUTOMATIONS_FLAG];
+      teamFlagFor(role, swept, caps).flatMap((team) => styleFlagFor(role, caps).flatMap((style) => {
+        const flags = [...swept, ...(team ? [TEAM_FLAG] : []), ...(style ? [STYLE_FLAG] : []), AUTOMATIONS_FLAG];
         return [true, false].flatMap((missed) =>
           // Whether the seat is organisation-wide matters only from tenant admin up, and only to the
           // organisation's campaign templates (CT3), the one gate that reads it: varied only there,
@@ -107,7 +118,7 @@ const READERS: Reader[] = ROLES.flatMap((role) =>
             role, flags: new Set(flags), caps: new Set(caps), missed, organisationWide,
           })),
         );
-      }),
+      })),
     ),
   ),
 );
@@ -149,6 +160,8 @@ const ROUTES: RouteRule[] = [
   [/^\/agency\/compare$/, (r) => dialer(r) && r.flags.has('agency_compare_enabled') && can(r, 'agency.supervise')],
   // `TeamPerformancePage` checks `agency.supervise` (TP3) under `RequireFlag agency_team_performance_enabled`.
   [/^\/agency\/team-performance$/, (r) => dialer(r) && r.flags.has('agency_team_performance_enabled') && can(r, 'agency.supervise')],
+  // `CoachingPage`, `CoachingPlansPage` and `CoachingPlanPage` check `agency.supervise` (D1) under `RequireFlag agency_talking_style_enabled`.
+  [/^\/agency\/coaching(\/plans(\/[^/]+)?)?$/, (r) => dialer(r) && r.flags.has(STYLE_FLAG) && can(r, 'agency.supervise')],
   // `ReportsPage` sends a dedicated agent to `/dialer/reports`.
   [/^\/agency\/reports$/, (r) => dialer(r) && r.flags.has('agency_reports_enabled') && can(r, 'agency.campaigns.read') && !isDedicatedAgent(r.role)],
   [/^\/agency\/dnc$/, (r) => dialer(r) && can(r, 'agency.dnc.read')],
@@ -161,6 +174,8 @@ const ROUTES: RouteRule[] = [
   [/^\/settings\/calls$/, (r) => keptInShell(r) && r.caps.has('agency') && can(r, 'agency.calls.manage')],
   [/^\/settings\/softphone$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_softphone_enabled') && can(r, 'agency.softphone.dial')],
   [/^\/settings\/inbound$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_inbound_enabled') && can(r, 'agency.inbound.write')],
+  // `TalkingStyleSettingsPage` checks `agency.supervise` and the flag (read-only, §8.12).
+  [/^\/settings\/talking-style$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has(STYLE_FLAG) && can(r, 'agency.supervise')],
   // Read-only, so shown whether listening is on or off (it says which).
   [/^\/settings\/listening$/, (r) => keptInShell(r) && r.caps.has('agency') && can(r, 'agency.supervise')],
   // `IntegrationsSettingsPage` checks `agency.integrations.manage` (MV13); it reads `agency_automations_enabled`
@@ -300,7 +315,7 @@ describe('every offer passes the gate of the route it opens', () => {
   });
 
   it('offers the dialler to whoever takes calls but does not supervise', () => {
-    const everything = (role: Role) => READERS.find((r) => r.role === role && r.missed && r.flags.size === FLAGS.length + 2 && r.caps.size === CAPABILITIES.length)!;
+    const everything = (role: Role) => READERS.find((r) => r.role === role && r.missed && r.flags.size === FLAGS.length + 3 && r.caps.size === CAPABILITIES.length)!;
     for (const role of ['viewer', 'operator', 'agent'] as const) {
       expect(offers(everything(role)).map((o) => o.to), role).toContain('/dialer');
     }
@@ -310,7 +325,7 @@ describe('every offer passes the gate of the route it opens', () => {
   });
 
   it('covers every route search and the sidebar can offer', () => {
-    const all = READERS.filter((r) => r.role === 'tenant_owner' && r.missed && r.organisationWide && r.flags.size === FLAGS.length + 2 && r.caps.size === CAPABILITIES.length);
+    const all = READERS.filter((r) => r.role === 'tenant_owner' && r.missed && r.organisationWide && r.flags.size === FLAGS.length + 3 && r.caps.size === CAPABILITIES.length);
     const targets = new Set(all.flatMap((r) => offers(r).map((o) => o.to.split('#')[0])));
     for (const path of [
       '/agency/home', '/agency/callbacks', '/agency/campaigns', '/agency/campaigns/new', '/agency/campaigns/archived', '/agency/calls', '/agency/inbound/missed',
@@ -319,6 +334,7 @@ describe('every offer passes the gate of the route it opens', () => {
       '/agency/campaigns/c-1/settings', '/agency/live', '/agency/listening-history', '/agency/campaigns/c-1/calls/live', '/settings', '/settings/profile', '/settings/softphone', '/settings/inbound',
       '/settings/call-summaries', '/settings/listening', '/settings/team', '/settings/accounts',
       '/settings/campaign-templates', '/settings/organisation-campaign-templates', '/settings/integrations',
+      '/agency/coaching', '/settings/talking-style',
     ]) {
       expect(targets, path).toContain(path);
     }
@@ -347,7 +363,7 @@ describe('every offer passes the gate of the route it opens', () => {
       '/agency/home', '/agency/callbacks', '/agency/calls', '/agency/listening-history', '/agency/live', '/agency/inbound/missed',
       '/agency/inbound/summary', '/agency/team-performance', '/agency/analytics', '/agency/compare', '/agency/reports', '/agency/dnc', '/agency/customers',
       '/agency/campaigns/c-1/manual-calls', '/agency/softphone', '/dialer', '/settings/calls', '/settings/listening',
-      '/settings/integrations',
+      '/settings/integrations', '/agency/coaching', '/agency/coaching/plans', '/agency/coaching/plans/p-1', '/settings/talking-style',
     ]) {
       expect(isDeclared(path, declared), path).toBe(true);
     }

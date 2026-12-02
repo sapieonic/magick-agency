@@ -120,6 +120,7 @@ const PAGE_KEYWORDS: Record<string, readonly string[]> = {
   'reports:team': ['team performance', 'how the team did', 'whole team', 'agents', 'performance', 'will pay', 'worth a look', 'scorecard'],
   'reports:analytics': ['analytics', 'stats', 'performance', 'agents'],
   'reports:compare': ['compare', 'compare agents', 'side by side', 'coaching', 'agent comparison', 'benchmark', 'what stands out', 'outcome set'],
+  'reports:coaching': ['coaching', 'talking style', 'how they talk', 'pointers', 'coaching plan', 'plans', 'weaker', 'two agents'],
   // "Reports" until the tab became Exports; the section is still Reports.
   'reports:reports': ['report', 'reports', 'export', 'exports', 'pdf', 'workbook', 'excel', 'download', 'subscription'],
   'dnc:dnc': ['dnc', 'do not call', 'suppress', 'blocklist', 'blacklist', 'dialling', 'dialing'],
@@ -290,6 +291,13 @@ export const SETTINGS_SEARCH: Record<string, SettingsSearchTerms> = {
   listening: {
     keywords: ['listening', 'listen', 'listen in', 'live call listening', 'monitoring', 'monitor'],
     settings: [{ label: 'Calls that are not recorded', keywords: ['unrecorded', 'unrecorded calls', 'not recorded'] }],
+  },
+  'talking-style': {
+    keywords: ['talking style', 'coaching', 'calls read', 'daily limit', 'analysed calls'],
+    settings: [
+      { label: 'Calls read per day', keywords: ['limit', 'daily limit', 'cap', 'used today'] },
+      { label: 'Campaigns analysed this week', keywords: ['recorded', 'analysed', 'coverage'] },
+    ],
   },
   integrations: {
     keywords: ['integrations', 'integration', 'magickvoice', 'connect', 'api key', 'whatsapp', 'automations'],

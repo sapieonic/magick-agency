@@ -86,16 +86,17 @@ const params = () => new URLSearchParams(where().split('?')[1] ?? '');
  * The page at `search`, on the clock `now` (`'real'`: the page reads the clock itself, which a
  * test fakes). `at(later)` moves the page's clock, as its own minute check would.
  */
-function renderView(search = '', canCompare = true, now: Date | 'real' = NOW) {
+function renderView(search = '', canCompare = true, now: Date | 'real' = NOW, canCoach = false) {
   const tree = (at: Date | undefined) => (
     <MemoryRouter initialEntries={[`/agency/team-performance${search}`]}>
       <Where />
       <Routes>
         <Route
           path="/agency/team-performance"
-          element={<TeamPerformanceView tenantId="t-1" accountId="a-1" accountName="North" canCompare={canCompare} now={at} settleMs={10} />}
+          element={<TeamPerformanceView tenantId="t-1" accountId="a-1" accountName="North" canCompare={canCompare} canCoach={canCoach} now={at} settleMs={10} />}
         />
         <Route path="/agency/compare" element={<p>compare page</p>} />
+        <Route path="/agency/coaching" element={<p>coaching page</p>} />
       </Routes>
     </MemoryRouter>
   );
@@ -455,6 +456,47 @@ describe('a mixed scope (TP8)', () => {
     renderView(`?campaign=${CAMPAIGN}`);
     await screen.findByTestId('team-agents');
     expect(screen.queryByTestId('team-mixed')).toBeNull();
+  });
+});
+
+describe('Compare talking style (docs/talking-style.md §8.2)', () => {
+  it('is not offered with talking style off', async () => {
+    renderView(`?campaign=${CAMPAIGN}`);
+    await screen.findByTestId('team-agents');
+    expect(screen.queryByTestId('team-coach-picked')).toBeNull();
+  });
+
+  it('opens Coaching with exactly two rows ticked, with the campaign, the window and the two agents, and no result', async () => {
+    renderView(`?campaign=${CAMPAIGN}`, true, NOW, true);
+    await screen.findByTestId('team-agents');
+    const coach = screen.getByTestId('team-coach-picked') as HTMLButtonElement;
+    expect(coach.textContent).toBe('Compare talking style');
+    expect(coach.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pick Lakshmi P to compare' }));
+    expect(coach.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pick Mahesh B to compare' }));
+    expect(coach.disabled).toBe(false);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pick Ravi Kumar to compare' }));
+    expect(coach.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pick Ravi Kumar to compare' }));
+    fireEvent.click(coach);
+    await screen.findByText('coaching page');
+    const to = new URLSearchParams(where().split('?')[1]);
+    expect(where().startsWith('/agency/coaching?')).toBe(true);
+    expect(to.get('campaign')).toBe(CAMPAIGN);
+    expect(to.get('when')).toBe('today');
+    expect(to.get('agents')).toBe([TEAM_AGENT['Lakshmi P'], TEAM_AGENT['Mahesh B']].join(','));
+    expect(to.get('result')).toBeNull();
+  });
+
+  it('offers the pick boxes with only talking style on, two at most', async () => {
+    renderView(`?campaign=${CAMPAIGN}`, false, NOW, true);
+    await screen.findByTestId('team-agents');
+    expect(screen.queryByTestId('team-compare-picked')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pick Lakshmi P to compare' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pick Mahesh B to compare' }));
+    expect((screen.getByRole('checkbox', { name: 'Pick Ravi Kumar to compare' }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId('team-coach-picked') as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

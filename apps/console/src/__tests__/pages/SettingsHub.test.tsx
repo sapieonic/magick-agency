@@ -103,6 +103,7 @@ describe('the sub-nav', () => {
       '/settings/call-summaries',
       '/settings/campaign-templates',
       '/settings/listening',
+      '/settings/talking-style',
       '/settings/integrations',
     ]);
     expect(screen.getByTestId('settings-nav-team').getAttribute('aria-current')).toBe('page');
@@ -134,6 +135,7 @@ describe('the sub-nav', () => {
       'Call summaries',
       'Campaign templates',
       'Live call listening',
+      'Talking style',
       'Integrations',
       'Team',
     ]);

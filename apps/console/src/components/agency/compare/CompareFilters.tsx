@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { COMPARE_LENSES, type CompareLens } from '@magick-agency/contracts/api/agency/compare';
 import { COMPARE_WINDOW_PRESETS, type CompareWindowPreset } from '../../../utils/agency/compare/compareUrl';
@@ -32,10 +32,12 @@ export interface CompareFiltersProps {
   pickerOpen: boolean;
   pickerId: string;
   onTogglePicker: () => void;
+  /** More controls at the end of the row: Coaching's Result menu and its Plans link (`docs/talking-style.md` §8.3 Region B). */
+  extra?: ReactNode;
 }
 
 export function CompareFilters(props: CompareFiltersProps) {
-  const { campaigns, campaignId, heldName, onCampaign, when, from, to, today, onWindow, onDates, dateError, shape, onLens, pickerOpen, pickerId, onTogglePicker } = props;
+  const { campaigns, campaignId, heldName, onCampaign, when, from, to, today, onWindow, onDates, dateError, shape, onLens, pickerOpen, pickerId, onTogglePicker, extra } = props;
   const ids = useId();
   const listed = campaigns?.some((c) => c.id === campaignId) ?? false;
   return (
@@ -126,6 +128,7 @@ export function CompareFilters(props: CompareFiltersProps) {
             </button>
           </>
         ) : null}
+        {extra}
       </div>
       {dateError && when === 'custom' ? (
         <p className={styles.inlineError} role="alert">
