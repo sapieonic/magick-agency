@@ -839,3 +839,31 @@ describe('the guards: Compare\'s limiter, counted together; the statement timeou
     }
   }, 15_000);
 });
+
+describe('a demotion is sticky (TS24): it outlives the answers that made it, until the checklist changes', () => {
+  it('30 answers on a facet, a quarter "Not right?", demote it; with the answers gone it stays demoted', async () => {
+    const calls = legs
+      .filter((l) => l['origin'] === 'campaign' && styles.some((s) => s['call_id'] === l['id'] && s['agent_user_id'] === agent(2).id && s['status'] === 'scored'))
+      .slice(0, 30)
+      .map((l) => l['id'] as string);
+    expect(calls).toHaveLength(30);
+    const result = { kind: 'outcomes', codes: ['will_pay', 'not_interested'], better: 'higher', label: 'Answered' };
+    try {
+      for (const [i, id] of calls.entries()) {
+        const res = await call(loaded.app, 'POST', `/proxy/agency/coaching/calls/${id}/feedback`, sup(), floor,
+          { facet: 'open_question_early', turn_index: 2, verdict: i < 8 ? 'wrong_line' : 'looks_right' });
+        expect(res.statusCode, res.body).toBe(204);
+      }
+      const { rows } = await q(`SELECT facet FROM agency_style_facet_demotions WHERE tenant_id = $1 AND rubric_version = 1`, [floor.tenant]);
+      expect(rows.map((r) => r.facet)).toEqual(['open_question_early']);
+      // The answers go with their readings (the retention purge, an erasure): the demotion stays.
+      await q(`DELETE FROM agency_style_moment_feedback WHERE tenant_id = $1`, [floor.tenant]);
+      const res = await ok(body({ result }));
+      expect(res.demoted).toEqual(['open_question_early']);
+      expect(res.pointers.some((p) => p.facet === 'open_question_early')).toBe(false);
+    } finally {
+      await q(`DELETE FROM agency_style_facet_demotions WHERE tenant_id = $1`, [floor.tenant]);
+      await q(`DELETE FROM agency_style_moment_feedback WHERE tenant_id = $1`, [floor.tenant]);
+    }
+  });
+});

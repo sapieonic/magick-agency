@@ -446,8 +446,41 @@ describe('0092 — agency_style_moment_feedback', () => {
   });
 });
 
+describe('0092 — agency_style_facet_demotions (TS24: sticky until the checklist changes)', () => {
+  const demote = (o: Record<string, unknown> = {}) => insertRow('agency_style_facet_demotions', {
+    tenant_id: tenantId, rubric_version: 1, facet: 'acknowledged', ...o,
+  });
+
+  it('the columns: a tenant, a checklist version and a facet, with when', async () => {
+    expect(await columns('agency_style_facet_demotions')).toEqual([
+      'tenant_id uuid not null',
+      'rubric_version smallint not null',
+      'facet character varying not null',
+      'demoted_at timestamp with time zone not null default now()',
+    ]);
+  });
+
+  it('one row per tenant, version and facet; a model facet; a version from 1; goes with its tenant, never with the answers', async () => {
+    await demote();
+    await expect(demote()).rejects.toMatchObject({ code: '23505', constraint: 'pk_agency_style_facet_demotions' });
+    await demote({ rubric_version: 2 });
+    await expect(demote({ facet: 'talk_share' })).rejects.toMatchObject(refused('ck_agency_style_facet_demotions_facet'));
+    await expect(demote({ rubric_version: 0, facet: 'right_party' })).rejects.toMatchObject(refused('ck_agency_style_facet_demotions_version'));
+    // The answers that led to it may go (the purge, an erasure): the demotion stays.
+    const callId = (await style()).call_id as string;
+    await insertRow('agency_style_moment_feedback', {
+      tenant_id: tenantId, account_id: ACCOUNT, call_id: callId, facet: 'acknowledged', turn_index: 1, verdict: 'wrong_line', rubric_version: 1, created_by: randomUUID(),
+    });
+    await pool().query('DELETE FROM agency_call_style WHERE call_id = $1', [callId]);
+    expect(await count('agency_style_moment_feedback')).toBe(0);
+    expect(await count('agency_style_facet_demotions')).toBe(2);
+    await pool().query('DELETE FROM tenants WHERE id = $1', [tenantId]);
+    expect(await count('agency_style_facet_demotions')).toBe(0);
+  });
+});
+
 describe('0090–0092 down and up', () => {
-  it('down drops the three tables; up re-applies', async () => {
+  it('down drops the four tables; up re-applies', async () => {
     const callId = (await style()).call_id as string;
     await plan();
     await insertRow('agency_style_moment_feedback', {
@@ -457,7 +490,7 @@ describe('0090–0092 down and up', () => {
     await migrate('down', files.length - files.indexOf(FILES[0]));
     try {
       const { rows } = await pool().query(
-        `SELECT tablename FROM pg_tables WHERE tablename IN ('agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback')`);
+        `SELECT tablename FROM pg_tables WHERE tablename IN ('agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions')`);
       expect(rows).toEqual([]);
     } finally {
       await migrate('up');
@@ -465,6 +498,7 @@ describe('0090–0092 down and up', () => {
     expect((await columns('agency_call_style')).length).toBe(44);
     expect((await columns('agency_coaching_plans')).length).toBe(19);
     expect((await columns('agency_style_moment_feedback')).length).toBe(10);
+    expect((await columns('agency_style_facet_demotions')).length).toBe(4);
     expect(await indexDef('uq_agency_coaching_plans_active')).toBeDefined();
   });
 });

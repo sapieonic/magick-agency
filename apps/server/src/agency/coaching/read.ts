@@ -23,7 +23,7 @@
  * the agents' soft-phone conversations by code added to the dialler's, D7), the style aggregate (every facet's
  * counts per agent, pace per language, the converting calls' talk-share percentiles), the links' arms
  * (after the band and the stretch median are known), the coverage by status, the call-mix bands, and
- * the tenant's "Not right?" counts for the demotion (TS24); then, on the pool, the membership filter
+ * the tenant's "Not right?" counts and its recorded demotions (TS24); then, on the pool, the membership filter
  * (Compare's `cohortMembership`) and the names. The evidence step: the candidates in one statement,
  * then at most twelve transcripts by primary key.
  */
@@ -139,14 +139,17 @@ export function coachingSnapshotKey(q: Pick<CoachingQueryRead, 'tenantId' | 'acc
 }
 
 /**
- * The judged facets a tenant's supervisors often mark wrong for this checklist (TS24): more than
- * `STYLE_DEMOTE_DISAGREE_SHARE` of at least `STYLE_DEMOTE_MIN_REVIEWED` answers disagree. Shown only.
+ * The judged facets a tenant's supervisors often mark wrong for this checklist (TS24): those recorded
+ * as demoted (`recorded`, sticky: the first crossing of the threshold, kept until the checklist
+ * version changes), and any whose current answers pass it (more than `STYLE_DEMOTE_DISAGREE_SHARE` of
+ * at least `STYLE_DEMOTE_MIN_REVIEWED` disagree). Shown only.
  */
-export function demotedFacets(counts: readonly StyleFeedbackCount[]): TalkingStyleFacetKey[] {
-  return counts
-    .filter((c) => TALKING_STYLE_FACETS[c.facet]?.kind === 'judged')
+export function demotedFacets(counts: readonly StyleFeedbackCount[], recorded: readonly TalkingStyleFacetKey[] = []): TalkingStyleFacetKey[] {
+  const now = counts
     .filter((c) => c.answers >= STYLE_DEMOTE_MIN_REVIEWED && c.disagreements > STYLE_DEMOTE_DISAGREE_SHARE * c.answers)
-    .map((c) => c.facet)
+    .map((c) => c.facet);
+  return [...new Set<TalkingStyleFacetKey>([...recorded, ...now])]
+    .filter((f) => TALKING_STYLE_FACETS[f]?.kind === 'judged')
     .sort();
 }
 
@@ -371,7 +374,8 @@ export class CoachingReads {
       const coverage = await agencyCoachingReadRepository.coverage(db, { ...scope, rubricVersion: STYLE_RUBRIC_VERSION, timezone: q.databaseTimezone });
       const mix = await agencyCoachingReadRepository.mix(db, { ...scope, agentIds: ids, result: source, timezone: q.databaseTimezone });
       const feedback = await agencyCallStyleRepository.feedbackCounts(q.tenantId, STYLE_RUBRIC_VERSION, db);
-      return { attempts, memberships, promises, rollup, softPhone, style, band, stretchMedian, links, coverage, mix, feedback };
+      const demotions = await agencyCallStyleRepository.demotions(q.tenantId, STYLE_RUBRIC_VERSION, db);
+      return { attempts, memberships, promises, rollup, softPhone, style, band, stretchMedian, links, coverage, mix, feedback, demotions };
     }, gone, this.timing('query'));
     if (gone.aborted) throw new CoachingAborted();
 
@@ -405,7 +409,7 @@ export class CoachingReads {
       coverage: read.coverage.agents,
       cappedDays: read.coverage.cappedDays,
       mix: read.mix,
-      demoted: demotedFacets(read.feedback),
+      demoted: demotedFacets(read.feedback, read.demotions),
     };
   }
 }

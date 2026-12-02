@@ -21,7 +21,9 @@
  *    rerun is a no-op and an erased call (its row deleted, 0093) is never written again.
  *  - **Feedback**: one answer per call, facet and supervisor, the latest replacing the earlier
  *    (an upsert on `uq_agency_style_moment_feedback`); the demotion count per tenant and checklist
- *    version (TS24) on `idx_agency_style_moment_feedback_tenant`.
+ *    version (TS24) on `idx_agency_style_moment_feedback_tenant`, and a facet's demotion recorded
+ *    the first time its answers cross the threshold (`agency_style_facet_demotions`), so it lasts
+ *    until the checklist version changes whatever becomes of the answers.
  *
  * Numbers and line pointers only, never text (TS26). Every read names the tenant and, where the
  * caller has one, the account.
@@ -31,6 +33,8 @@ import { withTransaction } from '@magick-agency/db/utils/transaction';
 import type { PoolClient } from 'pg';
 import {
   STYLE_CAP_TAKEN_STATUSES,
+  STYLE_DEMOTE_DISAGREE_SHARE,
+  STYLE_DEMOTE_MIN_REVIEWED,
   STYLE_MEASURE_VERSION,
   STYLE_MOMENT_DISAGREEMENTS,
   STYLE_RUBRIC_VERSION,
@@ -353,6 +357,39 @@ export class AgencyCallStyleRepository {
       [input.tenantId, input.accountId, input.callId, input.facet, input.turnIndex, input.verdict, input.rubricVersion, input.createdBy],
     );
     return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Records `facet` as demoted for the tenant and checklist version when its answers have passed the
+   * threshold (TS24: more than `STYLE_DEMOTE_DISAGREE_SHARE` of at least `STYLE_DEMOTE_MIN_REVIEWED`
+   * disagree), once: the first crossing is kept (`demoted_at`) and later answers change nothing, so
+   * the demotion outlives the answers (they go with their readings). True when it is demoted now.
+   */
+  async recordDemotionIfCrossed(tenantId: string, rubricVersion: number, facet: TalkingStyleModelFacetKey): Promise<boolean> {
+    const { rows } = await getPool().query<{ demoted: boolean }>(
+      `WITH crossed AS (
+         INSERT INTO agency_style_facet_demotions (tenant_id, rubric_version, facet)
+         SELECT $1::uuid, $2::smallint, $3::text
+           FROM agency_style_moment_feedback
+          WHERE tenant_id = $1::uuid AND rubric_version = $2::smallint AND facet = $3::text
+         HAVING count(*) >= $4::int AND count(*) FILTER (WHERE verdict IN (${DISAGREE_SQL})) > $5::float8 * count(*)
+         ON CONFLICT (tenant_id, rubric_version, facet) DO NOTHING
+         RETURNING 1
+       )
+       SELECT EXISTS (SELECT 1 FROM crossed)
+           OR EXISTS (SELECT 1 FROM agency_style_facet_demotions WHERE tenant_id = $1::uuid AND rubric_version = $2::smallint AND facet = $3::text) AS demoted`,
+      [tenantId, rubricVersion, facet, STYLE_DEMOTE_MIN_REVIEWED, STYLE_DEMOTE_DISAGREE_SHARE],
+    );
+    return rows[0]?.demoted === true;
+  }
+
+  /** The facets recorded as demoted for the tenant and checklist version (TS24), sticky until the version changes. */
+  async demotions(tenantId: string, rubricVersion: number, db: Pick<PoolClient, 'query'> = getPool()): Promise<TalkingStyleModelFacetKey[]> {
+    const { rows } = await db.query<{ facet: TalkingStyleModelFacetKey }>(
+      `SELECT facet FROM agency_style_facet_demotions WHERE tenant_id = $1::uuid AND rubric_version = $2::smallint ORDER BY facet`,
+      [tenantId, rubricVersion],
+    );
+    return rows.map((r) => r.facet);
   }
 
   /** The tenant's answers per facet for a checklist version, and how many disagree (TS24). */

@@ -2284,8 +2284,11 @@ cascade. **Down** drops the table. **Tests**: as 0090's.
 call, facet and supervisor (`uq_agency_style_moment_feedback`); `facet` a model facet, `verdict`
 `did_happen` / `did_not_happen` / `wrong_line`, the `rubric_version` it was read with. FK to
 `agency_call_style` ON DELETE CASCADE (it goes with the reading) and to tenants;
-`idx_agency_style_moment_feedback_tenant` serves the demotion count. **Down** drops the table.
-**Tests**: as 0090's.
+`idx_agency_style_moment_feedback_tenant` serves the demotion count. `agency_style_facet_demotions`
+(primary key tenant, `rubric_version`, `facet`; `demoted_at`; FK to tenants ON DELETE CASCADE, none to
+the answers): a facet recorded as demoted to shown only when its answers first pass the threshold, so
+the demotion stays when the answers go with their readings, until the checklist version changes.
+**Down** drops both tables. **Tests**: as 0090's.
 
 ### 0093 — `migrations/0093_call_style_erasure.sql`
 

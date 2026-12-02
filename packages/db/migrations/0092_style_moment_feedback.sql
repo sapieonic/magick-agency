@@ -1,6 +1,6 @@
 -- 0092_style_moment_feedback.sql — talking style coaching: "Not right?", a supervisor saying a reading
 -- is wrong (docs/talking-style.md §8.6, §10.2, TS24; wire shape `AgencyStyleMomentFeedbackRequest`,
--- packages/contracts/src/api/agency/coaching.ts). 0090 and 0091 are applied with it and are not edited.
+-- packages/contracts/src/api/agency/coaching.ts), and the demotions it leads to.
 --
 -- ── agency_style_moment_feedback ────────────────────────────────────────────────────────────────
 -- One row per call, facet and supervisor: the latest of their answers (`uq_agency_style_moment_feedback`;
@@ -21,13 +21,21 @@
 -- Indexes: the unique index above; `idx_agency_style_moment_feedback_tenant` (tenant_id,
 -- rubric_version, facet), the demotion count.
 --
+-- ── agency_style_facet_demotions ────────────────────────────────────────────────────────────────
+-- A facet demoted to "shown only" for a tenant and checklist version (TS24), recorded when its
+-- "Not right?" answers first pass the threshold (more than 20% of at least 30). Sticky: the answers
+-- go with their readings (the retention purge, an erasure), but the demotion stays until the
+-- checklist version changes (a new version is a new key). One row per (tenant_id, rubric_version,
+-- facet), the primary key; `demoted_at` when it was recorded. FK to tenants ON DELETE CASCADE.
+-- Amended in place with 0090 and 0091 (none has left this branch).
+--
 -- ── Locking ─────────────────────────────────────────────────────────────────────────────────────
 -- A new, empty table. Its FKs take SHARE ROW EXCLUSIVE on agency_call_style and tenants until commit:
 -- a short transaction, so `SET LOCAL lock_timeout = '10s'` first (db-hygiene.md).
 --
 -- ── Down ────────────────────────────────────────────────────────────────────────────────────────
--- Drops the table: every answer is lost, and with it every demotion. The server code that writes it
--- must be rolled back with it.
+-- Drops both tables: every answer and every demotion is lost. The server code that writes them must
+-- be rolled back with them.
 
 -- Up Migration
 
@@ -64,8 +72,25 @@ CREATE INDEX idx_agency_style_moment_feedback_tenant
 COMMENT ON TABLE agency_style_moment_feedback IS
   'Talking style coaching: a supervisor''s "Not right?" on a call''s cited moment, one per call, facet and supervisor (docs/talking-style.md TS24).';
 
+CREATE TABLE agency_style_facet_demotions (
+  tenant_id       UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  rubric_version  SMALLINT NOT NULL,
+  facet           VARCHAR(32) NOT NULL,
+  demoted_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT pk_agency_style_facet_demotions PRIMARY KEY (tenant_id, rubric_version, facet),
+  CONSTRAINT ck_agency_style_facet_demotions_facet CHECK (facet IN (
+    'opening_complete', 'right_party', 'open_question_early', 'acknowledged', 'empathy_shown',
+    'objections_answered', 'language_match', 'commitment_asked', 'next_step_confirmed'
+  )),
+  CONSTRAINT ck_agency_style_facet_demotions_version CHECK (rubric_version >= 1)
+);
+
+COMMENT ON TABLE agency_style_facet_demotions IS
+  'Talking style coaching: a facet demoted to shown only for a tenant and checklist version once its "Not right?" answers passed the threshold (TS24). Lasts until the checklist version changes, whatever becomes of the answers.';
+
 -- Down Migration
 
 SET LOCAL lock_timeout = '10s';
 
+DROP TABLE IF EXISTS agency_style_facet_demotions;
 DROP TABLE IF EXISTS agency_style_moment_feedback;

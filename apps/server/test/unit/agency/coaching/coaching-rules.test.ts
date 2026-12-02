@@ -110,6 +110,12 @@ describe('the demotion (TS24): more than 20% of at least 30 answers disagree, ju
   ] as const)('%i answers, %i disagreeing', (answers, disagreements, out) => {
     expect(demotedFacets([{ facet: 'acknowledged', answers, disagreements }])).toEqual(out);
   });
+
+  it('a recorded demotion stays when the answers are gone or have fallen back under the line', () => {
+    expect(demotedFacets([], ['acknowledged'])).toEqual(['acknowledged']);
+    expect(demotedFacets([{ facet: 'acknowledged', answers: 100, disagreements: 0 }], ['acknowledged'])).toEqual(['acknowledged']);
+    expect(demotedFacets([{ facet: 'right_party', answers: 30, disagreements: 7 }], ['acknowledged'])).toEqual(['acknowledged', 'right_party']);
+  });
 });
 
 describe('the snapshot\'s cache key (§10.5)', () => {

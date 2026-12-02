@@ -61,6 +61,9 @@ export async function registerCoachingCallRoutes(app: FastifyInstance, deps: Coa
     });
     // The reading went between the read and the write (an erasure): the same answer as none.
     if (!written) return sendCoachingRefusal(reply, 'coaching_call_not_found');
+    // A facet whose answers now pass the threshold is recorded as demoted, for good on this checklist
+    // version (TS24): the answers may go with their readings, the demotion does not.
+    await deps.styles.recordDemotionIfCrossed(tenantId, row.rubric_version, moment.facet);
     deps.audit({
       tenant_id: tenantId,
       account_id: accountId,
