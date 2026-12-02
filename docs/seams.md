@@ -95,7 +95,8 @@ own routes (a malformed one is the family's 404). Its `CoachingReads` (one per r
 the process's ONE limiter with Compare's (`compareFamilyLimiter`, `BudgetedReads`' `limiter`), so
 the two pages are counted together. Its one config key is the analysis block's `talkingStyle` (the
 reading's, below). No seam or bootstrap is added: the reading rides the analysis hooks' existing
-enqueue (`analysis/talking-style-gate.ts`, the seam's signature unchanged) and the runner's
+enqueue (`analysis/talking-style-gate.ts`, the seam's signature unchanged; guarded, so a gate that
+throws never fails the enqueue) and the runner's
 completion transaction (`dialerAnalysisJobRepository.completeWithAnalysis`'s `alongside` write, a
 `packages/db` repository option, not a seam).
 `api/routes/proxy-agency-campaign-templates.routes.ts` (campaign templates, docs/campaign-templates.md

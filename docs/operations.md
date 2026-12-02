@@ -876,7 +876,8 @@ talking style; what was stored stays and comes back when it is on again (TS27). 
 cannot be read is off for the reading and `503` on the routes. Two number flags beside it, also per
 tenant: `agency_talking_style_sample_percent` (1–100, default 100: the share of eligible calls read,
 by a hash of the call id) and `agency_talking_style_daily_cap` (0–100,000, default 200: calls read
-per day, spread through 8:00 AM to 9:00 PM in the campaign's zone, D8). Config:
+per day, spread through 8:00 AM to 9:00 PM India time, one clock per tenant whatever its campaigns'
+zones, D8, TS25). Config:
 `TALKING_STYLE_MIN_TALK_SECONDS` (30) and `TALKING_STYLE_MAX_MOMENTS` (16).
 
 **Enablement checklist** (each line before the flag goes on):
@@ -895,8 +896,9 @@ per day, spread through 8:00 AM to 9:00 PM in the campaign's zone, D8). Config:
 
 **What to watch** (the *Talking style coaching* panels of the overview dashboard):
 `agency_style_calls_total{status}` (how many calls are read, capped, not sampled, too short, and
-how readings end), the share failed and the share of cited lines dropped (alerts below), tokens per
-call read, calls capped by tenant, and the Coaching read's p95 (`agency_coaching_read_seconds`;
+how readings end; `gate_error`: the enqueue gate failed and the call was analysed without the
+checklist, read the warning `Talking style gate failed`), the share failed and the share of cited lines dropped (alerts below), tokens per
+call read, calls capped by tenant and reason (`full`, `spread`, `before_day`), and the Coaching read's p95 (`agency_coaching_read_seconds`;
 above 1.5 s for a day is the trigger for a rollup table, §10.5). The read shares Compare agents'
 limiter: two Compare and Coaching reads at a time per tenant between them.
 
@@ -906,6 +908,7 @@ Turn the flag off first, then, in one transaction (`<tenant>` the tenant id):
 ```sql
 BEGIN;
 DELETE FROM agency_style_moment_feedback WHERE tenant_id = '<tenant>';
+DELETE FROM agency_style_facet_demotions WHERE tenant_id = '<tenant>';
 DELETE FROM agency_coaching_plans WHERE tenant_id = '<tenant>';
 DELETE FROM agency_call_style WHERE tenant_id = '<tenant>';
 COMMIT;
@@ -1628,8 +1631,9 @@ Warnings only: coaching, never dialling. Each is empty on a deployment where no 
   right; the `reason` label says which). The figures thin out but stay honest. The checklist
   (`apps/server/src/analysis/style-rubric.ts`) needs a look against the model in use; a change of
   wording is a new `STYLE_RUBRIC_VERSION`, never an edit (TS34).
-- **`agy-style-cap-reached-3-days`**: one tenant (`tenant_id`) took its whole spread allowance on
-  each of the last three days. Nothing is broken: later calls are stored `capped` and the Coaching
+- **`agy-style-cap-reached-3-days`**: one tenant (`tenant_id`) took its whole day's cap
+  (`reason="full"`) on each of the last three days; calls capped only by the spread through the day
+  are the cap working and do not count. Nothing is broken: later calls are stored `capped` and the Coaching
   page shows the capped days. Agree with the tenant to raise `agency_talking_style_daily_cap` (more
   calls read, more tokens) or lower `agency_talking_style_sample_percent`.
 
