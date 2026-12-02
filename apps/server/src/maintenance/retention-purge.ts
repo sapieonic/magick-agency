@@ -496,9 +496,10 @@ async function purgeSupervisorMessages(dryRun: boolean, report: RetentionPurgeRe
 /**
  * One batch of the talking style readings step (TS26): $1 = the row cutoff, $2 = batch size. A
  * reading goes with its call: `call_started_at` is the call's `created_at`, so the same cutoff on the
- * same instant takes both. Picked `MATERIALIZED … FOR UPDATE SKIP LOCKED` as the messages step's.
- * The table is bounded by each tenant's daily cap, and no index leads with the column: each batch
- * scans it, as the plans step does its small table.
+ * same instant takes both. Picked `MATERIALIZED … FOR UPDATE SKIP LOCKED` as the messages step's, on
+ * `idx_agency_call_style_started` (`call_started_at`, 0090): each batch reads only the rows past the
+ * window, never the whole table (it grows by every tenant's daily cap, and a row lives as long as its
+ * call). The integration suite holds the plan.
  */
 export const DELETE_OLD_CALL_STYLES_SQL = `WITH old_styles AS MATERIALIZED (
          SELECT call_id FROM agency_call_style
@@ -508,9 +509,12 @@ export const DELETE_OLD_CALL_STYLES_SQL = `WITH old_styles AS MATERIALIZED (
        )
        DELETE FROM agency_call_style s USING old_styles WHERE s.call_id = old_styles.call_id`;
 
+/** The dry run's count of the readings step, on the same index. */
+export const CALL_STYLE_COUNT_SQL = 'SELECT count(*)::int AS n FROM agency_call_style WHERE call_started_at < $1';
+
 const CALL_STYLE_TARGET: PurgeTarget = {
   table: 'agency_call_style',
-  countSql: 'SELECT count(*)::int AS n FROM agency_call_style WHERE call_started_at < $1',
+  countSql: CALL_STYLE_COUNT_SQL,
   deleteSql: DELETE_OLD_CALL_STYLES_SQL,
 };
 

@@ -2266,7 +2266,7 @@ enqueue. The measured figures (`measureTalk`), the checklist the model read (no 
 enumeration and count (`objections_answered` ≤ raised, empathy only with a hardship). Indexes: a
 campaign's window over scored rows (`idx_agency_call_style_campaign_scored`) and over the rest
 (`…_campaign_unscored`), an agent's calls (`…_agent`), the daily cap's count of calls taken by
-`created_at` (`…_taken`). **Down** drops the table. **Tests**:
+`created_at` (`…_taken`), the retention purge's cutoff on `call_started_at` (`…_started`). **Down** drops the table. **Tests**:
 `test/integration/db/talking-style-migrations.test.ts` and the down → up inventory suite.
 
 ### 0091 — `migrations/0091_coaching_plans.sql`

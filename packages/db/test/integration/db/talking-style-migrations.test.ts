@@ -264,6 +264,11 @@ describe('0090 — agency_call_style', () => {
       `SELECT count(*) FROM agency_call_style
         WHERE tenant_id = $1::uuid AND created_at >= $2 AND status IN ('queued', 'scored', 'no_speakers', 'failed')`,
       [tenantId, from])).toMatch(/idx_agency_call_style_taken/);
+    // The retention purge's cutoff across every tenant (apps/server/src/maintenance/retention-purge.ts).
+    expect(await indexDef('idx_agency_call_style_started')).toBe(
+      'CREATE INDEX idx_agency_call_style_started ON public.agency_call_style USING btree (call_started_at)');
+    expect(await planOf(
+      `SELECT call_id FROM agency_call_style WHERE call_started_at < $1 LIMIT 500 FOR UPDATE SKIP LOCKED`, [from])).toMatch(/idx_agency_call_style_started/);
   });
 });
 

@@ -26,7 +26,7 @@ const cfg = vi.hoisted(() => ({
 vi.mock('../../../src/config/index.js', () => cfg);
 const bucket = vi.hoisted(() => ({ deleted: [] as string[] }));
 vi.mock('../../../src/storage/s3.js', () => ({ deleteFile: async (key: string) => { bucket.deleted.push(key); }, isStorageConfigured: () => true }));
-const { runRetentionPurge } = await import('../../../src/maintenance/retention-purge.js');
+const { runRetentionPurge, DELETE_OLD_CALL_STYLES_SQL, CALL_STYLE_COUNT_SQL } = await import('../../../src/maintenance/retention-purge.js');
 
 const analysis = () => JSON.stringify({ common: { overall_sentiment: { label: 'positive' }, summary: 'keep this summary' } });
 const transcript = (c: string) => JSON.stringify([{ role: 'agent', content: c }]);
@@ -122,6 +122,25 @@ describe('agency retention purge (integration)', () => {
     expect(plans).toEqual([closedRecently, activeInReview].sort());
     expect(plans).not.toContain(closedLongAgo);
     expect(plans).not.toContain(neverClosedPastReview);
+  });
+
+  it('the talking style step reads only the rows past the window, on idx_agency_call_style_started (its plan, sequential scans off)', async () => {
+    const pool = getTestPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_seqscan = off');
+      const cutoff = new Date(Date.now() - 85 * 86_400_000);
+      for (const sql of [DELETE_OLD_CALL_STYLES_SQL, CALL_STYLE_COUNT_SQL]) {
+        const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, sql === CALL_STYLE_COUNT_SQL ? [cutoff] : [cutoff, 500]);
+        const plan = rows.map((r) => r['QUERY PLAN']).join('\n');
+        expect(plan, sql).toContain('idx_agency_call_style_started');
+        expect(plan, sql).not.toMatch(/Seq Scan on agency_call_style/);
+      }
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 
   it('purges old jobs before old calls while preserving recent rows', async () => {

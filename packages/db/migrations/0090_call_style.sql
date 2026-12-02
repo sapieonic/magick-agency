@@ -49,7 +49,9 @@
 -- campaign's coverage counts without walking the scored rows (a low cap makes most rows `capped`);
 -- `idx_agency_call_style_agent` (tenant_id, agent_user_id, call_started_at), an agent's coverage, the
 -- evidence calls and a plan's weekly figures; `idx_agency_call_style_taken` (tenant_id, created_at)
--- WHERE the call was taken (`queued`, `scored`, `no_speakers`, `failed`), the daily cap's count.
+-- WHERE the call was taken (`queued`, `scored`, `no_speakers`, `failed`), the daily cap's count;
+-- `idx_agency_call_style_started` (call_started_at), the retention purge's cutoff across every tenant
+-- (`call_started_at < cutoff`, in batches), so each batch reads only the rows past the window.
 --
 -- ── Locking ─────────────────────────────────────────────────────────────────────────────────────
 -- A new, empty table with no foreign key: no lock on any table the server writes. The lock timeout
@@ -178,6 +180,10 @@ CREATE INDEX idx_agency_call_style_agent
 CREATE INDEX idx_agency_call_style_taken
   ON agency_call_style (tenant_id, created_at)
   WHERE status IN ('queued', 'scored', 'no_speakers', 'failed');
+
+-- The retention purge: every tenant's rows past the row window, oldest first, a batch at a time.
+CREATE INDEX idx_agency_call_style_started
+  ON agency_call_style (call_started_at);
 
 COMMENT ON TABLE agency_call_style IS
   'Talking style coaching: what became of each dialler or soft-phone call for talking style, and its reading (numbers and cited line numbers, never text). Deleted with its call (docs/talking-style.md §10.2, TS26).';
