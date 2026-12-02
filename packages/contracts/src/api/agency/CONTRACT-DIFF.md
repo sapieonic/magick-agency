@@ -350,6 +350,17 @@ by the public API layer itself and have no dialer counterpart. `AgencyCompareErr
 re-exported. It reads one dialer-contract name unchanged, `AGENCY_ROSTER_MIN_RATE_DENOMINATOR`, the
 floor of its rates.
 
+Talking style coaching (`coaching.ts`, docs/talking-style.md) is console-side only too, and
+supervisor-only in this release (D1): the read (`AgencyCoachingQuery`, `AgencyCoachingResponse` and
+its parts), the options, a call's style block (`AgencyCallStyle`), "Not right?" feedback, the plans and
+their progress, the settings read, the facet catalog (`TALKING_STYLE_FACETS`) and its constants are
+served by the public API layer itself and have no dialer counterpart. `AgencyCoachingErrorCode` /
+`AGENCY_COACHING_ERROR_CODES` / `AGENCY_COACHING_ERROR_STATUS` are declared in `../../errors.ts` (§12)
+and re-exported. It embeds Compare's console shapes unchanged (`AgencyCompareValue`,
+`AgencyCompareCohortMetric`, `AgencyCompareMetricInfo`, `AgencyCompareOutcomeCode`; the result is a
+narrowed `AgencyCompareMetricRef`) and reads `DialerSpeakerRole` from `webrtc-call.ts`. The mobile app
+reads none of it (no fixture, not in `literals.json`).
+
 Team performance (`team-performance.ts`, docs/team-performance.md) is console-side only too: the
 read (`AgencyTeamPerformanceQuery`, `AgencyTeamPerformance` and its parts), its vocabularies
 (`AgencyTeamMainOutcomeKind`, `AgencyTeamTrendSpan`) and its limits are served by the public API

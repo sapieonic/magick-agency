@@ -5,6 +5,8 @@ import {
   AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES,
   AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES,
   AGENCY_CAMPAIGN_TEMPLATE_ERROR_STATUS,
+  AGENCY_COACHING_ERROR_CODES,
+  AGENCY_COACHING_ERROR_STATUS,
   AGENCY_COMPARE_ERROR_CODES,
   AGENCY_COMPARE_ERROR_STATUS,
   AGENCY_FLOOR_ASSIST_ERROR_CODES,
@@ -22,6 +24,7 @@ import {
   type AgencyCampaignArchiveErrorCode,
   type AgencyCampaignLifecycleErrorCode,
   type AgencyCampaignTemplateErrorCode,
+  type AgencyCoachingErrorCode,
   type AgencyCompareErrorCode,
   type AgencyFloorAssistErrorCode,
   type AgencyInboundErrorCode,
@@ -706,5 +709,71 @@ describe('integration link codes', () => {
       ...AGENCY_COMPARE_ERROR_CODES, ...AGENCY_TEAM_PERFORMANCE_ERROR_CODES, ...AGENCY_LISTEN_ERROR_CODES,
     ]);
     for (const code of AGENCY_INTEGRATION_ERROR_CODES) expect(others.has(code), code).toBe(false);
+  });
+});
+
+// ── Talking style coaching (src/errors.ts §12, re-exported by src/api/agency/coaching.ts;
+// docs/talking-style.md §10.1).
+const _coachingExact: Equals<(typeof AGENCY_COACHING_ERROR_CODES)[number], AgencyCoachingErrorCode> = true;
+const _consoleCoachingAgrees: Equals<AgencyApi.AgencyCoachingErrorCode, AgencyCoachingErrorCode> = true;
+const _coachingStatusKeys: Equals<keyof typeof AGENCY_COACHING_ERROR_STATUS, AgencyCoachingErrorCode> = true;
+void [_coachingExact, _consoleCoachingAgrees, _coachingStatusKeys];
+
+describe('coaching codes', () => {
+  it('equal the snapshot, in order, distinct (SNAPSHOT, written out by hand)', () => {
+    expect([...AGENCY_COACHING_ERROR_CODES]).toEqual([
+      'coaching_campaign_required',
+      'coaching_campaign_not_found',
+      'coaching_agents_invalid',
+      'coaching_agent_not_in_cohort',
+      'coaching_result_invalid',
+      'coaching_window_invalid',
+      'coaching_timezone_invalid',
+      'coaching_analysis_off',
+      'coaching_busy',
+      'coaching_timed_out',
+      'coaching_plan_not_found',
+      'coaching_plan_invalid',
+      'coaching_plan_exists',
+      'coaching_call_not_found',
+      'coaching_moment_invalid',
+    ]);
+    expectUnique(AGENCY_COACHING_ERROR_CODES);
+  });
+
+  it('answer these statuses (SNAPSHOT, written out by hand)', () => {
+    expect(AGENCY_COACHING_ERROR_STATUS).toEqual({
+      coaching_campaign_required: 400,
+      coaching_campaign_not_found: 404,
+      coaching_agents_invalid: 400,
+      coaching_agent_not_in_cohort: 404,
+      coaching_result_invalid: 400,
+      coaching_window_invalid: 400,
+      coaching_timezone_invalid: 400,
+      coaching_analysis_off: 409,
+      coaching_busy: 429,
+      coaching_timed_out: 503,
+      coaching_plan_not_found: 404,
+      coaching_plan_invalid: 400,
+      coaching_plan_exists: 409,
+      coaching_call_not_found: 404,
+      coaching_moment_invalid: 400,
+    });
+  });
+
+  it('is the one list the console layer re-exports, not a copy of it', () => {
+    expect(AgencyApi.AGENCY_COACHING_ERROR_CODES).toBe(AGENCY_COACHING_ERROR_CODES);
+    expect(AgencyApi.AGENCY_COACHING_ERROR_STATUS).toBe(AGENCY_COACHING_ERROR_STATUS);
+  });
+
+  it('do not overlap any other agency error union (a Reports tab beside Compare agents and Team performance)', () => {
+    const others = new Set<string>([
+      ...AGENCY_ACTION_ERROR_CODES, ...AGENCY_SOFTPHONE_ERROR_CODES, ...AGENCY_REPORT_ERROR_CODES, ...AGENCY_INBOUND_ERROR_CODES,
+      ...AGENCY_LISTEN_ERROR_CODES, ...AGENCY_FLOOR_ASSIST_ERROR_CODES, ...AGENCY_COMPARE_ERROR_CODES,
+      ...AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES, ...AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES, ...AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES,
+      ...AGENCY_ROSTER_REFUSAL_CODES, ...AGENCY_LIVE_CALL_NUMBER_ERROR_CODES, ...AGENCY_TEAM_PERFORMANCE_ERROR_CODES,
+      ...AGENCY_INTEGRATION_ERROR_CODES,
+    ]);
+    for (const code of AGENCY_COACHING_ERROR_CODES) expect(others.has(code), code).toBe(false);
   });
 });

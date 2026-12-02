@@ -31,6 +31,7 @@ export * from './insights';
 export * from './customer-history';
 export * from './reports';
 export * from './compare';
+export * from './coaching';
 export * from './team-performance';
 export * from './inbound';
 export * from './live-calls';
