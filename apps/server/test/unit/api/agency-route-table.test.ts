@@ -128,18 +128,6 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /proxy/agency/inbound/calls/:_/ring/decline', 'mobile app native ring Decline (Mode B, token only)'],
   ['POST /proxy/agency/inbound/calls/:_/ring/accept', 'mobile app takes a ring it answered (Mode B)'],
   ['POST /client-config/uplink-probe', 'mobile pre-flight upload-speed probe (authenticated body sink, 64 KiB, 6/min per user)'],
-  // Talking style coaching (docs/talking-style.md §10.6): the supervisor's side, served ahead of the
-  // console's Coaching tab, which is built against these paths in parallel. Each moves to
-  // `test/fixtures/console-paths.json` with the console file that calls it.
-  ['POST /proxy/agency/coaching/query', 'talking style coaching: two agents compared (console Coaching tab lands separately)'],
-  ['GET /proxy/agency/coaching/options', 'talking style coaching: the cohort and the campaign (console Coaching tab lands separately)'],
-  ['GET /proxy/agency/coaching/calls/:_', 'talking style coaching: a call\'s reading (console call page panel lands separately)'],
-  ['POST /proxy/agency/coaching/calls/:_/feedback', 'talking style coaching: "Right" / "Not right?" on a reading (console lands separately)'],
-  ['GET /proxy/agency/coaching/plans', 'talking style coaching: the Plans list (console lands separately)'],
-  ['POST /proxy/agency/coaching/plans', 'talking style coaching: start a plan (console lands separately)'],
-  ['GET /proxy/agency/coaching/plans/:_', 'talking style coaching: a plan and its progress (console lands separately)'],
-  ['PATCH /proxy/agency/coaching/plans/:_', 'talking style coaching: review, complete or cancel a plan (console lands separately)'],
-  ['GET /proxy/agency/coaching/settings', 'talking style coaching: Settings › Talking style (console lands separately)'],
 ]);
 
 /** Fastify param names differ between files; the table compares shapes. */
