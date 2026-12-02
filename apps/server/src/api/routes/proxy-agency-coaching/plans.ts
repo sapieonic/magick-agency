@@ -34,7 +34,7 @@ import {
   uuidOf,
   type PlanProblems,
 } from '../../../agency/coaching/validate.js';
-import { planBand, planCall, planContrastCalls, planRecord, planToWire, planWeeks, type StoredPlanBaseline } from '../../../agency/coaching/plans.js';
+import { changeFocusAims, planBand, planCall, planContrastCalls, planRecord, planToWire, planWeeks, type StoredPlanBaseline } from '../../../agency/coaching/plans.js';
 import { outcomeLabeller } from '../../../agency/coaching/evidence.js';
 import type { CoachingPlanChange, CoachingPlanRecord } from '../../../db/repositories/agency.repository.js';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
@@ -283,7 +283,8 @@ export async function registerCoachingPlanRoutes(app: FastifyInstance, deps: Coa
       if (body.decision === 'keep_going') {
         change = { kind: 'keep_going', reviewOn: reviewOn ?? today, reviewNote };
       } else {
-        const focus = checkFocus(body.focus_facets ?? [], body.aims ?? [], problems);
+        const focusFacets = body.focus_facets ?? [];
+        const focus = checkFocus(focusFacets, changeFocusAims(body.aims, plan.aims, focusFacets), problems);
         change = { kind: 'change_focus', focusFacets: focus.focus, aims: focus.aims, reviewOn: reviewOn ?? today, reviewNote };
       }
     }

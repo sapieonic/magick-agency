@@ -1104,6 +1104,7 @@ export type AgencyUpdateCoachingPlanRequest =
     action: 'review';
     decision: 'change_focus';
     focus_facets: TalkingStyleFacetKey[];
+    /** Replaces the plan's aims (`[]` clears them). Left out, the plan keeps its aims for the habits still in focus. */
     aims?: AgencyCoachingPlanAim[];
     review_on: string;
     review_note?: string | null;

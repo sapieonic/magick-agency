@@ -179,6 +179,31 @@ describe('a plan’s progress', () => {
     );
   });
 
+  it('changes focus keeping the aims of the habits still in focus (the form has no aim inputs)', async () => {
+    mocks.updateCoachingPlan.mockResolvedValue({});
+    renderPlan(coachingPlanDetail({ aims: [{ facet: 'objections_answered', target: 0.6 }, { facet: 'talk_share', target: 0.5 }] }));
+    const review = await screen.findByTestId('coaching-plan-review');
+    fireEvent.click(within(review).getByLabelText('Change focus'));
+    // Take talk share off; objections stay.
+    fireEvent.click(within(review).getByLabelText('Agent’s share of talk'));
+    fireEvent.click(within(review).getByRole('button', { name: 'Save review' }));
+    await waitFor(() =>
+      expect(mocks.updateCoachingPlan).toHaveBeenCalledWith(
+        'plan-1',
+        {
+          action: 'review',
+          decision: 'change_focus',
+          focus_facets: ['objections_answered', 'open_question_early'],
+          aims: [{ facet: 'objections_answered', target: 0.6 }],
+          review_on: '2026-12-22',
+          review_note: null,
+        },
+        't-1',
+        'a-1',
+      ),
+    );
+  });
+
   it('completes a plan, and keeps a closed plan’s charts with no review', async () => {
     mocks.updateCoachingPlan.mockResolvedValue({});
     const { unmount } = renderPlan();

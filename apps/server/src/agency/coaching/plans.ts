@@ -117,6 +117,15 @@ export function planToWire(
   };
 }
 
+/**
+ * A "Change focus" review's aims (`PATCH`, docs/talking-style.md §8.8): the aims it sends replace the
+ * plan's (an empty list clears them); left out, the plan keeps its aims for the habits still in focus
+ * and drops those of the habits taken off.
+ */
+export function changeFocusAims<A extends { facet: string }>(sent: readonly A[] | undefined, stored: readonly A[], focus: readonly string[]): A[] {
+  return sent !== undefined ? [...sent] : stored.filter((a) => focus.includes(a.facet));
+}
+
 /** The band a stored plan was made with. */
 export function planBand(row: CoachingPlanRecord): { low: number; high: number } | null {
   const band = (row.baseline as Partial<StoredPlanBaseline>).talk_share_band;

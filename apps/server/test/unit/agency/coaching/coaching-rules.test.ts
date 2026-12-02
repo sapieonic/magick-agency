@@ -16,7 +16,7 @@ import {
 } from '../../../../src/agency/coaching/validate.js';
 import { coachingSnapshotKey, demotedFacets } from '../../../../src/agency/coaching/read.js';
 import { chooseEvidence, excerptOf, momentOf } from '../../../../src/agency/coaching/evidence.js';
-import { progressCode } from '../../../../src/agency/coaching/plans.js';
+import { changeFocusAims, progressCode } from '../../../../src/agency/coaching/plans.js';
 import type { StyleEvidenceRow } from '../../../../src/db/repositories/agency.repository.js';
 
 /*
@@ -187,5 +187,17 @@ describe('a plan week\'s progress (§8.8)', () => {
   it('a stretch (seconds, lower is better) is never clear', () => {
     expect(progressCode('longest_stretch', v({ value: 30, interval: null }), 45)).toBe('moving_up');
     expect(progressCode('longest_stretch', v({ value: 50, interval: null }), 45)).toBe('not_moving');
+  });
+});
+
+describe('a "Change focus" review\'s aims (§8.8)', () => {
+  const stored = [{ facet: 'objections_answered', target: 0.6 }, { facet: 'talk_share', target: 0.5 }];
+  it('left out, the aims of the habits still in focus are kept and those taken off are dropped', () => {
+    expect(changeFocusAims(undefined, stored, ['objections_answered', 'acknowledged'])).toEqual([{ facet: 'objections_answered', target: 0.6 }]);
+    expect(changeFocusAims(undefined, stored, ['acknowledged'])).toEqual([]);
+  });
+  it('sent, they replace the plan\'s; an empty list clears them', () => {
+    expect(changeFocusAims([{ facet: 'acknowledged', target: 0.7 }], stored, ['objections_answered', 'acknowledged'])).toEqual([{ facet: 'acknowledged', target: 0.7 }]);
+    expect(changeFocusAims([], stored, ['objections_answered'])).toEqual([]);
   });
 });

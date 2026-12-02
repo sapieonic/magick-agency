@@ -225,7 +225,10 @@ function PlanReview({
   const submit = () => {
     if (decision === 'keep_going') return send({ action: 'review', decision, review_on: nextReview, review_note: reviewNote });
     if (decision === 'complete') return send({ action: 'review', decision, review_note: reviewNote });
-    return send({ action: 'review', decision, focus_facets: focus, review_on: nextReview, review_note: reviewNote });
+    // The form has no aim inputs: the aims of the habits kept in focus go with them (the server keeps
+    // them too when none are sent); a habit taken off takes its aim with it.
+    const aims = plan.aims.filter((a) => focus.includes(a.facet));
+    return send({ action: 'review', decision, focus_facets: focus, aims, review_on: nextReview, review_note: reviewNote });
   };
   const canSave = !busy && (decision !== 'change_focus' || (focus.length > 0 && focus.length <= STYLE_PLAN_FOCUS_MAX));
 

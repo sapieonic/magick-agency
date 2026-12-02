@@ -722,6 +722,29 @@ describe('coaching plans (TS28, D11)', () => {
     expect(rows.map((r) => r.action)).toEqual(['agency_coaching_plan.created', 'agency_coaching_plan.completed']);
   });
 
+  it('a review that changes focus keeps the aims of the habits still in focus unless it sends its own', async () => {
+    const created = await call(loaded.app, 'POST', '/proxy/agency/coaching/plans', sup(), floor, planBody({
+      agent_user_id: agent(3).id, focus_facets: ['open_question_early', 'acknowledged'],
+      aims: [{ facet: 'open_question_early', target: 0.4 }, { facet: 'acknowledged', target: 0.8 }],
+    }));
+    expect(created.statusCode, created.body).toBe(201);
+    const id = (created.json() as AgencyCoachingPlan).id;
+    const patch = (b: Record<string, unknown>) => call(loaded.app, 'PATCH', `/proxy/agency/coaching/plans/${id}`, sup(), floor,
+      { action: 'review', decision: 'change_focus', review_on: shiftDate(TODAY, 14), ...b });
+    try {
+      // No aims sent: open_question_early's is kept, acknowledged's goes with its habit.
+      const kept = await patch({ focus_facets: ['open_question_early', 'opening_complete'] });
+      expect(kept.statusCode, kept.body).toBe(200);
+      expect(kept.json()).toMatchObject({ focus_facets: ['open_question_early', 'opening_complete'], aims: [{ facet: 'open_question_early', target: 0.4 }] });
+      // Sent, they replace the plan's; an empty list clears them.
+      const replaced = await patch({ focus_facets: ['open_question_early', 'opening_complete'], aims: [{ facet: 'opening_complete', target: 0.9 }] });
+      expect(replaced.json()).toMatchObject({ aims: [{ facet: 'opening_complete', target: 0.9 }] });
+      expect((await patch({ focus_facets: ['opening_complete'], aims: [] })).json()).toMatchObject({ aims: [] });
+    } finally {
+      await q(`DELETE FROM agency_coaching_plans WHERE id = $1`, [id]);
+    }
+  });
+
   it('invalid plans are 400 with the field named; an unknown or malformed plan is 404', async () => {
     const bad = await call(loaded.app, 'POST', '/proxy/agency/coaching/plans', sup(), floor, planBody({ agent_user_id: agent(2).id, focus_facets: ['pace_wpm'] }));
     expectRefusal(bad, 'coaching_plan_invalid');
