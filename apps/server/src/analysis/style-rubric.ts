@@ -8,9 +8,15 @@
  * The model only reads: it marks events and cites the numbered turn each was read from. It writes
  * no advice and no score (TS7, TS17, CP12). Every yes or no names a turn, or is answered null
  * (TS18); the server checks each cited turn against the transcript before anything is stored
- * (`analysis/style-reading.ts`). No conduct item (D9). Roles are stated, because the common
- * instructions speak of "assistant" and "user" while a human call's transcript says AGENT and
- * CUSTOMER: AGENT is our caller, CUSTOMER is the person called.
+ * (`analysis/style-reading.ts`). No conduct item (D9).
+ *
+ * **Roles.** The transcript the model reads labels its turns `[n] ASSISTANT:` and `[n] USER:` (the
+ * runner's `toAnalysisEntries` maps our agent to `assistant` and the customer, or a speaker the
+ * transcriber could not place, to `user`, the roles the analysis's `turn_sentiments` speak), so the
+ * checklist speaks of ASSISTANT and USER too, and says who each is: ASSISTANT is our human agent who
+ * placed the call, USER the customer (now and then an unidentified speaker). A unit test builds the
+ * real prompt from dialler entries and holds every speaker label the checklist names to the
+ * formatted transcript (`test/unit/analysis/style-rubric.test.ts`).
  */
 import { STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coaching';
 
@@ -53,24 +59,24 @@ export type StyleV1CitedItem = (typeof STYLE_V1_CITED_ITEMS)[number];
 
 const V1_PROMPT = `## Talking style checklist
 
-This is a call between one of our agents and a customer. In the transcript, AGENT is our caller (the agent) and CUSTOMER is the person called. Read what the AGENT did. Answer only from the numbered turns of the transcript; never guess.
+This is a call between one of our agents and a customer. In the transcript, ASSISTANT is our human agent who placed the call, and USER is the customer (a USER turn may occasionally be an unidentified speaker). Read what the ASSISTANT did. Answer only from the numbered turns of the transcript; never guess.
 
-For every yes or no item give \`answer\` (true or false) and \`turn_index\`, the number in square brackets of the AGENT turn you read it from. For a "no", give the AGENT turn where it should have happened. If you cannot point to a turn, or the item does not apply, give null for both. "The opening" is the first 30 seconds from the agent's first turn (without timings, the agent's first 3 turns); "early" is the first two minutes (without timings, the agent's first 10 turns).
+For every yes or no item give \`answer\` (true or false) and \`turn_index\`, the number in square brackets of the ASSISTANT turn you read it from. For a "no", give the ASSISTANT turn where it should have happened. If you cannot point to a turn, or the item does not apply, give null for both. "The opening" is the first 30 seconds from the ASSISTANT's first turn (without timings, the ASSISTANT's first 3 turns); "early" is the first two minutes (without timings, the ASSISTANT's first 10 turns).
 
-1. **greeted**: in the opening the agent greets the customer.
-2. **gave_name**: in the opening the agent says their own name.
-3. **gave_company**: in the opening the agent names the company they call from.
-4. **gave_reason**: in the opening the agent says why they are calling.
-5. **right_party**: before mentioning any account detail, the agent confirms they are speaking to the right person. Null when it does not apply (the customer confirmed it unprompted, or no account detail came up).
-6. **open_questions**, **closed_questions**: how many questions the agent asked early that cannot be answered yes or no, and how many that can. Numbers, not turns.
-7. **open_question_early**: early, the agent asks at least one question that cannot be answered yes or no. Cite the first such question.
-8. **acknowledged**: after the customer's longest turn, the agent's next turn refers to what the customer said before moving on. Cite that next AGENT turn.
-9. **hardship**: the customer mentions a hardship (job loss, illness, a death in the family, a delayed salary). For this item only, cite the CUSTOMER turn where it is mentioned. False when none is mentioned.
-10. **empathy_shown**: only when there is a hardship: the agent acknowledges it in words before returning to the ask. Cite the agent's reply. Null when there is no hardship.
-11. **objections**: \`raised\`, how many times the customer objected ("I already paid", "call later", "I cannot pay this month"); \`answered\`, how many of those the agent's reply dealt with rather than repeating the ask; \`turn_index\`, the AGENT reply to the first objection left unanswered, or to the first objection when all were answered. All null when there was no objection.
-12. **language_match**: after the customer's second turn, the agent replies in the language the customer is using.
-13. **commitment_asked**: the agent asks for a specific commitment: a date and, on a collections call, an amount; on other calls, a specific next step.
-14. **next_step_confirmed**: before the call ends, the agent says back what was agreed or what happens next.
+1. **greeted**: in the opening the ASSISTANT greets the USER.
+2. **gave_name**: in the opening the ASSISTANT says their own name.
+3. **gave_company**: in the opening the ASSISTANT names the company they call from.
+4. **gave_reason**: in the opening the ASSISTANT says why they are calling.
+5. **right_party**: before mentioning any account detail, the ASSISTANT confirms they are speaking to the right person. Null when it does not apply (the USER confirmed it unprompted, or no account detail came up).
+6. **open_questions**, **closed_questions**: how many questions the ASSISTANT asked early that cannot be answered yes or no, and how many that can. Numbers, not turns.
+7. **open_question_early**: early, the ASSISTANT asks at least one question that cannot be answered yes or no. Cite the first such question.
+8. **acknowledged**: after the USER's longest turn, the ASSISTANT's next turn refers to what the USER said before moving on. Cite that next ASSISTANT turn.
+9. **hardship**: the USER mentions a hardship (job loss, illness, a death in the family, a delayed salary). For this item only, cite the USER turn where it is mentioned. False when none is mentioned.
+10. **empathy_shown**: only when there is a hardship: the ASSISTANT acknowledges it in words before returning to the ask. Cite the ASSISTANT's reply. Null when there is no hardship.
+11. **objections**: \`raised\`, how many times the USER objected ("I already paid", "call later", "I cannot pay this month"); \`answered\`, how many of those the ASSISTANT's reply dealt with rather than repeating the ask; \`turn_index\`, the ASSISTANT reply to the first objection left unanswered, or to the first objection when all were answered. All null when there was no objection.
+12. **language_match**: after the USER's second turn, the ASSISTANT replies in the language the USER is using.
+13. **commitment_asked**: the ASSISTANT asks for a specific commitment: a date and, on a collections call, an amount; on other calls, a specific next step.
+14. **next_step_confirmed**: before the call ends, the ASSISTANT says back what was agreed or what happens next.
 
 Return these in the "style" object. Do not add advice, scores or comments.`;
 

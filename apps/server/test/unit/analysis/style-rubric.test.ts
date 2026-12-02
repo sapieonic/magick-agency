@@ -4,6 +4,7 @@ import { STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coachi
 import type { ConversationEntry } from '@magick-agency/db/models/conversation-entry.model';
 import { buildAnalysisPrompt, buildJsonSchema, transcriptWindowStart } from '../../../src/analysis/prompt-builder.js';
 import { STYLE_V1_CITED_ITEMS, styleRubric } from '../../../src/analysis/style-rubric.js';
+import { toAnalysisEntries } from '../../../src/core/dialer-analysis-runner.js';
 
 /*
  * The talking style checklist on the analysis request (docs/talking-style.md §10.3, TS22, TS34).
@@ -64,8 +65,26 @@ describe('with the current checklist', () => {
     expect(prompt.userPrompt).toBe(before.userPrompt);
   });
 
-  it('states the roles, so the checklist cannot be read backwards', () => {
-    expect(prompt.systemPrompt).toContain('AGENT is our caller (the agent) and CUSTOMER is the person called');
+  it('states the roles in the transcript\'s own labels, so the checklist cannot be read backwards', () => {
+    expect(prompt.systemPrompt).toContain('ASSISTANT is our human agent who placed the call, and USER is the customer');
+  });
+
+  it('names exactly the speaker labels the model sees on a dialler call\'s transcript (the runner\'s real mapping)', () => {
+    // A human call as the runner hands it to the prompt builder: agent, customer and an unplaced turn.
+    const entries = toAnalysisEntries([
+      { role: 'agent', content: 'Namaste, main Rohit bol raha hoon.', start_seconds: 0, end_seconds: 2 },
+      { role: 'customer', content: 'Haan boliye.', start_seconds: 2, end_seconds: 3 },
+      { role: 'unknown', content: 'Kaun hai?', start_seconds: 3, end_seconds: 4 },
+      { role: 'agent', content: 'Aapki EMI ke baare mein.', start_seconds: 4, end_seconds: 6 },
+    ]);
+    const real = buildAnalysisPrompt(entries, cfg, 200, 'Collections call', { styleRubricVersion: STYLE_RUBRIC_VERSION });
+    const shown = new Set([...real.userPrompt.matchAll(/^\[\d+\] ([A-Z]+)/gm)].map((m) => m[1]!));
+    expect(shown).toEqual(new Set(['ASSISTANT', 'USER']));
+    const rubric = styleRubric(STYLE_RUBRIC_VERSION)!.prompt;
+    // Every speaker label a transcript could carry, and the words a checklist might wrongly use for one.
+    for (const label of ['ASSISTANT', 'USER', 'AGENT', 'CUSTOMER', 'CALLER', 'SYSTEM', 'UNKNOWN']) {
+      expect(new RegExp(`\\b${label}\\b`).test(rubric), label).toBe(shown.has(label));
+    }
   });
 
   it('asks for a cited turn or null on every yes or no, and for no advice or score (TS7, TS17, TS18)', () => {

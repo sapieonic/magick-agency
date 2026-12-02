@@ -71,6 +71,15 @@ export interface StyleReadingResult {
 
 type Speaker = 'agent' | 'customer';
 
+/**
+ * Is a turn of `role` the `speaker` an item cites? The model is shown ASSISTANT for our agent and
+ * USER for the customer AND for a turn the transcriber could not place (`unknown`), so an item the
+ * checklist cites on a USER turn (`hardship`) may land on either; an agent item only on the agent's.
+ */
+function spokenBy(role: string | undefined, speaker: Speaker): boolean {
+  return speaker === 'agent' ? role === 'agent' : role === 'customer' || role === 'unknown';
+}
+
 interface Cited {
   answer: boolean | null;
   /** Into `entries`, validated; null when there is no answer or it was dropped. */
@@ -118,7 +127,7 @@ export function readCallStyle(input: StyleReadingInput): StyleReadingResult {
     if (typeof index !== 'number' || !Number.isInteger(index)) { drop('out_of_range'); return 'dropped'; }
     const full = index + start;
     if (index < 0 || full >= input.entries.length) { drop('out_of_range'); return 'dropped'; }
-    if (input.entries[full]?.role !== speaker) { drop('wrong_speaker'); return 'dropped'; }
+    if (!spokenBy(input.entries[full]?.role, speaker)) { drop('wrong_speaker'); return 'dropped'; }
     return full;
   };
 

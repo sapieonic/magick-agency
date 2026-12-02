@@ -88,6 +88,15 @@ describe('readCallStyle', () => {
     expect(reading.checklist?.empathy_shown).toBeNull();
   });
 
+  it('a USER turn the transcriber could not place may carry the customer\'s item, never the agent\'s', () => {
+    const entries = ENTRIES.map((e, i) => (i === 3 || i === 4 ? { ...e, role: 'unknown' as const } : e));
+    const { reading, dropped } = readCallStyle(input({ entries, raw: raw({ hardship: yes(3), acknowledged: yes(4), empathy_shown: no(6), objections: { raised: 0, answered: 0, turn_index: null } }) }));
+    expect(reading.checklist?.hardship).toBe(true);
+    expect(reading.moments.some((m) => m.facet === 'acknowledged')).toBe(false);
+    expect(reading.checklist?.acknowledged).toBeNull();
+    expect(dropped).toEqual({ wrong_speaker: 1 });
+  });
+
   it('a yes or no with no turn is dropped as uncited; a null answer is simply not read', () => {
     const { reading, dropped } = readCallStyle(input({ raw: raw({ greeted: { answer: true, turn_index: null }, language_match: none }) }));
     expect(dropped).toEqual({ uncited: 1 });
