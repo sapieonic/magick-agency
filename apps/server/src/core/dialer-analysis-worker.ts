@@ -45,6 +45,8 @@ export interface DialerAnalysisWorkerOptions {
   recordingHosts?: readonly string[];
   /** Hosts a Plivo recording's redirect may go to (see `DialerAnalysisRunnerDeps`). */
   plivoRedirectHosts?: readonly string[];
+  /** The most talking style moments stored per call (`config.talkingStyle.maxMoments`, see `DialerAnalysisRunnerDeps`). */
+  styleMaxMoments?: number;
   /** Poll interval when armed. */
   pollIntervalMs?: number;
   /** Consecutive idle sweeps before disarming (default 2). */
@@ -165,6 +167,7 @@ export class DialerAnalysisWorker implements DialerAnalysisWorkerHandle {
       config: opts.config,
       ...(opts.recordingHosts ? { recordingHosts: opts.recordingHosts } : {}),
       ...(opts.plivoRedirectHosts ? { plivoRedirectHosts: opts.plivoRedirectHosts } : {}),
+      ...(opts.styleMaxMoments !== undefined ? { styleMaxMoments: opts.styleMaxMoments } : {}),
     });
   }
 

@@ -615,7 +615,7 @@ describe('TenantFeatureFlags — boolean scope gating', () => {
     renderComp();
 
     await waitFor(() => screen.getByRole('radio', { name: 'On' }));
-    expect(screen.queryByText(/not editable at this scope/i)).toBeNull();
+    expect(screen.queryByTestId('flag-scope-locked')).toBeNull();
   });
 
   it('hides the tri-state at account scope, mirroring the numeric cell', async () => {
@@ -628,7 +628,7 @@ describe('TenantFeatureFlags — boolean scope gating', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'acc-1' } });
     await waitFor(() => expect(mocks.resolve).toHaveBeenLastCalledWith('t-1', 'acc-1'));
 
-    await waitFor(() => expect(screen.getByText(/not editable at this scope/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('flag-scope-locked')).toBeTruthy());
     expect(screen.queryByRole('radio', { name: 'On' })).toBeNull();
     // The effective value stays visible — the account still inherits it.
     expect(screen.getByText('On')).toBeTruthy();

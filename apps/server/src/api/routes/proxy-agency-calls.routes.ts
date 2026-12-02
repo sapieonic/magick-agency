@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { callDetailStyle } from '../../agency/coaching/call-detail-style.js';
 import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
@@ -599,13 +600,21 @@ export async function proxyAgencyCallsRoutes(app: FastifyInstance): Promise<void
       // beside the agent's name; an answer that names the supervisors is never cached.
       const detail = stripped.body;
       const callId = isDetailEnvelope(detail) && detail.call && typeof detail.call['id'] === 'string' ? detail.call['id'] : null;
-      const [body, listenSessions] = await Promise.all([
+      // The call's talking style (docs/talking-style.md §8.6): with the flag on for the tenant and
+      // the owning account's `analyze_calls` on (the transcript's own rule: a reading is the call's
+      // analysis); the field is left out otherwise, or when the read failed.
+      const [body, listenSessions, style] = await Promise.all([
         withAttemptAgentName(detail, tenantId),
         callId && request.accountId ? callListenSessions(tenantId, request.accountId, callId) : null,
+        callId && request.accountId && analytics ? callDetailStyle({ tenantId, accountId: request.accountId }, callId, request.user?.id ?? null) : undefined,
       ]);
-      if (!listenSessions) return reply.send(body);
+      if (!listenSessions && style === undefined) return reply.send(body);
       noStore(reply);
-      return reply.send({ ...(body as object), listen_sessions: listenSessions });
+      return reply.send({
+        ...(body as object),
+        ...(listenSessions ? { listen_sessions: listenSessions } : {}),
+        ...(style !== undefined ? { style } : {}),
+      });
     },
   );
 

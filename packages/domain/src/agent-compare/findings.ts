@@ -97,7 +97,7 @@ export interface CompareFindingsResult {
  * Tolerance on `gap >= min_gap`: a gap of exactly five points computed as 0.30 − 0.25 is
  * 0.04999999999999999 in floating point, and must count as five points.
  */
-const GAP_EPSILON = 1e-9;
+export const GAP_EPSILON = 1e-9;
 
 /** The class order of §6: rate gaps, times, breaks, praise, too few. */
 type FindingClass = 0 | 1 | 2 | 3 | 4;
@@ -144,6 +144,67 @@ function finding(
 
 function byClassThenSeverity(a: Candidate, b: Candidate): number {
   return a.cls - b.cls || b.severity - a.severity || a.agentIndex - b.agentIndex || a.metricIndex - b.metricIndex;
+}
+
+/** One cohort agent's hits and count on a rate: what {@link judgeRateAgainstRest} reads. */
+export interface RateCohortFigure {
+  agent_user_id: string;
+  numerator: number;
+  denominator: number | null;
+}
+
+/**
+ * One agent's rate against the rest of the cohort, by the rules above (§6): the rest's pooled rate
+ * with the agent left out (thin agents included), the agent's Wilson interval, and
+ * - `clear_gap`: worse than the rest by at least `min_gap`, the interval wholly on the worse side;
+ * - `not_clear`: worse by at least `min_gap`, the interval still reaching the rest;
+ * - `stands_out`: better by at least `min_gap`, the interval wholly on the better side (the caller
+ *   decides whether its metric may be praised: Compare praises only higher-is-better outcome rates);
+ * - `none`: anything else (a gap under `min_gap` either way, or a better side that is not clear).
+ * `worse_by` is the gap on the worse side (negative when the agent is better). Null when there is
+ * nothing to judge: the agent is not in `cohort`, or the agent's or the rest's count is zero.
+ *
+ * Shared by Compare's findings and talking style's facet findings (docs/talking-style.md §7.1:
+ * `behind_team` is Compare's `clear_gap`, `ahead` its `stands_out`), so the two pages cannot judge
+ * a rate two ways. The caller applies the floors and the six-agent guard.
+ */
+export function judgeRateAgainstRest(input: {
+  agent_user_id: string;
+  cohort: readonly RateCohortFigure[];
+  better: 'higher' | 'lower';
+  min_gap: number;
+}): {
+  verdict: 'clear_gap' | 'not_clear' | 'stands_out' | 'none';
+  value: number;
+  baseline: number;
+  interval: [number, number];
+  worse_by: number;
+} | null {
+  const fig = input.cohort.find((f) => f.agent_user_id === input.agent_user_id);
+  const den = fig?.denominator ?? 0;
+  if (!fig || den <= 0) return null;
+  let restNum = 0;
+  let restDen = 0;
+  for (const other of input.cohort) {
+    if (other.agent_user_id === input.agent_user_id) continue;
+    restNum += other.numerator;
+    restDen += other.denominator ?? 0;
+  }
+  if (restDen <= 0) return null;
+  const baseline = restNum / restDen;
+  const value = fig.numerator / den;
+  const interval = wilsonInterval(fig.numerator, den);
+  if (interval === null) return null;
+  const higher = input.better === 'higher';
+  const worseBy = higher ? baseline - value : value - baseline;
+  const out = { value, baseline, interval, worse_by: worseBy };
+  if (worseBy + GAP_EPSILON >= input.min_gap) {
+    const whollyWorse = higher ? interval[1] < baseline : interval[0] > baseline;
+    return { ...out, verdict: whollyWorse ? 'clear_gap' : 'not_clear' };
+  }
+  const whollyBetter = higher ? interval[0] > baseline : interval[1] < baseline;
+  if (-worseBy + GAP_EPSILON >= input.min_gap && whollyBetter) return { ...out, verdict: 'stands_out' };
+  return { ...out, verdict: 'none' };
 }
 
 /** The findings and the not-clear gaps for the picked agents (docs/compare-agents.md §6). */
@@ -197,40 +258,22 @@ export function compareFindings(input: CompareFindingsInput): CompareFindingsRes
 
       // kind === 'rate'
       const minGap = definition.min_gap as number;
-      if (den <= 0) return;
-      let restNum = 0;
-      let restDen = 0;
-      for (const other of cohort) {
-        if (other.agent_user_id === agent) continue;
-        restNum += other.numerator;
-        restDen += other.denominator ?? 0;
-      }
-      if (restDen <= 0) return;
-      const baseline = restNum / restDen;
-      const value = fig.numerator / den;
-      const interval = wilsonInterval(fig.numerator, den);
-      if (interval === null) return;
       const higher = definition.better === 'higher';
-      const worseBy = higher ? baseline - value : value - baseline;
+      const judged = judgeRateAgainstRest({ agent_user_id: agent, cohort, better: higher ? 'higher' : 'lower', min_gap: minGap });
+      if (judged === null) return;
+      const { value, baseline, interval } = judged;
       const base = { agent_user_id: agent, metric: metric.id, value, baseline, interval, count: den };
 
-      if (worseBy + GAP_EPSILON >= minGap) {
-        const whollyWorse = higher ? interval[1] < baseline : interval[0] > baseline;
-        if (whollyWorse) {
-          candidates.push({
-            ...at, cls: 0, severity: worseBy / minGap,
-            finding: finding({ ...base, code: 'clear_gap', next_step: rateNextStep(metric) }),
-          });
-        } else {
-          unclear.push({ ...at, cls: 0, severity: worseBy / minGap, finding: finding({ ...base, code: 'clear_gap' }) });
-        }
-        return;
-      }
-
-      const betterBy = -worseBy;
-      if (higher && isOutcomeRate(metric) && betterBy + GAP_EPSILON >= minGap && interval[0] > baseline) {
+      if (judged.verdict === 'clear_gap') {
         candidates.push({
-          ...at, cls: 3, severity: betterBy / minGap,
+          ...at, cls: 0, severity: judged.worse_by / minGap,
+          finding: finding({ ...base, code: 'clear_gap', next_step: rateNextStep(metric) }),
+        });
+      } else if (judged.verdict === 'not_clear') {
+        unclear.push({ ...at, cls: 0, severity: judged.worse_by / minGap, finding: finding({ ...base, code: 'clear_gap' }) });
+      } else if (judged.verdict === 'stands_out' && higher && isOutcomeRate(metric)) {
+        candidates.push({
+          ...at, cls: 3, severity: -judged.worse_by / minGap,
           finding: finding({ ...base, code: 'stands_out', next_step: 'share_best_call' }),
         });
       }

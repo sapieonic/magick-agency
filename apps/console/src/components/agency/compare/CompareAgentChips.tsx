@@ -11,10 +11,16 @@ import styles from './Compare.module.css';
  * campaign's cohort, most calls first. An agent under the floor carries "few calls"; one whose
  * membership has ended is still in the cohort (CP8) and says so. A picked chip wears its
  * person's colour, which stays with them while others come and go.
+ *
+ * Coaching (`docs/talking-style.md` §8.3 Region C) picks exactly two with the same chips: it
+ * passes `max` and its own `hint`.
  */
 
 /** Past this many agents the chips get a filter box. */
 const FILTER_FROM = 12;
+
+/** A chip's agent: Compare's cohort row, or any page's row of the same shape. */
+export type ChipAgent = Pick<AgencyCompareCohortAgent, 'agent_user_id' | 'name' | 'calls' | 'reportable' | 'active'>;
 
 /** A cohort agent's name as every chart and chip shows it (`agentDisplayName`). */
 export function cohortAgentName(agent: Pick<AgencyCompareCohortAgent, 'name' | 'agent_user_id'>): string {
@@ -31,17 +37,21 @@ function pickHint(count: number): string {
 }
 
 export interface CompareAgentChipsProps {
-  agents: readonly AgencyCompareCohortAgent[];
+  agents: readonly ChipAgent[];
   slots: ReadonlyArray<string | null>;
   onToggle: (agentId: string) => void;
+  /** The most that may be picked; Compare's three unless a page says fewer. */
+  max?: number;
+  /** The line under the chips for a number picked; Compare's words unless a page passes its own. */
+  hint?: (count: number) => string;
 }
 
-export function CompareAgentChips({ agents, slots, onToggle }: CompareAgentChipsProps) {
+export function CompareAgentChips({ agents, slots, onToggle, max = COMPARE_PAGE_MAX_AGENTS, hint = pickHint }: CompareAgentChipsProps) {
   const [filter, setFilter] = useState('');
   // Only the picks in this window's cohort count: one from a link who did not dial here holds no chip.
   const inCohort = new Set(agents.map((a) => a.agent_user_id));
   const picked = pickedAgents(slots).filter((id) => inCohort.has(id));
-  const full = picked.length >= COMPARE_PAGE_MAX_AGENTS;
+  const full = picked.length >= max;
   const needle = filter.trim().toLowerCase();
   const shown = agents.filter((a) => slots.includes(a.agent_user_id) || !needle || cohortAgentName(a).toLowerCase().includes(needle));
 
@@ -75,6 +85,7 @@ export function CompareAgentChips({ agents, slots, onToggle }: CompareAgentChips
               aria-pressed={on}
               aria-disabled={blocked || undefined}
               data-testid="compare-agent-chip"
+              data-thin={!agent.reportable || undefined}
               title={`${cohortAgentName(agent)}: ${plural(agent.calls, 'call')} on this campaign in this window`}
               onClick={() => {
                 if (blocked) return;
@@ -88,8 +99,8 @@ export function CompareAgentChips({ agents, slots, onToggle }: CompareAgentChips
           );
         })}
       </div>
-      <p className={styles.hint} aria-live="polite">
-        {pickHint(picked.length)}
+      <p className={styles.hint} aria-live="polite" data-testid="compare-pick-hint">
+        {hint(picked.length)}
       </p>
     </>
   );

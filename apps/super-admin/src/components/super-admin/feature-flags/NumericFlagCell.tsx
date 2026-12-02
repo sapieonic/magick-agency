@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { FeatureFlagCatalogEntry, FlagResolutionSource, FlagScopeType } from '@magick-agency/contracts/api/platform/super-admin';
-import { canEditAtScope } from './flagUtils';
+import { canEditAtScope, lockedScopeWords } from './flagUtils';
 import styles from './featureFlags.module.css';
 
 interface Props {
@@ -87,8 +87,8 @@ export function NumericFlagCell({
           Edit
         </button>
       ) : (
-        <span className={styles.numScopeHint} title={`Editable scopes: ${flag.scopes.join(', ')}`}>
-          not editable at this scope
+        <span className={styles.numScopeHint} title={`Editable scopes: ${flag.scopes.join(', ')}`} data-testid="flag-scope-locked">
+          {lockedScopeWords(flag, scope)}
         </span>
       )}
       {hasOverride && onReset && (

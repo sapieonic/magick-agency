@@ -865,6 +865,63 @@ read once per question.
 
 To turn it off: Off for the tenant or account. Nothing is stored; the tab and its route go.
 
+## Enabling talking style coaching for a tenant
+
+`agency_talking_style_enabled` (off by default; **tenant scope only**, no global or account switch,
+no environment default; client-exposed; policy: no bulk rollout, a reason to turn it on; TS4, D3)
+gates Reports' Coaching tab, its routes (`/proxy/agency/coaching/*`,
+[`talking-style.md`](talking-style.md) §10.6), the call page's Talking style panel and the reading
+of new calls. While it is off the routes answer `403 feature_disabled` and no call is read for
+talking style; what was stored stays and comes back when it is on again (TS27). A flag store that
+cannot be read is off for the reading and `503` on the routes. Two number flags beside it, also per
+tenant: `agency_talking_style_sample_percent` (1–100, default 100: the share of eligible calls read,
+by a hash of the call id) and `agency_talking_style_daily_cap` (0–100,000, default 200: calls read
+per day, spread through 8:00 AM to 9:00 PM India time, one clock per tenant whatever its campaigns'
+zones, D8, TS25). Config:
+`TALKING_STYLE_MIN_TALK_SECONDS` (30) and `TALKING_STYLE_MAX_MOMENTS` (16).
+
+**Enablement checklist** (each line before the flag goes on):
+
+1. **The agents have been told that their calls are reviewed for coaching** (D12). The tenant
+   confirms it in writing (who told them, when); quote it as the flag's reason. There is no notice
+   in the console: this line is the notice.
+2. **Call analysis is on** for the tenant (`agency_call_analysis`) and the campaigns to coach
+   **record their calls**: no transcript, no reading (TS5). The Coaching page says so when either is
+   missing.
+3. **The cap and the sample** suit the tenant's volume and budget: each call read adds about
+   700–900 prompt and 250–450 completion tokens to its analysis request (§10.4).
+4. **Turn it on.** Super-admin console → the tenant → Feature flags → `agency_talking_style_enabled`
+   → On, with the reason of line 1. Calls finished from then on are read; there is no backfill in
+   this release.
+
+**What to watch** (the *Talking style coaching* panels of the overview dashboard):
+`agency_style_calls_total{status}` (how many calls are read, capped, not sampled, too short, and
+how readings end; `gate_error`: the enqueue gate failed and the call was analysed without the
+checklist, read the warning `Talking style gate failed`), the share failed and the share of cited lines dropped (alerts below), tokens per
+call read, calls capped by tenant and reason (`full`, `spread`, `before_day`), and the Coaching read's p95 (`agency_coaching_read_seconds`;
+above 1.5 s for a day is the trigger for a rollup table, §10.5). The read shares Compare agents'
+limiter: two Compare and Coaching reads at a time per tenant between them.
+
+**Deleting a tenant's talking style data** (when the tenant asks; the flag never deletes anything).
+Turn the flag off first, then, in one transaction (`<tenant>` the tenant id):
+
+```sql
+BEGIN;
+DELETE FROM agency_style_moment_feedback WHERE tenant_id = '<tenant>';
+DELETE FROM agency_style_facet_demotions WHERE tenant_id = '<tenant>';
+DELETE FROM agency_coaching_plans WHERE tenant_id = '<tenant>';
+DELETE FROM agency_call_style WHERE tenant_id = '<tenant>';
+COMMIT;
+```
+
+The transcripts and the analyses are not touched. One agent's plans only:
+`DELETE FROM agency_coaching_plans WHERE tenant_id = '<tenant>' AND agent_user_id = '<user>';`
+(export first with `SELECT * … WHERE …` if the tenant wants a copy). A data-subject erasure of a
+call (its `analysis_status` set to `deleted`) takes the call's reading with it and removes the call
+from plans' evidence by itself (0093's trigger); the retention purge deletes readings with their
+calls and plans `AGENCY_RETENTION_DAYS` after they closed, or after their review date when they
+never closed (D14). Neither is gated by the flag.
+
 ## Enabling automations and the MagickVoice link for a tenant
 
 `agency_automations_enabled` (off by default; global, tenant, account; client-exposed; MV19) gates
@@ -1557,6 +1614,28 @@ dropped for 10 s (`LISTENER_SOFT_LIMIT_MAX_MS`) has stopped reading, pings or no
   stack). If
   supervisors cannot listen at all, switch the flag off for the tenant while it is fixed; calls are
   unaffected either way.
+
+### The talking style rules (`agy-style-*`)
+
+Warnings only: coaching, never dialling. Each is empty on a deployment where no tenant has
+`agency_talking_style_enabled`.
+
+- **`agy-style-failures-high`**: more than 10% of the readings written in 30m are `failed`: the
+  model's `style` object could not be used, or the write failed (the analysis itself completed:
+  summaries are unaffected). Read the warnings `Talking style reading could not be built` and
+  `could not be stored` (`component=talking-style-writer`). A new model or provider
+  (`POST_CALL_ANALYSIS_MODEL`, `POST_CALL_ANALYSIS_PROVIDER`) that ignores the strict schema is the
+  usual cause: go back to the last one that worked.
+- **`agy-style-moments-dropped`**: more than 5% of the cited lines are dropped (TS18: a turn that is
+  not there, not the speaker the checklist names, a yes or no with no line, counts that cannot be
+  right; the `reason` label says which). The figures thin out but stay honest. The checklist
+  (`apps/server/src/analysis/style-rubric.ts`) needs a look against the model in use; a change of
+  wording is a new `STYLE_RUBRIC_VERSION`, never an edit (TS34).
+- **`agy-style-cap-reached-3-days`**: one tenant (`tenant_id`) took its whole day's cap
+  (`reason="full"`) on each of the last three days; calls capped only by the spread through the day
+  are the cap working and do not count. Nothing is broken: later calls are stored `capped` and the Coaching
+  page shows the capped days. Agree with the tenant to raise `agency_talking_style_daily_cap` (more
+  calls read, more tokens) or lower `agency_talking_style_sample_percent`.
 
 ### `agy-reports-pending-too-long`
 

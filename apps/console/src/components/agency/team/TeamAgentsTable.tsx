@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
-import { Check, TriangleAlert, Users } from 'lucide-react';
+import { Check, MessageSquareText, TriangleAlert, Users } from 'lucide-react';
 import { COMPARE_PAGE_MAX_AGENTS } from '@magick-agency/contracts/api/agency/compare';
 import type { AgencyTeamAgentRow, AgencyTeamPerformance } from '@magick-agency/contracts/api/agency/team-performance';
 import { formatCount } from '../../../utils/format/number';
@@ -56,10 +56,19 @@ export interface TeamAgentsTableProps {
   picks: readonly string[];
   onTogglePick: (agentId: string) => void;
   onComparePicked: () => void;
+  /**
+   * Talking style coaching is on (`docs/talking-style.md` §8.2): the pick boxes are offered too,
+   * and "Compare talking style" opens Coaching with exactly two rows ticked.
+   */
+  canCoach?: boolean;
+  onCoachPicked?: () => void;
 }
 
+/** Coaching compares exactly two (TS1, D6). */
+const COACH_PICKS = 2;
+
 export function TeamAgentsTable(props: TeamAgentsTableProps) {
-  const { data, label, period, sort, onSort, canCompare, canPickNow, picks, onTogglePick, onComparePicked } = props;
+  const { data, label, period, sort, onSort, canCompare, canPickNow, picks, onTogglePick, onComparePicked, canCoach = false, onCoachPicked } = props;
   const titleId = useId();
   const sortId = useId();
   const reasonId = useId();
@@ -74,10 +83,12 @@ export function TeamAgentsTable(props: TeamAgentsTableProps) {
     [data.agents, data.medians],
   );
   const [wrapRef, overflows] = useOverflowsSideways();
-  const full = picks.length >= COMPARE_PAGE_MAX_AGENTS;
+  // Compare takes up to three; with only Coaching on, two is the most a pick can be for.
+  const full = picks.length >= (canCompare ? COMPARE_PAGE_MAX_AGENTS : COACH_PICKS);
   // Agents are picked only within one campaign (TP18, CP8): with All campaigns there are no boxes.
-  const canPick = canCompare && data.comparable;
-  const reason = compareDisabledReason(data.comparable, picks.length);
+  const canPick = (canCompare || canCoach) && data.comparable;
+  const reason = canCompare ? compareDisabledReason(data.comparable, picks.length) : null;
+  const coachReady = canCoach && data.comparable && picks.length === COACH_PICKS && canPickNow;
   const badges = useMemo(() => {
     const byAgent = new Map<string, TeamBadge[]>();
     if (!data.comparable) return byAgent;
@@ -121,31 +132,46 @@ export function TeamAgentsTable(props: TeamAgentsTableProps) {
             ))}
           </div>
         </div>
-        {canCompare ? (
+        {canCompare || canCoach ? (
           <div className={styles.pickBar}>
-            {canPick ? (
+            {canPick && canCompare ? (
               <p className={styles.picksLine} role="status" aria-live="polite" data-testid="team-picks">
                 {picksLine(picks.length)}
               </p>
             ) : null}
-            <button
-              type="button"
-              className={`btn-primary ${styles.compareButton}`}
-              disabled={reason !== null || !canPickNow}
-              aria-describedby={reason ? reasonId : undefined}
-              onClick={onComparePicked}
-              data-testid="team-compare-picked"
-            >
-              <Users size={15} aria-hidden="true" />
-              Compare picked
-            </button>
+            {canCompare ? (
+              <button
+                type="button"
+                className={`btn-primary ${styles.compareButton}`}
+                disabled={reason !== null || !canPickNow}
+                aria-describedby={reason ? reasonId : undefined}
+                onClick={onComparePicked}
+                data-testid="team-compare-picked"
+              >
+                <Users size={15} aria-hidden="true" />
+                Compare picked
+              </button>
+            ) : null}
+            {canCoach ? (
+              <button
+                type="button"
+                className={`btn-secondary ${styles.compareButton}`}
+                disabled={!coachReady}
+                title={coachReady ? undefined : 'Tick exactly two agents of one campaign to compare how they talk.'}
+                onClick={onCoachPicked}
+                data-testid="team-coach-picked"
+              >
+                <MessageSquareText size={15} aria-hidden="true" />
+                Compare talking style
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
       {/* With All campaigns one note says both what is missing and why Compare picked is off. */}
       {!data.comparable ? (
         <p className={styles.note} id={reasonId} data-testid="team-choose-one">
-          {canCompare ? CHOOSE_ONE_CAMPAIGN_TO_COMPARE_NOTE : CHOOSE_ONE_CAMPAIGN_NOTE}
+          {canCompare || canCoach ? CHOOSE_ONE_CAMPAIGN_TO_COMPARE_NOTE : CHOOSE_ONE_CAMPAIGN_NOTE}
         </p>
       ) : canCompare && reason ? (
         <p className={styles.hint} id={reasonId} data-testid="team-compare-reason">

@@ -22,7 +22,9 @@
  *  7. the routing labels are present and spelled as the notification policy
  *     (routing.tf) expects, and the routing itself: one policy, grouped by
  *     grafana_folder, alertname and deployment, to a Slack webhook that comes
- *     from a sensitive variable, never a literal.
+ *     from a sensitive variable, never a literal;
+ *  8. every value matched on a closed label (a metric's `status`, `reason`) is one its area file
+ *     declares (`closedLabelValues`).
  *
  *   pnpm test:grafana
  */
@@ -32,6 +34,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   root, loadDeclarations, scraperProblems, parsePromQL, promqlFacts, outputLabels, labelsInScope, RETIRED_SERIES,
+  closedLabelValues, closedLabelProblems,
 } from './metric-declarations.mjs';
 
 const tf = (name) => join(root, 'grafana/terraform', name);
@@ -393,6 +396,14 @@ describe('agency alert rules', () => {
       }
     }
     assert.deepEqual(problems, [], `labels no selected metric declares:\n  ${problems.join('\n  ')}`);
+  });
+
+  test('every value a rule matches a closed label on (a status, a reason) is a declared value', () => {
+    const { rules } = load();
+    const closed = closedLabelValues();
+    assert.ok(closed.get('agency_style_calls_total')?.get('status')?.has('gate_error'), 'the style calls\' statuses are read');
+    const problems = rules.filter((x) => x.datasource === 'prom').flatMap((r) => closedLabelProblems(r.facts.selectors, closed).map((p) => `${r.uid}: ${p}`));
+    assert.deepEqual(problems, [], `values no declaration lists:\n  ${problems.join('\n  ')}`);
   });
 
   test('every {{ $labels.x }} in a description survives the rule\'s aggregation', () => {

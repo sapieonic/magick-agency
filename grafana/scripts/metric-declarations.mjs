@@ -275,6 +275,51 @@ export const RETIRED_SERIES = [
   'webhook_fanout_abandoned_total',
 ];
 
+/**
+ * Labels with a CLOSED set of values, declared beside the metric as an `as const` list in its area
+ * file (`export const STYLE_CALLS_STATUSES = [...] as const`): metric → label → the list's name. A
+ * rule or panel matching a value not in the list selects a series that can never exist.
+ */
+const CLOSED_LABEL_LISTS = {
+  agency_style_calls_total: { status: 'STYLE_CALLS_STATUSES' },
+  agency_style_cap_reached_total: { reason: 'STYLE_CAP_REASONS' },
+};
+
+/** {@link CLOSED_LABEL_LISTS} read from the metric files: metric → label → Set of values. Throws on a list it cannot find. */
+export function closedLabelValues() {
+  const text = metricFiles().map((f) => stripComments(f.text)).join('\n');
+  const out = new Map();
+  for (const [metric, labels] of Object.entries(CLOSED_LABEL_LISTS)) {
+    const byLabel = new Map();
+    for (const [label, list] of Object.entries(labels)) {
+      const m = new RegExp(`export const ${list} = \\[([^\\]]*)\\] as const`).exec(text);
+      if (!m) throw new Error(`closedLabelValues: no \`export const ${list} = [...] as const\` in packages/observability/src/metrics`);
+      byLabel.set(label, new Set([...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1])));
+    }
+    out.set(metric, byLabel);
+  }
+  return out;
+}
+
+/**
+ * The matchers of `selectors` on a closed label (above) whose value is not a declared one: `=` and
+ * `!=` compare the value; `=~` and `!~` each `|` alternative of a plain alternation.
+ */
+export function closedLabelProblems(selectors, closed = closedLabelValues()) {
+  const problems = [];
+  for (const sel of selectors) {
+    const labels = sel.name ? closed.get(sel.name) : undefined;
+    if (!labels) continue;
+    for (const { label, op, value } of sel.matchers) {
+      const allowed = labels.get(label);
+      if (!allowed) continue;
+      const values = op === '=~' || op === '!~' ? value.split('|') : [value];
+      for (const v of values) if (!allowed.has(v)) problems.push(`${sel.name}{${label}${op}"${value}"}: ${v} is not a declared value (${[...allowed].join(', ')})`);
+    }
+  }
+  return problems;
+}
+
 /** Where an OTel instrument may be created: the facades, and the SDK config's heap gauge. */
 const INSTRUMENT_SITES = [relative(root, FACADE_SOURCE), relative(root, SDK_CONFIG)];
 

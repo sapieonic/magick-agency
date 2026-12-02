@@ -187,6 +187,20 @@ function resolveRoleLabel(
  */
 export interface TranscriptSectionEntry extends Omit<ConversationEntry, 'role'> {
   role: string;
+  /** Where the turn starts in the recording (a dialler transcript's `start_seconds`), when known. */
+  startSeconds?: number;
+}
+
+/**
+ * A tag on a transcript turn (`docs/talking-style.md` §8.6): a talking style moment cited on it,
+ * "Missed · Objection not answered". The turn gets a coloured left edge; the tag selects its line
+ * in the Talking style panel.
+ */
+export interface TranscriptTurnMark {
+  key: string;
+  kind: 'done' | 'missed';
+  label: string;
+  onSelect?: () => void;
 }
 
 interface TranscriptSectionProps {
@@ -201,10 +215,26 @@ interface TranscriptSectionProps {
    * "Unknown", and a column of "Unknown" is worse than no labels at all.
    */
   roleLabels?: { [role: string]: string };
+  /** Tags on cited turns, by turn index (the Talking style panel's moments). */
+  marks?: ReadonlyMap<number, readonly TranscriptTurnMark[]>;
+  /** Seek the player to a turn: offered on turns that carry `startSeconds`. */
+  onTurnClick?: (index: number) => void;
+  /** Scroll to a turn and pulse it once (`?moment=`); a new `n` is a new request. */
+  pulse?: { index: number; n: number } | null;
 }
 
-export function TranscriptSection({ entries, turnSentiments, activeIndex, roleLabels }: TranscriptSectionProps) {
+/** How long the one pulse on a turn lasts (the CSS animation's length). */
+const PULSE_MS = 1600;
+
+function clockOf(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export function TranscriptSection({ entries, turnSentiments, activeIndex, roleLabels, marks, onTurnClick, pulse = null }: TranscriptSectionProps) {
   const activeRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<number, HTMLDivElement>());
+  const [pulsing, setPulsing] = useState<number | null>(null);
   // Per-user display preference (localStorage). Read lazily on mount so the
   // stored choice applies without a flash of the transcript, and persisted on
   // every change so the user is never asked again.
@@ -222,6 +252,23 @@ export function TranscriptSection({ entries, turnSentiments, activeIndex, roleLa
       activeRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [activeIndex, visible]);
+
+  // A turn asked for from outside (`?moment=`, a time link): shown even while the transcript is
+  // hidden (not saved as the reader's choice), scrolled to, and pulsed once.
+  useEffect(() => {
+    if (!pulse) return;
+    setVisible(true);
+    setPulsing(pulse.index);
+    const timer = setTimeout(() => setPulsing(null), PULSE_MS);
+    return () => clearTimeout(timer);
+  }, [pulse]);
+  useEffect(() => {
+    if (pulsing === null) return;
+    const node = rowRefs.current.get(pulsing);
+    if (!node || typeof node.scrollIntoView !== 'function') return;
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    node.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+  }, [pulsing]);
 
   // Shared across the empty / hidden / populated states so the toggle is always
   // reachable — including when there are no entries yet.
@@ -283,11 +330,22 @@ export function TranscriptSection({ entries, turnSentiments, activeIndex, roleLa
           const sentiment = sentimentMap.get(idx);
           const isActive = activeIndex === idx;
           const roleLabel = resolveRoleLabel(entry.role, roleLabels);
+          const turnMarks = marks?.get(idx) ?? [];
+          const markKind = turnMarks.length === 0 ? undefined : turnMarks.some((m) => m.kind === 'missed') ? 'missed' : 'done';
+          const seekable = onTurnClick !== undefined && entry.startSeconds !== undefined;
           return (
             <div
               key={idx}
-              ref={isActive ? activeRef : undefined}
-              className={`${styles.messageRow} ${isActive ? styles.messageRowActive : ''}`}
+              ref={(node) => {
+                if (isActive) (activeRef as { current: HTMLDivElement | null }).current = node;
+                if (node) rowRefs.current.set(idx, node);
+                else rowRefs.current.delete(idx);
+              }}
+              className={`${styles.messageRow} ${isActive ? styles.messageRowActive : ''} ${pulsing === idx ? styles.messagePulse : ''}`}
+              data-mark={markKind}
+              data-turn={idx}
+              data-testid="transcript-turn"
+              onClick={seekable ? () => onTurnClick(idx) : undefined}
             >
               {roleLabel && (
                 <span
@@ -313,6 +371,34 @@ export function TranscriptSection({ entries, turnSentiments, activeIndex, roleLa
                   {entry.language && (
                     <span className={styles.langBadge}>{entry.language}</span>
                   )}
+                  {seekable && (
+                    <button
+                      type="button"
+                      className={styles.turnTime}
+                      aria-label={`Play from ${clockOf(entry.startSeconds!)}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTurnClick(idx);
+                      }}
+                    >
+                      {clockOf(entry.startSeconds!)}
+                    </button>
+                  )}
+                  {turnMarks.map((m) => (
+                    <button
+                      key={m.key}
+                      type="button"
+                      className={styles.turnTag}
+                      data-kind={m.kind}
+                      data-testid="transcript-tag"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        m.onSelect?.();
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
                   {entry.timestamp && (
                     <span className={styles.messageTimestamp}>
                       {new Date(entry.timestamp).toLocaleTimeString('en-IN', {

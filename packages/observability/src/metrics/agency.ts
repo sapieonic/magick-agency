@@ -1012,6 +1012,32 @@ export const agencyCompareReadsRefusedTotal = counter<'reason'>(meter, 'agency_c
   description: 'Compare agents reads refused by their guards, by reason: busy (the tenant, or the whole process, already runs its limit of reads) or timed_out (the read passed its 3 s budget: Postgres\'s statement_timeout ended a statement, or the whole-read deadline cancelled it)',
 });
 
+// ─── Talking style coaching (docs/talking-style.md §10.5, §10.7) ──────────────
+//
+// The Coaching page's read runs under Compare's guards and its limiter, counted together with
+// Compare's reads (TS31, `apps/server/src/agency/coaching/read.ts`). Only reads that ran are timed;
+// the results and refusal reasons are Compare's vocabularies. Plans are counted by what happened to
+// them (created, reviewed, completed, cancelled).
+
+/** What a coaching read reads: the comparison's snapshot, its evidence calls, the options' cohort, a plan's progress, the settings' counts. */
+export type CoachingReadKind = 'query' | 'evidence' | 'options' | 'plan' | 'settings';
+/** What happened to a coaching plan. */
+export type CoachingPlanEvent = 'created' | 'reviewed' | 'completed' | 'cancelled';
+
+export const agencyCoachingReadSeconds = histogram<'read' | 'result'>(meter, 'agency_coaching_read_seconds', {
+  description: 'Seconds one Coaching read took against the database, by read (query, evidence, options, plan or settings) and result (ok, timed_out, aborted or failed); cached answers are not timed',
+  unit: 's',
+  buckets: [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8],
+});
+
+export const agencyCoachingReadsRefusedTotal = counter<'reason'>(meter, 'agency_coaching_reads_refused_total', {
+  description: 'Coaching reads refused by their guards, by reason: busy (the tenant, or the whole process, already runs its limit of Compare and Coaching reads together) or timed_out (the read passed its 3 s budget)',
+});
+
+export const agencyCoachingPlansTotal = counter<'event'>(meter, 'agency_coaching_plans_total', {
+  description: 'Coaching plans by event: created, reviewed (kept going or focus changed), completed or cancelled',
+});
+
 // ─── Team performance (docs/team-performance.md §4) ───────────────────────────
 //
 // Compare's guards on the whole cohort, on one campaign or across the account

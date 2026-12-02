@@ -217,6 +217,11 @@ export interface AgencyAttemptCallDetail {
    * without listening answers the detail alone, and the page then shows no "Listened to by".
    */
   listen_sessions?: WireAttemptCallDetail['listen_sessions'];
+  /**
+   * The call's talking style reading (`docs/talking-style.md` §8.6): absent with the flag off or for
+   * a reader who cannot supervise (no panel), null for a call with no reading.
+   */
+  style?: WireAttemptCallDetail['style'];
 }
 
 /**

@@ -17,6 +17,8 @@ import { CapabilityUnavailable } from '../../components/common/CapabilityUnavail
 import { ExportReportButton } from '../../components/agency/reports/ExportReportButton';
 import { COMPARE_FLAG } from '../../utils/agency/compare/compareFlag';
 import { TEAM_PERFORMANCE_FLAG } from '../../utils/agency/team/teamPerformanceFlag';
+import { TALKING_STYLE_FLAG } from '../../utils/coaching/coachingFlag';
+import { coachingLinkFrom } from '../../utils/coaching/coachingUrl';
 import {
   comparePickedPath,
   teamStateFromParams,
@@ -56,6 +58,7 @@ export default function TeamPerformancePage() {
   const { role, tenantId, accountId, accounts } = useTenant();
   const enabled = useFeatureFlagEnabled(TEAM_PERFORMANCE_FLAG);
   const canCompare = useFeatureFlagEnabled(COMPARE_FLAG);
+  const canCoach = useFeatureFlagEnabled(TALKING_STYLE_FLAG);
 
   if (role === undefined) return <LoadingSpinner />;
   if (!enabled || !hasPermission(role, 'agency.supervise')) return <CapabilityUnavailable />;
@@ -66,6 +69,7 @@ export default function TeamPerformancePage() {
       accountId={accountId}
       accountName={accounts?.find((a) => a.id === accountId)?.name ?? null}
       canCompare={canCompare}
+      canCoach={canCoach}
     />
   );
 }
@@ -77,13 +81,15 @@ export interface TeamPerformanceViewProps {
   accountName: string | null;
   /** `agency_compare_enabled`: the pick boxes and Compare picked are offered (TP18). */
   canCompare: boolean;
+  /** `agency_talking_style_enabled`: the pick boxes and Compare talking style are offered (`docs/talking-style.md` §8.2). */
+  canCoach?: boolean;
   /** Injectable for tests: the clock "today" is read from. */
   now?: Date;
   /** Injectable for tests: how long the filters must stay still before the read is asked. */
   settleMs?: number;
 }
 
-export function TeamPerformanceView({ tenantId, accountId, accountName, canCompare, now, settleMs = COMPARE_SETTLE_MS }: TeamPerformanceViewProps) {
+export function TeamPerformanceView({ tenantId, accountId, accountName, canCompare, canCoach = false, now, settleMs = COMPARE_SETTLE_MS }: TeamPerformanceViewProps) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const state = useMemo(() => teamStateFromParams(params), [params]);
@@ -242,6 +248,10 @@ export function TeamPerformanceView({ tenantId, accountId, accountName, canCompa
             onTogglePick={(id) => setPicks((prev) => togglePick(prev, id))}
             onComparePicked={() => {
               if (read.current && data.campaign_id && picks.length > 0) navigate(comparePickedPath(state, data.campaign_id, picks));
+            }}
+            canCoach={canCoach}
+            onCoachPicked={() => {
+              if (read.current && data.campaign_id && picks.length === 2) navigate(coachingLinkFrom(state, data.campaign_id, picks));
             }}
           />
         </div>

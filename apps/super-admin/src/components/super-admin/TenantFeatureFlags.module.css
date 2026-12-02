@@ -217,3 +217,20 @@
     flex-wrap: wrap;
   }
 }
+
+/* A flag that cannot be set at the selected scope (its catalog `scopes`): greyed, its cell says
+   where it can be set. Not `opacity` on the row itself, so the hint's own contrast holds. */
+.lockedRow td {
+  color: var(--text-muted);
+}
+
+.lockedRow td > * {
+  opacity: 0.6;
+}
+
+/* "Call analysis is off for this tenant. Talking style needs it." */
+.dependencyHint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}

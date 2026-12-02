@@ -68,14 +68,14 @@ function Where() {
 const where = () => new URLSearchParams(screen.getByTestId('where').textContent!.split('?')[1] ?? '');
 
 /** `settleMs`: a short settle keeps these tests' timing margin; null uses the page's own (the settle's test). */
-function renderView(search = '', settleMs: number | null = 20) {
+function renderView(search = '', settleMs: number | null = 20, canCoach = false) {
   return render(
     <MemoryRouter initialEntries={[`/agency/compare${search}`]}>
       <Where />
       <Routes>
         <Route
           path="/agency/compare"
-          element={<CompareAgentsView tenantId="t-1" accountId="a-1" userId="sup-1" canListen now={NOW} settleMs={settleMs ?? undefined} />}
+          element={<CompareAgentsView tenantId="t-1" accountId="a-1" userId="sup-1" canListen canCoach={canCoach} now={NOW} settleMs={settleMs ?? undefined} />}
         />
       </Routes>
     </MemoryRouter>,
@@ -102,6 +102,29 @@ beforeEach(() => {
   mocks.queryCompare.mockImplementation(async (q: AgencyCompareQuery) => compareAnswer(q));
   mocks.listCompareViews.mockResolvedValue({ views: [] });
   mocks.listArchivedAgencyCampaigns.mockResolvedValue([]);
+});
+
+describe('Compare talking style (docs/talking-style.md §8.2)', () => {
+  it('opens Coaching with exactly two agents picked, carrying the campaign, the window and the two, and no result', async () => {
+    renderView('?campaign=camp-1&when=30d&agents=u-lak,u-ravi', 20, true);
+    const link = await screen.findByTestId('compare-coach');
+    expect(link.textContent).toBe('Compare talking style');
+    expect(link.getAttribute('href')).toBe('/agency/coaching?campaign=camp-1&when=30d&agents=u-lak%2Cu-ravi');
+  });
+
+  it('is not offered with one or three agents picked, or with talking style off', async () => {
+    const { unmount } = renderView('?campaign=camp-1&agents=u-lak', 20, true);
+    await screen.findAllByTestId('compare-agent-chip');
+    expect(screen.queryByTestId('compare-coach')).toBeNull();
+    unmount();
+    const three = renderView('?campaign=camp-1&agents=u-lak,u-ravi,u-priya', 20, true);
+    await screen.findAllByTestId('compare-agent-chip');
+    expect(screen.queryByTestId('compare-coach')).toBeNull();
+    three.unmount();
+    renderView('?campaign=camp-1&agents=u-lak,u-ravi', 20, false);
+    await screen.findAllByTestId('compare-agent-chip');
+    expect(screen.queryByTestId('compare-coach')).toBeNull();
+  });
 });
 
 describe('who sees it', () => {

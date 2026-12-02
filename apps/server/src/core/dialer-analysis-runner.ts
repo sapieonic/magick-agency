@@ -21,7 +21,7 @@ import {
   type RecordingCallRef,
 } from '../telephony/recording-access.js';
 import { TranscriptionError, type Transcriber, type TranscriptionResult } from '../transcription/types.js';
-import type { AnalysisAudio, PostCallAnalysisService } from '../analysis/index.js';
+import type { AnalysisAudio, AnalysisOutcome, PostCallAnalysisService } from '../analysis/index.js';
 import { AiError, type AiErrorKind } from '../ai/index.js';
 import type { AnalyticsConfig } from '@magick-agency/db/models/prompt.model';
 import type { CallAnalysisResult } from '@magick-agency/db/models/call.model';
@@ -48,6 +48,9 @@ import {
   trackDialerLlmAnalysis,
 } from '../analytics/llm-observability.js';
 import { trackDialerCallAnalyzed } from '../analytics/posthog.js';
+import { STYLE_MOMENTS_MAX } from '@magick-agency/contracts/api/agency/coaching';
+import { transcriptWindowStart } from '../analysis/prompt-builder.js';
+import { styleReadingWriter } from '../analysis/style-writer.js';
 
 const log = createChildLogger({ component: 'dialer-analysis-runner' });
 
@@ -123,6 +126,8 @@ export interface DialerAnalysisRunnerDeps {
    * credential service (reached lazily, on the first BYOC recording).
    */
   resolveRecordingAccess?: RecordingAccessResolver;
+  /** The most talking style moments stored per call (`config.talkingStyle.maxMoments`); default `STYLE_MOMENTS_MAX`. */
+  styleMaxMoments?: number;
 }
 
 /**
@@ -143,11 +148,14 @@ export class DialerAnalysisRunner {
   private readonly analysisService: PostCallAnalysisService;
   private readonly cfg: DialerAnalysisConfig;
   private readonly resolveRecordingAccess: RecordingAccessResolver;
+  /** The most cited lines stored per call (config `talkingStyle.maxMoments`). */
+  private readonly styleMaxMoments: number;
 
   constructor(deps: DialerAnalysisRunnerDeps) {
     this.transcriber = deps.transcriber;
     this.analysisService = deps.analysisService;
     this.cfg = deps.config;
+    this.styleMaxMoments = deps.styleMaxMoments ?? STYLE_MOMENTS_MAX;
     this.resolveRecordingAccess = deps.resolveRecordingAccess ?? createRecordingAccessResolver({
       voicelinkHosts: deps.recordingHosts ?? [],
       ...(deps.plivoRedirectHosts ? { plivoRedirectHosts: deps.plivoRedirectHosts } : {}),
@@ -239,6 +247,9 @@ export class DialerAnalysisRunner {
       let transcriberProvider: 'gemini' | 'sarvam';
       let transcriberModel: string;
       let transcriberDurationSeconds: number;
+      /** The transcript's detected language and whether diarisation failed (the talking style reading reads both). */
+      let detectedLanguage: string | null;
+      let diarizationFailed: boolean;
       let analysisAudio: AnalysisAudio | undefined;
 
       // ── 3. RESUME: a prior attempt transcribed but analysis failed. Skip 4–7. ──
@@ -248,6 +259,8 @@ export class DialerAnalysisRunner {
         transcriberProvider = call.transcript_meta?.provider ?? this.transcriber.provider;
         transcriberModel = call.transcript_meta?.model ?? 'unknown';
         transcriberDurationSeconds = call.transcript_meta?.duration_seconds ?? recordingDurationSeconds ?? 0;
+        detectedLanguage = call.transcript_meta?.detected_language ?? null;
+        diarizationFailed = call.transcript_meta?.diarization_failed === true;
         log.info({ callId, jobId, turns: entries.length }, 'Resuming dialer analysis from persisted transcript');
         // No recording bytes on this path unless the analysis fetches them (below).
         if (!this.analysisService.needsAudio) lease.shrinkTo(0);
@@ -280,6 +293,8 @@ export class DialerAnalysisRunner {
         transcriberProvider = this.transcriber.provider;
         transcriberModel = result.model;
         transcriberDurationSeconds = result.durationSeconds;
+        detectedLanguage = result.detectedLanguage ?? null;
+        diarizationFailed = result.diarizationFailed === true;
 
         // ── 7. Persist the transcript BEFORE analysis (fenced). A transcript is
         //       valuable on its own; a later analysis failure then resumes cheaply. ─
@@ -337,26 +352,42 @@ export class DialerAnalysisRunner {
         await this.assertClaimActive(jobId, generation);
       }
       const analyzeStart = Date.now();
-      const analysis: CallAnalysisResult = await this.analysisService.analyze(
-        callId,
-        toAnalysisEntries(entries),
-        analyticsConfig,
-        {
-          context,
-          ...(analysisAudio ? { audio: analysisAudio } : {}),
-          // An audio analysis can outlast the stale-claim threshold; keep the claim live.
-          heartbeat: () => this.assertClaimActive(jobId, generation),
-        },
-      );
+      // The talking style checklist rides on the same request when the job was taken into the
+      // tenant's sample at enqueue (TS22); the snapshot says so, the flag is not read again (TS27).
+      const styleRubricVersion = snapshot?.style_rubric_version ?? null;
+      const analysisEntries = toAnalysisEntries(entries);
+      const analyzeOpts = {
+        context,
+        ...(analysisAudio ? { audio: analysisAudio } : {}),
+        // An audio analysis can outlast the stale-claim threshold; keep the claim live.
+        heartbeat: () => this.assertClaimActive(jobId, generation),
+      };
+      // Without a checklist the request is exactly the one made before talking style existed.
+      const { result: analysis, style }: AnalysisOutcome = styleRubricVersion === null
+        ? { result: await this.analysisService.analyze(callId, analysisEntries, analyticsConfig, analyzeOpts), style: null }
+        : await this.analysisService.analyzeCall(callId, analysisEntries, analyticsConfig, { ...analyzeOpts, styleRubricVersion });
       this.observeStage('analyze', (Date.now() - analyzeStart) / 1000);
 
-      // ── 10. Complete BOTH tables in one transaction, fenced. ─────────────────
+      // ── 10. Complete BOTH tables in one transaction, fenced; the style reading in it. ──
       const analysisAudioSeconds = billableAudioSeconds(recordingDurationSeconds, transcriberDurationSeconds);
       span?.setAttribute('analysis.audio_seconds', analysisAudioSeconds);
-      const completed = await dialerAnalysisJobRepository.completeWithAnalysis(jobId, callId, generation, {
-        call_analysis: analysis,
-        analysis_audio_seconds: analysisAudioSeconds,
+      const styleWrite = style === null ? null : styleReadingWriter({
+        callId,
+        // The job's checklist version, the one the model was asked with (TS34), not this build's.
+        rubricVersion: style.version,
+        raw: style.raw,
+        entries,
+        windowStart: transcriptWindowStart(analysisEntries, this.analysisService.maxTurns),
+        detectedLanguage,
+        diarizationFailed,
+        analysis,
+        maxMoments: this.styleMaxMoments,
       });
+      const completion = { call_analysis: analysis, analysis_audio_seconds: analysisAudioSeconds };
+      const completed = styleWrite === null
+        ? await dialerAnalysisJobRepository.completeWithAnalysis(jobId, callId, generation, completion)
+        : await dialerAnalysisJobRepository.completeWithAnalysis(jobId, callId, generation, completion, { alongside: styleWrite.write });
+      styleWrite?.count(completed);
       if (!completed) {
         log.warn({ callId, jobId, generation }, 'completeWithAnalysis fenced out (stale claim generation); abandoning run');
         return 'abandoned';

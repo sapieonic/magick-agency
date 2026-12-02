@@ -95,6 +95,9 @@ const EXPECTED_TABLES = [
   'agency_action_runs',
   // the webhook receiver's de-dup of MagickVoice's events (0087, docs/integrations.md MV111)
   'agency_integration_events',
+  // talking style coaching: each call's reading, the coaching plans, "Not right?" and the facets it
+  // demoted (0090–0092, docs/talking-style.md §10.2)
+  'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
@@ -148,6 +151,8 @@ const ALL_TRIGGERS: Array<[trigger: string, table: string]> = [
   ['trg_agency_attempts_inbound_reached', 'agency_call_attempts'],
   ['trg_agency_manual_calls_inbound_reached', 'agency_manual_calls'],
   ['trg_agency_inbound_calls_inbound_reached', 'agency_inbound_calls'],
+  // a data-subject erasure takes the call's talking style reading with it (0093, docs/talking-style.md §10.8)
+  ['trg_agency_calls_style_erasure', 'agency_calls'],
 ];
 
 async function indexDef(name: string): Promise<string | undefined> {

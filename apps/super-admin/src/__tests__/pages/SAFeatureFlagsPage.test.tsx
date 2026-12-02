@@ -317,7 +317,7 @@ describe('SAFeatureFlagsPage — non-boolean & attribution', () => {
     // prewarm_ring_delay_ms is tenant-only — global-scope Edit is hidden so a
     // super-admin can't accidentally 422 by writing at the wrong scope.
     expect(screen.queryByRole('button', { name: /edit/i })).toBeNull();
-    expect(screen.getByText(/not editable at this scope/i)).toBeTruthy();
+    expect(screen.getByTestId('flag-scope-locked')).toBeTruthy();
   });
 
   it('renders Edit for a numeric flag whose scopes include global', async () => {
@@ -329,7 +329,7 @@ describe('SAFeatureFlagsPage — non-boolean & attribution', () => {
     render(<SAFeatureFlagsPage />);
     await waitFor(() => screen.getByText('WebRTC max call duration (seconds)'));
     expect(screen.getByRole('button', { name: /edit/i })).toBeTruthy();
-    expect(screen.queryByText(/not editable at this scope/i)).toBeNull();
+    expect(screen.queryByTestId('flag-scope-locked')).toBeNull();
   });
 
   it('opens the number dialog, validates bounds, and PUTs a global override', async () => {
@@ -483,7 +483,7 @@ describe('SAFeatureFlagsPage — boolean scope gating', () => {
     await waitFor(() => screen.getByText('Pre-warm AI pipeline on ringing'));
 
     expect(screen.queryByRole('radio')).toBeNull();
-    expect(screen.getByText(/not editable at this scope/i)).toBeTruthy();
+    expect(screen.getByTestId('flag-scope-locked')).toBeTruthy();
     expect(mocks.put).not.toHaveBeenCalled();
   });
 
@@ -498,7 +498,7 @@ describe('SAFeatureFlagsPage — boolean scope gating', () => {
     mocks.getCatalog.mockResolvedValue(catalog(flag()));
     render(<SAFeatureFlagsPage />);
     await waitFor(() => screen.getByRole('radio', { name: 'On' }));
-    expect(screen.queryByText(/not editable at this scope/i)).toBeNull();
+    expect(screen.queryByTestId('flag-scope-locked')).toBeNull();
   });
 });
 
@@ -530,7 +530,7 @@ describe('SAFeatureFlagsPage — policy flag (ai_turn_transcript_logging)', () =
   it('offers no global toggle, shows the warning, and no per-row Roll out', async () => {
     mocks.getCatalog.mockResolvedValue(catalog(transcript));
     render(<SAFeatureFlagsPage />);
-    await waitFor(() => expect(screen.getByText(/not editable at this scope/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('flag-scope-locked')).toBeTruthy());
     expect(screen.queryByRole('radio', { name: 'On' })).toBeNull();
     expect(screen.getByRole('note').textContent).toContain('Personal data');
     // Only the header button says "Roll out…", and with nothing bulkable it is disabled.

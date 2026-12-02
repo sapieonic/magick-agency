@@ -14,6 +14,7 @@ import type * as Core from '../../agency';
 import type { AgencyManualCall, AgencyManualCallOverrides } from '../../agency';
 import type { AgencyKeysetPage } from '../../agency';
 import type { AgencyCallAvailability } from './attempt-call';
+import type { AgencyCallStyle } from './coaching';
 import type { AgencyCallListenSession } from './live-calls';
 import type { DialerAnalysisDelay, DialerAnalysisStatus, WebRtcCallRecord } from './webrtc-call';
 
@@ -152,4 +153,11 @@ export interface AgencyManualCallDetail {
    * absent without one or when the read failed.
    */
   listen_sessions?: AgencyCallListenSession[];
+  /**
+   * The call's talking style reading (docs/talking-style.md §8.6, the call page's Talking style
+   * panel), added by the public API layer for an `agency.supervise` caller when the tenant has
+   * `agency_talking_style_enabled`. Null when the call has no reading; absent when the flag is
+   * off, the caller cannot supervise, or the read failed (the page then shows no panel).
+   */
+  style?: AgencyCallStyle | null;
 }

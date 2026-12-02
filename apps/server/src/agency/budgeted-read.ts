@@ -101,6 +101,12 @@ export interface BudgetedReadOptions {
   perTenant: number;
   /** Reads in the process at once, or a function read at the first acquire. */
   global: number | (() => number);
+  /**
+   * A limiter shared with another area, so the two are counted TOGETHER (Coaching shares Compare's,
+   * docs/talking-style.md TS31): `perTenant` and `global` are then the limiter's own, not these.
+   * Absent: a limiter of this area's own.
+   */
+  limiter?: TenantReadLimiter;
   /** The whole read's deadline, counted from before the connection is taken. */
   timeoutMs: number;
   budget: StatementBudget;
@@ -122,7 +128,7 @@ export class BudgetedReads {
   private readonly limiter: TenantReadLimiter;
 
   constructor(private readonly o: BudgetedReadOptions) {
-    this.limiter = new TenantReadLimiter(o.perTenant, o.global);
+    this.limiter = o.limiter ?? new TenantReadLimiter(o.perTenant, o.global);
   }
 
   /** A slot of the tenant's and the process's, or the busy refusal (counted). The release is idempotent. */

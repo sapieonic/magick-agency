@@ -7,6 +7,7 @@
  */
 
 import type { AgencyAttempt } from './agency-spine';
+import type { AgencyCallStyle } from './coaching';
 import type { AgencyCallListenSession } from './live-calls';
 import type { WebRtcCallRecord } from './webrtc-call';
 
@@ -35,4 +36,11 @@ export interface AgencyAttemptCallDetail {
    * Absent when there is no call or the read failed; the page then shows no section.
    */
   listen_sessions?: AgencyCallListenSession[];
+  /**
+   * The call's talking style reading (docs/talking-style.md §8.6, the call page's Talking style
+   * panel), added by the public API layer for an `agency.supervise` caller when the tenant has
+   * `agency_talking_style_enabled`. Null when the call has no reading; absent when the flag is
+   * off, the caller cannot supervise, or the read failed (the page then shows no panel).
+   */
+  style?: AgencyCallStyle | null;
 }

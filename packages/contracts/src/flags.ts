@@ -7,7 +7,8 @@
  * env resolver that reads `process.env` do not belong in a package two browser
  * apps import, so the registry and the env resolution are the server's to build
  * on top of {@link AGENCY_FLAGS}. `FlagDefinition` has no `validate` predicate
- * (a function), and none of these flags needs one.
+ * (a function): the number flags' allowed values are data ({@link AGENCY_NUMBER_FLAG_RANGES}),
+ * which the server's registry turns into each one's `validate`.
  */
 
 import type { AllListed } from './primitives';
@@ -428,9 +429,111 @@ export const AGENCY_FLAGS = Object.freeze({
     owner: 'voice',
     description: 'Agency automations: an account links its automations integration (Settings › Integrations) and acts on it after calls',
   },
-} satisfies Record<string, FlagDefinition<boolean>>);
 
-/** The sixteen agency flag keys. */
+  // ── Talking style coaching (docs/talking-style.md, TS4, D3) ──────────────────
+  //
+  // Gates every `/proxy/agency/coaching/*` route (`403 feature_disabled` when off, RBAC checked
+  // first), the analysis enqueue's style checklist (off: the job's snapshot carries no
+  // `style_rubric_version` and the analysis request is exactly today's), Reports' Coaching tab, the
+  // call pages' Talking style panel and the "Compare talking style" entries. Off keeps the data and
+  // hides it (TS27): stored style rows, plans and feedback stay, a job already queued finishes with
+  // its style part, the retention purge and erasure still run.
+  //
+  // ── Per tenant ONLY, deliberately (Manas, D3) ────────────────────────────────
+  //
+  // `scopes: ['tenant']` and no `envVar`: there is no global switch, no account override and no
+  // environment default (staging uses an override row like everyone else). The super-admin write
+  // route refuses a scope a flag does not list, and resolution reads an account row only when the
+  // flag lists `account`, so with `bulk_allowed: false` the only way to turn it on is one override
+  // row for one tenant, with a reason. Do not "fix" this to the tri-scoped shape: a contract test
+  // fails if `global` or `account` is added or an `envVar` is given. It stands alone: it does not
+  // need `agency_compare_enabled` or `agency_reports_enabled` (TS5), but it reads transcripts, so
+  // it does nothing without `agency_call_analysis`. Client-exposed: the console shows or hides the
+  // Coaching tab, the panel and the entries.
+  agency_talking_style_enabled: {
+    key: 'agency_talking_style_enabled',
+    type: 'boolean',
+    default: false,
+    // No envVar, deliberately: there is no way to turn this on for every tenant at once.
+    scopes: ['tenant'],
+    clientExposed: true, // the console shows/hides Coaching, the call page's Talking style panel and the entries
+    owner: 'voice',
+    description: 'Agency talking style coaching: compare how two agents of a campaign talk on calls, '
+      + 'against the result the supervisor chooses, with pointers and a coaching plan',
+    // Never rolled out to several tenants or turned on globally, and turning it on needs a reason (TS4).
+    policy: Object.freeze({
+      warning:
+        'Talking style coaching reads this tenant\'s call transcripts to describe how each agent '
+        + 'talks, and shows supervisors lines from their agents\' calls (agents see nothing of it in this '
+        + 'release). Turn it on only for a tenant that has call analysis on, records its calls, and has told '
+        + 'its agents that calls are reviewed for coaching.',
+      bulk_allowed: false,
+      reason_required_to_enable: true,
+    }),
+  },
+
+  // ── Talking style: the share of calls read (TS25) ────────────────────────────
+  //
+  // A whole number from 1 to 100 ({@link AGENCY_NUMBER_FLAG_RANGES}; the server registers the
+  // range as the flag's `validate`). A call is in the sample when a stable hash of its id, mod 100,
+  // is under this, never "the first N of the day". Per tenant only, like the switch it narrows; no
+  // envVar. Not client-exposed: only the enqueue reads it (and Settings › Talking style through its
+  // own read).
+  agency_talking_style_sample_percent: {
+    key: 'agency_talking_style_sample_percent',
+    type: 'number',
+    default: 100,
+    scopes: ['tenant'],
+    owner: 'voice',
+    description: 'Agency talking style coaching: the share of eligible calls read for talking style, 1 to 100 per cent (by a hash of the call id)',
+  },
+
+  // ── Talking style: calls read per day, at most (TS25, D8) ────────────────────
+  //
+  // Scored calls per tenant per local day, a whole number from 0 to 100,000; default 200 (D8). Spread
+  // through the calling day: by any moment, the calls taken today may not exceed the cap times the
+  // share of 8:00 AM to 9:00 PM gone so far (`styleCapAllowance` in
+  // `@magick-agency/domain/talking-style`), so the first hours cannot spend it. A call past its
+  // allowance is stored `capped`. 0 reads no calls. Per tenant only; no envVar; not client-exposed.
+  agency_talking_style_daily_cap: {
+    key: 'agency_talking_style_daily_cap',
+    type: 'number',
+    default: 200,
+    scopes: ['tenant'],
+    owner: 'voice',
+    description: 'Agency talking style coaching: the most calls read for talking style per tenant per day (0 to 100,000), spread through 8:00 AM to 9:00 PM',
+  },
+} satisfies Record<string, FlagDefinition<boolean> | FlagDefinition<number>>);
+
+/**
+ * The allowed values of the agency NUMBER flags: whole numbers from `min` to `max`, both
+ * inclusive. The server's registry turns each into the flag's `validate` (a function cannot live in
+ * this package), so a super-admin write outside it is refused `422 Invalid Value`; the super-admin
+ * screens can show the range from here. Keyed by every number flag (a type-level guard below).
+ */
+export const AGENCY_NUMBER_FLAG_RANGES = Object.freeze({
+  agency_talking_style_sample_percent: Object.freeze({ min: 1, max: 100 }),
+  agency_talking_style_daily_cap: Object.freeze({ min: 0, max: 100_000 }),
+} as const satisfies Record<AgencyNumberFlagKey, { min: number; max: number }>);
+
+/**
+ * The flags another flag does nothing without: turned on with one of these resolving off, it reads
+ * nothing (talking style coaching reads transcripts, so it needs call analysis, TS5). Advisory, for
+ * the super-admin screens' dependency hint ("Call analysis is off for this tenant. Talking style
+ * needs it."): no write is refused for it, and resolution does not read it. Keyed by the dependent
+ * flag; each value lists agency flag keys.
+ */
+export const AGENCY_FLAG_REQUIRES: Readonly<Partial<Record<AgencyFlagKey, readonly AgencyFlagKey[]>>> = Object.freeze({
+  agency_talking_style_enabled: Object.freeze(['agency_call_analysis'] as const),
+});
+
+/** Is `value` allowed for a number flag: a whole number inside its {@link AGENCY_NUMBER_FLAG_RANGES} entry. */
+export function agencyNumberFlagValueOk(key: AgencyNumberFlagKey, value: unknown): boolean {
+  const range = AGENCY_NUMBER_FLAG_RANGES[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= range.min && value <= range.max;
+}
+
+/** The nineteen agency flag keys. */
 export type AgencyFlagKey = keyof typeof AGENCY_FLAGS;
 
 export const AGENCY_FLAG_KEYS = [
@@ -450,10 +553,18 @@ export const AGENCY_FLAG_KEYS = [
   'agency_team_performance_enabled',
   'agency_campaign_templates_enabled',
   'agency_automations_enabled',
+  'agency_talking_style_enabled',
+  'agency_talking_style_sample_percent',
+  'agency_talking_style_daily_cap',
 ] as const satisfies readonly AgencyFlagKey[];
 
 const _allFlagKeysListed: AllListed<AgencyFlagKey, typeof AGENCY_FLAG_KEYS> = true;
 void _allFlagKeysListed;
+
+/** The agency flags of `type: 'number'`. Every other agency flag is a boolean. */
+export type AgencyNumberFlagKey = {
+  [K in AgencyFlagKey]: (typeof AGENCY_FLAGS)[K] extends { type: 'number' } ? K : never;
+}[AgencyFlagKey];
 
 /** Flags whose resolved values may reach a browser (`clientExposed: true`). */
 export type ClientExposedAgencyFlagKey = {

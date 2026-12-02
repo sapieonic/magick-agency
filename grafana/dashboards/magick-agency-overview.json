@@ -5378,6 +5378,385 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 318
+      },
+      "id": 165,
+      "panels": [],
+      "title": "Talking style coaching (docs/talking-style.md)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Calls the talking style sample considered, per minute, by status (`agency_style_calls_total`): decided at enqueue (queued: taken against the tenant's spread daily cap; capped: past it; not_sampled: outside agency_talking_style_sample_percent; too_short: under 30 s of talk), or written with the reading (scored, no_speakers, failed); gate_error: the gate itself failed and the call was analysed without the checklist (read the warning 'Talking style gate failed', component=bridge-analysis-hooks). Zero everywhere while no tenant has agency_talking_style_enabled. scored per minute is the cost driver (§10.4).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 319
+      },
+      "id": 166,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Talking Style — Calls by Status (per min)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (status) (rate(agency_style_calls_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) * 60",
+          "interval": "1m",
+          "legendFormat": "{{status}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Two shares (alerts agy-style-failures-high above 10% for 30m and agy-style-moments-dropped above 5%): failed over every reading written (`agency_style_calls_total{status=\"failed\"}` over scored, no_speakers and failed: the style part could not be used; the analysis itself completed), and cited lines dropped over dropped plus stored (`agency_style_moments_dropped_total` over it plus `agency_style_moments_stored_total`): the model cited a turn that is not there or not the agent's (TS18). A rising drop share means the checklist needs a look, not the server.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 319
+      },
+      "id": 167,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Talking Style — Share Failed and Moments Dropped",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(rate(agency_style_calls_total{status=\"failed\", deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) / sum(rate(agency_style_calls_total{status=~\"scored|no_speakers|failed\", deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval]))",
+          "interval": "1m",
+          "legendFormat": "failed",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(agency_style_moments_dropped_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) / (sum(rate(agency_style_moments_dropped_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) + sum(rate(agency_style_moments_stored_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])))",
+          "interval": "1m",
+          "legendFormat": "moments dropped",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Tokens of the analysis requests that carried the checklist (`agency_style_tokens_total` by kind) per call read for talking style (`agency_style_calls_total` scored, no_speakers or failed). The whole request's tokens, so compare it with the analysis without the checklist to see the checklist's own cost (§10.4 plans 700-900 extra prompt and 250-450 extra completion tokens).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 327
+      },
+      "id": 168,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Talking Style — Tokens per Read Call",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (kind) (rate(agency_style_tokens_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) / scalar(sum(rate(agency_style_calls_total{status=~\"scored|no_speakers|failed\", deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])))",
+          "interval": "1m",
+          "legendFormat": "{{kind}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Calls stored capped by the tenant's spread daily allowance (`agency_style_cap_reached_total` by tenant_id and reason): the cap (agency_talking_style_daily_cap, default 200) is spread over 8:00 AM to 9:00 PM India time, one clock per tenant, so a busy morning caps early (reason spread or before_day: the cap working). reason full: the whole day's cap was taken. A tenant capped full three days running is alert agy-style-cap-reached-3-days: raise its cap or lower its sample if the coverage is too thin to compare agents.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 327
+      },
+      "id": 169,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Talking Style — Calls Capped by Tenant (per hour)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (tenant_id, reason) (rate(agency_style_cap_reached_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) * 3600",
+          "interval": "1m",
+          "legendFormat": "{{tenant_id}} {{reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Seconds one Coaching read took against the database (`agency_coaching_read_seconds`), p95 by read (query, evidence, options, plan, settings) and result. Budget 3 s, Compare's guards. A p95 over 1.5 s for a day is the trigger for a rollup table (§10.5). Cached answers are not timed.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 335
+      },
+      "id": 170,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Coaching — Read Duration (p95) by Read and Result",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, read, result) (rate(agency_coaching_read_seconds_bucket{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])))",
+          "interval": "1m",
+          "legendFormat": "{{read}} {{result}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Coaching reads refused by their guards (`agency_coaching_reads_refused_total` by reason: busy, the tenant or the process already runs its limit of Compare and Coaching reads together, 429 coaching_busy; timed_out, the 3 s budget, 503 coaching_timed_out), and coaching plans by event (`agency_coaching_plans_total`: created, reviewed, completed, cancelled). No rule: evidence for the read's placement and for how much the page is used.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 335
+      },
+      "id": 171,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Coaching — Reads Refused and Plans (per hour)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (reason) (rate(agency_coaching_reads_refused_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) * 3600",
+          "interval": "1m",
+          "legendFormat": "refused {{reason}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (event) (rate(agency_coaching_plans_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\"}[$__rate_interval])) * 3600",
+          "interval": "1m",
+          "legendFormat": "plan {{event}}",
+          "refId": "B"
+        }
+      ]
     }
   ],
   "templating": {

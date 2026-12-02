@@ -66,7 +66,7 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
 }
 
 export { PostCallAnalysisService } from './analysis.service.js';
-export type { AnalysisAudio, AnalysisServiceConfig } from './analysis.service.js';
+export type { AnalysisAudio, AnalysisOutcome, AnalysisServiceConfig, AnalysisStylePart, AnalyzeOptions } from './analysis.service.js';
 
 // Shipped custom-dimension presets — re-exported here so a consumer that already
 // imports the analysis layer finds them without knowing the file. A consumer that

@@ -41,7 +41,7 @@ describe('feature-flag registry', () => {
       }
     });
 
-    it('declares exactly agency_call_analysis, agency_dialer_enabled, agency_late_binding, agency_softphone_enabled, agency_console_alaw8, agency_contact_assignment_enabled, agency_reports_enabled, agency_inbound_enabled, agency_inbound_ring_enabled, agency_live_listen_enabled, agency_live_listen_unrecorded, agency_floor_assist_enabled, agency_compare_enabled, agency_team_performance_enabled, agency_campaign_templates_enabled, agency_automations_enabled', () => {
+    it('declares exactly agency_call_analysis, agency_dialer_enabled, agency_late_binding, agency_softphone_enabled, agency_console_alaw8, agency_contact_assignment_enabled, agency_reports_enabled, agency_inbound_enabled, agency_inbound_ring_enabled, agency_live_listen_enabled, agency_live_listen_unrecorded, agency_floor_assist_enabled, agency_compare_enabled, agency_team_performance_enabled, agency_campaign_templates_enabled, agency_automations_enabled, agency_talking_style_enabled, agency_talking_style_sample_percent, agency_talking_style_daily_cap', () => {
       expect(getFlag('agency_call_analysis')).toBeDefined();
       expect(getFlag('agency_dialer_enabled')).toBeDefined();
       expect(getFlag('agency_late_binding')).toBeDefined();
@@ -58,12 +58,16 @@ describe('feature-flag registry', () => {
       expect(getFlag('agency_team_performance_enabled')).toBeDefined();
       expect(getFlag('agency_campaign_templates_enabled')).toBeDefined();
       expect(getFlag('agency_automations_enabled')).toBeDefined();
+      expect(getFlag('agency_talking_style_enabled')).toBeDefined();
+      expect(getFlag('agency_talking_style_sample_percent')).toBeDefined();
+      expect(getFlag('agency_talking_style_daily_cap')).toBeDefined();
       expect(allFlags().map((f) => f.key)).toEqual([
         'agency_call_analysis', 'agency_dialer_enabled', 'agency_late_binding', 'agency_softphone_enabled',
         'agency_console_alaw8', 'agency_contact_assignment_enabled', 'agency_reports_enabled', 'agency_inbound_enabled',
         'agency_inbound_ring_enabled', 'agency_live_listen_enabled', 'agency_live_listen_unrecorded',
         'agency_floor_assist_enabled', 'agency_compare_enabled', 'agency_team_performance_enabled',
         'agency_campaign_templates_enabled', 'agency_automations_enabled',
+        'agency_talking_style_enabled', 'agency_talking_style_sample_percent', 'agency_talking_style_daily_cap',
       ]);
     });
 

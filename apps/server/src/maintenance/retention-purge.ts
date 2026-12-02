@@ -39,6 +39,13 @@ import { AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS } from '@magick-agency/contrac
  *  - the webhook receiver's de-dup rows (MV114): on every run, `agency_integration_events` rows
  *    received more than {@link INTEGRATION_EVENT_RETENTION_DAYS} (30) days ago are deleted, in
  *    batches; a fixed window far beyond MagickVoice's redelivery. Its failure is its own step's;
+ *  - talking style (docs/talking-style.md §10.8, TS26, D14), on the `AGENCY_RETENTION_DAYS` window
+ *    and never gated by the flag (TS27): a call's `agency_call_style` row (its "Not right?" answers
+ *    cascade) is deleted with its call, by the same cutoff on the same instant (`call_started_at` is
+ *    the call's `created_at`), and before the call rows, so no reading outlives its call; and a
+ *    coaching plan is deleted the window after it closed, or after its review date when it never
+ *    closed. Each is its own step (logged and reported, the other steps still run), and a reading a
+ *    failed step left is picked up by the next run whether its call is still there or not;
  *  - it is invoked by a timer in `bootstrap/analysis.ts`.
  * Deletes are batched, in FK-safe order, and the run posts a Slack summary.
  */
@@ -160,6 +167,14 @@ export interface RetentionPurgeReport {
   integration_events_deleted: number;
   /** Why that step failed this run, when it did; the other steps still ran. */
   integration_events_error?: string;
+  /** Talking style readings deleted with their calls (TS26): on the row window; 0 with it unset. */
+  call_styles_deleted: number;
+  /** Why the readings step failed this run, when it did; the other steps still ran. */
+  call_styles_error?: string;
+  /** Coaching plans past the row window after they closed, or after their review date (D14); 0 with it unset. */
+  coaching_plans_deleted: number;
+  /** Why the plans step failed this run, when it did; the other steps still ran. */
+  coaching_plans_error?: string;
   error?: string;
 }
 
@@ -213,6 +228,8 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
     supervisor_messages_deleted: 0,
     action_runs_deleted: 0,
     integration_events_deleted: 0,
+    call_styles_deleted: 0,
+    coaching_plans_deleted: 0,
     action_run_retention_days: actionRunRetentionDays(config.retention),
   };
 
@@ -223,12 +240,33 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
 
   try {
     if (cutoff) {
+      // Talking style readings first, so none outlives its call (TS26). Their own step: a failure
+      // is logged and reported, the call rows still go, and the next run takes what is left.
+      try {
+        await purgeTarget(CALL_STYLE_TARGET, cutoff, dryRun, (rows) => { report.call_styles_deleted += rows; });
+      } catch (err: any) {
+        report.call_styles_error = err?.message ?? String(err);
+        log.error({ err, deleted: report.call_styles_deleted },
+          'Deleting talking style readings past the row window failed — the other retention steps still run; the next run carries on');
+      }
       for (const target of PURGE_TARGETS) {
         const reportKey = target.table;
         let total = 0;
         await purgeTarget(target, cutoff, dryRun, (rows) => { total += rows; });
         report.tables[reportKey] = total;
         if (!dryRun) log.info({ table: target.table, reportKey, deleted: total }, 'Table purged');
+      }
+    }
+
+    // Coaching plans (D14): the row window after they closed, or after the review date when never
+    // closed. Their own step, as the readings'.
+    if (cutoff) {
+      try {
+        await purgeTarget(COACHING_PLANS_TARGET, cutoff, dryRun, (rows) => { report.coaching_plans_deleted += rows; });
+      } catch (err: any) {
+        report.coaching_plans_error = err?.message ?? String(err);
+        log.error({ err, deleted: report.coaching_plans_deleted },
+          'Deleting coaching plans past the row window failed — the other retention steps still run; the next run carries on');
       }
     }
 
@@ -455,6 +493,52 @@ async function purgeSupervisorMessages(dryRun: boolean, report: RetentionPurgeRe
   }
 }
 
+/**
+ * One batch of the talking style readings step (TS26): $1 = the row cutoff, $2 = batch size. A
+ * reading goes with its call: `call_started_at` is the call's `created_at`, so the same cutoff on the
+ * same instant takes both. Picked `MATERIALIZED … FOR UPDATE SKIP LOCKED` as the messages step's, on
+ * `idx_agency_call_style_started` (`call_started_at`, 0090): each batch reads only the rows past the
+ * window, never the whole table (it grows by every tenant's daily cap, and a row lives as long as its
+ * call). The integration suite holds the plan.
+ */
+export const DELETE_OLD_CALL_STYLES_SQL = `WITH old_styles AS MATERIALIZED (
+         SELECT call_id FROM agency_call_style
+          WHERE call_started_at < $1
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED
+       )
+       DELETE FROM agency_call_style s USING old_styles WHERE s.call_id = old_styles.call_id`;
+
+/** The dry run's count of the readings step, on the same index. */
+export const CALL_STYLE_COUNT_SQL = 'SELECT count(*)::int AS n FROM agency_call_style WHERE call_started_at < $1';
+
+const CALL_STYLE_TARGET: PurgeTarget = {
+  table: 'agency_call_style',
+  countSql: CALL_STYLE_COUNT_SQL,
+  deleteSql: DELETE_OLD_CALL_STYLES_SQL,
+};
+
+/**
+ * A coaching plan past its retention (D14, TS28): closed before the cutoff, or never closed and its
+ * review date (a local date) before the cutoff's UTC date.
+ */
+const PLAN_EXPIRED_SQL = `(closed_at < $1 OR (closed_at IS NULL AND review_on < ($1::timestamptz AT TIME ZONE 'UTC')::date))`;
+
+/** One batch of the plans step: $1 = the row cutoff, $2 = batch size. A small table: a few plans per agent. */
+export const DELETE_OLD_COACHING_PLANS_SQL = `WITH old_plans AS MATERIALIZED (
+         SELECT id FROM agency_coaching_plans
+          WHERE ${PLAN_EXPIRED_SQL}
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED
+       )
+       DELETE FROM agency_coaching_plans p USING old_plans WHERE p.id = old_plans.id`;
+
+const COACHING_PLANS_TARGET: PurgeTarget = {
+  table: 'agency_coaching_plans',
+  countSql: `SELECT count(*)::int AS n FROM agency_coaching_plans WHERE ${PLAN_EXPIRED_SQL}`,
+  deleteSql: DELETE_OLD_COACHING_PLANS_SQL,
+};
+
 /** The run statuses that are finished: what the run-log step may delete (MV39). */
 const FINISHED_RUN_STATUSES_SQL = `('sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled')`;
 
@@ -625,6 +709,14 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
     `inbound voicemails ${report.dry_run ? 'matched' : 'deleted'}: ${report.inbound_voicemails_deleted.toLocaleString()}`,
     report.inbound_voicemails_failed > 0
       ? `inbound voicemails not deleted (retried next run): ${report.inbound_voicemails_failed.toLocaleString()}`
+      : null,
+    `talking style readings ${report.dry_run ? 'matched' : 'deleted'}: ${report.call_styles_deleted.toLocaleString()}`,
+    report.call_styles_error
+      ? `talking style readings step FAILED (the other steps ran; the next run carries on): ${report.call_styles_error}`
+      : null,
+    `coaching plans ${report.dry_run ? 'matched' : 'deleted'}: ${report.coaching_plans_deleted.toLocaleString()}`,
+    report.coaching_plans_error
+      ? `coaching plans step FAILED (the other steps ran; the next run carries on): ${report.coaching_plans_error}`
       : null,
     `Duration: ${(report.duration_ms / 1000).toFixed(1)}s`,
   ]

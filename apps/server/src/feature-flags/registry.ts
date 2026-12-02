@@ -1,5 +1,7 @@
 import {
   AGENCY_FLAGS,
+  agencyNumberFlagValueOk,
+  type AgencyNumberFlagKey,
   type FlagDefinition as ContractFlagDefinition,
   type FlagScope,
   type FlagType,
@@ -21,8 +23,10 @@ import {
  * `@magick-agency/contracts/flags`, which carries the keys, defaults, scopes,
  * env vars, owners, descriptions and comments. `FlagScope` / `FlagType` are the
  * contracts', and `FlagDefinition` is the contracts' interface plus a `validate`
- * predicate (a function, so it cannot live in a package the browser apps import;
- * none of the agency flags declares one).
+ * predicate (a function, so it cannot live in a package the browser apps import). The
+ * boolean flags declare none; each number flag's is built here from its range in the
+ * contracts' `AGENCY_NUMBER_FLAG_RANGES` ({@link numberFlag}), so a super-admin write outside it
+ * is refused `422 Invalid Value`.
  * `test/unit/feature-flags/registry-contracts.test.ts` checks that the two agree.
  * `webrtc_max_duration_seconds` is an `account_settings` column, not a flag.
  */
@@ -44,6 +48,14 @@ export function defineFlag<T>(def: FlagDefinition<T>): FlagDefinition<T> {
   const frozen = Object.freeze({ ...def }) as FlagDefinition<T>;
   FLAG_REGISTRY.set(def.key, frozen as FlagDefinition);
   return frozen;
+}
+
+/**
+ * A number flag of the contracts, registered with its `validate`: a whole number inside the
+ * contracts' `AGENCY_NUMBER_FLAG_RANGES` entry for it. Every other field is the contracts' own.
+ */
+function numberFlag(key: AgencyNumberFlagKey): FlagDefinition<number> {
+  return defineFlag<number>({ ...AGENCY_FLAGS[key], validate: (v) => agencyNumberFlagValueOk(key, v) });
 }
 
 /** Look up a flag definition by key. */
@@ -132,4 +144,10 @@ export const FLAGS = {
   agency_campaign_templates_enabled: defineFlag<boolean>(AGENCY_FLAGS.agency_campaign_templates_enabled),
 
   agency_automations_enabled: defineFlag<boolean>(AGENCY_FLAGS.agency_automations_enabled),
+
+  agency_talking_style_enabled: defineFlag<boolean>(AGENCY_FLAGS.agency_talking_style_enabled),
+
+  agency_talking_style_sample_percent: numberFlag('agency_talking_style_sample_percent'),
+
+  agency_talking_style_daily_cap: numberFlag('agency_talking_style_daily_cap'),
 } as const;

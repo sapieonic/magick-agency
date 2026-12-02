@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Users } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { MessageSquareText, Users } from 'lucide-react';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
@@ -21,6 +21,8 @@ import { pickerCampaignName } from '../../utils/agencyCampaignArchive';
 import { getCompareOptions, listCompareViews, queryCompare } from '../../api/compare';
 import { CapabilityUnavailable } from '../../components/common/CapabilityUnavailable';
 import { COMPARE_FLAG } from '../../utils/agency/compare/compareFlag';
+import { TALKING_STYLE_FLAG } from '../../utils/coaching/coachingFlag';
+import { coachingLinkFrom } from '../../utils/coaching/coachingUrl';
 import {
   EMPTY_SLOTS,
   compareStateFromParams,
@@ -61,6 +63,7 @@ import styles from '../../components/agency/compare/Compare.module.css';
 export default function CompareAgentsPage() {
   const { role, tenantId, accountId } = useTenant();
   const enabled = useFeatureFlagEnabled(COMPARE_FLAG);
+  const canCoach = useFeatureFlagEnabled(TALKING_STYLE_FLAG);
   const userId = useUserIdOrNull();
 
   if (role === undefined) return <LoadingSpinner />;
@@ -81,6 +84,7 @@ export default function CompareAgentsPage() {
       accountId={accountId}
       userId={userId}
       canListen={hasPermission(role, 'agency.calls.listen')}
+      canCoach={canCoach}
     />
   );
 }
@@ -99,6 +103,8 @@ export interface CompareAgentsViewProps {
   userId: string | null;
   /** `agency.calls.listen`: the listening next steps are offered (RC1). */
   canListen: boolean;
+  /** `agency_talking_style_enabled`: with exactly two agents picked, "Compare talking style" opens Coaching (`docs/talking-style.md` §8.2). */
+  canCoach?: boolean;
   /** Injectable for tests: the clock "today" is read from. */
   now?: Date;
   /** Injectable for tests: how long the picks must stay still before the query is asked. */
@@ -108,7 +114,7 @@ export interface CompareAgentsViewProps {
 /** A lens, metrics, trend and view, as the URL holds them. */
 type PinnedShape = Pick<CompareShape, 'lens' | 'metrics' | 'trend' | 'viewId'>;
 
-export function CompareAgentsView({ tenantId, accountId, userId, canListen, now, settleMs = COMPARE_SETTLE_MS }: CompareAgentsViewProps) {
+export function CompareAgentsView({ tenantId, accountId, userId, canListen, canCoach = false, now, settleMs = COMPARE_SETTLE_MS }: CompareAgentsViewProps) {
   const [params, setParams] = useSearchParams();
   const state = useMemo(() => compareStateFromParams(params), [params]);
   const update = useCallback(
@@ -355,6 +361,16 @@ export function CompareAgentsView({ tenantId, accountId, userId, canListen, now,
             slots={state.slots}
             onToggle={(id) => update({ slots: toggleAgent(keepAgents(state.slots, cohortIds), id) })}
           />
+          {canCoach && readyOpts && inCohort.length === 2 ? (
+            <Link
+              className={styles.action}
+              to={coachingLinkFrom(state, readyOpts.campaign_id, inCohort)}
+              data-testid="compare-coach"
+            >
+              <MessageSquareText size={14} aria-hidden="true" />
+              Compare talking style
+            </Link>
+          ) : null}
           {outOfCohort > 0 ? (
             <p className={styles.note} role="status">
               {outOfCohort === 1

@@ -32,6 +32,12 @@ export interface DialerAnalysisProfileSnapshot {
   context?: string | null;
   custom_dimensions: AnalyticsDimension[];
   language_hint?: string | null;
+  /**
+   * The talking style checklist version the request carries (docs/talking-style.md TS22), set at
+   * enqueue only when the call was taken into the tenant's sample; absent otherwise. The runner
+   * reads it from here and never re-reads the flag (TS27: a queued job finishes as it was taken).
+   */
+  style_rubric_version?: number;
 }
 
 export interface DialerAnalysisJobRecord {

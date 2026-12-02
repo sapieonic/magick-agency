@@ -6,6 +6,7 @@ import { SOFTPHONE_FLAG } from './softphone/softphoneFlag';
 import { LIVE_LISTEN_FLAG } from './listen/liveListenFlag';
 import { COMPARE_FLAG, COMPARE_PATH } from './agency/compare/compareFlag';
 import { TEAM_PERFORMANCE_FLAG, TEAM_PERFORMANCE_PATH } from './agency/team/teamPerformanceFlag';
+import { COACHING_PATH, TALKING_STYLE_FLAG, TALKING_STYLE_SETTINGS_PATH } from './coaching/coachingFlag';
 import { CAMPAIGNS_LANDING_PATH, agencyPersona, isDedicatedAgent } from './agencyPersona';
 import { campaignLandingPath } from './agencyCampaignTabs';
 import type { Role } from '../types/auth';
@@ -300,7 +301,7 @@ export const CONSOLE_SECTIONS: readonly ConsoleSection[] = [
   {
     id: 'reports',
     label: 'Reports',
-    paths: [TEAM_PERFORMANCE_PATH, '/agency/analytics', COMPARE_PATH, '/agency/reports'],
+    paths: [TEAM_PERFORMANCE_PATH, '/agency/analytics', COMPARE_PATH, COACHING_PATH, '/agency/reports'],
     tabs: [
       /* `docs/team-performance.md` TP1: the first tab, so a supervisor lands on it; a viewer or
          operator, refused by its gate, still lands on Analytics. Supervisors only (TP3, the
@@ -317,6 +318,16 @@ export const CONSOLE_SECTIONS: readonly ConsoleSection[] = [
       /* `docs/compare-agents.md`: supervisors only (CP3, every compare route floors at
          `agency.supervise`), behind its flag. */
       { id: 'compare', label: 'Compare agents', to: COMPARE_PATH, gate: agencyGate({ permission: 'agency.supervise', flags: [COMPARE_FLAG] }) },
+      /* `docs/talking-style.md` §8.2: supervisors only (D1, every coaching route floors at
+         `agency.supervise`), behind its per-tenant flag (TS4). Its plans (`/agency/coaching/plans`,
+         one plan below it) are its sub-pages. */
+      {
+        id: 'coaching',
+        label: 'Coaching',
+        to: COACHING_PATH,
+        gate: agencyGate({ permission: 'agency.supervise', flags: [TALKING_STYLE_FLAG] }),
+        subPage: { label: 'Plan', named: { plans: 'Plans' } },
+      },
       /* `docs/reports.md`: a supervisor's history and subscriptions, anyone else's own runs. */
       /* "Exports" in the bar, under the Reports section; the id and URL keep the old name. */
       {
@@ -668,6 +679,15 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     path: '/settings/listening',
     scope: 'account',
     gate: settingsGate({ permission: 'agency.supervise', capabilities: ['agency'] }),
+  },
+  /* `docs/talking-style.md` §8.12: read-only, offered only with talking style on (it says what
+     the organisation's administrator set), to supervisors (`agency.supervise`, the read's floor). */
+  {
+    id: 'talking-style',
+    label: 'Talking style',
+    path: TALKING_STYLE_SETTINGS_PATH,
+    scope: 'account',
+    gate: settingsGate({ permission: 'agency.supervise', flags: [TALKING_STYLE_FLAG], capabilities: ['agency'] }),
   },
   /* `docs/integrations.md` §4 (MV13, MV17, MV19): the account's link to MagickVoice. Account admins
      (`agency.integrations.manage`, which the page checks). Not behind `agency_automations_enabled`:

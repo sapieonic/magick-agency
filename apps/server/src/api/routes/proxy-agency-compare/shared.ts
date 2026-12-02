@@ -20,7 +20,7 @@ import {
   type CompareViewRecord,
 } from '../../../db/repositories/agency.repository.js';
 import { agentNamesOrNone } from '../../../agency/agency-agent-identity.js';
-import { CompareReads } from '../../../agency/compare/read.js';
+import { CompareReads, compareFamilyLimiter } from '../../../agency/compare/read.js';
 import { COMPARE_ERROR_MESSAGES, uuidOf } from '../../../agency/compare/validate.js';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { effectiveCatalog } from '../../../agency/disposition-policy.js';
@@ -62,7 +62,8 @@ export interface CompareRouteDeps {
 /** The production dependencies; `reads` is one per registration (closed with the app). */
 export function defaultCompareRouteDeps(): CompareRouteDeps {
   return {
-    reads: new CompareReads(),
+    // One limiter with Coaching's reads (docs/talking-style.md TS31).
+    reads: new CompareReads({ limiter: compareFamilyLimiter() }),
     views: agencyCompareViewRepository,
     compareEnabled: (request) => getFeatureFlagService().isEnabled(FLAGS.agency_compare_enabled, {
       tenantId: request.tenantId!,

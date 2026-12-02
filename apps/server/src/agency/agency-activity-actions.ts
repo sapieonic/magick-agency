@@ -90,6 +90,13 @@ type CampaignScopedAuditAction = Exclude<
   | 'agency_customer_history.exported'
   // The account's listening history exported (docs/listening.md §12): account-wide, no campaign.
   | 'agency_listen_sessions.exported'
+  // Talking style coaching (docs/talking-style.md §10.6): about an agent, not a campaign's operation;
+  // no row carries a campaign, so the campaign's History never shows who is being coached.
+  | 'agency_call.style_feedback_given'
+  | 'agency_coaching_plan.created'
+  | 'agency_coaching_plan.reviewed'
+  | 'agency_coaching_plan.completed'
+  | 'agency_coaching_plan.cancelled'
   // Reports and their schedules are account-wide (docs/reports.md): no row carries a campaign.
   | 'agency_report.requested'
   | 'agency_report.downloaded'

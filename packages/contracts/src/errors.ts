@@ -1140,3 +1140,105 @@ export const AGENCY_INTEGRATION_ERROR_STATUS = {
   integration_signing_secret_not_found: 404,
   integration_automation_not_found: 404,
 } as const satisfies Record<AgencyIntegrationErrorCode, number>;
+
+// ─── 12. Talking style coaching refusals ────────────────────────────────────
+//
+// The codes of the coaching routes (`/proxy/agency/coaching/*`, docs/talking-style.md §10.1, §10.6;
+// shapes in `./api/agency/coaching`). The body is `{ error, code, message }` (plus
+// `retry_after_seconds` on `coaching_busy`). HTTP status beside each code. The flag gate
+// (`agency_talking_style_enabled` off for the tenant) answers the dialer gate's
+// `403 feature_disabled`, after RBAC (the Compare order); a caller without `agency.supervise` gets
+// the RBAC 403 and a request without an account context `400 account_scope_required`: none of
+// these. A body that fails schema validation is the generic agency 400. None may overlap another
+// agency union (the page is a Reports tab beside Compare agents and Team performance).
+
+/** Why a coaching route refused. */
+export type AgencyCoachingErrorCode =
+  /** 400. No `campaign_id`: the page compares two agents of ONE campaign (TS1). */
+  | 'coaching_campaign_required'
+  /** 404. `campaign_id` is not a campaign of the context account. Uniform: it never says a campaign exists elsewhere. */
+  | 'coaching_campaign_not_found'
+  /** 400. `agent_ids` is not exactly two distinct user ids (TS1, D6). */
+  | 'coaching_agents_invalid'
+  /** 404. A picked agent (or a plan's agent) has no row in the campaign's cohort for the window. */
+  | 'coaching_agent_not_in_cohort'
+  /**
+   * 400. `result` is not a result the page compares on (`coachingResultProblem`): not promises or
+   * success, an outcome set that is not higher-is-better (TS6), a malformed ref, an outcome code not
+   * in the campaign's current catalog, or promises on a catalog that records none.
+   */
+  | 'coaching_result_invalid'
+  /** 400. `from` or `to` is malformed, `to` is before `from` or after today in the zone, or the window is longer than the reports allow (`coachingWindowProblem`). */
+  | 'coaching_window_invalid'
+  /** 400. `timezone` is missing or not an IANA zone the server knows. */
+  | 'coaching_timezone_invalid'
+  /** 409. Call analysis is off for the account (`agency_call_analysis`): there are no transcripts to read (TS5). */
+  | 'coaching_analysis_off'
+  /**
+   * 429. No coaching read could start: the tenant's or the process's limit is taken, counted
+   * TOGETHER with Compare's reads (one limiter, TS31). Carries `Retry-After` and
+   * `retry_after_seconds`. Retry in a moment.
+   */
+  | 'coaching_busy'
+  /**
+   * 503. The read ran past `COACHING_READ_TIMEOUT_MS` and was cancelled. Try a shorter window. A
+   * fixed, reviewed body: the server sends it through the error mask's reviewed opt-out so it is
+   * not masked as "contact support".
+   */
+  | 'coaching_timed_out'
+  /** 404. No such plan in the account. Uniform: it never says a plan exists elsewhere. */
+  | 'coaching_plan_not_found'
+  /**
+   * 400. The plan or its change is invalid: focus facets not 1 to `STYLE_PLAN_FOCUS_MAX` distinct
+   * judged facets, an aim outside [0, 1] or for a facet not in focus, a note over
+   * `STYLE_PLAN_NOTE_MAX` characters, a review date that is not a date or is in the past, a change
+   * to a plan that is no longer active. Carries `details` when the server can name the field.
+   */
+  | 'coaching_plan_invalid'
+  /** 409. The agent already has an active plan on this campaign (TS28, D11: one at a time). Carries `plan_id`. */
+  | 'coaching_plan_exists'
+  /** 404. No such call in the account, not a dialler or soft-phone call (D7), or a call the caller may not see. */
+  | 'coaching_call_not_found'
+  /** 400. The feedback names a facet that is not judged, a turn the call's style row did not cite, or a verdict not in the list. */
+  | 'coaching_moment_invalid';
+
+/** Runtime list of {@link AgencyCoachingErrorCode}, in declaration order. */
+export const AGENCY_COACHING_ERROR_CODES = [
+  'coaching_campaign_required',
+  'coaching_campaign_not_found',
+  'coaching_agents_invalid',
+  'coaching_agent_not_in_cohort',
+  'coaching_result_invalid',
+  'coaching_window_invalid',
+  'coaching_timezone_invalid',
+  'coaching_analysis_off',
+  'coaching_busy',
+  'coaching_timed_out',
+  'coaching_plan_not_found',
+  'coaching_plan_invalid',
+  'coaching_plan_exists',
+  'coaching_call_not_found',
+  'coaching_moment_invalid',
+] as const satisfies readonly AgencyCoachingErrorCode[];
+
+const _allCoachingCodesListed: AllListed<AgencyCoachingErrorCode, typeof AGENCY_COACHING_ERROR_CODES> = true;
+void _allCoachingCodesListed;
+
+/** The HTTP status of each coaching refusal, for the server's replies and the route tests. */
+export const AGENCY_COACHING_ERROR_STATUS = {
+  coaching_campaign_required: 400,
+  coaching_campaign_not_found: 404,
+  coaching_agents_invalid: 400,
+  coaching_agent_not_in_cohort: 404,
+  coaching_result_invalid: 400,
+  coaching_window_invalid: 400,
+  coaching_timezone_invalid: 400,
+  coaching_analysis_off: 409,
+  coaching_busy: 429,
+  coaching_timed_out: 503,
+  coaching_plan_not_found: 404,
+  coaching_plan_invalid: 400,
+  coaching_plan_exists: 409,
+  coaching_call_not_found: 404,
+  coaching_moment_invalid: 400,
+} as const satisfies Record<AgencyCoachingErrorCode, number>;

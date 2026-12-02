@@ -19,7 +19,17 @@ import { NumberFlagDialog } from './feature-flags/NumberFlagDialog';
 import { NumericFlagCell } from './feature-flags/NumericFlagCell';
 import { ConfirmDialog } from './feature-flags/ConfirmDialog';
 import { FlagPolicyWarning } from './feature-flags/FlagPolicyWarning';
-import { humanize, isGuardedWhenOn, numericBoundsFor, relativeExpiry, toTriState, type TriState } from './feature-flags/flagUtils';
+import {
+  canEditAtScope,
+  dependencyHint,
+  humanize,
+  isGuardedWhenOn,
+  numericBoundsFor,
+  relativeExpiry,
+  requiredFlags,
+  toTriState,
+  type TriState,
+} from './feature-flags/flagUtils';
 import styles from './TenantFeatureFlags.module.css';
 import flagStyles from './feature-flags/featureFlags.module.css';
 
@@ -338,8 +348,14 @@ export function TenantFeatureFlags({ tenantId, accounts }: Props) {
                   : typeof flag.default === 'number' ? flag.default
                   : undefined;
                 const numericSource = resolved?.source?.[flag.key];
+                // A flag that cannot be set at this scope (its catalog `scopes`): the row is greyed and
+                // its cell says where it can be set ("Set for the whole tenant only").
+                const locked = !canEditAtScope(flag, scope.type);
+                // A flag that does nothing without another that resolves off here (the contract's
+                // `AGENCY_FLAG_REQUIRES`): "Call analysis is off for this tenant. Talking style needs it."
+                const missing = requiredFlags(flag.key).filter((dep) => resolved !== null && dep in resolved.effective && resolved.effective[dep] !== true);
                 return (
-                  <tr key={flag.key}>
+                  <tr key={flag.key} className={locked ? styles.lockedRow : undefined} data-locked={locked || undefined} data-flag={flag.key}>
                     <td>
                       <div className={styles.featName}>
                         {humanize(flag.key)}
@@ -349,6 +365,11 @@ export function TenantFeatureFlags({ tenantId, accounts }: Props) {
                         <span className={styles.ownerBadge}>{flag.owner}</span> · {flag.description}
                       </div>
                       <FlagPolicyWarning flag={flag} />
+                      {missing.map((dep) => (
+                        <div key={dep} className={styles.dependencyHint} role="note" data-testid="flag-dependency-hint">
+                          {dependencyHint(flag.key, dep, scope.type)}
+                        </div>
+                      ))}
                     </td>
                     <td>
                       {isBoolean ? (

@@ -108,6 +108,10 @@ const AgentCustomerHistoryPage = lazy(() =>
 const ReportsPage = lazy(() => import('./pages/agency/ReportsPage'));
 const CompareAgentsPage = lazy(() => import('./pages/agency/CompareAgentsPage'));
 const TeamPerformancePage = lazy(() => import('./pages/agency/TeamPerformancePage'));
+const CoachingPage = lazy(() => import('./pages/agency/CoachingPage'));
+const CoachingPlansPage = lazy(() => import('./pages/agency/CoachingPlansPage'));
+const CoachingPlanPage = lazy(() => import('./pages/agency/CoachingPlanPage'));
+const TalkingStyleSettingsPage = lazy(() => import('./pages/settings/TalkingStyleSettingsPage'));
 const ReportRunPage = lazy(() => import('./pages/agency/ReportRunPage'));
 const AgentReportsPage = lazy(() =>
   import('./pages/agency/ReportsPage').then((m) => ({ default: m.AgentReportsPage })),
@@ -738,6 +742,24 @@ export default function App() {
                     element={<RequireFlag flag="agency_team_performance_enabled"><TeamPerformancePage /></RequireFlag>}
                   />
                   {/*
+                    Coaching (`docs/talking-style.md` §8): Reports' tab for supervisors, its plans and
+                    one plan, behind `agency_talking_style_enabled` (per tenant only, TS4) on top of
+                    the subtree's gates. The pages check `agency.supervise` (D1), the floor of every
+                    coaching route.
+                  */}
+                  <Route
+                    path="coaching"
+                    element={<RequireFlag flag="agency_talking_style_enabled"><CoachingPage /></RequireFlag>}
+                  />
+                  <Route
+                    path="coaching/plans"
+                    element={<RequireFlag flag="agency_talking_style_enabled"><CoachingPlansPage /></RequireFlag>}
+                  />
+                  <Route
+                    path="coaching/plans/:planId"
+                    element={<RequireFlag flag="agency_talking_style_enabled"><CoachingPlanPage /></RequireFlag>}
+                  />
+                  {/*
                     All calls (`docs/call-log.md` P5, CL34): every call of the account in one
                     list, a tab of Campaigns. The page checks `agency.supervise`, the server's
                     floor on the account-wide read, as the tab does; it is behind no call
@@ -830,6 +852,9 @@ export default function App() {
                   {/* Live call listening (`docs/listening.md` §12, LS20 c): a read-only line from the
                       client flags, on or off; supervisors (`agency.supervise`, which the page checks). */}
                   <Route path="listening" element={<RequireGate gate={settingsEntry('listening').gate}><ListeningSettingsPage /></RequireGate>} />
+                  {/* Talking style (`docs/talking-style.md` §8.12): read-only, with the flag on; supervisors
+                      (`agency.supervise`, which the page checks). */}
+                  <Route path="talking-style" element={<RequireGate gate={settingsEntry('talking-style').gate}><TalkingStyleSettingsPage /></RequireGate>} />
                   {/* Integrations (`docs/integrations.md` §4): the account's MagickVoice link. Account admins
                       (`agency.integrations.manage`, which the page checks); `agency_automations_enabled` is
                       read by the page, which offers only Disconnect while it is off (MV19). */}

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { FeatureFlagCatalogEntry, FlagScopeType } from '@magick-agency/contracts/api/platform/super-admin';
 import { TriStateControl } from './TriStateControl';
-import { canEditAtScope, type TriState } from './flagUtils';
+import { canEditAtScope, lockedScopeWords, type TriState } from './flagUtils';
 import styles from './featureFlags.module.css';
 
 interface Props {
@@ -49,8 +49,8 @@ export function BooleanFlagCell({
     return (
       <div className={styles.numCell}>
         <span className={styles.numValue}>{effectiveOn ? 'On' : 'Off'}</span>
-        <span className={styles.numScopeHint} title={`Editable scopes: ${flag.scopes.join(', ')}`}>
-          not editable at this scope
+        <span className={styles.numScopeHint} title={`Editable scopes: ${flag.scopes.join(', ')}`} data-testid="flag-scope-locked">
+          {lockedScopeWords(flag, scope)}
         </span>
       </div>
     );

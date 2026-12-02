@@ -3130,6 +3130,69 @@
       "reason": "compare route, served by the public API layer at the console path (contracts api/agency/compare.ts, docs/compare-agents.md §8): delete an own view"
     },
     {
+      "method": "POST",
+      "path": "/proxy/agency/coaching/query",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): two agents of a campaign compared on the chosen result"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/coaching/options",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): the cohort, the outcome codes, whether the campaign records calls"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/coaching/calls/:callId",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): a call's talking style reading"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/coaching/calls/:callId/feedback",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): \"Right\" / \"Not right?\" on a reading's cited line"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/coaching/plans",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): the Plans list"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/coaching/plans",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): start a coaching plan"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/coaching/plans/:id",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): a plan and its progress"
+    },
+    {
+      "method": "PATCH",
+      "path": "/proxy/agency/coaching/plans/:id",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): review, complete or cancel a plan"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/coaching/settings",
+      "source": "apps/console/src/api/coaching.ts",
+      "status": "served",
+      "reason": "coaching route, served by the public API layer at the console path (contracts api/agency/coaching.ts, docs/talking-style.md §10.6): Settings › Talking style"
+    },
+    {
       "method": "GET",
       "path": "/proxy/agency/team-performance",
       "source": "apps/console/src/api/teamPerformance.ts",

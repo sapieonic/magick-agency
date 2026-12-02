@@ -20,6 +20,15 @@
  * enqueued (queued vs awaiting_recording derived in-SQL from recording_url);
  * a recording already present wakes the worker immediately.
  *
+ * Then the talking style gate (`talking-style-gate.ts`, docs/talking-style.md TS22, TS25): with
+ * `agency_talking_style_enabled` on for the tenant, a dialler or soft-phone call taken into the
+ * tenant's sample and under its spread daily cap adds `style_rubric_version` to the snapshot, and
+ * every decision is written to `agency_call_style`. With the flag off (or its store unreadable)
+ * nothing is written and the enqueue is exactly what it was before (a unit test holds it). The gate
+ * never costs a call its analysis: a gate that throws is "no style", logged and counted
+ * (`gate_error`). A taken place the enqueued job does not carry (no job, or a job already there
+ * without the checklist) is given back.
+ *
  * `agency_call_analysis` is the ONLY agency off switch: it is per tenant and per
  * account, turned off by a super-admin override, and is not self-service.
  * `agency_campaigns.analysis_profile_id` is NOT an opt-in: NULL is the ordinary case
@@ -30,12 +39,33 @@ import { createChildLogger } from '@magick-agency/observability';
 import { analysisFlagFor, webrtcCallRepository } from '@magick-agency/db/repositories/agency-call.repository';
 import { callAnalysisProfileRepository } from '@magick-agency/db/repositories/call-analysis-profile.repository';
 import { dialerAnalysisJobRepository } from '@magick-agency/db/repositories/dialer-analysis-job.repository';
-import { getFeatureFlagService } from '../feature-flags/index.js';
+import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
 import { createTranscriber } from '../transcription/index.js';
 import { getDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.js';
 import type { BridgeAnalysisHooks, BridgeCallFinalizedFacts } from '../seams/bridge-analysis-hooks.js';
+import { agencyCallStyleRepository } from '../db/repositories/agency.repository.js';
+import { decideTalkingStyle, type StyleGateDecision, type StyleGateDeps } from './talking-style-gate.js';
+import { agencyStyleCallsTotal } from '@magick-agency/observability/metrics/analysis';
 
 const log = createChildLogger({ component: 'bridge-analysis-hooks' });
+
+/** The talking style gate's production dependencies. */
+const styleGateDeps: StyleGateDeps = {
+  async flags(tenantId) {
+    const flags = await getFeatureFlagService().strictSnapshot({ tenantId });
+    return {
+      enabled: flags.isEnabled(FLAGS.agency_talking_style_enabled),
+      samplePercent: flags.getValue(FLAGS.agency_talking_style_sample_percent),
+      dailyCap: flags.getValue(FLAGS.agency_talking_style_daily_cap),
+    };
+  },
+  subject: (callId) => agencyCallStyleRepository.findSubject(callId),
+  decide: (subject, talk, status) => agencyCallStyleRepository.decide(subject, talk, status),
+  takeOrCap: (subject, talk, cap) => agencyCallStyleRepository.takeOrCap(subject, talk, cap),
+  minTalkSeconds: () => config.talkingStyle.minTalkSeconds,
+  now: () => new Date(),
+  flagsUnreadable: (err, tenantId) => log.warn({ err, tenantId }, 'Talking style flags could not be read; the call is not read for talking style'),
+};
 
 async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<void> {
   const callId = facts.callId;
@@ -103,7 +133,7 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
     profile = await callAnalysisProfileRepository.findDefault(tenantId, accountId);
   }
 
-  const snapshot = profile
+  const baseSnapshot = profile
     ? {
         context: profile.context,
         custom_dimensions: profile.custom_dimensions ?? [],
@@ -111,13 +141,30 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
       }
     : { custom_dimensions: [] };
 
-  const job = await dialerAnalysisJobRepository.enqueueFromCall({
-    call_id: callId,
-    profile_id: profile?.id ?? null,
-    profile_snapshot: snapshot,
-    // Per-call language override wins over the profile's hint.
-    analysis_language: call.analysis_language ?? profile?.language_hint ?? null,
-  });
+  // ── Talking style (TS22): only a call taken into the tenant's sample carries the checklist. ──
+  // The gate never costs the call its analysis: any throw there is "no style" (`guardedStyleGate`).
+  const style = await guardedStyleGate({ callId, tenantId, talkTimeSeconds: talkTime });
+  const snapshot = style.rubricVersion === null
+    ? baseSnapshot
+    : { ...baseSnapshot, style_rubric_version: style.rubricVersion };
+
+  let job;
+  try {
+    job = await dialerAnalysisJobRepository.enqueueFromCall({
+      call_id: callId,
+      profile_id: profile?.id ?? null,
+      profile_snapshot: snapshot,
+      // Per-call language override wins over the profile's hint.
+      analysis_language: call.analysis_language ?? profile?.language_hint ?? null,
+    });
+  } catch (err) {
+    if (style.status === 'queued') await giveStylePlaceBack(callId);
+    throw err;
+  }
+  // A taken place the job does not carry would wait for a reading that never comes: no job (the
+  // call row went), or a job that was already there without the checklist (a duplicate finalisation
+  // after an enqueue that crashed between its job and its style row) is given back.
+  if (style.status === 'queued' && (job?.profile_snapshot?.style_rubric_version ?? null) === null) await giveStylePlaceBack(callId);
 
   log.info({ callId, jobId: job?.id, status: job?.status, profileId: profile?.id ?? null }, 'Dialer analysis enqueued');
 
@@ -126,6 +173,30 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
   if (job && job.status === 'queued') {
     getDialerAnalysisWorker()?.wake();
   }
+}
+
+/**
+ * The talking style gate, guarded: whatever it throws (the subject read, the cap's transaction, a
+ * write), the call is enqueued as if talking style were off, the error is logged and counted
+ * (`agency_style_calls_total{status="gate_error"}`). The analysis the supervisor relies on is never
+ * lost to the new part.
+ */
+async function guardedStyleGate(facts: { callId: string; tenantId: string; talkTimeSeconds: number }): Promise<StyleGateDecision> {
+  try {
+    return await decideTalkingStyle(facts, styleGateDeps);
+  } catch (err) {
+    log.warn({ err, callId: facts.callId, tenantId: facts.tenantId }, 'Talking style gate failed; the call is analysed without the checklist');
+    agencyStyleCallsTotal.inc({ status: 'gate_error' });
+    return NO_STYLE;
+  }
+}
+
+const NO_STYLE: StyleGateDecision = Object.freeze({ status: null, rubricVersion: null });
+
+/** A `queued` style row whose job was never enqueued: deleted, so it does not spend the cap. Logged, never thrown. */
+async function giveStylePlaceBack(callId: string): Promise<void> {
+  await agencyCallStyleRepository.release(callId).catch((err: unknown) =>
+    log.warn({ err, callId }, 'Failed to give back a talking style place whose analysis was not enqueued'));
 }
 
 /**

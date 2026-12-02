@@ -93,3 +93,50 @@ export function setDialerAnalysisSlots(inFlight: number, slots: number): void {
 export function setDialerAnalysisMemoryReserved(bytes: number): void {
   dialerAnalysisMemoryReservedBytes.set(bytes);
 }
+
+// ── Talking style coaching (docs/talking-style.md §10.7) ──
+// Each dialler or soft-phone call the talking style sample considers ends in one status: decided
+// at enqueue (`queued`, `capped`, `not_sampled`, `too_short`, by the analysis hooks) or written with
+// the reading (`scored`, `no_speakers`, `failed`, by the runner). The tokens are the whole analysis
+// request's when it carried the checklist (the cost proxy, §10.4); a cited line that is not in the
+// transcript is dropped and counted by reason (TS18).
+
+/**
+ * How a call ended for talking style; `gate_error` when the enqueue gate itself threw (the call was
+ * analysed without the checklist, and has no style row).
+ */
+export type StyleCallsStatus = 'queued' | 'capped' | 'not_sampled' | 'too_short' | 'scored' | 'no_speakers' | 'failed' | 'gate_error';
+/** Every {@link StyleCallsStatus}, for the dashboards' and alerts' guard. */
+export const STYLE_CALLS_STATUSES = ['queued', 'capped', 'not_sampled', 'too_short', 'scored', 'no_speakers', 'failed', 'gate_error'] as const satisfies readonly StyleCallsStatus[];
+/** Why a cited line was dropped (TS18). */
+export type StyleMomentDropReason = 'out_of_range' | 'wrong_speaker' | 'uncited' | 'inconsistent';
+
+export const agencyStyleCallsTotal = counter<'status'>(meter, 'agency_style_calls_total', {
+  description: 'Calls considered for talking style, by status: queued, capped, not_sampled or too_short at enqueue (gate_error when the gate itself failed and the call was analysed without the checklist); scored, no_speakers or failed when the reading was written',
+});
+
+export const agencyStyleTokensTotal = counter<'kind'>(meter, 'agency_style_tokens_total', {
+  description: 'Tokens of the analysis requests that carried the talking style checklist, by kind (prompt or completion)',
+});
+
+export const agencyStyleMomentsDroppedTotal = counter<'reason'>(meter, 'agency_style_moments_dropped_total', {
+  description: 'Talking style items the model cited that were dropped before storing, by reason: out_of_range (no such turn), wrong_speaker (not the speaker the checklist names), uncited (a yes or no with no turn) or inconsistent (counts that cannot be right)',
+});
+
+/** Moments stored with a reading: the denominator of the dropped share. */
+export const agencyStyleMomentsStoredTotal = counter(meter, 'agency_style_moments_stored_total', {
+  description: 'Talking style cited lines stored with a reading (the dropped share is dropped over dropped plus stored)',
+});
+
+/**
+ * Why a call was capped: `full` the tenant had taken its whole day's cap (the allowance is the cap,
+ * from 9:00 PM on the cap's clock); `spread` it had taken what the spread allowed so far today;
+ * `before_day` the day's allowance had not opened yet (before 8:00 AM, or its first place). Only
+ * `full` means the cap itself is too low: the three-day alert reads it alone.
+ */
+export type StyleCapReason = 'full' | 'spread' | 'before_day';
+export const STYLE_CAP_REASONS = ['full', 'spread', 'before_day'] as const satisfies readonly StyleCapReason[];
+
+export const agencyStyleCapReachedTotal = counter<'tenant_id' | 'reason'>(meter, 'agency_style_cap_reached_total', {
+  description: 'Calls stored capped by the tenant\'s spread daily talking style allowance, by tenant and reason: full (the whole day\'s cap taken), spread (what the spread allowed so far) or before_day (the day\'s allowance not open yet). A tenant with a cap of 0 is not counted',
+});

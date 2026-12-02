@@ -34,6 +34,7 @@ import { proxyAgencySoftphoneRoutes } from './routes/proxy-agency-softphone.rout
 import { proxyAgencyReportsRoutes } from './routes/proxy-agency-reports.routes.js';
 import { proxyAgencyCompareRoutes } from './routes/proxy-agency-compare.routes.js';
 import { proxyAgencyTeamPerformanceRoutes } from './routes/proxy-agency-team-performance.routes.js';
+import { proxyAgencyCoachingRoutes } from './routes/proxy-agency-coaching.routes.js';
 import { proxyAgencyCampaignTemplatesRoutes } from './routes/proxy-agency-campaign-templates.routes.js';
 import { proxyAgencyInboundRoutes } from './routes/proxy-agency-inbound.routes.js';
 import { proxyAgencyPushDeviceRoutes } from './routes/proxy-agency-push-devices.routes.js';
@@ -184,6 +185,11 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
   // ── Team performance (`proxy-agency-team-performance.routes.ts`, docs/team-performance.md; its own 400 for ids) ──
   await app.register(async (scope) => {
     await scope.register(proxyAgencyTeamPerformanceRoutes, { prefix: P.proxyAgency });
+  });
+
+  // ── Talking style coaching (`proxy-agency-coaching.routes.ts`, docs/talking-style.md; its own 404s for ids) ──
+  await app.register(async (scope) => {
+    await scope.register(proxyAgencyCoachingRoutes, { prefix: P.proxyAgency });
   });
 
   // ── Campaign templates (`proxy-agency-campaign-templates.routes.ts`, docs/campaign-templates.md; its own 404s for ids) ──

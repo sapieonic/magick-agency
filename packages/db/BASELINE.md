@@ -2254,6 +2254,55 @@ The CHECKs are validated in place. **Down** drops the columns and puts back 0088
 `events_apply_failures`. **Tests**: `test/integration/db/integration-events-failed-event-migration.test.ts`
 and the down → up inventory suite.
 
+### 0090 — `migrations/0090_call_style.sql`
+
+`agency_call_style` (docs/talking-style.md §10.2, TS22–TS27): one row per dialler or soft-phone call the
+talking style sample considered, keyed by the call leg (`call_id`, correlation only, no FK: deleted with
+its call by the retention purge and the erasure path). `call_kind` `campaign` (with `attempt_id` and
+`attempt_number`) or `manual` (neither), never inbound (D7). `status`: `queued` (taken, counted against
+the daily cap), then `scored`, `no_speakers` or `failed`; or `too_short`, `capped`, `not_sampled`, decided at
+enqueue. The measured figures (`measureTalk`), the checklist the model read (no conduct flag, D9),
+`mood_shift`, `moments` (at most 16 cited lines, never text) and the request's tokens; CHECKs on every
+enumeration and count (`objections_answered` ≤ raised, empathy only with a hardship). Indexes: a
+campaign's window over scored rows (`idx_agency_call_style_campaign_scored`) and over the rest
+(`…_campaign_unscored`), an agent's calls (`…_agent`), the daily cap's count of calls taken by
+`created_at` (`…_taken`), the retention purge's cutoff on `call_started_at` (`…_started`). **Down** drops the table. **Tests**:
+`test/integration/db/talking-style-migrations.test.ts` and the down → up inventory suite.
+
+### 0091 — `migrations/0091_coaching_plans.sql`
+
+`agency_coaching_plans` (TS28, D1, D11, D14): one to three distinct judged focus facets for one agent on
+one campaign (`ck_agency_coaching_plans_focus`), aims, the server's `baseline` and `shown` records (CP4),
+a note, the evidence calls, the review date and note; `status` `active` / `completed` / `cancelled` with
+`closed_at` set exactly when not active. One active plan per agent and campaign
+(`uq_agency_coaching_plans_active`). No `shared_at` or `acknowledged_at` (D1). Campaign and tenant FKs
+cascade. **Down** drops the table. **Tests**: as 0090's.
+
+### 0092 — `migrations/0092_style_moment_feedback.sql`
+
+`agency_style_moment_feedback` (TS24): a supervisor's "Not right?" on a call's cited moment, one per
+call, facet and supervisor (`uq_agency_style_moment_feedback`); `facet` a model facet, `verdict`
+`did_happen` / `did_not_happen` / `wrong_line`, the `rubric_version` it was read with. FK to
+`agency_call_style` ON DELETE CASCADE (it goes with the reading) and to tenants;
+`idx_agency_style_moment_feedback_tenant` serves the demotion count. `agency_style_facet_demotions`
+(primary key tenant, `rubric_version`, `facet`; `demoted_at`; FK to tenants ON DELETE CASCADE, none to
+the answers): a facet recorded as demoted to shown only when its answers first pass the threshold, so
+the demotion stays when the answers go with their readings, until the checklist version changes.
+**Down** drops both tables. **Tests**: as 0090's.
+
+### 0093 — `migrations/0093_call_style_erasure.sql`
+
+A data-subject erasure takes the call's talking style with it (docs/talking-style.md §10.8, TS26). The
+trigger `trg_agency_calls_style_erasure` (AFTER UPDATE OF `analysis_status` ON `agency_calls`, for a row
+that BECOMES `deleted`) runs `agency_call_style_erasure()` in the erasure's own transaction: it deletes
+the call's `agency_call_style` row (its 0092 answers cascade) and removes the call from every coaching
+plan's `evidence` in the tenant, keeping the rest of the plan. The erasure is an operator's statement
+today, so the rule lives in the database where no path can miss it. `SET LOCAL lock_timeout = '2s'`
+(CREATE TRIGGER takes SHARE ROW EXCLUSIVE on the hot `agency_calls`: it fails fast and the deploy is
+retried rather than stall call writes; `db-hygiene.md`). **Down** drops the trigger and the
+function. **Tests**: `test/integration/db/call-style-erasure-migration.test.ts`, the trigger inventory
+in `baseline.test.ts` and the down → up suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
