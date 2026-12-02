@@ -28,7 +28,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   root, loadDeclarations, scraperProblems, stripComments, RETIRED_SERIES,
-  parsePromQL, promqlFacts, outputLabels, labelsInScope, walkPromQL,
+  parsePromQL, promqlFacts, outputLabels, labelsInScope, walkPromQL, closedLabelProblems,
 } from './metric-declarations.mjs';
 
 const dashboardPath = join(root, 'grafana/dashboards/magick-agency-overview.json');
@@ -354,6 +354,12 @@ describe('agency Grafana dashboard', () => {
       }
     }
     assert.deepEqual(problems, [], `labels no selected metric declares:\n  ${problems.join('\n  ')}`);
+  });
+
+  test('every value a query matches a closed label on (a status, a reason) is a declared value', () => {
+    const problems = allExpressions(loadDashboard()).filter((x) => x.ast)
+      .flatMap((e) => closedLabelProblems(promqlFacts(e.ast).selectors).map((p) => `${p} (${e.where})`));
+    assert.deepEqual(problems, [], `values no declaration lists:\n  ${problems.join('\n  ')}`);
   });
 
   test('every legend placeholder survives the query\'s aggregation', () => {

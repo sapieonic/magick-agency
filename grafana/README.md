@@ -309,6 +309,9 @@ an OTel instrument created outside the facades.
 `validate-alerts.test.mjs` checks the rules:
 - every metric and label is declared and reaches OTLP, and no retired billing
   series is used or declared;
+- a value matched on a closed label (`agency_style_calls_total`'s `status`,
+  `agency_style_cap_reached_total`'s `reason`) is one its metric file declares
+  (the dashboard is held to the same);
 - `{{ $labels.x }}` placeholders survive the aggregation;
 - groupings keep `service_name` and drop `instance`;
 - pending periods are sound, and every firing `increase()` carries the
