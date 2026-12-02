@@ -796,6 +796,25 @@ Magick Agency controls this.") · "Calls read: all recorded calls of 30 seconds 
 "Analysed this week: 77%" · phase 4: **Read the last 30 days** (the backfill) and per-campaign
 example lines.
 
+### 8.13 As built: the console and super-admin (2026-12-02)
+
+Built as §8.1 to §8.8 and §8.12 say, except where this list says otherwise.
+
+| Where | As built |
+|---|---|
+| Rates | Percentages follow the house rule (`pct`): one decimal with a trailing `.0` trimmed, so "24%" where the mock-up says "24.0%"; facet shares and their gaps in whole points |
+| Flag off | The tab is not offered and a direct link shows the console's standard "Not available for your account" (`CapabilityUnavailable`) |
+| Region B | The Result menu and the Plans link sit in Compare's filter row (`CompareFilters`' `extra`); "An outcome set…" opens a builder of the campaign's codes, higher is better |
+| Region C | Chips mark "few calls" and "no longer active" as Compare's do; "calls not recorded" is a campaign's state (§8.5), not a chip's. Swap is a button under the chips |
+| Region D | "Rohit is also below the rest of the team." carries no rate: the answer's pooled rate is the whole team's, not the rest's. The dashed line is the team's pooled rate, said under the chart |
+| Region F | "See calls" opens the campaign's Call log filtered to the agent (there is no list of calls by facet) |
+| Region H | No "Share a best call" (sharing comes with the agent's view, D1) |
+| Region I | No Export (phase 4). With no clear verdict there is one plan button per agent |
+| §7.3 | `language_match` has example lines too, so every judged facet has a line in all three languages. The lines say "your loan EMI for this month" and the organisation's own name rather than the sample campaign's, and the Hindi lines avoid a first-person verb that fixes the agent's gender ("mera naam … hai", "hum check kar lete hain") |
+| S3 | The call page is one column: the panel sits under the summary, above the transcript. Right and Not right? are always shown (not on hover), and only on a line with a cited turn (feedback names one). A timed transcript turn has a "Play from 1:18" button and a click on it seeks the player, on the two pages with the panel only. With reduced motion the `?moment=` turn is highlighted, not pulsed |
+| S5 | No "read by Rohit" (D1). On a plan, a dialler evidence call's line is not a link: a plan's `evidence` carries no attempt id, which the dialler call page is keyed by (a soft-phone call's is) |
+| S0 | The row words come from the catalog's `scopes` and `policy` for any flag. The dependency hint reads `AGENCY_FLAG_REQUIRES` in `packages/contracts/src/flags.ts` (advisory: no write is refused for it) |
+
 ---
 
 ## 9. Sensitivity and fairness
