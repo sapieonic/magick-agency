@@ -39,6 +39,7 @@ vi.mock('../../../src/config/index.js', () => ({
     processes: { mediaWorkers: 2, mediaWorkerDbPoolMax: 7 },
     voicelinkRecording: { allowedHosts: [] },
     plivoRecording: { redirectHosts: [] },
+    talkingStyle: { minTalkSeconds: 30, maxMoments: 16 },
   },
 }));
 vi.mock('../../../src/analytics/posthog.js', () => ({

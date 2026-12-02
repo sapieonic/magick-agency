@@ -132,6 +132,7 @@ const ALL_MIGRATIONS = [
   '0090_call_style',
   '0091_coaching_plans',
   '0092_style_moment_feedback',
+  '0093_call_style_erasure',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

@@ -71,7 +71,15 @@ function mockQueries(opts: {
   messageError?: Error;
   /** The run-log step's batches (MV39): rows each one deletes. Then none. */
   runBatches?: number[];
+  /** The talking style readings step's batches (TS26): rows each one deletes. Then none. */
+  styleBatches?: number[];
+  /** Makes the readings step's batch statement throw. */
+  styleError?: Error;
+  /** The coaching plans step's batches (D14): rows each one deletes. Then none. */
+  planBatches?: number[];
 } = {}) {
+  const styleBatches = [...(opts.styleBatches ?? [])];
+  const planBatches = [...(opts.planBatches ?? [])];
   const runBatches = [...(opts.runBatches ?? [])];
   const messageBatches = [...(opts.messageBatches ?? [])];
   const deleteRowCounts = [...(opts.deleteRowCounts ?? [])];
@@ -101,6 +109,13 @@ function mockQueries(opts: {
     }
     if (sql.trimStart().startsWith('UPDATE agency_calls')) {
       return { rows: [], rowCount: opts.updateRowCount ?? 0 };
+    }
+    if (sql.trimStart().startsWith('WITH old_styles AS MATERIALIZED')) {
+      if (opts.styleError) throw opts.styleError;
+      return { rows: [], rowCount: styleBatches.shift() ?? 0 };
+    }
+    if (sql.trimStart().startsWith('WITH old_plans AS MATERIALIZED')) {
+      return { rows: [], rowCount: planBatches.shift() ?? 0 };
     }
     if (sql.trimStart().startsWith('WITH old_runs AS MATERIALIZED')) {
       return { rows: [], rowCount: runBatches.shift() ?? 0 };
@@ -155,7 +170,48 @@ describe('runRetentionPurge (agency slice)', () => {
     expect(orderOf('dialer_analysis_jobs')).toBeLessThan(orderOf('agency_calls'));
   });
 
-  it('touches only the two agency tables', async () => {
+  it('deletes talking style readings on the row window BEFORE the calls, and plans past it, never gated by a flag (TS26, D14)', async () => {
+    mocks.config.retention.agencyRetentionDays = 400;
+    mockQueries({ styleBatches: [5000, 12], planBatches: [3] });
+    const report = await runRetentionPurge();
+
+    expect(report.error).toBeUndefined();
+    expect(report.call_styles_deleted).toBe(5012);
+    expect(report.coaching_plans_deleted).toBe(3);
+    const sqls = executedSql();
+    const styles = sqls.findIndex((s) => s.startsWith('WITH old_styles AS MATERIALIZED'));
+    const calls = sqls.findIndex((s) => s.startsWith('DELETE FROM agency_calls '));
+    expect(styles).toBeGreaterThanOrEqual(0);
+    expect(styles).toBeLessThan(calls);
+    const cutoffs = mocks.query.mock.calls
+      .filter((c) => /^WITH old_(styles|plans) AS MATERIALIZED/.test((c[0] as string).trimStart()))
+      .map((c) => ((c[1] as unknown[])[0] as Date).getTime());
+    expect(cutoffs).toHaveLength(3);
+    for (const cutoff of cutoffs) expect(cutoff).toBe(Date.now() - 400 * DAY);
+    // Only the readings and the plans: never a flag read, never another table.
+    expect(sqls.filter((s) => s.includes('agency_call_style') || s.includes('agency_coaching_plans'))
+      .every((s) => /^WITH old_(styles|plans) AS MATERIALIZED/.test(s))).toBe(true);
+  });
+
+  it('with no row window, no talking style reading or plan is deleted', async () => {
+    mocks.config.retention.agencyRetentionDays = undefined;
+    mockQueries({ styleBatches: [9], planBatches: [9] });
+    const report = await runRetentionPurge();
+    expect(report.call_styles_deleted).toBe(0);
+    expect(report.coaching_plans_deleted).toBe(0);
+    expect(executedSql().some((s) => s.includes('agency_call_style') || s.includes('agency_coaching_plans'))).toBe(false);
+  });
+
+  it('a failed readings step is its own: reported, and the call rows and plans still go', async () => {
+    mockQueries({ styleError: new Error('statement timeout'), planBatches: [2] });
+    const report = await runRetentionPurge();
+    expect(report.error).toBeUndefined();
+    expect(report.call_styles_error).toBe('statement timeout');
+    expect(report.tables['agency_calls']).toBeGreaterThan(0);
+    expect(report.coaching_plans_deleted).toBe(2);
+  });
+
+  it('touches only the agency tables, the talking style readings and the plans', async () => {
     mockQueries();
     await runRetentionPurge();
 

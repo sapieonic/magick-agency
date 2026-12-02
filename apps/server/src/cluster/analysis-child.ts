@@ -37,6 +37,8 @@ export interface AnalysisChildDeps {
   recordingHosts: readonly string[];
   /** Hosts a Plivo recording's redirect may go to (`plivoRecording.redirectHosts`, RC4). */
   plivoRedirectHosts?: readonly string[];
+  /** The most talking style moments stored per call (`talkingStyle.maxMoments`). */
+  styleMaxMoments?: number;
   /** Tests only: the breaker, so its clock can be driven. */
   breaker?: VendorRateLimitBreaker;
 }
@@ -64,6 +66,7 @@ export function startAnalysisChild(deps: AnalysisChildDeps): AnalysisChild {
     config: deps.config,
     recordingHosts: deps.recordingHosts,
     ...(deps.plivoRedirectHosts ? { plivoRedirectHosts: deps.plivoRedirectHosts } : {}),
+    ...(deps.styleMaxMoments !== undefined ? { styleMaxMoments: deps.styleMaxMoments } : {}),
     breaker,
   });
 

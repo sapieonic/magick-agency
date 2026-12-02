@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import { STYLE_MIN_TALK_SECONDS, STYLE_MOMENTS_MAX } from '@magick-agency/contracts/api/agency/coaching';
 import { blankAsUnset, envBoolean, type Env } from '../env.js';
 
 /**
  * Analysis config (decision B4: one config block per area, so blocks never collide):
  * `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`,
- * `recordingUrlSigningSecret` and `retention`.
+ * `recordingUrlSigningSecret`, `retention` and `talkingStyle`.
  *  - `voicelinkRecording.allowedHosts`: the allow-list the recording fetcher and playback
  *    proxy enforce; defaults to VoiceLink's recording host when `VOICELINK_RECORDING_HOSTS`
  *    is unset (Manas, 2026-10-09);
@@ -304,6 +305,19 @@ const retentionSchema = z.object({
   }
 });
 
+/**
+ * Talking style coaching's reading (docs/talking-style.md §10.7, TS13, TS18): a dialler or
+ * soft-phone conversation is read for talking style only with at least `minTalkSeconds` of talk
+ * (`TALKING_STYLE_MIN_TALK_SECONDS`, default `STYLE_MIN_TALK_SECONDS`, 30), and at most
+ * `maxMoments` cited lines are stored per call (`TALKING_STYLE_MAX_MOMENTS`, default and ceiling
+ * `STYLE_MOMENTS_MAX`, 16: the column's CHECK). Who is read at all is the tenant's flags'
+ * (`agency_talking_style_*`), never config: there is no switch here for every tenant at once (TS4).
+ */
+const talkingStyleSchema = z.object({
+  minTalkSeconds: z.coerce.number().int().min(1).max(3600).default(STYLE_MIN_TALK_SECONDS),
+  maxMoments: z.coerce.number().int().min(0).max(STYLE_MOMENTS_MAX).default(STYLE_MOMENTS_MAX),
+});
+
 export const analysisConfigSchema = z.object({
   postCallAnalysis: postCallAnalysisSchema.default({}),
   dialerAnalysis: dialerAnalysisSchema.optional(),
@@ -312,6 +326,7 @@ export const analysisConfigSchema = z.object({
   /** HMAC key for signed recording playback URLs (>= 16 chars); else an ephemeral key. */
   recordingUrlSigningSecret: z.string().optional(),
   retention: retentionSchema.default({}),
+  talkingStyle: talkingStyleSchema.default({}),
 });
 
 /**
@@ -391,6 +406,10 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       agencyTranscriptRetentionDays: env['AGENCY_TRANSCRIPT_RETENTION_DAYS'] ?? env['DIALER_TRANSCRIPT_RETENTION_DAYS'],
       agencyActionRunRetentionDays: env['AGENCY_ACTION_RUN_RETENTION_DAYS'],
       purgeIntervalMs: env['RETENTION_PURGE_INTERVAL_MS'],
+    },
+    talkingStyle: {
+      minTalkSeconds: env['TALKING_STYLE_MIN_TALK_SECONDS'],
+      maxMoments: env['TALKING_STYLE_MAX_MOMENTS'],
     },
   };
 }

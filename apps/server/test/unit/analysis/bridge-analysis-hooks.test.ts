@@ -65,12 +65,29 @@ const { mockCreateTranscriber, mockGetWorker, mockWorker } = vi.hoisted(() => ({
 vi.mock('../../../src/transcription/index.js', () => ({ createTranscriber: mockCreateTranscriber }));
 vi.mock('../../../src/core/dialer-analysis-worker-handle.js', () => ({ getDialerAnalysisWorker: mockGetWorker }));
 
-const { mockFlagService } = vi.hoisted(() => ({
-  mockFlagService: { isEnabled: vi.fn().mockResolvedValue(true) },
+const { mockFlagService, styleFlags } = vi.hoisted(() => ({
+  mockFlagService: { isEnabled: vi.fn().mockResolvedValue(true), strictSnapshot: vi.fn() },
+  // The talking style flags for the tenant (one strict snapshot); `null` = the store cannot be read.
+  styleFlags: { value: { enabled: false, sample: 100, cap: 200 } as { enabled: boolean; sample: number; cap: number } | null },
 }));
 vi.mock('../../../src/feature-flags/index.js', () => ({
   getFeatureFlagService: () => mockFlagService,
+  FLAGS: {
+    agency_talking_style_enabled: { key: 'agency_talking_style_enabled' },
+    agency_talking_style_sample_percent: { key: 'agency_talking_style_sample_percent' },
+    agency_talking_style_daily_cap: { key: 'agency_talking_style_daily_cap' },
+  },
 }));
+
+const { mockStyleRepo } = vi.hoisted(() => ({
+  mockStyleRepo: {
+    findSubject: vi.fn(),
+    decide: vi.fn(),
+    takeOrCap: vi.fn(),
+    release: vi.fn().mockResolvedValue(true),
+  },
+}));
+vi.mock('../../../src/db/repositories/agency.repository.js', () => ({ agencyCallStyleRepository: mockStyleRepo }));
 
 import { createBridgeAnalysisHooks } from '../../../src/analysis/bridge-analysis-hooks.js';
 import { setBridgeAnalysisHooks, getBridgeAnalysisHooks, resetBridgeAnalysisHooks, type BridgeCallFinalizedFacts } from '../../../src/seams/bridge-analysis-hooks.js';
@@ -104,6 +121,22 @@ beforeEach(() => {
   mockConfig.dialerAnalysis = { enabled: true, minTalkTimeSeconds: 10, settleSeconds: 15 };
   mockCreateTranscriber.mockReturnValue({ provider: 'gemini' });
   mockFlagService.isEnabled.mockResolvedValue(true);
+  styleFlags.value = { enabled: false, sample: 100, cap: 200 };
+  mockFlagService.strictSnapshot.mockImplementation(async () => {
+    const v = styleFlags.value;
+    if (v === null) throw new Error('flag store unreadable');
+    return {
+      isEnabled: (f: { key: string }) => f.key === 'agency_talking_style_enabled' && v.enabled,
+      getValue: (f: { key: string }) => (f.key === 'agency_talking_style_sample_percent' ? v.sample : v.cap),
+    };
+  });
+  mockStyleRepo.findSubject.mockResolvedValue({
+    call_id: 'call-1', tenant_id: 't1', account_id: 'a1', campaign_id: 'camp-1', agent_user_id: 'u1', call_kind: 'campaign',
+    attempt_id: 'att-1', attempt_number: 1, call_started_at: new Date(), timezone: 'Asia/Kolkata',
+  });
+  mockStyleRepo.takeOrCap.mockResolvedValue('queued');
+  mockStyleRepo.decide.mockImplementation(async (_s: unknown, _t: unknown, status: string) => status);
+  mockStyleRepo.release.mockResolvedValue(true);
   mockProfileRepo.findById.mockResolvedValue(null);
   mockProfileRepo.findDefault.mockResolvedValue(null);
   mockJobRepo.enqueueFromCall.mockResolvedValue({ id: 'job-1', status: 'queued' });
@@ -356,5 +389,67 @@ describe('seam registration', () => {
     await getBridgeAnalysisHooks().onCallFinalized(facts());
     expect(mockJobRepo.enqueueFromCall).toHaveBeenCalledOnce();
     resetBridgeAnalysisHooks();
+  });
+});
+
+describe('bridge analysis hooks — the talking style gate (docs/talking-style.md TS22, TS25)', () => {
+  const PROFILE = { id: 'prof-default', context: 'collections', custom_dimensions: [{ key: 'ptp', description: 'd', type: 'boolean' }], language_hint: 'en-IN' };
+  const BEFORE_STYLE = {
+    call_id: 'call-1',
+    profile_id: 'prof-default',
+    profile_snapshot: { context: 'collections', custom_dimensions: [{ key: 'ptp', description: 'd', type: 'boolean' }], language_hint: 'en-IN' },
+    analysis_language: 'en-IN',
+  };
+
+  beforeEach(() => {
+    mockConfig.dialerAnalysis = { enabled: true, minTalkTimeSeconds: 10, settleSeconds: 15 };
+    (mockConfig as Record<string, unknown>)['talkingStyle'] = { minTalkSeconds: 30, maxMoments: 16 };
+    mockProfileRepo.findDefault.mockResolvedValue(PROFILE);
+  });
+
+  it('flag off: the enqueue is exactly what it was before talking style, and no style row is read or written', async () => {
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockJobRepo.enqueueFromCall).toHaveBeenCalledTimes(1);
+    expect(mockJobRepo.enqueueFromCall.mock.calls[0]![0]).toStrictEqual(BEFORE_STYLE);
+    expect(JSON.stringify(mockJobRepo.enqueueFromCall.mock.calls[0]![0])).toBe(JSON.stringify(BEFORE_STYLE));
+    expect(mockStyleRepo.findSubject).not.toHaveBeenCalled();
+    expect(mockStyleRepo.takeOrCap).not.toHaveBeenCalled();
+    expect(mockStyleRepo.decide).not.toHaveBeenCalled();
+  });
+
+  it('a flag store that cannot be read is off: the same enqueue', async () => {
+    styleFlags.value = null;
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockJobRepo.enqueueFromCall.mock.calls[0]![0]).toStrictEqual(BEFORE_STYLE);
+    expect(mockStyleRepo.takeOrCap).not.toHaveBeenCalled();
+  });
+
+  it('flag on and taken: the snapshot carries style_rubric_version, nothing else changes', async () => {
+    styleFlags.value = { enabled: true, sample: 100, cap: 200 };
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockJobRepo.enqueueFromCall.mock.calls[0]![0]).toStrictEqual({
+      ...BEFORE_STYLE,
+      profile_snapshot: { ...BEFORE_STYLE.profile_snapshot, style_rubric_version: 1 },
+    });
+  });
+
+  it('flag on but capped, not sampled or too short: no checklist, the old snapshot', async () => {
+    styleFlags.value = { enabled: true, sample: 100, cap: 200 };
+    mockStyleRepo.takeOrCap.mockResolvedValue('capped');
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockJobRepo.enqueueFromCall.mock.calls[0]![0]).toStrictEqual(BEFORE_STYLE);
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 20 }));
+    expect(mockStyleRepo.decide).toHaveBeenCalledWith(expect.anything(), 20, 'too_short');
+    expect(mockJobRepo.enqueueFromCall.mock.calls[1]![0]).toStrictEqual(BEFORE_STYLE);
+  });
+
+  it('a taken place whose job could not be enqueued is given back', async () => {
+    styleFlags.value = { enabled: true, sample: 100, cap: 200 };
+    mockJobRepo.enqueueFromCall.mockRejectedValueOnce(new Error('db down'));
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockStyleRepo.release).toHaveBeenCalledWith('call-1');
+    mockJobRepo.enqueueFromCall.mockResolvedValueOnce(null);
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
+    expect(mockStyleRepo.release).toHaveBeenCalledTimes(2);
   });
 });

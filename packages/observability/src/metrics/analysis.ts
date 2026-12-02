@@ -93,3 +93,36 @@ export function setDialerAnalysisSlots(inFlight: number, slots: number): void {
 export function setDialerAnalysisMemoryReserved(bytes: number): void {
   dialerAnalysisMemoryReservedBytes.set(bytes);
 }
+
+// ── Talking style coaching (docs/talking-style.md §10.7) ──
+// Each dialler or soft-phone call the talking style sample considers ends in one status: decided
+// at enqueue (`queued`, `capped`, `not_sampled`, `too_short`, by the analysis hooks) or written with
+// the reading (`scored`, `no_speakers`, `failed`, by the runner). The tokens are the whole analysis
+// request's when it carried the checklist (the cost proxy, §10.4); a cited line that is not in the
+// transcript is dropped and counted by reason (TS18).
+
+/** How a call ended for talking style. */
+export type StyleCallsStatus = 'queued' | 'capped' | 'not_sampled' | 'too_short' | 'scored' | 'no_speakers' | 'failed';
+/** Why a cited line was dropped (TS18). */
+export type StyleMomentDropReason = 'out_of_range' | 'wrong_speaker' | 'uncited' | 'inconsistent';
+
+export const agencyStyleCallsTotal = counter<'status'>(meter, 'agency_style_calls_total', {
+  description: 'Calls considered for talking style, by status: queued, capped, not_sampled or too_short at enqueue; scored, no_speakers or failed when the reading was written',
+});
+
+export const agencyStyleTokensTotal = counter<'kind'>(meter, 'agency_style_tokens_total', {
+  description: 'Tokens of the analysis requests that carried the talking style checklist, by kind (prompt or completion)',
+});
+
+export const agencyStyleMomentsDroppedTotal = counter<'reason'>(meter, 'agency_style_moments_dropped_total', {
+  description: 'Talking style items the model cited that were dropped before storing, by reason: out_of_range (no such turn), wrong_speaker (not the speaker the checklist names), uncited (a yes or no with no turn) or inconsistent (counts that cannot be right)',
+});
+
+/** Moments stored with a reading: the denominator of the dropped share. */
+export const agencyStyleMomentsStoredTotal = counter(meter, 'agency_style_moments_stored_total', {
+  description: 'Talking style cited lines stored with a reading (the dropped share is dropped over dropped plus stored)',
+});
+
+export const agencyStyleCapReachedTotal = counter<'tenant_id'>(meter, 'agency_style_cap_reached_total', {
+  description: 'Calls stored capped because the tenant had taken its spread daily talking style allowance, by tenant',
+});

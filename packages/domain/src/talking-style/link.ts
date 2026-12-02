@@ -119,6 +119,16 @@ export function styleLink(input: StyleLinkInput): AgencyStyleLink {
  */
 export function styleTalkShareBand(convertingShares: readonly number[]): { low: number; high: number } | null {
   const { p25, p75 } = cohortPercentiles(convertingShares);
+  return styleTalkShareBandOf(p25, p75);
+}
+
+/**
+ * {@link styleTalkShareBand} from the two percentiles already taken (the server's read takes them in
+ * SQL with `percentile_cont`, the same method as `cohortPercentiles`, so the converting calls' shares
+ * never travel): widened about the middle to at least `STYLE_TALK_SHARE_BAND_MIN_WIDTH`, inside
+ * [0, 1]. Null when either is null (no converting call).
+ */
+export function styleTalkShareBandOf(p25: number | null, p75: number | null): { low: number; high: number } | null {
   if (p25 === null || p75 === null) return null;
   if (p75 - p25 + GAP_EPSILON >= STYLE_TALK_SHARE_BAND_MIN_WIDTH) return { low: p25, high: p75 };
   const half = STYLE_TALK_SHARE_BAND_MIN_WIDTH / 2;

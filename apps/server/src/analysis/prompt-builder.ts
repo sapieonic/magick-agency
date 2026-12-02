@@ -2,6 +2,7 @@ import type { ConversationEntry } from '@magick-agency/db/models/conversation-en
 import type { AnalyticsConfig, AnalyticsDimension } from '@magick-agency/db/models/prompt.model';
 import { isSpokenEntry } from '../core/transcript-quality.js';
 import type { AiJsonSchema } from '../ai/index.js';
+import { styleRubric, type StyleRubric } from './style-rubric.js';
 
 const COMMON_ANALYSIS_INSTRUCTIONS = `You are a post-call analysis system. Analyze the following conversation transcript and produce a structured JSON analysis.
 
@@ -75,21 +76,34 @@ Evaluate these additional dimensions specific to this use case. Return each as a
 ${lines.join('\n')}`;
 }
 
+/**
+ * Where the transcript the model is shown starts in `conversationLog`: 0, or, when the call has
+ * more than `maxTurns` spoken entries, the `maxTurns`-th spoken entry from the end (the earlier
+ * turns are omitted). The model's `turn_index` counts from here, so a reader of its answer adds
+ * this to address `conversationLog` (`analysis/style-reading.ts`).
+ *
+ * The limit counts SPOKEN entries. A `[Silence]` marker is dropped from the transcript and is not
+ * a turn, so letting markers take slots showed the model fewer than `maxTurns` real turns and
+ * overstated what was omitted. A marker inside the window still holds its raw position in the
+ * numbering, as before.
+ */
+export function transcriptWindowStart(conversationLog: readonly ConversationEntry[], maxTurns: number): number {
+  const spokenTotal = conversationLog.filter(isSpokenEntry).length;
+  if (spokenTotal <= maxTurns) return 0;
+  let start = conversationLog.length;
+  for (let kept = 0; kept < maxTurns; start--) {
+    if (isSpokenEntry(conversationLog[start - 1]!)) kept++;
+  }
+  return start;
+}
+
 function formatTranscript(conversationLog: ConversationEntry[], maxTurns: number): string {
   let turns = conversationLog;
   let truncationNote = '';
 
-  // The limit counts SPOKEN entries. A `[Silence]` marker is dropped below and
-  // is not a turn, so letting markers take slots showed the model fewer than
-  // `maxTurns` real turns and overstated what was omitted. The window starts at
-  // the `maxTurns`-th spoken entry from the end; a marker inside it still holds
-  // its raw position in the numbering, as before.
-  const spokenTotal = conversationLog.filter(isSpokenEntry).length;
-  if (spokenTotal > maxTurns) {
-    let start = conversationLog.length;
-    for (let kept = 0; kept < maxTurns; start--) {
-      if (isSpokenEntry(conversationLog[start - 1]!)) kept++;
-    }
+  const start = transcriptWindowStart(conversationLog, maxTurns);
+  if (start > 0) {
+    const spokenTotal = conversationLog.filter(isSpokenEntry).length;
     turns = conversationLog.slice(start);
     truncationNote = `[... ${spokenTotal - maxTurns} earlier turns omitted ...]\n\n`;
   }
@@ -134,12 +148,28 @@ The call's audio recording is attached, together with its transcript. Use both:
 
 `;
 
+/**
+ * The talking style checklist of `version` (`analysis/style-rubric.ts`), or null: no version asked
+ * (the flag was off for the call's tenant at enqueue, TS22), or one this build has no text for.
+ */
+function rubricFor(version: number | null | undefined): StyleRubric | null {
+  return version === undefined || version === null ? null : styleRubric(version);
+}
+
 export function buildAnalysisPrompt(
   conversationLog: ConversationEntry[],
   analyticsConfig: AnalyticsConfig,
   maxConversationTurns: number,
   context?: string | null,
-  opts?: { audio?: boolean },
+  opts?: {
+    audio?: boolean;
+    /**
+     * The job's `style_rubric_version` (TS22): its checklist is appended to the system prompt.
+     * Absent or null, the prompt is exactly what it was before talking style existed (a unit
+     * test holds it byte for byte).
+     */
+    styleRubricVersion?: number | null;
+  },
 ): AnalysisPrompt {
   const customSection = buildCustomDimensionsPrompt(uniqueDimensions(analyticsConfig.custom_dimensions));
   // Business context (dialer analysis profiles) is prepended so the model reads it
@@ -148,7 +178,9 @@ export function buildAnalysisPrompt(
     ? `## Business Context\n\n${context.trim()}\n\n`
     : '';
   const audioSection = opts?.audio ? AUDIO_INSTRUCTIONS : '';
-  const systemPrompt = contextSection + audioSection + COMMON_ANALYSIS_INSTRUCTIONS + customSection;
+  const rubric = rubricFor(opts?.styleRubricVersion);
+  const styleSection = rubric ? `\n\n${rubric.prompt}` : '';
+  const systemPrompt = contextSection + audioSection + COMMON_ANALYSIS_INSTRUCTIONS + customSection + styleSection;
 
   const transcript = formatTranscript(conversationLog, maxConversationTurns);
   // Counts what the model is shown: a `[Silence]` marker is dropped from the
@@ -162,7 +194,13 @@ export function buildAnalysisPrompt(
   return { systemPrompt, userPrompt };
 }
 
-export function buildJsonSchema(analyticsConfig: AnalyticsConfig): AiJsonSchema {
+/**
+ * The strict schema of the answer: `common` and `custom`, and, with a checklist version
+ * (`opts.styleRubricVersion`, TS22), a third top-level object `style`. Without one it is exactly the
+ * schema it was before talking style existed.
+ */
+export function buildJsonSchema(analyticsConfig: AnalyticsConfig, opts?: { styleRubricVersion?: number | null }): AiJsonSchema {
+  const rubric = rubricFor(opts?.styleRubricVersion);
   const customProperties: Record<string, unknown> = {};
   const customRequired: string[] = [];
 
@@ -246,8 +284,9 @@ export function buildJsonSchema(analyticsConfig: AnalyticsConfig): AiJsonSchema 
           required: customRequired,
           additionalProperties: false,
         },
+        ...(rubric ? { style: rubric.schema } : {}),
       },
-      required: ['common', 'custom'],
+      required: rubric ? ['common', 'custom', 'style'] : ['common', 'custom'],
       additionalProperties: false,
     },
   };
