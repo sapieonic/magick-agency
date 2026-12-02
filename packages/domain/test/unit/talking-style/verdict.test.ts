@@ -89,6 +89,18 @@ describe('styleVerdict (§5.2)', () => {
     expect(v.adjusted_gap).toBeCloseTo(0.02, 3);
   });
 
+  it('GUARD the mix interval: a big adjusted gap whose interval reaches zero is still mix_differs', () => {
+    // Each took 12 calls of the other's usual kind: weighted to their combined mix, those thin bands
+    // count for half, and the adjusted interval (19.2 points, lower end −0.5) reaches zero.
+    const a: StyleVerdictAgent = { agent_user_id: 'a', numerator: 165, denominator: 312, bands: { first_dial: count(160, 300), second_third: count(5, 12) } };
+    const b: StyleVerdictAgent = { agent_user_id: 'b', numerator: 74, denominator: 312, bands: { first_dial: count(4, 12), second_third: count(70, 300) } };
+    const v = verdict(a, b);
+    expect(v.interval![0]).toBeGreaterThan(0);
+    expect(v.adjusted_gap!).toBeGreaterThan(MIN_GAP);
+    expect(v.adjusted_interval![0]).toBeLessThan(0);
+    expect(v).toMatchObject({ code: 'not_clear', reason: 'mix_differs', weaker_agent_id: null });
+  });
+
   it('the mix check can flip a raw gap\'s sign: still mix_differs', () => {
     const a: StyleVerdictAgent = { agent_user_id: 'a', numerator: 290, denominator: 1000, bands: { first_dial: count(270, 900), second_third: count(20, 100) } };
     const b: StyleVerdictAgent = { agent_user_id: 'b', numerator: 190, denominator: 1000, bands: { first_dial: count(35, 100), second_third: count(155, 900) } };
