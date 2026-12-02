@@ -73,6 +73,12 @@ const ACCOUNT_WIDE: ReadonlySet<string> = new Set([
   // Mode B: the ring of an away agent's phone, filed under the inbound call, never a campaign.
   'agency_inbound_call.ring_declined',
   'agency_inbound_call.ring_accepted',
+  // Talking style coaching (docs/talking-style.md §10.6): about an agent; no row carries a campaign.
+  'agency_call.style_feedback_given',
+  'agency_coaching_plan.created',
+  'agency_coaching_plan.reviewed',
+  'agency_coaching_plan.completed',
+  'agency_coaching_plan.cancelled',
 ]);
 
 const CAMPAIGN_SCOPED = {
