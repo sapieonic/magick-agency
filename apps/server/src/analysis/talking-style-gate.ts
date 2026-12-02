@@ -14,15 +14,16 @@
  *     `agency_talking_style_sample_percent`; else `not_sampled`. Stable and even: the same call is
  *     always in or out, and the buckets are a hash, never "the first N of the day".
  *  5. **The spread daily cap** (TS25, D8): `styleCapAllowance` of `agency_talking_style_daily_cap`
- *     at this instant in the campaign's zone, against the calls the tenant has taken since local
- *     midnight there, counted race-safely by the repository (`takeOrCap`). Under: `queued`, and the
- *     job carries `style_rubric_version`. Over (or a zone the cap cannot read): `capped`.
+ *     at this instant on the tenant's ONE cap clock (`STYLE_CAP_TIMEZONE`, whatever the campaign's
+ *     zone), against the calls the tenant has taken since local midnight on it, counted race-safely
+ *     by the repository (`takeOrCap`). Under: `queued`, and the job carries `style_rubric_version`.
+ *     Over: `capped`.
  *
  * Every decision is written as a row (`agency_call_style`), so coverage tells "not read" from "not
  * yet", and counted (`agency_style_calls_total{status}`).
  */
 import { createHash } from 'node:crypto';
-import { STYLE_RUBRIC_VERSION, type StyleCallStatus } from '@magick-agency/contracts/api/agency/coaching';
+import { STYLE_CAP_TIMEZONE, STYLE_RUBRIC_VERSION, type StyleCallStatus } from '@magick-agency/contracts/api/agency/coaching';
 import { styleCapAllowance } from '@magick-agency/domain/talking-style/cap';
 import { agencyStyleCallsTotal, agencyStyleCapReachedTotal } from '@magick-agency/observability/metrics/analysis';
 import type { CallStyleSubject, StyleCapTerms, StyleUncappedDecision } from '../db/repositories/agency.repository.js';
@@ -103,8 +104,9 @@ export async function decideTalkingStyle(facts: StyleGateFacts, deps: StyleGateD
   } else if (styleSampleBucket(subject.call_id) >= flags.samplePercent) {
     status = await deps.decide(subject, talk, 'not_sampled');
   } else {
-    // A zone the cap cannot read gets no allowance (no cost without a clear yes).
-    const terms = styleCapTerms(flags.dailyCap, deps.now(), subject.timezone) ?? { dayStart: deps.now(), allowance: 0 };
+    // One clock per tenant (TS25): a tenant with campaigns in several zones has one day and one
+    // allowance. A zone the cap cannot read would get no allowance (no cost without a clear yes).
+    const terms = styleCapTerms(flags.dailyCap, deps.now(), STYLE_CAP_TIMEZONE) ?? { dayStart: deps.now(), allowance: 0 };
     status = await deps.takeOrCap(subject, talk, terms);
     if (status === 'capped') agencyStyleCapReachedTotal.inc({ tenant_id: facts.tenantId });
   }

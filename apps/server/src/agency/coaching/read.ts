@@ -150,6 +150,19 @@ export function demotedFacets(counts: readonly StyleFeedbackCount[]): TalkingSty
     .sort();
 }
 
+/** The options' cohort read. */
+export interface CoachingCohortRead {
+  agents: AgencyCoachingCohortAgent[];
+  /** When the campaign's first scored call was made; null before any. */
+  styleStartedAt: Date | null;
+}
+
+/** Settings › Talking style's read. */
+export interface CoachingSettingsRead {
+  usedToday: { tenant: number; account: number };
+  campaigns: Array<{ campaign_id: string; name: string; records_calls: boolean; conversations: number; scored: number }>;
+}
+
 /** A plan's weekly figures, read for its progress. */
 export interface CoachingPlanRead {
   weeks: StyleWeekCounts[];
@@ -161,7 +174,7 @@ export class CoachingReads {
   private readonly reads: BudgetedReads;
   private readonly snapshots: SharedReads<CoachingSnapshot>;
   private readonly evidence: SharedReads<AgencyStylePointer[]>;
-  private readonly cohortCache: TtlCache<AgencyCoachingCohortAgent[]>;
+  private readonly cohortCache: TtlCache<CoachingCohortRead>;
   private readonly deps: CoachingReadDeps;
 
   constructor(opts: {
@@ -191,7 +204,7 @@ export class CoachingReads {
     });
     this.snapshots = new SharedReads(this.reads, new TtlCache<CoachingSnapshot>({ ttlMs, maxEntries, name: 'agency-coaching' }));
     this.evidence = new SharedReads(this.reads, new TtlCache<AgencyStylePointer[]>({ ttlMs, maxEntries, name: 'agency-coaching-evidence' }));
-    this.cohortCache = new TtlCache<AgencyCoachingCohortAgent[]>({ ttlMs, maxEntries, name: 'agency-coaching-cohort' });
+    this.cohortCache = new TtlCache<CoachingCohortRead>({ ttlMs, maxEntries, name: 'agency-coaching-cohort' });
   }
 
   /** The production reads: Compare's limiter, shared. */
@@ -227,8 +240,11 @@ export class CoachingReads {
     return { kind: 'ok', response: coachingAnswer(planned, pointers) };
   }
 
-  /** The options' cohort: Compare's cohort with each agent's conversations and scored calls; its own 30 s cache. */
-  async cohort(q: CoachingWindowScope, signal?: AbortSignal): Promise<AgencyCoachingCohortAgent[]> {
+  /**
+   * The options' cohort: Compare's cohort with each agent's conversations and scored calls, and when
+   * the campaign's first call was scored; its own 30 s cache.
+   */
+  async cohort(q: CoachingWindowScope, signal?: AbortSignal): Promise<CoachingCohortRead> {
     if (signal?.aborted) throw new CoachingAborted();
     const key = JSON.stringify([q.tenantId, q.accountId, q.campaignId, q.from, q.to, q.timezone]);
     const cached = this.cohortCache.get(key);
@@ -240,7 +256,8 @@ export class CoachingReads {
         const ids = attempts.map((r) => r.agent_user_id);
         const mix = await agencyCoachingReadRepository.mix(db, { ...scopeOf(q), agentIds: ids, result: { kind: 'promises' }, timezone: q.databaseTimezone });
         const coverage = await agencyCoachingReadRepository.coverage(db, { ...scopeOf(q), rubricVersion: STYLE_RUBRIC_VERSION, timezone: q.databaseTimezone });
-        return { attempts, mix, coverage: coverage.agents };
+        const startedAt = await agencyCallStyleRepository.firstScoredAt(db, { tenantId: q.tenantId, accountId: q.accountId, campaignId: q.campaignId });
+        return { attempts, mix, coverage: coverage.agents, startedAt };
       }, signal, this.timing('options'));
       if (signal?.aborted) throw new CoachingAborted();
       const memberships = await this.deps.memberships(read.attempts.map((r) => r.agent_user_id), q.tenantId);
@@ -263,8 +280,9 @@ export class CoachingReads {
       agents.sort((x, y) => y.conversations - x.conversations
         || (x.name ?? '￿').localeCompare(y.name ?? '￿')
         || x.agent_user_id.localeCompare(y.agent_user_id));
-      this.cohortCache.set(key, agents);
-      return agents;
+      const out: CoachingCohortRead = { agents, styleStartedAt: read.startedAt };
+      this.cohortCache.set(key, out);
+      return out;
     } finally {
       release();
     }
@@ -292,16 +310,19 @@ export class CoachingReads {
     }
   }
 
-  /** Settings › Talking style's per-campaign counts, in one snapshot under a slot. */
-  async settings(q: { tenantId: string; accountId: string; from: Date; to: Date }, signal?: AbortSignal):
-    Promise<Array<{ campaign_id: string; name: string; records_calls: boolean; conversations: number; scored: number }>> {
+  /**
+   * Settings › Talking style's figures, in one snapshot under a slot and its statement budget: the
+   * calls taken today on the cap's clock (the tenant's, and this account's of them; since `capDayStart`)
+   * and the account's campaigns' counts.
+   */
+  async settings(q: { tenantId: string; accountId: string; from: Date; to: Date; capDayStart: Date }, signal?: AbortSignal): Promise<CoachingSettingsRead> {
     const release = this.reads.acquire(q.tenantId);
     try {
-      return await this.reads.snapshot(
-        (db) => agencyCoachingReadRepository.settingsCampaigns(db, { ...q, rubricVersion: STYLE_RUBRIC_VERSION }),
-        signal,
-        this.timing('settings'),
-      );
+      return await this.reads.snapshot(async (db) => {
+        const usedToday = await agencyCallStyleRepository.takenSince(db, q.tenantId, q.accountId, q.capDayStart);
+        const campaigns = await agencyCoachingReadRepository.settingsCampaigns(db, { tenantId: q.tenantId, accountId: q.accountId, from: q.from, to: q.to, rubricVersion: STYLE_RUBRIC_VERSION });
+        return { usedToday, campaigns };
+      }, signal, this.timing('settings'));
     } finally {
       release();
     }

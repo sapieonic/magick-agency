@@ -994,6 +994,11 @@ export function aimWords(facet: TalkingStyleFacetKey, target: number): string {
 
 // ─── Settings › Talking style (§8.12) ───────────────────────────────────────
 
+/** "India time" for the agency's default zone; the zone's own name otherwise. */
+function zoneWords(zone: string): string {
+  return zone === 'Asia/Kolkata' || zone === 'Asia/Calcutta' ? 'India time' : `${zone} time`;
+}
+
 export const SETTINGS = {
   title: 'Talking style',
   description: 'Talking style coaching reads analysed calls to compare how two agents talk. These settings are read-only.',
@@ -1001,7 +1006,9 @@ export const SETTINGS = {
   who: 'Your administrator at Magick Agency controls this.',
   callsRead: (percent: number) =>
     percent >= 100 ? 'Calls read: all recorded calls of 30 seconds or more' : `Calls read: ${percent}% of recorded calls of 30 seconds or more`,
-  limit: (cap: number, used: number) => `Limit: ${plural(cap, 'call')} a day, spread through the day · used today: ${formatCount(used)}`,
+  /** The organisation's cap and today's use on the cap's one clock (TS25), this account's share beside it. */
+  limit: (cap: number, used: number, usedHere: number, capZone: string) =>
+    `Limit: ${plural(cap, 'call')} a day for the organisation, spread from 8:00 AM to 9:00 PM ${zoneWords(capZone)} · used today: ${formatCount(used)}, ${formatCount(usedHere)} from this account`,
   campaignsTitle: 'Campaigns',
   campaign: 'Campaign',
   recorded: 'Recorded',

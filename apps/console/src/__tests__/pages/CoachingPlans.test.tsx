@@ -179,7 +179,9 @@ describe('Settings › Talking style (§8.12)', () => {
     mocks.getCoachingSettings.mockResolvedValue({
       sample_percent: 100,
       daily_cap: 200,
+      cap_timezone: 'Asia/Kolkata',
       used_today: 143,
+      used_today_account: 61,
       allowed_now: 150,
       timezone: 'UTC',
       campaigns: [
@@ -195,7 +197,9 @@ describe('Settings › Talking style (§8.12)', () => {
     expect(screen.getByTestId('talking-style-on').textContent).toBe('Talking style coaching: On for Sahyog Finserv');
     expect(screen.getByText('Your administrator at Magick Agency controls this.')).toBeTruthy();
     expect((await screen.findByTestId('talking-style-calls-read')).textContent).toBe('Calls read: all recorded calls of 30 seconds or more');
-    expect(screen.getByTestId('talking-style-limit').textContent).toBe('Limit: 200 calls a day, spread through the day · used today: 143');
+    expect(screen.getByTestId('talking-style-limit').textContent).toBe(
+      'Limit: 200 calls a day for the organisation, spread from 8:00 AM to 9:00 PM India time · used today: 143, 61 from this account',
+    );
     const rows = within(screen.getByTestId('talking-style-campaigns')).getAllByRole('row');
     expect(rows[1]!.textContent).toBe('Personal loan EMI – NovemberYes77%');
     expect(rows[2]!.textContent).toBe('Credit card dues – Q3No–');

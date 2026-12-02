@@ -72,8 +72,7 @@ export async function registerCoachingReadRoutes(app: FastifyInstance, deps: Coa
     try {
       // Analysis off is not a refusal here: the page shows that state from `analysis_on`.
       const analysisOn = await deps.analysisOn(tenantId, accountId);
-      const agents = await deps.reads.cohort(scope, gone);
-      const started = await deps.styles.firstScoredAt(tenantId);
+      const { agents, styleStartedAt: started } = await deps.reads.cohort(scope, gone);
       const body: AgencyCoachingOptions = {
         campaign_id: campaign.id,
         campaign_name: campaign.name,

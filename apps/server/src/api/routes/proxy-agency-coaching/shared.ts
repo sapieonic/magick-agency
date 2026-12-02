@@ -67,7 +67,7 @@ export interface CoachingTenantFlags {
 export interface CoachingRouteDeps {
   reads: CoachingReads;
   plans: Pick<AgencyCoachingPlanRepository, 'create' | 'find' | 'list' | 'update' | 'activeFor'>;
-  styles: Pick<AgencyCallStyleRepository, 'findForCall' | 'myFeedback' | 'upsertFeedback' | 'takenSince' | 'firstScoredAt'>;
+  styles: Pick<AgencyCallStyleRepository, 'findForCall' | 'myFeedback' | 'upsertFeedback'>;
   /** The plan's evidence calls that were read for talking style on the campaign: their kinds, dialler attempts, agents and whether scored. */
   callKinds(q: { tenantId: string; accountId: string; campaignId: string; callIds: readonly string[] }):
     Promise<Map<string, StyleEvidenceCallKind>>;

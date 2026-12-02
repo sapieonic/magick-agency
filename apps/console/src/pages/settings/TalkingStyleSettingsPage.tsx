@@ -61,7 +61,7 @@ export default function TalkingStyleSettingsPage() {
               {SETTINGS.callsRead(data.sample_percent)}
             </p>
             <p className={styles.detail} data-testid="talking-style-limit">
-              {SETTINGS.limit(data.daily_cap, data.used_today)}
+              {SETTINGS.limit(data.daily_cap, data.used_today, data.used_today_account, data.cap_timezone)}
             </p>
           </>
         ) : null}

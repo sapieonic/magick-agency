@@ -615,7 +615,13 @@ describe('the options and the settings', () => {
     const res = await call(loaded.app, 'GET', `/proxy/agency/coaching/settings?timezone=${encodeURIComponent(ZONE)}`, sup(), floor);
     expect(res.statusCode, res.body).toBe(200);
     const s = res.json() as AgencyCoachingSettings;
-    expect(s).toMatchObject({ sample_percent: 100, daily_cap: 200, timezone: ZONE });
+    expect(s).toMatchObject({ sample_percent: 100, daily_cap: 200, timezone: ZONE, cap_timezone: 'Asia/Kolkata' });
+    // The seed's rows were all written today: the tenant's taken calls (scored and queued), all this account's.
+    expect(s.used_today).toBe(8 * 60 + 1 + 3);
+    expect(s.used_today_account).toBe(s.used_today);
+    // Another account of the tenant sees the cap's count, and none of it as its own.
+    const b = (await call(loaded.app, 'GET', `/proxy/agency/coaching/settings?timezone=${encodeURIComponent(ZONE)}`, supB, { ...floor, account: accountB })).json() as AgencyCoachingSettings;
+    expect(b).toMatchObject({ used_today: s.used_today, used_today_account: 0, campaigns: [] });
     expect(s.campaigns).toEqual([expect.objectContaining({ campaign_id: c0, records_calls: true, conversations_this_week: 8 * 60 + 2, scored_this_week: 8 * 60 + 1 })]);
     expectRefusal(await call(loaded.app, 'GET', '/proxy/agency/coaching/settings', sup(), floor), 'coaching_timezone_invalid');
   });

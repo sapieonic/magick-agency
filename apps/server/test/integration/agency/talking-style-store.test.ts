@@ -23,7 +23,8 @@ import {
   STYLE_TAKEN_SINCE_SQL,
   type CallStyleSubject,
 } from '../../../src/db/repositories/agency.repository.js';
-import { styleCapTerms } from '../../../src/analysis/talking-style-gate.js';
+import { decideTalkingStyle, styleCapTerms } from '../../../src/analysis/talking-style-gate.js';
+import { STYLE_CAP_TIMEZONE } from '@magick-agency/contracts/api/agency/coaching';
 
 const tenant = randomUUID();
 const account = randomUUID();
@@ -34,7 +35,7 @@ const q = (sql: string, v: unknown[] = []) => getTestPool().query(sql, v);
 function subject(o: Partial<CallStyleSubject> = {}): CallStyleSubject {
   return {
     call_id: randomUUID(), tenant_id: tenant, account_id: account, campaign_id: campaign, agent_user_id: agent,
-    call_kind: 'campaign', attempt_id: randomUUID(), attempt_number: 1, call_started_at: new Date(), timezone: 'Asia/Kolkata', ...o,
+    call_kind: 'campaign', attempt_id: randomUUID(), attempt_number: 1, call_started_at: new Date(), ...o,
   };
 }
 
@@ -88,6 +89,40 @@ describe('the spread daily cap (TS25, D8)', () => {
     await styles.decide(subject(), 10, 'too_short');
     await styles.takeOrCap(subject(), 120, { dayStart: new Date(Date.now() - 3600_000), allowance: 0 });
     expect(await styles.takeOrCap(subject(), 120, { dayStart: new Date(Date.now() - 3600_000), allowance: 1 })).toBe('queued');
+  });
+
+  it('one clock per tenant: campaigns in two zones share one day and one allowance (TS25)', async () => {
+    const newYork = randomUUID();
+    await q(`INSERT INTO agency_campaigns (id, tenant_id, account_id, name, caller_ids, telephony_provider, status, default_timezone)
+             VALUES ($1, $2, $3, 'NY', ARRAY['+919000000001'], 'voicelink', 'running', 'America/New_York')`, [newYork, tenant, account]);
+    // 12:00 noon in Kolkata is 1:30 AM in New York: on a per-campaign clock New York would have no
+    // allowance at all, and its "today" would start eleven hours later than Kolkata's.
+    const noon = new Date('2026-11-24T06:30:00Z');
+    const decisions: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const s = subject({ campaign_id: i % 2 === 0 ? campaign : newYork });
+      const d = await decideTalkingStyle({ callId: s.call_id, tenantId: tenant, talkTimeSeconds: 120 }, {
+        flags: async () => ({ enabled: true, samplePercent: 100, dailyCap: 13 }),
+        subject: async () => s,
+        decide: (sub, talk, status) => styles.decide(sub, talk, status),
+        takeOrCap: (sub, talk, cap) => styles.takeOrCap(sub, talk, cap),
+        minTalkSeconds: () => 30,
+        now: () => noon,
+        flagsUnreadable: () => undefined,
+      });
+      decisions.push(`${i % 2 === 0 ? 'IN' : 'NY'}:${d.status}`);
+    }
+    // ⌊13 × 4/13⌋ = 4 for the tenant, taken by whichever campaign's calls came first, New York's too.
+    expect(decisions.filter((d) => d.endsWith(':queued'))).toEqual(['IN:queued', 'NY:queued', 'IN:queued', 'NY:queued']);
+    expect(decisions.slice(4).every((d) => d.endsWith(':capped'))).toBe(true);
+    // Settings' "used today" counts on the same clock: the tenant's four, all of this account.
+    const client = await getTestPool().connect();
+    try {
+      expect(await styles.takenSince(client, tenant, account, styleCapTerms(13, noon, STYLE_CAP_TIMEZONE)!.dayStart)).toEqual({ tenant: 4, account: 4 });
+      expect(await styles.takenSince(client, tenant, randomUUID(), styleCapTerms(13, noon, STYLE_CAP_TIMEZONE)!.dayStart)).toEqual({ tenant: 4, account: 0 });
+    } finally {
+      client.release();
+    }
   });
 
   it('a duplicate decision keeps the first; a place given back no longer counts', async () => {
@@ -253,5 +288,12 @@ describe('the read\'s statements use the style table\'s indexes', () => {
       await client.query('ROLLBACK');
       client.release();
     }
+  });
+
+  it('Settings\' "used today" is the cap\'s count on idx_agency_call_style_taken; the campaign\'s first scored call one row of its scored index', async () => {
+    expect(await planOf((db) => styles.takenSince(db as never, tenant, account, new Date()))).toContain('idx_agency_call_style_taken');
+    const first = await planOf((db) => styles.firstScoredAt(db as never, { tenantId: tenant, accountId: account, campaignId: campaign }));
+    expect(first).toContain('idx_agency_call_style_campaign_scored');
+    expect(first).toMatch(/Limit/);
   });
 });

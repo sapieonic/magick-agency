@@ -38,6 +38,7 @@
  */
 import { AGENCY_COACHING_ERROR_CODES, AGENCY_COACHING_ERROR_STATUS, type AgencyCoachingErrorCode } from '../../errors';
 import type { AllListed } from '../../primitives';
+import { AGENCY_NEW_CAMPAIGN_TIMEZONE } from '../../agency/campaign-defaults';
 import {
   COMPARE_BUILTIN_METRICS,
   COMPARE_OUTCOME_SET_DEFINITION,
@@ -147,9 +148,18 @@ export const STYLE_LONGEST_STRETCH_RATIO = COMPARE_TIME_RATIO_CLEAR;
  */
 export const STYLE_MOOD_SHIFT_STEP = 0.2;
 
-/** The calling day the daily cap is spread over, local hours in the zone (TS25): 8:00 AM to 9:00 PM. */
+/** The calling day the daily cap is spread over, local hours in {@link STYLE_CAP_TIMEZONE} (TS25): 8:00 AM to 9:00 PM. */
 export const STYLE_CAP_DAY_START_HOUR = 8;
 export const STYLE_CAP_DAY_END_HOUR = 21;
+
+/**
+ * The one clock a tenant's daily cap runs on (TS25): its "today" and its calling day, whatever the
+ * zones of the campaigns that take the calls, so a tenant with campaigns in several zones has one day
+ * and one allowance. The platform stores no tenant or account zone, so it is the agency's default
+ * zone, the one New campaign starts in ({@link AGENCY_NEW_CAMPAIGN_TIMEZONE}). Settings › Talking
+ * style's "used today" counts on the same clock.
+ */
+export const STYLE_CAP_TIMEZONE = AGENCY_NEW_CAMPAIGN_TIMEZONE;
 
 /** A pointer's evidence: at most this many of the agent's own calls (§7.4). */
 export const STYLE_EVIDENCE_PER_POINTER = 3;
@@ -829,7 +839,7 @@ export interface AgencyCoachingOptions {
   records_calls: boolean;
   /** `agency_call_analysis` resolves on for the account. */
   analysis_on: boolean;
-  /** The first call scored for talking style in the tenant (ISO instant); null before any. */
+  /** When the campaign's first call scored for talking style was made (ISO instant); null before any. */
   style_started_at: string | null;
   rubric_version: number;
 }
@@ -1172,10 +1182,15 @@ export interface AgencyCoachingSettings {
   sample_percent: number;
   /** `agency_talking_style_daily_cap` for the tenant. */
   daily_cap: number;
-  /** Calls the tenant has taken for talking style today in `timezone`. */
+  /** The cap's clock ({@link STYLE_CAP_TIMEZONE}): "today" and the calling day below are in it. */
+  cap_timezone: string;
+  /** Calls the tenant (every account) has taken for talking style today on the cap's clock: the count the cap is held to, a bare number. */
   used_today: number;
-  /** How many it may have taken by now (`styleCapAllowance`). */
+  /** Of those, the calls of this account. */
+  used_today_account: number;
+  /** How many the tenant may have taken by now (`styleCapAllowance` on the cap's clock). */
   allowed_now: number;
+  /** The request's zone: the campaigns' last seven local days are in it. */
   timezone: string;
   /** The account's campaigns, by name. */
   campaigns: Array<{

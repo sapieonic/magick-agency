@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coaching';
+import { STYLE_CAP_TIMEZONE, STYLE_RUBRIC_VERSION } from '@magick-agency/contracts/api/agency/coaching';
 import type { CallStyleSubject } from '../../../src/db/repositories/agency.repository.js';
 import {
   decideTalkingStyle,
@@ -19,7 +19,7 @@ const SUBJECT: CallStyleSubject = {
   call_id: '6d1f3e1c-1111-4aaa-8bbb-000000000001',
   tenant_id: 't1', account_id: 'a1', campaign_id: 'c1', agent_user_id: 'u1',
   call_kind: 'campaign', attempt_id: 'at1', attempt_number: 1,
-  call_started_at: new Date('2026-11-24T06:00:00Z'), timezone: 'Asia/Kolkata',
+  call_started_at: new Date('2026-11-24T06:00:00Z'),
 };
 
 function deps(over: Omit<Partial<StyleGateDeps>, 'flags'> & { flags?: StyleTenantFlags | Error } = {}) {
@@ -80,7 +80,7 @@ describe('decideTalkingStyle', () => {
     expect(await decideTalkingStyle(facts, inside)).toEqual({ status: 'queued', rubricVersion: STYLE_RUBRIC_VERSION });
   });
 
-  it('the cap is spread through the calling day in the campaign\'s zone, from local midnight (TS25)', async () => {
+  it('the cap is spread through the calling day on the tenant\'s one clock, from local midnight there (TS25)', async () => {
     const d = deps();
     await decideTalkingStyle(facts, d);
     const terms = vi.mocked(d.takeOrCap).mock.calls[0]![2];
@@ -93,10 +93,11 @@ describe('decideTalkingStyle', () => {
     expect(await decideTalkingStyle(facts, d)).toEqual({ status: 'capped', rubricVersion: null });
   });
 
-  it('a campaign zone the cap cannot read gets no allowance (no cost without a clear yes)', async () => {
-    const d = deps({ subject: vi.fn(async () => ({ ...SUBJECT, timezone: 'Mars/Olympus' })) });
+  it('one clock per tenant: the cap\'s day is STYLE_CAP_TIMEZONE\'s whatever campaign took the call', async () => {
+    expect(STYLE_CAP_TIMEZONE).toBe('Asia/Kolkata');
+    const d = deps({ subject: vi.fn(async () => ({ ...SUBJECT, campaign_id: 'c-new-york' })) });
     await decideTalkingStyle(facts, d);
-    expect(vi.mocked(d.takeOrCap).mock.calls[0]![2].allowance).toBe(0);
+    expect(vi.mocked(d.takeOrCap).mock.calls[0]![2]).toEqual(styleCapTerms(200, new Date('2026-11-24T06:30:00Z'), STYLE_CAP_TIMEZONE));
   });
 });
 

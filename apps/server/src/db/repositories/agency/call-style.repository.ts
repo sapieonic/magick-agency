@@ -56,8 +56,6 @@ export interface CallStyleSubject {
   attempt_number: number | null;
   /** The leg's `created_at`: the style row's `call_started_at`, so it ages out with its call. */
   call_started_at: Date;
-  /** The campaign's zone (`default_timezone`): the cap's "today" and its calling day. */
-  timezone: string;
 }
 
 /** A decision taken at enqueue without the cap. */
@@ -65,7 +63,7 @@ export type StyleUncappedDecision = 'too_short' | 'not_sampled';
 
 /** The cap's terms at the moment of the enqueue (`styleCapAllowance`). */
 export interface StyleCapTerms {
-  /** Local midnight of today in the campaign's zone: the calls taken since are counted. */
+  /** Local midnight of today on the tenant's cap clock (`STYLE_CAP_TIMEZONE`): the calls taken since are counted. */
   dayStart: Date;
   /** How many may have been taken by now. */
   allowance: number;
@@ -159,7 +157,7 @@ const INSERT_DECISION_SQL = `
   RETURNING status`;
 
 /**
- * The calls the tenant has TAKEN since `$2` (local midnight in the deciding call's zone): the cap's
+ * The calls the tenant has TAKEN since `$2` (local midnight on the tenant's cap clock): the cap's
  * count, on `idx_agency_call_style_taken` (its predicate spelled exactly as 0090 writes it).
  */
 export const STYLE_TAKEN_SINCE_SQL = `
@@ -180,12 +178,11 @@ export class AgencyCallStyleRepository {
     const { rows } = await getPool().query<{
       call_id: string; tenant_id: string; account_id: string; origin: string; created_at: Date;
       campaign_id: string | null; agent_user_id: string | null; attempt_id: string | null; attempt_number: number | null;
-      timezone: string | null;
     }>(
       `SELECT c.id AS call_id, c.tenant_id, c.account_id, c.origin, c.created_at,
               camp.id AS campaign_id,
               CASE c.origin WHEN 'campaign' THEN s.agent_user_id WHEN 'manual' THEN m.agent_user_id END AS agent_user_id,
-              a.id AS attempt_id, a.attempt_number, camp.default_timezone AS timezone
+              a.id AS attempt_id, a.attempt_number
          FROM agency_calls c
          LEFT JOIN agency_call_attempts a
            ON c.origin = 'campaign' AND a.id = c.agency_attempt_id AND a.tenant_id = c.tenant_id
@@ -200,7 +197,7 @@ export class AgencyCallStyleRepository {
     );
     const r = rows[0];
     if (!r || (r.origin !== 'campaign' && r.origin !== 'manual')) return null;
-    if (r.campaign_id === null || r.agent_user_id === null || r.timezone === null) return null;
+    if (r.campaign_id === null || r.agent_user_id === null) return null;
     if (r.origin === 'campaign' && (r.attempt_id === null || r.attempt_number === null)) return null;
     return {
       call_id: r.call_id,
@@ -212,7 +209,6 @@ export class AgencyCallStyleRepository {
       attempt_id: r.origin === 'campaign' ? r.attempt_id : null,
       attempt_number: r.origin === 'campaign' ? r.attempt_number : null,
       call_started_at: r.created_at,
-      timezone: r.timezone,
     };
   }
 
@@ -372,17 +368,33 @@ export class AgencyCallStyleRepository {
     return rows;
   }
 
-  /** The calls the tenant has taken since `since` (the Settings page's "used today"). */
-  async takenSince(tenantId: string, since: Date): Promise<number> {
-    const { rows } = await getPool().query<{ n: number }>(STYLE_TAKEN_SINCE_SQL, [tenantId, since]);
-    return rows[0]?.n ?? 0;
+  /**
+   * The calls the tenant has taken since `since` (Settings › Talking style's "used today"), and how
+   * many of them are `accountId`'s, in one statement on `idx_agency_call_style_taken`: a day's taken
+   * rows, never more than the day's cap. On the caller's client (the settings read's budget).
+   */
+  async takenSince(db: Pick<PoolClient, 'query'>, tenantId: string, accountId: string, since: Date): Promise<{ tenant: number; account: number }> {
+    const { rows } = await db.query<{ n: number; mine: number }>(
+      `SELECT count(*)::int AS n, count(*) FILTER (WHERE account_id = $3::uuid)::int AS mine
+         FROM agency_call_style
+        WHERE tenant_id = $1::uuid AND created_at >= $2::timestamptz
+          AND status IN (${TAKEN_SQL})`,
+      [tenantId, since, accountId],
+    );
+    return { tenant: rows[0]?.n ?? 0, account: rows[0]?.mine ?? 0 };
   }
 
-  /** The tenant's first scored call (the page's "Talking style started on …"); null before any. */
-  async firstScoredAt(tenantId: string): Promise<Date | null> {
-    const { rows } = await getPool().query<{ at: Date | null }>(
-      `SELECT min(scored_at) AS at FROM agency_call_style WHERE tenant_id = $1::uuid AND status = 'scored'`,
-      [tenantId],
+  /**
+   * When the campaign's first scored call was made (the Coaching page's "Talking style started on
+   * …"); null before any. The campaign's own (one account's), read as the first row of
+   * `idx_agency_call_style_campaign_scored`, never a scan of the tenant's rows. On the caller's client.
+   */
+  async firstScoredAt(db: Pick<PoolClient, 'query'>, scope: { tenantId: string; accountId: string; campaignId: string }): Promise<Date | null> {
+    const { rows } = await db.query<{ at: Date }>(
+      `SELECT call_started_at AS at FROM agency_call_style
+        WHERE tenant_id = $1::uuid AND campaign_id = $2::uuid AND status = 'scored' AND account_id = $3::uuid
+        ORDER BY call_started_at LIMIT 1`,
+      [scope.tenantId, scope.campaignId, scope.accountId],
     );
     return rows[0]?.at ?? null;
   }
