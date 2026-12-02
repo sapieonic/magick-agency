@@ -555,6 +555,25 @@ export const STYLE_VERDICT_NOTES = ['different_hours'] as const satisfies readon
 export type StyleMixBand = 'first_dial' | 'second_third' | 'fourth_plus' | 'soft_phone';
 export const STYLE_MIX_BANDS = ['first_dial', 'second_third', 'fourth_plus', 'soft_phone'] as const satisfies readonly StyleMixBand[];
 
+/** How one step of the verdict's rule went (§5.2): it held, it did not, or it was not reached. */
+export type StyleCheckOutcome = 'pass' | 'fail' | 'not_reached';
+export const STYLE_CHECK_OUTCOMES = ['pass', 'fail', 'not_reached'] as const satisfies readonly StyleCheckOutcome[];
+
+/**
+ * Each step of the verdict's rule (§5.2), as `styleVerdict` ran it, for "Why this?":
+ * - `floor`: both agents have enough conversations and the campaign enough agents rated;
+ * - `chance`: the gap's 95% interval lies wholly above zero;
+ * - `size`: the gap is at least the result's smallest gap;
+ * - `mix`: weighted to the same call mix, the gap keeps its size and its clearance of zero.
+ * `chance` and `size` are `not_reached` when the floor fails; `mix` unless both of them pass.
+ */
+export interface AgencyCoachingVerdictChecks {
+  floor: StyleCheckOutcome;
+  chance: StyleCheckOutcome;
+  size: StyleCheckOutcome;
+  mix: StyleCheckOutcome;
+}
+
 /**
  * Who is weaker, if anyone (§5.2). Gaps and intervals are fractions, ORIENTED from the leading agent
  * (the higher result) to the other, so `gap >= 0`; `interval` may run below zero ("7.4 points the
@@ -577,6 +596,8 @@ export interface AgencyCoachingVerdict {
   /** 95% interval of `adjusted_gap` (the normal approximation over the bands). */
   adjusted_interval: [number, number] | null;
   notes: StyleVerdictNote[];
+  /** How each step of the rule went: the console's "Why this?" shows these, never its own reading of the codes. */
+  checks: AgencyCoachingVerdictChecks;
 }
 
 /** The cohort's figures for one facet: percentiles over REPORTABLE agents (`cohortPercentiles`), the pooled figure over every agent. */
@@ -1193,6 +1214,7 @@ const _verdictsListed: AllListed<StyleVerdictCode, typeof STYLE_VERDICT_CODES> =
 const _reasonsListed: AllListed<StyleVerdictReason, typeof STYLE_VERDICT_REASONS> = true;
 const _notesListed: AllListed<StyleVerdictNote, typeof STYLE_VERDICT_NOTES> = true;
 const _bandsListed: AllListed<StyleMixBand, typeof STYLE_MIX_BANDS> = true;
+const _checksListed: AllListed<StyleCheckOutcome, typeof STYLE_CHECK_OUTCOMES> = true;
 const _linksListed: AllListed<StyleLinkStatus, typeof STYLE_LINK_STATUSES> = true;
 const _findingsListed: AllListed<StyleFindingCode, typeof STYLE_FINDING_CODES> = true;
 const _basisListed: AllListed<StylePointerBasis, typeof STYLE_POINTER_BASES> = true;
@@ -1205,6 +1227,6 @@ const _progressListed: AllListed<StyleProgressCode, typeof STYLE_PROGRESS_CODES>
 void [
   _facetsListed, _modelFacetsListed, _groupsListed, _kindsListed, _unitsListed, _betterListed, _sourcesListed, _basesListed,
   _resultKeysListed, _withheldListed, _standingsListed, _verdictsListed, _reasonsListed, _notesListed, _bandsListed,
-  _linksListed, _findingsListed, _basisListed, _callKindsListed, _momentKindsListed, _statusesListed,
+  _checksListed, _linksListed, _findingsListed, _basisListed, _callKindsListed, _momentKindsListed, _statusesListed,
   _momentVerdictsListed, _planStatusesListed, _progressListed,
 ];

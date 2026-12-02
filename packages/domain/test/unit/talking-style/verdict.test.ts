@@ -38,6 +38,7 @@ describe('styleVerdict (§5.2)', () => {
     expect(v.interval![1]).toBeCloseTo(0.121, 3);
     expect(v.adjusted_gap!).toBeGreaterThanOrEqual(MIN_GAP);
     expect(v.adjusted_interval![0]).toBeGreaterThan(0);
+    expect(v.checks).toEqual({ floor: 'pass', chance: 'pass', size: 'pass', mix: 'pass' });
   });
 
   it('is oriented from the leading agent whatever the page order', () => {
@@ -53,6 +54,8 @@ describe('styleVerdict (§5.2)', () => {
     expect(v.interval![0]).toBeCloseTo(-0.074, 3);
     expect(v.interval![1]).toBeCloseTo(0.149, 3);
     expect(v.adjusted_gap).toBeNull();
+    // Both the chance and the size step fail on 3.9 points; the mix check is never reached.
+    expect(v.checks).toEqual({ floor: 'pass', chance: 'fail', size: 'fail', mix: 'not_reached' });
   });
 
   it('GUARD the interval end: a gap over 5 points whose LOWER end reaches zero is chance (upper and point are above it)', () => {
@@ -62,6 +65,7 @@ describe('styleVerdict (§5.2)', () => {
     expect(v.interval![0]).toBeLessThan(0);
     expect(v.interval![1]).toBeGreaterThan(0);
     expect(v).toMatchObject({ code: 'not_clear', reason: 'could_be_chance', weaker_agent_id: null });
+    expect(v.checks).toEqual({ floor: 'pass', chance: 'fail', size: 'pass', mix: 'not_reached' });
     // The same gap with the lower end above zero is clear.
     expect(verdict(oneBand('a', 30, 150), oneBand('b', 15, 150))).toMatchObject({ code: 'clear', weaker_agent_id: 'b' });
   });
@@ -76,6 +80,14 @@ describe('styleVerdict (§5.2)', () => {
     const v = verdict(oneBand('ananya', 212, 1000), oneBand('kavita', 200, 1000));
     expect(v).toMatchObject({ code: 'level', reason: null, weaker_agent_id: null, adjusted_gap: null });
     expect(v.gap).toBeCloseTo(0.012, 3);
+    expect(v.checks).toEqual({ floor: 'pass', chance: 'fail', size: 'fail', mix: 'not_reached' });
+  });
+
+  it('level with a gap clear of zero: chance holds, size does not', () => {
+    // 21.2% of 10,000 against 20% of 10,000: 1.2 points, likely 0.1 to 2.3.
+    const v = verdict(oneBand('a', 2120, 10_000), oneBand('b', 2000, 10_000));
+    expect(v.code).toBe('level');
+    expect(v.checks).toEqual({ floor: 'pass', chance: 'pass', size: 'fail', mix: 'not_reached' });
   });
 
   it('GUARD the mix step: a raw gap of 9 points that is their call mix is mix_differs (§5.3 "Mix differs")', () => {
@@ -87,6 +99,7 @@ describe('styleVerdict (§5.2)', () => {
     expect(v.interval![0]).toBeGreaterThan(0);
     expect(v).toMatchObject({ code: 'not_clear', reason: 'mix_differs', leading_agent_id: 'sana', weaker_agent_id: null });
     expect(v.adjusted_gap).toBeCloseTo(0.02, 3);
+    expect(v.checks).toEqual({ floor: 'pass', chance: 'pass', size: 'pass', mix: 'fail' });
   });
 
   it('GUARD the mix interval: a big adjusted gap whose interval reaches zero is still mix_differs', () => {
@@ -117,6 +130,7 @@ describe('styleVerdict (§5.2)', () => {
     expect(verdict(a, b, rated)).toEqual({
       code: 'too_few', reason: null, leading_agent_id: null, weaker_agent_id: null,
       gap: null, interval: null, adjusted_gap: null, adjusted_interval: null, notes: [],
+      checks: { floor: 'fail', chance: 'not_reached', size: 'not_reached', mix: 'not_reached' },
     });
   });
 

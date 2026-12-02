@@ -191,11 +191,23 @@ describe('the headline (§5, §8.3 Region D)', () => {
     expect(smallCohortWords(4)).toBe('This campaign has too few agents to compare against (4; needs 6).');
   });
 
-  it('marks Why this?’s four steps from the verdict’s code and reason', () => {
+  it('marks Why this?’s four steps as the server’s rule ran them (`verdict.checks`)', () => {
     expect(whySteps(coachingResponse(), NAMES).map((s) => s.held)).toEqual([true, true, true, true]);
-    expect(whySteps(notClearResponse(), NAMES).map((s) => s.held)).toEqual([true, false, true, null]);
-    const mix = coachingResponse({ verdict: { ...coachingResponse().verdict, code: 'not_clear', reason: 'mix_differs', weaker_agent_id: null } });
+    // §5.3’s 3.9-point example: under the 5 points needed, so the size step fails too.
+    expect(whySteps(notClearResponse(), NAMES).map((s) => s.held)).toEqual([true, false, false, null]);
+    const mix = coachingResponse({
+      verdict: { ...coachingResponse().verdict, code: 'not_clear', reason: 'mix_differs', weaker_agent_id: null, checks: { floor: 'pass', chance: 'pass', size: 'pass', mix: 'fail' } },
+    });
     expect(whySteps(mix, NAMES).map((s) => s.held)).toEqual([true, true, true, false]);
+    // A level gap clear of zero: chance held, size did not; the code alone could not say which.
+    const level = coachingResponse({
+      verdict: { ...coachingResponse().verdict, code: 'level', weaker_agent_id: null, gap: 0.012, interval: [0.001, 0.023], checks: { floor: 'pass', chance: 'pass', size: 'fail', mix: 'not_reached' } },
+    });
+    expect(whySteps(level, NAMES).map((s) => s.held)).toEqual([true, true, false, null]);
+    const few = coachingResponse({
+      verdict: { ...coachingResponse().verdict, code: 'too_few', weaker_agent_id: null, gap: null, interval: null, checks: { floor: 'fail', chance: 'not_reached', size: 'not_reached', mix: 'not_reached' } },
+    });
+    expect(whySteps(few, NAMES).map((s) => s.held)).toEqual([false, null, null, null]);
   });
 });
 

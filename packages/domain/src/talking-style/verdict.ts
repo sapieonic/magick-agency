@@ -22,6 +22,11 @@
  *    example (3.9 points, likely −7.4 to 14.9) is "Not clear yet", and "about level is not claimed
  *    either": a small point gap with a wide interval has not shown the two are level.
  *
+ * Every verdict carries `checks`: how each step went (`pass`, `fail`, or `not_reached`: steps 2 and 3
+ * after a failed floor, step 4 unless steps 2 and 3 both passed), so "Why this?" shows the rule's own
+ * outcome rather than reading it back from the code. Steps 2 and 3 are both judged on the raw gap,
+ * whichever decides the code: §5.3's 3.9-point example fails both.
+ *
  * Every verdict carries `notes`: `different_hours` when the two agents' shares of calls before
  * 2:00 PM differ by more than `STYLE_DIFFERENT_HOURS_GAP` (§6.3). Shown, not adjusted.
  *
@@ -34,6 +39,7 @@ import {
   STYLE_DIFFERENT_HOURS_GAP,
   type AgencyCoachingStanding,
   type AgencyCoachingVerdict,
+  type StyleCheckOutcome,
   type StyleVerdictNote,
 } from '@magick-agency/contracts/api/agency/coaching';
 import { GAP_EPSILON, compareFindings, type CompareFindingsMetric } from '../agent-compare/findings';
@@ -76,6 +82,7 @@ export function styleVerdict(input: StyleVerdictInput): AgencyCoachingVerdict {
   const nothing: AgencyCoachingVerdict = {
     code: 'too_few', reason: null, leading_agent_id: null, weaker_agent_id: null,
     gap: null, interval: null, adjusted_gap: null, adjusted_interval: null, notes,
+    checks: { floor: 'fail', chance: 'not_reached', size: 'not_reached', mix: 'not_reached' },
   };
 
   // 1. The floor and the six-agent guard.
@@ -88,34 +95,39 @@ export function styleVerdict(input: StyleVerdictInput): AgencyCoachingVerdict {
   const [lead, other] = pA >= pB ? [a, b] : [b, a];
   const raw = rateDifferenceInterval(lead.numerator, lead.denominator, other.numerator, other.denominator);
   if (raw === null) return nothing;
+  const minGap = input.min_gap;
+  // Steps 2 and 3 are both read off the raw gap once the floor holds; step 4 runs only after both.
+  const chance: StyleCheckOutcome = raw.interval[0] > 0 ? 'pass' : 'fail';
+  const size: StyleCheckOutcome = raw.difference + GAP_EPSILON >= minGap ? 'pass' : 'fail';
   const base = {
     leading_agent_id: pA === pB ? null : lead.agent_user_id,
     gap: raw.difference,
     interval: raw.interval,
     notes,
   };
-  const minGap = input.min_gap;
+  const unmixed = { adjusted_gap: null, adjusted_interval: null, checks: { floor: 'pass', chance, size, mix: 'not_reached' } } as const;
 
   // 3, then 5: a gap under the smallest gap is "about level" only when its interval says so.
-  if (raw.difference + GAP_EPSILON < minGap) {
+  if (size === 'fail') {
     const withinEitherWay = raw.interval[0] > -minGap && raw.interval[1] < minGap;
     return withinEitherWay
-      ? { ...base, code: 'level', reason: null, weaker_agent_id: null, adjusted_gap: null, adjusted_interval: null }
-      : { ...base, code: 'not_clear', reason: 'could_be_chance', weaker_agent_id: null, adjusted_gap: null, adjusted_interval: null };
+      ? { ...base, ...unmixed, code: 'level', reason: null, weaker_agent_id: null }
+      : { ...base, ...unmixed, code: 'not_clear', reason: 'could_be_chance', weaker_agent_id: null };
   }
 
   // 2. The interval must lie wholly above zero.
-  if (!(raw.interval[0] > 0)) {
-    return { ...base, code: 'not_clear', reason: 'could_be_chance', weaker_agent_id: null, adjusted_gap: null, adjusted_interval: null };
+  if (chance === 'fail') {
+    return { ...base, ...unmixed, code: 'not_clear', reason: 'could_be_chance', weaker_agent_id: null };
   }
 
   // 4. Weighted to the same mix, the gap must keep its sign, its size and its clearance of zero.
   const adjusted = standardisedDifference(lead.bands, other.bands);
   const adjustedFields = { adjusted_gap: adjusted?.difference ?? null, adjusted_interval: adjusted?.interval ?? null };
   const holds = adjusted !== null && adjusted.difference + GAP_EPSILON >= minGap && adjusted.interval[0] > 0;
-  if (!holds) return { ...base, ...adjustedFields, code: 'not_clear', reason: 'mix_differs', weaker_agent_id: null };
+  const checks = { floor: 'pass', chance, size, mix: holds ? 'pass' : 'fail' } as const;
+  if (!holds) return { ...base, ...adjustedFields, checks, code: 'not_clear', reason: 'mix_differs', weaker_agent_id: null };
 
-  return { ...base, ...adjustedFields, code: 'clear', reason: null, weaker_agent_id: other.agent_user_id };
+  return { ...base, ...adjustedFields, checks, code: 'clear', reason: null, weaker_agent_id: other.agent_user_id };
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   type AgencyStyleFacetValue,
   type AgencyStyleFinding,
   type AgencyStyleLink,
+  type StyleCheckOutcome,
   type StyleCallStatus,
   type StyleProgressCode,
   type StylePlanStatus,
@@ -468,16 +469,19 @@ export function smallCohortWords(rated: number): string {
   return `This campaign has too few agents to compare against (${formatCount(rated)}; needs ${COMPARE_MIN_RATED_COHORT}).`;
 }
 
-/** The Why this? sheet (§5.2): its four steps, each with whether it held, from the verdict's code and reason. */
+/** A step's outcome as the sheet marks it: held, did not, or not reached (null). */
+const held = (outcome: StyleCheckOutcome): boolean | null => (outcome === 'pass' ? true : outcome === 'fail' ? false : null);
+
+/** The Why this? sheet (§5.2): its four steps, each with whether it held, as the server's rule ran them (`verdict.checks`). */
 export function whySteps(response: AgencyCoachingResponse, names: readonly [string, string]): Array<{ title: string; text: string; held: boolean | null }> {
   const { verdict, agents, cohort } = response;
   const result = answerResultWords(response.result);
   const minGap = response.result.definition.min_gap ?? 0.05;
   const counts = agents.map((x, i) => `${names[i === 1 ? 1 : 0]} ${plural(x.conversion.denominator ?? 0, 'conversation')}`).join(', ');
-  const floorHeld = verdict.code !== 'too_few';
-  const chanceHeld = !floorHeld ? null : verdict.code === 'level' ? null : verdict.reason !== 'could_be_chance';
-  const sizeHeld = !floorHeld ? null : verdict.code !== 'level';
-  const mixHeld = verdict.code === 'clear' ? true : verdict.reason === 'mix_differs' ? false : null;
+  const floorHeld = held(verdict.checks.floor);
+  const chanceHeld = held(verdict.checks.chance);
+  const sizeHeld = held(verdict.checks.size);
+  const mixHeld = held(verdict.checks.mix);
   const range = gapRangeWords(verdict.interval);
   const adjustedRange = gapRangeWords(verdict.adjusted_interval);
   return [

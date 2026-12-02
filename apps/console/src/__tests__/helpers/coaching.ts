@@ -191,6 +191,7 @@ export function coachingResponse(over: Partial<AgencyCoachingResponse> = {}): Ag
       adjusted_gap: 0.081,
       adjusted_interval: [0.043, 0.119],
       notes: [],
+      checks: { floor: 'pass', chance: 'pass', size: 'pass', mix: 'pass' },
     },
     cohort: {
       agents: 14,
@@ -261,7 +262,8 @@ export function notClearResponse(): AgencyCoachingResponse {
       agent(0, { agent_name: 'Sana Qureshi', conversion: { value: 19 / 96, numerator: 19, denominator: 96, reportable: true, interval: [0.131, 0.289], withheld: null }, vs_team: 'no_clear_gap' }),
       agent(1, { agent_name: 'Imran Sheikh', conversion: { value: 14 / 88, numerator: 14, denominator: 88, reportable: true, interval: [0.097, 0.25], withheld: null }, vs_team: 'no_clear_gap' }),
     ],
-    verdict: { code: 'not_clear', reason: 'could_be_chance', leading_agent_id: ANANYA, weaker_agent_id: null, gap: 0.039, interval: [-0.074, 0.149], adjusted_gap: null, adjusted_interval: null, notes: [] },
+    verdict: { code: 'not_clear', reason: 'could_be_chance', leading_agent_id: ANANYA, weaker_agent_id: null, gap: 0.039, interval: [-0.074, 0.149], adjusted_gap: null, adjusted_interval: null, notes: [],
+      checks: { floor: 'pass', chance: 'fail', size: 'fail', mix: 'not_reached' } },
     findings: [{ code: 'behind_team', agent_user_id: ROHIT, facet: 'acknowledged', value: 0.4, baseline: 0.61, interval: [0.33, 0.47], count: 60 }],
     pointers: [{ agent_user_id: ROHIT, facet: 'acknowledged', rank: 1, basis: 'practice', evidence: [], contrast: null }],
     also: [],
