@@ -112,6 +112,17 @@ describe('telephony.twilio config', () => {
     }
   });
 
+  it('a blank number is unset, so its default applies (not 0, which would refuse the boot)', () => {
+    for (const blank of ['', '  ']) {
+      expect(twilio({
+        TWILIO_CALLS_PER_SECOND: blank,
+        TWILIO_DIAL_RATE_MAX_WAIT_MS: blank,
+        TWILIO_REQUEST_TIMEOUT_MS: blank,
+        TWILIO_RING_TIMEOUT_SECONDS: blank,
+      })).toMatchObject({ callsPerSecond: 1, dialRateMaxWaitMs: 5000, requestTimeoutMs: 15000, ringTimeoutSeconds: 45 });
+    }
+  });
+
   it('bounds the numbers', () => {
     for (const [name, value] of [
       ['TWILIO_CALLS_PER_SECOND', '0'], ['TWILIO_CALLS_PER_SECOND', '101'],

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { envBoolean, type Env } from '../env.js';
+import { blankAsUnset, envBoolean, type Env } from '../env.js';
 import {
   DEFAULT_RATE_LIMIT_CARRIER_MEDIA_MAX,
   DEFAULT_RATE_LIMIT_INTERNAL_MAX,
@@ -115,21 +115,21 @@ const plivoSchema = z.object({
    * `PLIVO_CALLS_PER_SECOND`: new calls a second per Plivo account (Plivo's default
    * account limit is 2). Counted across every process in Redis.
    */
-  callsPerSecond: z.coerce.number().int().min(1).max(100).default(2),
+  callsPerSecond: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(2)),
   /**
    * `PLIVO_DIAL_RATE_MAX_WAIT_MS`: the longest a dial waits for a calls-per-second slot
    * before it is refused unsent (a retryable refusal). Default 5 s.
    */
-  dialRateMaxWaitMs: z.coerce.number().int().min(0).max(60_000).default(5_000),
+  dialRateMaxWaitMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(0).max(60_000).default(5_000)),
   /**
    * `PLIVO_REQUEST_TIMEOUT_MS`: abandon a Plivo REST request after this long. A timed-out
    * create-call may have placed the call, so it is never retried. Default 15 s. An inbound
    * repoint holds a transaction open across up to (7 + linked numbers) of these requests, so
    * `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, when set, must stay above that (`db-hygiene.md` §5).
    */
-  requestTimeoutMs: z.coerce.number().int().min(1000).max(120_000).default(15_000),
+  requestTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(120_000).default(15_000)),
   /** `PLIVO_RING_TIMEOUT_SECONDS`: how long Plivo lets a dial ring. Default 45 s. */
-  ringTimeoutSeconds: z.coerce.number().int().min(5).max(120).default(45),
+  ringTimeoutSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(120).default(45)),
   /**
    * `PLIVO_INBOUND_FALLBACK_ANSWER_URL`: the fallback answer URL an inbound Plivo Application is
    * given (docs/inbound.md §3.1, §10): XML Plivo runs when our answer URL fails, so an outage of
@@ -212,13 +212,13 @@ const twilioSchema = z.object({
    * is 1, and it queues dials past it rather than refusing them). Counted across every process
    * in Redis (`telephony/dial-rate.ts`).
    */
-  callsPerSecond: z.coerce.number().int().min(1).max(100).default(1),
+  callsPerSecond: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(1)),
   /** `TWILIO_DIAL_RATE_MAX_WAIT_MS`: the longest a dial waits for a slot before it is refused unsent. */
-  dialRateMaxWaitMs: z.coerce.number().int().min(0).max(60_000).default(5_000),
+  dialRateMaxWaitMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(0).max(60_000).default(5_000)),
   /** `TWILIO_REQUEST_TIMEOUT_MS`: abandon a Twilio REST request after this long. A timed-out create-call is never retried. */
-  requestTimeoutMs: z.coerce.number().int().min(1000).max(120_000).default(15_000),
+  requestTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(120_000).default(15_000)),
   /** `TWILIO_RING_TIMEOUT_SECONDS`: how long Twilio lets a dial ring (`Timeout`). */
-  ringTimeoutSeconds: z.coerce.number().int().min(5).max(120).default(45),
+  ringTimeoutSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(120).default(45)),
   /**
    * `TWILIO_INBOUND_FALLBACK_URL`: the fallback URL an inbound TwiML App is given (TW22), hosted
    * off this deployment. Empty: our own `…/inbound-fallback` route. Empty or an absolute https: URL.
