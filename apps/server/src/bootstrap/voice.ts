@@ -143,22 +143,28 @@ export async function startCredentialHousekeeping(
  * The sweep that fetches recordings whose callback never came (docs/twilio.md TW31,
  * `WebRtcBridgeManager.recoverMissingRecordings`): every `intervalMs`, a pass never starting
  * while the previous one runs. Main process only: calls ended in a media worker are noted in
- * Redis and recovered here. Returns the stop function.
+ * Redis and recovered here. Returns the stop function: no pass starts after it, a pass that is
+ * running is told to stop after the call it is on, and the stop resolves once that pass has
+ * ended, so none runs on after the pool and Redis close.
  */
 export function startRecordingRecovery(
   bridge: Pick<WebRtcBridgeManager, 'recoverMissingRecordings'>,
   intervalMs = RECORDING_RECOVERY_INTERVAL_MS,
-): () => void {
-  let running = false;
+): () => Promise<void> {
+  let running: Promise<void> | null = null;
+  const stopping = new AbortController();
   const timer = setInterval(() => {
-    if (running) return;
-    running = true;
-    void bridge.recoverMissingRecordings()
-      .catch((err: unknown) => logger.warn({ err }, 'Missing recording recovery pass failed'))
-      .finally(() => { running = false; });
+    if (running || stopping.signal.aborted) return;
+    running = bridge.recoverMissingRecordings({ signal: stopping.signal })
+      .then(() => undefined, (err: unknown) => logger.warn({ err }, 'Missing recording recovery pass failed'))
+      .finally(() => { running = null; });
   }, intervalMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return async () => {
+    clearInterval(timer);
+    stopping.abort();
+    await running;
+  };
 }
 
 /**
@@ -246,7 +252,9 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
 
   return async () => {
     if (ttsCacheSweepTimer) clearInterval(ttsCacheSweepTimer);
-    stopRecordingRecovery();
+    // A recovery pass still running ends after the call it is on; awaited below, beside the
+    // bridge's own shutdown rather than ahead of it, and before the pool closes.
+    const recoveryStopped = stopRecordingRecovery();
     stopCredentialHousekeeping();
     stopInboundMonitor();
     // End active WebRTC bridge calls (hang up carrier leg, release slots) before
@@ -254,5 +262,6 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     await bridge.gracefulShutdown().catch((err) => logger.error({ err }, 'webrtc-bridge shutdown failed'));
     await guardHost.gracefulShutdown().catch((err) => logger.error({ err }, 'guard host shutdown failed'));
     await shutdownAnalytics().catch((err) => logger.error({ err }, 'analytics flush failed'));
+    await recoveryStopped;
   };
 }

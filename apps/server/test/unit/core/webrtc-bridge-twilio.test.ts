@@ -71,6 +71,7 @@ const { twilioAdapter, registry } = vi.hoisted(() => {
     capabilities: { cancelRinging: true, ringTimeoutSeconds: 45, recordsOnDemand: true },
     initiateCall: vi.fn(),
     getCallStatus: vi.fn().mockResolvedValue({ status: 'unknown' }),
+    getRecordingUrl: vi.fn().mockResolvedValue(null),
     endCall: vi.fn().mockResolvedValue(undefined),
     generateAnswerResponse: vi.fn().mockReturnValue('<Response/>'),
     verifyCarrierRequest: vi.fn().mockReturnValue(true),
@@ -192,6 +193,8 @@ beforeEach(() => {
   // Twilio's dial answers with the Call SID; there is no request id.
   twilioAdapter.initiateCall.mockResolvedValue({ providerCallId: CALL_SID });
   twilioAdapter.getCallStatus.mockResolvedValue({ status: 'unknown' });
+  twilioAdapter.getRecordingUrl.mockReset().mockResolvedValue(null);
+  mockRepo.update.mockReset().mockResolvedValue(null);
 });
 
 async function dial(mgr = new WebRtcBridgeManager(makeGuardHost() as any, null), params: typeof TWILIO = TWILIO) {
@@ -580,5 +583,142 @@ describe('a Twilio call whose callbacks never arrive is ended soon after its `Ti
       expect(terminalWrites()).toHaveLength(1);
       expect(twilioAdapter.getCallStatus).not.toHaveBeenCalled();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The sweep for recordings whose callback never came (TW31), with the queue in memory (no Redis;
+// on Redis in `twilio-recording-recovery.test.ts`): a callback takes its call out of the queue, a
+// pass drains everything due page by page, and a URL that could not be written stays queued.
+// ---------------------------------------------------------------------------
+describe('the missing-recording sweep (TW31)', () => {
+  const ENDED = Date.now();
+  /** When every call noted at `ENDED` is due. */
+  const DUE = ENDED + 3 * 60_000;
+  type Queue = { add(id: string, at: number): Promise<void>; due(now: number, limit?: number): Promise<string[]> };
+  const queueOf = (mgr: WebRtcBridgeManager) => (mgr as unknown as { recordingRecovery: Queue }).recordingRecovery;
+  const idOf = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  const sidOf = (i: number) => `CA${String(i).padStart(32, '0')}`;
+  const urlOf = (sid: string) => `https://api.twilio.com/2010-04-01/Accounts/${ACCOUNT_SID}/Recordings/RE${sid.slice(2)}.mp3`;
+  /** `n` ended, recorded Twilio rows with no recording URL, keyed by call id, read and written by the repository double. */
+  function rows(n: number) {
+    const all = new Map<string, Record<string, unknown>>();
+    for (let i = 0; i < n; i += 1) {
+      all.set(idOf(i), {
+        id: idOf(i), provider: 'twilio', tenant_id: 'tenant-a', telephony_credential_id: 'cred-1',
+        recording_requested: true, recording_url: null, provider_call_id: sidOf(i), ended_at: new Date(ENDED),
+      });
+    }
+    mockRepo.findById.mockImplementation(async (id: string) => (all.has(id) ? { ...all.get(id) } : null));
+    mockRepo.update.mockImplementation(async (id: string, patch: Record<string, unknown>) => {
+      Object.assign(all.get(id) ?? {}, patch);
+      return null;
+    });
+    return all;
+  }
+  /** Note calls 0..n-1 in the queue, call i ended i ms before `ENDED` (so the highest is the oldest). */
+  async function queued(mgr: WebRtcBridgeManager, n: number) {
+    for (let i = 0; i < n; i += 1) await queueOf(mgr).add(idOf(i), ENDED - i);
+  }
+  const storedLogs = () => logSpy.warn.mock.calls.filter((c: any[]) => String(c[1]).includes('fetched the recording from the carrier and stored it'));
+
+  it('the recording callback takes its call out of the queue: the sweep never asks about it', async () => {
+    const all = rows(1);
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 1);
+    expect(await mgr.handleCarrierRecording(idOf(0), 'twilio', { recordingUrl: urlOf(sidOf(0)), carrierCallId: sidOf(0) })).toBe('written');
+    expect(all.get(idOf(0))!['recording_url']).toBe(urlOf(sidOf(0)));
+    expect(await queueOf(mgr).due(DUE)).toEqual([]);
+    expect(await mgr.recoverMissingRecordings({ now: DUE })).toBe(0);
+    expect(twilioAdapter.getRecordingUrl).not.toHaveBeenCalled();
+  });
+
+  it('a callback for a row that already has its URL takes the call out too; one whose write failed leaves it queued', async () => {
+    const all = rows(2);
+    all.get(idOf(0))!['recording_url'] = urlOf(sidOf(0));
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 2);
+    expect(await mgr.handleCarrierRecording(idOf(0), 'twilio', { recordingUrl: urlOf(sidOf(0)) })).toBe('unchanged');
+    mockRepo.update.mockRejectedValueOnce(new Error('pool timeout'));
+    expect(await mgr.handleCarrierRecording(idOf(1), 'twilio', { recordingUrl: urlOf(sidOf(1)) })).toBe('failed');
+    expect(await queueOf(mgr).due(DUE)).toEqual([idOf(1)]);
+  });
+
+  it('one pass drains every due call page after page, not one batch (the load shape: 130 calls, pages of 50)', async () => {
+    const all = rows(130);
+    twilioAdapter.getRecordingUrl.mockImplementation(async (sid: string) => urlOf(sid));
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 130);
+    expect(await mgr.recoverMissingRecordings({ now: DUE })).toBe(130);
+    expect(twilioAdapter.getRecordingUrl).toHaveBeenCalledTimes(130);
+    expect([...all.values()].every((r) => r['recording_url'] === urlOf(r['provider_call_id'] as string))).toBe(true);
+    expect(hooks.onRecordingReady).toHaveBeenCalledTimes(130);
+    expect(await queueOf(mgr).due(DUE)).toEqual([]);
+  });
+
+  it('calls kept for the next pass do not hold the later ones back: each due call is asked about once a pass', async () => {
+    rows(120);
+    // The carrier has no finished recording yet for calls 0..99; the 20 oldest (100..119) have one.
+    twilioAdapter.getRecordingUrl.mockImplementation(async (sid: string) => (Number(sid.slice(2)) < 100 ? null : urlOf(sid)));
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 120);
+    expect(await mgr.recoverMissingRecordings({ now: DUE, batch: 30 })).toBe(20);
+    const asked = twilioAdapter.getRecordingUrl.mock.calls.map((c) => c[0]);
+    expect(asked).toHaveLength(120);
+    expect(new Set(asked).size).toBe(120);
+    expect(await queueOf(mgr).due(DUE, 1_000)).toHaveLength(100);
+  });
+
+  it('a pass ends at its bound; the next one goes on', async () => {
+    rows(10);
+    twilioAdapter.getRecordingUrl.mockImplementation(async (sid: string) => urlOf(sid));
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 10);
+    expect(await mgr.recoverMissingRecordings({ now: DUE, batch: 3, maxPerPass: 4 })).toBe(4);
+    expect(logSpy.warn.mock.calls.some((c: any[]) => String(c[1]).includes('stopped at its bound'))).toBe(true);
+    expect(await mgr.recoverMissingRecordings({ now: DUE, batch: 3, maxPerPass: 100 })).toBe(6);
+    expect(await queueOf(mgr).due(DUE)).toEqual([]);
+  });
+
+  it('a recovered recording whose write fails is not counted or logged as stored, and is retried next pass', async () => {
+    const all = rows(1);
+    twilioAdapter.getRecordingUrl.mockImplementation(async (sid: string) => urlOf(sid));
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 1);
+    mockRepo.update.mockRejectedValueOnce(new Error('pool timeout'));
+    expect(await mgr.recoverMissingRecordings({ now: DUE })).toBe(0);
+    expect(storedLogs()).toEqual([]);
+    expect(all.get(idOf(0))!['recording_url']).toBeNull();
+    expect(hooks.onRecordingReady).not.toHaveBeenCalled();
+    expect(await queueOf(mgr).due(DUE)).toEqual([idOf(0)]);
+
+    expect(await mgr.recoverMissingRecordings({ now: DUE })).toBe(1);
+    expect(storedLogs()).toHaveLength(1);
+    expect(all.get(idOf(0))!['recording_url']).toBe(urlOf(sidOf(0)));
+    expect(await queueOf(mgr).due(DUE)).toEqual([]);
+  });
+
+  it('a recording-ready hook that throws does not undo a stored URL', async () => {
+    rows(1);
+    twilioAdapter.getRecordingUrl.mockImplementation(async (sid: string) => urlOf(sid));
+    hooks.onRecordingReady.mockRejectedValueOnce(new Error('queue down'));
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 1);
+    expect(await mgr.recoverMissingRecordings({ now: DUE })).toBe(1);
+    expect(await queueOf(mgr).due(DUE)).toEqual([]);
+  });
+
+  it('an aborted pass stops after the call it is on', async () => {
+    rows(5);
+    const stop = new AbortController();
+    twilioAdapter.getRecordingUrl.mockImplementation(async (sid: string) => {
+      stop.abort();
+      return urlOf(sid);
+    });
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await queued(mgr, 5);
+    expect(await mgr.recoverMissingRecordings({ now: DUE, signal: stop.signal })).toBe(1);
+    expect(twilioAdapter.getRecordingUrl).toHaveBeenCalledTimes(1);
+    expect(await queueOf(mgr).due(DUE)).toHaveLength(4);
   });
 });

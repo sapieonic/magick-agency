@@ -60,7 +60,9 @@ import {
 import { BridgeWsTokens, type WsTokenPurpose } from './bridge/ws-tokens.js';
 import { admitBridgeCall } from './bridge/admission.js';
 import { UnrequestedRecordings } from './bridge/unrequested-recording.js';
-import { RECORDING_RECOVERY_BATCH, RecordingRecoveryQueue } from './bridge/recording-recovery.js';
+import {
+  RECORDING_RECOVERY_BATCH, RECORDING_RECOVERY_INTERVAL_MS, RECORDING_RECOVERY_PASS_MAX, RecordingRecoveryQueue,
+} from './bridge/recording-recovery.js';
 import { isAcceptableAlawMessage, rawDataToBuffer } from './bridge/browser-leg-media.js';
 import { LISTEN_TAP_DEFAULT_FAULT_BUDGET } from './bridge/listen-tap.js';
 import {
@@ -2876,21 +2878,24 @@ export class WebRtcBridgeManager {
    * Fill a call row's recording URL and carrier id from a carrier event that has no live
    * session to go to, and wake a dialer-analysis job waiting on the recording. Idempotent:
    * a recording URL already on the row is kept. A row placed on another carrier is left
-   * alone. Never throws.
+   * alone. Never throws. Resolves `written` when it wrote the recording URL, `failed` when
+   * the row could not be read or written (logged), else `unchanged` (no row, another
+   * carrier's, a URL already there, or one the call did not ask for).
    */
   private async persistLateCarrierData(
     callId: string,
     provider: string,
     facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'>,
     what: 'terminal' | 'recording',
-  ): Promise<void> {
+  ): Promise<'written' | 'unchanged' | 'failed'> {
+    let patch: Record<string, unknown>;
     try {
       const existing = await webrtcCallRepository.findById(callId);
-      if (!existing) return;
+      if (!existing) return 'unchanged';
       // `provider` is absent only on a hand-built row; a real row always names its carrier.
       if (existing.provider && existing.provider !== provider) {
         log.warn({ callId, provider, callProvider: existing.provider }, 'Late carrier event from another carrier than the call was placed on — ignoring');
-        return;
+        return 'unchanged';
       }
       // RC1: a call that did not ask for a recording keeps none (the row's own flag, which an
       // inbound call's refused admission may have taken back after the leg was answered).
@@ -2899,7 +2904,7 @@ export class WebRtcBridgeManager {
         this.unrequestedRecordings.discard(callId, provider, 'late');
         recordingUrl = undefined;
       }
-      const patch: Record<string, unknown> = {};
+      patch = {};
       if (recordingUrl && !existing.recording_url) patch.recording_url = recordingUrl;
       if (facts.carrierCallId && facts.carrierCallId !== existing.provider_call_id) {
         patch.provider_call_id = facts.carrierCallId;
@@ -2908,11 +2913,19 @@ export class WebRtcBridgeManager {
         await webrtcCallRepository.update(callId, patch);
         log.info({ callId, provider, patch: Object.keys(patch) }, `Persisted late carrier ${what} data`);
       }
-      // A late recording_url may satisfy a dialer-analysis job still awaiting one.
-      if (patch.recording_url) await getBridgeAnalysisHooks().onRecordingReady(callId);
     } catch (err) {
       log.error({ err, callId, provider }, `Failed to persist late carrier ${what} data`);
+      return 'failed';
     }
+    if (!patch.recording_url) return 'unchanged';
+    // A late recording_url may satisfy a dialer-analysis job still awaiting one. The URL is
+    // written whatever the hook does.
+    try {
+      await getBridgeAnalysisHooks().onRecordingReady(callId);
+    } catch (err) {
+      log.error({ err, callId, provider }, 'Recording-ready hook failed for a late carrier recording');
+    }
+    return 'written';
   }
 
   /**
@@ -2920,21 +2933,34 @@ export class WebRtcBridgeManager {
    * recording URL. On a live call it is kept for the terminal write (which hands it to
    * analysis at finalize); once the call has ended or is ending, it is written to the row
    * at once and recording-ready fires, as for a late VoiceLink completion.
+   *
+   * On a carrier that recovers missing recordings (TW31), a call whose late write did not fail
+   * (its row now holds the URL, or has nothing to recover) leaves the recovery queue here, so
+   * the queue holds only the calls whose callback never came. One whose write failed stays,
+   * for the sweep to retry.
+   *
+   * Resolves what became of the URL: `live` (kept on the live session for the terminal write),
+   * or the late write's `written`, `unchanged` or `failed` ({@link persistLateCarrierData}).
+   * Never throws.
    */
   async handleCarrierRecording(
     callId: string,
     provider: string,
     recording: { recordingUrl: string; carrierCallId?: string },
-  ): Promise<void> {
-    if (!recording.recordingUrl) return;
+  ): Promise<'live' | 'written' | 'unchanged' | 'failed'> {
+    if (!recording.recordingUrl) return 'unchanged';
     const session = this.sessions.get(callId);
     if (session && session.provider === provider && !session.endHandled) {
       session.recordingUrl = this.recordingUrlFor(session, recording.recordingUrl, 'live') ?? null;
-      return;
+      return 'live';
     }
-    await this.persistLateCarrierData(
+    const result = await this.persistLateCarrierData(
       callId, provider, { carrierCallId: recording.carrierCallId ?? '', recordingUrl: recording.recordingUrl }, 'recording',
     );
+    if (result !== 'failed' && findCarrierModule(provider)?.recoversMissingRecordings) {
+      await this.recordingRecovery.remove(callId);
+    }
+    return result;
   }
 
   /**
@@ -2950,49 +2976,89 @@ export class WebRtcBridgeManager {
 
   /**
    * Fetch the recordings whose callback never came (TW31): each recorded call noted at its end
-   * with no recording URL ({@link mayRecoverRecording}), once it ended long enough ago for the
-   * callback to have arrived (`bridge/recording-recovery.ts`), at most `batch` per pass. The
-   * carrier is asked on the account the call was placed on (its pinned credential resolved for
-   * `recording`, as playback resolves it: a revoked one is not asked, B21, or the service's own
-   * account), and what it answers is stored through the callback's own path
-   * ({@link handleCarrierRecording}): the URL the adapter builds, written only to a row that
-   * asked for a recording and has none, recording-ready fired. A call whose row already has its
-   * URL, or that cannot have one, is dropped; one the carrier has no finished recording for
-   * yet, or whose account cannot be resolved, is kept until it ages out. Main process only
-   * (`bootstrap/voice.ts`); never throws. Resolves how many recordings it stored.
+   * with no recording URL ({@link mayRecoverRecording}) and still in the queue (its callback
+   * takes it out, {@link handleCarrierRecording}), once it ended long enough ago for the
+   * callback to have arrived (`bridge/recording-recovery.ts`). A pass reads the due calls page
+   * by page (`batch` a page, oldest first) until none is left, so no call ages out unasked
+   * while the sweep keeps up; it stops after `maxPerPass` calls or one sweep interval, and the
+   * next pass starts again from the oldest. The carrier is asked on the account the call was
+   * placed on (its pinned credential resolved for `recording`, as playback resolves it: a
+   * revoked one is not asked, B21, or the service's own account), and what it answers is stored
+   * through the callback's own path ({@link handleCarrierRecording}): the URL the adapter
+   * builds, written only to a row that asked for a recording and has none, recording-ready
+   * fired. A call whose row already has its URL, or that cannot have one, is dropped; one the
+   * carrier has no finished recording for yet, whose account cannot be resolved, or whose URL
+   * could not be written, is kept for the next pass until it ages out. `signal` ends the pass
+   * after the call it is on (shutdown). Main process only (`bootstrap/voice.ts`); never throws.
+   * Resolves how many recordings it stored.
    */
-  async recoverMissingRecordings(opts: { now?: number; batch?: number } = {}): Promise<number> {
+  async recoverMissingRecordings(
+    opts: { now?: number; batch?: number; maxPerPass?: number; signal?: AbortSignal } = {},
+  ): Promise<number> {
+    const now = opts.now ?? Date.now();
+    const batch = Math.max(1, opts.batch ?? RECORDING_RECOVERY_BATCH);
+    const maxPerPass = opts.maxPerPass ?? RECORDING_RECOVERY_PASS_MAX;
+    const stopAt = Date.now() + RECORDING_RECOVERY_INTERVAL_MS;
     let stored = 0;
-    const due = await this.recordingRecovery.due(opts.now ?? Date.now(), opts.batch ?? RECORDING_RECOVERY_BATCH);
-    for (const callId of due) {
-      try {
-        const row = await webrtcCallRepository.findById(callId);
-        if (
-          !row || row.recording_url || !row.recording_requested || !row.provider_call_id || !row.ended_at
-          || !findCarrierModule(row.provider)?.recoversMissingRecordings
-        ) {
-          await this.recordingRecovery.remove(callId);
-          continue;
-        }
-        let adapter: TelephonyProvider;
-        try {
-          adapter = await this.telephonyRegistry.getForCredentialId(
-            row.provider, row.telephony_credential_id ?? null, 'recording', row.tenant_id);
-        } catch (err) {
-          log.warn({ err, callId, provider: row.provider }, 'Missing recording not fetched: the call`s carrier account cannot be used for recordings');
-          continue;
-        }
-        const recordingUrl = await adapter.getRecordingUrl(row.provider_call_id);
-        if (!recordingUrl) continue;
-        await this.handleCarrierRecording(callId, row.provider, { recordingUrl, carrierCallId: row.provider_call_id });
-        await this.recordingRecovery.remove(callId);
-        stored += 1;
-        log.warn({ callId, provider: row.provider }, 'Recording callback never came — fetched the recording from the carrier and stored it');
-      } catch (err) {
-        log.error({ err, callId }, 'Fetching a missing recording from the carrier failed');
+    let looked = 0;
+    // The calls this pass kept in the queue: still at its front, so the next page starts after
+    // them. A call another path takes out meanwhile shifts the page by one: that call is looked
+    // at by the next pass instead.
+    let kept = 0;
+    for (;;) {
+      if (opts.signal?.aborted) break;
+      if (looked >= maxPerPass || Date.now() >= stopAt) {
+        log.warn({ looked, stored, kept }, 'Missing recording pass stopped at its bound — the next pass goes on from the oldest');
+        break;
       }
+      const limit = Math.min(batch, maxPerPass - looked);
+      const due = await this.recordingRecovery.due(now, limit, kept);
+      for (const callId of due) {
+        if (opts.signal?.aborted) return stored;
+        looked += 1;
+        const result = await this.recoverMissingRecording(callId);
+        if (result === 'stored') stored += 1;
+        else if (result === 'kept') kept += 1;
+      }
+      if (due.length < limit) break;
     }
     return stored;
+  }
+
+  /** One call of {@link recoverMissingRecordings}: its recording stored, the call dropped, or kept for the next pass. */
+  private async recoverMissingRecording(callId: string): Promise<'stored' | 'dropped' | 'kept'> {
+    try {
+      const row = await webrtcCallRepository.findById(callId);
+      if (
+        !row || row.recording_url || !row.recording_requested || !row.provider_call_id || !row.ended_at
+        || !findCarrierModule(row.provider)?.recoversMissingRecordings
+      ) {
+        await this.recordingRecovery.remove(callId);
+        return 'dropped';
+      }
+      let adapter: TelephonyProvider;
+      try {
+        adapter = await this.telephonyRegistry.getForCredentialId(
+          row.provider, row.telephony_credential_id ?? null, 'recording', row.tenant_id);
+      } catch (err) {
+        log.warn({ err, callId, provider: row.provider }, 'Missing recording not fetched: the call`s carrier account cannot be used for recordings');
+        return 'kept';
+      }
+      const recordingUrl = await adapter.getRecordingUrl(row.provider_call_id);
+      if (!recordingUrl) return 'kept';
+      // The callback's own path, which also takes the call out of the queue unless the write failed.
+      const result = await this.handleCarrierRecording(callId, row.provider, { recordingUrl, carrierCallId: row.provider_call_id });
+      if (result === 'written') {
+        log.warn({ callId, provider: row.provider }, 'Recording callback never came — fetched the recording from the carrier and stored it');
+        return 'stored';
+      }
+      if (result === 'unchanged') return 'dropped';
+      log.warn({ callId, provider: row.provider, result }, 'Fetched a missing recording from the carrier but could not store it — kept for the next pass');
+      return 'kept';
+    } catch (err) {
+      log.error({ err, callId }, 'Fetching a missing recording from the carrier failed');
+      return 'kept';
+    }
   }
 
   /**

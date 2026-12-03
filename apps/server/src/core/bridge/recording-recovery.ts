@@ -4,6 +4,9 @@
  * module declares `recoversMissingRecordings`. A carrier that does not retry a callback we
  * answered 5xx (or one lost on the way) would otherwise leave the call with no recording.
  *
+ * A call leaves the set when its recording callback stores the URL (`handleCarrierRecording`), or
+ * when the sweep has fetched it or found nothing left to fetch.
+ *
  * Held in Redis as one sorted set (member: the call id, score: when it ended), so a call ended
  * in a media worker is recovered by the main process's sweep and the list outlives a restart;
  * in memory without Redis. Bounded by age: a call is due once it ended {@link
@@ -23,9 +26,15 @@ export const RECORDING_RECOVERY_MIN_AGE_MS = 2 * 60_000;
  * long for a recording by default (`DIALER_ANALYSIS_RECORDING_WAIT_MINUTES`, 30).
  */
 export const RECORDING_RECOVERY_MAX_AGE_MS = 30 * 60_000;
-/** The most calls one sweep asks the carrier about. */
+/** How many due calls one read of the queue returns: a pass reads page after page until none is left. */
 export const RECORDING_RECOVERY_BATCH = 50;
-/** How often the main process sweeps (`bootstrap/voice.ts`). */
+/**
+ * The most calls one pass looks at, so a pass always ends: well above what is due in one interval
+ * (a call leaves the queue when its callback stores its URL, so only a call whose callback never
+ * came, or has not come yet, is still due).
+ */
+export const RECORDING_RECOVERY_PASS_MAX = 2_000;
+/** How often the main process sweeps (`bootstrap/voice.ts`); also the longest one pass runs. */
 export const RECORDING_RECOVERY_INTERVAL_MS = 2 * 60_000;
 
 export class RecordingRecoveryQueue {
@@ -55,23 +64,24 @@ export class RecordingRecoveryQueue {
   }
 
   /**
-   * The calls due at `nowMs`, oldest first, at most `limit`; those past the maximum age are
-   * dropped first.
+   * The calls due at `nowMs`, oldest first, at most `limit`, after skipping the first `offset`
+   * (a pass's next page: the calls it kept are still at the front); those past the maximum age
+   * are dropped first.
    */
-  async due(nowMs: number, limit = RECORDING_RECOVERY_BATCH): Promise<string[]> {
+  async due(nowMs: number, limit = RECORDING_RECOVERY_BATCH, offset = 0): Promise<string[]> {
     const oldest = nowMs - RECORDING_RECOVERY_MAX_AGE_MS;
     const newest = nowMs - RECORDING_RECOVERY_MIN_AGE_MS;
     if (!this.redis) {
       for (const [id, at] of this.memory) if (at < oldest) this.memory.delete(id);
       return [...this.memory]
         .filter(([, at]) => at <= newest)
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, limit)
+        .sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+        .slice(offset, offset + limit)
         .map(([id]) => id);
     }
     try {
       await this.redis.zremrangebyscore(this.key, '-inf', `(${oldest}`);
-      return await this.redis.zrangebyscore(this.key, oldest, newest, 'LIMIT', 0, limit);
+      return await this.redis.zrangebyscore(this.key, oldest, newest, 'LIMIT', offset, limit);
     } catch (err) {
       log.warn({ err }, 'Could not read the calls whose recording may need fetching from the carrier');
       return [];

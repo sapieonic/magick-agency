@@ -7,8 +7,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * the callback has had its time, asks Twilio for the call's recordings on the account the call was
  * placed on and stores the URL we build, through the callback's own path. On the tenant's own
  * account and on the service's; a second pass changes nothing; a revoked credential is skipped;
- * a call whose callback came, or that recorded nothing, is never asked about. The inbound leg's
- * recovery is in `twilio-inbound-connect-bridge.test.ts`.
+ * a call whose callback came, or that recorded nothing, is never asked about: its callback takes
+ * it out of the queue. One pass drains every due call on Redis, page after page. The inbound
+ * leg's recovery is in `twilio-inbound-connect-bridge.test.ts`.
  */
 
 const { env } = vi.hoisted(() => {
@@ -30,9 +31,14 @@ const { env } = vi.hoisted(() => {
   return { env: e };
 });
 
+import { randomUUID } from 'node:crypto';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
-import { RECORDING_RECOVERY_MAX_AGE_MS, RECORDING_RECOVERY_MIN_AGE_MS } from '../../../src/core/bridge/recording-recovery.js';
+import { config } from '../../../src/config/index.js';
+import {
+  RECORDING_RECOVERY_BATCH, RECORDING_RECOVERY_MAX_AGE_MS, RECORDING_RECOVERY_MIN_AGE_MS, RecordingRecoveryQueue,
+} from '../../../src/core/bridge/recording-recovery.js';
+import { getTestRedis } from '../../helpers/test-redis.js';
 import type { TwilioCallScript } from '../../mocks/twilio/index.js';
 import {
   ADMIN, SERVICE_NUMBER, SERVICE_SID, TWILIO_E2E_ENV, attemptOf, callRow, closeTwilioDb, initTwilioDb, joinAgent,
@@ -68,6 +74,11 @@ const builtRecordingUrl = (accountSid: string, recordingSid: string) =>
 
 /** When the recovery may first ask about a call that ended a moment ago. */
 const due = () => Date.now() + RECORDING_RECOVERY_MIN_AGE_MS + 1_000;
+
+/** The bridge's queue on this run's Redis, read as the sweep reads it. */
+const queue = () => new RecordingRecoveryQueue(getTestRedis(), config.redis.keyPrefix);
+/** Every call in the queue due at `due()`. */
+const queued = () => queue().due(due(), 10_000);
 
 const PATTERN = Array.from({ length: 10 }, (_, i) => i % 2 === 0);
 
@@ -185,11 +196,39 @@ describe('a Twilio recording whose callback never came (TW31)', () => {
       return x?.recording_url ? x : null;
     }, 20_000);
     expect(call.statusesFor('recording')).toEqual([200]);
+    // The call ended with no URL and was noted; its callback took it out again.
+    expect(await queued()).toEqual([]);
 
     expect(await r.bridge.recoverMissingRecordings({ now: due() })).toBe(0);
     expect(r.carrier.requestsTo('list_call_recordings')).toEqual([]);
     expect(await callRow(call.callId)).toEqual(stored);
   }, 60_000);
+
+  it('one pass drains every due call, more than a page: none is left to age out unasked', async () => {
+    const r = rig!;
+    const { call, callId, recordingSid } = await recordedCallEnded(r, 'tenant');
+    await waitFor('the call noted for recovery', async () => ((await queued()).includes(callId) ? true : null));
+    // Calls noted earlier with no row left: dropped as they are looked at, ahead of ours.
+    const stale = Array.from({ length: 2 * RECORDING_RECOVERY_BATCH + 7 }, () => randomUUID());
+    for (const [i, id] of stale.entries()) await queue().add(id, Date.now() - 60_000 - i);
+    expect(await queued()).toHaveLength(stale.length + 1);
+
+    expect(await r.bridge.recoverMissingRecordings({ now: due() })).toBe(1);
+    expect(r.carrier.requestsTo('list_call_recordings').map((q) => q.id)).toEqual([call.sid]);
+    expect((await callRow(callId))?.recording_url).toBe(builtRecordingUrl(r.tenant.sid, recordingSid));
+    expect(await queued()).toEqual([]);
+  }, 60_000);
+
+  it('the queue on Redis pages after the calls a pass kept, oldest first', async () => {
+    const q = queue();
+    const now = Date.now();
+    for (const [id, ago] of [['c', 3], ['a', 5], ['b', 4], ['d', 3], ['e', 2.5]] as const) await q.add(id, now - ago * 60_000);
+    expect(await q.due(now, 10)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(await q.due(now, 2, 2)).toEqual(['c', 'd']);
+    expect(await q.due(now, 2, 4)).toEqual(['e']);
+    await q.remove('a');
+    expect(await q.due(now, 2, 1)).toEqual(['c', 'd']);
+  });
 
   it('a call never answered recorded nothing and is never asked about', async () => {
     const r = rig!;
