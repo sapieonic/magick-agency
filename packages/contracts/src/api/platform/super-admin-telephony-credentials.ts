@@ -49,7 +49,7 @@ export interface TelephonyCredential {
   provider: string;
   label: string;
   status: TelephonyCredentialStatus;
-  /** The carrier's public account id (Plivo: auth_id). */
+  /** The carrier's public account id (Plivo: auth_id; Twilio: the Account SID). */
   account_ref: string;
   public_config: Record<string, unknown>;
   secret_version: number;
@@ -257,8 +257,9 @@ export interface TelephonyCredentialSyncNumbersResponse {
  *   the last Re-point is still live on the credential: its hangup still needs the token that
  *   Re-point replaced, which a second Re-point would drop. Try again once it has ended (at most
  *   the longest call, about four hours, after that Re-point).
- * - `inbound_unconfigured` (503): the server has no public base for Plivo's callbacks
- *   (`PLIVO_WEBHOOK_BASE_URL`), so it cannot give the carrier inbound URLs.
+ * - `inbound_unconfigured` (503): the server has no public base for the carrier's callbacks
+ *   (`PLIVO_WEBHOOK_BASE_URL`, `TWILIO_WEBHOOK_BASE_URL`), so it cannot give the carrier inbound
+ *   URLs.
  * - `phone_number_not_found` (404): no such phone number.
  * - `phone_number_not_linkable` (409): the number cannot be linked (not synced from a
  *   credential, not active, not assigned to the credential's tenant, the credential not

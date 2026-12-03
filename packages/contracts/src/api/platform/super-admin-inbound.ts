@@ -1,6 +1,7 @@
 /**
  * **NEW.** Inbound calls in the super-admin console (`docs/inbound.md` §8.1, IB6): a tenant
- * credential's inbound state (one Plivo Application on the tenant's account) and each synced
+ * credential's inbound state (one inbound app on the tenant's account: Plivo's Application or
+ * Twilio's TwiML App, `docs/twilio.md` §2.10) and each synced
  * number's link to it. Only super-admins enable inbound and link numbers: both write to the
  * tenant's carrier account, which tenant admins cannot see (PL15).
  *
@@ -116,7 +117,8 @@ export interface TelephonyCredentialInboundNumber {
 export interface TelephonyCredentialInboundResponse {
   inbound: TelephonyCredentialInbound;
   /**
-   * Whether this server can give the carrier inbound URLs (`PLIVO_WEBHOOK_BASE_URL` is set).
+   * Whether this server can give the carrier inbound URLs (the credential's carrier's webhook
+   * base is set: `PLIVO_WEBHOOK_BASE_URL`, `TWILIO_WEBHOOK_BASE_URL`).
    * False: Enable and Re-point are refused (`inbound_unconfigured`).
    */
   webhook_base_configured: boolean;

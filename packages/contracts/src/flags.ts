@@ -232,7 +232,7 @@ export const AGENCY_FLAGS = Object.freeze({
     description: 'Agency reports: agent, campaign and account performance reports as PDF and Excel, ad hoc or on a schedule',
   },
 
-  // ── Inbound calls on Plivo numbers ───────────────────────────────────────────
+  // ── Inbound calls on Plivo and Twilio numbers ────────────────────────────────
   //
   // `docs/inbound.md` §8.1. Gates the CONSOLE surfaces only: the account's inbound routes, the
   // Missed inbound list, and their nav items (every `/proxy/agency/inbound/*` route answers
