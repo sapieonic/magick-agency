@@ -44,7 +44,14 @@ async function twilioRow(): Promise<{ id: string; display_name: string; status: 
   return rows[0];
 }
 
-describe('0094 — Twilio`s provider row, seeded inactive (TW2)', () => {
+/** Every column of the twilio row, as JSON (timestamps as text, so they compare exactly). */
+async function wholeTwilioRow(): Promise<Record<string, unknown> | undefined> {
+  const { rows } = await pool().query<{ row: Record<string, unknown> }>(
+    `SELECT to_jsonb(t) AS row FROM telephony_providers t WHERE name = 'twilio'`);
+  return rows[0]?.row;
+}
+
+describe('0094— Twilio`s provider row, seeded inactive (TW2)', () => {
   it('one Up and one Down marker; nothing but the seed and its Down', () => {
     const text = readFileSync(join(MIGRATIONS_DIR, FILE), 'utf8');
     expect(text.match(/^-- Up Migration$/gm)).toHaveLength(1);
@@ -62,10 +69,20 @@ describe('0094 — Twilio`s provider row, seeded inactive (TW2)', () => {
   });
 
   it('Up never changes a row already there (ON CONFLICT DO NOTHING)', async () => {
+    // Checked after 0094 alone, before whileDown's finally re-applies 0095 (which sets the status
+    // to active whatever 0094 did). Every column differs from what the seed would write, and the
+    // timestamps are in the past, so any update shows (the trigger bumps updated_at).
     await whileDown(async () => {
-      await pool().query(`INSERT INTO telephony_providers (name, display_name, status) VALUES ('twilio', 'Twilio (ops)', 'active')`);
+      await pool().query(
+        `INSERT INTO telephony_providers (name, display_name, status, created_at, updated_at)
+         VALUES ('twilio', 'Twilio (ops)', 'active', '2020-01-02T03:04:05Z', '2020-01-02T03:04:05Z')`);
+      const before = await wholeTwilioRow();
+      await migrate('up', 1);
+      const after = await wholeTwilioRow();
+      expect(after).toMatchObject({ display_name: 'Twilio (ops)', status: 'active' });
+      expect(new Date(after!['updated_at'] as string).toISOString()).toBe('2020-01-02T03:04:05.000Z');
+      expect(after).toEqual(before);
     });
-    expect(await twilioRow()).toMatchObject({ display_name: 'Twilio (ops)', status: 'active' });
   });
 
   it('Down keeps the row while a phone number references it', async () => {
