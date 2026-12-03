@@ -161,6 +161,11 @@ The second independent review (seven reviewers), and how each finding was resolv
   App of a number on a trunk; Re-point refuses naming the numbers, Unlink leaves the number on its
   trunk (`skipped_on_trunk`). The 15-minute health pass now logs linked numbers on a trunk and counts
   them in `agency_inbound_numbers_on_trunk` (alert `agy-inbound-numbers-on-trunk`).
+- **A linked number moved off the inbound app went unseen** (taken off a SIP trunk, which leaves it on
+  no app, or pointed at another app in the carrier's console), and nothing could put it back. Fixed,
+  on both carriers: health and the 15-minute pass name such numbers (`numbers_off_app`, gauge
+  `agency_inbound_numbers_off_app`, alert `agy-inbound-numbers-off-app`), and Re-point sets them back
+  on the app (never a number on a trunk).
 - **Four of Twilio's five withheld-caller numbers read as real callers.** Fixed: all five are withheld.
 - **A repeated `token` in an inbound callback's query** made the answer count a fallback. Fixed, on
   both carriers: it is refused as having no token.
