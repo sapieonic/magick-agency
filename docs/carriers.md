@@ -5,7 +5,7 @@ How a carrier (VoiceLink, Plivo, Twilio, a future one) plugs into the voice engi
 tenant's own account (bring-your-own-carrier, BYOC) as Plivo does. Amends B18 (VoiceLink was the
 service's account only). Rulings are **default, pending Manas** until he ratifies them.
 
-Twilio, the third carrier (2026-12-03), is planned and recorded in [`twilio.md`](twilio.md)
+Twilio, the third carrier (2026-12-03), is built and recorded in [`twilio.md`](twilio.md)
 (rulings TW1–TW33). It is the first carrier with an **optional** service account and the first with
 a service account **and** synced tenant numbers, so three rulings here are amended by it: CR6 by
 TW16, CR10 by TW3 and CR11 by TW19 (each row below says how).
@@ -93,7 +93,7 @@ the catalogue (§4).
 
 | Piece | Where | Required when |
 |---|---|---|
-| `CarrierModule` (media, hangup style, lifecycle, `streamTokenIn`) | `<carrier>/<carrier>.media.ts`, listed in `carrier-modules.ts` | always |
+| `CarrierModule` (media, hangup style, lifecycle, `streamTokenIn`; optional `recoversMissingRecordings`, `limitsInboundCallDuration`) | `<carrier>/<carrier>.media.ts`, listed in `carrier-modules.ts` | always |
 | Service adapter from env | `SERVICE_ADAPTERS` in `factory.ts` | `accounts.service` |
 | Tenant adapter from a resolved credential | `TENANT_ADAPTERS` in `factory.ts` (was `BYOC_ADAPTERS`) | `accounts.tenant` |
 | Credential spec (fields, schemas, `check`, optional `listNumbers`, optional `reservedAccountRefs`) | `<carrier>/<carrier>.credential-spec.ts`, listed in `credentials/credential-specs.ts` | `accounts.tenant` |
@@ -118,7 +118,17 @@ Three carrier-neutral pieces came with Twilio (TW-A, [`twilio.md`](twilio.md) §
 - The calls-per-second gate is `telephony/dial-rate.ts` (`dialRateKey(carrier, account)`,
   `acquireDialSlot`), keyed per carrier and account; Plivo's names in `plivo/plivo-dial-rate.ts`
   re-export it, its limiter keeping its own process-wide instance on the same Redis keys
-  (`plivo:dial_rate:<auth_id>`).
+  (`plivo:dial_rate:<auth_id>`). A blank number setting of either carrier (`TWILIO_CALLS_PER_SECOND=`,
+  the dial-rate wait, the request and ring timeouts) counts as unset and takes its default.
+
+Two optional `CarrierModule` flags came with the reviews of Twilio's build (Twilio declares both):
+
+- `recoversMissingRecordings`: a recorded, answered call that ends with no recording URL is queued
+  and its recording asked of the carrier (`getRecordingUrl`) by the main process's sweep (TW31).
+- `limitsInboundCallDuration`: an inbound leg bound to an agent is given a time limit on the
+  carrier's side (`limitCallDuration`), asked only for such a carrier, before its credential is
+  resolved; on a carrier without it the bind resolves no credential for the limit. The conformance
+  test holds the flag equal to the adapters that implement `limitCallDuration`.
 
 ## 3. Rulings
 
@@ -155,7 +165,9 @@ Three carrier-neutral pieces came with Twilio (TW-A, [`twilio.md`](twilio.md) §
   `InboundCarrierApi` (TW19);
 - `serviceAccountReady` is declared by a carrier with no service adapter, or reads ready on an
   empty env (TW3);
-- a carrier with both modes does not reserve its service account's ref (CR3, TW6).
+- a carrier with both modes does not reserve its service account's ref (CR3, TW6);
+- a carrier module declares `limitsInboundCallDuration` but its adapters do not implement
+  `limitCallDuration`, or the other way round.
 
 `provider-capabilities.test.ts` and `carrier-modules.test.ts` keep their own checks and read the
 catalogue rather than separate name lists.
