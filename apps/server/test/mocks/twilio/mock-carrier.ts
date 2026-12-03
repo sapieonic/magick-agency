@@ -65,7 +65,7 @@ import { rfc2822, SID_PATTERN, twilioSid, TWILIO_API_VERSION } from './ids.js';
 export const TWILIO_API_BASE = 'https://api.twilio.com';
 
 export type TwilioRoute =
-  | 'account' | 'create_call' | 'get_call' | 'update_call' | 'start_recording' | 'get_recording' | 'recording_media'
+  | 'account' | 'create_call' | 'get_call' | 'update_call' | 'start_recording' | 'list_call_recordings' | 'get_recording' | 'recording_media'
   | 'list_numbers' | 'get_number' | 'update_number'
   | 'list_applications' | 'create_application' | 'get_application' | 'update_application' | 'delete_application'
   | 'unknown';
@@ -251,7 +251,7 @@ function routeOf(method: string, path: string): { route: TwilioRoute; accountSid
   let m = /^Calls\/([^/]+)\.json$/.exec(rest);
   if (m) return method === 'GET' ? r('get_call', m[1]!) : method === 'POST' ? r('update_call', m[1]!) : r('unknown');
   m = /^Calls\/([^/]+)\/Recordings\.json$/.exec(rest);
-  if (m) return method === 'POST' ? r('start_recording', m[1]!) : r('unknown');
+  if (m) return method === 'POST' ? r('start_recording', m[1]!) : method === 'GET' ? r('list_call_recordings', m[1]!) : r('unknown');
   m = /^Recordings\/([^/.]+)\.json$/.exec(rest);
   if (m) return method === 'GET' ? r('get_recording', m[1]!) : r('unknown');
   m = /^Recordings\/([^/.]+)(?:\.mp3|\.wav)?$/.exec(rest);
@@ -668,6 +668,9 @@ export class MockTwilioCarrier {
       case 'start_recording':
         this.handleStartRecording(acct, id!, body, send);
         return;
+      case 'list_call_recordings':
+        this.handleListCallRecordings(acct, id!, send);
+        return;
       case 'get_recording':
       case 'recording_media':
         this.handleRecording(route, acct, id!, url.pathname, send);
@@ -885,6 +888,22 @@ export class MockTwilioCarrier {
     const asked = Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Array.isArray(v) ? v.join(' ') : v]));
     const rec = call.startRecording('StartCallRecordingAPI', asked, cb ?? null, events, channels === 'dual' ? 2 : 1);
     send(201, { ...this.recordingResource(rec), uri: `/${TWILIO_API_VERSION}/Accounts/${acct.sid}/Calls/${call.sid}/Recordings/${rec.sid}.json` });
+  }
+
+  /** `GET …/Calls/{sid}/Recordings.json`: the call's recordings on this account, oldest first (a call not found is an empty page, as Twilio's list is). */
+  private handleListCallRecordings(acct: MockTwilioAccount, callSid: string, send: Send): void {
+    const recordings = [...this.recordings.values()]
+      .filter((r) => r.accountSid === acct.sid && r.callSid === callSid)
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .map((r) => this.recordingResource(r));
+    send(200, {
+      recordings,
+      first_page_uri: `/${TWILIO_API_VERSION}/Accounts/${acct.sid}/Calls/${callSid}/Recordings.json?PageSize=50&Page=0`,
+      next_page_uri: null,
+      page: 0,
+      page_size: 50,
+      uri: `/${TWILIO_API_VERSION}/Accounts/${acct.sid}/Calls/${callSid}/Recordings.json?PageSize=50&Page=0`,
+    });
   }
 
   private handleRecording(route: 'get_recording' | 'recording_media', acct: MockTwilioAccount, sid: string, path: string, send: Send): void {

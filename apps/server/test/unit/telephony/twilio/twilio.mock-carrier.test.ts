@@ -1,8 +1,8 @@
 // The Twilio adapter against the mock Twilio carrier (`test/mocks/twilio`), written from Twilio's
 // public documentation rather than from the adapter: a dial the mock accepts field by field, a
 // hangup of a ringing call that ends it `canceled`, a repeated hangup (21220, already gone), a
-// live hangup, the on-demand recording and the URL we build for it, the call status read, the
-// injected faults, and the callbacks the mock signs, verified and read by the adapter.
+// live hangup, the on-demand recording and the URL we build for it (and the call's recording
+// list naming it), the call status read, the injected faults, and the callbacks the mock signs, verified and read by the adapter.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -290,11 +290,12 @@ describe('a live call through the mock carrier', () => {
     const media = await carrier.fetch(url!, { headers: { Authorization: carrier.basicAuth() } });
     expect(media.status).toBe(200);
     expect(media.headers.get('content-type')).toBe('audio/mpeg');
-    // The mock does not model a call's recording list (`GET …/Calls/{sid}/Recordings.json`, which
-    // Twilio serves): it answers 404, and the best-effort lookup is null. The fake-fetch test pins
-    // the lookup against Twilio's documented answer.
-    expect(await a.getRecordingUrl(providerCallId)).toBeNull();
-    expect(carrier.requests.at(-1)).toMatchObject({ route: 'unknown', status: 404 });
+    // The call's recording list (`GET …/Calls/{sid}/Recordings.json`) names the same recording,
+    // and the lookup builds the same URL; a call with none, or another account's, lists nothing.
+    expect(await a.getRecordingUrl(providerCallId)).toBe(url);
+    expect(carrier.requests.at(-1)).toMatchObject({ route: 'list_call_recordings', status: 200 });
+    expect(await a.getRecordingUrl(`CA${'0e'.repeat(16)}`)).toBeNull();
+    expect(carrier.requests.at(-1)).toMatchObject({ route: 'list_call_recordings', status: 200 });
   });
 
   it('a busy callee: the signed busy callback reads busy', async () => {
