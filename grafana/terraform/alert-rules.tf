@@ -436,7 +436,24 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "Numbers linked to inbound are attached to a SIP trunk: their calls do not reach us"
-        description   = "The scheduled inbound health check on {{ $labels.service_name }} found linked numbers attached to a SIP trunk on the tenant's Twilio account (TW33): Twilio took them off our inbound TwiML App when the trunk was set, so their callers reach the tenant's trunk, not our agents, and nothing else says so. Find them in the warn log 'Numbers linked to inbound are attached to a SIP trunk' (credentialId, tenantId, numbers), or Check health on the credential's super-admin page (it names them). Ask the tenant which they want. If the trunk is meant to take the calls: Unlink each number on the super-admin page (it stays on its trunk; nothing is written at Twilio). If our agents are meant to take them: the tenant takes each number off the trunk in Twilio's console, then Unlink and Link it again (Link sets our App on it once more; Re-point sets a number's App only when it recreates a missing App). The gauge falls on the next pass, within 15 minutes. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+        description   = "The scheduled inbound health check on {{ $labels.service_name }} found linked numbers attached to a SIP trunk on the tenant's Twilio account (TW33): Twilio took them off our inbound TwiML App when the trunk was set, so their callers reach the tenant's trunk, not our agents, and nothing else says so. Find them in the warn log 'Numbers linked to inbound are attached to a SIP trunk' (credentialId, tenantId, numbers), or Check health on the credential's super-admin page (it names them). Ask the tenant which they want. If the trunk is meant to take the calls: Unlink each number on the super-admin page (it stays on its trunk; nothing is written at Twilio). If our agents are meant to take them: the tenant takes each number off the trunk in Twilio's console (that leaves it on no App), then Re-point the credential on the super-admin page: it puts each linked number found off our App back on it, and says which. The gauge falls on the next pass, within 15 minutes. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+      },
+      {
+        uid  = "agy-inbound-numbers-off-app"
+        name = "Numbers linked to inbound are off the inbound app"
+        # The scheduled health check (every 15m) found linked numbers, not on a SIP trunk, that are
+        # on no inbound app or another one at the carrier (Plivo or Twilio): moved in the carrier's
+        # console, or taken off a Twilio trunk (which leaves a number on no App). Their calls go
+        # elsewhere, or nowhere, and none reach us, with no error anywhere. A gauge set each pass
+        # (0 when no check could ask), so no guard; 20m is one pass and a margin.
+        expr          = "max by (service_name) (agency_inbound_numbers_off_app{${local.agency}})"
+        op            = "gt"
+        threshold     = 0
+        for           = "20m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Numbers linked to inbound are off the inbound app: their calls do not reach us"
+        description   = "The scheduled inbound health check on {{ $labels.service_name }} found linked numbers that are on no inbound app, or on another one, on the tenant's carrier account (Plivo's Application, Twilio's TwiML App), and not on a SIP trunk: someone moved them in the carrier's console, or the tenant took them off a Twilio trunk. Their callers reach whatever the number now points at (or nothing), not our agents, and nothing else says so. Find them in the warn log 'Numbers linked to inbound are not on the inbound app' (credentialId, tenantId, numbers), or Check health on the credential's super-admin page (it names them). Ask the tenant whether the move was meant. If our agents are meant to take the calls: Re-point the credential on the super-admin page; it puts each linked number found off our app back on it and says which (a number on a SIP trunk is left there). If not: Unlink each number (Unlink puts it back on the app it was on before it was linked). The gauge falls on the next pass, within 15 minutes. Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
         uid  = "agy-inbound-ring-push-failed"
