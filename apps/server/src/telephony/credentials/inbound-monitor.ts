@@ -19,6 +19,11 @@
 //    carrier's console otherwise breaks inbound with no signal: its calls are refused (the token
 //    or URL no longer matches) until a super-admin clicks Check health. No credential with
 //    inbound enabled: nothing is asked, nothing is logged, the gauges read 0.
+//  - Linked numbers on a SIP trunk (TW33), from the same check (`numbers_on_trunk`): a number the
+//    tenant attached to a trunk after its link sends its calls to the trunk, not here, so its
+//    callers silently stop reaching the tenant's agents. Each credential with such numbers is
+//    logged with them, and their total across the pass is `agency_inbound_numbers_on_trunk`. A
+//    check that could not ask the carrier (`unreachable`, `failed`) names none.
 //
 // Main process only (`bootstrap/voice.ts`), once per deployment.
 import { createChildLogger } from '@magick-agency/observability';
@@ -26,6 +31,7 @@ import {
   INBOUND_APPLICATION_HEALTHS,
   trackInboundApplicationHealth,
   trackInboundConnectAvailable,
+  trackInboundNumbersOnTrunk,
   type InboundApplicationHealth,
 } from '@magick-agency/observability/metrics/agency';
 import type { TelephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
@@ -57,8 +63,9 @@ const zeroCounts = (): Record<InboundApplicationHealth, number> =>
 
 /**
  * One health pass over every inbound-enabled credential, one at a time (each a carrier request
- * bounded by its carrier's request timeout). Sets `agency_inbound_applications` and returns the
- * counts; null when the credentials could not be listed (the gauges keep their last values).
+ * bounded by its carrier's request timeout). Sets `agency_inbound_applications` and
+ * `agency_inbound_numbers_on_trunk` and returns the counts; null when the credentials could not
+ * be listed (the gauges keep their last values).
  */
 export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'credentials' | 'inbound'>): Promise<Record<InboundApplicationHealth, number> | null> {
   let enabled: Awaited<ReturnType<InboundMonitorDeps['credentials']['listInboundEnabled']>>;
@@ -69,6 +76,7 @@ export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'crede
     return null;
   }
   const counts = zeroCounts();
+  let numbersOnTrunk = 0;
   for (const { credential_id: credentialId, tenant_id: tenantId, status } of enabled) {
     let health: InboundApplicationHealth;
     try {
@@ -83,6 +91,14 @@ export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'crede
               : 'Inbound Application does not match what is stored: its calls are refused until a super-admin re-points it',
           );
         }
+        const onTrunk = r.value.health.numbers_on_trunk;
+        if (onTrunk.length > 0) {
+          numbersOnTrunk += onTrunk.length;
+          log.warn(
+            { credentialId, tenantId, credentialStatus: status, numbers: onTrunk },
+            'Numbers linked to inbound are attached to a SIP trunk on the carrier account: their calls go to the trunk, not here. A super-admin unlinks them, or the tenant takes them off the trunk',
+          );
+        }
       } else {
         health = 'failed';
         log.warn({ credentialId, tenantId, credentialStatus: status, code: r.code }, 'Inbound Application health check refused for a credential');
@@ -94,6 +110,7 @@ export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'crede
     counts[health]++;
   }
   trackInboundApplicationHealth(counts);
+  trackInboundNumbersOnTrunk(numbersOnTrunk);
   return counts;
 }
 
