@@ -152,6 +152,19 @@ function describeAnswer(status: number, text: string): { code: number | null; de
   return { code, detail: `HTTP ${status}${code !== null ? ` (code ${code})` : ''}${message ? `: ${message}` : ''}` };
 }
 
+/**
+ * The failure a non-2xx answer to a REST request outside a dial means, as this folder's inbound API
+ * reads it too (`twilioInboundStatusFailure`): 401 or 403 `auth_rejected`; 429 or 5xx
+ * `unreachable` (Twilio busy or failing: nothing was decided about the request); anything else
+ * `refused`.
+ */
+export function twilioStatusFailure(operation: string, status: number, text: string): TwilioApiError {
+  const { code, detail } = describeAnswer(status, text);
+  if (status === 401 || status === 403) return new TwilioApiError('auth_rejected', operation, status, detail, code);
+  if (status === 429 || status >= 500) return new TwilioApiError('unreachable', operation, status, detail, code);
+  return new TwilioApiError('refused', operation, status, detail, code);
+}
+
 /** The longest `TimeLimit` Twilio takes, in seconds (24 hours). */
 export const TWILIO_MAX_TIME_LIMIT_SECONDS = 86_400;
 
@@ -605,9 +618,9 @@ export class TwilioAdapter implements TelephonyProvider {
   /**
    * Record a live call from now on (`POST …/Calls/{sid}/Recordings.json`, §2.8): mono, its status
    * callback (under our webhook base, over https) on `completed`. Twilio bounds a call recording
-   * by the call, which `TimeLimit` bounds. Resolves Twilio's Recording SID (null when its answer
-   * names none); throws a {@link TwilioApiError} on a malformed id or callback URL, a refusal or
-   * no answer.
+   * by the call, which `TimeLimit` bounds. Resolves Twilio's Recording SID (null when its answer names none); throws a {@link TwilioApiError}:
+   * `refused` on a malformed id or callback URL (before any request), `unreachable` on no answer,
+   * and as {@link twilioStatusFailure} reads any other non-2xx.
    */
   async startRecording(carrierCallId: string, req: StartRecordingRequest): Promise<{ recordingId: string | null }> {
     const op = 'Twilio record call';
@@ -634,10 +647,7 @@ export class TwilioAdapter implements TelephonyProvider {
       throw new TwilioApiError('unreachable', op, null, 'Twilio could not be reached');
     }
     const { status, text } = answer;
-    if (status < 200 || status >= 300) {
-      const { code, detail } = describeAnswer(status, text);
-      throw new TwilioApiError(status === 401 ? 'auth_rejected' : 'refused', op, status, detail, code);
-    }
+    if (status < 200 || status >= 300) throw twilioStatusFailure(op, status, text);
     let sid: unknown;
     try {
       sid = (JSON.parse(text) as { sid?: unknown }).sid;
@@ -650,8 +660,9 @@ export class TwilioAdapter implements TelephonyProvider {
   /**
    * Bound a live call's length on Twilio's side (`POST …/Calls/{sid}.json`, `TimeLimit`): for an
    * inbound call, whose answer TwiML has no limit of its own (a dial carries `TimeLimit` from the
-   * start, TW7). Capped at {@link TWILIO_MAX_TIME_LIMIT_SECONDS}. Throws a {@link TwilioApiError}
-   * on a malformed id or limit (before any request), a refusal or no answer.
+   * start, TW7). Capped at {@link TWILIO_MAX_TIME_LIMIT_SECONDS}. Throws a {@link TwilioApiError}:
+   * `refused` on a malformed id or limit (before any request), `unreachable` on no answer, and as
+   * {@link twilioStatusFailure} reads any other non-2xx.
    */
   async limitCallDuration(carrierCallId: string, maxSeconds: number): Promise<void> {
     const op = 'Twilio limit call';
@@ -669,8 +680,7 @@ export class TwilioAdapter implements TelephonyProvider {
     }
     const { status, text } = answer;
     if (status >= 200 && status < 300) return;
-    const { code, detail } = describeAnswer(status, text);
-    throw new TwilioApiError(status === 401 ? 'auth_rejected' : 'refused', op, status, detail, code);
+    throw twilioStatusFailure(op, status, text);
   }
 
   /** Twilio's signature covers the URL and every param, which this signature cannot carry. */

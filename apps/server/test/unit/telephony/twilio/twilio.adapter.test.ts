@@ -27,6 +27,7 @@ import {
   TwilioApiError,
   TWILIO_HANGUP_TWIML,
   twilioNumber,
+  twilioStatusFailure,
   xmlEscape,
   type TwilioFetch,
 } from '../../../../src/telephony/twilio/twilio.adapter.js';
@@ -443,6 +444,17 @@ describe('TwilioAdapter.limitCallDuration', () => {
     expect(f.sent).toHaveLength(0);
   });
 
+  it.each([
+    [400, 21220, 'refused'],
+    [403, 20003, 'auth_rejected'],
+    [429, 20429, 'unreachable'],
+    [502, 20500, 'unreachable'],
+    [503, 20503, 'unreachable'],
+  ] as const)('an answer %i is %s', async (status, code, kind) => {
+    await expect(adapter(fakeFetch([twilioErr(status, code)]).impl).limitCallDuration(CALL_SID, 60))
+      .rejects.toMatchObject({ kind, httpStatus: status, twilioCode: code });
+  });
+
   it('a refusal, a 401 and no answer throw', async () => {
     await expect(adapter(fakeFetch([twilioErr(400, 21220)]).impl).limitCallDuration(CALL_SID, 60)).rejects.toMatchObject({ kind: 'refused', twilioCode: 21220 });
     await expect(adapter(fakeFetch([twilioErr(401, 20003)]).impl).limitCallDuration(CALL_SID, 60)).rejects.toMatchObject({ kind: 'auth_rejected' });
@@ -475,6 +487,20 @@ describe('TwilioAdapter.startRecording', () => {
     await expect(adapter(f.impl).startRecording('x', { callbackUrl } as never)).rejects.toMatchObject({ kind: 'refused' });
     await expect(adapter(f.impl).startRecording(CALL_SID, { callbackUrl: 'https://evil.example/r' } as never)).rejects.toMatchObject({ kind: 'refused' });
     expect(f.sent).toHaveLength(0);
+  });
+
+  it.each([
+    [400, 21220, 'refused'],
+    [404, 20404, 'refused'],
+    [401, 20003, 'auth_rejected'],
+    [403, 20003, 'auth_rejected'],
+    [429, 20429, 'unreachable'],
+    [500, 20500, 'unreachable'],
+    [503, 20503, 'unreachable'],
+  ] as const)('an answer %i is %s, as the folder`s other requests read it', async (status, code, kind) => {
+    const err = await adapter(fakeFetch([twilioErr(status, code)]).impl).startRecording(CALL_SID, { callbackUrl } as never).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TwilioApiError);
+    expect(err).toMatchObject({ kind, httpStatus: status, twilioCode: code });
   });
 
   it('a refusal, a 401 and no answer are TwilioApiErrors with their kind and code', async () => {
@@ -521,6 +547,16 @@ describe('answer TwiML', () => {
   it('the adapter renders the same; the hangup TwiML hangs up', () => {
     expect(adapter(fakeFetch([]).impl).generateAnswerResponse('c1', stream)).toBe(renderTwilioAnswerTwiml(stream));
     expect(TWILIO_HANGUP_TWIML).toBe('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
+  });
+});
+
+describe('twilioStatusFailure', () => {
+  it.each([
+    [400, 'refused'], [404, 'refused'], [409, 'refused'], [401, 'auth_rejected'], [403, 'auth_rejected'],
+    [429, 'unreachable'], [500, 'unreachable'], [503, 'unreachable'], [504, 'unreachable'],
+  ] as const)('%i is %s', (status, kind) => {
+    expect(twilioStatusFailure('Twilio op', status, JSON.stringify({ code: 20001, message: 'm' })))
+      .toMatchObject({ kind, operation: 'Twilio op', httpStatus: status, twilioCode: 20001 });
   });
 });
 
