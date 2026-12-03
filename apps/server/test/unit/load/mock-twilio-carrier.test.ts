@@ -15,7 +15,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
  *    status and recording callbacks, the terminal outcomes, our REST hangup and cancel, callback
  *    faults, inbound calls through a TwiML App, and the calls-per-second queue;
  *  - a callback URL's connection overrides (its fragment: never signed, never sent; `rc` and `rp`
- *    honoured, Twilio's defaults without them).
+ *    honoured, Twilio's defaults without them), media payloads that are not base64 μ-law, and
+ *    recordings whose callback comes late or not at all (`absent`).
  */
 
 import http from 'node:http';
@@ -523,6 +524,7 @@ describe('scripted calls against a bare server', () => {
     answer = (id) => ({ status: 200, body: twimlFor(id) });
     onFrame = echo;
     callbackStatus = () => 204;
+    carrier.setAutoRecordingCallbacks(true);
   });
 
   async function place(script: TwilioCallScript | ((callId: string) => TwilioCallScript), opts: { sid?: string; form?: Form } = {}): Promise<TwilioCall> {
@@ -729,17 +731,26 @@ describe('scripted calls against a bare server', () => {
     await carrier.settled();
   });
 
-  it('frames Twilio would not take are recorded: no streamSid, another one, an unknown event', async () => {
+  it('frames Twilio would not take are recorded: no streamSid, another one, an unknown event, a payload that is not base64 μ-law', async () => {
     onFrame = (ws, f) => {
       if (f['event'] !== 'start') return;
+      const sid = f['streamSid'];
       ws.send(JSON.stringify({ event: 'media', media: { payload: 'AA==' } }));
       ws.send(JSON.stringify({ event: 'media', streamSid: 'MZother', media: { payload: 'AA==' } }));
-      ws.send(JSON.stringify({ event: 'playAudio', streamSid: f['streamSid'], media: { payload: 'AA==' } }));
+      ws.send(JSON.stringify({ event: 'playAudio', streamSid: sid, media: { payload: 'AA==' } }));
+      // `Buffer.from(x, 'base64')` decodes each of these to something; Twilio takes none.
+      for (const payload of ['', 'not base64!', 'AAA', 'AA=A', ' AAAA', '{"pcm":1}']) {
+        ws.send(JSON.stringify({ event: 'media', streamSid: sid, media: { payload } }));
+      }
+      // Base64 μ-law, any whole number of bytes: taken.
+      ws.send(JSON.stringify({ event: 'media', streamSid: sid, media: { payload: mulawFrame(0, true).toString('base64') } }));
+      ws.send(JSON.stringify({ event: 'media', streamSid: sid, media: { payload: Buffer.from([0xff, 0x7f, 0x00]).toString('base64') } }));
     };
-    const call = await place({ name: 'bad frames', steps: [{ do: 'answer' }, { do: 'connect' }, { do: 'start' }, { do: 'waitFor', until: (c) => c.received.length === 3 }, { do: 'hangup' }] });
+    const call = await place({ name: 'bad frames', steps: [{ do: 'answer' }, { do: 'connect' }, { do: 'start' }, { do: 'waitFor', until: (c) => c.received.length === 11 }, { do: 'hangup' }] });
     await carrier.settled();
-    expect(call.frameProblems).toHaveLength(3);
-    expect(call.receivedMedia).toHaveLength(0);
+    expect(call.frameProblems).toHaveLength(9);
+    expect(call.frameProblems.slice(3).every((p) => p.startsWith('media whose payload is not base64'))).toBe(true);
+    expect(call.receivedMedia.map((m) => m.length)).toEqual([160, 3]);
   });
 
   describe('connection overrides in a callback URL`s fragment', () => {
@@ -828,6 +839,46 @@ describe('scripted calls against a bare server', () => {
         'status callback URL: rc must be 0 to 5, was "9"',
         'status callback URL: rp must be some of ct, rt, 4xx, 5xx, all, was "sometimes"',
       ]);
+    });
+  });
+
+  describe('recording callbacks that come late, or not at all', () => {
+    it('late: the recording is finished when the call ends (listed, its media served), its callback posted when the script says', async () => {
+      carrier.setAutoRecordingCallbacks(false);
+      let checked = false;
+      const call = await place({
+        name: 'late recording callback',
+        steps: [{ do: 'answer' }, { do: 'connect' }, { do: 'hangup' }, { do: 'waitFor', until: () => checked, what: 'the test' }, { do: 'recording' }],
+      });
+      await new Promise<void>((resolve, reject) => {
+        const t0 = Date.now();
+        const tick = () => (call.ended ? resolve() : Date.now() - t0 > 5_000 ? reject(new Error('no end')) : setTimeout(tick, 5));
+        tick();
+      });
+      const rec = call.recordings[0]!;
+      expect(rec.status).toBe('completed');
+      expect(posts.map(route)).toEqual(['webrtc-answer:in-progress', 'webrtc-status:completed']);
+      expect((await api(carrier, 'GET', `/Calls/${call.sid}/Recordings.json`)).json['recordings']).toMatchObject([{ sid: rec.sid, status: 'completed' }]);
+      checked = true;
+      await carrier.settled();
+      expect(posts.map(route)).toEqual(['webrtc-answer:in-progress', 'webrtc-status:completed', 'webrtc-recording:completed']);
+    });
+
+    it('absent: no audio, so no `completed` callback, nothing served, and `absent` posted only where it was asked for', async () => {
+      const script: TwilioCallScript = { name: 'absent', recordings: 'absent', steps: [{ do: 'answer' }, { do: 'connect' }, { do: 'hangup' }] };
+      const call = await place(script);
+      await carrier.settled();
+      const rec = call.recordings[0]!;
+      expect(rec).toMatchObject({ status: 'absent', durationSeconds: 0, posted: null });
+      expect(posts.map(route)).toEqual(['webrtc-answer:in-progress', 'webrtc-status:completed']);
+      expect((await api(carrier, 'GET', `/Recordings/${rec.sid}.json`)).json).toMatchObject({ status: 'absent' });
+      expect((await api(carrier, 'GET', `/Recordings/${rec.sid}.mp3`)).status).toBe(404);
+
+      posts.length = 0;
+      answer = (id) => ({ status: 200, body: twimlFor(id).replace('recordingStatusCallbackEvent="completed"', 'recordingStatusCallbackEvent="completed absent"') });
+      await place(script);
+      await carrier.settled();
+      expect(posts.map(route)).toEqual(['webrtc-answer:in-progress', 'webrtc-status:completed', 'webrtc-recording:absent']);
     });
   });
 

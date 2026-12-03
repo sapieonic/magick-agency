@@ -23,13 +23,16 @@
  *  - when the call ends (a `hangup` step, our REST update, the TwiML): `stop` on the stream and the
  *    socket closed, the terminal status callback posted (when `completed` was asked for), then
  *    each finished recording's status callback (unless the carrier's `autoRecordingCallbacks` is
- *    off: then a `recording` step posts them);
+ *    off: then a `recording` step posts them, as late as the script likes); a script can have the
+ *    recordings end `absent` (no audio), whose callback goes only where `absent` was asked for;
  *  - a callback URL's fragment is Twilio's connection overrides ("Webhooks connection overrides"
  *    on Twilio's site): never signed and never sent, and read for `rc` (retries, 0 to 5, default
  *    1) and `rp` (what is retried: `ct`, the default, `rt`, `4xx`, `5xx`, `all`). A callback is
  *    posted again, its signature and `I-Twilio-Idempotency-Token` unchanged, while its answer is
  *    one `rp` names (a connection that failed counts as `ct`) and retries remain. Each attempt
- *    is one entry on `callbacks` (`attempt`: 0 for the first).
+ *    is one entry on `callbacks` (`attempt`: 0 for the first);
+ *  - the server's `media` frames must carry a payload that is canonical base64 of at least one
+ *    μ-law byte (else a `frameProblems` entry).
  *
  * Every step records what happened (each callback's URL, params, signature, HTTP status and body;
  * the TwiML and what was read from it; the frames the server sent back; the close) on the call, so
@@ -89,7 +92,10 @@ export type TwilioCallStep =
    * `callback: false` loses the terminal status callback (a lost callback).
    */
   | { do: 'hangup'; status?: TwilioTerminalStatus; sipResponseCode?: number; callback?: boolean; sign?: SignMode }
-  /** Post every recording status callback not posted yet (the recordings are finished first). */
+  /**
+   * Post every recording status callback not posted yet (the recordings are finished first): late,
+   * when the carrier's `autoRecordingCallbacks` is off.
+   */
   | { do: 'recording'; sign?: SignMode }
   /**
    * Any callback, with these params merged over the call's own: a forged, stale or out-of-order
@@ -126,6 +132,12 @@ export type TwilioCallStep =
 export interface TwilioCallScript {
   name: string;
   steps: TwilioCallStep[];
+  /**
+   * How the call's recordings end: `completed` (the default), or `absent` (no audio was recorded:
+   * the recording's media is never served, and its status callback is posted only where the
+   * `absent` event was asked for, as Twilio does; we ask for `completed` alone).
+   */
+  recordings?: 'completed' | 'absent';
 }
 
 export interface CallbackResult {
@@ -206,6 +218,9 @@ function retried(res: Pick<CallbackResult, 'status' | 'error'>, policy: Readonly
   return false;
 }
 
+/** Canonical base64 of at least one byte: what a `media` frame's payload must be. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 /** A recording on a call: started by `<Start><Recording>` in the TwiML or by the REST API. */
 export interface TwilioRecording {
   sid: string;
@@ -217,7 +232,7 @@ export interface TwilioRecording {
   channels: 1 | 2;
   /** The attributes or form params it was started with, as sent. */
   asked: Record<string, string>;
-  status: 'in-progress' | 'completed';
+  status: 'in-progress' | 'completed' | 'absent';
   startedAt: number;
   durationSeconds: number | null;
   /** The status callback's result once posted. */
@@ -370,6 +385,8 @@ export class TwilioCall {
   private readonly track: (p: Promise<unknown>) => void;
   private readonly onRecording: (rec: TwilioRecording) => void;
   private readonly autoRecordingCallbacks: boolean;
+  /** How this call's recordings end (the script's `recordings`). */
+  private recordingOutcome: 'completed' | 'absent' = 'completed';
   private afterConnect: TwimlNode[] = [];
   private sequence = 0;
   private frameSeq = 0;
@@ -471,6 +488,7 @@ export class TwilioCall {
 
   async run(script: TwilioCallScript): Promise<void> {
     this.scriptName = script.name;
+    this.recordingOutcome = script.recordings ?? 'completed';
     this.queued = false;
     try {
       if (!this.ended && this.wants('initiated')) await this.postStatus('initiated');
@@ -627,18 +645,26 @@ export class TwilioCall {
     return this.callback('status', this.request.StatusCallback!, this.statusParams(callStatus), sign);
   }
 
-  /** Post the status callback of every recording not posted yet, finishing any still running. */
+  /**
+   * Post the status callback of every recording not posted yet, finishing any still running; only
+   * for the event the recording ended with (`completed`, or `absent`) and only where it was asked for.
+   */
   async postRecordings(sign?: SignMode): Promise<void> {
     for (const rec of this.recordings) {
       if (rec.posted || !rec.callbackUrl) continue;
       this.finishRecording(rec);
-      if (!rec.callbackEvents.includes('completed')) continue;
+      if (!rec.callbackEvents.includes(rec.status)) continue;
       rec.posted = await this.callback('recording', rec.callbackUrl, this.recordingParams(rec), sign);
     }
   }
 
   private finishRecording(rec: TwilioRecording): void {
-    if (rec.status === 'completed') return;
+    if (rec.status !== 'in-progress') return;
+    if (this.recordingOutcome === 'absent') {
+      rec.status = 'absent';
+      rec.durationSeconds = 0;
+      return;
+    }
     rec.status = 'completed';
     rec.durationSeconds = Math.max(1, Math.round(((this.endedAt ?? Date.now()) - rec.startedAt) / 1000));
   }
@@ -990,6 +1016,11 @@ export class TwilioCall {
       const payload = (frame['media'] as { payload?: unknown } | undefined)?.payload;
       if (typeof payload !== 'string') {
         this.frameProblems.push('media with no payload');
+        return;
+      }
+      // Twilio takes base64 μ-law: `Buffer.from` would decode anything, so the text is checked.
+      if (payload === '' || !BASE64.test(payload)) {
+        this.frameProblems.push(`media whose payload is not base64 μ-law audio (${payload.length} characters)`);
         return;
       }
       const audio = Buffer.from(payload, 'base64');
