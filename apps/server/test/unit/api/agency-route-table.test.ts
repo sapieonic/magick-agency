@@ -79,6 +79,10 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /api/v1/webhooks/plivo/webrtc-answer/:_', 'Plivo answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/webrtc-status/:_', 'Plivo ring and hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/webrtc-recording/:_', 'Plivo recording-ready callback (carrier-facing)'],
+  // Twilio's outbound callbacks (docs/twilio.md §2.7, TW9): token and signature checked.
+  ['POST /api/v1/webhooks/twilio/webrtc-answer/:_', 'Twilio answer callback, replies TwiML (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/webrtc-status/:_', 'Twilio ring and terminal status callback (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/webrtc-recording/:_', 'Twilio recording-ready callback (carrier-facing)'],
   // Inbound calls (docs/inbound.md §3.1): the credential's Plivo Application posts these.
   ['POST /api/v1/webhooks/plivo/inbound-answer/:_', 'Plivo inbound answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-status/:_', 'Plivo inbound hangup callback (carrier-facing)'],

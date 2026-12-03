@@ -1,21 +1,47 @@
-// Twilio's callbacks for a bridge leg, under `/api/v1/webhooks/twilio` (docs/twilio.md §2.7):
+// Twilio's callbacks for a bridge leg, under `/api/v1/webhooks/twilio` (registered by
+// `webhooks.routes.ts`, whose plugin-scoped form parser reads their bodies; docs/twilio.md §2.7):
 //
-//   POST /twilio/webrtc-answer/:callId     Url: we answer TwiML
-//   POST /twilio/webrtc-status/:callId     StatusCallback
-//   POST /twilio/webrtc-recording/:callId  recordingStatusCallback
+//   POST /twilio/webrtc-answer/:callId     Url: we answer TwiML (`<Start><Recording>`, `<Connect><Stream>`)
+//   POST /twilio/webrtc-status/:callId     StatusCallback: `ringing`, then one terminal status
+//   POST /twilio/webrtc-recording/:callId  the `<Recording recordingStatusCallback>`
 //
-// A STUB for now: it registers no route, and its handler refuses every callback (the answer
-// with a hangup, the others 503, never a 200 for a post not processed). It exists so the
-// shared wiring (`webhooks.routes.ts`, the media-worker forwarder in `cluster/media-cluster.ts`,
-// the IPC message `carrier.twilio_callback` and its handler in `cluster/media-child.ts`) is in
-// place with no Twilio registered. The real routes and checks (the purpose-bound webhook token,
-// then `X-Twilio-Signature` from the account the call was placed on, TW9) replace this file's
-// bodies; the exported names and shapes stay.
-import type { FastifyInstance } from 'fastify';
+// Every one is checked twice before it can touch a call (TW9): the purpose-bound webhook token in
+// its URL (`?token=`; Twilio keeps an answer or callback URL's query, only `<Stream url>` drops
+// it), AND `X-Twilio-Signature` from the account the call was placed on (the tenant credential
+// pinned on it, resolved for `call_control`, or the service's own account for a call with none;
+// after teardown read off the call row). The signature covers the exact URL Twilio was given, so
+// it is rebuilt by the function that built that URL at dial time (`carrierCallbackUrl`): env's
+// `TWILIO_WEBHOOK_BASE_URL` as written, the route's own suffix and call id, and the request's
+// query. Never from a Host header, and never from the path the request arrived on. A refused
+// answer callback is answered with `<Hangup/>`, so a call we will not bridge is put down.
+//
+// Twilio's signature has no nonce. A status or recording callback is accepted once: the SHA-256
+// of its signature is its replay key for the call (`claimCallbackNonce`, wherever the callback
+// is handled), and a callback that fails to process gives the key back so Twilio's retry of it
+// (the same bytes, the same signature) is processed. The ANSWER callback is not keyed: a repeat
+// carries the same signature, refusing it would hang up a live call, and the bridge's answer is
+// idempotent per leg (it returns the same plan). Redis failing fails open, with a log line.
+//
+// A recording's URL is never read off the callback: the adapter builds it from the validated
+// Recording SID on the call's own account (`TwilioAdapter.recordingUrlFromCallback`, TW14).
+//
+// With media workers (`docs/scaling.md` §3.2) a callback whose URL carries `w` runs in the worker
+// that slot names: the route hands its parsed input to the forwarder (`cluster/media-cluster.ts`,
+// IPC `carrier.twilio_callback`) and answers with what the worker answered, TwiML included.
+import { createHash } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
+import { config } from '../../../config/index.js';
 import type { WebRtcBridgeManager } from '../../../core/webrtc-bridge-manager.js';
+import { carrierCallbackUrl, type CarrierCallbackRoute } from '../../../core/bridge/carrier-urls.js';
+import { TWILIO_HANGUP_TWIML, TwilioAdapter } from '../../../telephony/twilio/twilio.adapter.js';
+import { TWILIO_SIGNATURE_HEADER } from '../../../telephony/twilio/twilio-signature.js';
+import { normalizeTwilioCallback, twilioCallEvent } from '../../../telephony/twilio/twilio.webhook.js';
 
 const log = createChildLogger({ component: 'twilio-webhooks' });
+
+const PROVIDER = 'twilio';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The three callbacks of a bridge leg. */
 export type TwilioCallbackKind = 'answer' | 'status' | 'recording';
@@ -50,11 +76,10 @@ export type TwilioCallbackForwarder = (
 ) => Promise<TwilioCallbackAnswer | null>;
 
 /** The answer callback's refusal: hang the call up. */
-export const TWILIO_HANGUP_ANSWER: TwilioCallbackAnswer = {
-  statusCode: 200,
-  contentType: 'text/xml',
-  body: '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>',
-};
+export const TWILIO_HANGUP_ANSWER: TwilioCallbackAnswer = { statusCode: 200, contentType: 'text/xml', body: TWILIO_HANGUP_TWIML };
+const HANGUP = TWILIO_HANGUP_ANSWER;
+const OK: TwilioCallbackAnswer = { statusCode: 200, contentType: 'application/json', body: '{"status":true}' };
+const FORBIDDEN: TwilioCallbackAnswer = { statusCode: 403, contentType: 'application/json', body: '{"status":false}' };
 const UNAVAILABLE: TwilioCallbackAnswer = { statusCode: 503, contentType: 'application/json', body: '{"status":false}' };
 
 /**
@@ -62,28 +87,157 @@ const UNAVAILABLE: TwilioCallbackAnswer = { statusCode: 503, contentType: 'appli
  * are 503, never a 200 for a post that was not processed.
  */
 export function twilioCallbackUnavailable(kind: TwilioCallbackKind): TwilioCallbackAnswer {
-  return kind === 'answer' ? TWILIO_HANGUP_ANSWER : UNAVAILABLE;
+  return kind === 'answer' ? HANGUP : UNAVAILABLE;
+}
+
+/** A refusal: the answer callback hangs the call up, the others are 403. */
+function refuse(kind: TwilioCallbackKind): TwilioCallbackAnswer {
+  return kind === 'answer' ? HANGUP : FORBIDDEN;
+}
+
+/** The headers the signature check reads, and no other (they are what crosses to a worker). */
+export function twilioSignatureHeaders(headers: Record<string, unknown>): Record<string, string> {
+  const v = headers[TWILIO_SIGNATURE_HEADER];
+  return typeof v === 'string' ? { [TWILIO_SIGNATURE_HEADER]: v } : {};
 }
 
 /**
- * Handle one Twilio callback. STUB: no Twilio is registered, so nothing is verified or run and
- * every callback is refused as unavailable. Never throws.
+ * The replay key of a verified callback (TW9): the SHA-256 of its signature, hex. Twilio signs
+ * the URL and every param, so two different callbacks never share one, and Twilio's own retry of
+ * a callback (the same bytes) always does.
+ */
+export function twilioReplayKey(signature: string): string {
+  return `twilio-sig:${createHash('sha256').update(signature.trim(), 'utf8').digest('hex')}`;
+}
+
+/**
+ * Handle one Twilio callback: verify the webhook token and the signature, claim the replay key
+ * (status and recording only), then hand it to the bridge. Never throws for a bad request (each
+ * is refused); a fault reading the call answers the answer callback with a hangup and the others
+ * with 503, giving the replay key back.
  */
 export async function handleTwilioCallback(
-  _bridge: WebRtcBridgeManager,
+  bridge: WebRtcBridgeManager,
   input: TwilioCallbackInput,
 ): Promise<TwilioCallbackAnswer> {
-  log.warn({ callId: input.callId, kind: input.kind }, 'Twilio callback while Twilio is not registered — refusing');
-  return twilioCallbackUnavailable(input.kind);
+  const { kind, callId } = input;
+  /** The replay key this request claimed, given back if it fails to process. */
+  let claimed: string | null = null;
+  if (!UUID.test(callId)) {
+    log.warn({ kind }, 'Twilio callback for a malformed call id — refusing');
+    return refuse(kind);
+  }
+  try {
+    if (!await bridge.verifyWsToken(callId, input.token, 'webhook')) {
+      log.warn({ callId, kind }, 'Twilio callback with an invalid webhook token — refusing');
+      return refuse(kind);
+    }
+    const adapter = await bridge.carrierCallbackAdapter(callId, PROVIDER);
+    if (!(adapter instanceof TwilioAdapter)) {
+      log.warn({ callId, kind }, 'Twilio callback for a call with no Twilio account to check it against — refusing');
+      return refuse(kind);
+    }
+    // Twilio signs every callback: an adapter that cannot check one (an unconfigured service
+    // account) refuses it.
+    const signed = adapter.verifyCarrierRequest({ method: 'POST', url: input.url, params: input.params, headers: input.headers });
+    if (!signed) {
+      log.warn({ callId, kind, accountMode: adapter.accountMode }, 'Twilio callback with a signature that does not verify — refusing');
+      return refuse(kind);
+    }
+
+    const n = normalizeTwilioCallback(kind, input.params);
+    if (kind === 'answer') {
+      // Not replay-keyed (TW9): the bridge answers a leg once and a repeat gets the same plan.
+      const event = twilioCallEvent(n, callId);
+      const plan = event ? await bridge.answerCarrierCall(callId, event, PROVIDER) : null;
+      if (!plan) return HANGUP;
+      const twiml = adapter.generateAnswerResponse(callId, plan.streamUrl, {
+        enableRecording: plan.enableRecording,
+        ...(plan.recordingCallbackUrl ? { recordingCallbackUrl: plan.recordingCallbackUrl } : {}),
+        ...(plan.maxDurationSeconds ? { recordingMaxLengthSeconds: plan.maxDurationSeconds, maxDurationSeconds: plan.maxDurationSeconds } : {}),
+      });
+      log.info({ callId, record: plan.enableRecording, accountMode: adapter.accountMode }, 'Twilio answer callback — streaming the call to the bridge');
+      return { statusCode: 200, contentType: 'text/xml', body: twiml };
+    }
+
+    // A verified signature is non-empty (`verifyTwilioSignature` refuses one without).
+    const key = twilioReplayKey(input.headers[TWILIO_SIGNATURE_HEADER] ?? '');
+    if (!await bridge.claimCallbackNonce(callId, key)) {
+      log.warn({ callId, kind }, 'Twilio callback whose signature this call has already seen (a replay) — refusing');
+      return refuse(kind);
+    }
+    claimed = key;
+
+    if (kind === 'status') {
+      const event = twilioCallEvent(n, callId);
+      log.info(
+        { callId, callStatus: n.callStatus, eventType: event?.eventType, sequenceNumber: n.sequenceNumber },
+        'Twilio status callback received',
+      );
+      if (event) await bridge.handleCarrierStatus(callId, event, PROVIDER);
+      return OK;
+    }
+
+    // The URL we store is built by us, only for a completed recording on this call's account.
+    const recordingUrl = adapter.recordingUrlFromCallback(n);
+    log.info(
+      { callId, recordingStatus: n.recordingStatus, hasRecordingSid: n.recordingSid !== '', stored: recordingUrl !== null },
+      'Twilio recording callback received',
+    );
+    if (recordingUrl) {
+      await bridge.handleCarrierRecording(callId, PROVIDER, { recordingUrl, carrierCallId: n.callSid });
+    }
+    return OK;
+  } catch (err) {
+    log.error({ err, callId, kind }, 'Twilio callback failed');
+    if (claimed !== null) await bridge.releaseCallbackNonce(callId, claimed);
+    return twilioCallbackUnavailable(kind);
+  }
 }
 
+/** Form params as one string per key (a repeated key keeps its first value). */
+function formParams(body: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!body || typeof body !== 'object') return out;
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v;
+    else if (Array.isArray(v) && typeof v[0] === 'string') out[k] = v[0];
+  }
+  return out;
+}
+
+/** Each callback kind's route under the Twilio namespace, as the dial named it. */
+const ROUTE_OF: Record<TwilioCallbackKind, CarrierCallbackRoute> = {
+  answer: 'webrtc-answer',
+  status: 'webrtc-status',
+  recording: 'webrtc-recording',
+};
+
 /**
- * Register Twilio's outbound callback routes. STUB: registers nothing (no route under
- * `/webhooks/twilio` exists until Twilio is registered).
+ * The URL Twilio was handed for this callback, and so the one it signed: rebuilt from env's base
+ * by the dial's own builder, with the request's query as it arrived. Null when
+ * `TWILIO_WEBHOOK_BASE_URL` is unset or not an absolute URL (no dial could have named it).
  */
+export function twilioCallbackPublicUrl(
+  base: string,
+  kind: TwilioCallbackKind,
+  callId: string,
+  requestUrl: string,
+): string | null {
+  if (!base) return null;
+  try {
+    new URL(base);
+  } catch {
+    return null;
+  }
+  const q = requestUrl.indexOf('?');
+  return carrierCallbackUrl(base, ROUTE_OF[kind], callId, q >= 0 ? requestUrl.slice(q) : '');
+}
+
+/** Register Twilio's outbound callback routes (TW9). */
 export function registerTwilioWebhookRoutes(
-  _app: FastifyInstance,
-  _opts: {
+  app: FastifyInstance,
+  opts: {
     webrtcBridge: WebRtcBridgeManager | null | undefined;
     /** The media-worker forwarder, read per request (set once the cluster starts); null in one process. */
     forwarder: () => TwilioCallbackForwarder | null;
@@ -91,5 +245,36 @@ export function registerTwilioWebhookRoutes(
     webhookBaseUrl?: () => string;
   },
 ): void {
-  // Nothing yet.
+  const baseUrl = opts.webhookBaseUrl ?? (() => config.telephony.twilio?.webhookBaseUrl ?? '');
+  const route = (kind: TwilioCallbackKind, path: string): void => {
+    app.post(path, async (
+      request: FastifyRequest<{ Params: { callId: string }; Querystring: { token?: string; w?: string } }>,
+      reply: FastifyReply,
+    ) => {
+      const send = (a: TwilioCallbackAnswer) => reply.code(a.statusCode).type(a.contentType).send(a.body);
+      const { callId } = request.params;
+      const bridge = opts.webrtcBridge;
+      if (!bridge) return send(refuse(kind));
+      const url = twilioCallbackPublicUrl(baseUrl(), kind, callId, request.url);
+      if (!url) {
+        log.error({ callId, kind }, 'TWILIO_WEBHOOK_BASE_URL is not set: a Twilio callback cannot be verified — refusing');
+        return send(refuse(kind));
+      }
+      const input: TwilioCallbackInput = {
+        kind,
+        callId,
+        token: typeof request.query?.token === 'string' ? request.query.token : undefined,
+        url,
+        params: formParams(request.body),
+        headers: twilioSignatureHeaders(request.headers),
+      };
+      const forwarder = opts.forwarder();
+      const hint = typeof request.query?.w === 'string' ? request.query.w : undefined;
+      const forwarded = forwarder ? await forwarder({ ...input, hint }) : null;
+      return send(forwarded ?? await handleTwilioCallback(bridge, input));
+    });
+  };
+  route('answer', `/twilio/${ROUTE_OF.answer}/:callId`);
+  route('status', `/twilio/${ROUTE_OF.status}/:callId`);
+  route('recording', `/twilio/${ROUTE_OF.recording}/:callId`);
 }
