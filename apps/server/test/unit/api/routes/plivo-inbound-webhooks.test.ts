@@ -6,9 +6,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // (+ the request's query), never env's base nor the path the request arrived on, which is what is
 // under test. The credential store, the router seam and the bridge are stubs.
 
+const { log } = vi.hoisted(() => ({
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), isLevelEnabled: () => false },
+}));
 vi.mock('@magick-agency/observability', () => ({
-  createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), isLevelEnabled: () => false }),
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), isLevelEnabled: () => false },
+  createChildLogger: () => log,
+  logger: log,
 }));
 vi.mock('@magick-agency/observability/metrics/agency', () => ({ trackInboundAnswer: vi.fn() }));
 vi.mock('../../../../src/config/index.js', () => ({
@@ -34,6 +37,7 @@ import {
   PLIVO_INBOUND_BUSY_XML, PLIVO_INBOUND_CALLBACK_XML, PLIVO_INBOUND_CLOSED_XML, PLIVO_INBOUND_FALLBACK_XML,
 } from '../../../../src/telephony/plivo/plivo-inbound.webhook.js';
 import { resetInboundCallRouter, setInboundCallRouter, type InboundCallRouter } from '../../../../src/seams/inbound-call-router.js';
+import { trackInboundAnswer } from '@magick-agency/observability/metrics/agency';
 
 const AUTH = 'tenant-auth-token-current';
 const CRED = '6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5';
@@ -75,10 +79,10 @@ async function post(
   app: FastifyInstance,
   kind: 'answer' | 'status',
   params: Record<string, string>,
-  o: { token?: string; signedUrl?: string; nonce?: string; authToken?: string; credentialId?: string } = {},
+  o: { token?: string; rawQuery?: string; signedUrl?: string; nonce?: string; authToken?: string; credentialId?: string } = {},
 ) {
   const credentialId = o.credentialId ?? CRED;
-  const query = o.token === undefined ? `?token=${TOKEN}` : o.token === '' ? '' : `?token=${o.token}`;
+  const query = o.rawQuery ?? (o.token === undefined ? `?token=${TOKEN}` : o.token === '' ? '' : `?token=${o.token}`);
   const nonce = o.nonce ?? nextNonce();
   const subject = o.signedUrl ?? `${kind === 'answer' ? STORED_ANSWER : STORED_HANGUP}${query}`;
   return app.inject({
@@ -157,6 +161,17 @@ describe('Plivo inbound webhooks', () => {
       bridge.inboundCallbackAdapter.mockResolvedValueOnce(null);
       expect((await post(app, 'answer', ARRIVAL)).body).toBe(PLIVO_HANGUP_XML);
       expect(router.answer).not.toHaveBeenCalled();
+    });
+
+    it('a repeated purpose token (?token=a&token=b, an array) is refused like a missing one: no read, no fault, no fallback', async () => {
+      // Each value alone is the right token and the request is signed over its own query: only the repeat is wrong.
+      const rawQuery = `?token=${TOKEN}&token=${TOKEN}`;
+      const res = await post(app, 'answer', ARRIVAL, { rawQuery, signedUrl: `${STORED_ANSWER}${rawQuery}` });
+      expect(res.body).toBe(PLIVO_HANGUP_XML);
+      expect(credentials.findInboundForCallback).not.toHaveBeenCalled();
+      expect(router.answer).not.toHaveBeenCalled();
+      expect(vi.mocked(trackInboundAnswer).mock.calls.map((c) => c[0])).toEqual(['refused']);
+      expect(log.error).not.toHaveBeenCalled();
     });
 
     it('a replayed callback (same nonce) is refused; the first is answered', async () => {
@@ -284,6 +299,14 @@ describe('Plivo inbound webhooks', () => {
       expect(bridge.handleCarrierStatus).not.toHaveBeenCalled();
       expect((await post(app, 'status', { CallUUID: 'cu-1', CallStatus: 'in-progress' })).statusCode).toBe(200);
       expect(router.ended).toHaveBeenCalledTimes(1);
+    });
+
+    it('a repeated purpose token (an array) is a 403 like a missing one: no read, no fault logged', async () => {
+      const rawQuery = `?token=${TOKEN}&token=${TOKEN}`;
+      expect((await post(app, 'status', HANGUP, { rawQuery, signedUrl: `${STORED_HANGUP}${rawQuery}` })).statusCode).toBe(403);
+      expect(credentials.findInboundForCallback).not.toHaveBeenCalled();
+      expect(router.ended).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
     });
 
     it('a replay is 403; a fault is 503 with the nonce given back', async () => {

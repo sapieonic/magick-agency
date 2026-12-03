@@ -7,9 +7,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // which is what is under test. The credential store, the router seam and the bridge are stubs.
 // Ids are built from pieces: no literal Twilio-shaped id is committed.
 
+const { log } = vi.hoisted(() => ({
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), isLevelEnabled: () => false },
+}));
 vi.mock('@magick-agency/observability', () => ({
-  createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), isLevelEnabled: () => false }),
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), isLevelEnabled: () => false },
+  createChildLogger: () => log,
+  logger: log,
 }));
 vi.mock('@magick-agency/observability/metrics/agency', () => ({ trackInboundAnswer: vi.fn() }));
 vi.mock('../../../../src/config/index.js', () => ({
@@ -39,6 +42,7 @@ import { Secret } from '../../../../src/telephony/credentials/secret.js';
 import { hashInboundToken } from '../../../../src/telephony/inbound/inbound-token.js';
 import { TWILIO_INBOUND_FALLBACK_TWIML, TWILIO_INBOUND_SPOKEN_TWIML } from '../../../../src/telephony/twilio/twilio-inbound.webhook.js';
 import { twilioInboundReplayKey } from '../../../../src/api/routes/webhooks/twilio-inbound.js';
+import { trackInboundAnswer } from '@magick-agency/observability/metrics/agency';
 import { resetInboundCallRouter, setInboundCallRouter, type InboundCallRouter } from '../../../../src/seams/inbound-call-router.js';
 
 const ACCOUNT = `AC${'3d'.repeat(16)}`;
@@ -82,10 +86,10 @@ async function post(
   app: FastifyInstance,
   kind: 'answer' | 'status',
   params: Record<string, string>,
-  o: { token?: string; signedUrl?: string; authToken?: string; credentialId?: string; signature?: string } = {},
+  o: { token?: string; rawQuery?: string; signedUrl?: string; authToken?: string; credentialId?: string; signature?: string } = {},
 ) {
   const credentialId = o.credentialId ?? CRED;
-  const query = o.token === undefined ? `?token=${TOKEN}` : o.token === '' ? '' : `?token=${o.token}`;
+  const query = o.rawQuery ?? (o.token === undefined ? `?token=${TOKEN}` : o.token === '' ? '' : `?token=${o.token}`);
   const subject = o.signedUrl ?? `${kind === 'answer' ? STORED_ANSWER : STORED_HANGUP}${query}`;
   return app.inject({
     method: 'POST',
@@ -169,6 +173,17 @@ describe('Twilio inbound webhooks', () => {
       bridge.inboundCallbackAdapter.mockResolvedValueOnce(null);
       expect((await post(app, 'answer', ARRIVAL)).body).toBe(TWILIO_HANGUP_TWIML);
       expect(router.answer).not.toHaveBeenCalled();
+    });
+
+    it('a repeated purpose token (?token=a&token=b, an array) is refused like a missing one: no read, no fault, no fallback', async () => {
+      // Each value alone is the right token and the request is signed over its own query: only the repeat is wrong.
+      const rawQuery = `?token=${TOKEN}&token=${TOKEN}`;
+      const res = await post(app, 'answer', ARRIVAL, { rawQuery, signedUrl: `${STORED_ANSWER}${rawQuery}` });
+      expect(res.body).toBe(TWILIO_HANGUP_TWIML);
+      expect(credentials.findInboundForCallback).not.toHaveBeenCalled();
+      expect(router.answer).not.toHaveBeenCalled();
+      expect(vi.mocked(trackInboundAnswer).mock.calls.map((c) => c[0])).toEqual(['refused']);
+      expect(log.error).not.toHaveBeenCalled();
     });
 
     it('a credential of another carrier is not Twilio\'s to answer for (its token and stored URL notwithstanding)', async () => {
@@ -278,6 +293,14 @@ describe('Twilio inbound webhooks', () => {
       expect((await post(app, 'status', HANGUP, { authToken: 'e7'.repeat(16) })).statusCode).toBe(403);
       expect((await post(app, 'status', HANGUP, { token: 'wrong' })).statusCode).toBe(403);
       expect(router.ended).not.toHaveBeenCalled();
+    });
+
+    it('a repeated purpose token (an array) is a 403 like a missing one: no read, no fault logged', async () => {
+      const rawQuery = `?token=${TOKEN}&token=${TOKEN}`;
+      expect((await post(app, 'status', HANGUP, { rawQuery, signedUrl: `${STORED_HANGUP}${rawQuery}` })).statusCode).toBe(403);
+      expect(credentials.findInboundForCallback).not.toHaveBeenCalled();
+      expect(router.ended).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
     });
 
     it('a status replayed (the same signature) is refused 403: the signature\'s SHA-256 is its key (TW9)', async () => {

@@ -58,7 +58,7 @@ import type { WebRtcBridgeManager } from '../../../core/webrtc-bridge-manager.js
 import type { TelephonyProvider } from '../../../telephony/types.js';
 import { UUID_RE } from '../../../utils/uuid.js';
 import { withTimeout } from '../../../utils/with-timeout.js';
-import { hashInboundToken } from '../../../telephony/inbound/inbound-token.js';
+import { hashInboundToken, inboundQueryToken } from '../../../telephony/inbound/inbound-token.js';
 import { INBOUND_ROUTES, inboundSignedUrl } from '../../../telephony/inbound/inbound-urls.js';
 import { TWILIO_HANGUP_TWIML, TwilioAdapter } from '../../../telephony/twilio/twilio.adapter.js';
 import { TWILIO_SIGNATURE_HEADER } from '../../../telephony/twilio/twilio-signature.js';
@@ -301,7 +301,7 @@ export function registerTwilioInboundWebhookRoutes(
 ): void {
   const route = (kind: Kind): void => {
     app.post(`/twilio/${INBOUND_ROUTES[kind]}/:credentialId`, async (
-      request: FastifyRequest<{ Params: { credentialId: string }; Querystring: { token?: string } }>,
+      request: FastifyRequest<{ Params: { credentialId: string }; Querystring: Record<string, unknown> }>,
       reply: FastifyReply,
     ) => {
       const send = (a: TwilioInboundAnswer) => reply.code(a.statusCode).type(a.contentType).send(a.body);
@@ -310,7 +310,7 @@ export function registerTwilioInboundWebhookRoutes(
       return send(await handleTwilioInboundCallback(bridge, {
         kind,
         credentialId: request.params.credentialId,
-        token: request.query?.token,
+        token: inboundQueryToken(request.query),
         requestUrl: request.url,
         params: formParams(request.body),
         headers: signatureHeaders(request.headers),

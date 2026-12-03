@@ -28,6 +28,17 @@ export function hashInboundToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
+/**
+ * The purpose token a callback's query carries, or undefined when it carries none or not ONE
+ * string: Fastify parses a repeated key (`?token=a&token=b`) as an array, which is refused as a
+ * missing token (before any read), never hashed (an array would throw and read as a fault).
+ */
+export function inboundQueryToken(query: unknown): string | undefined {
+  if (!query || typeof query !== 'object') return undefined;
+  const token = (query as Record<string, unknown>)['token'];
+  return typeof token === 'string' ? token : undefined;
+}
+
 /** A fresh token and its hash: the token goes into the Application's URLs, the hash into the credential row. */
 export function mintInboundToken(): { token: string; tokenHash: string } {
   const token = randomBytes(TOKEN_BYTES).toString('base64url');

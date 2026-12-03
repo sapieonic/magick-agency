@@ -44,6 +44,7 @@ import { UUID_RE } from '../../../utils/uuid.js';
 import { withTimeout } from '../../../utils/with-timeout.js';
 import { PLIVO_HANGUP_XML } from '../../../telephony/plivo/plivo.adapter.js';
 import { hashInboundToken } from '../../../telephony/plivo/inbound-token.js';
+import { inboundQueryToken } from '../../../telephony/inbound/inbound-token.js';
 import { PLIVO_INBOUND_ROUTES, inboundSignedUrl } from '../../../telephony/plivo/inbound-urls.js';
 import { PLIVO_SIGNATURE_V3_NONCE_HEADER, headerValue } from '../../../telephony/plivo/plivo-signature.js';
 import {
@@ -267,7 +268,7 @@ export function registerPlivoInboundWebhookRoutes(
 ): void {
   const route = (kind: Kind): void => {
     app.post(`/plivo/${PLIVO_INBOUND_ROUTES[kind]}/:credentialId`, async (
-      request: FastifyRequest<{ Params: { credentialId: string }; Querystring: { token?: string } }>,
+      request: FastifyRequest<{ Params: { credentialId: string }; Querystring: Record<string, unknown> }>,
       reply: FastifyReply,
     ) => {
       const send = (a: Answer) => reply.code(a.statusCode).type(a.contentType).send(a.body);
@@ -276,7 +277,7 @@ export function registerPlivoInboundWebhookRoutes(
       return send(await handlePlivoInboundCallback(bridge, {
         kind,
         credentialId: request.params.credentialId,
-        token: request.query?.token,
+        token: inboundQueryToken(request.query),
         requestUrl: request.url,
         params: formParams(request.body),
         headers: signatureHeaders(request.headers),
