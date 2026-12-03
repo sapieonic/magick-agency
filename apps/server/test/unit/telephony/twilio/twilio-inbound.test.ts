@@ -14,6 +14,7 @@ vi.mock('@magick-agency/observability', () => ({
 import { AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import { DEFAULT_TWILIO_SETTINGS, TwilioAdapter, TwilioApiError, type TwilioFetch } from '../../../../src/telephony/twilio/twilio.adapter.js';
 import { Secret } from '../../../../src/telephony/credentials/secret.js';
+import { PLIVO_INBOUND_FALLBACK_XML } from '../../../../src/telephony/plivo/plivo-inbound.webhook.js';
 import {
   readTwilioApplication, readTwilioApplicationPage, readTwilioNumberLookup, twilioApplicationsByNamePath,
   twilioCreateApplicationForm, twilioNextListPath, twilioNumberAppForm, twilioNumberLookupPath, twilioUpdateApplicationForm,
@@ -316,5 +317,10 @@ describe('Twilio inbound callbacks', () => {
     expect(TWILIO_INBOUND_FALLBACK_TWIML).toContain('<Hangup/>');
     expect(TWILIO_INBOUND_FALLBACK_TWIML).not.toMatch(/call you back/i);
     expect(TWILIO_INBOUND_FALLBACK_TWIML.toLowerCase()).not.toContain('twilio');
+  });
+
+  it('the fallback says the words Plivo`s fallback says: a caller hears the same on either carrier', () => {
+    const spoken = (xml: string, verb: 'Say' | 'Speak') => new RegExp(`<${verb}[^>]*>(.*)</${verb}>`).exec(xml)![1]!.replace(/&apos;|&#39;/g, "'");
+    expect(spoken(TWILIO_INBOUND_FALLBACK_TWIML, 'Say')).toBe(spoken(PLIVO_INBOUND_FALLBACK_XML, 'Speak'));
   });
 });

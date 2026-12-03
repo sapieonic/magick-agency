@@ -249,7 +249,7 @@ export const AGENCY_FLAGS = Object.freeze({
     scopes: ['global', 'tenant', 'account'],
     clientExposed: true, // the console shows/hides Inbound routes and Missed calls
     owner: 'voice',
-    description: 'Agency inbound calls: inbound routes (hours, clips, queue) and the Missed inbound list for calls to linked Plivo numbers',
+    description: 'Agency inbound calls: inbound routes (hours, clips, queue) and the Missed inbound list for calls to numbers linked to inbound on a tenant\'s own carrier account',
   },
 
   // ── Ringing an away agent's phone for inbound calls (Mode B) ─────────────────
