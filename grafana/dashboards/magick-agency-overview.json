@@ -2620,7 +2620,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Whether this deployment puts inbound callers through to agents (1; 0 with MEDIA_WORKERS above 0, set at boot: `agy-inbound-connect-unavailable` while any credential has inbound enabled), and the credentials with inbound enabled by the last scheduled check of their Plivo Application (every 15 minutes): ok, url_mismatch or app_missing (its callers are refused: `agy-inbound-application-broken`), unreachable or failed (not checkable: `agy-inbound-application-unchecked`).",
+      "description": "Whether this deployment puts inbound callers through to agents (1; 0 with MEDIA_WORKERS above 0, set at boot: `agy-inbound-connect-unavailable` while any credential has inbound enabled), and the credentials with inbound enabled by the last scheduled check of their inbound app (Plivo's Application, Twilio's TwiML App; every 15 minutes): ok, url_mismatch or app_missing (its callers are refused: `agy-inbound-application-broken`), unreachable or failed (not checkable: `agy-inbound-application-unchecked`).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3966,7 +3966,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Dials a carrier adapter gave up on after its own pre-send checks, by provider and kind (Plivo, and VoiceLink tenant accounts for `api_refused`). `auth_rejected`: the carrier refused the tenant's credential (401); every dial on it fails until a super-admin rotates or re-verifies it. `rate_limited`: the account's calls-per-second gate gave no slot in time, or the carrier answered 429; nothing was placed. `outcome_unknown`: a timeout, or a 2xx with no readable request id; the call may be placed, so the contact waits before its next dial. `refused`: any other non-2xx (403 is a destination outside the account's geo permissions). `api_refused`: the carrier took a fresh login, then refused the dial request with 401 (a tenant account whose API access was withdrawn; rule agy-carrier-api-refused). Empty is healthy.",
+      "description": "Dials a carrier adapter gave up on after its own pre-send checks, by provider and kind (Plivo, Twilio on either account, and VoiceLink tenant accounts for `api_refused`). `auth_rejected`: the carrier refused the account's credential (401); every dial on it fails until a super-admin rotates or re-verifies it. `rate_limited`: the account's calls-per-second gate gave no slot in time, or the carrier answered 429; nothing was placed. `outcome_unknown`: a timeout, or a 2xx with no readable request id; the call may be placed, so the contact waits before its next dial. `refused`: any other non-2xx (403 is a destination outside the account's geo permissions). `api_refused`: the carrier took a fresh login, then refused the dial request with 401 (a tenant account whose API access was withdrawn; rule agy-carrier-api-refused). Empty is healthy.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -4054,7 +4054,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Recording fetches that did not return the audio (RC3), by surface (`playback`: the console player through our proxy; `analysis`: the transcription worker), provider and reason. The console reads every playback failure but a 403/404 as \"could not reach the service that stores this recording\". `host_not_allowed`: the stored URL is off the carrier's recording-host list (VoiceLink: `VOICELINK_RECORDING_HOSTS`). `redirect_refused` / `too_many_redirects`: the carrier redirected off its list (Plivo: `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4). `upstream_unauthorized` / `upstream_not_found` / `upstream_status`: the carrier answered non-2xx. `timeout` / `network`: our egress to the host. `access_error`: resolving the call's access failed (database or keyring). `access_refused`: the credential cannot serve it (a 404, read as not recorded). Runbook: docs/operations.md, \"Recordings that will not play\".",
+      "description": "Recording fetches that did not return the audio (RC3), by surface (`playback`: the console player through our proxy; `analysis`: the transcription worker), provider and reason. The console reads every playback failure but a 403/404 as \"could not reach the service that stores this recording\". `host_not_allowed`: the stored URL is off the carrier's recording-host list (VoiceLink: `VOICELINK_RECORDING_HOSTS`), or for Twilio not the account's own recording path on `api.twilio.com` (logged `url_not_allowed`, TW14). `redirect_refused` / `too_many_redirects`: the carrier redirected off its list (Plivo: `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4; Twilio: `TWILIO_RECORDING_REDIRECT_HOSTS`). `upstream_unauthorized` / `upstream_not_found` / `upstream_status`: the carrier answered non-2xx. `timeout` / `network`: our egress to the host. `access_error`: resolving the call's access failed (database or keyring). `access_refused`: the credential cannot serve it (a 404, read as not recorded). Runbook: docs/operations.md, \"Recordings that will not play\".",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -4144,7 +4144,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Recordings a carrier delivered for a call that did not ask for one (recording off for its campaign, soft phone or inbound route, or the account's allow_recording off), discarded at the bridge and never stored (RC1, RC2), counted once per call by provider. A steady `voicelink` line means VoiceLink keeps recording calls set not to record: no action needed, we never keep or show them. A `plivo` line is unexpected (Plivo is told when to record): read the warn log \"Carrier delivered a recording for a call that did not ask for one\". Runbook: docs/operations.md, \"Recordings a call did not ask for\".",
+      "description": "Recordings a carrier delivered for a call that did not ask for one (recording off for its campaign, soft phone or inbound route, or the account's allow_recording off), discarded at the bridge and never stored (RC1, RC2), counted once per call by provider. A steady `voicelink` line means VoiceLink keeps recording calls set not to record: no action needed, we never keep or show them. A `plivo` or `twilio` line is unexpected (Plivo and Twilio are told when to record): read the warn log \"Carrier delivered a recording for a call that did not ask for one\". Runbook: docs/operations.md, \"Recordings a call did not ask for\".",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -4168,7 +4168,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "plivo"
+              "options": "plivo|twilio"
             },
             "properties": [
               {

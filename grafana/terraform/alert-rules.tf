@@ -295,14 +295,15 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "Inbound calls are being answered with the fallback message"
-        description   = "agency_inbound_answer_seconds_count{result=~\"fallback|timed_out\"} advanced by 2+ in the last hour on {{ $labels.service_name }}. Each one is a customer who rang a linked number and was told to try again shortly: no queue, no Missed row, no callback. timed_out: the answer took longer than its 4s budget (INBOUND_ANSWER_BUDGET_MS), almost always agency's Postgres (the answer reads the route, the caller's contact and writes the call in one transaction) or Redis (the stream slot); read the 'Inbound answer over its budget' error logs and agency_inbound_answer_seconds p95 (agy-inbound-answer-slow). fallback: the answer threw; the 'Inbound Plivo callback failed' error log carries the cause. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+        description   = "agency_inbound_answer_seconds_count{result=~\"fallback|timed_out\"} advanced by 2+ in the last hour on {{ $labels.service_name }}. Each one is a customer who rang a linked number and was told to try again shortly: no queue, no Missed row, no callback. timed_out: the answer took longer than its 4s budget (INBOUND_ANSWER_BUDGET_MS), almost always agency's Postgres (the answer reads the route, the caller's contact and writes the call in one transaction) or Redis (the stream slot); read the 'Inbound answer over its budget' error logs and agency_inbound_answer_seconds p95 (agy-inbound-answer-slow). fallback: the answer threw; the 'Inbound Plivo callback failed' or 'Inbound Twilio callback failed' error log carries the cause. Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
         uid  = "agy-inbound-answer-refused"
         name = "Inbound answer callbacks are being refused"
         # A refused answer is a hangup: a signature, token or nonce that did not verify, or a
         # callback that is not an arriving call. A misconfigured Application (a Re-point whose
-        # commit failed, URLs edited in Plivo's console) refuses every call; a probe refuses a few.
+        # commit failed, URLs edited in the carrier's console: Plivo's or Twilio's) refuses every
+        # call; a probe refuses a few.
         # 5+ in 15m (threshold 4.5). Sparse: the new-series guard.
         expr          = "sum by (service_name) (((agency_inbound_answer_seconds_count{result=\"refused\",${local.agency}} unless agency_inbound_answer_seconds_count{result=\"refused\",${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(agency_inbound_answer_seconds_count{result=\"refused\",${local.agency}}[15m]))"
         op            = "gt"
@@ -311,7 +312,7 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "Inbound calls are being hung up at the answer"
-        description   = "agency_inbound_answer_seconds_count{result=\"refused\"} advanced by 5+ in 15m on {{ $labels.service_name }}: answer callbacks whose purpose token, V3 signature or nonce did not verify were answered with a hangup. If agy-inbound-application-broken fires too, a tenant's Application no longer carries the token this server stored (edited in Plivo's console, or a Re-point that did not commit): Re-point it from the super-admin credential page. If every Application is healthy, something else is posting to /api/v1/webhooks/plivo/inbound-answer: read the warn logs of component=plivo-inbound-webhooks for the credential id. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+        description   = "agency_inbound_answer_seconds_count{result=\"refused\"} advanced by 5+ in 15m on {{ $labels.service_name }}: answer callbacks whose purpose token or signature (Plivo: V3 signature and nonce; Twilio: X-Twilio-Signature) did not verify were answered with a hangup. If agy-inbound-application-broken fires too, a tenant's inbound app (Plivo's Application, Twilio's TwiML App) no longer carries the token this server stored (edited in the carrier's console, or a Re-point that did not commit): Re-point it from the super-admin credential page. If every app is healthy, something else is posting to /api/v1/webhooks/plivo/inbound-answer or /api/v1/webhooks/twilio/inbound-answer: read the warn logs of component=plivo-inbound-webhooks or component=twilio-inbound-webhooks for the credential id. Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
         uid  = "agy-inbound-calls-failed"
@@ -326,7 +327,7 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "Inbound calls are failing"
-        description   = "agency_inbound_calls_total{outcome=\"failed\"} advanced by 3+ in the last hour on {{ $labels.service_name }}. A failed inbound call was answered but its caller heard nothing useful: the carrier never opened our media stream (a stream URL the carrier cannot reach: PLIVO_WEBHOOK_BASE_URL, TLS, a proxy in front of /api/v1/webrtc-call), the stream slot was refused, or the answer ran out of its budget after writing the call (agy-inbound-answer-fallback). Find the calls: agency_inbound_calls with outcome 'failed' and their agency_calls leg (error_code says which). Runbook: docs/operations.md, 'Alert runbooks', inbound."
+        description   = "agency_inbound_calls_total{outcome=\"failed\"} advanced by 3+ in the last hour on {{ $labels.service_name }}. A failed inbound call was answered but its caller heard nothing useful: the carrier never opened our media stream (a stream URL the carrier cannot reach: PLIVO_WEBHOOK_BASE_URL or TWILIO_WEBHOOK_BASE_URL, TLS, a proxy in front of /api/v1/webrtc-call), the stream slot was refused, or the answer ran out of its budget after writing the call (agy-inbound-answer-fallback). Find the calls: agency_inbound_calls with outcome 'failed' and their agency_calls leg (error_code says which). Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
         uid  = "agy-inbound-unanswered-share"
@@ -348,8 +349,8 @@ locals {
       {
         uid  = "agy-inbound-answer-slow"
         name = "Inbound answers are slow"
-        # p95 of the answer webhook over 15m above 2s, half its 4s budget (Plivo's own answer-URL
-        # timeout is a P0 check), with a floor of 5 answers in the window.
+        # p95 of the answer webhook over 15m above 2s, half its 4s budget (Plivo's and Twilio's own
+        # answer-URL timeouts are not verified: P0, TW30), with a floor of 5 answers in the window.
         expr          = "histogram_quantile(0.95, sum by (service_name, le) (rate(agency_inbound_answer_seconds_bucket{${local.agency}}[15m]))) and on (service_name) (sum by (service_name) (increase(agency_inbound_answer_seconds_count{${local.agency}}[15m])) >= 5)"
         op            = "gt"
         threshold     = 2
@@ -357,7 +358,7 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "The inbound answer p95 is above 2 seconds"
-        description   = "The 95th percentile of agency_inbound_answer_seconds has been above 2s for 15m on {{ $labels.service_name }} (at least 5 answers in the window). The answer has a 4s budget, past which the caller is told to try again (agy-inbound-answer-fallback); Plivo's own answer-URL timeout is not verified yet, so slow answers may already be failing at the carrier. The answer is Postgres work (the route, the caller's contact, one transaction writing the call) and a Redis slot: check agency's Postgres latency and pool, and Redis. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+        description   = "The 95th percentile of agency_inbound_answer_seconds has been above 2s for 15m on {{ $labels.service_name }} (at least 5 answers in the window). The answer has a 4s budget, past which the caller is told to try again (agy-inbound-answer-fallback); the carriers' own answer-URL timeouts (Plivo's, Twilio's) are not verified yet, so slow answers may already be failing at the carrier. The answer is Postgres work (the route, the caller's contact, one transaction writing the call) and a Redis slot: check agency's Postgres latency and pool, and Redis. Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
         uid  = "agy-inbound-callers-unserved"
@@ -404,12 +405,12 @@ locals {
         severity      = "critical"
         no_data_state = "OK"
         summary       = "An inbound Application is broken: its callers are hung up"
-        description   = "The scheduled inbound health check on {{ $labels.service_name }} found a credential's Plivo Application changed (url_mismatch) or gone (app_missing). Calls to that tenant's linked numbers are refused with a hangup (url_mismatch) or never reach us (app_missing) until it is fixed. Find the credential in the warn log 'Inbound Application does not match what is stored' (credentialId, tenantId, the mismatched URLs), open it on the super-admin Telephony Credentials page, Check health, then Re-point (it recreates a missing Application and moves the linked numbers onto it). The gauge falls on the next pass, within 15 minutes. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+        description   = "The scheduled inbound health check on {{ $labels.service_name }} found a credential's inbound app (Plivo's Application, Twilio's TwiML App) changed (url_mismatch) or gone (app_missing). Calls to that tenant's linked numbers are refused with a hangup (url_mismatch) or never reach us (app_missing) until it is fixed. Find the credential in the warn log 'Inbound Application does not match what is stored' (credentialId, tenantId, the mismatched URLs), open it on the super-admin Telephony Credentials page, Check health, then Re-point (it recreates a missing Application and moves the linked numbers onto it). The gauge falls on the next pass, within 15 minutes. Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
         uid  = "agy-inbound-application-unchecked"
         name = "A tenant's inbound Application cannot be checked"
-        # unreachable (Plivo did not answer) or failed (the carrier refused the credential, or its
+        # unreachable (the carrier did not answer) or failed (the carrier refused the credential, or its
         # secret cannot be opened) on three passes in a row (45m).
         expr          = "max by (service_name) (agency_inbound_applications{health=~\"unreachable|failed\",${local.agency}})"
         op            = "gt"
@@ -418,7 +419,7 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "An inbound Application has not been checkable for 45 minutes"
-        description   = "The scheduled inbound health check on {{ $labels.service_name }} could not check a credential's Application for 45 minutes: unreachable (Plivo did not answer: their status page, our egress) or failed (Plivo refused the tenant's stored credentials, so the tenant rotated or closed the account; or the secret cannot be opened, agy-credential-keyring-missing-keys). A credential Plivo refuses still answers its calls with the closed message while its signature verifies, but cannot be re-pointed. The warn logs 'Inbound Application health check refused for a credential' name it (credentialId, code); rotate its secret on the super-admin page. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+        description   = "The scheduled inbound health check on {{ $labels.service_name }} could not check a credential's Application for 45 minutes: unreachable (the carrier, Plivo or Twilio, did not answer: their status page, our egress) or failed (the carrier refused the tenant's stored credentials, so the tenant rotated or closed the account; or the secret cannot be opened, agy-credential-keyring-missing-keys). A credential the carrier refuses still answers its calls with the closed message while its signature verifies, but cannot be re-pointed. The warn logs 'Inbound Application health check refused for a credential' name it (credentialId, code); rotate its secret on the super-admin page. Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
         uid  = "agy-inbound-ring-push-failed"
@@ -724,7 +725,7 @@ locals {
         severity      = "critical"
         no_data_state = "OK"
         summary       = "Stored carrier credentials or MagickVoice keys cannot be opened: their master key is missing from the keyring"
-        description   = "telephony_credential_missing_key_ids is {{ $value }} on {{ $labels.service_name }}: tenant carrier credential secrets (Plivo, B19) or accounts' MagickVoice integration keys (MV5) are sealed under master key ids that TELEPHONY_CREDENTIAL_KEYS does not hold, so they cannot be opened. Every call on an affected credential fails closed (no fallback to the service's VoiceLink account, B20): campaigns pinned to it place no calls, and the hangups and webhook signature checks of its calls already in flight fail too. An affected MagickVoice link cannot be checked (Re-check marks it failed, key_unreadable) and sends no automation (its runs are tried again with the backoff, then fail integration_key_unreadable, or integration_link_failed once a re-check has marked the link failed). The service's own VoiceLink calls are unaffected. The main-process ERROR 'Telephony credential secrets or MagickVoice keys are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS' (component telephony bootstrap) names the missing ids (kekIds). Almost always a deploy that dropped or renamed a keyring entry: restore the missing id:key pairs to TELEPHONY_CREDENTIAL_KEYS (from the keyring backup, kept apart from the database) and restart; the gauge reads 0 at the next boot. If a key is truly lost, its secrets never open again: a super-admin rotates each affected credential's secret (the Telephony Credentials screen), which reseals it under TELEPHONY_CREDENTIAL_ACTIVE_KEY, and an account admin pastes a key for each affected MagickVoice link with Replace key (Settings › Integrations), which seals it under the active key. No keyring configured at all (TELEPHONY_CREDENTIAL_KEYS unset) with credentials or links stored reads every stored key id as missing. Runbook: docs/operations.md, 'Alert runbooks'."
+        description   = "telephony_credential_missing_key_ids is {{ $value }} on {{ $labels.service_name }}: tenant carrier credential secrets (Plivo, Twilio, VoiceLink tenant accounts, B19) or accounts' MagickVoice integration keys (MV5) are sealed under master key ids that TELEPHONY_CREDENTIAL_KEYS does not hold, so they cannot be opened. Every call on an affected credential fails closed (no fallback to the service's VoiceLink account, B20): campaigns pinned to it place no calls, and the hangups and webhook signature checks of its calls already in flight fail too. An affected MagickVoice link cannot be checked (Re-check marks it failed, key_unreadable) and sends no automation (its runs are tried again with the backoff, then fail integration_key_unreadable, or integration_link_failed once a re-check has marked the link failed). The service's own VoiceLink calls are unaffected. The main-process ERROR 'Telephony credential secrets or MagickVoice keys are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS' (component telephony bootstrap) names the missing ids (kekIds). Almost always a deploy that dropped or renamed a keyring entry: restore the missing id:key pairs to TELEPHONY_CREDENTIAL_KEYS (from the keyring backup, kept apart from the database) and restart; the gauge reads 0 at the next boot. If a key is truly lost, its secrets never open again: a super-admin rotates each affected credential's secret (the Telephony Credentials screen), which reseals it under TELEPHONY_CREDENTIAL_ACTIVE_KEY, and an account admin pastes a key for each affected MagickVoice link with Replace key (Settings › Integrations), which seals it under the active key. No keyring configured at all (TELEPHONY_CREDENTIAL_KEYS unset) with credentials or links stored reads every stored key id as missing. Runbook: docs/operations.md, 'Alert runbooks'."
       },
       {
         uid  = "agy-credential-sweep-failing"
