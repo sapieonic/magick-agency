@@ -25,6 +25,7 @@ import { telephonyCredentialRepository } from '@magick-agency/db/repositories/te
 import { agencyIntegrationLinkRepository } from '../db/repositories/agency.repository.js';
 import type { TelephonyCredentialService } from '../telephony/credentials/credential-service.js';
 import { RedisPlivoDialRateLimiter, setPlivoDialRateLimiter } from '../telephony/plivo/plivo-dial-rate.js';
+import { RedisDialRateLimiter, setDialRateLimiter } from '../telephony/dial-rate.js';
 
 /**
  * The voice engine's background work and process-wide singletons.
@@ -56,10 +57,15 @@ export function ensureVoiceEngine(redis: Redis | null, opts: { carrierRouteHint?
   guardHost.registerWebrtcActiveIdsProvider(() => bridge.getActiveCallIds());
   // The super-admin concurrency writes reach the guards through this seam.
   setConcurrencyControl(createConcurrencyControl(guardHost));
-  // Plivo's per-account calls-per-second gate counts in Redis, so every process that
-  // dials (the primary and each media worker) shares one window per account. The client
-  // applies the key prefix. Without Redis it stays in-memory, per process.
-  if (redis) setPlivoDialRateLimiter(new RedisPlivoDialRateLimiter(redis, ''));
+  // The per-account calls-per-second gates count in Redis, so every process that dials (the
+  // primary and each media worker) shares one window per account: Plivo's, keyed by auth_id
+  // (`plivo:dial_rate:<auth_id>`, as before), and the carrier-neutral one later carriers use,
+  // keyed `<carrier>:<account>` (`telephony/dial-rate.ts`). The client applies the key prefix.
+  // Without Redis they stay in-memory, per process.
+  if (redis) {
+    setPlivoDialRateLimiter(new RedisPlivoDialRateLimiter(redis, ''));
+    setDialRateLimiter(new RedisDialRateLimiter(redis, ''));
+  }
   engine = { guardHost, bridge };
   return engine;
 }
