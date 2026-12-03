@@ -1385,11 +1385,13 @@ and its env setting from the registry's copy. The console calls the object the "
 - The Application is named `inbound-<credential id>` on the tenant's account. Health compares each
   URL's address, method and (answer, hangup) token with what is stored: `ok`, `url_mismatch`
   (naming the URLs), `app_missing`, `unreachable`; `stored_urls_current` says whether env would give
-  the same URLs now. Re-point updates the Application (new token; the old one accepted for
+  the same URLs now; on Twilio it also names any linked number attached to a SIP trunk
+  (`numbers_on_trunk`, TW33). Re-point updates the Application (new token; the old one accepted for
   `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`, 24 h); an Application gone from the account is made again
   and every linked number moved onto it.
 - Link: only an active number synced from the credential, assigned to its tenant, while the
-  credential is active with inbound enabled. The app the carrier had it on is stored
+  credential is active with inbound enabled, and (Twilio) not attached to a SIP trunk, whose calls
+  go to the trunk and never to the inbound app (TW33). The app the carrier had it on is stored
   (`inbound_previous_app_id`) and Unlink restores it (none: the number is left on no app).
 - **Partial failures.** Each operator write runs its carrier WRITE inside the database transaction
   that records it, the credential row locked (`lockInbound`; a link takes it `FOR SHARE`), and

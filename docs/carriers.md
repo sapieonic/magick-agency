@@ -6,7 +6,7 @@ tenant's own account (bring-your-own-carrier, BYOC) as Plivo does. Amends B18 (V
 service's account only). Rulings are **default, pending Manas** until he ratifies them.
 
 Twilio, the third carrier (2026-12-03), is planned and recorded in [`twilio.md`](twilio.md)
-(rulings TW1–TW30). It is the first carrier with an **optional** service account and the first with
+(rulings TW1–TW33). It is the first carrier with an **optional** service account and the first with
 a service account **and** synced tenant numbers, so three rulings here are amended by it: CR6 by
 TW16, CR10 by TW3 and CR11 by TW19 (each row below says how).
 
@@ -198,4 +198,4 @@ Still open:
 - **CR4:** does VoiceLink cancel an account's earlier token when it logs in again? The shared login and
   the stale-token check are precautions; the mock does not cancel, so they are not proven necessary.
 - Ratifying the rest of CR1–CR14.
-- Twilio's own questions, and ratifying TW1–TW30 with the three amendments above: [`twilio.md`](twilio.md) §5.
+- Twilio's own questions, and ratifying TW1–TW33 with the three amendments above: [`twilio.md`](twilio.md) §5.

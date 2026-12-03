@@ -732,7 +732,7 @@ the pilot starts, not measured values.
 ## Enabling Twilio
 
 Twilio is dialled on the service's own Twilio account, on a tenant's own Twilio account, or both
-([`twilio.md`](twilio.md), TW1–TW30, default pending Manas). A call flows as Plivo's: the carrier
+([`twilio.md`](twilio.md), TW1–TW33, default pending Manas). A call flows as Plivo's: the carrier
 fetches TwiML from our answer URL, streams μ-law audio to our socket, and posts status and
 recording callbacks. Every request goes to `api.twilio.com` (TW5: accounts homed in another Twilio
 region are not supported). **Do not let a release carrying `0095_twilio_active.sql` reach
@@ -784,7 +784,10 @@ pair. Write down what was seen; a fact that differs from [`twilio.md`](twilio.md
 1. **Hangup while ringing.** Start a campaign call to a phone you hold and end it from the agent
    station before answering. The phone must stop ringing within a few seconds and the call row
    end cancelled. This confirms that `Status=completed` ends a ringing call (§2.3; Twilio documents
-   `canceled` for that). If it keeps ringing, stop and report: the adapter must change.
+   `canceled` for that). If it keeps ringing, stop and report: the adapter must change. Read the
+   server log for the call: did Twilio answer the `Status=completed` 200, or 400 with 21220 (then a
+   `Status=canceled` follows it)? Do the same once while the call is still queued (dial two calls
+   within a second on a 1-a-second account) and write down both answers.
 2. **Customer hangs up, agent hangs up.** One answered call of each, with audio both ways; the
    customer's hangup ends the call `pstn_stream_stopped`.
 3. **Number paging.** On an account with more than 100 numbers (a sync reads 100 a page),
@@ -805,6 +808,15 @@ pair. Write down what was seen; a fact that differs from [`twilio.md`](twilio.md
    the caller hears the fallback message.
 8. **Live listening** on one outbound call: both legs heard.
 9. **One full outbound call on the service's account** (the second pass): steps 1, 2 and 4.
+10. **Callbacks answered 5xx** (TW31, TW32). With a test route answering 503 in front of the
+    status and recording callbacks (or the server stopped for a minute after a call ends), make one
+    recorded call: does Twilio post the status and the recording callback again, and after how
+    long? Whatever it does, the recording must be on the call within 5 minutes of its end (the
+    recovery pass, `Recording callback never came` in the log when it was fetched).
+11. **A number on a SIP trunk** (TW33). On an account with an Elastic SIP Trunk, attach a number to
+    it and set its `VoiceApplicationSid` to the inbound app by hand in Twilio's console: does a call
+    to it reach our answer URL, or the trunk? Link must refuse that number, and the credential's
+    health check name it.
 
 Then Disable inbound and revoke the test credential (or keep it for the next release's check), and
 record the result in [`status.md`](status.md), "Twilio, on the service's account and tenants'

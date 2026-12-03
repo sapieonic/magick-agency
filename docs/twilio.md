@@ -2,14 +2,15 @@
 
 How Twilio joins VoiceLink and Plivo as a carrier: on the service's own account, on a tenant's own
 account (bring-your-own-carrier, BYOC), outbound and inbound. It follows the model in
-[`carriers.md`](carriers.md) (account modes, the catalogue, CR14) and adds rulings TW1–TW30. Where
+[`carriers.md`](carriers.md) (account modes, the catalogue, CR14) and adds rulings TW1–TW33. Where
 a ruling changes an older one it says so. Rulings are **default, pending Manas** until he ratifies
 them. §4 is the build plan, as work packages for agents working side by side; §5 lists what Manas
 must answer.
 
 **Status (2026-12-03).** TW-A to TW-F are built: Twilio is in the catalogue on both account modes,
 outbound and inbound, and `0095` activates it. TW-G (this record and observability) is done with
-this file. TW-H (BYOC trunks) is not built, pending Manas (§5 Q1). Nothing has run against a real
+this file; the independent review's findings are fixed (TW31–TW33 and §2 as built, [`status.md`](status.md)
+lists each). TW-H (BYOC trunks) is not built, pending Manas (§5 Q1). Nothing has run against a real
 Twilio account: every path ran against the mock carrier (`apps/server/test/mocks/twilio/`), and the
 staging check of TW30 is still to do ([`operations.md`](operations.md), "Twilio: the staging
 check"). §2 describes the build as it is; where it differs from the plan it says "As built". Open
@@ -133,14 +134,19 @@ gate keeps us at `TWILIO_CALLS_PER_SECOND` (default 1), and a dial that gets no 
 Hangup and cancel are one request: `POST …/Calls/{sid}.json` with `Status=completed`, which ends a
 call ringing or live **(to confirm; `canceled` is the documented value for ringing only)**. As
 built, two answers mean "already gone": 404 (an unknown call) and 400 with Twilio's code 21220 (a
-call no longer in progress, `TWILIO_CALL_NOT_IN_PROGRESS`); the plan named 404 only. The mock ends a
-ringing call on `Status=completed` and reports it `canceled`. The id is checked against `^CA[0-9a-f]{32}$` before any URL is built. A call
+call no longer in progress, `TWILIO_CALL_NOT_IN_PROGRESS`); the plan named 404 only. Because
+21220 may also be Twilio's answer to `Status=completed` on a call still queued or ringing, a 21220
+is followed by one `Status=canceled` (best effort, logged, never thrown) before the call is taken as
+gone. The mock ends a ringing call on `Status=completed` and reports it `canceled`. The id is checked against `^CA[0-9a-f]{32}$` before any URL is built. A call
 cancelled while Twilio still has it queued sends no status callback **(checked)**; the bridge has
 already settled it locally (`answeredHangup: 'rest'`).
 
 `getCallStatus`: `GET …/Calls/{sid}.json`, its `status` mapped to the vocabulary the ring deadline
 reads (`busy`, `failed`, `no-answer`, `canceled`, `completed`). `getRecordingUrl`: `GET
-…/Calls/{sid}/Recordings.json`, the first well-formed Recording SID built into our own URL (§2.8).
+…/Calls/{sid}/Recordings.json`, the first recording a callback would be accepted for (`completed`,
+on this adapter's account, its Recording SID well-formed) built into our own URL (§2.8, TW31).
+`limitCallDuration`: `POST …/Calls/{sid}.json` with `TimeLimit` alone (at most 86400), for an
+inbound leg once bound (§2.10).
 AMD is not used: the bridge always
 dials with `machineDetection: false`, and Plivo's adapter sends none either (TW11).
 
@@ -166,13 +172,13 @@ and every attribute value is XML-escaped. The answer and callback URLs keep thei
 |---|---|
 | `formatLabel`, `wireFormat` | `μ-law 8kHz`, `mulaw8` |
 | `negotiatesOnStart` | `true`: `connected` arrives first and is ignored; the relay opens on a valid `start` |
-| `parseStart` | `start.mediaFormat.encoding === 'audio/x-mulaw'` and `sampleRate` 8000 (a number on the wire: compare as text); `carrierCallId` = `start.callSid`, `streamId` = `start.streamSid` |
+| `parseStart` | `start.mediaFormat.encoding === 'audio/x-mulaw'` and `sampleRate` 8000 (a number on the wire: compare as text); `carrierCallId` = `start.callSid`, `streamId` = `start.streamSid`, which must match `^MZ[0-9a-f]{32}$` (`TWILIO_STREAM_SID`): a `start` without one is refused as a bad encoding is (`reason: 'stream_id'` in the log line) |
 | `createCodec`, `encodeClip` | `MulawTranscoder` and `pcmToMulaw`, as Plivo |
-| `frameOutbound` | `{ event: 'media', streamSid, media: { payload } }`. **As built:** with no stream id yet it returns a frame without `streamSid` (the plan said nothing is sent). Harmless, because `negotiatesOnStart` holds the relay until a valid `start`, which names the stream; listed for the review |
+| `frameOutbound` | `{ event: 'media', streamSid, media: { payload } }`; with no stream id it returns null and the bridge sends nothing (`frameOutbound` may return null for any carrier) |
 | inbound frames | `media` (read by the bridge as today), `stop` (ends the call `pstn_stream_stopped`), `mark` and `dtmf` (ignored) |
 
-No bridge code changes for the frames. The only bridge change is where the stream URL carries its
-token (TW8).
+The bridge's changes for Twilio are where the stream URL carries its token (TW8) and skipping a
+null frame.
 
 ### 2.5 Lifecycle (`twilio.webhook.ts`)
 
@@ -278,6 +284,20 @@ With media workers a callback whose URL carries `w` runs in its worker, through
 - A first URL on `api.twilio.com` that is not of this shape is refused before any request with the
   reason `url_not_allowed` (`RecordingHostRefusedError`, `utils/recording-proxy.ts`), counted as
   `host_not_allowed` in `recording_fetch_failures_total`.
+- **A recording whose callback never comes** (TW31). Twilio may not retry a recording callback we
+  answered 5xx (to confirm, TW30). The carrier module declares `recoversMissingRecordings` (Twilio
+  alone): a call that asked for a recording, was answered (an inbound leg: its recording started at
+  the bind) and ended with no recording URL is noted at its end (`core/bridge/recording-recovery.ts`:
+  a Redis sorted set, so a call ended in a media worker is seen; in memory without Redis). Every
+  2 minutes the main process (`startRecordingRecovery`, `bootstrap/voice.ts`) takes up to 50 calls
+  that ended 2 to 30 minutes ago and, for each whose row still has no URL, asks `getRecordingUrl` on
+  the account the call was placed on (its credential resolved for `recording`, so a revoked one is
+  not asked, B21; the service's own account for none). What it answers is stored through the
+  callback's own path (`handleCarrierRecording`): our built URL, written only to a row that asked
+  for a recording and has none, recording-ready fired for the analysis. A call whose row has its URL
+  (the callback came) is dropped unasked; one with no finished recording yet is asked again until
+  it ages out at 30 minutes, the analysis's default wait for a recording. No carrier name is read:
+  the bridge reads the module's declaration (CR14).
 
 ### 2.9 Numbers
 
@@ -321,9 +341,16 @@ rendered as TwiML: `stream` is `<Connect><Stream>`, `spoken` is `<Say language="
 As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbound.*.ts`):
 
 - The status callback is replay-keyed by its signature's hash, per credential
-  (`claimInboundCallbackNonce`, TW9); when Redis cannot answer, the check fails **closed** (503,
-  Twilio retries). The answer callback is not keyed. A callback whose `AccountSid` names another
-  account is refused.
+  (`claimInboundCallbackNonce`, TW9). When Redis cannot answer, the check fails **open** (TW32): the
+  callback, its signature already checked, is processed with a warning and nothing to give back, as
+  Twilio's outbound callbacks are, because Twilio may not retry a 503 and the leg would never end.
+  Plivo's inbound status check still fails closed (503; Plivo retries). The answer callback is not
+  keyed. A callback whose `AccountSid` names another account is refused.
+- A connectable inbound leg bound to an agent gets a `TimeLimit` on Twilio's side
+  (`limitCallDuration`, best effort, once per call, on the credential the call arrived on): the
+  seconds it has run, plus the bound maximum, plus 60. Our own max-duration timer still ends it; the
+  limit only bounds a leg the server lost. The inbound TwiML carries no limit, and nothing is sent
+  while the call is on hold.
 - A number is found by its E.164 (`IncomingPhoneNumbers.json?PhoneNumber=…`) and linked by setting
   its `VoiceApplicationSid`; an empty value clears it. Twilio lists `voice_application_sid` as `''`,
   not null, for a number on no App.
@@ -335,6 +362,12 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
   production without that carrier's fallback setting (`TWILIO_INBOUND_FALLBACK_URL` for Twilio).
 - A number on the service's Twilio account cannot be linked: it has no credential, so its link
   blocker is `not_synced` (TW21).
+- A number attached to a SIP trunk (`trunk_sid` on its IncomingPhoneNumber) sends its calls to the
+  trunk, whatever its `VoiceApplicationSid` says (to confirm, TW30). Link reads `trunk_sid` and
+  refuses such a number (`phone_number_not_linkable`, the operator told to take it off the trunk in
+  Twilio's console), changing nothing; the health check names each linked number found on a trunk
+  (`numbers_on_trunk`, at most 25 looked up a check), so one moved onto a trunk after Link is seen
+  (TW33).
 
 ## 3. Rulings
 
@@ -369,7 +402,10 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
 | TW27 | Twilio "BYOC Trunks" (the tenant's own SIP carrier connected into its Twilio account) are still a tenant account in our sense: same credential, same Calls API. Two things differ: each dial must name the trunk (`Byoc=BY…`), and the trunk's numbers are not in `IncomingPhoneNumbers`, so they cannot be synced. The design: an optional public field `byoc_trunk_sid` on the credential; a credential with one sends `Byoc` on every dial, refuses Sync, and takes its numbers by hand, pinned (CR6's path), so the number source becomes a property of the credential on this carrier. Inbound on trunk numbers is not offered. It is package TW-H, built only when Manas says so (§5 Q1) | default, pending Manas |
 | TW28 | Each new env name is documented in `apps/server/.env.example`, `operations.md` and `DEPLOYMENT.md`: `TWILIO_WEBHOOK_BASE_URL`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_CALLS_PER_SECOND` (1), `TWILIO_DIAL_RATE_MAX_WAIT_MS` (5000), `TWILIO_REQUEST_TIMEOUT_MS` (15000), `TWILIO_RING_TIMEOUT_SECONDS` (45, 5–120), `TWILIO_INBOUND_FALLBACK_URL`, `TWILIO_RECORDING_REDIRECT_HOSTS` | default, pending Manas |
 | TW29 | User-facing copy never names the vendor to a tenant (PL10) and tells a tenant to contact support for anything on a carrier account (PL15). Operator copy names "Account SID" and "Auth Token" as Twilio's console does | default, pending Manas |
-| TW30 | Before `0095` is deployed to production, the facts marked "to confirm" are checked on a real Twilio account on staging: `Status=completed` on a ringing call, number paging, the recording media answer (direct or a redirect, and to which host), `<Say>` voice and language, and one full outbound and inbound call with recording and playback | default, pending Manas |
+| TW30 | Before `0095` is deployed to production, the facts marked "to confirm" are checked on a real Twilio account on staging: `Status=completed` on a ringing call, and what `Status=completed` answers on a queued or ringing call (21220 or not); number paging; the recording media answer (direct or a redirect, and to which host); `<Say>` voice and language; does Twilio retry a status or recording callback answered 5xx; is `VoiceApplicationSid` ignored on a number attached to a SIP trunk; and one full outbound and inbound call with recording and playback | default, pending Manas |
+| TW31 | A recording whose callback never comes is fetched: a carrier module may declare `recoversMissingRecordings` (Twilio alone). A recorded, answered call that ends with no recording URL is noted, and the main process asks the carrier's `getRecordingUrl` for it 2 to 30 minutes after it ended, 50 calls a pass every 2 minutes, on the account the call was placed on (its credential resolved for `recording`: a revoked one is not asked). What it answers goes through the recording callback's own path and checks (`completed`, this account's, our built URL, never over a stored URL) | default, pending Manas |
+| TW32 | Twilio's inbound status callback fails **open** when the replay guard cannot be asked (Redis down): processed with a warning once its signature has passed, as Twilio's outbound callbacks are, because Twilio may not retry a 503 and the leg would stay live. Plivo's inbound status callback still fails closed | default, pending Manas |
+| TW33 | A Twilio number attached to a SIP trunk is refused at Link with the reason told to the operator, and the inbound health check names each linked number found on one: a trunk takes the number's calls whatever its `VoiceApplicationSid` says, so linking it would promise calls that never come | default, pending Manas |
 
 ## 4. Build plan
 
