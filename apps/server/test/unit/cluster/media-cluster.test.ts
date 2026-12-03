@@ -107,6 +107,47 @@ describe('MediaCluster: the carrier stream`s slot, from its URL`s hint', () => {
   });
 });
 
+describe('MediaCluster: a Twilio callback, to the worker its `w` names (docs/twilio.md §2.7)', () => {
+  const input = {
+    kind: 'status' as const, callId: 'c1', token: 'tok',
+    url: 'https://agency.test/api/v1/webhooks/twilio/webrtc-status/c1?token=tok&w=1',
+    params: { CallSid: 'CA-1', CallStatus: 'completed' },
+    headers: { 'x-twilio-signature': 'sig', other: undefined },
+  };
+
+  it('runs in that worker, on exactly the URL, params and signature header received; its answer is the reply', async () => {
+    const { c, forks } = cluster({ count: 2 });
+    running = c;
+    await c.start();
+    forks[1]!.handlers.set('carrier.twilio_callback', () => ({ statusCode: 200, contentType: 'application/json', body: '{"status":true}' }));
+    const answer = await c.twilioCallbackForwarder({ ...input, hint: '1' });
+    expect(answer).toEqual({ statusCode: 200, contentType: 'application/json', body: '{"status":true}' });
+    expect(forks[1]!.requests('carrier.twilio_callback').map((r) => r.body)).toEqual([{
+      kind: 'status', callId: 'c1', token: 'tok', url: input.url, params: input.params, headers: { 'x-twilio-signature': 'sig' },
+    }]);
+    expect(forks[0]!.requests('carrier.twilio_callback')).toHaveLength(0);
+  });
+
+  it('no usable hint: null, run in this process', async () => {
+    const { c } = cluster({ count: 2 });
+    running = c;
+    await c.start();
+    expect(await c.twilioCallbackForwarder({ ...input, hint: undefined })).toBeNull();
+    expect(await c.twilioCallbackForwarder({ ...input, hint: '7' })).toBeNull();
+  });
+
+  it('a forwarded callback the worker fails: the answer is hung up, a status is 503', async () => {
+    const { c, forks } = cluster({ count: 2 });
+    running = c;
+    await c.start();
+    forks[0]!.handlers.set('carrier.twilio_callback', () => Promise.reject(new Error('boom')));
+    const hungUp = await c.twilioCallbackForwarder({ ...input, kind: 'answer', hint: '0' });
+    expect(hungUp).toMatchObject({ statusCode: 200, contentType: 'text/xml' });
+    expect(hungUp!.body).toContain('<Hangup/>');
+    expect(await c.twilioCallbackForwarder({ ...input, hint: '0' })).toEqual({ statusCode: 503, contentType: 'application/json', body: '{"status":false}' });
+  });
+});
+
 describe('MediaCluster: dials in flight to one worker', () => {
   const DIAL = { cmd: {}, grant: 1 } as never;
 

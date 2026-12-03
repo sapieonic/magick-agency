@@ -21,6 +21,7 @@ import type { DialCommand } from '../agency/dial-dispatcher.js';
 import type { AgencyManualCallRecord } from '../db/models/agency.model.js';
 import type { UnrecordedEnd } from '../agency/reaper.js';
 import type { PlivoCallbackKind } from '../telephony/plivo/plivo.webhook.js';
+import type { TwilioCallbackKind } from '../api/routes/webhooks/twilio.js';
 import { PLIVO_SIGNATURE_V3_HEADER, PLIVO_SIGNATURE_V3_NONCE_HEADER } from '../telephony/plivo/plivo-signature.js';
 import { CHILD_ROLES, type ChildRole } from './roles.js';
 import { decodeDialCommand, decodeManualCallRecord } from './record-codecs.js';
@@ -263,6 +264,21 @@ export interface CarrierPlivoCallbackBody {
 }
 /** What Plivo is answered with: the answer callback's XML, or a status body. */
 export interface CarrierPlivoCallbackAnswer { statusCode: number; contentType: 'text/xml' | 'application/json'; body: string }
+/**
+ * A Twilio callback forwarded to the worker that holds its call (docs/twilio.md §2.7, blocker 6):
+ * the same shape as Plivo's, with only Twilio's one signature header. TW-A adds the message;
+ * the handler that verifies and runs it is `handleTwilioCallback` (`api/routes/webhooks/twilio.ts`).
+ */
+export interface CarrierTwilioCallbackBody {
+  kind: TwilioCallbackKind;
+  callId: string;
+  token: string | null;
+  url: string;
+  params: Record<string, string>;
+  headers: Partial<Record<TwilioSignatureHeader, string>>;
+}
+/** What Twilio is answered with: the answer callback's TwiML, or a status body. */
+export interface CarrierTwilioCallbackAnswer { statusCode: number; contentType: 'text/xml' | 'application/json'; body: string }
 export interface SessionBody { sessionId: string }
 /**
  * The slots one live call holds, so the primary can release them if its worker dies.
@@ -417,10 +433,19 @@ function isHttpsUrl(url: string): boolean {
   }
 }
 
-export function parseCarrierPlivoCallback(raw: unknown): CarrierPlivoCallbackBody | null {
+/**
+ * A forwarded carrier callback (Plivo's, Twilio's): a known kind, a call id, the token, the
+ * https URL the carrier called, bounded form params, and exactly the carrier's signature
+ * headers, nothing else.
+ */
+function parseForwardedCallback<K extends string, H extends string>(
+  raw: unknown,
+  kinds: readonly K[],
+  signatureHeaders: readonly H[],
+): { kind: K; callId: string; token: string | null; url: string; params: Record<string, string>; headers: Partial<Record<H, string>> } | null {
   if (!isRecord(raw) || !isId(raw['callId'])) return null;
   const { kind, token, url, params, headers } = raw;
-  if (!(PLIVO_CALLBACK_KINDS as readonly unknown[]).includes(kind)) return null;
+  if (!(kinds as readonly unknown[]).includes(kind)) return null;
   if (token !== null && typeof token !== 'string') return null;
   if (typeof url !== 'string' || url.length > MAX_PLIVO_URL_LENGTH || !isHttpsUrl(url)) return null;
   if (!isRecord(params)) return null;
@@ -429,20 +454,43 @@ export function parseCarrierPlivoCallback(raw: unknown): CarrierPlivoCallbackBod
   if (!entries.every(([k, v]) => k.length <= 128 && typeof v === 'string' && v.length <= MAX_PLIVO_PARAM_LENGTH)) return null;
   // Exactly the signature headers, nothing else: a forwarded callback carries no other.
   if (!isRecord(headers)) return null;
-  const out: CarrierPlivoCallbackBody['headers'] = {};
+  const out: Partial<Record<H, string>> = {};
   for (const [k, v] of Object.entries(headers)) {
-    if (!(PLIVO_SIGNATURE_HEADERS as readonly string[]).includes(k) || typeof v !== 'string' || v.length > 4096) return null;
-    out[k as PlivoSignatureHeader] = v;
+    if (!(signatureHeaders as readonly string[]).includes(k) || typeof v !== 'string' || v.length > 4096) return null;
+    out[k as H] = v;
   }
-  return { kind: kind as PlivoCallbackKind, callId: raw['callId'], token, url, params: params as Record<string, string>, headers: out };
+  return { kind: kind as K, callId: raw['callId'], token, url, params: params as Record<string, string>, headers: out };
 }
-export function parseCarrierPlivoCallbackAnswer(raw: unknown): CarrierPlivoCallbackAnswer | null {
+/** A forwarded callback's answer: an HTTP status, XML or JSON, a bounded body. */
+function parseForwardedCallbackAnswer(raw: unknown): CarrierPlivoCallbackAnswer | null {
   if (!isRecord(raw)) return null;
   const { statusCode, contentType, body } = raw;
   if (!isNonNegativeInt(statusCode) || statusCode < 100 || statusCode > 599) return null;
   if (!(PLIVO_ANSWER_TYPES as readonly unknown[]).includes(contentType)) return null;
   if (typeof body !== 'string' || body.length > MAX_PLIVO_ANSWER_BODY) return null;
   return { statusCode, contentType: contentType as CarrierPlivoCallbackAnswer['contentType'], body };
+}
+export function parseCarrierPlivoCallback(raw: unknown): CarrierPlivoCallbackBody | null {
+  return parseForwardedCallback(raw, PLIVO_CALLBACK_KINDS, PLIVO_SIGNATURE_HEADERS);
+}
+export function parseCarrierPlivoCallbackAnswer(raw: unknown): CarrierPlivoCallbackAnswer | null {
+  return parseForwardedCallbackAnswer(raw);
+}
+
+const TWILIO_CALLBACK_KINDS: readonly TwilioCallbackKind[] = ['answer', 'status', 'recording'];
+/**
+ * The only header a forwarded Twilio callback carries: `X-Twilio-Signature`, lower-cased as
+ * Fastify reads it (docs/twilio.md §2.7). The Twilio signature module's header name must be
+ * this one (`test/unit/cluster/ipc-protocol.test.ts`).
+ */
+export const TWILIO_SIGNATURE_HEADERS = ['x-twilio-signature'] as const;
+export type TwilioSignatureHeader = (typeof TWILIO_SIGNATURE_HEADERS)[number];
+
+export function parseCarrierTwilioCallback(raw: unknown): CarrierTwilioCallbackBody | null {
+  return parseForwardedCallback(raw, TWILIO_CALLBACK_KINDS, TWILIO_SIGNATURE_HEADERS);
+}
+export function parseCarrierTwilioCallbackAnswer(raw: unknown): CarrierTwilioCallbackAnswer | null {
+  return parseForwardedCallbackAnswer(raw);
 }
 export function parseSessionBody(raw: unknown): SessionBody | null {
   return isRecord(raw) && isId(raw['sessionId']) ? { sessionId: raw['sessionId'] } : null;
@@ -547,6 +595,7 @@ export interface IpcRequestMap {
   'core.inject': { req: CoreInjectBody; res: CoreInjectAnswer };
   'carrier.webhook': { req: CarrierWebhookBody; res: CarrierWebhookAnswer };
   'carrier.plivo_callback': { req: CarrierPlivoCallbackBody; res: CarrierPlivoCallbackAnswer };
+  'carrier.twilio_callback': { req: CarrierTwilioCallbackBody; res: CarrierTwilioCallbackAnswer };
   'agent.return_reserved': { req: SessionBody; res: EmptyBody };
   'reaper.snapshot': { req: EmptyBody; res: ReaperSnapshotBody };
   'softphone.closed_by_sweep': { req: ManualCallRowsBody; res: EmptyBody };
@@ -588,6 +637,7 @@ export const IPC_REQUEST_DECODERS: {
   'core.inject': { req: parseCoreInject, res: parseCoreInjectAnswer },
   'carrier.webhook': { req: parseCarrierWebhook, res: parseCarrierWebhookAnswer },
   'carrier.plivo_callback': { req: parseCarrierPlivoCallback, res: parseCarrierPlivoCallbackAnswer },
+  'carrier.twilio_callback': { req: parseCarrierTwilioCallback, res: parseCarrierTwilioCallbackAnswer },
   'agent.return_reserved': { req: parseSessionBody, res: parseEmptyBody },
   'reaper.snapshot': { req: parseEmptyBody, res: parseReaperSnapshot },
   'softphone.closed_by_sweep': { req: parseManualCallRows, res: parseEmptyBody },
@@ -604,6 +654,7 @@ export const IPC_DEFAULT_DEADLINES_MS: { readonly [K in IpcRequestType]: number 
   'core.inject': 15_000,
   'carrier.webhook': 10_000,
   'carrier.plivo_callback': 10_000,
+  'carrier.twilio_callback': 10_000,
   'agent.return_reserved': 5_000,
   'reaper.snapshot': 5_000,
   'softphone.closed_by_sweep': 10_000,

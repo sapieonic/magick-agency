@@ -34,6 +34,9 @@ import type { VoicelinkWebhookForwarder } from '../api/routes/webhooks.routes.js
 import {
   PLIVO_HANGUP_ANSWER, plivoCallbackUnavailable, type PlivoCallbackForwarder,
 } from '../api/routes/webhooks/plivo.js';
+import {
+  TWILIO_HANGUP_ANSWER, twilioCallbackUnavailable, type TwilioCallbackForwarder,
+} from '../api/routes/webhooks/twilio.js';
 import { getDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.js';
 import { ChildSupervisor } from './child-supervisor.js';
 import { IpcRequestError, type IpcChannel } from './ipc-channel.js';
@@ -346,6 +349,35 @@ export class MediaCluster implements WsHandoffTarget {
     } catch (err) {
       log.warn({ err, slot, callId: input.callId, kind: input.kind }, 'Forwarded Plivo callback failed — answering it as unavailable');
       return plivoCallbackUnavailable(input.kind);
+    }
+  };
+
+  /**
+   * Twilio's answer, status and recording callbacks (docs/twilio.md §2.7), routed by `w` exactly
+   * as Plivo's are: the worker runs `handleTwilioCallback` on the URL, params and signature
+   * header the primary received. No hint: null, run here. The worker gone: the answer callback
+   * is hung up here, a status or recording run here. A forwarded callback that fails is
+   * unavailable: a hangup for the answer, 503 for the others.
+   */
+  readonly twilioCallbackForwarder: TwilioCallbackForwarder = async ({ hint, ...input }) => {
+    const slot = this.slotFromHint(hint);
+    if (slot === null) return null;
+    const channel = this.supervisor.channel(slot);
+    if (!channel) return input.kind === 'answer' ? TWILIO_HANGUP_ANSWER : null;
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(input.headers)) if (typeof v === 'string') headers[k] = v;
+    try {
+      return await channel.request('carrier.twilio_callback', {
+        kind: input.kind,
+        callId: input.callId,
+        token: input.token ?? null,
+        url: input.url,
+        params: input.params,
+        headers,
+      }, { deadlineMs: WEBHOOK_DEADLINE_MS });
+    } catch (err) {
+      log.warn({ err, slot, callId: input.callId, kind: input.kind }, 'Forwarded Twilio callback failed — answering it as unavailable');
+      return twilioCallbackUnavailable(input.kind);
     }
   };
 

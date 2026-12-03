@@ -10,7 +10,7 @@
  * partitions, retention, the clip cache sweep, the credential shred, the analysis slots.
  *
  * Its IPC surface (`ipc-protocol.ts`): it serves `dial.execute`, `core.inject`,
- * `carrier.webhook`, `carrier.plivo_callback`, `agent.return_reserved`, `reaper.snapshot`,
+ * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`, `agent.return_reserved`, `reaper.snapshot`,
  * `softphone.closed_by_sweep`, `health.ping` and `shutdown`, applies `pacing.revoke`, `station.broadcast`, `station.send`,
  * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded` and `listen.revoke`, and tells the primary
  * `ready`, `station.attached` / `.detached` / `.ended` / `.snapshot`, `pacing.invalidate`,
@@ -29,6 +29,7 @@ import { queuedBreakReleaseOf, returnReservedAgent } from '../agency/reserved-ag
 import { injectLocal, type CoreInjectArgs } from '../api/core-dispatch.js';
 import { handleVoicelinkStatusWebhook } from '../api/routes/webhooks.routes.js';
 import { handlePlivoCallback } from '../api/routes/webhooks/plivo.js';
+import { handleTwilioCallback } from '../api/routes/webhooks/twilio.js';
 import type { IpcChannel } from './ipc-channel.js';
 import type { HealthBody } from './ipc-protocol.js';
 import { DialGrants } from './ipc-dial-dispatcher.js';
@@ -161,6 +162,9 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   // The same checks as in one process (token, then signature over the URL Plivo called).
   channel.handle('carrier.plivo_callback', async ({ token, ...input }) =>
     handlePlivoCallback(bridge, { ...input, token: token ?? undefined }));
+  // Twilio's, the same way (docs/twilio.md §2.7: token, then `X-Twilio-Signature`).
+  channel.handle('carrier.twilio_callback', async ({ token, ...input }) =>
+    handleTwilioCallback(bridge, { ...input, token: token ?? undefined }));
 
   // ── What the primary's sweeps need to know ───────────────────────────────
   // Synchronous on purpose: answered in the turn it is computed, so the primary's lease

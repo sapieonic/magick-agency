@@ -9,6 +9,7 @@ import {
   parseReadyBody,
   parseShutdownBody,
   parseWsHandoff,
+  TWILIO_SIGNATURE_HEADERS,
 } from '../../../src/cluster/ipc-protocol.js';
 
 const roundTrip = (v: unknown): unknown => JSON.parse(JSON.stringify(v));
@@ -153,6 +154,41 @@ describe('body decoders', () => {
     expect(answer(roundTrip(xml))).toEqual(xml);
     expect(answer({ statusCode: 503, contentType: 'application/json', body: '{"status":false}' })).not.toBeNull();
     for (const bad of [{ ...xml, contentType: 'text/html' }, { ...xml, statusCode: 99 }, { ...xml, body: { status: true } }, { ...xml, body: 'x'.repeat(65 * 1024) }]) {
+      expect(answer(bad)).toBeNull();
+    }
+  });
+
+  // docs/twilio.md §2.7: Twilio's callbacks cross as Plivo's do, with only Twilio's one signature header.
+  it('carrier.twilio_callback: the URL, params and only X-Twilio-Signature cross; anything else refused', () => {
+    expect(TWILIO_SIGNATURE_HEADERS).toEqual(['x-twilio-signature']);
+    expect(IPC_DEFAULT_DEADLINES_MS['carrier.twilio_callback']).toBe(IPC_DEFAULT_DEADLINES_MS['carrier.plivo_callback']);
+    const decode = IPC_REQUEST_DECODERS['carrier.twilio_callback'].req;
+    const body = {
+      kind: 'status', callId: 'c1', token: 'tok',
+      url: 'https://agency.test/api/v1/webhooks/twilio/webrtc-status/c1?token=tok&w=1',
+      params: { CallSid: 'CA-1', CallStatus: 'completed' },
+      headers: { 'x-twilio-signature': 'sig' },
+    };
+    expect(decode(roundTrip(body))).toEqual(body);
+    expect(decode({ ...body, kind: 'answer' })).toEqual({ ...body, kind: 'answer' });
+    expect(decode({ ...body, kind: 'recording', token: null, headers: {} })).toEqual({ ...body, kind: 'recording', token: null, headers: {} });
+    for (const bad of [
+      { ...body, kind: 'inbound-answer' },
+      { ...body, callId: '' },
+      { ...body, url: 'http://agency.test/x' },
+      { ...body, params: { CallSid: 7 } },
+      // Plivo's headers are not Twilio's: refused, not dropped.
+      { ...body, headers: { 'x-plivo-signature-v3': 'sig' } },
+      { ...body, headers: { ...body.headers, cookie: 'x' } },
+      { ...body, headers: { 'x-twilio-signature': ['a'] } },
+    ]) expect(decode(bad)).toBeNull();
+    // A Twilio callback is not a Plivo one: the Plivo decoder refuses its header.
+    expect(IPC_REQUEST_DECODERS['carrier.plivo_callback'].req(body)).toBeNull();
+
+    const answer = IPC_REQUEST_DECODERS['carrier.twilio_callback'].res;
+    const twiml = { statusCode: 200, contentType: 'text/xml', body: '<Response><Hangup/></Response>' };
+    expect(answer(roundTrip(twiml))).toEqual(twiml);
+    for (const bad of [{ ...twiml, contentType: 'text/html' }, { ...twiml, statusCode: 600 }, { ...twiml, body: 1 }]) {
       expect(answer(bad)).toBeNull();
     }
   });

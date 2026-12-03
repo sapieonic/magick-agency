@@ -38,5 +38,7 @@ describe('voice plugin route table', () => {
     ]);
     expect(routes.some((r) => r.includes('browser-stream'))).toBe(false);
     expect(routes.some((r) => r.includes('/vobiz/'))).toBe(false);
+    // docs/twilio.md TW-A: Twilio's routes are wired but register nothing until Twilio is.
+    expect(routes.some((r) => r.includes('/twilio'))).toBe(false);
   });
 });
