@@ -16,7 +16,7 @@ import {
   redactedRequestSpanAttributes,
 } from '../../../src/utils/redact-url.js';
 // The logger's export, i.e. what its request serializer calls.
-import { scrubMediaUrl } from '@magick-agency/observability/logger';
+import { scrubMediaUrl, serializeRequest } from '@magick-agency/observability/logger';
 
 /**
  * `redact-url.ts` — keeping a live bearer credential out of centralised logging
@@ -159,6 +159,25 @@ describe('the carrier media stream with its token in the path (docs/twilio.md TW
       for (const value of Object.values(attrs)) expect(value).not.toContain(STREAM_TOKEN);
       expect(attrs['url.path']).toBeDefined();
     }
+  });
+
+  it('the log scrubber (every request log line) keeps neither the token nor drops the hint', () => {
+    // `scrubMediaUrl`'s media-stream rule redacts the SECOND segment after a route name (its other
+    // routes put an id first). On `pstn-stream` the token is the FIRST, so without its own rule a
+    // path-form URL logged its token in clear: with no hint nothing was redacted, and with a hint
+    // the hint was redacted and the token kept.
+    expect(scrubMediaUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream/[REDACTED]`);
+    expect(scrubMediaUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}/2`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream/[REDACTED]/2`);
+    expect(scrubMediaUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream?token=${STREAM_TOKEN}&w=2`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream?token=[REDACTED]&w=2`);
+    // The real request serializer: url, and the parsed params Fastify logs beside it.
+    const line = serializeRequest({
+      method: 'GET', url: `/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}/2`,
+      headers: {}, socket: {}, params: { id: CALL, token: STREAM_TOKEN, w: '2' },
+    } as never);
+    expect(JSON.stringify(line)).not.toContain(STREAM_TOKEN);
   });
 
   it('the query form is redacted on spans exactly as before', () => {
