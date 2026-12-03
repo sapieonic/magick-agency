@@ -133,9 +133,10 @@ describe('media workers: Twilio`s callbacks reach the worker that placed the cal
     const { campaignId } = await twilioCampaign(r);
     station = await joinAgent(r, campaignId);
     const call = await waitFor('the dial', () => r.carrier.callOrder[0]);
-    // The worker's slot is in every callback URL Twilio was given.
+    // The worker's slot is in every callback URL Twilio was given (the status and recording ones
+    // then carry the connection overrides that retry a 5xx, TW9: a fragment, never signed or sent).
     expect(call.request.Url).toMatch(/\?token=[0-9a-f-]{36}&w=0$/);
-    expect(call.request.StatusCallback).toMatch(/\?token=[0-9a-f-]{36}&w=0$/);
+    expect(call.request.StatusCallback).toMatch(/\?token=[0-9a-f-]{36}&w=0#rc=2&rp=ct,5xx$/);
     await waitFor('the customer heard', () => station!.media.length >= pattern.length);
     const attempt = await attemptOf(campaignId);
     expect(await getAgencyRuntime()!.dialer.hangupAttempt(attempt!.id)).toBe(true);
@@ -147,7 +148,7 @@ describe('media workers: Twilio`s callbacks reach the worker that placed the cal
     expect(call.verbs).toEqual(['Start/Recording', 'Connect/Stream']);
     expect(call.streamUrl).toMatch(/\/pstn-stream\/[0-9a-f-]{36}\/0$/);
     expect(call.streamQueryDropped).toBe(false);
-    expect(call.recordings[0]!.callbackUrl).toMatch(/\/webrtc-recording\/.+&w=0$/);
+    expect(call.recordings[0]!.callbackUrl).toMatch(/\/webrtc-recording\/.+&w=0#rc=2&rp=ct,5xx$/);
     expect(kinds(worker!)).toEqual(['status', 'answer', 'status', 'recording']);
     const row = await waitFor('terminal with recording', async () => {
       const x = await callRow(call.callId);
@@ -196,7 +197,7 @@ describe('several media workers: a callback reaches the worker its route hint na
     station = await joinAgent(r, campaignId);
     const call = await waitFor('the dial', () => r.carrier.callOrder[0]);
     expect(call.request.Url).toMatch(/&w=1$/);
-    expect(call.request.StatusCallback).toMatch(/&w=1$/);
+    expect(call.request.StatusCallback).toMatch(/&w=1#rc=2&rp=ct,5xx$/);
     await r.carrier.settled();
 
     expect(call.errors).toEqual([]);

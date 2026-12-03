@@ -10,6 +10,9 @@
 //  - On answer Twilio fetches the answer `Url` and runs the TwiML we return: `<Start><Recording>`
 //    when the call records, then `<Connect><Stream>` to our bridge, the token in the path (TW8).
 //  - Callbacks are signed (`twilio-signature.ts`) with the account's Auth Token.
+//  - Twilio retries a callback only as its URL's connection overrides say; by default once, and
+//    only when it cannot connect, never on an HTTP answer. The status and recording callbacks we
+//    hand it carry overrides that retry a 5xx too (`withTwilioCallbackRetries`).
 //  - Twilio QUEUES dials past an account's calls a second rather than refusing them, so the
 //    calls-per-second gate in front of the create-call keeps us under it (TW12).
 //
@@ -165,6 +168,36 @@ export function twilioStatusFailure(operation: string, status: number, text: str
   return new TwilioApiError('refused', operation, status, detail, code);
 }
 
+/**
+ * The connection overrides on the status and recording callback URLs we hand Twilio (TW9), from
+ * Twilio's "Webhooks connection overrides"
+ * (https://www.twilio.com/docs/usage/webhooks/webhooks-connection-overrides):
+ *  - by default Twilio retries a callback once (`rc=1`) and only on a TCP connect or TLS handshake
+ *    failure (`rp=ct`): a 4xx or 5xx we answer is never retried, so a status or recording callback
+ *    answered 503 (a database blip) would be lost;
+ *  - `rc` is 0 to 5 retries, `rp` any of `4xx`, `5xx`, `ct`, `rt`, `all`, comma-separated; an
+ *    attempt and all its retries fit in the total time `tt` (15 s by default and at most), and
+ *    call-related requests are held to 15 s whatever is asked;
+ *  - the overrides go in the URL's FRAGMENT, of an API resource's URL (`StatusCallback`,
+ *    `RecordingStatusCallback`) and of a TwiML attribute alike (`<Recording
+ *    recordingStatusCallback>`). Twilio leaves the fragment out of the signature ("When you
+ *    validate signatures from Twilio webhooks, omit the fragment"), and an HTTP request never
+ *    carries one, so the URL our routes verify (`twilioCallbackPublicUrl`) is unchanged;
+ *  - a retry carries the same `I-Twilio-Idempotency-Token`: the same callback, the same signature.
+ *    Our routes give a failed callback's replay key back, so its retry is processed.
+ *
+ * `5xx` and not `4xx`: a 4xx is our refusal (a bad token or signature, a replay), which a retry
+ * cannot change. Not `rt` either: a callback that timed out may have been processed. Never on the
+ * answer `Url`: the answer has its own deadline at Twilio, and a call we cannot answer is put down.
+ */
+export const TWILIO_CALLBACK_RETRY_OVERRIDES = 'rc=2&rp=ct,5xx';
+
+/** `url` with {@link TWILIO_CALLBACK_RETRY_OVERRIDES} as its fragment (any fragment it had is replaced). */
+export function withTwilioCallbackRetries(url: string): string {
+  const hash = url.indexOf('#');
+  return `${hash >= 0 ? url.slice(0, hash) : url}#${TWILIO_CALLBACK_RETRY_OVERRIDES}`;
+}
+
 /** The longest `TimeLimit` Twilio takes, in seconds (24 hours). */
 export const TWILIO_MAX_TIME_LIMIT_SECONDS = 86_400;
 
@@ -189,7 +222,8 @@ const positiveInt = (n: number | undefined): number | undefined =>
 
 /**
  * The TwiML Twilio runs on answer (§2.4): `<Start><Recording>` when the call records (mono, its
- * status callback on `completed`), then `<Connect><Stream url>`, bidirectional, which keeps the
+ * status callback on `completed`, retried on a 5xx: {@link withTwilioCallbackRetries}), then
+ * `<Connect><Stream url>`, bidirectional, which keeps the
  * call up while our socket is open. Nothing follows it, so the call ends when the socket closes.
  * The stream URL must be `wss://` and carry no query (Twilio would drop it, TW8). Every attribute
  * value is XML-escaped.
@@ -200,7 +234,7 @@ export function renderTwilioAnswerTwiml(streamUrl: string, options: AnswerRespon
   const parts: string[] = ['<?xml version="1.0" encoding="UTF-8"?><Response>'];
   if (options.enableRecording) {
     const callback = options.recordingCallbackUrl
-      ? ` recordingStatusCallback="${xmlEscape(options.recordingCallbackUrl)}" recordingStatusCallbackMethod="POST"`
+      ? ` recordingStatusCallback="${xmlEscape(withTwilioCallbackRetries(options.recordingCallbackUrl))}" recordingStatusCallbackMethod="POST"`
         + ' recordingStatusCallbackEvent="completed"'
       : '';
     parts.push(`<Start><Recording${callback} channels="mono" trim="do-not-trim"/></Start>`);
@@ -338,7 +372,10 @@ export class TwilioAdapter implements TelephonyProvider {
     }
   }
 
-  /** A callback URL must be under our env webhook base (its origin and path), over https. */
+  /**
+   * A callback URL must be under our env webhook base (its origin and path), over https, with no
+   * fragment of its own (the fragment is Twilio's connection overrides, ours to add).
+   */
   private checkCallbackUrl(raw: string, field: string): string {
     const base = this.settings.webhookBaseUrl;
     if (!base) throw notSent('configuration', 'TWILIO_WEBHOOK_BASE_URL is not set');
@@ -352,7 +389,7 @@ export class TwilioAdapter implements TelephonyProvider {
     }
     const basePath = baseUrl.pathname.replace(/\/+$/, '');
     if (url.protocol !== 'https:' || url.origin !== baseUrl.origin || !url.pathname.startsWith(`${basePath}/`)
-      || url.username !== '' || url.password !== '') {
+      || url.username !== '' || url.password !== '' || raw.includes('#')) {
       throw notSent('configuration', `${field} is not under TWILIO_WEBHOOK_BASE_URL`);
     }
     return raw;
@@ -364,8 +401,9 @@ export class TwilioAdapter implements TelephonyProvider {
    * Before anything is sent: the account is configured, the numbers are E.164 phone numbers,
    * both callback URLs are under our webhook base, the call has a max duration (`TimeLimit`), and
    * the account's calls-per-second gate admits the dial within `dialRateMaxWaitMs`. The body is
-   * `To`, `From`, `Url` + `Method=POST`, `StatusCallback` + `StatusCallbackMethod=POST` for
-   * `ringing` and `completed`, `Timeout` and `TimeLimit` (TW7). No `Twiml`, no AMD (TW11).
+   * `To`, `From`, `Url` + `Method=POST`, `StatusCallback` (retried on a 5xx:
+   * {@link withTwilioCallbackRetries}) + `StatusCallbackMethod=POST` for `ringing` and `completed`,
+   * `Timeout` and `TimeLimit` (TW7). No `Twiml`, no AMD (TW11).
    *
    * Outcomes (§2.6), each but a placed and an aborted call counted once in
    * `carrier_dial_refusals_total{provider="twilio"}`:
@@ -419,7 +457,7 @@ export class TwilioAdapter implements TelephonyProvider {
     form.append('From', from);
     form.append('Url', answerUrl);
     form.append('Method', 'POST');
-    form.append('StatusCallback', statusUrl);
+    form.append('StatusCallback', withTwilioCallbackRetries(statusUrl));
     form.append('StatusCallbackMethod', 'POST');
     form.append('StatusCallbackEvent', 'ringing');
     form.append('StatusCallbackEvent', 'completed');
@@ -617,8 +655,9 @@ export class TwilioAdapter implements TelephonyProvider {
 
   /**
    * Record a live call from now on (`POST …/Calls/{sid}/Recordings.json`, §2.8): mono, its status
-   * callback (under our webhook base, over https) on `completed`. Twilio bounds a call recording
-   * by the call, which `TimeLimit` bounds. Resolves Twilio's Recording SID (null when its answer names none); throws a {@link TwilioApiError}:
+   * callback (under our webhook base, over https; retried on a 5xx: {@link withTwilioCallbackRetries})
+   * on `completed`. Twilio bounds a call recording by the call, which `TimeLimit` bounds. Resolves
+   * Twilio's Recording SID (null when its answer names none); throws a {@link TwilioApiError}:
    * `refused` on a malformed id or callback URL (before any request), `unreachable` on no answer,
    * and as {@link twilioStatusFailure} reads any other non-2xx.
    */
@@ -632,7 +671,7 @@ export class TwilioAdapter implements TelephonyProvider {
       throw new TwilioApiError('refused', op, null, err instanceof Error ? err.message : 'RecordingStatusCallback refused');
     }
     const form = new URLSearchParams({
-      RecordingStatusCallback: callbackUrl,
+      RecordingStatusCallback: withTwilioCallbackRetries(callbackUrl),
       RecordingStatusCallbackMethod: 'POST',
       RecordingStatusCallbackEvent: 'completed',
       RecordingChannels: 'mono',

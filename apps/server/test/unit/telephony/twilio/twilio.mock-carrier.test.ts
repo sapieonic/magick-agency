@@ -13,6 +13,7 @@ import {
   DEFAULT_TWILIO_SETTINGS,
   TwilioAdapter,
   TWILIO_HANGUP_TWIML,
+  withTwilioCallbackRetries,
 } from '../../../../src/telephony/twilio/twilio.adapter.js';
 import { Secret } from '../../../../src/telephony/credentials/secret.js';
 import { InMemoryDialRateLimiter } from '../../../../src/telephony/dial-rate.js';
@@ -106,7 +107,8 @@ async function until(what: string, ok: () => boolean, timeoutMs = 5_000): Promis
 function readCallback(a: TwilioAdapter, cb: CallbackResult, kind: TwilioCallbackKind) {
   expect(cb.error, cb.error).toBeUndefined();
   const verified = a.verifyCarrierRequest({
-    method: 'POST', url: cb.url, params: cb.params,
+    // What the server is posted: the URL less its fragment (the connection overrides, never sent).
+    method: 'POST', url: cb.signedUrl, params: cb.params,
     headers: cb.signature === null ? {} : { 'x-twilio-signature': cb.signature },
   });
   const n = normalizeTwilioCallback(kind, cb.params);
@@ -126,7 +128,7 @@ describe('a dial against the mock carrier', () => {
     expect(call.accountSid).toBe(carrier.accountSid);
     expect(call.request).toMatchObject({
       To: '+919812345678', From: '+14155550100', Url: dial().webhookUrl, Method: 'POST',
-      StatusCallback: dial().statusCallbackUrl, StatusCallbackMethod: 'POST',
+      StatusCallback: withTwilioCallbackRetries(dial().statusCallbackUrl), StatusCallbackMethod: 'POST',
       StatusCallbackEvent: ['ringing', 'completed'], Timeout: DEFAULT_TWILIO_SETTINGS.ringTimeoutSeconds, TimeLimit: 3600,
     });
     expect(call.request.params).not.toHaveProperty('Twiml');

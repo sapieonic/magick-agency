@@ -25,9 +25,11 @@ import {
   setTwilioTransportForTests,
   TwilioAdapter,
   TwilioApiError,
+  TWILIO_CALLBACK_RETRY_OVERRIDES,
   TWILIO_HANGUP_TWIML,
   twilioNumber,
   twilioStatusFailure,
+  withTwilioCallbackRetries,
   xmlEscape,
   type TwilioFetch,
 } from '../../../../src/telephony/twilio/twilio.adapter.js';
@@ -158,7 +160,8 @@ describe('TwilioAdapter.initiateCall', () => {
       ['From', '+14155550100'],
       ['Url', `${BASE}/webrtc-answer/${CALL_ID}/answer-tok`],
       ['Method', 'POST'],
-      ['StatusCallback', `${BASE}/webrtc-status/${CALL_ID}/status-tok`],
+      // Retried by Twilio on a 5xx: the connection overrides in the fragment (TW9).
+      ['StatusCallback', `${BASE}/webrtc-status/${CALL_ID}/status-tok#rc=2&rp=ct,5xx`],
       ['StatusCallbackMethod', 'POST'],
       ['StatusCallbackEvent', 'ringing'],
       ['StatusCallbackEvent', 'completed'],
@@ -176,6 +179,8 @@ describe('TwilioAdapter.initiateCall', () => {
       ['a status URL outside the base path', { statusCallbackUrl: 'https://srv.example.com/api/v1/other/x' }, 'configuration'],
       ['a status URL with user info', { statusCallbackUrl: 'https://u:p@srv.example.com/api/v1/webhooks/twilio/x' }, 'configuration'],
       ['a status URL that is not a URL', { statusCallbackUrl: 'not a url' }, 'configuration'],
+      ['a status URL with a fragment of its own', { statusCallbackUrl: `${BASE}/webrtc-status/${CALL_ID}?token=s#rc=0` }, 'configuration'],
+      ['an answer URL with a fragment', { webhookUrl: `${BASE}/webrtc-answer/${CALL_ID}?token=a#rc=2&rp=5xx` }, 'configuration'],
       ['no max duration', { maxDuration: undefined }, 'configuration'],
       ['a zero max duration', { maxDuration: 0 }, 'configuration'],
     ] as const)('%s', async (_name, over, reason) => {
@@ -470,7 +475,7 @@ describe('TwilioAdapter.startRecording', () => {
     expect(await adapter(f.impl).startRecording(CALL_SID, { callbackUrl } as never)).toEqual({ recordingId: RECORDING_SID });
     expect(f.sent[0]!.url).toBe(`${ROOT}/Calls/${CALL_SID}/Recordings.json`);
     expect(Object.fromEntries(formOf(f.sent[0]!))).toEqual({
-      RecordingStatusCallback: callbackUrl,
+      RecordingStatusCallback: `${callbackUrl}#rc=2&rp=ct,5xx`,
       RecordingStatusCallbackMethod: 'POST',
       RecordingStatusCallbackEvent: 'completed',
       RecordingChannels: 'mono',
@@ -525,7 +530,7 @@ describe('answer TwiML', () => {
     const xml = renderTwilioAnswerTwiml(stream, { enableRecording: true, recordingCallbackUrl: `${BASE}/rec/a?x=1&y="2"` } as never);
     expect(xml).toBe(
       '<?xml version="1.0" encoding="UTF-8"?><Response>'
-      + `<Start><Recording recordingStatusCallback="${BASE}/rec/a?x=1&amp;y=&quot;2&quot;" recordingStatusCallbackMethod="POST"`
+      + `<Start><Recording recordingStatusCallback="${BASE}/rec/a?x=1&amp;y=&quot;2&quot;#rc=2&amp;rp=ct,5xx" recordingStatusCallbackMethod="POST"`
       + ' recordingStatusCallbackEvent="completed" channels="mono" trim="do-not-trim"/></Start>'
       + `<Connect><Stream url="${stream}"/></Connect></Response>`,
     );
@@ -547,6 +552,26 @@ describe('answer TwiML', () => {
   it('the adapter renders the same; the hangup TwiML hangs up', () => {
     expect(adapter(fakeFetch([]).impl).generateAnswerResponse('c1', stream)).toBe(renderTwilioAnswerTwiml(stream));
     expect(TWILIO_HANGUP_TWIML).toBe('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
+  });
+});
+
+describe('the callbacks` connection overrides (TW9)', () => {
+  it('retry a connect failure and a 5xx, twice, in the fragment; never a 4xx or a read timeout', () => {
+    expect(TWILIO_CALLBACK_RETRY_OVERRIDES).toBe('rc=2&rp=ct,5xx');
+    expect(withTwilioCallbackRetries(`${BASE}/webrtc-status/c1?token=t&w=0`)).toBe(`${BASE}/webrtc-status/c1?token=t&w=0#rc=2&rp=ct,5xx`);
+  });
+
+  it('replace any fragment the URL had', () => {
+    expect(withTwilioCallbackRetries(`${BASE}/r?token=t#rc=0`)).toBe(`${BASE}/r?token=t#rc=2&rp=ct,5xx`);
+    expect(withTwilioCallbackRetries(`${BASE}/r#`)).toBe(`${BASE}/r#rc=2&rp=ct,5xx`);
+  });
+
+  it('are on the status and recording callbacks, never on the answer URL', async () => {
+    const f = fakeFetch([created]);
+    await adapter(f.impl).initiateCall(dial());
+    const form = formOf(f.sent[0]!);
+    expect(form.get('Url')).not.toContain('#');
+    expect(form.get('StatusCallback')).toMatch(/#rc=2&rp=ct,5xx$/);
   });
 });
 

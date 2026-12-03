@@ -17,10 +17,15 @@
 //
 // Twilio's signature has no nonce. A status or recording callback is accepted once: the SHA-256
 // of its signature is its replay key for the call (`claimCallbackNonce`, wherever the callback
-// is handled), and a callback that fails to process gives the key back so Twilio's retry of it
-// (the same bytes, the same signature) is processed. The ANSWER callback is not keyed: a repeat
-// carries the same signature, refusing it would hang up a live call, and the bridge's answer is
-// idempotent per leg (it returns the same plan). Redis failing fails open, with a log line.
+// is handled), and a callback that fails to process is answered 503 and gives the key back.
+// Twilio retries a callback only as its URL's connection overrides ask (by default never on an
+// HTTP answer): the adapter hands it the status and recording callback URLs with overrides that
+// retry a 5xx (`withTwilioCallbackRetries`, `#rc=…&rp=ct,5xx`), so the retry (the same bytes, the
+// same signature) comes and is processed. The overrides are the URL's fragment, which Twilio
+// leaves out of the signature and no request carries: the URL verified below has none. The
+// ANSWER callback is not keyed and carries no overrides: a repeat carries the same signature,
+// refusing it would hang up a live call, and the bridge's answer is idempotent per leg (it
+// returns the same plan). Redis failing fails open, with a log line.
 //
 // A recording's URL is never read off the callback: the adapter builds it from the validated
 // Recording SID on the call's own account (`TwilioAdapter.recordingUrlFromCallback`, TW14).
@@ -215,8 +220,10 @@ const ROUTE_OF: Record<TwilioCallbackKind, CarrierCallbackRoute> = {
 
 /**
  * The URL Twilio was handed for this callback, and so the one it signed: rebuilt from env's base
- * by the dial's own builder, with the request's query as it arrived. Null when
- * `TWILIO_WEBHOOK_BASE_URL` is unset or not an absolute URL (no dial could have named it).
+ * by the dial's own builder, with the request's query as it arrived. Never a fragment: the
+ * connection overrides the adapter adds as one (`withTwilioCallbackRetries`) are not signed, and
+ * an HTTP request does not carry one; should a request line carry one anyway, it is dropped.
+ * Null when `TWILIO_WEBHOOK_BASE_URL` is unset or not an absolute URL (no dial could have named it).
  */
 export function twilioCallbackPublicUrl(
   base: string,
@@ -230,8 +237,10 @@ export function twilioCallbackPublicUrl(
   } catch {
     return null;
   }
-  const q = requestUrl.indexOf('?');
-  return carrierCallbackUrl(base, ROUTE_OF[kind], callId, q >= 0 ? requestUrl.slice(q) : '');
+  const hash = requestUrl.indexOf('#');
+  const path = hash >= 0 ? requestUrl.slice(0, hash) : requestUrl;
+  const q = path.indexOf('?');
+  return carrierCallbackUrl(base, ROUTE_OF[kind], callId, q >= 0 ? path.slice(q) : '');
 }
 
 /** Register Twilio's outbound callback routes (TW9). */

@@ -32,7 +32,7 @@ import {
   webhooksRoutes, setPlivoCallbackForwarder, setTwilioCallbackForwarder, setVoicelinkWebhookForwarder,
 } from '../../../../src/api/routes/webhooks.routes.js';
 import {
-  handleTwilioCallback, twilioCallbackUnavailable, twilioReplayKey, TWILIO_HANGUP_ANSWER,
+  handleTwilioCallback, twilioCallbackPublicUrl, twilioCallbackUnavailable, twilioReplayKey, TWILIO_HANGUP_ANSWER,
 } from '../../../../src/api/routes/webhooks/twilio.js';
 import { DEFAULT_TWILIO_SETTINGS, TwilioAdapter, TWILIO_HANGUP_TWIML } from '../../../../src/telephony/twilio/twilio.adapter.js';
 import { Secret } from '../../../../src/telephony/credentials/secret.js';
@@ -162,7 +162,8 @@ describe('POST /twilio/webrtc-answer/:callId', () => {
     expect(res.headers['content-type']).toMatch(/^text\/xml/);
     expect(res.body).toContain(`<Connect><Stream url="${STREAM}"/></Connect>`);
     expect(res.body).toContain('<Start><Recording recordingStatusCallback=');
-    expect(res.body).toContain(`/webrtc-recording/${CALL_ID}?token=wh&amp;w=3`);
+    // The recording callback carries Twilio's connection overrides (retry a 5xx, TW9); the stream none.
+    expect(res.body).toContain(`/webrtc-recording/${CALL_ID}?token=wh&amp;w=3#rc=2&amp;rp=ct,5xx"`);
     expect(bridge.verifyWsToken).toHaveBeenCalledWith(CALL_ID, 'wh', 'webhook');
     expect(bridge.carrierCallbackAdapter).toHaveBeenCalledWith(CALL_ID, 'twilio');
     const [id, event, provider] = bridge.answerCarrierCall.mock.calls[0]!;
@@ -344,6 +345,32 @@ describe('POST /twilio/webrtc-status/:callId', () => {
     bridge.handleCarrierStatus.mockRejectedValueOnce(new Error('db down'));
     const app = await buildApp(bridge);
     expect((await post(app, statusPath, ringing())).statusCode).toBe(503);
+  });
+});
+
+describe('the connection overrides in a callback URL`s fragment (TW9)', () => {
+  const overrides = '#rc=2&rp=ct,5xx';
+
+  it('Twilio signs the URL without its fragment: that signature verifies', async () => {
+    const app = await buildApp(bridge);
+    expect((await post(app, statusPath, ringing(), { signUrl: `${TWILIO_BASE}${statusPath}` })).statusCode).toBe(200);
+  });
+
+  it('a signature over the URL WITH the fragment does not: the fragment is never part of what is verified', async () => {
+    const app = await buildApp(bridge);
+    expect((await post(app, statusPath, ringing(), { signUrl: `${TWILIO_BASE}${statusPath}${overrides}` })).statusCode).toBe(403);
+    expect((await post(app, recPath, { AccountSid: ACCOUNT_SID, CallSid: CALL_SID, RecordingSid: RECORDING_SID, RecordingStatus: 'completed' },
+      { signUrl: `${TWILIO_BASE}${recPath}${overrides}` })).statusCode).toBe(403);
+    expect(bridge.handleCarrierStatus).not.toHaveBeenCalled();
+    expect(bridge.handleCarrierRecording).not.toHaveBeenCalled();
+  });
+
+  it('the URL rebuilt for the check drops a fragment, should a request line ever carry one', () => {
+    expect(twilioCallbackPublicUrl(TWILIO_BASE, 'status', CALL_ID, `/api/v1/webhooks/twilio${statusPath}${overrides}`))
+      .toBe(`${TWILIO_BASE}${statusPath}`);
+    expect(twilioCallbackPublicUrl(TWILIO_BASE, 'recording', CALL_ID, `/api/v1/webhooks/twilio/webrtc-recording/${CALL_ID}${overrides}`))
+      .toBe(`${TWILIO_BASE}/webrtc-recording/${CALL_ID}`);
+    expect(twilioCallbackPublicUrl(TWILIO_BASE, 'status', CALL_ID, `/x?a=1#b?c=2`)).toBe(`${TWILIO_BASE}/webrtc-status/${CALL_ID}?a=1`);
   });
 });
 

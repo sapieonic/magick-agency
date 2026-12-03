@@ -5,7 +5,8 @@ export {
   type RecordedTwilioRequest, type TwilioFault, type TwilioNumberEntry, type TwilioRoute,
 } from './mock-carrier.js';
 export {
-  TwilioCall, type CallbackResult, type CallbackTarget, type SignMode, type TwilioCallScript, type TwilioCallStatus, type TwilioCallStep,
+  TwilioCall, readConnectionOverrides, type CallbackResult, type CallbackTarget, type SignMode, type TwilioCallScript, type TwilioCallStatus, type TwilioCallStep,
+  type TwilioConnectionOverrides, type TwilioRetryPolicy,
   type TwilioDialRequest, type TwilioRecording, type TwilioTerminalStatus,
 } from './carrier-call.js';
 export { signTwilioRequest, twilioSignedString, twilioSigningUrl, TWILIO_SIGNATURE_HEADER, type TwilioParams } from './signature.js';

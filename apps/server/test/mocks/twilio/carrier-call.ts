@@ -23,7 +23,13 @@
  *  - when the call ends (a `hangup` step, our REST update, the TwiML): `stop` on the stream and the
  *    socket closed, the terminal status callback posted (when `completed` was asked for), then
  *    each finished recording's status callback (unless the carrier's `autoRecordingCallbacks` is
- *    off: then a `recording` step posts them).
+ *    off: then a `recording` step posts them);
+ *  - a callback URL's fragment is Twilio's connection overrides ("Webhooks connection overrides"
+ *    on Twilio's site): never signed and never sent, and read for `rc` (retries, 0 to 5, default
+ *    1) and `rp` (what is retried: `ct`, the default, `rt`, `4xx`, `5xx`, `all`). A callback is
+ *    posted again, its signature and `I-Twilio-Idempotency-Token` unchanged, while its answer is
+ *    one `rp` names (a connection that failed counts as `ct`) and retries remain. Each attempt
+ *    is one entry on `callbacks` (`attempt`: 0 for the first).
  *
  * Every step records what happened (each callback's URL, params, signature, HTTP status and body;
  * the TwiML and what was read from it; the frames the server sent back; the close) on the call, so
@@ -126,8 +132,12 @@ export interface CallbackResult {
   to: CallbackTarget;
   /** `CallStatus` sent, or `RecordingStatus` for a recording callback. */
   what: string;
-  /** The URL as Twilio was given it (the one signed). */
+  /** The URL as Twilio was given it, any fragment (its connection overrides) included. */
   url: string;
+  /** The URL signed and posted: {@link url} without its fragment. */
+  signedUrl: string;
+  /** 0 for the first delivery; n for Twilio's n-th retry of it (connection overrides `rc`, `rp`). */
+  attempt: number;
   params: Record<string, string>;
   /** `X-Twilio-Signature` sent, or null for `sign: 'none'`. */
   signature: string | null;
@@ -136,6 +146,64 @@ export interface CallbackResult {
   contentType: string;
   body: string;
   error?: string;
+}
+
+/** A retry policy value of Twilio's connection overrides (`rp`). */
+export type TwilioRetryPolicy = 'ct' | 'rt' | '4xx' | '5xx' | 'all';
+
+/** Twilio's connection overrides as read from a callback URL's fragment. */
+export interface TwilioConnectionOverrides {
+  /** `rc`: retries after the first attempt (0–5; default 1). */
+  retries: number;
+  /** `rp`: what is retried (default `ct` alone). */
+  policy: ReadonlySet<TwilioRetryPolicy>;
+}
+
+const RETRY_POLICIES = new Set<TwilioRetryPolicy>(['ct', 'rt', '4xx', '5xx', 'all']);
+/** The keys Twilio documents for connection overrides; the mock acts on `rc` and `rp`. */
+const OVERRIDE_KEYS = new Set(['ct', 'rt', 'tt', 'rc', 'rp', 'sni', 'e']);
+
+/**
+ * A callback URL split as Twilio uses it: the URL it signs and posts (no fragment), and the
+ * connection overrides its fragment carries (Twilio's defaults when it has none). `problems`
+ * lists anything in the fragment Twilio does not document (the default is kept for it).
+ */
+export function readConnectionOverrides(url: string): { url: string; overrides: TwilioConnectionOverrides; problems: string[] } {
+  const hash = url.indexOf('#');
+  const bare = hash >= 0 ? url.slice(0, hash) : url;
+  let retries = 1;
+  let policy = new Set<TwilioRetryPolicy>(['ct']);
+  const problems: string[] = [];
+  if (hash >= 0) {
+    for (const pair of url.slice(hash + 1).split('&').filter(Boolean)) {
+      const eq = pair.indexOf('=');
+      const key = eq >= 0 ? pair.slice(0, eq) : pair;
+      const value = eq >= 0 ? pair.slice(eq + 1) : '';
+      if (!OVERRIDE_KEYS.has(key)) {
+        problems.push(`unknown connection override ${JSON.stringify(key)}`);
+      } else if (key === 'rc') {
+        if (/^[0-5]$/.test(value)) retries = Number(value);
+        else problems.push(`rc must be 0 to 5, was ${JSON.stringify(value)}`);
+      } else if (key === 'rp') {
+        const values = value.split(',');
+        if (values.every((v) => RETRY_POLICIES.has(v as TwilioRetryPolicy))) {
+          policy = new Set(values as TwilioRetryPolicy[]);
+        } else {
+          problems.push(`rp must be some of ${[...RETRY_POLICIES].join(', ')}, was ${JSON.stringify(value)}`);
+        }
+      }
+    }
+  }
+  return { url: bare, overrides: { retries, policy }, problems };
+}
+
+/** Whether Twilio retries an attempt answered this way under `policy` (a failed connection is `ct`). */
+function retried(res: Pick<CallbackResult, 'status' | 'error'>, policy: ReadonlySet<TwilioRetryPolicy>): boolean {
+  if (policy.has('all')) return res.error !== undefined || res.status >= 400;
+  if (res.error !== undefined) return policy.has('ct');
+  if (res.status >= 500 && res.status < 600) return policy.has('5xx');
+  if (res.status >= 400 && res.status < 500) return policy.has('4xx');
+  return false;
 }
 
 /** A recording on a call: started by `<Start><Recording>` in the TwiML or by the REST API. */
@@ -514,26 +582,39 @@ export class TwilioCall {
     }
   }
 
-  /** POST one callback as Twilio does: form params, signed over the URL as given, then rewritten to the server. */
+  /**
+   * POST one callback as Twilio does: form params, signed over the URL as given less its fragment
+   * (its connection overrides), then rewritten to the server; posted again, unchanged, as the
+   * overrides say (`rc`, `rp`). Returns the last attempt.
+   */
   async callback(to: CallbackTarget, url: string, params: Record<string, string>, sign: SignMode = 'valid'): Promise<CallbackResult> {
+    const { url: bare, overrides, problems } = readConnectionOverrides(url);
+    for (const p of problems) this.errors.push(`${to} callback URL: ${p}`);
     const headers: Record<string, string> = { 'I-Twilio-Idempotency-Token': randomUUID() };
     let signature: string | null = null;
     if (sign !== 'none') {
       const token = typeof sign === 'object' && 'token' in sign ? sign.token : this.account.authToken();
-      const signedUrl = typeof sign === 'object' && 'url' in sign ? sign.url : url;
+      const signedUrl = typeof sign === 'object' && 'url' in sign ? sign.url : bare;
       signature = signTwilioRequest(token, signedUrl, params);
       headers[TWILIO_SIGNATURE_HEADER] = signature;
     }
     this.lastPosted = { to, url, params, headers, signature };
-    return this.post(to, url, params, headers, signature);
+    let result = await this.post(to, url, params, headers, signature, 0);
+    for (let attempt = 1; attempt <= overrides.retries && retried(result, overrides.policy); attempt++) {
+      result = await this.post(to, url, params, headers, signature, attempt);
+    }
+    return result;
   }
 
-  private async post(to: CallbackTarget, url: string, params: Record<string, string>, headers: Record<string, string>, signature: string | null): Promise<CallbackResult> {
+  private async post(
+    to: CallbackTarget, url: string, params: Record<string, string>, headers: Record<string, string>, signature: string | null, attempt: number,
+  ): Promise<CallbackResult> {
     const what = params['CallStatus'] && to !== 'recording' ? params['CallStatus'] : (params['RecordingStatus'] ?? to);
-    const base = { to, what, url, params, signature, idempotencyToken: headers['I-Twilio-Idempotency-Token']! };
+    const signedUrl = readConnectionOverrides(url).url;
+    const base = { to, what, url, signedUrl, attempt, params, signature, idempotencyToken: headers['I-Twilio-Idempotency-Token']! };
     let result: CallbackResult;
     try {
-      const res = await postForm(this.rewrite(url), params, headers);
+      const res = await postForm(this.rewrite(signedUrl), params, headers);
       result = { ...base, ...res };
     } catch (err) {
       result = { ...base, status: 0, contentType: '', body: '', error: err instanceof Error ? err.message : String(err) };
@@ -762,7 +843,7 @@ export class TwilioCall {
       case 'replay': {
         const last = this.lastPosted;
         if (!last) throw new Error('nothing posted to replay');
-        await this.post(last.to, last.url, last.params, last.headers, last.signature);
+        await this.post(last.to, last.url, last.params, last.headers, last.signature, 0);
         return;
       }
       case 'connect':

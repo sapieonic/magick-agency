@@ -40,6 +40,10 @@ export type CarrierCallbackRoute = 'webrtc-answer' | 'webrtc-status' | 'webrtc-r
  * origin parsed out of the base, plus the path the request arrived on) would lower-case
  * the host, drop a default port, and lose a path prefix a reverse proxy strips: every
  * callback refused.
+ *
+ * Never a fragment. An adapter may add one when it hands the URL to its carrier (Twilio's
+ * connection overrides, `withTwilioCallbackRetries`): a carrier signs the URL without it, and no
+ * request carries it, so the URL rebuilt here for the check is still the one signed.
  */
 export function carrierCallbackUrl(base: string, route: CarrierCallbackRoute, callId: string, query = ''): string {
   return `${normalizeWebhookBase(base)}/${route}/${callId}${query}`;

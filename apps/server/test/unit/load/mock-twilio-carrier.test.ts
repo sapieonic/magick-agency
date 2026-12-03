@@ -13,7 +13,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
  *  - scripted calls against a bare answer server: TwiML followed, the path-token stream (query
  *    dropped), `connected` / `start` / paced μ-law `media` / `stop`, `mark` echo and `clear`, signed
  *    status and recording callbacks, the terminal outcomes, our REST hangup and cancel, callback
- *    faults, inbound calls through a TwiML App, and the calls-per-second queue.
+ *    faults, inbound calls through a TwiML App, and the calls-per-second queue;
+ *  - a callback URL's connection overrides (its fragment: never signed, never sent; `rc` and `rp`
+ *    honoured, Twilio's defaults without them).
  */
 
 import http from 'node:http';
@@ -21,7 +23,7 @@ import type { AddressInfo } from 'node:net';
 import { createHmac, randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
-  MockTwilioCarrier, parseTwiml, signTwilioRequest, SID_PATTERN, twilioSignedString, twilioSigningUrl, TWILIO_API_BASE,
+  MockTwilioCarrier, parseTwiml, readConnectionOverrides, signTwilioRequest, SID_PATTERN, twilioSignedString, twilioSigningUrl, TWILIO_API_BASE,
   type TwilioCall, type TwilioCallScript,
 } from '../../mocks/twilio/index.js';
 import { isLoudMulaw, mulawFrame } from '../../mocks/voicelink/audio-pattern.js';
@@ -425,7 +427,7 @@ describe('the mock`s REST', () => {
 
 // ── Scripted calls against a bare answer server ──────────────────────────────
 
-interface Post { path: string; params: Record<string, string>; headers: http.IncomingHttpHeaders; signatureOk: boolean }
+interface Post { path: string; params: Record<string, string>; headers: http.IncomingHttpHeaders; signatureOk: boolean; status: number }
 
 describe('scripted calls against a bare server', () => {
   let server: http.Server;
@@ -439,6 +441,8 @@ describe('scripted calls against a bare server', () => {
   let answer: (callId: string) => { status: number; body: string } = (id) => ({ status: 200, body: twimlFor(id) });
   /** What the bare server does with each frame from the carrier. */
   let onFrame: (ws: WebSocket, f: Record<string, unknown>, s: { streamSid: string | null }) => void = echo;
+  /** The HTTP status the bare server answers a status or recording callback with. */
+  let callbackStatus: (p: Post) => number = () => 204;
 
   function twimlFor(callId: string, opts: { record?: boolean; streamUrl?: string } = {}): string {
     const stream = opts.streamUrl ?? `wss://agency.test/api/v1/webrtc-call/${callId}/pstn-stream/ptok-${callId.slice(0, 4)}/1`;
@@ -469,14 +473,17 @@ describe('scripted calls against a bare server', () => {
       req.on('end', () => {
         const params = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()));
         const path = req.url ?? '';
-        posts.push({ path, params, headers: req.headers, signatureOk: signatureOk(`${PUBLIC}${path}`, params, req.headers['x-twilio-signature']) });
+        const post: Post = { path, params, headers: req.headers, signatureOk: signatureOk(`${PUBLIC}${path}`, params, req.headers['x-twilio-signature']), status: 0 };
+        posts.push(post);
         if (path.includes('/webrtc-answer/') || path.includes('/inbound-answer/') || path.includes('/inbound-fallback')) {
           const a = answer(path.split('?')[0]!.split('/').at(-1)!);
+          post.status = a.status;
           res.writeHead(a.status, { 'content-type': 'text/xml' });
           res.end(a.body);
           return;
         }
-        res.writeHead(204);
+        post.status = callbackStatus(post);
+        res.writeHead(post.status);
         res.end();
       });
     });
@@ -515,6 +522,7 @@ describe('scripted calls against a bare server', () => {
     sockets.length = 0;
     answer = (id) => ({ status: 200, body: twimlFor(id) });
     onFrame = echo;
+    callbackStatus = () => 204;
   });
 
   async function place(script: TwilioCallScript | ((callId: string) => TwilioCallScript), opts: { sid?: string; form?: Form } = {}): Promise<TwilioCall> {
@@ -732,6 +740,95 @@ describe('scripted calls against a bare server', () => {
     await carrier.settled();
     expect(call.frameProblems).toHaveLength(3);
     expect(call.receivedMedia).toHaveLength(0);
+  });
+
+  describe('connection overrides in a callback URL`s fragment', () => {
+    const withOverrides = (callId: string, fragment: string): Form => ({ StatusCallback: `${HOOKS}/webrtc-status/${callId}?token=t&w=1${fragment}` });
+
+    it('are read as Twilio documents them, with its defaults (one retry, on a failed connection only)', () => {
+      expect(readConnectionOverrides(`${HOOKS}/s?token=t`)).toEqual({ url: `${HOOKS}/s?token=t`, overrides: { retries: 1, policy: new Set(['ct']) }, problems: [] });
+      expect(readConnectionOverrides(`${HOOKS}/s?token=t#rc=3&rp=ct,5xx&ct=500&tt=15000`))
+        .toEqual({ url: `${HOOKS}/s?token=t`, overrides: { retries: 3, policy: new Set(['ct', '5xx']) }, problems: [] });
+      const bad = readConnectionOverrides(`${HOOKS}/s#rc=6&rp=ct,500&xx=1`);
+      expect(bad.overrides).toEqual({ retries: 1, policy: new Set(['ct']) });
+      expect(bad.problems).toHaveLength(3);
+    });
+
+    /** Answer each status callback (by `CallStatus`) with these statuses in turn, then 204. */
+    function answerStatusWith(byStatus: Record<string, number[]>): void {
+      const left = new Map(Object.entries(byStatus).map(([k, v]) => [k, [...v]]));
+      callbackStatus = (p) => left.get(p.params['CallStatus'] ?? '')?.shift() ?? 204;
+    }
+
+    it('are never signed and never sent; a 5xx is retried as `rp` says, `rc` times at most, the same bytes each time', async () => {
+      answerStatusWith({ ringing: [503, 503], busy: [500, 502, 503] });
+      const call = await place({ name: 'retried', steps: [{ do: 'ring' }, { do: 'hangup', status: 'busy' }] },
+        { form: withOverrides(randomUUID(), '#rc=2&rp=ct,5xx') });
+      await carrier.settled();
+      expect(call.errors).toEqual([]);
+      // The ring: 503, 503, then taken on the second retry. The terminal: 500, 502, 503: retries spent.
+      expect(posts.map((p) => [p.params['CallStatus'], p.status])).toEqual([
+        ['ringing', 503], ['ringing', 503], ['ringing', 204], ['busy', 500], ['busy', 502], ['busy', 503],
+      ]);
+      expect(call.callbacks.map((c) => [c.what, c.attempt, c.status])).toEqual([
+        ['ringing', 0, 503], ['ringing', 1, 503], ['ringing', 2, 204], ['busy', 0, 500], ['busy', 1, 502], ['busy', 2, 503],
+      ]);
+      // No fragment reached the server, and every post verifies over the URL without it.
+      expect(posts.every((p) => !p.path.includes('#') && !p.path.includes('rc=') && p.signatureOk)).toBe(true);
+      expect(call.callbacks.every((c) => c.url.endsWith('#rc=2&rp=ct,5xx') && c.signedUrl === c.url.slice(0, c.url.indexOf('#')))).toBe(true);
+      // A retry is the same callback: its signature and idempotency token unchanged.
+      for (const [a, b] of [[0, 1], [1, 2], [3, 4], [4, 5]] as const) {
+        expect(posts[b]!.headers['x-twilio-signature']).toBe(posts[a]!.headers['x-twilio-signature']);
+        expect(posts[b]!.headers['i-twilio-idempotency-token']).toBe(posts[a]!.headers['i-twilio-idempotency-token']);
+      }
+      expect(posts[3]!.headers['i-twilio-idempotency-token']).not.toBe(posts[0]!.headers['i-twilio-idempotency-token']);
+    });
+
+    it('a 4xx is not retried unless `rp` names it; without overrides nothing we answer is', async () => {
+      answerStatusWith({ ringing: [403], busy: [403] });
+      await place({ name: '4xx', steps: [{ do: 'ring' }, { do: 'hangup', status: 'busy' }] }, { form: withOverrides(randomUUID(), '#rc=3&rp=ct,5xx') });
+      await carrier.settled();
+      expect(posts.map((p) => [p.params['CallStatus'], p.status])).toEqual([['ringing', 403], ['busy', 403]]);
+
+      posts.length = 0;
+      answerStatusWith({ ringing: [403, 403], busy: [503] });
+      await place({ name: '4xx asked', steps: [{ do: 'ring' }, { do: 'hangup', status: 'busy' }] }, { form: withOverrides(randomUUID(), '#rc=1&rp=4xx') });
+      await carrier.settled();
+      expect(posts.map((p) => [p.params['CallStatus'], p.status])).toEqual([['ringing', 403], ['ringing', 403], ['busy', 503]]);
+
+      posts.length = 0;
+      answerStatusWith({ ringing: [503], busy: [500] });
+      await place({ name: 'defaults', steps: [{ do: 'ring' }, { do: 'hangup', status: 'busy' }] });
+      await carrier.settled();
+      expect(posts.map((p) => [p.params['CallStatus'], p.status])).toEqual([['ringing', 503], ['busy', 500]]);
+    });
+
+    it('a failed connection is retried once by default (`rc=1`, `rp=ct`), not at all with `rc=0`', async () => {
+      const dead = http.createServer();
+      await new Promise<void>((r) => dead.listen(0, '127.0.0.1', () => r()));
+      const deadOrigin = `http://127.0.0.1:${(dead.address() as AddressInfo).port}`;
+      await new Promise<void>((r) => dead.close(() => r()));
+      const live = origin;
+      origin = deadOrigin;
+      try {
+        const a = await place({ name: 'unreachable', steps: [{ do: 'ring' }] });
+        const b = await place({ name: 'unreachable, rc=0', steps: [{ do: 'ring' }] }, { form: withOverrides(randomUUID(), '#rc=0') });
+        await carrier.settled();
+        expect(a.callbacks.map((c) => [c.attempt, c.status, c.error !== undefined])).toEqual([[0, 0, true], [1, 0, true]]);
+        expect(b.callbacks.map((c) => [c.attempt, c.status, c.error !== undefined])).toEqual([[0, 0, true]]);
+      } finally {
+        origin = live;
+      }
+    });
+
+    it('an override Twilio does not document is noted on the call`s errors', async () => {
+      const call = await place({ name: 'bad overrides', steps: [{ do: 'ring' }] }, { form: withOverrides(randomUUID(), '#rc=9&rp=sometimes') });
+      await carrier.settled();
+      expect(call.errors).toEqual([
+        'status callback URL: rc must be 0 to 5, was "9"',
+        'status callback URL: rp must be some of ct, rt, 4xx, 5xx, all, was "sometimes"',
+      ]);
+    });
   });
 
   it('callback faults: a wrong signature, a repeated callback, one out of order, a lost terminal, a token swapped', async () => {
