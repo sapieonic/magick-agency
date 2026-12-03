@@ -303,6 +303,15 @@ describe('Twilio inbound webhooks', () => {
       expect(log.error).not.toHaveBeenCalled();
     });
 
+    it('a status callback naming another account is refused 403, though signed with this one\'s token', async () => {
+      expect((await post(app, 'status', { ...HANGUP, AccountSid: OTHER_ACCOUNT })).statusCode).toBe(403);
+      expect(router.ended).not.toHaveBeenCalled();
+      expect(bridge.claimInboundCallbackNonce).not.toHaveBeenCalled();
+      expect(bridge.handleCarrierStatus).not.toHaveBeenCalled();
+      // The same callback naming this account is taken.
+      expect((await post(app, 'status', HANGUP)).statusCode).toBe(200);
+    });
+
     it('a status replayed (the same signature) is refused 403: the signature\'s SHA-256 is its key (TW9)', async () => {
       expect((await post(app, 'status', HANGUP)).statusCode).toBe(200);
       expect((await post(app, 'status', HANGUP)).statusCode).toBe(403);
