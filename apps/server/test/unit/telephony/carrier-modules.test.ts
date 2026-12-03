@@ -89,7 +89,7 @@ describe('voicelink carrier module', () => {
     expect(vl.media.wireFormat).toBe('alaw8');
     expect(vl.media.parseStart({ start: { media_format: { encoding: 'audio/alaw', sample_rate: '8000' } } }).ok).toBe(true);
     const raw = Buffer.from([0xd5, 0x55, 0x2a]);
-    expect(Buffer.from((vl.media.frameOutbound(raw.toString('base64'), null).media as { payload: string }).payload, 'base64'))
+    expect(Buffer.from((vl.media.frameOutbound(raw.toString('base64'), null)!.media as { payload: string }).payload, 'base64'))
       .toEqual(raw);
   });
 
@@ -212,8 +212,21 @@ describe('twilio carrier module', () => {
   it('accepts a μ-law 8 kHz start (the rate a number on the wire) and captures the Call and Stream SIDs', () => {
     expect(tw.media.parseStart(start({ encoding: 'audio/x-mulaw', sampleRate: 8000, channels: 1 })))
       .toEqual({ ok: true, carrierCallId: CALL_SID, streamId: STREAM_SID });
-    expect(tw.media.parseStart({ event: 'start', streamSid: 's-top', start: { mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: '8000' } } }))
-      .toEqual({ ok: true, carrierCallId: null, streamId: 's-top' });
+    expect(tw.media.parseStart({ event: 'start', streamSid: STREAM_SID, start: { mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: '8000' } } }))
+      .toEqual({ ok: true, carrierCallId: null, streamId: STREAM_SID });
+  });
+
+  it.each([
+    ['no stream id at all', undefined],
+    ['an empty one', ''],
+    ['one that is not a Stream SID', 's-top'],
+    ['a Call SID', CALL_SID],
+    ['an upper-case Stream SID', `MZ${'FEDCBA9876543210'.repeat(2)}`],
+    ['a Stream SID with something after it', `${STREAM_SID}"x`],
+  ])('refuses a start with %s, as it refuses a bad format', (_name, sid) => {
+    const fmt = { encoding: 'audio/x-mulaw', sampleRate: 8000 };
+    expect(tw.media.parseStart({ event: 'start', ...(sid !== undefined ? { streamSid: sid } : {}), start: { callSid: CALL_SID, mediaFormat: fmt, ...(sid !== undefined ? { streamSid: sid } : {}) } }))
+      .toEqual({ ok: false, encoding: 'audio/x-mulaw', rate: '8000', reason: 'stream_id' });
   });
 
   it.each([
@@ -231,8 +244,9 @@ describe('twilio carrier module', () => {
 
   it('frames outbound audio as a media frame naming the stream', () => {
     expect(tw.media.frameOutbound('QUJD', STREAM_SID)).toEqual({ event: 'media', streamSid: STREAM_SID, media: { payload: 'QUJD' } });
-    // With no stream id the frame names none, and Twilio drops it (the relay waits for `start`).
-    expect(tw.media.frameOutbound('QUJD', null)).toEqual({ event: 'media', media: { payload: 'QUJD' } });
+    // With no stream id nothing is sent (the relay waits for `start`, which names it).
+    expect(tw.media.frameOutbound('QUJD', null)).toBeNull();
+    expect(tw.media.frameOutbound('QUJD', '')).toBeNull();
   });
 
   it('encodes a clip to μ-law 8 kHz at one byte per sample', () => {

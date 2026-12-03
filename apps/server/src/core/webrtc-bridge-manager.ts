@@ -1385,7 +1385,8 @@ export class WebRtcBridgeManager {
       bufferedAmount: () => (session.pstnWs as unknown as { bufferedAmount?: number } | null)?.bufferedAmount ?? 0,
       send: (payloadBase64: string) => {
         if (!session.pstnWs || !session.carrier) return;
-        this.send(session.pstnWs, session.carrier.media.frameOutbound(payloadBase64, session.providerStreamId));
+        const frame = session.carrier.media.frameOutbound(payloadBase64, session.providerStreamId);
+        if (frame) this.send(session.pstnWs, frame);
       },
     };
   }
@@ -2290,8 +2291,11 @@ export class WebRtcBridgeManager {
         // Browser PCM16 16kHz → carrier wire audio (stateful transcode), framed
         // the way the carrier expects.
         const wire = session.codec.pcm16kToCarrier(pcm);
-        if (session.pstnWs && this.mayRelayToPstn(session)) {
-          this.send(session.pstnWs, session.carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId));
+        const frame = session.pstnWs && this.mayRelayToPstn(session)
+          ? session.carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId)
+          : null;
+        if (session.pstnWs && frame) {
+          this.send(session.pstnWs, frame);
           this.recordRelayFrame(session, 'b2p', t0);
         }
       }
@@ -2337,8 +2341,9 @@ export class WebRtcBridgeManager {
       const wire = session.browserMediaPassthrough
         ? alaw
         : session.codec!.pcm16kToCarrier(session.browserAlawCodec().alawToPcm16k(alaw));
-      if (this.mayRelayToPstn(session)) {
-        this.send(session.pstnWs, carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId));
+      const frame = this.mayRelayToPstn(session) ? carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId) : null;
+      if (frame) {
+        this.send(session.pstnWs, frame);
         this.recordRelayFrame(session, 'b2p', t0);
       }
     } catch (err) {
@@ -2481,8 +2486,8 @@ export class WebRtcBridgeManager {
     const parsed = media.parseStart(data);
     if (!parsed.ok) {
       log.error(
-        { callId: session.callId, provider: session.provider, encoding: parsed.encoding, rate: parsed.rate },
-        'Carrier start with unsupported media format — ending call',
+        { callId: session.callId, provider: session.provider, encoding: parsed.encoding, rate: parsed.rate, reason: parsed.reason ?? 'format' },
+        'Carrier start with unsupported media format or a malformed stream id — ending call',
       );
       this.inBackground(this.endCall(session.callId, {
         status: 'failed',

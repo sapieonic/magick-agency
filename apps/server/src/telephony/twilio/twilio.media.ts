@@ -9,6 +9,7 @@ import type { CallEvent } from '../types.js';
 import { MulawTranscoder } from '../../utils/audio-fir.js';
 import { pcmToMulaw } from '../../utils/audio.js';
 import { twilioCapabilities } from './twilio.capabilities.js';
+import { TWILIO_STREAM_SID } from './twilio-ids.js';
 import { classifyTwilioOutcome, twilioCallbackFromEvent } from './twilio.webhook.js';
 
 /** The encoding `start.mediaFormat` must name. */
@@ -32,11 +33,11 @@ export const twilioMedia: CarrierMediaProtocol = {
     if (encoding !== TWILIO_STREAM_ENCODING || rate !== String(TWILIO_STREAM_SAMPLE_RATE)) {
       return { ok: false, encoding, rate };
     }
-    return {
-      ok: true,
-      carrierCallId: nonEmpty(start.callSid),
-      streamId: nonEmpty(start.streamSid) ?? nonEmpty(data.streamSid),
-    };
+    // Every frame we send names this id, so it must be a Stream SID: a start without one, or with
+    // anything else, is refused as a bad format is (the bridge ends the call).
+    const streamId = nonEmpty(start.streamSid) ?? nonEmpty(data.streamSid);
+    if (streamId === null || !TWILIO_STREAM_SID.test(streamId)) return { ok: false, encoding, rate, reason: 'stream_id' };
+    return { ok: true, carrierCallId: nonEmpty(start.callSid), streamId };
   },
 
   createCodec() {
@@ -49,13 +50,11 @@ export const twilioMedia: CarrierMediaProtocol = {
 
   /**
    * Twilio takes a media frame only with the stream's `streamSid`. The bridge relays nothing
-   * before a valid `start` (`negotiatesOnStart`), which names it; a frame framed without one
-   * carries no `streamSid` at all, and Twilio drops it.
+   * before a valid `start` (`negotiatesOnStart`), which names it; with no stream id yet nothing
+   * is sent (null).
    */
   frameOutbound(payloadBase64: string, streamId: string | null) {
-    return streamId
-      ? { event: 'media', streamSid: streamId, media: { payload: payloadBase64 } }
-      : { event: 'media', media: { payload: payloadBase64 } };
+    return streamId ? { event: 'media', streamSid: streamId, media: { payload: payloadBase64 } } : null;
   },
 
   encodeClip(pcm16: Buffer, sampleRate: number) {

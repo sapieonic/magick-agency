@@ -21,11 +21,12 @@ export interface CarrierStreamStart {
 /**
  * Result of reading a stream `start` frame. A frame that negotiates a format the
  * codec cannot decode is `ok: false`, and the bridge ends the call rather than
- * relay garbage.
+ * relay garbage. So is one whose ids a carrier requires are malformed (`reason`
+ * says which, for the log line; absent for a format refusal).
  */
 export type CarrierStartResult =
   | ({ ok: true } & CarrierStreamStart)
-  | { ok: false; encoding: string; rate: string };
+  | { ok: false; encoding: string; rate: string; reason?: 'stream_id' };
 
 export interface CarrierMediaProtocol {
   /** The negotiated wire format, for log lines (e.g. `A-law 8kHz`). */
@@ -51,8 +52,10 @@ export interface CarrierMediaProtocol {
   /**
    * Frame a base64 payload of carrier wire audio for sending to the carrier. (Inbound
    * media is `{event:'media', media:{payload}}` on every carrier, so it needs no hook.)
+   * Null: nothing can be sent yet (a carrier that takes a frame only with the stream's
+   * id, before the stream named one); the bridge sends nothing.
    */
-  frameOutbound(payloadBase64: string, streamId: string | null): Record<string, unknown>;
+  frameOutbound(payloadBase64: string, streamId: string | null): Record<string, unknown> | null;
   /**
    * Encode a cached PCM16 clip in the carrier's wire format. `byteRate` is wire bytes
    * per second of audio, which the clip pacer needs. Null when nothing can be played.
