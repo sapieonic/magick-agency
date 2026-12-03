@@ -21,6 +21,7 @@ import { getDecodeGateStats } from '../utils/decode-gate.js';
 import { shutdownAnalytics } from '../analytics/posthog.js';
 import { getTelephonyCredentialService, getTelephonyInboundService } from '../telephony/credentials/index.js';
 import { startInboundMonitor } from '../telephony/credentials/inbound-monitor.js';
+import { inboundFallbackOf } from '../telephony/inbound/inbound-carriers.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { agencyIntegrationLinkRepository } from '../db/repositories/agency.repository.js';
 import type { TelephonyCredentialService } from '../telephony/credentials/credential-service.js';
@@ -216,7 +217,7 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     inbound: getTelephonyInboundService(),
     mediaWorkers: config.processes.mediaWorkers,
     production: config.server.env === 'production',
-    fallbackAnswerUrl: config.telephony.plivo.inboundFallbackAnswerUrl,
+    fallbackOf: inboundFallbackOf(config.telephony),
   });
 
   return async () => {

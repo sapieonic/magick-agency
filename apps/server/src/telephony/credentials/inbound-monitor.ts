@@ -6,9 +6,11 @@
 //    call-back message. `agency_inbound_connect_available` says which, set once at boot, and a
 //    boot warning names the condition when any credential has inbound enabled
 //    (`agy-inbound-connect-unavailable` alerts on the two together).
-//  - Outage cover (§3.3): in production, inbound enabled with no
-//    `PLIVO_INBOUND_FALLBACK_ANSWER_URL` means a caller who rings while this deployment is down
-//    hears nothing useful (the fallback is our own route, down with us): a boot warning.
+//  - Outage cover (§3.3): in production, inbound enabled on a carrier with no off-deployment
+//    fallback set (its registry entry names the setting: Plivo's
+//    `PLIVO_INBOUND_FALLBACK_ANSWER_URL`, Twilio's `TWILIO_INBOUND_FALLBACK_URL`) means a caller who
+//    rings while this deployment is down hears nothing useful (the fallback is our own route, down
+//    with us): a boot warning per such carrier.
 //  - The Application health check, on a timer: every inbound-enabled credential's carrier
 //    Application compared with what is stored (`TelephonyInboundService.health`), every
 //    {@link INBOUND_HEALTH_INTERVAL_MS}, the results counted in `agency_inbound_applications`
@@ -35,14 +37,19 @@ const log = createChildLogger({ component: 'telephony-inbound-monitor' });
 export const INBOUND_HEALTH_INTERVAL_MS = 15 * 60 * 1000;
 
 export interface InboundMonitorDeps {
-  credentials: Pick<TelephonyCredentialRepository, 'listInboundEnabled'>;
+  /** `findInbound` is read at boot only, for the carrier of each credential with inbound enabled. */
+  credentials: Pick<TelephonyCredentialRepository, 'listInboundEnabled' | 'findInbound'>;
   inbound: Pick<TelephonyInboundService, 'health'>;
   /** `MEDIA_WORKERS`. */
   mediaWorkers: number;
   /** `NODE_ENV=production` (staging included: it runs production builds). */
   production: boolean;
-  /** `PLIVO_INBOUND_FALLBACK_ANSWER_URL` ('' when unset). */
-  fallbackAnswerUrl: string;
+  /**
+   * A carrier's off-deployment fallback answer URL: the env setting that holds it and its value
+   * ('' when unset); null for a carrier with no inbound entry (`inboundFallbackOf`, the inbound
+   * registry).
+   */
+  fallbackOf: (provider: string) => { env: string; url: string } | null;
 }
 
 const zeroCounts = (): Record<InboundApplicationHealth, number> =>
@@ -50,7 +57,7 @@ const zeroCounts = (): Record<InboundApplicationHealth, number> =>
 
 /**
  * One health pass over every inbound-enabled credential, one at a time (each a carrier request
- * bounded by `PLIVO_REQUEST_TIMEOUT_MS`). Sets `agency_inbound_applications` and returns the
+ * bounded by its carrier's request timeout). Sets `agency_inbound_applications` and returns the
  * counts; null when the credentials could not be listed (the gauges keep their last values).
  */
 export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'credentials' | 'inbound'>): Promise<Record<InboundApplicationHealth, number> | null> {
@@ -91,30 +98,53 @@ export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'crede
 }
 
 /**
+ * The outage-cover warning (§3.3): one per carrier that has a credential with inbound enabled and
+ * no off-deployment fallback set, naming that carrier's setting. Never throws.
+ */
+async function warnMissingFallbacks(
+  deps: Pick<InboundMonitorDeps, 'credentials' | 'fallbackOf'>,
+  enabled: ReadonlyArray<{ credential_id: string }>,
+): Promise<void> {
+  const counts = new Map<string, number>();
+  for (const { credential_id: credentialId } of enabled) {
+    try {
+      const provider = (await deps.credentials.findInbound(credentialId))?.provider;
+      if (provider) counts.set(provider, (counts.get(provider) ?? 0) + 1);
+    } catch (err) {
+      log.warn({ err, credentialId }, 'Could not read the carrier of a credential with inbound enabled at boot');
+    }
+  }
+  for (const [provider, inboundCredentials] of counts) {
+    const fallback = deps.fallbackOf(provider);
+    if (!fallback || fallback.url !== '') continue;
+    log.warn(
+      { provider, inboundCredentials },
+      `Inbound calls are enabled with no ${fallback.env}: while this deployment is down, callers reach a fallback served by this deployment, so they hear nothing. Host the fallback off this deployment, set the URL and re-point each credential (docs/inbound.md §3.3)`,
+    );
+  }
+}
+
+/**
  * Start the monitor: the connect gauge and the boot warnings now, a health pass in the
  * background, then one every `intervalMs` (a pass never starts while the previous one runs).
  * Resolves once the boot warnings are decided; returns the stop function.
  */
 export async function startInboundMonitor(deps: InboundMonitorDeps, intervalMs = INBOUND_HEALTH_INTERVAL_MS): Promise<() => void> {
   trackInboundConnectAvailable(deps.mediaWorkers === 0);
-  let enabledCount = 0;
+  let enabled: Awaited<ReturnType<InboundMonitorDeps['credentials']['listInboundEnabled']>> = [];
   try {
-    enabledCount = (await deps.credentials.listInboundEnabled()).length;
+    enabled = await deps.credentials.listInboundEnabled();
   } catch (err) {
     log.warn({ err }, 'Could not read the credentials with inbound enabled at boot');
   }
+  const enabledCount = enabled.length;
   if (enabledCount > 0 && deps.mediaWorkers > 0) {
     log.warn(
       { mediaWorkers: deps.mediaWorkers, inboundCredentials: enabledCount },
       'Inbound calls are enabled but MEDIA_WORKERS is above 0: callers are answered, nobody is put through to an agent, and every open route answers with the call-back message (IB8). Run with MEDIA_WORKERS=0 while any credential has inbound enabled',
     );
   }
-  if (enabledCount > 0 && deps.production && deps.fallbackAnswerUrl === '') {
-    log.warn(
-      { inboundCredentials: enabledCount },
-      'Inbound calls are enabled with no PLIVO_INBOUND_FALLBACK_ANSWER_URL: while this deployment is down, callers reach a fallback served by this deployment, so they hear nothing. Host the fallback XML off this deployment, set the URL and re-point each credential (docs/inbound.md §3.3)',
-    );
-  }
+  if (enabledCount > 0 && deps.production) await warnMissingFallbacks(deps, enabled);
 
   let running: Promise<unknown> | null = runInboundHealthPass(deps).finally(() => { running = null; });
   const timer = setInterval(() => {

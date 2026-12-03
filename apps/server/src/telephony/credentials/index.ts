@@ -9,7 +9,7 @@ import { CredentialSealer, EnvKeyringWrapper } from './credential-sealer.js';
 import { TelephonyCredentialService } from './credential-service.js';
 import { TelephonyInboundService } from './inbound-service.js';
 import { agencyInboundCallRepository, agencyInboundRouteRepository } from '../../db/repositories/agency.repository.js';
-import { createPlivoAdapter } from '../plivo/plivo.adapter.js';
+import { findInboundCarrier } from '../inbound/inbound-carriers.js';
 import { recordSuperAdminAudit } from '../../audit/super-admin-audit.js';
 
 let service: TelephonyCredentialService | null = null;
@@ -46,10 +46,11 @@ export function setTelephonyCredentialServiceForTests(s: TelephonyCredentialServ
 }
 
 /**
- * The process's inbound service (`inbound-service.ts`): the credential's Plivo Application and
- * the numbers' links, on the credential service above (it opens the secrets), the Plivo adapter
- * (fixed host; tests reach the mock carrier with `setPlivoTransportForTests`) and the env's
- * public callback base, read per call.
+ * The process's inbound service (`inbound-service.ts`): the credential's inbound Application and
+ * the numbers' links, on the credential service above (it opens the secrets), each carrier's
+ * inbound client and env settings from the inbound registry (`../inbound/inbound-carriers.ts`:
+ * fixed hosts; tests reach a mock carrier through that carrier's test transport) and its public
+ * callback base, read per call.
  */
 export function getTelephonyInboundService(): TelephonyInboundService {
   if (!inboundService) {
@@ -59,10 +60,14 @@ export function getTelephonyInboundService(): TelephonyInboundService {
       numbers: phoneNumberRepository,
       routes: agencyInboundRouteRepository,
       calls: agencyInboundCallRepository,
-      carrierFor: (credential) => createPlivoAdapter(credential, config),
-      settings: () => ({
-        webhookBaseUrl: config.telephony.plivo.webhookBaseUrl,
-        inboundFallbackAnswerUrl: config.telephony.plivo.inboundFallbackAnswerUrl,
+      carrierFor: (credential) => {
+        const carrier = findInboundCarrier(credential.provider);
+        // The service refuses every carrier action on a carrier that takes no inbound calls first.
+        if (!carrier) throw new Error(`No inbound client for carrier ${credential.provider}`);
+        return carrier.client(credential, config);
+      },
+      settings: (provider) => ({
+        ...(findInboundCarrier(provider)?.settings(config.telephony) ?? { webhookBaseUrl: '', inboundFallbackAnswerUrl: '' }),
         mediaWorkers: config.processes.mediaWorkers,
       }),
       audit: (entry) => { void recordSuperAdminAudit(entry); },

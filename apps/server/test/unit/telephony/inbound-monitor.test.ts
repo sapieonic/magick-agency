@@ -32,17 +32,20 @@ let enabled: Array<{ credential_id: string; tenant_id: string; status: 'active' 
 let deps: InboundMonitorDeps;
 let healthOf: ReturnType<typeof vi.fn>;
 const stops: Array<() => void> = [];
+/** Every credential here is on Plivo; its fallback setting is `url` ('' unset), as the inbound registry names it. */
+const fallbackFor = (url: string) => (provider: string) =>
+  (provider === 'plivo' ? { env: 'PLIVO_INBOUND_FALLBACK_ANSWER_URL', url } : null);
 
 beforeEach(() => {
   vi.clearAllMocks();
   enabled = [];
   healthOf = vi.fn();
   deps = {
-    credentials: { listInboundEnabled: vi.fn(async () => enabled) },
+    credentials: { listInboundEnabled: vi.fn(async () => enabled), findInbound: vi.fn(async () => ({ provider: 'plivo' }) as never) },
     inbound: { health: healthOf as never },
     mediaWorkers: 0,
     production: true,
-    fallbackAnswerUrl: 'https://static.example.net/inbound-fallback.xml',
+    fallbackOf: fallbackFor('https://static.example.net/inbound-fallback.xml'),
   };
 });
 
@@ -117,13 +120,13 @@ describe('start', () => {
     enabled = [{ credential_id: cred(1), tenant_id: T, status: 'active' }];
     healthOf.mockResolvedValue(check('ok'));
     const fallbackWarnings = () => warnings().filter((m) => m.includes('PLIVO_INBOUND_FALLBACK_ANSWER_URL'));
-    stops.push(await startInboundMonitor({ ...deps, fallbackAnswerUrl: '' }));
+    stops.push(await startInboundMonitor({ ...deps, fallbackOf: fallbackFor('') }));
     expect(fallbackWarnings()).toHaveLength(1);
     h.warn.mockClear();
     stops.push(await startInboundMonitor(deps));                                          // set
-    stops.push(await startInboundMonitor({ ...deps, fallbackAnswerUrl: '', production: false })); // a dev box
+    stops.push(await startInboundMonitor({ ...deps, fallbackOf: fallbackFor(''), production: false })); // a dev box
     enabled = [];
-    stops.push(await startInboundMonitor({ ...deps, fallbackAnswerUrl: '' }));            // no inbound
+    stops.push(await startInboundMonitor({ ...deps, fallbackOf: fallbackFor('') }));            // no inbound
     expect(fallbackWarnings()).toEqual([]);
   });
 

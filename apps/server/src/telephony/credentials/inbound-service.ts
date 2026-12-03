@@ -1,14 +1,19 @@
-// Inbound on a tenant's Plivo credential, the operator side (`docs/inbound.md` §3.1, §8.1,
-// §8.2; IB6: only super-admins, since it writes to the tenant's carrier account):
+// Inbound on a tenant's own carrier credential, the operator side (`docs/inbound.md` §3.1, §8.1,
+// §8.2; IB6: only super-admins, since it writes to the tenant's carrier account). Carrier-neutral
+// (docs/twilio.md TW19): the carrier is reached only through `InboundCarrierApi`
+// (`../inbound/inbound-carrier-api.ts`), built per credential by the caller (`carrierFor`, from
+// the inbound registry `../inbound/inbound-carriers.ts`), and its failures, settings and operator
+// copy come from that registry. "Application" below is the carrier's object holding the three
+// URLs (Plivo's Application, Twilio's TwiML App):
 //
-//  - Enable: one Plivo Application on the tenant's account (answer, hangup and fallback answer
-//    URLs, `inbound-urls.ts`), its id, URLs and the purpose token's hash stored on the credential.
+//  - Enable: one Application on the tenant's account (answer, hangup and fallback answer
+//    URLs, `../inbound/inbound-urls.ts`), its id, URLs and the purpose token's hash stored on the credential.
 //  - Disable: the Application deleted and forgotten; refused while a number is linked.
 //  - Health: the Application's live URLs compared with the stored ones.
 //  - Re-point: the Application given this server's URLs now and a new token (the old one still
 //    accepted for `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`); an Application gone from the account
 //    is made again and every linked number moved onto it.
-//  - Link / Unlink a number: its app on Plivo set to the Application (the app it was on kept,
+//  - Link / Unlink a number: its app at the carrier set to the Application (the app it was on kept,
 //    and restored by Unlink). Never on sync.
 //  - The §8.2 cascade (`release*`): a number that may no longer be answered (unassigned from the
 //    tenant, retired by a sync or by hand) loses its route and its link at once, and is put back
@@ -34,7 +39,7 @@
 //  - Re-point: the Application carries a token the database does not know, so inbound calls
 //    are refused until the next Re-point; the health check says `url_mismatch` meanwhile.
 //  - Disable: the Application is gone but still stored: the health check says `app_missing`,
-//    and the next Disable reads Plivo's 404 as done.
+//    and the next Disable reads the carrier's "not found" as done.
 //  - Link: the number is on the Application but not linked: the next Link finds it already
 //    there, and keeps no previous app (it cannot know it; logged).
 //  - Unlink: the number is back on its app but still linked: the next Unlink sets it again.
@@ -72,10 +77,10 @@ import {
   type ServiceResult,
   type TelephonyCredentialService,
 } from './credential-service.js';
-import { hashInboundToken, INBOUND_TOKEN_REPOINT_GRACE_SECONDS, mintInboundToken } from '../plivo/inbound-token.js';
-import { PLIVO_INBOUND_ROUTES, plivoInboundUrls, splitInboundToken, type PlivoInboundUrls } from '../plivo/inbound-urls.js';
-import { PlivoApiError, type PlivoApplication } from '../plivo/plivo-inbound.wire.js';
-import type { PlivoAdapter } from '../plivo/plivo.adapter.js';
+import { hashInboundToken, INBOUND_TOKEN_REPOINT_GRACE_SECONDS, mintInboundToken } from '../inbound/inbound-token.js';
+import { INBOUND_ROUTES, inboundUrls, splitInboundToken, type InboundUrls } from '../inbound/inbound-urls.js';
+import type { InboundApplication, InboundCarrierApi } from '../inbound/inbound-carrier-api.js';
+import { findInboundCarrier, inboundCarrierFailure } from '../inbound/inbound-carriers.js';
 import { carrierSupportsInbound } from '../carrier-catalog.js';
 
 const log = createChildLogger({ component: 'telephony-inbound' });
@@ -88,10 +93,8 @@ const log = createChildLogger({ component: 'telephony-inbound' });
  */
 const NOT_SUPPORTED = 'This carrier does not take inbound calls here, so inbound cannot be set up on it. Nothing was changed.';
 
-/** The Plivo REST calls inbound makes (`PlivoAdapter`'s inbound members). */
-export type InboundCarrierApi = Pick<PlivoAdapter,
-  | 'createInboundApplication' | 'getInboundApplication' | 'updateInboundApplication' | 'deleteInboundApplication'
-  | 'findInboundApplications' | 'getNumberApp' | 'setNumberApp'>;
+/** The carrier REST calls inbound makes: an interface each inbound carrier implements. */
+export type { InboundCarrierApi } from '../inbound/inbound-carrier-api.js';
 
 /** Who is acting: the super-admin, for the audit row. */
 export interface InboundActor {
@@ -137,13 +140,14 @@ export interface TelephonyInboundServiceDeps {
   routes: Pick<AgencyInboundRouteRepository, 'detachNumberEverywhere'>;
   /** The inbound spine: whether a call answered under the token a Re-point would drop is still live. */
   calls: Pick<AgencyInboundCallRepository, 'anyLiveArrivedBefore'>;
-  /** The carrier client on a resolved credential (`createPlivoAdapter`). */
+  /** The carrier client on a resolved credential (its carrier's inbound registry entry, `client`). */
   carrierFor(credential: ResolvedCredential): InboundCarrierApi;
   /**
-   * `PLIVO_WEBHOOK_BASE_URL` and `PLIVO_INBOUND_FALLBACK_ANSWER_URL`, read per call; and
-   * `MEDIA_WORKERS` (IB8: with workers on, nobody is put through to an agent).
+   * The carrier's webhook base and off-deployment fallback answer URL (its registry entry's
+   * `settings`), read per call; and `MEDIA_WORKERS` (IB8: with workers on, nobody is put through
+   * to an agent).
    */
-  settings(): { webhookBaseUrl: string; inboundFallbackAnswerUrl: string; mediaWorkers: number };
+  settings(provider: string): { webhookBaseUrl: string; inboundFallbackAnswerUrl: string; mediaWorkers: number };
   /** `recordSuperAdminAudit`. */
   audit(entry: SuperAdminAuditEntry): void;
   pool: TransactionPool;
@@ -161,15 +165,16 @@ class Refusal extends Error {
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
-/** A carrier failure as a route answer. */
-function carrierFailure(err: PlivoApiError): Failure {
+/** A carrier failure as a route answer (operator copy: it names the carrier, from its registry entry). */
+function carrierFailure(err: NonNullable<ReturnType<typeof inboundCarrierFailure>>): Failure {
+  const name = err.carrier.copy.name;
   switch (err.kind) {
     case 'auth_rejected':
-      return fail('carrier_rejected', 'Plivo refused the stored credential. Nothing was changed. Verify or rotate the secret, then try again.');
+      return fail('carrier_rejected', `${name} refused the stored credential. Nothing was changed. Verify or rotate the secret, then try again.`);
     case 'unreachable':
-      return fail('carrier_unreachable', 'Plivo could not be reached. Nothing was changed. Try again shortly.');
+      return fail('carrier_unreachable', `${name} could not be reached. Nothing was changed. Try again shortly.`);
     case 'refused':
-      return fail('carrier_refused', `Plivo refused the request (${err.status === null ? 'unreadable answer' : `HTTP ${err.status}`}). Nothing was changed.`);
+      return fail('carrier_refused', `${name} refused the request (${err.status === null ? 'unreadable answer' : `HTTP ${err.status}`}). Nothing was changed.`);
   }
 }
 
@@ -189,7 +194,8 @@ async function answer<T>(fn: () => Promise<T>): Promise<ServiceResult<T>> {
     return { ok: true, value: await fn() };
   } catch (err) {
     if (err instanceof Refusal) return err.failure;
-    if (err instanceof PlivoApiError) return carrierFailure(err);
+    const carrierErr = inboundCarrierFailure(err);
+    if (carrierErr) return carrierFailure(carrierErr);
     if (err instanceof CredentialUnavailableError) return unavailable(err);
     throw err;
   }
@@ -260,8 +266,8 @@ export class TelephonyInboundService {
   }
 
   /**
-   * The Application compared with what is stored: `app_missing` when Plivo has no such
-   * Application, `unreachable` when Plivo could not be asked, `url_mismatch` naming each URL
+   * The Application compared with what is stored: `app_missing` when the carrier has no such
+   * Application, `unreachable` when the carrier could not be asked, `url_mismatch` naming each URL
    * whose address, method or (for the answer and hangup URLs) token is not the stored one.
    */
   async health(credentialId: string): Promise<ServiceResult<TelephonyCredentialInboundHealthResponse>> {
@@ -283,7 +289,7 @@ export class TelephonyInboundService {
           found = { health: mismatched.length ? 'url_mismatch' : 'ok', mismatched };
         }
       } catch (err) {
-        if (!(err instanceof PlivoApiError) || err.kind !== 'unreachable') throw err;
+        if (inboundCarrierFailure(err)?.kind !== 'unreachable') throw err;
         found = { health: 'unreachable', mismatched: [] };
       }
       const health: TelephonyCredentialInboundHealthCheck = { ...found, stored_urls_current: current, checked_at: checkedAt };
@@ -299,8 +305,8 @@ export class TelephonyInboundService {
     if (!pre.ok) return pre;
     if (pre.value.status !== 'active') return fail('credential_not_active', `Inbound is enabled only on an active credential; this one is ${pre.value.status}`);
     if (pre.value.app_id) return fail('inbound_enabled', 'Inbound is already enabled on this credential');
-    const urls = this.urlsNow(credentialId);
-    if (!urls) return this.unconfigured();
+    const urls = this.urlsNow(credentialId, pre.value.provider);
+    if (!urls) return this.unconfigured(pre.value.provider);
     const result = await answer(async () => {
       const carrier = await this.carrier(credentialId, 'dial');
       // Read-only, so before the row is locked: an Application of ours an earlier Enable left
@@ -358,7 +364,7 @@ export class TelephonyInboundService {
         try {
           deleted = await carrier.deleteInboundApplication(locked.app_id);
         } catch (err) {
-          if (!(err instanceof PlivoApiError) || err.kind !== 'auth_rejected' || locked.status === 'active') throw err;
+          if (inboundCarrierFailure(err)?.kind !== 'auth_rejected' || locked.status === 'active') throw err;
           deleted = 'refused_credential';
         }
         return { appId: locked.app_id, tenantId: locked.tenant_id, provider: locked.provider, deleted, inbound: off.inbound };
@@ -396,8 +402,8 @@ export class TelephonyInboundService {
     const pre = await this.precheck(credentialId);
     if (!pre.ok) return pre;
     if (!pre.value.app_id) return fail('inbound_not_enabled', 'Inbound is not enabled on this credential');
-    const urls = this.urlsNow(credentialId);
-    if (!urls) return this.unconfigured();
+    const urls = this.urlsNow(credentialId, pre.value.provider);
+    if (!urls) return this.unconfigured(pre.value.provider);
     const result = await answer(async () => {
       const carrier = await this.carrier(credentialId, 'call_control');
       return withTransaction(async (client) => {
@@ -411,8 +417,8 @@ export class TelephonyInboundService {
         let missing: string[] = [];
         let created = false;
         if (updated === 'not_found') {
-          // The rare path (the Application was deleted at Plivo): its find-by-name runs under the
-          // lock, bounded by PLIVO_APPLICATIONS_MAX_PAGES.
+          // The rare path (the Application was deleted at the carrier): its find-by-name runs under
+          // the lock, bounded by the carrier client's page limit.
           const named = (await carrier.findInboundApplications(inboundApplicationName(credentialId))).filter((id) => id !== locked.app_id);
           const placed = await this.placeApplication(carrier, credentialId, urls, token, named);
           appId = placed.appId;
@@ -446,7 +452,7 @@ export class TelephonyInboundService {
 
   // ── Numbers ───────────────────────────────────────────────────────────────
 
-  /** Link a number: its app on Plivo becomes the credential's Application; the app it was on is kept. */
+  /** Link a number: its app at the carrier becomes the credential's Application; the app it was on is kept. */
   async link(phoneNumberId: string, actor: InboundActor): Promise<ServiceResult<PhoneNumberInboundResponse>> {
     const rec = await this.deps.numbers.findInboundLink(phoneNumberId);
     if (!rec) return fail('phone_number_not_found', 'Phone number not found');
@@ -465,7 +471,7 @@ export class TelephonyInboundService {
       if (!current) throw new Refusal(this.numberMissing());
       return withTransaction(async (client) => {
         if (current.appId === appId) {
-          // On the Application already (a link whose commit failed, or set in Plivo's console):
+          // On the Application already (a link whose commit failed, or set in the carrier's console):
           // the app it was on before is not known any more.
           log.warn({ phoneNumberId, credentialId, appId }, 'Linking a number already on the inbound Application: its previous app is unknown');
         }
@@ -614,7 +620,7 @@ export class TelephonyInboundService {
    * one. Our extra ones by the same name, if a past failure left several, are deleted.
    */
   private async placeApplication(
-    carrier: InboundCarrierApi, credentialId: string, urls: PlivoInboundUrls, token: string, found: readonly string[],
+    carrier: InboundCarrierApi, credentialId: string, urls: InboundUrls, token: string, found: readonly string[],
   ): Promise<{ appId: string; created: boolean }> {
     const name = inboundApplicationName(credentialId);
     for (const appId of found) {
@@ -677,22 +683,22 @@ export class TelephonyInboundService {
     return this.deps.carrierFor(await this.deps.credentials.resolve(credentialId, purpose));
   }
 
-  private urlsNow(credentialId: string): PlivoInboundUrls | null {
-    return plivoInboundUrls(this.deps.settings(), credentialId);
+  private urlsNow(credentialId: string, provider: string): InboundUrls | null {
+    return inboundUrls(this.deps.settings(provider), credentialId);
   }
 
-  private storedForm(urls: PlivoInboundUrls) {
+  private storedForm(urls: InboundUrls) {
     return { answerUrl: urls.answerUrl, hangupUrl: urls.hangupUrl, fallbackAnswerUrl: urls.fallbackAnswerUrl };
   }
 
   private storedUrlsCurrent(inbound: TelephonyCredentialInboundRecord): boolean {
-    const now = this.urlsNow(inbound.credential_id);
+    const now = this.urlsNow(inbound.credential_id, inbound.provider);
     return now !== null && now.answerUrl === inbound.answer_url && now.hangupUrl === inbound.hangup_url
       && now.fallbackAnswerUrl === inbound.fallback_answer_url;
   }
 
   /** The URLs whose address, method or token differ from the stored ones. */
-  private async mismatches(inbound: TelephonyCredentialInboundRecord, app: PlivoApplication): Promise<TelephonyCredentialInboundUrl[]> {
+  private async mismatches(inbound: TelephonyCredentialInboundRecord, app: InboundApplication): Promise<TelephonyCredentialInboundUrl[]> {
     const out: TelephonyCredentialInboundUrl[] = [];
     const tokened = async (live: string, method: string, stored: string | null): Promise<boolean> => {
       const split = splitInboundToken(live);
@@ -702,7 +708,7 @@ export class TelephonyInboundService {
     if (!(await tokened(app.answerUrl, app.answerMethod, inbound.answer_url))) out.push('answer_url');
     if (!(await tokened(app.hangupUrl, app.hangupMethod, inbound.hangup_url))) out.push('hangup_url');
     // Our own fallback route is POSTed; an operator-hosted static file is fetched with GET.
-    const ownFallback = (inbound.fallback_answer_url ?? '').endsWith(`/${PLIVO_INBOUND_ROUTES.fallback}`);
+    const ownFallback = (inbound.fallback_answer_url ?? '').endsWith(`/${INBOUND_ROUTES.fallback}`);
     if (app.fallbackAnswerUrl !== inbound.fallback_answer_url || app.fallbackMethod !== (ownFallback ? 'POST' : 'GET')) {
       out.push('fallback_answer_url');
     }
@@ -713,8 +719,8 @@ export class TelephonyInboundService {
     const rows = await this.deps.numbers.listInboundForCredential(inbound.credential_id);
     return {
       inbound: inboundOf(inbound),
-      webhook_base_configured: this.deps.settings().webhookBaseUrl !== '',
-      connects_agents: this.deps.settings().mediaWorkers === 0,
+      webhook_base_configured: this.deps.settings(inbound.provider).webhookBaseUrl !== '',
+      connects_agents: this.deps.settings(inbound.provider).mediaWorkers === 0,
       numbers: rows.map((r) => ({
         phone_number_id: r.phone_number_id, phone_number: r.phone_number, status: r.status, assigned: r.assigned, link: linkOf(r),
       })),
@@ -757,8 +763,10 @@ export class TelephonyInboundService {
     return fail('inbound_numbers_linked', `${n === 1 ? '1 number is' : `${n} numbers are`} still linked to inbound on this credential. Unlink ${n === 1 ? 'it' : 'them'} first.`);
   }
 
-  private unconfigured(): Failure {
-    return fail('inbound_unconfigured', 'This server has no public base for Plivo’s callbacks (PLIVO_WEBHOOK_BASE_URL), so it cannot give the carrier inbound URLs');
+  private unconfigured(provider: string): Failure {
+    const copy = findInboundCarrier(provider)?.copy;
+    const whose = copy ? `${copy.name}’s callbacks (${copy.webhookBaseEnv})` : 'the carrier’s callbacks';
+    return fail('inbound_unconfigured', `This server has no public base for ${whose}, so it cannot give the carrier inbound URLs`);
   }
 
   private audit(actor: InboundActor, action: InboundSuperAdminAuditAction, resourceType: string, resourceId: string, details: Record<string, unknown>): void {
