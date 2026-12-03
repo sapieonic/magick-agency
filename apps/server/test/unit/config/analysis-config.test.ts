@@ -62,6 +62,23 @@ describe('analysis config block', () => {
     if (!r.ok) expect(JSON.stringify(r.issues)).toContain('PLIVO_RECORDING_REDIRECT_HOSTS');
   });
 
+  // docs/twilio.md §2.8: Twilio's redirect list, by the same rule.
+  it('TWILIO_RECORDING_REDIRECT_HOSTS: empty by default, unset or blank; a trimmed, lower-cased comma list; apart from Plivo`s', () => {
+    expect(parse().twilioRecording.redirectHosts).toEqual([]);
+    expect(parse({ TWILIO_RECORDING_REDIRECT_HOSTS: '' }).twilioRecording.redirectHosts).toEqual([]);
+    const c = parse({ TWILIO_RECORDING_REDIRECT_HOSTS: ' Files.Example.com , cdn.example.net,,' });
+    expect(c.twilioRecording.redirectHosts).toEqual(['files.example.com', 'cdn.example.net']);
+    expect(c.plivoRecording.redirectHosts).toEqual([]);
+  });
+
+  it.each(['https://files.example.com', '*.example.com', '169.254.169.254', 'localhost', 'files.example.com:443'])(
+    'TWILIO_RECORDING_REDIRECT_HOSTS refuses %s at load', (host) => {
+      const r = parseConfig({ ...base, TWILIO_RECORDING_REDIRECT_HOSTS: host });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(JSON.stringify(r.issues)).toContain('TWILIO_RECORDING_REDIRECT_HOSTS');
+    },
+  );
+
   it('post-call analysis key falls back to OPENAI_API_KEY, or GEMINI_API_KEY for gemini', () => {
     expect(parse({ OPENAI_API_KEY: 'o' }).postCallAnalysis.apiKey).toBe('o');
     expect(parse({ POST_CALL_ANALYSIS_PROVIDER: 'gemini', GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' }).postCallAnalysis.apiKey).toBe('g');
