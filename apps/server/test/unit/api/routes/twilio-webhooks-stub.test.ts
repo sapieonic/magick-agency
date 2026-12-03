@@ -1,5 +1,6 @@
 // The Twilio webhook stubs (docs/twilio.md §4, TW-A): the shared wiring is in place with no
-// Twilio registered. Neither register function adds a route, the media-child handler refuses
+// Twilio registered. The outbound register function adds no route (the inbound routes are TW-E's:
+// `twilio-inbound-webhooks.test.ts`), the media-child handler refuses
 // every callback as unavailable (the answer with a hangup, the others 503). Twilio itself is in the
 // carrier catalogue (TW-B) while its routes are still these stubs (TW-D replaces them).
 import { describe, it, expect, vi } from 'vitest';
@@ -13,16 +14,14 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 const { handleTwilioCallback, registerTwilioWebhookRoutes, twilioCallbackUnavailable, TWILIO_HANGUP_ANSWER } = await import(
   '../../../../src/api/routes/webhooks/twilio.js'
 );
-const { registerTwilioInboundWebhookRoutes } = await import('../../../../src/api/routes/webhooks/twilio-inbound.js');
 const { carrierNames } = await import('../../../../src/telephony/carrier-catalog.js');
 
 describe('the Twilio webhook stubs', () => {
-  it('register no route', async () => {
+  it('the outbound one registers no route', async () => {
     const routes: string[] = [];
     const app = Fastify({ logger: false });
     app.addHook('onRoute', (r: RouteOptions) => { routes.push(`${String(r.method)} ${r.url}`); });
     registerTwilioWebhookRoutes(app, { webrtcBridge: null, forwarder: () => null });
-    registerTwilioInboundWebhookRoutes(app, { webrtcBridge: null });
     await app.ready();
     await app.close();
     expect(routes).toEqual([]);

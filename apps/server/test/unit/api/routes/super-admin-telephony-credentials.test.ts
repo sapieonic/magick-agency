@@ -113,9 +113,9 @@ describe('super-admin telephony credential routes', () => {
       }),
       expect.objectContaining({
         provider: 'twilio', display_name: 'Twilio',
-        // Twilio lists an account's numbers (Sync, TW15); inbound waits for its own package (TW19).
+        // Twilio lists an account's numbers (Sync, TW15), and takes inbound calls (TW19).
         number_source: 'sync',
-        supports_inbound: false,
+        supports_inbound: true,
         fields: [expect.objectContaining({ key: 'account_sid', secret: false }), expect.objectContaining({ key: 'auth_token', secret: true })],
       }),
     ]);

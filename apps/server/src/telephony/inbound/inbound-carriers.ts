@@ -15,6 +15,8 @@ import type { AppConfig } from '../../config/index.js';
 import type { ResolvedCredential } from '../credentials/credential-service.js';
 import { createPlivoAdapter } from '../plivo/plivo.adapter.js';
 import { PlivoApiError } from '../plivo/plivo-inbound.wire.js';
+import { TwilioApiError } from '../twilio/twilio.adapter.js';
+import { createTwilioInboundApi } from '../twilio/twilio-inbound.api.js';
 import type { InboundCarrierApi, InboundCarrierFailure } from './inbound-carrier-api.js';
 
 /** A carrier's inbound env settings, read per call. */
@@ -56,7 +58,20 @@ const plivo: InboundCarrier = {
   failureOf: (err) => (err instanceof PlivoApiError ? { kind: err.kind, status: err.status } : null),
 };
 
-const INBOUND_CARRIERS: ReadonlyMap<string, InboundCarrier> = new Map([plivo].map((c) => [c.provider, c]));
+// Tenant accounts only (TW21): a TwiML App per tenant credential; the service's own Twilio
+// account has no credential row to hold inbound state.
+const twilio: InboundCarrier = {
+  provider: 'twilio',
+  copy: { name: 'Twilio', webhookBaseEnv: 'TWILIO_WEBHOOK_BASE_URL', fallbackEnv: 'TWILIO_INBOUND_FALLBACK_URL' },
+  client: (credential, config) => createTwilioInboundApi(credential, config),
+  settings: (telephony) => ({
+    webhookBaseUrl: telephony.twilio?.webhookBaseUrl ?? '',
+    inboundFallbackAnswerUrl: telephony.twilio?.inboundFallbackUrl ?? '',
+  }),
+  failureOf: (err) => (err instanceof TwilioApiError ? { kind: err.kind, status: err.httpStatus } : null),
+};
+
+const INBOUND_CARRIERS: ReadonlyMap<string, InboundCarrier> = new Map([plivo, twilio].map((c) => [c.provider, c]));
 
 /** The inbound entry for `provider`, or undefined for a carrier that takes no inbound calls (or no carrier). */
 export function findInboundCarrier(provider: string | null | undefined): InboundCarrier | undefined {

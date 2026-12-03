@@ -83,6 +83,10 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /api/v1/webhooks/plivo/inbound-answer/:_', 'Plivo inbound answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-status/:_', 'Plivo inbound hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-fallback', 'Plivo inbound fallback answer URL: fixed XML, no state (carrier-facing)'],
+  // Inbound calls on Twilio (docs/twilio.md §2.10): the credential's TwiML App posts these.
+  ['POST /api/v1/webhooks/twilio/inbound-answer/:_', 'Twilio inbound answer callback, replies TwiML (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/inbound-status/:_', 'Twilio inbound status callback (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/inbound-fallback', 'Twilio inbound fallback URL: fixed TwiML, no state (carrier-facing)'],
   ['WS /api/v1/webrtc-call/:_/pstn-stream', 'carrier PSTN media leg, VoiceLink and Plivo (carrier-facing WS)'],
   ['WS /api/v1/webrtc-call/:_/pstn-stream/:_', 'carrier PSTN media leg, token in the path (docs/twilio.md TW8; carrier-facing WS)'],
   ['WS /api/v1/webrtc-call/:_/pstn-stream/:_/:_', 'carrier PSTN media leg, token and media worker hint in the path (TW8; carrier-facing WS)'],

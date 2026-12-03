@@ -2,7 +2,8 @@
 // grep). Exactly the carrier surfaces the agency path uses are registered, under the
 // `/api/v1/webrtc-call` and `/api/v1/webhooks` prefixes: the PSTN media leg every carrier
 // connects to, VoiceLink's status webhook, Plivo's answer, status and recording
-// callbacks, and Plivo's inbound answer, hangup and fallback callbacks (docs/inbound.md §3.1).
+// callbacks, and Plivo's and Twilio's inbound answer, hangup and fallback callbacks
+// (docs/inbound.md §3.1, docs/twilio.md §2.10).
 // There is no call control API, no `/browser-stream` leg and no VoBiz webhook.
 import { describe, it, expect } from 'vitest';
 import type { RouteOptions } from 'fastify';
@@ -34,11 +35,15 @@ describe('voice plugin route table', () => {
       'POST /api/v1/webhooks/plivo/webrtc-answer/:callId',
       'POST /api/v1/webhooks/plivo/webrtc-recording/:callId',
       'POST /api/v1/webhooks/plivo/webrtc-status/:callId',
+      'POST /api/v1/webhooks/twilio/inbound-answer/:credentialId',
+      'POST /api/v1/webhooks/twilio/inbound-fallback',
+      'POST /api/v1/webhooks/twilio/inbound-status/:credentialId',
       'POST /api/v1/webhooks/voicelink/webrtc-status/:callId',
     ]);
     expect(routes.some((r) => r.includes('browser-stream'))).toBe(false);
     expect(routes.some((r) => r.includes('/vobiz/'))).toBe(false);
-    // docs/twilio.md TW-A: Twilio's routes are wired but register nothing until Twilio is.
-    expect(routes.some((r) => r.includes('/twilio'))).toBe(false);
+    // docs/twilio.md: Twilio's outbound routes are wired but register nothing until TW-D; its
+    // inbound routes are TW-E's (above).
+    expect(routes.filter((r) => r.includes('/twilio/') && !r.includes('/twilio/inbound-'))).toEqual([]);
   });
 });

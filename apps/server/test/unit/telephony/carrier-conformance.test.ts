@@ -2,11 +2,13 @@
 // the carrier catalogue (`telephony/carrier-catalog.ts`), so a carrier added to the catalogue
 // with a piece missing for a mode it declares, or a piece registered for a mode it does not
 // declare, goes red here rather than at its first call. The lists: the carrier modules, the
-// service and tenant adapter maps (`factory.ts`), the credential specs, and the recording
-// access entries per mode (`recording-access.ts`).
+// service and tenant adapter maps (`factory.ts`), the credential specs, the recording access
+// entries per mode (`recording-access.ts`), and the inbound registry
+// (`telephony/inbound/inbound-carriers.ts`, docs/twilio.md TW19).
 //
 // The current modes are pinned too: VoiceLink takes both the service's account and tenants'
-// (docs/carriers.md step 2, CR2–CR5), Plivo tenant accounts only, Twilio both (docs/twilio.md TW1).
+// (docs/carriers.md step 2, CR2–CR5), Plivo tenant accounts only, Twilio both (docs/twilio.md TW1);
+// Plivo and Twilio take inbound calls on tenant accounts (CR11, TW19).
 import { describe, it, expect } from 'vitest';
 import type { AppConfig } from '../../../src/config/index.js';
 import { telephonySchema } from '../../../src/config/blocks/voice.js';
@@ -30,7 +32,8 @@ import {
 import { accountRefReserved, credentialSpecs, findCredentialSpec } from '../../../src/telephony/credentials/credential-specs.js';
 import { recordingAccessModes, recordingAccessProviders } from '../../../src/telephony/recording-access.js';
 import type { ResolvedCredential } from '../../../src/telephony/credentials/credential-service.js';
-import type { InboundCarrierApi } from '../../../src/telephony/credentials/inbound-service.js';
+import type { InboundCarrierApi } from '../../../src/telephony/inbound/inbound-carrier-api.js';
+import { findInboundCarrier, inboundCarrierNames } from '../../../src/telephony/inbound/inbound-carriers.js';
 import { Secret } from '../../../src/telephony/credentials/secret.js';
 import { recordsOnDemand, type TelephonyProvider } from '../../../src/telephony/types.js';
 
@@ -108,7 +111,7 @@ function credentialFor(provider: string): ResolvedCredential {
   };
 }
 
-/** Every member a tenant adapter needs to serve inbound (`InboundCarrierApi`), listed whole. */
+/** Every member an inbound client serves (`InboundCarrierApi`), listed whole. */
 const INBOUND_METHODS = [
   'createInboundApplication', 'getInboundApplication', 'updateInboundApplication', 'deleteInboundApplication',
   'findInboundApplications', 'getNumberApp', 'setNumberApp',
@@ -204,13 +207,20 @@ describe('carrier conformance: every list equals the catalogue', () => {
     }
   });
 
-  it('inbound is declared only on tenant accounts, by a carrier whose tenant adapter serves it', () => {
-    for (const name of names.filter((n) => findCarrier(n)!.inbound)) {
+  it('inbound is declared exactly by the carriers in the inbound registry, on tenant accounts, each client serving it', () => {
+    const inbound = sorted(names.filter((n) => findCarrier(n)!.inbound));
+    expect(sorted(inboundCarrierNames())).toEqual(inbound);
+    for (const name of inbound) {
       expect(carrierTakesTenantAccounts(name), name).toBe(true);
-      const adapter = findTenantAdapterFactory(name)!(credentialFor(name), CONFIG) as unknown as Record<string, unknown>;
-      for (const method of INBOUND_METHODS) expect(typeof adapter[method], `${name}.${method}`).toBe('function');
-      // A connected inbound call is recorded from its bind (docs/inbound.md §5).
-      expect(recordsOnDemand(adapter as unknown as TelephonyProvider), name).toBe(true);
+      const entry = findInboundCarrier(name)!;
+      expect(entry.provider, name).toBe(name);
+      const client = entry.client(credentialFor(name), CONFIG) as unknown as Record<string, unknown>;
+      for (const method of INBOUND_METHODS) expect(typeof client[method], `${name}.${method}`).toBe('function');
+      // Its settings are its own env block's (the webhook base the URLs are built on).
+      expect(entry.settings(CONFIG.telephony).webhookBaseUrl, name).toBe(baseFor(name));
+      // A connected inbound call is recorded from its bind (docs/inbound.md §5), by the tenant adapter.
+      const adapter = findTenantAdapterFactory(name)!(credentialFor(name), CONFIG);
+      expect(recordsOnDemand(adapter), name).toBe(true);
     }
   });
 
@@ -251,9 +261,9 @@ describe('carrier conformance: the modes today', () => {
     });
   });
 
-  it('Twilio is the service’s account and tenants’ own (TW1), not inbound yet (TW19), never a public recording (TW13)', () => {
+  it('Twilio is the service’s account and tenants’ own (TW1), inbound on tenant accounts (TW19), never a public recording (TW13)', () => {
     expect(findCarrier('twilio')).toMatchObject({
-      accounts: { service: true, tenant: true }, inbound: false, recordingsArePublic: false, cancelsRinging: true,
+      accounts: { service: true, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
     });
     // Its service account is optional (TW3): judged from env, ready only with both halves.
     const ready = findCarrier('twilio')!.serviceAccountReady!;
@@ -269,7 +279,7 @@ describe('carrier catalogue: the mode helpers', () => {
   it.each([
     ['voicelink', { service: true, tenant: true, inbound: false }],
     ['plivo', { service: false, tenant: true, inbound: true }],
-    ['twilio', { service: true, tenant: true, inbound: false }],
+    ['twilio', { service: true, tenant: true, inbound: true }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);
