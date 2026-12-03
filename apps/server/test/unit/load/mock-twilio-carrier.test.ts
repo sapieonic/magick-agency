@@ -424,6 +424,25 @@ describe('the mock`s REST', () => {
     expect(r.json).toMatchObject({ voice_application_sid: app.sid, trunk_sid: null });
     expect(n.trunkSid).toBeNull();
   });
+
+  it('a number taken off its trunk is on no App; one pointed at another App in the console is on it (and off any trunk)', async () => {
+    const ours = carrier.addApplication(tenantSid, { friendlyName: 'ours', voiceUrl: `${HOOKS}/a` });
+    const theirs = carrier.addApplication(tenantSid, { friendlyName: 'theirs', voiceUrl: 'https://ivr.example.net/a' });
+    const trunk = `TK${'5e'.repeat(16)}`;
+    const n = carrier.number('+14155550102', tenantSid)!;
+    n.voiceApplicationSid = ours.sid;
+    carrier.attachNumberToTrunk('+14155550102', trunk, tenantSid);
+    carrier.detachNumberFromTrunk('+14155550102', tenantSid);
+    expect(n).toMatchObject({ trunkSid: null, voiceApplicationSid: null });
+    const read = await api(carrier, 'GET', `/IncomingPhoneNumbers/${n.sid}.json`, undefined, { sid: tenantSid });
+    expect(read.json).toMatchObject({ voice_application_sid: '', trunk_sid: null });
+
+    carrier.attachNumberToTrunk('+14155550102', trunk, tenantSid);
+    carrier.pointNumberAt('+14155550102', theirs.sid, tenantSid);
+    expect(n).toMatchObject({ trunkSid: null, voiceApplicationSid: theirs.sid });
+    expect(() => carrier.pointNumberAt('+14155550102', `AP${'00'.repeat(16)}`, tenantSid)).toThrow(/no App/);
+    expect(carrier.requests.filter((r) => r.route === 'update_number')).toEqual([]);
+  });
 });
 
 // ── Scripted calls against a bare answer server ──────────────────────────────

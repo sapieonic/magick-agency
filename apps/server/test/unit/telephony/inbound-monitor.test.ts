@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   connect: vi.fn(),
   health: vi.fn(),
   onTrunk: vi.fn(),
+  offApp: vi.fn(),
 }));
 
 vi.mock('@magick-agency/observability', () => ({
@@ -21,14 +22,15 @@ vi.mock('@magick-agency/observability/metrics/agency', () => ({
   trackInboundConnectAvailable: h.connect,
   trackInboundApplicationHealth: h.health,
   trackInboundNumbersOnTrunk: h.onTrunk,
+  trackInboundNumbersOffApp: h.offApp,
 }));
 
 import { runInboundHealthPass, startInboundMonitor, type InboundMonitorDeps } from '../../../src/telephony/credentials/inbound-monitor.js';
 
 const T = '11111111-1111-4111-8111-111111111111';
 const cred = (n: number) => `0f9c2a4e-6b1d-4c3e-9a8f-1b2c3d4e5f6${n}`;
-const check = (health: 'ok' | 'url_mismatch' | 'app_missing' | 'unreachable', mismatched: string[] = [], onTrunk: string[] = []) =>
-  ({ ok: true as const, value: { inbound: {}, health: { health, mismatched, stored_urls_current: true, numbers_on_trunk: onTrunk, checked_at: '' } } });
+const check = (health: 'ok' | 'url_mismatch' | 'app_missing' | 'unreachable', mismatched: string[] = [], onTrunk: string[] = [], offApp: string[] = []) =>
+  ({ ok: true as const, value: { inbound: {}, health: { health, mismatched, stored_urls_current: true, numbers_on_trunk: onTrunk, numbers_off_app: offApp, checked_at: '' } } });
 
 let enabled: Array<{ credential_id: string; tenant_id: string; status: 'active' | 'disabled' | 'invalid' }>;
 let deps: InboundMonitorDeps;
@@ -98,7 +100,10 @@ describe('the health pass', () => {
 
     expect(await runInboundHealthPass(deps)).toEqual({ ok: 2, url_mismatch: 1, app_missing: 0, unreachable: 0, failed: 0 });
     expect(h.onTrunk).toHaveBeenCalledWith(3);
+    expect(h.offApp).toHaveBeenCalledWith(0);
     const trunkLogs = h.warn.mock.calls.filter(([, msg]) => String(msg).includes('SIP trunk')).map(([fields]) => fields);
+    // The remedy that works: unlink (it stays on the trunk), or off the trunk and then Re-point.
+    expect(warnings().filter((m) => m.includes('SIP trunk'))[0]).toMatch(/a super-admin unlinks them\. To take their calls here, the tenant takes them off the trunk, then a super-admin re-points the credential$/);
     expect(trunkLogs).toEqual([
       expect.objectContaining({ credentialId: cred(1), tenantId: T, numbers: ['+14155550101', '+14155550102'] }),
       expect.objectContaining({ credentialId: cred(2), tenantId: T, numbers: ['+14155550103'] }),
@@ -112,9 +117,36 @@ describe('the health pass', () => {
     expect(h.warn).not.toHaveBeenCalled();
   });
 
+  it('a linked number off the inbound app (moved, or taken off a trunk) is logged with its credential and counted, with Re-point as the remedy', async () => {
+    enabled = [
+      { credential_id: cred(1), tenant_id: T, status: 'active' },
+      { credential_id: cred(2), tenant_id: T, status: 'active' },
+    ];
+    healthOf.mockImplementation(async (id: string) => (id === cred(1)
+      ? check('ok', [], ['+14155550101'], ['+14155550102', '+14155550103'])
+      : check('ok', [], [], ['+14155550104'])));
+
+    expect(await runInboundHealthPass(deps)).toEqual({ ok: 2, url_mismatch: 0, app_missing: 0, unreachable: 0, failed: 0 });
+    expect(h.offApp).toHaveBeenCalledWith(3);
+    expect(h.onTrunk).toHaveBeenCalledWith(1);
+    const offLogs = h.warn.mock.calls.filter(([, msg]) => String(msg).includes('not on the inbound app'));
+    expect(offLogs.map(([fields]) => fields)).toEqual([
+      expect.objectContaining({ credentialId: cred(1), tenantId: T, numbers: ['+14155550102', '+14155550103'] }),
+      expect.objectContaining({ credentialId: cred(2), tenantId: T, numbers: ['+14155550104'] }),
+    ]);
+    expect(String(offLogs[0]![1])).toMatch(/A super-admin re-points the credential to put them back$/);
+
+    h.warn.mockClear();
+    healthOf.mockResolvedValue(check('ok'));
+    await runInboundHealthPass(deps);
+    expect(h.offApp).toHaveBeenLastCalledWith(0);
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
   it('with no credential enabled: asks nothing, logs nothing, and sets every series to 0', async () => {
     expect(await runInboundHealthPass(deps)).toEqual({ ok: 0, url_mismatch: 0, app_missing: 0, unreachable: 0, failed: 0 });
     expect(h.onTrunk).toHaveBeenCalledWith(0);
+    expect(h.offApp).toHaveBeenCalledWith(0);
     expect(healthOf).not.toHaveBeenCalled();
     expect(h.warn).not.toHaveBeenCalled();
     expect(h.health).toHaveBeenCalledWith({ ok: 0, url_mismatch: 0, app_missing: 0, unreachable: 0, failed: 0 });
@@ -125,6 +157,7 @@ describe('the health pass', () => {
     expect(await runInboundHealthPass(deps)).toBeNull();
     expect(h.health).not.toHaveBeenCalled();
     expect(h.onTrunk).not.toHaveBeenCalled();
+    expect(h.offApp).not.toHaveBeenCalled();
   });
 });
 

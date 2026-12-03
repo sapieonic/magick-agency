@@ -111,7 +111,7 @@ describe('CredentialInboundSection', () => {
   ])('Check health %s (%j, stored URLs current: %s) says what to do', async (health, mismatched, current, text) => {
     mocks.getCredentialInbound.mockResolvedValue(ON(0));
     mocks.checkCredentialInboundHealth.mockResolvedValue({
-      inbound: ON(0).inbound, health: { health, mismatched, stored_urls_current: current, numbers_on_trunk: [], checked_at: '2026-11-09T10:10:00Z' },
+      inbound: ON(0).inbound, health: { health, mismatched, stored_urls_current: current, numbers_on_trunk: [], numbers_off_app: [], checked_at: '2026-11-09T10:10:00Z' },
     });
     render(<CredentialInboundSection credential={CRED} />);
     fireEvent.click(await screen.findByRole('button', { name: /Check health/ }));
@@ -119,17 +119,20 @@ describe('CredentialInboundSection', () => {
   });
 
   // SIP trunks are Twilio's (TW33): only a Twilio credential's health ever names numbers on one.
+  // The remedy given is one that works: off the trunk, then Re-point (it puts the number back).
   it.each([
-    [['+14155550101'], /\+14155550101 is attached to a SIP trunk in Tarang \(Twilio\), which sends its calls to the trunk, not to the inbound app: take it off the trunk, or unlink it\./],
-    [['+14155550101', '+14155550102'], /\+14155550101, \+14155550102 are attached to a SIP trunk in Tarang \(Twilio\), which sends their calls .* take them off the trunk, or unlink them\./],
-  ])('Check health names linked numbers on a SIP trunk (%j), after the app`s own verdict', async (onTrunk, text) => {
+    [['+14155550101'], [], /\+14155550101 is attached to a SIP trunk in Tarang \(Twilio\), which sends its calls to the trunk, not to the inbound app\. To take its calls here, take it off the trunk in Tarang \(Twilio\)’s console, then Re-point\. To leave it on the trunk, unlink it\.$/],
+    [['+14155550101', '+14155550102'], [], /\+14155550101, \+14155550102 are attached to a SIP trunk in Tarang \(Twilio\), which sends their calls .* take them off the trunk in Tarang \(Twilio\)’s console, then Re-point\. To leave them on the trunk, unlink them\.$/],
+    [[], ['+14155550103'], /^Healthy: [^+]*\+14155550103 is linked but not on the inbound app in Tarang \(Twilio\) \(moved to another app, or to none\), so its calls do not reach this service\. Re-point to put it back\.$/],
+    [['+14155550101'], ['+14155550103', '+14155550104'], /unlink it\. \+14155550103, \+14155550104 are linked but not on the inbound app .* so their calls do not reach this service\. Re-point to put them back\.$/],
+  ])('Check health names linked numbers on a SIP trunk (%j) and off the app (%j), after the app`s own verdict', async (onTrunk, offApp, text) => {
     mocks.getCredentialInbound.mockResolvedValue(ON(1));
     mocks.checkCredentialInboundHealth.mockResolvedValue({
-      inbound: ON(1).inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, numbers_on_trunk: onTrunk, checked_at: '2026-11-09T10:10:00Z' },
+      inbound: ON(1).inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, numbers_on_trunk: onTrunk, numbers_off_app: offApp, checked_at: '2026-11-09T10:10:00Z' },
     });
     render(<CredentialInboundSection credential={TWILIO_CRED} />);
     fireEvent.click(await screen.findByRole('button', { name: /Check health/ }));
-    const said = (await screen.findByTestId('inbound-health')).textContent ?? '';
+    const said = (await screen.findByTestId('inbound-health')).querySelector('p')!.textContent ?? '';
     expect(said).toMatch(/^Healthy/);
     expect(said).toMatch(text);
   });
@@ -144,14 +147,42 @@ describe('CredentialInboundSection', () => {
     expect((await screen.findByTestId('inbound-error')).textContent).toBe(said);
   });
 
-  it('re-points after a confirmation', async () => {
+  it('re-points after a confirmation; with nothing done to a number, nothing more is said', async () => {
     mocks.getCredentialInbound.mockResolvedValue(ON(1));
-    mocks.repointCredentialInbound.mockResolvedValue({ ...ON(1), inbound: { ...ON(1).inbound, previous_token_expires_at: '2099-01-01T00:00:00Z' } });
+    mocks.repointCredentialInbound.mockResolvedValue({
+      ...ON(1), inbound: { ...ON(1).inbound, previous_token_expires_at: '2099-01-01T00:00:00Z' },
+      repoint: { recreated: false, numbers_restored: [], numbers_on_trunk: [], numbers_not_checked: [] },
+    });
     render(<CredentialInboundSection credential={CRED} />);
     fireEvent.click(await screen.findByRole('button', { name: /Re-point/ }));
+    expect((await screen.findByRole('dialog')).textContent).toMatch(/A linked number found off the inbound app is put back on it; one on a SIP trunk is left there\./);
     await confirmDialog('Re-point');
     await waitFor(() => expect(mocks.repointCredentialInbound).toHaveBeenCalledWith('cred-1'));
     expect(await screen.findByText('Previous token accepted until')).toBeTruthy();
+    expect(screen.queryByTestId('inbound-repoint')).toBeNull();
+  });
+
+  it('says which linked numbers a Re-point put back, left on a trunk, or could not check', async () => {
+    mocks.getCredentialInbound.mockResolvedValue(ON(1));
+    mocks.repointCredentialInbound.mockResolvedValue({
+      ...ON(1),
+      repoint: { recreated: false, numbers_restored: ['+14155550101'], numbers_on_trunk: ['+14155550102'], numbers_not_checked: ['+14155550103', '+14155550104'] },
+    });
+    render(<CredentialInboundSection credential={TWILIO_CRED} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Re-point/ }));
+    await confirmDialog('Re-point');
+    expect((await screen.findByTestId('inbound-repoint')).textContent).toBe(
+      'Re-pointed. +14155550101 was put back on the inbound app. '
+      + '+14155550102 is on a SIP trunk in Tarang (Twilio) and was left there: take it off the trunk, then Re-point again, or unlink it. '
+      + 'Tarang (Twilio) failed while the linked numbers were checked, so +14155550103, +14155550104 were not checked. Re-point again shortly.',
+    );
+    // Check health replaces it.
+    mocks.checkCredentialInboundHealth.mockResolvedValue({
+      inbound: ON(1).inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, numbers_on_trunk: [], numbers_off_app: [], checked_at: '2026-11-09T10:10:00Z' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Check health/ }));
+    await screen.findByTestId('inbound-health');
+    expect(screen.queryByTestId('inbound-repoint')).toBeNull();
   });
 
   it.each([
@@ -188,7 +219,7 @@ describe('CredentialInboundSection', () => {
     const twilio = TWILIO_CRED;
     mocks.getCredentialInbound.mockResolvedValue(ON(0));
     mocks.checkCredentialInboundHealth.mockResolvedValue({
-      inbound: ON(0).inbound, health: { health: 'app_missing', mismatched: [], stored_urls_current: true, numbers_on_trunk: [], checked_at: '2026-11-09T10:10:00Z' },
+      inbound: ON(0).inbound, health: { health: 'app_missing', mismatched: [], stored_urls_current: true, numbers_on_trunk: [], numbers_off_app: [], checked_at: '2026-11-09T10:10:00Z' },
     });
     render(<CredentialInboundSection credential={twilio} />);
     expect(await screen.findByText('Inbound app on Tarang (Twilio)')).toBeTruthy();

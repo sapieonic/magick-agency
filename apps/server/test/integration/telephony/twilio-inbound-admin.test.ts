@@ -7,7 +7,9 @@
  *
  * Covers: Enable / Health / Re-point / Disable of the TwiML App; Link / Unlink of a number (its
  * previous App kept and restored, by its own id after a lookup by E.164); the fallback URL from
- * env (TW22); a number of the service's own Twilio account, which is never inbound (TW21).
+ * env (TW22); a number of the service's own Twilio account, which is never inbound (TW21); a
+ * linked number on a SIP trunk, taken off one, or moved to another App in the console: named by
+ * health, left on its trunk or put back on ours by Re-point (TW33).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -373,11 +375,34 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
         expect(onTrunk()).toBe(TRUNK);
       });
 
-      it('Re-point of an App still there writes no number: the number stays on its trunk (health names it)', async () => {
+      it('Re-point of an App still there writes no number: the number stays on its trunk (health and the answer name it)', async () => {
+        expect((await get(`/telephony-credentials/${rig.credentialId}/inbound/health`)).json().health)
+          .toMatchObject({ numbers_on_trunk: [TWILIO_NUMBER], numbers_off_app: [] });
         const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
         expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().repoint).toEqual({ recreated: false, numbers_restored: [], numbers_on_trunk: [TWILIO_NUMBER], numbers_not_checked: [] });
         expect(onTrunk()).toBe(TRUNK);
         expect(rig.carrier.requestsTo('update_number')).toHaveLength(1);
+        expect((await auditRows('telephony_credential.inbound_repointed'))[0]!.details).toMatchObject({ restored_numbers: [], numbers_left_on_trunk: [TWILIO_NUMBER] });
+      });
+
+      it('taken off the trunk, it is on no App: health names it off the app, and Re-point puts it back on ours (audited)', async () => {
+        rig.carrier.detachNumberFromTrunk(TWILIO_NUMBER, rig.tenantAccount.sid);
+        expect(numberApp()).toBeNull();
+        const health = async () => (await get(`/telephony-credentials/${rig.credentialId}/inbound/health`)).json().health;
+        expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [], numbers_off_app: [TWILIO_NUMBER] });
+
+        const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().repoint).toEqual({ recreated: false, numbers_restored: [TWILIO_NUMBER], numbers_on_trunk: [], numbers_not_checked: [] });
+        expect(numberApp()).toBe(ourApp()!.sid);
+        expect(onTrunk()).toBeNull();
+        // The link still keeps the App it was on before it was linked: Unlink restores that one.
+        expect(await numberRow()).toMatchObject({ inbound_previous_app_id: theirApp.sid });
+        expect((await auditRows('telephony_credential.inbound_repointed'))[0]!.details).toMatchObject({
+          app_id: ourApp()!.sid, restored_numbers: [TWILIO_NUMBER], numbers_left_on_trunk: [], numbers_not_checked: [],
+        });
+        expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [], numbers_off_app: [] });
       });
 
       it('Unlink releases the link and leaves the number on its trunk: its previous App is not restored (skipped_on_trunk, audited)', async () => {
@@ -392,6 +417,30 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
           cause: 'unlinked', carrier: 'skipped_on_trunk', previous_app_id: theirApp.sid,
         });
       });
+    });
+
+    it('a linked number the tenant moved to another App in Twilio`s console: health names it, Re-point puts it back; a Twilio failure on it does not fail the Re-point', async () => {
+      await enable();
+      expect((await link()).statusCode).toBe(200);
+      rig.carrier.pointNumberAt(TWILIO_NUMBER, theirApp.sid, rig.tenantAccount.sid);
+      const health = async () => (await get(`/telephony-credentials/${rig.credentialId}/inbound/health`)).json().health;
+      expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [], numbers_off_app: [TWILIO_NUMBER] });
+
+      // Twilio refuses the number's write: the App still gets its new token, the number is named not checked.
+      rig.carrier.injectFault('update_number', { kind: 'status', status: 503 });
+      const failed = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+      expect(failed.statusCode, failed.body).toBe(200);
+      expect(failed.json().repoint).toMatchObject({ numbers_restored: [], numbers_not_checked: [TWILIO_NUMBER] });
+      const token = splitInboundToken(ourApp()!.voiceUrl)!.token!;
+      expect(await telephonyCredentialRepository.inboundTokenMatches(rig.credentialId, hashInboundToken(token))).toBe(true);
+      expect(numberApp()).toBe(theirApp.sid);
+
+      // The previous token is in its grace and no call is live: the next Re-point puts it back.
+      const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().repoint).toMatchObject({ numbers_restored: [TWILIO_NUMBER], numbers_not_checked: [] });
+      expect(numberApp()).toBe(ourApp()!.sid);
+      expect(await health()).toMatchObject({ numbers_off_app: [] });
     });
 
     it('a number Twilio no longer lists on the account is refused (carrier_number_missing), nothing linked', async () => {

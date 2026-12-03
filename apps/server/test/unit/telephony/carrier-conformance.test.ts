@@ -116,9 +116,7 @@ const INBOUND_METHODS = [
   'createInboundApplication', 'getInboundApplication', 'updateInboundApplication', 'deleteInboundApplication',
   'findInboundApplications', 'getNumberApp', 'setNumberApp',
 ] as const satisfies ReadonlyArray<keyof InboundCarrierApi>;
-/** Members a carrier serves only when it has the thing they read (Twilio's SIP trunks, TW33). */
-const OPTIONAL_INBOUND_METHODS = ['findNumbersOnTrunk'] as const satisfies ReadonlyArray<keyof InboundCarrierApi>;
-type UnlistedInboundMethod = Exclude<keyof InboundCarrierApi, (typeof INBOUND_METHODS)[number] | (typeof OPTIONAL_INBOUND_METHODS)[number]>;
+type UnlistedInboundMethod = Exclude<keyof InboundCarrierApi, (typeof INBOUND_METHODS)[number]>;
 const _everyInboundMethodListed: [UnlistedInboundMethod] extends [never] ? true : false = true;
 void _everyInboundMethodListed;
 
@@ -230,7 +228,6 @@ describe('carrier conformance: every list equals the catalogue', () => {
       expect(entry.provider, name).toBe(name);
       const client = entry.client(credentialFor(name), CONFIG) as unknown as Record<string, unknown>;
       for (const method of INBOUND_METHODS) expect(typeof client[method], `${name}.${method}`).toBe('function');
-      for (const method of OPTIONAL_INBOUND_METHODS) expect(['function', 'undefined'], `${name}.${method}`).toContain(typeof client[method]);
       // Its settings are its own env block's (the webhook base the URLs are built on).
       expect(entry.settings(CONFIG.telephony).webhookBaseUrl, name).toBe(baseFor(name));
       // A connected inbound call is recorded from its bind (docs/inbound.md §5), by the tenant adapter.

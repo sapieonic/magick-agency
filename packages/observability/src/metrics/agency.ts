@@ -1240,6 +1240,10 @@ export const agencyInboundNumbersOnTrunk = gauge(meter, 'agency_inbound_numbers_
   description: 'Numbers linked to inbound that the last scheduled health check found attached to a SIP trunk on their carrier account: their calls go to the trunk, not here (docs/twilio.md TW33); 0 when none, or when no check could ask',
 });
 
+export const agencyInboundNumbersOffApp = gauge(meter, 'agency_inbound_numbers_off_app', {
+  description: 'Numbers linked to inbound that the last scheduled health check found on no inbound app or another one at their carrier, and not on a SIP trunk: their calls do not reach here until a Re-point puts them back; 0 when none, or when no check could ask',
+});
+
 /** Whether inbound callers can be put through to agents on this deployment (set once, at boot). */
 export function trackInboundConnectAvailable(available: boolean): void {
   agencyInboundConnectAvailable.set(available ? 1 : 0);
@@ -1253,6 +1257,11 @@ export function trackInboundApplicationHealth(counts: Readonly<Record<InboundApp
 /** One scheduled health pass: how many linked numbers, across every credential checked, are on a SIP trunk now. */
 export function trackInboundNumbersOnTrunk(count: number): void {
   agencyInboundNumbersOnTrunk.set(count);
+}
+
+/** One scheduled health pass: how many linked numbers, across every credential checked, are off the inbound app (not on a trunk). */
+export function trackInboundNumbersOffApp(count: number): void {
+  agencyInboundNumbersOffApp.set(count);
 }
 
 // ─── Live call listening (docs/listening.md) ─────────────────────────────────

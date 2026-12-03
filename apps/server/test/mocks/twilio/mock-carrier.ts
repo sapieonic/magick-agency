@@ -35,7 +35,8 @@
  *    Application of this account, or empty to clear), `VoiceUrl`, `FriendlyName`; `trunk_sid` is
  *    the SIP trunk a number is attached to (`trunkSid`), null for most. As Twilio, setting a
  *    `VoiceApplicationSid` clears the number's trunk, and attaching it to a trunk
- *    (`attachNumberToTrunk`) clears its App
+ *    (`attachNumberToTrunk`) clears its App; taking it off (`detachNumberFromTrunk`) leaves it on
+ *    no App. `pointNumberAt` is the tenant moving a number to another App in the console
  *  - `GET | POST /Applications.json`              list (`FriendlyName` filter, paged) and create
  *  - `GET | POST | DELETE /Applications/{AP}.json` fetch, update (200) and delete (204: numbers on it
  *    are left with none)
@@ -393,6 +394,31 @@ export class MockTwilioCarrier {
     if (!n) throw new Error(`mock Twilio: no number ${phoneNumber} on ${sid}`);
     n.trunkSid = trunkSid;
     n.voiceApplicationSid = null;
+    return n;
+  }
+
+  /**
+   * Take a number off its SIP trunk, as a tenant does in Twilio's console: its trunk cleared, and
+   * its App NOT given back (attaching the trunk cleared it), so it is on no App until one is set.
+   */
+  detachNumberFromTrunk(phoneNumber: string, sid: string = this.firstSid): MockTwilioNumber {
+    const n = this.number(phoneNumber, sid);
+    if (!n) throw new Error(`mock Twilio: no number ${phoneNumber} on ${sid}`);
+    n.trunkSid = null;
+    return n;
+  }
+
+  /**
+   * Point a number at a TwiML App of its account (null: none), as a tenant does in Twilio's
+   * console, without a request through the REST API: setting an App clears the trunk, as the REST
+   * update does.
+   */
+  pointNumberAt(phoneNumber: string, appSid: string | null, sid: string = this.firstSid): MockTwilioNumber {
+    const n = this.number(phoneNumber, sid);
+    if (!n) throw new Error(`mock Twilio: no number ${phoneNumber} on ${sid}`);
+    if (appSid !== null && !this.account(sid).applications.has(appSid)) throw new Error(`mock Twilio: no App ${appSid} on ${sid}`);
+    n.voiceApplicationSid = appSid;
+    if (appSid !== null) n.trunkSid = null;
     return n;
   }
 

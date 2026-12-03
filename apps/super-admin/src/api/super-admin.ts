@@ -55,6 +55,7 @@ import type {
 import type {
   PhoneNumberInboundResponse,
   TelephonyCredentialInboundHealthResponse,
+  TelephonyCredentialInboundRepointResponse,
   TelephonyCredentialInboundResponse,
 } from '@magick-agency/contracts/api/platform/super-admin-inbound';
 
@@ -598,7 +599,7 @@ export async function getCredentialInbound(id: string): Promise<TelephonyCredent
   return saFetch<TelephonyCredentialInboundResponse>(`${SA_BASE}/telephony-credentials/${id}/inbound`);
 }
 
-async function credentialInboundAction(id: string, action: 'enable' | 'disable' | 'repoint'): Promise<TelephonyCredentialInboundResponse> {
+async function credentialInboundAction(id: string, action: 'enable' | 'disable'): Promise<TelephonyCredentialInboundResponse> {
   return saFetch<TelephonyCredentialInboundResponse>(`${SA_BASE}/telephony-credentials/${id}/inbound/${action}`, { method: 'POST' });
 }
 
@@ -612,9 +613,12 @@ export async function disableCredentialInbound(id: string): Promise<TelephonyCre
   return credentialInboundAction(id, 'disable');
 }
 
-/** Give the inbound app this server's URLs now and a new token (the old one kept for a grace). */
-export async function repointCredentialInbound(id: string): Promise<TelephonyCredentialInboundResponse> {
-  return credentialInboundAction(id, 'repoint');
+/**
+ * Give the inbound app this server's URLs now and a new token (the old one kept for a grace), and
+ * put linked numbers found off it back on it; the answer says which (`repoint`).
+ */
+export async function repointCredentialInbound(id: string): Promise<TelephonyCredentialInboundRepointResponse> {
+  return saFetch<TelephonyCredentialInboundRepointResponse>(`${SA_BASE}/telephony-credentials/${id}/inbound/repoint`, { method: 'POST' });
 }
 
 /** Ask the carrier whether the inbound app's URLs are still the stored ones. */

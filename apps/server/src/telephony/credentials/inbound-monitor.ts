@@ -19,11 +19,15 @@
 //    carrier's console otherwise breaks inbound with no signal: its calls are refused (the token
 //    or URL no longer matches) until a super-admin clicks Check health. No credential with
 //    inbound enabled: nothing is asked, nothing is logged, the gauges read 0.
-//  - Linked numbers on a SIP trunk (TW33), from the same check (`numbers_on_trunk`): a number the
-//    tenant attached to a trunk after its link sends its calls to the trunk, not here, so its
-//    callers silently stop reaching the tenant's agents. Each credential with such numbers is
-//    logged with them, and their total across the pass is `agency_inbound_numbers_on_trunk`. A
-//    check that could not ask the carrier (`unreachable`, `failed`) names none.
+//  - Linked numbers whose calls do not reach us, from the same check: on a SIP trunk (TW33,
+//    `numbers_on_trunk`: the tenant attached the number to a trunk after its link, so its calls go
+//    to the trunk), or on no app or another one and not on a trunk (`numbers_off_app`: moved in
+//    the carrier's console, or taken off a trunk, which leaves a Twilio number on no App). Either
+//    way its callers silently stop reaching the tenant's agents. Each credential with such numbers
+//    is logged with them (with the remedy that works: Re-point puts an off-app number back; a
+//    number on a trunk is unlinked, or taken off the trunk and then re-pointed), and their totals
+//    across the pass are `agency_inbound_numbers_on_trunk` and `agency_inbound_numbers_off_app`.
+//    A check that could not ask the carrier (`unreachable`, `failed`) names none.
 //
 // Main process only (`bootstrap/voice.ts`), once per deployment.
 import { createChildLogger } from '@magick-agency/observability';
@@ -31,6 +35,7 @@ import {
   INBOUND_APPLICATION_HEALTHS,
   trackInboundApplicationHealth,
   trackInboundConnectAvailable,
+  trackInboundNumbersOffApp,
   trackInboundNumbersOnTrunk,
   type InboundApplicationHealth,
 } from '@magick-agency/observability/metrics/agency';
@@ -63,9 +68,9 @@ const zeroCounts = (): Record<InboundApplicationHealth, number> =>
 
 /**
  * One health pass over every inbound-enabled credential, one at a time (each a carrier request
- * bounded by its carrier's request timeout). Sets `agency_inbound_applications` and
- * `agency_inbound_numbers_on_trunk` and returns the counts; null when the credentials could not
- * be listed (the gauges keep their last values).
+ * bounded by its carrier's request timeout). Sets `agency_inbound_applications`,
+ * `agency_inbound_numbers_on_trunk` and `agency_inbound_numbers_off_app` and returns the counts;
+ * null when the credentials could not be listed (the gauges keep their last values).
  */
 export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'credentials' | 'inbound'>): Promise<Record<InboundApplicationHealth, number> | null> {
   let enabled: Awaited<ReturnType<InboundMonitorDeps['credentials']['listInboundEnabled']>>;
@@ -77,6 +82,7 @@ export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'crede
   }
   const counts = zeroCounts();
   let numbersOnTrunk = 0;
+  let numbersOffApp = 0;
   for (const { credential_id: credentialId, tenant_id: tenantId, status } of enabled) {
     let health: InboundApplicationHealth;
     try {
@@ -96,7 +102,15 @@ export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'crede
           numbersOnTrunk += onTrunk.length;
           log.warn(
             { credentialId, tenantId, credentialStatus: status, numbers: onTrunk },
-            'Numbers linked to inbound are attached to a SIP trunk on the carrier account: their calls go to the trunk, not here. A super-admin unlinks them, or the tenant takes them off the trunk',
+            'Numbers linked to inbound are attached to a SIP trunk on the carrier account: their calls go to the trunk, not here. To leave them on the trunk, a super-admin unlinks them. To take their calls here, the tenant takes them off the trunk, then a super-admin re-points the credential',
+          );
+        }
+        const offApp = r.value.health.numbers_off_app;
+        if (offApp.length > 0) {
+          numbersOffApp += offApp.length;
+          log.warn(
+            { credentialId, tenantId, credentialStatus: status, numbers: offApp },
+            'Numbers linked to inbound are not on the inbound app at the carrier (moved to another app, or to none): their calls do not reach here. A super-admin re-points the credential to put them back',
           );
         }
       } else {
@@ -111,6 +125,7 @@ export async function runInboundHealthPass(deps: Pick<InboundMonitorDeps, 'crede
   }
   trackInboundApplicationHealth(counts);
   trackInboundNumbersOnTrunk(numbersOnTrunk);
+  trackInboundNumbersOffApp(numbersOffApp);
   return counts;
 }
 

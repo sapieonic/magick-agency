@@ -17,6 +17,7 @@ vi.mock('../../../src/telephony/carrier-catalog.js', async (importOriginal) =>
 import type { PhoneNumberInboundLinkRecord } from '@magick-agency/db/models/phone-number.model';
 import type { TelephonyCredentialInboundRecord } from '@magick-agency/db/models/telephony-credential.model';
 import {
+  INBOUND_HEALTH_NUMBERS_MAX,
   TelephonyInboundService,
   inboundApplicationName,
   inboundLinkBlocker,
@@ -261,10 +262,12 @@ describe('TelephonyInboundService', () => {
       expect(repointInbound).not.toHaveBeenCalled();
     });
 
-    it('off the trunk, every linked number is moved onto the new App', async () => {
+    it('off the trunk, every linked number is moved onto the new App (the answer names them)', async () => {
       carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
-      expect((await svc.repoint(CRED, ACTOR)).ok).toBe(true);
+      const r = await svc.repoint(CRED, ACTOR);
+      if (!r.ok) throw new Error(r.code);
       expect(carrier.setNumberApp.mock.calls).toEqual([['+14155550101', 'app-new'], ['+14155550102', 'app-new']]);
+      expect(r.value.repoint).toEqual({ recreated: true, numbers_restored: ['+14155550101', '+14155550102'], numbers_on_trunk: [], numbers_not_checked: [] });
     });
   });
 
@@ -284,28 +287,110 @@ describe('TelephonyInboundService', () => {
     ]);
   });
 
-  it('health lists the linked, active numbers the carrier says are on a SIP trunk; none on a carrier that cannot say', async () => {
-    stored = inboundRecord({ app_id: 'app-1', answer_url: 'a', hangup_url: 'h', fallback_answer_url: 'f', enabled_at: new Date() });
-    carrier.getInboundApplication.mockResolvedValue(null);
-    numbers = [
-      numberRecord({ phone_number_id: 'pn-1', phone_number: '+14155550101', inbound_linked_at: new Date() }),
-      numberRecord({ phone_number_id: 'pn-2', phone_number: '+14155550102', inbound_linked_at: new Date() }),
-      numberRecord({ phone_number_id: 'pn-3', phone_number: '+14155550103' }), // not linked
-      numberRecord({ phone_number_id: 'pn-4', phone_number: '+14155550104', inbound_linked_at: new Date(), status: 'retired' }),
-    ];
+  describe('linked numbers whose calls do not reach us: on a SIP trunk, or off the Application', () => {
     const check = async () => { const r = await svc.health(CRED); if (!r.ok) throw new Error(r.code); return r.value.health; };
-    expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: [] }); // no findNumbersOnTrunk
-    carrier.findNumbersOnTrunk = vi.fn(async (e164s: string[]) => e164s.filter((e) => e.endsWith('2')));
-    expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: ['+14155550102'] });
-    expect(carrier.findNumbersOnTrunk).toHaveBeenCalledWith(['+14155550101', '+14155550102']);
-    // The carrier could not be asked: the Application's verdict stands, no trunk is claimed.
-    carrier.findNumbersOnTrunk.mockRejectedValueOnce(new PlivoApiError('unreachable', 'op', null, 'down'));
-    expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: [] });
-    // Nothing linked: nothing asked.
-    numbers = [];
-    carrier.findNumbersOnTrunk.mockClear();
-    expect(await check()).toMatchObject({ numbers_on_trunk: [] });
-    expect(carrier.findNumbersOnTrunk).not.toHaveBeenCalled();
+    beforeEach(() => {
+      stored = inboundRecord({ provider: 'twilio', app_id: 'app-1', answer_url: 'a', hangup_url: 'h', fallback_answer_url: 'f', enabled_at: new Date() });
+      carrier.getInboundApplication.mockResolvedValue(null);
+      numbers = [
+        numberRecord({ phone_number_id: 'pn-1', phone_number: '+14155550101', inbound_linked_at: new Date() }),
+        numberRecord({ phone_number_id: 'pn-2', phone_number: '+14155550102', inbound_linked_at: new Date() }),
+        numberRecord({ phone_number_id: 'pn-3', phone_number: '+14155550103', inbound_linked_at: new Date() }),
+        numberRecord({ phone_number_id: 'pn-4', phone_number: '+14155550104', inbound_linked_at: new Date() }),
+        numberRecord({ phone_number_id: 'pn-5', phone_number: '+14155550105', inbound_linked_at: new Date() }),
+        numberRecord({ phone_number_id: 'pn-6', phone_number: '+14155550106' }), // not linked
+        numberRecord({ phone_number_id: 'pn-7', phone_number: '+14155550107', inbound_linked_at: new Date(), status: 'retired' }),
+      ];
+      // 101 on ours; 102 on a trunk; 103 on another app; 104 on none (taken off a trunk); 105 gone from the account.
+      carrier.getNumberApp.mockImplementation(async (e164: string) => ({
+        '+14155550101': { appId: 'app-1', onTrunk: false },
+        '+14155550102': { appId: null, onTrunk: true },
+        '+14155550103': { appId: 'their-app', onTrunk: false },
+        '+14155550104': { appId: null, onTrunk: false },
+      } as Record<string, unknown>)[e164] ?? null);
+    });
+
+    it('health names each linked, active number on a trunk and each on no app or another one, one read each', async () => {
+      expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: ['+14155550102'], numbers_off_app: ['+14155550103', '+14155550104'] });
+      expect(carrier.getNumberApp.mock.calls.map(([e]) => e)).toEqual(['+14155550101', '+14155550102', '+14155550103', '+14155550104', '+14155550105']);
+      expect(carrier.setNumberApp).not.toHaveBeenCalled(); // a check writes nothing
+    });
+
+    it('on Plivo, whose numbers have no trunk, a number on another Application is off it all the same', async () => {
+      stored = { ...stored, provider: 'plivo' };
+      carrier.getNumberApp.mockImplementation(async (e164: string) => ({ appId: e164 === '+14155550103' ? 'their-app' : 'app-1' }));
+      expect(await check()).toMatchObject({ numbers_on_trunk: [], numbers_off_app: ['+14155550103'] });
+    });
+
+    it('the carrier failing on the numbers claims none (the Application`s verdict stands); unreachable on the Application asks no number', async () => {
+      carrier.getNumberApp.mockRejectedValueOnce(new PlivoApiError('unreachable', 'op', null, 'down'));
+      expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: [], numbers_off_app: [] });
+      carrier.getNumberApp.mockClear();
+      carrier.getInboundApplication.mockRejectedValue(new PlivoApiError('unreachable', 'op', null, 'down'));
+      expect(await check()).toMatchObject({ health: 'unreachable', numbers_on_trunk: [], numbers_off_app: [] });
+      expect(carrier.getNumberApp).not.toHaveBeenCalled();
+    });
+
+    it('nothing linked: nothing asked; past the bound, only the first numbers are read', async () => {
+      numbers = [];
+      expect(await check()).toMatchObject({ numbers_on_trunk: [], numbers_off_app: [] });
+      expect(carrier.getNumberApp).not.toHaveBeenCalled();
+      numbers = Array.from({ length: INBOUND_HEALTH_NUMBERS_MAX + 3 }, (_, i) =>
+        numberRecord({ phone_number_id: `pn-${i}`, phone_number: `+1415555${String(1000 + i)}`, inbound_linked_at: new Date() }));
+      carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
+      expect((await check()).numbers_off_app).toHaveLength(INBOUND_HEALTH_NUMBERS_MAX);
+      expect(carrier.getNumberApp).toHaveBeenCalledTimes(INBOUND_HEALTH_NUMBERS_MAX);
+    });
+
+    describe('Re-point with its Application still there', () => {
+      let repointInbound: ReturnType<typeof vi.fn>;
+      beforeEach(() => {
+        const deps = (svc as unknown as { deps: ConstructorParameters<typeof TelephonyInboundService>[0] }).deps;
+        repointInbound = deps.repo.repointInbound as ReturnType<typeof vi.fn>;
+        repointInbound.mockResolvedValue(stored);
+      });
+
+      it('puts each linked number off it back on it, leaves one on a trunk alone and skips one gone; the answer and the audit name them', async () => {
+        const r = await svc.repoint(CRED, ACTOR);
+        if (!r.ok) throw new Error(r.code);
+        expect(carrier.setNumberApp.mock.calls).toEqual([['+14155550103', 'app-1'], ['+14155550104', 'app-1']]);
+        expect(r.value.repoint).toEqual({
+          recreated: false, numbers_restored: ['+14155550103', '+14155550104'], numbers_on_trunk: ['+14155550102'], numbers_not_checked: [],
+        });
+        expect(repointInbound).toHaveBeenCalledTimes(1);
+        const row = audit.mock.calls.map(([e]) => e).find((e) => e.action === 'telephony_credential.inbound_repointed')!;
+        expect(row.details).toMatchObject({
+          app_id: 'app-1', restored_numbers: ['+14155550103', '+14155550104'], numbers_left_on_trunk: ['+14155550102'], numbers_not_checked: [],
+        });
+        expect(row.details).not.toHaveProperty('replaced_app_id');
+      });
+
+      it('one put on a trunk between the read and the write is left there (the carrier wrote nothing)', async () => {
+        carrier.setNumberApp.mockImplementation(async (e164: string) => (e164 === '+14155550104' ? 'on_trunk' : 'updated'));
+        const r = await svc.repoint(CRED, ACTOR);
+        if (!r.ok) throw new Error(r.code);
+        expect(r.value.repoint).toMatchObject({ numbers_restored: ['+14155550103'], numbers_on_trunk: ['+14155550102', '+14155550104'] });
+      });
+
+      it('the carrier failing on a number does not fail the Re-point: that number and the rest are named not checked, nothing more asked', async () => {
+        carrier.setNumberApp.mockRejectedValueOnce(new PlivoApiError('unreachable', 'op', null, 'down'));
+        const r = await svc.repoint(CRED, ACTOR);
+        if (!r.ok) throw new Error(r.code);
+        expect(r.value.repoint).toEqual({
+          recreated: false, numbers_restored: [], numbers_on_trunk: ['+14155550102'], numbers_not_checked: ['+14155550103', '+14155550104', '+14155550105'],
+        });
+        expect(carrier.getNumberApp).toHaveBeenCalledTimes(3);
+        expect(repointInbound).toHaveBeenCalledTimes(1);
+      });
+
+      it('every number already on it: nothing written', async () => {
+        carrier.getNumberApp.mockResolvedValue({ appId: 'app-1', onTrunk: false });
+        const r = await svc.repoint(CRED, ACTOR);
+        if (!r.ok) throw new Error(r.code);
+        expect(carrier.setNumberApp).not.toHaveBeenCalled();
+        expect(r.value.repoint.numbers_restored).toEqual([]);
+      });
+    });
   });
 
   it('a number already on the Application is linked with no previous app (it cannot be known)', async () => {

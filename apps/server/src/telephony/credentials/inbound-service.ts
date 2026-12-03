@@ -9,9 +9,11 @@
 //  - Enable: one Application on the tenant's account (answer, hangup and fallback answer
 //    URLs, `../inbound/inbound-urls.ts`), its id, URLs and the purpose token's hash stored on the credential.
 //  - Disable: the Application deleted and forgotten; refused while a number is linked.
-//  - Health: the Application's live URLs compared with the stored ones.
+//  - Health: the Application's live URLs compared with the stored ones, and the linked numbers
+//    read (the first `INBOUND_HEALTH_NUMBERS_MAX`) for any on a SIP trunk or off the Application.
 //  - Re-point: the Application given this server's URLs now and a new token (the old one still
-//    accepted for `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`); an Application gone from the account
+//    accepted for `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`), and each linked number found off it (on
+//    no app or another one, not on a trunk) put back on it; an Application gone from the account
 //    is made again and every linked number moved onto it.
 //  - Link / Unlink a number: its app at the carrier set to the Application (the app it was on kept,
 //    and restored by Unlink). Never on sync.
@@ -41,7 +43,11 @@
 //    and token) instead of making another. An Application made inside a transaction that then
 //    fails before the commit is deleted on the spot (best effort; the name finds it otherwise).
 //  - Re-point: the Application carries a token the database does not know, so inbound calls
-//    are refused until the next Re-point; the health check says `url_mismatch` meanwhile.
+//    are refused until the next Re-point; the health check says `url_mismatch` meanwhile. A
+//    linked number it put back on the Application stays there: that is where a linked number
+//    belongs, whatever the commit does. A number the carrier failed on while being put back
+//    does not fail the Re-point (it is named as not checked), so the new token is never lost
+//    to one number.
 //  - Disable: the Application is gone but still stored: the health check says `app_missing`,
 //    and the next Disable reads the carrier's "not found" as done.
 //  - Link: the number is on the Application but not linked: the next Link finds it already
@@ -69,6 +75,7 @@ import type {
   TelephonyCredentialInbound,
   TelephonyCredentialInboundHealthCheck,
   TelephonyCredentialInboundHealthResponse,
+  TelephonyCredentialInboundRepointResponse,
   TelephonyCredentialInboundResponse,
   TelephonyCredentialInboundUrl,
 } from '@magick-agency/contracts/api/platform/super-admin-inbound';
@@ -140,6 +147,28 @@ async function restorePreviousApp(
     return 'skipped_on_trunk';
   }
   return 'restored';
+}
+
+/**
+ * The most linked numbers one health check reads (one carrier request each, TW33): enough for a
+ * tenant's inbound lines, bounded so a check on the 15-minute timer stays a few requests. The rest
+ * are not checked (logged).
+ */
+export const INBOUND_HEALTH_NUMBERS_MAX = 25;
+
+/** What Re-point did to the linked numbers of an Application still there (`restoreLinkedNumbers`). */
+interface LinkedNumbersRestore {
+  restored: string[];
+  onTrunk: string[];
+  notChecked: string[];
+}
+
+/** A credential's linked numbers the carrier routes so that their calls do not reach us. */
+interface NumbersAdrift {
+  /** On a SIP trunk (TW33). */
+  onTrunk: string[];
+  /** On no app or another one, and not on a trunk. */
+  offApp: string[];
 }
 
 /** The Application's fixed name on the tenant's account: how an Application we lost track of is found again. */
@@ -283,7 +312,9 @@ export class TelephonyInboundService {
   /**
    * The Application compared with what is stored: `app_missing` when the carrier has no such
    * Application, `unreachable` when the carrier could not be asked, `url_mismatch` naming each URL
-   * whose address, method or (for the answer and hangup URLs) token is not the stored one.
+   * whose address, method or (for the answer and hangup URLs) token is not the stored one. And
+   * the linked numbers whose calls do not reach us ({@link linkedNumbersAdrift}): on a SIP trunk
+   * (`numbers_on_trunk`), or on no app or another one (`numbers_off_app`).
    */
   async health(credentialId: string): Promise<ServiceResult<TelephonyCredentialInboundHealthResponse>> {
     const inbound = await this.deps.repo.findInbound(credentialId);
@@ -307,9 +338,9 @@ export class TelephonyInboundService {
         if (inboundCarrierFailure(err)?.kind !== 'unreachable') throw err;
         found = { health: 'unreachable', mismatched: [] };
       }
-      const numbersOnTrunk = found.health === 'unreachable' ? [] : await this.linkedNumbersOnTrunk(carrier, credentialId);
+      const adrift = found.health === 'unreachable' ? { onTrunk: [], offApp: [] } : await this.linkedNumbersAdrift(carrier, inbound);
       const health: TelephonyCredentialInboundHealthCheck = {
-        ...found, stored_urls_current: current, numbers_on_trunk: numbersOnTrunk, checked_at: checkedAt,
+        ...found, stored_urls_current: current, numbers_on_trunk: adrift.onTrunk, numbers_off_app: adrift.offApp, checked_at: checkedAt,
       };
       return { inbound: inboundOf(inbound), health };
     });
@@ -406,7 +437,10 @@ export class TelephonyInboundService {
    * Re-point: the Application gets this server's URLs now and a new token; the replaced token
    * stays accepted for `INBOUND_TOKEN_REPOINT_GRACE_SECONDS` (calls answered before it post
    * their hangup with it). An Application gone from the account is made again (or adopted by
-   * name) and every linked number still on the account moved onto it.
+   * name) and every linked number still on the account moved onto it. One still there: each
+   * linked number found off it (on no app or another one: moved in the carrier's console, or
+   * taken off a SIP trunk) is put back on it ({@link restoreLinkedNumbers}); one on a trunk is
+   * left there (TW33). The answer (`repoint`) and the audit row name them.
    *
    * **Two Re-points inside one call's life.** The credential keeps one previous token, so a
    * second Re-point drops the first one's. That is refused (`inbound_previous_token_in_use`)
@@ -416,7 +450,7 @@ export class TelephonyInboundService {
    * call lasts at most `WEBRTC_MAX_DURATION_SECONDS` and the sweep ends any older, so the refusal
    * lasts at most about four hours after a Re-point, and only while such a call is live.
    */
-  async repoint(credentialId: string, actor: InboundActor): Promise<ServiceResult<TelephonyCredentialInboundResponse>> {
+  async repoint(credentialId: string, actor: InboundActor): Promise<ServiceResult<TelephonyCredentialInboundRepointResponse>> {
     const pre = await this.precheck(credentialId);
     if (!pre.ok) return pre;
     if (!pre.value.app_id) return fail('inbound_not_enabled', 'Inbound is not enabled on this credential');
@@ -434,7 +468,12 @@ export class TelephonyInboundService {
         let moved: string[] = [];
         let missing: string[] = [];
         let created = false;
-        if (updated === 'not_found') {
+        let restored: LinkedNumbersRestore = { restored: [], onTrunk: [], notChecked: [] };
+        if (updated === 'updated') {
+          // After the Application's write, so a number is put back only on an Application that is
+          // there; a carrier failure here never undoes that write (see the header).
+          restored = await this.restoreLinkedNumbers(carrier, credentialId, appId);
+        } else {
           // The rare path (the Application was deleted at the carrier): its find-by-name runs under
           // the lock, bounded by the carrier client's page limit.
           // Before anything is written: a linked number on a SIP trunk now cannot be moved (TW33).
@@ -455,19 +494,32 @@ export class TelephonyInboundService {
           ...(appId !== locked.app_id ? { appId } : {}),
         }, actor.adminId, { client });
         if (!stored) throw new Error('repointInbound wrote nothing on a locked, enabled credential');
-        return { stored, previousAppId: locked.app_id, appId, moved, missing };
+        return { stored, previousAppId: locked.app_id, appId, moved, missing, restored };
       }, { pool: this.deps.pool });
     });
     if (!result.ok) return result;
     const r = result.value;
     const recreated = r.appId !== r.previousAppId;
-    log.info({ credentialId, appId: r.appId, recreated, movedNumbers: r.moved.length, missingNumbers: r.missing.length }, 'Inbound Application re-pointed');
+    log.info({
+      credentialId, appId: r.appId, recreated, movedNumbers: r.moved.length, missingNumbers: r.missing.length,
+      restoredNumbers: r.restored.restored.length, numbersOnTrunk: r.restored.onTrunk.length, numbersNotChecked: r.restored.notChecked.length,
+    }, 'Inbound Application re-pointed');
     this.audit(actor, 'telephony_credential.inbound_repointed', 'telephony_credential', credentialId, {
       tenant_id: r.stored.tenant_id, provider: r.stored.provider, app_id: r.appId,
-      ...(recreated ? { replaced_app_id: r.previousAppId, moved_numbers: r.moved, numbers_not_on_account: r.missing } : {}),
+      ...(recreated
+        ? { replaced_app_id: r.previousAppId, moved_numbers: r.moved, numbers_not_on_account: r.missing }
+        : { restored_numbers: r.restored.restored, numbers_left_on_trunk: r.restored.onTrunk, numbers_not_checked: r.restored.notChecked }),
       previous_token_grace_seconds: INBOUND_TOKEN_REPOINT_GRACE_SECONDS,
     });
-    return { ok: true, value: await this.stateOf(r.stored) };
+    return {
+      ok: true,
+      value: {
+        ...(await this.stateOf(r.stored)),
+        repoint: recreated
+          ? { recreated: true, numbers_restored: r.moved, numbers_on_trunk: [], numbers_not_checked: [] }
+          : { recreated: false, numbers_restored: r.restored.restored, numbers_on_trunk: r.restored.onTrunk, numbers_not_checked: r.restored.notChecked },
+      },
+    };
   }
 
   // ── Numbers ───────────────────────────────────────────────────────────────
@@ -751,22 +803,65 @@ export class TelephonyInboundService {
   }
 
   /**
-   * The credential's linked numbers the carrier now routes some other way that ignores the app
-   * (`InboundCarrierApi.findNumbersOnTrunk`, TW33: attached to a SIP trunk after the link), so
-   * none of their calls reach us. Empty on a carrier without such numbers, and when the carrier
-   * could not be asked (logged; the Application's own check is what the health says).
+   * The credential's linked numbers whose calls do not reach us, read from the carrier one by one
+   * (`getNumberApp`; the first {@link INBOUND_HEALTH_NUMBERS_MAX}, logged past it): on a SIP trunk
+   * (TW33: attached after the link; the carrier ignores its app), or on no app or another one than
+   * the stored Application (moved in the carrier's console; on Twilio, also a number taken off a
+   * trunk, which leaves it on no App). A number the account no longer has is in neither (the next
+   * sync retires it). Both empty when the carrier could not be asked (logged; the Application's
+   * own check is what the health says).
    */
-  private async linkedNumbersOnTrunk(carrier: InboundCarrierApi, credentialId: string): Promise<string[]> {
-    if (!carrier.findNumbersOnTrunk) return [];
-    const linked = await this.linkedActiveNumbers(credentialId);
-    if (linked.length === 0) return [];
+  private async linkedNumbersAdrift(carrier: InboundCarrierApi, inbound: TelephonyCredentialInboundRecord): Promise<NumbersAdrift> {
+    const out: NumbersAdrift = { onTrunk: [], offApp: [] };
+    const linked = await this.linkedActiveNumbers(inbound.credential_id);
+    if (linked.length > INBOUND_HEALTH_NUMBERS_MAX) {
+      log.warn({ credentialId: inbound.credential_id, numbers: linked.length, checked: INBOUND_HEALTH_NUMBERS_MAX }, 'Inbound health: more linked numbers than one check reads; the rest are not checked');
+    }
     try {
-      return await carrier.findNumbersOnTrunk(linked);
+      for (const e164 of linked.slice(0, INBOUND_HEALTH_NUMBERS_MAX)) {
+        const now = await carrier.getNumberApp(e164);
+        if (!now) continue;
+        if (now.onTrunk) out.onTrunk.push(e164);
+        else if (now.appId !== inbound.app_id) out.offApp.push(e164);
+      }
     } catch (err) {
       if (!inboundCarrierFailure(err)) throw err;
-      log.warn({ err, credentialId }, 'Inbound health: the linked numbers could not be checked for a SIP trunk');
-      return [];
+      log.warn({ err, credentialId: inbound.credential_id }, 'Inbound health: the linked numbers could not be checked at the carrier');
+      return { onTrunk: [], offApp: [] };
     }
+    return out;
+  }
+
+  /**
+   * Re-point with its Application still there: each linked number still on the account read, and
+   * one found off the Application (on no app or another one) put back on it. One on a SIP trunk is
+   * never written (TW33), and is named; one the account no longer has is skipped (the next sync
+   * retires it). The carrier's first failure stops the walk: that number and the rest are named
+   * as not checked, and nothing more is asked, so the Re-point itself still commits.
+   */
+  private async restoreLinkedNumbers(carrier: InboundCarrierApi, credentialId: string, appId: string): Promise<LinkedNumbersRestore> {
+    const out: LinkedNumbersRestore = { restored: [], onTrunk: [], notChecked: [] };
+    const linked = await this.linkedActiveNumbers(credentialId);
+    for (const [i, e164] of linked.entries()) {
+      try {
+        const now = await carrier.getNumberApp(e164);
+        if (!now || now.appId === appId) continue;
+        if (now.onTrunk) {
+          out.onTrunk.push(e164);
+          continue;
+        }
+        const set = await carrier.setNumberApp(e164, appId);
+        if (set === 'updated') out.restored.push(e164);
+        else if (set === 'on_trunk') out.onTrunk.push(e164); // put on a trunk since the read: nothing written
+      } catch (err) {
+        if (!inboundCarrierFailure(err)) throw err;
+        out.notChecked = linked.slice(i);
+        log.warn({ err, credentialId, notChecked: out.notChecked.length }, 'Re-point: the carrier failed while checking the linked numbers; the rest were not checked');
+        break;
+      }
+    }
+    if (out.restored.length > 0) log.info({ credentialId, appId, restored: out.restored.length }, 'Re-point put linked numbers back on the inbound Application');
+    return out;
   }
 
   /** The URLs whose address, method or token differ from the stored ones. */
