@@ -17,6 +17,7 @@ import { DEFAULT_TWILIO_SETTINGS, TwilioAdapter, type TwilioFetch } from '../../
 import { twilioSpec } from '../../../../src/telephony/twilio/twilio.credential-spec.js';
 import { Secret } from '../../../../src/telephony/credentials/secret.js';
 import { InMemoryDialRateLimiter } from '../../../../src/telephony/dial-rate.js';
+import { CarrierAuthRejectedError } from '../../../../src/telephony/carrier-errors.js';
 import type { FetchLike } from '../../../../src/telephony/credentials/credential-specs.js';
 import { MockTwilioCarrier } from '../../../mocks/twilio/index.js';
 
@@ -25,6 +26,8 @@ const CALL_ID = 'c0ffee00-0000-4000-8000-000000000001';
 const carrier = new MockTwilioCarrier();
 let SID = '';
 let TOKEN = '';
+/** A token that is not the account's: Twilio answers it 401. */
+const WRONG_TOKEN = '0a'.repeat(16);
 
 /** Everything reachable from a value, errors' message, stack and cause included, as text. */
 function dump(v: unknown, seen = new Set<unknown>()): string {
@@ -56,16 +59,16 @@ const keep = async <T>(p: Promise<T>): Promise<void> => {
 };
 
 function forbidden(): string[] {
-  return [TOKEN, Buffer.from(`${SID}:${TOKEN}`).toString('base64')];
+  return [TOKEN, Buffer.from(`${SID}:${TOKEN}`).toString('base64'), WRONG_TOKEN, Buffer.from(`${SID}:${WRONG_TOKEN}`).toString('base64')];
 }
 
-function adapter(fetchImpl: TwilioFetch): TwilioAdapter {
+function adapter(fetchImpl: TwilioFetch, token: string = TOKEN): TwilioAdapter {
   return new TwilioAdapter({
     ...DEFAULT_TWILIO_SETTINGS,
     webhookBaseUrl: BASE,
     accountMode: 'tenant',
     accountSid: SID,
-    authToken: new Secret(TOKEN),
+    authToken: new Secret(token),
     fetchImpl,
     rateLimiter: new InMemoryDialRateLimiter(),
     callsPerSecond: 100,
@@ -125,8 +128,18 @@ describe('the Auth Token is in no log line, error or verdict', () => {
     carrier.injectFault('update_call', { kind: 'status', status: 500 });
     await keep(a.endCall(placed.providerCallId));
     await keep(a.endCall('not-a-sid'));
-    // A wrong token: Twilio refuses it; the right one is still never written.
-    await keep(adapter(carrier.fetch).request('GET', 'Calls.json', 'probe'));
+    // A wrong token: Twilio itself refuses it (a real 401, no injected fault), on a dial, a status
+    // read and a recording; neither token is ever written.
+    const wrong = adapter(carrier.fetch, WRONG_TOKEN);
+    const probe = await wrong.request('GET', `Calls/${placed.providerCallId}.json`, 'probe');
+    expect(probe.status).toBe(401);
+    captured.push(probe);
+    const refusedDial = await wrong.initiateCall(dial()).catch((e: unknown) => e);
+    expect(refusedDial).toBeInstanceOf(CarrierAuthRejectedError);
+    captured.push(refusedDial);
+    await keep(wrong.getCallStatus(placed.providerCallId));
+    await keep(wrong.startRecording(placed.providerCallId, { callbackUrl: `${BASE}/r` } as never));
+    expect(captured.at(-1)).toMatchObject({ kind: 'auth_rejected', httpStatus: 401 });
 
     expect(logs.lines.length).toBeGreaterThan(5);
     expect(captured.length).toBeGreaterThan(15);

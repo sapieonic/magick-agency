@@ -16,7 +16,10 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
  * A refusal is the host refusal's (`host_not_allowed`, permanent), with no request made. Redirect
  * hops are not asked: they never carry the credential and are held to the host lists.
  *
- * No carrier sets `urlAllowed` yet (TW-A registers no Twilio); these run on a resolver double.
+ * Twilio sets `urlAllowed` (`telephony/recording-access.ts`: only a recording of the call's own
+ * account; bound by `test/unit/telephony/twilio/twilio-recording-access.test.ts`, end to end by
+ * `twilio-call-e2e.test.ts` (l)). These run the guard itself on a resolver double, so each path
+ * that sends a first request is held to it whatever carrier sets it.
  */
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

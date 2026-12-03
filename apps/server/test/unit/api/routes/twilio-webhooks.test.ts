@@ -120,6 +120,10 @@ const statusPath = `/webrtc-status/${CALL_ID}?token=wh&w=3`;
 const recPath = `/webrtc-recording/${CALL_ID}?token=wh&w=3`;
 const ringing = (seq = '0') => ({ AccountSid: ACCOUNT_SID, CallSid: CALL_SID, CallStatus: 'ringing', SequenceNumber: seq });
 
+/** The answer's true signature with its first character changed: the right length, one character off. */
+const ANSWER_SIGNATURE = signTwilioRequest(TOKEN, `${TWILIO_BASE}${answerPath}`, ANSWER);
+const ONE_CHARACTER_OFF = `${ANSWER_SIGNATURE[0] === 'A' ? 'B' : 'A'}${ANSWER_SIGNATURE.slice(1)}`;
+
 let bridge: ReturnType<typeof makeBridge>;
 beforeEach(() => {
   setVoicelinkWebhookForwarder(null);
@@ -205,18 +209,32 @@ describe('POST /twilio/webrtc-answer/:callId', () => {
     ['unsigned', { unsigned: true }],
     ['signed for another URL (the token swapped)', { signUrl: `${TWILIO_BASE}/webrtc-answer/${CALL_ID}?token=other&w=3` }],
     ['signed for the Host header`s origin', { signUrl: `http://internal-host:3021/api/v1/webhooks/twilio${answerPath}` }],
-    ['a signature of the right length that is one character off', { signature: 'A'.repeat(27) + '=' }],
+    ['a signature of the right length that is one character off', { signature: ONE_CHARACTER_OFF }],
   ])('a bad signature (%s): the hangup TwiML, the call untouched', async (_n, opts) => {
     const app = await buildApp(bridge);
     expect((await post(app, answerPath, ANSWER, opts)).body).toBe(TWILIO_HANGUP_TWIML);
     expect(bridge.answerCarrierCall).not.toHaveBeenCalled();
   });
 
-  it('a param added after signing (a forged CallStatus) fails the signature', async () => {
+  it('the true signature verifies (so the cases above fail on what they change, and only that)', async () => {
     const app = await buildApp(bridge);
-    const signature = signTwilioRequest(TOKEN, `${TWILIO_BASE}${answerPath}`, ANSWER);
-    const res = await post(app, answerPath, { ...ANSWER, CallStatus: 'completed' }, { signature });
+    expect(ONE_CHARACTER_OFF).toHaveLength(ANSWER_SIGNATURE.length);
+    expect(ONE_CHARACTER_OFF).not.toBe(ANSWER_SIGNATURE);
+    expect((await post(app, answerPath, ANSWER, { signature: ANSWER_SIGNATURE })).body).toContain('<Stream');
+  });
+
+  it('a param added after signing (a forged Digits) fails the signature', async () => {
+    const app = await buildApp(bridge);
+    const res = await post(app, answerPath, { ...ANSWER, Digits: '1' }, { signature: ANSWER_SIGNATURE });
     expect(res.body).toBe(TWILIO_HANGUP_TWIML);
+    expect(bridge.answerCarrierCall).not.toHaveBeenCalled();
+  });
+
+  it('a param changed after signing (a forged CallStatus) fails the signature', async () => {
+    const app = await buildApp(bridge);
+    const res = await post(app, answerPath, { ...ANSWER, CallStatus: 'completed' }, { signature: ANSWER_SIGNATURE });
+    expect(res.body).toBe(TWILIO_HANGUP_TWIML);
+    expect(bridge.answerCarrierCall).not.toHaveBeenCalled();
   });
 
   it('a token still inside the rotation grace verifies', async () => {
