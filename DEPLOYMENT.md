@@ -699,7 +699,8 @@ PLIVO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/plivo
   offered for campaigns, a campaign pinned to one cannot start or resume (409 `carrier_not_ready`),
   and any Plivo dial is refused before anything is sent (`CARRIER_DIAL_NOT_SENT`).
 - `PLIVO_CALLS_PER_SECOND` (default 2, Plivo's account default) and the other `PLIVO_*` timings:
-  `docs/operations.md`, "Key settings and defaults".
+  `docs/operations.md`, "Key settings and defaults". A number setting left blank
+  (`PLIVO_CALLS_PER_SECOND=`) takes its default.
 
 Recreate the server, then follow `docs/operations.md`, "Enabling Plivo for a tenant" (add the
 credential, sync its numbers, the concurrency allocation, the campaign's carrier).
@@ -803,9 +804,12 @@ while it is set).
 ### 8.9 Twilio (optional)
 
 Skip this unless calls will go on Twilio ([`docs/twilio.md`](docs/twilio.md)): on the service's own
-Twilio account, on tenants' own Twilio accounts, or both. **A release carrying migration
-`0095_twilio_active.sql` goes to production only after the staging check has passed**
-(`docs/operations.md`, "Twilio: the staging check", TW30). In `docker/.env`:
+Twilio account, on tenants' own Twilio accounts, or both. **Set `TWILIO_WEBHOOK_BASE_URL` in
+production only after the staging check has passed** (`docs/operations.md`, "Twilio: the staging
+check", TW30). A release carrying migration `0095_twilio_active.sql` may go to production before
+that: while the base is unset, every Twilio dial is refused before anything is sent, no Twilio
+account (the service's or a tenant's) is offered for campaigns or started, and enabling inbound on a
+Twilio credential is refused. In `docker/.env`:
 
 ```ini
 TWILIO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/twilio
@@ -829,7 +833,8 @@ TWILIO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/twilio
   service's Twilio account is not offered on campaigns. With `TELEPHONY_ENABLED_PROVIDERS` naming
   `twilio`, the pair and the base are required.
 - `TWILIO_CALLS_PER_SECOND` (default 1, Twilio's account default) and the other `TWILIO_*`
-  settings: `docs/operations.md`, "Key settings and defaults".
+  settings: `docs/operations.md`, "Key settings and defaults". A number setting left blank
+  (`TWILIO_CALLS_PER_SECOND=`) takes its default.
 - Egress to `api.twilio.com` on 443 (3.1).
 
 Recreate the server, then follow `docs/operations.md`, "Enabling Twilio".
@@ -882,8 +887,8 @@ which name each check uses.
 - [ ] Twilio (only with step 8.9): the boot log is clean of Twilio settings errors; a test call on
       the Twilio account rings, connects and its recording plays; with Twilio inbound,
       `TWILIO_INBOUND_FALLBACK_URL` answers 200 with the TwiML and the boot log has no "no
-      TWILIO_INBOUND_FALLBACK_URL" warning. Before `0095` reaches production: the staging check
-      (`docs/operations.md`, "Twilio: the staging check").
+      TWILIO_INBOUND_FALLBACK_URL" warning. Before `TWILIO_WEBHOOK_BASE_URL` is set in production:
+      the staging check (`docs/operations.md`, "Twilio: the staging check").
 - [ ] The full pre-deploy checklist in [`docs/status.md`](docs/status.md) ("Pre-deploy checklist").
 
 ## 10. Variant: AWS load balancer and ACM instead of Caddy
