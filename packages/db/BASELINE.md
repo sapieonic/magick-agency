@@ -2303,6 +2303,14 @@ retried rather than stall call writes; `db-hygiene.md`). **Down** drops the trig
 function. **Tests**: `test/integration/db/call-style-erasure-migration.test.ts`, the trigger inventory
 in `baseline.test.ts` and the down → up suite.
 
+### 0095 — `migrations/0095_twilio_active.sql`
+
+Twilio's dial path ships (docs/twilio.md TW2, §4 TW-D): the `twilio` provider row 0094 seeded inactive
+becomes `active`, as 0019 activated Plivo's, so numbers, concurrency allocations and campaigns may name
+it. One row updated in the small provider table; no lock timeout. **Down** sets it back to `inactive`.
+**Tests**: `test/integration/db/twilio-active-migration.test.ts`, the seed rows and the down → up suite
+in `baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

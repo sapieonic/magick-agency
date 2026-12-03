@@ -52,11 +52,13 @@ describe('0094 — Twilio`s provider row, seeded inactive (TW2)', () => {
   });
 
   it('Up seeds twilio inactive, named Twilio', async () => {
-    // truncateAll emptied the seed: take 0094 down (nothing references the row) and up again.
-    await migrate('down', downCount());
-    expect(await twilioRow()).toBeUndefined();
-    await migrate('up');
-    expect(await twilioRow()).toMatchObject({ display_name: 'Twilio', status: 'inactive' });
+    // truncateAll emptied the seed: take 0094 down (nothing references the row) and 0094 alone up
+    // again; 0095 (applied after the check) activates it.
+    await whileDown(async () => {
+      expect(await twilioRow()).toBeUndefined();
+      await migrate('up', 1);
+      expect(await twilioRow()).toMatchObject({ display_name: 'Twilio', status: 'inactive' });
+    });
   });
 
   it('Up never changes a row already there (ON CONFLICT DO NOTHING)', async () => {
@@ -93,7 +95,7 @@ describe('0094 — Twilio`s provider row, seeded inactive (TW2)', () => {
     await whileDown(async () => {
       expect(await twilioRow()).toBeUndefined();
     });
-    // Up again (whileDown's finally) seeds it afresh.
-    expect(await twilioRow()).toMatchObject({ status: 'inactive' });
+    // Up again (whileDown's finally) seeds it afresh, and 0095 activates it.
+    expect(await twilioRow()).toMatchObject({ display_name: 'Twilio', status: 'active' });
   });
 });
