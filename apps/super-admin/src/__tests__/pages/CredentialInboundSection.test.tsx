@@ -103,7 +103,7 @@ describe('CredentialInboundSection', () => {
   it.each([
     ['ok', [], true, /Healthy/],
     ['url_mismatch', ['answer_url', 'hangup_url'], true, /answer URL, hangup URL were changed in Pravah \(Plivo\)\. Re-point/],
-    ['app_missing', [], true, /no longer has this Application/],
+    ['app_missing', [], true, /no longer has this inbound app \(deleted in its console\?\)/],
     ['unreachable', [], true, /could not be reached/],
     ['ok', [], false, /callback URLs have changed since.*Re-point/],
   ])('Check health %s (%j, stored URLs current: %s) says what to do', async (health, mismatched, current, text) => {
@@ -154,6 +154,23 @@ describe('CredentialInboundSection', () => {
     render(<CredentialInboundSection credential={CRED} />);
     expect(await screen.findByText('Not enabled')).toBeTruthy();
     expect(screen.queryByTestId('inbound-no-connect')).toBeNull();
+  });
+
+  it('speaks of any carrier’s inbound app, never one carrier’s word for it (TW19: Twilio, a TwiML App)', async () => {
+    const twilio: TelephonyCredential = { ...CRED, provider: 'twilio', account_ref: `AC${'0'.repeat(32)}` };
+    mocks.getCredentialInbound.mockResolvedValue(ON(0));
+    mocks.checkCredentialInboundHealth.mockResolvedValue({
+      inbound: ON(0).inbound, health: { health: 'app_missing', mismatched: [], stored_urls_current: true, checked_at: '2026-11-09T10:10:00Z' },
+    });
+    render(<CredentialInboundSection credential={twilio} />);
+    expect(await screen.findByText('Inbound app on Tarang (Twilio)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Check health/ }));
+    expect((await screen.findByTestId('inbound-health')).textContent)
+      .toMatch(/^Tarang \(Twilio\) no longer has this inbound app \(deleted in its console\?\)\. Re-point to create it again and move the linked numbers onto it\.Checked /);
+    fireEvent.click(screen.getByRole('button', { name: /Re-point/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toMatch(/^Re-point the inbound app\?The inbound app gets this server’s callback URLs/);
+    expect(document.body.textContent).not.toMatch(/Application|Plivo|Pravah/);
   });
 
   it('marks a linked number no route answers', async () => {

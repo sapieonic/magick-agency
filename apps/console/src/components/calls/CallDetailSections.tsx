@@ -559,7 +559,7 @@ export function RecordingSection({
    * (e.g. VoiceLink/Elision) — the browser plays it as-is, bypassing the
    * server-side proxy (which our cloud egress may be firewalled from reaching).
    * Otherwise it's the relative proxy path and we blob-fetch through the API
-   * with auth headers (Twilio/VoBiz, whose upstream needs our credentials).
+   * with auth headers (a carrier whose recordings need our credentials).
    */
   recordingUrl: string;
   onTimeUpdate?: (currentTime: number) => void;

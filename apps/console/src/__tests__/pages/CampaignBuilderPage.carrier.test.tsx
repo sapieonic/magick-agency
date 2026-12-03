@@ -241,3 +241,64 @@ describe('the builder’s carrier choice', () => {
     expect(screen.getByText('The draft is saved on this carrier. Change it in the campaign’s settings.')).toBeTruthy();
   });
 });
+
+/**
+ * A carrier offered both on the service's own account and on a tenant's own (docs/twilio.md TW18,
+ * docs/carriers.md CR10), beside the service's usual carrier: Twilio's service account reads as
+ * its alias alone, the tenant's as alias and label, and no vendor is named anywhere.
+ */
+describe('the builder’s carrier choice with one carrier on both account modes (CR10, TW18)', () => {
+  const CRED_TW = '55555555-5555-4555-8555-555555555555';
+  const TW_SERVICE: AgencyCarrier = { telephony_provider: 'twilio', telephony_credential_id: null, label: null, status: 'active' };
+  const TW_OWN: AgencyCarrier = { telephony_provider: 'twilio', telephony_credential_id: CRED_TW, label: 'Acme US line', status: 'active' };
+  const TW_NUMBERS = [
+    { phone_number_id: 'pn-tw-1', phone_number: '+14155550201', provider_name: 'twilio', provider_display_name: 'Twilio', telephony_credential_id: null, label: 'Service US', is_default: false },
+    { phone_number_id: 'pn-tw-2', phone_number: '+14155550202', provider_name: 'twilio', provider_display_name: 'Twilio', telephony_credential_id: CRED_TW, label: 'Own US', is_default: false },
+  ];
+
+  beforeEach(() => {
+    mocks.phoneNumbers = [...ALL_NUMBERS, ...TW_NUMBERS];
+    mocks.useAgencyCarriers.mockReturnValue({ carriers: [SERVICE, TW_SERVICE, OWN_A, TW_OWN], error: null });
+  });
+
+  it('names the service’s and the tenant’s account on it apart, by alias alone and by alias and label, never a vendor', async () => {
+    await renderPage();
+    const select = carrierSelect()!;
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ['voicelink:', 'Swar'],
+      ['twilio:', 'Tarang'],
+      [`plivo:${CRED_A}`, 'Pravah (Acme main)'],
+      [`twilio:${CRED_TW}`, 'Tarang (Acme US line)'],
+    ]);
+    expect(document.body.textContent).not.toMatch(/twilio|plivo|voicelink/i);
+  });
+
+  it('offers each account only its own numbers, and sends a null credential for the service’s', async () => {
+    await renderPage();
+    fireEvent.change(carrierSelect()!, { target: { value: 'twilio:' } });
+    expect(numberBox(/\+14155550202/)).toBeNull();
+    expect(numberBox(/\+912200000001/)).toBeNull();
+    fireEvent.click(numberBox(/\+14155550201/)!);
+    save();
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalled());
+    expect(mocks.createAgencyCampaign.mock.calls[0]![0]).toMatchObject({
+      caller_ids: ['+14155550201'], telephony_provider: 'twilio', telephony_credential_id: null,
+    });
+  });
+
+  it('moving to the tenant’s own account on it drops the service’s number and sends carrier AND credential', async () => {
+    await renderPage();
+    fireEvent.change(carrierSelect()!, { target: { value: 'twilio:' } });
+    fireEvent.click(numberBox(/\+14155550201/)!);
+    fireEvent.change(carrierSelect()!, { target: { value: `twilio:${CRED_TW}` } });
+    expect(numberBox(/\+14155550201/)).toBeNull();
+    const own = numberBox(/\+14155550202/)!;
+    expect(own.checked).toBe(false);
+    fireEvent.click(own);
+    save();
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalled());
+    expect(mocks.createAgencyCampaign.mock.calls[0]![0]).toMatchObject({
+      caller_ids: ['+14155550202'], telephony_provider: 'twilio', telephony_credential_id: CRED_TW,
+    });
+  });
+});

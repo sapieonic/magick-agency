@@ -108,6 +108,7 @@ describe('TELEPHONY_PROVIDER_VENDOR_NAMES', () => {
 
   it('looks a vendor up by slug or display name, and says null for an unknown one', () => {
     expect(telephonyProviderVendorName('plivo')).toBe('Plivo');
+    expect(telephonyProviderVendorName('twilio')).toBe('Twilio');
     expect(telephonyProviderVendorName('Generic SIP')).toBe('Generic SIP');
     expect(telephonyProviderVendorName('acme_tel')).toBeNull();
     expect(telephonyProviderVendorName('constructor')).toBeNull();

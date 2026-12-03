@@ -353,6 +353,91 @@ describe('what a row offers follows its carrier (docs/carriers.md CR6, CR11)', (
   });
 });
 
+/**
+ * A Twilio-shaped carrier (docs/twilio.md §2.2, TW4, TW19): Account SID public, Auth Token
+ * sealed, numbers synced, inbound not yet taken. Nothing on the page reads its name: the form
+ * comes from the server's `fields`, Sync from `number_source`, inbound from `supports_inbound`.
+ */
+describe('a carrier with an Account SID and an Auth Token, numbers synced (TW4, TW15, TW19)', () => {
+  const TWILIO = {
+    provider: 'twilio', display_name: 'Twilio', number_source: 'sync' as const, supports_inbound: false,
+    fields: [
+      { key: 'account_sid', label: 'Account SID', secret: false, help: 'Starts with AC. A subaccount’s SID works too.' },
+      { key: 'auth_token', label: 'Auth Token', secret: true },
+    ],
+  };
+  const SID = `AC${'0123456789abcdef'.repeat(2)}`;
+  const TW_CRED = { id: 'cred-tw', provider: 'twilio', label: 'Acme Twilio', account_ref: SID, public_config: { account_sid: SID } };
+
+  beforeEach(() => {
+    mocks.listTelephonyCredentialProviders.mockResolvedValue({ store_available: true, providers: [PLIVO, VOICELINK, TWILIO] });
+  });
+
+  it('the create form renders its fields: the Account SID as text with its help, the Auth Token as a password', async () => {
+    mocks.listTelephonyCredentials.mockResolvedValue([]);
+    render(<SATelephonyCredentialsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /add credential/i }));
+    const picker = screen.getByLabelText('Tenant');
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: 'Acme' } });
+    fireEvent.click(await screen.findByRole('option', { name: /Acme/ }));
+    expect(screen.getByRole('option', { name: 'Tarang (Twilio)' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'twilio' } });
+    expect(screen.queryByLabelText('Auth ID')).toBeNull();
+    expect(screen.getByText('Starts with AC. A subaccount’s SID works too.')).toBeTruthy();
+    const sid = screen.getByLabelText('Account SID') as HTMLInputElement;
+    const token = screen.getByLabelText('Auth Token') as HTMLInputElement;
+    expect(sid.type).toBe('text');
+    expect(token.type).toBe('password');
+    expect(token.autocomplete).toBe('new-password');
+    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Acme Twilio' } });
+    fireEvent.change(sid, { target: { value: SID } });
+    fireEvent.change(token, { target: { value: 'f'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: /verify and save/i }));
+    await waitFor(() => expect(mocks.createTelephonyCredential).toHaveBeenCalledWith({
+      tenant_id: TENANT.id, provider: 'twilio', label: 'Acme Twilio',
+      fields: { account_sid: SID, auth_token: 'f'.repeat(32) },
+    }));
+    await waitFor(() => expect(screen.queryByDisplayValue('f'.repeat(32))).toBeNull());
+  });
+
+  it('a row: named Tarang (Twilio), Sync numbers offered, no by-hand note, and no inbound section while it takes no inbound calls', async () => {
+    mocks.listTelephonyCredentials.mockResolvedValue([makeCred(TW_CRED)]);
+    mocks.getTelephonyCredential.mockResolvedValue({ credential: makeCred(TW_CRED), usage: { campaigns: 0, in_flight_calls: 0 } });
+    render(<SATelephonyCredentialsPage />);
+    expect(await screen.findByText('Tarang (Twilio)')).toBeTruthy();
+    fireEvent.click(await screen.findByText('Acme Twilio'));
+    expect(await screen.findByRole('button', { name: /sync numbers/i })).toBeTruthy();
+    expect(screen.queryByTestId('numbers-by-hand')).toBeNull();
+    expect(screen.queryByTestId('credential-inbound')).toBeNull();
+    expect(mocks.getCredentialInbound).not.toHaveBeenCalled();
+  });
+
+  it('a row: the inbound section once the carrier takes inbound calls', async () => {
+    mocks.listTelephonyCredentialProviders.mockResolvedValue({
+      store_available: true, providers: [PLIVO, VOICELINK, { ...TWILIO, supports_inbound: true }],
+    });
+    mocks.listTelephonyCredentials.mockResolvedValue([makeCred(TW_CRED)]);
+    render(<SATelephonyCredentialsPage />);
+    fireEvent.click(await screen.findByText('Acme Twilio'));
+    await waitFor(() => expect(mocks.getCredentialInbound).toHaveBeenCalledWith('cred-tw'));
+    expect(await screen.findByTestId('credential-inbound')).toBeTruthy();
+  });
+
+  it('rotate asks only for a new Auth Token', async () => {
+    mocks.listTelephonyCredentials.mockResolvedValue([makeCred(TW_CRED)]);
+    render(<SATelephonyCredentialsPage />);
+    fireEvent.click(await screen.findByText('Acme Twilio'));
+    fireEvent.click(await screen.findByRole('button', { name: /rotate secret/i }));
+    expect(screen.queryByLabelText(/Account SID/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('New Auth Token'), { target: { value: 'e'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: /verify and rotate/i }));
+    await waitFor(() => expect(mocks.rotateTelephonyCredentialSecret).toHaveBeenCalledWith('cred-tw', {
+      fields: { auth_token: 'e'.repeat(32) }, expected_version: 2,
+    }));
+  });
+});
+
 describe('what the page says while an action runs, and before one', () => {
   it('Verify says it is verifying and never relabels Sync numbers "Syncing…"', async () => {
     let answer!: (v: TelephonyCredential) => void;

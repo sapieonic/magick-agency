@@ -11,6 +11,7 @@ import {
   carrierModes,
   numbersAddedByHand,
   takesTenantNumbersByHand,
+  tenantNumbersSync,
 } from '../../../utils/carrierModes';
 import { refusalCopy } from '../../../utils/operatorCopy';
 import { AdvancedSection } from '../../../components/common';
@@ -48,11 +49,14 @@ const CREATE_REFUSAL: Record<string, string> = {
  * its last error survive closing and reopening; a successful add resets it.
  *
  * Offers each ACTIVE carrier that has the service's own account, or whose tenant accounts'
- * numbers are added by hand (CR6, VoiceLink). A carrier whose numbers sync from the tenant's
- * account (Plivo) is never offered: the server refuses it, and the form points to "Sync
- * numbers" instead. On a carrier that takes numbers by hand on tenants' accounts, an Account
- * picker chooses the service's own account (when the carrier has one) or a tenant's active
- * credential; a number on a tenant's account is assigned to that tenant by the server.
+ * numbers are added by hand (CR6; TW16 in docs/twilio.md). A carrier with no service account
+ * whose numbers sync from the tenant's account is never offered: the server refuses it, and the
+ * form points to "Sync numbers" instead. A carrier with both a service account and synced tenant
+ * numbers is offered for the service's own account only: no Account picker, a null credential
+ * sent, and a note that a tenant's own numbers on it come from "Sync numbers". On a carrier that
+ * takes numbers by hand on tenants' accounts, an Account picker chooses the service's own account
+ * (when the carrier has one) or a tenant's active credential; a number on a tenant's account is
+ * assigned to that tenant by the server.
  */
 export function PhoneNumberCreateModal({ open, providers, credentials, tenantName, onClose, onCreated, onAccountsStale }: {
   open: boolean;
@@ -74,12 +78,14 @@ export function PhoneNumberCreateModal({ open, providers, credentials, tenantNam
   const offered = active.filter(numbersAddedByHand);
   const synced = active.filter(p => {
     const modes = carrierModes(p);
-    return !modes.service && modes.tenant && modes.numberSource === 'sync';
+    return !modes.service && tenantNumbersSync(p);
   });
 
   const chosen = offered.find(p => p.id === form.provider_id);
   const asksAccount = chosen !== undefined && takesTenantNumbersByHand(chosen);
   const hasService = chosen !== undefined && carrierModes(chosen).service;
+  /** The chosen carrier has the service's own account AND tenant numbers that sync (TW16): this form adds to the service's only. */
+  const serviceOnly = chosen !== undefined && hasService && tenantNumbersSync(chosen);
   const accounts = asksAccount ? activeAccountChoices(credentials, chosen.name, tenantName) : [];
 
   const chooseProvider = (providerId: string) => {
@@ -156,6 +162,11 @@ export function PhoneNumberCreateModal({ open, providers, credentials, tenantNam
           {synced.length > 0 && (
             <p className={styles.fieldHint} data-testid="synced-carriers-hint">
               {`Numbers on ${synced.map(p => operatorCarrierName(p.name, p.display_name)).join(', ')} come from a tenant’s own carrier account: use Sync numbers on its credential under Telephony credentials.`}
+            </p>
+          )}
+          {serviceOnly && (
+            <p className={styles.fieldHint} data-testid="service-account-hint">
+              {`This number is added to the service’s own ${operatorCarrierName(chosen.name, chosen.display_name)} account. A tenant’s own numbers on this carrier come from Sync numbers on its credential under Telephony credentials.`}
             </p>
           )}
         </div>
