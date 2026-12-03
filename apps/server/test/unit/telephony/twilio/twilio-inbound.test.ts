@@ -17,14 +17,14 @@ import { Secret } from '../../../../src/telephony/credentials/secret.js';
 import { PLIVO_INBOUND_FALLBACK_XML } from '../../../../src/telephony/plivo/plivo-inbound.webhook.js';
 import {
   readTwilioApplication, readTwilioApplicationPage, readTwilioNumberLookup, twilioApplicationsByNamePath,
-  twilioCreateApplicationForm, twilioNextListPath, twilioNumberAppForm, twilioNumberLookupPath, twilioUpdateApplicationForm,
+  TWILIO_INBOUND_STATUS_OVERRIDES, twilioCreateApplicationForm, twilioNextListPath, twilioNumberAppForm, twilioNumberLookupPath, twilioUpdateApplicationForm,
 } from '../../../../src/telephony/twilio/twilio-inbound.wire.js';
 import { TwilioInboundApi, twilioInboundStatusFailure, TWILIO_TRUNK_CHECK_MAX } from '../../../../src/telephony/twilio/twilio-inbound.api.js';
 import {
   readTwilioInboundArrival, readTwilioInboundHangup, twilioInboundHangupEvent,
   TWILIO_INBOUND_FALLBACK_TWIML, TWILIO_INBOUND_SPOKEN_TWIML,
 } from '../../../../src/telephony/twilio/twilio-inbound.webhook.js';
-import type { InboundUrls } from '../../../../src/telephony/inbound/inbound-urls.js';
+import { inboundSignedUrl, splitInboundToken, type InboundUrls } from '../../../../src/telephony/inbound/inbound-urls.js';
 
 const sid = (prefix: string, pair: string): string => `${prefix}${pair.repeat(16)}`;
 const ACCOUNT = sid('AC', '3d');
@@ -55,12 +55,24 @@ describe('Twilio inbound wire', () => {
     expect(form).toEqual({
       FriendlyName: 'inbound-cred-1',
       VoiceUrl: `${URLS.answerUrl}?token=tok`, VoiceMethod: 'POST',
-      StatusCallback: `${URLS.hangupUrl}?token=tok`, StatusCallbackMethod: 'POST',
+      // Connection overrides (TW31): Twilio retries a status callback we answer 5xx.
+      StatusCallback: `${URLS.hangupUrl}?token=tok#rc=2&rp=ct,5xx`, StatusCallbackMethod: 'POST',
       VoiceFallbackUrl: URLS.fallbackAnswerUrl, VoiceFallbackMethod: 'POST',
     });
     const update = Object.fromEntries(twilioUpdateApplicationForm(URLS, 'tok2'));
     expect(update).not.toHaveProperty('FriendlyName');
     expect(update['VoiceUrl']).toBe(`${URLS.answerUrl}?token=tok2`);
+    expect(update['StatusCallback']).toBe(`${URLS.hangupUrl}?token=tok2${TWILIO_INBOUND_STATUS_OVERRIDES}`);
+  });
+
+  it('the status callback`s fragment is neither stored nor signed: the App`s URL splits to the stored one with or without it', () => {
+    const given = Object.fromEntries(twilioCreateApplicationForm('inbound-cred-1', URLS, 'tok'))['StatusCallback']!;
+    expect(splitInboundToken(given)).toEqual({ stored: URLS.hangupUrl, token: 'tok' });
+    // An App made before the overrides (no fragment) splits the same: the health check does not flag it.
+    expect(splitInboundToken(`${URLS.hangupUrl}?token=tok`)).toEqual({ stored: URLS.hangupUrl, token: 'tok' });
+    // Twilio requests (and signs) the URL without its fragment: what the route verifies over.
+    expect(inboundSignedUrl(URLS.hangupUrl, `/api/v1/webhooks/twilio/inbound-status/cred-1?token=tok`)).toBe(`${URLS.hangupUrl}?token=tok`);
+    expect(URLS.hangupUrl).not.toContain('#');
   });
 
   it('a number is pointed at an App, or cleared with an empty value (its own VoiceUrl back in force)', () => {

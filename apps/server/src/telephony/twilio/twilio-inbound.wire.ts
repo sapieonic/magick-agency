@@ -34,12 +34,24 @@ export const TWILIO_APPLICATIONS_PAGE_SIZE = 50;
  */
 export const TWILIO_APPLICATIONS_MAX_PAGES = 5;
 
+/**
+ * Twilio's connection overrides on the App's `StatusCallback` (docs/twilio.md TW31): retry a
+ * status callback we answer 5xx (a fault gives its replay key back, so the retry is processed),
+ * as well as a connection that fails (`ct`, Twilio's default). Without them Twilio never retries
+ * a 5xx, and an inbound call's hangup and its `CallDuration` would be lost to one fault. A
+ * fragment: Twilio reads it, never sends it and leaves it out of the signature, so the URL we
+ * store and verify over stays fragment-free; the health check ignores it (`splitInboundToken`),
+ * so an App made before it is not flagged, and a Re-point adds it. Not on `VoiceUrl`: the answer
+ * is never a 5xx (a fault answers the fallback TwiML).
+ */
+export const TWILIO_INBOUND_STATUS_OVERRIDES = '#rc=2&rp=ct,5xx';
+
 /** The App's URL fields for a create or update: the answer and hangup URLs carry the token. */
 function urlFields(urls: InboundUrls, token: string): Record<string, string> {
   return {
     VoiceUrl: withInboundToken(urls.answerUrl, token),
     VoiceMethod: 'POST',
-    StatusCallback: withInboundToken(urls.hangupUrl, token),
+    StatusCallback: `${withInboundToken(urls.hangupUrl, token)}${TWILIO_INBOUND_STATUS_OVERRIDES}`,
     StatusCallbackMethod: 'POST',
     VoiceFallbackUrl: urls.fallbackAnswerUrl,
     VoiceFallbackMethod: urls.fallbackMethod,

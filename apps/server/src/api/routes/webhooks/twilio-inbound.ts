@@ -24,11 +24,13 @@
 //     subject (PL9's rule, TW9). The callback's `AccountSid`, when sent, must be the credential's;
 //  3. the status callback only: once per credential. Twilio's signature has no nonce, so its
 //     SHA-256 is the replay key (`claimInboundCallbackNonce`, TW9): a captured status replayed is
-//     refused, one that fails to process gives its key back so a retry passes. When Redis cannot
-//     answer the check fails OPEN (TW32), as the outbound status callback's does: the callback is
-//     processed once, unchecked for replay, with a warning. Twilio is not known to retry a 5xx,
-//     so failing closed would only lose the hangup and its `CallDuration`; a replay of a hangup
-//     is idempotent (the router ends a call once). Plivo's inbound stays fail closed
+//     refused, one that fails to process gives its key back so a retry passes (Twilio retries a
+//     5xx only because the App's `StatusCallback` asks it to, `TWILIO_INBOUND_STATUS_OVERRIDES`;
+//     an App made before that asks only once Re-pointed). When Redis cannot answer the check fails
+//     OPEN (TW32), as the outbound status callback's does: the callback is processed once,
+//     unchecked for replay, with a warning. Failing closed would only spend Twilio's few retries
+//     inside an outage and then lose the hangup and its `CallDuration`; a replay of a hangup is
+//     idempotent (the router ends a call once). Plivo's inbound stays fail closed
 //     (`plivo-inbound.ts`: Plivo retries, and its fallback answers the caller). The ANSWER callback is not
 //     replay-keyed: a repeat carries the same signature, refusing it would hang up a live caller,
 //     and the router's answer is idempotent per call (the bridge returns the live session's stream).

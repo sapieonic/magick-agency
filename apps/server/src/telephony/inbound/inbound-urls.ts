@@ -88,9 +88,13 @@ export function withInboundToken(storedUrl: string, token: string): string {
  * Split a URL the carrier holds into the part we store and its token: the URL without its
  * `token` parameter (the other parameters kept, in order) and the token, or null when it has
  * none. The health check compares the first with the stored URL and checks the second against
- * the stored hash. Null for a string that is not an absolute URL.
+ * the stored hash. A fragment is dropped first: it is never sent nor signed (Twilio's connection
+ * overrides on its App's status callback, `TWILIO_INBOUND_STATUS_OVERRIDES`), so a URL with or
+ * without one is the same URL here. Null for a string that is not an absolute URL.
  */
-export function splitInboundToken(url: string): { stored: string; token: string | null } | null {
+export function splitInboundToken(withFragment: string): { stored: string; token: string | null } | null {
+  const hash = withFragment.indexOf('#');
+  const url = hash >= 0 ? withFragment.slice(0, hash) : withFragment;
   let parsed: URL;
   try {
     parsed = new URL(url);

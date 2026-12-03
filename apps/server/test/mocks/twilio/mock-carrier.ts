@@ -576,7 +576,9 @@ export class MockTwilioCarrier {
         From: opts.from,
         Url: url,
         Method: 'POST',
-        StatusCallback: app?.statusCallback || null,
+        // A fragment (connection overrides, `#rc=…&rp=…`) is Twilio's to read: never sent, never
+        // signed. The mock drops it here and does not model the inbound status retry it asks for.
+        StatusCallback: app?.statusCallback ? app.statusCallback.split('#')[0]! : null,
         StatusCallbackMethod: 'POST',
         StatusCallbackEvent: [],
         Timeout: null,

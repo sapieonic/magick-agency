@@ -97,6 +97,8 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
       expect(answer.stored).toBe(`${BASE}/inbound-answer/${rig.credentialId}`);
       expect(splitInboundToken(app.statusCallback)!.stored).toBe(`${BASE}/inbound-status/${rig.credentialId}`);
       expect(splitInboundToken(app.statusCallback)!.token).toBe(answer.token);
+      // Its status callback asks Twilio to retry a 5xx (connection overrides, TW31); never stored.
+      expect(app.statusCallback).toBe(`${BASE}/inbound-status/${rig.credentialId}?token=${answer.token}#rc=2&rp=ct,5xx`);
       // With no TWILIO_INBOUND_FALLBACK_URL, the fallback is our own fixed route (TW22).
       expect(app).toMatchObject({ voiceMethod: 'POST', statusCallbackMethod: 'POST', voiceFallbackUrl: `${BASE}/inbound-fallback`, voiceFallbackMethod: 'POST' });
       // Nothing on the service's own account (TW21).
@@ -117,6 +119,19 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
       expect(again.statusCode).toBe(409);
       expect(again.json().error).toBe('inbound_enabled');
       expect(rig.carrier.requestsTo('create_application')).toHaveLength(1);
+    });
+
+    it('an App made before the status callback`s retry overrides is healthy as it is; a Re-point adds them', async () => {
+      await enable();
+      const app = ourApp()!;
+      app.statusCallback = app.statusCallback.split('#')[0]!;
+      const health = async () => (await get(`/telephony-credentials/${rig.credentialId}/inbound/health`)).json().health;
+      expect(await health()).toMatchObject({ health: 'ok', mismatched: [] });
+      const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(ourApp()!.sid).toBe(app.sid);
+      expect(ourApp()!.statusCallback).toMatch(/\?token=[^#]+#rc=2&rp=ct,5xx$/);
+      expect(await health()).toMatchObject({ health: 'ok', mismatched: [] });
     });
 
     it('Enable with TWILIO_INBOUND_FALLBACK_URL set gives the App that fallback instead (TW22)', async () => {
