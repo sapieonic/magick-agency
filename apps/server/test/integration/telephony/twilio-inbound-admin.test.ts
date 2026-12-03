@@ -303,6 +303,26 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
       expect(numberApp()).toBe(ourApp()!.sid);
     });
 
+    it('a number attached to a SIP trunk is refused at Link (TW33): Twilio would ignore its App; health names one put on a trunk after its link', async () => {
+      await enable();
+      const n = rig.carrier.number(TWILIO_NUMBER, rig.tenantAccount.sid)!;
+      n.trunkSid = `TK${'5e'.repeat(16)}`;
+      const res = await link();
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ error: 'phone_number_not_linkable', message: expect.stringMatching(/SIP trunk in Twilio/) });
+      expect((await numberRow()).inbound_linked_at).toBeNull();
+      expect(rig.carrier.requestsTo('update_number')).toEqual([]);
+      expect(numberApp()).toBe(theirApp.sid);
+
+      // Off the trunk it links; put back on one afterwards, the health check names it.
+      n.trunkSid = null;
+      expect((await link()).statusCode).toBe(200);
+      const health = async () => (await get(`/telephony-credentials/${rig.credentialId}/inbound/health`)).json().health;
+      expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [] });
+      n.trunkSid = `TK${'5e'.repeat(16)}`;
+      expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [TWILIO_NUMBER] });
+    });
+
     it('a number Twilio no longer lists on the account is refused (carrier_number_missing), nothing linked', async () => {
       await enable();
       rig.tenantAccount.numbers = rig.tenantAccount.numbers.filter((n) => n.phoneNumber !== TWILIO_NUMBER);

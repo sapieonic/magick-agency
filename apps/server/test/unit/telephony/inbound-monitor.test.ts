@@ -26,7 +26,7 @@ import { runInboundHealthPass, startInboundMonitor, type InboundMonitorDeps } fr
 const T = '11111111-1111-4111-8111-111111111111';
 const cred = (n: number) => `0f9c2a4e-6b1d-4c3e-9a8f-1b2c3d4e5f6${n}`;
 const check = (health: 'ok' | 'url_mismatch' | 'app_missing' | 'unreachable', mismatched: string[] = []) =>
-  ({ ok: true as const, value: { inbound: {}, health: { health, mismatched, stored_urls_current: true, checked_at: '' } } });
+  ({ ok: true as const, value: { inbound: {}, health: { health, mismatched, stored_urls_current: true, numbers_on_trunk: [], checked_at: '' } } });
 
 let enabled: Array<{ credential_id: string; tenant_id: string; status: 'active' | 'disabled' | 'invalid' }>;
 let deps: InboundMonitorDeps;

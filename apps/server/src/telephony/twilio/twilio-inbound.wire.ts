@@ -141,12 +141,18 @@ export function readTwilioApplicationPage(text: string, accountSid: string): { a
 }
 
 /**
- * The number `e164` from a `GET IncomingPhoneNumbers.json?PhoneNumber=…` answer: its id and the
- * App it is on (null: none, `voice_application_sid` ''). Null when the account lists no such
- * number of its own (a number listed under the account but naming another is not ours);
+ * The number `e164` from a `GET IncomingPhoneNumbers.json?PhoneNumber=…` answer: its id, the
+ * App it is on (null: none, `voice_application_sid` ''), and whether it is attached to a SIP
+ * trunk (`trunk_sid` set: Twilio then routes its calls by the trunk and ignores its
+ * `VoiceApplicationSid`, so it cannot take our inbound calls, TW33). Null when the account lists
+ * no such number of its own (a number listed under the account but naming another is not ours);
  * `undefined` when the body is not a number list at all.
  */
-export function readTwilioNumberLookup(text: string, e164: string, accountSid: string): { numberSid: string; appId: string | null } | null | undefined {
+export function readTwilioNumberLookup(
+  text: string,
+  e164: string,
+  accountSid: string,
+): { numberSid: string; appId: string | null; onTrunk: boolean } | null | undefined {
   const o = parseObject(text);
   const list = o?.['incoming_phone_numbers'];
   if (!o || !Array.isArray(list)) return undefined;
@@ -158,11 +164,14 @@ export function readTwilioNumberLookup(text: string, e164: string, accountSid: s
     if (owner !== '' && owner !== accountSid) continue;
     const numberSid = str(n, 'sid');
     if (!TWILIO_NUMBER_SID.test(numberSid)) return undefined;
+    // Any trunk named at all counts: a number we cannot be sure is off a trunk is not linked.
+    const trunk = n['trunk_sid'];
+    const onTrunk = trunk !== null && trunk !== undefined && trunk !== '';
     const raw = n['voice_application_sid'];
-    if (raw === null || raw === undefined || raw === '') return { numberSid, appId: null };
+    if (raw === null || raw === undefined || raw === '') return { numberSid, appId: null, onTrunk };
     // An App id not of Twilio's shape is unreadable, never read as none: Unlink would clear it.
     if (typeof raw !== 'string' || !TWILIO_APP_SID.test(raw)) return undefined;
-    return { numberSid, appId: raw };
+    return { numberSid, appId: raw, onTrunk };
   }
   return null;
 }

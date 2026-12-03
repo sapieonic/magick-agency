@@ -203,6 +203,43 @@ describe('TelephonyInboundService', () => {
     expect(carrier.updateInboundApplication).toHaveBeenCalledTimes(1);
   });
 
+  it('Link refuses a number the carrier says is on a SIP trunk (TW33): nothing stored, nothing posted to the carrier', async () => {
+    numbers = [numberRecord({ provider_name: 'twilio' })];
+    carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: true });
+    const r = await svc.link('pn-1', ACTOR);
+    expect(r).toMatchObject({ ok: false, code: 'phone_number_not_linkable', message: expect.stringMatching(/SIP trunk in Twilio, .*Nothing was changed/) });
+    expect(numbers[0]!.inbound_linked_at).toBeNull();
+    expect(carrier.setNumberApp).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+    // Off the trunk (or a carrier that says nothing of trunks), the same number links.
+    carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
+    expect((await svc.link('pn-1', ACTOR)).ok).toBe(true);
+  });
+
+  it('health lists the linked, active numbers the carrier says are on a SIP trunk; none on a carrier that cannot say', async () => {
+    stored = inboundRecord({ app_id: 'app-1', answer_url: 'a', hangup_url: 'h', fallback_answer_url: 'f', enabled_at: new Date() });
+    carrier.getInboundApplication.mockResolvedValue(null);
+    numbers = [
+      numberRecord({ phone_number_id: 'pn-1', phone_number: '+14155550101', inbound_linked_at: new Date() }),
+      numberRecord({ phone_number_id: 'pn-2', phone_number: '+14155550102', inbound_linked_at: new Date() }),
+      numberRecord({ phone_number_id: 'pn-3', phone_number: '+14155550103' }), // not linked
+      numberRecord({ phone_number_id: 'pn-4', phone_number: '+14155550104', inbound_linked_at: new Date(), status: 'retired' }),
+    ];
+    const check = async () => { const r = await svc.health(CRED); if (!r.ok) throw new Error(r.code); return r.value.health; };
+    expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: [] }); // no findNumbersOnTrunk
+    carrier.findNumbersOnTrunk = vi.fn(async (e164s: string[]) => e164s.filter((e) => e.endsWith('2')));
+    expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: ['+14155550102'] });
+    expect(carrier.findNumbersOnTrunk).toHaveBeenCalledWith(['+14155550101', '+14155550102']);
+    // The carrier could not be asked: the Application's verdict stands, no trunk is claimed.
+    carrier.findNumbersOnTrunk.mockRejectedValueOnce(new PlivoApiError('unreachable', 'op', null, 'down'));
+    expect(await check()).toMatchObject({ health: 'app_missing', numbers_on_trunk: [] });
+    // Nothing linked: nothing asked.
+    numbers = [];
+    carrier.findNumbersOnTrunk.mockClear();
+    expect(await check()).toMatchObject({ numbers_on_trunk: [] });
+    expect(carrier.findNumbersOnTrunk).not.toHaveBeenCalled();
+  });
+
   it('a number already on the Application is linked with no previous app (it cannot be known)', async () => {
     numbers = [numberRecord()];
     carrier.getNumberApp.mockResolvedValue({ appId: 'app-1' });

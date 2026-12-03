@@ -1,8 +1,8 @@
 /** Twilio's resource ids and time format, as the mock Twilio carrier makes them. */
 import { randomBytes } from 'node:crypto';
 
-/** A 34-character Twilio SID: the two-letter prefix (`CA`, `RE`, `MZ`, `PN`, `AP`, `AC`) and 32 lower-case hex digits. */
-export function twilioSid(prefix: 'AC' | 'CA' | 'RE' | 'MZ' | 'PN' | 'AP'): string {
+/** A 34-character Twilio SID: the two-letter prefix (`CA`, `RE`, `MZ`, `PN`, `AP`, `AC`, `TK`) and 32 lower-case hex digits. */
+export function twilioSid(prefix: 'AC' | 'CA' | 'RE' | 'MZ' | 'PN' | 'AP' | 'TK'): string {
   return `${prefix}${randomBytes(16).toString('hex')}`;
 }
 
@@ -13,6 +13,7 @@ export const SID_PATTERN = {
   MZ: /^MZ[0-9a-f]{32}$/,
   PN: /^PN[0-9a-f]{32}$/,
   AP: /^AP[0-9a-f]{32}$/,
+  TK: /^TK[0-9a-f]{32}$/,
 } as const;
 
 /** RFC 2822 in UTC, as Twilio writes `date_created`, `start_time` and a callback's `Timestamp`. */

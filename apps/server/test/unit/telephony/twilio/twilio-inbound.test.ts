@@ -18,7 +18,7 @@ import {
   readTwilioApplication, readTwilioApplicationPage, readTwilioNumberLookup, twilioApplicationsByNamePath,
   twilioCreateApplicationForm, twilioNextListPath, twilioNumberAppForm, twilioNumberLookupPath, twilioUpdateApplicationForm,
 } from '../../../../src/telephony/twilio/twilio-inbound.wire.js';
-import { TwilioInboundApi, twilioInboundStatusFailure } from '../../../../src/telephony/twilio/twilio-inbound.api.js';
+import { TwilioInboundApi, twilioInboundStatusFailure, TWILIO_TRUNK_CHECK_MAX } from '../../../../src/telephony/twilio/twilio-inbound.api.js';
 import {
   readTwilioInboundArrival, readTwilioInboundHangup, twilioInboundHangupEvent,
   TWILIO_INBOUND_FALLBACK_TWIML, TWILIO_INBOUND_SPOKEN_TWIML,
@@ -110,9 +110,13 @@ describe('Twilio inbound wire', () => {
   it('reads a number lookup: its id and App, none as null; another account\'s or none listed is null; unreadable is undefined', () => {
     const list = (items: unknown[]) => JSON.stringify({ incoming_phone_numbers: items });
     const n = (o: Record<string, unknown> = {}) => ({ sid: NUMBER, account_sid: ACCOUNT, phone_number: NUMBER_E164, voice_application_sid: APP, ...o });
-    expect(readTwilioNumberLookup(list([n()]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: APP });
-    expect(readTwilioNumberLookup(list([n({ voice_application_sid: '' })]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: null });
-    expect(readTwilioNumberLookup(list([n({ voice_application_sid: null })]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: null });
+    expect(readTwilioNumberLookup(list([n()]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: APP, onTrunk: false });
+    expect(readTwilioNumberLookup(list([n({ voice_application_sid: '' })]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: null, onTrunk: false });
+    expect(readTwilioNumberLookup(list([n({ voice_application_sid: null, trunk_sid: null })]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: null, onTrunk: false });
+    // A number attached to a SIP trunk (TW33): any trunk named, whatever its shape, and with or without an App.
+    expect(readTwilioNumberLookup(list([n({ trunk_sid: sid('TK', '4b') })]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: APP, onTrunk: true });
+    expect(readTwilioNumberLookup(list([n({ voice_application_sid: '', trunk_sid: 'TK-odd' })]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: null, onTrunk: true });
+    expect(readTwilioNumberLookup(list([n({ trunk_sid: '' })]), NUMBER_E164, ACCOUNT)).toEqual({ numberSid: NUMBER, appId: APP, onTrunk: false });
     expect(readTwilioNumberLookup(list([]), NUMBER_E164, ACCOUNT)).toBeNull();
     expect(readTwilioNumberLookup(list([n({ phone_number: '+14155550102' })]), NUMBER_E164, ACCOUNT)).toBeNull();
     expect(readTwilioNumberLookup(list([n({ account_sid: OTHER })]), NUMBER_E164, ACCOUNT)).toBeNull();
@@ -224,13 +228,30 @@ describe('Twilio inbound client', () => {
     const { api, seen } = client((req) => (req.method === 'GET'
       ? { status: 200, body: { incoming_phone_numbers: [{ sid: NUMBER, account_sid: ACCOUNT, phone_number: NUMBER_E164, voice_application_sid: '' }] } }
       : { status: 200, body: {} }));
-    expect(await api.getNumberApp(NUMBER_E164)).toEqual({ appId: null });
+    expect(await api.getNumberApp(NUMBER_E164)).toEqual({ appId: null, onTrunk: false });
     expect(await api.setNumberApp(NUMBER_E164, APP)).toBe('updated');
     expect(await api.setNumberApp(NUMBER_E164, null)).toBe('updated');
     expect(seen.filter((s) => s.method === 'POST').map((s) => [s.url, s.body])).toEqual([
       [`${base}/IncomingPhoneNumbers/${NUMBER}.json`, `VoiceApplicationSid=${APP}`],
       [`${base}/IncomingPhoneNumbers/${NUMBER}.json`, 'VoiceApplicationSid='],
     ]);
+  });
+
+  it('finds the numbers attached to a SIP trunk, one lookup each, bounded', async () => {
+    const onTrunk = new Set(['+14155550102']);
+    const { api, seen } = client((req) => {
+      const e164 = new URL(req.url).searchParams.get('PhoneNumber')!;
+      if (e164 === '+14155550109') return { status: 200, body: { incoming_phone_numbers: [] } };
+      return { status: 200, body: { incoming_phone_numbers: [{ sid: NUMBER, account_sid: ACCOUNT, phone_number: e164, voice_application_sid: APP, trunk_sid: onTrunk.has(e164) ? sid('TK', '4b') : null }] } };
+    });
+    expect(await api.findNumbersOnTrunk(['+14155550101', '+14155550102', '+14155550109'])).toEqual(['+14155550102']);
+    expect(seen).toHaveLength(3);
+    const many = Array.from({ length: TWILIO_TRUNK_CHECK_MAX + 5 }, (_, i) => `+1415555${String(1000 + i)}`);
+    const bounded = client((req) => ({ status: 200, body: { incoming_phone_numbers: [{ sid: NUMBER, account_sid: ACCOUNT, phone_number: new URL(req.url).searchParams.get('PhoneNumber'), voice_application_sid: '' }] } }));
+    expect(await bounded.api.findNumbersOnTrunk(many)).toEqual([]);
+    expect(bounded.seen).toHaveLength(TWILIO_TRUNK_CHECK_MAX);
+    const down = client(() => ({ status: 503, body: { code: 20503 } }));
+    await expect(down.api.findNumbersOnTrunk(['+14155550101'])).rejects.toMatchObject({ kind: 'unreachable' });
   });
 
   it('a number the account does not hold is not found, and nothing is posted', async () => {

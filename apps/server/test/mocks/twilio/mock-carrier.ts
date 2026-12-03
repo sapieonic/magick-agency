@@ -32,7 +32,8 @@
  *  - `GET  /IncomingPhoneNumbers.json`            paged: `PageSize` (default 50, 1–1000), `Page`,
  *    `PageToken`, `next_page_uri` (null on the last page); filters `PhoneNumber`, `FriendlyName`
  *  - `GET | POST /IncomingPhoneNumbers/{PN}.json` a number; update `VoiceApplicationSid` (an
- *    Application of this account, or empty to clear), `VoiceUrl`, `FriendlyName`
+ *    Application of this account, or empty to clear), `VoiceUrl`, `FriendlyName`; `trunk_sid` is
+ *    the SIP trunk a number is attached to (`trunkSid`), null for most
  *  - `GET | POST /Applications.json`              list (`FriendlyName` filter, paged) and create
  *  - `GET | POST | DELETE /Applications/{AP}.json` fetch, update (200) and delete (204: numbers on it
  *    are left with none)
@@ -116,6 +117,12 @@ export interface TwilioNumberEntry {
   accountSid?: string;
   voiceApplicationSid?: string | null;
   voiceUrl?: string | null;
+  /**
+   * The Elastic SIP Trunk the number is attached to (`trunk_sid`, `TK…`), or null (default). Twilio
+   * routes such a number's calls by the trunk and ignores its `VoiceApplicationSid`; the mock
+   * stores an update of it all the same, as Twilio does.
+   */
+  trunkSid?: string | null;
 }
 
 export interface MockTwilioNumber {
@@ -127,6 +134,7 @@ export interface MockTwilioNumber {
   voiceApplicationSid: string | null;
   voiceUrl: string | null;
   voiceMethod: string;
+  trunkSid: string | null;
 }
 
 /** A TwiML App on an account, as Twilio holds it. */
@@ -367,6 +375,7 @@ export class MockTwilioCarrier {
       voiceApplicationSid: n.voiceApplicationSid ?? null,
       voiceUrl: n.voiceUrl ?? null,
       voiceMethod: 'POST',
+      trunkSid: n.trunkSid ?? null,
     };
     this.account(sid).numbers.push(row);
     return row;
@@ -530,6 +539,8 @@ export class MockTwilioCarrier {
       .flatMap((a) => a.numbers.filter((n) => n.phoneNumber === opts.to).map((n) => ({ a, n })))[0];
     if (!found) throw new Error(`mock Twilio: ${opts.to} is not on any account`);
     const { a, n } = found;
+    // Twilio routes a trunk number's calls by the trunk: never to its App or its own VoiceUrl.
+    if (n.trunkSid) throw new Error(`mock Twilio: ${opts.to} is on a SIP trunk; its calls go to the trunk, not to us`);
     const app = n.voiceApplicationSid ? a.applications.get(n.voiceApplicationSid) : undefined;
     const url = app?.voiceUrl || n.voiceUrl;
     if (!url) throw new Error(`mock Twilio: ${opts.to} points at no Application and has no VoiceUrl`);
@@ -970,7 +981,7 @@ export class MockTwilioCarrier {
       sms_url: '',
       sms_method: 'POST',
       sms_application_sid: '',
-      trunk_sid: null,
+      trunk_sid: n.trunkSid,
       api_version: TWILIO_API_VERSION,
       date_created: rfc2822(0),
       date_updated: rfc2822(0),

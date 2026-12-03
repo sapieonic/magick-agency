@@ -37,10 +37,19 @@ export interface InboundCarrierApi {
   deleteInboundApplication(appId: string): Promise<'deleted' | 'not_found'>;
   /** The ids of the account's Applications named exactly `appName` (bounded). */
   findInboundApplications(appName: string): Promise<string[]>;
-  /** The app number `e164` is on (`appId` null: none), or null when the account has no such number. */
-  getNumberApp(e164: string): Promise<{ appId: string | null } | null>;
+  /**
+   * The app number `e164` is on (`appId` null: none), or null when the account has no such number.
+   * `onTrunk`: the carrier routes the number's calls some other way that ignores its app (Twilio:
+   * a number attached to a SIP trunk, TW33), so it cannot be linked; absent means false.
+   */
+  getNumberApp(e164: string): Promise<{ appId: string | null; onTrunk?: boolean } | null>;
   /** Put number `e164` on app `appId` (null: none); `not_found` when the account has no such number. */
   setNumberApp(e164: string, appId: string | null): Promise<'updated' | 'not_found'>;
+  /**
+   * Of `e164s`, the numbers whose app the carrier ignores (`onTrunk` above), for the health
+   * check. Optional: a carrier without such numbers (Plivo) has none to report.
+   */
+  findNumbersOnTrunk?(e164s: readonly string[]): Promise<string[]>;
 }
 
 /** How a carrier REST call failed, as the inbound service reads it. */

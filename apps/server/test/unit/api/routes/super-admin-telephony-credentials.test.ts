@@ -76,7 +76,7 @@ beforeEach(async () => {
     enable: vi.fn().mockResolvedValue({ ok: true, value: INBOUND_STATE }),
     disable: vi.fn().mockResolvedValue({ ok: true, value: INBOUND_STATE }),
     repoint: vi.fn().mockResolvedValue({ ok: true, value: INBOUND_STATE }),
-    health: vi.fn().mockResolvedValue({ ok: true, value: { inbound: INBOUND_STATE.inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, checked_at: 'x' } } }),
+    health: vi.fn().mockResolvedValue({ ok: true, value: { inbound: INBOUND_STATE.inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, numbers_on_trunk: [], checked_at: 'x' } } }),
     numberState: vi.fn().mockResolvedValue({ ok: true, value: NUMBER_STATE }),
     link: vi.fn().mockResolvedValue({ ok: true, value: NUMBER_STATE }),
     unlink: vi.fn().mockResolvedValue({ ok: true, value: NUMBER_STATE }),

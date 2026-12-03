@@ -37,6 +37,9 @@ const log = createChildLogger({ component: 'twilio-inbound-api' });
 
 const E164 = /^\+[1-9]\d{6,14}$/;
 
+/** The most linked numbers one health check looks up for a SIP trunk (one request each). */
+export const TWILIO_TRUNK_CHECK_MAX = 25;
+
 /** The failure an HTTP status means (2xx and the 404 an operation reads itself are the caller's). */
 export function twilioInboundStatusFailure(operation: string, status: number, text: string): TwilioApiError {
   const { code, message } = readTwilioError(text);
@@ -123,8 +126,8 @@ export class TwilioInboundApi implements InboundCarrierApi {
     return found;
   }
 
-  /** The number's id and App, or null when the account has no such number of its own. */
-  private async lookUpNumber(e164: string, operation: string): Promise<{ numberSid: string; appId: string | null } | null> {
+  /** The number's id, App and trunk, or null when the account has no such number of its own. */
+  private async lookUpNumber(e164: string, operation: string): Promise<{ numberSid: string; appId: string | null; onTrunk: boolean } | null> {
     if (!E164.test(e164 ?? '')) throw new TwilioApiError('refused', operation, null, 'malformed phone number');
     const { status, text } = await this.send('GET', twilioNumberLookupPath(e164), operation);
     if (status === 404) return null;
@@ -134,9 +137,26 @@ export class TwilioInboundApi implements InboundCarrierApi {
     return found;
   }
 
-  async getNumberApp(e164: string): Promise<{ appId: string | null } | null> {
+  async getNumberApp(e164: string): Promise<{ appId: string | null; onTrunk: boolean } | null> {
     const found = await this.lookUpNumber(e164, 'Twilio get number');
-    return found ? { appId: found.appId } : null;
+    return found ? { appId: found.appId, onTrunk: found.onTrunk } : null;
+  }
+
+  /**
+   * Of `e164s`, those attached to a SIP trunk on the account (TW33), looked up one by one, the
+   * first {@link TWILIO_TRUNK_CHECK_MAX} only (logged past it). A number the account no longer has
+   * is not listed. Throws on the first failure, as every lookup does.
+   */
+  async findNumbersOnTrunk(e164s: readonly string[]): Promise<string[]> {
+    const op = 'Twilio get number';
+    if (e164s.length > TWILIO_TRUNK_CHECK_MAX) {
+      log.warn({ operation: op, numbers: e164s.length, checked: TWILIO_TRUNK_CHECK_MAX }, 'More linked numbers than the trunk check reads — the rest are not checked');
+    }
+    const out: string[] = [];
+    for (const e164 of e164s.slice(0, TWILIO_TRUNK_CHECK_MAX)) {
+      if ((await this.lookUpNumber(e164, op))?.onTrunk) out.push(e164);
+    }
+    return out;
   }
 
   async setNumberApp(e164: string, appId: string | null): Promise<'updated' | 'not_found'> {

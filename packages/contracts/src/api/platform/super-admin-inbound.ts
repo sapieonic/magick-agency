@@ -59,6 +59,14 @@ export interface TelephonyCredentialInboundHealthCheck {
    * still calls the old ones until a Re-point.
    */
   stored_urls_current: boolean;
+  /**
+   * The credential's linked numbers (E.164) the carrier routes some other way that ignores the
+   * Application, so none of their calls reach this service: on Twilio, a number attached to a SIP
+   * trunk after it was linked (`docs/twilio.md` TW33; Link refuses one). Unlink them, or take them
+   * off the trunk. Empty when none, on a carrier without such numbers, and when the carrier could
+   * not be asked.
+   */
+  numbers_on_trunk: string[];
   checked_at: string;
 }
 

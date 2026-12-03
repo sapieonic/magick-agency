@@ -292,7 +292,10 @@ export class TelephonyInboundService {
         if (inboundCarrierFailure(err)?.kind !== 'unreachable') throw err;
         found = { health: 'unreachable', mismatched: [] };
       }
-      const health: TelephonyCredentialInboundHealthCheck = { ...found, stored_urls_current: current, checked_at: checkedAt };
+      const numbersOnTrunk = found.health === 'unreachable' ? [] : await this.linkedNumbersOnTrunk(carrier, credentialId);
+      const health: TelephonyCredentialInboundHealthCheck = {
+        ...found, stored_urls_current: current, numbers_on_trunk: numbersOnTrunk, checked_at: checkedAt,
+      };
       return { inbound: inboundOf(inbound), health };
     });
   }
@@ -469,6 +472,9 @@ export class TelephonyInboundService {
       // its previous app). Only the write it is recorded with runs under the lock.
       const current = await carrier.getNumberApp(rec.phone_number);
       if (!current) throw new Refusal(this.numberMissing());
+      // The carrier would ignore the app on this number (Twilio: a SIP trunk routes its calls,
+      // TW33): linking it would store a link no call ever follows.
+      if (current.onTrunk) throw new Refusal(this.numberOnTrunk(rec.provider_name));
       return withTransaction(async (client) => {
         if (current.appId === appId) {
           // On the Application already (a link whose commit failed, or set in the carrier's console):
@@ -697,6 +703,27 @@ export class TelephonyInboundService {
       && now.fallbackAnswerUrl === inbound.fallback_answer_url;
   }
 
+  /**
+   * The credential's linked numbers the carrier now routes some other way that ignores the app
+   * (`InboundCarrierApi.findNumbersOnTrunk`, TW33: attached to a SIP trunk after the link), so
+   * none of their calls reach us. Empty on a carrier without such numbers, and when the carrier
+   * could not be asked (logged; the Application's own check is what the health says).
+   */
+  private async linkedNumbersOnTrunk(carrier: InboundCarrierApi, credentialId: string): Promise<string[]> {
+    if (!carrier.findNumbersOnTrunk) return [];
+    const linked = (await this.deps.numbers.listInboundForCredential(credentialId))
+      .filter((r) => r.inbound_linked_at !== null && r.status === 'active')
+      .map((r) => r.phone_number);
+    if (linked.length === 0) return [];
+    try {
+      return await carrier.findNumbersOnTrunk(linked);
+    } catch (err) {
+      if (!inboundCarrierFailure(err)) throw err;
+      log.warn({ err, credentialId }, 'Inbound health: the linked numbers could not be checked for a SIP trunk');
+      return [];
+    }
+  }
+
   /** The URLs whose address, method or token differ from the stored ones. */
   private async mismatches(inbound: TelephonyCredentialInboundRecord, app: InboundApplication): Promise<TelephonyCredentialInboundUrl[]> {
     const out: TelephonyCredentialInboundUrl[] = [];
@@ -753,6 +780,11 @@ export class TelephonyInboundService {
     const blocker = inboundLinkBlocker(rec);
     if (blocker) return fail('phone_number_not_linkable', BLOCKER_MESSAGE[blocker]);
     return fail('version_conflict', 'The number or its credential changed while the carrier was answering; try again');
+  }
+
+  private numberOnTrunk(provider: string): Failure {
+    const name = findInboundCarrier(provider)?.copy.name ?? 'The carrier';
+    return fail('phone_number_not_linkable', `This number is attached to a SIP trunk in ${name}, which sends its calls to the trunk, not to the inbound app. Nothing was changed. Take it off the trunk in ${name}’s console, then link it again.`);
   }
 
   private numberMissing(): Failure {

@@ -85,7 +85,11 @@ function healthText(h: TelephonyCredentialInboundHealthCheck, carrier: string): 
       case 'unreachable': return `${carrier} could not be reached, so the inbound app could not be checked. Try again shortly.`;
     }
   })();
-  return h.stored_urls_current ? main : `${main} This server’s callback URLs have changed since the inbound app was set up: Re-point to move it onto them.`;
+  const withUrls = h.stored_urls_current ? main : `${main} This server’s callback URLs have changed since the inbound app was set up: Re-point to move it onto them.`;
+  const trunk = h.numbers_on_trunk;
+  if (trunk.length === 0) return withUrls;
+  const one = trunk.length === 1;
+  return `${withUrls} ${trunk.join(', ')} ${one ? 'is' : 'are'} attached to a SIP trunk in ${carrier}, which sends ${one ? 'its' : 'their'} calls to the trunk, not to the inbound app: take ${one ? 'it' : 'them'} off the trunk, or unlink ${one ? 'it' : 'them'}.`;
 }
 
 export function CredentialInboundSection({ credential }: { credential: TelephonyCredential }) {

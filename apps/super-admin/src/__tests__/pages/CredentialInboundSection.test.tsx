@@ -109,11 +109,26 @@ describe('CredentialInboundSection', () => {
   ])('Check health %s (%j, stored URLs current: %s) says what to do', async (health, mismatched, current, text) => {
     mocks.getCredentialInbound.mockResolvedValue(ON(0));
     mocks.checkCredentialInboundHealth.mockResolvedValue({
-      inbound: ON(0).inbound, health: { health, mismatched, stored_urls_current: current, checked_at: '2026-11-09T10:10:00Z' },
+      inbound: ON(0).inbound, health: { health, mismatched, stored_urls_current: current, numbers_on_trunk: [], checked_at: '2026-11-09T10:10:00Z' },
     });
     render(<CredentialInboundSection credential={CRED} />);
     fireEvent.click(await screen.findByRole('button', { name: /Check health/ }));
     expect((await screen.findByTestId('inbound-health')).textContent).toMatch(text);
+  });
+
+  it.each([
+    [['+14155550101'], /\+14155550101 is attached to a SIP trunk in Pravah \(Plivo\), which sends its calls to the trunk, not to the inbound app: take it off the trunk, or unlink it\./],
+    [['+14155550101', '+14155550102'], /\+14155550101, \+14155550102 are attached to a SIP trunk .* sends their calls .* take them off the trunk, or unlink them\./],
+  ])('Check health names linked numbers on a SIP trunk (%j), after the app`s own verdict', async (onTrunk, text) => {
+    mocks.getCredentialInbound.mockResolvedValue(ON(1));
+    mocks.checkCredentialInboundHealth.mockResolvedValue({
+      inbound: ON(1).inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, numbers_on_trunk: onTrunk, checked_at: '2026-11-09T10:10:00Z' },
+    });
+    render(<CredentialInboundSection credential={CRED} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Check health/ }));
+    const said = (await screen.findByTestId('inbound-health')).textContent ?? '';
+    expect(said).toMatch(/^Healthy/);
+    expect(said).toMatch(text);
   });
 
   it('re-points after a confirmation', async () => {
@@ -160,7 +175,7 @@ describe('CredentialInboundSection', () => {
     const twilio: TelephonyCredential = { ...CRED, provider: 'twilio', account_ref: `AC${'0'.repeat(32)}` };
     mocks.getCredentialInbound.mockResolvedValue(ON(0));
     mocks.checkCredentialInboundHealth.mockResolvedValue({
-      inbound: ON(0).inbound, health: { health: 'app_missing', mismatched: [], stored_urls_current: true, checked_at: '2026-11-09T10:10:00Z' },
+      inbound: ON(0).inbound, health: { health: 'app_missing', mismatched: [], stored_urls_current: true, numbers_on_trunk: [], checked_at: '2026-11-09T10:10:00Z' },
     });
     render(<CredentialInboundSection credential={twilio} />);
     expect(await screen.findByText('Inbound app on Tarang (Twilio)')).toBeTruthy();
