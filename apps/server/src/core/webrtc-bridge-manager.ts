@@ -328,6 +328,15 @@ export class WebRtcBridgeManager {
    */
   private readonly carrierLegsSettled = new Map<string, 'terminal' | 'hung_up'>();
   /**
+   * Answered calls that ended here with nothing sent to their carrier leg: the carrier ended
+   * it (its terminal, the media stream's `stop` or close). A `ringing` for one of these is a
+   * callback delivered out of order (ringing comes before the answer), not a leg still being
+   * connected, so {@link hangupStrayCarrierLeg} sends nothing for it. Not noted for a teardown
+   * that hung the leg up: one whose hangup failed gives its claim back, and a later callback
+   * may still send it. Process-local and bounded as {@link carrierLegsSettled} is.
+   */
+  private readonly answeredLegsEndedByCarrier = new Set<string>();
+  /**
    * Recordings a carrier delivered for a call that did not ask for one (RC1): discarded at
    * every door ({@link recordingUrlFor}, {@link persistLateCarrierData}), logged and counted
    * once per call.
@@ -2764,6 +2773,14 @@ export class WebRtcBridgeManager {
     this.carrierLegsSettled.set(callId, how);
   }
 
+  /** Remember an answered call that ended with nothing sent to its leg ({@link answeredLegsEndedByCarrier}). */
+  private noteAnsweredLegEndedByCarrier(callId: string): void {
+    if (this.answeredLegsEndedByCarrier.size >= CARRIER_LEGS_SETTLED_MAX) {
+      this.answeredLegsEndedByCarrier.delete(this.answeredLegsEndedByCarrier.values().next().value!);
+    }
+    this.answeredLegsEndedByCarrier.add(callId);
+  }
+
   /**
    * Claim the one hangup of `callId`'s carrier leg: false when the carrier has reported
    * its terminal or a hangup or cancel has already gone out. Synchronous, so two paths
@@ -2820,8 +2837,11 @@ export class WebRtcBridgeManager {
    *    carrier whose only lever is closing our media socket has nothing to send here;
    *  - with a non-empty call id (an empty one may address every call on the account);
    *  - at most once per call, and never once the carrier has reported the call's terminal
-   *    ({@link claimCarrierLegHangup}).
-   * Never throws.
+   *    ({@link claimCarrierLegHangup});
+   *  - never for a `ringing` of a call answered here that the carrier ended (its stream's
+   *    `stop` or close, {@link answeredLegsEndedByCarrier}): callbacks are not delivered in
+   *    order, and that one is stale, not a leg still connecting.
+   * A late callback that sends nothing is logged at info, as what it is. Never throws.
    */
   private async hangupStrayCarrierLeg(
     callId: string,
@@ -2838,7 +2858,20 @@ export class WebRtcBridgeManager {
     // Already settled: skip the adapter lookup. The claim itself is taken once there is an
     // adapter to send with: a claim taken before, with no adapter, marked the leg hung up
     // when nothing was sent.
-    if (this.carrierLegsSettled.has(callId)) return;
+    if (this.carrierLegsSettled.has(callId)) {
+      log.info(
+        { callId, provider, carrierCallId, eventType, why, settled: this.carrierLegsSettled.get(callId) },
+        'Late carrier progress for a call whose leg has ended or been hung up — nothing sent',
+      );
+      return;
+    }
+    if (eventType === 'ringing' && this.answeredLegsEndedByCarrier.has(callId)) {
+      log.info(
+        { callId, provider, carrierCallId, eventType, why },
+        'Ringing callback for a call that was answered and has ended — delivered out of order, nothing sent',
+      );
+      return;
+    }
     const adapter = await this.carrierCallbackAdapter(callId, provider);
     if (!adapter) {
       log.error(
@@ -3470,6 +3503,7 @@ export class WebRtcBridgeManager {
     if (!session) return;
     if (session.endHandled) return;
     session.endHandled = true;
+    if (!opts.hangupProvider && session.answeredAt != null) this.noteAnsweredLegEndedByCarrier(callId);
     // Listeners end before the awaits below (the carrier's hangup, the terminal write): frames
     // still arriving on either leg meanwhile are not theirs to hear (LS15 f).
     session.endListenTap('call_ended');

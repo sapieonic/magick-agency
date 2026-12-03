@@ -344,8 +344,127 @@ describe('a Twilio teardown hangs the call up by its Call SID', () => {
     expect(await mgr.answerCarrierCall(CALL_ID, ANSWER(), 'twilio')).toBeNull();
     await vi.waitFor(() => expect(twilioAdapter.endCall).toHaveBeenCalledWith(CALL_SID));
     expect(await mgr.answerCarrierCall(CALL_ID, ANSWER(), 'twilio')).toBeNull();
-    await new Promise((r) => setTimeout(r, 20));
+    // The second answer's stray-leg path has run to its end (it found the leg hung up) before
+    // the count is read: no sleep, no race with a slower second hangup.
+    await vi.waitFor(() => expect(nothingSent()).toHaveLength(1));
+    expect(nothingSent()[0]![0]).toMatchObject({ callId: CALL_ID, eventType: 'answer', settled: 'hung_up' });
     expect(twilioAdapter.endCall).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** The info line a late progress callback logs when it sends nothing, one per callback. */
+const nothingSent = () => logSpy.info.mock.calls.filter((c: any[]) => /nothing sent$/.test(String(c[1])));
+const stillConnecting = () => logSpy.warn.mock.calls.filter((c: any[]) => String(c[1]).includes('still connecting'));
+const RINGING = () => twilioEvent('status', { CallSid: CALL_SID, CallStatus: 'ringing', SequenceNumber: '0' });
+
+// ---------------------------------------------------------------------------
+// Twilio does not promise the order of its callbacks (§2.5). A stale one for a call that has
+// settled sends nothing to Twilio and says so; a leg that may really still be live is still hung up.
+// ---------------------------------------------------------------------------
+describe('Twilio callbacks out of order', () => {
+  /** A live call answered and streaming (the answer callback, then the stream's `start`). */
+  async function streaming() {
+    const mgr = await dial();
+    expect(await mgr.answerCarrierCall(CALL_ID, ANSWER(), 'twilio')).not.toBeNull();
+    const pstn = fakeWs();
+    expect(mgr.attachPstnLeg(CALL_ID, pstn as any)).toBe(true);
+    pstn.emit('message', JSON.stringify({
+      event: 'start',
+      streamSid: `MZ${'c3'.repeat(16)}`,
+      start: { callSid: CALL_SID, streamSid: `MZ${'c3'.repeat(16)}`, mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: 8000, channels: 1 } },
+    }));
+    return { mgr, pstn };
+  }
+  const endedRow = { id: CALL_ID, tenant_id: 'tenant-a', account_id: 'a1', provider: 'twilio', status: 'completed', telephony_credential_id: 'cred-1', provider_call_id: CALL_SID, recording_url: null };
+
+  it('`ringing` after the answer, on a live call: changes nothing and sends nothing', async () => {
+    const { mgr } = await streaming();
+    mockRepo.update.mockClear();
+    await mgr.handleCarrierStatus(CALL_ID, RINGING(), 'twilio');
+    expect(mgr.getSession(CALL_ID)!.status).toBe('in_progress');
+    expect(mockRepo.update).not.toHaveBeenCalledWith(CALL_ID, { status: 'ringing' });
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+  });
+
+  it.each(['stop', 'close'] as const)('`ringing` after the answer and the stream`s %s ended the call: nothing sent, logged as out of order', async (how) => {
+    const { mgr, pstn } = await streaming();
+    if (how === 'stop') pstn.emit('message', JSON.stringify({ event: 'stop', streamSid: `MZ${'c3'.repeat(16)}`, stop: { callSid: CALL_SID } }));
+    else {
+      pstn.close();
+      pstn.emit('close');
+    }
+    await vi.waitFor(() => expect(mgr.getSession(CALL_ID)).toBeUndefined());
+    mockRepo.findById.mockResolvedValue(endedRow);
+    await mgr.handleCarrierStatus(CALL_ID, RINGING(), 'twilio');
+    await vi.waitFor(() => expect(nothingSent()).toHaveLength(1));
+    expect(String(nothingSent()[0]![1])).toContain('out of order');
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+    expect(stillConnecting()).toEqual([]);
+    // The late terminal still lands on the row's late path.
+    await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', { CallSid: CALL_SID, CallStatus: 'completed', CallDuration: '30' }), 'twilio');
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+  });
+
+  it('`ringing` while the stream`s stop is still tearing the call down: nothing sent', async () => {
+    const { mgr, pstn } = await streaming();
+    let release: () => void = () => {};
+    // Hold the terminal write so the session is still tearing down when the ringing lands.
+    mockRepo.update.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(null); }));
+    pstn.emit('message', JSON.stringify({ event: 'stop', streamSid: `MZ${'c3'.repeat(16)}`, stop: { callSid: CALL_SID } }));
+    await vi.waitFor(() => expect(mgr.getSession(CALL_ID)!.isTearingDown).toBe(true));
+    await mgr.handleCarrierStatus(CALL_ID, RINGING(), 'twilio');
+    await vi.waitFor(() => expect(nothingSent()).toHaveLength(1));
+    release();
+    await vi.waitFor(() => expect(mgr.getSession(CALL_ID)).toBeUndefined());
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+    expect(stillConnecting()).toEqual([]);
+  });
+
+  it('`ringing` after the terminal: nothing sent', async () => {
+    const mgr = await dial();
+    await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', { CallSid: CALL_SID, CallStatus: 'busy' }), 'twilio');
+    expect(mgr.getSession(CALL_ID)).toBeUndefined();
+    await mgr.handleCarrierStatus(CALL_ID, RINGING(), 'twilio');
+    await vi.waitFor(() => expect(nothingSent()).toHaveLength(1));
+    expect(nothingSent()[0]![0]).toMatchObject({ settled: 'terminal', eventType: 'ringing' });
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+    expect(stillConnecting()).toEqual([]);
+  });
+
+  it('the terminal before the answer: the answer gets no plan, and nothing is sent', async () => {
+    const mgr = await dial();
+    await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', { CallSid: CALL_SID, CallStatus: 'completed', CallDuration: '4' }), 'twilio');
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toEqual([expect.objectContaining({ status: 'completed', outcome: 'remote_hangup' })]);
+    mockRepo.findById.mockResolvedValue(endedRow);
+    expect(await mgr.answerCarrierCall(CALL_ID, ANSWER(), 'twilio')).toBeNull();
+    await vi.waitFor(() => expect(nothingSent()).toHaveLength(1));
+    expect(nothingSent()[0]![0]).toMatchObject({ settled: 'terminal', eventType: 'answer' });
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+    expect(lifecycle.filter((e) => e.phase === 'answered')).toEqual([]);
+  });
+
+  it('a leg that may still be live is still hung up: `ringing` after a teardown that had no SID to send', async () => {
+    twilioAdapter.initiateCall.mockResolvedValueOnce({ providerCallId: '' });
+    const mgr = await dial();
+    await mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+    mockRepo.findById.mockResolvedValue({ ...endedRow, status: 'canceled', provider_call_id: null });
+    await mgr.handleCarrierStatus(CALL_ID, RINGING(), 'twilio');
+    await vi.waitFor(() => expect(twilioAdapter.endCall).toHaveBeenCalledWith(CALL_SID));
+    expect(stillConnecting()).toHaveLength(1);
+  });
+
+  it('a leg that may still be live is still hung up: `ringing` after an answered call whose own hangup failed', async () => {
+    const { mgr } = await streaming();
+    twilioAdapter.endCall.mockRejectedValueOnce(new Error('Twilio unreachable'));
+    await mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    expect(twilioAdapter.endCall).toHaveBeenCalledTimes(1);
+    expect(mgr.getSession(CALL_ID)).toBeUndefined();
+    mockRepo.findById.mockResolvedValue(endedRow);
+    await mgr.handleCarrierStatus(CALL_ID, RINGING(), 'twilio');
+    await vi.waitFor(() => expect(twilioAdapter.endCall).toHaveBeenCalledTimes(2));
+    expect(twilioAdapter.endCall).toHaveBeenLastCalledWith(CALL_SID);
+    expect(nothingSent()).toEqual([]);
   });
 });
 
