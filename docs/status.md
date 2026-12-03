@@ -61,6 +61,47 @@ A carrier declares which accounts a call may be placed on: the service's own (en
 | Pacing (CR15) | Done | The tick plans no dials past an account's carrier share or a carrier account's own cap; the pinned `it.fails` for the carrier share now passes |
 | 5 Ratify | Open | Manas: the rest of CR1–CR15 and the questions left in `carriers.md` §6 |
 
+### Twilio, on the service's account and tenants' own 2026-12-03 (TW1–TW30, [`twilio.md`](twilio.md))
+
+Twilio joins as a third carrier on both account modes: the service's own account (optional, from
+env, TW3) and tenants' own accounts (sealed credentials), outbound and, on tenants' accounts,
+inbound. Built as the work packages of `twilio.md` §4; every ruling is default, pending Manas.
+Nothing has run against a real Twilio account.
+
+| Step | State | Evidence |
+|---|---|---|
+| TW-A Foundation | Done | Migration `0094_twilio_provider.sql` (the provider row, `inactive`); the `TWILIO_*` settings and their load checks (TW3); `serviceAccountReady` read by the carriers list, campaign start and the dial; the path-token stream routes (TW8) and the token redacted in log lines and request logs; the carrier-neutral dial-rate gate (`telephony/dial-rate.ts`); `urlAllowed` on recording access (TW14); numbers added by hand on a carrier with a service account (TW16); the cluster's `carrier.twilio_callback`. `twilio.md` §4 TW-A lists the commits |
+| TW-B Carrier core | Done | `telephony/twilio/`: the catalogue entry, the carrier module, the credential spec and number sync, the adapter (dial, hangup, call status, recordings), the signature check, the callback readers; unit tests under `test/unit/telephony/twilio/` |
+| TW-C Mock carrier | Done | `apps/server/test/mocks/twilio/`, checked by the real adapter against it |
+| TW-F Consoles | Done | Super-admin: Twilio's credential fields, Add number on the service's account only, no Move or Inbound panel on a service number, the inbound section in neutral words; console: the campaign's carrier choice with a Twilio account (`CampaignBuilderPage.carrier`) |
+| TW-D Outbound end to end | Done | The callback routes, a call through the bridge, `0095_twilio_active.sql` (the provider row `active`), and `twilio-call-e2e`, `twilio-cluster-forwarding`, `twilio-dial-rate`, `live-listen-twilio-e2e` (rest lane) and `twilio-ring-deadline-wall-clock` (wall-clock lane) on the mock carrier, on both account modes |
+| TW-E Inbound | Done | The inbound operator service made carrier-neutral (`telephony/inbound/`, the registry, TW19); Twilio's TwiML App client, answer, status and fallback routes; `twilio-inbound-e2e`, `twilio-inbound-admin`, `twilio-inbound-connect-bridge` on the mock carrier |
+| TW-G Docs and observability | Done | This entry, `twilio.md` as built, `carriers.md`, `decisions.md` (TW1–TW30), `operations.md` ("Enabling Twilio", "Twilio: the staging check"), `DEPLOYMENT.md` 8.9, the Grafana rules' and dashboard's text naming Twilio beside Plivo (TW25) |
+| TW-H BYOC trunks | Not built | Pending Manas (`twilio.md` §5 Q1, TW27) |
+| Staging check (TW30) | **Not started** | Needs a real Twilio account. **A release carrying `0095` does not go to production before it passes** (`operations.md`, "Twilio: the staging check"): `Status=completed` on a ringing call, number paging, the recording media answer and its host, the `<Say>` voice and language, one full outbound and inbound call with recording and playback |
+| Ratify | Open | Manas: TW1–TW30 and the eleven questions of `twilio.md` §5 |
+
+Open items found while building and recording it (none fixed in TW-G):
+
+- **Recordings of inbound calls** post their callback to the outbound recording route with a token
+  minted at the bind; covered by the mock carrier's suites, not yet proven on a real call (staging
+  check step 6).
+- **`frameOutbound` with no stream id** sends a media frame without `streamSid` where the plan said
+  to send nothing. Harmless today: the bridge holds the relay until Twilio's `start` names the
+  stream (`negotiatesOnStart`).
+- **The answer callback has no replay key** (Twilio signs no nonce): a replayed answer is answered
+  with the same plan, which is idempotent. The outbound status callback's replay check fails open
+  when Redis cannot answer, Twilio's inbound status callback fails closed (503, Twilio retries): by
+  design, as the code says, but different.
+- **Twilio's own fallback route** (`TWILIO_INBOUND_FALLBACK_TWIML`) says "Sorry, we can't take your
+  call right now…", while the hosted fallback file in `DEPLOYMENT.md` 8.9 (and Plivo's) uses the
+  standard busy words. Cosmetic; decide one.
+- **`plivoNumberToE164('12')` gives `+12`** (`packages/domain`), so a sync on Plivo or Twilio would
+  keep a two-digit "number". Older than Twilio; Twilio's sync and inbound reader use the same rule.
+- **Twilio signs the media socket's handshake** (`X-Twilio-Signature` on the WebSocket upgrade); we do
+  not check it. The path token is the check, as for the other carriers.
+- The review findings of TW-G are to be listed here.
+
 ### Tidy-up 2026-10-16/17
 
 Manas asked on 2026-10-16 for the whole tidy-up plan to be implemented. Decisions and the
@@ -3252,6 +3293,7 @@ The full list is [`decisions.md`](decisions.md), §5. In short, all with Manas:
 | Account creation | Ratify AA1–AA3, AA5, AA6 (`decisions.md` §4): tenant admins need a tenant-wide seat to create accounts; names unique in the tenant ignoring case; creates in one tenant serialised; accounts listed oldest first; no rename or delete yet. AA4 is decided: a tenant admin's new account has zero call capacity until a super admin sets it |
 | Inbound calls | The persona review's product rulings are decided and built (IQ48–IQ57, above); at the pilot's start raise `MOBILE_MIN_SUPPORTED_VERSION` to the first release that declares `caps=inbound` (IQ56); in-app voicemail playback after the pilot (IQ53). Engineering follow-ups: split the inbound call slot out of the station controller and merge the campaign `NotesAutosave` into `CallAutosave`; the `agent_audio` Kotlin tests now run in CI (`mobile.yml`, after the Android build). A Plivo account for P0. Ratify the fix pass's defaults IQ25–IQ45 (`decisions.md` §4, "Inbound fix pass"): the 15 s rejoin grace, the 120 s unmatched wrap-up, the busy words for withheld and DNC callers, the kill switch's closed message, the upload limits, the alert thresholds. Sign off the standard recordings (listening and licence); decide the voicemail and spine retention for a UK pilot |
 | Mode B (ringing an away phone) | Ratify the rest of Mode B (`decisions.md` §4, "Mode B"; IQ59, IQ62, IQ63, IQ65, IQ67, IQ73 decided 2026-11-13, IQ74 for now): IQ58, IQ60, IQ61, IQ64, IQ66, IQ68–IQ72 (incl. the token-only answer and decline), N1–N5, the second review round's IQ75 (a push failure is the device's or the service's; only the service's pauses ringing), IQ76 (one absence, one `since`; every `ring_off` names its absence) and IQ77 (the token-only ring routes limited per IP and ringing call), IQ78 (one ring rule: an agent at the maximum misses refused `away_ring` with `ring_not_allowed` until they go available, and ended `ring_missed` by the reconcile), the app's IQ79 ("Stop ringing" stops ringing for this absence through `device_away`, never an opt-out), IQ80 (a late `ring_off` dropped), IQ81 (the return banner only on a concrete reason; its 4 h must track `AGENCY_AWAY_RING_MAX_MS`), IQ82 (a 429 on the token-only ring routes retried once, natively) and IQ83 (`device_away` during a ring not yet answered declines it; an attach without `caps=inbound` during a ring ends the absence as `device_away`), and OS7 treating an `away_ring` session as idle; revisit IQ74 (away time as break in reports). A field test on Android phones (a locked phone, a headset or car answer, Android 14/15, battery killers, a force-stop), the FCM service account, the Play Console full-screen-intent declaration; iOS after its first compile (Apple account, APNs key) |
+| Twilio (2026-12-03) | Ratify TW1–TW30 (`decisions.md`, "Twilio as a third carrier (TW)"; `twilio.md` §3) and answer `twilio.md` §5: BYOC trunks (TW-H, TW27), the optional service account (TW3), the Auth Token rather than API keys (TW4), regions (TW5), the calls-per-second value per deployment (TW12), mono recordings (TW13), verified caller IDs (TW17), the stream token in the path (TW8), and who provides a real Twilio account for the staging check that gates `0095` in production (TW30) |
 | Plivo on tenants' own accounts | Ratify PL1–PL16 (`decisions.md` §4, "Plivo on tenants' own accounts"): a 403 on dial read as a geo-permission refusal; the three automatic pauses (`carrier_auth`, `carrier_account_unavailable`, and `carrier_refusing_calls` after five refusals in a row, PL11); a carrier with no webhook base not offered or started (PL12); numbers of a credential that cannot dial not offered; synced numbers tenant-wide; recordings from `media.plivo.com` only; the calls-per-second default of 2 per account; the carrier choice shown only with more than one carrier account |
 | Navigation labels (2026-11-15) | Ratify NV1, NV2 (`decisions.md`, "Rulings of 2026-11-15: navigation labels"): section names read as labels, not tabs; the campaign bar's labels sit above their groups and stay on a phone (amends IN14) |
 | Recording (2026-11-15) | RC2 and RC5 are decided (a recording the call did not ask for is discarded on every carrier, and the retention purge clears the old links). Ratify RC3 (the recording proxy's 20 s covers the carrier only, not our own credential lookup) and RC4 (`PLIVO_RECORDING_REDIRECT_HOSTS`) |
@@ -3408,6 +3450,12 @@ account their browser last had open. Every signed-in console page is now served 
       `TELEPHONY_CREDENTIAL_ACTIVE_KEY` set and backed up apart from the database;
       `PLIVO_WEBHOOK_BASE_URL` the public https origin plus `/api/v1/webhooks/plivo`
       (`operations.md`, "Enabling Plivo for a tenant").
+- [ ] Twilio (only if calls go on Twilio): **a release carrying `0095_twilio_active.sql` only after
+      the staging check has passed** (`operations.md`, "Twilio: the staging check", TW30);
+      `TWILIO_WEBHOOK_BASE_URL` the public https origin plus `/api/v1/webhooks/twilio`; the
+      service's `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` both or neither; for tenants' accounts
+      the keyring as for Plivo; with Twilio inbound, `TWILIO_INBOUND_FALLBACK_URL` set to TwiML
+      hosted off this deployment (`DEPLOYMENT.md` 8.9).
 - [ ] Inbound calls (only if a credential will have inbound enabled): `MEDIA_WORKERS=0` for as long as
       any credential has inbound enabled, and `PLIVO_INBOUND_FALLBACK_ANSWER_URL` set to the fallback
       XML hosted off this deployment (`DEPLOYMENT.md` 8.6); the Grafana inbound rules applied.

@@ -1,9 +1,14 @@
 # Carriers: service accounts, tenant accounts, and adding a carrier
 
-How a carrier (VoiceLink, Plivo, a future one) plugs into the voice engine, which carrier
+How a carrier (VoiceLink, Plivo, Twilio, a future one) plugs into the voice engine, which carrier
 **accounts** a call may be placed on, and the rulings CR1–CR15 that let VoiceLink run on a
 tenant's own account (bring-your-own-carrier, BYOC) as Plivo does. Amends B18 (VoiceLink was the
 service's account only). Rulings are **default, pending Manas** until he ratifies them.
+
+Twilio, the third carrier (2026-12-03), is planned and recorded in [`twilio.md`](twilio.md)
+(rulings TW1–TW30). It is the first carrier with an **optional** service account and the first with
+a service account **and** synced tenant numbers, so three rulings here are amended by it: CR6 by
+TW16, CR10 by TW3 and CR11 by TW19 (each row below says how).
 
 ## 1. Where things stood (2026-11-25)
 
@@ -30,8 +35,8 @@ Every carrier declares which **account modes** it supports:
 
 | Mode | Credential on the call, campaign and number | Configured by | Today |
 |---|---|---|---|
-| `service` | `NULL` | env (`config.telephony.<carrier>`) | VoiceLink |
-| `tenant` | a `telephony_credentials` row of the call's tenant and carrier | super-admin, sealed in Postgres (B19) | Plivo, VoiceLink |
+| `service` | `NULL` | env (`config.telephony.<carrier>`) | VoiceLink, Twilio |
+| `tenant` | a `telephony_credentials` row of the call's tenant and carrier | super-admin, sealed in Postgres (B19) | Plivo, VoiceLink, Twilio |
 
 A carrier may support one mode or both. Every rule that used to ask "does it have a spec?" now
 asks the specific question:
@@ -39,6 +44,14 @@ asks the specific question:
 - `carrierHasServiceAccount(p)`: may a campaign, number or call on `p` have a null credential?
 - `carrierTakesTenantAccounts(p)`: may it have a credential set?
 - `carrierAccountModeAllowed(p, credentialId)`: the check for one row.
+
+The carriers today, as their catalogue entries declare them:
+
+| Carrier | Service account | Tenant accounts | Tenant numbers | Inbound | Recordings public | Stream token in |
+|---|---|---|---|---|---|---|
+| VoiceLink | yes, required at load in production (no `serviceAccountReady`) | yes (CR2; needs `VOICELINK_BASE_URL`, `tenantAccountsReady`) | `manual` (CR6) | no | yes (CR12) | `query` |
+| Plivo | no | yes | `sync` | yes | no | `query` |
+| Twilio | yes, optional (`serviceAccountReady`: `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`, TW3) | yes (TW4) | `sync` (TW15); the service account's numbers by hand (TW16) | yes, tenant accounts only (TW19, TW21) | no (TW13) | `path` (TW8) |
 
 ### 2.2 The carrier catalogue (one list, no codecs)
 
@@ -51,16 +64,26 @@ interface CarrierDescriptor {
   name: string;                                  // agency_calls.provider, telephony_providers.name
   cancelsRinging: boolean;                       // SP3 (was carrier-ringing.ts)
   accounts: { service: boolean; tenant: boolean };
-  inbound: boolean;                              // tenant-account inbound (docs/inbound.md); Plivo only
+  inbound: boolean;                              // tenant-account inbound (docs/inbound.md); Plivo and Twilio
   recordingsArePublic: boolean;                  // recording URLs need no auth (CR12)
   webhookBaseUrl(telephony: TelephonyConfig): string; // env only, never tenant data
+  tenantAccountsReady?(telephony: TelephonyConfig): boolean;  // more env a tenant account needs (VoiceLink)
+  serviceAccountReady?(telephony: TelephonyConfig): boolean;  // an OPTIONAL service account is configured (Twilio, TW3)
 }
 ```
 
+`serviceAccountReady` is declared only by a carrier whose service account is optional. It is read
+with the webhook base by `carrierDialReady(p, 'service')` and `serviceAccountDialReady(p)`
+(`telephony/carrier-dial-readiness.ts`): a service account that is not ready is not offered by
+`GET /proxy/agency/carriers`, a campaign on it is not started (409 `carrier_not_ready`, whose copy
+now covers an unconfigured service account too), and a dial on it is refused unsent. A campaign
+**save** is not checked for it (TW3). A carrier with no `serviceAccountReady` (VoiceLink, whose
+account is required at load) is not judged, as before.
+
 These derive from the descriptor plus the credential spec, never from a name:
 
-- **Number source** of a tenant-account carrier: `sync` when its spec has `listNumbers` (Plivo),
-  otherwise `manual` (VoiceLink, CR6).
+- **Number source** of a tenant-account carrier: `sync` when its spec has `listNumbers` (Plivo,
+  Twilio), otherwise `manual` (VoiceLink, CR6).
 - **Inbound** controls: shown only when `inbound` is true (CR11).
 
 ### 2.3 The heavier per-mode pieces
@@ -70,16 +93,32 @@ the catalogue (§4).
 
 | Piece | Where | Required when |
 |---|---|---|
-| `CarrierModule` (media, hangup style, lifecycle) | `<carrier>/<carrier>.media.ts`, listed in `carrier-modules.ts` | always |
+| `CarrierModule` (media, hangup style, lifecycle, `streamTokenIn`) | `<carrier>/<carrier>.media.ts`, listed in `carrier-modules.ts` | always |
 | Service adapter from env | `SERVICE_ADAPTERS` in `factory.ts` | `accounts.service` |
 | Tenant adapter from a resolved credential | `TENANT_ADAPTERS` in `factory.ts` (was `BYOC_ADAPTERS`) | `accounts.tenant` |
 | Credential spec (fields, schemas, `check`, optional `listNumbers`, optional `reservedAccountRefs`) | `<carrier>/<carrier>.credential-spec.ts`, listed in `credentials/credential-specs.ts` | `accounts.tenant` |
-| Recording access (`service` and/or `tenant` entry) | `recording-access.ts` | for each supported mode |
+| Recording access (`service` and/or `tenant` entry; optional `urlAllowed`) | `recording-access.ts` | for each supported mode |
 | Callback routes | `api/routes/webhooks/<carrier>.ts` | always |
+| Inbound entry (client factory, settings, error reading, operator copy) and inbound routes | `telephony/inbound/inbound-carriers.ts`; `api/routes/webhooks/<carrier>-inbound.ts` | `inbound` (TW19) |
 
 `factory.ts` keeps no `switch` on a name. `buildProviderConfig` and `instantiate` become a lookup
 in `SERVICE_ADAPTERS`. `webhook-url-builder.ts` reads `descriptor.webhookBaseUrl`.
 `recording-url-resolver.ts` reads `recordingsArePublic`. A tenant account may need more from env than the webhook base (`tenantAccountsReady`, read by `carrierDialReady`).
+
+Three carrier-neutral pieces came with Twilio (TW-A, [`twilio.md`](twilio.md) §1):
+
+- `CarrierModule.streamTokenIn`: `'query'` (VoiceLink, Plivo: `…/pstn-stream?token=…&w=…`) or
+  `'path'` (Twilio, which drops a stream URL's query: `…/pstn-stream/<token>[/<w>]`). The routes are
+  `PSTN_STREAM_ROUTES` in `api/routes/webrtc-call.routes.ts`; `core/bridge/carrier-urls.ts` builds
+  both forms, and the token segment is redacted wherever a URL is logged (TW8).
+- `RecordingAccess.urlAllowed?(url)`: a check of the first URL as a whole, beyond its host, for a
+  carrier whose recording host also serves its API (Twilio's `api.twilio.com`). Every first request
+  is checked with it before anything is sent (the playback proxy and the analysis fetch); a refusal
+  is `url_not_allowed` (TW14, amending PL6's wording, not its intent).
+- The calls-per-second gate is `telephony/dial-rate.ts` (`dialRateKey(carrier, account)`,
+  `acquireDialSlot`), keyed per carrier and account; Plivo's names in `plivo/plivo-dial-rate.ts`
+  re-export it, its limiter keeping its own process-wide instance on the same Redis keys
+  (`plivo:dial_rate:<auth_id>`).
 
 ## 3. Rulings
 
@@ -90,12 +129,12 @@ in `SERVICE_ADAPTERS`. `webhook-url-builder.ts` reads `descriptor.webhookBaseUrl
 | CR3 | A VoiceLink credential is checked by logging in (`POST /v1/auth/login`), with redirects refused and a 10 s bound. 2xx with a token is `ok`. 401, 403 and 422 are `rejected`. Anything else is `unreachable`. The username of the service's own VoiceLink account is reserved: a tenant credential naming it is refused at create and rotate (`reservedAccountRefs`, compared case-insensitively), so a tenant can never dial on the service's account under a credential of its own | default, pending Manas |
 | CR4 | A VoiceLink tenant adapter logs in with the credential. It shares one login per credential, secret version and API base between its dial and call-control adapters (a cache of at most 256; a rotation drops the older versions' logins). A 401 logs in again only if the refused token is still the cached one; otherwise it joins the login in flight or retries on the newer token. **The login is the only verdict on the credential:** a login refused with 401, 403 or 422 is `CarrierAuthRejectedError`, so PL2 applies (the campaign pauses `carrier_auth`; the credential is marked `invalid` against that secret version). An `add_lead` still 401 after a successful re-login is `CarrierApiRefusedError`: no verdict on the credential and no `carrier_auth` pause, since another process's login may have retired the token. It ends `CARRIER_API_REFUSED`, settles as any carrier refusal, and is counted in `carrier_dial_refusals_total{kind="api_refused"}` (alert `agy-carrier-api-refused`). It counts in its own refusal streak, not PL11's: 10 in a row on one campaign with no call placed between pauses it `carrier_refusing_calls`, audited with `cause: carrier_api_refused`. On the soft phone it fails and pauses nothing. A 429 on `add_lead` is `CarrierRateLimitedError`, back-pressure as Plivo's 429 is (PL7). Any other 4xx is `CarrierDialRefusedError`, counted by PL11; a 5xx is `CarrierDialRefusedError` with its status, not counted. With no API base, a tenant dial is refused before the carrier (`CarrierDialNotSentError`, `configuration`). The service account's error classes are unchanged | **Decided** (Manas, 2026-11-25: alert and breaker) |
 | CR5 | Everything else about a VoiceLink call is the same on either account: A-law media, the stream URL in `add_lead`, no hangup API (`close_media`), ringing that cannot be cancelled (SP3), the queued-dial pickup timeout, and the token-only status callback (VoiceLink signs nothing) | default, pending Manas |
-| CR6 | VoiceLink has no API to list an account's numbers, so a tenant VoiceLink number is added by hand by a super-admin and **pinned** to one of the tenant's VoiceLink credentials. `POST /super-admin/phone-numbers` takes an optional `telephony_credential_id`. A null credential is accepted only on a carrier with a service account. A credential is accepted only on a carrier whose tenant numbers are `manual`, and it must be `active` and of that carrier. The number is assigned untagged to the credential's tenant in the same transaction, as a sync does (PL5). A number already on the service's account moves to a tenant's account once, with `POST /super-admin/phone-numbers/:id/pin`. That move is refused while the number is assigned to another tenant, or while a service-account campaign that is not finished holds it as a caller ID (the first 5 are named). It is done under the same locks as a create or a sync (credential row, then number row). A carrier whose numbers are synced (Plivo) refuses numbers added or moved by hand. A pin never changes once set, and nothing unpins | default, pending Manas |
+| CR6 | VoiceLink has no API to list an account's numbers, so a tenant VoiceLink number is added by hand by a super-admin and **pinned** to one of the tenant's VoiceLink credentials. `POST /super-admin/phone-numbers` takes an optional `telephony_credential_id`. A null credential is accepted only on a carrier with a service account. A credential is accepted only on a carrier whose tenant numbers are `manual`, and it must be `active` and of that carrier. The number is assigned untagged to the credential's tenant in the same transaction, as a sync does (PL5). A number already on the service's account moves to a tenant's account once, with `POST /super-admin/phone-numbers/:id/pin`. That move is refused while the number is assigned to another tenant, or while a service-account campaign that is not finished holds it as a caller ID (the first 5 are named). It is done under the same locks as a create or a sync (credential row, then number row). A carrier whose numbers are synced (Plivo) refuses numbers added or moved by hand. A pin never changes once set, and nothing unpins. **Amended by TW16** ([`twilio.md`](twilio.md)): a number with no credential may be added by hand on any carrier with a service account, whether or not its tenant numbers sync (Twilio's service account); a number with a credential is still added by hand only on a `manual` carrier, so a synced carrier's numbers are never moved by hand to a tenant's account. Super-admin's "Add number" offers such a carrier for the service's account only, with no account picker | default, pending Manas |
 | CR7 | A pinned number follows PL4 and PL13 whichever way it was pinned (synced or by hand): it is offered as a caller ID only while its credential is `active`, a campaign on that credential dials only from it, and it cannot be assigned to another tenant | default, pending Manas |
 | CR8 | A campaign's carrier account is valid when the carrier supports its mode (CR1): a null credential needs a service account; a set credential needs tenant accounts and an `active` credential of this tenant and carrier (unchanged). Moving between the two modes on one carrier is a carrier-account change, judged as one (all caller IDs re-checked) A caller-ID-only edit is not judged on mode (an old campaign on a carrier the catalogue does not know keeps its carrier); CR9 still runs on it. | default, pending Manas |
 | CR9 | A service-account campaign may not take, or dial, a caller ID that is a number pinned to any credential: it would dial the tenant's DID on the service's account. The write judges the IDs it adds (every ID on a create, a change of carrier account, or a retry, which inherits its parent's pool), and judges them again in its own transaction with those numbers' rows held `FOR SHARE`, in id order as a sync takes them, so a move onto a tenant's account (CR6) and the write never both commit. A retry that meets a serialisation failure is run once more and then refused. The dial drops any pinned number a service-account campaign still holds (`dialableCallerIds`, on every dial path); with none left, start and resume refuse `campaign_caller_ids_unavailable`. `scripts/cleanup-service-campaign-pinned-caller-ids.ts` tidies what such campaigns store (`docs/operations.md`, "CR9 caller-ID clean-up") | **Decided** (Manas, 2026-11-25: the clean-up; 2026-11-26, review of PR #130: the dial filter and the locked write) |
-| CR10 | `GET /proxy/agency/carriers` offers the service account of every active carrier that has one (its webhook base is required at load in production, so it is not checked again here), plus every `active` credential of the tenant on a carrier that takes tenant accounts and can dial from this server on a tenant account (`carrierDialReady(provider, 'tenant')`, PL12). The console names each by alias plus account label (PL10). The service account's label is the alias alone | default, pending Manas |
-| CR11 | Inbound stays Plivo-only (`inbound: true` only on Plivo). Every inbound action on a credential (enable, disable, health, re-point and Link) is refused 409 `inbound_not_supported` for a carrier without it; the reads of inbound state still answer. The super-admin console shows inbound controls and the "Sync numbers" button only where the carrier's capabilities allow them. The API now says so (`supports_inbound`, `number_source`) | **Decided** (Manas, 2026-11-25) |
+| CR10 | `GET /proxy/agency/carriers` offers the service account of every active carrier that has one (its webhook base is required at load in production, so it is not checked again here), plus every `active` credential of the tenant on a carrier that takes tenant accounts and can dial from this server on a tenant account (`carrierDialReady(provider, 'tenant')`, PL12). The console names each by alias plus account label (PL10). The service account's label is the alias alone. **Amended by TW3** ([`twilio.md`](twilio.md)): a carrier whose service account is optional declares `serviceAccountReady`, and its service account is offered, started and dialled only while that and its webhook base are configured (`serviceAccountDialReady`); "not checked again here" still holds for a carrier with no `serviceAccountReady` (VoiceLink) | default, pending Manas |
+| CR11 | Inbound stays Plivo-only (`inbound: true` only on Plivo). **Amended by TW19** ([`twilio.md`](twilio.md)): Twilio takes inbound calls too, on tenant accounts only (TW21); the inbound operator service is carrier-neutral, each inbound carrier an entry in `telephony/inbound/inbound-carriers.ts` (its client implementing `InboundCarrierApi`), and the conformance test holds that registry equal to the carriers declaring `inbound`. Every inbound action on a credential (enable, disable, health, re-point and Link) is refused 409 `inbound_not_supported` for a carrier without it; the reads of inbound state still answer. The super-admin console shows inbound controls and the "Sync numbers" button only where the carrier's capabilities allow them. The API now says so (`supports_inbound`, `number_source`) | **Decided** (Manas, 2026-11-25) |
 | CR12 | Recordings of a call pinned to a credential always go through the recording proxy, which first resolves the credential for `recording`, so revoking it ends playback and analysis on every carrier (B21). On a carrier whose recordings are public (`recordingsArePublic`: VoiceLink), the proxy then sends the viewer to the stored URL if its host is on `VOICELINK_RECORDING_ALLOWED_HOSTS`, and never fetches it, since our egress cannot reach VoiceLink's recording host while the viewer's browser can. That means a `302` (`no-store`) for an `<audio src>`, or `{ redirect_url }` for a request that asks for JSON (the console's own fetches). Any other host gets the proxy's usual refusal. Analysis fetches the file server-side, as for the service account. Service-account VoiceLink recordings still go to the client directly | default, pending Manas |
 | CR13 | Concurrency (B22): a VoiceLink call on a tenant account takes the same global, account and per-account provider slots as one on the service account. A tenant carrier credential may also carry its own cap, `max_concurrent_calls` (`0077_credential_concurrency_cap.sql`; null is none): at most that many live calls on that carrier account at once, across all the tenant's accounts (a credential serves every account of its tenant, B20). It is in addition to the other scopes, never instead of them, and taken in the same admission (one Redis transaction in provider mode; after global and account on a legacy account). Every call on a tenant credential takes its scope and is counted, capped or not; only a cap refuses, so a cap set or lowered binds at once against the calls already live. Calls on the service's account take no credential scope. A full cap refuses `carrier_account_concurrency_limit` (429), which every caller treats as `provider_concurrency_limit`: the contact goes back uncharged, nothing pauses, PL11 does not count it, the soft phone says all lines are busy, an inbound call hears busy. With Redis unavailable a capped call is refused (an uncapped call on a legacy account is admitted uncounted). An unreadable cap refuses every call on the credential. Lowering the cap ends no live call. Set by super-admins (create, or `PATCH …/:id/concurrency`), audited with the previous cap | **Decided** (Manas, 2026-11-25: a cap per credential) |
 | CR14 | Adding a carrier means: a folder `telephony/<carrier>/` with its capabilities (catalogue entry), carrier module, adapter(s), credential spec when it takes tenant accounts, callback routes, recording access per mode, and one line in each registry list. Any piece missing for a declared mode fails `test/unit/telephony/carrier-conformance.test.ts`. No code outside `telephony/` and the carrier's own routes branches on its name | default, pending Manas |
@@ -111,7 +150,12 @@ in `SERVICE_ADAPTERS`. `webhook-url-builder.ts` reads `descriptor.webhookBaseUrl
   spec or tenant adapter exists for a carrier that does not declare it;
 - `accounts.service` has no service recording entry;
 - an adapter's `capabilities.cancelRinging` differs from the catalogue's `cancelsRinging`;
-- `inbound` is declared by a carrier whose tenant adapter cannot serve inbound.
+- `inbound` is declared by a carrier with no entry in the inbound registry
+  (`telephony/inbound/inbound-carriers.ts`), or an entry's client does not serve every member of
+  `InboundCarrierApi` (TW19);
+- `serviceAccountReady` is declared by a carrier with no service adapter, or reads ready on an
+  empty env (TW3);
+- a carrier with both modes does not reserve its service account's ref (CR3, TW6).
 
 `provider-capabilities.test.ts` and `carrier-modules.test.ts` keep their own checks and read the
 catalogue rather than separate name lists.
@@ -154,3 +198,4 @@ Still open:
 - **CR4:** does VoiceLink cancel an account's earlier token when it logs in again? The shared login and
   the stale-token check are precautions; the mock does not cancel, so they are not proven necessary.
 - Ratifying the rest of CR1–CR14.
+- Twilio's own questions, and ratifying TW1–TW30 with the three amendments above: [`twilio.md`](twilio.md) §5.

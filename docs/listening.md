@@ -353,8 +353,8 @@ and the socket's upgrade is handed to that worker as the station's is, `wsOwner:
 param: 'sessionId' }`). No audio crosses IPC; only the revoke does (`listen.revoke`).
 
 **What a frame costs.** VoiceLink with an `alaw8` agent is byte passthrough both ways: the tap
-copies the frame behind a tag byte. A Plivo customer leg is μ-law (`wireFormat: 'mulaw8'`): the tap
-maps it to A-law one byte at a time through `MULAW_TO_ALAW` (LS17 a: both 8 kHz, nothing to
+copies the frame behind a tag byte. A Plivo or Twilio customer leg is μ-law (`wireFormat: 'mulaw8'`;
+Twilio needs nothing new, [`twilio.md`](twilio.md) TW23): the tap maps it to A-law one byte at a time through `MULAW_TO_ALAW` (LS17 a: both 8 kHz, nothing to
 resample), only while someone listens; a carrier with no G.711 law would go through the tap's own
 codec instance to PCM16 16 kHz and its own `VoicelinkTranscoder.pcm16kToAlaw`. A `pcm16` agent leg goes through
 the tap's own PCM16 → A-law; an `alaw8` agent's messages (up to 1 s) are cut into 160-byte frames
@@ -592,7 +592,7 @@ agent's socket inside its re-attach window, the carrier's socket gated), and onl
 no codec, no tap call, no send.
 
 **The legs.** Customer: the carrier's wire audio as the bridge decoded it; A-law on the wire
-(VoiceLink) is copied; μ-law (Plivo, `wireFormat: 'mulaw8'`) is mapped by the 256-entry
+(VoiceLink) is copied; μ-law (Plivo and Twilio, `wireFormat: 'mulaw8'`, TW23) is mapped by the 256-entry
 `MULAW_TO_ALAW` (LS17 a), a whole 20 ms frame with nothing carried straight into its message; anything else goes through the tap's own `carrier.media.createCodec()` to
 PCM16 16 kHz and its own `VoicelinkTranscoder.pcm16kToAlaw`. Agent: a `pcm16` frame through the
 tap's own encoder; an `alaw8` message copied. Each leg has its own `AlawFramer`, so a 1 s agent
@@ -909,9 +909,9 @@ in Node and jsdom. Not run yet:
 - in a real browser: every console listening test runs in jsdom with a faked Web Audio, so the
   autoplay policy, A-law playback through a real `AudioContext`, the 4503 Try again and a hidden
   tab answering the server's pings are untested there;
-- against a real carrier: VoiceLink and Plivo are the mock carriers here (the tap reads the bridge's
-  legs, so it inherits the bridge's own unverified live-carrier check, [`status.md`](status.md)
-  phase 5 and Plivo step 5);
+- against a real carrier: VoiceLink, Plivo and Twilio are the mock carriers here (the tap reads the
+  bridge's legs, so it inherits the bridge's own unverified live-carrier check, [`status.md`](status.md)
+  phase 5, Plivo step 5 and Twilio's staging check, TW30);
 - on a phone: the app's "Monitoring and recording" button and `ListenFirstNoticeCard` are
   widget-tested only;
 - with mobile stations: no end-to-end test listens to a call whose agent is on the app
@@ -1125,7 +1125,9 @@ before every listener send"), which goes red for it.
   agent heard after `ended`, a grant whose call ended before its upgrade (4404, not "Listened to
   by"), a super-admin's session refused),
   `test/integration/telephony/live-listen-plivo-e2e.test.ts` (Plivo outbound; inbound parked then
-  connected), `test/integration/cluster/live-listen.test.ts` (`MEDIA_WORKERS=2`: the grant and the
+  connected), `test/integration/telephony/live-listen-twilio-e2e.test.ts` (Twilio outbound, on a
+  tenant's account and on the service's: both legs reach the listener, the call's end ends the
+  listen; TW23), `test/integration/cluster/live-listen.test.ts` (`MEDIA_WORKERS=2`: the grant and the
   socket on the owning worker, supersede across workers, revocation over IPC with the periodic
   re-check held off, a demotion between a grant and its upgrade, a worker killed mid-listen: its
   row closed `server_restarted` by the reap, the other worker's listen open and hearing).
