@@ -591,7 +591,9 @@ first; the whole order is "Setting up inbound calls for a tenant" below. **Check
 the Application with what is stored (the server also checks every Application every 15 minutes:
 `agy-inbound-application-broken`); after `url_mismatch`, `app_missing` or a change of
 `PLIVO_WEBHOOK_BASE_URL` / `PLIVO_INBOUND_FALLBACK_ANSWER_URL`, **Re-point** (calls already
-answered keep working for 24 h on the old token). Unassigning, retiring or deleting a linked number,
+answered keep working for 24 h on the old token). Check health also names linked numbers moved off
+the Application in the carrier's console (and, on Twilio, those on a SIP trunk); Re-point puts a
+moved one back and says which (`agy-inbound-numbers-off-app`). Unassigning, retiring or deleting a linked number,
 and a sync that retires it, unlink it automatically (each restored at Plivo when possible; the audit
 row `phone_number.inbound_unlinked` says `carrier: failed` with the app to put back by hand
 otherwise). **Disabling the credential keeps its links and routes**: while it is disabled its callers
@@ -850,8 +852,13 @@ only.
     cleared our App); a call to it must reach the trunk; the credential's health check must name it,
     the next health pass log it ("Numbers linked to inbound are attached to a SIP trunk") and
     `agency_inbound_numbers_on_trunk` read 1. **Unlink** it: it must stay on the trunk (audit
-    `carrier: 'skipped_on_trunk'`). **Link** must then refuse it. Take it off the trunk and link it
-    again to finish.
+    `carrier: 'skipped_on_trunk'`). **Link** must then refuse it. Link a second number, attach it to
+    the trunk, then take it off the trunk in the console: its `voice_application_sid` must still read
+    empty (taking it off does not give the App back; if it does, write that down), the health check
+    must name it under `numbers_off_app`, and the next pass log it ("Numbers linked to inbound are
+    not on the inbound app") and `agency_inbound_numbers_off_app` read 1. **Re-point**: it must say
+    the number was put back on the inbound app, the number must read our App, and a call to it must
+    reach us. Take the first number off the trunk and link it again to finish.
 15. **A number routed to another region.** Change the inbound processing region of a linked number to
     IE1 in Twilio's console and ring it: is the answer callback refused (signed with another
     region's token), and if not, are the recording and the hangup refused 404? Write down what was
@@ -1647,9 +1654,21 @@ caller of a tenant (or of the deployment) from reaching anyone.
   Check health on the credential (it names them). **Do:** ask the tenant which they want. The trunk
   takes the calls: **Unlink** each number (it stays on its trunk; nothing is written at Twilio,
   audited `skipped_on_trunk`). Our agents take them: the tenant takes each number off the trunk in
-  Twilio's console, then **Unlink** and **Link** it again (Link sets our App on it once more;
-  Re-point sets a number's App only when it recreates a missing App, and then refuses while a
-  linked number is on a trunk). The gauge falls on the next pass.
+  Twilio's console (that leaves it on no App, so `agy-inbound-numbers-off-app` would follow), then
+  **Re-point** the credential: it puts each linked number found off our App, and not on a trunk,
+  back on it, and says which (audited `restored_numbers`). The gauge falls on the next pass.
+- **`agy-inbound-numbers-off-app`**. **Means:** the health pass found linked numbers, not on a SIP
+  trunk, that are on no inbound app or another one at the carrier (Plivo's Application, Twilio's
+  TwiML App): moved in the carrier's console, or taken off a Twilio trunk, which leaves a number on
+  no App. Their callers reach whatever the number points at now (its own voice URL, another app,
+  or nothing), not our agents. **Check:** the WARN "Numbers linked to inbound are not on the
+  inbound app" (`credentialId`, `tenantId`, `numbers`), or Check health on the credential (it names
+  them). **Do:** ask the tenant whether the move was meant. Our agents take the calls:
+  **Re-point** the credential; it puts each such number back on our app and says which (audited
+  `restored_numbers`; a number the carrier failed on is named not checked: Re-point again). The
+  number is meant to go elsewhere: **Unlink** it (Unlink puts it back on the app it was on before
+  it was linked; tell the tenant if that is not the one they want now). The gauge falls on the
+  next pass.
 - **`agy-inbound-connect-unavailable`** (critical). **Means:** the server runs with `MEDIA_WORKERS`
   above 0 while a credential has inbound enabled: nobody is put through, every open-route caller is
   told "we'll call you back" (IB8; deployment invariant 8). **Do:** `MEDIA_WORKERS=0` and redeploy;

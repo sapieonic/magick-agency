@@ -1390,12 +1390,24 @@ and its env setting from the registry's copy. The console calls the object the "
 - The Application is named `inbound-<credential id>` on the tenant's account. Health compares each
   URL's address, method and (answer, hangup) token with what is stored: `ok`, `url_mismatch`
   (naming the URLs), `app_missing`, `unreachable`; `stored_urls_current` says whether env would give
-  the same URLs now; on Twilio it also names any linked number attached to a SIP trunk
-  (`numbers_on_trunk`, TW33). Re-point updates the Application (new token; the old one accepted for
-  `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`, 24 h); an Application gone from the account is made again
-  and every linked number moved onto it, except on Twilio while a linked number is on a SIP trunk:
-  moving it would take it off the trunk, so Re-point refuses before any write
-  (`phone_number_not_linkable`, naming the numbers).
+  the same URLs now. It also reads each linked, active number at the carrier (the first 25, one
+  request each, `INBOUND_HEALTH_NUMBERS_MAX`) and names those whose calls do not reach us: attached
+  to a SIP trunk (Twilio, `numbers_on_trunk`, TW33), and on no app or another one, not on a trunk
+  (`numbers_off_app`, on either carrier: moved in the carrier's console, or a Twilio number taken
+  off a trunk, which leaves it on no App). A check whose carrier fails on the numbers names none.
+  Re-point updates the Application (new token; the old one accepted for
+  `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`, 24 h) and then reads each linked number still on the
+  account and puts one found off the Application, and not on a trunk, back on it; one on a trunk
+  is left there. A carrier failure there stops that walk (the number it failed on and the rest
+  are named not checked) without failing the Re-point, so the new token is kept. Its answer
+  (`repoint`: `numbers_restored`, `numbers_on_trunk`, `numbers_not_checked`) and its audit row
+  (`restored_numbers`, `numbers_left_on_trunk`, `numbers_not_checked`) name them, and the console
+  says so. An Application gone from the account is made again and every linked number moved onto
+  it (the answer names them as restored; the audit row as `moved_numbers`), except on Twilio while
+  a linked number is on a SIP trunk: moving it would take it off the trunk, so Re-point refuses
+  before any write (`phone_number_not_linkable`, naming the numbers). So the console's remedy for
+  a number on a trunk is: Unlink it to leave it there, or have it taken off the trunk and then
+  Re-point; for a number off the app: Re-point.
 - Link: only an active number synced from the credential, assigned to its tenant, while the
   credential is active with inbound enabled, and (Twilio) not attached to a SIP trunk: Twilio
   clears a number's trunk when its App is set, so linking would take it off the tenant's trunk
@@ -1437,10 +1449,13 @@ and its env setting from the registry's copy. The console calls the object the "
   the carrier refused the credential or its secret cannot be opened), every series set each pass,
   and each one not `ok` is logged with its credential and tenant. The same pass logs, per
   credential, its linked numbers found on a SIP trunk (Twilio, TW33; "Numbers linked to inbound are
-  attached to a SIP trunk") and sets their total as `agency_inbound_numbers_on_trunk` (0 when none,
-  or when no check could ask). With none enabled nothing is asked or logged and the gauges read 0.
-  Alerts: `agy-inbound-application-broken` (pages), `agy-inbound-application-unchecked` and
-  `agy-inbound-numbers-on-trunk`.
+  attached to a SIP trunk", with the remedy: unlink to leave them there, or off the trunk and then
+  Re-point) and those found off the inbound app ("Numbers linked to inbound are not on the inbound
+  app", with Re-point as the remedy), and sets their totals as `agency_inbound_numbers_on_trunk`
+  and `agency_inbound_numbers_off_app` (0 when none, or when no check could ask). With none
+  enabled nothing is asked or logged and the gauges read 0. Alerts:
+  `agy-inbound-application-broken` (pages), `agy-inbound-application-unchecked`,
+  `agy-inbound-numbers-on-trunk` and `agy-inbound-numbers-off-app`.
 - **Before a route exists.** The Link confirmation says that until an account route answers the
   number its callers hear the closed message. The numbers list badges a linked number no route
   answers "Inbound · no route" (`inbound_route_name` on the list, `GET /super-admin/phone-numbers`),

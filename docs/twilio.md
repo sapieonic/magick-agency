@@ -436,12 +436,19 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
   Re-point's recreate path refuses (409 `phone_number_not_linkable`, naming the numbers) before any
   write while a linked number is on a trunk. Unlink and the §8.2 cascade release the link and leave
   the number on its trunk (audited `carrier: 'skipped_on_trunk'`, the previous App kept in the audit
-  row). The health check names each linked number found on a trunk (`numbers_on_trunk`, at most 25
-  looked up a check), and the 15-minute health pass logs them per credential and sets
-  `agency_inbound_numbers_on_trunk` (0 when none, or when no check could ask), so a linked number a
-  tenant moves onto a trunk after Link is seen. Twilio cleared its App when the trunk was set: to
-  take its calls here again, the tenant takes it off the trunk, then a super-admin unlinks and links
-  it again.
+  row). The health check reads each linked number (the first 25 a check; one lookup each, which
+  gives both its trunk and its App) and names each found on a trunk (`numbers_on_trunk`), and the
+  15-minute health pass logs them per credential and sets `agency_inbound_numbers_on_trunk` (0 when
+  none, or when no check could ask), so a linked number a tenant moves onto a trunk after Link is
+  seen. Twilio cleared its App when the trunk was set, and taking the number off the trunk does
+  not give it back: the number is then on no App, and its calls go to its own `VoiceUrl` (or
+  nowhere). The same lookup names it then (`numbers_off_app`, as it names a linked number the
+  tenant pointed at another App in the console), the pass counts it in
+  `agency_inbound_numbers_off_app` (alert `agy-inbound-numbers-off-app`), and **Re-point puts it
+  back**: with the App still there, Re-point reads each linked number and sets our App on one found
+  off it and not on a trunk (never one on a trunk), and its answer and audit row name them. So the
+  remedy for a number on a trunk is: to leave it there, Unlink it; to take its calls here, the
+  tenant takes it off the trunk in Twilio's console, then a super-admin re-points the credential.
 - **Region of a number.** An account homed in US1 can still route one number's inbound calls to
   another region (IE1, AU1) **(checked)**, and calls handled there are not on `api.twilio.com`. TW5
   does not cover this: such a number's callbacks may be signed with that region's Auth Token (every
@@ -477,8 +484,8 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
 | TW21 | Numbers on the **service's** Twilio account take no inbound calls here: inbound state lives on a credential row, and the service account has none | default, pending Manas |
 | TW22 | The inbound fallback is `TWILIO_INBOUND_FALLBACK_URL` when set, else our own `inbound-fallback` route, by the same rules as Plivo's (`docs/inbound.md` §3.3) | default, pending Manas |
 | TW23 | Live listening needs nothing new: the wire is `mulaw8`, mapped to A-law by the listen tap as for Plivo (LS17) | default, pending Manas |
-| TW24 | Contracts do not change for the core build (carrier names are strings on the wire; capability fields exist). So the mobile app's Dart wire types do not change; the literal check is still run. As built, TW33 added one field, `numbers_on_trunk` on the super-admin inbound health (`packages/contracts/src/api/platform/super-admin-inbound.ts`): super-admin only, so the Dart types are unaffected. Comments that say "Plivo" where they now mean "the carrier" are corrected in the docs package | default, pending Manas |
-| TW25 | Observability: no new metric. `provider="twilio"` appears in the existing series because the label's vocabulary is the catalogue. Alert rules and the dashboard are checked for `plivo` written as the only tenant carrier (descriptions, the dashboard's provider option) and widened | default, pending Manas |
+| TW24 | Contracts do not change for the core build (carrier names are strings on the wire; capability fields exist). So the mobile app's Dart wire types do not change; the literal check is still run. As built, TW33 added two fields on the super-admin inbound health, `numbers_on_trunk` and `numbers_off_app`, and Re-point's answer `TelephonyCredentialInboundRepointResponse` (its `repoint`: the numbers restored, left on a trunk, not checked) (`packages/contracts/src/api/platform/super-admin-inbound.ts`): super-admin only, so the Dart types are unaffected. Comments that say "Plivo" where they now mean "the carrier" are corrected in the docs package | default, pending Manas |
+| TW25 | Observability: no new metric for the core build (TW33 added two inbound gauges, `agency_inbound_numbers_on_trunk` and `agency_inbound_numbers_off_app`). `provider="twilio"` appears in the existing series because the label's vocabulary is the catalogue. Alert rules and the dashboard are checked for `plivo` written as the only tenant carrier (descriptions, the dashboard's provider option) and widened | default, pending Manas |
 | TW26 | The golden end-to-end suite (`apps/e2e`) gets no Twilio spec in this build, as it has none for Plivo. The server's Twilio mock (`apps/server/test/mocks/twilio`) is written so the simulator can mount it later | default, pending Manas |
 | TW27 | Twilio "BYOC Trunks" (the tenant's own SIP carrier connected into its Twilio account) are still a tenant account in our sense: same credential, same Calls API. Two things differ: each dial must name the trunk (`Byoc=BY…`), and the trunk's numbers are not in `IncomingPhoneNumbers`, so they cannot be synced. The design: an optional public field `byoc_trunk_sid` on the credential; a credential with one sends `Byoc` on every dial, refuses Sync, and takes its numbers by hand, pinned (CR6's path), so the number source becomes a property of the credential on this carrier. Inbound on trunk numbers is not offered. It is package TW-H, built only when Manas says so (§5 Q1) | default, pending Manas |
 | TW28 | Each new env name is documented in `apps/server/.env.example`, `operations.md` and `DEPLOYMENT.md`: `TWILIO_WEBHOOK_BASE_URL`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_CALLS_PER_SECOND` (1), `TWILIO_DIAL_RATE_MAX_WAIT_MS` (5000), `TWILIO_REQUEST_TIMEOUT_MS` (15000), `TWILIO_RING_TIMEOUT_SECONDS` (45, 5–120), `TWILIO_INBOUND_FALLBACK_URL`, `TWILIO_RECORDING_REDIRECT_HOSTS` | default, pending Manas |
@@ -486,7 +493,7 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
 | TW30 | Twilio is switched on in production only after a staging check on a real Twilio account has passed: `TWILIO_WEBHOOK_BASE_URL` is not set in production before then. `0095` may ship in any release: while the base is unset every Twilio dial is refused before anything is sent, no Twilio account (the service's or a tenant's) is offered for campaigns or started, and enabling inbound on a Twilio credential is refused (`inbound_unconfigured`). The check (`operations.md`, "Twilio: the staging check") covers what Twilio's documentation leaves open or a region can change: the recording media answer (direct or a redirect, and to which host) first; `Status=completed` on a queued, ringing and ended call and what it answers; `TimeLimit` on a live call and where it counts from; the `<Say language="en-GB">` voice an account defaults to; that the connection overrides are honoured on all four callback URLs; the recovery's read of a call's recordings; Twilio's answer-URL timeout against our 4 s inbound budget; the withheld-caller numbers; a number on a SIP trunk; a number routed to another region; number paging on the account; and one full outbound and inbound call with recording and playback, on both account modes | default, pending Manas |
 | TW31 | A recording whose callback never comes is fetched: a carrier module may declare `recoversMissingRecordings` (Twilio alone). A recorded, answered call that ends with no recording URL is noted (and taken out again when its callback stores the URL), and every 2 minutes the main process asks the carrier's `getRecordingUrl` for each such call that ended 2 to 30 minutes ago, every one due in a pass (bounded at 2,000 calls or one interval; one whose write failed stays queued), on the account the call was placed on (its credential resolved for `recording`: a revoked one is not asked). What it answers goes through the recording callback's own path and checks (`completed`, this account's, our built URL, never over a stored URL) | default, pending Manas |
 | TW32 | Twilio's inbound status callback fails **open** when the replay guard cannot be asked (Redis down, the guard answering `unavailable`): processed with a warning once its signature has passed, as Twilio's outbound callbacks are. Twilio retries a 503 at most twice (the overrides, §2.7), so failing closed would lose the hangup and leave the leg live through an outage. Plivo's inbound callbacks still fail closed | default, pending Manas |
-| TW33 | We never set the App of a Twilio number attached to a SIP trunk: Twilio clears a number's `trunk_sid` when its `VoiceApplicationSid` is set, so the write would succeed and silently take the number off the tenant's trunk. Link refuses such a number with the reason told to the operator; Re-point's recreate path refuses naming the numbers; Unlink and the cascade release the link and leave the number on its trunk (`skipped_on_trunk`). The inbound health check names each linked number found on a trunk, and the 15-minute pass logs them and counts them in `agency_inbound_numbers_on_trunk` (alert `agy-inbound-numbers-on-trunk`) | default, pending Manas |
+| TW33 | We never set the App of a Twilio number attached to a SIP trunk: Twilio clears a number's `trunk_sid` when its `VoiceApplicationSid` is set, so the write would succeed and silently take the number off the tenant's trunk. Link refuses such a number with the reason told to the operator; Re-point's recreate path refuses naming the numbers; Unlink and the cascade release the link and leave the number on its trunk (`skipped_on_trunk`); Re-point with its App still there leaves it too (it puts back only a linked number found off the App and not on a trunk). The inbound health check names each linked number found on a trunk, and each found off our App and not on a trunk (on no App: taken off a trunk, which leaves it on none; or on another App), and the 15-minute pass logs them and counts them in `agency_inbound_numbers_on_trunk` and `agency_inbound_numbers_off_app` (alerts `agy-inbound-numbers-on-trunk`, `agy-inbound-numbers-off-app`). The remedy that works for a number on a trunk: Unlink it to leave it there, or have it taken off the trunk and then Re-point | default, pending Manas |
 
 ## 4. Build plan
 
@@ -606,7 +613,9 @@ greps the adapter's log output).
 
 **Status: built** (`a0e99a0`; TW-D added the list of a call's recordings, `a7a612c`). Its findings
 went into TW-B and TW-D and are recorded in §2. Since the second review it also models a number's
-App and trunk excluding each other, the connection overrides (retries as `rc` and `rp` ask, the
+App and trunk excluding each other (a test attaches a number to a trunk, takes it off one,
+which leaves it on no App, or points it at another App as the tenant would in the console:
+`attachNumberToTrunk`, `detachNumberFromTrunk`, `pointNumberAt`), the connection overrides (retries as `rc` and `rp` ask, the
 fragment left out of the signature, inbound included), checks that our outbound media is base64
 μ-law (`frameProblems`), and can hold back a recording callback or send it late. Committed files hold no literal Twilio-shaped id or
 32-hex token (GitHub's secret scanning would refuse the push): tests build them from pieces.
@@ -743,7 +752,7 @@ path can reach it (TW21).
 **Status: built** for the docs and observability (this record, `carriers.md`, `decisions.md`, the
 other docs below, the Grafana descriptions; `DEPLOYMENT.md` 8.9, `operations.md` "Enabling Twilio" and
 "Twilio: the staging check"; `architecture.md`, added after the second review; the alert
-`agy-inbound-numbers-on-trunk`). Two independent reviews were run apart; their findings are listed
+`agy-inbound-numbers-on-trunk`, and later `agy-inbound-numbers-off-app`). Two independent reviews were run apart; their findings are listed
 in `status.md` as they are fixed or left open.
 
 **Goal.** The record brought up to date and the whole build reviewed.
