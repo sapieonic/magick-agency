@@ -19,6 +19,7 @@ import {
   type CredentialUnavailableKind,
   type ResolvedCredential,
 } from './credentials/credential-service.js';
+import { TWILIO_ACCOUNT_SID, TWILIO_API_HOST, isTwilioRecordingUrlOf } from './twilio/twilio-ids.js';
 
 /** The call-row fields that decide a recording's access. */
 export interface RecordingCallRef {
@@ -163,6 +164,26 @@ export interface RecordingAccessDeps {
  */
 export const PLIVO_RECORDING_HOSTS: readonly string[] = ['media.plivo.com'];
 
+/**
+ * Twilio's access to one account's recordings (docs/twilio.md §2.8, TW13, TW14): HTTP Basic
+ * `AccountSid:AuthToken` on the first request only, to exactly `api.twilio.com`, and only to a
+ * URL that is this account's own `/2010-04-01/Accounts/{sid}/Recordings/RE….mp3` with no query
+ * (`urlAllowed`). `api.twilio.com` is Twilio's API host too, which answers the same credential with
+ * account data: the path bound is what keeps a forged `recording_url` from turning the
+ * credentialed GET into a read of it (PL6's intent). Redirect hops go only to the operator's
+ * `TWILIO_RECORDING_REDIRECT_HOSTS` (none by default) and never carry the credential.
+ */
+function twilioRecordingAccess(accountSid: string, authToken: string, deps: RecordingAccessDeps): RecordingAccess {
+  const basic = Buffer.from(`${accountSid}:${authToken}`).toString('base64');
+  return {
+    allowedHosts: [TWILIO_API_HOST],
+    headers: { Authorization: `Basic ${basic}` },
+    exactHosts: true,
+    ...(deps.twilioRedirectHosts?.length ? { redirectHosts: deps.twilioRedirectHosts } : {}),
+    urlAllowed: (url: URL) => isTwilioRecordingUrlOf(url, accountSid),
+  };
+}
+
 /** A service-account entry: the call carries no credential. */
 type ServiceAccessEntry = (call: RecordingCallRef, deps: RecordingAccessDeps) => Promise<RecordingAccess>;
 /** A tenant-account entry: handed the call's pinned credential, already opened for `recording` and checked. */
@@ -219,6 +240,25 @@ const RECORDING_ACCESS: ReadonlyMap<string, CarrierRecordingAccess> = new Map<st
         exactHosts: false,
         ...(deps.plivoRedirectHosts?.length ? { redirectHosts: deps.plivoRedirectHosts } : {}),
       };
+    },
+  }],
+  ['twilio', {
+    // The service's own Twilio account, from env (TW3). Not configured: refused, as an operator
+    // fixes it in the environment (`store_unconfigured`, so a later attempt may succeed).
+    service: async (call, deps) => {
+      const own = deps.twilioService;
+      if (!own || !TWILIO_ACCOUNT_SID.test(own.accountSid) || !own.authToken) {
+        throw new RecordingAccessRefusedError('credential_unavailable', call.provider, null, 'store_unconfigured');
+      }
+      return twilioRecordingAccess(own.accountSid, own.authToken, deps);
+    },
+    // A tenant's own Twilio account: the pinned credential, already opened for `recording` (B21).
+    tenant: async (call, cred, deps) => {
+      const token = cred.secret.reveal()['auth_token'];
+      if (!TWILIO_ACCOUNT_SID.test(cred.accountRef ?? '') || !token) {
+        throw new RecordingAccessRefusedError('credential_unavailable', call.provider, cred.id, 'no_current_secret');
+      }
+      return twilioRecordingAccess(cred.accountRef, token, deps);
     },
   }],
 ]);

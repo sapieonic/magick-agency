@@ -6,7 +6,7 @@
 // access entries per mode (`recording-access.ts`).
 //
 // The current modes are pinned too: VoiceLink takes both the service's account and tenants'
-// (docs/carriers.md step 2, CR2–CR5), Plivo tenant accounts only.
+// (docs/carriers.md step 2, CR2–CR5), Plivo tenant accounts only, Twilio both (docs/twilio.md TW1).
 import { describe, it, expect } from 'vitest';
 import type { AppConfig } from '../../../src/config/index.js';
 import { telephonySchema } from '../../../src/config/blocks/voice.js';
@@ -39,6 +39,10 @@ const sorted = (names: Iterable<string>) => [...new Set(names)].sort();
 /** A distinct webhook base per carrier, so a descriptor reading another carrier's block shows. */
 const baseFor = (name: string) => `https://srv.test/api/v1/webhooks/${name}-from-env`;
 
+/** The service's own Twilio pair under {@link CONFIG}, built from pieces (no literal Twilio-shaped id). */
+const TWILIO_SERVICE_SID = `AC${'5e'.repeat(16)}`;
+const TWILIO_SERVICE_TOKEN = 'a1'.repeat(16);
+
 /** Inert env for every carrier: each adapter constructor only stores what it is given. */
 const CONFIG = {
   telephony: {
@@ -48,6 +52,10 @@ const CONFIG = {
       webhookBaseUrl: baseFor('voicelink'), defaultCountryCode: '91',
     },
     plivo: { webhookBaseUrl: baseFor('plivo') },
+    twilio: {
+      webhookBaseUrl: baseFor('twilio'), accountSid: TWILIO_SERVICE_SID, authToken: TWILIO_SERVICE_TOKEN,
+      callsPerSecond: 1, dialRateMaxWaitMs: 5000, requestTimeoutMs: 15000, ringTimeoutSeconds: 45, inboundFallbackUrl: '',
+    },
   },
 } as unknown as AppConfig;
 
@@ -58,6 +66,18 @@ const CONFIG = {
  */
 const SERVICE_ACCOUNT: Record<string, { ref: string; secrets: string[] }> = {
   voicelink: { ref: 'Service-VL-Login', secrets: ['Service-VL-Login', 'service-vl-password'] },
+  // The Auth Token is held in a `Secret` (a private field no walk can reach), so only the SID is
+  // searched for here; `twilio/twilio-adapter.test.ts` shows the tenant adapter signs and
+  // authenticates with the credential's token, never the service's.
+  twilio: { ref: TWILIO_SERVICE_SID, secrets: [TWILIO_SERVICE_SID] },
+};
+
+/**
+ * A well-formed value per field for a carrier whose spec and adapter check shapes; any other
+ * carrier's fields all take one plain token ({@link credentialFor}).
+ */
+const CREDENTIAL_VALUES: Record<string, Record<string, string>> = {
+  twilio: { account_sid: `AC${'7c'.repeat(16)}`, auth_token: 'b2'.repeat(16) },
 };
 
 /** Every string reachable from `root` through own properties, Maps, Sets and arrays (cycles cut). */
@@ -79,9 +99,9 @@ function reachableStrings(root: unknown): string[] {
 /** A credential for `provider` built from its spec's own fields, every value one plain token. */
 function credentialFor(provider: string): ResolvedCredential {
   const spec = findCredentialSpec(provider)!;
-  const value = 'MAABCDEFGHIJKLMNOPQR';
-  const publicConfig = Object.fromEntries(spec.fields.filter((f) => !f.secret).map((f) => [f.key, value]));
-  const secret = Object.fromEntries(spec.fields.filter((f) => f.secret).map((f) => [f.key, value]));
+  const value = (key: string) => CREDENTIAL_VALUES[provider]?.[key] ?? 'MAABCDEFGHIJKLMNOPQR';
+  const publicConfig = Object.fromEntries(spec.fields.filter((f) => !f.secret).map((f) => [f.key, value(f.key)]));
+  const secret = Object.fromEntries(spec.fields.filter((f) => f.secret).map((f) => [f.key, value(f.key)]));
   return {
     id: 'cred-1', tenantId: 't1', provider, accountRef: spec.accountRef(publicConfig), publicConfig,
     version: 1, secret: new Secret(secret), previous: [],
@@ -157,11 +177,14 @@ describe('carrier conformance: every list equals the catalogue', () => {
       expect(typeof spec.reservedAccountRefs, name).toBe('function');
       const telephony = CONFIG.telephony as TelephonyConfig;
       expect(spec.reservedAccountRefs!(telephony), name).toContain(own!.ref);
-      // And a tenant's form naming it, in any case, is refused as reserved.
+      // And a tenant's form naming it, in any case, is refused: as reserved, or by the form's own
+      // shape (Twilio's SID takes lower-case hex only). The ref as written must parse and be reserved.
       const field = spec.fields.find((f) => !f.secret)!.key;
+      expect(accountRefReserved(spec, spec.accountRef(spec.publicSchema.parse({ [field]: own!.ref })), telephony), name).toBe(true);
       for (const typed of [own!.ref, own!.ref.toUpperCase(), ` ${own!.ref.toLowerCase()} `]) {
-        const parsed = spec.publicSchema.parse({ [field]: typed });
-        expect(accountRefReserved(spec, spec.accountRef(parsed), telephony), `${name}: ${typed}`).toBe(true);
+        const parsed = spec.publicSchema.safeParse({ [field]: typed });
+        if (!parsed.success) continue;
+        expect(accountRefReserved(spec, spec.accountRef(parsed.data), telephony), `${name}: ${typed}`).toBe(true);
       }
     }
   });
@@ -227,12 +250,26 @@ describe('carrier conformance: the modes today', () => {
       accounts: { service: false, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
     });
   });
+
+  it('Twilio is the service’s account and tenants’ own (TW1), not inbound yet (TW19), never a public recording (TW13)', () => {
+    expect(findCarrier('twilio')).toMatchObject({
+      accounts: { service: true, tenant: true }, inbound: false, recordingsArePublic: false, cancelsRinging: true,
+    });
+    // Its service account is optional (TW3): judged from env, ready only with both halves.
+    const ready = findCarrier('twilio')!.serviceAccountReady!;
+    expect(ready(CONFIG.telephony as TelephonyConfig)).toBe(true);
+    const half = { ...CONFIG.telephony, twilio: { ...(CONFIG.telephony as TelephonyConfig).twilio, authToken: '' } } as TelephonyConfig;
+    expect(ready(half)).toBe(false);
+    // A tenant account needs nothing more from env: the API host is a constant (TW5).
+    expect(findCarrier('twilio')!.tenantAccountsReady).toBeUndefined();
+  });
 });
 
 describe('carrier catalogue: the mode helpers', () => {
   it.each([
     ['voicelink', { service: true, tenant: true, inbound: false }],
     ['plivo', { service: false, tenant: true, inbound: true }],
+    ['twilio', { service: true, tenant: true, inbound: false }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);
@@ -244,9 +281,11 @@ describe('carrier catalogue: the mode helpers', () => {
     expect(carrierAccountModeAllowed('voicelink', 'cred-1')).toBe(true);
     expect(carrierAccountModeAllowed('plivo', null)).toBe(false);
     expect(carrierAccountModeAllowed('plivo', 'cred-1')).toBe(true);
+    expect(carrierAccountModeAllowed('twilio', null)).toBe(true);
+    expect(carrierAccountModeAllowed('twilio', 'cred-1')).toBe(true);
   });
 
-  it.each(['nope', '', 'Plivo', 'VOICELINK', '__proto__', 'constructor', null, undefined])(
+  it.each(['nope', '', 'Plivo', 'VOICELINK', 'Twilio', '__proto__', 'constructor', null, undefined])(
     'a name no carrier answers to (%j) is false everywhere', (name) => {
       expect(findCarrier(name)).toBeUndefined();
       expect(carrierHasServiceAccount(name)).toBe(false);

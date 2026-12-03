@@ -42,6 +42,7 @@ describe('carrier-module registry', () => {
 
   it('carrierCancelsRinging reads the module and fails closed', () => {
     expect(carrierCancelsRinging('plivo')).toBe(true);
+    expect(carrierCancelsRinging('twilio')).toBe(true);
     expect(carrierCancelsRinging('voicelink')).toBe(false);
     // No leg yet, or a name no carrier answers to: unable, so the agent is warned.
     expect(carrierCancelsRinging(null)).toBe(false);
@@ -189,6 +190,59 @@ describe('plivo carrier module', () => {
   });
 });
 
+describe('twilio carrier module', () => {
+  const tw = findCarrierModule('twilio')!;
+  const CALL_SID = `CA${'0123456789abcdef'.repeat(2)}`;
+  const STREAM_SID = `MZ${'fedcba9876543210'.repeat(2)}`;
+  const start = (mediaFormat: unknown) => ({
+    event: 'start', sequenceNumber: '1', streamSid: STREAM_SID,
+    start: { accountSid: 'acct', streamSid: STREAM_SID, callSid: CALL_SID, tracks: ['inbound'], mediaFormat, customParameters: {} },
+  });
+
+  it('hangs up over REST, takes the stream URL from the answer TwiML, and carries its token in the path (TW8)', () => {
+    expect(tw.answeredHangup).toBe('rest');
+    expect(tw.mediaUrlInDialRequest).toBe(false);
+    expect(tw.streamTokenIn).toBe('path');
+    expect(tw.media.negotiatesOnStart).toBe(true);
+    expect(tw.media.wireFormat).toBe('mulaw8');
+    expect(tw.media.formatLabel).toBe('μ-law 8kHz');
+    expect(tw.cancelsRinging).toBe(true);
+  });
+
+  it('accepts a μ-law 8 kHz start (the rate a number on the wire) and captures the Call and Stream SIDs', () => {
+    expect(tw.media.parseStart(start({ encoding: 'audio/x-mulaw', sampleRate: 8000, channels: 1 })))
+      .toEqual({ ok: true, carrierCallId: CALL_SID, streamId: STREAM_SID });
+    expect(tw.media.parseStart({ event: 'start', streamSid: 's-top', start: { mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: '8000' } } }))
+      .toEqual({ ok: true, carrierCallId: null, streamId: 's-top' });
+  });
+
+  it.each([
+    [{ encoding: 'audio/x-l16', sampleRate: 8000 }, 'audio/x-l16', '8000'],
+    [{ encoding: 'audio/x-mulaw', sampleRate: 16000 }, 'audio/x-mulaw', '16000'],
+    [undefined, '', ''],
+  ])('refuses any other format (%j)', (fmt, encoding, rate) => {
+    expect(tw.media.parseStart(start(fmt))).toEqual({ ok: false, encoding, rate });
+  });
+
+  it('refuses a missing start, and the `connected` frame Twilio sends first', () => {
+    expect(tw.media.parseStart(null)).toEqual({ ok: false, encoding: '', rate: '' });
+    expect(tw.media.parseStart({ event: 'connected', protocol: 'Call', version: '1.0.0' })).toEqual({ ok: false, encoding: '', rate: '' });
+  });
+
+  it('frames outbound audio as a media frame naming the stream', () => {
+    expect(tw.media.frameOutbound('QUJD', STREAM_SID)).toEqual({ event: 'media', streamSid: STREAM_SID, media: { payload: 'QUJD' } });
+    // With no stream id the frame names none, and Twilio drops it (the relay waits for `start`).
+    expect(tw.media.frameOutbound('QUJD', null)).toEqual({ event: 'media', media: { payload: 'QUJD' } });
+  });
+
+  it('encodes a clip to μ-law 8 kHz at one byte per sample', () => {
+    const clip = tw.media.encodeClip(Buffer.alloc(16000 * 2), 16000)!;
+    expect(clip.byteRate).toBe(8000);
+    expect(clip.buffer.length).toBe(8000);
+    expect(tw.media.encodeClip(Buffer.alloc(0), 16000)).toBeNull();
+  });
+});
+
 // The lifecycle hook: the bridge's status handling reads every carrier's events through
 // it (B18: no `provider === …` branch in the bridge), so each module must have one, and
 // it must read what that carrier's own parser produced.
@@ -229,5 +283,23 @@ describe('carrier lifecycle readers', () => {
     }), 'call-1')!);
     expect(done).toMatchObject({ carrierCallId: 'uuid-2', wasAnswered: true });
     expect(done.classify(done.wasAnswered).status).toBe('completed');
+  });
+
+  it('twilio: the CallSid and Twilio`s classifier, read back off its own event', async () => {
+    const { normalizeTwilioCallback, twilioCallEvent } = await import('../../../src/telephony/twilio/twilio.webhook.js');
+    const lifecycle = findCarrierModule('twilio')!.lifecycle!;
+    const sid = `CA${'ab'.repeat(16)}`;
+    const busy = lifecycle.readEvent(twilioCallEvent(normalizeTwilioCallback('status', {
+      CallSid: sid, CallStatus: 'busy', SipResponseCode: '486',
+    }), 'call-1')!);
+    expect(busy).toMatchObject({ carrierCallId: sid, wasAnswered: false });
+    expect(busy.classify(false)).toEqual({ status: 'busy', outcome: 'busy', rawCause: 'busy|486' });
+    expect(busy.classify(true)).toMatchObject({ status: 'completed', outcome: 'remote_hangup' });
+    // A `completed` alone is not an answer: with no answer seen it settles `no_answer` (§2.5).
+    const done = lifecycle.readEvent(twilioCallEvent(normalizeTwilioCallback('status', {
+      CallSid: sid, CallStatus: 'completed', CallDuration: '31',
+    }), 'call-1')!);
+    expect(done.classify(false).status).toBe('no_answer');
+    expect(done.classify(true).status).toBe('completed');
   });
 });

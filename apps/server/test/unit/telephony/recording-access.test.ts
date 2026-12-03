@@ -254,7 +254,7 @@ describe('recording access: the table', () => {
   });
 
   it('lists exactly the carriers it can fetch for', () => {
-    expect(recordingAccessProviders().sort()).toEqual(['plivo', 'voicelink']);
+    expect(recordingAccessProviders().sort()).toEqual(['plivo', 'twilio', 'voicelink']);
   });
 
   it('the refuse-all default gives VoiceLink an empty list and refuses every BYOC credential', async () => {
@@ -265,7 +265,8 @@ describe('recording access: the table', () => {
 });
 
 // docs/twilio.md TW3, §2.8: the deps carry the service's Twilio account and Twilio's redirect hosts,
-// for a Twilio entry to come (none is registered yet), built from config in one place.
+// for Twilio's entries (`test/unit/telephony/twilio/twilio-recording-access.test.ts`), built from
+// config in one place.
 describe('the recording access deps from config', () => {
   const config = (accountSid: string, authToken: string) => ({
     voicelinkRecording: { allowedHosts: VL_HOSTS },
@@ -293,7 +294,7 @@ describe('the recording access deps from config', () => {
     expect(recordingAccessDepsFromConfig(config('', ''), credentials).twilioService).toBeNull();
   });
 
-  it('no carrier entry is Twilio`s yet (TW-A registers none)', () => {
-    expect(recordingAccessProviders()).not.toContain('twilio');
+  it('Twilio has an entry on both account modes (TW-B), read from these deps', () => {
+    expect(recordingAccessProviders()).toContain('twilio');
   });
 });

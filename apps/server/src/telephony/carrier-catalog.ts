@@ -11,6 +11,7 @@
 import type { AppConfig } from '../config/index.js';
 import { plivoCapabilities } from './plivo/plivo.capabilities.js';
 import { voicelinkCapabilities } from './voicelink/voicelink.capabilities.js';
+import { twilioCapabilities } from './twilio/twilio.capabilities.js';
 
 /** The env-only carrier settings (`config.telephony`). */
 export type TelephonyConfig = AppConfig['telephony'];
@@ -59,7 +60,7 @@ export interface CarrierDescriptor {
 }
 
 const CATALOG: ReadonlyMap<string, CarrierDescriptor> = new Map(
-  [voicelinkCapabilities, plivoCapabilities].map((c) => [c.name, c]),
+  [voicelinkCapabilities, plivoCapabilities, twilioCapabilities].map((c) => [c.name, c]),
 );
 
 /** The descriptor for a provider name, or undefined for a name no carrier answers to. */

@@ -1,7 +1,7 @@
 // The Twilio webhook stubs (docs/twilio.md §4, TW-A): the shared wiring is in place with no
 // Twilio registered. Neither register function adds a route, the media-child handler refuses
-// every callback as unavailable (the answer with a hangup, the others 503), and the carrier list
-// is still VoiceLink and Plivo.
+// every callback as unavailable (the answer with a hangup, the others 503). Twilio itself is in the
+// carrier catalogue (TW-B) while its routes are still these stubs (TW-D replaces them).
 import { describe, it, expect, vi } from 'vitest';
 import Fastify, { type RouteOptions } from 'fastify';
 
@@ -40,7 +40,7 @@ describe('the Twilio webhook stubs', () => {
     }
   });
 
-  it('no Twilio is registered: the carriers are VoiceLink and Plivo', () => {
-    expect([...carrierNames()].sort()).toEqual(['plivo', 'voicelink']);
+  it('Twilio is in the catalogue (TW-B) while its routes register nothing', () => {
+    expect([...carrierNames()].sort()).toEqual(['plivo', 'twilio', 'voicelink']);
   });
 });
