@@ -233,9 +233,8 @@ export class BridgeWsTokens {
    * `unavailable`, and the caller decides: Plivo's inbound callbacks fail closed (QA-F11: refused
    * with a 503, so Plivo answers the caller from the Application's fallback URL or retries the
    * hangup, and no replay slips through an outage); Twilio's inbound status callback fails open
-   * (TW32: processed with a warning once its signature has passed, as Twilio may not retry a 503
-   * and the leg would stay live). With no Redis configured at all (a dev process) every nonce is
-   * `claimed`.
+   * (TW32: processed with a warning once its signature has passed). With no Redis configured at
+   * all (a dev process) every nonce is `claimed`.
    */
   async claimCredentialCallbackNonce(credentialId: string, nonce: string): Promise<'claimed' | 'replay' | 'unavailable'> {
     if (!this.redis) return 'claimed';
