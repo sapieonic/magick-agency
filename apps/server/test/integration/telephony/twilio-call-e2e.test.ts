@@ -221,6 +221,48 @@ describe('the tenant`s own Twilio account: how a call ends', () => {
     expect(r.bridge.getActiveCount()).toBe(0);
   }, 60_000);
 
+  // Twilio does not promise the order of its callbacks (§2.5): a `ringing` delivered after the
+  // call it belongs to was answered and ended is stale, and nothing is sent to Twilio for it. In
+  // the first case the mock posts its terminal as soon as our side closes the stream, racing the
+  // late `ringing`; either order must send nothing. The order stop, `ringing`, terminal is pinned
+  // at bridge level (`webrtc-bridge-twilio.test.ts`, "Twilio callbacks out of order").
+  it.each([
+    ['after the stream`s stop and our close (racing Twilio`s terminal)', [{ do: 'stop' }, { do: 'waitForServerClose' }, { do: 'post', to: 'status', params: { CallStatus: 'ringing', SequenceNumber: '0' } }]],
+    ['after the terminal', [{ do: 'hangup' }, { do: 'post', to: 'status', params: { CallStatus: 'ringing', SequenceNumber: '0' } }]],
+  ] as const)('(b2) a late `ringing` %s: answered 200, the call stays completed, nothing sent to Twilio', async (_when, tail) => {
+    const r = rig!;
+    const pattern = Array.from({ length: 10 }, (_, i) => i % 2 === 0);
+    r.carrier.setScript(() => ({
+      name: 'customer hangs up, a ringing delivered late',
+      steps: [{ do: 'ring' }, { do: 'answer' }, { do: 'connect' }, { do: 'start' }, { do: 'media', pattern }, ...tail],
+    }) as TwilioCallScript);
+    // The stray-leg path runs in the background: its work is awaited before anything is counted.
+    const strays: Promise<unknown>[] = [];
+    const bridge = r.bridge as unknown as { hangupStrayCarrierLeg: (...a: unknown[]) => Promise<unknown> };
+    const original = bridge.hangupStrayCarrierLeg.bind(r.bridge);
+    vi.spyOn(bridge, 'hangupStrayCarrierLeg').mockImplementation((...a: unknown[]) => {
+      const p = original(...a);
+      strays.push(p);
+      return p;
+    });
+    const { campaignId } = await twilioCampaign(r);
+    station = await joinAgent(r, campaignId);
+    const { call, callId } = await placed(r, campaignId);
+    await r.carrier.settled();
+
+    expect(call.errors).toEqual([]);
+    const late = call.callbacks.filter((c) => c.to === 'status' && c.what === 'ringing');
+    expect(late.map((c) => c.status)).toEqual([200, 200]);
+    expect(strays).toHaveLength(1);
+    await Promise.all(strays);
+    expect(r.carrier.requestsTo('update_call')).toEqual([]);
+    const row = await terminalRow(callId, (x) => x.recording_url !== null);
+    expect(row).toMatchObject({ status: 'completed', outcome: 'pstn_stream_stopped', provider_call_id: call.sid });
+    expect(row.answered_at).not.toBeNull();
+    await waitFor('attempt ended connected', async () => (await attemptOf(campaignId))?.outcome === 'connected');
+    expect(r.bridge.getActiveCount()).toBe(0);
+  }, 60_000);
+
   it('(c) the agent dismisses while it rings: hung up by the SID (Twilio ends it `canceled`), once; a late answer gets the hangup TwiML', async () => {
     const r = rig!;
     r.carrier.setScript(() => ({
