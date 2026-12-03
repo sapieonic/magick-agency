@@ -133,6 +133,7 @@ const ALL_MIGRATIONS = [
   '0091_coaching_plans',
   '0092_style_moment_feedback',
   '0093_call_style_erasure',
+  '0094_twilio_provider',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */
@@ -345,11 +346,14 @@ describe('migrations down → up', () => {
     expect(reapplied.rows.map((r) => r.name)).toEqual(ALL_MIGRATIONS);
   });
 
-  it('a fresh apply seeds exactly the telephony providers voicelink and plivo, both active (0019 activates plivo)', async () => {
+  it('a fresh apply seeds exactly the telephony providers voicelink and plivo, both active (0019 activates plivo), and twilio inactive (0094)', async () => {
     // Checked here rather than in baseline.test.ts because that file truncates.
     const { rows } = await getTestPool().query<{ name: string; status: string }>('SELECT name, status FROM telephony_providers ORDER BY name');
     // 0002 seeds plivo inactive; 0019 activates it with its dial path (numbers, allocations, campaigns).
-    expect(rows).toEqual([{ name: 'plivo', status: 'active' }, { name: 'voicelink', status: 'active' }]);
+    // 0094 seeds twilio inactive until its dial path ships (docs/twilio.md TW2).
+    expect(rows).toEqual([
+      { name: 'plivo', status: 'active' }, { name: 'twilio', status: 'inactive' }, { name: 'voicelink', status: 'active' },
+    ]);
     // ...and nothing else: no seed super-admin, no seed number, no feature flags.
     for (const table of ['super_admins', 'phone_numbers', 'tenant_phone_assignments', 'feature_flag_overrides', 'tenants', 'users', 'telephony_credentials']) {
       const { rows: n } = await getTestPool().query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`);
