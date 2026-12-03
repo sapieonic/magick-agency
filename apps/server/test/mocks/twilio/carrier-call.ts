@@ -247,6 +247,8 @@ export class TwilioCall {
   hungUpByApi = false;
   /** Every REST update that reached this call: the `Status` asked and the call's status before it. */
   readonly apiUpdates: Array<{ asked: string; was: TwilioCallStatus; answered: number }> = [];
+  /** Every `TimeLimit` a REST update set on this call while it was up, in order (recorded, not enforced). */
+  readonly timeLimitUpdates: number[] = [];
   sipResponseCode: number | null = null;
 
   /** The answer's reply, verbatim (the fallback's, when the fallback was used). */
@@ -628,6 +630,13 @@ export class TwilioCall {
     const wasQueued = this.status === 'queued';
     this.canceledByApi = true;
     this.track(this.finish('canceled', { callback: !wasQueued }));
+    return 'ok';
+  }
+
+  /** Our REST update with `TimeLimit` alone. Returns `ended` when the call had already ended (21220). */
+  applyApiTimeLimit(seconds: number): 'ok' | 'ended' {
+    if (this.ended) return 'ended';
+    this.timeLimitUpdates.push(seconds);
     return 'ok';
   }
 

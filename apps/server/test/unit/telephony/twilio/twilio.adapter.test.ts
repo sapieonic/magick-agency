@@ -400,6 +400,40 @@ describe('TwilioAdapter.getRecordingUrl', () => {
   });
 });
 
+describe('TwilioAdapter.limitCallDuration', () => {
+  it('POSTs TimeLimit alone to the call', async () => {
+    const f = fakeFetch([{ status: 200, body: JSON.stringify({ sid: CALL_SID }) }]);
+    await adapter(f.impl).limitCallDuration(CALL_SID, 1925);
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]!.url).toBe(`${ROOT}/Calls/${CALL_SID}.json`);
+    expect(f.sent[0]!.init.method).toBe('POST');
+    expect([...formOf(f.sent[0]!).entries()]).toEqual([['TimeLimit', '1925']]);
+  });
+
+  it('caps the limit at Twilio\'s 24 hours and rounds a fraction down', async () => {
+    const f = fakeFetch([{ status: 200 }, { status: 200 }]);
+    await adapter(f.impl).limitCallDuration(CALL_SID, 200_000);
+    await adapter(f.impl).limitCallDuration(CALL_SID, 90.7);
+    expect(f.sent.map((s) => formOf(s).get('TimeLimit'))).toEqual(['86400', '90']);
+  });
+
+  it.each([
+    ['a malformed id', 'nope', 60],
+    ['no limit', CALL_SID, 0],
+    ['a limit that is not a number', CALL_SID, Number.NaN],
+  ])('refuses %s before any request', async (_name, id, seconds) => {
+    const f = fakeFetch([{ status: 200 }]);
+    await expect(adapter(f.impl).limitCallDuration(id, seconds)).rejects.toMatchObject({ kind: 'refused', httpStatus: null });
+    expect(f.sent).toHaveLength(0);
+  });
+
+  it('a refusal, a 401 and no answer throw', async () => {
+    await expect(adapter(fakeFetch([twilioErr(400, 21220)]).impl).limitCallDuration(CALL_SID, 60)).rejects.toMatchObject({ kind: 'refused', twilioCode: 21220 });
+    await expect(adapter(fakeFetch([twilioErr(401, 20003)]).impl).limitCallDuration(CALL_SID, 60)).rejects.toMatchObject({ kind: 'auth_rejected' });
+    await expect(adapter(fakeFetch([new TypeError('fetch failed')]).impl).limitCallDuration(CALL_SID, 60)).rejects.toMatchObject({ kind: 'unreachable' });
+  });
+});
+
 describe('TwilioAdapter.startRecording', () => {
   const callbackUrl = `${BASE}/recording-status/${CALL_ID}/rec-tok`;
 

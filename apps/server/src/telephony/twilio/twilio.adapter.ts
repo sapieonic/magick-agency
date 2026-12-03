@@ -152,6 +152,9 @@ function describeAnswer(status: number, text: string): { code: number | null; de
   return { code, detail: `HTTP ${status}${code !== null ? ` (code ${code})` : ''}${message ? `: ${message}` : ''}` };
 }
 
+/** The longest `TimeLimit` Twilio takes, in seconds (24 hours). */
+export const TWILIO_MAX_TIME_LIMIT_SECONDS = 86_400;
+
 /** Twilio's error code for "the call is not in progress" (a hangup of a call that has ended). */
 export const TWILIO_CALL_NOT_IN_PROGRESS = 21220;
 
@@ -637,6 +640,32 @@ export class TwilioAdapter implements TelephonyProvider {
       sid = undefined;
     }
     return { recordingId: typeof sid === 'string' && TWILIO_RECORDING_SID.test(sid) ? sid : null };
+  }
+
+  /**
+   * Bound a live call's length on Twilio's side (`POST …/Calls/{sid}.json`, `TimeLimit`): for an
+   * inbound call, whose answer TwiML has no limit of its own (a dial carries `TimeLimit` from the
+   * start, TW7). Capped at {@link TWILIO_MAX_TIME_LIMIT_SECONDS}. Throws a {@link TwilioApiError}
+   * on a malformed id or limit (before any request), a refusal or no answer.
+   */
+  async limitCallDuration(carrierCallId: string, maxSeconds: number): Promise<void> {
+    const op = 'Twilio limit call';
+    if (!TWILIO_CALL_SID.test(carrierCallId ?? '')) throw new TwilioApiError('refused', op, null, 'malformed call id');
+    const limit = positiveInt(maxSeconds);
+    if (!limit) throw new TwilioApiError('refused', op, null, 'no time limit');
+    const form = new URLSearchParams({ TimeLimit: String(Math.min(limit, TWILIO_MAX_TIME_LIMIT_SECONDS)) });
+    let answer: { status: number; text: string };
+    try {
+      answer = await this.request('POST', `Calls/${carrierCallId}.json`, op, form);
+    } catch (err) {
+      if (err instanceof TwilioApiError) throw err;
+      log.warn({ err, operation: op }, 'Twilio request failed before an answer');
+      throw new TwilioApiError('unreachable', op, null, 'Twilio could not be reached');
+    }
+    const { status, text } = answer;
+    if (status >= 200 && status < 300) return;
+    const { code, detail } = describeAnswer(status, text);
+    throw new TwilioApiError(status === 401 ? 'auth_rejected' : 'refused', op, status, detail, code);
   }
 
   /** Twilio's signature covers the URL and every param, which this signature cannot carry. */

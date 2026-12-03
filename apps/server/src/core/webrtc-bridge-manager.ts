@@ -232,6 +232,11 @@ function closeQuietly(ws: WebSocket): void {
  */
 const SLOT_TTL_GRACE_SECONDS = 60;
 /**
+ * What a carrier-side limit on a bound inbound call adds past our own max duration
+ * (`limitInboundCallOnCarrier`), so our hangup, with its outcome, always comes first.
+ */
+const CARRIER_TIME_LIMIT_MARGIN_SECONDS = 60;
+/**
  * Slack added to a clip's own duration before hanging up on it.
  *
  * Providers buffer playback, so "we finished sending" is not "the customer
@@ -1886,6 +1891,39 @@ export class WebRtcBridgeManager {
       this.inBackground(this.localHangup(session.callId, { status: session.localEndStatus(), outcome: 'max_duration_reached' }),
         session.callId, 'Error ending an inbound call on max duration');
     });
+    this.inBackground(this.limitInboundCallOnCarrier(session, maxDuration), session.callId, 'Error limiting an inbound call on the carrier');
+  }
+
+  /**
+   * Bound a bound inbound call's length on the carrier's side too, for a carrier whose answer
+   * cannot (`TelephonyProvider.limitCallDuration`: Twilio, whose TwiML has no stream timeout as
+   * Plivo's answer does). Counted from the call's start, as a dial's limit is: the time it has run
+   * so far, the max duration just re-armed, and {@link CARRIER_TIME_LIMIT_MARGIN_SECONDS} so our own
+   * max duration ends it first. Once per call. Best effort: a failure is logged and never ends the
+   * call. Never throws.
+   */
+  private async limitInboundCallOnCarrier(session: WebRtcBridgeSession, boundMaxSeconds: number): Promise<void> {
+    if (session.inboundCarrierLimitSet) return;
+    session.inboundCarrierLimitSet = true;
+    const callId = session.callId;
+    if (!session.carrierCallId) return;
+    let adapter: TelephonyProvider;
+    try {
+      adapter = await this.telephonyRegistry.getForCredentialId(session.provider, session.telephonyCredentialId, 'call_control', session.tenantId);
+    } catch (err) {
+      log.warn({ err, callId }, 'Inbound call not limited on the carrier: the carrier account cannot be resolved');
+      return;
+    }
+    if (typeof adapter.limitCallDuration !== 'function') return;
+    const ranSeconds = Math.ceil(Math.max(0, Date.now() - session.startedAt.getTime()) / 1000);
+    const maxSeconds = ranSeconds + boundMaxSeconds + CARRIER_TIME_LIMIT_MARGIN_SECONDS;
+    if (session.isTearingDown) return;
+    try {
+      await adapter.limitCallDuration(session.carrierCallId, maxSeconds);
+      log.info({ callId, maxSeconds }, 'Inbound call limited on the carrier at the bind');
+    } catch (err) {
+      log.warn({ err, callId }, 'Inbound call not limited on the carrier: it refused or could not be asked (our own max duration still ends it)');
+    }
   }
 
   /**

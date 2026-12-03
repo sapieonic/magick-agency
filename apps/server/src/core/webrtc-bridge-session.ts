@@ -92,6 +92,8 @@ export class WebRtcBridgeSession {
   talkCountsFromBind: boolean = false;
   /** Whether the recording at the bind has been asked for (`WebRtcBridgeManager.startInboundRecording`): once per call. */
   inboundRecordingStarted: boolean = false;
+  /** Whether the carrier-side limit at the bind has been asked for (`WebRtcBridgeManager.limitInboundCallOnCarrier`): once per call. */
+  inboundCarrierLimitSet: boolean = false;
   /**
    * What the bridge itself is playing to the carrier leg of an inbound call (a hold, a recording's
    * prompt), at most one at a time: whoever plays next, binds an agent or stops the hold calls

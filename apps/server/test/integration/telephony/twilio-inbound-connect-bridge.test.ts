@@ -75,6 +75,8 @@ interface LiveCall {
   inboundId: string;
   legId: string;
   carrierCallId: string;
+  /** The answer's budget: the parked seconds plus the max duration once bound. */
+  maxDurationSeconds: number;
   hold: Promise<InboundHoldResult> | null;
 }
 
@@ -98,7 +100,7 @@ function testRouter(r: TwilioInboundRig, plan: () => Plan, calls: LiveCall[]): I
         connectable: true, browserCloseGraceMs: 8000, parkedSeconds: PARKED, record: p.record,
       });
       if (!accepted.accepted) return { kind: 'fallback' };
-      const live: LiveCall = { inboundId, legId, carrierCallId: arrival.carrierCallId, hold: null };
+      const live: LiveCall = { inboundId, legId, carrierCallId: arrival.carrierCallId, maxDurationSeconds: accepted.maxDurationSeconds, hold: null };
       calls.push(live);
       live.hold = r.bridge.playInboundHold(inboundId, { preambleClipHashes: p.preamble, holdClipHash: p.hold });
       return { kind: 'stream', callId: legId, streamUrl: accepted.streamUrl, maxDurationSeconds: accepted.maxDurationSeconds };
@@ -188,6 +190,7 @@ describe('a connectable inbound Twilio call through the bridge', () => {
 
     await waitFor('two passes of the hold', () => call.receivedMedia.reduce((n, b) => n + b.length, 0) >= greeting.bytes + 2 * hold.bytes, 10_000);
     expect(r.carrier.requestsTo('start_recording')).toHaveLength(0); // nothing recorded on hold
+    expect(r.carrier.requestsTo('update_call')).toHaveLength(0); // nor limited on hold
     expect(station.media).toHaveLength(0);
 
     const ws = getAgencyRuntime()!.stations.socketFor(station.sessionId)!;
@@ -199,6 +202,14 @@ describe('a connectable inbound Twilio call through the bridge', () => {
     station.talk(5);
     await waitFor('the caller hears the agent', () => call.receivedFrameCount >= framesAtBind + 5);
     expect(call.frameProblems).toEqual([]);
+
+    // Limited on Twilio's side from the bind (the inbound TwiML carries no limit): one update with
+    // `TimeLimit` alone, on the tenant's own account, past our own max duration from the bind.
+    const limit = await waitFor('the time limit', () => r.carrier.requestsTo('update_call').find((q) => q.body['TimeLimit'] !== undefined) ?? null);
+    expect(limit).toMatchObject({ status: 200, authorized: true, accountSid: r.tenantAccount.sid, id: call.sid });
+    expect(limit.body['Status']).toBeUndefined();
+    expect(Number(limit.body['TimeLimit'])).toBeGreaterThanOrEqual(live.maxDurationSeconds - PARKED + 60);
+    expect(call.timeLimitUpdates).toEqual([Number(limit.body['TimeLimit'])]);
 
     // Recorded from the bind: Twilio's Recordings API on the call, on the tenant's own account.
     await waitFor('the start-recording request', () => r.carrier.requestsTo('start_recording').length === 1 || null);

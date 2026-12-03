@@ -611,6 +611,64 @@ describe('recording at the bind', () => {
   });
 });
 
+describe('the carrier-side limit at the bind (limitCallDuration)', () => {
+  const limit = vi.fn();
+  beforeEach(() => {
+    limit.mockReset().mockResolvedValue(undefined);
+    (plivoAdapter as Record<string, unknown>)['limitCallDuration'] = limit;
+  });
+  afterEach(() => { delete (plivoAdapter as Record<string, unknown>)['limitCallDuration']; });
+
+  async function parked() {
+    const { mgr } = bridge();
+    await mgr.acceptInboundCall({ ...PARAMS, record: false });
+    connectStream(mgr);
+    return mgr;
+  }
+
+  it('asked once, at the bind and never on hold, on the call`s own account: the time run, the max duration and a margin', async () => {
+    const mgr = await parked();
+    void mgr.playInboundHold(INBOUND, { preambleClipHashes: [], holdClipHash: 'hold' });
+    await tick(60);
+    expect(limit).not.toHaveBeenCalled(); // never the hold
+    mgr.bindBorrowedBrowserLeg(INBOUND, fakeWs() as any);
+    await vi.waitFor(() => expect(limit).toHaveBeenCalledTimes(1));
+    const [carrierCallId, seconds] = limit.mock.calls[0]!;
+    expect(carrierCallId).toBe('cu-1');
+    // Run well under a second before the bind: rounded up to one.
+    expect(seconds).toBe(1 + MAX + 60);
+    expect(registry.getForCredentialId).toHaveBeenCalledWith('plivo', 'cred-1', 'call_control', 'tenant-a');
+    await tick(20);
+    expect(limit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a carrier that refuses it, or cannot be resolved, leaves the call alone', async () => {
+    limit.mockRejectedValueOnce(new Error('refused'));
+    const mgr = await parked();
+    mgr.bindBorrowedBrowserLeg(INBOUND, fakeWs() as any);
+    await vi.waitFor(() => expect(limit).toHaveBeenCalled());
+    await tick(10);
+    expect(mgr.getSession(LEG)).toBeDefined();
+    expect(plivoAdapter.endCall).not.toHaveBeenCalled();
+    await mgr.forceEndWithOutcome(INBOUND, 'agent_hangup');
+
+    registry.getForCredentialId.mockRejectedValueOnce(new Error('revoked'));
+    const again = await parked();
+    again.bindBorrowedBrowserLeg(INBOUND, fakeWs() as any);
+    await tick(20);
+    expect(again.getSession(LEG)).toBeDefined();
+  });
+
+  it('nothing on a carrier without it (its answer bounds the call)', async () => {
+    delete (plivoAdapter as Record<string, unknown>)['limitCallDuration'];
+    const mgr = await parked();
+    expect(mgr.bindBorrowedBrowserLeg(INBOUND, fakeWs() as any)).toBe(true);
+    await tick(20);
+    expect(mgr.getSession(LEG)).toBeDefined();
+    expect(limit).not.toHaveBeenCalled();
+  });
+});
+
 describe('a supervisor listening to an inbound call (docs/listening.md)', () => {
   function sink() {
     const messages: Buffer[] = [];

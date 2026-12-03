@@ -285,6 +285,15 @@ export interface TelephonyProvider {
    * carrier refused or could not be asked.
    */
   startRecording?(carrierCallId: string, req: StartRecordingRequest): Promise<{ recordingId: string | null }>;
+  /**
+   * Bound a live call's length on the carrier's side, by the carrier's own call id: the call ends
+   * there at `maxSeconds` from its start even if our hangup never arrives. Optional: for a carrier
+   * whose answer to an inbound call cannot carry such a limit (Plivo's `streamTimeout` does;
+   * Twilio's TwiML has none, so its call gets a `TimeLimit` by REST). The bridge calls it once when
+   * an inbound call is put through to an agent, best effort. Throws when the carrier refused or
+   * could not be asked.
+   */
+  limitCallDuration?(carrierCallId: string, maxSeconds: number): Promise<void>;
 }
 
 export interface MediaStreamConfig {

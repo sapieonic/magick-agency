@@ -22,7 +22,8 @@
  *    then the call runs the script `scriptFor` chooses, after the account's calls-per-second queue
  *  - `GET  /Calls/{CA}.json`                      the call resource, live or ended; 404 unknown
  *  - `POST /Calls/{CA}.json`                      `Status=completed` (ends it in any state) or
- *    `canceled` (queued or ringing only); 200 with the resource; an ended call is 400 (21220)
+ *    `canceled` (queued or ringing only); 200 with the resource; an ended call is 400 (21220).
+ *    `TimeLimit` alone (1–86400) is recorded on the call (`timeLimitUpdates`), not enforced
  *  - `POST /Calls/{CA}/Recordings.json`           start recording a live call: 201 `RE…`; its
  *    callback (`RecordingStatusCallback`) is posted when the call ends; 400 (21220) unless live
  *  - `GET  /Recordings/{RE}.json`                 the recording resource
@@ -817,8 +818,22 @@ export class MockTwilioCarrier {
       return;
     }
     const status = one(b['Status']);
+    const timeLimit = one(b['TimeLimit']);
+    if (status === undefined && timeLimit !== undefined) {
+      const n = intIn(timeLimit, 1, 86_400);
+      if (n === 'bad' || n === null) {
+        send(400, twilioError(400, 21217, `TimeLimit must be a whole number of seconds, 1 to 86400: ${timeLimit}`));
+        return;
+      }
+      if (call.applyApiTimeLimit(n) === 'ended') {
+        send(400, twilioError(400, 21220, 'Call is not in-progress. Cannot update.'));
+        return;
+      }
+      send(200, call.resource());
+      return;
+    }
     if (status === undefined) {
-      send(400, twilioError(400, 21205, 'mock Twilio: only an update with Status is modelled (no redirect)'));
+      send(400, twilioError(400, 21205, 'mock Twilio: only an update with Status or TimeLimit is modelled (no redirect)'));
       return;
     }
     if (status !== 'completed' && status !== 'canceled') {
