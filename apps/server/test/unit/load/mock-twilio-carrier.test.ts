@@ -406,6 +406,21 @@ describe('the mock`s REST', () => {
     expect(r.json['voice_application_sid']).toBe('');
     expect(n.voiceApplicationSid).toBeNull();
   });
+
+  it('a SIP trunk and an App exclude each other, as at Twilio: setting the App clears the trunk, attaching the trunk clears the App', async () => {
+    const app = carrier.addApplication(tenantSid, { friendlyName: 'y', voiceUrl: `${HOOKS}/a` });
+    const trunk = `TK${'5e'.repeat(16)}`;
+    const n = carrier.number('+14155550102', tenantSid)!;
+    n.voiceApplicationSid = app.sid;
+    carrier.attachNumberToTrunk('+14155550102', trunk, tenantSid);
+    expect(n).toMatchObject({ trunkSid: trunk, voiceApplicationSid: null });
+    // Clearing the App (empty) leaves the trunk.
+    await api(carrier, 'POST', `/IncomingPhoneNumbers/${n.sid}.json`, { VoiceApplicationSid: '' }, { sid: tenantSid });
+    expect(n.trunkSid).toBe(trunk);
+    const r = await api(carrier, 'POST', `/IncomingPhoneNumbers/${n.sid}.json`, { VoiceApplicationSid: app.sid }, { sid: tenantSid });
+    expect(r.json).toMatchObject({ voice_application_sid: app.sid, trunk_sid: null });
+    expect(n.trunkSid).toBeNull();
+  });
 });
 
 // ── Scripted calls against a bare answer server ──────────────────────────────

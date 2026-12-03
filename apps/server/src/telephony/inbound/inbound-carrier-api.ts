@@ -39,12 +39,17 @@ export interface InboundCarrierApi {
   findInboundApplications(appName: string): Promise<string[]>;
   /**
    * The app number `e164` is on (`appId` null: none), or null when the account has no such number.
-   * `onTrunk`: the carrier routes the number's calls some other way that ignores its app (Twilio:
-   * a number attached to a SIP trunk, TW33), so it cannot be linked; absent means false.
+   * `onTrunk`: the number's calls go some other way on the carrier, and setting its app would take
+   * it off that way (Twilio: a number attached to a SIP trunk; setting its `VoiceApplicationSid`
+   * clears its `TrunkSid`, TW33), so it is never linked or written; absent means false.
    */
   getNumberApp(e164: string): Promise<{ appId: string | null; onTrunk?: boolean } | null>;
-  /** Put number `e164` on app `appId` (null: none); `not_found` when the account has no such number. */
-  setNumberApp(e164: string, appId: string | null): Promise<'updated' | 'not_found'>;
+  /**
+   * Put number `e164` on app `appId` (null: none); `not_found` when the account has no such
+   * number; `on_trunk` when it is `onTrunk` (above): nothing is written, since the write would
+   * take the number off its trunk. A carrier without such numbers (Plivo) never answers it.
+   */
+  setNumberApp(e164: string, appId: string | null): Promise<'updated' | 'not_found' | 'on_trunk'>;
   /**
    * Of `e164s`, the numbers whose app the carrier ignores (`onTrunk` above), for the health
    * check. Optional: a carrier without such numbers (Plivo) has none to report.

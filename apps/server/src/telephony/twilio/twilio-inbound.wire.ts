@@ -143,8 +143,8 @@ export function readTwilioApplicationPage(text: string, accountSid: string): { a
 /**
  * The number `e164` from a `GET IncomingPhoneNumbers.json?PhoneNumber=…` answer: its id, the
  * App it is on (null: none, `voice_application_sid` ''), and whether it is attached to a SIP
- * trunk (`trunk_sid` set: Twilio then routes its calls by the trunk and ignores its
- * `VoiceApplicationSid`, so it cannot take our inbound calls, TW33). Null when the account lists
+ * trunk (`trunk_sid` set: Twilio then routes its calls by the trunk, and setting its
+ * `VoiceApplicationSid` would clear `trunk_sid`, taking it off the tenant's trunk, TW33). Null when the account lists
  * no such number of its own (a number listed under the account but naming another is not ours);
  * `undefined` when the body is not a number list at all.
  */

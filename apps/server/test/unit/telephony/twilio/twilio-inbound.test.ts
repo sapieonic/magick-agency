@@ -238,6 +238,15 @@ describe('Twilio inbound client', () => {
     ]);
   });
 
+  it('never sets the App of a number on a SIP trunk (Twilio would clear its trunk): on_trunk, nothing posted', async () => {
+    const { api, seen } = client((req) => (req.method === 'GET'
+      ? { status: 200, body: { incoming_phone_numbers: [{ sid: NUMBER, account_sid: ACCOUNT, phone_number: NUMBER_E164, voice_application_sid: '', trunk_sid: sid('TK', '4b') }] } }
+      : { status: 200, body: {} }));
+    expect(await api.setNumberApp(NUMBER_E164, APP)).toBe('on_trunk');
+    expect(await api.setNumberApp(NUMBER_E164, null)).toBe('on_trunk');
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'GET']);
+  });
+
   it('finds the numbers attached to a SIP trunk, one lookup each, bounded', async () => {
     const onTrunk = new Set(['+14155550102']);
     const { api, seen } = client((req) => {

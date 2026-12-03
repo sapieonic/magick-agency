@@ -143,7 +143,8 @@ export class TwilioInboundApi implements InboundCarrierApi {
   }
 
   /**
-   * Of `e164s`, those attached to a SIP trunk on the account (TW33), looked up one by one, the
+   * Of `e164s`, those attached to a SIP trunk on the account (TW33: Twilio routes their calls to
+   * the trunk, not to their App, and setting the App would take them off it), looked up one by one, the
    * first {@link TWILIO_TRUNK_CHECK_MAX} only (logged past it). A number the account no longer has
    * is not listed. Throws on the first failure, as every lookup does.
    */
@@ -159,11 +160,22 @@ export class TwilioInboundApi implements InboundCarrierApi {
     return out;
   }
 
-  async setNumberApp(e164: string, appId: string | null): Promise<'updated' | 'not_found'> {
+  /**
+   * Point the number at `appId` (null: none), by its own id. Never on a number attached to a SIP
+   * trunk (`on_trunk`, nothing sent): Twilio clears a number's `TrunkSid` when its
+   * `VoiceApplicationSid` is set, so the write would silently take the tenant's number off its
+   * trunk. That number is on no App already (attaching it to the trunk cleared it), so clearing one
+   * is not sent either.
+   */
+  async setNumberApp(e164: string, appId: string | null): Promise<'updated' | 'not_found' | 'on_trunk'> {
     const op = 'Twilio update number';
     if (appId !== null && !TWILIO_APP_SID.test(appId)) throw new TwilioApiError('refused', op, null, 'malformed application id');
     const found = await this.lookUpNumber(e164, op);
     if (!found) return 'not_found';
+    if (found.onTrunk) {
+      log.warn({ operation: op }, 'Number attached to a SIP trunk: its App is not set, so it stays on the trunk');
+      return 'on_trunk';
+    }
     const { status, text } = await this.send('POST', `IncomingPhoneNumbers/${found.numberSid}.json`, op, twilioNumberAppForm(appId));
     if (status === 404) return 'not_found';
     if (!ok(status)) throw twilioInboundStatusFailure(op, status, text);

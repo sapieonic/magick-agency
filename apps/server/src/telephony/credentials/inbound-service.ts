@@ -15,6 +15,10 @@
 //    is made again and every linked number moved onto it.
 //  - Link / Unlink a number: its app at the carrier set to the Application (the app it was on kept,
 //    and restored by Unlink). Never on sync.
+//  - No path ever sets the app of a number the carrier has on a SIP trunk (`on_trunk`, TW33:
+//    Twilio clears a number's trunk when its app is set, so the write would silently take the
+//    tenant's number off its trunk). Link and Re-point refuse, naming the numbers; Unlink and the
+//    cascade release the link and leave the number on its trunk (`skipped_on_trunk`, audited).
 //  - The §8.2 cascade (`release*`): a number that may no longer be answered (unassigned from the
 //    tenant, retired by a sync or by hand) loses its route and its link at once, and is put back
 //    on its previous app at the carrier while the credential still works. Revoke is refused while
@@ -114,17 +118,28 @@ export type InboundReleaseCause = 'unlinked' | 'unassigned' | 'retired_by_sync' 
 /**
  * What became of the number at the carrier when its link was released: put back on its previous
  * app (`restored`), not on the account any more (`number_missing`), not asked because the number
- * is not active (retired: not the account's; `skipped_not_active`), or the carrier could not be
- * asked or refused (`failed`: the audit row keeps the app id to put it back by hand).
+ * is not active (retired: not the account's; `skipped_not_active`), left as it is because it is on
+ * a SIP trunk now (`skipped_on_trunk`: setting its app would take it off the trunk, TW33; the
+ * audit row keeps the previous app id), or the carrier could not be asked or refused (`failed`:
+ * the audit row keeps the app id to put it back by hand).
  */
-export type InboundCarrierRestore = 'restored' | 'number_missing' | 'skipped_not_active' | 'failed';
+export type InboundCarrierRestore = 'restored' | 'number_missing' | 'skipped_on_trunk' | 'skipped_not_active' | 'failed';
 
-/** A released number put back on its previous app at the carrier; `number_missing`: the carrier no longer has it. */
+/** A released number put back on its previous app at the carrier, unless it is gone or on a trunk. */
 async function restorePreviousApp(
   carrier: InboundCarrierApi,
-  cleared: { phone_number: string; inbound_previous_app_id: string | null },
+  cleared: { phone_number_id: string; phone_number: string; inbound_previous_app_id: string | null },
 ): Promise<InboundCarrierRestore> {
-  return await carrier.setNumberApp(cleared.phone_number, cleared.inbound_previous_app_id) === 'not_found' ? 'number_missing' : 'restored';
+  const set = await carrier.setNumberApp(cleared.phone_number, cleared.inbound_previous_app_id);
+  if (set === 'not_found') return 'number_missing';
+  if (set === 'on_trunk') {
+    log.warn(
+      { phoneNumberId: cleared.phone_number_id, previousAppId: cleared.inbound_previous_app_id },
+      'A number released from inbound is on a SIP trunk now: left on its trunk, its previous app not restored',
+    );
+    return 'skipped_on_trunk';
+  }
+  return 'restored';
 }
 
 /** The Application's fixed name on the tenant's account: how an Application we lost track of is found again. */
@@ -422,12 +437,14 @@ export class TelephonyInboundService {
         if (updated === 'not_found') {
           // The rare path (the Application was deleted at the carrier): its find-by-name runs under
           // the lock, bounded by the carrier client's page limit.
+          // Before anything is written: a linked number on a SIP trunk now cannot be moved (TW33).
+          await this.refuseLinkedNumbersOnTrunk(carrier, credentialId, locked.provider);
           const named = (await carrier.findInboundApplications(inboundApplicationName(credentialId))).filter((id) => id !== locked.app_id);
           const placed = await this.placeApplication(carrier, credentialId, urls, token, named);
           appId = placed.appId;
           created = placed.created;
           try {
-            ({ moved, missing } = await this.moveLinkedNumbers(carrier, credentialId, appId));
+            ({ moved, missing } = await this.moveLinkedNumbers(carrier, credentialId, appId, locked.provider));
           } catch (err) {
             if (created) await this.deleteQuietly(carrier, appId, credentialId);
             throw err;
@@ -472,8 +489,9 @@ export class TelephonyInboundService {
       // its previous app). Only the write it is recorded with runs under the lock.
       const current = await carrier.getNumberApp(rec.phone_number);
       if (!current) throw new Refusal(this.numberMissing());
-      // The carrier would ignore the app on this number (Twilio: a SIP trunk routes its calls,
-      // TW33): linking it would store a link no call ever follows.
+      // On a SIP trunk (TW33): the carrier would accept the link, and setting the number's app
+      // would take it off the tenant's trunk (Twilio clears `TrunkSid` when `VoiceApplicationSid`
+      // is set), so the calls the trunk takes now would stop reaching it, with no error anywhere.
       if (current.onTrunk) throw new Refusal(this.numberOnTrunk(rec.provider_name));
       return withTransaction(async (client) => {
         if (current.appId === appId) {
@@ -484,7 +502,10 @@ export class TelephonyInboundService {
         const previousAppId = current.appId === appId ? null : current.appId;
         const linked = await this.deps.numbers.linkInbound({ phoneNumberId, credentialId, appId, previousAppId }, client);
         if (!linked) throw new Refusal(await this.linkLost(phoneNumberId));
-        if (await carrier.setNumberApp(rec.phone_number, appId) === 'not_found') throw new Refusal(this.numberMissing());
+        const set = await carrier.setNumberApp(rec.phone_number, appId);
+        if (set === 'not_found') throw new Refusal(this.numberMissing());
+        // Put on a trunk since the read above: nothing was written at the carrier; the link rolls back.
+        if (set === 'on_trunk') throw new Refusal(this.numberOnTrunk(rec.provider_name));
         return { previousAppId };
       }, { pool: this.deps.pool });
     });
@@ -638,14 +659,40 @@ export class TelephonyInboundService {
     return { appId: await carrier.createInboundApplication(name, urls, token), created: true };
   }
 
-  /** Move every linked number still on the account onto `appId` (a recreated Application). */
-  private async moveLinkedNumbers(carrier: InboundCarrierApi, credentialId: string, appId: string): Promise<{ moved: string[]; missing: string[] }> {
+  /** The credential's linked numbers still active (on the account, as far as we know). */
+  private async linkedActiveNumbers(credentialId: string): Promise<string[]> {
+    return (await this.deps.numbers.listInboundForCredential(credentialId))
+      .filter((r) => r.inbound_linked_at !== null && r.status === 'active')
+      .map((r) => r.phone_number);
+  }
+
+  /**
+   * Re-point's recreate path, before any write: refuse when a linked number is on a SIP trunk
+   * now (TW33), naming each, since moving it onto the new Application would take it off the trunk.
+   */
+  private async refuseLinkedNumbersOnTrunk(carrier: InboundCarrierApi, credentialId: string, provider: string): Promise<void> {
+    const onTrunk: string[] = [];
+    for (const e164 of await this.linkedActiveNumbers(credentialId)) {
+      if ((await carrier.getNumberApp(e164))?.onTrunk) onTrunk.push(e164);
+    }
+    if (onTrunk.length > 0) throw new Refusal(this.repointOnTrunk(provider, onTrunk));
+  }
+
+  /**
+   * Move every linked number still on the account onto `appId` (a recreated Application). One put
+   * on a SIP trunk since {@link refuseLinkedNumbersOnTrunk} is not written and refuses the Re-point
+   * (its transaction rolls back, and a created Application is deleted).
+   */
+  private async moveLinkedNumbers(
+    carrier: InboundCarrierApi, credentialId: string, appId: string, provider: string,
+  ): Promise<{ moved: string[]; missing: string[] }> {
     const moved: string[] = [];
     const missing: string[] = [];
-    for (const rec of await this.deps.numbers.listInboundForCredential(credentialId)) {
-      if (!rec.inbound_linked_at || rec.status !== 'active') continue;
-      if (await carrier.setNumberApp(rec.phone_number, appId) === 'not_found') missing.push(rec.phone_number);
-      else moved.push(rec.phone_number);
+    for (const e164 of await this.linkedActiveNumbers(credentialId)) {
+      const set = await carrier.setNumberApp(e164, appId);
+      if (set === 'on_trunk') throw new Refusal(this.repointOnTrunk(provider, [e164]));
+      if (set === 'not_found') missing.push(e164);
+      else moved.push(e164);
     }
     return { moved, missing };
   }
@@ -711,9 +758,7 @@ export class TelephonyInboundService {
    */
   private async linkedNumbersOnTrunk(carrier: InboundCarrierApi, credentialId: string): Promise<string[]> {
     if (!carrier.findNumbersOnTrunk) return [];
-    const linked = (await this.deps.numbers.listInboundForCredential(credentialId))
-      .filter((r) => r.inbound_linked_at !== null && r.status === 'active')
-      .map((r) => r.phone_number);
+    const linked = await this.linkedActiveNumbers(credentialId);
     if (linked.length === 0) return [];
     try {
       return await carrier.findNumbersOnTrunk(linked);
@@ -783,8 +828,16 @@ export class TelephonyInboundService {
   }
 
   private numberOnTrunk(provider: string): Failure {
-    const name = findInboundCarrier(provider)?.copy.name ?? 'The carrier';
-    return fail('phone_number_not_linkable', `This number is attached to a SIP trunk in ${name}, which sends its calls to the trunk, not to the inbound app. Nothing was changed. Take it off the trunk in ${name}’s console, then link it again.`);
+    const name = findInboundCarrier(provider)?.copy.name ?? 'the carrier';
+    return fail('phone_number_not_linkable', `This number is attached to a SIP trunk in ${name}. Linking it would take it off the trunk, and the calls the trunk takes now would stop reaching it. Nothing was changed. To take its calls here, take it off the trunk in ${name}’s console first, then link it again.`);
+  }
+
+  /** Re-point's refusal (same code and shape as Link's, {@link numberOnTrunk}): linked numbers on a SIP trunk now. */
+  private repointOnTrunk(provider: string, e164s: readonly string[]): Failure {
+    const name = findInboundCarrier(provider)?.copy.name ?? 'the carrier';
+    const one = e164s.length === 1;
+    const it = one ? 'it' : 'them';
+    return fail('phone_number_not_linkable', `${e164s.join(', ')} ${one ? 'is' : 'are'} linked to inbound but attached to a SIP trunk in ${name} now. Moving ${it} onto the new inbound app would take ${it} off the trunk. Nothing was changed. Unlink ${it} (${one ? 'it stays' : 'they stay'} on the trunk), or take ${it} off the trunk in ${name}’s console, then re-point again.`);
   }
 
   private numberMissing(): Failure {

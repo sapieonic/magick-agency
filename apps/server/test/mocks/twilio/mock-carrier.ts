@@ -33,7 +33,9 @@
  *    `PageToken`, `next_page_uri` (null on the last page); filters `PhoneNumber`, `FriendlyName`
  *  - `GET | POST /IncomingPhoneNumbers/{PN}.json` a number; update `VoiceApplicationSid` (an
  *    Application of this account, or empty to clear), `VoiceUrl`, `FriendlyName`; `trunk_sid` is
- *    the SIP trunk a number is attached to (`trunkSid`), null for most
+ *    the SIP trunk a number is attached to (`trunkSid`), null for most. As Twilio, setting a
+ *    `VoiceApplicationSid` clears the number's trunk, and attaching it to a trunk
+ *    (`attachNumberToTrunk`) clears its App
  *  - `GET | POST /Applications.json`              list (`FriendlyName` filter, paged) and create
  *  - `GET | POST | DELETE /Applications/{AP}.json` fetch, update (200) and delete (204: numbers on it
  *    are left with none)
@@ -119,8 +121,9 @@ export interface TwilioNumberEntry {
   voiceUrl?: string | null;
   /**
    * The Elastic SIP Trunk the number is attached to (`trunk_sid`, `TK…`), or null (default). Twilio
-   * routes such a number's calls by the trunk and ignores its `VoiceApplicationSid`; the mock
-   * stores an update of it all the same, as Twilio does.
+   * routes such a number's calls by the trunk. The two exclude each other, as at Twilio: an
+   * update setting a `VoiceApplicationSid` clears the trunk (an empty one, clearing the App, leaves
+   * it), and {@link MockTwilioCarrier.attachNumberToTrunk} clears the App.
    */
   trunkSid?: string | null;
 }
@@ -379,6 +382,18 @@ export class MockTwilioCarrier {
     };
     this.account(sid).numbers.push(row);
     return row;
+  }
+
+  /**
+   * Attach a number to an Elastic SIP Trunk, as a tenant does in Twilio's console: its App is
+   * cleared ("…and vice versa": a trunk deletes the `voice_application_sid`).
+   */
+  attachNumberToTrunk(phoneNumber: string, trunkSid: string, sid: string = this.firstSid): MockTwilioNumber {
+    const n = this.number(phoneNumber, sid);
+    if (!n) throw new Error(`mock Twilio: no number ${phoneNumber} on ${sid}`);
+    n.trunkSid = trunkSid;
+    n.voiceApplicationSid = null;
+    return n;
   }
 
   /** A number on an account by its E.164. */
@@ -1072,6 +1087,8 @@ export class MockTwilioCarrier {
         return;
       }
       if (app !== undefined) n.voiceApplicationSid = app === '' ? null : app;
+      // Twilio: "Setting a voice_application_sid will automatically delete your trunk_sid".
+      if (app !== undefined && app !== '') n.trunkSid = null;
       if (voiceUrl !== undefined) n.voiceUrl = voiceUrl === '' ? null : voiceUrl;
       const fn = one(b['FriendlyName']);
       if (fn !== undefined) n.friendlyName = fn;

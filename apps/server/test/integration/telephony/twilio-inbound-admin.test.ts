@@ -38,6 +38,7 @@ const audit = trackSuperAdminAuditWrites();
 let rig: TwilioInboundRig;
 let auth: { authorization: string };
 let theirApp: MockTwilioApplication;
+const TRUNK = `TK${'5e'.repeat(16)}`;
 
 async function auditRows(action: string): Promise<Array<{ resource_id: string; details: Record<string, unknown> }>> {
   await audit.drain();
@@ -303,10 +304,10 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
       expect(numberApp()).toBe(ourApp()!.sid);
     });
 
-    it('a number attached to a SIP trunk is refused at Link (TW33): Twilio would ignore its App; health names one put on a trunk after its link', async () => {
+    it('a number attached to a SIP trunk is refused at Link (TW33): setting its App would take it off the trunk; health names one put on a trunk after its link', async () => {
       await enable();
       const n = rig.carrier.number(TWILIO_NUMBER, rig.tenantAccount.sid)!;
-      n.trunkSid = `TK${'5e'.repeat(16)}`;
+      n.trunkSid = TRUNK;
       const res = await link();
       expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ error: 'phone_number_not_linkable', message: expect.stringMatching(/SIP trunk in Twilio/) });
@@ -319,8 +320,63 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
       expect((await link()).statusCode).toBe(200);
       const health = async () => (await get(`/telephony-credentials/${rig.credentialId}/inbound/health`)).json().health;
       expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [] });
-      n.trunkSid = `TK${'5e'.repeat(16)}`;
+      rig.carrier.attachNumberToTrunk(TWILIO_NUMBER, TRUNK, rig.tenantAccount.sid);
       expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [TWILIO_NUMBER] });
+    });
+
+    describe('a linked number the tenant then attached to a SIP trunk is never taken off it (TW33)', () => {
+      const onTrunk = () => rig.carrier.number(TWILIO_NUMBER, rig.tenantAccount.sid)!.trunkSid;
+
+      beforeEach(async () => {
+        await enable();
+        expect((await link()).statusCode).toBe(200);
+        // In Twilio's console: attaching the trunk clears the number's App.
+        rig.carrier.attachNumberToTrunk(TWILIO_NUMBER, TRUNK, rig.tenantAccount.sid);
+      });
+
+      it('Re-point of a deleted App is refused before anything is written, naming the number; the number stays on its trunk', async () => {
+        const first = ourApp()!;
+        rig.tenantAccount.applications.delete(first.sid);
+        const appsBefore = rig.tenantAccount.applications.size;
+        const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({
+          error: 'phone_number_not_linkable',
+          message: expect.stringMatching(new RegExp(`^\\${TWILIO_NUMBER} is linked to inbound but attached to a SIP trunk in Twilio now\\. .*Nothing was changed\\.`)),
+        });
+        expect(onTrunk()).toBe(TRUNK);
+        expect(rig.tenantAccount.applications.size).toBe(appsBefore);
+        expect(rig.carrier.requestsTo('update_number')).toHaveLength(1); // Link's only
+        expect((await telephonyCredentialRepository.findInbound(rig.credentialId))!.app_id).toBe(first.sid);
+        expect(await auditRows('telephony_credential.inbound_repointed')).toEqual([]);
+
+        // Unlinked (it stays on its trunk), the Re-point makes the App again.
+        expect((await unlink()).statusCode).toBe(200);
+        const again = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+        expect(again.statusCode, again.body).toBe(200);
+        expect(ourApp()!.sid).not.toBe(first.sid);
+        expect(onTrunk()).toBe(TRUNK);
+      });
+
+      it('Re-point of an App still there writes no number: the number stays on its trunk (health names it)', async () => {
+        const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(onTrunk()).toBe(TRUNK);
+        expect(rig.carrier.requestsTo('update_number')).toHaveLength(1);
+      });
+
+      it('Unlink releases the link and leaves the number on its trunk: its previous App is not restored (skipped_on_trunk, audited)', async () => {
+        const res = await unlink();
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().link).toMatchObject({ linked: false });
+        expect(onTrunk()).toBe(TRUNK);
+        expect(numberApp()).toBeNull();
+        expect(rig.carrier.requestsTo('update_number')).toHaveLength(1); // Link's only
+        expect(await numberRow()).toMatchObject({ inbound_linked_at: null, inbound_previous_app_id: null });
+        expect((await auditRows('phone_number.inbound_unlinked'))[0]!.details).toMatchObject({
+          cause: 'unlinked', carrier: 'skipped_on_trunk', previous_app_id: theirApp.sid,
+        });
+      });
     });
 
     it('a number Twilio no longer lists on the account is refused (carrier_number_missing), nothing linked', async () => {

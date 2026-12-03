@@ -207,13 +207,81 @@ describe('TelephonyInboundService', () => {
     numbers = [numberRecord({ provider_name: 'twilio' })];
     carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: true });
     const r = await svc.link('pn-1', ACTOR);
-    expect(r).toMatchObject({ ok: false, code: 'phone_number_not_linkable', message: expect.stringMatching(/SIP trunk in Twilio, .*Nothing was changed/) });
+    expect(r).toMatchObject({ ok: false, code: 'phone_number_not_linkable', message: expect.stringMatching(/SIP trunk in Twilio\. Linking it would take it off the trunk.*Nothing was changed/) });
     expect(numbers[0]!.inbound_linked_at).toBeNull();
     expect(carrier.setNumberApp).not.toHaveBeenCalled();
     expect(audit).not.toHaveBeenCalled();
     // Off the trunk (or a carrier that says nothing of trunks), the same number links.
     carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
     expect((await svc.link('pn-1', ACTOR)).ok).toBe(true);
+  });
+
+  it('Link: a number put on a SIP trunk after the read is refused the same way (the carrier wrote nothing: on_trunk)', async () => {
+    numbers = [numberRecord({ provider_name: 'twilio' })];
+    carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
+    carrier.setNumberApp.mockResolvedValue('on_trunk');
+    expect(await svc.link('pn-1', ACTOR)).toMatchObject({ ok: false, code: 'phone_number_not_linkable', message: expect.stringMatching(/SIP trunk in Twilio/) });
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  describe('Re-point of an Application gone from the account, with a linked number on a SIP trunk now (TW33)', () => {
+    let repointInbound: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      stored = inboundRecord({ provider: 'twilio', app_id: 'app-old', answer_url: 'a', hangup_url: 'h', fallback_answer_url: 'f', enabled_at: new Date(), linked_numbers: 2 });
+      const deps = (svc as unknown as { deps: ConstructorParameters<typeof TelephonyInboundService>[0] }).deps;
+      repointInbound = deps.repo.repointInbound as ReturnType<typeof vi.fn>;
+      repointInbound.mockResolvedValue(stored);
+      carrier.updateInboundApplication.mockResolvedValue('not_found');
+      carrier.createInboundApplication.mockResolvedValue('app-new');
+      numbers = [
+        numberRecord({ phone_number_id: 'pn-1', phone_number: '+14155550101', provider_name: 'twilio', inbound_linked_at: new Date() }),
+        numberRecord({ phone_number_id: 'pn-2', phone_number: '+14155550102', provider_name: 'twilio', inbound_linked_at: new Date() }),
+      ];
+    });
+
+    it('is refused before anything is written, naming the number: moving it would take it off the trunk', async () => {
+      carrier.getNumberApp.mockImplementation(async (e164: string) => ({ appId: null, onTrunk: e164 === '+14155550102' }));
+      const r = await svc.repoint(CRED, ACTOR);
+      expect(r).toMatchObject({
+        ok: false, code: 'phone_number_not_linkable',
+        message: expect.stringMatching(/^\+14155550102 is linked to inbound but attached to a SIP trunk in Twilio now\. Moving it onto the new inbound app would take it off the trunk\. Nothing was changed\. Unlink it/),
+      });
+      expect(carrier.findInboundApplications).not.toHaveBeenCalled();
+      expect(carrier.createInboundApplication).not.toHaveBeenCalled();
+      expect(carrier.setNumberApp).not.toHaveBeenCalled();
+      expect(repointInbound).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    });
+
+    it('one put on a trunk between the check and its move refuses it too, and the App it made is deleted', async () => {
+      carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
+      carrier.setNumberApp.mockImplementation(async (e164: string) => (e164 === '+14155550102' ? 'on_trunk' : 'updated'));
+      expect(await svc.repoint(CRED, ACTOR)).toMatchObject({ ok: false, code: 'phone_number_not_linkable', message: expect.stringMatching(/^\+14155550102 is linked/) });
+      expect(carrier.deleteInboundApplication).toHaveBeenCalledWith('app-new');
+      expect(repointInbound).not.toHaveBeenCalled();
+    });
+
+    it('off the trunk, every linked number is moved onto the new App', async () => {
+      carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
+      expect((await svc.repoint(CRED, ACTOR)).ok).toBe(true);
+      expect(carrier.setNumberApp.mock.calls).toEqual([['+14155550101', 'app-new'], ['+14155550102', 'app-new']]);
+    });
+  });
+
+  it('Unlink and the cascade of a number on a SIP trunk now: the link is released, the number left on its trunk (skipped_on_trunk, audited)', async () => {
+    numbers = [
+      numberRecord({ phone_number_id: 'pn-1', provider_name: 'twilio', inbound_linked_at: new Date(), inbound_previous_app_id: 'their-app' }),
+      numberRecord({ phone_number_id: 'pn-2', phone_number: '+14155550102', provider_name: 'twilio', inbound_linked_at: new Date(), inbound_previous_app_id: 'their-app', assigned: false }),
+    ];
+    carrier.setNumberApp.mockResolvedValue('on_trunk');
+    expect((await svc.unlink('pn-1', ACTOR)).ok).toBe(true);
+    expect(numbers[0]!.inbound_linked_at).toBeNull();
+    expect(await svc.reconcileNumber('pn-2', 'unassigned', ACTOR)).toBe(true);
+    const released = audit.mock.calls.map(([e]) => e).filter((e) => e.action === 'phone_number.inbound_unlinked');
+    expect(released.map((e) => [e.resource_id, e.details?.['carrier'], e.details?.['previous_app_id']])).toEqual([
+      ['pn-1', 'skipped_on_trunk', 'their-app'],
+      ['pn-2', 'skipped_on_trunk', 'their-app'],
+    ]);
   });
 
   it('health lists the linked, active numbers the carrier says are on a SIP trunk; none on a carrier that cannot say', async () => {
