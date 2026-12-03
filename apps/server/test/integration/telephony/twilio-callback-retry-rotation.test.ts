@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Something about Twilio's callbacks that only the whole server shows (docs/twilio.md TW9), on a
+ * Two things about Twilio's callbacks that only the whole server shows (docs/twilio.md TW9), on a
  * tenant's own Twilio account, through the real routes, bridge, credential service and adapter
  * registry against the mock carrier (`twilio-rig.ts` says what is real):
  *
@@ -11,6 +11,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  *    retry a 5xx (`withTwilioCallbackRetries`). The overrides are the URL's fragment, which Twilio
  *    leaves out of the signature and never sends, so the retry verifies. The failed attempt gives
  *    its replay key back, so the retry (the same signature) is processed, once.
+ *  - The operator rotates the tenant's Auth Token while a call is up: the callbacks Twilio signed
+ *    with the old token still verify inside the rotation grace (the credential service's retired
+ *    version reaches the Twilio adapter as a previous token), one signed with the new token
+ *    verifies, and one signed with a token whose version is past the grace is refused.
  */
 
 const { env } = vi.hoisted(() => {
@@ -32,10 +36,12 @@ const { env } = vi.hoisted(() => {
   return { env: e };
 });
 
+import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
+import { ROTATION_GRACE_SECONDS } from '../../../src/telephony/credentials/credential-service.js';
 import type { CallEvent } from '../../../src/telephony/types.js';
 import type { TwilioCall } from '../../mocks/twilio/index.js';
 import {
-  TWILIO_E2E_ENV, attemptOf, callRow, closeTwilioDb, initTwilioDb, joinAgent, startTwilioRig, twilioCampaign, waitFor,
+  ADMIN, TWILIO_E2E_ENV, attemptOf, callRow, closeTwilioDb, initTwilioDb, joinAgent, startTwilioRig, twilioCampaign, waitFor,
   type Station, type TwilioRig,
 } from './twilio-rig.js';
 
@@ -147,5 +153,71 @@ describe('a Twilio callback answered 503 is retried by Twilio and processed once
     const row = await terminalRow(callId, (x) => x.recording_url !== null);
     expect(row.recording_url).toBe(builtRecordingUrl(r.tenant.sid, recording!.sid));
     expect(attempts(call, 'status')).toEqual([['ringing', 0, 200], ['completed', 0, 200]]);
+  }, 60_000);
+});
+
+describe('the tenant`s Auth Token rotated while a call is up (TW9: the rotation grace)', () => {
+  it('callbacks signed with the old token verify inside the grace; one with a version past the grace is refused; the new token verifies', async () => {
+    const r = rig!;
+    const oldToken = r.tenant.authToken;
+    const newToken = 'ab'.repeat(16);
+    let rotated = false;
+    let aged = false;
+    // The recording callback is posted when the test says, so it can come after the old version ages out.
+    r.carrier.setAutoRecordingCallbacks(false);
+    const pattern = Array.from({ length: 10 }, (_, i) => i % 2 === 0);
+    r.carrier.setScript(() => ({
+      name: 'rotated mid-call',
+      steps: [
+        { do: 'ring' },
+        // Signed with the token the operator has not given us yet: refused.
+        { do: 'post', to: 'status', params: { CallStatus: 'ringing', SequenceNumber: '7' }, sign: { token: newToken } },
+        { do: 'answer' }, { do: 'connect' }, { do: 'start' }, { do: 'media', pattern },
+        { do: 'waitFor', until: () => rotated, what: 'the rotation', timeoutMs: 20_000 },
+        // Twilio still signs this call's terminal with the token it had: inside the grace, it verifies.
+        { do: 'hangup', sign: { token: oldToken } },
+        { do: 'waitFor', until: () => aged, what: 'the old version to age out', timeoutMs: 20_000 },
+        // The old token once its version is past the grace: refused. The new one: stored.
+        { do: 'post', to: 'recording', sign: { token: oldToken } },
+        { do: 'post', to: 'recording' },
+      ],
+    }));
+    const { campaignId } = await twilioCampaign(r);
+    station = await joinAgent(r, campaignId);
+    const { call, callId } = await placed(r, campaignId);
+    await waitFor('the customer heard by the agent', () => station!.media.length >= pattern.length);
+    expect(call.callbacks.filter((c) => c.to === 'status').map((c) => [c.what, c.status])).toEqual([['ringing', 200], ['ringing', 403]]);
+
+    // The operator rotates the token in Twilio's console, then in ours: the real credential service
+    // checks the new one against Twilio and keeps the old version for the grace.
+    r.carrier.rotateAuthToken(newToken, r.tenant.sid);
+    const before = await r.credentials.get(r.credentialId);
+    const result = await r.credentials.rotate(r.credentialId, { fields: { auth_token: newToken }, expectedVersion: before!.secret_version, adminId: ADMIN });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    const resolved = await r.credentials.resolve(r.credentialId, 'call_control');
+    expect([resolved.version, resolved.previous.map((p) => p.version)]).toEqual([before!.secret_version + 1, [before!.secret_version]]);
+    rotated = true;
+
+    const row = await terminalRow(callId);
+    expect(row).toMatchObject({ status: 'completed', provider_call_id: call.sid, telephony_credential_id: r.credentialId });
+    expect(call.callbacks.filter((c) => c.to === 'status').map((c) => [c.what, c.status])).toEqual([['ringing', 200], ['ringing', 403], ['completed', 200]]);
+
+    // The old version retired longer ago than the grace (as the clock would have it a day on).
+    const aging = await getTestPool().query(
+      `UPDATE telephony_credential_secrets SET retired_at = NOW() - make_interval(secs => $3::int)
+        WHERE credential_id = $1 AND secret_version = $2 AND retired_at IS NOT NULL`,
+      [r.credentialId, before!.secret_version, ROTATION_GRACE_SECONDS + 60],
+    );
+    expect(aging.rowCount).toBe(1);
+    aged = true;
+    await r.carrier.settled();
+
+    expect(call.errors).toEqual([]);
+    const recordingPosts = call.callbacks.filter((c) => c.to === 'recording');
+    expect(recordingPosts.map((c) => c.status)).toEqual([403, 200]);
+    expect(recordingPosts[0]!.signedUrl).toBe(recordingPosts[1]!.signedUrl);
+    const stored = await terminalRow(callId, (x) => x.recording_url !== null);
+    expect(stored.recording_url).toBe(builtRecordingUrl(r.tenant.sid, call.recordings[0]!.sid));
+    expect(r.carrier.offHost).toEqual([]);
   }, 60_000);
 });
