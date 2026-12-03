@@ -88,4 +88,6 @@ export const twilioCarrier: CarrierModule = {
   lifecycle: twilioLifecycle,
   // Twilio may not retry a recording callback we answered 5xx: ask for a missing one (TW31).
   recoversMissingRecordings: true,
+  // An inbound call's TwiML cannot bound its length: the adapter's `limitCallDuration` does, at the bind.
+  limitsInboundCallDuration: true,
 };

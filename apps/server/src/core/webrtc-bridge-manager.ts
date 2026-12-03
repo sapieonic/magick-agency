@@ -1915,13 +1915,16 @@ export class WebRtcBridgeManager {
    * cannot (`TelephonyProvider.limitCallDuration`: Twilio, whose TwiML has no stream timeout as
    * Plivo's answer does). Counted from the call's start, as a dial's limit is: the time it has run
    * so far, the max duration just re-armed, and {@link CARRIER_TIME_LIMIT_MARGIN_SECONDS} so our own
-   * max duration ends it first. Once per call. Best effort: a failure is logged and never ends the
-   * call. Never throws.
+   * max duration ends it first. Only on a carrier whose module declares it
+   * (`CarrierModule.limitsInboundCallDuration`), checked before the credential is resolved, so any
+   * other carrier's bind costs no lookup. Once per call. Best effort: a failure is logged and never
+   * ends the call. Never throws.
    */
   private async limitInboundCallOnCarrier(session: WebRtcBridgeSession, boundMaxSeconds: number): Promise<void> {
     if (session.inboundCarrierLimitSet) return;
     session.inboundCarrierLimitSet = true;
     const callId = session.callId;
+    if (!findCarrierModule(session.provider)?.limitsInboundCallDuration) return;
     if (!session.carrierCallId) return;
     let adapter: TelephonyProvider;
     try {

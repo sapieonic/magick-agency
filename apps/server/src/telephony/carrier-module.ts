@@ -153,4 +153,12 @@ export interface CarrierModule {
    * docs/twilio.md TW31). Absent: the carrier's callback is the only way a recording arrives.
    */
   readonly recoversMissingRecordings?: boolean;
+  /**
+   * True for a carrier whose adapters bound a live call's length on the carrier's side
+   * (`TelephonyProvider.limitCallDuration`: Twilio, whose inbound answer cannot carry a limit).
+   * Read by the bridge before it resolves a call's credential at an inbound bind, so a carrier
+   * without it costs no lookup. Absent: the carrier's answer bounds the call (Plivo's stream
+   * timeout). Held equal to the adapters by `test/unit/telephony/carrier-conformance.test.ts`.
+   */
+  readonly limitsInboundCallDuration?: boolean;
 }

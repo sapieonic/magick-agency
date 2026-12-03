@@ -22,7 +22,7 @@ import {
   findCarrier,
   type TelephonyConfig,
 } from '../../../src/telephony/carrier-catalog.js';
-import { carrierModuleNames } from '../../../src/telephony/carrier-modules.js';
+import { carrierModuleNames, findCarrierModule } from '../../../src/telephony/carrier-modules.js';
 import {
   findServiceAdapterFactory,
   findTenantAdapterFactory,
@@ -170,6 +170,18 @@ describe('carrier conformance: every list equals the catalogue', () => {
       expect(adapter.name, name).toBe(name);
       expect(adapter.capabilities?.cancelRinging, name).toBe(findCarrier(name)!.cancelsRinging);
     }
+  });
+
+  it('a carrier module declares limitsInboundCallDuration exactly when its adapters implement limitCallDuration', () => {
+    const built: Array<[string, TelephonyProvider]> = [
+      ...serviceProviderNames().map((n): [string, TelephonyProvider] => [n, findServiceAdapterFactory(n)!(CONFIG)]),
+      ...tenantProviderNames().map((n): [string, TelephonyProvider] => [n, findTenantAdapterFactory(n)!(credentialFor(n), CONFIG)]),
+    ];
+    for (const [name, adapter] of built) {
+      expect(findCarrierModule(name)!.limitsInboundCallDuration === true, name).toBe(typeof adapter.limitCallDuration === 'function');
+    }
+    // Today: Twilio only (its inbound TwiML cannot bound the call; Plivo's answer does).
+    expect(sorted(carrierModuleNames().filter((n) => findCarrierModule(n)!.limitsInboundCallDuration))).toEqual(['twilio']);
   });
 
   it('a carrier with both modes reserves its service account`s ref, so no tenant credential can name it (CR3)', () => {
