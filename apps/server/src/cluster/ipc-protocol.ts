@@ -266,8 +266,8 @@ export interface CarrierPlivoCallbackBody {
 export interface CarrierPlivoCallbackAnswer { statusCode: number; contentType: 'text/xml' | 'application/json'; body: string }
 /**
  * A Twilio callback forwarded to the worker that holds its call (docs/twilio.md §2.7, blocker 6):
- * the same shape as Plivo's, with only Twilio's one signature header. TW-A adds the message;
- * the handler that verifies and runs it is `handleTwilioCallback` (`api/routes/webhooks/twilio.ts`).
+ * the same shape as Plivo's, with only Twilio's one signature header. The handler that verifies
+ * and runs it is `handleTwilioCallback` (`api/routes/webhooks/twilio.ts`).
  */
 export interface CarrierTwilioCallbackBody {
   kind: TwilioCallbackKind;

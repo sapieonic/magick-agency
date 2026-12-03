@@ -2015,7 +2015,9 @@ export class WebRtcBridgeManager {
 
   /**
    * Record a verified inbound callback's nonce for its credential: `replay` for one already seen,
-   * `unavailable` when Redis cannot answer (fails closed: `BridgeWsTokens.claimCredentialCallbackNonce`).
+   * `unavailable` when Redis cannot answer (`BridgeWsTokens.claimCredentialCallbackNonce`). The
+   * caller decides what that means: Plivo's inbound callbacks fail closed (refused with a 503);
+   * Twilio's inbound status callback fails open (TW32: processed with a warning).
    */
   claimInboundCallbackNonce(credentialId: string, nonce: string): Promise<'claimed' | 'replay' | 'unavailable'> {
     return this.tokens.claimCredentialCallbackNonce(credentialId, nonce);

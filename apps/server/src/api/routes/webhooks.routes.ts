@@ -5,8 +5,8 @@
 // (`webhooks/plivo.ts`, token-gated and signature-checked), and Plivo's inbound answer, hangup
 // and fallback callbacks (`webhooks/plivo-inbound.ts`, docs/inbound.md §3.1). Twilio's outbound
 // and inbound callbacks are wired here too (`webhooks/twilio.ts`, `webhooks/twilio-inbound.ts`,
-// docs/twilio.md §2.7, §2.10); the outbound ones register no route until TW-D, the inbound
-// ones are Twilio's inbound answer, status and fallback callbacks (TW-E).
+// docs/twilio.md §2.7, §2.10): the outbound answer, status and recording callbacks of a bridge
+// leg, and the inbound answer, status and fallback callbacks.
 import querystring from 'node:querystring';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
@@ -108,8 +108,8 @@ export async function webhooksRoutes(
   registerPlivoInboundWebhookRoutes(app, { webrtcBridge });
 
   // ─── Twilio (the service's account and tenants' own; docs/twilio.md) ─────
-  // POST /api/v1/webhooks/twilio/webrtc-{answer,status,recording}/:callId?token=<webhook token>,
-  // (none until TW-D), and POST /api/v1/webhooks/twilio/inbound-{answer,status}/:credentialId?token=
+  // POST /api/v1/webhooks/twilio/webrtc-{answer,status,recording}/:callId?token=<webhook token>
+  // (docs/twilio.md §2.7), and POST /api/v1/webhooks/twilio/inbound-{answer,status}/:credentialId?token=
   // and /twilio/inbound-fallback (TwiML). docs/twilio.md §2.10.
   registerTwilioWebhookRoutes(app, { webrtcBridge, forwarder: () => twilioForwarder });
   registerTwilioInboundWebhookRoutes(app, { webrtcBridge });
