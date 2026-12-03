@@ -5,15 +5,21 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * §5, docs/twilio.md §2.10, TW13), end to end through the real server against the mock Twilio
  * carrier: inbound enabled and the number linked through the real inbound service, the signed
  * answer callback, our TwiML (its stream bounded by the parked budget), the carrier's real media
- * socket, the agent's real station socket, and Twilio's Recordings API started at the bind.
+ * socket, the agent's real station socket, Twilio's Recordings API started at the bind, and the
+ * recording's status callback through our verified webhook to playback through the proxy.
  *
  * What decides WHEN to hold, bind or hang up is the agency's connector; a test router stands in
  * for it behind the inbound router seam (as `plivo-inbound-connect-bridge.test.ts`), so the
  * bridge members are driven directly: `acceptInboundCall` (connectable), `playInboundHold`,
  * `bindBorrowedBrowserLeg`, `forceEndWithOutcome`.
  *
- * The recording's own status callback goes to the outbound recording route (`webrtc-recording`),
- * which is TW-D's: here only the start is asserted (the request, its callback URL and token).
+ * The recording's status callback goes to the bridge's recording route (`webrtc-recording/<leg>`,
+ * the outbound one, docs/twilio.md §2.7, §2.8): proven here for an inbound leg as Plivo's is in
+ * `plivo-inbound-connect-bridge.test.ts`. It is accepted on the leg's webhook token and a signature
+ * from the tenant's own account (the credential the inbound call is on), once (its replay and a
+ * signature from the service's account are refused); the URL stored on the leg is the one we build
+ * (TW14); it plays through the proxy on the tenant's account and stops when the credential is
+ * revoked (B21).
  */
 
 const { env } = vi.hoisted(() => {
@@ -44,6 +50,8 @@ import {
   closeTwilioInboundDb, initTwilioInboundDb, joinAgent, startTwilioInboundRig, waitFor, type TwilioInboundRig,
 } from './twilio-inbound-rig.js';
 import { insertAgencyCampaign } from '../agency/agency-factories.js';
+import { routeTwilioFetch } from './twilio-rig.js';
+import { signRecordingUrl } from '../../../src/utils/recording-url.js';
 
 const pool = () => getTestPool();
 const CALLER = '+919812345678';
@@ -108,9 +116,13 @@ function ring(r: TwilioInboundRig, steps: TwilioCallStep[]): TwilioCall {
 const SPEECH = [...Array(50).fill(true), ...Array(50).fill(false)] as boolean[];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** The URL we build for a recording on an account (§2.8, TW14). */
+const builtRecordingUrl = (accountSid: string, recordingSid: string) =>
+  `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Recordings/${recordingSid}.mp3`;
+
 async function legRow(id: string) {
-  const { rows } = await pool().query<{ status: string; outcome: string | null; talk_time_seconds: number | null }>(
-    'SELECT status, outcome, talk_time_seconds FROM agency_calls WHERE id = $1', [id]);
+  const { rows } = await pool().query<{ status: string; outcome: string | null; talk_time_seconds: number | null; recording_url: string | null }>(
+    'SELECT status, outcome, talk_time_seconds, recording_url FROM agency_calls WHERE id = $1', [id]);
   return rows[0]!;
 }
 
@@ -132,6 +144,7 @@ beforeEach(async () => {
   setInboundCallRouter(testRouter(rig, () => plan, calls));
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   setInboundCallRouter(null);
   await rig?.carrier.settled();
   expect(rig?.carrier.offHost).toEqual([]);
@@ -141,10 +154,12 @@ afterEach(async () => {
 afterAll(closeTwilioInboundDb);
 
 describe('a connectable inbound Twilio call through the bridge', () => {
-  it('held (preamble, then the hold), the agent bound: audio both ways, recorded from the bind with the Recordings API, hung up by us', async () => {
+  it('held (preamble, then the hold), the agent bound: audio both ways, recorded from the bind with the Recordings API, hung up by us; the recording stored and played', async () => {
     const r = rig!;
     const greeting = clip(300);
     const hold = clip(200);
+    // Another recording of the account, named by the forged callbacks below (built from pieces).
+    const forgedSid = `RE${'7c'.repeat(16)}`;
     plan = { record: true, preamble: [greeting.hash], hold: hold.hash };
     const campaign = await insertAgencyCampaign({
       tenant_id: TENANT, account_id: ACCOUNT, status: 'running', wrapup_seconds: 0,
@@ -159,6 +174,12 @@ describe('a connectable inbound Twilio call through the bridge', () => {
       { do: 'start' },
       { do: 'mediaBackground', pattern: SPEECH },
       { do: 'waitFor', until: (c) => c.hungUpByApi, what: 'our REST hangup', timeoutMs: 30_000 },
+      // Twilio posts the recording's status callback once the call has ended (the mock's
+      // `finish`); then a captured copy of it is replayed, and two forged ones are posted.
+      { do: 'waitFor', until: (c) => c.recordings[0]?.posted != null, what: 'the recording callback posted' },
+      { do: 'replay' },
+      { do: 'post', to: 'recording', params: { RecordingSid: forgedSid }, sign: { token: r.serviceAccount.authToken } },
+      { do: 'post', to: 'recording', params: { RecordingSid: forgedSid }, token: randomUUID() },
     ]);
     const live = await waitFor('the call taken in', () => calls[0] ?? null);
     await waitFor('the stream open', () => call.opened);
@@ -196,8 +217,53 @@ describe('a connectable inbound Twilio call through the bridge', () => {
       return row.status === 'completed' ? row : null;
     });
     expect(leg.outcome).toBe('agent_hangup');
+
+    // The recording callback for the inbound leg: accepted on the leg's webhook token and the
+    // tenant account's signature, once. Its replay (the same signature: the replay key), one
+    // signed by the service's account, and one with a token that is not the leg's are refused.
+    await call.done;
+    await r.carrier.settled();
+    const [recording] = call.recordings;
+    expect(recording!.posted).toMatchObject({ status: 200, signature: expect.any(String) });
+    expect(recording!.posted!.url).toBe(rec.body['RecordingStatusCallback']);
+    const recordingPosts = call.callbacks.filter((c) => c.to === 'recording');
+    expect(recordingPosts.map((c) => c.status)).toEqual([200, 403, 403, 403]);
+    expect(recordingPosts[1]!.signature).toBe(recording!.posted!.signature);
+    expect(recordingPosts.slice(2).map((c) => c.params['RecordingSid'])).toEqual([forgedSid, forgedSid]);
+
+    // The URL stored on the leg is ours, built from the validated Recording SID on the tenant's
+    // own account (TW14), never the callback's `RecordingUrl`.
+    const stored = await waitFor('the recording on the leg', async () => {
+      const row = await legRow(live.legId);
+      return row.recording_url ? row : null;
+    });
+    expect(stored.recording_url).toBe(builtRecordingUrl(r.tenantAccount.sid, recording!.sid));
+
+    // Played through the proxy: fetched from Twilio with the tenant's account, the bytes streamed back.
+    const upstream = routeTwilioFetch(r.carrier);
+    const playPath = signRecordingUrl({ callId: live.legId, tenantId: TENANT, accountId: ACCOUNT }).path;
+    const played = await r.app.inject({ method: 'GET', url: playPath });
+    expect(played.statusCode).toBe(200);
+    expect(played.headers['content-type']).toBe('audio/mpeg');
+    expect(played.rawPayload.length).toBeGreaterThan(100);
+    expect(r.carrier.mediaFetches).toEqual([{ recordingSid: recording!.sid, accountSid: r.tenantAccount.sid, status: 200 }]);
+    expect(upstream.twilioUrls).toEqual([builtRecordingUrl(r.tenantAccount.sid, recording!.sid)]);
+
+    // Revoking the credential the call is on (its number unlinked and inbound disabled first, as
+    // a revoke requires) ends playback (B21): refused before anything is fetched.
     await station.close();
-  });
+    await pool().query(`UPDATE agency_campaigns SET status = 'stopped' WHERE id = $1`, [campaign.id]);
+    expect((await getTelephonyInboundService().unlink(r.numberId, ACTOR)).ok).toBe(true);
+    expect((await getTelephonyInboundService().disable(r.credentialId, ACTOR)).ok).toBe(true);
+    const revoked = await r.credentials.revoke(r.credentialId, ADMIN);
+    expect(revoked).toMatchObject({ ok: true });
+    const gone = await r.app.inject({ method: 'GET', url: playPath });
+    expect(gone.statusCode).toBe(404);
+    expect(gone.json()).toMatchObject({ code: 'recording_unavailable' });
+    expect(gone.body).not.toContain(recording!.sid);
+    expect(upstream.twilioUrls).toHaveLength(1);
+    expect(r.carrier.mediaFetches).toHaveLength(1);
+  }, 60_000);
 
   it('a caller who hangs up on hold: aborted, the leg ended by Twilio`s status callback, nothing hung up or recorded by us', async () => {
     const r = rig!;
