@@ -245,10 +245,13 @@ export interface CampaignDialBlocker {
   message: string;
 }
 
+// Two causes, one message: the server cannot receive the carrier's call updates, or the
+// service's own account on that carrier is not configured. So it names neither (nor the vendor).
 const CARRIER_NOT_READY: CampaignDialBlocker = {
   status: 409,
   code: 'carrier_not_ready',
-  message: 'This campaign’s carrier account cannot place calls yet: the platform is not set up to receive its call updates. Contact support to finish setting it up, or move the campaign to another carrier account.',
+  message: 'This campaign’s carrier account cannot place calls yet, as it is not fully set up on the platform. '
+    + 'Contact support to finish setting it up, or move the campaign to another carrier account.',
 };
 
 const CALLER_IDS_UNAVAILABLE: CampaignDialBlocker = {

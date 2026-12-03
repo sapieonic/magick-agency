@@ -73,6 +73,7 @@ describe('carrierNotReadyBlocker', () => {
       const refusal = carrierNotReadyBlocker(pinned);
       expect(refusal).toMatchObject({ status: 409, code: 'carrier_not_ready' });
       expect(refusal!.message).not.toMatch(/plivo|voicelink|PLIVO_/i);
+      expect(refusal!.message).toMatch(/cannot place calls yet, as it is not fully set up on the platform/);
       // The service's own account is not judged here (its base is required at load).
       expect(carrierNotReadyBlocker({ telephony_provider: 'voicelink', telephony_credential_id: null })).toBeNull();
     } finally {
@@ -144,6 +145,10 @@ describe('the service`s own account (TW3)', () => {
     const refusal = carrierNotReadyBlocker({ telephony_provider: 'voicelink', telephony_credential_id: null });
     expect(refusal).toMatchObject({ status: 409, code: 'carrier_not_ready' });
     expect(refusal!.message).not.toMatch(/plivo|voicelink|twilio/i);
+    // The webhook base is set here, so the reason given must not be the call updates it receives:
+    // the same words as a missing webhook base, true for both causes.
+    expect(refusal!.message).toMatch(/cannot place calls yet, as it is not fully set up on the platform/);
+    expect(refusal!.message).not.toMatch(/call updates/);
     service.ready = true;
     expect(carrierNotReadyBlocker({ telephony_provider: 'voicelink', telephony_credential_id: null })).toBeNull();
   });
