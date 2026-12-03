@@ -309,7 +309,40 @@ describe('TwilioAdapter.endCall', () => {
 
   it('already gone resolves: 404, and 400 with 21220 (the call has ended)', async () => {
     await expect(adapter(fakeFetch([twilioErr(404, 20404)]).impl).endCall(CALL_SID)).resolves.toBeUndefined();
-    await expect(adapter(fakeFetch([twilioErr(400, 21220, 'Call is not in-progress. Cannot update.')]).impl).endCall(CALL_SID)).resolves.toBeUndefined();
+    await expect(adapter(fakeFetch([
+      twilioErr(400, 21220, 'Call is not in-progress. Cannot update.'),
+      twilioErr(400, 21220, 'Call is not in-progress. Cannot update.'),
+    ]).impl).endCall(CALL_SID)).resolves.toBeUndefined();
+  });
+
+  it('a 21220 sends one Status=canceled before the call is taken as gone (a call still queued or ringing)', async () => {
+    const f = fakeFetch([
+      twilioErr(400, 21220, 'Call is not in-progress. Cannot update.'),
+      { status: 200, body: JSON.stringify({ sid: CALL_SID, status: 'canceled' }) },
+    ]);
+    await expect(adapter(f.impl).endCall(CALL_SID)).resolves.toBeUndefined();
+    expect(f.sent).toHaveLength(2);
+    expect(f.sent.map((s) => s.url)).toEqual([`${ROOT}/Calls/${CALL_SID}.json`, `${ROOT}/Calls/${CALL_SID}.json`]);
+    expect([...formOf(f.sent[0]!).entries()]).toEqual([['Status', 'completed']]);
+    expect([...formOf(f.sent[1]!).entries()]).toEqual([['Status', 'canceled']]);
+  });
+
+  it.each([
+    ['refused again (the call has ended)', twilioErr(400, 21220)],
+    ['a 5xx', twilioErr(503, 20503)],
+    ['a network failure', new TypeError('fetch failed')],
+  ])('the cancel after a 21220 is best effort: %s still resolves, and nothing more is sent', async (_name, second) => {
+    const f = fakeFetch([twilioErr(400, 21220), second]);
+    await expect(adapter(f.impl).endCall(CALL_SID)).resolves.toBeUndefined();
+    expect(f.sent).toHaveLength(2);
+  });
+
+  it('no cancel follows a 404 or a hangup that succeeded', async () => {
+    for (const first of [twilioErr(404, 20404), { status: 200, body: '{}' }]) {
+      const f = fakeFetch([first]);
+      await adapter(f.impl).endCall(CALL_SID);
+      expect(f.sent).toHaveLength(1);
+    }
   });
 
   it('any other 400, a 401 and a 5xx throw', async () => {

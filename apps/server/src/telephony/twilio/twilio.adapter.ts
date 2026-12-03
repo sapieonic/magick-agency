@@ -473,6 +473,12 @@ export class TwilioAdapter implements TelephonyProvider {
    * End a call, ringing or live (`Status=completed`, TW10). Already gone resolves: 404 (an unknown
    * call) and 400 with code 21220 (a call no longer in progress). Throws on an empty or malformed
    * id before any request, on 401 ({@link CarrierAuthRejectedError}) and on any other answer.
+   *
+   * Twilio documents `completed` for a call in progress and `canceled` for one queued or ringing
+   * (TW30 checks what `completed` answers on a ringing call). So a 21220 is not taken as "gone" at
+   * once: one `Status=canceled` is sent first, which ends a call still queued or ringing and is
+   * itself refused by a call that has really ended. Its answer, whatever it is, is the end of it
+   * (best effort: logged, never thrown), so the hangup still resolves as before.
    */
   async endCall(providerCallId: string): Promise<void> {
     const id = this.requireCallSid(providerCallId, 'hangup');
@@ -481,9 +487,28 @@ export class TwilioAdapter implements TelephonyProvider {
     if (status >= 200 && status < 300) return;
     if (status === 404) return;
     const { code, detail } = describeAnswer(status, text);
-    if (status === 400 && code === TWILIO_CALL_NOT_IN_PROGRESS) return;
+    if (status === 400 && code === TWILIO_CALL_NOT_IN_PROGRESS) {
+      await this.cancelNotInProgress(id);
+      return;
+    }
     if (status === 401) throw new CarrierAuthRejectedError(PROVIDER, status);
     throw new Error(`Twilio hangup error ${detail}`);
+  }
+
+  /** The one `Status=canceled` {@link endCall} sends after a 21220. Never throws. */
+  private async cancelNotInProgress(id: string): Promise<void> {
+    try {
+      const form = new URLSearchParams({ Status: 'canceled' });
+      const { status, text } = await this.request('POST', `Calls/${id}.json`, 'Twilio cancel', form);
+      if (status >= 200 && status < 300) {
+        log.info({ callSid: id }, 'Twilio hangup: the call was not in progress; cancelled it while queued or ringing');
+        return;
+      }
+      const { code } = describeAnswer(status, text);
+      log.info({ callSid: id, status, twilioCode: code }, 'Twilio hangup: the call was not in progress and could not be cancelled — treated as gone');
+    } catch (err) {
+      log.warn({ err, callSid: id }, 'Twilio cancel after a not-in-progress hangup failed — treated as gone');
+    }
   }
 
   async getMediaStreamConfig(_providerCallId: string): Promise<MediaStreamConfig> {

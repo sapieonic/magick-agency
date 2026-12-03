@@ -208,7 +208,7 @@ describe('hanging up through the mock carrier', () => {
     expect(twilioLifecycle.readEvent(t.event!).classify(false)).toMatchObject({ status: 'canceled', outcome: 'canceled' });
   });
 
-  it('a second hangup of the ended call (21220) resolves as already gone', async () => {
+  it('a second hangup of the ended call (21220) tries one cancel, then resolves as already gone', async () => {
     scripts = [{ name: 'ring', steps: [{ do: 'ring' }, { do: 'waitForEnd' }] }];
     const a = adapter();
     const { providerCallId } = await a.initiateCall(dial());
@@ -218,7 +218,7 @@ describe('hanging up through the mock carrier', () => {
     await carrier.settled();
     await expect(a.endCall(providerCallId)).resolves.toBeUndefined();
     const updates = carrier.requestsTo('update_call');
-    expect(updates.map((u) => u.status)).toEqual([200, 400]);
+    expect(updates.map((u) => [u.body['Status'], u.status])).toEqual([['completed', 200], ['completed', 400], ['canceled', 400]]);
   });
 
   it('a call still in the queue ends at once; an unknown call (404) resolves', async () => {
