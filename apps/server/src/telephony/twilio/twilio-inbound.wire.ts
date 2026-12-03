@@ -19,6 +19,7 @@ import type { InboundUrls } from '../inbound/inbound-urls.js';
 import { withInboundToken } from '../inbound/inbound-urls.js';
 import type { InboundApplication } from '../inbound/inbound-carrier-api.js';
 import { TWILIO_ACCOUNT_SID, twilioAccountPath } from './twilio-ids.js';
+import { TWILIO_CALLBACK_RETRY_OVERRIDES } from './twilio.adapter.js';
 
 /** A TwiML App id (`AP` + 32 hex): the only id that goes into an Application path. */
 export const TWILIO_APP_SID = /^AP[0-9a-f]{32}$/;
@@ -42,9 +43,10 @@ export const TWILIO_APPLICATIONS_MAX_PAGES = 5;
  * fragment: Twilio reads it, never sends it and leaves it out of the signature, so the URL we
  * store and verify over stays fragment-free; the health check ignores it (`splitInboundToken`),
  * so an App made before it is not flagged, and a Re-point adds it. Not on `VoiceUrl`: the answer
- * is never a 5xx (a fault answers the fallback TwiML).
+ * is never a 5xx (a fault answers the fallback TwiML). The same overrides as every outbound
+ * status and recording callback (`TWILIO_CALLBACK_RETRY_OVERRIDES`, which cites Twilio's page).
  */
-export const TWILIO_INBOUND_STATUS_OVERRIDES = '#rc=2&rp=ct,5xx';
+export const TWILIO_INBOUND_STATUS_OVERRIDES = `#${TWILIO_CALLBACK_RETRY_OVERRIDES}`;
 
 /** The App's URL fields for a create or update: the answer and hangup URLs carry the token. */
 function urlFields(urls: InboundUrls, token: string): Record<string, string> {

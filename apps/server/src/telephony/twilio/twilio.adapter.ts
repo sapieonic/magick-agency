@@ -189,6 +189,7 @@ export function twilioStatusFailure(operation: string, status: number, text: str
  * `5xx` and not `4xx`: a 4xx is our refusal (a bad token or signature, a replay), which a retry
  * cannot change. Not `rt` either: a callback that timed out may have been processed. Never on the
  * answer `Url`: the answer has its own deadline at Twilio, and a call we cannot answer is put down.
+ * The inbound TwiML App's `StatusCallback` carries the same (`TWILIO_INBOUND_STATUS_OVERRIDES`).
  */
 export const TWILIO_CALLBACK_RETRY_OVERRIDES = 'rc=2&rp=ct,5xx';
 
