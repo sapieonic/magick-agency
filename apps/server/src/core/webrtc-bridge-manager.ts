@@ -60,6 +60,7 @@ import {
 import { BridgeWsTokens, type WsTokenPurpose } from './bridge/ws-tokens.js';
 import { admitBridgeCall } from './bridge/admission.js';
 import { UnrequestedRecordings } from './bridge/unrequested-recording.js';
+import { RECORDING_RECOVERY_BATCH, RecordingRecoveryQueue } from './bridge/recording-recovery.js';
 import { isAcceptableAlawMessage, rawDataToBuffer } from './bridge/browser-leg-media.js';
 import { LISTEN_TAP_DEFAULT_FAULT_BUDGET } from './bridge/listen-tap.js';
 import {
@@ -351,7 +352,11 @@ export class WebRtcBridgeManager {
     this.telephonyRegistry = new TelephonyProviderRegistry(config, { credentials: getTelephonyCredentialService });
     this.keyPrefix = config.redis.keyPrefix;
     this.tokens = new BridgeWsTokens(redis, this.keyPrefix);
+    this.recordingRecovery = new RecordingRecoveryQueue(redis, this.keyPrefix);
   }
+
+  /** Recorded calls that ended with no recording URL, to ask the carrier about (TW31). */
+  private readonly recordingRecovery: RecordingRecoveryQueue;
 
   /** The per-call credentials — `bridge/ws-tokens.ts`. */
   private readonly tokens: BridgeWsTokens;
@@ -2933,6 +2938,64 @@ export class WebRtcBridgeManager {
   }
 
   /**
+   * Whether a call that ended with no recording URL is to have it fetched from the carrier
+   * later (TW31): its carrier declares `recoversMissingRecordings`, it asked for a recording,
+   * the far end answered, and (inbound) the recording was started at the bind.
+   */
+  private mayRecoverRecording(session: WebRtcBridgeSession): boolean {
+    if (!findCarrierModule(session.provider)?.recoversMissingRecordings) return false;
+    if (!session.recordEnabled || session.answeredAt == null) return false;
+    return !session.inboundConnectable || session.inboundRecordingStarted;
+  }
+
+  /**
+   * Fetch the recordings whose callback never came (TW31): each recorded call noted at its end
+   * with no recording URL ({@link mayRecoverRecording}), once it ended long enough ago for the
+   * callback to have arrived (`bridge/recording-recovery.ts`), at most `batch` per pass. The
+   * carrier is asked on the account the call was placed on (its pinned credential resolved for
+   * `recording`, as playback resolves it: a revoked one is not asked, B21, or the service's own
+   * account), and what it answers is stored through the callback's own path
+   * ({@link handleCarrierRecording}): the URL the adapter builds, written only to a row that
+   * asked for a recording and has none, recording-ready fired. A call whose row already has its
+   * URL, or that cannot have one, is dropped; one the carrier has no finished recording for
+   * yet, or whose account cannot be resolved, is kept until it ages out. Main process only
+   * (`bootstrap/voice.ts`); never throws. Resolves how many recordings it stored.
+   */
+  async recoverMissingRecordings(opts: { now?: number; batch?: number } = {}): Promise<number> {
+    let stored = 0;
+    const due = await this.recordingRecovery.due(opts.now ?? Date.now(), opts.batch ?? RECORDING_RECOVERY_BATCH);
+    for (const callId of due) {
+      try {
+        const row = await webrtcCallRepository.findById(callId);
+        if (
+          !row || row.recording_url || !row.recording_requested || !row.provider_call_id || !row.ended_at
+          || !findCarrierModule(row.provider)?.recoversMissingRecordings
+        ) {
+          await this.recordingRecovery.remove(callId);
+          continue;
+        }
+        let adapter: TelephonyProvider;
+        try {
+          adapter = await this.telephonyRegistry.getForCredentialId(
+            row.provider, row.telephony_credential_id ?? null, 'recording', row.tenant_id);
+        } catch (err) {
+          log.warn({ err, callId, provider: row.provider }, 'Missing recording not fetched: the call`s carrier account cannot be used for recordings');
+          continue;
+        }
+        const recordingUrl = await adapter.getRecordingUrl(row.provider_call_id);
+        if (!recordingUrl) continue;
+        await this.handleCarrierRecording(callId, row.provider, { recordingUrl, carrierCallId: row.provider_call_id });
+        await this.recordingRecovery.remove(callId);
+        stored += 1;
+        log.warn({ callId, provider: row.provider }, 'Recording callback never came — fetched the recording from the carrier and stored it');
+      } catch (err) {
+        log.error({ err, callId }, 'Fetching a missing recording from the carrier failed');
+      }
+    }
+    return stored;
+  }
+
+  /**
    * The adapter that checks a carrier callback for `callId`: the account the call was
    * placed on (the tenant credential pinned on it, resolved for `call_control`, or the
    * service's own account). Read off the live session, else off the call row (a callback
@@ -3375,6 +3438,9 @@ export class WebRtcBridgeManager {
       });
     } catch (err) {
       log.error({ err, callId }, 'Failed to persist terminal WebRTC call row');
+    }
+    if (!recordingUrl && this.mayRecoverRecording(session)) {
+      this.inBackground(this.recordingRecovery.add(callId, Date.now()), callId, 'Error noting a recording to fetch from the carrier');
     }
 
     // Product analytics — terminal funnel event (best-effort, PII-free).

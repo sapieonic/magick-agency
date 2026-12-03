@@ -435,6 +435,14 @@ export class MockTwilioCarrier {
     this.scriptFor = scriptFor;
   }
 
+  /**
+   * Whether calls placed or rung from now on post their recordings' callbacks when they end
+   * (`autoRecordingCallbacks`): off, a recording callback is lost, as one Twilio never retries.
+   */
+  setAutoRecordingCallbacks(on: boolean): void {
+    this.opts.autoRecordingCallbacks = on;
+  }
+
   /** Apply `fault` to the next `times` requests on `route` (for one account only, when `accountSid` is given). */
   injectFault(route: TwilioRoute, fault: TwilioFault, opts: { times?: number; accountSid?: string } = {}): void {
     this.faults.push({ route, accountSid: opts.accountSid ?? null, fault, remaining: opts.times ?? 1 });

@@ -580,16 +580,21 @@ export class TwilioAdapter implements TelephonyProvider {
   }
 
   /**
-   * The call's first recording, as the URL we build for it (`GET …/Calls/{sid}/Recordings.json`),
-   * or null. Best effort.
+   * The call's first finished recording, as the URL we build for it
+   * (`GET …/Calls/{sid}/Recordings.json`), or null. Held to what a recording callback must show
+   * ({@link recordingUrlFromCallback}): `completed`, its Recording SID well-formed, on THIS
+   * adapter's account; the answer's URLs are never read. What the bridge asks for a recording
+   * whose callback never came (TW31). Best effort.
    */
   async getRecordingUrl(providerCallId: string): Promise<string | null> {
     if (!this.configured || !TWILIO_CALL_SID.test(providerCallId ?? '')) return null;
     try {
       const { status, text } = await this.request('GET', `Calls/${providerCallId}/Recordings.json`, 'Twilio list recordings');
       if (status < 200 || status >= 300) return null;
-      const list = JSON.parse(text) as { recordings?: Array<{ sid?: unknown }> };
-      const sid = list.recordings?.find((r) => typeof r?.sid === 'string' && TWILIO_RECORDING_SID.test(r.sid))?.sid;
+      const list = JSON.parse(text) as { recordings?: Array<{ sid?: unknown; status?: unknown; account_sid?: unknown }> };
+      const sid = list.recordings?.find((r) =>
+        typeof r?.sid === 'string' && TWILIO_RECORDING_SID.test(r.sid)
+        && r.status === 'completed' && r.account_sid === this.accountSid)?.sid;
       return typeof sid === 'string' ? twilioRecordingUrl(this.accountSid, sid) : null;
     } catch (err) {
       log.warn({ err, providerCallId }, 'Twilio recording lookup failed');

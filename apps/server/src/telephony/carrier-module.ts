@@ -145,4 +145,12 @@ export interface CarrierModule {
    * a carrier without it drives no status handling, and its events are refused.
    */
   readonly lifecycle?: CarrierLifecycle;
+  /**
+   * True for a carrier whose recording callback may never come (it does not retry one we
+   * answered 5xx): a recorded call that ends with no recording URL is noted, and the main
+   * process asks the adapter for it (`getRecordingUrl`) once the callback has had its time,
+   * storing what it answers through the callback's own path (`core/bridge/recording-recovery.ts`,
+   * docs/twilio.md TW31). Absent: the carrier's callback is the only way a recording arrives.
+   */
+  readonly recoversMissingRecordings?: boolean;
 }

@@ -11,6 +11,7 @@ import {
 import type { AppContext } from '../app-context.js';
 import { TelephonyGuardHost } from '../core/telephony-guard-host.js';
 import { WebRtcBridgeManager } from '../core/webrtc-bridge-manager.js';
+import { RECORDING_RECOVERY_INTERVAL_MS } from '../core/bridge/recording-recovery.js';
 import { createConcurrencyControl } from '../core/voice-concurrency-control.js';
 import { setTelephonyReleaseObserver } from '../core/telephony-release.js';
 import { setConcurrencyControl } from '../seams/concurrency-control.js';
@@ -139,6 +140,28 @@ export async function startCredentialHousekeeping(
 }
 
 /**
+ * The sweep that fetches recordings whose callback never came (docs/twilio.md TW31,
+ * `WebRtcBridgeManager.recoverMissingRecordings`): every `intervalMs`, a pass never starting
+ * while the previous one runs. Main process only: calls ended in a media worker are noted in
+ * Redis and recovered here. Returns the stop function.
+ */
+export function startRecordingRecovery(
+  bridge: Pick<WebRtcBridgeManager, 'recoverMissingRecordings'>,
+  intervalMs = RECORDING_RECOVERY_INTERVAL_MS,
+): () => void {
+  let running = false;
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    void bridge.recoverMissingRecordings()
+      .catch((err: unknown) => logger.warn({ err }, 'Missing recording recovery pass failed'))
+      .finally(() => { running = false; });
+  }, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+/**
  * Returns a stop function the process awaits on shutdown.
  */
 export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> {
@@ -219,9 +242,11 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     production: config.server.env === 'production',
     fallbackOf: inboundFallbackOf(config.telephony),
   });
+  const stopRecordingRecovery = startRecordingRecovery(bridge);
 
   return async () => {
     if (ttsCacheSweepTimer) clearInterval(ttsCacheSweepTimer);
+    stopRecordingRecovery();
     stopCredentialHousekeeping();
     stopInboundMonitor();
     // End active WebRTC bridge calls (hang up carrier leg, release slots) before

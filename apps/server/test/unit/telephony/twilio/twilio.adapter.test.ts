@@ -384,11 +384,27 @@ describe('TwilioAdapter.getCallStatus', () => {
 describe('TwilioAdapter.getRecordingUrl', () => {
   it('builds our URL from the first well-formed Recording SID; never reads a URL off the answer', async () => {
     const f = fakeFetch([{ status: 200, body: JSON.stringify({ recordings: [
-      { sid: 'bogus', media_url: 'https://evil.example/x' },
-      { sid: RECORDING_SID, media_url: 'https://evil.example/y' },
+      { sid: 'bogus', status: 'completed', account_sid: ACCOUNT_SID, media_url: 'https://evil.example/x' },
+      { sid: RECORDING_SID, status: 'completed', account_sid: ACCOUNT_SID, media_url: 'https://evil.example/y' },
     ] }) }]);
     expect(await adapter(f.impl).getRecordingUrl(CALL_SID)).toBe(`${ROOT}/Recordings/${RECORDING_SID}.mp3`);
     expect(f.sent[0]!.url).toBe(`${ROOT}/Calls/${CALL_SID}/Recordings.json`);
+  });
+
+  it('takes only a completed recording on this account, as a recording callback must be (TW31)', async () => {
+    const other = `RE${'3c'.repeat(16)}`;
+    const list = (recordings: unknown[]) => fakeFetch([{ status: 200, body: JSON.stringify({ recordings }) }]).impl;
+    // Still being written, or failed: not yet (or never) a recording to store.
+    expect(await adapter(list([{ sid: RECORDING_SID, status: 'processing', account_sid: ACCOUNT_SID }])).getRecordingUrl(CALL_SID)).toBeNull();
+    expect(await adapter(list([{ sid: RECORDING_SID, status: 'absent', account_sid: ACCOUNT_SID }])).getRecordingUrl(CALL_SID)).toBeNull();
+    // Another account's (or one naming none): never ours to store.
+    expect(await adapter(list([{ sid: RECORDING_SID, status: 'completed', account_sid: `AC${'4b'.repeat(16)}` }])).getRecordingUrl(CALL_SID)).toBeNull();
+    expect(await adapter(list([{ sid: RECORDING_SID, status: 'completed' }])).getRecordingUrl(CALL_SID)).toBeNull();
+    // The first that qualifies wins.
+    expect(await adapter(list([
+      { sid: RECORDING_SID, status: 'in-progress', account_sid: ACCOUNT_SID },
+      { sid: other, status: 'completed', account_sid: ACCOUNT_SID },
+    ])).getRecordingUrl(CALL_SID)).toBe(`${ROOT}/Recordings/${other}.mp3`);
   });
 
   it('is null with none, on a non-2xx, and on a malformed id (no request)', async () => {

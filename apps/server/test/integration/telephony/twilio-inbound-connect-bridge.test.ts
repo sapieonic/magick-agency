@@ -19,7 +19,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * from the tenant's own account (the credential the inbound call is on), once (its replay and a
  * signature from the service's account are refused); the URL stored on the leg is the one we build
  * (TW14); it plays through the proxy on the tenant's account and stops when the credential is
- * revoked (B21).
+ * revoked (B21). A recording callback that never comes is fetched from Twilio by the bridge's
+ * recovery pass (TW31) for an inbound leg as for an outbound call; a call that ended on hold
+ * recorded nothing and is never asked about.
  */
 
 const { env } = vi.hoisted(() => {
@@ -52,6 +54,7 @@ import {
 import { insertAgencyCampaign } from '../agency/agency-factories.js';
 import { routeTwilioFetch } from './twilio-rig.js';
 import { signRecordingUrl } from '../../../src/utils/recording-url.js';
+import { RECORDING_RECOVERY_MIN_AGE_MS } from '../../../src/core/bridge/recording-recovery.js';
 
 const pool = () => getTestPool();
 const CALLER = '+919812345678';
@@ -298,5 +301,49 @@ describe('a connectable inbound Twilio call through the bridge', () => {
     expect(call.statusesFor('status')).toEqual([200]);
     expect(r.carrier.requestsTo('update_call')).toHaveLength(0);
     expect(r.carrier.requestsTo('start_recording')).toHaveLength(0);
+    // Nothing recorded, so nothing to fetch (TW31).
+    expect(await r.bridge.recoverMissingRecordings({ now: Date.now() + RECORDING_RECOVERY_MIN_AGE_MS + 1_000 })).toBe(0);
+    expect(r.carrier.requestsTo('list_call_recordings')).toHaveLength(0);
   });
+
+  it('the recording callback never comes: the recovery pass fetches it on the tenant`s account and stores our URL on the leg, once (TW31)', async () => {
+    const r = rig!;
+    r.carrier.setAutoRecordingCallbacks(false);
+    plan = { record: true, preamble: [], hold: null };
+    const campaign = await insertAgencyCampaign({
+      tenant_id: TENANT, account_id: ACCOUNT, status: 'running', wrapup_seconds: 0,
+      disposition_catalog: JSON.stringify([]), retry_policy: JSON.stringify(NO_RETRY),
+      telephony_provider: 'twilio', telephony_credential_id: r.credentialId, caller_ids: [TWILIO_NUMBER],
+    });
+    const station = await joinAgent(r, campaign.id as string);
+    const call = ring(r, [
+      { do: 'answer' },
+      { do: 'connect' },
+      { do: 'start' },
+      { do: 'mediaBackground', pattern: SPEECH },
+      { do: 'waitFor', until: (c) => c.hungUpByApi, what: 'our REST hangup', timeoutMs: 30_000 },
+    ]);
+    const live = await waitFor('the call taken in', () => calls[0] ?? null);
+    await waitFor('the stream open', () => call.opened);
+    const ws = getAgencyRuntime()!.stations.socketFor(station.sessionId)!;
+    expect(r.bridge.bindBorrowedBrowserLeg(live.inboundId, ws)).toBe(true);
+    expect(await live.hold).toBe('released');
+    await waitFor('the start-recording request', () => r.carrier.requestsTo('start_recording').length === 1 || null);
+    expect(await r.bridge.forceEndWithOutcome(live.inboundId, 'agent_hangup')).toBe(true);
+    await call.done;
+    await r.carrier.settled();
+    await waitFor('the leg ended', async () => ((await legRow(live.legId)).status === 'completed' || null));
+    const [recording] = call.recordings;
+    expect(recording).toMatchObject({ status: 'completed', posted: null });
+    expect((await legRow(live.legId)).recording_url).toBeNull();
+
+    const due = Date.now() + RECORDING_RECOVERY_MIN_AGE_MS + 1_000;
+    expect(await r.bridge.recoverMissingRecordings({ now: due })).toBe(1);
+    expect(r.carrier.requestsTo('list_call_recordings').map((q) => [q.accountSid, q.id, q.status]))
+      .toEqual([[r.tenantAccount.sid, call.sid, 200]]);
+    expect((await legRow(live.legId)).recording_url).toBe(builtRecordingUrl(r.tenantAccount.sid, recording!.sid));
+    expect(await r.bridge.recoverMissingRecordings({ now: due })).toBe(0);
+    expect(r.carrier.requestsTo('list_call_recordings')).toHaveLength(1);
+    await station.close();
+  }, 60_000);
 });

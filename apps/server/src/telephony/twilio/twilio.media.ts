@@ -86,4 +86,6 @@ export const twilioCarrier: CarrierModule = {
   streamTokenIn: 'path',
   cancelsRinging: twilioCapabilities.cancelsRinging,
   lifecycle: twilioLifecycle,
+  // Twilio may not retry a recording callback we answered 5xx: ask for a missing one (TW31).
+  recoversMissingRecordings: true,
 };
