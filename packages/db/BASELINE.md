@@ -16,7 +16,8 @@ the SQL is the authority. As of 2026-11-09.
   `dnc_entries.added_by`, `agency_dnc_outbox.added_by`, `agency_calls.initiated_by`) are text.
 - **Foreign keys** only where the table pairs need them; see the open questions for candidates.
 - **Seed.** One reference row, `telephony_providers ('voicelink', 'VoiceLink')`. No super-admin.
-  (0002 adds `plivo`, inactive; 0019 activates it; see below.)
+  (0002 adds `plivo`, inactive; 0019 activates it; 0094 adds `twilio`, inactive; 0095 activates
+  it; see below.)
 - **Extension** `uuid-ossp` for `uuid_generate_v4()` defaults (`audit_logs`, `audio_files`,
   `announcements`); other ids use the built-in `gen_random_uuid()`.
 
