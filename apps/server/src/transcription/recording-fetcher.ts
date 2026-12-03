@@ -35,6 +35,8 @@ export interface FetchRecordingOptions {
   exactHosts?: boolean;
   /** Further hosts a redirect hop may go to, exactly (`RecordingAccess.redirectHosts`, RC4). */
   redirectHosts?: readonly string[];
+  /** The first URL's own check beyond its host (`RecordingAccess.urlAllowed`, docs/twilio.md TW14). */
+  urlAllowed?: (url: URL) => boolean;
   /**
    * The call's carrier, for `recording_fetch_failures_total{surface="analysis"}` (RC3). Absent:
    * a failure is not counted.
@@ -96,7 +98,11 @@ export async function fetchRecordingBytes(
         ...(opts.headers ? { headers: { ...opts.headers } } : {}),
       },
       opts.allowedHosts,
-      { exactHosts: opts.exactHosts === true, ...(opts.redirectHosts ? { redirectHosts: opts.redirectHosts } : {}) },
+      {
+        exactHosts: opts.exactHosts === true,
+        ...(opts.redirectHosts ? { redirectHosts: opts.redirectHosts } : {}),
+        ...(opts.urlAllowed ? { urlAllowed: opts.urlAllowed } : {}),
+      },
     );
   } catch (err) {
     const reason = recordingFetchErrorReason(err);

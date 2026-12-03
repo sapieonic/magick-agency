@@ -5,6 +5,7 @@
  */
 import type { Transcriber } from '../transcription/types.js';
 import type { PostCallAnalysisService } from '../analysis/index.js';
+import type { TwilioServiceRecordingAccount } from '../telephony/recording-access.js';
 import { dialerAnalysisJobRepository } from '@magick-agency/db/repositories/dialer-analysis-job.repository';
 import type { DialerAnalysisJobRecord } from '@magick-agency/db/models/dialer-analysis-job.model';
 import {
@@ -45,6 +46,10 @@ export interface DialerAnalysisWorkerOptions {
   recordingHosts?: readonly string[];
   /** Hosts a Plivo recording's redirect may go to (see `DialerAnalysisRunnerDeps`). */
   plivoRedirectHosts?: readonly string[];
+  /** The service's own Twilio account (see `DialerAnalysisRunnerDeps`). */
+  twilioService?: TwilioServiceRecordingAccount | null;
+  /** Hosts a Twilio recording's redirect may go to (see `DialerAnalysisRunnerDeps`). */
+  twilioRedirectHosts?: readonly string[];
   /** The most talking style moments stored per call (`config.talkingStyle.maxMoments`, see `DialerAnalysisRunnerDeps`). */
   styleMaxMoments?: number;
   /** Poll interval when armed. */
@@ -167,6 +172,8 @@ export class DialerAnalysisWorker implements DialerAnalysisWorkerHandle {
       config: opts.config,
       ...(opts.recordingHosts ? { recordingHosts: opts.recordingHosts } : {}),
       ...(opts.plivoRedirectHosts ? { plivoRedirectHosts: opts.plivoRedirectHosts } : {}),
+      ...(opts.twilioService ? { twilioService: opts.twilioService } : {}),
+      ...(opts.twilioRedirectHosts ? { twilioRedirectHosts: opts.twilioRedirectHosts } : {}),
       ...(opts.styleMaxMoments !== undefined ? { styleMaxMoments: opts.styleMaxMoments } : {}),
     });
   }

@@ -39,6 +39,8 @@ vi.mock('../../../src/config/index.js', () => ({
     processes: { mediaWorkers: 2, mediaWorkerDbPoolMax: 7 },
     voicelinkRecording: { allowedHosts: [] },
     plivoRecording: { redirectHosts: [] },
+    twilioRecording: { redirectHosts: [] },
+    telephony: { twilio: { accountSid: '', authToken: '' } },
     talkingStyle: { minTalkSeconds: 30, maxMoments: 16 },
   },
 }));

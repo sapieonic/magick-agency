@@ -39,14 +39,22 @@ export interface RecordingCallRef {
  *    host, and every subdomain of it, is the provider's recording media (see
  *    `PLIVO_RECORDING_HOSTS`); a list that holds an API host or an apex must set it.
  *  - `redirectHosts`: further hosts a REDIRECT hop (never the first URL) may go to, matched
- *    exactly, from operator config only (RC4; Plivo's `PLIVO_RECORDING_REDIRECT_HOSTS`, empty
- *    by default). A hop never carries `headers`, so the credential stays on the first request.
+ *    exactly, from operator config only (RC4; Plivo's `PLIVO_RECORDING_REDIRECT_HOSTS`, Twilio's
+ *    `TWILIO_RECORDING_REDIRECT_HOSTS`, empty by default). A hop never carries `headers`, so the
+ *    credential stays on the first request.
+ *  - `urlAllowed`: a check of the FIRST URL as a whole, beyond its host (docs/twilio.md TW14),
+ *    for a carrier whose recording host also answers its API: the credentialed GET may go only
+ *    to a URL of the recording's own shape, so a forged `recording_url` cannot turn it into a
+ *    read of account data. Every first request is checked with it, before anything is sent: the
+ *    playback proxy's fetch and its redirect to the carrier, and the analysis fetch
+ *    (`recordingFirstUrlAllowed`, `utils/recording-proxy.ts`). Absent: the host is enough.
  */
 export interface RecordingAccess {
   allowedHosts: readonly string[];
   headers: Readonly<Record<string, string>>;
   exactHosts: boolean;
   redirectHosts?: readonly string[];
+  urlAllowed?: (url: URL) => boolean;
 }
 
 export type RecordingAccessResolver = (call: RecordingCallRef) => Promise<RecordingAccess>;
@@ -100,11 +108,35 @@ export interface RecordingCredentialSource {
   resolve(id: string, purpose: 'recording'): Promise<ResolvedCredential>;
 }
 
+/**
+ * The service's own Twilio account, as a recording fetch on it needs it: both halves of
+ * `telephony.twilio`'s pair (docs/twilio.md TW3, §2.8). Secret: never log, never echo.
+ */
+export interface TwilioServiceRecordingAccount {
+  accountSid: string;
+  authToken: string;
+}
+
+/** The service's Twilio account from `telephony.twilio`, or null when it is not configured (either half empty). */
+export function twilioServiceRecordingAccount(
+  twilio: { accountSid: string; authToken: string } | undefined,
+): TwilioServiceRecordingAccount | null {
+  if (!twilio || twilio.accountSid === '' || twilio.authToken === '') return null;
+  return { accountSid: twilio.accountSid, authToken: twilio.authToken };
+}
+
 export interface RecordingAccessDeps {
   /** VoiceLink's recording hosts (`config.voicelinkRecording.allowedHosts`). */
   voicelinkHosts: readonly string[];
   /** Hosts a Plivo recording's redirect may go to (`config.plivoRecording.redirectHosts`; RC4). Absent: none. */
   plivoRedirectHosts?: readonly string[];
+  /**
+   * The service's own Twilio account (`twilioServiceRecordingAccount(config.telephony.twilio)`),
+   * for a Twilio entry's service mode. Null or absent: not configured, so such a fetch is refused.
+   */
+  twilioService?: TwilioServiceRecordingAccount | null;
+  /** Hosts a Twilio recording's redirect may go to (`config.twilioRecording.redirectHosts`). Absent: none. */
+  twilioRedirectHosts?: readonly string[];
   /** The credential service; called only for a BYOC call. */
   credentials: () => RecordingCredentialSource | Promise<RecordingCredentialSource>;
 }
@@ -241,6 +273,32 @@ export async function processCredentialSource(): Promise<RecordingCredentialSour
   return getTelephonyCredentialService();
 }
 
+/** The config keys every recording access is built from (a structural slice of `AppConfig`). */
+export interface RecordingAccessConfig {
+  voicelinkRecording: { allowedHosts: readonly string[] };
+  plivoRecording: { redirectHosts: readonly string[] };
+  twilioRecording: { redirectHosts: readonly string[] };
+  telephony: { twilio: { accountSid: string; authToken: string } };
+}
+
+/**
+ * The resolver's deps from this process's config: every carrier's hosts and the service's own
+ * Twilio account. One function, so the playback routes, the analysis worker in-process and the
+ * analysis child build the same access.
+ */
+export function recordingAccessDepsFromConfig(
+  config: RecordingAccessConfig,
+  credentials: RecordingAccessDeps['credentials'],
+): RecordingAccessDeps {
+  return {
+    voicelinkHosts: config.voicelinkRecording.allowedHosts,
+    plivoRedirectHosts: config.plivoRecording.redirectHosts,
+    twilioService: twilioServiceRecordingAccount(config.telephony.twilio),
+    twilioRedirectHosts: config.twilioRecording.redirectHosts,
+    credentials,
+  };
+}
+
 let processResolver: RecordingAccessResolver | null = null;
 
 /**
@@ -250,11 +308,7 @@ let processResolver: RecordingAccessResolver | null = null;
 export async function getRecordingAccessResolver(): Promise<RecordingAccessResolver> {
   if (!processResolver) {
     const { config } = await import('../config/index.js');
-    processResolver = createRecordingAccessResolver({
-      voicelinkHosts: config.voicelinkRecording.allowedHosts,
-      plivoRedirectHosts: config.plivoRecording.redirectHosts,
-      credentials: processCredentialSource,
-    });
+    processResolver = createRecordingAccessResolver(recordingAccessDepsFromConfig(config, processCredentialSource));
   }
   return processResolver;
 }

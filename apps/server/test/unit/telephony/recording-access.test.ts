@@ -3,8 +3,10 @@ import {
   createRecordingAccessResolver,
   PLIVO_RECORDING_HOSTS,
   RecordingAccessRefusedError,
+  recordingAccessDepsFromConfig,
   recordingAccessProviders,
   refuseAllRecordingAccess,
+  twilioServiceRecordingAccount,
   type RecordingCallRef,
 } from '../../../src/telephony/recording-access.js';
 import {
@@ -259,5 +261,39 @@ describe('recording access: the table', () => {
     expect((await refuseAllRecordingAccess(voicelinkCall())).allowedHosts).toEqual([]);
     const err = await refusal(refuseAllRecordingAccess(plivoCall()));
     expect(err).toMatchObject({ reason: 'credential_unavailable', credentialKind: 'store_unconfigured' });
+  });
+});
+
+// docs/twilio.md TW3, §2.8: the deps carry the service's Twilio account and Twilio's redirect hosts,
+// for a Twilio entry to come (none is registered yet), built from config in one place.
+describe('the recording access deps from config', () => {
+  const config = (accountSid: string, authToken: string) => ({
+    voicelinkRecording: { allowedHosts: VL_HOSTS },
+    plivoRecording: { redirectHosts: ['files.plivo.test'] },
+    twilioRecording: { redirectHosts: ['files.twilio.test'] },
+    telephony: { twilio: { accountSid, authToken } },
+  });
+  const credentials = () => source(cred());
+
+  it('carries every carrier`s hosts and the service`s Twilio account when both halves are set', () => {
+    expect(recordingAccessDepsFromConfig(config('sid', 'token'), credentials)).toEqual({
+      voicelinkHosts: VL_HOSTS,
+      plivoRedirectHosts: ['files.plivo.test'],
+      twilioService: { accountSid: 'sid', authToken: 'token' },
+      twilioRedirectHosts: ['files.twilio.test'],
+      credentials,
+    });
+  });
+
+  it('no Twilio service account unless both halves are set', () => {
+    expect(twilioServiceRecordingAccount({ accountSid: '', authToken: '' })).toBeNull();
+    expect(twilioServiceRecordingAccount({ accountSid: 'sid', authToken: '' })).toBeNull();
+    expect(twilioServiceRecordingAccount({ accountSid: '', authToken: 'token' })).toBeNull();
+    expect(twilioServiceRecordingAccount(undefined)).toBeNull();
+    expect(recordingAccessDepsFromConfig(config('', ''), credentials).twilioService).toBeNull();
+  });
+
+  it('no carrier entry is Twilio`s yet (TW-A registers none)', () => {
+    expect(recordingAccessProviders()).not.toContain('twilio');
   });
 });

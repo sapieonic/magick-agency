@@ -41,6 +41,8 @@ function ctx(over: Record<string, unknown> = {}): AppContext {
       dialerAnalysis: { enabled: true, pollIntervalMs: 60000 },
       voicelinkRecording: { allowedHosts: ['voicelink.test'] },
       plivoRecording: { redirectHosts: ['files.plivo.test'] },
+      twilioRecording: { redirectHosts: ['files.twilio.test'] },
+      telephony: { twilio: { accountSid: 'sid', authToken: 'token' } },
       talkingStyle: { minTalkSeconds: 30, maxMoments: 12 },
       retention: { purgeIntervalMs: 1000 },
       ...over,
@@ -85,6 +87,9 @@ describe('startAnalysis', () => {
     expect(mocks.initWorker).toHaveBeenCalledWith(expect.objectContaining({
       recordingHosts: ['voicelink.test'],
       plivoRedirectHosts: ['files.plivo.test'],
+      // docs/twilio.md: the service's Twilio account and Twilio's redirect hosts, for its recordings.
+      twilioService: { accountSid: 'sid', authToken: 'token' },
+      twilioRedirectHosts: ['files.twilio.test'],
       styleMaxMoments: 12,
       config: expect.objectContaining({ enabled: true }),
     }));
