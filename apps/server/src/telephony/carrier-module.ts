@@ -117,6 +117,18 @@ export interface CarrierModule {
    */
   readonly mediaUrlInDialRequest: boolean;
   /**
+   * Where the media-stream URL carries its provider token and the media worker hint
+   * (`core/bridge/carrier-urls.ts`, docs/twilio.md TW8):
+   *
+   *  - `query`: `…/webrtc-call/:id/pstn-stream?token=<token>[&w=<slot>]` (VoiceLink, Plivo);
+   *  - `path`: `…/webrtc-call/:id/pstn-stream/<token>[/<slot>]`, for a carrier that drops the
+   *    stream URL's query string.
+   *
+   * The token check, the hold of early frames and the handoff are the same code either way;
+   * only where the two values are read differs (`api/routes/webrtc-call.routes.ts`).
+   */
+  readonly streamTokenIn: 'query' | 'path';
+  /**
    * Whether hanging up a call the far end has NOT answered stops it ringing: the
    * module-level statement of the adapter's `ProviderCapabilities.cancelRinging`, read
    * where no adapter is at hand (one on a tenant's account opens its secrets). The soft

@@ -33,6 +33,8 @@ import {
 } from '../analytics/posthog.js';
 import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from '../telephony/types.js';
 import { findCarrierModule } from '../telephony/carrier-modules.js';
+import { carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
+import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import type { CarrierEventFacts } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
 import type { CallEvent, TelephonyProvider } from '../telephony/types.js';
@@ -844,6 +846,13 @@ export class WebRtcBridgeManager {
         trackCarrierDialRefusal(provider, 'not_sent');
         throw new CarrierDialNotSentError(provider, 'configuration', 'no webhook base URL is configured for this carrier');
       }
+      // The service's own account of a carrier whose service account is optional and not
+      // configured here (docs/twilio.md TW3): refused before the carrier, as the base above.
+      // A service account required at load (VoiceLink's) is never refused here.
+      if (!session.telephonyCredentialId && carrierHasServiceAccount(provider) && !serviceAccountDialReady(provider)) {
+        trackCarrierDialRefusal(provider, 'not_sent');
+        throw new CarrierDialNotSentError(provider, 'configuration', 'the service account on this carrier is not configured');
+      }
       // The account the leg is placed on: the tenant credential pinned on the row,
       // resolved for `dial` (active only, and of this tenant and provider), or, when it
       // is null, the service's own account through the synchronous lookup (which knows
@@ -862,6 +871,7 @@ export class WebRtcBridgeManager {
         base,
         callId: record.id,
         mediaUrlInDialRequest: Boolean(session.carrier?.mediaUrlInDialRequest),
+        streamTokenIn: session.carrier?.streamTokenIn ?? 'query',
         providerToken,
         webhookToken,
         routeHint: this.options.carrierRouteHint ?? null,
@@ -1448,8 +1458,8 @@ export class WebRtcBridgeManager {
     let urls: CarrierUrls;
     try {
       urls = buildCarrierUrls({
-        base, callId: params.callId, mediaUrlInDialRequest: false, providerToken, webhookToken: undefined,
-        routeHint: this.options.carrierRouteHint ?? null,
+        base, callId: params.callId, mediaUrlInDialRequest: false, streamTokenIn: carrier.streamTokenIn,
+        providerToken, webhookToken: undefined, routeHint: this.options.carrierRouteHint ?? null,
       });
     } catch (err) {
       log.error({ err, callId: params.callId, provider }, 'Inbound call: the webhook base is not a URL — no stream to offer');
@@ -1909,6 +1919,8 @@ export class WebRtcBridgeManager {
     try {
       callbackUrl = buildCarrierUrls({
         base: this.webhookUrls.baseUrl(session.provider), callId, mediaUrlInDialRequest: false,
+        // No stream URL is built here (no provider token), so where its token would go is moot.
+        streamTokenIn: session.carrier?.streamTokenIn ?? 'query',
         providerToken: undefined, webhookToken, routeHint: this.options.carrierRouteHint ?? null,
       }).recordingCallbackUrl;
     } catch (err) {

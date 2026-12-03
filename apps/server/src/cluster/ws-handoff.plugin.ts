@@ -30,10 +30,19 @@ const log = createChildLogger({ component: 'ws-handoff' });
 
 /** Which worker owns a WebSocket route's upgrade. */
 export interface WsOwnerConfig {
-  /** `session`: the path param is an agent session id; `carrier_hint`: the `w` query names the slot. */
+  /**
+   * `session`: the path param is an agent session id; `carrier_hint`: the `w` query names the slot,
+   * or the path param {@link hintParam} when the route carries it in its path.
+   */
   by: 'session' | 'carrier_hint';
   /** The path param that keys the owner (`sessionId`, `id`). */
   param: string;
+  /**
+   * `carrier_hint` only: the path param that names the slot, for a carrier whose stream URL
+   * carries its token and hint in the path (`…/pstn-stream/:token/:w`, docs/twilio.md TW8). Absent:
+   * the `w` query names it. A route with this set never reads the query.
+   */
+  hintParam?: string;
   /**
    * The upgraded socket's name in the handoff and its metric (`ws_handoff_total{route}`), when it
    * is not the default for `by` (`session`: `station`, `carrier_hint`: `pstn`). The supervisor's

@@ -26,6 +26,8 @@ describe('voice plugin route table', () => {
     const voice = routes.filter((r) => (r.includes('/webrtc-call') || r.includes('/api/v1/webhooks')) && !r.includes('/:linkId')).sort();
     expect(voice).toEqual([
       'GET /api/v1/webrtc-call/:id/pstn-stream',
+      'GET /api/v1/webrtc-call/:id/pstn-stream/:token',
+      'GET /api/v1/webrtc-call/:id/pstn-stream/:token/:w',
       'POST /api/v1/webhooks/plivo/inbound-answer/:credentialId',
       'POST /api/v1/webhooks/plivo/inbound-fallback',
       'POST /api/v1/webhooks/plivo/inbound-status/:credentialId',

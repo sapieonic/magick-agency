@@ -84,6 +84,8 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /api/v1/webhooks/plivo/inbound-status/:_', 'Plivo inbound hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-fallback', 'Plivo inbound fallback answer URL: fixed XML, no state (carrier-facing)'],
   ['WS /api/v1/webrtc-call/:_/pstn-stream', 'carrier PSTN media leg, VoiceLink and Plivo (carrier-facing WS)'],
+  ['WS /api/v1/webrtc-call/:_/pstn-stream/:_', 'carrier PSTN media leg, token in the path (docs/twilio.md TW8; carrier-facing WS)'],
+  ['WS /api/v1/webrtc-call/:_/pstn-stream/:_/:_', 'carrier PSTN media leg, token and media worker hint in the path (TW8; carrier-facing WS)'],
   ['GET /api/v1/webrtc-recordings/:_', 'signed recording playback (the HMAC token is the credential)'],
   ['GET /super-admin/usage', 'super-admin usage counts'],
   // No super-admin screen calls it yet; once one does it moves to the console inventory.

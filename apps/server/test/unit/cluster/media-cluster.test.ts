@@ -79,6 +79,34 @@ describe('MediaCluster: a session id in upper case', () => {
   });
 });
 
+describe('MediaCluster: the carrier stream`s slot, from its URL`s hint', () => {
+  const queryForm = { by: 'carrier_hint', param: 'id' } as const;
+  const pathForm = { by: 'carrier_hint', param: 'id', hintParam: 'w' } as const;
+
+  it('the query form reads the `w` query, as before', async () => {
+    const { c } = cluster({ count: 3 });
+    running = c;
+    await c.start();
+    expect(c.slotFor(queryForm, { id: 'c1' }, { token: 't', w: '2' })).toBe(2);
+    expect(c.slotFor(queryForm, { id: 'c1' }, { token: 't' })).toBeNull();
+    // A hint segment means nothing to the query form.
+    expect(c.slotFor(queryForm, { id: 'c1', w: '1' }, { token: 't' })).toBeNull();
+  });
+
+  it('the path form (docs/twilio.md TW8) reads the hint segment and never the query', async () => {
+    const { c } = cluster({ count: 3 });
+    running = c;
+    await c.start();
+    expect(c.slotFor(pathForm, { id: 'c1', token: 't', w: '1' }, {})).toBe(1);
+    expect(c.slotFor(pathForm, { id: 'c1', token: 't', w: '2' }, { w: '0' })).toBe(2);
+    // Without the hint segment there is no owner (503), even with a `w` query.
+    expect(c.slotFor(pathForm, { id: 'c1', token: 't' }, { w: '0' })).toBeNull();
+    // A hint past the worker count, or not a number, has no owner.
+    expect(c.slotFor(pathForm, { id: 'c1', token: 't', w: '3' }, {})).toBeNull();
+    expect(c.slotFor(pathForm, { id: 'c1', token: 't', w: 'x' }, {})).toBeNull();
+  });
+});
+
 describe('MediaCluster: dials in flight to one worker', () => {
   const DIAL = { cmd: {}, grant: 1 } as never;
 

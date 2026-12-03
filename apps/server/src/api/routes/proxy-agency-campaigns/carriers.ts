@@ -5,8 +5,9 @@
  * Answered here, not by an internal handler: it is tenant data (a credential serves every
  * account of its tenant, B20) and holds no campaign, so there is nothing for the dialer
  * runtime to own. The list is what the campaign write accepts (`agency/campaign-carrier.ts`):
- *  - each active carrier with a service account (`carrierHasServiceAccount`), with no
- *    credential;
+ *  - each active carrier with a service account (`carrierHasServiceAccount`) that can dial
+ *    from this server (`serviceAccountDialReady`, TW3: a carrier whose service account is
+ *    optional and not configured is left out), with no credential;
  *  - each `active` credential of the tenant on an active carrier that takes tenant
  *    accounts (`carrierTakesTenantAccounts`) and can dial from this server
  *    (`carrierDialReady`, PL12: not while its webhook base is unset): its id, carrier and
@@ -23,7 +24,7 @@ import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { telephonyProviderRepository } from '../../../db/repositories/telephony-provider.repository.js';
 import { carrierHasServiceAccount, carrierTakesTenantAccounts } from '../../../telephony/carrier-catalog.js';
-import { carrierDialReady } from '../../../telephony/carrier-dial-readiness.js';
+import { carrierDialReady, serviceAccountDialReady } from '../../../telephony/carrier-dial-readiness.js';
 import type { AgencyCarrier, AgencyCarriersResponse } from '@magick-agency/contracts/api/agency/agency-campaign';
 
 /** Registered by `proxyAgencyCampaignsRoutes` on its own instance, after its hooks. */
@@ -39,7 +40,7 @@ export async function registerCarrierRoutes(app: FastifyInstance): Promise<void>
     const active = new Set(providers.map((p) => p.name));
     const carriers: AgencyCarrier[] = [
       ...providers
-        .filter((p) => carrierHasServiceAccount(p.name))
+        .filter((p) => carrierHasServiceAccount(p.name) && serviceAccountDialReady(p.name))
         .map((p): AgencyCarrier => ({ telephony_provider: p.name, telephony_credential_id: null, label: null, status: 'active' })),
       ...credentials
         .filter((c) => c.status === 'active' && active.has(c.provider) && carrierTakesTenantAccounts(c.provider)

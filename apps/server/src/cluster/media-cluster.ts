@@ -4,7 +4,8 @@
  * primary the adapter it needs:
  *
  *  - the upgrade handoff's target (`ws-handoff.plugin.ts`): the station socket goes to
- *    `slotFor(sessionId)`, the carrier's stream to the slot its URL's `w` names;
+ *    `slotFor(sessionId)`, the carrier's stream to the slot its URL's `w` names (the `w` query,
+ *    or the hint segment of a path-token stream URL, TW8);
  *  - pacing's {@link StationDirectory}, {@link IpcDialDispatcher} and reserved-agent return;
  *  - `callCore`'s injector: a session-owned internal handler runs in the session's worker;
  *  - the carrier webhook forwarders: a VoiceLink status post, and a Plivo answer, status
@@ -201,7 +202,8 @@ export class MediaCluster implements WsHandoffTarget {
       const key = params[owner.param];
       if (key) slot = slotFor(key, this.opts.count);
     } else {
-      slot = this.slotFromHint(query['w']);
+      // The stream URL's hint: a path segment on a path-token route (TW8), else the `w` query.
+      slot = this.slotFromHint(owner.hintParam ? params[owner.hintParam] : query['w']);
     }
     return slot !== null && this.supervisor.isReady(slot) ? slot : null;
   }

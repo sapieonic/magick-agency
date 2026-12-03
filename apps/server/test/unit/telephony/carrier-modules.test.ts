@@ -26,6 +26,7 @@ describe('carrier-module registry', () => {
       expect(m.name).toBe(name);
       expect(['close_media', 'rest']).toContain(m.answeredHangup);
       expect(typeof m.mediaUrlInDialRequest).toBe('boolean');
+      expect(['query', 'path']).toContain(m.streamTokenIn);
       expect(typeof m.media.negotiatesOnStart).toBe('boolean');
       expect(m.media.formatLabel.length).toBeGreaterThan(0);
       expect([null, 'alaw8', 'mulaw8']).toContain(m.media.wireFormat);
@@ -55,6 +56,7 @@ describe('voicelink carrier module', () => {
   it('closes media to hang up and bakes the stream URL into the dial', () => {
     expect(vl.answeredHangup).toBe('close_media');
     expect(vl.mediaUrlInDialRequest).toBe(true);
+    expect(vl.streamTokenIn).toBe('query');
     expect(vl.media.negotiatesOnStart).toBe(true);
   });
 
@@ -126,6 +128,7 @@ describe('plivo carrier module', () => {
   it('hangs up over REST and takes the stream URL from the answer XML, not the dial', () => {
     expect(pl.answeredHangup).toBe('rest');
     expect(pl.mediaUrlInDialRequest).toBe(false);
+    expect(pl.streamTokenIn).toBe('query');
     expect(pl.media.negotiatesOnStart).toBe(true);
     // Raw μ-law 8 kHz: no browser leg speaks it (every leg transcodes); the listen tap maps it by table.
     expect(pl.media.wireFormat).toBe('mulaw8');

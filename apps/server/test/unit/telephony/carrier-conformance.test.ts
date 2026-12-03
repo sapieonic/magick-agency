@@ -9,6 +9,7 @@
 // (docs/carriers.md step 2, CR2–CR5), Plivo tenant accounts only.
 import { describe, it, expect } from 'vitest';
 import type { AppConfig } from '../../../src/config/index.js';
+import { telephonySchema } from '../../../src/config/blocks/voice.js';
 import {
   carrierAccountModeAllowed,
   carrierCancelsRinging,
@@ -195,6 +196,21 @@ describe('carrier conformance: every list equals the catalogue', () => {
       expect(findCarrier(name)!.webhookBaseUrl(CONFIG.telephony as TelephonyConfig), name).toBe(baseFor(name));
     }
   });
+
+  // docs/twilio.md TW3: a carrier whose service account is optional judges it from env. Only a
+  // carrier with a service adapter may declare it, and with nothing configured it says not ready
+  // (the service account is then neither offered nor dialled), never throwing.
+  it('serviceAccountReady is declared only by a carrier with a service adapter, and is false on an empty env', () => {
+    const empty = telephonySchema.parse({}) as TelephonyConfig;
+    for (const name of names) {
+      const descriptor = findCarrier(name)!;
+      if (!descriptor.serviceAccountReady) continue;
+      expect(descriptor.accounts.service, `${name}: serviceAccountReady without a service account`).toBe(true);
+      expect(findServiceAdapterFactory(name), `${name}: serviceAccountReady without a service adapter`).toBeDefined();
+      expect(() => descriptor.serviceAccountReady!(empty), name).not.toThrow();
+      expect(descriptor.serviceAccountReady(empty), name).toBe(false);
+    }
+  });
 });
 
 describe('carrier conformance: the modes today', () => {
@@ -202,6 +218,8 @@ describe('carrier conformance: the modes today', () => {
     expect(findCarrier('voicelink')).toMatchObject({
       accounts: { service: true, tenant: true }, inbound: false, recordingsArePublic: true, cancelsRinging: false,
     });
+    // Its service account is judged as before, by its own env checks at boot (TW3).
+    expect(findCarrier('voicelink')!.serviceAccountReady).toBeUndefined();
   });
 
   it('Plivo is tenant accounts only, inbound, never a public recording', () => {

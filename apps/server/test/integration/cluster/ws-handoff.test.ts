@@ -10,6 +10,7 @@ import { ChildSupervisor } from '../../../src/cluster/child-supervisor.js';
 import { forkServerChild } from '../../../src/cluster/fork.js';
 import { slotFor } from '../../../src/cluster/roles.js';
 import { registerWsHandoff, type WsHandoffTarget } from '../../../src/cluster/ws-handoff.plugin.js';
+import { PSTN_STREAM_ROUTES } from '../../../src/api/routes/webrtc-call.routes.js';
 import { WS_MAX_PAYLOAD_DEFAULT_BYTES } from '../../../src/utils/ws-limits.js';
 import { MOBILE_STATION_PROBE_MS } from '@magick-agency/domain/timers';
 
@@ -48,11 +49,13 @@ beforeAll(async () => {
   });
   await supervisor.start();
 
+  // As `MediaCluster.slotFor`: the hint is the route's hint segment (TW8) or the `w` query.
+  const hintSlot = (raw: unknown): number | null => (typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : null);
   const target: WsHandoffTarget = {
     slotFor: (owner, params, query) => {
       const slot = owner.by === 'session'
         ? slotFor(params[owner.param] ?? '', WORKERS)
-        : (typeof query['w'] === 'string' && /^\d+$/.test(query['w']) ? Number(query['w']) : null);
+        : hintSlot(owner.hintParam ? params[owner.hintParam] : query['w']);
       return slot !== null && slot < WORKERS && supervisor.isReady(slot) ? slot : null;
     },
     handoff: (slot, msg, socket) => supervisor.sendHandoff(slot, msg, socket),
@@ -71,6 +74,10 @@ beforeAll(async () => {
   registerWsHandoff(app, { target: () => target });
   app.get('/proxy/agency/station/:sessionId', { websocket: true, config: { wsOwner: { by: 'session', param: 'sessionId' } } }, () => {});
   app.get('/api/v1/webrtc-call/:id/pstn-stream', { websocket: true, config: { wsOwner: { by: 'carrier_hint', param: 'id' } } }, () => {});
+  // The path-token forms (docs/twilio.md TW8), with the owner config `webrtc-call.routes.ts` gives them.
+  for (const url of [PSTN_STREAM_ROUTES.path, PSTN_STREAM_ROUTES.pathWithHint]) {
+    app.get(`/api/v1/webrtc-call${url}`, { websocket: true, config: { wsOwner: { by: 'carrier_hint', param: 'id', hintParam: 'w' } } }, () => {});
+  }
   app.get('/probe/station/:sessionId', { websocket: true, config: { wsOwner: { by: 'session', param: 'sessionId' } } }, () => {});
   app.get('/probe/inspect/:sessionId', { websocket: true, config: { wsOwner: { by: 'session', param: 'sessionId' } } }, () => {});
   app.get('/ping', async () => ({ ok: true }));
@@ -184,6 +191,32 @@ describe('WebSocket upgrade handoff to forked workers', () => {
   it('a carrier stream with no usable slot hint is refused 503 with retry-after, not dropped', async () => {
     await expect(open(`/api/v1/webrtc-call/${randomUUID()}/pstn-stream?token=x`)).rejects.toThrow('http 503');
     await expect(open(`/api/v1/webrtc-call/${randomUUID()}/pstn-stream?token=x&w=99`)).rejects.toThrow('http 503');
+  });
+
+  it('a stream URL with its token and hint in the path (docs/twilio.md TW8) lands on the slot its hint segment names', async () => {
+    const id = randomUUID();
+    const slot = slotFor(id, WORKERS);
+    const st = await open(`/proxy/agency/station/${id}?token=abc&client=web&media=alaw8`);
+    const ps = await open(`/api/v1/webrtc-call/${id}/pstn-stream/def/${slot}`);
+    expect(ps.hello.slot).toBe(slot);
+    expect(ps.hello.url).toBe(`/api/v1/webrtc-call/${id}/pstn-stream/def/${slot}`);
+    const toAgent = new Promise<boolean>((r) => st.ws.once('message', (d, bin) => r(bin && (d as Buffer).length === 160)));
+    ps.ws.send(JSON.stringify({ event: 'media', media: { payload: Buffer.alloc(160, 0xd5).toString('base64') } }));
+    expect(await toAgent).toBe(true);
+    st.ws.close();
+    ps.ws.close();
+
+    // The other slot too: the hint segment, not the call id, picks it.
+    const other = (slot + 1) % WORKERS;
+    const elsewhere = await open(`/api/v1/webrtc-call/${id}/pstn-stream/def/${other}`);
+    expect(elsewhere.hello.slot).toBe(other);
+    elsewhere.ws.close();
+  });
+
+  it('a path-form stream with no usable hint segment is refused 503, whatever its query says', async () => {
+    await expect(open(`/api/v1/webrtc-call/${randomUUID()}/pstn-stream/x`)).rejects.toThrow('http 503');
+    await expect(open(`/api/v1/webrtc-call/${randomUUID()}/pstn-stream/x?w=0`)).rejects.toThrow('http 503');
+    await expect(open(`/api/v1/webrtc-call/${randomUUID()}/pstn-stream/x/99`)).rejects.toThrow('http 503');
   });
 
   it('plain HTTP stays in the primary, keep-alive and all; a plain GET on a WebSocket route is 404', async () => {
