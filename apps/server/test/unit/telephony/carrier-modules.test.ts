@@ -313,11 +313,18 @@ describe('carrier lifecycle readers', () => {
     expect(busy).toMatchObject({ carrierCallId: sid, wasAnswered: false });
     expect(busy.classify(false)).toEqual({ status: 'busy', outcome: 'busy', rawCause: 'busy|486' });
     expect(busy.classify(true)).toMatchObject({ status: 'completed', outcome: 'remote_hangup' });
-    // A `completed` alone is not an answer: with no answer seen it settles `no_answer` (§2.5).
+    // A `completed` with a duration was talked on; one with none and no answer seen was picked up
+    // and never put through here: `failed` with its raw cause, as Plivo's (§2.5), never `no_answer`.
     const done = lifecycle.readEvent(twilioCallEvent(normalizeTwilioCallback('status', {
       CallSid: sid, CallStatus: 'completed', CallDuration: '31',
     }), 'call-1')!);
-    expect(done.classify(false).status).toBe('no_answer');
+    expect(done.wasAnswered).toBe(true);
     expect(done.classify(true).status).toBe('completed');
+    const dropped = lifecycle.readEvent(twilioCallEvent(normalizeTwilioCallback('status', {
+      CallSid: sid, CallStatus: 'completed', CallDuration: '0',
+    }), 'call-1')!);
+    expect(dropped.wasAnswered).toBe(false);
+    expect(dropped.classify(false)).toEqual({ status: 'failed', outcome: 'completed', rawCause: 'completed' });
+    expect(dropped.classify(true).status).toBe('completed');
   });
 });

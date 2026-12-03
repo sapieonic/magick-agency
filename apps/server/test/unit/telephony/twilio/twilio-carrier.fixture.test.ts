@@ -68,9 +68,10 @@ describe('Twilio carrier fixture', () => {
     for (const s of ['ringing', 'queued', 'initiated', 'in-progress']) expect(statuses, s).toContain(s);
     const kinds = new Set(entries.map((e) => e.kind));
     expect([...kinds].sort()).toEqual(['answer', 'recording', 'status']);
-    // `completed` both ways: talked on (the bridge's anchor) and never answered.
+    // `completed` both ways: talked on (a duration, or the bridge's anchor) and with no answer
+    // seen, which Twilio's `completed` says was picked up: `failed`, as Plivo's (never `no_answer`).
     const completed = entries.filter((e) => e.normalized['callStatus'] === 'completed');
-    expect(completed.map((e) => e.classification?.status).sort()).toEqual(['completed', 'no_answer']);
+    expect(completed.map((e) => e.classification?.status).sort()).toEqual(['completed', 'failed']);
     // Every classification status the bridge knows appears.
     const classified = new Set(entries.map((e) => e.classification?.status).filter(Boolean));
     expect([...classified].sort()).toEqual(['busy', 'canceled', 'completed', 'failed', 'no_answer']);

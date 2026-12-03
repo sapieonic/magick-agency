@@ -170,7 +170,7 @@
       "classification": null
     },
     {
-      "name": "completed, answered (the bridge's anchor folded in)",
+      "name": "completed, answered (a call duration: talked on)",
       "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
       "kind": "status",
       "answered": true,
@@ -200,12 +200,12 @@
         "sequenceNumber": "2",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": true
       },
       "event": {
         "eventType": "hangup",
         "providerCallId": "$CALL_SID",
-        "dispositionStatus": "no_answer"
+        "dispositionStatus": "completed"
       },
       "classification": {
         "status": "completed",
@@ -214,7 +214,7 @@
       }
     },
     {
-      "name": "completed, no answer seen",
+      "name": "completed, no duration and no answer seen (picked up, never put through here)",
       "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
       "kind": "status",
       "params": {
@@ -248,11 +248,11 @@
       "event": {
         "eventType": "hangup",
         "providerCallId": "$CALL_SID",
-        "dispositionStatus": "no_answer"
+        "dispositionStatus": "failed"
       },
       "classification": {
-        "status": "no_answer",
-        "outcome": "no_answer",
+        "status": "failed",
+        "outcome": "completed",
         "rawCause": "completed"
       }
     },

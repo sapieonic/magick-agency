@@ -60,9 +60,11 @@ const seconds = (raw: string): number | undefined => (/^\d{1,9}$/.test(raw) ? Nu
  * Read a callback's params. Never throws: a missing or malformed field is '' or absent.
  *
  * `wasAnswered` is the answer callback (`CallStatus=in-progress`, what Twilio sends when it
- * fetches our answer URL) or an `in-progress` status. A `completed` alone is not taken as
- * answered: the bridge's own answer anchor is what says the call was talked on (§2.5), so a
- * `completed` with no answer seen settles `no_answer` ({@link classifyTwilioOutcome}).
+ * fetches our answer URL), an `in-progress` status, or a `completed` call with a non-zero
+ * `CallDuration` (Twilio's `completed` is a call that was answered and ended; a duration says it
+ * ran), as Plivo's reader takes a `completed` with a duration. A `completed` with no duration
+ * is not taken as answered on its own: the bridge folds in its own answer anchor, and one
+ * nobody was seen to answer settles `failed` ({@link classifyTwilioOutcome}).
  */
 export function normalizeTwilioCallback(kind: TwilioCallbackKind, params: Record<string, string>): NormalizedTwilioCallback {
   const callStatus = str(params, 'CallStatus').toLowerCase();
@@ -84,7 +86,8 @@ export function normalizeTwilioCallback(kind: TwilioCallbackKind, params: Record
     recordingSid: kind === 'recording' && TWILIO_RECORDING_SID.test(recordingSid) ? recordingSid : '',
     recordingStatus: kind === 'recording' ? str(params, 'RecordingStatus').toLowerCase() : '',
     ...(recordingDurationSec !== undefined ? { recordingDurationSec } : {}),
-    wasAnswered: kind === 'answer' || callStatus === 'in-progress',
+    wasAnswered: kind === 'answer' || callStatus === 'in-progress'
+      || (callStatus === 'completed' && (callDurationSec ?? 0) > 0),
   };
 }
 
@@ -101,17 +104,18 @@ export function twilioRecordingUrlFromCallback(n: NormalizedTwilioCallback, acco
 }
 
 /**
- * Classify a terminal callback. An answered call (the callback's own answer, or the bridge's
- * anchor folded in by the caller) is `completed`; otherwise Twilio's own `CallStatus` names the
- * outcome, and a `completed` nobody was seen to answer is `no_answer`. `failed`, and any status
- * Twilio does not document, is `failed`, its outcome the raw cause. `rawCause` is `CallStatus`
+ * Classify a terminal callback. An answered call (the callback's own answer, a `completed` with a
+ * duration, or the bridge's anchor folded in by the caller) is `completed`; otherwise Twilio's own
+ * `CallStatus` names the outcome. `failed`, any status Twilio does not document, and a `completed`
+ * nobody was seen to answer are `failed`, the outcome the raw cause, as Plivo's are: in Twilio's
+ * terms `completed` means the callee answered, so such a call was picked up and never put through
+ * here (its answer callback refused or lost), not one nobody reached. `rawCause` is `CallStatus`
  * with `SipResponseCode` when sent (`busy|486`): diagnostics only.
  */
 export function classifyTwilioOutcome(n: NormalizedTwilioCallback): CarrierTerminalOutcome {
   const rawCause = [n.callStatus, n.sipResponseCode].filter(Boolean).join('|');
   if (n.wasAnswered) return { status: 'completed', outcome: 'remote_hangup', rawCause };
   switch (n.callStatus) {
-    case 'completed':
     case 'no-answer':
       return { status: 'no_answer', outcome: 'no_answer', rawCause };
     case 'busy':

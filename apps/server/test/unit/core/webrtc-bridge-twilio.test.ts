@@ -406,7 +406,10 @@ describe('Twilio callbacks drive the call', () => {
     [{ CallStatus: 'busy', SipResponseCode: '486' }, 'busy', 'busy'],
     [{ CallStatus: 'canceled' }, 'canceled', 'canceled'],
     [{ CallStatus: 'failed', SipResponseCode: '404' }, 'failed', 'failed|404'],
-    [{ CallStatus: 'completed' }, 'no_answer', 'no_answer'],
+    // Twilio's `completed` means answered: with no answer seen here and no duration, the customer
+    // picked up a call we never put through. `failed` with its raw cause, as Plivo's, not `no_answer`.
+    [{ CallStatus: 'completed' }, 'failed', 'completed'],
+    [{ CallStatus: 'completed', CallDuration: '0' }, 'failed', 'completed'],
   ])('an unanswered terminal %j settles %s', async (params, status, outcome) => {
     const mgr = await dial();
     await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', { ...params, CallSid: CALL_SID }), 'twilio');
@@ -417,6 +420,23 @@ describe('Twilio callbacks drive the call', () => {
     expect(ended[0].outcome).toContain(outcome);
     // Twilio's own terminal needs no hangup from us.
     expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+  });
+
+  it('a `completed` with no answer seen is written `failed` with TELEPHONY_ERROR and its raw cause', async () => {
+    const mgr = await dial();
+    await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', { CallSid: CALL_SID, CallStatus: 'completed', CallDuration: '0' }), 'twilio');
+    expect(mockRepo.update).toHaveBeenCalledWith(CALL_ID, expect.objectContaining({
+      status: 'failed', outcome: 'completed', error_code: 'TELEPHONY_ERROR', error_message: 'completed',
+    }));
+  });
+
+  it('a `completed` with a duration and no answer seen here counts as answered (as Plivo`s does): completed / remote_hangup', async () => {
+    const mgr = await dial();
+    await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', { CallSid: CALL_SID, CallStatus: 'completed', CallDuration: '12' }), 'twilio');
+    const ended = lifecycle.filter((e) => e.phase === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', outcome: 'remote_hangup' });
+    expect(mockRepo.update).toHaveBeenCalledWith(CALL_ID, expect.objectContaining({ status: 'completed', error_code: null }));
   });
 
   it('a completed terminal after the answer settles completed / remote_hangup', async () => {

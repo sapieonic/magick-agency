@@ -314,7 +314,7 @@ describe('POST /twilio/webrtc-status/:callId', () => {
   });
 
   it.each([
-    ['busy', 'busy'], ['no-answer', 'no_answer'], ['failed', 'failed'], ['canceled', 'canceled'], ['completed', 'no_answer'],
+    ['busy', 'busy'], ['no-answer', 'no_answer'], ['failed', 'failed'], ['canceled', 'canceled'], ['completed', 'failed'],
   ])('a terminal %s reaches the bridge as a hangup classified %s', async (callStatus, disposition) => {
     const app = await buildApp(bridge);
     await post(app, statusPath, { AccountSid: ACCOUNT_SID, CallSid: CALL_SID, CallStatus: callStatus, SequenceNumber: '1', CallDuration: '0' });
