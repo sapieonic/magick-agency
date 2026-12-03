@@ -281,12 +281,26 @@ describe('Twilio inbound callbacks', () => {
     expect(readTwilioInboundArrival({ ...ARRIVAL, CallSid: sid('CA', 'zz') })).toEqual({ ok: false, reason: 'no_call_sid' });
     expect(readTwilioInboundArrival({ ...ARRIVAL, Direction: 'outbound-dial' })).toEqual({ ok: false, reason: 'not_inbound' });
     expect(readTwilioInboundArrival({ ...ARRIVAL, To: 'sip:x@y' })).toEqual({ ok: false, reason: 'no_to' });
-    for (const From of ['anonymous', 'client:alice', '', '+266696687']) {
+    for (const From of ['anonymous', 'client:alice', '']) {
       const read = readTwilioInboundArrival({ ...ARRIVAL, From });
       expect(read.ok && read.arrival.fromE164, From).toBeNull();
     }
     const badAccount = readTwilioInboundArrival({ ...ARRIVAL, AccountSid: 'AC1' });
     expect(badAccount.ok && badAccount.arrival.accountSid).toBe('');
+  });
+
+  it('each of Twilio\'s keypad spellings of a withheld caller is a withheld caller (null), not a number to call back', () => {
+    // RESTRICTED, BLOCKED, UNKNOWN, ANONYMOUS, UNAVAILABLE on a keypad, each written here, not read from the set.
+    for (const From of ['+7378742833', '+2562533', '+8656696', '+266696687', '+86282452253']) {
+      const read = readTwilioInboundArrival({ ...ARRIVAL, From });
+      expect(read.ok, From).toBe(true);
+      expect(read.ok && read.arrival.fromE164, From).toBeNull();
+    }
+    // A real number that merely starts like one of them is a caller.
+    for (const From of ['+73787428330', '+25625331']) {
+      const read = readTwilioInboundArrival({ ...ARRIVAL, From });
+      expect(read.ok && read.arrival.fromE164, From).toBe(From);
+    }
   });
 
   it('reads a status: terminal or not, its duration in whole seconds only', () => {

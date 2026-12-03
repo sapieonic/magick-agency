@@ -12,7 +12,8 @@
 // callback is a call arriving, and it is OUR TwiML that answers it. From and To arrive as E.164;
 // they are read with the one number rule sync uses (`plivoNumberToE164`, whose name stays: the
 // mobile app mirrors it), so a caller who withheld their number (`anonymous`, a `client:` or
-// `sip:` identity) is a null caller, never a refusal.
+// `sip:` identity, or one of Twilio's keypad spellings, `TWILIO_WITHHELD_CALLERS`) is a null
+// caller, never a refusal.
 import { plivoNumberToE164 } from '@magick-agency/domain/plivo-number';
 import { AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import type { CallEvent } from '../types.js';
@@ -29,15 +30,23 @@ const str = (params: Record<string, string>, key: string): string => {
 const seconds = (raw: string): number | undefined => (/^\d{1,9}$/.test(raw) ? Number(raw) : undefined);
 
 /**
- * The number some networks deliver for a caller who withheld theirs ("ANONYMOUS" on a keypad):
- * reads as a phone number, is not one anyone can be called back on, so it is a withheld caller.
+ * The numbers Twilio puts in `From` when the network passed a word for a caller who withheld
+ * theirs: the word spelled on a keypad. Each reads as a phone number (+1 737 is a real US area
+ * code), none is one anyone can be called back on, so each is a withheld caller: never matched to a
+ * contact, never a Missed row's or a follow-up's number to redial.
  */
-const TWILIO_WITHHELD_CALLER = '+266696687';
+export const TWILIO_WITHHELD_CALLERS: ReadonlySet<string> = new Set([
+  '+7378742833', // RESTRICTED
+  '+2562533', // BLOCKED
+  '+8656696', // UNKNOWN
+  '+266696687', // ANONYMOUS
+  '+86282452253', // UNAVAILABLE
+]);
 
 /** The caller as +E.164, or null when withheld or unreadable. */
 function callerOf(raw: string): string | null {
   const e164 = plivoNumberToE164(raw);
-  return e164 === TWILIO_WITHHELD_CALLER ? null : e164;
+  return e164 !== null && TWILIO_WITHHELD_CALLERS.has(e164) ? null : e164;
 }
 
 /** An arriving call, as the answer URL reads it. */
