@@ -422,6 +422,23 @@ locals {
         description   = "The scheduled inbound health check on {{ $labels.service_name }} could not check a credential's Application for 45 minutes: unreachable (the carrier, Plivo or Twilio, did not answer: their status page, our egress) or failed (the carrier refused the tenant's stored credentials, so the tenant rotated or closed the account; or the secret cannot be opened, agy-credential-keyring-missing-keys). A credential the carrier refuses still answers its calls with the closed message while its signature verifies, but cannot be re-pointed. The warn logs 'Inbound Application health check refused for a credential' name it (credentialId, code); rotate its secret on the super-admin page. Runbook: docs/operations.md, 'Alert runbooks', inbound."
       },
       {
+        uid  = "agy-inbound-numbers-on-trunk"
+        name = "Numbers linked to inbound are on a SIP trunk"
+        # The scheduled health check (every 15m) found linked numbers that the tenant attached to a
+        # SIP trunk on their Twilio account (TW33): Twilio cleared the number's App when the trunk
+        # was set, so their calls go to the trunk and none reach us, with no error anywhere. A
+        # gauge set each pass (0 when no check could ask), so no guard; 20m is one pass and a
+        # margin.
+        expr          = "max by (service_name) (agency_inbound_numbers_on_trunk{${local.agency}})"
+        op            = "gt"
+        threshold     = 0
+        for           = "20m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Numbers linked to inbound are attached to a SIP trunk: their calls do not reach us"
+        description   = "The scheduled inbound health check on {{ $labels.service_name }} found linked numbers attached to a SIP trunk on the tenant's Twilio account (TW33): Twilio took them off our inbound TwiML App when the trunk was set, so their callers reach the tenant's trunk, not our agents, and nothing else says so. Find them in the warn log 'Numbers linked to inbound are attached to a SIP trunk' (credentialId, tenantId, numbers), or Check health on the credential's super-admin page (it names them). Ask the tenant which they want. If the trunk is meant to take the calls: Unlink each number on the super-admin page (it stays on its trunk; nothing is written at Twilio). If our agents are meant to take them: the tenant takes each number off the trunk in Twilio's console, then Unlink and Link it again (Link sets our App on it once more; Re-point sets a number's App only when it recreates a missing App). The gauge falls on the next pass, within 15 minutes. Runbook: docs/operations.md, 'Alert runbooks', inbound."
+      },
+      {
         uid  = "agy-inbound-ring-push-failed"
         name = "Rings to away agents' phones are failing to send"
         # Mode B (docs/inbound.md "Ringing an away phone"): of the rings to away agents' phones over
