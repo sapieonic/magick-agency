@@ -305,12 +305,28 @@ describe('Twilio inbound webhooks', () => {
       expect((await post(app, 'status', HANGUP)).statusCode).toBe(200);
     });
 
-    it('the replay guard cannot be asked (Redis down): 503 (Twilio retries), the router never told', async () => {
+    it('the replay guard cannot be asked (Redis down): fails OPEN, the hangup and its duration processed once (TW32)', async () => {
       bridge.claimInboundCallbackNonce.mockResolvedValueOnce('unavailable');
-      expect((await post(app, 'status', HANGUP)).statusCode).toBe(503);
-      expect(router.ended).not.toHaveBeenCalled();
-      expect(bridge.handleCarrierStatus).not.toHaveBeenCalled();
+      expect((await post(app, 'status', HANGUP)).statusCode).toBe(200);
+      expect(router.ended).toHaveBeenCalledTimes(1);
+      expect(router.ended).toHaveBeenCalledWith(expect.objectContaining({ carrierCallId: HANGUP.CallSid, durationSeconds: Number(HANGUP.CallDuration) }));
+      expect(bridge.handleCarrierStatus).toHaveBeenCalledTimes(1);
       expect(bridge.releaseInboundCallbackNonce).not.toHaveBeenCalled();
+    });
+
+    it('fails open still refuses a bad signature, and a fault with nothing claimed gives nothing back', async () => {
+      bridge.claimInboundCallbackNonce.mockResolvedValue('unavailable');
+      expect((await post(app, 'status', HANGUP, { authToken: 'e7'.repeat(16) })).statusCode).toBe(403);
+      expect(router.ended).not.toHaveBeenCalled();
+      router.ended.mockRejectedValueOnce(new Error('db down'));
+      expect((await post(app, 'status', HANGUP)).statusCode).toBe(503);
+      expect(bridge.releaseInboundCallbackNonce).not.toHaveBeenCalled();
+    });
+
+    it('the answer callback is untouched by the replay guard either way', async () => {
+      bridge.claimInboundCallbackNonce.mockResolvedValue('unavailable');
+      await post(app, 'answer', ARRIVAL);
+      expect(bridge.claimInboundCallbackNonce).not.toHaveBeenCalled();
     });
   });
 

@@ -24,8 +24,12 @@
 //     subject (PL9's rule, TW9). The callback's `AccountSid`, when sent, must be the credential's;
 //  3. the status callback only: once per credential. Twilio's signature has no nonce, so its
 //     SHA-256 is the replay key (`claimInboundCallbackNonce`, TW9): a captured status replayed is
-//     refused, one that fails to process gives its key back so Twilio's retry passes, and when
-//     Redis cannot answer the check fails CLOSED (503: Twilio retries). The ANSWER callback is not
+//     refused, one that fails to process gives its key back so a retry passes. When Redis cannot
+//     answer the check fails OPEN (TW32), as the outbound status callback's does: the callback is
+//     processed once, unchecked for replay, with a warning. Twilio is not known to retry a 5xx,
+//     so failing closed would only lose the hangup and its `CallDuration`; a replay of a hangup
+//     is idempotent (the router ends a call once). Plivo's inbound stays fail closed
+//     (`plivo-inbound.ts`: Plivo retries, and its fallback answers the caller). The ANSWER callback is not
 //     replay-keyed: a repeat carries the same signature, refusing it would hang up a live caller,
 //     and the router's answer is idempotent per call (the bridge returns the live session's stream).
 // A refusal on the answer URL is a hangup (`<Hangup/>`); on the status URL a 403.
@@ -119,8 +123,8 @@ export function twilioInboundReplayKey(signature: string): string {
   return createHash('sha256').update(`twilio-inbound:${signature}`, 'utf8').digest('hex');
 }
 
-/** Checks 1–3 of the header. Null: refused (logged, with ids only); `unavailable`: the replay guard could not be asked. */
-async function verify(bridge: WebRtcBridgeManager, input: TwilioInboundCallbackInput): Promise<Verified | null | 'unavailable'> {
+/** Checks 1–3 of the header. Null: refused (logged, with ids only). */
+async function verify(bridge: WebRtcBridgeManager, input: TwilioInboundCallbackInput): Promise<Verified | null> {
   const { kind, credentialId } = input;
   if (!UUID_RE.test(credentialId)) {
     log.warn({ kind }, 'Inbound Twilio callback for a malformed credential id — refusing');
@@ -160,8 +164,9 @@ async function verify(bridge: WebRtcBridgeManager, input: TwilioInboundCallbackI
   const replayKey = twilioInboundReplayKey(signature.trim());
   const claimed = await bridge.claimInboundCallbackNonce(credentialId, replayKey);
   if (claimed === 'unavailable') {
-    log.error({ kind, credentialId }, 'Inbound Twilio status callback whose replay guard cannot be checked (Redis) — 503, Twilio retries');
-    return 'unavailable';
+    // Fails OPEN (TW32): nothing was claimed, so there is no key to give back on a fault.
+    log.warn({ kind, credentialId }, 'Inbound Twilio status callback whose replay guard cannot be checked (Redis) — processing it unchecked for replay');
+    return { credential, adapter, replayKey: null };
   }
   if (claimed === 'replay') {
     log.warn({ kind, credentialId }, 'Inbound Twilio status callback this credential has already seen (a replay) — refusing');
@@ -200,9 +205,7 @@ export async function handleTwilioInboundCallback(
   const { kind, credentialId } = input;
   let verified: Verified | null = null;
   try {
-    const checked = await verify(bridge, input);
-    if (checked === 'unavailable') return UNAVAILABLE; // the status URL only
-    verified = checked;
+    verified = await verify(bridge, input);
     if (!verified) {
       if (kind === 'answer') answered('refused');
       return refuse(kind);
