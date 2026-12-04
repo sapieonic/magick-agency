@@ -120,6 +120,20 @@ beforeEach(() => {
   });
 });
 
+type Deps = ConstructorParameters<typeof TelephonyInboundService>[0];
+const depsOf = (s: TelephonyInboundService): Deps => (s as unknown as { deps: Deps }).deps;
+
+/** The service on a pool whose statements are recorded: where each transaction begins and commits. */
+function withRecordedPool() {
+  const query = vi.fn(async (_sql: string) => ({ rows: [] }));
+  const s = new TelephonyInboundService({ ...depsOf(svc), pool: { connect: async () => ({ query, release: () => undefined }) } as never });
+  return { s, query };
+}
+
+/** The call orders of the recorded statements starting with `word` (`BEGIN`, `COMMIT`). */
+const orderOf = (query: ReturnType<typeof vi.fn>, word: string): number[] =>
+  query.mock.calls.flatMap(([sql], i) => (String(sql).startsWith(word) ? [query.mock.invocationCallOrder[i]!] : []));
+
 describe('TelephonyInboundService', () => {
   it('names the Application after the credential (how an orphan is found again)', () => {
     expect(inboundApplicationName(CRED)).toBe(`inbound-${CRED}`);
@@ -390,6 +404,91 @@ describe('TelephonyInboundService', () => {
         expect(carrier.setNumberApp).not.toHaveBeenCalled();
         expect(r.value.repoint.numbers_restored).toEqual([]);
       });
+
+      it('only the Application`s update runs inside the transaction; the walk over the numbers runs after its commit', async () => {
+        const { s, query } = withRecordedPool();
+        const r = await s.repoint(CRED, ACTOR);
+        if (!r.ok) throw new Error(r.code);
+        const commit = orderOf(query, 'COMMIT')[0]!;
+        expect(orderOf(query, 'BEGIN')).toHaveLength(1);
+        expect(carrier.updateInboundApplication.mock.invocationCallOrder[0]!).toBeLessThan(commit);
+        expect(repointInbound.mock.invocationCallOrder[0]!).toBeLessThan(commit);
+        expect(Math.min(...carrier.getNumberApp.mock.invocationCallOrder)).toBeGreaterThan(commit);
+        expect(Math.min(...carrier.setNumberApp.mock.invocationCallOrder)).toBeGreaterThan(commit);
+        // The audit row is written once the walk is done, and names what it did.
+        expect(audit.mock.invocationCallOrder[0]!).toBeGreaterThan(Math.max(...carrier.setNumberApp.mock.invocationCallOrder));
+      });
+
+      it('a failure after the commit that is not the carrier`s does not fail the Re-point either: the numbers are named not checked, the audit row is written', async () => {
+        carrier.getNumberApp.mockRejectedValueOnce(new TypeError('a bug in the walk'));
+        const r = await svc.repoint(CRED, ACTOR);
+        if (!r.ok) throw new Error(r.code);
+        expect(repointInbound).toHaveBeenCalledTimes(1);
+        const all = ['+14155550101', '+14155550102', '+14155550103', '+14155550104', '+14155550105'];
+        expect(r.value.repoint).toEqual({ recreated: false, numbers_restored: [], numbers_on_trunk: [], numbers_not_checked: all });
+        const row = audit.mock.calls.map(([e]) => e).find((e) => e.action === 'telephony_credential.inbound_repointed')!;
+        expect(row.details).toMatchObject({ restored_numbers: [], numbers_not_checked: all });
+      });
+
+      it('the walk is bounded as the health check is: past the bound, numbers are named not checked and nothing is asked about them', async () => {
+        numbers = Array.from({ length: INBOUND_HEALTH_NUMBERS_MAX + 3 }, (_, i) =>
+          numberRecord({ phone_number_id: `pn-${i}`, phone_number: `+1415555${String(1000 + i)}`, inbound_linked_at: new Date() }));
+        carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
+        const r = await svc.repoint(CRED, ACTOR);
+        if (!r.ok) throw new Error(r.code);
+        expect(carrier.getNumberApp).toHaveBeenCalledTimes(INBOUND_HEALTH_NUMBERS_MAX);
+        expect(carrier.setNumberApp).toHaveBeenCalledTimes(INBOUND_HEALTH_NUMBERS_MAX);
+        expect(r.value.repoint.numbers_restored).toHaveLength(INBOUND_HEALTH_NUMBERS_MAX);
+        expect(r.value.repoint.numbers_not_checked).toEqual(numbers.slice(INBOUND_HEALTH_NUMBERS_MAX).map((n) => n.phone_number));
+      });
+    });
+  });
+
+  describe('Re-point of an Application gone from the account: what runs under the lock', () => {
+    let repointInbound: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      stored = inboundRecord({ provider: 'twilio', app_id: 'app-old', answer_url: 'a', hangup_url: 'h', fallback_answer_url: 'f', enabled_at: new Date(), linked_numbers: 2 });
+      repointInbound = depsOf(svc).repo.repointInbound as ReturnType<typeof vi.fn>;
+      repointInbound.mockResolvedValue(stored);
+      carrier.updateInboundApplication.mockResolvedValue('not_found');
+      carrier.createInboundApplication.mockResolvedValue('app-new');
+      carrier.getNumberApp.mockResolvedValue({ appId: null, onTrunk: false });
+      numbers = [
+        numberRecord({ phone_number_id: 'pn-1', phone_number: '+14155550101', provider_name: 'twilio', inbound_linked_at: new Date() }),
+        numberRecord({ phone_number_id: 'pn-2', phone_number: '+14155550102', provider_name: 'twilio', inbound_linked_at: new Date() }),
+      ];
+    });
+
+    it('the trunk check and the find-by-name are read between the two locks; the App`s make and the moves run under the second', async () => {
+      const { s, query } = withRecordedPool();
+      const r = await s.repoint(CRED, ACTOR);
+      if (!r.ok) throw new Error(r.code);
+      const [begin1, begin2] = orderOf(query, 'BEGIN');
+      const [commit1, commit2] = orderOf(query, 'COMMIT');
+      // The first transaction: the update the carrier answered "not found", nothing stored.
+      expect(carrier.updateInboundApplication.mock.invocationCallOrder[0]!).toBeGreaterThan(begin1!);
+      expect(carrier.updateInboundApplication.mock.invocationCallOrder[0]!).toBeLessThan(commit1!);
+      for (const order of [...carrier.getNumberApp.mock.invocationCallOrder, ...carrier.findInboundApplications.mock.invocationCallOrder]) {
+        expect(order).toBeGreaterThan(commit1!);
+        expect(order).toBeLessThan(begin2!);
+      }
+      for (const order of [...carrier.createInboundApplication.mock.invocationCallOrder, ...carrier.setNumberApp.mock.invocationCallOrder, ...repointInbound.mock.invocationCallOrder]) {
+        expect(order).toBeGreaterThan(begin2!);
+        expect(order).toBeLessThan(commit2!);
+      }
+      expect(repointInbound).toHaveBeenCalledTimes(1);
+      expect(repointInbound.mock.calls[0]![1]).toMatchObject({ appId: 'app-new' });
+      expect(r.value.repoint).toEqual({ recreated: true, numbers_restored: ['+14155550101', '+14155550102'], numbers_on_trunk: [], numbers_not_checked: [] });
+    });
+
+    it('another Re-point that made an App between the two locks: refused (version_conflict), this one makes and moves nothing', async () => {
+      const lockInbound = depsOf(svc).repo.lockInbound as ReturnType<typeof vi.fn>;
+      lockInbound.mockResolvedValueOnce(stored).mockResolvedValueOnce({ ...stored, app_id: 'app-theirs' });
+      expect(await svc.repoint(CRED, ACTOR)).toMatchObject({ ok: false, code: 'version_conflict' });
+      expect(carrier.createInboundApplication).not.toHaveBeenCalled();
+      expect(carrier.setNumberApp).not.toHaveBeenCalled();
+      expect(repointInbound).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
     });
   });
 

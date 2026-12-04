@@ -57,6 +57,31 @@ const unlink = (id = rig.numberId) => post(`/phone-numbers/${id}/inbound/unlink`
 const ourApp = () => [...rig.tenantAccount.applications.values()].find((a) => a.friendlyName === `inbound-${rig.credentialId}`);
 const numberApp = () => rig.carrier.number(TWILIO_NUMBER, rig.tenantAccount.sid)!.voiceApplicationSid;
 
+/**
+ * The credential's row read `FOR SHARE`, as an outbound dial leg's call row insert reads it
+ * (`agencyCallRepository.create`); refused (55P03) when a lock is held on it for `waitMs`.
+ */
+async function readCredentialForShare(waitMs = 500): Promise<void> {
+  const client = await getTestPool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SET LOCAL lock_timeout = '${waitMs}ms'`);
+    await client.query('SELECT id FROM telephony_credentials WHERE id = $1::uuid FOR SHARE', [rig.credentialId]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** Waits until the mock has received `count` requests on `route` (the one in flight included). */
+async function untilRequested(route: Parameters<TwilioInboundRig['carrier']['requestsTo']>[0], count: number): Promise<void> {
+  for (let i = 0; i < 300 && rig.carrier.requestsTo(route).length < count; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(rig.carrier.requestsTo(route)).toHaveLength(count);
+}
+
 async function numberRow() {
   const { rows } = await getTestPool().query<{ inbound_linked_at: Date | null; inbound_previous_app_id: string | null }>(
     'SELECT inbound_linked_at, inbound_previous_app_id FROM phone_numbers WHERE id = $1', [rig.numberId]);
@@ -434,6 +459,10 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
       const token = splitInboundToken(ourApp()!.voiceUrl)!.token!;
       expect(await telephonyCredentialRepository.inboundTokenMatches(rig.credentialId, hashInboundToken(token))).toBe(true);
       expect(numberApp()).toBe(theirApp.sid);
+      // The failure came after the commit: the Re-point stands, and its audit row names the number.
+      expect((await auditRows('telephony_credential.inbound_repointed'))[0]!.details).toMatchObject({
+        app_id: ourApp()!.sid, restored_numbers: [], numbers_not_checked: [TWILIO_NUMBER],
+      });
 
       // The previous token is in its grace and no call is live: the next Re-point puts it back.
       const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
@@ -441,6 +470,60 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
       expect(res.json().repoint).toMatchObject({ numbers_restored: [TWILIO_NUMBER], numbers_not_checked: [] });
       expect(numberApp()).toBe(ourApp()!.sid);
       expect(await health()).toMatchObject({ numbers_off_app: [] });
+    });
+
+    describe('what Re-point holds the credential`s row across (a dial leg reads it FOR SHARE)', () => {
+      const repointInFlight = () => {
+        const state = { settled: false };
+        const res = Promise.resolve(post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`)).finally(() => { state.settled = true; });
+        return { res, state };
+      };
+
+      beforeEach(async () => {
+        await enable();
+        expect((await link()).statusCode).toBe(200);
+      });
+
+      it('with its App still there, only the App`s update: the walk over the linked numbers runs after the commit, holding nothing', async () => {
+        rig.carrier.pointNumberAt(TWILIO_NUMBER, theirApp.sid, rig.tenantAccount.sid);
+        const lookups = rig.carrier.requestsTo('list_numbers').length;
+        // The walk's first request, the number's lookup by E.164, waits on Twilio.
+        rig.carrier.injectFault('list_numbers', { kind: 'latency', ms: 1500 });
+        const repoint = repointInFlight();
+        await untilRequested('list_numbers', lookups + 1);
+        // The new token is committed already, and the row is free.
+        const token = splitInboundToken(ourApp()!.voiceUrl)!.token!;
+        expect(await telephonyCredentialRepository.inboundTokenMatches(rig.credentialId, hashInboundToken(token))).toBe(true);
+        await readCredentialForShare();
+        expect(repoint.state.settled).toBe(false);
+
+        const res = await repoint.res;
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().repoint).toEqual({ recreated: false, numbers_restored: [TWILIO_NUMBER], numbers_on_trunk: [], numbers_not_checked: [] });
+        expect(numberApp()).toBe(ourApp()!.sid);
+      });
+
+      it('with its App deleted, the linked numbers` trunks are read before the lock is taken again; nothing is made until then', async () => {
+        const first = ourApp()!;
+        rig.tenantAccount.applications.delete(first.sid);
+        const lookups = rig.carrier.requestsTo('list_numbers').length;
+        // The trunk check's lookup waits on Twilio.
+        rig.carrier.injectFault('list_numbers', { kind: 'latency', ms: 1500 });
+        const repoint = repointInFlight();
+        await untilRequested('list_numbers', lookups + 1);
+        await readCredentialForShare();
+        expect(repoint.state.settled).toBe(false);
+        expect(rig.carrier.requestsTo('create_application')).toHaveLength(1); // Enable's only
+
+        const res = await repoint.res;
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().repoint).toEqual({ recreated: true, numbers_restored: [TWILIO_NUMBER], numbers_on_trunk: [], numbers_not_checked: [] });
+        expect(ourApp()!.sid).not.toBe(first.sid);
+        expect(numberApp()).toBe(ourApp()!.sid);
+        expect((await auditRows('telephony_credential.inbound_repointed'))[0]!.details).toMatchObject({
+          app_id: ourApp()!.sid, replaced_app_id: first.sid, moved_numbers: [TWILIO_NUMBER],
+        });
+      });
     });
 
     it('a number Twilio no longer lists on the account is refused (carrier_number_missing), nothing linked', async () => {
