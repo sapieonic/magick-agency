@@ -149,8 +149,8 @@ before the call is taken as gone. What `Status=completed` answers on a call that
 any URL is built. A call cancelled while Twilio still has it queued sends no status callback
 **(checked)**; the bridge has already settled it locally (`answeredHangup: 'rest'`).
 
-`getCallStatus`: `GET …/Calls/{sid}.json`, its `status` mapped to the vocabulary the ring deadline
-reads (`busy`, `failed`, `no-answer`, `canceled`, `completed`). `getRecordingUrl`: `GET
+`getCallStatus`: `GET …/Calls/{sid}.json`, its `status` and `duration`, which the ring deadline
+has Twilio's lifecycle classify as a terminal callback (§2.5). `getRecordingUrl`: `GET
 …/Calls/{sid}/Recordings.json`, the first recording a callback would be accepted for (`completed`,
 on this adapter's account, its Recording SID well-formed) built into our own URL (§2.8, TW31).
 `limitCallDuration`: `POST …/Calls/{sid}.json` with `TimeLimit` alone (at most 86400), for an
@@ -222,9 +222,17 @@ ended (after the stream's `stop` or close, or after the terminal) sends nothing 
 logged at info as out of order; any later callback for a leg already settled sends nothing and
 says so at info. `SequenceNumber` is kept in the metadata for the log line.
 
-The ring deadline (PL8) maps a carrier state of `completed` to `no_answer` for both Twilio and
-Plivo (`RING_DEADLINE_CARRIER_ENDED`), though on both carriers `completed` means the call was
-answered. It is not changed here: an open question for Manas (§5 Q12).
+The ring deadline (PL8) settles a call as its terminal callback would. When it finds a call with
+neither the answer nor a terminal seen, it reads the call (`getCallStatus`), and Twilio's lifecycle
+classifies what it hears (`classifyEndedState`, `twilio.media.ts`): the call resource's `status`
+and `duration` are taken as a status callback's `CallStatus` and `CallDuration` and classified as
+in the table with no answer seen. So a `completed` with no duration settles `failed` (outcome
+`completed`, `TELEPHONY_ERROR`), one with a duration `completed`, a `canceled` `canceled`, and
+`busy`, `no-answer` and `failed` as in the table. The row carries the classifier's outcome, not
+`ring_deadline_carrier_ended`; the warning logged at the deadline says the deadline settled it.
+Any other state (`queued`, `ringing`, `in-progress`, unknown) is ended `no_answer`
+(`ring_deadline_passed`) and hung up. Plivo has no such classifier: its `completed` still settles
+`no_answer` through the bridge's table (`RING_DEADLINE_CARRIER_ENDED`, §5 Q12).
 
 ### 2.6 Errors
 
@@ -820,8 +828,12 @@ Each has a default the build proceeds on.
     check for every carrier and is redacted in logs; the parameter keeps the token out of URLs but
     means holding an unauthenticated socket until its first frame. *Default: the path.*
 11. **Golden end-to-end suite (TW26).** *Default: no Twilio spec now.*
-12. **The ring deadline's `completed` (PL8).** When the ring deadline asks the carrier about a call
-    and hears `completed`, the row settles `no_answer` (`RING_DEADLINE_CARRIER_ENDED`, on Twilio and
-    Plivo alike). On both carriers `completed` means the call was answered and ended: a customer who
-    picked up a call we never put through is redialled as unreached. Should it settle `failed`
-    instead, as the status callback now does (§2.5)? *Default: unchanged, `no_answer`.*
+12. **The ring deadline's `completed` (PL8).** Answered for Twilio: the ring deadline settles a
+    call as Twilio's terminal callback would (§2.5), so a `completed` nobody was seen to answer
+    settles `failed`, not `no_answer`. Still open for Plivo: the ring deadline reads its CDR's
+    `completed` as `no_answer` (`RING_DEADLINE_CARRIER_ENDED`), while its status callback settles
+    an unanswered `completed` `failed`, so a customer who picked up a call we never put through is
+    redialled as unreached. The same lifecycle classifier would fix it, but the CDR's `call_state`
+    values are unconfirmed until Plivo's live check (`status.md`), and a CDR `completed` with an
+    answer time is a call the callback would settle `completed`. Should Plivo follow?
+    *Default: unchanged, `no_answer`.*

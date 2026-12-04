@@ -93,7 +93,7 @@ the catalogue (§4).
 
 | Piece | Where | Required when |
 |---|---|---|
-| `CarrierModule` (media, hangup style, lifecycle, `streamTokenIn`; optional `recoversMissingRecordings`, `limitsInboundCallDuration`) | `<carrier>/<carrier>.media.ts`, listed in `carrier-modules.ts` | always |
+| `CarrierModule` (media, hangup style, lifecycle (optional `classifyEndedState`: the ring deadline's carrier state, classified as the carrier's terminal callback would), `streamTokenIn`; optional `recoversMissingRecordings`, `limitsInboundCallDuration`) | `<carrier>/<carrier>.media.ts`, listed in `carrier-modules.ts` | always |
 | Service adapter from env | `SERVICE_ADAPTERS` in `factory.ts` | `accounts.service` |
 | Tenant adapter from a resolved credential | `TENANT_ADAPTERS` in `factory.ts` (was `BYOC_ADAPTERS`) | `accounts.tenant` |
 | Credential spec (fields, schemas, `check`, optional `listNumbers`, optional `reservedAccountRefs`) | `<carrier>/<carrier>.credential-spec.ts`, listed in `credentials/credential-specs.ts` | `accounts.tenant` |

@@ -1202,7 +1202,7 @@ Files: `account-concurrency-guard.ts`, `concurrency-guard.ts`, `credential-concu
 | `apps/server/test/unit/core/webrtc-bridge-inbound-connect.test.ts` (P2: the parked budget and backstop, the hold loop and its synchronous stop at the bind (the playback already stopped when the bind returns), the built-in tone, max duration and talk time from the bind, the bounded carrier tap, the recording at `bridged` with its webhook token, `onPreambleDone`; a non-connectable call's `parkedSeconds` as a budget floor; `isCallEnding`; a parked caller `not_bridged` for a listen tap, both legs heard after the bind, byte for byte: the caller by the μ-law table, the agent by the tap's encoder) | 33 |
 | `apps/server/test/unit/core/webrtc-bridge-manager.test.ts` | 77 |
 | `apps/server/test/unit/core/webrtc-bridge-unrequested-recording.test.ts` (RC1: a recording for a call that did not ask, campaign off or account ceiling, is discarded at the terminal, ending, live-callback and late doors, warned and counted once per call; the late door reads the row's flag (an inbound leg's refused admission); a call that asked keeps it; another carrier's event counts nothing) | 10 |
-| `apps/server/test/unit/core/webrtc-bridge-plivo.test.ts` | 63 |
+| `apps/server/test/unit/core/webrtc-bridge-plivo.test.ts` | 67 |
 | `apps/server/test/unit/core/webrtc-bridge-twilio.test.ts` (a Twilio call through the bridge: the dial, the answer TwiML on the path-token stream URL, `connected` then `start`, audio both ways, each terminal status, a customer's `stop`, the recording URL we build) | — |
 | `apps/server/test/unit/core/webrtc-bridge-ring-cancel.test.ts` | 15 |
 | `apps/server/test/unit/core/webrtc-bridge-manual-correlation.test.ts` | 6 |
@@ -1457,7 +1457,7 @@ Files: `carrier-catalog.ts`, `carrier-dial-readiness.ts`, `carrier-errors.ts`, `
 |---|---|
 | `apps/server/test/unit/telephony/byoc-factory.test.ts` | 8 |
 | `apps/server/test/unit/telephony/byoc-registry.test.ts` | 27 |
-| `apps/server/test/unit/telephony/carrier-conformance.test.ts` (every per-carrier list held to the catalogue, docs/carriers.md §4) | 29 |
+| `apps/server/test/unit/telephony/carrier-conformance.test.ts` (every per-carrier list held to the catalogue, docs/carriers.md §4) | 30 |
 | `apps/server/test/unit/telephony/carrier-number-source.test.ts` | 3 |
 | `apps/server/test/unit/telephony/carrier-dial-readiness.test.ts` (with the account mode: a tenant VoiceLink account needs its API host) | 11 |
 | `apps/server/test/unit/telephony/voicelink/voicelink-credential-spec.test.ts` | 29 |
@@ -1611,7 +1611,7 @@ service over a test keyring) against the mock Plivo carrier; `plivo-rig.ts` buil
 | `apps/server/test/integration/telephony/twilio-cluster-forwarding.test.ts` (callbacks forwarded to a media worker and verified there) | — |
 | `apps/server/test/integration/telephony/twilio-dial-rate.test.ts` (two processes on one Twilio account share one window) | — |
 | `apps/server/test/integration/telephony/twilio-callback-retry-rotation.test.ts` (with mock Twilio's connection overrides: a status and a recording callback answered 503 retried and processed once; a callback signed with the old Auth Token verified inside the 24 h rotation grace and refused 403 after it) | — |
-| `apps/server/test/integration/telephony/twilio-ring-deadline-wall-clock.test.ts` (the ring deadline with a lost terminal; the wall-clock lane) | — |
+| `apps/server/test/integration/telephony/twilio-ring-deadline-wall-clock.test.ts` (the ring deadline with a lost terminal, settled as its callback would settle it, a lost `completed` included; the wall-clock lane) | — |
 | `apps/server/test/integration/telephony/live-listen-twilio-e2e.test.ts` (a supervisor hears both legs of a Twilio call, on a tenant's and on the service's account) | — |
 | `apps/server/test/integration/telephony/twilio-inbound-e2e.test.ts` (with `twilio-inbound-rig.ts`: mock Twilio rings a linked number: open, the caller hanging up, withheld, closed, a disabled credential, unlinked and never-synced numbers, a wrong signature, a replayed status, the answer URL failing, a revoked credential) | — |
 | `apps/server/test/integration/telephony/twilio-inbound-connect-bridge.test.ts` (an inbound Twilio caller held, the agent bound: audio both ways, recorded from the bind with the Recordings API; a caller who hangs up on hold) | — |
