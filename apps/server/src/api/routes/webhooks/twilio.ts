@@ -19,8 +19,8 @@
 // a bad token or signature, a replay, a call that is unknown or of another carrier, a credential
 // that cannot serve (revoked, shredded, another tenant's). A fault (503, the replay key given
 // back, so Twilio's retry is processed): the call row or its credential could not be READ (the
-// database, the credential store or the keyring: `carrierCallbackAdapter` throws), or the
-// bridge failed.
+// database, the credential store or the keyring: `carrierCallbackAdapter` throws), the bridge
+// failed, or a recording URL could not be written (`handleCarrierRecording` resolves `failed`).
 // The ANSWER callback's fault is a `<Hangup/>` too: Twilio never retries an answer `Url` (it
 // carries no overrides) and holds it to a deadline of its own, and a non-2xx there has Twilio
 // speak its own error message to the customer before ending the call, so a clean hangup is the
@@ -130,7 +130,7 @@ export function twilioReplayKey(signature: string): string {
  * Handle one Twilio callback: verify the webhook token and the signature, claim the replay key
  * (status and recording only), then hand it to the bridge. Never throws: a bad request is refused
  * (403, a hangup for the answer); a fault (the call or its account could not be read, the bridge
- * failed) answers the answer callback with a hangup and the others
+ * failed, a recording URL not written) answers the answer callback with a hangup and the others
  * with 503, giving the replay key back so Twilio's retry is processed.
  */
 export async function handleTwilioCallback(
@@ -201,8 +201,12 @@ export async function handleTwilioCallback(
       { callId, recordingStatus: n.recordingStatus, hasRecordingSid: n.recordingSid !== '', stored: recordingUrl !== null },
       'Twilio recording callback received',
     );
-    if (recordingUrl) {
-      await bridge.handleCarrierRecording(callId, PROVIDER, { recordingUrl, carrierCallId: n.callSid });
+    // `live` (kept for the call's terminal write), `written` and `unchanged` (no row, another
+    // carrier's, a URL already there, one not asked for) are done with; `failed` (the row could
+    // not be read or written) is a fault: 503, the key given back, so Twilio's retry stores it.
+    // The call stays in the recovery queue meanwhile (TW31), should every retry fail too.
+    if (recordingUrl && await bridge.handleCarrierRecording(callId, PROVIDER, { recordingUrl, carrierCallId: n.callSid }) === 'failed') {
+      throw new Error('Twilio recording URL could not be stored');
     }
     return OK;
   } catch (err) {

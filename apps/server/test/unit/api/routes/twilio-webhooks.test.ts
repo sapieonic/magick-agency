@@ -477,6 +477,27 @@ describe('POST /twilio/webrtc-recording/:callId', () => {
     expect((await post(app, recPath, REC, { unsigned: true })).statusCode).toBe(403);
     expect(bridge.handleCarrierRecording).not.toHaveBeenCalled();
   });
+
+  it('a URL the bridge could not write (`failed`) is a 503 with the key given back: Twilio`s retry stores it, once', async () => {
+    bridge.handleCarrierRecording.mockResolvedValueOnce('failed').mockResolvedValueOnce('written');
+    const app = await buildApp(bridge);
+    expect((await post(app, recPath, REC)).statusCode).toBe(503);
+    expect(bridge.releaseCallbackNonce).toHaveBeenCalledWith(CALL_ID, expect.stringMatching(/^twilio-sig:[0-9a-f]{64}$/));
+    // Twilio's retry (the same bytes, the same signature) is processed and stored.
+    expect((await post(app, recPath, REC)).statusCode).toBe(200);
+    expect(bridge.handleCarrierRecording).toHaveBeenCalledTimes(2);
+    // Stored now: a further repeat is a replay.
+    expect((await post(app, recPath, REC)).statusCode).toBe(403);
+    expect(bridge.handleCarrierRecording).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['live', 'written', 'unchanged'] as const)('a recording the bridge took as `%s`: 200, its key kept (a repeat is a replay)', async (result) => {
+    bridge.handleCarrierRecording.mockResolvedValueOnce(result);
+    const app = await buildApp(bridge);
+    expect((await post(app, recPath, REC)).statusCode).toBe(200);
+    expect(bridge.releaseCallbackNonce).not.toHaveBeenCalled();
+    expect((await post(app, recPath, REC)).statusCode).toBe(403);
+  });
 });
 
 // A refusal (403, never retried) is for a callback that is wrong; a fault (503, retried through
