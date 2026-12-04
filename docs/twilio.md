@@ -153,8 +153,7 @@ alike, those added before this change included.
 
 Hangup and cancel are one request: `POST …/Calls/{sid}.json` with `Status=completed`, which ends a
 call ringing or live **(to confirm: the Call resource lists `canceled | completed` for an update
-with no behaviour; a Twilio support article says `completed` on a queued call cancels it, final
-status `canceled`)**. As built, two answers mean "already gone": 404 (an unknown call) and 400 with
+with no behaviour; `completed` on a queued call is taken to cancel it, final status `canceled`)**. As built, two answers mean "already gone": 404 (an unknown call) and 400 with
 Twilio's code 21220 (a call not in progress, `TWILIO_CALL_NOT_IN_PROGRESS`, **checked**); the plan
 named 404 only. Because 21220 may also be Twilio's answer to `Status=completed` on a call still
 queued or ringing, a 21220 is followed by one `Status=canceled` (best effort, logged, never thrown)
@@ -443,8 +442,8 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
 - Twilio sends no hang-up source: the hangup's source is empty. A withheld caller arrives as a
   word spelled on a keypad (`TWILIO_WITHHELD_CALLERS`): `+7378742833` RESTRICTED, `+2562533`
   BLOCKED, `+8656696` UNKNOWN, `+266696687` ANONYMOUS and `+86282452253` UNAVAILABLE each read as a
-  withheld caller, never matched to a contact or offered as a number to call back (from a Twilio
-  support article; which of them a network really sends is on the staging check).
+  withheld caller, never matched to a contact or offered as a number to call back (which of them
+  a network really sends is on the staging check).
 - The inbound monitor warns at boot, per carrier, while a credential has inbound enabled in
   production without that carrier's fallback setting (`TWILIO_INBOUND_FALLBACK_URL` for Twilio).
 - A number on the service's Twilio account cannot be linked: it has no credential, so its link
