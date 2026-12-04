@@ -112,6 +112,9 @@ function offAppText(numbers: readonly string[], carrier: string): string {
 }
 
 /** What a Re-point did to the linked numbers, when it did anything to say; null otherwise. */
+/** How many linked numbers one Re-point checks after its commit (the server's `INBOUND_HEALTH_NUMBERS_MAX`). */
+const INBOUND_REPOINT_NUMBERS_CHECKED = 25;
+
 function repointText(r: TelephonyCredentialInboundRepoint, carrier: string): string | null {
   const parts: string[] = [];
   const are = (n: readonly string[]) => (n.length === 1 ? 'is' : 'are');
@@ -123,7 +126,10 @@ function repointText(r: TelephonyCredentialInboundRepoint, carrier: string): str
     parts.push(`${r.numbers_on_trunk.join(', ')} ${are(r.numbers_on_trunk)} on a SIP trunk in ${carrier} and ${r.numbers_on_trunk.length === 1 ? 'was' : 'were'} left there: take ${it} off the trunk, then Re-point again, or unlink ${it}.`);
   }
   if (r.numbers_not_checked.length > 0) {
-    parts.push(`${carrier} failed while the linked numbers were checked, so ${r.numbers_not_checked.join(', ')} ${r.numbers_not_checked.length === 1 ? 'was' : 'were'} not checked. Re-point again shortly.`);
+    const n = INBOUND_REPOINT_NUMBERS_CHECKED;
+    parts.push(`${r.numbers_not_checked.join(', ')} ${r.numbers_not_checked.length === 1 ? 'was' : 'were'} not checked: `
+      + `${carrier} failed while checking, or one Re-point checks only the first ${n} linked numbers. `
+      + `Re-point again shortly. A number past the first ${n} is put back by unlinking it and linking it again.`);
   }
   return parts.length > 0 ? `Re-pointed. ${parts.join(' ')}` : null;
 }

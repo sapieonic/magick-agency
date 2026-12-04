@@ -174,7 +174,8 @@ describe('CredentialInboundSection', () => {
     expect((await screen.findByTestId('inbound-repoint')).textContent).toBe(
       'Re-pointed. +14155550101 was put back on the inbound app. '
       + '+14155550102 is on a SIP trunk in Tarang (Twilio) and was left there: take it off the trunk, then Re-point again, or unlink it. '
-      + 'Tarang (Twilio) failed while the linked numbers were checked, so +14155550103, +14155550104 were not checked. Re-point again shortly.',
+      + '+14155550103, +14155550104 were not checked: Tarang (Twilio) failed while checking, or one Re-point checks only the first 25 linked numbers. '
+      + 'Re-point again shortly. A number past the first 25 is put back by unlinking it and linking it again.',
     );
     // Check health replaces it.
     mocks.checkCredentialInboundHealth.mockResolvedValue({

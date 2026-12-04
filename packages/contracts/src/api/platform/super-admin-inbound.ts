@@ -163,8 +163,9 @@ export interface TelephonyCredentialInboundRepoint {
   /** The numbers left on their SIP trunk: unlink them, or take them off the trunk and Re-point again. */
   numbers_on_trunk: string[];
   /**
-   * The numbers not checked because the carrier failed (the one it failed on and every one after
-   * it; none of them written): Re-point again.
+   * The numbers not checked (none of them written): the carrier failed (the one it failed on and
+   * every one after it), or they are past the first 25 linked numbers, all one Re-point checks.
+   * Re-point again; a number past the first 25 is put back by unlinking and linking it again.
    */
   numbers_not_checked: string[];
 }
