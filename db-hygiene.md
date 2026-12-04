@@ -472,24 +472,50 @@ Postgres ends the connection after the limit and releases its locks.
   still ended by Postgres after at most 10 minutes idle.
 - The inbound operator actions in `apps/server/src/telephony/credentials/inbound-service.ts`
   (enable, disable, repoint, link and unlink) hold a row lock on the credential or the number
-  while they call Plivo, by design, with no statement on the transaction in between. The idle gap
-  is the sum of the Plivo calls in one action, each bounded by `PLIVO_REQUEST_TIMEOUT_MS` (15 s by
-  default). The longest is a repoint whose Application is gone at Plivo: one update, up to 5 pages
-  of listing, a create, then one call per linked number, so up to
-  **(7 + N) × `PLIVO_REQUEST_TIMEOUT_MS`**, where N is the most inbound numbers linked to one
-  credential:
+  while they call the tenant's carrier, by design, with no statement on the transaction in
+  between. Only the carrier writes that the commit records run under the lock: the read-only
+  requests an action starts from (Enable's find-by-name, Link's lookup, the trunk check and
+  find-by-name of a repoint whose Application is gone) run before it, and a repoint's walk over
+  the linked numbers of an Application still there runs after its commit, holding nothing. The
+  idle gap is the sum of the carrier requests under the lock, each bounded by its carrier's
+  timeout: `PLIVO_REQUEST_TIMEOUT_MS` or `TWILIO_REQUEST_TIMEOUT_MS` (15 s each by default).
+  Setting a number's app is one request on Plivo and two on Twilio (it looks the number up by
+  its E.164 for its id, and its trunk, then writes it). Under the lock:
+
+  | Action | Plivo | Twilio |
+  |---|---|---|
+  | Enable | 2: the create, and the delete of an Application whose write then failed | 2 |
+  | Disable | 1: the delete | 1 |
+  | Link, Unlink | 1: the number's app | 2 |
+  | Repoint, Application still there | 1: the update | 1 |
+  | Repoint, Application gone | 1, the update that finds it gone; then, in a second transaction, 2 + N: the create, one move per linked number, and the delete of the new Application when a move fails | 1, then 2 + 2N |
+
+  N is the number of inbound numbers linked to one credential. An Application of ours an earlier
+  failed attempt left on the account, found by its name, adds up to two requests to an Enable or
+  a repoint (it is updated, and a spare one deleted); there is normally none. So the longest is a
+  repoint whose Application is gone: **(2 + N) × `PLIVO_REQUEST_TIMEOUT_MS`** on a Plivo
+  credential and **(2 + 2N) × `TWILIO_REQUEST_TIMEOUT_MS`** on a Twilio one, with N the most
+  numbers linked to one credential of that carrier:
 
   ```sql
-  SELECT telephony_credential_id, count(*) AS linked
-    FROM phone_numbers
-   WHERE inbound_linked_at IS NOT NULL AND status = 'active'
-   GROUP BY 1 ORDER BY 2 DESC LIMIT 1;
+  SELECT c.provider, max(n.linked) AS most_linked
+    FROM (SELECT telephony_credential_id, count(*) AS linked
+            FROM phone_numbers
+           WHERE inbound_linked_at IS NOT NULL AND status = 'active'
+           GROUP BY 1) n
+    JOIN telephony_credentials c ON c.id = n.telephony_credential_id
+   GROUP BY 1;
   ```
 
-**The value.** At least that worst case, rounded up. With the 15 s default and up to 13 linked
-numbers on one credential, `300000` (5 minutes). It is a backstop against a transaction left open
-for ever, so erring high costs little. If `PLIVO_REQUEST_TIMEOUT_MS` is raised (its maximum is
-120 s) or more numbers are linked, recompute it first.
+  While an action holds the credential's row, an outbound call on that credential waits to write
+  its call row (the insert reads the credential `FOR SHARE`); the longest such wait is the same
+  worst case.
+
+**The value.** At least the larger of the two worst cases, rounded up. With the 15 s defaults,
+`300000` (5 minutes) covers up to 18 linked numbers on one Plivo credential and up to 9 on one
+Twilio credential. It is a backstop against a transaction left open for ever, so erring high costs
+little. If either request timeout is raised (each at most 120 s) or more numbers are linked,
+recompute it first.
 
 ### Step 2: `DB_LOCK_TIMEOUT_MS`
 

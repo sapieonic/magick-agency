@@ -1479,7 +1479,7 @@ Files: `carrier-catalog.ts`, `carrier-dial-readiness.ts`, `carrier-errors.ts`, `
 | `apps/server/test/unit/telephony/plivo/plivo-carrier.fixture.test.ts` | 64 |
 | `apps/server/test/unit/telephony/plivo/plivo-config.test.ts` | 21 |
 | `apps/server/test/unit/telephony/plivo/plivo-inbound-adapter.test.ts` (with `startRecording`, the Record API) | 19 |
-| `apps/server/test/integration/telephony/plivo-inbound-admin.test.ts` | 25 |
+| `apps/server/test/integration/telephony/plivo-inbound-admin.test.ts` | 26 |
 | `apps/server/test/unit/telephony/plivo/plivo-dial-rate.test.ts` | ~15 |
 | `apps/server/test/unit/telephony/plivo/plivo-signature.test.ts` | ~5 |
 | `apps/server/test/unit/telephony/plivo/plivo.adapter.test.ts` | 89 |
@@ -1494,7 +1494,7 @@ Files: `carrier-catalog.ts`, `carrier-dial-readiness.ts`, `carrier-errors.ts`, `
 | `apps/server/test/unit/telephony/twilio/twilio-token-not-logged.test.ts` (the Auth Token in no log line or error of the adapter) | — |
 | `apps/server/test/unit/telephony/twilio/twilio.mock-carrier.test.ts` (the real adapter against the mock Twilio carrier: dial, hangup's already-gone answers, another account, faults, record on demand, signed callbacks) | — |
 | `apps/server/test/unit/telephony/twilio/twilio-inbound.test.ts` (the inbound wire readers and builders, the client's answers per status, the TwiML for each decision) | 25 |
-| `apps/server/test/integration/telephony/twilio-inbound-admin.test.ts` (Enable, health, Re-point, Disable, Link and Unlink with the previous app restored, a linked number on a SIP trunk, taken off one or moved to another App and put back by Re-point, on mock Twilio and real Postgres) | 22 |
+| `apps/server/test/integration/telephony/twilio-inbound-admin.test.ts` (Enable, health, Re-point, Disable, Link and Unlink with the previous app restored, a linked number on a SIP trunk, taken off one or moved to another App and put back by Re-point, what Re-point holds the credential's lock across, on mock Twilio and real Postgres) | 24 |
 
 ### `apps/server/src/telephony/credentials/`
 
@@ -1508,7 +1508,7 @@ Files: `credential-sealer.ts`, `credential-service.ts`, `credential-specs.ts`, `
 | `apps/server/test/unit/telephony/credential-sealer.test.ts` | 30 |
 | `apps/server/test/unit/telephony/credential-service.test.ts` | 61 |
 | `apps/server/test/unit/telephony/inbound-monitor.test.ts` | 9 |
-| `apps/server/test/unit/telephony/inbound-service.test.ts` | 35 |
+| `apps/server/test/unit/telephony/inbound-service.test.ts` | 40 |
 
 ### `apps/server/src/telephony/inbound/`
 

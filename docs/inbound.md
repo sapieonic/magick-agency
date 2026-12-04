@@ -1396,16 +1396,21 @@ and its env setting from the registry's copy. The console calls the object the "
   (`numbers_off_app`, on either carrier: moved in the carrier's console, or a Twilio number taken
   off a trunk, which leaves it on no App). A check whose carrier fails on the numbers names none.
   Re-point updates the Application (new token; the old one accepted for
-  `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`, 24 h) and then reads each linked number still on the
-  account and puts one found off the Application, and not on a trunk, back on it; one on a trunk
-  is left there. A carrier failure there stops that walk (the number it failed on and the rest
-  are named not checked) without failing the Re-point, so the new token is kept. Its answer
+  `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`, 24 h) and, once that is committed, reads each linked
+  number still on the account (the first 25, as the health check) and puts one found off the
+  Application, and not on a trunk, back on it; one on a trunk is left there. That walk holds no
+  lock and no transaction: a failure in it (the carrier's or any other) stops it, and the number
+  it failed on, the rest and any past the first 25 are named not checked, while the Re-point and
+  its new token stand. Its answer
   (`repoint`: `numbers_restored`, `numbers_on_trunk`, `numbers_not_checked`) and its audit row
   (`restored_numbers`, `numbers_left_on_trunk`, `numbers_not_checked`) name them, and the console
   says so. An Application gone from the account is made again and every linked number moved onto
   it (the answer names them as restored; the audit row as `moved_numbers`), except on Twilio while
   a linked number is on a SIP trunk: moving it would take it off the trunk, so Re-point refuses
-  before any write (`phone_number_not_linkable`, naming the numbers). So the console's remedy for
+  before any write (`phone_number_not_linkable`, naming the numbers); that check reads each
+  linked number before the credential is locked again for the make and the moves. Another
+  Re-point that made the Application meanwhile refuses this one (`version_conflict`, nothing
+  written). So the console's remedy for
   a number on a trunk is: Unlink it to leave it there, or have it taken off the trunk and then
   Re-point; for a number off the app: Re-point.
 - Link: only an active number synced from the credential, assigned to its tenant, while the
@@ -1420,11 +1425,14 @@ and its env setting from the registry's copy. The console calls the object the "
   carrier and then write the row; Disable writes (`disableInbound`) and then deletes the
   Application, in the same transaction, so a refused delete rolls the write back all the same. The
   read-only carrier answers a write starts from (Enable's find-by-name, Link's current app) are
-  read before the lock, so the row and a pool connection are held only across the carrier writes
-  (one or two requests, plus Re-point's rare recreate path: its find-by-name and one move per
-  linked number); a find-by-name reads at most 5 pages (`PLIVO_APPLICATIONS_MAX_PAGES`, logged when
-  reached). Kept rather than redesigned: these are super-admin actions on one credential, each
-  request bounded by `PLIVO_REQUEST_TIMEOUT_MS`, and the lock is what makes "commit last" safe. If
+  read before the lock, as are Re-point's recreate path's trunk check and find-by-name, and
+  Re-point's walk over the numbers of an Application still there runs after its commit; so the
+  row and a pool connection are held only across the carrier writes the commit records (one or
+  two requests; Re-point's rare recreate path: the make and one move per linked number, two
+  requests a move on Twilio; the worst case per carrier is in `db-hygiene.md` §5 step 1); a
+  find-by-name reads at most 5 pages (logged when reached). Kept rather than redesigned: these
+  are super-admin actions on one credential, each request bounded by its carrier's request
+  timeout, and the lock is what makes "commit last" safe. If
   the commit fails after the carrier accepted:
   Enable left an Application nothing stores, which the next Enable adopts by its name (an
   Application made in a transaction that fails before the commit is deleted on the spot); Re-point

@@ -467,8 +467,9 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
   nowhere). The same lookup names it then (`numbers_off_app`, as it names a linked number the
   tenant pointed at another App in the console), the pass counts it in
   `agency_inbound_numbers_off_app` (alert `agy-inbound-numbers-off-app`), and **Re-point puts it
-  back**: with the App still there, Re-point reads each linked number and sets our App on one found
-  off it and not on a trunk (never one on a trunk), and its answer and audit row name them. So the
+  back**: with the App still there, Re-point, once its new token is committed, reads each linked
+  number (the first 25, holding no lock) and sets our App on one found off it and not on a trunk
+  (never one on a trunk), and its answer and audit row name them. So the
   remedy for a number on a trunk is: to leave it there, Unlink it; to take its calls here, the
   tenant takes it off the trunk in Twilio's console, then a super-admin re-points the credential.
 - **Region of a number.** An account homed in US1 can still route one number's inbound calls to
