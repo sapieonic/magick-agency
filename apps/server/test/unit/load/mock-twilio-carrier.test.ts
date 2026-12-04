@@ -191,6 +191,13 @@ describe('the mock`s REST', () => {
     expect(carrier.requestsTo('account').map((r) => r.authorized)).toEqual([true, false, false, false]);
   });
 
+  it('the account fetch names its owner: a main account itself, a subaccount its parent (`ownerSid`)', async () => {
+    expect((await api(carrier, 'GET', '.json')).json['owner_account_sid']).toBe(carrier.accountSid);
+    const sub = carrier.addAccount({ ownerSid: carrier.accountSid });
+    const r = await api(carrier, 'GET', '.json', undefined, { sid: sub.sid });
+    expect(r.json).toMatchObject({ sid: sub.sid, owner_account_sid: carrier.accountSid });
+  });
+
   it('a valid pair for one account cannot read another account`s path (404 20404)', async () => {
     const r = await api(carrier, 'GET', '/IncomingPhoneNumbers.json', undefined, { pathSid: tenantSid });
     expect(r.status).toBe(404);

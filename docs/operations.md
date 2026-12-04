@@ -221,7 +221,7 @@ production.
 | `PLIVO_REQUEST_TIMEOUT_MS` | `15000` (1000–120000) | Each Plivo REST request (create-call, cancel, hangup, number sync). A timed-out create-call may have placed the call: never retried, the contact's redial deferred 15 min as for VoiceLink. With `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` on, raise that first: an inbound repoint holds a transaction open across up to (7 + linked numbers) of these requests ([`db-hygiene.md`](../db-hygiene.md) §5 step 1) |
 | `PLIVO_INBOUND_FALLBACK_ANSWER_URL` | empty | The fallback answer URL inbound Plivo Applications get ([`inbound.md`](inbound.md) §3.3): a static XML file hosted off this deployment, fetched with GET, so a caller hears something while this server is down. Empty: this server's own `…/inbound-fallback` route (POST). Absolute `https:`, no fragment, or the server does not start. Read at Enable and Re-point: after a change, Re-point each credential with inbound enabled |
 | `PLIVO_RING_TIMEOUT_SECONDS` | `45` (5–120) | How long Plivo lets a dial ring (`ring_timeout`). A call with no answer or terminal callback 30 s past it is ended by the bridge (`ring_deadline_passed`), so a lost callback does not hold its slots and agent to the max duration |
-| `TWILIO_CALLS_PER_SECOND` | `1` (1–100) | New calls a second per Twilio account, the service's and each tenant's (Twilio's account default; Twilio queues dials past its rate rather than refusing them, so our gate keeps under it, TW12). Counted across every process in Redis, as Plivo's. One value for every Twilio account: raise it only when every account in use allows more. A blank value, here and in the other `TWILIO_*` number settings below, counts as unset and takes the default |
+| `TWILIO_CALLS_PER_SECOND` | `1` (1–100) | New calls a second per Twilio account, the service's and each tenant's; a subaccount counts with its parent and the parent's other subaccounts (TW12) (Twilio's account default; Twilio queues dials past its rate rather than refusing them, so our gate keeps under it, TW12). Counted across every process in Redis, as Plivo's. One value for every Twilio account: raise it only when every account in use allows more. A blank value, here and in the other `TWILIO_*` number settings below, counts as unset and takes the default |
 | `TWILIO_DIAL_RATE_MAX_WAIT_MS` | `5000` (0–60000) | As `PLIVO_DIAL_RATE_MAX_WAIT_MS`, for Twilio's gate (`carrier_rate_limited`, retryable) |
 | `TWILIO_REQUEST_TIMEOUT_MS` | `15000` (1000–120000) | Each Twilio REST request (create-call, hangup, call status, recording, number sync, the inbound TwiML App and number updates). A timed-out create-call may have placed the call: never retried, as Plivo's. With `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` on, an inbound Re-point holds a transaction across these requests as Plivo's does |
 | `TWILIO_RING_TIMEOUT_SECONDS` | `45` (5–120) | How long Twilio lets a dial ring (`Timeout`); the bridge's ring deadline is 30 s past it, as Plivo's |
@@ -753,8 +753,9 @@ Once per deployment:
    redacted in our own log lines and request logs; a proxy or load balancer in front that logs
    request paths logs it too, so turn path logging off there for `/api/v1/webrtc-call/`.
 2. **The service's own account (optional, TW3).** `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`
-   (Twilio console → Account info; a subaccount works as an account of its own and is the better
-   choice, TW4). Both or neither. Set, the service's Twilio account appears in the campaign's
+   (Twilio console → Account info; a subaccount works too and is the better choice, TW4, but its
+   calls a second are counted with its main account's and every other subaccount of it registered
+   here, TW12). Both or neither. Set, the service's Twilio account appears in the campaign's
    "Carrier" choice; numbers on it are added by hand in super-admin (Phone Numbers → Add number →
    Twilio, no credential, TW16). Its recordings are fetched with the same pair.
 3. For tenants' accounts, the keyring, as for Plivo ("Optional blocks").
@@ -865,6 +866,13 @@ only.
     seen, then put it back on US1. Nothing in the code handles this (TW5).
 16. **One full outbound call on the service's account** (the second pass): steps 1, 2, 3 and 12
     (the outbound callbacks).
+17. **Subaccounts and the calls a second** (TW12). Two subaccounts of one parent, each at Twilio's
+    default of 1 a second: with `curl` and each one's own pair, send one create-call on each in the
+    same second (outside our gate, to phones you hold), then two more on the parent. Read
+    `queue_time` on each answer and the `ringing` times in Twilio's call log. If the second of a
+    pair is held about a second, the parent's rate is shared and the gate's owner key stays (it
+    counts a subaccount in its parent's window); if no call is held, each subaccount has its own
+    rate and the owner key can go. Write down which, and the account's rate as Twilio shows it.
 
 Then Disable inbound and revoke the test credential (or keep it for the next check), and record the
 result in [`status.md`](status.md), "Twilio, on the service's account and tenants' own". Only then

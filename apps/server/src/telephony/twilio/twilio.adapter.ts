@@ -14,7 +14,9 @@
 //    only when it cannot connect, never on an HTTP answer. The status and recording callbacks we
 //    hand it carry overrides that retry a 5xx too (`withTwilioCallbackRetries`).
 //  - Twilio QUEUES dials past an account's calls a second rather than refusing them, so the
-//    calls-per-second gate in front of the create-call keeps us under it (TW12).
+//    calls-per-second gate in front of the create-call keeps us under it (TW12). The gate counts
+//    a subaccount's dials in its owner's window (`twilio-account-owner.ts`), read from the
+//    account's `owner_account_sid` (`GET /2010-04-01/Accounts/{sid}.json`).
 //
 // Every request goes to the fixed host `TWILIO_API_BASE` (TW5), never one from tenant data or
 // env, with redirects refused (so the Authorization header cannot be forwarded) and a timeout.
@@ -72,6 +74,7 @@ import {
   type NormalizedTwilioCallback,
 } from './twilio.webhook.js';
 import { TWILIO_STREAM_SAMPLE_RATE } from './twilio.media.js';
+import { twilioDialRateAccount } from './twilio-account-owner.js';
 
 const log = createChildLogger({ component: 'twilio-adapter' });
 
@@ -196,6 +199,9 @@ export function withTwilioCallbackRetries(url: string): string {
   const hash = url.indexOf('#');
   return `${hash >= 0 ? url.slice(0, hash) : url}#${TWILIO_CALLBACK_RETRY_OVERRIDES}`;
 }
+
+/** The longest a dial waits for its account's owner (`lookupOwner`) before counting in the account's own window. */
+export const OWNER_LOOKUP_TIMEOUT_MS = 3_000;
 
 /** The longest `TimeLimit` Twilio takes, in seconds (24 hours). */
 export const TWILIO_MAX_TIME_LIMIT_SECONDS = 86_400;
@@ -399,7 +405,8 @@ export class TwilioAdapter implements TelephonyProvider {
    *
    * Before anything is sent: the account is configured, the numbers are E.164 phone numbers,
    * both callback URLs are under our webhook base, the call has a max duration (`TimeLimit`), and
-   * the account's calls-per-second gate admits the dial within `dialRateMaxWaitMs`. The body is
+   * the calls-per-second gate admits the dial within `dialRateMaxWaitMs` (keyed by the account's
+   * owner once known, so a subaccount counts in its parent's window, TW12). The body is
    * `To`, `From`, `Url` + `Method=POST`, `StatusCallback` (retried on a 5xx:
    * {@link withTwilioCallbackRetries}) + `StatusCallbackMethod=POST` for `ringing` and `completed`,
    * `Timeout` and `TimeLimit` (TW7). No `Twiml`, no AMD (TW11).
@@ -436,7 +443,9 @@ export class TwilioAdapter implements TelephonyProvider {
     }
     if (req.signal?.aborted) throw new CarrierDialAbortedError(PROVIDER);
 
-    const gate = await acquireDialSlot(this.rateLimiter ?? getDialRateLimiter(), dialRateKey(PROVIDER, this.accountSid), {
+    // A subaccount counts in its owner's window (TW12): learnt at this account's first dial here.
+    const rateAccount = await twilioDialRateAccount(this.accountSid, () => this.lookupOwner());
+    const gate = await acquireDialSlot(this.rateLimiter ?? getDialRateLimiter(), dialRateKey(PROVIDER, rateAccount), {
       perSecond: this.settings.callsPerSecond,
       maxWaitMs: this.settings.dialRateMaxWaitMs,
       ...(this.sleep ? { sleep: this.sleep } : {}),
@@ -512,6 +521,46 @@ export class TwilioAdapter implements TelephonyProvider {
     }
     log.info({ callId: req.callId, callSid: sid }, 'Twilio call dispatched');
     return { providerCallId: sid };
+  }
+
+  /**
+   * The account's owner (`GET /2010-04-01/Accounts/{sid}.json`, `owner_account_sid`): its parent's
+   * SID for a subaccount, its own for a main account. Null on anything else (a non-2xx, no
+   * answer within {@link OWNER_LOOKUP_TIMEOUT_MS}, an unreadable body), which leaves the account
+   * in its own window for now. The body carries the account's Auth Token: only the owner is read,
+   * and the body is never logged. Never throws.
+   */
+  private async lookupOwner(): Promise<string | null> {
+    try {
+      const res = await this.fetchImpl(`${TWILIO_API_BASE}${twilioAccountPath(this.accountSid)}.json`, {
+        method: 'GET',
+        headers: { Authorization: this.basicAuth(), Accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(Math.min(this.settings.requestTimeoutMs, OWNER_LOOKUP_TIMEOUT_MS)),
+      });
+      if (res.status < 200 || res.status >= 300) {
+        log.warn({ accountSid: this.accountSid, status: res.status, accountMode: this.accountMode },
+          'Could not read the Twilio account`s owner; its dials count in its own calls-per-second window for now');
+        return null;
+      }
+      const body: unknown = JSON.parse(await res.text());
+      const owner = body && typeof body === 'object' ? (body as { owner_account_sid?: unknown }).owner_account_sid : undefined;
+      if (typeof owner !== 'string' || !TWILIO_ACCOUNT_SID.test(owner)) {
+        log.warn({ accountSid: this.accountSid, accountMode: this.accountMode },
+          'Twilio sent the account with no readable owner; its dials count in its own calls-per-second window for now');
+        return null;
+      }
+      if (owner !== this.accountSid) {
+        log.info({ accountSid: this.accountSid, ownerAccountSid: owner, accountMode: this.accountMode },
+          'The Twilio account is a subaccount: its dials count in its owner`s calls-per-second window');
+      }
+      return owner;
+    } catch (err) {
+      // The error's name only: never the body, which carries the Auth Token.
+      log.warn({ accountSid: this.accountSid, error: err instanceof Error ? err.name : 'Error', accountMode: this.accountMode },
+        'Could not read the Twilio account`s owner; its dials count in its own calls-per-second window for now');
+      return null;
+    }
   }
 
   /** The id checked before any URL is built: a Call SID, never empty, never anything else. */

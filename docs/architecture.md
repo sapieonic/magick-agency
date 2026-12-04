@@ -779,7 +779,8 @@ every account the caller belongs to (CH2) where every internal handler is single
     unset (`carrierDialReady`); the service's account also needs its pair (`serviceAccountDialReady`).
     `0095` activates the provider row; the base is what switches Twilio on (TW30).
   - *Dial.* `TwilioAdapter.initiateCall` takes a slot at the neutral calls-per-second gate
-    (`telephony/dial-rate.ts`, `twilio:<account sid>`), then POSTs create-call to the fixed
+    (`telephony/dial-rate.ts`, `twilio:<owner sid>`: a subaccount counts in its parent's window,
+    `twilio-account-owner.ts`, TW12), then POSTs create-call to the fixed
     `https://api.twilio.com` (TW5) with the answer `Url`, the status callback for `ringing` and
     `completed`, `Timeout` and `TimeLimit`. The answer's Call SID is the provider call id at once,
     so a ringing leg is hung up by id like a live one (`Status=completed`; 404 and 21220 are

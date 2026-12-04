@@ -38,6 +38,11 @@ import { normalizeTwilioCallback } from '../../../../src/telephony/twilio/twilio
 import { Secret } from '../../../../src/telephony/credentials/secret.js';
 import { InMemoryDialRateLimiter, type DialRateLimiter } from '../../../../src/telephony/dial-rate.js';
 import {
+  clearTwilioAccountOwnersForTests,
+  knownTwilioAccountOwner,
+  rememberTwilioAccountOwner,
+} from '../../../../src/telephony/twilio/twilio-account-owner.js';
+import {
   CarrierAuthRejectedError,
   CarrierDialAbortedError,
   CarrierDialNotSentError,
@@ -111,7 +116,15 @@ const formOf = (s: Sent) => new URLSearchParams(String(s.init.body));
 const authOf = (s: Sent) => (s.init.headers as Record<string, string>)['Authorization'];
 const basic = (sid: string, token: string) => `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`;
 
-beforeEach(() => { logs.lines.length = 0; refusals.track.mockReset(); });
+beforeEach(() => {
+  logs.lines.length = 0;
+  refusals.track.mockReset();
+  // Both test accounts are main accounts, known: a dial asks Twilio nothing but the create-call.
+  // The gate's tests below forget them to drive the owner lookup.
+  clearTwilioAccountOwnersForTests();
+  rememberTwilioAccountOwner(ACCOUNT_SID, ACCOUNT_SID);
+  rememberTwilioAccountOwner(OTHER_SID, OTHER_SID);
+});
 
 describe('twilioNumber', () => {
   it.each([
@@ -254,6 +267,106 @@ describe('TwilioAdapter.initiateCall', () => {
       const limiter: DialRateLimiter = { tryAcquire: vi.fn(async () => ({ admitted: true as const })) };
       await adapter(fakeFetch([created]).impl, { rateLimiter: limiter, callsPerSecond: 3 }).initiateCall(dial());
       expect(limiter.tryAcquire).toHaveBeenCalledWith(`twilio:${ACCOUNT_SID}`, 3);
+    });
+
+    describe('a subaccount counts in its owner`s window', () => {
+      const PARENT_SID = `AC${'7b'.repeat(16)}`;
+      const account = (sid: string, owner: unknown) => ({
+        status: 200,
+        // As Twilio answers it, the Auth Token included.
+        body: JSON.stringify({ sid, owner_account_sid: owner, status: 'active', auth_token: TOKEN }),
+      });
+      const gateKeys = (limiter: DialRateLimiter) =>
+        (limiter.tryAcquire as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[0]);
+      const admitAll = (): DialRateLimiter => ({ tryAcquire: vi.fn(async () => ({ admitted: true as const })) });
+
+      beforeEach(() => { clearTwilioAccountOwnersForTests(); });
+
+      it('the first dial reads the account`s owner (fixed host, Basic auth, no redirects, a timeout), then keys the gate on it; later dials ask nothing', async () => {
+        const f = fakeFetch([account(ACCOUNT_SID, PARENT_SID), created, created]);
+        const limiter = admitAll();
+        const a = adapter(f.impl, { rateLimiter: limiter });
+        await a.initiateCall(dial());
+        await a.initiateCall(dial());
+        expect(f.sent.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+          `GET ${ROOT}.json`, `POST ${ROOT}/Calls.json`, `POST ${ROOT}/Calls.json`,
+        ]);
+        expect(authOf(f.sent[0]!)).toBe(basic(ACCOUNT_SID, TOKEN));
+        expect(f.sent[0]!.init.redirect).toBe('error');
+        expect(f.sent[0]!.init.signal).toBeInstanceOf(AbortSignal);
+        expect(gateKeys(limiter)).toEqual([`twilio:${PARENT_SID}`, `twilio:${PARENT_SID}`]);
+        expect(knownTwilioAccountOwner(ACCOUNT_SID)).toBe(PARENT_SID);
+        // The account's body (its Auth Token) is never logged.
+        expect(JSON.stringify(logs.lines)).not.toContain(TOKEN);
+      });
+
+      it('two accounts under one parent (two tenants, or the service`s account and its subaccount) share one window', async () => {
+        const limiter = new InMemoryDialRateLimiter();
+        const one = adapter(fakeFetch([account(ACCOUNT_SID, PARENT_SID), created]).impl, { rateLimiter: limiter, dialRateMaxWaitMs: 0 });
+        const f = fakeFetch([account(OTHER_SID, PARENT_SID), created]);
+        const two = adapter(f.impl, {
+          accountMode: 'service', accountSid: OTHER_SID, authToken: new Secret('e5'.repeat(16)), rateLimiter: limiter, dialRateMaxWaitMs: 0,
+        });
+        await one.initiateCall(dial());
+        const err = await two.initiateCall(dial()).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(CarrierRateLimitedError);
+        expect((err as CarrierRateLimitedError).source).toBe('local_gate');
+        // Only the owner lookup reached Twilio for the second.
+        expect(f.sent.map((s) => s.init.method)).toEqual(['GET']);
+      });
+
+      it('a main account (its own owner) keeps its own window, and so does a sibling under another parent', async () => {
+        const limiter = new InMemoryDialRateLimiter();
+        await adapter(fakeFetch([account(ACCOUNT_SID, ACCOUNT_SID), created]).impl, { rateLimiter: limiter, dialRateMaxWaitMs: 0 }).initiateCall(dial());
+        const other = adapter(fakeFetch([account(OTHER_SID, PARENT_SID), created]).impl, {
+          accountSid: OTHER_SID, rateLimiter: limiter, dialRateMaxWaitMs: 0,
+        });
+        expect((await other.initiateCall(dial())).providerCallId).toBe(CALL_SID);
+      });
+
+      it.each([
+        ['a 401', { status: 401, body: JSON.stringify({ code: 20003, message: 'Authenticate' }) }],
+        ['a 500', { status: 500, body: '' }],
+        ['no owner in the body', { status: 200, body: JSON.stringify({ sid: ACCOUNT_SID, status: 'active' }) }],
+        ['an owner that is not an Account SID', { status: 200, body: JSON.stringify({ sid: ACCOUNT_SID, owner_account_sid: 'nope' }) }],
+        ['an unreadable body', { status: 200, body: '<html>' }],
+        ['no answer', timeout()],
+      ] as const)('owner unknown after %s: the account keeps its own window and the dial goes ahead', async (_what, answer) => {
+        const f = fakeFetch([answer, created]);
+        const limiter = admitAll();
+        expect((await adapter(f.impl, { rateLimiter: limiter }).initiateCall(dial())).providerCallId).toBe(CALL_SID);
+        expect(gateKeys(limiter)).toEqual([`twilio:${ACCOUNT_SID}`]);
+        expect(knownTwilioAccountOwner(ACCOUNT_SID)).toBeUndefined();
+        expect(JSON.stringify(logs.lines)).not.toContain(TOKEN);
+      });
+
+      it('after a failed lookup, Twilio is not asked again for a minute; then it is', async () => {
+        let t = 1_000_000;
+        const now = vi.spyOn(Date, 'now').mockImplementation(() => t);
+        try {
+          const f = fakeFetch([{ status: 500, body: '' }, created, created, account(ACCOUNT_SID, PARENT_SID), created]);
+          const limiter = admitAll();
+          const a = adapter(f.impl, { rateLimiter: limiter });
+          await a.initiateCall(dial());
+          t += 59_000;
+          await a.initiateCall(dial());
+          t += 2_000;
+          await a.initiateCall(dial());
+          expect(f.sent.map((s) => s.init.method)).toEqual(['GET', 'POST', 'POST', 'GET', 'POST']);
+          expect(gateKeys(limiter)).toEqual([`twilio:${ACCOUNT_SID}`, `twilio:${ACCOUNT_SID}`, `twilio:${PARENT_SID}`]);
+        } finally {
+          now.mockRestore();
+        }
+      });
+
+      it('dials that start together share one lookup', async () => {
+        const f = fakeFetch([account(ACCOUNT_SID, PARENT_SID), created, created]);
+        const limiter = admitAll();
+        const a = adapter(f.impl, { rateLimiter: limiter });
+        await Promise.all([a.initiateCall(dial()), a.initiateCall(dial())]);
+        expect(f.sent.filter((s) => s.init.method === 'GET')).toHaveLength(1);
+        expect(gateKeys(limiter)).toEqual([`twilio:${PARENT_SID}`, `twilio:${PARENT_SID}`]);
+      });
     });
 
     it('no slot in time: refused at our gate, nothing sent', async () => {

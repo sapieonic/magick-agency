@@ -7,13 +7,14 @@
  *
  * ── Accounts ─────────────────────────────────────────────────────────────────
  * Any number of accounts at once (the service's and each tenant's), each with its own Account SID
- * (`AC` + 32 hex), Auth Token (32 hex), status, numbers, Applications and calls-per-second. Every
+ * (`AC` + 32 hex), Auth Token (32 hex), status, numbers, Applications, calls-per-second and owner
+ * (a subaccount's parent, `ownerSid`; the calls-per-second queue stays the account's own). Every
  * request is HTTP Basic `AccountSid:AuthToken`; a request authenticated as one account for a path
  * under another is 404 (20404), as Twilio does not tell a caller what another account holds.
  *
  * ── What it serves (under `/2010-04-01/Accounts/{AccountSid}`) ──────────────────
- *  - `GET  .json`                                 the account: `sid`, `status` (`active`,
- *    `suspended`, `closed`), `type`, and `auth_token`, which Twilio really returns (so a client
+ *  - `GET  .json`                                 the account: `sid`, `owner_account_sid`, `status`
+ *    (`active`, `suspended`, `closed`), `type`, and `auth_token`, which Twilio really returns (so a client
  *    must never log this body)
  *  - `POST /Calls.json`                           form-encoded; checks `To`, `From` (E.164),
  *    `Url`, `Method`, `StatusCallback`, `StatusCallbackMethod`, `StatusCallbackEvent` (repeated or
@@ -164,6 +165,8 @@ export interface MockTwilioAccountOptions {
   numbers?: TwilioNumberEntry[];
   /** New calls a second before Twilio queues them (Twilio's default is 1); unset: no queue. */
   callsPerSecond?: number;
+  /** The parent account's SID, for a subaccount (`owner_account_sid`); unset: a main account, its own owner. */
+  ownerSid?: string;
 }
 
 export interface MockTwilioAccount {
@@ -176,6 +179,8 @@ export interface MockTwilioAccount {
   numbers: MockTwilioNumber[];
   readonly applications: Map<string, MockTwilioApplication>;
   callsPerSecond: number | null;
+  /** `owner_account_sid`: the parent's SID for a subaccount, the account's own for a main account. */
+  readonly ownerSid: string;
   /** When the queue next lets a call out (`Date.now()` time). */
   nextSlotAt: number;
 }
@@ -337,6 +342,7 @@ export class MockTwilioCarrier {
       numbers: [],
       applications: new Map(),
       callsPerSecond: o.callsPerSecond ?? null,
+      ownerSid: o.ownerSid ?? sid,
       nextSlotAt: 0,
     };
     this.accounts.set(sid, acct);
@@ -763,7 +769,7 @@ export class MockTwilioCarrier {
     const uri = `/${TWILIO_API_VERSION}/Accounts/${a.sid}.json`;
     return {
       sid: a.sid,
-      owner_account_sid: a.sid,
+      owner_account_sid: a.ownerSid,
       friendly_name: a.friendlyName,
       status: a.status,
       type: a.type,

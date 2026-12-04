@@ -65,7 +65,7 @@ export const twilioSpec: CredentialSpec = {
   provider: 'twilio',
   displayName: 'Twilio',
   fields: [
-    { key: 'account_sid', label: 'Account SID', secret: false, help: 'Twilio console → Account info. Starts with AC. A subaccount’s SID works as an account of its own.' },
+    { key: 'account_sid', label: 'Account SID', secret: false, help: 'Twilio console → Account info. Starts with AC. A subaccount’s SID works too; its calls a second are counted with its main account’s.' },
     { key: 'auth_token', label: 'Auth Token', secret: true, help: 'Twilio console → Account info. Write-only: it is never shown again.' },
   ],
   publicSchema: z.object({
