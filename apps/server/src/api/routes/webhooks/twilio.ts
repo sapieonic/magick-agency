@@ -15,6 +15,17 @@
 // query. Never from a Host header, and never from the path the request arrived on. A refused
 // answer callback is answered with `<Hangup/>`, so a call we will not bridge is put down.
 //
+// A refusal and a fault are told apart. Refused (403, never retried; `<Hangup/>` for the answer):
+// a bad token or signature, a replay, a call that is unknown or of another carrier, a credential
+// that cannot serve (revoked, shredded, another tenant's). A fault (503, the replay key given
+// back, so Twilio's retry is processed): the call row or its credential could not be READ (the
+// database, the credential store or the keyring: `carrierCallbackAdapter` throws), or the
+// bridge failed.
+// The ANSWER callback's fault is a `<Hangup/>` too: Twilio never retries an answer `Url` (it
+// carries no overrides) and holds it to a deadline of its own, and a non-2xx there has Twilio
+// speak its own error message to the customer before ending the call, so a clean hangup is the
+// better end; the call's status callback then settles it.
+//
 // Twilio's signature has no nonce. A status or recording callback is accepted once: the SHA-256
 // of its signature is its replay key for the call (`claimCallbackNonce`, wherever the callback
 // is handled), and a callback that fails to process is answered 503 and gives the key back.
@@ -117,9 +128,10 @@ export function twilioReplayKey(signature: string): string {
 
 /**
  * Handle one Twilio callback: verify the webhook token and the signature, claim the replay key
- * (status and recording only), then hand it to the bridge. Never throws for a bad request (each
- * is refused); a fault reading the call answers the answer callback with a hangup and the others
- * with 503, giving the replay key back.
+ * (status and recording only), then hand it to the bridge. Never throws: a bad request is refused
+ * (403, a hangup for the answer); a fault (the call or its account could not be read, the bridge
+ * failed) answers the answer callback with a hangup and the others
+ * with 503, giving the replay key back so Twilio's retry is processed.
  */
 export async function handleTwilioCallback(
   bridge: WebRtcBridgeManager,

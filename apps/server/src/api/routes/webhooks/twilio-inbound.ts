@@ -34,7 +34,13 @@
 //     (`plivo-inbound.ts`: Plivo retries, and its fallback answers the caller). The ANSWER callback is not
 //     replay-keyed: a repeat carries the same signature, refusing it would hang up a live caller,
 //     and the router's answer is idempotent per call (the bridge returns the live session's stream).
-// A refusal on the answer URL is a hangup (`<Hangup/>`); on the status URL a 403.
+// A refusal on the answer URL is a hangup (`<Hangup/>`); on the status URL a 403. A fault is not a
+// refusal: when the credential could not be READ (its row, the credential store or the keyring:
+// `findInboundForCallback` or `inboundCallbackAdapter` throws), or the router or the bridge fails,
+// the status URL answers 503 with its replay key given back, so Twilio's retry is processed, and
+// the answer URL answers the fallback message (`TWILIO_INBOUND_FALLBACK_TWIML`, 200): Twilio never
+// retries an answer, and a 503 there would only send the caller to the App's VoiceFallbackUrl,
+// which by default is that same message (TW22).
 //
 // "The number rung is synced from this credential, linked and assigned" is the router's check on
 // every arrival (`agency/inbound/inbound-call-router.ts`, by credential and To): a number that is
@@ -125,7 +131,10 @@ export function twilioInboundReplayKey(signature: string): string {
   return createHash('sha256').update(`twilio-inbound:${signature}`, 'utf8').digest('hex');
 }
 
-/** Checks 1–3 of the header. Null: refused (logged, with ids only). */
+/**
+ * Checks 1–3 of the header. Null: refused (logged, with ids only). Throws when the credential
+ * could not be read: a fault, which the caller answers as one.
+ */
 async function verify(bridge: WebRtcBridgeManager, input: TwilioInboundCallbackInput): Promise<Verified | null> {
   const { kind, credentialId } = input;
   if (!UUID_RE.test(credentialId)) {

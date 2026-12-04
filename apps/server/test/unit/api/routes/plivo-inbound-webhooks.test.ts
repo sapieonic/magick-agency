@@ -317,6 +317,28 @@ describe('Plivo inbound webhooks', () => {
       expect(bridge.releaseInboundCallbackNonce).toHaveBeenCalledWith(CRED, 'h-2');
     });
 
+    it('a credential that could not be READ (the lookup throws) is a 503, no nonce claimed; one that cannot serve (null) a 403', async () => {
+      bridge.inboundCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+      expect((await post(app, 'status', HANGUP, { nonce: 'h-4' })).statusCode).toBe(503);
+      expect(bridge.claimInboundCallbackNonce).not.toHaveBeenCalled();
+      expect(router.ended).not.toHaveBeenCalled();
+      // The carrier's retry, once the read works again.
+      expect((await post(app, 'status', HANGUP, { nonce: 'h-4' })).statusCode).toBe(200);
+      expect(router.ended).toHaveBeenCalledTimes(1);
+      bridge.inboundCallbackAdapter.mockResolvedValueOnce(null);
+      expect((await post(app, 'status', HANGUP, { nonce: 'h-5' })).statusCode).toBe(403);
+      expect(router.ended).toHaveBeenCalledTimes(1);
+    });
+
+    it('the answer: a credential that could not be READ is the fallback message, not a refusal`s hangup', async () => {
+      bridge.inboundCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+      const res = await post(app, 'answer', ARRIVAL);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toBe(PLIVO_INBOUND_FALLBACK_XML);
+      expect(router.answer).not.toHaveBeenCalled();
+      expect(vi.mocked(trackInboundAnswer).mock.calls.map((c) => c[0])).toEqual(['fallback']);
+    });
+
     it('the replay guard cannot be asked (Redis down): 503 (the carrier retries), the router never told (QA-F11)', async () => {
       bridge.claimInboundCallbackNonce.mockResolvedValueOnce('unavailable');
       expect((await post(app, 'status', HANGUP, { nonce: 'h-3' })).statusCode).toBe(503);

@@ -233,6 +233,15 @@ describe('Twilio inbound webhooks', () => {
       expect(router.answer).toHaveBeenCalledWith(expect.objectContaining({ credentialStatus: 'disabled' }), expect.anything());
     });
 
+    it('a credential that could not be READ (the lookup throws) is a fault: the fallback message, not a refusal`s hangup', async () => {
+      bridge.inboundCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+      const res = await post(app, 'answer', ARRIVAL);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toBe(TWILIO_INBOUND_FALLBACK_TWIML);
+      expect(router.answer).not.toHaveBeenCalled();
+      expect(vi.mocked(trackInboundAnswer).mock.calls.map((c) => c[0])).toEqual(['fallback']);
+    });
+
     it('a router fault is the fallback message', async () => {
       router.answer.mockRejectedValueOnce(new Error('pool gone'));
       expect((await post(app, 'answer', ARRIVAL)).body).toBe(TWILIO_INBOUND_FALLBACK_TWIML);
@@ -335,6 +344,22 @@ describe('Twilio inbound webhooks', () => {
       expect((await post(app, 'status', HANGUP)).statusCode).toBe(503);
       expect(bridge.releaseInboundCallbackNonce).toHaveBeenCalledTimes(1);
       expect((await post(app, 'status', HANGUP)).statusCode).toBe(200);
+    });
+
+    it('a credential that could not be READ (the lookup throws) is a 503, nothing claimed: Twilio`s retry is processed', async () => {
+      bridge.inboundCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+      expect((await post(app, 'status', HANGUP)).statusCode).toBe(503);
+      expect(bridge.claimInboundCallbackNonce).not.toHaveBeenCalled();
+      expect(router.ended).not.toHaveBeenCalled();
+      expect((await post(app, 'status', HANGUP)).statusCode).toBe(200);
+      expect(router.ended).toHaveBeenCalledTimes(1);
+    });
+
+    it('a credential that cannot serve (the lookup answers null) is a 403, never retried', async () => {
+      bridge.inboundCallbackAdapter.mockResolvedValueOnce(null);
+      expect((await post(app, 'status', HANGUP)).statusCode).toBe(403);
+      expect(bridge.claimInboundCallbackNonce).not.toHaveBeenCalled();
+      expect(router.ended).not.toHaveBeenCalled();
     });
 
     it('the replay guard cannot be asked (Redis down): fails OPEN, the hangup and its duration processed once (TW32)', async () => {

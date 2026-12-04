@@ -2028,12 +2028,20 @@ export class WebRtcBridgeManager {
    * The adapter an inbound callback is checked against: the tenant credential in its URL, resolved
    * for `call_control` (anything not shredded still serves: a disabled or invalid credential's
    * calls are still verified, docs/inbound.md §10) and checked to be of `tenantId` and `provider`.
-   * Null when it cannot be resolved: the callback is refused. Not part of the dialer seam.
+   * Null when the credential cannot serve (`isCredentialUnavailable`: not found, revoked, shredded,
+   * of another tenant or carrier): the callback is refused. Throws when it could not be read (the
+   * database, the credential store, or this server's keyring): a fault of ours, which the route
+   * answers as one (a status callback 503, which the carrier retries), never as a refusal. Not
+   * part of the dialer seam.
    */
   async inboundCallbackAdapter(credentialId: string, tenantId: string, provider: string): Promise<TelephonyProvider | null> {
     try {
       return await this.telephonyRegistry.getForCredentialId(provider, credentialId, 'call_control', tenantId);
     } catch (err) {
+      if (!isCredentialUnavailable(err)) {
+        log.error({ err, credentialId, provider }, 'Could not read the carrier account an inbound callback must be checked against — answering it as a fault');
+        throw err;
+      }
       log.warn({ err, credentialId, provider }, 'Cannot resolve the carrier account an inbound callback must be checked against — refusing it');
       return null;
     }
@@ -2903,7 +2911,8 @@ export class WebRtcBridgeManager {
       );
       return;
     }
-    const adapter = await this.carrierCallbackAdapter(callId, provider);
+    // An account that could not be read (the lookup throws) is as one that cannot be resolved.
+    const adapter = await this.carrierCallbackAdapter(callId, provider).catch(() => null);
     if (!adapter) {
       log.error(
         { callId, provider, carrierCallId, eventType, why },
@@ -3129,8 +3138,15 @@ export class WebRtcBridgeManager {
    * The adapter that checks a carrier callback for `callId`: the account the call was
    * placed on (the tenant credential pinned on it, resolved for `call_control`, or the
    * service's own account). Read off the live session, else off the call row (a callback
-   * after teardown). Null when the call is unknown, was placed on another carrier, or
-   * its credential cannot be resolved: the callback is then refused.
+   * after teardown). Null when the call is unknown, was placed on another carrier, its
+   * credential cannot serve (`isCredentialUnavailable`: revoked, shredded, of another
+   * tenant), or it is pinned to no credential on a carrier with no service account: the
+   * callback is then refused.
+   *
+   * Throws when the call row or its credential could not be READ (the database, the
+   * credential store, or this server's keyring): that says nothing about the callback, so
+   * the routes answer it as a fault (a status or recording callback 503, its replay key
+   * given back, which the carrier retries), never as a refusal (a 403, never retried).
    */
   async carrierCallbackAdapter(callId: string, provider: string): Promise<TelephonyProvider | null> {
     const session = this.sessions.get(callId);
@@ -3142,8 +3158,8 @@ export class WebRtcBridgeManager {
       try {
         row = await webrtcCallRepository.findById(callId);
       } catch (err) {
-        log.error({ err, callId, provider }, 'Could not read the call a carrier callback names');
-        return null;
+        log.error({ err, callId, provider }, 'Could not read the call a carrier callback names — answering it as a fault');
+        throw err;
       }
       if (!row) return null;
       pin = { provider: row.provider, credentialId: row.telephony_credential_id ?? null, tenantId: row.tenant_id };
@@ -3155,6 +3171,15 @@ export class WebRtcBridgeManager {
     try {
       return await this.telephonyRegistry.getForCredentialId(provider, pin.credentialId, 'call_control', pin.tenantId);
     } catch (err) {
+      // With no credential pinned nothing is read: the service's own adapter is built from env,
+      // and a carrier with no service account (Plivo) throws for good.
+      if (pin.credentialId && !isCredentialUnavailable(err)) {
+        log.error(
+          { err, callId, provider, telephonyCredentialId: pin.credentialId },
+          'Could not read the carrier account a callback must be checked against — answering it as a fault',
+        );
+        throw err;
+      }
       log.error(
         { err, callId, provider, telephonyCredentialId: pin.credentialId },
         'Cannot resolve the carrier account a callback must be checked against — refusing it',

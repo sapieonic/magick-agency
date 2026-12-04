@@ -623,8 +623,30 @@ describe('carrierCallbackAdapter — what a Twilio callback is checked against',
     expect(await mgr.carrierCallbackAdapter(CALL_ID, 'twilio')).toBe(twilioAdapter);
     expect(registry.getForCredentialId).toHaveBeenCalledWith('twilio', 'cred-9', 'call_control', 'tenant-b');
     mockRepo.findById.mockResolvedValueOnce({ id: CALL_ID, provider: 'twilio', tenant_id: 't', telephony_credential_id: 'cred-1' });
-    registry.getForCredentialId.mockRejectedValueOnce(new Error('revoked'));
+    registry.getForCredentialId.mockRejectedValueOnce(Object.assign(new Error('Telephony credential cred-1 could not be resolved: revoked'), {
+      name: 'ByocCredentialUnavailableError', credentialUnavailable: true,
+    }));
     expect(await mgr.carrierCallbackAdapter(CALL_ID, 'twilio')).toBeNull();
+  });
+
+  // A read that failed says nothing about the callback: it throws, and the route answers 503 (retried), not 403.
+  it('the call row could not be read: throws', async () => {
+    const down = new Error('connection terminated');
+    mockRepo.findById.mockRejectedValueOnce(down);
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await expect(mgr.carrierCallbackAdapter(CALL_ID, 'twilio')).rejects.toBe(down);
+  });
+
+  it.each([
+    ['the credential store`s database', new Error('connection terminated')],
+    ['this server`s keyring (the credential is fine)', Object.assign(new Error('Telephony credential cred-1 could not be resolved: secret could not be opened'), {
+      name: 'ByocCredentialUnavailableError', credentialUnavailable: true, keyringFault: true, credentialKind: 'unopenable',
+    })],
+  ])('the credential could not be read (%s): throws', async (_n, err) => {
+    mockRepo.findById.mockResolvedValueOnce({ id: CALL_ID, provider: 'twilio', tenant_id: 't', telephony_credential_id: 'cred-1' });
+    registry.getForCredentialId.mockRejectedValueOnce(err);
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    await expect(mgr.carrierCallbackAdapter(CALL_ID, 'twilio')).rejects.toBe(err);
   });
 });
 

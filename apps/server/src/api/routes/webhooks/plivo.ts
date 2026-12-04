@@ -15,6 +15,10 @@
 // request's query. Never from a Host header, and never from the path the request arrived
 // on (a reverse proxy may strip a prefix of it). A refused answer callback is answered
 // with a hangup, so a call we will not bridge is put down rather than left on the line.
+// A fault is not a refusal: a call row or credential that could not be READ (the database,
+// the credential store or the keyring: `carrierCallbackAdapter` throws) answers a status or
+// recording callback 503, which Plivo retries, and the answer callback with a hangup, as
+// every other fault does.
 //
 // A signed callback is accepted once: its nonce is recorded for the call in Redis
 // (`claimCallbackNonce`, wherever the callback is handled, so in the worker that holds the

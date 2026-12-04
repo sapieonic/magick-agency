@@ -775,8 +775,47 @@ describe('carrierCallbackAdapter — what a Plivo callback is checked against', 
     mockRepo.findById.mockResolvedValueOnce({ id: CALL_ID, provider: 'voicelink', tenant_id: 't', telephony_credential_id: null });
     expect(await mgr.carrierCallbackAdapter(CALL_ID, 'plivo')).toBeNull();
     mockRepo.findById.mockResolvedValueOnce({ id: CALL_ID, provider: 'plivo', tenant_id: 't', telephony_credential_id: 'cred-1' });
-    registry.getForCredentialId.mockRejectedValueOnce(new Error('revoked'));
+    registry.getForCredentialId.mockRejectedValueOnce(Object.assign(new Error('Telephony credential cred-1 could not be resolved: revoked'), {
+      name: 'ByocCredentialUnavailableError', credentialUnavailable: true,
+    }));
     expect(await mgr.carrierCallbackAdapter(CALL_ID, 'plivo')).toBeNull();
+  });
+
+  it('a call pinned to no credential on Plivo (no service account): null, whatever the registry throws', async () => {
+    mockRepo.findById.mockResolvedValueOnce({ id: CALL_ID, provider: 'plivo', tenant_id: 't', telephony_credential_id: null });
+    registry.getForCredentialId.mockRejectedValueOnce(new Error('Unknown telephony provider: plivo'));
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    expect(await mgr.carrierCallbackAdapter(CALL_ID, 'plivo')).toBeNull();
+  });
+
+  // A read that failed says nothing about the callback: it throws, and the route answers 503 (retried), not 403.
+  it('the call row, or its credential, could not be read: throws', async () => {
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    const down = new Error('connection terminated');
+    mockRepo.findById.mockRejectedValueOnce(down);
+    await expect(mgr.carrierCallbackAdapter(CALL_ID, 'plivo')).rejects.toBe(down);
+    mockRepo.findById.mockResolvedValueOnce({ id: CALL_ID, provider: 'plivo', tenant_id: 't', telephony_credential_id: 'cred-1' });
+    registry.getForCredentialId.mockRejectedValueOnce(down);
+    await expect(mgr.carrierCallbackAdapter(CALL_ID, 'plivo')).rejects.toBe(down);
+  });
+});
+
+describe('inboundCallbackAdapter — what an inbound callback is checked against', () => {
+  it('a credential that cannot serve: null (refused); one that could not be read: throws (a fault)', async () => {
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    registry.getForCredentialId.mockClear();
+    expect(await mgr.inboundCallbackAdapter('cred-1', 'tenant-a', 'plivo')).toBe(plivoAdapter);
+    expect(registry.getForCredentialId).toHaveBeenCalledWith('plivo', 'cred-1', 'call_control', 'tenant-a');
+    registry.getForCredentialId.mockRejectedValueOnce(Object.assign(new Error('Telephony credential cred-1 could not be resolved: shredded'), {
+      name: 'ByocCredentialUnavailableError', credentialUnavailable: true,
+    }));
+    expect(await mgr.inboundCallbackAdapter('cred-1', 'tenant-a', 'plivo')).toBeNull();
+    const down = new Error('connection terminated');
+    registry.getForCredentialId.mockRejectedValueOnce(down);
+    await expect(mgr.inboundCallbackAdapter('cred-1', 'tenant-a', 'plivo')).rejects.toBe(down);
+    const keyring = Object.assign(new Error('secret could not be opened'), { credentialUnavailable: true, keyringFault: true });
+    registry.getForCredentialId.mockRejectedValueOnce(keyring);
+    await expect(mgr.inboundCallbackAdapter('cred-1', 'tenant-a', 'plivo')).rejects.toBe(keyring);
   });
 });
 

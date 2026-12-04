@@ -479,6 +479,47 @@ describe('POST /twilio/webrtc-recording/:callId', () => {
   });
 });
 
+// A refusal (403, never retried) is for a callback that is wrong; a fault (503, retried through
+// the URL's `rp=ct,5xx`) for one we could not check because a read failed (TW9).
+describe('the call or its account could not be READ: a fault, not a refusal', () => {
+  const REC = { AccountSid: ACCOUNT_SID, CallSid: CALL_SID, RecordingSid: RECORDING_SID, RecordingStatus: 'completed', RecordingDuration: '4' };
+
+  it.each([
+    ['status', statusPath, ringing()],
+    ['recording', recPath, REC],
+  ] as const)('%s: a lookup that throws (database or credential store) is a 503, nothing claimed; Twilio`s retry is processed', async (_n, path, params) => {
+    bridge.carrierCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+    const app = await buildApp(bridge);
+    const res = await post(app, path, params);
+    expect(res.statusCode).toBe(503);
+    expect(bridge.claimCallbackNonce).not.toHaveBeenCalled();
+    expect(bridge.handleCarrierStatus).not.toHaveBeenCalled();
+    expect(bridge.handleCarrierRecording).not.toHaveBeenCalled();
+    // The retry, once the read works again.
+    expect((await post(app, path, params)).statusCode).toBe(200);
+    expect(bridge.handleCarrierStatus.mock.calls.length + bridge.handleCarrierRecording.mock.calls.length).toBe(1);
+  });
+
+  it.each([
+    ['status', statusPath, ringing()],
+    ['recording', recPath, REC],
+  ] as const)('%s: no such call, another carrier`s, a credential that cannot serve (the lookup answers null) is a 403', async (_n, path, params) => {
+    bridge.carrierCallbackAdapter.mockResolvedValueOnce(null);
+    const app = await buildApp(bridge);
+    expect((await post(app, path, params)).statusCode).toBe(403);
+    expect(bridge.claimCallbackNonce).not.toHaveBeenCalled();
+  });
+
+  it('the answer: a lookup that throws is still the hangup TwiML (Twilio never retries an answer; a non-2xx would play its error message)', async () => {
+    bridge.carrierCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+    const app = await buildApp(bridge);
+    const res = await post(app, answerPath, ANSWER);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe(TWILIO_HANGUP_TWIML);
+    expect(bridge.answerCarrierCall).not.toHaveBeenCalled();
+  });
+});
+
 // The signature covers the URL the dial handed Twilio, as Twilio signs it. Bases an operator may
 // write: capitals and an explicit :443 (Twilio drops the port before signing), a trailing slash,
 // and a path prefix a reverse proxy strips.
