@@ -36,6 +36,7 @@ const { env } = vi.hoisted(() => {
   return { env: e };
 });
 
+import { webrtcCallRepository } from '@magick-agency/db/repositories/agency-call.repository';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { ROTATION_GRACE_SECONDS } from '../../../src/telephony/credentials/credential-service.js';
 import type { CallEvent } from '../../../src/telephony/types.js';
@@ -153,6 +154,66 @@ describe('a Twilio callback answered 503 is retried by Twilio and processed once
     const row = await terminalRow(callId, (x) => x.recording_url !== null);
     expect(row.recording_url).toBe(builtRecordingUrl(r.tenant.sid, recording!.sid));
     expect(attempts(call, 'status')).toEqual([['ringing', 0, 200], ['completed', 0, 200]]);
+  }, 60_000);
+
+  it('the call`s credential could not be READ for the terminal (the credential store failing): 503, not a 403, and Twilio`s retry settles the row', async () => {
+    const r = rig!;
+    // The real credential service fails one `call_control` read, armed just before the terminal is
+    // sent: the registry rethrows it as it is (not a credential that cannot serve).
+    const realPeek = r.credentials.peek.bind(r.credentials);
+    let armed = false;
+    let failed = 0;
+    vi.spyOn(r.credentials, 'peek').mockImplementation(async (...args: Parameters<typeof realPeek>) => {
+      if (armed && args[1] === 'call_control' && failed === 0) {
+        failed += 1;
+        throw new Error('connection terminated unexpectedly');
+      }
+      return realPeek(...args);
+    });
+    r.carrier.setScript(() => ({
+      name: 'busy, the credential unreadable for its terminal once',
+      steps: [
+        { do: 'ring' },
+        { do: 'waitFor', until: () => { armed = true; return true; }, what: 'the credential store to fail' },
+        { do: 'hangup', status: 'busy' },
+      ],
+    }));
+    const { campaignId } = await twilioCampaign(r);
+    station = await joinAgent(r, campaignId);
+    const { call, callId } = await placed(r, campaignId);
+    await r.carrier.settled();
+
+    expect(call.errors).toEqual([]);
+    expect(failed).toBe(1);
+    expect(attempts(call, 'status')).toEqual([['ringing', 0, 200], ['busy', 0, 503], ['busy', 1, 200]]);
+    const row = await terminalRow(callId);
+    expect(row).toMatchObject({ status: 'busy', provider_call_id: call.sid, telephony_credential_id: r.credentialId });
+  }, 60_000);
+
+  it('a recording URL the bridge could not write (`failed`): 503 with the key given back, and Twilio`s retry stores it once', async () => {
+    const r = rig!;
+    // The row's late write of the recording URL fails once, as a database blip would.
+    const realUpdate = webrtcCallRepository.update.bind(webrtcCallRepository);
+    let failed = 0;
+    vi.spyOn(webrtcCallRepository, 'update').mockImplementation(async (...args: Parameters<typeof realUpdate>) => {
+      if ((args[1] as { recording_url?: unknown }).recording_url && failed++ === 0) throw new Error('database blip');
+      return realUpdate(...args);
+    });
+    const pattern = Array.from({ length: 10 }, (_, i) => i % 2 === 0);
+    r.carrier.setScript(() => ({
+      name: 'answered, its recording URL not written once',
+      steps: [{ do: 'ring' }, { do: 'answer' }, { do: 'connect' }, { do: 'start' }, { do: 'media', pattern }, { do: 'hangup' }],
+    }));
+    const { campaignId } = await twilioCampaign(r);
+    station = await joinAgent(r, campaignId);
+    const { call, callId } = await placed(r, campaignId);
+    await r.carrier.settled();
+
+    expect(call.errors).toEqual([]);
+    expect(failed).toBe(2);
+    expect(attempts(call, 'recording')).toEqual([['completed', 0, 503], ['completed', 1, 200]]);
+    const row = await terminalRow(callId, (x) => x.recording_url !== null);
+    expect(row.recording_url).toBe(builtRecordingUrl(r.tenant.sid, call.recordings[0]!.sid));
   }, 60_000);
 });
 
