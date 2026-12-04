@@ -4,7 +4,7 @@
 // name followed by its value with nothing between.
 //
 // The URL: Twilio signs a voice callback over https with any explicit port and any
-// `user:password@` dropped (the mock carrier's author checked this). The URL we check against is
+// `user:password@` dropped. The URL we check against is
 // rebuilt from env (`carrierCallbackUrl`), never from the request. Twilio's own validators accept
 // the URL with the port dropped and with the default port added; this does the same, so a base
 // written either way verifies. Nothing else is normalised: scheme, host case, path and query are

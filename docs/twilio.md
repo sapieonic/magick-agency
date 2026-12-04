@@ -273,7 +273,7 @@ base as written, never from the request's Host or path, exactly as the Plivo rou
 compare is constant-time, against every token (current and in grace) and every signing form, with
 no early exit. As built (`twilioSigningUrls`), the URL is accepted in each form Twilio may have
 signed: as written, without any `user:password@`, and for https without an explicit port and with
-`:443` added (the mock's author found Twilio drops both before signing an https callback). Only POST
+`:443` added (Twilio drops both before signing an https callback). Only POST
 is verified. A refused answer callback is answered `<Response><Hangup/></Response>`, a refused
 status or recording callback 403, and one that failed to process 503 (a hangup for the answer
 callback). Twilio also signs the media socket's handshake (over the stream URL alone); we do not

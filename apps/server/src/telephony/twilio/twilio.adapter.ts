@@ -169,9 +169,8 @@ export function twilioStatusFailure(operation: string, status: number, text: str
 }
 
 /**
- * The connection overrides on the status and recording callback URLs we hand Twilio (TW9), from
- * Twilio's "Webhooks connection overrides"
- * (https://www.twilio.com/docs/usage/webhooks/webhooks-connection-overrides):
+ * The connection overrides on the status and recording callback URLs we hand Twilio (TW9). The
+ * carrier facts they rely on:
  *  - by default Twilio retries a callback once (`rc=1`) and only on a TCP connect or TLS handshake
  *    failure (`rp=ct`): a 4xx or 5xx we answer is never retried, so a status or recording callback
  *    answered 503 (a database blip) would be lost;
@@ -180,8 +179,7 @@ export function twilioStatusFailure(operation: string, status: number, text: str
  *    call-related requests are held to 15 s whatever is asked;
  *  - the overrides go in the URL's FRAGMENT, of an API resource's URL (`StatusCallback`,
  *    `RecordingStatusCallback`) and of a TwiML attribute alike (`<Recording
- *    recordingStatusCallback>`). Twilio leaves the fragment out of the signature ("When you
- *    validate signatures from Twilio webhooks, omit the fragment"), and an HTTP request never
+ *    recordingStatusCallback>`). Twilio leaves the fragment out of the signature, and an HTTP request never
  *    carries one, so the URL our routes verify (`twilioCallbackPublicUrl`) is unchanged;
  *  - a retry carries the same `I-Twilio-Idempotency-Token`: the same callback, the same signature.
  *    Our routes give a failed callback's replay key back, so its retry is processed.

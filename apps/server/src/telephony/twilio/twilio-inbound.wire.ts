@@ -11,7 +11,7 @@
  * force, which inbound never touches. Twilio addresses a number by its own id (`PN…`), so a
  * number is first looked up by its E.164 (`IncomingPhoneNumbers.json?PhoneNumber=…`).
  *
- * Twilio facts (docs/twilio.md, checked against the mock's author's reading): `voice_application_sid`
+ * Twilio facts (docs/twilio.md §2.10): `voice_application_sid`
  * is '' (not null) for a number on no App; a list's next page is `next_page_uri`, a path under
  * the account (followed only when it is this account's own list path).
  */
