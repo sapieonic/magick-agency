@@ -182,6 +182,21 @@ describe('carrier conformance: every list equals the catalogue', () => {
     expect(sorted(carrierModuleNames().filter((n) => findCarrierModule(n)!.limitsInboundCallDuration))).toEqual(['twilio']);
   });
 
+  it('a lifecycle that classifies the ring deadline`s carrier state never settles a call the carrier has not ended', () => {
+    const classifying = carrierModuleNames().filter((n) => findCarrierModule(n)!.lifecycle?.classifyEndedState);
+    // Today: Twilio only (docs/twilio.md §2.5); Plivo and VoiceLink read the bridge's table. That
+    // each verdict is the carrier's own terminal classification is its fixture test's to show.
+    expect(sorted(classifying)).toEqual(['twilio']);
+    for (const name of classifying) {
+      const classify = findCarrierModule(name)!.lifecycle!.classifyEndedState!;
+      // Still live, not placed yet, or nothing known: the bridge must end and hang it up itself.
+      for (const status of ['', 'unknown', 'live', 'queued', 'initiated', 'ringing', 'in-progress', 'exploded']) {
+        expect(classify({ status }), `${name}: ${status}`).toBeNull();
+        expect(classify({ status, duration: 30 }), `${name}: ${status} with a duration`).toBeNull();
+      }
+    }
+  });
+
   it('a carrier with both modes reserves its service account`s ref, so no tenant credential can name it (CR3)', () => {
     const both = names.filter((n) => findCarrier(n)!.accounts.service && findCarrier(n)!.accounts.tenant);
     expect(both.length).toBeGreaterThan(0);

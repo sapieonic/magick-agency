@@ -37,7 +37,7 @@ import { carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
 import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import type { CarrierEventFacts } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
-import type { CallEvent, TelephonyProvider } from '../telephony/types.js';
+import type { CallEvent, ProviderCallStatus, TelephonyProvider } from '../telephony/types.js';
 import type { WebRtcCallRecord, WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
 import {
   WebRtcCallError,
@@ -301,8 +301,10 @@ const CARRIER_LEGS_SETTLED_MAX = 10_000;
 
 /**
  * A carrier's call state (`getCallStatus`, lower-cased) that says the call is over, and the
- * status the row settles as when the ring deadline finds it so (`ringDeadlinePassed`). Never
- * answered here, so a `completed` is read as unanswered too.
+ * status the row settles as when the ring deadline finds it so (`ringDeadlinePassed`), for a
+ * carrier whose lifecycle does not classify its own states (`CarrierLifecycle.classifyEndedState`:
+ * Twilio does, so its `completed` settles as its terminal callback would). Never answered here,
+ * so a `completed` is read as unanswered too (Plivo, docs/twilio.md §5 Q12).
  */
 const RING_DEADLINE_CARRIER_ENDED: Readonly<Record<string, WebRtcCallStatus>> = {
   'busy': 'busy',
@@ -314,6 +316,30 @@ const RING_DEADLINE_CARRIER_ENDED: Readonly<Record<string, WebRtcCallStatus>> = 
   'canceled': 'no_answer',
   'completed': 'no_answer',
 };
+
+/**
+ * How the ring deadline settles a call the carrier says has ended, or undefined when it does not
+ * say so. A carrier whose lifecycle classifies its own states gets the verdict its terminal
+ * callback would give (with `TELEPHONY_ERROR` on a `failed`, as `handleCarrierStatus` writes it
+ * for a call nobody answered); any other carrier, {@link RING_DEADLINE_CARRIER_ENDED}.
+ */
+function ringDeadlineSettlement(
+  provider: string,
+  state: ProviderCallStatus,
+): { status: WebRtcCallStatus; outcome: string; errorCode?: string; errorMessage?: string } | undefined {
+  const classifyEndedState = findCarrierModule(provider)?.lifecycle?.classifyEndedState;
+  if (classifyEndedState) {
+    const verdict = classifyEndedState(state);
+    if (!verdict) return undefined;
+    return {
+      status: verdict.status,
+      outcome: verdict.outcome,
+      ...(verdict.status === 'failed' ? { errorCode: 'TELEPHONY_ERROR', ...(verdict.rawCause ? { errorMessage: verdict.rawCause } : {}) } : {}),
+    };
+  }
+  const status = Object.hasOwn(RING_DEADLINE_CARRIER_ENDED, state.status) ? RING_DEADLINE_CARRIER_ENDED[state.status] : undefined;
+  return status ? { status, outcome: 'ring_deadline_carrier_ended' } : undefined;
+}
 
 export class WebRtcBridgeManager {
   private readonly sessions = new Map<string, WebRtcBridgeSession>();
@@ -3423,16 +3449,18 @@ export class WebRtcBridgeManager {
     const session = live();
     if (!session) return;
     const carrierCallId = session.carrierCallId || session.providerCallId || null;
-    let carrierStatus = 'unknown';
+    let carrierState: ProviderCallStatus = { status: 'unknown' };
     if (carrierCallId) {
       try {
-        carrierStatus = (await adapter.getCallStatus(carrierCallId)).status || 'unknown';
+        const read = await adapter.getCallStatus(carrierCallId);
+        carrierState = { ...read, status: read.status || 'unknown' };
       } catch (err) {
         log.warn({ err, callId, provider: session.provider }, 'Could not read the call`s state from the carrier at its ring deadline');
       }
     }
     if (!live()) return;
-    const ended = Object.hasOwn(RING_DEADLINE_CARRIER_ENDED, carrierStatus) ? RING_DEADLINE_CARRIER_ENDED[carrierStatus] : undefined;
+    const carrierStatus = carrierState.status;
+    const ended = ringDeadlineSettlement(session.provider, carrierState);
     log.warn(
       { callId, provider: session.provider, carrierCallId, providerRequestId: session.providerRequestId, carrierStatus },
       ended
@@ -3440,7 +3468,7 @@ export class WebRtcBridgeManager {
         : 'No answer or terminal callback by the ring deadline — ending the call and its carrier leg',
     );
     await this.endCall(callId, ended
-      ? { status: ended, outcome: 'ring_deadline_carrier_ended', hangupProvider: false }
+      ? { ...ended, hangupProvider: false }
       : { status: 'no_answer', outcome: 'ring_deadline_passed', hangupProvider: true });
   }
 

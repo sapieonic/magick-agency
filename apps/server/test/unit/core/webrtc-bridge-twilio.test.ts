@@ -645,14 +645,14 @@ describe('a Twilio call whose callbacks never arrive is ended soon after its `Ti
   }
 
   /** The REAL adapter's reading of `GET …/Calls/{sid}.json` answering `status`. */
-  function realReading(status: string) {
+  function realReading(status: string, duration = '0') {
     const real = new TwilioAdapter({
       ...DEFAULT_TWILIO_SETTINGS,
       webhookBaseUrl: 'https://server.test/api/v1/webhooks/twilio',
       accountMode: 'tenant',
       accountSid: ACCOUNT_SID,
       authToken: new Secret('7f'.repeat(16)),
-      fetchImpl: async () => ({ status: 200, text: async () => JSON.stringify({ sid: CALL_SID, status, duration: '0' }) }),
+      fetchImpl: async () => ({ status: 200, text: async () => JSON.stringify({ sid: CALL_SID, status, duration }) }),
     });
     return (sid: string) => real.getCallStatus(sid);
   }
@@ -675,18 +675,24 @@ describe('a Twilio call whose callbacks never arrive is ended soon after its `Ti
     });
   });
 
+  // Settled as Twilio's own terminal callback with that `CallStatus` and `CallDuration` would
+  // settle the call with no answer seen (`twilioLifecycle.classifyEndedState`, docs/twilio.md §2.5):
+  // whichever gets there first, the deadline or the callback, the row is the same.
   it.each([
-    ['busy', 'busy'],
-    ['no-answer', 'no_answer'],
-    ['canceled', 'no_answer'],
-    ['failed', 'failed'],
-    ['completed', 'no_answer'],
-  ])('Twilio says %s (the adapter`s reading): settled `%s` as it ended, nothing sent', async (state, want) => {
+    ['busy', '0', { status: 'busy', outcome: 'busy', error_code: null }],
+    ['no-answer', '0', { status: 'no_answer', outcome: 'no_answer', error_code: null }],
+    ['canceled', '0', { status: 'canceled', outcome: 'canceled', error_code: null }],
+    ['failed', '0', { status: 'failed', outcome: 'failed', error_code: 'TELEPHONY_ERROR', error_message: 'failed' }],
+    // Picked up and never put through here (its answer callback lost): `failed`, never `no_answer`.
+    ['completed', '0', { status: 'failed', outcome: 'completed', error_code: 'TELEPHONY_ERROR', error_message: 'completed' }],
+    // Talked on at Twilio's end: `completed`, as the callback with that duration settles it.
+    ['completed', '12', { status: 'completed', outcome: 'remote_hangup', error_code: null }],
+  ] as const)('Twilio says %s (duration %s, the adapter`s reading): settled as its terminal callback would, nothing sent', async (state, duration, want) => {
     await withFakeTimers(async () => {
-      twilioAdapter.getCallStatus.mockImplementation(realReading(state));
+      twilioAdapter.getCallStatus.mockImplementation(realReading(state, duration));
       await dial();
       await vi.advanceTimersByTimeAsync(76_000);
-      expect(terminalWrites()).toEqual([[CALL_ID, expect.objectContaining({ status: want, outcome: 'ring_deadline_carrier_ended' })]]);
+      expect(terminalWrites()).toEqual([[CALL_ID, expect.objectContaining(want)]]);
       expect(twilioAdapter.endCall).not.toHaveBeenCalled();
     });
   });

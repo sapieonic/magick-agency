@@ -117,6 +117,21 @@ describe('Twilio carrier fixture', () => {
       expect(twilioCallbackFromEvent(event)).toEqual({ ...n, recordingSid: '', recordingStatus: '' });
     });
 
+    it('the ring deadline, reading the same state off the call resource, settles it as this callback does', () => {
+      // `getCallStatus` gives the call resource's `status` and `duration`: what this callback
+      // carries as `CallStatus` and `CallDuration` (no SIP code). An entry whose answer only the
+      // bridge's anchor shows (`answered`) has no ring deadline: it runs only with no anchor.
+      if (e.classification === null || e.answered !== undefined) return;
+      const duration = n.callDurationSec;
+      const verdict = twilioLifecycle.classifyEndedState!({ status: n.callStatus, ...(duration !== undefined ? { duration } : {}) });
+      const sip = n.sipResponseCode;
+      const expected = sip
+        ? classifyTwilioOutcome({ ...n, sipResponseCode: '' })
+        : e.classification;
+      expect(verdict).toEqual(expected);
+      expect(verdict?.status).toBe(e.classification.status);
+    });
+
     if (e.kind === 'recording') {
       it('is inferred as a recording callback and builds the pinned URL on its own account only', () => {
         expect(inferTwilioCallbackKind(e.params)).toBe('recording');

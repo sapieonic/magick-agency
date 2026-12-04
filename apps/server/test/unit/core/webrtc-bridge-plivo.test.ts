@@ -834,6 +834,9 @@ describe('a Plivo call whose callbacks never arrive is ended soon after Plivo`s 
     ['NO_ANSWER', 'no_answer'],
     ['CANCEL', 'no_answer'],
     ['FAILED', 'failed'],
+    // Plivo's lifecycle classifies no states of its own: its `completed` still reads `no_answer`
+    // through the bridge's table (docs/twilio.md §5 Q12).
+    ['COMPLETED', 'no_answer'],
   ])('the CDR`s call_state %s, as the adapter reads it, settles the call `%s` as it ended, nothing sent', async (state, want) => {
     await withFakeTimers(async () => {
       // The adapter's own reading of Plivo's CDR (`GET Call/{uuid}/`), so its vocabulary is

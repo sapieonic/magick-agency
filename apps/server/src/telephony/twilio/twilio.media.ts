@@ -5,12 +5,12 @@
 // are ignored by the bridge. Audio to Twilio goes as `{event:'media', streamSid, media:{payload}}`.
 // G.711 μ-law 8 kHz both ways, as Plivo's: the codec, the clips and the listen tap are reused.
 import type { CarrierLifecycle, CarrierMediaProtocol, CarrierModule, CarrierStartResult } from '../carrier-module.js';
-import type { CallEvent } from '../types.js';
+import type { CallEvent, ProviderCallStatus } from '../types.js';
 import { MulawTranscoder } from '../../utils/audio-fir.js';
 import { pcmToMulaw } from '../../utils/audio.js';
 import { twilioCapabilities } from './twilio.capabilities.js';
 import { TWILIO_STREAM_SID } from './twilio-ids.js';
-import { classifyTwilioOutcome, twilioCallbackFromEvent } from './twilio.webhook.js';
+import { classifyTwilioOutcome, normalizeTwilioCallback, twilioCallbackFromEvent, TWILIO_TERMINAL_STATUSES } from './twilio.webhook.js';
 
 /** The encoding `start.mediaFormat` must name. */
 export const TWILIO_STREAM_ENCODING = 'audio/x-mulaw';
@@ -72,6 +72,23 @@ export const twilioLifecycle: CarrierLifecycle = {
       wasAnswered: n.wasAnswered,
       classify: (answered: boolean) => classifyTwilioOutcome({ ...n, wasAnswered: answered }),
     };
+  },
+  /**
+   * The call resource's `status` and `duration` (`TwilioAdapter.getCallStatus`) are what a
+   * terminal status callback carries as `CallStatus` and `CallDuration`, so they are classified
+   * as that callback is, with no answer seen here (the ring deadline runs only for a call with no
+   * answer anchor): a `completed` with no duration is `failed` (picked up, never put through
+   * here), not `no_answer`; one with a duration is `completed`; `canceled` is `canceled`. A
+   * state that is not terminal (`queued`, `ringing`, `in-progress`, anything undocumented) is
+   * null: the bridge ends the call and hangs it up.
+   */
+  classifyEndedState(state: ProviderCallStatus) {
+    const status = typeof state.status === 'string' ? state.status.trim().toLowerCase() : '';
+    if (!TWILIO_TERMINAL_STATUSES.has(status)) return null;
+    const duration = state.duration;
+    const params: Record<string, string> = { CallStatus: status };
+    if (typeof duration === 'number' && Number.isInteger(duration) && duration >= 0) params['CallDuration'] = String(duration);
+    return classifyTwilioOutcome(normalizeTwilioCallback('status', params));
   },
 };
 

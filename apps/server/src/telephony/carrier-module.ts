@@ -2,7 +2,7 @@
 // its media-stream wire protocol and how a hangup reaches it. One `CarrierModule` per
 // carrier, registered in `carrier-modules.ts`; the bridge asks the module instead of
 // branching on a provider name (decision B18).
-import type { CallEvent } from './types.js';
+import type { CallEvent, ProviderCallStatus } from './types.js';
 
 /** A per-call, stateful codec between the carrier's wire audio and the browser's PCM16 16 kHz. */
 export interface CarrierMediaCodec {
@@ -99,6 +99,18 @@ export interface CarrierEventFacts {
 export interface CarrierLifecycle {
   /** Read an event this carrier's parser produced. Never throws. */
   readEvent(event: CallEvent): CarrierEventFacts;
+  /**
+   * Classify the call's state as the adapter's `getCallStatus` read it, for the ring deadline
+   * (`WebRtcBridgeManager.ringDeadlinePassed`): the verdict this carrier's own terminal callback
+   * would give the call with no answer seen here, or null when the state does not say the call
+   * has ended (ringing, queued, live, unknown). So a call settles the same whichever of the two
+   * gets there first (docs/twilio.md §2.5). Never throws.
+   *
+   * Optional: absent, the bridge reads the state through its own table
+   * (`RING_DEADLINE_CARRIER_ENDED`, outcome `ring_deadline_carrier_ended`). Twilio only today;
+   * Plivo's CDR states are unconfirmed until its live check (docs/twilio.md §5 Q12).
+   */
+  classifyEndedState?(state: ProviderCallStatus): CarrierTerminalOutcome | null;
 }
 
 export interface CarrierModule {
