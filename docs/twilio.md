@@ -290,7 +290,16 @@ signed: as written, without any `user:password@`, and for https without an expli
 `:443` added (Twilio drops both before signing an https callback). Only POST
 is verified. A refused answer callback is answered `<Response><Hangup/></Response>`, a refused
 status or recording callback 403, and one that failed to process 503 (a hangup for the answer
-callback). Twilio also signs the media socket's handshake (over the stream URL alone); we do not
+callback). A refusal is a callback that is wrong: a bad token or signature, a replay, a call that
+is unknown or of another carrier, a credential that cannot serve (revoked, shredded, another
+tenant's). A fault is one we could not check or process: the call row or its credential could not
+be READ (the database, the credential store or this server's keyring; `carrierCallbackAdapter`
+throws rather than answering null), the bridge failed, or the recording URL could not be written
+(`handleCarrierRecording` resolves `failed`). A fault is never answered 403, which Twilio never
+retries. The answer callback's fault stays a hangup: Twilio never retries an answer `Url`, and a
+non-2xx there has Twilio speak its own error message to the customer before it ends the call.
+Plivo's routes draw the same line (their status and recording callbacks 503 on a read fault).
+Twilio also signs the media socket's handshake (over the stream URL alone); we do not
 check it, the path token being the check (TW8).
 
 Twilio's signature has no nonce. The replay guard (`bridge.claimCallbackNonce`) is given the
@@ -348,7 +357,9 @@ signature header.
   `host_not_allowed` in `recording_fetch_failures_total`.
 - **A recording whose callback never comes** (TW31). Twilio retries a recording callback we answer
   5xx only because its URL asks it to (§2.7), and a callback lost on the way, or refused on every
-  retry, never comes. The carrier module declares `recoversMissingRecordings` (Twilio alone): a call
+  retry, never comes. One whose URL could not be written (`handleCarrierRecording` resolves
+  `failed`) is answered 503 so Twilio's retry stores it, and the call stays queued meanwhile, for
+  the sweep should every retry fail too. The carrier module declares `recoversMissingRecordings` (Twilio alone): a call
   that asked for a recording, was answered (an inbound leg: its recording started at the bind) and
   ended with no recording URL is noted at its end (`core/bridge/recording-recovery.ts`: a Redis
   sorted set, so a call ended in a media worker is seen; in memory without Redis). A recording
@@ -419,7 +430,11 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
   before the overrides is not flagged: it gets them on its next Re-point.
 - The status callback is replay-keyed by its signature's hash, per credential
   (`claimInboundCallbackNonce`, TW9); one that fails to process is answered 503 and gives its key
-  back, so Twilio's retry is processed. When Redis cannot answer, the replay guard answers
+  back, so Twilio's retry is processed. A credential that could not be READ (its row, the
+  credential store or the keyring: `inboundCallbackAdapter` throws) is such a fault, not a refusal:
+  503 on the status URL, the fallback message on the answer URL (Twilio never retries an answer; a
+  503 there would only send the caller to the App's `VoiceFallbackUrl`, by default the same
+  message). A credential that cannot serve is refused (403, `<Hangup/>`). When Redis cannot answer, the replay guard answers
   `unavailable` and this route fails **open** (TW32): the callback, its signature already checked,
   is processed with a warning, as Twilio's outbound callbacks are. Failing closed would spend
   Twilio's two retries inside the outage and then lose the hangup and its `CallDuration`; a replay
@@ -492,7 +507,7 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
 | TW6 | The service account's SID is reserved: a tenant credential naming it is refused at create and rotate (`reservedAccountRefs`, CR3) | default, pending Manas |
 | TW7 | A dial is `To`, `From`, the answer `Url`, the status callback for `ringing` and `completed`, `Timeout` and `TimeLimit`. Inline `Twiml` is never sent. Numbers that are not E.164 phone numbers are refused before sending | default, pending Manas |
 | TW8 | `CarrierModule.streamTokenIn` is `'query'` (VoiceLink, Plivo: unchanged) or `'path'` (Twilio). For `'path'` the stream URL is `…/webrtc-call/:id/pstn-stream/<token>` with the media worker hint as one more segment (`…/<token>/<w>`). The token check, the hold of early frames and the handoff are the same code; only where the two values are read differs. The token segment is redacted wherever a URL is logged or put on a span (`utils/redact-url.ts`), and the route is in the media-leg rate-limit bucket and the frame-size table | default, pending Manas |
-| TW9 | A Twilio callback is accepted only with the purpose-bound token in its URL and a valid `X-Twilio-Signature` from the account the call was placed on (current token, or a previous one inside the rotation grace), over the URL the dial handed Twilio (PL9's rule). A status or recording callback is accepted once (the signature's hash is its replay key; a failed one is answered 503 and gives the key back), and every status and recording callback URL carries the connection overrides `#rc=2&rp=ct,5xx` so Twilio retries a 5xx (§2.7). The answer callback is not replay-keyed and carries no overrides: it is idempotent per leg | default, pending Manas |
+| TW9 | A Twilio callback is accepted only with the purpose-bound token in its URL and a valid `X-Twilio-Signature` from the account the call was placed on (current token, or a previous one inside the rotation grace), over the URL the dial handed Twilio (PL9's rule). A status or recording callback is accepted once (the signature's hash is its replay key; a failed one, a call or credential that could not be read or a recording URL that could not be written included, is answered 503 and gives the key back; 403 only for a refusal), and every status and recording callback URL carries the connection overrides `#rc=2&rp=ct,5xx` so Twilio retries a 5xx (§2.7). The answer callback is not replay-keyed and carries no overrides: it is idempotent per leg | default, pending Manas |
 | TW10 | Hangup and ringing cancel are the same request (`Status=completed` by call id), never sent with an empty or malformed id. A 404, or a 400 with Twilio's 21220 (not in progress), is "already gone"; a 21220 is first followed by one `Status=canceled`, best effort, for a call Twilio may still hold queued or ringing (§2.3). SP3 does not apply: `can_cancel_ringing` is true. The ring deadline (PL8) applies with `TWILIO_RING_TIMEOUT_SECONDS` | default, pending Manas |
 | TW11 | No answering-machine detection: neither other carrier uses it and the bridge never asks | default, pending Manas |
 | TW12 | Errors map as §2.6. Only a 401 is a verdict on the credential (PL1, PL2). The calls-per-second gate is per Twilio owner account across every process, default 1 (PL7): a subaccount counts in its parent's window, learnt from the account's `owner_account_sid` at its first dial in each process, its own until then (§2.3). Whether Twilio's own rate is shared with the parent is on the staging check (TW30) | default, pending Manas |

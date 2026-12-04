@@ -220,7 +220,10 @@ plays with `playClipSequenceThenHangUp` (docs/seams.md §3.1).
   (`claimCredentialCallbackNonce` answers `claimed`, `replay` or `unavailable`; with no Redis
   configured at all, a dev process, every nonce is claimed). A refusal is `<Hangup/>` on the
   answer URL, 403 on the hangup URL; a fault is the fallback message, 503 on the hangup URL, the
-  nonce given back. The fallback answer URL answers fixed XML to anyone.
+  nonce given back. A credential that could not be READ (its row, the credential store or the
+  keyring: `inboundCallbackAdapter` throws) is a fault, not a refusal; one that cannot serve
+  (revoked, shredded, another tenant's) is refused. Twilio's inbound routes draw the same line
+  (`docs/twilio.md` §2.10). The fallback answer URL answers fixed XML to anyone.
 - **Tenant isolation**: a `CallUUID` is unique per provider (`uq_agency_inbound_calls_provider_call`),
   not per credential, so the answer's insert, on a conflict, uses the existing row only when it is
   this tenant's and arrived on this credential (a retried answer). A row of another tenant or
