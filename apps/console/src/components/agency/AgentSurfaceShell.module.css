@@ -125,3 +125,8 @@
 .note a {
   color: var(--accent);
 }
+
+/* The agent's account menu (sign out, switch account) at the end of the heading line. */
+.headerAccount {
+  flex-shrink: 0;
+}

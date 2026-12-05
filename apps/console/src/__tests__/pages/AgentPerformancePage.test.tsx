@@ -28,12 +28,18 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
   useTenant: vi.fn(),
+  useAuth: vi.fn(),
   getMyStats: vi.fn(),
   getAgentStats: vi.fn(),
   getMyCampaigns: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
+// The account menu's `useAuth`; everything else in the module stays real.
+vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../contexts/AuthContext')>()),
+  useAuth: mocks.useAuth,
+}));
 vi.mock('../../api/agencyStats', () => ({
   getMyStats: mocks.getMyStats,
   getAgentStats: mocks.getAgentStats,
@@ -136,6 +142,10 @@ function staffing(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.useTenant.mockReturnValue(tenant());
+  // As with no provider mounted, unless a test says otherwise.
+  mocks.useAuth.mockImplementation(() => {
+    throw new Error('useAuth must be used within AuthProvider');
+  });
   mocks.getMyStats.mockResolvedValue(stats());
   mocks.getMyCampaigns.mockResolvedValue([staffing()]);
 });
@@ -1137,5 +1147,37 @@ describe('AgentPerformancePage — scoping the figures to one campaign', () => {
     for (const call of mocks.getMyStats.mock.calls) {
       expect(call[0]).not.toHaveProperty('campaign_id');
     }
+  });
+});
+
+describe('AgentPerformancePage — the agent\'s account menu in the page heading', () => {
+  it('offers Sign out and the agent\'s other accounts on a /dialer page', async () => {
+    const logout = vi.fn().mockResolvedValue(undefined);
+    const setActiveAccountId = vi.fn();
+    mocks.useAuth.mockReset();
+    mocks.useAuth.mockReturnValue({
+      user: { display_name: 'Asha Phadtare', email: 'asha@example.com' },
+      tenants: [{ id: 'tenant-1', name: 'Pune' }],
+      logout,
+    });
+    mocks.useTenant.mockReturnValue(
+      tenant({
+        accounts: [
+          { id: 'account-1', name: 'Default' },
+          { id: 'account-2', name: 'IDFC BL' },
+        ],
+        setActiveAccountId,
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('agent-account-trigger'));
+    const idfc = screen.getAllByTestId('agent-account-accounts-option').find((o) => o.textContent === 'IDFC BL');
+    fireEvent.click(idfc!);
+    expect(setActiveAccountId).toHaveBeenCalledWith('account-2', { path: '/dialer' });
+
+    fireEvent.click(screen.getByTestId('agent-account-trigger'));
+    fireEvent.click(screen.getByTestId('agent-sign-out'));
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
   });
 });

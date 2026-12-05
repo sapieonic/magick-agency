@@ -138,6 +138,10 @@ describe('/dialer/phone', () => {
     expect(screen.getByTestId('softphone-close').textContent).toBe('Close soft phone');
     // The agent's screens, with the soft phone as the current one.
     expect(screen.getByTestId('agent-nav-phone').getAttribute('aria-current')).toBe('page');
+    // The agent's account menu: with nothing dialled, Sign out is open to them.
+    fireEvent.click(screen.getByTestId('agent-account-trigger'));
+    expect((screen.getByTestId('agent-sign-out') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId('agent-account-locked')).toBeNull();
   });
 
   it('mints a token first when the session answers without one', async () => {
@@ -162,6 +166,13 @@ describe('/dialer/phone', () => {
     expect(screen.getByTestId('agent-nav-attempts').getAttribute('title')).toBe(
       `My calls — ${SOFTPHONE_LEAVE_BLOCKED_COPY}`,
     );
+    // Switching account and signing out load a new page, so they wait for the call too.
+    fireEvent.click(screen.getByTestId('agent-account-trigger'));
+    expect((screen.getByTestId('agent-sign-out') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('agent-account-locked').textContent).toBe(SOFTPHONE_LEAVE_BLOCKED_COPY);
+    const otherAccount = screen.getAllByTestId('agent-account-accounts-option').find((o) => o.getAttribute('aria-current') !== 'true');
+    expect((otherAccount as HTMLButtonElement | undefined)?.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('agent-account-trigger'));
 
     await act(async () =>
       latestSocket().emit({ event: 'manual_call', call: step(manualCall(), 9, { state: 'bridged', bridged_at: '2026-10-30T10:00:09Z' }) }),
