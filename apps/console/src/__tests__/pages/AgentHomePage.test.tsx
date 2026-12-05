@@ -28,11 +28,17 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
   useTenant: vi.fn(),
+  useAuth: vi.fn(),
   getMyAssignments: vi.fn(),
   getMyDay: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
+// Only `useAuth` (the account menu's) is controlled; the page's `useOptionalAuth` stays real.
+vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../contexts/AuthContext')>()),
+  useAuth: mocks.useAuth,
+}));
 vi.mock('../../api/agency', () => ({ getMyAssignments: mocks.getMyAssignments }));
 vi.mock('../../api/agencyStats', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/agencyStats')>()),
@@ -84,6 +90,10 @@ function assignment(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.useTenant.mockReturnValue(tenant());
+  // As with no provider mounted, unless a test says otherwise.
+  mocks.useAuth.mockImplementation(() => {
+    throw new Error('useAuth must be used within AuthProvider');
+  });
   mocks.getMyAssignments.mockResolvedValue([]);
   mocks.getMyDay.mockRejectedValue(new Error('no my-day here'));
 });
@@ -654,5 +664,53 @@ describe('AgentHomePage — the tiles (spec §3 01, AS1, AS15)', () => {
       expect(links).toHaveLength(1);
       expect(links[0]!.tabIndex).toBe(0);
     }
+  });
+});
+
+describe('AgentHomePage — the agent\'s account menu (sign out, switch account)', () => {
+  const logout = vi.fn();
+  const setActiveAccountId = vi.fn();
+
+  beforeEach(() => {
+    mocks.useAuth.mockReset();
+    mocks.useAuth.mockReturnValue({
+      user: { display_name: 'Asha Phadtare', email: 'asha@example.com' },
+      tenants: [{ id: 'tenant-1', name: 'Pune' }],
+      logout: logout.mockResolvedValue(undefined),
+    });
+    mocks.useTenant.mockReturnValue(
+      tenant({
+        activeTenant: { id: 'tenant-1', name: 'Pune' },
+        accounts: [
+          { id: 'account-1', name: 'Default' },
+          { id: 'account-2', name: 'IDFC BL' },
+        ],
+        setActiveAccountId,
+      }),
+    );
+  });
+
+  it('with no work, the agent can still sign out', async () => {
+    renderAt();
+    await screen.findByTestId('agent-home');
+
+    fireEvent.click(screen.getByTestId('agent-account-trigger'));
+    fireEvent.click(screen.getByTestId('agent-sign-out'));
+
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+  });
+
+  it('refused at the station, the agent can move to the account their list is in', async () => {
+    mocks.getMyAssignments.mockResolvedValue([assignment({ campaign_name: null, campaign_status: null })]);
+    renderAt('/dialer?left=refused');
+    await screen.findByTestId('agent-home');
+
+    const trigger = screen.getByTestId('agent-account-trigger');
+    expect(trigger.textContent).toContain('Default');
+    fireEvent.click(trigger);
+    const idfc = screen.getAllByTestId('agent-account-accounts-option').find((o) => o.textContent === 'IDFC BL');
+    fireEvent.click(idfc!);
+
+    expect(setActiveAccountId).toHaveBeenCalledWith('account-2', { path: '/dialer' });
   });
 });

@@ -8,6 +8,7 @@ import { getMyDay } from '../../api/agencyStats';
 import { AccountUnavailable } from '../../components/common/AccountUnavailable';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { AgentNav } from '../../components/agency/AgentNav';
+import { AgentAccountMenu } from '../../components/agency/AgentAccountMenu';
 import { StationFrame } from '../../components/agency/station/StationFrame';
 import stationStyles from '../../components/agency/station/Station.module.css';
 import { CAMPAIGNS_LANDING_PATH, agencyPersona, isDedicatedAgent } from '../../utils/agencyPersona';
@@ -318,6 +319,9 @@ function HomeFrame({
       footLeft={footLeft}
       footRight={footRight}
       footHint={footHint}
+      // Who is signed in, the account they work in, switching it, and Sign out: an agent has no
+      // console top bar, so this is their only way to do either (AgentAccountMenu's header).
+      menu={<AgentAccountMenu />}
       testId="agent-home"
     >
       {children}
