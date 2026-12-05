@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/sapieonic/magick-agency/compare/console-v0.38.0...console-v0.39.0) (2026-12-05)
+
+
+### Features
+
+* **console:** agent account menu with sign out and account switching ([#145](https://github.com/sapieonic/magick-agency/issues/145)) ([e2e6d47](https://github.com/sapieonic/magick-agency/commit/e2e6d47bca0f886b6393453e727c82137f47aa78))
+
 ## [0.38.0](https://github.com/sapieonic/magick-agency/compare/console-v0.37.0...console-v0.38.0) (2026-12-01)
 
 
