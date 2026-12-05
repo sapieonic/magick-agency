@@ -19,6 +19,7 @@ import {
   type RecordingAccess,
   type RecordingAccessResolver,
   type RecordingCallRef,
+  type TwilioServiceRecordingAccount,
 } from '../telephony/recording-access.js';
 import { TranscriptionError, type Transcriber, type TranscriptionResult } from '../transcription/types.js';
 import type { AnalysisAudio, AnalysisOutcome, PostCallAnalysisService } from '../analysis/index.js';
@@ -120,6 +121,10 @@ export interface DialerAnalysisRunnerDeps {
   recordingHosts?: readonly string[];
   /** Hosts a Plivo recording's redirect may go to (`plivoRecording.redirectHosts`, RC4). Omitted: none. */
   plivoRedirectHosts?: readonly string[];
+  /** The service's own Twilio account (`telephony.twilio`), or null/omitted when unset (docs/twilio.md TW3). */
+  twilioService?: TwilioServiceRecordingAccount | null;
+  /** Hosts a Twilio recording's redirect may go to (`twilioRecording.redirectHosts`). Omitted: none. */
+  twilioRedirectHosts?: readonly string[];
   /**
    * How a call's recording is fetched (hosts, headers). Omitted = the carrier table
    * of `telephony/recording-access.ts` over `recordingHosts` and this process's
@@ -159,6 +164,8 @@ export class DialerAnalysisRunner {
     this.resolveRecordingAccess = deps.resolveRecordingAccess ?? createRecordingAccessResolver({
       voicelinkHosts: deps.recordingHosts ?? [],
       ...(deps.plivoRedirectHosts ? { plivoRedirectHosts: deps.plivoRedirectHosts } : {}),
+      ...(deps.twilioService ? { twilioService: deps.twilioService } : {}),
+      ...(deps.twilioRedirectHosts ? { twilioRedirectHosts: deps.twilioRedirectHosts } : {}),
       credentials: processCredentialSource,
     });
   }
@@ -194,6 +201,7 @@ export class DialerAnalysisRunner {
       ...(Object.keys(access.headers).length > 0 ? { headers: access.headers } : {}),
       ...(access.exactHosts ? { exactHosts: true } : {}),
       ...(access.redirectHosts ? { redirectHosts: access.redirectHosts } : {}),
+      ...(access.urlAllowed ? { urlAllowed: access.urlAllowed } : {}),
       provider: call.provider,
     });
   }

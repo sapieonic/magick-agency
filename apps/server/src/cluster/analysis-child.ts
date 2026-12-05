@@ -18,6 +18,7 @@
 import { createChildLogger } from '@magick-agency/observability';
 import type { Transcriber } from '../transcription/types.js';
 import type { PostCallAnalysisService } from '../analysis/index.js';
+import type { TwilioServiceRecordingAccount } from '../telephony/recording-access.js';
 import type { DialerAnalysisConfig } from '../core/dialer-analysis-runner.js';
 import { initDialerAnalysisWorker, type DialerAnalysisWorker } from '../core/dialer-analysis-worker.js';
 import { setDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.js';
@@ -37,6 +38,10 @@ export interface AnalysisChildDeps {
   recordingHosts: readonly string[];
   /** Hosts a Plivo recording's redirect may go to (`plivoRecording.redirectHosts`, RC4). */
   plivoRedirectHosts?: readonly string[];
+  /** The service's own Twilio account (`telephony.twilio`), or null when unset (docs/twilio.md TW3). */
+  twilioService?: TwilioServiceRecordingAccount | null;
+  /** Hosts a Twilio recording's redirect may go to (`twilioRecording.redirectHosts`). */
+  twilioRedirectHosts?: readonly string[];
   /** The most talking style moments stored per call (`talkingStyle.maxMoments`). */
   styleMaxMoments?: number;
   /** Tests only: the breaker, so its clock can be driven. */
@@ -66,6 +71,8 @@ export function startAnalysisChild(deps: AnalysisChildDeps): AnalysisChild {
     config: deps.config,
     recordingHosts: deps.recordingHosts,
     ...(deps.plivoRedirectHosts ? { plivoRedirectHosts: deps.plivoRedirectHosts } : {}),
+    ...(deps.twilioService ? { twilioService: deps.twilioService } : {}),
+    ...(deps.twilioRedirectHosts ? { twilioRedirectHosts: deps.twilioRedirectHosts } : {}),
     ...(deps.styleMaxMoments !== undefined ? { styleMaxMoments: deps.styleMaxMoments } : {}),
     breaker,
   });

@@ -26,6 +26,7 @@ describe('carrier-module registry', () => {
       expect(m.name).toBe(name);
       expect(['close_media', 'rest']).toContain(m.answeredHangup);
       expect(typeof m.mediaUrlInDialRequest).toBe('boolean');
+      expect(['query', 'path']).toContain(m.streamTokenIn);
       expect(typeof m.media.negotiatesOnStart).toBe('boolean');
       expect(m.media.formatLabel.length).toBeGreaterThan(0);
       expect([null, 'alaw8', 'mulaw8']).toContain(m.media.wireFormat);
@@ -39,8 +40,13 @@ describe('carrier-module registry', () => {
     }
   });
 
+  it('only Twilio has its missing recordings fetched (TW31): VoiceLink and Plivo deliver theirs by callback alone', () => {
+    expect(carrierModuleNames().filter((n) => findCarrierModule(n)!.recoversMissingRecordings === true)).toEqual(['twilio']);
+  });
+
   it('carrierCancelsRinging reads the module and fails closed', () => {
     expect(carrierCancelsRinging('plivo')).toBe(true);
+    expect(carrierCancelsRinging('twilio')).toBe(true);
     expect(carrierCancelsRinging('voicelink')).toBe(false);
     // No leg yet, or a name no carrier answers to: unable, so the agent is warned.
     expect(carrierCancelsRinging(null)).toBe(false);
@@ -55,6 +61,7 @@ describe('voicelink carrier module', () => {
   it('closes media to hang up and bakes the stream URL into the dial', () => {
     expect(vl.answeredHangup).toBe('close_media');
     expect(vl.mediaUrlInDialRequest).toBe(true);
+    expect(vl.streamTokenIn).toBe('query');
     expect(vl.media.negotiatesOnStart).toBe(true);
   });
 
@@ -86,7 +93,7 @@ describe('voicelink carrier module', () => {
     expect(vl.media.wireFormat).toBe('alaw8');
     expect(vl.media.parseStart({ start: { media_format: { encoding: 'audio/alaw', sample_rate: '8000' } } }).ok).toBe(true);
     const raw = Buffer.from([0xd5, 0x55, 0x2a]);
-    expect(Buffer.from((vl.media.frameOutbound(raw.toString('base64'), null).media as { payload: string }).payload, 'base64'))
+    expect(Buffer.from((vl.media.frameOutbound(raw.toString('base64'), null)!.media as { payload: string }).payload, 'base64'))
       .toEqual(raw);
   });
 
@@ -126,6 +133,7 @@ describe('plivo carrier module', () => {
   it('hangs up over REST and takes the stream URL from the answer XML, not the dial', () => {
     expect(pl.answeredHangup).toBe('rest');
     expect(pl.mediaUrlInDialRequest).toBe(false);
+    expect(pl.streamTokenIn).toBe('query');
     expect(pl.media.negotiatesOnStart).toBe(true);
     // Raw μ-law 8 kHz: no browser leg speaks it (every leg transcodes); the listen tap maps it by table.
     expect(pl.media.wireFormat).toBe('mulaw8');
@@ -186,6 +194,73 @@ describe('plivo carrier module', () => {
   });
 });
 
+describe('twilio carrier module', () => {
+  const tw = findCarrierModule('twilio')!;
+  const CALL_SID = `CA${'0123456789abcdef'.repeat(2)}`;
+  const STREAM_SID = `MZ${'fedcba9876543210'.repeat(2)}`;
+  const start = (mediaFormat: unknown) => ({
+    event: 'start', sequenceNumber: '1', streamSid: STREAM_SID,
+    start: { accountSid: 'acct', streamSid: STREAM_SID, callSid: CALL_SID, tracks: ['inbound'], mediaFormat, customParameters: {} },
+  });
+
+  it('hangs up over REST, takes the stream URL from the answer TwiML, and carries its token in the path (TW8)', () => {
+    expect(tw.answeredHangup).toBe('rest');
+    expect(tw.mediaUrlInDialRequest).toBe(false);
+    expect(tw.streamTokenIn).toBe('path');
+    expect(tw.media.negotiatesOnStart).toBe(true);
+    expect(tw.media.wireFormat).toBe('mulaw8');
+    expect(tw.media.formatLabel).toBe('μ-law 8kHz');
+    expect(tw.cancelsRinging).toBe(true);
+  });
+
+  it('accepts a μ-law 8 kHz start (the rate a number on the wire) and captures the Call and Stream SIDs', () => {
+    expect(tw.media.parseStart(start({ encoding: 'audio/x-mulaw', sampleRate: 8000, channels: 1 })))
+      .toEqual({ ok: true, carrierCallId: CALL_SID, streamId: STREAM_SID });
+    expect(tw.media.parseStart({ event: 'start', streamSid: STREAM_SID, start: { mediaFormat: { encoding: 'audio/x-mulaw', sampleRate: '8000' } } }))
+      .toEqual({ ok: true, carrierCallId: null, streamId: STREAM_SID });
+  });
+
+  it.each([
+    ['no stream id at all', undefined],
+    ['an empty one', ''],
+    ['one that is not a Stream SID', 's-top'],
+    ['a Call SID', CALL_SID],
+    ['an upper-case Stream SID', `MZ${'FEDCBA9876543210'.repeat(2)}`],
+    ['a Stream SID with something after it', `${STREAM_SID}"x`],
+  ])('refuses a start with %s, as it refuses a bad format', (_name, sid) => {
+    const fmt = { encoding: 'audio/x-mulaw', sampleRate: 8000 };
+    expect(tw.media.parseStart({ event: 'start', ...(sid !== undefined ? { streamSid: sid } : {}), start: { callSid: CALL_SID, mediaFormat: fmt, ...(sid !== undefined ? { streamSid: sid } : {}) } }))
+      .toEqual({ ok: false, encoding: 'audio/x-mulaw', rate: '8000', reason: 'stream_id' });
+  });
+
+  it.each([
+    [{ encoding: 'audio/x-l16', sampleRate: 8000 }, 'audio/x-l16', '8000'],
+    [{ encoding: 'audio/x-mulaw', sampleRate: 16000 }, 'audio/x-mulaw', '16000'],
+    [undefined, '', ''],
+  ])('refuses any other format (%j)', (fmt, encoding, rate) => {
+    expect(tw.media.parseStart(start(fmt))).toEqual({ ok: false, encoding, rate });
+  });
+
+  it('refuses a missing start, and the `connected` frame Twilio sends first', () => {
+    expect(tw.media.parseStart(null)).toEqual({ ok: false, encoding: '', rate: '' });
+    expect(tw.media.parseStart({ event: 'connected', protocol: 'Call', version: '1.0.0' })).toEqual({ ok: false, encoding: '', rate: '' });
+  });
+
+  it('frames outbound audio as a media frame naming the stream', () => {
+    expect(tw.media.frameOutbound('QUJD', STREAM_SID)).toEqual({ event: 'media', streamSid: STREAM_SID, media: { payload: 'QUJD' } });
+    // With no stream id nothing is sent (the relay waits for `start`, which names it).
+    expect(tw.media.frameOutbound('QUJD', null)).toBeNull();
+    expect(tw.media.frameOutbound('QUJD', '')).toBeNull();
+  });
+
+  it('encodes a clip to μ-law 8 kHz at one byte per sample', () => {
+    const clip = tw.media.encodeClip(Buffer.alloc(16000 * 2), 16000)!;
+    expect(clip.byteRate).toBe(8000);
+    expect(clip.buffer.length).toBe(8000);
+    expect(tw.media.encodeClip(Buffer.alloc(0), 16000)).toBeNull();
+  });
+});
+
 // The lifecycle hook: the bridge's status handling reads every carrier's events through
 // it (B18: no `provider === …` branch in the bridge), so each module must have one, and
 // it must read what that carrier's own parser produced.
@@ -226,5 +301,30 @@ describe('carrier lifecycle readers', () => {
     }), 'call-1')!);
     expect(done).toMatchObject({ carrierCallId: 'uuid-2', wasAnswered: true });
     expect(done.classify(done.wasAnswered).status).toBe('completed');
+  });
+
+  it('twilio: the CallSid and Twilio`s classifier, read back off its own event', async () => {
+    const { normalizeTwilioCallback, twilioCallEvent } = await import('../../../src/telephony/twilio/twilio.webhook.js');
+    const lifecycle = findCarrierModule('twilio')!.lifecycle!;
+    const sid = `CA${'ab'.repeat(16)}`;
+    const busy = lifecycle.readEvent(twilioCallEvent(normalizeTwilioCallback('status', {
+      CallSid: sid, CallStatus: 'busy', SipResponseCode: '486',
+    }), 'call-1')!);
+    expect(busy).toMatchObject({ carrierCallId: sid, wasAnswered: false });
+    expect(busy.classify(false)).toEqual({ status: 'busy', outcome: 'busy', rawCause: 'busy|486' });
+    expect(busy.classify(true)).toMatchObject({ status: 'completed', outcome: 'remote_hangup' });
+    // A `completed` with a duration was talked on; one with none and no answer seen was picked up
+    // and never put through here: `failed` with its raw cause, as Plivo's (§2.5), never `no_answer`.
+    const done = lifecycle.readEvent(twilioCallEvent(normalizeTwilioCallback('status', {
+      CallSid: sid, CallStatus: 'completed', CallDuration: '31',
+    }), 'call-1')!);
+    expect(done.wasAnswered).toBe(true);
+    expect(done.classify(true).status).toBe('completed');
+    const dropped = lifecycle.readEvent(twilioCallEvent(normalizeTwilioCallback('status', {
+      CallSid: sid, CallStatus: 'completed', CallDuration: '0',
+    }), 'call-1')!);
+    expect(dropped.wasAnswered).toBe(false);
+    expect(dropped.classify(false)).toEqual({ status: 'failed', outcome: 'completed', rawCause: 'completed' });
+    expect(dropped.classify(true).status).toBe('completed');
   });
 });

@@ -14,6 +14,7 @@
  * Scrubbed shapes (log output ONLY — the live request/auth path is untouched):
  *   /media-stream/static/<callId>/<token>     → …/static/<callId>/[REDACTED]
  *   /static-media-stream/<callId>/<token>     → …/<callId>/[REDACTED]   (legacy)
+ *   /webrtc-call/<callId>/pstn-stream/<token>[/<w>] → …/pstn-stream/[REDACTED][/<w>]  (TW8)
  *   /…?token=…                                → …?token=[REDACTED]
  *   /…?hub.verify_token=…                     → …?hub.verify_token=[REDACTED]
  *   /api/v1/recordings/:id?sig=…              → …?sig=[REDACTED]
@@ -70,7 +71,19 @@ export function scrubMediaUrl(url: string): string {
     if (routeIdx >= 0 && segments[routeIdx] === 'media-stream' && segments[routeIdx + 1] === 'static') {
       routeIdx += 1;
     }
-    if (routeIdx >= 0 && segments.length >= routeIdx + 3) {
+    // `/webrtc-call/<callId>/pstn-stream/<token>[/<w>]` (docs/twilio.md TW8): the call id comes
+    // BEFORE the route name here, so the token is the first segment after it and the one after
+    // that, if any, is the media worker hint, which is kept. Applying the rule below instead would
+    // redact the hint and log the token.
+    if (routeIdx >= 0 && segments[routeIdx] === 'pstn-stream') {
+      // Left alone: no segment, or one already redacted (`[REDACTED]`, or the span redactor's
+      // `:token` placeholder, which a real token, a UUID, can never start with).
+      const token = segments[routeIdx + 1] ?? '';
+      if (token !== '' && token !== '[REDACTED]' && !token.startsWith(':')) {
+        segments[routeIdx + 1] = '[REDACTED]';
+        out = segments.join('/') + (queryPart ? `?${queryPart}` : '');
+      }
+    } else if (routeIdx >= 0 && segments.length >= routeIdx + 3) {
       segments[routeIdx + 2] = '[REDACTED]';
       out = segments.join('/') + (queryPart ? `?${queryPart}` : '');
     }

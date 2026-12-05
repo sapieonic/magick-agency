@@ -4,7 +4,8 @@
  * the credential service opening the secret with a real sealer, the Plivo adapter on its fixed
  * host reaching the mock carrier through `setPlivoTransportForTests`, real Postgres.
  *
- * Covers: Enable / Health / Re-point / Disable of the Application; Link / Unlink of a number
+ * Covers: Enable / Health / Re-point / Disable of the Application (a linked number moved off it
+ * named by Health and put back by Re-point); Link / Unlink of a number
  * (its previous app kept and restored); the §8.2 cascade from unassign and a sync that retires the
  * number; a credential disable that keeps every link and route, and an enable that answers them
  * again; revoke refused while inbound is enabled; the partial failures (the carrier accepts
@@ -191,6 +192,42 @@ describe('inbound on a Plivo credential, operator side (integration, mock Plivo)
       expect(await numberRow()).toMatchObject({ inbound_previous_app_id: THEIR_APP });
       const rows = await auditRows('telephony_credential.inbound_repointed');
       expect(rows[1]!.details).toMatchObject({ app_id: second.app_id, replaced_app_id: first.app_id, moved_numbers: [CALLER_ID] });
+    });
+
+    it('a linked number moved to another Application (or to none) in Plivo`s console: health names it off the app, and Re-point puts it back (audited)', async () => {
+      await enable();
+      expect((await link()).statusCode).toBe(200);
+      const ours = ourApp()!.app_id;
+      const health = async () => (await get(`/telephony-credentials/${rig.credentialId}/inbound/health`)).json().health;
+      expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [], numbers_off_app: [] });
+
+      rig.carrier.numbers.find((n) => n.number === PLIVO_NUMBER)!.app_id = THEIR_APP;
+      expect(await health()).toMatchObject({ health: 'ok', numbers_on_trunk: [], numbers_off_app: [CALLER_ID] });
+      const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().repoint).toEqual({ recreated: false, numbers_restored: [CALLER_ID], numbers_on_trunk: [], numbers_not_checked: [] });
+      expect(rig.carrier.numberApp(PLIVO_NUMBER)).toBe(ours);
+      expect(await numberRow()).toMatchObject({ inbound_previous_app_id: THEIR_APP });
+      expect((await auditRows('telephony_credential.inbound_repointed'))[0]!.details).toMatchObject({ app_id: ours, restored_numbers: [CALLER_ID] });
+
+      rig.carrier.numbers.find((n) => n.number === PLIVO_NUMBER)!.app_id = null;
+      expect(await health()).toMatchObject({ numbers_off_app: [CALLER_ID] });
+    });
+
+    it('the walk over the linked numbers runs after the Re-point commits: Plivo failing on a number leaves the new token stored, and the answer and the audit row name it not checked', async () => {
+      await enable();
+      expect((await link()).statusCode).toBe(200);
+      rig.carrier.numbers.find((n) => n.number === PLIVO_NUMBER)!.app_id = THEIR_APP;
+      rig.carrier.injectFault('get_number', { kind: 'status', status: 503 });
+      const res = await post(`/telephony-credentials/${rig.credentialId}/inbound/repoint`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().repoint).toEqual({ recreated: false, numbers_restored: [], numbers_on_trunk: [], numbers_not_checked: [CALLER_ID] });
+      const token = splitInboundToken(ourApp()!.answer_url)!.token!;
+      expect(await telephonyCredentialRepository.inboundTokenMatches(rig.credentialId, hashInboundToken(token))).toBe(true);
+      expect(rig.carrier.numberApp(PLIVO_NUMBER)).toBe(THEIR_APP);
+      expect((await auditRows('telephony_credential.inbound_repointed'))[0]!.details).toMatchObject({
+        app_id: ourApp()!.app_id, restored_numbers: [], numbers_not_checked: [CALLER_ID],
+      });
     });
 
     it('a second Re-point is refused while a call answered before the first is still live (its hangup carries the token it would drop); a call answered since does not block it', async () => {

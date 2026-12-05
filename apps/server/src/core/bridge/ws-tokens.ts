@@ -229,10 +229,12 @@ export class BridgeWsTokens {
    * die with a call. One key per (credential, nonce), `SET NX` with
    * {@link CALLBACK_NONCE_TTL_SECONDS}: a set per credential would grow with every call the
    * number ever took. Past the TTL a replay is answered idempotently by the call it names (the
-   * spine is unique on the carrier's call id). Fails CLOSED when Redis cannot answer
-   * (`unavailable`, QA-F11): the caller refuses the callback with a 503, so the carrier answers
-   * the caller from the Application's fallback URL (or retries the hangup) and no replay can slip
-   * through an outage. With no Redis configured at all (a dev process) every nonce is `claimed`.
+   * spine is unique on the carrier's call id). When Redis cannot answer it resolves
+   * `unavailable`, and the caller decides: Plivo's inbound callbacks fail closed (QA-F11: refused
+   * with a 503, so Plivo answers the caller from the Application's fallback URL or retries the
+   * hangup, and no replay slips through an outage); Twilio's inbound status callback fails open
+   * (TW32: processed with a warning once its signature has passed). With no Redis configured at
+   * all (a dev process) every nonce is `claimed`.
    */
   async claimCredentialCallbackNonce(credentialId: string, nonce: string): Promise<'claimed' | 'replay' | 'unavailable'> {
     if (!this.redis) return 'claimed';

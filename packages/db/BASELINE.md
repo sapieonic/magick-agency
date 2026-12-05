@@ -16,7 +16,8 @@ the SQL is the authority. As of 2026-11-09.
   `dnc_entries.added_by`, `agency_dnc_outbox.added_by`, `agency_calls.initiated_by`) are text.
 - **Foreign keys** only where the table pairs need them; see the open questions for candidates.
 - **Seed.** One reference row, `telephony_providers ('voicelink', 'VoiceLink')`. No super-admin.
-  (0002 adds `plivo`, inactive; 0019 activates it; see below.)
+  (0002 adds `plivo`, inactive; 0019 activates it; 0094 adds `twilio`, inactive; 0095 activates
+  it; see below.)
 - **Extension** `uuid-ossp` for `uuid_generate_v4()` defaults (`audit_logs`, `audio_files`,
   `announcements`); other ids use the built-in `gen_random_uuid()`.
 
@@ -2302,6 +2303,24 @@ today, so the rule lives in the database where no path can miss it. `SET LOCAL l
 retried rather than stall call writes; `db-hygiene.md`). **Down** drops the trigger and the
 function. **Tests**: `test/integration/db/call-style-erasure-migration.test.ts`, the trigger inventory
 in `baseline.test.ts` and the down → up suite.
+
+### 0094 — `migrations/0094_twilio_provider.sql`
+
+Twilio's provider row (docs/twilio.md TW1, TW2): `('twilio', 'Twilio', 'inactive')` inserted into
+`telephony_providers`, `ON CONFLICT (name) DO NOTHING`, as 0002 seeded Plivo's. Credentials may be
+made (`telephony_credentials.provider` references the row by name); numbers, allocations and
+campaigns may not use it until 0095 activates it. One row; no lock timeout. **Down** deletes the row
+only while no `phone_numbers.provider_id` and no `telephony_credentials.provider` references it.
+**Tests**: `test/integration/db/twilio-provider-migration.test.ts`, the seed rows and the down → up
+suite in `baseline-down-up.test.ts`.
+
+### 0095 — `migrations/0095_twilio_active.sql`
+
+Twilio's dial path ships (docs/twilio.md TW2, §4 TW-D): the `twilio` provider row 0094 seeded inactive
+becomes `active`, as 0019 activated Plivo's, so numbers, concurrency allocations and campaigns may name
+it. One row updated in the small provider table; no lock timeout. **Down** sets it back to `inactive`.
+**Tests**: `test/integration/db/twilio-active-migration.test.ts`, the seed rows and the down → up suite
+in `baseline-down-up.test.ts`.
 
 ## Tests
 

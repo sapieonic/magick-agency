@@ -16,7 +16,7 @@ import {
   redactedRequestSpanAttributes,
 } from '../../../src/utils/redact-url.js';
 // The logger's export, i.e. what its request serializer calls.
-import { scrubMediaUrl } from '@magick-agency/observability/logger';
+import { scrubMediaUrl, serializeRequest } from '@magick-agency/observability/logger';
 
 /**
  * `redact-url.ts` — keeping a live bearer credential out of centralised logging
@@ -119,6 +119,70 @@ describe('redactUrl', () => {
     for (const segment of registered) {
       expect(literals?.has(segment)).toBe(true);
     }
+  });
+});
+
+describe('the carrier media stream with its token in the path (docs/twilio.md TW8)', () => {
+  const CALL = '0b7e4c9a-5f1d-4a3e-9c2b-7d8e6f5a4b3c';
+  const STREAM_TOKEN = '9d2f1e7c-3b4a-4c5d-8e6f-1a2b3c4d5e6f';
+
+  it('redactUrl rewrites the token segment, with and without the media worker hint, keeping the call id', () => {
+    expect(redactUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream/${REDACTED_TOKEN_SEGMENT}`);
+    expect(redactUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}/2`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream/${REDACTED_TOKEN_SEGMENT}/2`);
+    expect(redactUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}/2?x=1`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream/${REDACTED_TOKEN_SEGMENT}/2?x=1`);
+  });
+
+  it('redactUrl leaves the query form, and a stream URL with no token segment, unchanged by identity', () => {
+    for (const url of [
+      `/api/v1/webrtc-call/${CALL}/pstn-stream?token=${STREAM_TOKEN}&w=2`,
+      `/api/v1/webrtc-call/${CALL}/pstn-stream`,
+      `/api/v1/webrtc-call/${CALL}/pstn-stream/`,
+      `/api/v1/webrtc-call/${CALL}`,
+      `/api/v1/calls/${CALL}/pstn-stream/${STREAM_TOKEN}`,
+    ]) {
+      expect(redactUrl(url)).toBe(url);
+    }
+  });
+
+  it('no sink keeps the token: the span and handoff-log rule, and the error middlewares` rule', () => {
+    for (const url of [
+      `/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}`,
+      `/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}/1`,
+    ]) {
+      expect(redactUrl(url)).not.toContain(STREAM_TOKEN);
+      expect(redactSpanUrl(url)).not.toContain(STREAM_TOKEN);
+      expect(redactSpanUrl(url)).toContain(`/webrtc-call/${CALL}/pstn-stream/${REDACTED_TOKEN_SEGMENT}`);
+      const attrs = redactedRequestSpanAttributes({ url, headers: { host: 'api.example.test' } });
+      for (const value of Object.values(attrs)) expect(value).not.toContain(STREAM_TOKEN);
+      expect(attrs['url.path']).toBeDefined();
+    }
+  });
+
+  it('the log scrubber (every request log line) keeps neither the token nor drops the hint', () => {
+    // `scrubMediaUrl`'s media-stream rule redacts the SECOND segment after a route name (its other
+    // routes put an id first). On `pstn-stream` the token is the FIRST, so without its own rule a
+    // path-form URL logged its token in clear: with no hint nothing was redacted, and with a hint
+    // the hint was redacted and the token kept.
+    expect(scrubMediaUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream/[REDACTED]`);
+    expect(scrubMediaUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}/2`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream/[REDACTED]/2`);
+    expect(scrubMediaUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream?token=${STREAM_TOKEN}&w=2`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream?token=[REDACTED]&w=2`);
+    // The real request serializer: url, and the parsed params Fastify logs beside it.
+    const line = serializeRequest({
+      method: 'GET', url: `/api/v1/webrtc-call/${CALL}/pstn-stream/${STREAM_TOKEN}/2`,
+      headers: {}, socket: {}, params: { id: CALL, token: STREAM_TOKEN, w: '2' },
+    } as never);
+    expect(JSON.stringify(line)).not.toContain(STREAM_TOKEN);
+  });
+
+  it('the query form is redacted on spans exactly as before', () => {
+    expect(redactSpanUrl(`/api/v1/webrtc-call/${CALL}/pstn-stream?token=${STREAM_TOKEN}&w=2`))
+      .toBe(`/api/v1/webrtc-call/${CALL}/pstn-stream?token=[REDACTED]&w=2`);
   });
 });
 

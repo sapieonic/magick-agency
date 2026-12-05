@@ -1,7 +1,7 @@
 // The registry is `SERVICE_ADAPTERS` (the service's own accounts) plus `TENANT_ADAPTERS`
 // (tenant credentials), held equal to the carrier catalogue by `carrier-conformance.test.ts`:
-// VoiceLink and Plivo. Plivo can cancel a ringing
-// leg (by its request id, then its call id); VoiceLink cannot. There is no transfer gate
+// VoiceLink, Plivo and Twilio. Plivo can cancel a ringing
+// leg (by its request id, then its call id), Twilio by its call id; VoiceLink cannot. There is no transfer gate
 // (no escalation).
 import { describe, it, expect } from 'vitest';
 import { canCancelRinging, queuesOutboundDials, recordsOnDemand, type TelephonyProvider } from '../../../src/telephony/types.js';
@@ -9,6 +9,7 @@ import { VoicelinkAdapter } from '../../../src/telephony/voicelink/voicelink.ada
 import { serviceProviderNames, tenantProviderNames } from '../../../src/telephony/factory.js';
 import { carrierNames } from '../../../src/telephony/carrier-catalog.js';
 import { PlivoAdapter, DEFAULT_PLIVO_SETTINGS } from '../../../src/telephony/plivo/plivo.adapter.js';
+import { TwilioAdapter, DEFAULT_TWILIO_SETTINGS } from '../../../src/telephony/twilio/twilio.adapter.js';
 import { Secret } from '../../../src/telephony/credentials/secret.js';
 import { findCarrierModule } from '../../../src/telephony/carrier-modules.js';
 
@@ -54,6 +55,19 @@ const ADAPTERS: ReadonlyArray<{ name: string; provider: TelephonyProvider; cance
       ...DEFAULT_PLIVO_SETTINGS,
       webhookBaseUrl: 'https://server.test/api/v1/webhooks/plivo',
       authId: 'MAABCDEFGHIJKLMNOPQR',
+      authToken: new Secret('token'),
+    }),
+  },
+  {
+    name: 'twilio',
+    // The dial answers with the call id at once, and `Status=completed` by that id ends the call
+    // ringing or live (docs/twilio.md TW10).
+    cancelRinging: true,
+    provider: new TwilioAdapter({
+      ...DEFAULT_TWILIO_SETTINGS,
+      webhookBaseUrl: 'https://server.test/api/v1/webhooks/twilio',
+      accountMode: 'tenant',
+      accountSid: `AC${'0123456789abcdef'.repeat(2)}`,
       authToken: new Secret('token'),
     }),
   },
@@ -111,20 +125,20 @@ describe('TelephonyProvider capabilities — every adapter in the registry decla
     expect(queuesOutboundDials({ capabilities: undefined })).toBe(false);
   });
 
-  it('only plivo records a live call on demand, and that needs the method as well as the flag', () => {
+  it('plivo and twilio record a live call on demand, and that needs the method as well as the flag', () => {
     // The bridge records a connected inbound call from its bind through this (docs/inbound.md §5):
     // a carrier outside the set records no inbound call, so a flip is a product change.
-    expect(ADAPTERS.filter((a) => recordsOnDemand(a.provider)).map((a) => a.name)).toEqual(['plivo']);
+    expect(ADAPTERS.filter((a) => recordsOnDemand(a.provider)).map((a) => a.name).sort()).toEqual(['plivo', 'twilio']);
     expect(recordsOnDemand({})).toBe(false);
     expect(recordsOnDemand({ capabilities: { cancelRinging: true, recordsOnDemand: true } })).toBe(false);
   });
 
-  it('only plivo can cancel a ringing leg', () => {
+  it('plivo and twilio can cancel a ringing leg', () => {
     // Stated as a set as well as per adapter, so a flip is visible as a change
     // to the platform's cancel-capable cohort — which is what the later
     // predictive-pacing work gates on (the capability, never the provider name).
     expect(ADAPTERS.filter((a) => canCancelRinging(a.provider)).map((a) => a.name).sort())
-      .toEqual(['plivo']);
+      .toEqual(['plivo', 'twilio']);
   });
 
   it('every adapter that can cancel a ringing leg before the carrier names the call has cancelDialRequest', () => {
@@ -133,5 +147,10 @@ describe('TelephonyProvider capabilities — every adapter in the registry decla
     const plivo = ADAPTERS.find((a) => a.name === 'plivo')!.provider;
     expect(typeof plivo.cancelDialRequest).toBe('function');
     expect(typeof plivo.verifyCarrierRequest).toBe('function');
+    // Twilio's dial returns the call id, so a ringing leg is hung up with `endCall`: no request id
+    // to cancel by (the documented rule on `TelephonyProvider.cancelDialRequest`).
+    const twilio = ADAPTERS.find((a) => a.name === 'twilio')!.provider;
+    expect(twilio.cancelDialRequest).toBeUndefined();
+    expect(typeof twilio.verifyCarrierRequest).toBe('function');
   });
 });

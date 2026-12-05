@@ -113,9 +113,15 @@ const CARRIER_MEDIA_PATH_PREFIXES = [
  * same carrier egress IPs as the webhooks, and `browser-stream` is the live
  * agent's own socket: a 429 on either drops the upgrade and the bridge is silent
  * for the rest of the call.
+ *
+ * The `pstn-stream` leg also has a path-token form, `…/:id/pstn-stream/:token[/:w]`
+ * (docs/twilio.md TW8: a carrier that drops the stream URL's query string), matched by
+ * {@link WEBRTC_PSTN_PATH_TOKEN_LEG}: one token segment and at most one hint segment, so the
+ * same bucket and label as the query form.
  */
 const WEBRTC_MEDIA_PARENT_PREFIX = '/api/v1/webrtc-call';
 const WEBRTC_MEDIA_LEG_SUFFIXES = ['/pstn-stream', '/browser-stream'] as const;
+const WEBRTC_PSTN_PATH_TOKEN_LEG = /^\/api\/v1\/webrtc-call\/[^/]+\/pstn-stream\/[^/]+(?:\/[^/]+)?$/;
 
 /**
  * The agent station socket upgrade, `/proxy/agency/station/:sessionId` (`agency.plugin.ts`).
@@ -266,7 +272,7 @@ function isWebhookPath(path: string): boolean {
  */
 function isWebrtcMediaLeg(path: string): boolean {
   if (!hasPrefix(path, WEBRTC_MEDIA_PARENT_PREFIX)) return false;
-  return WEBRTC_MEDIA_LEG_SUFFIXES.some((suffix) => path.endsWith(suffix));
+  return WEBRTC_MEDIA_LEG_SUFFIXES.some((suffix) => path.endsWith(suffix)) || WEBRTC_PSTN_PATH_TOKEN_LEG.test(path);
 }
 
 /** True for any carrier-facing media/clip path — the `carrier_media` bucket. */

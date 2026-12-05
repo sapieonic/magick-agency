@@ -4,9 +4,10 @@ import type { TelephonyInboundService } from '../../../telephony/credentials/inb
 import type { ServiceResult } from '../../../telephony/credentials/credential-service.js';
 
 /*
- * Inbound on a tenant's Plivo credential, for super-admins (docs/inbound.md §8.1, IB6), beside
- * the credential routes and through the same carrier credential service (docs/seams.md §3.4):
- * the credential's Application (enable, disable, health, Re-point) and each synced number's link.
+ * Inbound on a tenant's credential of an inbound carrier (Plivo, Twilio), for super-admins
+ * (docs/inbound.md §8.1, IB6; docs/twilio.md TW19), beside the credential routes and through the
+ * same carrier credential service (docs/seams.md §3.4): the credential's inbound app (Plivo's
+ * Application, Twilio's TwiML App: enable, disable, health, Re-point) and each synced number's link.
  * The wire contract is `@magick-agency/contracts/api/platform/super-admin-inbound`; refusals are
  * the credential routes' codes and statuses (`sendFailure`). The service audits every write
  * itself (the §8.2 cascade audits from wherever it runs), so these handlers do not.

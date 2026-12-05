@@ -55,6 +55,7 @@ import type {
 import type {
   PhoneNumberInboundResponse,
   TelephonyCredentialInboundHealthResponse,
+  TelephonyCredentialInboundRepointResponse,
   TelephonyCredentialInboundResponse,
 } from '@magick-agency/contracts/api/platform/super-admin-inbound';
 
@@ -593,31 +594,34 @@ export async function syncTelephonyCredentialNumbers(id: string): Promise<Teleph
 
 // ── Inbound on a credential and its numbers (docs/inbound.md §8.1, IB6) ─────
 
-/** The credential's inbound state (its Plivo Application) and its synced numbers' links. */
+/** The credential's inbound state (its inbound app on the carrier account) and its synced numbers' links. */
 export async function getCredentialInbound(id: string): Promise<TelephonyCredentialInboundResponse> {
   return saFetch<TelephonyCredentialInboundResponse>(`${SA_BASE}/telephony-credentials/${id}/inbound`);
 }
 
-async function credentialInboundAction(id: string, action: 'enable' | 'disable' | 'repoint'): Promise<TelephonyCredentialInboundResponse> {
+async function credentialInboundAction(id: string, action: 'enable' | 'disable'): Promise<TelephonyCredentialInboundResponse> {
   return saFetch<TelephonyCredentialInboundResponse>(`${SA_BASE}/telephony-credentials/${id}/inbound/${action}`, { method: 'POST' });
 }
 
-/** Make the Application on the tenant's Plivo account. Only an active credential. */
+/** Make the inbound app on the tenant's carrier account. Only an active credential. */
 export async function enableCredentialInbound(id: string): Promise<TelephonyCredentialInboundResponse> {
   return credentialInboundAction(id, 'enable');
 }
 
-/** Delete the Application. Refused while a number is linked (409 `inbound_numbers_linked`). */
+/** Delete the inbound app. Refused while a number is linked (409 `inbound_numbers_linked`). */
 export async function disableCredentialInbound(id: string): Promise<TelephonyCredentialInboundResponse> {
   return credentialInboundAction(id, 'disable');
 }
 
-/** Give the Application this server's URLs now and a new token (the old one kept for a grace). */
-export async function repointCredentialInbound(id: string): Promise<TelephonyCredentialInboundResponse> {
-  return credentialInboundAction(id, 'repoint');
+/**
+ * Give the inbound app this server's URLs now and a new token (the old one kept for a grace), and
+ * put linked numbers found off it back on it; the answer says which (`repoint`).
+ */
+export async function repointCredentialInbound(id: string): Promise<TelephonyCredentialInboundRepointResponse> {
+  return saFetch<TelephonyCredentialInboundRepointResponse>(`${SA_BASE}/telephony-credentials/${id}/inbound/repoint`, { method: 'POST' });
 }
 
-/** Ask the carrier whether the Application's URLs are still the stored ones. */
+/** Ask the carrier whether the inbound app's URLs are still the stored ones. */
 export async function checkCredentialInboundHealth(id: string): Promise<TelephonyCredentialInboundHealthResponse> {
   return saFetch<TelephonyCredentialInboundHealthResponse>(`${SA_BASE}/telephony-credentials/${id}/inbound/health`);
 }
@@ -627,7 +631,7 @@ export async function getPhoneNumberInbound(id: string): Promise<PhoneNumberInbo
   return saFetch<PhoneNumberInboundResponse>(`${SA_BASE}/phone-numbers/${id}/inbound`);
 }
 
-/** Put the number on its credential's Application (the app it was on is kept for Unlink). */
+/** Put the number on its credential's inbound app (the app it was on is kept for Unlink). */
 export async function linkPhoneNumberInbound(id: string): Promise<PhoneNumberInboundResponse> {
   return saFetch<PhoneNumberInboundResponse>(`${SA_BASE}/phone-numbers/${id}/inbound/link`, { method: 'POST' });
 }

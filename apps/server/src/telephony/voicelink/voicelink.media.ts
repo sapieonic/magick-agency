@@ -74,6 +74,8 @@ export const voicelinkCarrier: CarrierModule = {
   answeredHangup: 'close_media',
   // `add_lead` carries the `websocket_url` VoiceLink dials out to; there is no answer XML.
   mediaUrlInDialRequest: true,
+  // The stream URL carries its token in the query (`?token=…`), kept intact by VoiceLink (TW8).
+  streamTokenIn: 'query',
   // No hangup endpoint either for a leg still ringing: it rings on (SP3), `voicelink.capabilities.ts`.
   cancelsRinging: voicelinkCapabilities.cancelsRinging,
   lifecycle: voicelinkLifecycle,

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { AppContext } from '../app-context.js';
 import { webrtcRecordingsRoutes } from './routes/webrtc-recordings.routes.js';
-import { createRecordingAccessResolver, processCredentialSource } from '../telephony/recording-access.js';
+import { createRecordingAccessResolver, processCredentialSource, recordingAccessDepsFromConfig } from '../telephony/recording-access.js';
 
 /**
  * The analysis HTTP surface.
@@ -26,11 +26,7 @@ export const analysisPlugin: FastifyPluginAsync<AnalysisPluginOptions> = async (
     // No ctx (a routing-only app): the route's own refuse-all default.
     ...(opts.ctx
       ? {
-        resolveRecordingAccess: createRecordingAccessResolver({
-          voicelinkHosts: opts.ctx.config.voicelinkRecording.allowedHosts,
-          plivoRedirectHosts: opts.ctx.config.plivoRecording.redirectHosts,
-          credentials: processCredentialSource,
-        }),
+        resolveRecordingAccess: createRecordingAccessResolver(recordingAccessDepsFromConfig(opts.ctx.config, processCredentialSource)),
       }
       : {}),
   });

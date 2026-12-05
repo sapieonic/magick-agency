@@ -1,6 +1,7 @@
 /**
  * **NEW.** Inbound calls in the super-admin console (`docs/inbound.md` §8.1, IB6): a tenant
- * credential's inbound state (one Plivo Application on the tenant's account) and each synced
+ * credential's inbound state (one inbound app on the tenant's account: Plivo's Application or
+ * Twilio's TwiML App, `docs/twilio.md` §2.10) and each synced
  * number's link to it. Only super-admins enable inbound and link numbers: both write to the
  * tenant's carrier account, which tenant admins cannot see (PL15).
  *
@@ -9,7 +10,7 @@
  *  - `GET  /telephony-credentials/:id/inbound`           → `TelephonyCredentialInboundResponse`
  *  - `POST /telephony-credentials/:id/inbound/enable`    → `TelephonyCredentialInboundResponse`
  *  - `POST /telephony-credentials/:id/inbound/disable`   → `TelephonyCredentialInboundResponse`
- *  - `POST /telephony-credentials/:id/inbound/repoint`   → `TelephonyCredentialInboundResponse`
+ *  - `POST /telephony-credentials/:id/inbound/repoint`   → `TelephonyCredentialInboundRepointResponse`
  *  - `GET  /telephony-credentials/:id/inbound/health`    → `TelephonyCredentialInboundHealthResponse`
  *  - `GET  /phone-numbers/:id/inbound`                   → `PhoneNumberInboundResponse`
  *  - `POST /phone-numbers/:id/inbound/link`              → `PhoneNumberInboundResponse`
@@ -58,6 +59,23 @@ export interface TelephonyCredentialInboundHealthCheck {
    * still calls the old ones until a Re-point.
    */
   stored_urls_current: boolean;
+  /**
+   * The credential's linked numbers (E.164) the carrier routes some other way that ignores the
+   * Application, so none of their calls reach this service: on Twilio, a number attached to a SIP
+   * trunk after it was linked (`docs/twilio.md` TW33; Link refuses one). Unlink them (they stay
+   * on the trunk), or take them off the trunk and then Re-point (it puts them back on the
+   * Application). Empty when none, on a carrier without such numbers, and when the carrier could
+   * not be asked.
+   */
+  numbers_on_trunk: string[];
+  /**
+   * The credential's linked numbers (E.164) that are on no Application or on another one at the
+   * carrier, and not on a SIP trunk, so none of their calls reach this service: moved in the
+   * carrier's console, or (Twilio) taken off a trunk, which leaves a number on no App. Re-point
+   * puts them back. Empty when none, and when the carrier could not be asked. Both lists read at
+   * most the first 25 linked numbers.
+   */
+  numbers_off_app: string[];
   checked_at: string;
 }
 
@@ -74,8 +92,8 @@ export interface PhoneNumberInboundLink {
 /**
  * What inbound writes to `super_admin_audit_log` (§9). The credential's: enabled (Application
  * created), disabled (Application deleted, every number unlinked first), re-pointed (its URLs
- * and token replaced). The number's: linked, unlinked (by hand or by the §8.2 cascade, with
- * `details.cause`).
+ * and token replaced, and the linked numbers found off it put back). The number's: linked,
+ * unlinked (by hand or by the §8.2 cascade, with `details.cause`).
  */
 export const INBOUND_SUPER_ADMIN_AUDIT_ACTIONS = [
   'telephony_credential.inbound_enabled',
@@ -116,7 +134,8 @@ export interface TelephonyCredentialInboundNumber {
 export interface TelephonyCredentialInboundResponse {
   inbound: TelephonyCredentialInbound;
   /**
-   * Whether this server can give the carrier inbound URLs (`PLIVO_WEBHOOK_BASE_URL` is set).
+   * Whether this server can give the carrier inbound URLs (the credential's carrier's webhook
+   * base is set: `PLIVO_WEBHOOK_BASE_URL`, `TWILIO_WEBHOOK_BASE_URL`).
    * False: Enable and Re-point are refused (`inbound_unconfigured`).
    */
   webhook_base_configured: boolean;
@@ -128,6 +147,32 @@ export interface TelephonyCredentialInboundResponse {
   connects_agents: boolean;
   /** The credential's numbers that are not deleted, by number. */
   numbers: TelephonyCredentialInboundNumber[];
+}
+
+/**
+ * What a Re-point did to the credential's linked numbers that are still on the carrier account.
+ * With the Application still there, each is read and one found off it (on no Application or
+ * another one) is put back; with the Application gone, every one is moved onto the new one. A
+ * number on a SIP trunk is never written (TW33).
+ */
+export interface TelephonyCredentialInboundRepoint {
+  /** Whether the Application was gone and was made again (or adopted by its name). */
+  recreated: boolean;
+  /** The numbers put (back) on the Application. */
+  numbers_restored: string[];
+  /** The numbers left on their SIP trunk: unlink them, or take them off the trunk and Re-point again. */
+  numbers_on_trunk: string[];
+  /**
+   * The numbers not checked (none of them written): the carrier failed (the one it failed on and
+   * every one after it), or they are past the first 25 linked numbers, all one Re-point checks.
+   * Re-point again; a number past the first 25 is put back by unlinking and linking it again.
+   */
+  numbers_not_checked: string[];
+}
+
+/** Re-point's answer: the credential's inbound state, and what it did to the linked numbers. */
+export interface TelephonyCredentialInboundRepointResponse extends TelephonyCredentialInboundResponse {
+  repoint: TelephonyCredentialInboundRepoint;
 }
 
 export interface TelephonyCredentialInboundHealthResponse {

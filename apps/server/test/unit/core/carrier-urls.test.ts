@@ -81,3 +81,42 @@ describe('carrierCallbackUrl (the dial`s URLs and the signature check`s subject)
     expect(urls.statusCallbackUrl.startsWith('https://Dialer.example.com:443/')).toBe(true);
   });
 });
+
+describe('where the stream URL carries its token and hint (CarrierModule.streamTokenIn, docs/twilio.md TW8)', () => {
+  const twilioBase = 'https://agency.example.com/api/v1/webhooks/twilio';
+
+  it('`query` is byte for byte what an unset place builds, with and without a hint', () => {
+    for (const routeHint of [undefined, null, '2']) {
+      const unset = buildCarrierUrls({ base: plivoBase, callId: 'c1', mediaUrlInDialRequest: false, providerToken: 'p', webhookToken: 'w', routeHint });
+      const query = buildCarrierUrls({ base: plivoBase, callId: 'c1', mediaUrlInDialRequest: false, streamTokenIn: 'query', providerToken: 'p', webhookToken: 'w', routeHint });
+      expect(query).toEqual(unset);
+    }
+    expect(buildCarrierUrls({ base, callId: 'c1', mediaUrlInDialRequest: true, streamTokenIn: 'query', providerToken: 'p', webhookToken: 'w', routeHint: '2' }).mediaStreamUrl)
+      .toBe('wss://agency.example.com/api/v1/webrtc-call/c1/pstn-stream?token=p&w=2');
+  });
+
+  it('`path`, one process: the token is the segment after `pstn-stream`, and the URL has no query', () => {
+    const urls = buildCarrierUrls({ base: twilioBase, callId: 'c1', mediaUrlInDialRequest: false, streamTokenIn: 'path', providerToken: 'p', webhookToken: 'w' });
+    expect(urls.answerStreamUrl).toBe('wss://agency.example.com/api/v1/webrtc-call/c1/pstn-stream/p');
+    expect(urls.mediaStreamUrl).toBeUndefined();
+  });
+
+  it('`path`, a media worker: the hint is the segment after the token; the callbacks keep theirs in the query', () => {
+    const urls = buildCarrierUrls({ base: twilioBase, callId: 'c1', mediaUrlInDialRequest: false, streamTokenIn: 'path', providerToken: 'p', webhookToken: 'w', routeHint: '2' });
+    expect(urls.answerStreamUrl).toBe('wss://agency.example.com/api/v1/webrtc-call/c1/pstn-stream/p/2');
+    expect(urls.answerUrl).toBe(`${twilioBase}/webrtc-answer/c1?token=w&w=2`);
+    expect(urls.statusCallbackUrl).toBe(`${twilioBase}/webrtc-status/c1?token=w&w=2`);
+    expect(urls.recordingCallbackUrl).toBe(`${twilioBase}/webrtc-recording/c1?token=w&w=2`);
+  });
+
+  it('`path` in the dial request too, and under a proxy`s prefix', () => {
+    const prefixed = 'https://agency.example.com/edge/api/v1/webhooks/twilio';
+    const urls = buildCarrierUrls({ base: prefixed, callId: 'c1', mediaUrlInDialRequest: true, streamTokenIn: 'path', providerToken: 'p', webhookToken: 'w', routeHint: '0' });
+    expect(urls.mediaStreamUrl).toBe('wss://agency.example.com/edge/api/v1/webrtc-call/c1/pstn-stream/p/0');
+  });
+
+  it('`path`: a token or hint that is not a plain segment is escaped, so it can add no segment or query', () => {
+    const urls = buildCarrierUrls({ base: twilioBase, callId: 'c1', mediaUrlInDialRequest: false, streamTokenIn: 'path', providerToken: 'a/b?c', webhookToken: 'w', routeHint: '1/x' });
+    expect(urls.answerStreamUrl).toBe('wss://agency.example.com/api/v1/webrtc-call/c1/pstn-stream/a%2Fb%3Fc/1%2Fx');
+  });
+});

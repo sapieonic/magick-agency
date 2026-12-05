@@ -73,6 +73,13 @@ describe('WebSocket maxPayload', () => {
     expect(WS_ROUTE_LARGEST_MESSAGE_BYTES['/proxy/agency/station/:sessionId']).toBe(42_708);
   });
 
+  it('sizes the PSTN leg`s path-token forms (docs/twilio.md TW8) as its query form: the same carrier frames', () => {
+    const query = WS_ROUTE_LARGEST_MESSAGE_BYTES['/api/v1/webrtc-call/:id/pstn-stream'];
+    expect(query).toBeGreaterThan(0);
+    expect(WS_ROUTE_LARGEST_MESSAGE_BYTES['/api/v1/webrtc-call/:id/pstn-stream/:token']).toBe(query);
+    expect(WS_ROUTE_LARGEST_MESSAGE_BYTES['/api/v1/webrtc-call/:id/pstn-stream/:token/:w']).toBe(query);
+  });
+
   it('is configurable as WS_MAX_PAYLOAD_BYTES, never below the largest legitimate message', () => {
     const dflt = parseConfig(env);
     expect(dflt.ok && dflt.config.server.wsMaxPayloadBytes).toBe(WS_MAX_PAYLOAD_DEFAULT_BYTES);

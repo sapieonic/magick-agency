@@ -69,6 +69,26 @@ const CREDENTIAL_PATH_RULES: readonly { readonly prefix: string; readonly litera
   { prefix: 'invites', literals: new Set(['resend']) },
 ];
 
+/**
+ * The carrier media stream's path-token form, `/api/v1/webrtc-call/<id>/pstn-stream/<token>[/<w>]`
+ * (docs/twilio.md TW8): the segment after `pstn-stream` is the purpose-bound provider token. The
+ * log scrubber's media-stream rule redacts the SECOND segment after the route name (its routes put
+ * an id first), which here is the media worker hint, so the token is rewritten here, at its own
+ * position. The query form (`?token=`) is the scrubber's and `redactQuery`'s.
+ */
+const PSTN_STREAM_PATH_TOKEN: readonly string[] = ['', 'api', 'v1', 'webrtc-call'];
+const PSTN_STREAM_SEGMENT = 'pstn-stream';
+
+function redactPstnStreamPathToken(segments: string[]): boolean {
+  if (segments.length < 7) return false;
+  if (!PSTN_STREAM_PATH_TOKEN.every((segment, i) => segments[i] === segment)) return false;
+  if (segments[5] !== PSTN_STREAM_SEGMENT) return false;
+  const token = segments[6] ?? '';
+  if (token === '' || token === REDACTED_TOKEN_SEGMENT) return false;
+  segments[6] = REDACTED_TOKEN_SEGMENT;
+  return true;
+}
+
 /** The literal segments this module knows about, for the test that pins them. */
 export const CREDENTIAL_PATH_LITERALS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   CREDENTIAL_PATH_RULES.map((rule) => [rule.prefix, rule.literals]),
@@ -80,6 +100,9 @@ export const CREDENTIAL_PATH_LITERALS: ReadonlyMap<string, ReadonlySet<string>> 
  * Returns the input **unchanged** whenever nothing matched — identity, not a
  * defensive copy, so a caller (and a test) can compare by `===` to ask "did this
  * URL carry a secret?".
+ *
+ * The carrier media stream's path-token form (`…/pstn-stream/<token>[/<w>]`, TW8) has its token
+ * segment rewritten the same way.
  *
  * The query string is preserved as-is: dropping it would take the one thing a "customer says
  * the filter is wrong" report is answered from. Credentials DO travel in queries here
@@ -97,6 +120,8 @@ export function redactUrl(url: string): string {
   // index 1 and its first parameter at index 2.
   const segments = path.split('/');
   if (segments.length < 3) return url;
+
+  if (redactPstnStreamPathToken(segments)) return segments.join('/') + suffix;
 
   const rule = CREDENTIAL_PATH_RULES.find((candidate) => candidate.prefix === segments[1]);
   if (!rule) return url;

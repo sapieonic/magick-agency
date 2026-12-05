@@ -1236,6 +1236,14 @@ export const agencyInboundApplications = gauge<'health'>(meter, 'agency_inbound_
   description: 'Credentials with inbound enabled, by the last scheduled health check of their carrier Application: ok, url_mismatch, app_missing, unreachable or failed (the check could not run)',
 });
 
+export const agencyInboundNumbersOnTrunk = gauge(meter, 'agency_inbound_numbers_on_trunk', {
+  description: 'Numbers linked to inbound that the last scheduled health check found attached to a SIP trunk on their carrier account: their calls go to the trunk, not here (docs/twilio.md TW33); 0 when none, or when no check could ask',
+});
+
+export const agencyInboundNumbersOffApp = gauge(meter, 'agency_inbound_numbers_off_app', {
+  description: 'Numbers linked to inbound that the last scheduled health check found on no inbound app or another one at their carrier, and not on a SIP trunk: their calls do not reach here until a Re-point puts them back; 0 when none, or when no check could ask',
+});
+
 /** Whether inbound callers can be put through to agents on this deployment (set once, at boot). */
 export function trackInboundConnectAvailable(available: boolean): void {
   agencyInboundConnectAvailable.set(available ? 1 : 0);
@@ -1244,6 +1252,16 @@ export function trackInboundConnectAvailable(available: boolean): void {
 /** One scheduled health pass: how many inbound-enabled credentials ended in each result. */
 export function trackInboundApplicationHealth(counts: Readonly<Record<InboundApplicationHealth, number>>): void {
   for (const health of INBOUND_APPLICATION_HEALTHS) agencyInboundApplications.set({ health }, counts[health]);
+}
+
+/** One scheduled health pass: how many linked numbers, across every credential checked, are on a SIP trunk now. */
+export function trackInboundNumbersOnTrunk(count: number): void {
+  agencyInboundNumbersOnTrunk.set(count);
+}
+
+/** One scheduled health pass: how many linked numbers, across every credential checked, are off the inbound app (not on a trunk). */
+export function trackInboundNumbersOffApp(count: number): void {
+  agencyInboundNumbersOffApp.set(count);
 }
 
 // ─── Live call listening (docs/listening.md) ─────────────────────────────────

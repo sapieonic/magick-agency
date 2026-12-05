@@ -424,6 +424,33 @@ describe('registerRateLimit', () => {
     expect(max(apiReq('/api/v1/calls/x/pstn-stream'))).toBe(DEFAULT_RATE_LIMIT_MAX);
   });
 
+  it('puts the path-token form of the PSTN leg in the same bucket and class (docs/twilio.md TW8)', async () => {
+    const app = { register: mockRegister } as any;
+    await registerRateLimit(app);
+
+    const { max, keyGenerator, allowList } = mockRegister.mock.calls[0]![1] as any;
+    for (const url of [
+      '/api/v1/webrtc-call/8f1c-callid/pstn-stream/3f6b-token',
+      '/api/v1/webrtc-call/8f1c-callid/pstn-stream/3f6b-token/2',
+      '/api/v1/webrtc-call/8f1c-callid/pstn-stream/3f6b-token/2?x=1',
+    ]) {
+      expect(max(apiReq(url))).toBe(DEFAULT_RATE_LIMIT_CARRIER_MEDIA_MAX);
+      expect(keyGenerator(apiReq(url, '6.6.6.6'))).toBe('cm:6.6.6.6');
+      expect(allowList(apiReq(url))).toBe(false);
+      expect(routeClassFor(url)).toBe('media_stream');
+    }
+    // Only one token segment and one hint segment: anything deeper, or under another parent, is not the leg.
+    for (const url of [
+      '/api/v1/webrtc-call/8f1c-callid/pstn-stream/t/2/extra',
+      '/api/v1/webrtc-call/8f1c-callid/pstn-stream/',
+      '/api/v1/calls/x/pstn-stream/t',
+      '/api/v1/webrtc-call/8f1c-callid/browser-stream/t',
+    ]) {
+      expect(max(apiReq(url))).toBe(DEFAULT_RATE_LIMIT_MAX);
+      expect(routeClassFor(url)).not.toBe('media_stream');
+    }
+  });
+
   it('propagates carrierMediaMax / internalMax overrides', async () => {
     const app = { register: mockRegister } as any;
     await registerRateLimit(app, null, { carrierMediaMax: 42, internalMax: 77 });

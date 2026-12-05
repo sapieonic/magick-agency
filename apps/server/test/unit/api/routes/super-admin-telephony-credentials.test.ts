@@ -76,7 +76,7 @@ beforeEach(async () => {
     enable: vi.fn().mockResolvedValue({ ok: true, value: INBOUND_STATE }),
     disable: vi.fn().mockResolvedValue({ ok: true, value: INBOUND_STATE }),
     repoint: vi.fn().mockResolvedValue({ ok: true, value: INBOUND_STATE }),
-    health: vi.fn().mockResolvedValue({ ok: true, value: { inbound: INBOUND_STATE.inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, checked_at: 'x' } } }),
+    health: vi.fn().mockResolvedValue({ ok: true, value: { inbound: INBOUND_STATE.inbound, health: { health: 'ok', mismatched: [], stored_urls_current: true, numbers_on_trunk: [], numbers_off_app: [], checked_at: 'x' } } }),
     numberState: vi.fn().mockResolvedValue({ ok: true, value: NUMBER_STATE }),
     link: vi.fn().mockResolvedValue({ ok: true, value: NUMBER_STATE }),
     unlink: vi.fn().mockResolvedValue({ ok: true, value: NUMBER_STATE }),
@@ -110,6 +110,13 @@ describe('super-admin telephony credential routes', () => {
         number_source: 'manual',
         supports_inbound: false,
         fields: [expect.objectContaining({ key: 'username', secret: false }), expect.objectContaining({ key: 'password', secret: true })],
+      }),
+      expect.objectContaining({
+        provider: 'twilio', display_name: 'Twilio',
+        // Twilio lists an account's numbers (Sync, TW15), and takes inbound calls (TW19).
+        number_source: 'sync',
+        supports_inbound: true,
+        fields: [expect.objectContaining({ key: 'account_sid', secret: false }), expect.objectContaining({ key: 'auth_token', secret: true })],
       }),
     ]);
   });

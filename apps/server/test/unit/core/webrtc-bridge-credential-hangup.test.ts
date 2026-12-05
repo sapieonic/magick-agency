@@ -93,6 +93,7 @@ vi.mock('../../../src/telephony/carrier-modules.js', async (importOriginal) => {
     name: 'plivo',
     answeredHangup: 'rest' as const,
     mediaUrlInDialRequest: false,
+    streamTokenIn: 'query',
     media: { ...vl.media, negotiatesOnStart: false },
   };
   return {

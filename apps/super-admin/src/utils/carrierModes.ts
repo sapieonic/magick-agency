@@ -38,8 +38,10 @@ export function carrierModes(provider: ProviderCapabilities): CarrierModes {
 }
 
 /**
- * Whether "Add number" offers the carrier (CR6): it has the service's own account, or its
- * tenant accounts' numbers are added by hand. A carrier whose numbers sync is never offered.
+ * Whether "Add number" offers the carrier (CR6, amended by TW16 in docs/twilio.md): it has the
+ * service's own account (whether or not its tenant accounts' numbers sync), or its tenant
+ * accounts' numbers are added by hand. A carrier with no service account whose numbers sync is
+ * never offered.
  */
 export function numbersAddedByHand(provider: ProviderCapabilities): boolean {
   const modes = carrierModes(provider);
@@ -48,11 +50,18 @@ export function numbersAddedByHand(provider: ProviderCapabilities): boolean {
 
 /**
  * Whether a number on this carrier may be put on a tenant's own account by hand, so "Add
- * number" asks which account.
+ * number" asks which account. Never on a carrier whose tenant numbers sync, even when it has a
+ * service account too (TW16): there "Add number" adds to the service's own account only.
  */
 export function takesTenantNumbersByHand(provider: ProviderCapabilities): boolean {
   const modes = carrierModes(provider);
   return modes.tenant && modes.numberSource === 'manual';
+}
+
+/** Whether a tenant account's numbers on this carrier come from its credential's "Sync numbers". */
+export function tenantNumbersSync(provider: ProviderCapabilities): boolean {
+  const modes = carrierModes(provider);
+  return modes.tenant && modes.numberSource === 'sync';
 }
 
 /** A tenant's carrier account as operator screens name it in a picker: "Acme · Acme main". */

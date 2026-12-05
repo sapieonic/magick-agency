@@ -5,6 +5,12 @@
 // in-process — and no call control API. `bridge` may be null when the app is
 // built without storage (route-table tests); a connect then is refused by
 // closing the socket.
+//
+// A carrier whose stream URL carries its token in the PATH (`CarrierModule.streamTokenIn:
+// 'path'`, docs/twilio.md TW8: a carrier that drops the stream URL's query string) connects to
+// `GET /:id/pstn-stream/:token`, or `GET /:id/pstn-stream/:token/:w` with a media worker's
+// hint. Both run the same handler as the query form: only where the token and the hint are
+// read differs (`core/bridge/carrier-urls.ts` builds both forms).
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type WebSocket from 'ws';
 import type { WebRtcBridgeManager } from '../../core/webrtc-bridge-manager.js';
@@ -13,11 +19,18 @@ import { createChildLogger } from '@magick-agency/observability';
 
 const log = createChildLogger({ component: 'webrtc-call-routes' });
 
+/** The PSTN media leg's route URLs under `/api/v1/webrtc-call`: the query form, then the two path forms (TW8). */
+export const PSTN_STREAM_ROUTES = {
+  query: '/:id/pstn-stream',
+  path: '/:id/pstn-stream/:token',
+  pathWithHint: '/:id/pstn-stream/:token/:w',
+} as const;
+
 /**
  * WebRTC human calling routes (browser→PSTN bridge).
  *
  * The PSTN media-stream WebSocket leg is registered unauthenticated at the plugin
- * root (VoiceLink, guarded by its purpose-bound provider token).
+ * root (guarded by its purpose-bound provider token).
  */
 export async function webrtcCallRoutes(
   app: FastifyInstance,
@@ -31,14 +44,7 @@ export async function webrtcCallRoutes(
   // add_lead request, Plivo to the one our answer XML names. Either carries a
   // purpose-bound `token` — verify it so a leaked call id alone can't hijack the
   // provider socket.
-  // With media workers, the primary hands this upgrade to the slot its URL's `w` names
-  // (`core/bridge/carrier-urls.ts`, `docs/scaling.md` §2.5); in one process it is unused.
-  app.get('/:id/pstn-stream', { websocket: true, config: { wsOwner: { by: 'carrier_hint', param: 'id' } } }, (socket: WebSocket, request: FastifyRequest<{
-    Params: { id: string };
-    Querystring: { token?: string };
-  }>) => {
-    const { id } = request.params;
-    const token = request.query?.token;
+  const attach = (socket: WebSocket, id: string, token: string | undefined): void => {
     log.info({ callId: id }, 'WebRTC PSTN leg WebSocket connected');
     trackWebsocketConnection('webrtc_pstn', 1);
     socket.on('close', () => trackWebsocketConnection('webrtc_pstn', -1));
@@ -50,5 +56,24 @@ export async function webrtcCallRoutes(
       log.error({ err, callId: id }, 'Error attaching PSTN leg');
       try { socket.close(); } catch { /* ignore */ }
     });
+  };
+
+  // The query form (`?token=…[&w=…]`). With media workers, the primary hands this upgrade to the
+  // slot its URL's `w` query names (`docs/scaling.md` §2.5); in one process it is unused.
+  app.get(PSTN_STREAM_ROUTES.query, { websocket: true, config: { wsOwner: { by: 'carrier_hint', param: 'id' } } }, (socket: WebSocket, request: FastifyRequest<{
+    Params: { id: string };
+    Querystring: { token?: string };
+  }>) => {
+    attach(socket, request.params.id, request.query?.token);
   });
+
+  // The path forms (TW8): the token is the `:token` segment and the hint the `:w` segment; a
+  // query on them is never read. Without the hint segment a media worker cluster has no owner
+  // for the upgrade (503), as the query form without `w`.
+  const pathOwner = { wsOwner: { by: 'carrier_hint' as const, param: 'id', hintParam: 'w' } };
+  const onPathForm = (socket: WebSocket, request: FastifyRequest<{ Params: { id: string; token: string } }>): void => {
+    attach(socket, request.params.id, request.params.token);
+  };
+  app.get(PSTN_STREAM_ROUTES.path, { websocket: true, config: pathOwner }, onPathForm);
+  app.get(PSTN_STREAM_ROUTES.pathWithHint, { websocket: true, config: pathOwner }, onPathForm);
 }

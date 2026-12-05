@@ -80,6 +80,8 @@ export const plivoCarrier: CarrierModule = {
   answeredHangup: 'rest',
   // The stream URL goes in the answer XML Plivo fetches on answer, not in the dial.
   mediaUrlInDialRequest: false,
+  // The stream URL carries its token in the query (`?token=…`), kept intact by Plivo (TW8).
+  streamTokenIn: 'query',
   // A ringing dial is cancelled by its request id (`plivo.capabilities.ts`).
   cancelsRinging: plivoCapabilities.cancelsRinging,
   lifecycle: plivoLifecycle,

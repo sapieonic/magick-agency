@@ -79,11 +79,21 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /api/v1/webhooks/plivo/webrtc-answer/:_', 'Plivo answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/webrtc-status/:_', 'Plivo ring and hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/webrtc-recording/:_', 'Plivo recording-ready callback (carrier-facing)'],
+  // Twilio's outbound callbacks (docs/twilio.md §2.7, TW9): token and signature checked.
+  ['POST /api/v1/webhooks/twilio/webrtc-answer/:_', 'Twilio answer callback, replies TwiML (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/webrtc-status/:_', 'Twilio ring and terminal status callback (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/webrtc-recording/:_', 'Twilio recording-ready callback (carrier-facing)'],
   // Inbound calls (docs/inbound.md §3.1): the credential's Plivo Application posts these.
   ['POST /api/v1/webhooks/plivo/inbound-answer/:_', 'Plivo inbound answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-status/:_', 'Plivo inbound hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-fallback', 'Plivo inbound fallback answer URL: fixed XML, no state (carrier-facing)'],
+  // Inbound calls on Twilio (docs/twilio.md §2.10): the credential's TwiML App posts these.
+  ['POST /api/v1/webhooks/twilio/inbound-answer/:_', 'Twilio inbound answer callback, replies TwiML (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/inbound-status/:_', 'Twilio inbound status callback (carrier-facing)'],
+  ['POST /api/v1/webhooks/twilio/inbound-fallback', 'Twilio inbound fallback URL: fixed TwiML, no state (carrier-facing)'],
   ['WS /api/v1/webrtc-call/:_/pstn-stream', 'carrier PSTN media leg, VoiceLink and Plivo (carrier-facing WS)'],
+  ['WS /api/v1/webrtc-call/:_/pstn-stream/:_', 'carrier PSTN media leg, token in the path (docs/twilio.md TW8; carrier-facing WS)'],
+  ['WS /api/v1/webrtc-call/:_/pstn-stream/:_/:_', 'carrier PSTN media leg, token and media worker hint in the path (TW8; carrier-facing WS)'],
   ['GET /api/v1/webrtc-recordings/:_', 'signed recording playback (the HMAC token is the credential)'],
   ['GET /super-admin/usage', 'super-admin usage counts'],
   // No super-admin screen calls it yet; once one does it moves to the console inventory.

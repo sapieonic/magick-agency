@@ -1,5 +1,5 @@
 /**
- * Inbound calls on Plivo numbers (`docs/inbound.md`, decisions IB1–IB8): the vocabularies of
+ * Inbound calls on Plivo and Twilio numbers (`docs/inbound.md`, decisions IB1–IB8): the vocabularies of
  * the inbound spine (`agency_inbound_calls`, `0024_inbound.sql`), an inbound route's configuration
  * and its defaults and limits. Types and `as const` lists only, like the rest of this barrel.
  *

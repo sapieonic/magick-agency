@@ -11,11 +11,14 @@ const mocks = vi.hoisted(() => ({
   providers: vi.fn(),
   credentials: vi.fn(),
   dialReady: vi.fn((_provider: string, _account: 'service' | 'tenant') => true),
+  serviceReady: vi.fn((_provider: string) => true),
 }));
 
 // Whether a carrier can dial from this server (PL12) is its own module's question
 // (`carrier-dial-readiness.test.ts`); here it is scripted.
-vi.mock('../../../../src/telephony/carrier-dial-readiness.js', () => ({ carrierDialReady: mocks.dialReady }));
+vi.mock('../../../../src/telephony/carrier-dial-readiness.js', () => ({
+  carrierDialReady: mocks.dialReady, serviceAccountDialReady: mocks.serviceReady,
+}));
 
 const carriers = vi.hoisted(() => ({} as Record<string, { accounts: { service: boolean; tenant: boolean } } | undefined>));
 vi.mock('../../../../src/telephony/carrier-catalog.js', async (importOriginal) =>
@@ -45,6 +48,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   carriers['voicelink'] = { accounts: { service: true, tenant: false } };
   mocks.dialReady.mockImplementation(() => true);
+  mocks.serviceReady.mockImplementation(() => true);
   mocks.providers.mockResolvedValue([{ name: 'plivo', status: 'active' }, { name: 'voicelink', status: 'active' }]);
   mocks.credentials.mockResolvedValue([
     cred({ id: 'cred-1', label: 'Main' }),
@@ -91,6 +95,19 @@ describe('GET /proxy/agency/carriers', () => {
       { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
     ]);
     expect(mocks.dialReady).toHaveBeenCalledWith('plivo', 'tenant');
+  });
+
+  it('a service account that cannot dial from this server (optional and not configured, TW3) is not offered; its tenant accounts still are', async () => {
+    carriers['voicelink'] = { accounts: { service: true, tenant: true } };
+    mocks.serviceReady.mockImplementation((provider: string) => provider !== 'voicelink');
+    mocks.credentials.mockResolvedValue([cred({ id: 'vl-1', provider: 'voicelink', label: 'Own line' })]);
+    const res = await app.inject({ method: 'GET', url: '/proxy/agency/carriers' });
+    expect(res.json().carriers).toEqual([
+      { telephony_provider: 'voicelink', telephony_credential_id: 'vl-1', label: 'Own line', status: 'active' },
+    ]);
+    expect(mocks.serviceReady).toHaveBeenCalledWith('voicelink');
+    // A carrier with no service account is never asked.
+    expect(mocks.serviceReady).not.toHaveBeenCalledWith('plivo');
   });
 
   it('a tenant with no credentials sees only the service carrier', async () => {

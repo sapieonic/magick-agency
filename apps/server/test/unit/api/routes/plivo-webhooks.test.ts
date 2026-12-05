@@ -314,6 +314,45 @@ describe('POST /plivo/webrtc-recording/:callId', () => {
   });
 });
 
+// A refusal (403) is for a callback that is wrong; a fault (503, which Plivo retries) for one we
+// could not check because a read failed, as the handler's own contract says.
+describe('the call or its account could not be READ: a fault, not a refusal', () => {
+  const statusPath = `/webrtc-status/${CALL_ID}?token=wh&w=3`;
+  const recPath = `/webrtc-recording/${CALL_ID}?token=wh&w=3`;
+  const STATUS = { CallStatus: 'completed', CallUUID: 'uuid-1' };
+  const REC = { RecordUrl: 'https://media.plivo.com/v1/Account/MAXX/Recording/rec-1.mp3', RecordingID: 'rec-1', CallUUID: 'uuid-1' };
+
+  it.each([
+    ['status', statusPath, STATUS],
+    ['recording', recPath, REC],
+  ] as const)('%s: a lookup that throws is a 503, no nonce claimed', async (_n, path, params) => {
+    bridge.carrierCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+    const app = await buildApp(bridge);
+    expect((await post(app, path, params)).statusCode).toBe(503);
+    expect(bridge.claimCallbackNonce).not.toHaveBeenCalled();
+    expect(bridge.handleCarrierStatus).not.toHaveBeenCalled();
+    expect(bridge.handleCarrierRecording).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['status', statusPath, STATUS],
+    ['recording', recPath, REC],
+  ] as const)('%s: a lookup that answers null (no such call, another carrier`s, a credential that cannot serve) is a 403', async (_n, path, params) => {
+    bridge.carrierCallbackAdapter.mockResolvedValueOnce(null);
+    const app = await buildApp(bridge);
+    expect((await post(app, path, params)).statusCode).toBe(403);
+  });
+
+  it('the answer: a lookup that throws is the hangup XML, as before', async () => {
+    bridge.carrierCallbackAdapter.mockRejectedValueOnce(new Error('connection terminated'));
+    const app = await buildApp(bridge);
+    const res = await post(app, answerPath, ANSWER);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe(PLIVO_HANGUP_XML);
+    expect(bridge.answerCarrierCall).not.toHaveBeenCalled();
+  });
+});
+
 // The signature covers the URL the dial handed Plivo, byte for byte. These bases are what
 // an operator may well write: a host in capitals with an explicit default port (`URL`
 // would lower-case the one and drop the other), a trailing slash, and a path prefix a

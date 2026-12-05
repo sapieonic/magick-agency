@@ -77,6 +77,17 @@ vi.mock('../../../src/audit/audit-logger.js', () => ({
   auditLogger: { log: vi.fn() },
 }));
 
+// The service account's readiness (docs/twilio.md TW3): the real rule unless a test names a
+// carrier whose service account is not ready.
+const { serviceReadiness } = vi.hoisted(() => ({ serviceReadiness: { notReady: new Set<string>() } }));
+vi.mock('../../../src/telephony/carrier-dial-readiness.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/telephony/carrier-dial-readiness.js')>();
+  return {
+    ...actual,
+    serviceAccountDialReady: (provider: string) => !serviceReadiness.notReady.has(provider) && actual.serviceAccountDialReady(provider),
+  };
+});
+
 const { mockAnalytics } = vi.hoisted(() => ({
   mockAnalytics: {
     trackWebrtcCallInitiated: vi.fn(),
@@ -444,6 +455,29 @@ describe('WebRtcBridgeManager dial — a failure before the carrier leg is place
     expect(mgr.getActiveCallIds()).toEqual([]);
     expect(mgr.heldLeases()).toEqual([]);
     expect(browser.listeners()).toBe(0);
+  });
+
+  it('a dial on the service`s account of a carrier whose service account is not ready is a dial not sent (TW3)', async () => {
+    serviceReadiness.notReady.add('voicelink');
+    try {
+      const cm = makeCallManager();
+      const mgr = new WebRtcBridgeManager(cm as any, null);
+      const events: Array<{ phase: string }> = [];
+      mgr.onLifecycle((ev) => events.push(ev));
+      const browser = countingWs();
+
+      const err = await dial(mgr, VL_PARAMS, browser).then(() => null, (e: unknown) => e);
+
+      expect(err).toBeInstanceOf(WebRtcCallError);
+      expect((err as WebRtcCallError).code).toBe('carrier_dial_not_sent');
+      expect(mockAdapter.initiateCall).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+      expect(mgr.getActiveCallIds()).toEqual([]);
+      expect(mgr.heldLeases()).toEqual([]);
+      expect(browser.listeners()).toBe(0);
+    } finally {
+      serviceReadiness.notReady.clear();
+    }
   });
 
   it('a teardown while the token store is in flight does not dial: one `ended`, no carrier request', async () => {

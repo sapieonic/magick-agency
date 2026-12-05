@@ -69,6 +69,7 @@ vi.mock('../../../src/telephony/carrier-modules.js', async (importOriginal) => {
     name: 'l16',
     answeredHangup: 'rest' as const,
     mediaUrlInDialRequest: false,
+    streamTokenIn: 'query',
     media: {
       ...vl.media,
       formatLabel: 'L16 16kHz',

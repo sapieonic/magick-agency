@@ -14,7 +14,7 @@ import styles from '../SAPhoneNumbersPage.module.css';
 /**
  * A number's inbound link (docs/inbound.md §8.1, IB6), shown only for a number on a tenant's own
  * carrier account whose carrier takes inbound calls (`supports_inbound`, docs/carriers.md CR11):
- * Link puts it on its credential's carrier Application (the app it was on is kept), Unlink puts it back. Only super-admins do this,
+ * Link puts it on its credential's inbound app on the carrier (the app it was on is kept), Unlink puts it back. Only super-admins do this,
  * one number at a time, never on sync. An account's inbound route can answer a number only
  * while it is linked; until one does, its callers hear the closed message, and the Missed rows of
  * callers who match no contact belong to no account, so no console screen shows them: this panel
@@ -137,7 +137,7 @@ export function PhoneNumberInboundPanel({ phoneNumberId, provider, onChanged }: 
         title={confirm === 'unlink' ? 'Unlink from inbound?' : 'Link to inbound?'}
         message={confirm === 'unlink'
           ? `${state?.phone_number ?? 'The number'} goes back to the ${carrier} app it was on, and its account route stops answering it.`
-          : `Calls to ${state?.phone_number ?? 'the number'} will be answered by this service, on ${state?.credential?.label ?? 'its credential'}’s inbound Application. `
+          : `Calls to ${state?.phone_number ?? 'the number'} will be answered by this service, on ${state?.credential?.label ?? 'its credential'}’s inbound app. `
             + 'Until an account admin adds it to an inbound route, callers hear the closed message. '
             + 'The app it is on now is remembered, so Unlink can put it back.'}
         confirmLabel={confirm === 'unlink' ? 'Unlink' : 'Link'}

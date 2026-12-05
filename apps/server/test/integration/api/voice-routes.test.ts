@@ -209,4 +209,27 @@ describe('voice plugin routes against the real bridge (integration)', () => {
     });
     expect(getVoiceEngine()!.bridge.getSession(callId)!.pstnWs).toBeNull();
   });
+
+  // The path-token forms (docs/twilio.md TW8): the same token check, the token read from the path.
+  it('pstn-stream with the token in the path, with or without a hint segment: the right token becomes the PSTN leg', async () => {
+    for (const hint of ['', '/0']) {
+      const { callId, providerToken } = await dial();
+      const ws = await connect(`/api/v1/webrtc-call/${callId}/pstn-stream/${providerToken}${hint}`);
+      await vi.waitFor(() => expect(getVoiceEngine()!.bridge.getSession(callId)!.pstnWs).not.toBeNull());
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+      ws.terminate();
+    }
+  });
+
+  it('pstn-stream with the token in the path: a wrong token is closed and never attached, and a query token is not read', async () => {
+    const { callId, providerToken } = await dial();
+    for (const path of [`/pstn-stream/forged`, `/pstn-stream/forged/0`, `/pstn-stream/forged?token=${providerToken}`]) {
+      const ws = await connect(`/api/v1/webrtc-call/${callId}${path}`);
+      await new Promise<void>((resolve) => {
+        if (ws.readyState === WebSocket.CLOSED) resolve();
+        else ws.once('close', () => resolve());
+      });
+      expect(getVoiceEngine()!.bridge.getSession(callId)!.pstnWs).toBeNull();
+    }
+  });
 });

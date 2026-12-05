@@ -29,6 +29,9 @@ const CARRIER_FRAME_METADATA_BYTES = 4 * 1024;
 /** One second of G.711 A-law, 8 kHz mono: VoiceLink's wire audio (`voicelink.media.ts`). */
 const ALAW_8K_ONE_SECOND_BYTES = 8_000;
 
+/** A carrier media stream's largest frame: one second of 8 kHz G.711 in one frame, plus metadata. */
+const CARRIER_STREAM_LARGEST_MESSAGE_BYTES = base64Length(ALAW_8K_ONE_SECOND_BYTES) + CARRIER_FRAME_METADATA_BYTES;
+
 /**
  * The largest message each WebSocket route legitimately receives, in bytes, keyed by the
  * route's URL as Fastify's `onRoute` reports it. `test/unit/app/websocket-max-payload.test.ts`
@@ -45,7 +48,9 @@ const ALAW_8K_ONE_SECOND_BYTES = 8_000;
  *  - **Carrier PSTN media stream**, `/api/v1/webrtc-call/:id/pstn-stream`: VoiceLink's
  *    Twilio-shaped JSON, A-law 8 kHz, sent in 20 ms chunks (216 base64 characters), or
  *    Plivo's JSON, μ-law 8 kHz (one byte a sample too, so the same size). Sized for one
- *    second of audio in one frame plus metadata, far above anything observed.
+ *    second of audio in one frame plus metadata, far above anything observed. Its path-token
+ *    forms (`…/pstn-stream/:token` and `…/:token/:w`, docs/twilio.md TW8) carry the same
+ *    frames (Twilio's Media Streams, μ-law 8 kHz) and are sized the same.
  *  - **Supervisor's listener socket**, `/proxy/agency/listen/:sessionId/:listenId`: control frames
  *    only (`ping`, `stop`), tens of bytes; the audio flows the other way. The socket reads at most
  *    `LISTEN_MAX_CLIENT_MESSAGE_BYTES` (256) and ignores anything longer (`listen-socket.ts`).
@@ -55,7 +60,9 @@ export const WS_ROUTE_LARGEST_MESSAGE_BYTES: Readonly<Record<string, number>> = 
     base64Length(PCM16_16K_ONE_SECOND_BYTES) + STATION_MEDIA_ENVELOPE_BYTES,
     AGENCY_STATION_ALAW8_MAX_FRAME_BYTES,
   ),
-  '/api/v1/webrtc-call/:id/pstn-stream': base64Length(ALAW_8K_ONE_SECOND_BYTES) + CARRIER_FRAME_METADATA_BYTES,
+  '/api/v1/webrtc-call/:id/pstn-stream': CARRIER_STREAM_LARGEST_MESSAGE_BYTES,
+  '/api/v1/webrtc-call/:id/pstn-stream/:token': CARRIER_STREAM_LARGEST_MESSAGE_BYTES,
+  '/api/v1/webrtc-call/:id/pstn-stream/:token/:w': CARRIER_STREAM_LARGEST_MESSAGE_BYTES,
   '/proxy/agency/listen/:sessionId/:listenId': LISTEN_MAX_CLIENT_MESSAGE_BYTES,
 };
 
