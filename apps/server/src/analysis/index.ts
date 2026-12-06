@@ -1,6 +1,6 @@
 import type { AppConfig } from '../config/schema.js';
 import { PostCallAnalysisService } from './analysis.service.js';
-import { aiClientConfigProblem, createAiClient, type AiClientConfig } from '../ai/index.js';
+import { aiClientConfigProblem, createAiClient, type AiClient, type AiClientConfig } from '../ai/index.js';
 import { isGemini3Model } from '../ai/gemini.client.js';
 import { createChildLogger } from '@magick-agency/observability';
 
@@ -63,6 +63,57 @@ function anthropicClientConfig(pca: PostCallAnalysisConfig, model: string, apiKe
   };
 }
 
+/**
+ * The fallback's client config (`POST_CALL_ANALYSIS_FALLBACK_*`), or null when none is set.
+ * openai_compatible is OpenAI itself here (no base URL or headers); anthropic shares the
+ * block's max output tokens, thinking and effort; gemini its thinking level and service tier
+ * (POST_CALL_ANALYSIS_THINKING_LEVEL / _SERVICE_TIER, accepted at boot for a gemini fallback
+ * behind another primary); every fallback shares the timeout.
+ */
+export function postCallAnalysisFallbackClientConfig(config: AppConfig): AiClientConfig | null {
+  const pca = config.postCallAnalysis;
+  const fb = pca.fallback;
+  if (!fb) return null;
+  switch (fb.provider) {
+    case 'gemini':
+      return {
+        provider: 'gemini',
+        model: fb.model,
+        apiKey: fb.apiKey ?? '',
+        timeoutMs: pca.timeoutMs,
+        ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
+        ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
+      };
+    case 'anthropic':
+      return anthropicClientConfig(pca, fb.model, fb.apiKey);
+    case 'openai_compatible':
+      return {
+        provider: 'openai_compatible',
+        model: fb.model,
+        ...(fb.apiKey ? { apiKey: fb.apiKey } : {}),
+        timeoutMs: pca.timeoutMs,
+      };
+  }
+}
+
+/** The fallback client, or undefined when none is configured or its config is incomplete (logged). */
+function createFallback(config: AppConfig): { client: AiClient; temperature: number | null } | undefined {
+  const fbConfig = postCallAnalysisFallbackClientConfig(config);
+  if (!fbConfig) return undefined;
+  const problem = aiClientConfigProblem(fbConfig);
+  if (problem) {
+    log.warn({ provider: fbConfig.provider }, `Post-call analysis fallback configured but ${problem} — running without a fallback`);
+    return undefined;
+  }
+  if (fbConfig.provider === 'gemini' && fbConfig.thinkingLevel && !isGemini3Model(fbConfig.model)) {
+    log.warn(
+      { model: fbConfig.model, thinkingLevel: fbConfig.thinkingLevel, fallback: true },
+      'POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini 3.x setting; this fallback model keeps its default thinking',
+    );
+  }
+  return { client: createAiClient(fbConfig), temperature: config.postCallAnalysis.fallback?.temperature ?? null };
+}
+
 export function createAnalysisService(config: AppConfig): PostCallAnalysisService | null {
   if (!config.postCallAnalysis.enabled) {
     log.info('Post-call analysis is disabled');
@@ -83,8 +134,14 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
       'POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini 3.x setting; this model keeps its default thinking',
     );
   }
+  const fallback = createFallback(config);
   log.info(
-    { provider: client.provider, model: client.model, input: config.postCallAnalysis.input },
+    {
+      provider: client.provider,
+      model: client.model,
+      input: config.postCallAnalysis.input,
+      ...(fallback ? { fallbackProvider: fallback.client.provider, fallbackModel: fallback.client.model } : {}),
+    },
     'Post-call analysis service initialized',
   );
   return new PostCallAnalysisService({
@@ -93,6 +150,7 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
     maxConversationTurns: config.postCallAnalysis.maxConversationTurns,
     temperature: config.postCallAnalysis.temperature,
     input: config.postCallAnalysis.input,
+    ...(fallback ? { fallback } : {}),
   });
 }
 

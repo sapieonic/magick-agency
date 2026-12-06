@@ -37,6 +37,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 import {
   createAnalysisService,
   postCallAnalysisClientConfig,
+  postCallAnalysisFallbackClientConfig,
 } from '../../../src/analysis/index.js';
 import type { AppConfig } from '../../../src/config/schema.js';
 
@@ -165,5 +166,71 @@ describe('POST_CALL_ANALYSIS_THINKING_LEVEL on the gemini client', () => {
       { model: 'gemini-2.5-flash', thinkingLevel: 'low' },
       expect.stringContaining('Gemini 3.x setting'),
     );
+  });
+});
+
+describe('createAnalysisService: fallback provider', () => {
+  const withFallback = (fallback: Record<string, unknown> | undefined) => makeConfig({
+    provider: 'anthropic', model: 'test-model', apiKey: 'a', temperature: null,
+    maxOutputTokens: 16000, anthropicThinking: 'adaptive', anthropicEffort: 'medium', fallback,
+  });
+
+  it('no fallback configured: none built', () => {
+    const config = withFallback(undefined);
+    expect(postCallAnalysisFallbackClientConfig(config)).toBeNull();
+    expect(createAnalysisService(config)?.['fallback']).toBeNull();
+  });
+
+  it('gemini fallback: its own model and key, the shared timeout, its temperature passed to the service', () => {
+    const config = withFallback({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', temperature: 0.3 });
+    expect(postCallAnalysisFallbackClientConfig(config)).toEqual({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000,
+    });
+    const fallback = createAnalysisService(config)?.['fallback'];
+    expect([fallback?.client.provider, fallback?.client.model, fallback?.temperature]).toEqual(['gemini', 'gemini-3.5-flash', 0.3]);
+  });
+
+  it('anthropic and openai fallbacks: anthropic shares the block settings; openai is OpenAI itself (no base URL)', () => {
+    const behindGemini = makeConfig({
+      provider: 'gemini', apiKey: 'g', baseUrl: 'https://example.test/v1',
+      maxOutputTokens: 8000, anthropicThinking: 'off', anthropicEffort: 'high',
+      fallback: { provider: 'anthropic', model: 'test-model', apiKey: 'a', temperature: null },
+    });
+    expect(postCallAnalysisFallbackClientConfig(behindGemini)).toEqual({
+      provider: 'anthropic', model: 'test-model', apiKey: 'a',
+      maxOutputTokens: 8000, thinking: 'off', effort: 'high', timeoutMs: 30000,
+    });
+    expect(postCallAnalysisFallbackClientConfig(makeConfig({
+      baseUrl: 'https://example.test/v1',
+      fallback: { provider: 'openai_compatible', model: 'gpt-4o-mini', apiKey: 'o', temperature: 0.3 },
+    }))).toEqual({ provider: 'openai_compatible', model: 'gpt-4o-mini', apiKey: 'o', timeoutMs: 30000 });
+  });
+
+  it('gemini fallback: takes the block\'s Gemini thinking level and service tier, and warns when its model has no thinking level', () => {
+    const config = withFallback({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', temperature: 0.3 });
+    config.postCallAnalysis.thinkingLevel = 'low';
+    config.postCallAnalysis.serviceTier = 'flex';
+    expect(postCallAnalysisFallbackClientConfig(config)).toEqual({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000, thinkingLevel: 'low', serviceTier: 'flex',
+    });
+    // The anthropic primary takes neither.
+    expect(postCallAnalysisClientConfig(config)).not.toHaveProperty('thinkingLevel');
+    expect(postCallAnalysisClientConfig(config)).not.toHaveProperty('serviceTier');
+
+    logs.warn.mockClear();
+    expect(createAnalysisService(config)).not.toBeNull();
+    expect(logs.warn).not.toHaveBeenCalled();
+    config.postCallAnalysis.fallback!.model = 'gemini-2.5-flash';
+    expect(createAnalysisService(config)?.['fallback']?.client.model).toBe('gemini-2.5-flash');
+    expect(logs.warn).toHaveBeenCalledWith(
+      { model: 'gemini-2.5-flash', thinkingLevel: 'low', fallback: true },
+      expect.stringContaining('Gemini 3.x setting'),
+    );
+  });
+
+  it('a fallback without its key leaves the primary running alone', () => {
+    const service = createAnalysisService(withFallback({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: undefined, temperature: 0.3 }));
+    expect(service).not.toBeNull();
+    expect(service?.['fallback']).toBeNull();
   });
 });

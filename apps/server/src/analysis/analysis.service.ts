@@ -3,7 +3,7 @@ import type { ConversationEntry } from '@magick-agency/db/models/conversation-en
 import type { AnalyticsConfig } from '@magick-agency/db/models/prompt.model';
 import { buildAnalysisPrompt, buildJsonSchema, uniqueDimensions } from './prompt-builder.js';
 import { withRetry } from '../utils/retry.js';
-import type { AiClient, AiInputPart, AiUsage } from '../ai/index.js';
+import { AiError, type AiClient, type AiInputPart, type AiUsage } from '../ai/index.js';
 import { Traced } from '@magick-agency/observability';
 import { createChildLogger } from '@magick-agency/observability';
 
@@ -18,6 +18,18 @@ export interface AnalysisServiceConfig {
   temperature: number | null;
   /** `audio` also sends the recording; the client must accept files. Default `transcript`. */
   input?: 'transcript' | 'audio';
+  /**
+   * Asked once the primary has failed a call for good: refused, a non-retryable error, or its
+   * retries used up (a failed heartbeat is not a failure of the primary and never falls back).
+   * Transcript input only. Absent: a failed analysis fails as before, and `_meta` is unchanged.
+   */
+  fallback?: AnalysisFallback;
+}
+
+/** The fallback provider's client and the temperature it is asked with (null: none). */
+export interface AnalysisFallback {
+  client: AiClient;
+  temperature: number | null;
 }
 
 /** The recording, for `audio` input. */
@@ -62,6 +74,7 @@ export class PostCallAnalysisService {
   private readonly maxConversationTurns: number;
   private readonly temperature: number | null;
   private readonly input: 'transcript' | 'audio';
+  private readonly fallback: AnalysisFallback | null;
 
   constructor(config: AnalysisServiceConfig) {
     this.client = config.client;
@@ -69,8 +82,12 @@ export class PostCallAnalysisService {
     this.maxConversationTurns = config.maxConversationTurns;
     this.temperature = config.temperature;
     this.input = config.input ?? 'transcript';
+    this.fallback = config.fallback ?? null;
     if (this.input === 'audio' && !this.client.capabilities.fileInput) {
       throw new Error(`Post-call analysis input=audio needs a provider that accepts audio; ${this.client.provider} does not`);
+    }
+    if (this.input === 'audio' && this.fallback) {
+      throw new Error('Post-call analysis with a fallback provider needs input=transcript: the fallback reads the transcript only');
     }
   }
 
@@ -162,18 +179,25 @@ export class PostCallAnalysisService {
       ? [{ type: 'file', file: recording }, { type: 'text', text: userPrompt }]
       : [{ type: 'text', text: userPrompt }];
 
-    let parsed: { result: { common: CallAnalysisResult['common']; custom: Record<string, unknown>; style?: unknown }; usage: AiUsage };
-    try {
-      parsed = await withRetry(
+    type Parsed = { result: { common: CallAnalysisResult['common']; custom: Record<string, unknown>; style?: unknown }; usage: AiUsage };
+    // A heartbeat's own failure (the job lost its claim) ends the run; it never falls back.
+    let heartbeatError: unknown;
+    // One provider's answer: up to three requests, a heartbeat before each.
+    const ask = (client: AiClient, temperature: number | null): Promise<Parsed> => withRetry(
         async () => {
-          await opts?.heartbeat?.();
+          try {
+            await opts?.heartbeat?.();
+          } catch (err) {
+            heartbeatError = err;
+            throw err;
+          }
           const requestStart = Date.now();
-          const response = await this.client.generateJson({
+          const response = await client.generateJson({
             purpose: 'post_call_analysis',
             system: systemPrompt,
             input,
             schema: jsonSchema,
-            ...(this.temperature !== null ? { temperature: this.temperature } : {}),
+            ...(temperature !== null ? { temperature } : {}),
             timeoutMs: this.timeoutMs,
           });
           // One line per answered request (a retry logs its own), the analysis counterpart of
@@ -182,8 +206,10 @@ export class PostCallAnalysisService {
           log.info(
             {
               callId,
-              provider: this.client.provider,
-              model: this.client.model,
+              // The client asked: the primary, or the fallback (marked) once the primary failed.
+              provider: client.provider,
+              model: client.model,
+              ...(this.fallback ? { fallback: client === this.fallback.client } : {}),
               modelVersion: response.modelVersion,
               purpose: 'post_call_analysis',
               input: this.input,
@@ -216,10 +242,31 @@ export class PostCallAnalysisService {
           maxRetries: 2,
           baseDelayMs: 2000,
           onRetry: (error, attempt) => {
-            log.warn({ err: error, callId, attempt }, 'Analysis LLM call retry');
+            log.warn({ err: error, callId, attempt, provider: client.provider }, 'Analysis LLM call retry');
           },
         },
       );
+
+    let parsed: Parsed;
+    let producer = this.client;
+    let primaryFailure: { provider: string; model: string; failure: string } | null = null;
+    try {
+      try {
+        parsed = await ask(this.client, this.temperature);
+      } catch (err) {
+        if (!this.fallback || err === heartbeatError) throw err;
+        primaryFailure = {
+          provider: this.client.provider,
+          model: this.client.model,
+          failure: err instanceof AiError ? err.kind : 'error',
+        };
+        log.warn(
+          { err, callId, ...primaryFailure, fallbackProvider: this.fallback.client.provider, fallbackModel: this.fallback.client.model },
+          'Post-call analysis failed on the primary provider; asking the fallback',
+        );
+        producer = this.fallback.client;
+        parsed = await ask(this.fallback.client, this.fallback.temperature);
+      }
     } finally {
       // Customer audio does not stay on the provider longer than the request needs it.
       if (recording) {
@@ -232,14 +279,15 @@ export class PostCallAnalysisService {
     const latencyMs = Date.now() - startTime;
 
     Traced.getSpan(this)?.setAttribute('analysis.latency_ms', latencyMs);
+    if (this.fallback) Traced.getSpan(this)?.setAttribute('analysis.fallback_used', primaryFailure !== null);
     Traced.getSpan(this)?.setAttribute('analysis.sentiment', parsed.result.common.overall_sentiment.label);
 
     const analysisResult: CallAnalysisResult = {
       common: parsed.result.common,
       custom: parsed.result.custom,
       _meta: {
-        model: this.client.model,
-        provider: this.client.provider,
+        model: producer.model,
+        provider: producer.provider,
         input: this.input,
         latency_ms: latencyMs,
         prompt_tokens: parsed.usage.inputTokens ?? 0,
@@ -247,6 +295,8 @@ export class PostCallAnalysisService {
         // Only when the provider reported it: absent is "not reported", never zero.
         ...(parsed.usage.thoughtTokens != null ? { thinking_tokens: parsed.usage.thoughtTokens } : {}),
         analyzed_at: new Date().toISOString(),
+        ...(this.fallback ? { fallback_used: primaryFailure !== null } : {}),
+        ...(primaryFailure ? { primary: primaryFailure } : {}),
       },
     };
 

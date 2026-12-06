@@ -224,6 +224,7 @@ describe('analysis config block', () => {
         input: 'transcript',
         timeoutMs: 30000,
       });
+      expect(c.fallback).toBeUndefined();
       // The shared key never stands in for a dedicated one.
       expect(parse({ ...anthropic, ANTHROPIC_API_KEY: 'a', POST_CALL_ANALYSIS_API_KEY: 'd' }).postCallAnalysis.apiKey).toBe('d');
     });
@@ -274,6 +275,79 @@ describe('analysis config block', () => {
       ] as const) {
         expect(parseConfig({ ...base, ...anthropic, [key]: bad }).ok, `${key}=${bad}`).toBe(false);
       }
+    });
+  });
+
+  describe('fallback provider', () => {
+    it('unset or blank: no fallback', () => {
+      expect(parse().postCallAnalysis.fallback).toBeUndefined();
+      expect(parse({ POST_CALL_ANALYSIS_FALLBACK_PROVIDER: ' ' }).postCallAnalysis.fallback).toBeUndefined();
+    });
+
+    it('gemini behind anthropic: the default model and GEMINI_API_KEY, resolved like the primary', () => {
+      const c = parse({
+        POST_CALL_ANALYSIS_PROVIDER: 'anthropic',
+        POST_CALL_ANALYSIS_MODEL: 'test-model',
+        ANTHROPIC_API_KEY: 'a',
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini',
+        GEMINI_API_KEY: 'g',
+      }).postCallAnalysis;
+      expect(c.apiKey).toBe('a');
+      expect(c.fallback).toEqual({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', temperature: 0.3 });
+    });
+
+    it('reads its own model, key and temperature; openai (OpenAI itself) takes OPENAI_API_KEY even when the primary has a base URL', () => {
+      expect(parse({
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini',
+        POST_CALL_ANALYSIS_FALLBACK_MODEL: 'gemini-2.5-pro',
+        POST_CALL_ANALYSIS_FALLBACK_API_KEY: 'fk',
+        POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE: 'none',
+        GEMINI_API_KEY: 'g',
+      }).postCallAnalysis.fallback).toEqual({ provider: 'gemini', model: 'gemini-2.5-pro', apiKey: 'fk', temperature: null });
+      expect(parse({
+        POST_CALL_ANALYSIS_BASE_URL: 'https://openrouter.ai/api/v1',
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'openai',
+        OPENAI_API_KEY: 'o',
+      }).postCallAnalysis.fallback).toEqual({ provider: 'openai_compatible', model: 'gpt-4o-mini', apiKey: 'o', temperature: 0.3 });
+    });
+
+    it('anthropic as the fallback: needs its model, takes ANTHROPIC_API_KEY, refuses a temperature', () => {
+      const ok = parse({
+        POST_CALL_ANALYSIS_PROVIDER: 'gemini',
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'anthropic',
+        POST_CALL_ANALYSIS_FALLBACK_MODEL: 'test-model',
+        ANTHROPIC_API_KEY: 'a',
+      }).postCallAnalysis.fallback;
+      expect(ok).toEqual({ provider: 'anthropic', model: 'test-model', apiKey: 'a', temperature: null });
+      const noModel = JSON.stringify(parseConfig({ ...base, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'anthropic' }));
+      expect(noModel).toContain('POST_CALL_ANALYSIS_FALLBACK_MODEL must be set');
+      expect(parseConfig({
+        ...base,
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'anthropic',
+        POST_CALL_ANALYSIS_FALLBACK_MODEL: 'test-model',
+        POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE: '0.2',
+      }).ok).toBe(false);
+    });
+
+    it('the Gemini thinking level and service tier: accepted behind another primary when the fallback is gemini, refused otherwise', () => {
+      const anthropicFirst = { POST_CALL_ANALYSIS_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_MODEL: 'test-model' };
+      const settings = { POST_CALL_ANALYSIS_THINKING_LEVEL: 'low', POST_CALL_ANALYSIS_SERVICE_TIER: 'flex' };
+      expect(parse({ ...anthropicFirst, ...settings, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini' }).postCallAnalysis)
+        .toMatchObject({ thinkingLevel: 'low', serviceTier: 'flex', fallback: { provider: 'gemini' } });
+      for (const fallback of [{}, { POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'openai' }]) {
+        const refused = JSON.stringify(parseConfig({ ...base, ...anthropicFirst, ...settings, ...fallback }));
+        expect(refused).toContain('POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not anthropic (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini)');
+        expect(refused).toContain('POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting');
+      }
+    });
+
+    it('refuses audio input with a fallback, and a provider it does not take', () => {
+      const audio = JSON.stringify(parseConfig({
+        ...base, POST_CALL_ANALYSIS_PROVIDER: 'gemini', POST_CALL_ANALYSIS_INPUT: 'audio', POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini',
+      }));
+      expect(audio).toContain('POST_CALL_ANALYSIS_FALLBACK_PROVIDER needs POST_CALL_ANALYSIS_INPUT=transcript');
+      expect(parseConfig({ ...base, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'azure_openai' }).ok).toBe(false);
+      expect(parseConfig({ ...base, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'mistral' }).ok).toBe(false);
     });
   });
 

@@ -50,6 +50,10 @@ export interface CallAnalysisResult {
     completion_tokens?: number;
     /** Thinking tokens, when the provider reported them (absent on older rows). */
     thinking_tokens?: number;
+    /** Whether a fallback provider produced this result; present only when one is configured. */
+    fallback_used?: boolean;
+    /** With `fallback_used`: the primary that failed and how (an AI error kind, or `error`). */
+    primary?: { provider: string; model: string; failure: string };
   };
   common?: {
     summary?: string;

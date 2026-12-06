@@ -45,5 +45,12 @@ export interface CallAnalysisResult {
      */
     thinking_tokens?: number;
     analyzed_at: string;
+    /**
+     * Present only when a fallback provider is configured: whether it produced this result
+     * (`model` and `provider` above are then the fallback's). Absent = no fallback configured.
+     */
+    fallback_used?: boolean;
+    /** With `fallback_used`: the primary that failed and how (an AI error kind, or `error`). */
+    primary?: { provider: string; model: string; failure: string };
   };
 }

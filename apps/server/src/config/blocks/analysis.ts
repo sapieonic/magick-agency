@@ -20,13 +20,19 @@ import { blankAsUnset, envBoolean, type Env } from '../env.js';
  *    2026-10-09), so the transcript half runs out of the box;
  *  - `postCallAnalysis.apiKey` falls back to GEMINI_API_KEY for gemini, ANTHROPIC_API_KEY for
  *    anthropic, and to OPENAI_API_KEY only when no base URL is set (OpenAI's key never goes to
- *    another host);
+ *    another host); `postCallAnalysis.fallback.apiKey` the same way, by the fallback's provider;
  *  - `postCallAnalysis` and `dialerAnalysis` pick and configure a client of the AI layer
  *    (`ai/`), which every AI call goes through.
  */
 
 const ANALYSIS_PROVIDERS = ['openai_compatible', 'azure_openai', 'gemini', 'anthropic'] as const;
 type AnalysisProvider = (typeof ANALYSIS_PROVIDERS)[number];
+
+/**
+ * The providers `POST_CALL_ANALYSIS_FALLBACK_PROVIDER` takes: the ones a key and a model
+ * configure (openai_compatible is then OpenAI itself, with no base URL).
+ */
+const FALLBACK_PROVIDERS = ['openai_compatible', 'gemini', 'anthropic'] as const;
 
 /**
  * The model when POST_CALL_ANALYSIS_MODEL is unset, per provider. None for anthropic: the
@@ -57,6 +63,19 @@ const temperatureSetting = z.preprocess(
 function defaultTemperature(provider: AnalysisProvider): number | null {
   return provider === 'anthropic' ? null : 0.3;
 }
+
+/**
+ * The provider post-call analysis falls back to when the primary fails for a call (refused,
+ * a non-retryable error, or retries used up). Transcript only, a key and a model, resolved
+ * like the primary's: the model defaults per provider (anthropic must name one), the key
+ * falls back to the provider's shared key (`readAnalysisEnv`).
+ */
+const analysisFallbackSchema = z.object({
+  provider: z.preprocess(providerAlias, z.enum(FALLBACK_PROVIDERS)),
+  model: z.preprocess(blankAsUnset, z.string().optional()),
+  apiKey: z.string().optional(),
+  temperature: temperatureSetting,
+});
 
 /** An RFC 9110 header name (a token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -155,14 +174,18 @@ const postCallAnalysisSchema = z.object({
   anthropicThinking: z.preprocess(blankAsUnset, z.enum(['off', 'adaptive']).default('off')),
   /** anthropic only: `output_config.effort`. */
   anthropicEffort: z.preprocess(blankAsUnset, z.enum(['low', 'medium', 'high']).default('low')),
+  /** Unset = no fallback: a failed analysis fails as it always has. */
+  fallback: analysisFallbackSchema.optional(),
 }).superRefine((data, ctx) => {
   if (!data.enabled) return;
   const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
-  if (data.serviceTier !== undefined && data.provider !== 'gemini') {
-    issue('serviceTier', `POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`);
+  // The Gemini settings apply to every Gemini client of the block: the primary, the fallback, or both.
+  const geminiClient = data.provider === 'gemini' || data.fallback?.provider === 'gemini';
+  if (data.serviceTier !== undefined && !geminiClient) {
+    issue('serviceTier', `POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini)`);
   }
-  if (data.thinkingLevel !== undefined && data.provider !== 'gemini') {
-    issue('thinkingLevel', `POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`);
+  if (data.thinkingLevel !== undefined && !geminiClient) {
+    issue('thinkingLevel', `POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini)`);
   }
   if (data.input === 'audio' && data.provider !== 'gemini') {
     issue('input', `POST_CALL_ANALYSIS_INPUT=audio needs a provider that accepts audio (gemini), not ${data.provider}`);
@@ -175,11 +198,32 @@ const postCallAnalysisSchema = z.object({
       issue('temperature', 'POST_CALL_ANALYSIS_TEMPERATURE must be unset or none for anthropic: Claude models refuse a sampling temperature');
     }
   }
+  const fb = data.fallback;
+  if (fb) {
+    if (data.input !== 'transcript') {
+      issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_PROVIDER needs POST_CALL_ANALYSIS_INPUT=transcript: the fallback reads the transcript only');
+    }
+    if (fb.provider === 'anthropic') {
+      if (!fb.model) {
+        issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_MODEL must be set for POST_CALL_ANALYSIS_FALLBACK_PROVIDER=anthropic: there is no default Claude model');
+      }
+      if (typeof fb.temperature === 'number') {
+        issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE must be unset or none for anthropic: Claude models refuse a sampling temperature');
+      }
+    }
+  }
 }).transform((data) => ({
   ...data,
   model: data.model ?? defaultAnalysisModel(data.provider),
   temperature: data.temperature === undefined ? defaultTemperature(data.provider) : data.temperature,
   timeoutMs: data.timeoutMs ?? (data.input === 'audio' ? 180_000 : 30_000),
+  fallback: data.fallback && {
+    ...data.fallback,
+    model: data.fallback.model ?? defaultAnalysisModel(data.fallback.provider),
+    temperature: data.fallback.temperature === undefined
+      ? defaultTemperature(data.fallback.provider)
+      : data.fallback.temperature,
+  },
 }));
 
 /**
@@ -466,11 +510,24 @@ export const analysisConfigSchema = z.object({
  * The shared key a provider falls back to. OPENAI_API_KEY is OpenAI's, so it is used
  * only when no base URL points the client somewhere else.
  */
-function fallbackAnalysisKey(env: Env, provider: string | undefined): string | undefined {
+function fallbackAnalysisKey(env: Env, provider: string | undefined, baseUrl: string | undefined): string | undefined {
   if (provider === 'gemini') return env['GEMINI_API_KEY'];
   if (provider === 'anthropic') return env['ANTHROPIC_API_KEY'];
   if (provider === 'azure_openai') return undefined;
-  return env['POST_CALL_ANALYSIS_BASE_URL'] ? undefined : env['OPENAI_API_KEY'];
+  return baseUrl ? undefined : env['OPENAI_API_KEY'];
+}
+
+/** The fallback provider's settings, or undefined when POST_CALL_ANALYSIS_FALLBACK_PROVIDER is unset or blank. */
+function readAnalysisFallbackEnv(env: Env): Record<string, unknown> | undefined {
+  const provider = env['POST_CALL_ANALYSIS_FALLBACK_PROVIDER']?.trim();
+  if (!provider) return undefined;
+  return {
+    provider,
+    model: env['POST_CALL_ANALYSIS_FALLBACK_MODEL'],
+    // The fallback has no base URL: openai_compatible is OpenAI itself.
+    apiKey: env['POST_CALL_ANALYSIS_FALLBACK_API_KEY'] ?? fallbackAnalysisKey(env, provider === 'openai' ? 'openai_compatible' : provider, undefined),
+    temperature: env['POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE'],
+  };
 }
 
 export function readAnalysisEnv(env: Env): Record<string, unknown> {
@@ -479,7 +536,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
     postCallAnalysis: {
       enabled: env['POST_CALL_ANALYSIS_ENABLED'],
       provider,
-      apiKey: env['POST_CALL_ANALYSIS_API_KEY'] ?? fallbackAnalysisKey(env, provider),
+      apiKey: env['POST_CALL_ANALYSIS_API_KEY'] ?? fallbackAnalysisKey(env, provider, env['POST_CALL_ANALYSIS_BASE_URL']),
       model: env['POST_CALL_ANALYSIS_MODEL'],
       baseUrl: env['POST_CALL_ANALYSIS_BASE_URL'],
       headers: env['POST_CALL_ANALYSIS_HEADERS'],
@@ -497,6 +554,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       maxOutputTokens: env['POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS'],
       anthropicThinking: env['POST_CALL_ANALYSIS_ANTHROPIC_THINKING'],
       anthropicEffort: env['POST_CALL_ANALYSIS_ANTHROPIC_EFFORT'],
+      fallback: readAnalysisFallbackEnv(env),
     },
     dialerAnalysis: env['DIALER_ANALYSIS_ENABLED'] ? {
       enabled: env['DIALER_ANALYSIS_ENABLED'],

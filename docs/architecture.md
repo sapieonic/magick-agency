@@ -879,7 +879,11 @@ every account the caller belongs to (CH2) where every internal handler is single
   every redirect hop. A refused
   access fails the job without a retry; a keyring fault is retried.
 - **LLM analysis** (`analysis/`): any `ai/` provider (`POST_CALL_ANALYSIS_PROVIDER`), on the transcript,
-  or with `POST_CALL_ANALYSIS_INPUT=audio` (gemini) on the recording plus the transcript: the runner
+  with an optional second provider (`POST_CALL_ANALYSIS_FALLBACK_PROVIDER`, transcript only) asked
+  once the first has failed the call for good (refused, an error a retry cannot fix, or three
+  failed requests; never a failed heartbeat); `_meta` records the provider and model that
+  answered, `fallback_used` and the first one's failure. Or with
+  `POST_CALL_ANALYSIS_INPUT=audio` (gemini) on the recording plus the transcript: the runner
   hands over the bytes it fetched (a resumed run fetches them again, from the transcript's
   `source_url`), the service uploads them once and deletes the upload after, and heartbeats the
   job's claim before every request so a slow run is not recovered from under it; profiles in
