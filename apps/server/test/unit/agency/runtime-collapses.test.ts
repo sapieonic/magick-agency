@@ -140,9 +140,11 @@ describe('AgencyRuntime — the hop collapses (in-process equivalence)', () => {
     expect(abandonment.refreshAbandonmentWindow).toHaveBeenCalledTimes(1);
     expect(liveConcurrency.refreshLiveConcurrency).toHaveBeenCalledTimes(1);
     // The predictive estimates read the agents' states through the runtime's own state machine.
-    expect(predictive.refreshPredictiveEstimates).toHaveBeenCalledTimes(1);
-    expect(predictive.refreshPredictiveEstimates).toHaveBeenCalledWith(runtime.agents);
+    // Their boot refresh is the refresher's own first run (inside its one-at-a-time guard), so the
+    // runtime starts the refresher once and never calls a refresh beside it.
+    expect(predictive.startPredictiveEstimatesRefresh).toHaveBeenCalledTimes(1);
     expect(predictive.startPredictiveEstimatesRefresh).toHaveBeenCalledWith(runtime.agents);
+    expect(predictive.refreshPredictiveEstimates).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

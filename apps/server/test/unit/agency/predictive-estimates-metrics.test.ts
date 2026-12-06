@@ -11,7 +11,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 //   3. only the campaigns the read returns are published (the read is the running-only filter:
 //      its SQL is held to it by the integration test), and a campaign that stops running leaves;
 //   4. the agents' states come from ONE batch read, in the order of the campaigns' sessions;
-//   5. a failing read is logged, never thrown out of the timer, and leaves the snapshot.
+//   5. a failing read is logged, never thrown out of the timer, and leaves the snapshot;
+//   6. the refresher runs its first refresh at once (the boot refresh), inside the same
+//      one-at-a-time guard as the interval's, so a slow boot read is never joined by another.
 // ---------------------------------------------------------------------------
 
 const { reader } = await vi.hoisted(async () => {
@@ -72,6 +74,7 @@ describe('predictive estimates refresher', () => {
     vi.setSystemTime(NOW);
     windows.mockReset();
     logged.error.mockClear();
+    logged.warn.mockClear();
     resetPredictiveEstimatesMetricsState();
   });
   afterEach(() => {
@@ -168,8 +171,9 @@ describe('predictive estimates refresher', () => {
 
     const handle = startPredictiveEstimatesRefresh({ getMany });
     try {
+      // The boot run and the first interval's both fail.
       await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS);
-      expect(logged.error).toHaveBeenCalledTimes(1);
+      expect(logged.error).toHaveBeenCalledTimes(2);
       // The last good snapshot is still exported...
       expect(await series('agency_predictive_busy_agents')).toHaveLength(1);
       // ...until its 90 s TTL runs out.
@@ -187,9 +191,9 @@ describe('predictive estimates refresher', () => {
     const handle = startPredictiveEstimatesRefresh({ getMany: vi.fn().mockResolvedValue([]) });
     try {
       await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS * 3);
-      // The first read hangs: the next two intervals start nothing.
+      // The boot read hangs: the next three intervals start nothing.
       expect(windows).toHaveBeenCalledTimes(1);
-      expect(logged.warn).toHaveBeenCalledTimes(2);
+      expect(logged.warn).toHaveBeenCalledTimes(3);
       finish([]);
       await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS);
       expect(windows).toHaveBeenCalledTimes(2);
@@ -198,14 +202,42 @@ describe('predictive estimates refresher', () => {
     }
   });
 
-  it('refreshes on its interval until stopped', async () => {
+  it('a slow boot refresh is not joined by the first interval\'s, so an older read never lands last', async () => {
+    // The boot read is slower than the interval. Were the first interval's read started beside
+    // it, the newer read (c-new) would land first and the older boot read (c-boot) after it,
+    // published last and stamped fresh.
+    let finishBoot!: (rows: PredictiveWindowRow[]) => void;
+    windows.mockImplementationOnce(() => new Promise((resolve) => { finishBoot = resolve; }));
+    windows.mockResolvedValue([windowRow({ campaign_id: 'c-new' })]);
+    const handle = startPredictiveEstimatesRefresh({ getMany: vi.fn().mockResolvedValue([]) });
+    try {
+      // The boot refresh starts at once, before any interval.
+      expect(windows).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS);
+      // The first interval finds the boot read still running and starts nothing.
+      expect(windows).toHaveBeenCalledTimes(1);
+      expect(logged.warn).toHaveBeenCalledTimes(1);
+      finishBoot([windowRow({ campaign_id: 'c-boot' })]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await series('agency_predictive_busy_agents')).map((s) => s.attrs.campaign_id)).toEqual(['c-boot']);
+      // The next interval reads afresh, and its reading replaces the boot one.
+      await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS);
+      expect(windows).toHaveBeenCalledTimes(2);
+      expect((await series('agency_predictive_busy_agents')).map((s) => s.attrs.campaign_id)).toEqual(['c-new']);
+    } finally {
+      handle.stop();
+    }
+  });
+
+  it('refreshes at once, then on its interval until stopped', async () => {
     windows.mockResolvedValue([]);
     const handle = startPredictiveEstimatesRefresh({ getMany: vi.fn().mockResolvedValue([]) });
+    expect(windows).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS * 2);
-    expect(windows).toHaveBeenCalledTimes(2);
+    expect(windows).toHaveBeenCalledTimes(3);
     handle.stop();
     await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS * 2);
-    expect(windows).toHaveBeenCalledTimes(2);
+    expect(windows).toHaveBeenCalledTimes(3);
   });
 });
 

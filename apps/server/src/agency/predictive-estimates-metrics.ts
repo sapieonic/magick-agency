@@ -110,9 +110,14 @@ export function resetPredictiveEstimatesMetricsState(): void {
 }
 
 /**
- * Periodic refresh. The returned handle stops it; `unref` so it never holds the process open.
- * A failure is logged and the snapshot left untouched: its own TTL decides how long the last
- * good reading may still be believed.
+ * Refresh once now, then periodically. The returned handle stops it; `unref` so it never holds the
+ * process open. A failure is logged and the snapshot left untouched: its own TTL decides how long
+ * the last good reading may still be believed.
+ *
+ * The boot refresh is the first run here, not a separate call beside the timer: series absent for
+ * an interval after every deploy look like the staleness this family exists to show, and a boot
+ * read outside the one-at-a-time guard could be joined by the first interval's, the older of the
+ * two then published last and stamped fresh.
  */
 export function startPredictiveEstimatesRefresh(
   agents: PredictiveAgentReader,
@@ -122,7 +127,7 @@ export function startPredictiveEstimatesRefresh(
   // another every 15 s, each holding a pool connection the dial path shares. The interval it
   // overran is skipped, and the snapshot's TTL says how long the last reading may be believed.
   let running = false;
-  const timer = setInterval(() => {
+  const run = (): void => {
     if (running) {
       log.warn('Predictive estimates refresh still running — skipping this interval');
       return;
@@ -131,7 +136,9 @@ export function startPredictiveEstimatesRefresh(
     void refreshPredictiveEstimates(agents)
       .catch((err) => log.error({ err }, 'Failed to refresh predictive estimates'))
       .finally(() => { running = false; });
-  }, intervalMs);
+  };
+  run();
+  const timer = setInterval(run, intervalMs);
   timer.unref?.();
   return { stop: () => clearInterval(timer) };
 }

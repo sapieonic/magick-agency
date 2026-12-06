@@ -26,7 +26,7 @@ import { PacingEngine, type PacingStations, type ReservedReturn } from './pacing
 import { AgencyReaper, type AgencyReaperDeps } from './reaper.js';
 import { refreshAbandonmentWindow, startAbandonmentMetricsRefresh } from './abandonment-metrics.js';
 import { refreshLiveConcurrency, startLiveConcurrencyRefresh } from './live-concurrency-metrics.js';
-import { refreshPredictiveEstimates, startPredictiveEstimatesRefresh } from './predictive-estimates-metrics.js';
+import { startPredictiveEstimatesRefresh } from './predictive-estimates-metrics.js';
 import {
   ABANDONMENT_REFRESH_MS, AGENCY_LIVE_CONCURRENCY_REFRESH_MS,
   STATION_HEARTBEAT_SWEEP_MS,
@@ -1075,10 +1075,9 @@ export class AgencyRuntime {
     void refreshLiveConcurrency().catch((err) =>
       log.warn({ err }, 'Initial agency live-concurrency refresh failed — the timer will retry'));
     // Predictive dialling, stage 1: every running campaign's rolling estimates, as gauges.
-    // Nothing reads them in process; refreshed once at boot for the live-concurrency reason.
+    // Nothing reads them in process; refreshed once at boot for the live-concurrency reason, by
+    // the refresher itself, so the boot read is inside its one-at-a-time guard.
     this.predictiveEstimatesMetrics = startPredictiveEstimatesRefresh(this.agents);
-    void refreshPredictiveEstimates(this.agents).catch((err) =>
-      log.warn({ err }, 'Initial predictive estimates refresh failed — the timer will retry'));
     log.info({ replicaId: this.replicaId }, 'Agency dialer runtime started');
   }
 
