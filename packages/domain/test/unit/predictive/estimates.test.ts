@@ -1,0 +1,361 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  ESTIMATE_SETTLE_SEC,
+  ESTIMATE_WINDOW_SEC,
+  FREE_WITHIN_SEC,
+  HANDLE_LOOKBACK_SEC,
+  MIN_ESTIMATE_SAMPLES,
+  buildCampaignFigures,
+  estimateCampaign,
+  expectedSecondsLeft,
+  quantile,
+  windowSamples,
+  type AttemptTiming,
+  type WindowSamples,
+} from '../../../src/predictive/estimates';
+
+/*
+ * Stage 1 of predictive dialling (docs/predictive.md §6): the rolling estimates a running
+ * campaign publishes, and the figures builder the go/no-go reads. Pure and deterministic.
+ */
+
+const NOW = 1_800_000_000_000;
+const SEC = 1000;
+
+/** An attempt dialled `agoSec` before NOW; every other field unset unless given. */
+function attempt(agoSec: number, over: Partial<AttemptTiming> = {}): AttemptTiming {
+  return {
+    dialedAtMs: NOW - agoSec * SEC,
+    answeredAtMs: null,
+    bridgedAtMs: null,
+    endedAtMs: null,
+    outcome: null,
+    wrapupStartedAtMs: null,
+    wrapupEndedAtMs: null,
+    wrapupResolution: null,
+    agent: null,
+    ...over,
+  };
+}
+
+/** A dial answered after `ringSec`, never bridged, ended at answer + 1 s. */
+function answered(agoSec: number, ringSec: number): AttemptTiming {
+  const dialed = NOW - agoSec * SEC;
+  return attempt(agoSec, { answeredAtMs: dialed + ringSec * SEC, endedAtMs: dialed + (ringSec + 1) * SEC });
+}
+
+/** A dial that rang out after `ringSec`. */
+function noAnswer(agoSec: number, ringSec = 30): AttemptTiming {
+  return attempt(agoSec, { endedAtMs: NOW - agoSec * SEC + ringSec * SEC, outcome: 'no_answer' });
+}
+
+/**
+ * A handled call: dialled, answered after 5 s, bridged at once, `talkSec` of talk, then
+ * `wrapSec` of wrap-up (null: no wrap-up), freed `freedAgoSec` before NOW.
+ */
+function handledCall(
+  freedAgoSec: number, talkSec: number, wrapSec: number | null,
+  over: Partial<AttemptTiming> = {},
+): AttemptTiming {
+  const freed = NOW - freedAgoSec * SEC;
+  const ended = freed - (wrapSec ?? 0) * SEC;
+  const bridged = ended - talkSec * SEC;
+  const dialed = bridged - 5 * SEC;
+  return {
+    dialedAtMs: dialed,
+    answeredAtMs: bridged,
+    bridgedAtMs: bridged,
+    endedAtMs: ended,
+    outcome: 'connected',
+    wrapupStartedAtMs: wrapSec === null ? null : ended,
+    wrapupEndedAtMs: wrapSec === null ? null : freed,
+    wrapupResolution: wrapSec === null ? null : 'disposition_submitted',
+    agent: null,
+    ...over,
+  };
+}
+
+function samples(over: Partial<WindowSamples> = {}): WindowSamples {
+  return {
+    resolvedDials: 0, answeredDials: 0, unresolvedDials: 0,
+    timeToAnswerSec: [], handleSec: [], wrapupSec: [], ...over,
+  };
+}
+
+describe('estimates.ts is a leaf', () => {
+  it('imports only the figures types, and reads no clock', () => {
+    const file = join(dirname(fileURLToPath(import.meta.url)), '../../../src/predictive/estimates.ts');
+    const source = readFileSync(file, 'utf8');
+    const specifiers = [...source.matchAll(/^\s*(?:import|export)[^'"]*from\s+'([^']+)'/gm)].map((m) => m[1]);
+    expect(specifiers).toEqual(['./figures']);
+    expect(source).not.toMatch(/\bDate\.now\(|new Date\(|process\.|fetch\(/);
+  });
+});
+
+describe('windowSamples: the dial half', () => {
+  it('is empty for no rows', () => {
+    expect(windowSamples([], NOW)).toEqual(samples());
+  });
+
+  it('counts answered and rang-out dials, with the seconds from dial to answer', () => {
+    const w = windowSamples([answered(200, 7), answered(300, 12), noAnswer(400)], NOW);
+    expect(w.resolvedDials).toBe(3);
+    expect(w.answeredDials).toBe(2);
+    expect(w.unresolvedDials).toBe(0);
+    expect(w.timeToAnswerSec).toEqual([7, 12]);
+  });
+
+  it('leaves out every dial younger than the settle, answered or not', () => {
+    // A ringing dial is not yet a non-answer, and an answered one this young would bias the
+    // probability up (answers resolve fast, no-answers ring out): both are left out.
+    const young = ESTIMATE_SETTLE_SEC - 1;
+    const w = windowSamples([answered(young, 3), attempt(young), noAnswer(ESTIMATE_SETTLE_SEC, 1)], NOW);
+    expect(w).toMatchObject({ resolvedDials: 1, answeredDials: 0, unresolvedDials: 0 });
+  });
+
+  it('counts a dial older than the settle and still ringing as unresolved, in neither term', () => {
+    const w = windowSamples([attempt(ESTIMATE_SETTLE_SEC + 10, { outcome: null }), answered(200, 5)], NOW);
+    expect(w).toMatchObject({ resolvedDials: 1, answeredDials: 1, unresolvedDials: 1 });
+  });
+
+  it('leaves out dials older than the window, and rows never dialled', () => {
+    const w = windowSamples([
+      answered(ESTIMATE_WINDOW_SEC, 5), // on the boundary: out
+      answered(ESTIMATE_WINDOW_SEC - 1, 5), // in
+      attempt(0, { dialedAtMs: null }),
+    ], NOW);
+    expect(w.resolvedDials).toBe(1);
+  });
+
+  it('never yields a negative time to answer (a clock step)', () => {
+    const row = attempt(200, { answeredAtMs: NOW - 201 * SEC, endedAtMs: NOW - 100 * SEC });
+    expect(windowSamples([row], NOW).timeToAnswerSec).toEqual([0]);
+  });
+});
+
+describe('windowSamples: the handle half', () => {
+  it('takes talk (end − bridge) plus measured wrap-up, by when the agent was freed', () => {
+    const w = windowSamples([handledCall(30, 120, 20), handledCall(ESTIMATE_WINDOW_SEC - 1, 60, 10)], NOW);
+    expect(w.handleSec).toEqual([140, 70]);
+    expect(w.wrapupSec).toEqual([20, 10]);
+  });
+
+  it('counts a call with no wrap-up as wrap-up 0', () => {
+    const w = windowSamples([handledCall(30, 90, null)], NOW);
+    expect(w.handleSec).toEqual([90]);
+    expect(w.wrapupSec).toEqual([0]);
+  });
+
+  it('takes a long call dialled before the window when it was freed inside it', () => {
+    // Dialled ~25 minutes ago, freed a minute ago: by dial time it would be missing.
+    const w = windowSamples([handledCall(60, 1400, 30)], NOW);
+    expect(w.handleSec).toEqual([1430]);
+    // ...and is not in the dial half.
+    expect(w.resolvedDials).toBe(0);
+  });
+
+  it('leaves out a call still in wrap-up, still live, freed before the window, or dialled past the lookback', () => {
+    const inWrapup = handledCall(30, 60, 10, { wrapupEndedAtMs: null, wrapupResolution: null });
+    const live = handledCall(30, 60, null, { endedAtMs: null });
+    const old = handledCall(ESTIMATE_WINDOW_SEC, 60, 10);
+    const pastLookback = handledCall(30, HANDLE_LOOKBACK_SEC, 0);
+    expect(windowSamples([inWrapup, live, old, pastLookback], NOW).handleSec).toEqual([]);
+  });
+
+  it('leaves out a wrap-up that does not measure the work, and an orphaned call', () => {
+    const forced = handledCall(30, 60, 10, { wrapupResolution: 'forced' });
+    const agentLeft = handledCall(30, 60, 10, { wrapupResolution: 'agent_left' });
+    const orphaned = handledCall(30, 60, null, { outcome: 'orphaned' });
+    const autoReturn = handledCall(30, 60, 10, { wrapupResolution: 'auto_return' });
+    const agentReturned = handledCall(30, 60, 10, { wrapupResolution: 'agent_returned' });
+    expect(windowSamples([forced, agentLeft, orphaned, autoReturn, agentReturned], NOW).handleSec).toEqual([70, 70]);
+  });
+
+  it('leaves out an abandoned call (never bridged)', () => {
+    expect(windowSamples([answered(200, 5)], NOW).handleSec).toEqual([]);
+  });
+});
+
+describe('quantile (nearest rank)', () => {
+  it('is null for no samples, and always one of the samples', () => {
+    expect(quantile([], 0.5)).toBeNull();
+    expect(quantile([5], 0.9)).toBe(5);
+    expect(quantile([4, 1, 3, 2], 0.5)).toBe(2);
+    expect(quantile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.9)).toBe(9);
+    expect(quantile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.91)).toBe(10);
+  });
+});
+
+const ANSWERS = Array.from({ length: MIN_ESTIMATE_SAMPLES }, (_, i) => i + 1); // 1..20
+const HANDLES = Array.from({ length: MIN_ESTIMATE_SAMPLES }, (_, i) => (i + 1) * 10); // 10..200
+
+describe('estimateCampaign: answer and ring', () => {
+  it('is null below the minimum sample, never 0', () => {
+    const e = estimateCampaign(samples({
+      resolvedDials: MIN_ESTIMATE_SAMPLES - 1, answeredDials: 0,
+      timeToAnswerSec: ANSWERS.slice(1),
+    }), []);
+    expect(e.answerProbability).toBeNull();
+    expect(e.timeToAnswerP50Sec).toBeNull();
+    expect(e.timeToAnswerP90Sec).toBeNull();
+    expect(e.resolvedDials).toBe(MIN_ESTIMATE_SAMPLES - 1);
+  });
+
+  it('is answered over resolved at the minimum, and 0 when truly nobody answered', () => {
+    const none = estimateCampaign(samples({ resolvedDials: MIN_ESTIMATE_SAMPLES }), []);
+    expect(none.answerProbability).toBe(0);
+    const some = estimateCampaign(samples({ resolvedDials: 80, answeredDials: 20, timeToAnswerSec: ANSWERS }), []);
+    expect(some.answerProbability).toBe(0.25);
+    expect(some.timeToAnswerP50Sec).toBe(10);
+    expect(some.timeToAnswerP90Sec).toBe(18);
+  });
+
+  it('does not count unresolved dials in the probability', () => {
+    const e = estimateCampaign(samples({ resolvedDials: 40, answeredDials: 10, unresolvedDials: 40 }), []);
+    expect(e.answerProbability).toBe(0.25);
+  });
+});
+
+describe('estimateCampaign: handle time', () => {
+  it('is mean and p50 at the minimum, null below it', () => {
+    const e = estimateCampaign(samples({ handleSec: HANDLES, wrapupSec: HANDLES.map(() => 0) }), []);
+    expect(e.handleMeanSec).toBe(105);
+    expect(e.handleP50Sec).toBe(100);
+    expect(e.handledCalls).toBe(20);
+    const few = estimateCampaign(samples({ handleSec: HANDLES.slice(1), wrapupSec: HANDLES.slice(1) }), []);
+    expect(few.handleMeanSec).toBeNull();
+    expect(few.handleP50Sec).toBeNull();
+    expect(few.handledCalls).toBe(19);
+  });
+});
+
+describe('estimateCampaign: when busy agents become free', () => {
+  const window = samples({ handleSec: HANDLES, wrapupSec: HANDLES.map(() => 10) });
+
+  it('with nobody busy: 0 free within the interval (a real 0) and no next-free time', () => {
+    const e = estimateCampaign(samples(), []);
+    expect(e.busyAgents).toBe(0);
+    expect(e.agentsFreeWithinSec).toBe(0);
+    expect(e.nextFreeSec).toBeNull();
+  });
+
+  it('with busy agents and too few handled calls: null, never 0', () => {
+    const e = estimateCampaign(samples({ handleSec: [60], wrapupSec: [0] }), [{ phase: 'call', elapsedSec: 0 }]);
+    expect(e.busyAgents).toBe(1);
+    expect(e.agentsFreeWithinSec).toBeNull();
+    expect(e.nextFreeSec).toBeNull();
+  });
+
+  it('draws an agent on a call from the residual E[H − e | H > e]', () => {
+    // e = 150: the samples above are 160..200, residuals 10..50, mean 30.
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 150 }, HANDLES, [])).toBe(30);
+    // e = 0: every sample, mean 105.
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 0 }, HANDLES, [])).toBe(105);
+    const e = estimateCampaign(window, [{ phase: 'call', elapsedSec: 150 }]);
+    // Free within 15 s: residuals 10 of {10, 20, 30, 40, 50} → 1 in 5.
+    expect(e.agentsFreeWithinSec).toBeCloseTo(0.2, 10);
+    expect(e.nextFreeSec).toBeCloseTo(30, 10);
+  });
+
+  it('draws an agent in wrap-up from the wrap-up samples, from the start of its wrap-up', () => {
+    const wraps = [5, 10, 15, 20];
+    expect(expectedSecondsLeft({ phase: 'wrapup', elapsedSec: 8 }, HANDLES, wraps)).toBe((2 + 7 + 12) / 3);
+    const e = estimateCampaign(samples({ handleSec: HANDLES, wrapupSec: [...HANDLES.map(() => 30)] }), [
+      { phase: 'wrapup', elapsedSec: 20 },
+    ]);
+    // Every wrap-up sample is 30: 10 s left, certainly free within 15 s.
+    expect(e.agentsFreeWithinSec).toBe(1);
+    expect(e.nextFreeSec).toBe(10);
+  });
+
+  it('falls back to a memoryless time left with the samples\' mean when no sample exceeds the elapsed time', () => {
+    // 500 s into a call longer than every sample: the mean handle (105 s), not "any moment now".
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 500 }, HANDLES, [])).toBe(105);
+    const e = estimateCampaign(window, [{ phase: 'call', elapsedSec: 500 }]);
+    expect(e.agentsFreeWithinSec).toBeCloseTo(1 - Math.exp(-FREE_WITHIN_SEC / 105), 10);
+    expect(e.nextFreeSec).toBeCloseTo(105, 10);
+    // Two such agents: the first of two exponentials, mean 105 / 2.
+    const two = estimateCampaign(window, [{ phase: 'call', elapsedSec: 500 }, { phase: 'call', elapsedSec: 900 }]);
+    expect(two.nextFreeSec).toBeCloseTo(52.5, 10);
+  });
+
+  it('sums the chances over agents, and takes the expected first-free across them', () => {
+    // Agent A: residuals {10, 20, 30, 40, 50} (e = 150). Agent B: residual {10} only (e = 190).
+    const e = estimateCampaign(window, [
+      { phase: 'call', elapsedSec: 150 },
+      { phase: 'call', elapsedSec: 190 },
+    ]);
+    expect(e.busyAgents).toBe(2);
+    expect(e.agentsFreeWithinSec).toBeCloseTo(0.2 + 1, 10);
+    // B is free at exactly 10 s, A no sooner: the first is free at 10.
+    expect(e.nextFreeSec).toBeCloseTo(10, 10);
+  });
+
+  it('integrates the first-free time exactly across empirical and memoryless agents', () => {
+    // A: residuals {10, 30} (each ½). M: exponential, mean 20 (λ = 1/20).
+    // E[min] = ∫₀^10 e^{−t/20} dt + ½ ∫₁₀^30 e^{−t/20} dt = 20(1 − e^{−½}) + 10(e^{−½} − e^{−3/2}).
+    const e = estimateCampaign(
+      samples({ handleSec: [...Array(18).fill(1), 40, 60], wrapupSec: Array(20).fill(20) }),
+      [{ phase: 'call', elapsedSec: 30 }, { phase: 'wrapup', elapsedSec: 100 }],
+      { minSamples: 20 },
+    );
+    const expected = 20 * (1 - Math.exp(-0.5)) + 10 * (Math.exp(-0.5) - Math.exp(-1.5));
+    expect(e.nextFreeSec).toBeCloseTo(expected, 10);
+  });
+
+  it('reads a missing or negative elapsed time as 0', () => {
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: -40 }, HANDLES, [])).toBe(105);
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: Number.NaN }, HANDLES, [])).toBe(105);
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 0 }, [], [])).toBeNull();
+  });
+});
+
+describe('estimateCampaign end to end over windowSamples', () => {
+  it('is deterministic: the same rows, the same now, the same estimates', () => {
+    const rows = [
+      ...Array.from({ length: 30 }, (_, i) => (i % 3 === 0 ? answered(100 + i * 10, 4 + (i % 7)) : noAnswer(100 + i * 10))),
+      ...Array.from({ length: 25 }, (_, i) => handledCall(10 + i * 20, 60 + i * 4, i % 2 === 0 ? 15 : null)),
+    ];
+    const busy = [{ phase: 'call' as const, elapsedSec: 45 }, { phase: 'wrapup' as const, elapsedSec: 3 }];
+    const a = estimateCampaign(windowSamples(rows, NOW), busy);
+    const b = estimateCampaign(windowSamples([...rows].reverse(), NOW), busy);
+    expect(a).toEqual(b);
+    expect(a.answerProbability).not.toBeNull();
+    expect(a.handleMeanSec).not.toBeNull();
+    expect(a.agentsFreeWithinSec).not.toBeNull();
+  });
+});
+
+describe('buildCampaignFigures (the go/no-go and the simulator)', () => {
+  it('is empty with answer probability 0 for no resolved dial', () => {
+    expect(buildCampaignFigures([attempt(10)])).toEqual({
+      dials: 0, answerProbability: 0, timeToAnswerSec: [], noAnswerSec: [], connected: [],
+      agents: 0, periodSec: 0, talkSec: 0,
+    });
+  });
+
+  it('reads every resolved dial of the period, with no window or settle', () => {
+    const rows: AttemptTiming[] = [
+      noAnswer(5000, 30), // older than any live window: still counted
+      answered(4000, 8), // answered, abandoned (never bridged)
+      handledCall(100, 120, 20, { agent: 'u1' }),
+      handledCall(50, 60, null, { agent: 'u2' }),
+      handledCall(40, 90, 30, { agent: 'u1', wrapupResolution: 'forced' }), // talk counted, not a handle sample
+      handledCall(30, 45, 10, { agent: 'u3', outcome: 'orphaned' }), // neither
+      attempt(5, { agent: 'u4' }), // still ringing: left out, agent too
+    ];
+    const f = buildCampaignFigures(rows);
+    expect(f.dials).toBe(6);
+    expect(f.answerProbability).toBeCloseTo(5 / 6, 10);
+    expect(f.timeToAnswerSec).toEqual([8, 5, 5, 5, 5]);
+    expect(f.noAnswerSec).toEqual([30]);
+    expect(f.connected).toEqual([{ talkSec: 120, wrapupSec: 20 }, { talkSec: 60, wrapupSec: 0 }]);
+    expect(f.talkSec).toBe(120 + 60 + 90);
+    expect(f.agents).toBe(3);
+    // First dial 5000 s ago; last end the latest of every end (the call freed 30 s ago).
+    expect(f.periodSec).toBe(5000 - 30);
+  });
+});
