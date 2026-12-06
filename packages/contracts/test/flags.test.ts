@@ -49,7 +49,7 @@ const EXPECTED = {
   agency_talking_style_daily_cap: {
     type: 'number', default: 200, envVar: undefined, clientExposed: undefined, scopes: ['tenant'],
   },
-  // Predictive dialling (PD1): tenant and account only, no env default, offers nothing yet.
+  // Predictive dialling (PD1): tenant and account only, no env default; gates making a campaign predictive.
   agency_predictive_enabled: {
     default: false, envVar: undefined, clientExposed: undefined, scopes: ['tenant', 'account'],
   },

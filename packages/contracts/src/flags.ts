@@ -508,13 +508,15 @@ export const AGENCY_FLAGS = Object.freeze({
   //
   // The governance gate for the second dialling mode: a predictive campaign rings more customers
   // than there are free agents, so it opts out of "a reserved human is there for every call that
-  // connects". Registered in phase 1 and OFFERING NOTHING: no campaign setting, route or screen
-  // reads it yet (phase 2 gates the mode on it, phase 3 the step 4 card). Off by default.
+  // connects". Phase 2 gates the mode on it: a campaign is made predictive (a create, a PATCH, a
+  // retry override, a template's `dialling` section) only while it is on, and a predictive
+  // campaign whose flag is turned off dials 1:1 and says why (PD10). Phase 3 reads it for the step
+  // 4 card. Off by default.
   //
   // Tenant and account scopes, no global switch and no envVar: predictive is turned on for one
   // tenant or one account at a time, with a reason, never for every tenant at once
   // (`bulk_allowed: false`). Not client-exposed until the console reads it (phase 3, §3). These
-  // three choices are defaults pending Manas (docs/predictive.md, PR1).
+  // three choices are decided (Manas, 2026-12-06; docs/predictive.md, PR1).
   agency_predictive_enabled: {
     key: 'agency_predictive_enabled',
     type: 'boolean',
@@ -523,7 +525,7 @@ export const AGENCY_FLAGS = Object.freeze({
     scopes: ['tenant', 'account'],
     owner: 'voice',
     description: 'Agency predictive dialling: a campaign may ring more customers than there are free agents, '
-      + 'held under an abandoned-call target (offers nothing yet)',
+      + 'held under an abandoned-call target (gates making a campaign predictive)',
     policy: Object.freeze({
       warning:
         'Predictive dialling rings more customers than there are free agents, so some customers who answer '
