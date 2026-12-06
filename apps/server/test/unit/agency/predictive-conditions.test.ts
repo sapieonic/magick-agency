@@ -95,11 +95,12 @@ describe('predictiveConditionsRefusal', () => {
     expect(judge({ ...PREDICTIVE, telephony_provider: 'voicelink' }, { predictive_min_agents: 5 })).toBeNull();
   });
 
-  it('names the carrier as a supervisor knows it', () => {
+  it('never names a vendor to a supervisor (PL10, PL16): the carrier is "this campaign\'s carrier"', () => {
     const refusal = predictiveConditionsRefusal({
       stored: null, body: OK_CREATE, after: predictiveViewAfter(null, OK_CREATE, 'voicelink'), flagEnabled: true,
     });
-    expect(refusal?.message).toBe('Predictive needs a carrier that can cancel a call while it rings. VoiceLink cannot.');
+    expect(refusal?.message).toBe('Predictive needs a carrier that can cancel a call while it rings. This campaign\'s carrier cannot.');
+    expect(refusal?.message).not.toMatch(/voicelink|plivo|twilio/i);
   });
 
   it('5. static audio needs a clip: none on making it predictive, or cleared on a predictive campaign (400)', () => {
@@ -143,5 +144,24 @@ describe('predictiveTemplateIssues (CT4)', () => {
     expect(predictiveTemplateIssues({ dialling_mode: 'predictive', telephony_provider: 'voicelink' })).toHaveProperty('telephony_provider');
     expect(predictiveTemplateIssues({ dialling_mode: 'predictive', telephony_provider: 'plivo' })).toEqual({});
     expect(predictiveTemplateIssues({ dialling_mode: 'power', telephony_provider: 'plivo', machine_detection: true })).toHaveProperty('machine_detection');
+  });
+});
+
+describe('final review: what counts as a change, and a template no carrier could use', () => {
+  it('re-sending the stored carrier is not a change of carrier (PR25, PD10)', () => {
+    const onVoicelink = { ...PREDICTIVE, telephony_provider: 'voicelink' };
+    expect(judge(onVoicelink, { telephony_provider: 'voicelink', telephony_credential_id: null })).toBeNull();
+    expect(judge(onVoicelink, { telephony_provider: 'voicelink', machine_detection: false })).toBeNull();
+    expect(judge(PREDICTIVE, { telephony_provider: 'voicelink' })).toBe('predictive_carrier_not_capable');
+  });
+
+  it('a template asking for answering-machine detection is refused while no carrier declares it, numbers or not', () => {
+    expect(predictiveTemplateIssues({ machine_detection: true })).toEqual({
+      machine_detection: 'Answering-machine detection is not available on any carrier yet.',
+    });
+    expect(predictiveTemplateIssues({ machine_detection: true, telephony_provider: 'plivo' })).toEqual({
+      machine_detection: 'Answering-machine detection is not available on this carrier.',
+    });
+    expect(predictiveTemplateIssues({ machine_detection: false })).toEqual({});
   });
 });

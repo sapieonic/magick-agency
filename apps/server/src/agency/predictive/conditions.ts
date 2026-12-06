@@ -54,8 +54,7 @@ import {
   type AgencyPredictiveRefusalCode,
 } from '@magick-agency/contracts/agency';
 import { isNoAgentActionKind, noAgentActionSpec } from '@magick-agency/domain/predictive/no-agent-action';
-import { carrierDetectsMachines, carrierSupportsPredictive } from '../../telephony/carrier-catalog.js';
-import { findCredentialSpec } from '../../telephony/credentials/credential-specs.js';
+import { carrierDetectsMachines, carrierNames, carrierSupportsPredictive } from '../../telephony/carrier-catalog.js';
 
 /** The fields the conditions read, as the campaign has them. */
 export interface PredictiveCampaignView {
@@ -80,6 +79,14 @@ export interface PredictiveRefusal {
   message: string;
   details: Record<string, unknown>;
 }
+
+/**
+ * The campaign fields the conditions read: a PATCH naming any of them is judged again under the
+ * campaign row's lock (`writeCampaignPatch`, PR33).
+ */
+export const PREDICTIVE_CONDITION_FIELDS = [
+  'dialling_mode', 'assignment_mode', 'telephony_provider', 'abandon_announcement_id', 'no_agent_action', 'machine_detection',
+] as const;
 
 const VIEW_FIELDS = [
   'dialling_mode', 'assignment_mode', 'telephony_provider', 'abandon_announcement_id', 'no_agent_action', 'machine_detection',
@@ -124,11 +131,6 @@ export function makesPredictive(stored: PredictiveCampaignView | null, after: Pr
   return after.dialling_mode === 'predictive' && stored?.dialling_mode !== 'predictive';
 }
 
-/** The carrier as a supervisor reads it: its own name ("VoiceLink"), or "this carrier". */
-function carrierName(provider: string | null): string {
-  if (!provider) return 'this carrier';
-  return findCredentialSpec(provider)?.displayName ?? 'this carrier';
-}
 
 /**
  * The first condition `body` breaks (the module note's order), or null. `stored` is the campaign
@@ -145,6 +147,10 @@ export function predictiveConditionsRefusal(input: {
 }): PredictiveRefusal | null {
   const { stored, body, after, flagEnabled } = input;
   const names = (field: string): boolean => body[field] !== undefined;
+  // The carrier counts as changed only when the body names a different one: re-sending the stored
+  // carrier (a switch between two accounts of one carrier) is not a change (PR25).
+  const carrierChanges = names('telephony_provider')
+    && (stored === null || body['telephony_provider'] !== stored.telephony_provider);
   const predictive = after.dialling_mode === 'predictive';
   const making = makesPredictive(stored, after);
   const modeChanges = stored !== null && after.dialling_mode !== stored.dialling_mode;
@@ -181,10 +187,10 @@ export function predictiveConditionsRefusal(input: {
         };
     }
     // 4. The carrier must cancel a ringing call (PD3 as amended by PR2).
-    if ((making || names('telephony_provider')) && !carrierSupportsPredictive(after.telephony_provider)) {
+    if ((making || carrierChanges) && !carrierSupportsPredictive(after.telephony_provider)) {
       return {
         status: 409, code: 'predictive_carrier_not_capable',
-        message: `Predictive needs a carrier that can cancel a call while it rings. ${carrierName(after.telephony_provider)} cannot.`,
+        message: 'Predictive needs a carrier that can cancel a call while it rings. This campaign\'s carrier cannot.',
         details: { dialling_mode: after.dialling_mode, telephony_provider: after.telephony_provider },
       };
     }
@@ -200,11 +206,11 @@ export function predictiveConditionsRefusal(input: {
     }
   }
   // 6. Answering-machine detection, where the carrier declares it (PD6), whatever the mode.
-  if (after.machine_detection === true && (stored === null || names('machine_detection') || names('telephony_provider'))
+  if (after.machine_detection === true && (stored === null || names('machine_detection') || carrierChanges)
     && !carrierDetectsMachines(after.telephony_provider)) {
     return {
       status: 409, code: 'machine_detection_not_supported',
-      message: `Answering-machine detection is not available on ${carrierName(after.telephony_provider)}.`,
+      message: 'Answering-machine detection is not available on this campaign\'s carrier.',
       details: { machine_detection: true, telephony_provider: after.telephony_provider },
     };
   }
@@ -239,11 +245,17 @@ export function predictiveTemplateIssues(body: Readonly<Record<string, unknown>>
       details['dialling_mode'] = 'Predictive needs a shared list: any free agent may take any customer. Set contact assignment to a shared list, or keep Power.';
     }
     if (numbersSet && !carrierSupportsPredictive(provider)) {
-      details['telephony_provider'] = `Predictive needs a carrier that can cancel a call while it rings. ${carrierName(provider)} cannot.`;
+      details['telephony_provider'] = 'Predictive needs a carrier that can cancel a call while it rings. This carrier cannot.';
     }
   }
-  if (numbersSet && body['machine_detection'] === true && !carrierDetectsMachines(provider)) {
-    details['machine_detection'] = `Answering-machine detection is not available on ${carrierName(provider)}.`;
+  // Judged on the template's own carrier when it holds one (`numbers`); otherwise on every carrier
+  // there is: while none declares it (every carrier until stage 8), a template asking for it could
+  // only make every campaign created from it refused (final review).
+  if (body['machine_detection'] === true
+    && (numbersSet ? !carrierDetectsMachines(provider) : !carrierNames().some((c) => carrierDetectsMachines(c)))) {
+    details['machine_detection'] = numbersSet
+      ? 'Answering-machine detection is not available on this carrier.'
+      : 'Answering-machine detection is not available on any carrier yet.';
   }
   return details;
 }

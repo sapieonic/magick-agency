@@ -383,3 +383,16 @@ describe('the evidence run — facts, and the numbers inside them', () => {
     });
   });
 });
+
+describe('predictive_one_to_one copy', () => {
+  const fmt = (iso: string) => iso;
+  it('says why it dials 1:1, and only promises a return on its own where that is true', () => {
+    const below = stallCopy({ code: 'predictive_one_to_one', reason: 'agents_below_minimum' }, fmt);
+    expect(below.headline).toBe('Dialling 1:1: fewer agents are on the campaign than its minimum.');
+    expect(below.advice).toMatch(/on its own/);
+    const off = stallCopy({ code: 'predictive_one_to_one', reason: 'flag_off' }, fmt);
+    expect(off.headline).toBe('Dialling 1:1: predictive is off for this account.');
+    expect(off.advice).not.toMatch(/on its own/);
+    expect(off.advice).toMatch(/support/);
+  });
+});

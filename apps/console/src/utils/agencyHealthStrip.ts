@@ -353,7 +353,9 @@ export function stallCopy(
       return diagnosis({
         headline: `Dialling 1:1: ${PREDICTIVE_ONE_TO_ONE_COPY[stall.reason] ?? 'predictive dialling cannot run now'}.`,
         facts: [],
-        advice: 'The campaign keeps dialling, one call for each free agent, and goes back to predictive on its own when it can.',
+        advice: stall.reason === 'flag_off'
+          ? 'The campaign keeps dialling, one call for each free agent. Ask support to turn predictive dialling back on for this account.'
+          : 'The campaign keeps dialling, one call for each free agent, and goes back to predictive on its own when it can.',
       });
   }
 }

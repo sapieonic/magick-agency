@@ -247,6 +247,34 @@ describe('PATCH', () => {
     }]);
   });
 
+  it('two PATCHes at once, one clearing the clip and one making it predictive, never store a predictive campaign with no clip (PR33)', async () => {
+    for (let round = 0; round < 5; round++) {
+      const id = await campaignAt('paused', { dialling_mode: 'power' });
+      const [a, b] = await Promise.all([
+        patch(id, { abandon_announcement_id: null }),
+        patch(id, { dialling_mode: 'predictive' }),
+      ]);
+      // Whichever commits second is judged on the first's row, under its lock: one of the two refused.
+      expect([a.statusCode, b.statusCode].sort(), `${a.body} ${b.body}`).toEqual([200, 400]);
+      const { rows: [row] } = await q('SELECT dialling_mode, abandon_announcement_id FROM agency_campaigns WHERE id = $1', [id]);
+      expect(row.dialling_mode === 'predictive' && row.abandon_announcement_id === null, JSON.stringify(row)).toBe(false);
+    }
+  });
+
+  it('two PATCHes at once, one asking strict and one making it predictive: one refused with its code, never a 500 (PR33)', async () => {
+    for (let round = 0; round < 5; round++) {
+      const id = await campaignAt('paused', { dialling_mode: 'power' });
+      const [a, b] = await Promise.all([
+        patch(id, { assignment_mode: 'strict' }),
+        patch(id, { dialling_mode: 'predictive' }),
+      ]);
+      const codes = [a, b].map((r) => (r.statusCode === 200 ? 200 : r.json().code));
+      expect(codes, `${a.body} ${b.body}`).toContain(200);
+      expect(codes.filter((c) => c !== 200), `${a.body} ${b.body}`)
+        .toEqual([expect.stringMatching(/^(predictive_needs_shared_list|shared_list_needed_by_predictive)$/)]);
+    }
+  });
+
   it('changes a setting of a RUNNING predictive campaign, audited', async () => {
     const id = await campaignAt('running');
     const res = await patch(id, { predictive_min_agents: 4, predictive_target_abandoned_pct: 1 });

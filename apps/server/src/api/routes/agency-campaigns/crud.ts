@@ -34,7 +34,9 @@ import { sendRefusal } from '../helpers/refusal.js';
 import { CAMPAIGN_SUMMARIES_MAX_IDS } from '../helpers/core-campaign.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, ownedCampaign, replyCarrierRefusal } from './guards.js';
 import { contextColumnsRejected, predictiveConditionsRejected } from './guards.js';
-import { predictiveViewAfter } from '../../../agency/predictive/conditions.js';
+import {
+  PREDICTIVE_CONDITION_FIELDS, predictiveConditionsRefusal, predictiveViewAfter, type PredictiveRefusal,
+} from '../../../agency/predictive/conditions.js';
 import { normalizeAgentScript } from '../../../agency/agent-script.js';
 import { trimCallerIds } from '../../../agency/campaign-stored-values.js';
 import {
@@ -177,16 +179,34 @@ export async function writeCampaignPatch(
   body: Record<string, unknown>,
   applied: TemplateSourceRefs | null = null,
   lockedCallerIds: readonly string[] = [],
-): Promise<{ row: AgencyCampaignRecord | null } | { refused: string[] } | { carrierRefused: CampaignCarrierRefusal }> {
+): Promise<
+  | { row: AgencyCampaignRecord | null }
+  | { refused: string[] }
+  | { carrierRefused: CampaignCarrierRefusal }
+  | { predictiveRefused: PredictiveRefusal }
+> {
   const recordAfter = applied
     ? await templateSourceApplied(campaign, applied)
     : patchNamesSectionField(body) ? await templateSourceRecompute(campaign) : null;
-  if (!('caller_ids' in body) && !recordAfter && lockedCallerIds.length === 0) {
+  // Predictive dialling's conditions, judged again on the row as locked (docs/predictive.md PR33):
+  // the route judged them on the row it read, and two PATCHes at once (one clearing the clip, the
+  // other making the campaign predictive; one asking `strict`, the other predictive) would each
+  // pass on its own. Only for a PATCH that names a field the conditions read.
+  const predictiveRecheck = PREDICTIVE_CONDITION_FIELDS.some((f) => f in body);
+  if (!('caller_ids' in body) && !recordAfter && lockedCallerIds.length === 0 && !predictiveRecheck) {
     return { row: await agencyCampaignRepository.update(campaign.id, body) };
   }
   const next = 'caller_ids' in body ? body.caller_ids as string[] : null;
-  type Refused = { dedicated: string[] } | { carrier: CampaignCarrierRefusal };
+  type Refused = { dedicated: string[] } | { carrier: CampaignCarrierRefusal } | { predictive: PredictiveRefusal };
   const written = await agencyCampaignRepository.updateLocked<Refused>(campaign.id, body, async (row, client) => {
+    if (predictiveRecheck) {
+      // The flag was judged by the route moments ago (and only when the PATCH makes the campaign
+      // predictive): not read again here, so the check under lock adds no round trip outside SQL.
+      const refusal = predictiveConditionsRefusal({
+        stored: row, body, after: predictiveViewAfter(row, body), flagEnabled: true,
+      });
+      if (refusal) return { predictive: refusal };
+    }
     // CR9 under the numbers' `FOR SHARE` (after the campaign row's lock, the order every
     // campaign write takes them in): a move onto a tenant's account cannot commit beside it.
     const carrier = await servicePinnedRefusalLocked(client, lockedCallerIds);
@@ -197,6 +217,7 @@ export async function writeCampaignPatch(
     return dropped.length > 0 ? { dedicated: dropped } : null;
   }, ...(recordAfter ? [recordAfter] : []));
   if (!('refused' in written)) return written;
+  if ('predictive' in written.refused) return { predictiveRefused: written.refused.predictive };
   return 'carrier' in written.refused ? { carrierRefused: written.refused.carrier } : { refused: written.refused.dedicated };
 }
 
@@ -502,6 +523,10 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // lock (`writeCampaignPatch`), so after every other refusal.
     const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds);
     if ('carrierRefused' in written) return replyCarrierRefusal(reply, written.carrierRefused);
+    if ('predictiveRefused' in written) {
+      const r = written.predictiveRefused;
+      return sendRefusal(reply, r.status, r.code, r.message, { details: r.details });
+    }
     if ('refused' in written) return replyCallerIdDedicated(reply, written.refused);
     const updated = written.row;
     // `update` can only return null if the row vanished between the ownership
