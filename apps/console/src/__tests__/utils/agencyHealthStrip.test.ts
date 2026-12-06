@@ -40,6 +40,7 @@ describe('stall priority', () => {
       'list_exhausted_retries_pending',
       // There is no `credits_low` stall code: agency has no credits.
       'elevated_failure_rate',
+      'predictive_one_to_one',
     ]);
   });
 

@@ -56,6 +56,8 @@ function campaign(patch: Partial<AgencyCampaignRecord> = {}): AgencyCampaignReco
     phone_display: 'full',
     status: 'running',
     abandonment_ceiling_pct: 3, abandonment_grace_ms: 3000, pause_reason: null, paused_at: null,
+    dialling_mode: 'power', predictive_ceiling: 2, predictive_target_abandoned_pct: 2, predictive_min_agents: 10,
+    no_agent_action: 'static_audio', machine_detection: false,
     pause_abandonment_rate_pct: null,
     contacts_total: 100, created_by: null,
     started_at: null, ended_at: null, stopping_at: null, completed_at: null,

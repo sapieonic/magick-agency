@@ -1862,3 +1862,131 @@ export function trackActionRunStatusCheck(result: ActionRunStatusCheckResult): v
 export function trackActionRunStatusMoved(status: ActionRunStatusMoveLabel): void {
   agencyActionRunsStatusMovedTotal.inc({ status });
 }
+
+// ─── Predictive dialling, phase 2: the engine (docs/predictive.md §6) ─────────
+//
+// What the predictive engine does, per running predictive campaign, beside phase 1's measured
+// estimates above. Two halves:
+//
+// - **The pacing half** (the leader's, `apps/server/src/agency/pacing/predictive-pacing-state.ts`):
+//   one snapshot of every predictive campaign the process leads, replaced whole by the brake's
+//   15 s adjustment and expired at collection after {@link AGENCY_LIVE_ATTEMPTS_TTL_MS}, as the
+//   estimates are. Labels `tenant_id` and `campaign_id` (and `reason` on the 1:1 gauge), predictive
+//   campaigns only. One leader per campaign, but a failover can publish two for a minute:
+//   aggregate with `max by (campaign_id)`.
+// - **The dialler half**: counters and histograms observed on each pooled dial, at the answer and
+//   when surplus ringing is cancelled. Histograms carry `tenant_id` only (the series-cost rule).
+
+/** One predictive campaign as its leader paces it. */
+export type AgencyPredictivePacingSample = {
+  tenant_id: string;
+  campaign_id: string;
+  /** Calls in flight per free agent the brake allows now (1 while dialling 1:1). */
+  ratio: number;
+  /** Why it dials 1:1 (PD9, PD10), or null when predictive runs. */
+  oneToOneReason: string | null;
+  /** Abandoned over answered today on the campaign, percent, or null with nothing answered. */
+  dayAbandonedPct: number | null;
+  /** The campaign's target abandoned rate, percent. */
+  targetAbandonedPct: number;
+};
+
+let _agencyPredictivePacing: readonly AgencyPredictivePacingSample[] = [];
+let _agencyPredictivePacingAt = 0;
+
+/** Replace the exported snapshot (whole-array replace, copied). */
+export function setAgencyPredictivePacing(samples: readonly AgencyPredictivePacingSample[]): void {
+  _agencyPredictivePacing = [...samples];
+  _agencyPredictivePacingAt = Date.now();
+}
+
+/** Test seam. */
+export function resetAgencyPredictivePacing(): void {
+  _agencyPredictivePacing = [];
+  _agencyPredictivePacingAt = 0;
+}
+
+function livePredictivePacing(): readonly AgencyPredictivePacingSample[] {
+  if (_agencyPredictivePacingAt === 0) return [];
+  if (Date.now() - _agencyPredictivePacingAt > AGENCY_LIVE_ATTEMPTS_TTL_MS) return [];
+  return _agencyPredictivePacing;
+}
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_ratio', {
+  description: 'Predictive campaign: calls in flight per free agent the brake allows now (1 while dialling 1:1)',
+}, (observe) => {
+  for (const s of livePredictivePacing()) {
+    if (Number.isFinite(s.ratio)) observe(s.ratio, { tenant_id: s.tenant_id, campaign_id: s.campaign_id });
+  }
+});
+
+observableGauge<'tenant_id' | 'campaign_id' | 'reason'>(meter, 'agency_predictive_one_to_one', {
+  description: 'Predictive campaign dialling 1:1, 1 with the reason (flag_off, media_workers, carrier_not_capable, agents_below_minimum); absent while predictive runs',
+}, (observe) => {
+  for (const s of livePredictivePacing()) {
+    if (s.oneToOneReason) observe(1, { tenant_id: s.tenant_id, campaign_id: s.campaign_id, reason: s.oneToOneReason });
+  }
+});
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_day_abandoned_pct', {
+  description: 'Predictive campaign: abandoned over answered calls today, percent (absent with nothing answered); the brake holds it under the target',
+}, (observe) => {
+  for (const s of livePredictivePacing()) {
+    if (s.dayAbandonedPct !== null && Number.isFinite(s.dayAbandonedPct)) {
+      observe(s.dayAbandonedPct, { tenant_id: s.tenant_id, campaign_id: s.campaign_id });
+    }
+  }
+});
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_target_abandoned_pct', {
+  description: 'Predictive campaign: its target abandoned rate, percent (the setting the brake aims for)',
+}, (observe) => {
+  for (const s of livePredictivePacing()) {
+    if (Number.isFinite(s.targetAbandonedPct)) {
+      observe(s.targetAbandonedPct, { tenant_id: s.tenant_id, campaign_id: s.campaign_id });
+    }
+  }
+});
+
+/**
+ * Pooled (ring-first) dials beyond the campaign's free agents: `placed` when a tick dials more
+ * calls than it has free agents, by the excess; `cancelled` when ringing calls are hung up
+ * because the brake's allowance dropped under what was ringing (only on a carrier that declares
+ * `cancelsRinging`).
+ */
+export const agencyPredictiveSurplusDialsTotal = counter<'tenant_id' | 'campaign_id' | 'event'>(
+  meter, 'agency_predictive_surplus_dials_total', {
+    description: 'Predictive dials beyond the free agents: placed (by the excess) and cancelled while ringing',
+  },
+);
+
+/**
+ * The agent pick at a pooled dial's answer: `reserved` (the longest-waiting free agent taken),
+ * `none_free` (nobody available: the no-agent action, `no_agent_available`), `error` (the
+ * reservation could not be asked: treated as none free).
+ */
+export const agencyPooledReserveTotal = counter<'tenant_id' | 'campaign_id' | 'result'>(
+  meter, 'agency_pooled_reserve_total', {
+    description: 'Agent picks at a predictive dial’s answer, by result (reserved, none_free, error)',
+  },
+);
+
+/** Carrier answer → an agent reserved for a pooled dial (the answer-to-agent wait). */
+export const agencyPredictiveAnswerToAgentSeconds = histogram<'tenant_id'>(
+  meter, 'agency_predictive_answer_to_agent_seconds', {
+    description: 'Predictive: seconds from the carrier answer to an agent reserved for the call',
+    unit: 's',
+    buckets: [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 1],
+  },
+);
+
+/**
+ * Carrier answer → the agent's socket bound, for a pooled dial: the late-binding criterion
+ * (p99 under 150 ms) on the ring-first path, where the bind waits for the agent's pick too.
+ * Power's bind is {@link agencyBindLatencySeconds}.
+ */
+export const agencyPooledBindLatencySeconds = histogram<'tenant_id'>(meter, 'agency_pooled_bind_latency_seconds', {
+  description: 'Predictive: seconds from the carrier answer to the picked agent’s socket bound (criterion: p99 under 150 ms)',
+  unit: 's',
+  buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 0.75, 1, 2],
+});

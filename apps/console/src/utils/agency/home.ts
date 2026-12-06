@@ -218,6 +218,8 @@ const STALL_ROUTE: Record<AgencyStallCode, { tone: HomeTone; tab: CampaignTabId;
   elevated_failure_rate: { tone: 'warning', tab: 'health', action: 'Open Health' },
   outside_calling_hours: { tone: 'info', tab: 'overview', action: 'Open campaign' },
   list_exhausted_retries_pending: { tone: 'info', tab: 'overview', action: 'Open campaign' },
+  // It dials (1:1), so nothing is wrong enough for a warning (docs/predictive.md PD10).
+  predictive_one_to_one: { tone: 'info', tab: 'health', action: 'Open Health' },
 };
 
 /**

@@ -67,6 +67,7 @@ const STALLS: Record<AgencyStallCode, AgencyStall> = {
   outside_calling_hours: { code: 'outside_calling_hours', contacts_waiting: 40, next_window_opens_at: null },
   list_exhausted_retries_pending: { code: 'list_exhausted_retries_pending', retries_pending: 3, next_retry_at: null },
   elevated_failure_rate: { code: 'elevated_failure_rate', failed_pct: 40, attempts: 50, window_minutes: 15 },
+  predictive_one_to_one: { code: 'predictive_one_to_one', reason: 'media_workers' },
 };
 
 const EXPECTED: Record<AgencyStallCode, { tone: string; to: string }> = {
@@ -80,6 +81,7 @@ const EXPECTED: Record<AgencyStallCode, { tone: string; to: string }> = {
   elevated_failure_rate: { tone: 'warning', to: '/agency/campaigns/c1/health' },
   outside_calling_hours: { tone: 'info', to: '/agency/campaigns/c1/overview' },
   list_exhausted_retries_pending: { tone: 'info', to: '/agency/campaigns/c1/overview' },
+  predictive_one_to_one: { tone: 'info', to: '/agency/campaigns/c1/health' },
 };
 
 describe('a stalled campaign', () => {

@@ -1,4 +1,5 @@
 import type { AgencyStall, AgencyStallCode } from '../types/agency-campaign';
+import type { AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
 import { carrierPauseCopy, type CarrierPauseCopy } from './agencyCarriers';
 import { formatCount, pct, plural } from './format/number';
 import { ceilingPctText, rateOverCeilingText } from './agency/abandonmentCeiling';
@@ -45,6 +46,7 @@ export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
   // There is no `credits_low` stall code: there are no credits yet, and it comes
   // back with metering.
   'elevated_failure_rate',
+  'predictive_one_to_one',
 ] as const;
 
 /** Short names for the "more issues" disclosure. One line each, no evidence. */
@@ -59,6 +61,18 @@ export const AGENCY_STALL_LABELS: Record<AgencyStallCode, string> = {
   outside_calling_hours: 'Outside calling hours',
   list_exhausted_retries_pending: 'Waiting on scheduled retries',
   elevated_failure_rate: 'Unusually many failed calls',
+  predictive_one_to_one: 'Predictive campaign dialling 1:1',
+};
+
+/**
+ * Why a predictive campaign dials 1:1 (docs/predictive.md PD9, PD10). Minimal copy: the strip's
+ * full predictive display is phase 3's.
+ */
+const PREDICTIVE_ONE_TO_ONE_COPY: Record<AgencyPredictiveOneToOneReason, string> = {
+  flag_off: 'predictive is off for this account',
+  media_workers: 'predictive is off on this server',
+  carrier_not_capable: 'this campaign’s carrier cannot cancel ringing calls',
+  agents_below_minimum: 'fewer agents are on the campaign than its minimum',
 };
 
 /**
@@ -334,6 +348,12 @@ export function stallCopy(
           },
         ],
         advice: 'Often a carrier problem rather than the list. Check the caller IDs on this campaign, then contact support.',
+      });
+    case 'predictive_one_to_one':
+      return diagnosis({
+        headline: `Dialling 1:1: ${PREDICTIVE_ONE_TO_ONE_COPY[stall.reason] ?? 'predictive dialling cannot run now'}.`,
+        facts: [],
+        advice: 'The campaign keeps dialling, one call for each free agent, and goes back to predictive on its own when it can.',
       });
   }
 }

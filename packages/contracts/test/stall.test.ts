@@ -40,6 +40,7 @@ describe('stall vocabulary', () => {
       'outside_calling_hours',
       'list_exhausted_retries_pending',
       'elevated_failure_rate',
+      'predictive_one_to_one',
     ]);
   });
 

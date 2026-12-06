@@ -2322,6 +2322,18 @@ it. One row updated in the small provider table; no lock timeout. **Down** sets 
 **Tests**: `test/integration/db/twilio-active-migration.test.ts`, the seed rows and the down → up suite
 in `baseline-down-up.test.ts`.
 
+### 0096 — `migrations/0096_predictive_campaign_settings.sql`
+
+A campaign's dialling mode and its predictive settings (docs/predictive.md §5, phase 2 stage 3):
+`dialling_mode` (`power` default, `predictive`), `predictive_ceiling` (1–3, default 2),
+`predictive_target_abandoned_pct` (above 0, default 2), `predictive_min_agents` (1–1000, default 10),
+`no_agent_action` (`static_audio` only; it plays `abandon_announcement_id`) and `machine_detection`
+(stored, off). Every existing campaign is `power`. Two CHECKs bind only a predictive campaign: the
+target under the campaign's own `abandonment_ceiling_pct`, and `assignment_mode = 'pool'` (PD4's
+backstop; the write paths refuse the conflict with their own codes first). `lock_timeout` 10 s on
+the small campaigns table. **Down** drops the constraints and columns. **Tests**:
+`test/integration/db/predictive-settings-migration.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
