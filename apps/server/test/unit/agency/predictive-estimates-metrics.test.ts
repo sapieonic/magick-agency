@@ -180,6 +180,24 @@ describe('predictive estimates refresher', () => {
     }
   });
 
+  it('never runs two refreshes at once: an interval that finds one still running is skipped', async () => {
+    let finish!: (rows: never[]) => void;
+    windows.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    windows.mockResolvedValue([]);
+    const handle = startPredictiveEstimatesRefresh({ getMany: vi.fn().mockResolvedValue([]) });
+    try {
+      await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS * 3);
+      // The first read hangs: the next two intervals start nothing.
+      expect(windows).toHaveBeenCalledTimes(1);
+      expect(logged.warn).toHaveBeenCalledTimes(2);
+      finish([]);
+      await vi.advanceTimersByTimeAsync(PREDICTIVE_ESTIMATES_REFRESH_MS);
+      expect(windows).toHaveBeenCalledTimes(2);
+    } finally {
+      handle.stop();
+    }
+  });
+
   it('refreshes on its interval until stopped', async () => {
     windows.mockResolvedValue([]);
     const handle = startPredictiveEstimatesRefresh({ getMany: vi.fn().mockResolvedValue([]) });

@@ -403,3 +403,54 @@ describe('paced dials only in the dial figures (an agent\'s own dial and a wrap-
     expect(f.connected).toHaveLength(2);
   });
 });
+
+describe('the expected first-free time: one sweep, equal to the plain integral', () => {
+  /** The definition, integrated breakpoint by breakpoint: slow, obviously right. */
+  function reference(lefts: readonly (readonly number[])[], lambda: number): number {
+    const points = [...new Set(lefts.flat())].sort((a, b) => a - b);
+    let total = 0;
+    let from = 0;
+    for (const to of points) {
+      let c = 1;
+      for (const l of lefts) c *= l.filter((x) => x > from).length / l.length;
+      if (c === 0) break;
+      total += lambda === 0 ? c * (to - from) : (c / lambda) * (Math.exp(-lambda * from) - Math.exp(-lambda * to));
+      from = to;
+    }
+    return total;
+  }
+
+  it('agrees over seeded random floors, ties and a memoryless agent included', () => {
+    let seed = 20261206;
+    const rnd = (): number => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 2 ** 32; };
+    for (let run = 0; run < 300; run += 1) {
+      const agents = 1 + Math.floor(rnd() * 6);
+      const n = 20 + Math.floor(rnd() * 30);
+      // Whole seconds, so residuals tie across agents and within one.
+      const handleSec = Array.from({ length: n }, () => 1 + Math.floor(rnd() * 120));
+      const wrapupSec = handleSec.map(() => 0);
+      const busy = Array.from({ length: agents }, () => ({ phase: 'call' as const, elapsedSec: Math.floor(rnd() * 100) }));
+      const withMemoryless = rnd() < 0.3;
+      if (withMemoryless) busy.push({ phase: 'call', elapsedSec: 1000 }); // past every sample: mean handle
+      const e = estimateCampaign(samples({ handleSec, wrapupSec }), busy, { minSamples: 20 });
+      const lefts = busy
+        .filter((b) => handleSec.some((h) => h > b.elapsedSec))
+        .map((b) => handleSec.filter((h) => h > b.elapsedSec).map((h) => h - b.elapsedSec));
+      const meanHandle = handleSec.reduce((a, b) => a + b, 0) / n;
+      const memorylessCount = busy.length - lefts.length;
+      const lambda = memorylessCount / meanHandle;
+      const expected = lefts.length === 0 ? meanHandle / memorylessCount : reference(lefts, lambda);
+      expect(e.nextFreeSec, `run ${run}`).toBeCloseTo(expected, 9);
+    }
+  });
+
+  it('stays fast on a large floor (it runs on the main process every 15 s)', () => {
+    const handleSec = Array.from({ length: 600 }, (_, i) => 40 + (i * 7919) % 400);
+    const wrapupSec = handleSec.map((h, i) => Math.min(h - 30, 5 + (i % 40)));
+    const busy = Array.from({ length: 200 }, (_, i) => ({ phase: (i % 5 === 0 ? 'wrapup' : 'call') as 'call' | 'wrapup', elapsedSec: i % 150 }));
+    const started = performance.now();
+    estimateCampaign(samples({ handleSec, wrapupSec }), busy);
+    // 7 s before the sweep, about 60 ms after it; a loose bound so a loaded runner does not flake.
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+});

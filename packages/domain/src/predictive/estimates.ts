@@ -296,26 +296,39 @@ function expectedFirstFree(residuals: readonly Residual[]): number {
   let lambda = 0;
   const empirical: Array<readonly number[]> = [];
   for (const r of residuals) {
-    if (r.kind === 'empirical') empirical.push([...r.left].sort((a, b) => a - b));
+    if (r.kind === 'empirical') empirical.push(r.left);
     else if (r.meanSec <= 0) return 0; // free at once
     else lambda += 1 / r.meanSec;
   }
   if (empirical.length === 0) return 1 / lambda;
-  const breakpoints = [...new Set(empirical.flat())].sort((a, b) => a - b);
   /** `∫_a^b C·e^{−λt} dt`. */
   const piece = (c: number, a: number, b: number): number =>
     lambda === 0 ? c * (b - a) : (c / lambda) * (Math.exp(-lambda * a) - Math.exp(-lambda * b));
+  // One sweep over every residual of every agent, in order (it runs on the main process every
+  // 15 s for every running campaign, so never a pass per breakpoint: O(B log B) for B residuals).
+  // Each agent's survival on [from, to) is (its residuals above `from`) ÷ (all of them); `c` is
+  // their product, kept as each agent's count drops. Every residual is above 0 (`H > e`), so all
+  // agents start at 1; once any agent's last residual is passed the product is 0 for good.
+  const events: Array<{ at: number; agent: number }> = [];
+  empirical.forEach((left, agent) => { for (const at of left) events.push({ at, agent }); });
+  events.sort((x, y) => x.at - y.at);
+  const above = empirical.map((left) => left.length);
+  let c = 1;
   let total = 0;
   let from = 0;
-  for (const to of breakpoints) {
-    // Survival of each empirical agent on [from, to): the share of its residuals above `from`.
-    let c = 1;
-    for (const left of empirical) c *= left.filter((x) => x > from).length / left.length;
-    if (c === 0) break;
+  for (let i = 0; i < events.length;) {
+    const to = events[i]!.at;
     total += piece(c, from, to);
     from = to;
+    // Every residual at exactly `to` leaves its agent's survival from here on.
+    for (; i < events.length && events[i]!.at === to; i += 1) {
+      const a = events[i]!.agent;
+      const was = above[a]!;
+      above[a] = was - 1;
+      if (was === 1) return total; // that agent is certainly free by `to`: the product is 0 after
+      c *= (was - 1) / was;
+    }
   }
-  // Past the last breakpoint every empirical agent is free: the product is 0.
   return total;
 }
 

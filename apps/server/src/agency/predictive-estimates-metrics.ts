@@ -82,19 +82,24 @@ function toSample(row: PredictiveWindowRow, e: CampaignEstimates): AgencyPredict
 
 /**
  * The estimates of every campaign in `windows`, given every session's live state (in the order
- * of the campaigns' `session_ids`, flattened). Pure, so a test drives it with fixtures.
+ * of the campaigns' `session_ids`, flattened). It runs on the main process, which also carries
+ * call audio, so it gives the event loop back between campaigns: one campaign's estimate is a few
+ * milliseconds to tens on a large floor (`estimateCampaign`), never all of them in one go.
  */
-export function estimatesOf(
+export async function estimatesOf(
   windows: readonly PredictiveWindowRow[],
   states: ReadonlyArray<AgentLiveState | null>,
   nowMs: number,
-): AgencyPredictiveEstimateSample[] {
+): Promise<AgencyPredictiveEstimateSample[]> {
   let at = 0;
-  return windows.map((row) => {
+  const out: AgencyPredictiveEstimateSample[] = [];
+  for (const row of windows) {
+    if (out.length > 0) await new Promise<void>((resolve) => setImmediate(resolve));
     const own = states.slice(at, at + row.session_ids.length);
     at += row.session_ids.length;
-    return toSample(row, estimateCampaign(row, busyAgentsOf(own, nowMs)));
-  });
+    out.push(toSample(row, estimateCampaign(row, busyAgentsOf(own, nowMs))));
+  }
+  return out;
 }
 
 /** The reader the refresher needs: the state machine's one pipelined batch read. */
@@ -107,7 +112,7 @@ export type PredictiveAgentReader = Pick<AgentStateMachine, 'getMany'>;
 export async function refreshPredictiveEstimates(agents: PredictiveAgentReader): Promise<void> {
   const windows = await agencyPredictiveWindowRepository.windows();
   const states = await agents.getMany(windows.flatMap((w) => w.session_ids));
-  const samples = estimatesOf(windows, states, Date.now());
+  const samples = await estimatesOf(windows, states, Date.now());
   setAgencyPredictiveEstimates(samples);
   log.debug({ campaigns: samples.length }, 'Refreshed predictive estimates');
 }
@@ -126,9 +131,19 @@ export function startPredictiveEstimatesRefresh(
   agents: PredictiveAgentReader,
   intervalMs: number = PREDICTIVE_ESTIMATES_REFRESH_MS,
 ): { stop: () => void } {
+  // One refresh at a time: a read slower than the interval (Postgres under load) is not joined by
+  // another every 15 s, each holding a pool connection the dial path shares. The interval it
+  // overran is skipped, and the snapshot's TTL says how long the last reading may be believed.
+  let running = false;
   const timer = setInterval(() => {
-    void refreshPredictiveEstimates(agents).catch((err) =>
-      log.error({ err }, 'Failed to refresh predictive estimates'));
+    if (running) {
+      log.warn('Predictive estimates refresh still running — skipping this interval');
+      return;
+    }
+    running = true;
+    void refreshPredictiveEstimates(agents)
+      .catch((err) => log.error({ err }, 'Failed to refresh predictive estimates'))
+      .finally(() => { running = false; });
   }, intervalMs);
   timer.unref?.();
   return { stop: () => clearInterval(timer) };
