@@ -48,6 +48,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 import { PostCallAnalysisService, bothProvidersFailed } from '../../../src/analysis/analysis.service.js';
 import { AiError, createAiClient, isPermanentAiError, type AiClient, type AiClientConfig } from '../../../src/ai/index.js';
+import { fakeAiClient, type FakeAiClient } from '../../helpers/fake-ai-client.js';
 
 /** The service on a real AI client over the mocked `openai` SDK. */
 function makeService(client: AiClientConfig, temperature: number | null = 0.3): PostCallAnalysisService {
@@ -321,18 +322,9 @@ describe('PostCallAnalysisService with audio input', () => {
   const FILE = { provider: 'gemini' as const, id: 'files/rec', uri: 'https://files/rec', mimeType: 'audio/mpeg' };
   const AUDIO = { bytes: Buffer.from('mp3-bytes'), mimeType: 'audio/mpeg' };
 
-  function fakeClient(fileInput = true) {
-    return {
-      provider: 'gemini' as const,
-      model: 'gemini-3.5-flash',
-      capabilities: { fileInput },
-      generateJson: vi.fn(),
-      uploadFile: vi.fn().mockResolvedValue(FILE),
-      deleteFile: vi.fn().mockResolvedValue(undefined),
-    };
-  }
+  const fakeClient = (fileInput = true) => fakeAiClient('gemini', 'gemini-3.5-flash', { fileInput, uploaded: FILE });
 
-  function audioService(client: ReturnType<typeof fakeClient>) {
+  function audioService(client: FakeAiClient) {
     return new PostCallAnalysisService({ client, timeoutMs: 180000, maxConversationTurns: 200, temperature: 0.3, input: 'audio' });
   }
 
@@ -462,17 +454,8 @@ describe('PostCallAnalysisService usage: thinking tokens in _meta, one log line 
     { role: 'user', content: SECRET, timestamp: new Date().toISOString() },
   ];
 
-  function fakeClient() {
-    return {
-      provider: 'gemini' as const,
-      model: 'gemini-3.5-flash',
-      capabilities: { fileInput: true },
-      generateJson: vi.fn(),
-      uploadFile: vi.fn(),
-      deleteFile: vi.fn(),
-    };
-  }
-  const service = (client: ReturnType<typeof fakeClient>) =>
+  const fakeClient = () => fakeAiClient('gemini', 'gemini-3.5-flash');
+  const service = (client: FakeAiClient) =>
     new PostCallAnalysisService({ client, timeoutMs: 30000, maxConversationTurns: 200, temperature: null });
   const responseLines = () => mocks.logInfo.mock.calls.filter((c) => c[1] === 'Post-call analysis response');
 
@@ -563,16 +546,7 @@ describe('PostCallAnalysisService usage: thinking tokens in _meta, one log line 
 });
 
 describe('PostCallAnalysisService with a fallback provider', () => {
-  function fakeClient(provider: 'anthropic' | 'gemini', model: string) {
-    return {
-      provider,
-      model,
-      capabilities: { fileInput: provider === 'gemini' },
-      generateJson: vi.fn(),
-      uploadFile: vi.fn(),
-      deleteFile: vi.fn(),
-    };
-  }
+  const fakeClient = (provider: 'anthropic' | 'gemini', model: string) => fakeAiClient(provider, model);
 
   const ok = (model: string) => ({
     text: JSON.stringify(validAnalysisResponse), finish: 'stop', usage: { inputTokens: 700, outputTokens: 40 }, model,

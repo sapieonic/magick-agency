@@ -42,19 +42,12 @@ vi.mock('../../../src/analytics/posthog.js', () => ({ trackDialerCallAnalyzed: v
 vi.mock('../../../src/analytics/llm-observability.js', () => ({ trackDialerTranscription: vi.fn(), trackDialerLlmAnalysis: vi.fn() }));
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn() } }));
 
-import { DialerAnalysisRunner, type DialerAnalysisConfig } from '../../../src/core/dialer-analysis-runner.js';
+import { DialerAnalysisRunner } from '../../../src/core/dialer-analysis-runner.js';
 import { PostCallAnalysisService } from '../../../src/analysis/analysis.service.js';
 import { AiError, type AiClient, type AiErrorKind } from '../../../src/ai/index.js';
 import { auditLogger } from '../../../src/audit/audit-logger.js';
-import { makeJobRecord } from '../../helpers/dialer-analysis-job.js';
-import type { WebRtcCallRecord } from '@magick-agency/db/models/agency-call.model';
-
-const CFG = {
-  enabled: true, transcriber: 'gemini', geminiModel: 'gemini-2.5-flash', geminiApiKey: 'k',
-  transcribeTimeoutMs: 180000, transcribeWindowSeconds: 600, maxRecordingBytes: 50 * 1024 * 1024,
-  minTalkTimeSeconds: 10, recordingWaitMinutes: 30, maxAttempts: 3, maxAttemptsTotal: 8,
-  concurrency: 2, pollIntervalMs: 60000, settleSeconds: 15,
-} as DialerAnalysisConfig;
+import { RUNNER_CONFIG as CFG, makeAnalysedCall as makeCall, makeClaimedJob as job } from '../../helpers/dialer-analysis-job.js';
+import { fakeAiClient as fakeClient, type FakeAiClient } from '../../helpers/fake-ai-client.js';
 
 const ANSWER = JSON.stringify({
   common: {
@@ -67,36 +60,8 @@ const ANSWER = JSON.stringify({
   custom: { promised_to_pay: true },
 });
 
-function fakeClient(provider: 'anthropic' | 'gemini', model: string) {
-  return {
-    provider, model, capabilities: { fileInput: false },
-    generateJson: vi.fn(), uploadFile: vi.fn(), deleteFile: vi.fn(),
-  };
-}
-
 const ok = { text: ANSWER, finish: 'stop', usage: { inputTokens: 100, outputTokens: 20 }, model: 'gemini-3.5-flash' };
 const fail = (kind: AiErrorKind, provider: 'anthropic' | 'gemini', status?: number) => new AiError(kind, provider, `${kind} here`, status);
-
-function makeCall(): WebRtcCallRecord {
-  return {
-    id: 'call-1', tenant_id: 'ten-1', account_id: 'acc-1', caller_id: '+1000', destination_phone: '+1999',
-    provider: 'voicelink', provider_call_id: 'p1', provider_request_id: null, telephony_credential_id: null,
-    status: 'completed', outcome: 'ended_by_user', error_code: null, error_message: null, initiated_by: 'user-1',
-    metadata: {}, recording_requested: true, recording_url: 'https://rec/call-1.wav', recording_duration_seconds: 100,
-    answered_at: new Date(), ended_at: new Date(), duration_seconds: 110, talk_time_seconds: 100,
-    analysis_profile_id: 'prof-1', analysis_language: null, analysis_status: 'awaiting_recording', call_analysis: null,
-    conversation_log: null, transcript_meta: null, analysis_consent: null, analysis_consent_at: null,
-    campaign_id: 'camp-1', agency_attempt_id: 'att-1', origin: 'campaign', manual_call_id: null, inbound_call_id: null,
-    created_at: new Date(), updated_at: new Date(),
-  };
-}
-
-const job = () => makeJobRecord({
-  profile_id: 'prof-1',
-  profile_snapshot: { context: 'debt collection', custom_dimensions: [{ key: 'promised_to_pay', description: 'x', type: 'boolean' }], language_hint: 'en-IN' },
-  status: 'transcribing', attempts: 1, attempts_total: 1, claim_generation: 5,
-  claimed_at: new Date(), heartbeat_at: new Date(),
-});
 
 const transcriber = {
   provider: 'gemini' as const,
@@ -110,7 +75,7 @@ const transcriber = {
 };
 
 /** Runs one job through the runner on the real service; the retry backoff is fake time. */
-async function runWith(primary: ReturnType<typeof fakeClient>, fallback: ReturnType<typeof fakeClient> | null) {
+async function runWith(primary: FakeAiClient, fallback: FakeAiClient | null) {
   const analysisService = new PostCallAnalysisService({
     client: primary as AiClient,
     timeoutMs: 30000,

@@ -704,7 +704,7 @@ Files: `anthropic-schema.ts`, `anthropic.client.ts`, `azure-openai.client.ts`, `
 |---|---|
 | `apps/server/test/unit/ai/anthropic-schema.test.ts` (the real analysis schema with and without the talking style checklist and custom dimensions, the adapted one probed to accept exactly the same values; mutation-checked) | 13 |
 | `apps/server/test/unit/ai/anthropic-sdk-environment.test.ts` (the real SDK, `fetch` stubbed: `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_LOG` change nothing on the wire or in the logs (no SDK log line at all, so removing the client's fixed `logLevel` goes red); the ignored headers named once per process; mutation-checked) | 2 |
-| `apps/server/test/unit/ai/anthropic.client.test.ts` (SDK mocked: request shape, thinking blocks, usage, refusal, cut-off answers, error mapping; mutation-checked) | 24 |
+| `apps/server/test/unit/ai/anthropic.client.test.ts` (SDK mocked: the SDK client built on the first request, once; request shape, thinking blocks, usage, refusal, cut-off answers, error mapping; mutation-checked) | 24 |
 | `apps/server/test/unit/ai/factory.test.ts` | 6 |
 | `apps/server/test/unit/ai/gemini.client.test.ts` | 15 |
 | `apps/server/test/unit/ai/gemini-request-body.test.ts` (the body on the wire through the real SDK: unchanged with nothing configured, the thinking level and the service tier where the API reads them) | 2 |
