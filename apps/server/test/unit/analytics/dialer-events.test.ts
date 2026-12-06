@@ -114,6 +114,16 @@ describe('dialer analytics events', () => {
       $ai_model: 'gpt-4o-mini', $ai_provider: 'openai', $ai_latency: 2, $ai_input_tokens: 10, $ai_output_tokens: 5,
     });
     expect(JSON.stringify(sent().properties)).not.toContain('SECRET');
+    expect(sent().properties).not.toHaveProperty('thinking_tokens');
+    expect(sent().properties).not.toHaveProperty('fallback_used');
+  });
+
+  it('analysis $ai_generation carries the thinking tokens and whether the fallback answered, when the result has them', () => {
+    trackDialerLlmAnalysis({
+      callId: 'c1', tenantId: 't1', accountId: 'a1',
+      analysis: { ...analysis, _meta: { ...analysis._meta, provider: 'gemini', thinking_tokens: 40, fallback_used: true } },
+    });
+    expect(sent().properties).toMatchObject({ $ai_provider: 'gemini', $ai_output_tokens: 5, thinking_tokens: 40, fallback_used: true });
   });
 
   it('both $ai_generation emitters are off without the LLM-observability sub-gate', () => {

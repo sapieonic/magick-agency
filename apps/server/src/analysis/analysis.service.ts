@@ -3,7 +3,7 @@ import type { ConversationEntry } from '@magick-agency/db/models/conversation-en
 import type { AnalyticsConfig } from '@magick-agency/db/models/prompt.model';
 import { buildAnalysisPrompt, buildJsonSchema, uniqueDimensions } from './prompt-builder.js';
 import { withRetry } from '../utils/retry.js';
-import { AiError, type AiClient, type AiInputPart, type AiUsage } from '../ai/index.js';
+import { AiError, PERMANENT_AI_ERROR_KINDS, type AiClient, type AiInputPart, type AiUsage } from '../ai/index.js';
 import { Traced } from '@magick-agency/observability';
 import { createChildLogger } from '@magick-agency/observability';
 
@@ -192,36 +192,52 @@ export class PostCallAnalysisService {
             throw err;
           }
           const requestStart = Date.now();
-          const response = await client.generateJson({
-            purpose: 'post_call_analysis',
-            system: systemPrompt,
-            input,
-            schema: jsonSchema,
-            ...(temperature !== null ? { temperature } : {}),
-            timeoutMs: this.timeoutMs,
-          });
-          // One line per answered request (a retry logs its own), the analysis counterpart of
-          // the transcriber's "Gemini transcription window response": what was used and how long
-          // it took. Codes and counts only, never the prompt, the answer or a vendor message.
-          log.info(
+          // One line per answered (billed) request, a retry's and a failed one's included, the
+          // analysis counterpart of the transcriber's "Gemini transcription window response":
+          // what was used, how it ended and how long it took. Codes and counts only, never the
+          // prompt, the answer or a vendor message. A request with no answer (an HTTP error, a
+          // timeout) is not billed and has the retry warning instead.
+          const logResponse = (
+            outcome: string,
+            answer: { usage: AiUsage; providerFinishReason?: string | undefined; modelVersion?: string | undefined; blockReason?: string | undefined },
+          ) => log.info(
             {
               callId,
               // The client asked: the primary, or the fallback (marked) once the primary failed.
               provider: client.provider,
               model: client.model,
               ...(this.fallback ? { fallback: client === this.fallback.client } : {}),
-              modelVersion: response.modelVersion,
+              modelVersion: answer.modelVersion,
               purpose: 'post_call_analysis',
               input: this.input,
-              finishReason: response.providerFinishReason,
-              promptBlockReason: response.blockReason,
+              outcome,
+              finishReason: answer.providerFinishReason,
+              promptBlockReason: answer.blockReason,
               durationMs: Date.now() - requestStart,
-              ...usageLogFields(response.usage),
+              ...usageLogFields(answer.usage),
             },
             'Post-call analysis response',
           );
+          let response;
+          try {
+            response = await client.generateJson({
+              purpose: 'post_call_analysis',
+              system: systemPrompt,
+              input,
+              schema: jsonSchema,
+              ...(temperature !== null ? { temperature } : {}),
+              timeoutMs: this.timeoutMs,
+            });
+          } catch (err) {
+            // Refused or cut off: answered and billed, but unusable.
+            if (err instanceof AiError && err.usage) {
+              logResponse(err.kind, { usage: err.usage, providerFinishReason: err.providerFinishReason });
+            }
+            throw err;
+          }
 
           if (!response.text) {
+            logResponse('empty', response);
             throw new Error('Empty response from analysis LLM');
           }
 
@@ -229,9 +245,11 @@ export class PostCallAnalysisService {
           try {
             result = JSON.parse(response.text);
           } catch {
+            logResponse('invalid_json', response);
             log.error({ callId, raw: response.text.substring(0, 500) }, 'Failed to parse analysis JSON');
             throw new Error('Invalid JSON in analysis response');
           }
+          logResponse('ok', response);
 
           return {
             result,
@@ -254,7 +272,10 @@ export class PostCallAnalysisService {
       try {
         parsed = await ask(this.client, this.temperature);
       } catch (err) {
-        if (!this.fallback || err === heartbeatError) throw err;
+        // A rate-limited primary does not fall back: the error goes to the worker as it is, so
+        // its breaker pauses and the job is requeued without using an attempt
+        // (docs/operations.md, "Rate limits").
+        if (!this.fallback || err === heartbeatError || isRateLimited(err)) throw err;
         primaryFailure = {
           provider: this.client.provider,
           model: this.client.model,
@@ -265,7 +286,12 @@ export class PostCallAnalysisService {
           'Post-call analysis failed on the primary provider; asking the fallback',
         );
         producer = this.fallback.client;
-        parsed = await ask(this.fallback.client, this.fallback.temperature);
+        try {
+          parsed = await ask(this.fallback.client, this.fallback.temperature);
+        } catch (fallbackErr) {
+          if (fallbackErr === heartbeatError) throw fallbackErr;
+          throw bothProvidersFailed(this.client, err, this.fallback.client, fallbackErr);
+        }
       }
     } finally {
       // Customer audio does not stay on the provider longer than the request needs it.
@@ -279,6 +305,9 @@ export class PostCallAnalysisService {
     const latencyMs = Date.now() - startTime;
 
     Traced.getSpan(this)?.setAttribute('analysis.latency_ms', latencyMs);
+    // The span names the client that answered, as `_meta` and the log line do.
+    Traced.getSpan(this)?.setAttribute('analysis.provider', producer.provider);
+    Traced.getSpan(this)?.setAttribute('analysis.model', producer.model);
     if (this.fallback) Traced.getSpan(this)?.setAttribute('analysis.fallback_used', primaryFailure !== null);
     Traced.getSpan(this)?.setAttribute('analysis.sentiment', parsed.result.common.overall_sentiment.label);
 
@@ -316,9 +345,45 @@ export class PostCallAnalysisService {
   }
 }
 
+const isRateLimited = (err: unknown): boolean => err instanceof AiError && err.kind === 'rate_limited';
+
+/** Retried by the worker on a later attempt: anything but a permanent AI error (a rate limit included). */
+const isRetryable = (err: unknown): boolean => !(err instanceof AiError && PERMANENT_AI_ERROR_KINDS.has(err.kind));
+
+/** `provider model: kind: message`, short, for an error message naming both failures. */
+function describeFailure(client: AiClient, err: unknown): string {
+  const kind = err instanceof AiError ? err.kind : 'error';
+  const message = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+  return `${client.provider} ${client.model}: ${kind}: ${message}`;
+}
+
+/**
+ * The error a call fails with when the primary and the fallback both failed: the more
+ * retryable outcome, so a fallback never makes the job fail where the primary alone would
+ * have been tried again.
+ *  - The fallback rate-limited: its own error, so the worker's breaker pauses for that vendor
+ *    and the job is requeued without using an attempt.
+ *  - Either failure retryable (a server error, a timeout, an unusable answer): a retryable
+ *    `request_failed` naming both.
+ *  - Both permanent: a permanent error of the primary's kind naming both.
+ * The message names both failures, so the job's `error_message` shows the primary's too.
+ */
+export function bothProvidersFailed(primary: AiClient, primaryErr: unknown, fallback: AiClient, fallbackErr: unknown): unknown {
+  if (isRateLimited(fallbackErr)) return fallbackErr;
+  const message = `Post-call analysis failed on the primary (${describeFailure(primary, primaryErr)}) `
+    + `and on the fallback (${describeFailure(fallback, fallbackErr)})`;
+  if (isRetryable(primaryErr) || isRetryable(fallbackErr)) {
+    return new AiError('request_failed', primary.provider, message, undefined, { cause: fallbackErr });
+  }
+  return new AiError((primaryErr as AiError).kind, primary.provider, message, undefined, { cause: fallbackErr });
+}
+
 /**
  * The usage fields of the per-request log line, named as the transcriber's window log names them
  * (`promptTokens`, `candidateTokens`, `thoughtTokens`, `totalTokens`), each only when reported.
+ * `candidateTokens` is the provider's billed output: thinking included on Anthropic and OpenAI,
+ * not on Gemini, whose `thoughtTokens` are billed on top (`AiUsage.outputTokens`). Sum
+ * `candidateTokens + thoughtTokens` for Gemini lines only.
  */
 function usageLogFields(usage: AiUsage): Record<string, number> {
   return {

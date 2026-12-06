@@ -332,13 +332,49 @@ describe('analysis config block', () => {
     it('the Gemini thinking level and service tier: accepted behind another primary when the fallback is gemini, refused otherwise', () => {
       const anthropicFirst = { POST_CALL_ANALYSIS_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_MODEL: 'test-model' };
       const settings = { POST_CALL_ANALYSIS_THINKING_LEVEL: 'low', POST_CALL_ANALYSIS_SERVICE_TIER: 'flex' };
-      expect(parse({ ...anthropicFirst, ...settings, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini' }).postCallAnalysis)
+      expect(parse({ ...anthropicFirst, ...settings, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini', GEMINI_API_KEY: 'g' }).postCallAnalysis)
         .toMatchObject({ thinkingLevel: 'low', serviceTier: 'flex', fallback: { provider: 'gemini' } });
       for (const fallback of [{}, { POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'openai' }]) {
         const refused = JSON.stringify(parseConfig({ ...base, ...anthropicFirst, ...settings, ...fallback }));
         expect(refused).toContain('POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not anthropic (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini)');
         expect(refused).toContain('POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting');
       }
+    });
+
+    it('a blank POST_CALL_ANALYSIS_FALLBACK_API_KEY is unset: the shared key; no key at all is refused at boot', () => {
+      const gemini = { POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini' };
+      expect(parse({ ...gemini, POST_CALL_ANALYSIS_FALLBACK_API_KEY: '', GEMINI_API_KEY: 'g' }).postCallAnalysis.fallback?.apiKey).toBe('g');
+      expect(parse({ ...gemini, POST_CALL_ANALYSIS_FALLBACK_API_KEY: '  ', GEMINI_API_KEY: 'g' }).postCallAnalysis.fallback?.apiKey).toBe('g');
+      for (const keys of [{}, { POST_CALL_ANALYSIS_FALLBACK_API_KEY: '' }, { GEMINI_API_KEY: '' }]) {
+        const refused = parseConfig({ ...base, ...gemini, ...keys });
+        expect(refused.ok, JSON.stringify(keys)).toBe(false);
+        expect(JSON.stringify(refused)).toContain('POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini has no API key: set POST_CALL_ANALYSIS_FALLBACK_API_KEY or GEMINI_API_KEY');
+      }
+      expect(JSON.stringify(parseConfig({ ...base, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'openai' })))
+        .toContain('has no API key: set POST_CALL_ANALYSIS_FALLBACK_API_KEY or OPENAI_API_KEY');
+      // A disabled block is not refused for it.
+      expect(parseConfig({ ...base, ...gemini, POST_CALL_ANALYSIS_ENABLED: 'false' }).ok).toBe(true);
+    });
+
+    it('refuses a fallback that is the primary again (same provider and model), not another model or endpoint', () => {
+      const same = parseConfig({
+        ...base, POST_CALL_ANALYSIS_PROVIDER: 'gemini', GEMINI_API_KEY: 'g', POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini',
+      });
+      expect(JSON.stringify(same)).toContain('name the primary\'s provider and model: a fallback must be another provider or model');
+      expect(parseConfig({
+        ...base, POST_CALL_ANALYSIS_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_MODEL: 'test-model', ANTHROPIC_API_KEY: 'a',
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_FALLBACK_MODEL: 'test-model',
+      }).ok).toBe(false);
+      // Another model of the same provider is a fallback.
+      expect(parse({
+        POST_CALL_ANALYSIS_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_MODEL: 'test-model', ANTHROPIC_API_KEY: 'a',
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_FALLBACK_MODEL: 'other-test-model',
+      }).postCallAnalysis.fallback?.model).toBe('other-test-model');
+      // An openai_compatible primary elsewhere (a base URL) and OpenAI itself behind it, same model name.
+      expect(parse({
+        POST_CALL_ANALYSIS_BASE_URL: 'https://openrouter.ai/api/v1', POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'openai', OPENAI_API_KEY: 'o',
+      }).postCallAnalysis.fallback?.model).toBe('gpt-4o-mini');
+      expect(parseConfig({ ...base, POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'openai', OPENAI_API_KEY: 'o' }).ok).toBe(false);
     });
 
     it('refuses audio input with a fallback, and a provider it does not take', () => {

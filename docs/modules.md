@@ -696,13 +696,15 @@ Files: `listen-access.ts`, `listen-registry.ts`, `listen-revocation.ts`, `listen
 
 ### `apps/server/src/ai/`
 
-The AI client layer every AI request goes through: `createAiClient` (a builder per provider, typed over `AiProvider`) and the clients for `openai_compatible` and `azure_openai` (one Chat Completions mapping, `openai-chat.ts`), `gemini` (native SDK, Files API, per-family thinking and sampling) and `anthropic` (Anthropic's SDK, text only; no temperature, thinking off unless configured, refusals and cut-off answers thrown as `refused` and `output_truncated`). `anthropic-schema.ts` rewrites a JSON schema to fit Anthropic's structured output limits without changing what it accepts.
+The AI client layer every AI request goes through: `createAiClient` (a builder per provider, typed over `AiProvider`) and the clients for `openai_compatible` and `azure_openai` (one Chat Completions mapping, `openai-chat.ts`), `gemini` (native SDK, Files API, per-family thinking and sampling) and `anthropic` (Anthropic's SDK, text only; no temperature, thinking off unless configured, refusals and cut-off answers thrown as `refused` and `output_truncated`). `anthropic-schema.ts` rewrites a JSON schema to fit Anthropic's structured output limits without changing what it accepts; `anthropic-models.ts` names the Claude families known to refuse the configured thinking or effort (a boot warning).
 
-Files: `anthropic-schema.ts`, `anthropic.client.ts`, `azure-openai.client.ts`, `factory.ts`, `gemini.client.ts`, `index.ts`, `openai-chat.ts`, `openai-compatible.client.ts`, `types.ts`
+Files: `anthropic-models.ts`, `anthropic-schema.ts`, `anthropic.client.ts`, `azure-openai.client.ts`, `factory.ts`, `gemini.client.ts`, `index.ts`, `openai-chat.ts`, `openai-compatible.client.ts`, `types.ts`
 
 | Test file | Cases |
 |---|---|
+| `apps/server/test/unit/ai/anthropic-models.test.ts` | 6 |
 | `apps/server/test/unit/ai/anthropic-schema.test.ts` (the real analysis schema with and without the talking style checklist and custom dimensions, the adapted one probed to accept exactly the same values; mutation-checked) | 13 |
+| `apps/server/test/unit/ai/anthropic-sdk-environment.test.ts` (the real SDK, `fetch` stubbed: `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_LOG` change nothing on the wire or in the logs; mutation-checked) | 2 |
 | `apps/server/test/unit/ai/anthropic.client.test.ts` (SDK mocked: request shape, thinking blocks, usage, refusal, cut-off answers, error mapping; mutation-checked) | 24 |
 | `apps/server/test/unit/ai/factory.test.ts` | 6 |
 | `apps/server/test/unit/ai/gemini.client.test.ts` | 15 |
@@ -719,11 +721,11 @@ Files: `analysis.service.ts`, `bridge-analysis-hooks.ts`, `dimension-presets.ts`
 |---|---|
 | `apps/server/test/integration/analysis/pipeline.test.ts` (with identical truncated audio rescued by its second transcription, and an unchanged truncated recording transcribed twice over every attempt, TR1) | ~13 |
 | `apps/server/test/integration/analysis/worker-pool.test.ts` | ~2 |
-| `apps/server/test/unit/analysis/analysis.service.test.ts` (with the fallback provider: asked after a refusal or three failed requests, never after a failed heartbeat, `_meta.fallback_used` and `primary`; mutation-checked) | 33 |
+| `apps/server/test/unit/analysis/analysis.service.test.ts` (with the fallback provider: asked after a refusal or three failed requests, never after a failed heartbeat or a rate limit; when both fail, the more retryable outcome naming both; a log line per billed request with its outcome; `_meta.fallback_used` and `primary`; mutation-checked) | 47 |
 | `apps/server/test/unit/analysis/bootstrap-analysis.test.ts` | 17 |
 | `apps/server/test/unit/analysis/bridge-analysis-hooks.test.ts` (the gate ladder; the talking style gate: a throw costs the call nothing and is counted `gate_error`, a taken place the job does not carry given back, not run under the analysis talk-time threshold) | 38 |
 | `apps/server/test/unit/analysis/dimension-presets.test.ts` | 10 |
-| `apps/server/test/unit/analysis/index.test.ts` | 19 |
+| `apps/server/test/unit/analysis/index.test.ts` | 20 |
 | `apps/server/test/unit/analysis/profile-preflight.test.ts` | 6 |
 | `apps/server/test/unit/analysis/prompt-builder.test.ts` | 33 |
 | `apps/server/test/unit/analysis/style-rubric.test.ts` (without a checklist the prompt and the schema hash as at the base commit, the flag-off guard; with it: appended, the roles stated in the transcript's own labels, exactly the labels the real prompt built from dialler entries shows (ASSISTANT, USER), no conduct item, the strict `style` object; `transcriptWindowStart`; mutation-checked) | — |
@@ -740,7 +742,7 @@ Files: `client.ts`, `llm-observability.ts`, `posthog.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/analytics/dialer-events.test.ts` | 7 |
+| `apps/server/test/unit/analytics/dialer-events.test.ts` | 8 |
 | `apps/server/test/unit/analytics/posthog.test.ts` | 10 |
 | `apps/server/test/unit/analytics/webrtc-analytics.test.ts` | 16 |
 
@@ -1133,7 +1135,7 @@ Files: `call-duration-limits.ts`, `env.ts`, `index.ts`, `load.ts`, `schema.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load; the `anthropic` provider and the fallback provider) | 47 |
+| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load; the `anthropic` provider and the fallback provider, refused without a key or as the primary again) | 49 |
 | `apps/server/test/unit/config/blocks-disjoint.test.ts` | 2 |
 | `apps/server/test/unit/config/floor-sizing-defaults.test.ts` | 3 |
 | `apps/server/test/unit/config/config.test.ts` (with `agency.listen`) | 22 |
@@ -1177,6 +1179,7 @@ Files: `account-concurrency-guard.ts`, `concurrency-guard.ts`, `credential-concu
 | `apps/server/test/unit/core/concurrency-guard.test.ts` | 25 |
 | `apps/server/test/unit/core/dialer-analysis-race.test.ts` | 4 |
 | `apps/server/test/unit/core/dialer-analysis-runner.test.ts` (with RC3's `access_refused` and `access_error` counted on `surface="analysis"`, and identical audio found short transcribed once more, then never again once found short twice, the count carried across attempts in the `AUDIO_TOO_SHORT` tag, TR1; a call under the analysis talk-time threshold transcribed, then skipped `ANALYSIS_TOO_SHORT` with its audio seconds metered and its talking style place given back) | 72 |
+| `apps/server/test/unit/core/dialer-analysis-runner-fallback.test.ts` (the runner over the real analysis service with a fallback: what a job becomes when one or both providers fail, rate limits included; mutation-checked) | 6 |
 | `apps/server/test/unit/core/dialer-analysis-worker-handle.test.ts` | 3 |
 | `apps/server/test/unit/core/dialer-analysis-worker.test.ts` | 26 |
 | `apps/server/test/unit/core/group-lease-hooks.test.ts` | 1 |

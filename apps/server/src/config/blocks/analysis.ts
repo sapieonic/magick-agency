@@ -70,6 +70,13 @@ function defaultTemperature(provider: AnalysisProvider): number | null {
  * like the primary's: the model defaults per provider (anthropic must name one), the key
  * falls back to the provider's shared key (`readAnalysisEnv`).
  */
+/** The shared key each fallback provider falls back to (`fallbackAnalysisKey`), for the boot message. */
+const SHARED_KEY_ENV: Record<(typeof FALLBACK_PROVIDERS)[number], string> = {
+  openai_compatible: 'OPENAI_API_KEY',
+  gemini: 'GEMINI_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+};
+
 const analysisFallbackSchema = z.object({
   provider: z.preprocess(providerAlias, z.enum(FALLBACK_PROVIDERS)),
   model: z.preprocess(blankAsUnset, z.string().optional()),
@@ -202,6 +209,16 @@ const postCallAnalysisSchema = z.object({
   if (fb) {
     if (data.input !== 'transcript') {
       issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_PROVIDER needs POST_CALL_ANALYSIS_INPUT=transcript: the fallback reads the transcript only');
+    }
+    if (!fb.apiKey) {
+      issue('fallback', `POST_CALL_ANALYSIS_FALLBACK_PROVIDER=${fb.provider} has no API key: set POST_CALL_ANALYSIS_FALLBACK_API_KEY or ${SHARED_KEY_ENV[fb.provider]}`);
+    }
+    // Asking the same model again is a retry, not a fallback. An openai_compatible primary with
+    // a base URL is another endpoint than the fallback's (OpenAI itself), so it may share a model name.
+    const sameEndpoint = data.provider !== 'openai_compatible' || !data.baseUrl;
+    if (fb.provider === data.provider && sameEndpoint
+      && (fb.model ?? defaultAnalysisModel(fb.provider)) === (data.model ?? defaultAnalysisModel(data.provider))) {
+      issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_PROVIDER and POST_CALL_ANALYSIS_FALLBACK_MODEL name the primary\'s provider and model: a fallback must be another provider or model');
     }
     if (fb.provider === 'anthropic') {
       if (!fb.model) {
@@ -517,6 +534,8 @@ function fallbackAnalysisKey(env: Env, provider: string | undefined, baseUrl: st
   return baseUrl ? undefined : env['OPENAI_API_KEY'];
 }
 
+const nonBlank = (v: string | undefined): string | undefined => (v?.trim() ? v : undefined);
+
 /** The fallback provider's settings, or undefined when POST_CALL_ANALYSIS_FALLBACK_PROVIDER is unset or blank. */
 function readAnalysisFallbackEnv(env: Env): Record<string, unknown> | undefined {
   const provider = env['POST_CALL_ANALYSIS_FALLBACK_PROVIDER']?.trim();
@@ -525,7 +544,9 @@ function readAnalysisFallbackEnv(env: Env): Record<string, unknown> | undefined 
     provider,
     model: env['POST_CALL_ANALYSIS_FALLBACK_MODEL'],
     // The fallback has no base URL: openai_compatible is OpenAI itself.
-    apiKey: env['POST_CALL_ANALYSIS_FALLBACK_API_KEY'] ?? fallbackAnalysisKey(env, provider === 'openai' ? 'openai_compatible' : provider, undefined),
+    // Blank is unset: the shared key, not an empty one. No key at all is refused at boot.
+    apiKey: nonBlank(env['POST_CALL_ANALYSIS_FALLBACK_API_KEY'])
+      ?? nonBlank(fallbackAnalysisKey(env, provider === 'openai' ? 'openai_compatible' : provider, undefined)),
     temperature: env['POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE'],
   };
 }

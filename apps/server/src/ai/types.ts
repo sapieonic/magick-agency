@@ -153,7 +153,13 @@ export type AiFinish = 'stop' | 'max_tokens' | 'blocked' | 'no_output' | 'other'
 
 export interface AiUsage {
   inputTokens?: number;
+  /**
+   * Output tokens as the provider bills them. Thinking is part of it on Anthropic and the OpenAI
+   * clients, but not on Gemini, which reports and bills `thoughtTokens` on top: the billed output
+   * is `outputTokens + thoughtTokens` there, and `outputTokens` alone everywhere else.
+   */
   outputTokens?: number;
+  /** Thinking (reasoning) tokens, when reported: extra to `outputTokens` on Gemini only. */
   thoughtTokens?: number;
   totalTokens?: number;
   /** Prompt tokens read from the provider's cache (Anthropic); part of `inputTokens`. */
@@ -220,6 +226,15 @@ export type AiErrorKind =
   | 'output_truncated'
   | 'request_failed';
 
+/**
+ * Kinds that no later attempt fixes either: the same input, settings and model get the same
+ * answer. The analysis runner fails such a job at once; the analysis service reads it to tell
+ * a failure worth retrying from one that is not when both its providers failed.
+ */
+export const PERMANENT_AI_ERROR_KINDS: ReadonlySet<AiErrorKind> = new Set([
+  'unsupported_input', 'unsupported_operation', 'invalid_config', 'refused', 'output_truncated',
+]);
+
 /** Kinds that asking again moments later cannot fix (rate limits want a longer backoff). */
 const NOT_RETRIED_IN_PLACE: ReadonlySet<AiErrorKind> = new Set([
   'rate_limited', 'unsupported_input', 'unsupported_operation', 'invalid_config', 'refused', 'output_truncated',
@@ -255,17 +270,26 @@ export function retryAfterSeconds(raw: unknown, perSecond = 1): number | undefin
 export class AiError extends Error {
   /** Set on `rate_limited` errors when the vendor's response said why. */
   readonly rateLimit?: AiRateLimitDetail;
+  /**
+   * Set when the provider answered (and billed) but the answer was unusable: a refusal or a
+   * cut-off answer. What the request cost, for the caller's per-request log line.
+   */
+  readonly usage?: AiUsage;
+  /** The provider's own finish reason, verbatim, when it answered. */
+  readonly providerFinishReason?: string;
 
   constructor(
     readonly kind: AiErrorKind,
     readonly provider: AiProvider,
     message: string,
     readonly status?: number,
-    options?: { cause?: unknown; rateLimit?: AiRateLimitDetail },
+    options?: { cause?: unknown; rateLimit?: AiRateLimitDetail; usage?: AiUsage; providerFinishReason?: string },
   ) {
     super(message, options);
     this.name = 'AiError';
     this.rateLimit = options?.rateLimit;
+    this.usage = options?.usage;
+    this.providerFinishReason = options?.providerFinishReason;
   }
 
   /** Read by `utils/retry.ts`: these kinds are not retried in place. */

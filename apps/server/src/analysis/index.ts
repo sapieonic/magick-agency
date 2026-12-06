@@ -1,6 +1,6 @@
 import type { AppConfig } from '../config/schema.js';
 import { PostCallAnalysisService } from './analysis.service.js';
-import { aiClientConfigProblem, createAiClient, type AiClient, type AiClientConfig } from '../ai/index.js';
+import { aiClientConfigProblem, anthropicSettingsWarnings, createAiClient, type AiClient, type AiClientConfig } from '../ai/index.js';
 import { isGemini3Model } from '../ai/gemini.client.js';
 import { createChildLogger } from '@magick-agency/observability';
 
@@ -96,15 +96,30 @@ export function postCallAnalysisFallbackClientConfig(config: AppConfig): AiClien
   }
 }
 
-/** The fallback client, or undefined when none is configured or its config is incomplete (logged). */
+/**
+ * Logs what a known Claude model family refuses of the configured thinking and effort
+ * (`ai/anthropic-models.ts`): every request would be refused, so say so at boot.
+ */
+function warnAnthropicSettings(cfg: AiClientConfig, role: 'primary' | 'fallback'): void {
+  if (cfg.provider !== 'anthropic') return;
+  for (const warning of anthropicSettingsWarnings(cfg)) {
+    log.warn({ model: cfg.model, thinking: cfg.thinking, effort: cfg.effort, role }, `Post-call analysis: ${warning}`);
+  }
+}
+
+/**
+ * The fallback client, or undefined when none is configured. A configured fallback the client
+ * layer cannot build (the config block refuses a missing key at boot already) is refused here
+ * too, rather than the primary running alone unnoticed.
+ */
 function createFallback(config: AppConfig): { client: AiClient; temperature: number | null } | undefined {
   const fbConfig = postCallAnalysisFallbackClientConfig(config);
   if (!fbConfig) return undefined;
   const problem = aiClientConfigProblem(fbConfig);
   if (problem) {
-    log.warn({ provider: fbConfig.provider }, `Post-call analysis fallback configured but ${problem} — running without a fallback`);
-    return undefined;
+    throw new Error(`POST_CALL_ANALYSIS_FALLBACK_PROVIDER is set but ${problem}`);
   }
+  warnAnthropicSettings(fbConfig, 'fallback');
   if (fbConfig.provider === 'gemini' && fbConfig.thinkingLevel && !isGemini3Model(fbConfig.model)) {
     log.warn(
       { model: fbConfig.model, thinkingLevel: fbConfig.thinkingLevel, fallback: true },
@@ -128,6 +143,7 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
   }
 
   const client = createAiClient(clientConfig);
+  warnAnthropicSettings(clientConfig, 'primary');
   if (clientConfig.provider === 'gemini' && clientConfig.thinkingLevel && !isGemini3Model(clientConfig.model)) {
     log.warn(
       { model: clientConfig.model, thinkingLevel: clientConfig.thinkingLevel },

@@ -90,9 +90,17 @@ function apiError(status: number, type: string, headers: Record<string, string> 
 describe('anthropic client', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('passes the key explicitly and turns the SDK retries off; reports no file input', () => {
+  it('passes the key, host, log level, logger and span content mode explicitly and turns the SDK retries off; reports no file input', () => {
     const c = client();
-    expect(mocks.ctor).toHaveBeenCalledWith({ apiKey: 'test-key', maxRetries: 0 });
+    expect(mocks.ctor).toHaveBeenCalledWith({
+      apiKey: 'test-key',
+      maxRetries: 0,
+      baseURL: 'https://api.anthropic.com',
+      defaultHeaders: {},
+      logLevel: 'warn',
+      logger: expect.objectContaining({ warn: expect.any(Function), debug: expect.any(Function) }),
+      openTelemetry: { traces: { contentMode: 'metadata_only' } },
+    });
     expect([c.provider, c.model, c.capabilities.fileInput]).toEqual(['anthropic', 'test-model', false]);
   });
 
@@ -214,8 +222,10 @@ describe('anthropic client', () => {
     const err = await client().generateJson(request()).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(AiError);
-    expect(err).toMatchObject({ kind: 'refused', provider: 'anthropic', nonRetryable: true });
+    expect(err).toMatchObject({ kind: 'refused', provider: 'anthropic', nonRetryable: true, providerFinishReason: 'refusal' });
     expect((err as Error).message).toContain('general_harms');
+    // Answered and billed: what it cost travels with the error.
+    expect((err as InstanceType<typeof AiError>).usage).toEqual({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });
   });
 
   it.each(['max_tokens', 'model_context_window_exceeded'])(
@@ -225,6 +235,7 @@ describe('anthropic client', () => {
 
       await expect(client().generateJson(request())).rejects.toMatchObject({
         kind: 'output_truncated', provider: 'anthropic', nonRetryable: true,
+        providerFinishReason: stop, usage: { inputTokens: 100, outputTokens: 20 },
       });
     },
   );

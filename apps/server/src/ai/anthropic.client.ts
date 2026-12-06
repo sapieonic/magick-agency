@@ -10,6 +10,7 @@ import Anthropic, {
   RateLimitError,
   UnprocessableEntityError,
 } from '@anthropic-ai/sdk';
+import { createChildLogger } from '@magick-agency/observability';
 import { adaptSchemaForAnthropic } from './anthropic-schema.js';
 import {
   AiError,
@@ -47,6 +48,35 @@ import {
  * timeouts and connection errors are `request_failed`, which the caller retries. The SDK's own
  * retries are off: one request per call, as with every client here.
  */
+/** Anthropic's API. Fixed: `ANTHROPIC_BASE_URL` in the environment must not send keys or transcripts elsewhere. */
+export const ANTHROPIC_API_BASE_URL = 'https://api.anthropic.com';
+
+const log = createChildLogger({ component: 'anthropic-client' });
+
+/**
+ * The SDK's own log lines, at `warn` and above, as a message only: never the extra arguments,
+ * which at debug level would be request bodies. Fixed so that `ANTHROPIC_LOG` cannot raise it.
+ */
+const sdkLogger = {
+  error: (message: string) => log.error({ sdk: 'anthropic' }, message),
+  warn: (message: string) => log.warn({ sdk: 'anthropic' }, message),
+  info: (message: string) => log.info({ sdk: 'anthropic' }, message),
+  debug: (message: string) => log.debug({ sdk: 'anthropic' }, message),
+};
+
+/**
+ * The header names `ANTHROPIC_CUSTOM_HEADERS` would add (the SDK's own rule: one `name: value`
+ * per line), each set to null, which removes it: no header from the environment goes out.
+ */
+export function neutralisedCustomHeaders(raw: string | undefined): Record<string, null> {
+  const headers: Record<string, null> = {};
+  for (const line of (raw ?? '').split('\n')) {
+    const colon = line.indexOf(':');
+    if (colon >= 0) headers[line.substring(0, colon).trim()] = null;
+  }
+  return headers;
+}
+
 export class AnthropicAiClient implements AiClient {
   readonly provider = 'anthropic' as const;
   readonly model: string;
@@ -55,8 +85,22 @@ export class AnthropicAiClient implements AiClient {
 
   constructor(private readonly cfg: AnthropicClientConfig) {
     this.model = cfg.model;
-    // An explicit key, so the SDK reads no credential from the environment or disk.
-    this.client = new Anthropic({ apiKey: cfg.apiKey, maxRetries: 0 });
+    // Everything the SDK would otherwise read from the environment is given explicitly: the key
+    // (no credential from the environment or disk), the host, the log level and logger, and the
+    // span content mode; headers from ANTHROPIC_CUSTOM_HEADERS are removed.
+    const customHeaders = neutralisedCustomHeaders(process.env['ANTHROPIC_CUSTOM_HEADERS']);
+    if (Object.keys(customHeaders).length > 0) {
+      log.warn({ ignored: Object.keys(customHeaders) }, 'ANTHROPIC_CUSTOM_HEADERS is set; post-call analysis sends none of these headers');
+    }
+    this.client = new Anthropic({
+      apiKey: cfg.apiKey,
+      maxRetries: 0,
+      baseURL: ANTHROPIC_API_BASE_URL,
+      defaultHeaders: customHeaders,
+      logLevel: 'warn',
+      logger: sdkLogger,
+      openTelemetry: { traces: { contentMode: 'metadata_only' } },
+    });
   }
 
   async generateJson(req: AiJsonRequest): Promise<AiJsonResponse> {
@@ -100,15 +144,19 @@ export class AnthropicAiClient implements AiClient {
 
 function toResponse(model: string, message: Anthropic.Message): AiJsonResponse {
   const stop = message.stop_reason;
+  // Both were answered and billed: the error carries what they cost.
+  const answered = { usage: toUsage(message.usage), providerFinishReason: stop ?? undefined };
   if (stop === 'refusal') {
     const category = message.stop_details?.category ?? 'unspecified';
-    throw new AiError('refused', 'anthropic', `anthropic declined to answer (stop_reason refusal, category ${category})`);
+    throw new AiError('refused', 'anthropic', `anthropic declined to answer (stop_reason refusal, category ${category})`, undefined, answered);
   }
   if (stop === 'max_tokens' || stop === 'model_context_window_exceeded') {
     throw new AiError(
       'output_truncated',
       'anthropic',
       `anthropic stopped before the answer was complete (stop_reason ${stop}, ${message.usage.output_tokens} output tokens)`,
+      undefined,
+      answered,
     );
   }
 

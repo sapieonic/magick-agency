@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   logWarn: vi.fn(),
   logInfo: vi.fn(),
   anthropicCreate: vi.fn(),
+  spanSetAttribute: vi.fn(),
 }));
 
 vi.mock('@anthropic-ai/sdk', async (importOriginal) => ({
@@ -41,12 +42,12 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   }),
   Traced: Object.assign(
     () => (_method: any, _ctx: any) => _method,
-    { getSpan: () => ({ setAttribute: vi.fn(), setStatus: vi.fn(), end: vi.fn() }) },
+    { getSpan: () => ({ setAttribute: mocks.spanSetAttribute, setStatus: vi.fn(), end: vi.fn() }) },
   ),
 }));
 
-import { PostCallAnalysisService } from '../../../src/analysis/analysis.service.js';
-import { AiError, createAiClient, type AiClient, type AiClientConfig } from '../../../src/ai/index.js';
+import { PostCallAnalysisService, bothProvidersFailed } from '../../../src/analysis/analysis.service.js';
+import { AiError, PERMANENT_AI_ERROR_KINDS, createAiClient, type AiClient, type AiClientConfig } from '../../../src/ai/index.js';
 
 /** The service on a real AI client over the mocked `openai` SDK. */
 function makeService(client: AiClientConfig, temperature: number | null = 0.3): PostCallAnalysisService {
@@ -509,6 +510,7 @@ describe('PostCallAnalysisService usage: thinking tokens in _meta, one log line 
         modelVersion: 'gemini-3.5-flash-001',
         purpose: 'post_call_analysis',
         input: 'transcript',
+        outcome: 'ok',
         finishReason: 'STOP',
         promptBlockReason: undefined,
         durationMs: expect.any(Number),
@@ -715,7 +717,44 @@ describe('PostCallAnalysisService with a fallback provider', () => {
     expect(mocks.logWarn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('asking the fallback'));
   });
 
-  it('when the fallback fails too, its error is the one thrown', async () => {
+  it('a rate-limited primary does not fall back: its error goes to the worker as it is (the breaker pauses, no attempt used)', async () => {
+    const primary = fakeClient('anthropic', 'test-model');
+    const limited = new AiError('rate_limited', 'anthropic', '429', 429, { rateLimit: { vendorCode: 'rate_limit_error' } });
+    primary.generateJson.mockRejectedValueOnce(limited);
+    const fallback = fakeClient('gemini', 'gemini-3.5-flash');
+
+    await expect(withFallback(primary, fallback).analyze('call-f9', makeLog(), emptyConfig)).rejects.toBe(limited);
+    expect(primary.generateJson).toHaveBeenCalledTimes(1);
+    expect(fallback.generateJson).not.toHaveBeenCalled();
+  });
+
+  it('both fail, one of them retryably: a retryable error naming both, so the job is tried again', async () => {
+    vi.useFakeTimers();
+    const primary = fakeClient('anthropic', 'test-model');
+    primary.generateJson.mockRejectedValue(new AiError('request_failed', 'anthropic', 'overloaded', 529));
+    const fallback = fakeClient('gemini', 'gemini-3.5-flash');
+    // The fallback refuses the input outright (e.g. a schema it cannot take).
+    fallback.generateJson.mockRejectedValue(new AiError('unsupported_input', 'gemini', 'schema too complex', 400));
+    let err: unknown;
+    try {
+      const outcome = withFallback(primary, fallback).analyze('call-f10', makeLog(), emptyConfig).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(30_000);
+      err = await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(err).toBeInstanceOf(AiError);
+    expect(err).toMatchObject({ kind: 'request_failed', nonRetryable: false });
+    expect((err as Error).message).toBe(
+      'Post-call analysis failed on the primary (anthropic test-model: request_failed: overloaded) '
+      + 'and on the fallback (gemini gemini-3.5-flash: unsupported_input: schema too complex)',
+    );
+    expect(primary.generateJson).toHaveBeenCalledTimes(3);
+    expect(fallback.generateJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('when the fallback is rate-limited after the primary failed, its rate limit goes to the worker', async () => {
     const primary = fakeClient('anthropic', 'test-model');
     primary.generateJson.mockRejectedValueOnce(new AiError('output_truncated', 'anthropic', 'cut off'));
     const fallback = fakeClient('gemini', 'gemini-3.5-flash');
@@ -727,6 +766,49 @@ describe('PostCallAnalysisService with a fallback provider', () => {
     expect(fallback.generateJson).toHaveBeenCalledTimes(1);
   });
 
+  it('logs the billed requests that failed: a refusal with its usage, an answer that is not JSON', async () => {
+    const primary = createAiClient({
+      provider: 'anthropic', model: 'test-model', apiKey: 'test-key', maxOutputTokens: 16000, thinking: 'off', effort: 'low',
+    });
+    mocks.anthropicCreate.mockResolvedValueOnce({
+      id: 'msg_1', type: 'message', role: 'assistant', model: 'test-model', content: [],
+      stop_reason: 'refusal', stop_sequence: null, stop_details: null,
+      usage: { input_tokens: 800, output_tokens: 3 },
+    });
+    const fallback = fakeClient('gemini', 'gemini-3.5-flash');
+    fallback.generateJson
+      .mockResolvedValueOnce({ ...ok('gemini-3.5-flash'), text: 'not json', providerFinishReason: 'STOP' })
+      .mockResolvedValueOnce(ok('gemini-3.5-flash'));
+    vi.useFakeTimers();
+    try {
+      const outcome = withFallback(primary, fallback).analyze('call-f11', makeLog(), emptyConfig);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const lines = mocks.logInfo.mock.calls.filter((c) => c[1] === 'Post-call analysis response').map(([f]) => f);
+    expect(lines.map((f) => [f.provider, f.fallback, f.outcome, f.finishReason, f.promptTokens, f.candidateTokens])).toEqual([
+      ['anthropic', false, 'refused', 'refusal', 800, 3],
+      ['gemini', true, 'invalid_json', 'STOP', 700, 40],
+      ['gemini', true, 'ok', undefined, 700, 40],
+    ]);
+    expect(JSON.stringify(mocks.logInfo.mock.calls)).not.toContain('Turn 1');
+  });
+
+  it('the span names the client that answered, as _meta does', async () => {
+    const primary = fakeClient('anthropic', 'test-model');
+    primary.generateJson.mockRejectedValueOnce(new AiError('refused', 'anthropic', 'declined'));
+    const fallback = fakeClient('gemini', 'gemini-3.5-flash');
+    fallback.generateJson.mockResolvedValueOnce(ok('gemini-3.5-flash'));
+
+    await withFallback(primary, fallback).analyze('call-f12', makeLog(), emptyConfig);
+
+    const last = (name: string) => mocks.spanSetAttribute.mock.calls.filter(([n]) => n === name).at(-1)?.[1];
+    expect([last('analysis.provider'), last('analysis.model'), last('analysis.fallback_used')]).toEqual(['gemini', 'gemini-3.5-flash', true]);
+  });
+
   it('refuses a fallback with audio input: the fallback reads the transcript only', () => {
     expect(() => new PostCallAnalysisService({
       client: fakeClient('gemini', 'gemini-3.5-flash'),
@@ -736,5 +818,41 @@ describe('PostCallAnalysisService with a fallback provider', () => {
       input: 'audio',
       fallback: { client: fakeClient('anthropic', 'test-model'), temperature: null },
     })).toThrow(/needs input=transcript/);
+  });
+});
+
+describe('bothProvidersFailed: the more retryable outcome when the primary and the fallback both failed', () => {
+  const primary = { provider: 'anthropic' as const, model: 'test-model' } as AiClient;
+  const fallback = { provider: 'gemini' as const, model: 'gemini-3.5-flash' } as AiClient;
+  const ai = (kind: ConstructorParameters<typeof AiError>[0], provider: 'anthropic' | 'gemini') => new AiError(kind, provider, `${kind} here`);
+
+  it.each([
+    // [primary failure, fallback failure, kind thrown, retried by the worker]
+    ['request_failed', 'refused', 'request_failed', true],
+    ['request_failed', 'unsupported_input', 'request_failed', true],
+    ['timeout', 'invalid_config', 'request_failed', true],
+    ['refused', 'request_failed', 'request_failed', true],
+    ['output_truncated', 'timeout', 'request_failed', true],
+    ['refused', 'unsupported_input', 'refused', false],
+    ['output_truncated', 'refused', 'output_truncated', false],
+    ['unsupported_input', 'invalid_config', 'unsupported_input', false],
+  ] as const)('primary %s, fallback %s: %s', (p, f, kind, retried) => {
+    const err = bothProvidersFailed(primary, ai(p, 'anthropic'), fallback, ai(f, 'gemini'));
+    expect(err).toBeInstanceOf(AiError);
+    expect(err).toMatchObject({ kind, provider: 'anthropic' });
+    expect(PERMANENT_AI_ERROR_KINDS.has((err as AiError).kind)).toBe(!retried);
+    expect((err as Error).message).toContain(`anthropic test-model: ${p}: ${p} here`);
+    expect((err as Error).message).toContain(`gemini gemini-3.5-flash: ${f}: ${f} here`);
+  });
+
+  it('an unusable answer from the primary (no AI error: empty or not JSON) is retryable', () => {
+    const err = bothProvidersFailed(primary, new Error('Invalid JSON in analysis response'), fallback, ai('refused', 'gemini'));
+    expect(err).toMatchObject({ kind: 'request_failed' });
+    expect((err as Error).message).toContain('anthropic test-model: error: Invalid JSON in analysis response');
+  });
+
+  it('a rate-limited fallback: its own error, for the breaker', () => {
+    const limited = ai('rate_limited', 'gemini');
+    expect(bothProvidersFailed(primary, ai('refused', 'anthropic'), fallback, limited)).toBe(limited);
   });
 });

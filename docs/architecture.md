@@ -894,10 +894,16 @@ every account the caller belongs to (CH2) where every internal handler is single
   `thinking_tokens` (absent on older rows; Gemini bills them as output on top of
   `completion_tokens`). Every answered request logs one line, "Post-call analysis response"
   (component `post-call-analysis`: `callId`, `provider`, `model`, `modelVersion`, `purpose`,
-  `input`, `finishReason`, `durationMs`, `promptTokens`, `candidateTokens`, `thoughtTokens`,
-  `totalTokens`), the counterpart of the transcriber's "Gemini transcription window response";
-  never the prompt, the answer or a vendor message. A request that throws has no usage and is
-  logged by the retry ("Analysis LLM call retry") or the runner instead.
+  `input`, `outcome`, `finishReason`, `durationMs`, `promptTokens`, `candidateTokens`,
+  `thoughtTokens`, `totalTokens`; with a fallback configured, `fallback` and the provider and
+  model of the client that answered), the counterpart of the transcriber's "Gemini transcription
+  window response"; never the prompt, the answer or a vendor message. `outcome` is `ok`, or why a
+  billed answer was not used: `empty`, `invalid_json`, `refused`, `output_truncated`.
+  `candidateTokens` is the billed output: thinking included on Anthropic and OpenAI, not on
+  Gemini, whose `thoughtTokens` are billed on top, so sum `candidateTokens + thoughtTokens` for
+  Gemini lines only. A request that got no answer (an HTTP error, a timeout) is not billed and is
+  logged by the retry ("Analysis LLM call retry") or the runner instead. The span's
+  `analysis.provider` and `analysis.model` name the client that answered too.
 - **Why a summary is waiting** (decision AD1): a call's `analysis_status` stays `pending` for as
   long as its job is `queued`, which includes every day the AI vendor refuses (a rate-limited
   requeue uses no attempt). The call reads (the attempt detail, the soft-phone detail's media leg
