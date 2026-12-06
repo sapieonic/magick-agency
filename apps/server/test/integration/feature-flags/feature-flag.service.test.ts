@@ -95,6 +95,7 @@ describe('FeatureFlagService against Postgres + Redis (integration)', () => {
       agency_compare_enabled: false, agency_team_performance_enabled: false, agency_campaign_templates_enabled: false,
       agency_automations_enabled: false, agency_talking_style_enabled: false,
       agency_talking_style_sample_percent: 100, agency_talking_style_daily_cap: 200,
+      agency_predictive_enabled: false,
     });
     expect(await svc.resolveClientExposed(ctx)).toEqual({
       agency_call_analysis: true, agency_dialer_enabled: false, agency_softphone_enabled: false,

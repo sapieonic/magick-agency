@@ -1229,6 +1229,22 @@ behind the flag and stays: a create's `break_reasons` is stored (it used to be d
 are never purged: each save keeps a copy of at most 256 KiB
 (`AGENCY_CAMPAIGN_TEMPLATE_SECTIONS_MAX_BYTES`).
 
+## Predictive dialling (phase 1: measure only)
+
+Nothing to turn on yet (`docs/predictive.md` §8). `agency_predictive_enabled` (off; tenant and
+account only, no envVar, never bulk, a reason to turn it on; not client-exposed) is registered and
+offers nothing: no campaign can be predictive. What runs on every server is the measurement: every
+15 s one statement over the running campaigns' last 10 minutes (26.5 ms on 336,000 attempts,
+no index added) and one Redis pipeline, published as the `agency_predictive_*` gauges, on the
+overview dashboard's "Predictive: measured" row.
+
+The go/no-go (PD11) is a script, read-only, run by hand against a database with real campaigns,
+from `apps/server` (`docs/predictive.md` §9):
+
+```bash
+DATABASE_URL=… pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --json go-no-go.json
+```
+
 ## Recordings
 
 VoiceLink recordings are public MP3s on the carrier's host. The fetcher accepts only `https` URLs

@@ -15,6 +15,8 @@ import { telephonySchema } from '../../../src/config/blocks/voice.js';
 import {
   carrierAccountModeAllowed,
   carrierCancelsRinging,
+  carrierDetectsMachines,
+  carrierSupportsPredictive,
   carrierHasServiceAccount,
   carrierNames,
   carrierSupportsInbound,
@@ -251,6 +253,18 @@ describe('carrier conformance: every list equals the catalogue', () => {
     }
   });
 
+  it('every carrier declares machine detection as a boolean (PD6), never by omission', () => {
+    for (const name of carrierNames()) {
+      expect(typeof findCarrier(name)!.machineDetection, name).toBe('boolean');
+    }
+  });
+
+  it('predictive is offered exactly on the carriers that can cancel a ringing call (PD3, §4)', () => {
+    for (const name of carrierNames()) {
+      expect(carrierSupportsPredictive(name), name).toBe(findCarrier(name)!.cancelsRinging);
+    }
+  });
+
   it('each carrier’s webhook base is its own env block’s', () => {
     for (const name of names) {
       expect(findCarrier(name)!.webhookBaseUrl(CONFIG.telephony as TelephonyConfig), name).toBe(baseFor(name));
@@ -277,6 +291,7 @@ describe('carrier conformance: the modes today', () => {
   it('VoiceLink is the service’s account and tenants’ own (CR1), not inbound (CR11), its recordings public', () => {
     expect(findCarrier('voicelink')).toMatchObject({
       accounts: { service: true, tenant: true }, inbound: false, recordingsArePublic: true, cancelsRinging: false,
+      machineDetection: false,
     });
     // Its service account is judged as before, by its own env checks at boot (TW3).
     expect(findCarrier('voicelink')!.serviceAccountReady).toBeUndefined();
@@ -285,12 +300,14 @@ describe('carrier conformance: the modes today', () => {
   it('Plivo is tenant accounts only, inbound, never a public recording', () => {
     expect(findCarrier('plivo')).toMatchObject({
       accounts: { service: false, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
+      machineDetection: false,
     });
   });
 
   it('Twilio is the service’s account and tenants’ own (TW1), inbound on tenant accounts (TW19), never a public recording (TW13)', () => {
     expect(findCarrier('twilio')).toMatchObject({
       accounts: { service: true, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
+      machineDetection: false,
     });
     // Its service account is optional (TW3): judged from env, ready only with both halves.
     const ready = findCarrier('twilio')!.serviceAccountReady!;
@@ -304,13 +321,18 @@ describe('carrier conformance: the modes today', () => {
 
 describe('carrier catalogue: the mode helpers', () => {
   it.each([
-    ['voicelink', { service: true, tenant: true, inbound: false }],
-    ['plivo', { service: false, tenant: true, inbound: true }],
-    ['twilio', { service: true, tenant: true, inbound: true }],
+    ['voicelink', { service: true, tenant: true, inbound: false, predictive: false }],
+    ['plivo', { service: false, tenant: true, inbound: true, predictive: true }],
+    // Twilio can cancel a ringing call (TW10), so the capability rule offers it predictive too (PR2).
+    ['twilio', { service: true, tenant: true, inbound: true, predictive: true }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);
     expect(carrierSupportsInbound(name)).toBe(want.inbound);
+    // Predictive wherever a ringing call can be cancelled: Plivo and Twilio (PD3, PR2, PR3); machine
+    // detection on no carrier until stage 8 (PD6).
+    expect(carrierSupportsPredictive(name)).toBe(want.predictive);
+    expect(carrierDetectsMachines(name)).toBe(false);
   });
 
   it('a row’s account mode: a null credential needs a service account, a set one tenant accounts', () => {
@@ -329,6 +351,8 @@ describe('carrier catalogue: the mode helpers', () => {
       expect(carrierTakesTenantAccounts(name)).toBe(false);
       expect(carrierSupportsInbound(name)).toBe(false);
       expect(carrierCancelsRinging(name)).toBe(false);
+      expect(carrierDetectsMachines(name)).toBe(false);
+      expect(carrierSupportsPredictive(name)).toBe(false);
       expect(carrierAccountModeAllowed(name, null)).toBe(false);
       expect(carrierAccountModeAllowed(name, 'cred-1')).toBe(false);
     });

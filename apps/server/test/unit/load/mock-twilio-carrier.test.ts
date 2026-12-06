@@ -872,13 +872,18 @@ describe('scripted calls against a bare server', () => {
     it('late: the recording is finished when the call ends (listed, its media served), its callback posted when the script says', async () => {
       carrier.setAutoRecordingCallbacks(false);
       let checked = false;
+      // Set when the script reaches the step after `hangup`: the call has ended and its terminal
+      // callback has been posted and answered (the call reads as ended before that callback is sent).
+      let hungUp = false;
       const call = await place({
         name: 'late recording callback',
-        steps: [{ do: 'answer' }, { do: 'connect' }, { do: 'hangup' }, { do: 'waitFor', until: () => checked, what: 'the test' }, { do: 'recording' }],
+        steps: [
+          { do: 'answer' }, { do: 'connect' }, { do: 'hangup' },
+          { do: 'waitFor', until: () => { hungUp = true; return checked; }, what: 'the test' },
+          { do: 'recording' },
+        ],
       });
-      // `finish` sets `ended` before it posts the terminal status callback, so wait for that
-      // callback's answer rather than the flag: then only the recording callback is still to come.
-      await vi.waitFor(() => expect(call.callbacks.map((c) => `${c.to}:${c.what}`)).toContain('status:completed'), { timeout: 5_000, interval: 5 });
+      await vi.waitFor(() => expect(hungUp).toBe(true), { timeout: 5_000 });
       expect(call.ended).toBe(true);
       const rec = call.recordings[0]!;
       expect(rec.status).toBe('completed');

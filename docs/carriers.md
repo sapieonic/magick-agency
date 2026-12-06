@@ -63,6 +63,7 @@ code can read it cheaply (the reason `carrier-ringing.ts` existed). Each entry h
 interface CarrierDescriptor {
   name: string;                                  // agency_calls.provider, telephony_providers.name
   cancelsRinging: boolean;                       // SP3 (was carrier-ringing.ts)
+  machineDetection: boolean;                     // answering-machine detection wired (PD6); false for all until stage 8
   accounts: { service: boolean; tenant: boolean };
   inbound: boolean;                              // tenant-account inbound (docs/inbound.md); Plivo and Twilio
   recordingsArePublic: boolean;                  // recording URLs need no auth (CR12)
@@ -85,6 +86,9 @@ These derive from the descriptor plus the credential spec, never from a name:
 - **Number source** of a tenant-account carrier: `sync` when its spec has `listNumbers` (Plivo,
   Twilio), otherwise `manual` (VoiceLink, CR6).
 - **Inbound** controls: shown only when `inbound` is true (CR11).
+- **Predictive dialling** (`carrierSupportsPredictive`, docs/predictive.md PD3): offered where
+  `cancelsRinging` is true (Plivo, Twilio; PR2, PR3); the answering-machine option
+  (`carrierDetectsMachines`) where `machineDetection` is. Nothing reads either before phase 2.
 
 ### 2.3 The heavier per-mode pieces
 

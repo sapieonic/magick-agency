@@ -379,6 +379,20 @@ every account the caller belongs to (CH2) where every internal handler is single
   map before it reserves an agent; a failed read dials nothing (`dedications_unavailable`). `tickOnce` is a forced full tick that reads everything fresh. Measured by
   `test/integration/load/pacing-statements.test.ts`; `agency_pacing_ticks_total` and
   `agency_pacing_missed_wakeups_total` show the skip ratio and any wake-up the bus missed.
+- **Pacing strategy** (`pacing/pacing-strategy.ts`, `packages/domain/src/predictive/pacing-strategy.ts`;
+  `docs/predictive.md` §4, §8). `planTick` asks `pacingStrategyFor(campaign)` for the campaign's
+  demand (the dials it would like) where it used to take the pickable agents' count, and bounds it
+  as before (MC5, the dialable contacts, the dial scopes, the round's split, MC1–MC2). Every campaign
+  is `powerPacing` (one per free agent) until phase 2 reads a campaign's mode; the demand is clamped
+  to `[0, pickable]` (PR4). `PredictivePacing`, the brake (PD8, PD9) and the seeded simulator are in
+  `packages/domain/src/predictive/` and are not wired into dialling.
+- **Predictive estimates** (`predictive-estimates-metrics.ts`, `db/repositories/agency/predictive-window.repository.ts`,
+  `packages/domain/src/predictive/estimates.ts`; `docs/predictive.md` §8, PR12). Every 15 s, one
+  statement over every running campaign's last 10 minutes of dials and freed agents, and one
+  pipelined Redis read of their sessions' states, published as the `agency_predictive_*` gauges
+  (answer probability, time to answer, handle time, busy agents and when they become free).
+  Started and stopped by the agency runtime beside the live-concurrency refresh; nothing in the
+  server reads them yet.
 - **Pacing history** (`pacing/pacing-history.ts`, `agency_campaign_pacing_minutes`, 0013; IN2,
   `docs/insights.md`). Why a campaign did or did not dial, kept per campaign per UTC minute for the
   insights page. The engine counts into an in-memory accumulator next to every
@@ -450,8 +464,12 @@ every account the caller belongs to (CH2) where every internal handler is single
   inbound or soft-phone call does not reset it). `ready` carries the same state at a reconnect,
   and says `available`, not `reserved`, while only a hidden dial holds the agent, as they were
   last told. Early binding and wrap-up redials never send it, so the clients need not know the flag.
-- **Abandonment.** A call the customer answered and no agent reached. `abandon-clip.ts` plays the
-  campaign's uploaded clip and hangs up (`playClipToCarrierThenHangUp`); the predicate is a leaf
+- **Abandonment.** A call the customer answered and no agent reached. `abandonAnsweredCall` marks
+  it abandoned and runs the campaign's no-agent action (`no-agent-actions.ts`, PD2; the kinds in
+  `packages/domain/src/predictive/no-agent-action.ts`), today `static_audio` for every campaign:
+  `abandon-clip.ts` resolves the campaign's uploaded clip, played then hung up
+  (`playClipToCarrierThenHangUp`), or a bare forced end; the attempt is settled only by the
+  bridge's `ended` event; the predicate is a leaf
   module shared by SQL and code (`packages/domain/src/abandonment-predicate.ts`);
   `abandonment-guardrail.ts` auto-pauses a campaign over its ceiling (default 3%) on the 60 s
   refresh of the rolling 24 h rate.

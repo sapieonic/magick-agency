@@ -7,6 +7,8 @@ export const plivoCapabilities: CarrierDescriptor = {
   name: 'plivo',
   // A ringing dial is cancelled by its request id (`DELETE /Request/{id}/`).
   cancelsRinging: true,
+  // Not until stage 8 wires Plivo's machine detection (docs/predictive.md PD6).
+  machineDetection: false,
   // Tenants' own accounts only (B18): the service has no Plivo account.
   accounts: { service: false, tenant: true },
   // The inbound Application on a tenant's account (docs/inbound.md).

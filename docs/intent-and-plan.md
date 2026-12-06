@@ -100,6 +100,8 @@ The build rule is that each of these has a test that fails if it breaks:
   per account", superseded on 2026-11-05 when an account could run several campaigns (MC6 in
   [`decisions.md`](decisions.md)).
 - An agent is reserved before the dial; the panel is on screen before audio, with no `await` between.
+  Once predictive dialling is built this holds for power campaigns; a predictive campaign opts out
+  by its owner's choice (PD1, [`predictive.md`](predictive.md); designed, not built).
 - `answered_at` and `bridged_at` live on the attempt and are never back-filled; the abandonment
   predicate is shared by SQL and code.
 - DNC fails closed; a `halt` aborts the whole claimed batch.

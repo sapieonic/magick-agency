@@ -5757,6 +5757,404 @@
           "refId": "B"
         }
       ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 343
+      },
+      "id": 172,
+      "panels": [],
+      "title": "Predictive: measured",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Share of dials that the customer answered, out of the dials that have finished ringing. Dials placed in the last 75 s are left out, answered or not, so a dial still ringing is never counted as unanswered. No line below 20 finished dials: too few to say, which is not 0%. Per running campaign, over the last 10 minutes, refreshed every 15 s (docs/predictive.md §6, stage 1). Measured only: nothing dials on it yet. Taken with `max` across replicas, never `sum`: every replica publishes the same figures.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 344
+      },
+      "id": 173,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Answer Probability",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_answer_probability{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "{{campaign_id}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Seconds from the dial to the customer answering, median and 90th percentile, over the answered dials. No line below 20 answers. Per running campaign, over the last 10 minutes, refreshed every 15 s (docs/predictive.md §6, stage 1). Measured only: nothing dials on it yet. Taken with `max` across replicas, never `sum`: every replica publishes the same figures.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 344
+      },
+      "id": 174,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Time to Answer (p50 / p90)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_time_to_answer_p50_seconds{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "p50 {{campaign_id}}",
+          "refId": "A"
+        },
+        {
+          "expr": "max by (campaign_id) (agency_predictive_time_to_answer_p90_seconds{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "p90 {{campaign_id}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How long a call holds its agent: talk (from the bridge to the hang-up) plus the wrap-up actually taken, over the calls whose agent was freed in the window. A wrap-up ended by a supervisor, by the agent leaving or by the campaign stopping is not counted. No line below 20 calls. Per running campaign, over the last 10 minutes, refreshed every 15 s (docs/predictive.md §6, stage 1). Measured only: nothing dials on it yet. Taken with `max` across replicas, never `sum`: every replica publishes the same figures.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 352
+      },
+      "id": 175,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Handle Time (mean / median)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_handle_mean_seconds{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "mean {{campaign_id}}",
+          "refId": "A"
+        },
+        {
+          "expr": "max by (campaign_id) (agency_predictive_handle_p50_seconds{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "p50 {{campaign_id}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Agents on a call or in wrap-up now, and how many of them are expected to be free within the next 15 s (the brake's interval), from how long each has been busy and the handle times of recent calls. An agent on a call still has a whole wrap-up ahead; an agent in wrap-up only the rest of it. No expected line with busy agents and fewer than 20 recent calls to forecast from. Per running campaign, over the last 10 minutes, refreshed every 15 s (docs/predictive.md §6, stage 1). Measured only: nothing dials on it yet. Taken with `max` across replicas, never `sum`: every replica publishes the same figures.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 352
+      },
+      "id": 176,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Busy Agents and Expected Free Within 15 s",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_busy_agents{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "busy {{campaign_id}}",
+          "refId": "A"
+        },
+        {
+          "expr": "max by (campaign_id) (agency_predictive_agents_free_within_15s{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "free within 15 s {{campaign_id}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Expected seconds until the first of the busy agents is free. An agent who has been busy longer than every recent call is taken as free at the average rate, never as about to be free. No line with nobody busy, or with fewer than 20 recent calls. Per running campaign, over the last 10 minutes, refreshed every 15 s (docs/predictive.md §6, stage 1). Measured only: nothing dials on it yet. Taken with `max` across replicas, never `sum`: every replica publishes the same figures.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 360
+      },
+      "id": 177,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Seconds Until the Next Agent Is Free",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_next_free_seconds{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "{{campaign_id}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How many calls each estimate is read from: dials that finished ringing (answer probability), answered dials (time to answer) and calls whose agent was freed (handle time and the agents forecast). Below 20 the estimate is not published, and this panel says why its line is missing. Per running campaign, over the last 10 minutes, refreshed every 15 s (docs/predictive.md §6, stage 1). Measured only: nothing dials on it yet. Taken with `max` across replicas, never `sum`: every replica publishes the same figures.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 360
+      },
+      "id": 178,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Calls Behind the Estimates",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_resolved_dials{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "finished dials {{campaign_id}}",
+          "refId": "A"
+        },
+        {
+          "expr": "max by (campaign_id) (agency_predictive_answered_dials{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "answered {{campaign_id}}",
+          "refId": "B"
+        },
+        {
+          "expr": "max by (campaign_id) (agency_predictive_handled_calls{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "handled calls {{campaign_id}}",
+          "refId": "C"
+        }
+      ]
     }
   ],
   "templating": {

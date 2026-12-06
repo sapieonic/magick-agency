@@ -3,7 +3,7 @@
  * ../metric-instruments.js and ../meter.js.
  */
 import { meter } from '../meter.js';
-import { counter, gauge, histogram, observableGauge } from '../metric-instruments.js';
+import { counter, gauge, histogram, observableGauge, type GaugeObserver } from '../metric-instruments.js';
 
 // ── S3 metrics ────────────────────────────────────────────
 // Names, labels and buckets are charted by the platform overview dashboard. Read by
@@ -431,6 +431,147 @@ observableGauge<'tenant_id' | 'state'>(meter, 'agency_live_manual_calls_current'
     observe(s.live, { tenant_id: s.tenant_id, state: s.state });
   }
 });
+
+// ─── Predictive dialling, stage 1: what a running campaign measures ──────────
+//
+// docs/predictive.md §6, stage 1 ("measure before changing anything", PD11). Per running
+// campaign, over the last 10 minutes: the chance a dial is answered, how long an answer takes,
+// how long a call holds its agent (talk + wrap-up), and of the agents busy right now how many
+// are expected free within the brake's 15 s and how soon the first. Computed by the pure
+// estimators in `@magick-agency/domain/predictive/estimates` (the definitions, the minimum sample
+// and the residual's fallback are there) and published by
+// `apps/server/src/agency/predictive-estimates-metrics.ts`. **Nothing reads them in process**:
+// they are what the go/no-go and the brake's tuning are judged on, nothing dials on them.
+//
+// The same shape and rules as the live-concurrency family above, for the same reasons:
+//
+// - **One snapshot, replaced whole** on a 15 s timer from one fleet-wide SQL read plus one
+//   pipelined Redis read; a campaign that stopped running is absent from the next snapshot, so
+//   no label set outlives it. Labels are `tenant_id` and `campaign_id` only, and only for
+//   RUNNING campaigns (the read's own filter): the cardinality is the running campaigns, a
+//   handful per account. Two quantiles are two gauges, not a `quantile` label.
+// - **Expired at collection** after {@link AGENCY_LIVE_ATTEMPTS_TTL_MS} (the same refresh cadence): these describe
+//   the floor right now, so a snapshot minutes old is a reading of something else.
+// - **`null` is absent, never 0.** Below the minimum sample (20) an estimate is not published;
+//   "too few calls to say" and "nobody answers" are different findings. The sample counts are
+//   always published, so a panel can show why a series is missing.
+// - ⚠️ **Fleet-wide and unleadered: aggregate with `max by (campaign_id)`, never `sum`**, and
+//   reduce each term before any ratio (see the live-concurrency note above).
+
+/** One running campaign's estimates. Each `null` is published as an absent series. */
+export type AgencyPredictiveEstimateSample = {
+  tenant_id: string;
+  campaign_id: string;
+  /** Dials in the window that resolved (answered, or ended unanswered): the probability's sample. */
+  resolvedDials: number;
+  /** Answered over resolved, 0..1. */
+  answerProbability: number | null;
+  /** Answered dials in the window: the time-to-answer sample. */
+  answeredDials: number;
+  timeToAnswerP50Sec: number | null;
+  timeToAnswerP90Sec: number | null;
+  /** Calls whose agent was freed in the window: the handle-time sample. */
+  handledCalls: number;
+  handleMeanSec: number | null;
+  handleP50Sec: number | null;
+  /** Agents on a call or in wrap-up right now. A real count: 0 is published. */
+  busyAgents: number;
+  /** Expected busy agents free within 15 s (0 with nobody busy). */
+  agentsFreeWithinSec: number | null;
+  /** Expected seconds until the first busy agent is free. */
+  nextFreeSec: number | null;
+};
+
+
+let _agencyPredictiveEstimates: readonly AgencyPredictiveEstimateSample[] = [];
+let _agencyPredictiveEstimatesAt = 0;
+
+/** Replace the exported snapshot (a whole-array replace, copied, as the live attempts'). */
+export function setAgencyPredictiveEstimates(samples: readonly AgencyPredictiveEstimateSample[]): void {
+  _agencyPredictiveEstimates = [...samples];
+  _agencyPredictiveEstimatesAt = Date.now();
+}
+
+/** Test seam — the module-level snapshot would otherwise leak between cases. */
+export function resetAgencyPredictiveEstimates(): void {
+  _agencyPredictiveEstimates = [];
+  _agencyPredictiveEstimatesAt = 0;
+}
+
+/** The snapshot to export right now, or empty once it has gone stale. */
+function livePredictiveEstimates(): readonly AgencyPredictiveEstimateSample[] {
+  if (_agencyPredictiveEstimatesAt === 0) return [];
+  if (Date.now() - _agencyPredictiveEstimatesAt > AGENCY_LIVE_ATTEMPTS_TTL_MS) return [];
+  return _agencyPredictiveEstimates;
+}
+
+/**
+ * The callback every gauge of the family shares: each reads the one snapshot through
+ * {@link livePredictiveEstimates}, so the figures and their sample counts can never disagree
+ * about whether it is still valid. A null is skipped (absent, never 0), and so is a non-finite
+ * value: a NaN on the wire is not a measurement. Each gauge is still declared by its own literal
+ * `observableGauge` call, which is what the instrument snapshot and the Grafana validators read.
+ */
+function observePredictive(
+  read: (s: AgencyPredictiveEstimateSample) => number | null,
+): (observe: GaugeObserver<'tenant_id' | 'campaign_id'>) => void {
+  return (observe) => {
+    for (const s of livePredictiveEstimates()) {
+      const v = read(s);
+      if (v === null || !Number.isFinite(v)) continue;
+      observe(v, { tenant_id: s.tenant_id, campaign_id: s.campaign_id });
+    }
+  };
+}
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_answer_probability', {
+  description: 'Running campaign: share of resolved dials answered in the last 10 minutes, 0..1 (absent below 20 dials)',
+}, observePredictive((s) => s.answerProbability));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_resolved_dials', {
+  description: 'Running campaign: dials in the last 10 minutes that resolved, the sample behind the answer probability',
+}, observePredictive((s) => s.resolvedDials));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_time_to_answer_p50_seconds', {
+  description: 'Running campaign: median seconds from dial to answer in the last 10 minutes (absent below 20 answers)',
+  unit: 's',
+}, observePredictive((s) => s.timeToAnswerP50Sec));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_time_to_answer_p90_seconds', {
+  description: 'Running campaign: 90th percentile seconds from dial to answer in the last 10 minutes (absent below 20 answers)',
+  unit: 's',
+}, observePredictive((s) => s.timeToAnswerP90Sec));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_answered_dials', {
+  description: 'Running campaign: answered dials in the last 10 minutes, the sample behind the time to answer',
+}, observePredictive((s) => s.answeredDials));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_handle_mean_seconds', {
+  description: 'Running campaign: mean talk plus wrap-up seconds of calls freed in the last 10 minutes (absent below 20 calls)',
+  unit: 's',
+}, observePredictive((s) => s.handleMeanSec));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_handle_p50_seconds', {
+  description: 'Running campaign: median talk plus wrap-up seconds of calls freed in the last 10 minutes (absent below 20 calls)',
+  unit: 's',
+}, observePredictive((s) => s.handleP50Sec));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_handled_calls', {
+  description: 'Running campaign: calls whose agent was freed in the last 10 minutes, the sample behind the handle time',
+}, observePredictive((s) => s.handledCalls));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_busy_agents', {
+  description: 'Running campaign: agents on a call or in wrap-up now',
+}, observePredictive((s) => s.busyAgents));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_agents_free_within_15s', {
+  description: 'Running campaign: expected busy agents free within 15 seconds (absent with too few calls to forecast)',
+}, observePredictive((s) => s.agentsFreeWithinSec));
+
+observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_next_free_seconds', {
+  description: 'Running campaign: expected seconds until the first busy agent is free (absent with nobody busy or too few calls)',
+  unit: 's',
+}, observePredictive((s) => s.nextFreeSec));
 
 // ─── Pre-dial compliance gates ─────────────────
 //

@@ -1203,3 +1203,20 @@ module's `recoversMissingRecordings`), Twilio's inbound status callback fails op
 guard cannot be asked (TW32), and the App of a number on a SIP trunk is never set, since that would
 take the number off its trunk: Link and Re-point refuse it, Unlink leaves it on its trunk, and the
 health check and the 15-minute pass name it (TW33).
+
+## Predictive dialling (PD)
+
+Designed 2026-12-04. Manas decided PD1–PD6 on 2026-12-06: power or predictive
+chosen per campaign behind a governance flag (PD1); what happens when no agent is free is an
+action from a growing list, static audio now, a MagickVoice AI agent and a reserve agent's phone
+later (PD2; the AI action needs S7 amended first); Plivo only, through carrier capabilities and
+shared interfaces built to extend (PD3); shared lists only, with care in New campaign (PD4);
+single process only for now (PD5); answering-machine detection a campaign option, no market rules
+(PD6). Manas accepted the defaults PD7–PD12 (abandoned unchanged, the brake, 1:1 below 10 agents, 1:1
+where it cannot dial predictively, measure first, retry campaigns inherit) the same day. All in
+[`predictive.md`](predictive.md) §1–§2; the build runs in three phases (§6). Phase 1's rulings
+PR1–PR14 (2026-12-06; all default, pending Manas) are in §10: the flag's shape (PR1), Twilio offered
+predictive by its capabilities (PR2) on `cancelsRinging` alone (PR3), the strategy's demand clamp
+(PR4), `static_audio`'s needs (PR5), the brake's steps, its 50-answer gate, recovery, burst rule
+and PD9 on every tick (PR6–PR10), the predictive demand (PR11), the live estimates' window (PR12),
+figures from histograms (PR13) and a phase 1 predictive of the brake's ratio alone (PR14).

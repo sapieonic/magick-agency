@@ -503,6 +503,36 @@ export const AGENCY_FLAGS = Object.freeze({
     owner: 'voice',
     description: 'Agency talking style coaching: the most calls read for talking style per tenant per day (0 to 100,000), spread through 8:00 AM to 9:00 PM',
   },
+
+  // ── Predictive dialling (docs/predictive.md, PD1) ────────────────────────────
+  //
+  // The governance gate for the second dialling mode: a predictive campaign rings more customers
+  // than there are free agents, so it opts out of "a reserved human is there for every call that
+  // connects". Registered in phase 1 and OFFERING NOTHING: no campaign setting, route or screen
+  // reads it yet (phase 2 gates the mode on it, phase 3 the step 4 card). Off by default.
+  //
+  // Tenant and account scopes, no global switch and no envVar: predictive is turned on for one
+  // tenant or one account at a time, with a reason, never for every tenant at once
+  // (`bulk_allowed: false`). Not client-exposed until the console reads it (phase 3, §3). These
+  // three choices are defaults pending Manas (docs/predictive.md, PR1).
+  agency_predictive_enabled: {
+    key: 'agency_predictive_enabled',
+    type: 'boolean',
+    default: false,
+    // No envVar, deliberately: no environment turns predictive on for every tenant.
+    scopes: ['tenant', 'account'],
+    owner: 'voice',
+    description: 'Agency predictive dialling: a campaign may ring more customers than there are free agents, '
+      + 'held under an abandoned-call target (offers nothing yet)',
+    policy: Object.freeze({
+      warning:
+        'Predictive dialling rings more customers than there are free agents, so some customers who answer '
+        + 'will find nobody free and hear the campaign\'s recorded message. Turn it on only for an account '
+        + 'whose supervisors understand the abandoned-call limits that apply to them.',
+      bulk_allowed: false,
+      reason_required_to_enable: true,
+    }),
+  },
 } satisfies Record<string, FlagDefinition<boolean> | FlagDefinition<number>>);
 
 /**
@@ -533,7 +563,7 @@ export function agencyNumberFlagValueOk(key: AgencyNumberFlagKey, value: unknown
   return typeof value === 'number' && Number.isInteger(value) && value >= range.min && value <= range.max;
 }
 
-/** The nineteen agency flag keys. */
+/** The twenty agency flag keys. */
 export type AgencyFlagKey = keyof typeof AGENCY_FLAGS;
 
 export const AGENCY_FLAG_KEYS = [
@@ -556,6 +586,7 @@ export const AGENCY_FLAG_KEYS = [
   'agency_talking_style_enabled',
   'agency_talking_style_sample_percent',
   'agency_talking_style_daily_cap',
+  'agency_predictive_enabled',
 ] as const satisfies readonly AgencyFlagKey[];
 
 const _allFlagKeysListed: AllListed<AgencyFlagKey, typeof AGENCY_FLAG_KEYS> = true;

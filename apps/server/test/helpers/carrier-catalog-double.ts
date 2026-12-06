@@ -14,7 +14,7 @@
 import type * as Catalog from '../../src/telephony/carrier-catalog.js';
 
 type CatalogModule = typeof Catalog;
-export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging' | 'serviceAccountReady'>>;
+export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging' | 'machineDetection' | 'serviceAccountReady'>>;
 
 /** Service account only. */
 export const SERVICE_ONLY: CarrierOverride = { accounts: { service: true, tenant: false } };
@@ -33,6 +33,7 @@ export function catalogDouble(actual: CatalogModule, overrides: Record<string, C
       ...(real ?? {
         name: provider,
         cancelsRinging: false,
+        machineDetection: false,
         accounts: { service: false, tenant: false },
         inbound: false,
         recordingsArePublic: false,
@@ -43,6 +44,7 @@ export function catalogDouble(actual: CatalogModule, overrides: Record<string, C
   };
   const carrierHasServiceAccount = (p: string | null | undefined) => findCarrier(p)?.accounts.service === true;
   const carrierTakesTenantAccounts = (p: string | null | undefined) => findCarrier(p)?.accounts.tenant === true;
+  const carrierCancelsRinging = (p: string | null | undefined) => findCarrier(p)?.cancelsRinging === true;
   return {
     ...actual,
     findCarrier,
@@ -51,6 +53,8 @@ export function catalogDouble(actual: CatalogModule, overrides: Record<string, C
     carrierTakesTenantAccounts,
     carrierSupportsInbound: (p) => findCarrier(p)?.inbound === true,
     carrierAccountModeAllowed: (p, credentialId) => (credentialId === null ? carrierHasServiceAccount(p) : carrierTakesTenantAccounts(p)),
-    carrierCancelsRinging: (p) => findCarrier(p)?.cancelsRinging === true,
+    carrierCancelsRinging,
+    carrierDetectsMachines: (p) => findCarrier(p)?.machineDetection === true,
+    carrierSupportsPredictive: carrierCancelsRinging,
   };
 }

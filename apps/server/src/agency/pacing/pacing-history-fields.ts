@@ -50,8 +50,17 @@ export const PACING_IDLE_FIELD: Readonly<Record<AgencyPacingIdleReason, PacingHi
  *    agent was taken for a call), there is nothing on the campaign for them to fix, and a
  *    column of its own would be a migration and a wire change for a database fault, which
  *    Grafana (this label) is where an operator looks for.
+ *  - `strategy_held`: agents were pickable, but the campaign's pacing strategy asked for no dial
+ *    (docs/predictive.md §4: a predictive campaign whose calls already ringing cover its free
+ *    agents, PR11). Power never asks 0 with an agent pickable, so a power campaign never records
+ *    it. The history counts it as `idle_no_agents` ("No agents free"): its agents are spoken for
+ *    by the calls in flight, which is what power records in the same state (an agent reserved for
+ *    a ringing dial is not `available`, so that tick is `no_agents`). Not `no_contacts`: the
+ *    roster is not out, and that column is the stall a supervisor reads as the campaign ending.
+ *    Not `no_slots`: `concurrency_limit_minutes` counts every minute with one, and the account's
+ *    limit was not what held it.
  */
-export const TICK_IDLE_REASONS = [...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable'] as const;
+export const TICK_IDLE_REASONS = [...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held'] as const;
 
 export type TickIdleReason = (typeof TICK_IDLE_REASONS)[number];
 
@@ -59,4 +68,5 @@ export type TickIdleReason = (typeof TICK_IDLE_REASONS)[number];
 export const PACING_TICK_IDLE_FIELD: Readonly<Record<TickIdleReason, PacingHistoryField>> = {
   ...PACING_IDLE_FIELD,
   dedications_unavailable: 'idle_no_reservations',
+  strategy_held: 'idle_no_agents',
 };
