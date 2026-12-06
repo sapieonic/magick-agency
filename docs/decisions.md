@@ -1215,8 +1215,11 @@ single process only for now (PD5); answering-machine detection a campaign option
 (PD6). Manas accepted the defaults PD7–PD12 (abandoned unchanged, the brake, 1:1 below 10 agents, 1:1
 where it cannot dial predictively, measure first, retry campaigns inherit) the same day. All in
 [`predictive.md`](predictive.md) §1–§2; the build runs in three phases (§6). Phase 1's rulings
-PR1–PR14 (2026-12-06; all default, pending Manas) are in §10: the flag's shape (PR1), Twilio offered
-predictive by its capabilities (PR2) on `cancelsRinging` alone (PR3), the strategy's demand clamp
+PR1–PR15 are in §10, all **decided** by Manas on 2026-12-06: the flag's shape (PR1), any carrier
+that declares `cancelsRinging` offered predictive, Twilio included (PR2, which amends PD3's "Plivo
+only"), on `cancelsRinging` alone (PR3), the strategy's demand clamp
 (PR4), `static_audio`'s needs (PR5), the brake's steps, its 50-answer gate, recovery, burst rule
 and PD9 on every tick (PR6–PR10), the predictive demand (PR11), the live estimates' window (PR12),
-figures from histograms (PR13) and a phase 1 predictive of the brake's ratio alone (PR14).
+figures from histograms (PR13), predictive dialling by the brake's ratio alone, the soon-free
+forecast measured but not dialled on (PR14), and `strategy_held` (PR15). On the same day Manas gave
+the go for phase 2 on the go/no-go's figures from staging's metrics (§9); phase 2 is in progress.
