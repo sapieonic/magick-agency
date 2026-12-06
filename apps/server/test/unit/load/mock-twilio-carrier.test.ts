@@ -876,11 +876,10 @@ describe('scripted calls against a bare server', () => {
         name: 'late recording callback',
         steps: [{ do: 'answer' }, { do: 'connect' }, { do: 'hangup' }, { do: 'waitFor', until: () => checked, what: 'the test' }, { do: 'recording' }],
       });
-      await new Promise<void>((resolve, reject) => {
-        const t0 = Date.now();
-        const tick = () => (call.ended ? resolve() : Date.now() - t0 > 5_000 ? reject(new Error('no end')) : setTimeout(tick, 5));
-        tick();
-      });
+      // `finish` sets `ended` before it posts the terminal status callback, so wait for that
+      // callback's answer rather than the flag: then only the recording callback is still to come.
+      await vi.waitFor(() => expect(call.callbacks.map((c) => `${c.to}:${c.what}`)).toContain('status:completed'), { timeout: 5_000, interval: 5 });
+      expect(call.ended).toBe(true);
       const rec = call.recordings[0]!;
       expect(rec.status).toBe('completed');
       expect(posts.map(route)).toEqual(['webrtc-answer:in-progress', 'webrtc-status:completed']);
