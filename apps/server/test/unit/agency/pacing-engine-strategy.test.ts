@@ -171,9 +171,14 @@ describe('PacingEngine asks the campaign\'s strategy for its demand', () => {
   });
 
   it('never dials more than the agents it may reserve, whatever the strategy asks (until ring-first, phase 2)', async () => {
+    // The plan, not only the dials: the dial reserves one agent per call whatever the plan
+    // said, but the plan's `toDial` is the grant the split and the pending-dial ledger hold.
     const stub = asking(9);
     const { e, dispatch } = engine({ strategyFor: stub.strategyFor });
+    const plans: Array<number | undefined> = [];
+    e.registerTickObserver((o) => { if (o.mode === 'full') plans.push(o.plan?.toDial); });
     await e.tickOnce('camp-1');
+    expect(plans).toEqual([4]);
     expect(repos.contact.claimDialable).toHaveBeenCalledWith('camp-1', 4);
     expect(dispatch).toHaveBeenCalledTimes(4);
   });
