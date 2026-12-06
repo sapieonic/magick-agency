@@ -63,6 +63,7 @@ vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn
 import { PacingEngine, type PacingEngineOptions } from '../../../src/agency/pacing-engine.js';
 import { pacingStrategyFor } from '../../../src/agency/pacing/pacing-strategy.js';
 import { invalidateDialableCallerIds } from '../../../src/agency/campaign-dialability.js';
+import { agencyTickIdleTotal } from '@magick-agency/observability/metrics/agency';
 
 // All day, every day, so no assertion depends on when the suite runs (as `pacing-engine.test.ts`).
 const CAMPAIGN = {
@@ -168,6 +169,37 @@ describe('PacingEngine asks the campaign\'s strategy for its demand', () => {
     expect(repos.contact.claimDialable).not.toHaveBeenCalled();
     expect(agents.reserve).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('a strategy asking for none with agents free is its own hold (`strategy_held`), not out of contacts', async () => {
+    const stub = asking(0);
+    const { e } = engine({ strategyFor: stub.strategyFor });
+    const ticks: Array<{ idle?: string; quiescent: boolean }> = [];
+    e.registerTickObserver((o) => { if (o.mode === 'full') ticks.push({ idle: o.plan?.idle, quiescent: o.quiescent }); });
+    const idleInc = vi.spyOn(agencyTickIdleTotal, 'inc');
+    try {
+      await e.tickOnce('camp-1');
+      expect(stub.seen).toEqual([{ idleAgents: 4 }]);
+      // Reported as the strategy's hold; never as an empty roster.
+      expect(ticks).toEqual([{ idle: 'strategy_held', quiescent: false }]);
+      expect(idleInc).toHaveBeenCalledWith({ campaign_id: 'camp-1', reason: 'strategy_held' });
+      expect(idleInc).not.toHaveBeenCalledWith(expect.objectContaining({ reason: 'no_contacts' }));
+      // It asked for none, so it reads no contacts and claims none.
+      expect(repos.contact.claimDialable).not.toHaveBeenCalled();
+    } finally {
+      idleInc.mockRestore();
+    }
+  });
+
+  it('power with agents free never records a strategy hold', async () => {
+    const { e } = engine();
+    const idleInc = vi.spyOn(agencyTickIdleTotal, 'inc');
+    try {
+      await e.tickOnce('camp-1');
+      expect(idleInc).not.toHaveBeenCalledWith(expect.objectContaining({ reason: 'strategy_held' }));
+    } finally {
+      idleInc.mockRestore();
+    }
   });
 
   it('never dials more than the agents it may reserve, whatever the strategy asks (until ring-first, phase 2)', async () => {

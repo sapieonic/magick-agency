@@ -69,7 +69,7 @@ vi.mock('@magick-agency/db/repositories/account-settings.repository', () => ({
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn() } }));
 
 import * as metrics from '@magick-agency/observability/metrics/agency';
-import { PacingEngine, gateHistoryField } from '../../../src/agency/pacing-engine.js';
+import { PacingEngine, gateHistoryField, type PacingEngineOptions } from '../../../src/agency/pacing-engine.js';
 import { PacingHistoryAccumulator } from '../../../src/agency/pacing/pacing-history.js';
 import {
   PACING_TICK_IDLE_FIELD,
@@ -120,7 +120,9 @@ function makeStations(owned: string[]) {
   };
 }
 
-function rig(opts: { sessions?: string[]; reserve?: 'reserved' | 'lost'; dnc?: DncCheck } = {}) {
+function rig(opts: {
+  sessions?: string[]; reserve?: 'reserved' | 'lost'; dnc?: DncCheck; strategyFor?: PacingEngineOptions['strategyFor'];
+} = {}) {
   const sessions = opts.sessions ?? ['s1'];
   repos.session.findLiveForCampaign.mockResolvedValue(sessions.map((id, i) => ({ id, agent_user_id: `u${i + 1}` })));
   const history = new PacingHistoryAccumulator({ sink: { upsertMinutes: vi.fn().mockResolvedValue(0) } });
@@ -129,7 +131,10 @@ function rig(opts: { sessions?: string[]; reserve?: 'reserved' | 'lost'; dnc?: D
   const engine = new PacingEngine(
     null, '', 'r1', makeStations(sessions) as never, makeAgents(sessions, opts.reserve) as never,
     { dispatch } as never, { check: vi.fn(async () => opts.dnc ?? 'clear') } as never,
-    { history, bus: new InProcessPacingInvalidationBus(), now: () => clock.t },
+    {
+      history, bus: new InProcessPacingInvalidationBus(), now: () => clock.t,
+      ...(opts.strategyFor ? { strategyFor: opts.strategyFor } : {}),
+    },
   );
   engine.setAutoRounds(false);
   return { engine, history, dispatch, clock };
@@ -198,9 +203,12 @@ afterEach(() => {
 
 describe('every idle reason counts into its pacing history column, with its metric', () => {
   it('the engine\'s reasons are the insights page\'s, plus the metric\'s own, each in a column', () => {
-    expect(TICK_IDLE_REASONS).toEqual([...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable']);
+    expect(TICK_IDLE_REASONS).toEqual([...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held']);
     // Written out: a DB fault reading the dedications is "Could not reserve an agent" on the page.
     expect(PACING_TICK_IDLE_FIELD.dedications_unavailable).toBe('idle_no_reservations');
+    // A strategy holding back with agents free is "No agents free": they are spoken for by the
+    // calls in flight, as power's agents reserved for ringing dials are.
+    expect(PACING_TICK_IDLE_FIELD.strategy_held).toBe('idle_no_agents');
   });
 
   const scenarios: Record<TickIdleReason, () => ReturnType<typeof rig>> = {
@@ -228,6 +236,8 @@ describe('every idle reason counts into its pacing history column, with its metr
       repos.callerIds.mapForCampaign.mockRejectedValue(new Error('connection reset'));
       return rig();
     },
+    // Power never asks 0 with an agent free: a predictive-shaped stub that holds back.
+    strategy_held: () => rig({ strategyFor: () => ({ mode: 'predictive', demand: () => 0 }) }),
   };
 
   for (const reason of TICK_IDLE_REASONS) {

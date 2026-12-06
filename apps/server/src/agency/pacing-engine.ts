@@ -309,6 +309,11 @@ export const DEDICATION_READ_FAILURE_LOG_MS = 60_000;
  * `nothing_due` is contact assignment's (`strict` / `preferred`): agents are available but
  * none has a contact due (own, or in `preferred` mode the pool), so none was reserved. Benign,
  * and NOT quiescent: time passing makes contacts due, and no event announces that.
+ *
+ * `strategy_held` is the pacing strategy's (docs/predictive.md §4): agents were pickable and the
+ * campaign's strategy asked for no dial (predictive, with enough calls already ringing). Power
+ * never records it. Benign, out of the account's split like `no_contacts`, and NOT quiescent:
+ * the strategy's inputs (its brake, its forecasts) move with time, not only with events.
  */
 
 /** Why a scheduled tick ran in full (a metric label, see `agencyPacingTicksTotal`). */
@@ -1630,7 +1635,7 @@ export class PacingEngine {
         // runs beside the dialing, and a move wakes the campaign for the next round.
         this.maybeStartOwnerSweeps(campaign);
         const plan = await this.planTick(campaign, round, hold);
-        // Reported, or returned before it could (`no_agents`, `nothing_due`, `no_contacts`):
+        // Reported, or returned before it could (`no_agents`, `nothing_due`, `no_contacts`, `strategy_held`):
         // out of the split.
         round.withdraw(campaignId);
         inRound = null;
@@ -1654,6 +1659,11 @@ export class PacingEngine {
           // count reading 0 (MC2): the same state, found before the claim rather than by it.
           willBeQuiescent = false;
           openPendingSeen = plan.openPendingSeen === true;
+        } else if (plan.idle === 'strategy_held') {
+          // The strategy held back with agents free: its inputs move with time (its brake, its
+          // forecasts) and nothing publishes that, so not quiescent. Nothing was claimed, so
+          // completion is evaluated as on any idle tick.
+          willBeQuiescent = false;
         } else if (plan.shareHeld) {
           // `no_slots` only because the account's split (MC1) gave this round's slots to
           // another campaign while the account had headroom: not quiescent (MC5). No event
@@ -1905,6 +1915,14 @@ export class PacingEngine {
     // the ringing and waiting counts power ignores.
     const strategy = this.strategyFor(campaign);
     const asked = strategy.demand({ idleAgents: pickable.length });
+    if (!(asked > 0)) {
+      // Agents pickable (`pickable` is never empty here) and the strategy chose not to dial:
+      // its own hold, not an empty roster (`no_contacts`). Out of the split like an empty roster
+      // (`runTick` withdraws it), so its share goes to the account's other campaigns (MC1): it
+      // asked for none. Power asks one per pickable agent, so it never comes here.
+      if (!round.contended(accountKey)) this.demandCap.delete(campaign.id);
+      return { toDial: 0, candidates: [], accountLimit, occupied, idle: 'strategy_held' };
+    }
     // ── The account's split (decisions MC1, MC2) ──────────────────────────────
     // `MAX(0, MIN(limit − occupied, demand))` for a campaign alone on its account this round
     // (`loneCampaignDials`), with no further statement: for power `MAX(0, MIN(limit − occupied,
