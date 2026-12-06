@@ -597,6 +597,24 @@ function parseLiveState(h: Record<string, string> | null | undefined): AgentLive
   };
 }
 
+/** The arrays {@link AgentStateMachine.getMany} answered for a read that failed as a whole. */
+const FAILED_BATCH_READS = new WeakSet<readonly unknown[]>();
+
+/**
+ * A whole-batch failure's answer: every entry `null` (unknown, as before), the array marked so
+ * {@link batchReadFailed} can tell it from agents that are all gone. Exported for tests' fakes.
+ */
+export function failedBatchRead(n: number): Array<AgentLiveState | null> {
+  const states: Array<AgentLiveState | null> = Array.from({ length: n }, () => null);
+  FAILED_BATCH_READS.add(states);
+  return states;
+}
+
+/** Whether `getMany` answered this array for a read that failed as a whole (no state was read). */
+export function batchReadFailed(states: ReadonlyArray<AgentLiveState | null>): boolean {
+  return FAILED_BATCH_READS.has(states);
+}
+
 /**
  * The agent state machine, in Redis.
  *
@@ -1077,13 +1095,21 @@ export class AgentStateMachine {
    * Same failure answer as `get`, per agent: a read that errors is `null` (the
    * agent is treated as gone, which fails closed for dialing), and so is every
    * entry when the pipeline itself cannot run.
+   *
+   * A read that failed AS A WHOLE (no Redis, the pipeline threw or answered nothing) is told
+   * apart by {@link batchReadFailed} on the array it returns: every entry is still `null`, so a
+   * caller that does not ask (the pacing tick: no agent, no dial) behaves exactly as before,
+   * while one that publishes a count (the predictive estimates: "0 busy" would be a reading)
+   * can publish nothing instead. An empty ask is never a failure.
    */
   async getMany(sessionIds: readonly string[]): Promise<Array<AgentLiveState | null>> {
-    if (!this.redis || sessionIds.length === 0) return sessionIds.map(() => null);
+    if (sessionIds.length === 0) return [];
+    if (!this.redis) return failedBatchRead(sessionIds.length);
     try {
       const pipeline = this.redis.pipeline();
       for (const sessionId of sessionIds) pipeline.hgetall(this.key(sessionId));
       const results = await pipeline.exec();
+      if (!results) return failedBatchRead(sessionIds.length);
       return sessionIds.map((sessionId, i) => {
         const [err, h] = results?.[i] ?? [new Error('missing pipeline result'), null];
         if (err) {
@@ -1094,7 +1120,7 @@ export class AgentStateMachine {
       });
     } catch (err) {
       log.warn({ err, count: sessionIds.length }, 'Agent state batch read failed');
-      return sessionIds.map(() => null);
+      return failedBatchRead(sessionIds.length);
     }
   }
 

@@ -14,7 +14,7 @@ import {
   resetAgencyPredictiveEstimates,
   type AgencyPredictiveEstimateSample,
 } from '@magick-agency/observability/metrics/agency';
-import type { AgentLiveState, AgentStateMachine } from './agent-state-machine.js';
+import { batchReadFailed, type AgentLiveState, type AgentStateMachine } from './agent-state-machine.js';
 
 const log = createChildLogger({ component: 'agency-predictive-estimates' });
 
@@ -62,9 +62,17 @@ export function busyAgentsOf(states: ReadonlyArray<AgentLiveState | null>, nowMs
   return busy;
 }
 
-/** One campaign's estimates as the gauges' sample. */
-function toSample(row: PredictiveWindowRow, e: CampaignEstimates): AgencyPredictiveEstimateSample {
-  return { tenant_id: row.tenant_id, campaign_id: row.campaign_id, ...e };
+/**
+ * One campaign's estimates as the gauges' sample. With the agents' states unread (`statesRead`
+ * false: the batch read failed as a whole) the three figures made from them are left out for this
+ * interval: busy as NaN (the family skips a non-finite value: absent, never 0) and the two
+ * forecasts null. Reading every agent as unknown would publish "0 busy, 0 free within 15 s", a
+ * reading of a floor nobody read (phase 1's known gap, closed in phase 2).
+ */
+function toSample(row: PredictiveWindowRow, e: CampaignEstimates, statesRead: boolean): AgencyPredictiveEstimateSample {
+  const sample: AgencyPredictiveEstimateSample = { tenant_id: row.tenant_id, campaign_id: row.campaign_id, ...e };
+  if (statesRead) return sample;
+  return { ...sample, busyAgents: Number.NaN, agentsFreeWithinSec: null, nextFreeSec: null };
 }
 
 /**
@@ -77,6 +85,7 @@ async function estimatesOf(
   windows: readonly PredictiveWindowRow[],
   states: ReadonlyArray<AgentLiveState | null>,
   nowMs: number,
+  statesRead: boolean,
 ): Promise<AgencyPredictiveEstimateSample[]> {
   let at = 0;
   const out: AgencyPredictiveEstimateSample[] = [];
@@ -84,7 +93,7 @@ async function estimatesOf(
     if (out.length > 0) await new Promise<void>((resolve) => setImmediate(resolve));
     const own = states.slice(at, at + row.session_ids.length);
     at += row.session_ids.length;
-    out.push(toSample(row, estimateCampaign(row, busyAgentsOf(own, nowMs))));
+    out.push(toSample(row, estimateCampaign(row, busyAgentsOf(own, nowMs)), statesRead));
   }
   return out;
 }
@@ -94,12 +103,16 @@ export type PredictiveAgentReader = Pick<AgentStateMachine, 'getMany'>;
 
 /**
  * Read, estimate, publish. Throws when the window read fails, leaving the last snapshot to its
- * TTL (the timer logs it); `getMany` never throws (an agent it cannot read is null, not busy).
+ * TTL (the timer logs it); `getMany` never throws (an agent it cannot read is null, not busy). A
+ * batch read that failed as a whole (`batchReadFailed`) still publishes the window's figures, but
+ * none of the three made from the agents' states ({@link toSample}).
  */
 export async function refreshPredictiveEstimates(agents: PredictiveAgentReader): Promise<void> {
   const windows = await agencyPredictiveWindowRepository.windows();
   const states = await agents.getMany(windows.flatMap((w) => w.session_ids));
-  const samples = await estimatesOf(windows, states, Date.now());
+  const statesRead = !batchReadFailed(states);
+  if (!statesRead) log.warn({ campaigns: windows.length }, 'Could not read the agents\' states — publishing no busy or free-agent figures this interval');
+  const samples = await estimatesOf(windows, states, Date.now(), statesRead);
   setAgencyPredictiveEstimates(samples);
   log.debug({ campaigns: samples.length }, 'Refreshed predictive estimates');
 }

@@ -2127,6 +2127,25 @@ export class AgencyAttemptRepository {
     );
     return rows[0] ?? null;
   }
+
+  /**
+   * A POOLED attempt (predictive ring-first, docs/predictive.md stage 5): {@link create} with
+   * `reserved_agent_id` NULL, since no agent is reserved at the dial (the dialler writes it at the
+   * join). Everything else is `create`'s: the attempt number, the stamped grace (AG3), the reopen
+   * marker, the duplicate-dial backstop (null). A minimal stand-in written by pacing; the
+   * dialler's own pooled insert takes its place when both land.
+   */
+  async createPooled(input: {
+    campaignId: string;
+    contactId: string;
+    tenantId: string;
+    accountId: string;
+    callerId: string;
+    consumeAgentReopen?: boolean;
+  }): Promise<AgencyCallAttemptRecord | null> {
+    // `$6` (the reserved agent) is bound as NULL; the column is nullable.
+    return this.create({ ...input, reservedAgentId: null as unknown as string });
+  }
 }
 
 export const agencyAttemptRepository = new AgencyAttemptRepository();
