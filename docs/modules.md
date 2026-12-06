@@ -405,14 +405,13 @@ Files: `agent-queue.ts`, `callback-fallback.ts`, `caller-id-pool.ts`, `campaign-
 | `apps/server/test/unit/agency/pacing-history.test.ts` | 10 |
 
 
-Predictive dialling, phase 1 (`docs/predictive.md` §8): `pacing/pacing-strategy.ts` (`pacingStrategyFor`, the engine's lookup of a campaign's strategy: power for every campaign; an engine option, `strategyFor`, for tests), `no-agent-actions.ts` (the no-agent action runners, `static_audio` over `abandon-clip.ts`, and the synchronous lookups `noAgentActionFor`, `noAgentActionKindOf`), `predictive-estimates-metrics.ts` (the refresher of the `agency_predictive_*` gauges, every 15 s, its SQL `db/repositories/agency/predictive-window.repository.ts`), and the go/no-go `scripts/predictive-go-no-go.ts` (PD11, opt-in, never run by CI).
+Predictive dialling, phase 1 (`docs/predictive.md` §8): `pacing/pacing-strategy.ts` (`pacingStrategyFor`, the engine's lookup of a campaign's strategy: power for every campaign; an engine option, `strategyFor`, for tests), `no-agent-actions.ts` (the no-agent action runners, `static_audio` over `abandon-clip.ts`, each only what it does (the kind's spec is the domain's), and the synchronous lookups `noAgentActionFor`, `noAgentActionKindOf`), `predictive-estimates-metrics.ts` (the refresher of the `agency_predictive_*` gauges, every 15 s, its SQL `db/repositories/agency/predictive-window.repository.ts`, which reads `sql-fragments.ts`'s `PACED_ATTEMPT_SQL` (a dial pacing placed, also the go/no-go's) and its talk and wrap-up filters; `WRAPUP_MEASURED_RESOLUTIONS_SQL` is built from the domain's `MEASURED_WRAPUP_RESOLUTIONS`), and the go/no-go `scripts/predictive-go-no-go.ts` (PD11, opt-in, never run by CI).
 
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/agency/pacing-engine-strategy.test.ts` (the engine asks the strategy, a smaller demand dials less, a larger one is clamped in the plan; mutation-checked) | — |
 | `apps/server/test/unit/agency/no-agent-actions.test.ts` (`static_audio`: played, play failed, each no-clip reason, the campaign's scope, the outcome; mutation-checked) | — |
 | `apps/server/test/unit/agency/predictive-estimates-metrics.test.ts` (publishes, null absent, running only, each campaign's agents, errors logged; mutation-checked) | — |
-| `apps/server/test/unit/db/predictive-window-resolutions.test.ts` (the measured wrap-up resolutions equal to the SQL fragment's) | — |
 | `apps/server/test/unit/scripts/predictive-go-no-go.test.ts` | — |
 | `apps/server/test/integration/agency/predictive-window.test.ts` (the window's SQL equal to `windowSamples` on the same rows, running campaigns only; mutation-checked) | — |
 

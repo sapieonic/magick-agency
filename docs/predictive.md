@@ -210,7 +210,8 @@ Nothing reads it.
 - **Its cost on the process**: the estimates themselves run on the main process (which carries call
   audio when `MEDIA_WORKERS=0`), one campaign at a time with the event loop given back between
   them; the expected first-free time is one sorted sweep over the busy agents' residuals (about
-  60 ms for 200 busy agents and 600 handled calls; it was 7 s before the review). One refresh runs
+  15 ms for 200 busy agents and 600 handled calls, residuals past the first agent's last one
+  skipped; it was 7 s before the review). One refresh runs
   at a time: an interval that finds the last still running is skipped.
 
 **The brake, predictive pacing and the simulator (stage 2).** Pure and seeded, in
