@@ -2142,6 +2142,81 @@ export class AgencyAttemptRepository {
     );
     return rows[0] ?? null;
   }
+
+  // ─── Ring first, pick the agent at the answer (docs/predictive.md §6, stage 4) ──────────────
+
+  /**
+   * Create the attempt row of a POOLED dial (`AgencyDialer.dialPooled`): a paced dial with no
+   * agent reserved, `reserved_agent_id` NULL until the answer's pick writes it
+   * ({@link bindPooledAgent}). Everything else is {@link create}'s, one statement, so the two
+   * cannot drift: `attempt_number` derived, `bridge_grace_ms` stamped from the campaign, the
+   * reopen marker consumed, the duplicate-dial backstop answering null.
+   */
+  async createPooled(input: {
+    campaignId: string;
+    contactId: string;
+    tenantId: string;
+    accountId: string;
+    callerId: string;
+    /** As {@link create}'s: consume the contact's pending reopen marker. */
+    consumeAgentReopen?: boolean;
+  }): Promise<AgencyCallAttemptRecord | null> {
+    // `create`'s `$6` goes to the nullable column as given; its type names a session because
+    // every other caller has one, and a pooled dial is the one that does not.
+    return this.create({ ...input, reservedAgentId: null as unknown as string });
+  }
+
+  /**
+   * Write the agent a pooled dial's answer picked: `reserved_agent_id`, only while it is NULL (a
+   * pick is written once; a row that already names an agent is never re-pointed). Written after
+   * the bind, off the grace's path. True when it landed.
+   */
+  async bindPooledAgent(attemptId: string, sessionId: string): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_call_attempts
+          SET reserved_agent_id = $2::uuid, updated_at = now()
+        WHERE id = $1::uuid AND reserved_agent_id IS NULL`,
+      [attemptId, sessionId],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * End a ringing pooled dial pacing cancelled as surplus (`AgencyDialer.cancelRingingPooled`), in
+   * ONE transaction, as {@link endSupersededByInbound} ends a superseded dial:
+   *
+   *  1. the attempt `ended`, outcome `canceled`, only while it is still live;
+   *  2. its contact back to `pending` now, UNCHARGED (`unclaimContactUncharged`): neither
+   *     `attempt_count` nor the our-fault ledger moves (nobody was reached and it was our
+   *     decision, not the number's), and a reopen marker the dial consumed is restored.
+   *
+   * No disposition code: nothing was said to anyone, and a `canceled` outcome owes no write-up.
+   * Returns the ended row and whether the contact was returned, or null when it was already ended.
+   */
+  async endCancelledRinging(input: {
+    attemptId: string;
+    contactId: string;
+    talkSeconds: number | null;
+  }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
+    // No automation hook: `canceled` is no unanswered outcome a rule names (MV46).
+    const out = await withTransaction(async (client) => {
+      const { rows } = await client.query<AgencyCallAttemptRecord>(
+        `UPDATE agency_call_attempts
+            SET state = 'ended', outcome = 'canceled', ended_at = now(),
+                talk_seconds = COALESCE($2::int, talk_seconds),
+                updated_at = now()
+          WHERE id = $1 AND state <> 'ended'
+        RETURNING *`,
+        [input.attemptId, input.talkSeconds],
+      );
+      const attempt = rows[0];
+      if (!attempt) return null;
+      const returned = await unclaimContactUncharged(client, input.contactId, attempt.agent_reopened === true);
+      return { attempt, contactReturned: returned !== null };
+    }, { pool: getPool() });
+    if (out) announceCapacityFreed([out.attempt]);
+    return out;
+  }
 }
 
 export const agencyAttemptRepository = new AgencyAttemptRepository();

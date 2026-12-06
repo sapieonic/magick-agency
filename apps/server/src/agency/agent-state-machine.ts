@@ -239,6 +239,48 @@ redis.call('PEXPIRE', KEYS[1], ARGV[2])
 return {1, st}
 `;
 
+/**
+ * Reserve the longest-waiting `available` agent of a pooled dial's candidates, at the carrier's
+ * answer (ring first, pick at the answer: docs/predictive.md §6 stage 4). ONE script, so the pick
+ * and the reservation are one step: two answers racing for one free agent cannot both take them,
+ * and an agent cannot leave `available` between being read and being taken.
+ *
+ * KEYS[i] = the candidates' agent hashes. ARGV[1] = attempt id, ARGV[2] = lease ms, ARGV[3] = now
+ * (epoch ms), ARGV[3 + i] = the session id of KEYS[i].
+ *
+ * A candidate qualifies with `state = available` and none of the `available` guard's fields
+ * (`manual`, `softphone`, `inbound`: {@link AVAILABLE_GUARD_LUA}, the guard every write of
+ * `available` and the CAS to `reserved` honour), so a session the guard would refuse is never
+ * picked even if its `available` was written by something that did not know. Among those, the
+ * smallest `since` (the last transition: "waited longest", the pacing tick's own order); a key
+ * with no `since` reads as now, as the tick reads it; ties on the session id (byte order).
+ *
+ * The write is the CAS to `reserved`'s: `state = reserved`, `attempt`, a fresh `since`, `ring`,
+ * `push` and `reason` cleared, the lease. Returns the picked session id, or nil (none qualified).
+ */
+const RESERVE_POOLED_SCRIPT = `${AVAILABLE_GUARD_LUA}
+local best = nil
+local bestSince = nil
+local bestId = nil
+local now = tonumber(ARGV[3])
+for i = 1, #KEYS do
+  if redis.call('HGET', KEYS[i], 'state') == 'available' and refuse_available(KEYS[i]) == 0 then
+    local since = tonumber(redis.call('HGET', KEYS[i], 'since')) or now
+    local id = ARGV[3 + i]
+    if best == nil or since < bestSince or (since == bestSince and id < bestId) then
+      best = i
+      bestSince = since
+      bestId = id
+    end
+  end
+end
+if best == nil then return false end
+redis.call('HSET', KEYS[best], 'state', 'reserved', 'attempt', ARGV[1], 'since', ARGV[3])
+redis.call('HDEL', KEYS[best], 'ring', 'push', 'reason')
+redis.call('PEXPIRE', KEYS[best], ARGV[2])
+return bestId
+`;
+
 /** Clear `inbound`, but only if THIS call holds it. 1 released, 0 not held by it. */
 const RELEASE_INBOUND_SCRIPT = `
 if redis.call('HGET', KEYS[1], 'inbound') ~= ARGV[1] then return 0 end
@@ -475,6 +517,11 @@ export const AGENT_LEASE_MS = {
 /** What the engine learns from attempting a reservation. */
 export type ReservationResult = 'reserved' | 'lost' | 'unavailable';
 
+/** What {@link AgentStateMachine.reservePooled} did: the session reserved, or why none was. */
+export type PooledReservationResult =
+  | { picked: string }
+  | { picked: null; reason: 'none_free' | 'unavailable' };
+
 /**
  * What {@link AgentStateMachine.set} did. Every caller that only writes non-`available`
  * states may ignore it; a caller writing `available` must not report the move
@@ -687,6 +734,29 @@ export class AgentStateMachine {
     } catch (err) {
       log.error({ err, sessionId }, 'Wrap-up redial reservation failed — treating as unavailable');
       return 'unavailable';
+    }
+  }
+
+  /**
+   * Reserve, for a pooled dial the carrier has just answered, the longest-waiting `available`
+   * agent among `sessionIds` (see {@link RESERVE_POOLED_SCRIPT}): one round trip, the pick and
+   * the reservation in one script. `picked` is the session now `reserved` for `attemptId` with
+   * the `reserved_dialing` lease (the caller renews it); null with `none_free` when no candidate
+   * qualified, or `unavailable` when Redis could not answer (fail closed: nobody is reserved).
+   * Never announces anything: no agent enters `available`.
+   */
+  async reservePooled(sessionIds: readonly string[], attemptId: string): Promise<PooledReservationResult> {
+    if (!this.redis) return { picked: null, reason: 'unavailable' };
+    if (sessionIds.length === 0) return { picked: null, reason: 'none_free' };
+    try {
+      const res = await this.redis.eval(
+        RESERVE_POOLED_SCRIPT, sessionIds.length, ...sessionIds.map((id) => this.key(id)),
+        attemptId, AGENT_LEASE_MS.reserved_dialing, Date.now().toString(), ...sessionIds,
+      );
+      return typeof res === 'string' && res !== '' ? { picked: res } : { picked: null, reason: 'none_free' };
+    } catch (err) {
+      log.error({ err, attemptId, candidates: sessionIds.length }, 'Pooled reservation failed — treating as none free');
+      return { picked: null, reason: 'unavailable' };
     }
   }
 
