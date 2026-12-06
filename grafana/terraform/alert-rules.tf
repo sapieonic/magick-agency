@@ -110,12 +110,10 @@ locals {
         # drops to 1:1 or is paused. Both gauges are the pacing leader's, published only for
         # predictive campaigns and refreshed every 15 s; one leader per campaign, but a failover
         # can publish two for a minute, so max BY campaign (the metric file's note). The day's
-        # gauge is absent with nothing answered (no data, OK). A ratio, not `a > 0.8 * b`: the
-        # threshold is then the 0.8, and the target is never 0 (the setting is above 0). The rate
-        # is cumulative over the day and moves slowly once a campaign has answers; the 10m hold
-        # rides out the jumps of the first few answers of a day (1 abandoned of 3 is 33%), which
-        # the brake itself ignores before 50 answered. Warns: the brake and the guardrail act
-        # on their own.
+        # gauge is absent until 50 calls were answered today (no data, OK): the brake's own gate
+        # for its day rule (PD8), so the first few answers of a day (1 abandoned of 3 is 33%) never
+        # fire it. A ratio, not `a > 0.8 * b`: the threshold is then the 0.8, and the target is
+        # never 0 (the setting is above 0). Warns: the brake and the guardrail act on their own.
         expr          = "max by (service_name, tenant_id, campaign_id) (agency_predictive_day_abandoned_pct{${local.agency}}) / max by (service_name, tenant_id, campaign_id) (agency_predictive_target_abandoned_pct{${local.agency}})"
         op            = "gt"
         threshold     = 0.8
@@ -123,7 +121,7 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "A predictive campaign's abandoned rate today has been above 80% of its target for 10 minutes"
-        description   = "agency_predictive_day_abandoned_pct for campaign_id={{ $labels.campaign_id }} (tenant_id={{ $labels.tenant_id }}) on {{ $labels.service_name }} has been above 80% of its agency_predictive_target_abandoned_pct for 10m: today's abandoned calls over answered calls are approaching the rate the brake aims for. Over the target the brake drops the campaign to 1:1 until the rate recovers (PD8), and at the campaign's pause limit (abandonment_ceiling_pct, 3% by default) the 24-hour guardrail pauses it. Open the dashboard's Predictive: engine row for this campaign: the ratio, the agent picks at the answer (none_free rising means customers answer with no agent free), the abandoned calls with no agent free and the answer-to-agent and bind latencies (a slow bind abandons calls the agents were free for). Usual causes: fewer agents than the ratio was set for (agents on breaks or leaving), wrap-ups running long, or a target set too close to what the list's answer rate allows. A supervisor can lower the campaign's ceiling or move it to power dialling; nothing needs doing for the brake or the guardrail, which act on their own. Runbook: docs/operations.md, 'Alert runbooks'."
+        description   = "agency_predictive_day_abandoned_pct for campaign_id={{ $labels.campaign_id }} (tenant_id={{ $labels.tenant_id }}) on {{ $labels.service_name }} has been above 80% of its agency_predictive_target_abandoned_pct for 10m: today's abandoned calls over answered calls are approaching the rate the brake aims for. Over the target the brake drops the campaign to 1:1 until the rate recovers (PD8), and at the campaign's pause limit (abandonment_ceiling_pct, 3% by default) the 24-hour guardrail pauses it. Open the dashboard's Predictive: engine row for this campaign: the ratio, the agent picks at the answer (none_free rising means customers answer with no agent free), the abandoned calls with no agent free and the answer-to-agent and bind latencies (a pick past its deadline inside the grace is counted no_agent_available; station_lost and bind_failed are a picked agent's station failing). Usual causes: fewer agents than the ratio was set for (agents on breaks or leaving), wrap-ups running long, or a target set too close to what the list's answer rate allows. A supervisor can lower the campaign's ceiling or move it to power dialling; nothing needs doing for the brake or the guardrail, which act on their own. Runbook: docs/operations.md, 'Alert runbooks'."
       },
     ]
 

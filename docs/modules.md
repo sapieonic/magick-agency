@@ -430,6 +430,7 @@ Predictive dialling, phase 2 (`docs/predictive.md` §11): `predictive/pooled-dia
 | `apps/server/test/unit/agency/agent-state-get-many-failure.test.ts` (a failed batch told apart from agents all gone; mutation-checked) | — |
 | `apps/server/test/integration/agency/predictive-pacing.test.ts` (the brake's counts statement, today in the campaign's zone, MC4 across a predictive and a power campaign, a failed state read; mutation-checked) | — |
 | `apps/server/test/integration/agency/predictive-health-stall.test.ts` (the stall through the stats route) | — |
+| `apps/server/test/integration/agency/predictive-brake-plan.test.ts` (the brake's counts read the last day by an index range on `idx_agency_attempts_answered`, never every answered attempt; mutation-checked) | — |
 | `apps/server/test/integration/agency/predictive-agentless-reads.test.ts` (campaign figures count an answered call with no agent, per-agent figures never attribute it, lists show it; My calls' bound, PR22; mutation-checked) | — |
 | `packages/db/test/integration/db/predictive-settings-migration.test.ts` (0096: the defaults, every CHECK, PD4's backstop, the target under the limit on a predictive campaign only, down then up; mutation-checked) | — |
 | `packages/domain/test/unit/predictive/contract-vocabularies.test.ts` (the leaves' kinds and modes held to the contract's) | — |
