@@ -794,4 +794,12 @@ describe('predictive refusal codes (docs/predictive.md, stage 3)', () => {
     ]);
     expect(new Set(AGENCY_PREDICTIVE_REFUSAL_CODES).size).toBe(AGENCY_PREDICTIVE_REFUSAL_CODES.length);
   });
+
+  it('do not overlap the codes the campaign routes already answer: the create and PATCH answer them beside these', () => {
+    const others = new Set<string>([
+      ...AGENCY_ACTION_ERROR_CODES, ...AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES, ...AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES,
+      ...AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES, ...AGENCY_INBOUND_ERROR_CODES, ...AGENCY_AWAY_RING_REFUSAL_CODES,
+    ]);
+    for (const code of AGENCY_PREDICTIVE_REFUSAL_CODES) expect(others.has(code), code).toBe(false);
+  });
 });

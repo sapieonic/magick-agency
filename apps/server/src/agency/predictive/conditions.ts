@@ -55,6 +55,7 @@ import {
 } from '@magick-agency/contracts/agency';
 import { isNoAgentActionKind, noAgentActionSpec } from '@magick-agency/domain/predictive/no-agent-action';
 import { carrierDetectsMachines, carrierSupportsPredictive } from '../../telephony/carrier-catalog.js';
+import { findCredentialSpec } from '../../telephony/credentials/credential-specs.js';
 
 /** The fields the conditions read, as the campaign has them. */
 export interface PredictiveCampaignView {
@@ -123,10 +124,10 @@ export function makesPredictive(stored: PredictiveCampaignView | null, after: Pr
   return after.dialling_mode === 'predictive' && stored?.dialling_mode !== 'predictive';
 }
 
-/** The carrier as a supervisor reads it: its provider name, or "this carrier". */
+/** The carrier as a supervisor reads it: its own name ("VoiceLink"), or "this carrier". */
 function carrierName(provider: string | null): string {
   if (!provider) return 'this carrier';
-  return provider.charAt(0).toUpperCase() + provider.slice(1);
+  return findCredentialSpec(provider)?.displayName ?? 'this carrier';
 }
 
 /**

@@ -95,6 +95,13 @@ describe('predictiveConditionsRefusal', () => {
     expect(judge({ ...PREDICTIVE, telephony_provider: 'voicelink' }, { predictive_min_agents: 5 })).toBeNull();
   });
 
+  it('names the carrier as a supervisor knows it', () => {
+    const refusal = predictiveConditionsRefusal({
+      stored: null, body: OK_CREATE, after: predictiveViewAfter(null, OK_CREATE, 'voicelink'), flagEnabled: true,
+    });
+    expect(refusal?.message).toBe('Predictive needs a carrier that can cancel a call while it rings. VoiceLink cannot.');
+  });
+
   it('5. static audio needs a clip: none on making it predictive, or cleared on a predictive campaign (400)', () => {
     expect(judge(null, { dialling_mode: 'predictive' })).toBe('predictive_needs_clip');
     expect(judge({ ...POWER, abandon_announcement_id: null }, { dialling_mode: 'predictive' })).toBe('predictive_needs_clip');
