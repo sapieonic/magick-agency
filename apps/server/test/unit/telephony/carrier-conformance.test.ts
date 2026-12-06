@@ -323,13 +323,14 @@ describe('carrier catalogue: the mode helpers', () => {
   it.each([
     ['voicelink', { service: true, tenant: true, inbound: false, predictive: false }],
     ['plivo', { service: false, tenant: true, inbound: true, predictive: true }],
-    // Twilio can cancel a ringing call (TW), so the capability rule offers it predictive too (PR2).
+    // Twilio can cancel a ringing call (TW10), so the capability rule offers it predictive too (PR2).
     ['twilio', { service: true, tenant: true, inbound: true, predictive: true }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);
     expect(carrierSupportsInbound(name)).toBe(want.inbound);
-    // Predictive on Plivo only (PD3); machine detection on neither until stage 8 (PD6).
+    // Predictive wherever a ringing call can be cancelled: Plivo and Twilio (PD3, PR2, PR3); machine
+    // detection on no carrier until stage 8 (PD6).
     expect(carrierSupportsPredictive(name)).toBe(want.predictive);
     expect(carrierDetectsMachines(name)).toBe(false);
   });

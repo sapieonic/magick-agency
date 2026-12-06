@@ -112,14 +112,15 @@ const ATTEMPTS_SQL = `
      AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))`;
 
 /**
- * The team size: per hour with any dial, the agents who had a call reserved for them; the median
- * of those hours. An agent logged in but never reserved in an hour is not counted, so on a slow
+ * The team size: per hour with any dial, the agents (by user, not session: an agent who logs in
+ * again in the hour is one agent) who had a call reserved for them; the median of those hours. An agent logged in but never reserved in an hour is not counted, so on a slow
  * list this reads low: read it with the grid of team sizes.
  */
 const AGENTS_SQL = `
   SELECT campaign_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY agents)::float8 AS agents
-    FROM (SELECT a.campaign_id, date_trunc('hour', a.dialed_at) AS hour, COUNT(DISTINCT a.reserved_agent_id) AS agents
+    FROM (SELECT a.campaign_id, date_trunc('hour', a.dialed_at) AS hour, COUNT(DISTINCT s.agent_user_id) AS agents
             FROM agency_call_attempts a
+            JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
            WHERE a.dialed_at IS NOT NULL
              AND a.reserved_agent_id IS NOT NULL
              AND a.agent_manual = false
