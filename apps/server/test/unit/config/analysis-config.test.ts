@@ -276,6 +276,35 @@ describe('analysis config block', () => {
         expect(parseConfig({ ...base, ...anthropic, [key]: bad }).ok, `${key}=${bad}`).toBe(false);
       }
     });
+
+    it('max output tokens, thinking and effort are Anthropic settings: refused at boot unless the primary or the fallback is anthropic', () => {
+      const settings = {
+        POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS: '8000',
+        POST_CALL_ANALYSIS_ANTHROPIC_THINKING: 'adaptive',
+        POST_CALL_ANALYSIS_ANTHROPIC_EFFORT: 'medium',
+      };
+      for (const provider of ['openai_compatible', 'azure_openai', 'gemini']) {
+        for (const [env, value] of Object.entries(settings)) {
+          const refused = parseConfig({ ...base, POST_CALL_ANALYSIS_PROVIDER: provider, [env]: value });
+          expect(refused.ok, `${provider} ${env}`).toBe(false);
+          expect(JSON.stringify(refused)).toContain(
+            `${env} is an Anthropic setting: it needs POST_CALL_ANALYSIS_PROVIDER=anthropic, not ${provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=anthropic)`,
+          );
+        }
+        // Blank is unset, and the defaults are not refused.
+        expect(parseConfig({ ...base, POST_CALL_ANALYSIS_PROVIDER: provider, POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS: '' }).ok, provider).toBe(true);
+      }
+      // A disabled block is not refused for them.
+      expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', ...settings }).ok).toBe(true);
+      // An anthropic fallback behind another primary takes them.
+      expect(parse({
+        POST_CALL_ANALYSIS_PROVIDER: 'gemini',
+        POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'anthropic',
+        POST_CALL_ANALYSIS_FALLBACK_MODEL: 'test-model',
+        ANTHROPIC_API_KEY: 'a',
+        ...settings,
+      }).postCallAnalysis).toMatchObject({ maxOutputTokens: 8000, anthropicThinking: 'adaptive', anthropicEffort: 'medium' });
+    });
   });
 
   describe('fallback provider', () => {

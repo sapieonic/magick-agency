@@ -41,13 +41,15 @@ describe('dialerAnalysis configuration schema', () => {
     expect(dialerSchema.safeParse({ memoryBudgetBytes: 2 * 1024 * 1024 * 1024 }).success).toBe(true);
   });
 
-  it('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: unset by default; refused below the transcription floor, naming both', () => {
+  it('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: unset by default; refused below the transcription floor, naming both, when enabled', () => {
     expect(dialerSchema.parse({}).minAnalysisTalkTimeSeconds).toBeUndefined();
     expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: '' }).minAnalysisTalkTimeSeconds).toBeUndefined();
     expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: '30' }).minAnalysisTalkTimeSeconds).toBe(30);
     expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: 10 }).minAnalysisTalkTimeSeconds).toBe(10);
-    const below = dialerSchema.safeParse({ minTalkTimeSeconds: 20, minAnalysisTalkTimeSeconds: 19 });
+    const below = dialerSchema.safeParse({ enabled: 'true', minTalkTimeSeconds: 20, minAnalysisTalkTimeSeconds: 19 });
     expect(below.success).toBe(false);
+    // A disabled block is not refused for it.
+    expect(dialerSchema.safeParse({ enabled: 'false', minTalkTimeSeconds: 20, minAnalysisTalkTimeSeconds: 19 }).success).toBe(true);
     const message = below.success ? '' : below.error.issues.map((i) => i.message).join(' ');
     expect(message).toContain('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS (19)');
     expect(message).toContain('DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS (20)');

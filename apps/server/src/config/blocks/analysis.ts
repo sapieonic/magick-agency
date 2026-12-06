@@ -53,7 +53,7 @@ const providerAlias = (v: unknown): unknown => (v === 'openai' ? 'openai_compati
 
 /**
  * Sampling temperature: a number, `none` (null) to send none, or unset (undefined), which the
- * block resolves per provider: 0.3, or none for anthropic, whose models refuse one.
+ * block resolves per provider: 0.3, or none for anthropic, which is sent none.
  */
 const temperatureSetting = z.preprocess(
   (v) => (v === '' ? undefined : v === 'none' ? null : v),
@@ -138,10 +138,10 @@ const postCallAnalysisSchema = z.object({
   /** openai_compatible only: `json_object` for endpoints without `json_schema` support. */
   structuredOutput: z.preprocess(blankAsUnset, z.enum(['json_schema', 'json_object']).default('json_schema')),
   /**
-   * Sampling temperature. `none` sends none, for models that refuse one (OpenAI's
-   * reasoning models). Gemini 3.x ignores it either way (`ai/gemini.client.ts`). Unset =
-   * 0.3, or none for anthropic, where a number is refused at boot (Claude models return a
-   * 400 for any non-default sampling).
+   * Sampling temperature. `none` sends none, for models that reject a non-default one
+   * (OpenAI's reasoning models). Gemini 3.x ignores it either way (`ai/gemini.client.ts`).
+   * Unset = 0.3, or none for anthropic, where a number is refused at boot: the Anthropic client
+   * sends no temperature (`ai/anthropic.client.ts`), so one set would be silently dropped.
    */
   temperature: temperatureSetting,
   /**
@@ -165,7 +165,13 @@ const postCallAnalysisSchema = z.object({
    * Refused at boot with another provider.
    */
   serviceTier: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_SERVICE_TIERS).optional()),
-  /** Unset = 30 s for `transcript`, 180 s for `audio` (upload, processing and a longer request). */
+  /**
+   * Unset = 30 s for `transcript`, 180 s for `audio` (upload, processing and a longer request).
+   * With dialer analysis on, it plus the 4 s retry backoff should stay under the worker's
+   * stale-claim threshold (`dialer-analysis-worker.ts` `recoverStale`). Not checked here: any
+   * value was accepted before, and refusing one now could stop a running deployment's boot
+   * (docs/operations.md "Gemini service tier").
+   */
   timeoutMs: z.coerce.number().int().min(1000).optional(),
   maxConversationTurns: z.coerce.number().default(200),
   azureApiKey: z.string().optional(),
@@ -175,12 +181,14 @@ const postCallAnalysisSchema = z.object({
   /**
    * anthropic only (the others send no ceiling): `max_tokens`, which Anthropic requires.
    * Thinking, when on, counts toward it; an answer cut off by it fails as `output_truncated`.
+   * Unset = 16000 (the transform). The three Anthropic settings are refused at boot when
+   * neither the primary nor the fallback is anthropic (below), rather than ignored.
    */
-  maxOutputTokens: z.preprocess(blankAsUnset, z.coerce.number().int().min(1024).max(64000).default(16000)),
-  /** anthropic only: `off` (default) sends thinking disabled; `adaptive` lets the model think. */
-  anthropicThinking: z.preprocess(blankAsUnset, z.enum(['off', 'adaptive']).default('off')),
-  /** anthropic only: `output_config.effort`. */
-  anthropicEffort: z.preprocess(blankAsUnset, z.enum(['low', 'medium', 'high']).default('low')),
+  maxOutputTokens: z.preprocess(blankAsUnset, z.coerce.number().int().min(1024).max(64000).optional()),
+  /** anthropic only: `off` (unset) sends thinking disabled; `adaptive` lets the model think. */
+  anthropicThinking: z.preprocess(blankAsUnset, z.enum(['off', 'adaptive']).optional()),
+  /** anthropic only: `output_config.effort`; unset = `low`. */
+  anthropicEffort: z.preprocess(blankAsUnset, z.enum(['low', 'medium', 'high']).optional()),
   /** Unset = no fallback: a failed analysis fails as it always has. */
   fallback: analysisFallbackSchema.optional(),
 }).superRefine((data, ctx) => {
@@ -194,6 +202,18 @@ const postCallAnalysisSchema = z.object({
   if (data.thinkingLevel !== undefined && !geminiClient) {
     issue('thinkingLevel', `POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini)`);
   }
+  // Likewise the Anthropic settings, for an anthropic primary or fallback.
+  const anthropicClient = data.provider === 'anthropic' || data.fallback?.provider === 'anthropic';
+  if (!anthropicClient) {
+    for (const [key, env] of [
+      ['maxOutputTokens', 'POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS'],
+      ['anthropicThinking', 'POST_CALL_ANALYSIS_ANTHROPIC_THINKING'],
+      ['anthropicEffort', 'POST_CALL_ANALYSIS_ANTHROPIC_EFFORT'],
+    ] as const) {
+      if (data[key] === undefined) continue;
+      issue(key, `${env} is an Anthropic setting: it needs POST_CALL_ANALYSIS_PROVIDER=anthropic, not ${data.provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=anthropic)`);
+    }
+  }
   if (data.input === 'audio' && data.provider !== 'gemini') {
     issue('input', `POST_CALL_ANALYSIS_INPUT=audio needs a provider that accepts audio (gemini), not ${data.provider}`);
   }
@@ -202,7 +222,7 @@ const postCallAnalysisSchema = z.object({
       issue('model', 'POST_CALL_ANALYSIS_MODEL must be set for POST_CALL_ANALYSIS_PROVIDER=anthropic: there is no default Claude model');
     }
     if (typeof data.temperature === 'number') {
-      issue('temperature', 'POST_CALL_ANALYSIS_TEMPERATURE must be unset or none for anthropic: Claude models refuse a sampling temperature');
+      issue('temperature', 'POST_CALL_ANALYSIS_TEMPERATURE must be unset or none for anthropic: this server sends Anthropic no temperature');
     }
   }
   const fb = data.fallback;
@@ -225,7 +245,7 @@ const postCallAnalysisSchema = z.object({
         issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_MODEL must be set for POST_CALL_ANALYSIS_FALLBACK_PROVIDER=anthropic: there is no default Claude model');
       }
       if (typeof fb.temperature === 'number') {
-        issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE must be unset or none for anthropic: Claude models refuse a sampling temperature');
+        issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE must be unset or none for anthropic: this server sends Anthropic no temperature');
       }
     }
   }
@@ -234,6 +254,9 @@ const postCallAnalysisSchema = z.object({
   model: data.model ?? defaultAnalysisModel(data.provider),
   temperature: data.temperature === undefined ? defaultTemperature(data.provider) : data.temperature,
   timeoutMs: data.timeoutMs ?? (data.input === 'audio' ? 180_000 : 30_000),
+  maxOutputTokens: data.maxOutputTokens ?? 16000,
+  anthropicThinking: data.anthropicThinking ?? 'off',
+  anthropicEffort: data.anthropicEffort ?? 'low',
   fallback: data.fallback && {
     ...data.fallback,
     model: data.fallback.model ?? defaultAnalysisModel(data.fallback.provider),
@@ -367,7 +390,7 @@ const dialerAnalysisSchema = z.object({
       });
     }
   }
-  if (data.minAnalysisTalkTimeSeconds !== undefined && data.minAnalysisTalkTimeSeconds < data.minTalkTimeSeconds) {
+  if (data.enabled && data.minAnalysisTalkTimeSeconds !== undefined && data.minAnalysisTalkTimeSeconds < data.minTalkTimeSeconds) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['minAnalysisTalkTimeSeconds'],
