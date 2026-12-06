@@ -59,6 +59,8 @@ export function createTranscriber(config: AppConfig): Transcriber | null {
       timeoutMs: cfg.transcribeTimeoutMs,
       // Unset: the client's transcription default (medium on Gemini 3.x).
       ...(cfg.transcribeThinkingLevel ? { thinkingLevel: cfg.transcribeThinkingLevel } : {}),
+      // Unset sends no serviceTier (the API's standard tier).
+      ...(cfg.transcribeServiceTier ? { serviceTier: cfg.transcribeServiceTier } : {}),
     }),
     windowSeconds: cfg.transcribeWindowSeconds,
     maxOutputTokens: cfg.transcribeMaxOutputTokens,

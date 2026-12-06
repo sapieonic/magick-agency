@@ -37,6 +37,9 @@ const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 /** Gemini 3.x thinking levels (`ai/gemini.client.ts` sends them upper-cased). */
 const GEMINI_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
 
+/** Gemini API service tiers (`@google/genai` `ServiceTier`), sent as given. */
+const GEMINI_SERVICE_TIERS = ['flex', 'standard', 'priority'] as const;
+
 /** A blank value is unset; anything else is trimmed and lower-cased (`MEDIUM` reads as `medium`). */
 function lowerCasedOrUnset(v: unknown): unknown {
   const value = blankAsUnset(v);
@@ -106,6 +109,13 @@ const postCallAnalysisSchema = z.object({
    * factory warns at boot. Some models refuse `minimal`.
    */
   thinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_LEVELS).optional()),
+  /**
+   * gemini only: the `serviceTier` of every analysis request (`POST_CALL_ANALYSIS_SERVICE_TIER`).
+   * Unset sends none (standard), as before. `flex` is cheaper but slower and can be refused when
+   * capacity is short: raise `timeoutMs` with it (docs/operations.md "Gemini service tier").
+   * Refused at boot with another provider.
+   */
+  serviceTier: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_SERVICE_TIERS).optional()),
   /** Unset = 30 s for `transcript`, 180 s for `audio` (upload, processing and a longer request). */
   timeoutMs: z.coerce.number().int().min(1000).optional(),
   maxConversationTurns: z.coerce.number().default(200),
@@ -114,6 +124,13 @@ const postCallAnalysisSchema = z.object({
   azureApiVersion: z.string().default('2024-12-01-preview'),
   azureDeployment: z.string().optional(),
 }).superRefine((data, ctx) => {
+  if (data.enabled && data.serviceTier !== undefined && data.provider !== 'gemini') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['serviceTier'],
+      message: `POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`,
+    });
+  }
   if (data.enabled && data.thinkingLevel !== undefined && data.provider !== 'gemini') {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -182,6 +199,13 @@ const dialerAnalysisSchema = z.object({
    * staging first. Thinking tokens are billed as output.
    */
   transcribeThinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_LEVELS).optional()),
+  /**
+   * The `serviceTier` of every Gemini transcription request (`DIALER_TRANSCRIBE_SERVICE_TIER`).
+   * Unset sends none (standard), as before. `flex` is cheaper but slower and can be refused when
+   * capacity is short; a window that outlasts `transcribeTimeoutMs` fails the attempt
+   * (docs/operations.md "Gemini service tier").
+   */
+  transcribeServiceTier: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_SERVICE_TIERS).optional()),
   /** Hard cap on recording bytes buffered — never buffer unbounded audio (C4). */
   maxRecordingBytes: z.coerce.number().int().min(1024).default(50 * 1024 * 1024),
   /** Below this answered talk-time, a summary is pure hallucination — skip it. */
@@ -230,6 +254,20 @@ const dialerAnalysisSchema = z.object({
   /** Base delay (s) between in-attempt recording-fetch retries; doubles each retry. */
   recordingFetchRetryDelaySeconds: z.coerce.number().int().min(1).default(15),
 }).superRefine((data, ctx) => {
+  // The Gemini transcription settings mean nothing to Sarvam: refused rather than ignored.
+  if (data.enabled && data.transcriber !== 'gemini') {
+    for (const [key, env] of [
+      ['transcribeThinkingLevel', 'DIALER_TRANSCRIBE_THINKING_LEVEL'],
+      ['transcribeServiceTier', 'DIALER_TRANSCRIBE_SERVICE_TIER'],
+    ] as const) {
+      if (data[key] === undefined) continue;
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `${env} is a Gemini setting: it needs DIALER_TRANSCRIBER=gemini, not ${data.transcriber}`,
+      });
+    }
+  }
   // A budget below one worst-case recording would let that recording exceed it.
   const worstCase = data.maxRecordingBytes * RECORDING_COPIES;
   if (data.memoryBudgetBytes < worstCase) {
@@ -401,6 +439,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       temperature: env['POST_CALL_ANALYSIS_TEMPERATURE'],
       input: env['POST_CALL_ANALYSIS_INPUT'],
       thinkingLevel: env['POST_CALL_ANALYSIS_THINKING_LEVEL'],
+      serviceTier: env['POST_CALL_ANALYSIS_SERVICE_TIER'],
       timeoutMs: env['POST_CALL_ANALYSIS_TIMEOUT_MS'],
       maxConversationTurns: env['POST_CALL_ANALYSIS_MAX_TURNS'],
       azureApiKey: env['POST_CALL_ANALYSIS_AZURE_API_KEY'],
@@ -419,6 +458,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       transcribeWindowSeconds: env['DIALER_TRANSCRIBE_WINDOW_SECONDS'],
       transcribeMaxOutputTokens: env['DIALER_TRANSCRIBE_MAX_OUTPUT_TOKENS'],
       transcribeThinkingLevel: env['DIALER_TRANSCRIBE_THINKING_LEVEL'],
+      transcribeServiceTier: env['DIALER_TRANSCRIBE_SERVICE_TIER'],
       maxRecordingBytes: env['DIALER_MAX_RECORDING_BYTES'],
       minTalkTimeSeconds: env['DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS'],
       recordingWaitMinutes: env['DIALER_ANALYSIS_RECORDING_WAIT_MINUTES'],

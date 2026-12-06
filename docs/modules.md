@@ -703,7 +703,8 @@ Files: `azure-openai.client.ts`, `factory.ts`, `gemini.client.ts`, `index.ts`, `
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/ai/factory.test.ts` | 4 |
-| `apps/server/test/unit/ai/gemini.client.test.ts` | 14 |
+| `apps/server/test/unit/ai/gemini.client.test.ts` | 15 |
+| `apps/server/test/unit/ai/gemini-request-body.test.ts` (the body on the wire through the real SDK: unchanged with nothing configured, the thinking level and the service tier where the API reads them) | 2 |
 | `apps/server/test/unit/ai/openai-clients.test.ts` | 12 |
 
 ### `apps/server/src/analysis/`
@@ -720,7 +721,7 @@ Files: `analysis.service.ts`, `bridge-analysis-hooks.ts`, `dimension-presets.ts`
 | `apps/server/test/unit/analysis/bootstrap-analysis.test.ts` | 17 |
 | `apps/server/test/unit/analysis/bridge-analysis-hooks.test.ts` (the gate ladder; the talking style gate: a throw costs the call nothing and is counted `gate_error`, a taken place the job does not carry given back) | 37 |
 | `apps/server/test/unit/analysis/dimension-presets.test.ts` | 10 |
-| `apps/server/test/unit/analysis/index.test.ts` | 12 |
+| `apps/server/test/unit/analysis/index.test.ts` | 13 |
 | `apps/server/test/unit/analysis/profile-preflight.test.ts` | 6 |
 | `apps/server/test/unit/analysis/prompt-builder.test.ts` | 33 |
 | `apps/server/test/unit/analysis/style-rubric.test.ts` (without a checklist the prompt and the schema hash as at the base commit, the flag-off guard; with it: appended, the roles stated in the transcript's own labels, exactly the labels the real prompt built from dialler entries shows (ASSISTANT, USER), no conduct item, the strict `style` object; `transcriptWindowStart`; mutation-checked) | — |
@@ -1130,7 +1131,7 @@ Files: `call-duration-limits.ts`, `env.ts`, `index.ts`, `load.ts`, `schema.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load) | 33 |
+| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load) | 35 |
 | `apps/server/test/unit/config/blocks-disjoint.test.ts` | 2 |
 | `apps/server/test/unit/config/floor-sizing-defaults.test.ts` | 3 |
 | `apps/server/test/unit/config/config.test.ts` (with `agency.listen`) | 22 |
@@ -1531,7 +1532,7 @@ Files: `gemini-transcriber.ts`, `index.ts`, `recording-fetcher.ts`, `sarvam-tran
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/transcription/gemini-transcriber.test.ts` | 21 |
-| `apps/server/test/unit/transcription/index.test.ts` | 12 |
+| `apps/server/test/unit/transcription/index.test.ts` | 13 |
 | `apps/server/test/unit/transcription/recording-fetcher.test.ts` (with RC3's failure counter by reason, and Plivo's regional media hosts on the real access) | 47 |
 | `apps/server/test/unit/transcription/sarvam-transcriber.test.ts` | 7 |
 

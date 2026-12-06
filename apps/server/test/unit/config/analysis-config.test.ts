@@ -177,6 +177,36 @@ describe('analysis config block', () => {
     expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', POST_CALL_ANALYSIS_THINKING_LEVEL: 'low' }).ok).toBe(true);
   });
 
+  it('POST_CALL_ANALYSIS_SERVICE_TIER: unset by default; flex, standard or priority with gemini; refused with another provider', () => {
+    expect(parse().postCallAnalysis.serviceTier).toBeUndefined();
+    const gemini = { POST_CALL_ANALYSIS_PROVIDER: 'gemini' };
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: '' }).postCallAnalysis.serviceTier).toBeUndefined();
+    for (const tier of ['flex', 'standard', 'priority']) {
+      expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: tier }).postCallAnalysis.serviceTier).toBe(tier);
+    }
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: 'FLEX' }).postCallAnalysis.serviceTier).toBe('flex');
+    expect(parseConfig({ ...base, ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: 'batch' }).ok).toBe(false);
+    const refused = parseConfig({ ...base, POST_CALL_ANALYSIS_SERVICE_TIER: 'flex' });
+    expect(refused.ok).toBe(false);
+    expect(JSON.stringify(refused)).toContain('POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not openai_compatible');
+    expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', POST_CALL_ANALYSIS_SERVICE_TIER: 'flex' }).ok).toBe(true);
+  });
+
+  it('DIALER_TRANSCRIBE_SERVICE_TIER: unset by default; a tier; the Gemini transcription settings are refused with sarvam', () => {
+    const on = { DIALER_ANALYSIS_ENABLED: 'true' };
+    expect(parse(on).dialerAnalysis?.transcribeServiceTier).toBeUndefined();
+    expect(parse({ ...on, DIALER_TRANSCRIBE_SERVICE_TIER: 'flex' }).dialerAnalysis?.transcribeServiceTier).toBe('flex');
+    expect(parseConfig({ ...base, ...on, DIALER_TRANSCRIBE_SERVICE_TIER: 'cheap' }).ok).toBe(false);
+
+    const sarvam = { ...on, DIALER_TRANSCRIBER: 'sarvam' };
+    expect(parseConfig({ ...base, ...sarvam }).ok).toBe(true);
+    for (const env of ['DIALER_TRANSCRIBE_SERVICE_TIER', 'DIALER_TRANSCRIBE_THINKING_LEVEL']) {
+      const refused = parseConfig({ ...base, ...sarvam, [env]: env.endsWith('TIER') ? 'flex' : 'low' });
+      expect(refused.ok, env).toBe(false);
+      expect(JSON.stringify(refused)).toContain(`${env} is a Gemini setting: it needs DIALER_TRANSCRIBER=gemini, not sarvam`);
+    }
+  });
+
   it('dialer analysis block appears only when DIALER_ANALYSIS_ENABLED is set, with the transcriber key fallback', () => {
     const c = parse({ DIALER_ANALYSIS_ENABLED: 'true', GEMINI_API_KEY: 'g' });
     expect(c.dialerAnalysis).toMatchObject({ enabled: true, geminiApiKey: 'g', geminiModel: 'gemini-3.5-flash' });

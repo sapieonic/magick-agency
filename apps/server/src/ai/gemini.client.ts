@@ -76,6 +76,7 @@ const BLOCKED_FINISH_REASONS = new Set(['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTE
  * - **Gemini 2.x**: `temperature` is sent as given. A `transcription` request turns
  *   thinking off (`thinkingBudget: 0`); any other purpose keeps the model's default
  *   thinking. There is no thinking level before 3.x, so a configured one is not sent.
+ * - A configured `serviceTier` goes on every request, any model; none is sent otherwise.
  */
 export class GeminiAiClient implements AiClient {
   readonly provider = 'gemini' as const;
@@ -189,7 +190,7 @@ export function isGemini3Model(model: string): boolean {
 function generationConfig(
   model: string,
   req: AiJsonRequest,
-  cfg: Pick<GeminiClientConfig, 'thinkingLevel'>,
+  cfg: Pick<GeminiClientConfig, 'thinkingLevel' | 'serviceTier'>,
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {
     responseMimeType: 'application/json',
@@ -208,6 +209,7 @@ function generationConfig(
   } else if (gemini3 && cfg.thinkingLevel !== undefined) {
     config['thinkingConfig'] = { thinkingLevel: cfg.thinkingLevel.toUpperCase() };
   }
+  if (cfg.serviceTier !== undefined) config['serviceTier'] = cfg.serviceTier;
   return config;
 }
 

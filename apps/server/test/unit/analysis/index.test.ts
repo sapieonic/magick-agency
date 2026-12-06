@@ -118,6 +118,14 @@ describe('createAnalysisService (factory)', () => {
   });
 });
 
+describe('POST_CALL_ANALYSIS_SERVICE_TIER on the gemini client', () => {
+  it('set: handed to the gemini client (unset: see the thinking level tests, no serviceTier)', () => {
+    expect(postCallAnalysisClientConfig(makeConfig({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', serviceTier: 'flex',
+    }))).toEqual({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000, serviceTier: 'flex' });
+  });
+});
+
 describe('POST_CALL_ANALYSIS_THINKING_LEVEL on the gemini client', () => {
   it('unset: the gemini client config is exactly what it was (no thinking level)', () => {
     expect(postCallAnalysisClientConfig(makeConfig({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g' }))).toEqual({

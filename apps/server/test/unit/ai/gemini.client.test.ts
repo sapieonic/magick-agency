@@ -154,6 +154,18 @@ describe('gemini client', () => {
     expect(mocks.generateContent.mock.calls[1]![0].config).not.toHaveProperty('thinkingConfig');
   });
 
+  it('a configured service tier goes on every request, any model and purpose; none is sent otherwise', async () => {
+    mocks.generateContent.mockResolvedValue({ text: '{}', candidates: [{ finishReason: 'STOP' }] });
+    await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-3.5-flash', serviceTier: 'flex' })
+      .generateJson(analysisRequest({ purpose: 'transcription' }));
+    await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-2.5-flash', serviceTier: 'flex' }).generateJson(analysisRequest());
+    await gemini().generateJson(analysisRequest());
+    const configs = mocks.generateContent.mock.calls.map((c) => c[0].config);
+    expect(configs[0]).toMatchObject({ serviceTier: 'flex', thinkingConfig: { thinkingLevel: 'MEDIUM' } });
+    expect(configs[1]).toMatchObject({ serviceTier: 'flex' });
+    expect(configs[2]).not.toHaveProperty('serviceTier');
+  });
+
   it('isGemini3Model: a 3.x or later id, with or without models/; an alias it cannot read is not', () => {
     expect(isGemini3Model('gemini-3.5-flash')).toBe(true);
     expect(isGemini3Model('models/gemini-3-pro')).toBe(true);

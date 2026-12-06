@@ -183,7 +183,7 @@ production.
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
-| `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`, `DIALER_TRANSCRIBE_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`; unset = `medium`; Gemini 3.x only, 2.x keeps thinking off; some models refuse `minimal`); 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai` or `gemini`; model default `gpt-4o-mini`; `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none. `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s). `POST_CALL_ANALYSIS_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`; unset sends none, the model's default): `gemini` only, refused at boot otherwise; not sent to a pre-3 model (a warning at boot). Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
+| `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`, `DIALER_TRANSCRIBE_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`; unset = `medium`; Gemini 3.x only, 2.x keeps thinking off; some models refuse `minimal`), `DIALER_TRANSCRIBE_SERVICE_TIER` and `POST_CALL_ANALYSIS_SERVICE_TIER` (unset sends none; "Gemini service tier" below); 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai` or `gemini`; model default `gpt-4o-mini`; `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none. `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s). `POST_CALL_ANALYSIS_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`; unset sends none, the model's default): `gemini` only, refused at boot otherwise; not sent to a pre-3 model (a warning at boot). Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
 | `RECORDING_URL_SIGNING_SECRET` (16+ chars) | Stable signed playback URLs | Unset: a random per-process key, so signed URLs break on restart |
 | `POSTHOG_ENABLED=true` + `POSTHOG_API_KEY` | Product analytics | Host default `https://us.i.posthog.com` |
 | `OTEL_ENABLED=true` + `OTEL_EXPORTER_OTLP_ENDPOINT` + `OTEL_SERVICE_NAME` | Traces, metrics and logs over OTLP (http/protobuf) | All three or nothing starts (the server warns when only the name is missing). `OTEL_SERVICE_NAME`: `magick-agency` = production, `magick-agency-Staging`, `magick-agency-Dedicated`; anything else (e.g. `agency-dev-<you>`) is not alerted on. Grafana Cloud also needs `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64 id:token>`. `OTEL_METRICS_EXPORT_INTERVAL_MS` default 60000. Alert rules and dashboard: `grafana/README.md` |
@@ -328,6 +328,39 @@ while `dialer_analysis_queue_depth{status="queued"}` grows means too few slots;
 `dialer_analysis_rate_limit_consecutive_pauses` climbing instead of falling back to 0 means the
 vendor is not recovering (a short limit reads 1-3; the alert fires at 8). `dialer_analysis_in_flight`
 and `dialer_analysis_memory_reserved_bytes` show the pool itself.
+
+### Gemini service tier
+
+`DIALER_TRANSCRIBE_SERVICE_TIER` (transcription) and `POST_CALL_ANALYSIS_SERVICE_TIER` (analysis
+with `POST_CALL_ANALYSIS_PROVIDER=gemini`) take `flex`, `standard` or `priority` and send it as the
+request's `serviceTier` (the SDK puts it at the top of the request body). Unset, the default, sends
+none: the API's standard tier, the request exactly as before. Either one set with a provider other
+than Gemini (or `DIALER_TRANSCRIBER=sarvam`) is refused at boot rather than ignored.
+
+`flex` is cheaper but lower priority: a request can wait much longer for an answer, and can be
+refused while Google is short of capacity. Nothing here changes for it, so weigh how the existing
+timeouts and retries treat a slow or refused request before turning it on:
+
+- **A slow request is a timeout.** A transcription window that does not answer within
+  `DIALER_TRANSCRIBE_TIMEOUT_MS` (180 s) fails the attempt (`TRANSCRIPTION_FAILED`, retryable):
+  the job is requeued with a backoff (30 s, doubling) and the next attempt uploads the recording
+  again and starts from its first window, so a long call can pay for windows twice. After
+  `DIALER_ANALYSIS_MAX_ATTEMPTS` (3) the job fails. An analysis request that does not answer within
+  `POST_CALL_ANALYSIS_TIMEOUT_MS` (30 s for transcript input, 180 s for audio) is asked twice more
+  in place (2 s, 4 s apart), then the attempt fails the same way; the transcript is kept, so the
+  next attempt only re-asks the analysis. With `flex`, raise the timeout of the step it is on,
+  `POST_CALL_ANALYSIS_TIMEOUT_MS` above all (30 s is tight for a queued request). Keep every
+  timeout under the stale-claim threshold, max(3 × `DIALER_TRANSCRIBE_TIMEOUT_MS`, 5 min), or a
+  job still waiting on one request is recovered from under it and its answer thrown away.
+- **A refusal pauses the whole worker.** A refusal that comes back as HTTP 429 /
+  `RESOURCE_EXHAUSTED` is a rate limit ("Rate limits" above): the job is requeued without using an
+  attempt and every claim in every analysis process pauses, transcription and analysis alike, so a
+  flex shortage on one step holds up the other. Any other refusal (a 5xx) is retried like any
+  failed request.
+- **What to watch** after turning it on: `dialer_analysis_duration_seconds` by stage, the
+  `TRANSCRIPTION_FAILED` and `failed` counts, `dialer_analysis_rate_limit_pauses_total`, and the
+  `durationMs` of "Post-call analysis response" lines. Turn it on for one step at a time, on
+  staging first.
 
 ### Sizing the media workers
 

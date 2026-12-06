@@ -72,6 +72,12 @@ export interface GeminiClientConfig {
    * says. Not every model takes every level (some refuse `minimal`).
    */
   thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  /**
+   * The request's `serviceTier` (`@google/genai` `ServiceTier`; the SDK sends it at the top of
+   * the request body): `flex` is cheaper, lower priority and slower. Unset: none is sent (the
+   * API's default, standard).
+   */
+  serviceTier?: 'flex' | 'standard' | 'priority';
   /** Default per-request timeout, and the deadline for an uploaded file to become usable. */
   timeoutMs?: number;
 }

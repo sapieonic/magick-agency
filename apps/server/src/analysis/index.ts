@@ -32,6 +32,7 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
         timeoutMs: pca.timeoutMs,
         // Unset sends no thinkingConfig (the model's default), exactly as before the setting.
         ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
+        ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
       };
     case 'openai_compatible':
       return {
