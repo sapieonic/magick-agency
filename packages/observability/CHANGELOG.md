@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/sapieonic/magick-agency/compare/observability-v0.23.0...observability-v0.24.0) (2026-12-06)
+
+
+### Features
+
+* **domain,server,contracts,observability,super-admin:** predictive dialling phase 1: extension points, live estimates, brake, simulator and the go/no-go (PR1–PR14) ([#148](https://github.com/sapieonic/magick-agency/issues/148)) ([055c692](https://github.com/sapieonic/magick-agency/commit/055c6927648e02673ccd73977c1e90bed1860cbd))
+
 ## [0.23.0](https://github.com/sapieonic/magick-agency/compare/observability-v0.22.0...observability-v0.23.0) (2026-12-05)
 
 

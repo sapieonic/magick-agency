@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.20.0](https://github.com/sapieonic/magick-agency/compare/domain-v0.19.1...domain-v0.20.0) (2026-12-06)
+
+
+### Features
+
+* **domain,server,contracts,observability,super-admin:** predictive dialling phase 1: extension points, live estimates, brake, simulator and the go/no-go (PR1–PR14) ([#148](https://github.com/sapieonic/magick-agency/issues/148)) ([055c692](https://github.com/sapieonic/magick-agency/commit/055c6927648e02673ccd73977c1e90bed1860cbd))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.36.0
+
 ## [0.19.1](https://github.com/sapieonic/magick-agency/compare/domain-v0.19.0...domain-v0.19.1) (2026-12-05)
 
 
