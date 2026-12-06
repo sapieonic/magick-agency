@@ -73,6 +73,8 @@ const CONFIG: AgencyCampaignConfigColumns = {
   record_calls: false, analysis_profile_id: null, abandon_announcement_id: null,
   abandonment_ceiling_pct: 3,
   abandonment_grace_ms: 4000,
+  dialling_mode: 'power', predictive_ceiling: 2, predictive_target_abandoned_pct: 2, predictive_min_agents: 10,
+  no_agent_action: 'static_audio', machine_detection: false,
 };
 
 /**

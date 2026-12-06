@@ -14,6 +14,8 @@ import type {
   AgencyPhoneDisplay,
   AgencyCallbackFallback,
   AgencyCampaignStatus,
+  AgencyDiallingMode,
+  AgencyNoAgentAction,
   AgencyOnUnstaff,
 } from '@magick-agency/contracts/agency';
 // The two `last_transition_by_*` columns folded into the one wire object. Every
@@ -31,7 +33,8 @@ import { sendRefusal } from '../helpers/refusal.js';
 // longer lists into reads of at most this many.
 import { CAMPAIGN_SUMMARIES_MAX_IDS } from '../helpers/core-campaign.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, ownedCampaign, replyCarrierRefusal } from './guards.js';
-import { contextColumnsRejected } from './guards.js';
+import { contextColumnsRejected, predictiveConditionsRejected } from './guards.js';
+import { predictiveViewAfter } from '../../../agency/predictive/conditions.js';
 import { normalizeAgentScript } from '../../../agency/agent-script.js';
 import { trimCallerIds } from '../../../agency/campaign-stored-values.js';
 import {
@@ -253,6 +256,13 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // one onto a tenant's account cannot commit beside the create (`servicePinnedRefusalLocked`).
     const lockedCallerIds = serviceCallerIdsJudged(carrierEffective, carrierFieldsChanged({ ...body, caller_ids: callerIds }));
 
+    // Predictive dialling (docs/predictive.md §3): a create in predictive needs the flag, a shared
+    // list, a carrier that cancels ringing and a clip (`predictive/conditions.ts`). A power create
+    // reads nothing more. After the carrier and the clip are judged, so each is known to be one
+    // this account may use.
+    if (await predictiveConditionsRejected(request, reply, null, body ?? {},
+      predictiveViewAfter(null, body ?? {}, telephonyProvider as string))) return reply;
+
     const input: Parameters<typeof agencyCampaignRepository.create>[0] = {
       tenant_id: getTenantId(request),
       account_id: getAccountId(request),
@@ -306,6 +316,14 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       // The abandonment grace (0075, AG2), checked by `configRejected` (whole seconds 1–5, in ms).
       // Omitted ⇒ `DEFAULT_ABANDONMENT_GRACE_MS`, the column's DEFAULT.
       abandonment_grace_ms: body?.abandonment_grace_ms as number | undefined,
+      // Predictive dialling (0096, docs/predictive.md §5): bounds checked by `configRejected`, the
+      // conditions above. Omitted ⇒ the column DEFAULTs (`AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS`): power.
+      dialling_mode: body?.dialling_mode as AgencyDiallingMode | undefined,
+      predictive_ceiling: body?.predictive_ceiling as number | undefined,
+      predictive_target_abandoned_pct: body?.predictive_target_abandoned_pct as number | undefined,
+      predictive_min_agents: body?.predictive_min_agents as number | undefined,
+      no_agent_action: body?.no_agent_action as AgencyNoAgentAction | undefined,
+      machine_detection: body?.machine_detection as boolean | undefined,
       // The originator: the signed-in creator's user id when the public layer
       // creates it (IN8), any other caller's label verbatim, NULL with none.
       created_by: getOriginator(request) ?? null,
@@ -474,6 +492,12 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // the profile must not 403 merely because `agency_call_analysis` is off.
     if ('analysis_profile_id' in body
       && await analysisProfileRejected(request, reply, body.analysis_profile_id)) return reply;
+    // Predictive dialling (docs/predictive.md §3): judged on the campaign as it will be, whenever it
+    // will be predictive or its mode changes (`predictive/conditions.ts`, the order there). A PATCH
+    // of a power campaign that stays power is not judged; one of a predictive campaign is judged
+    // only on what it changes, never on the flag turned off since (PD10).
+    if (await predictiveConditionsRejected(request, reply, campaign, body,
+      predictiveViewAfter(campaign, body))) return reply;
     // DN6: never drop a dedicated caller ID. Checked at the write, under the campaign row's
     // lock (`writeCampaignPatch`), so after every other refusal.
     const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds);

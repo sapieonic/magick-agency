@@ -410,10 +410,11 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
                    $14::jsonb,$15::jsonb,$16,$17,$18,
                    $19,$20,$21,
                    $22,$23,$24,$25,$26,$27,$28,$29,$30::jsonb,$31,$32,
-                   $33,$34,$35,$36::jsonb,
-                   $37,
-                   $38,$39,$40::jsonb,
-                   $41::jsonb)
+                   $33,$34,$35,$36,$37,$38,
+                   $39,$40,$41,$42::jsonb,
+                   $43,
+                   $44,$45,$46::jsonb,
+                   $47::jsonb)
            RETURNING *`,
         [
           input.parent.tenant_id, input.parent.account_id, input.name,
@@ -441,6 +442,13 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
           input.config.inbound_sticky_enabled,
           // The abandonment grace (0075, AG4): the child's calls are judged as the parent's are.
           input.config.abandonment_grace_ms,
+          // Predictive dialling (0096, PD12): the child dials as the parent does, mode and settings,
+          // or as `config_overrides` changed them (the retry route checked the conditions on the
+          // merged result). A predictive parent's child is predictive even where the flag has since
+          // been turned off: it then dials 1:1 and keeps its mode (PD10).
+          input.config.dialling_mode, input.config.predictive_ceiling,
+          input.config.predictive_target_abandoned_pct, input.config.predictive_min_agents,
+          input.config.no_agent_action, input.config.machine_detection,
           input.parent.id,
           // The chain head. A generation-0 parent carries NULL here (it
           // deliberately does not stamp itself), so the child of a first retry gets

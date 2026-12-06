@@ -18,6 +18,7 @@ import {
   AGENCY_CAMPAIGN_COLUMN_DEFAULTS,
   AGENCY_CONTACT_ASSIGNMENT_DEFAULTS,
   AGENCY_PHONE_DISPLAY_DEFAULT,
+  AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
 } from '@magick-agency/contracts/agency';
 import type { AgencyCampaignTemplateSource } from '@magick-agency/contracts/api/agency/campaign-templates';
 import type {
@@ -26,6 +27,8 @@ import type {
   AgencyCallbackFallback,
   AgencyCampaignActor,
   AgencyCampaignLineage,
+  AgencyDiallingMode,
+  AgencyNoAgentAction,
   AgencyOnUnstaff,
 } from '@magick-agency/contracts/agency';
 import { DEFAULT_ABANDONMENT_CEILING_PCT } from '../../../agency/campaign-thresholds.js';
@@ -137,6 +140,12 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
   // Agent station (AS9, 0056): how the station shows the customer's number; an operator setting
   // patchable at any status, read by a session at join (the bootstrap).
   'phone_display',
+  // Predictive dialling (0096, docs/predictive.md §5): operator settings. `dialling_mode` changes
+  // only while draft or paused, and the conditions a predictive campaign needs are checked, by the
+  // PATCH route (`predictive/conditions.ts`), not this allow-list; the others are patchable at any
+  // status, read by pacing from the campaign row each tick. None is nullable.
+  'dialling_mode', 'predictive_ceiling', 'predictive_target_abandoned_pct', 'predictive_min_agents',
+  'no_agent_action', 'machine_detection',
 ]);
 
 /**
@@ -236,6 +245,16 @@ export class AgencyCampaignRepository {
     template_source?: AgencyCampaignTemplateSource | null;
     /** Automation rules (0079, MV33), already validated. Omitted ⇒ `[]`, none. */
     automation_rules?: unknown;
+    /**
+     * Predictive dialling (0096, docs/predictive.md §5), already validated and its conditions
+     * checked. Each omitted ⇒ its column DEFAULT (`AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS`): power.
+     */
+    dialling_mode?: AgencyDiallingMode;
+    predictive_ceiling?: number;
+    predictive_target_abandoned_pct?: number;
+    predictive_min_agents?: number;
+    no_agent_action?: AgencyNoAgentAction;
+    machine_detection?: boolean;
   }, opts: { client?: PoolClient } = {}): Promise<AgencyCampaignRecord> {
     // ── Every placeholder carries its column's type ──────────────────────────────
     //
@@ -269,8 +288,10 @@ export class AgencyCampaignRepository {
                $22::varchar,$23::varchar,$24::integer,
                $25::varchar,$26::boolean,$27::smallint,
                $28::integer,$29::uuid,COALESCE($30::jsonb,'{}'::jsonb),$31::boolean,$32::integer,
-               $33::integer,$34::varchar,COALESCE($35::jsonb,'{}'::jsonb),$36::jsonb,
-               COALESCE($37::jsonb,'[]'::jsonb))
+               $33::varchar,$34::double precision,$35::double precision,$36::integer,
+               $37::varchar,$38::boolean,
+               $39::integer,$40::varchar,COALESCE($41::jsonb,'{}'::jsonb),$42::jsonb,
+               COALESCE($43::jsonb,'[]'::jsonb))
        RETURNING *`,
       [
         input.tenant_id, input.account_id, input.name, input.caller_ids,
@@ -312,6 +333,14 @@ export class AgencyCampaignRepository {
         input.inbound_sticky_enabled ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.inbound_sticky_enabled,
         // The abandonment grace (0075). Omitted ⇒ the column DEFAULT, from the one constant.
         input.abandonment_grace_ms ?? DEFAULT_ABANDONMENT_GRACE_MS,
+        // Predictive dialling (0096). Omitted ⇒ the column DEFAULTs, from the contract's one
+        // declaration: power, 2.0 per free agent, 2%, 10 agents, the static audio, no detection.
+        input.dialling_mode ?? AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.dialling_mode,
+        input.predictive_ceiling ?? AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.predictive_ceiling,
+        input.predictive_target_abandoned_pct ?? AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.predictive_target_abandoned_pct,
+        input.predictive_min_agents ?? AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.predictive_min_agents,
+        input.no_agent_action ?? AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.no_agent_action,
+        input.machine_detection ?? AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.machine_detection,
         // The agent station's settings (0056): outside the shared column list, so the retry
         // create's positions do not move (it copies the parent's itself). The target NULL (none),
         // the number display `'full'` and the script `{}` (none) when omitted: the column DEFAULTs.

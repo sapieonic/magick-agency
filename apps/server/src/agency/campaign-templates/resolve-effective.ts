@@ -167,24 +167,28 @@ export interface TemplateAccountCapabilities extends TemplateCapabilities {
 /**
  * The account's capabilities: `allow_recording` and `analyze_calls` as the create path's behavioral
  * gate reads them (`resolveBehavioralSettings`; a failed read is "no", failing closed as that gate
- * does), and the contact-assignment and inbound flags. A flag read that throws propagates.
+ * does), and the contact-assignment, inbound and predictive flags. A flag read that throws propagates.
  */
 export async function templateCapabilities(scope: TemplateAccountScope): Promise<TemplateAccountCapabilities> {
   const flags = getFeatureFlagService();
   const context = { tenantId: scope.tenantId, accountId: scope.accountId };
-  const [behavioral, assignment, inbound] = await Promise.all([
+  const [behavioral, assignment, inbound, predictive] = await Promise.all([
     resolveBehavioralSettings(scope).catch((err: unknown) => {
       log.error({ err }, 'account settings resolve failed in a template fill-in: recording and summaries off');
       return null;
     }),
     flags.isEnabled(FLAGS.agency_contact_assignment_enabled, context),
     flags.isEnabled(FLAGS.agency_inbound_enabled, context),
+    // The dialling section (docs/predictive.md §3): a template's Predictive fills in as Power, with
+    // a `section_flag_off` note, where the account cannot use it.
+    flags.isEnabled(FLAGS.agency_predictive_enabled, context),
   ]);
   return {
     record: behavioral?.allow_recording === true,
     analyze: behavioral?.analyze_calls === true,
     assignment,
     inbound,
+    predictive,
   };
 }
 

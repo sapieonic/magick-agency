@@ -103,6 +103,10 @@ export function sectionSummary(
       const limited = reasons.filter((r) => typeof r.limit_minutes === 'number').length;
       return `${plural(reasons.length, 'break reason')}, ${limited === 0 ? 'no limits' : `${limited} with a limit`}`;
     }
+    case 'dialling':
+      return values.dialling_mode === 'predictive'
+        ? `Predictive · up to ${Number(values.predictive_ceiling)} calls per free agent`
+        : 'Power';
     case 'recording':
       return `${values.record_calls === true ? 'Every call is recorded' : 'Off'}${
         typeof values.analysis_profile_id === 'string' ? ' · Call summary on' : ''

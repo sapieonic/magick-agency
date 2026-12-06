@@ -84,6 +84,7 @@ export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, s
   agent_screen: 'What agents see',
   safety: 'Abandonment limit',
   assignment: 'Contact assignment',
+  dialling: 'Dialling mode',
   inbound: 'Customers who ring in',
   numbers: 'Numbers to call from',
   automations: 'Automations',
@@ -97,12 +98,15 @@ export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, s
  */
 export function templateSectionKeys(
   scope: AgencyCampaignTemplateScope,
-  on: Readonly<Record<keyof typeof AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS, boolean>>,
+  on: Readonly<Partial<Record<keyof typeof AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS, boolean>>>,
   automations = false,
 ): AgencyCampaignTemplateSectionKey[] {
   const accountOnly: readonly AgencyCampaignTemplateSectionKey[] = AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS;
+  // A gated section shows only when its feature is said to be on: `dialling` (predictive, phase 3
+  // of docs/predictive.md) is not read by the console yet, so it is never shown.
   return AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS.filter(
-    (key) => !(scope === 'organisation' && accountOnly.includes(key)) && !(key in on && !on[key as keyof typeof on])
+    (key) => !(scope === 'organisation' && accountOnly.includes(key))
+      && !(key in AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS && on[key as keyof typeof on] !== true)
       /*
         The automations (account-only, MV34) only with `agency_automations_enabled` on (CT24): the
         flag is not one of the contract's gated sections (MV40, the rules stay writable with it
@@ -311,6 +315,10 @@ export function withSectionFrom(target: TemplateForm, source: TemplateForm, key:
       return { ...target, config: { ...target.config, assignment: { ...c.assignment } } };
     case 'inbound':
       return { ...target, config: { ...target.config, inboundSticky: c.inboundSticky } };
+    case 'dialling':
+      // The form holds no dialling settings yet (predictive's editor is phase 3, docs/predictive.md),
+      // and the section is never shown (`templateSectionKeys`): nothing to take.
+      return target;
     case 'breaks':
       return { ...target, breakReasons: source.breakReasons };
     case 'recording':
