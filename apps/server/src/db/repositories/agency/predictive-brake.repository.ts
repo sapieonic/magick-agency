@@ -1,0 +1,80 @@
+/**
+ * The brake's minute counts (docs/predictive.md PD8, `checkBrake`): per predictive campaign the
+ * process leads, its answered and abandoned calls TODAY and in the LAST MINUTE, in one statement
+ * for all of them (`pacing/predictive-pacing-state.ts` asks once a minute).
+ *
+ * The same two definitions as the 24-hour guardrail (`fleet-metrics.repository.ts`,
+ * `window24h`), so the brake and the pause limit judge one number by one rule: answered is an
+ * ENDED attempt with `answered_at`, abandoned is `ABANDONED_ATTEMPT_PREDICATE_SQL` (the single
+ * definition, PD7), and the period is bounded on `answered_at` (the customer picked up in it).
+ *
+ * "Today" is the campaign's calendar day in its `default_timezone` (the zone its calling window
+ * is read in), from that zone's midnight; a campaign with no usable zone counts the UTC day. The
+ * zone is checked here (`isUsableTimezone`) before it reaches Postgres, so one campaign's bad
+ * zone cannot fail the statement for every campaign.
+ */
+import { getPool } from '@magick-agency/db';
+import { ABANDONED_ATTEMPT_PREDICATE_SQL } from '@magick-agency/domain/abandonment-predicate';
+import { isUsableTimezone } from '@magick-agency/domain/zone-clock';
+
+/** Answered and abandoned calls over one period. */
+export interface BrakePeriodCounts {
+  readonly answered: number;
+  readonly abandoned: number;
+}
+
+/** One campaign's counts for `checkBrake`. */
+export interface BrakeCounts {
+  readonly today: BrakePeriodCounts;
+  readonly lastMinute: BrakePeriodCounts;
+}
+
+/** The zone "today" is cut in for a campaign: its own when usable, else UTC. */
+export function brakeDayZone(timezone: string | null | undefined): string {
+  return isUsableTimezone(timezone) ? timezone!.trim() : 'UTC';
+}
+
+export class AgencyPredictiveBrakeRepository {
+  /**
+   * Counts for every campaign asked, one row each (a campaign with no answered call has zeros:
+   * the `LEFT JOIN`). Throws when the statement fails; the caller reads that as counts it cannot
+   * read (NaN), which `checkBrake` turns into no change.
+   *
+   * The predicate's columns are unqualified (it is written for the attempts table alone); the
+   * only other relation here, `z`, has neither of its column names, so they resolve to `a`.
+   */
+  async counts(campaigns: ReadonlyArray<{ id: string; timezone: string | null }>): Promise<Map<string, BrakeCounts>> {
+    const out = new Map<string, BrakeCounts>();
+    if (campaigns.length === 0) return out;
+    const { rows } = await getPool().query<{
+      campaign_id: string;
+      answered_today: number; abandoned_today: number;
+      answered_minute: number; abandoned_minute: number;
+    }>(
+      `SELECT z.campaign_id::text AS campaign_id,
+              COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start)::int AS answered_today,
+              COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_today,
+              COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute')::int AS answered_minute,
+              COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute' AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_minute
+         FROM (SELECT c.id AS campaign_id,
+                      date_trunc('day', now() AT TIME ZONE c.tz) AT TIME ZONE c.tz AS day_start
+                 FROM unnest($1::uuid[], $2::text[]) AS c(id, tz)) z
+         LEFT JOIN agency_call_attempts a
+           ON a.campaign_id = z.campaign_id
+          AND a.state = 'ended'
+          AND a.answered_at IS NOT NULL
+          AND a.answered_at >= LEAST(z.day_start, now() - interval '1 minute')
+        GROUP BY z.campaign_id`,
+      [campaigns.map((c) => c.id), campaigns.map((c) => brakeDayZone(c.timezone))],
+    );
+    for (const r of rows) {
+      out.set(r.campaign_id, {
+        today: { answered: Number(r.answered_today), abandoned: Number(r.abandoned_today) },
+        lastMinute: { answered: Number(r.answered_minute), abandoned: Number(r.abandoned_minute) },
+      });
+    }
+    return out;
+  }
+}
+
+export const agencyPredictiveBrakeRepository = new AgencyPredictiveBrakeRepository();

@@ -1,0 +1,295 @@
+/**
+ * ─── THE BRAKE, LIVE: PER PREDICTIVE CAMPAIGN THIS PROCESS LEADS (docs/predictive.md PD8, PD9, PD10) ─
+ *
+ * The pure brake (`@magick-agency/domain/predictive/brake`) run on its cadence for every predictive
+ * campaign the pacing engine leads and finds running, held in memory and never shared: a new
+ * leader (a failover, a restart, a resume) starts at `initialBrakeState()`, 1:1, and climbs from
+ * there, as a campaign starting predictive does.
+ *
+ * What the pacing tick tells it ({@link PredictivePacingState.observe}, every full tick of a
+ * predictive campaign whose agents' states were read): the path the tick took (ring first, or 1:1
+ * and why, `predictive/runtime-conditions.ts`), the free agents (`available`, after the inbound
+ * hold-back: the agents a pooled answer could be joined to) and the agents on the campaign (PD9's
+ * count). A tick whose state read failed as a whole tells it nothing.
+ *
+ * Its cadence ({@link PredictivePacingState.cadence}, every {@link BRAKE_ADJUST_MS}, the engine's
+ * timer):
+ *  - **adjust** (PD8's 15 s rule): `adjustBrake` with the last observation's free agents, the
+ *    customers who waited (`PooledDialer.takeNoAgentAnswers`: the answers that found nobody since
+ *    the last adjustment; the live system does not queue a customer, so these are the customers who
+ *    waited) and the agents (PD9). On a 1:1 path for a PD10 reason the agents are given as 0, so
+ *    the ratio is held at 1 (`agents_below_minimum`) and climbs from 1 once predictive can run
+ *    again, PR10's rule for PD9 applied to PD10 too. A campaign with no observation since the last
+ *    adjustment is not adjusted (its waiting customers stay counted for the next).
+ *  - **check** (PD8's minute rules), at the first cadence and then every {@link BRAKE_CHECK_MS}:
+ *    one statement for every campaign (`agencyPredictiveBrakeRepository.counts`); a failure reads
+ *    as NaN counts, which `checkBrake` turns into no change (`counts_unreadable`), so a failed read
+ *    never releases a 1:1 hold.
+ *  - **publish**: `setAgencyPredictivePacing`, the whole snapshot.
+ *
+ * Forgotten when the campaign is no longer led, running or predictive (the engine's call).
+ */
+import {
+  adjustBrake,
+  brakeRatio,
+  brakeSettings,
+  checkBrake,
+  initialBrakeState,
+  type AbandonCounts,
+  type BrakeSettings,
+  type BrakeState,
+} from '@magick-agency/domain/predictive/brake';
+import { abandonmentRatePct } from '@magick-agency/domain/abandonment-predicate';
+import type { AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
+import {
+  setAgencyPredictivePacing,
+  type AgencyPredictivePacingSample,
+} from '@magick-agency/observability/metrics/agency';
+import { createChildLogger } from '@magick-agency/observability';
+import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
+import type { BrakeCounts } from '../../db/repositories/agency.repository.js';
+
+const log = createChildLogger({ component: 'agency-predictive-brake' });
+
+/** PD8: the 15 s adjustment, also the cadence the snapshot is published on. */
+export const BRAKE_ADJUST_MS = 15_000;
+/** PD8: the minute check. */
+export const BRAKE_CHECK_MS = 60_000;
+
+/**
+ * How long ringing calls must stay over the allowance before the surplus is cancelled (the
+ * surplus rule's time half, {@link surplusToCancel}). Proposed, pending Manas.
+ */
+export const SURPLUS_CANCEL_HOLD_MS = 2_000;
+
+/** Float error (1.15 × 100) must not cost a call: as `PredictivePacing`. */
+const FLOAT_EPSILON = 1e-9;
+
+/** What a tick saw of a predictive campaign. */
+export interface PredictiveObservation {
+  /** Why it dials 1:1 now, or null: it rings first. */
+  oneToOne: AgencyPredictiveOneToOneReason | null;
+  /** Available agents after the inbound hold-back. */
+  freeAgents: number;
+  /** Agents on the campaign and not on a break (PD9). */
+  agents: number;
+}
+
+interface Entry {
+  tenantId: string;
+  campaignId: string;
+  timezone: string | null;
+  settings: BrakeSettings;
+  brake: BrakeState;
+  /** The latest observation, and whether one arrived since the last adjustment. */
+  observed: PredictiveObservation | null;
+  fresh: boolean;
+  /** Today's abandoned rate from the last check, percent; null with nothing answered or unread. */
+  dayPct: number | null;
+  /** Engine clock: since when ringing has been over the allowance (surplus rule), or null. */
+  excessSince: number | null;
+}
+
+/** What the state reads from outside: the clock, the counts statement, the waiting customers. */
+export interface PredictivePacingDeps {
+  now: () => number;
+  counts: (campaigns: ReadonlyArray<{ id: string; timezone: string | null }>) => Promise<Map<string, BrakeCounts>>;
+  /** `PooledDialer.takeNoAgentAnswers`. */
+  takeWaiting: (campaignId: string) => number;
+}
+
+/** The brake's settings from the campaign's columns (§5); a missing one reads as its default. */
+export function brakeSettingsOf(
+  campaign: Pick<AgencyCampaignRecord, 'predictive_ceiling' | 'predictive_target_abandoned_pct' | 'predictive_min_agents'>,
+): BrakeSettings {
+  return brakeSettings({
+    ceiling: num(campaign.predictive_ceiling),
+    targetAbandonedPct: num(campaign.predictive_target_abandoned_pct),
+    minimumAgents: num(campaign.predictive_min_agents),
+  });
+}
+
+function num(v: unknown): number | undefined {
+  // `double precision` and `numeric` columns can arrive as strings from pg.
+  const n = typeof v === 'string' ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+}
+
+const UNREAD: AbandonCounts = Object.freeze({ answered: Number.NaN, abandoned: Number.NaN });
+
+/**
+ * The surplus rule (stage 5): how many ringing pooled calls to cancel now.
+ *
+ *   allowed = FLOOR(ratio × (free + 1))
+ *
+ * one free agent's worth of calls above the brake's own `FLOOR(ratio × free)` (PR11), so the
+ * ordinary wobble (an answer takes one free agent and leaves the calls ringing for it a moment
+ * over the allowance) cancels nothing; and only once ringing has stayed over `allowed` for
+ * {@link SURPLUS_CANCEL_HOLD_MS}, so an agent who drops for a moment and comes back does not cost
+ * a cancel and a redial. Then everything over `allowed` is cancelled, the most recently placed
+ * first (the dialler's order). Never on a carrier that cannot cancel a ringing call
+ * (`cancelsRinging` false): there the calls ring out. Pure.
+ */
+export function surplusToCancel(input: {
+  ringing: number;
+  ratio: number;
+  freeAgents: number;
+  cancelsRinging: boolean;
+  excessSince: number | null;
+  now: number;
+  holdMs?: number;
+}): { cancel: number; excessSince: number | null } {
+  if (!input.cancelsRinging) return { cancel: 0, excessSince: null };
+  const allowed = Math.floor(input.ratio * (Math.max(0, input.freeAgents) + 1) + FLOAT_EPSILON);
+  const excess = input.ringing - allowed;
+  if (!(excess > 0)) return { cancel: 0, excessSince: null };
+  if (input.excessSince === null) return { cancel: 0, excessSince: input.now };
+  if (input.now - input.excessSince < (input.holdMs ?? SURPLUS_CANCEL_HOLD_MS)) {
+    return { cancel: 0, excessSince: input.excessSince };
+  }
+  return { cancel: excess, excessSince: null };
+}
+
+/**
+ * Pooled dials one tick placed beyond the free agents: the calls in flight above the free agents
+ * after the tick, less those above them before it. With `r` ringing and `f` free at the plan and
+ * `d` dials placed, `MAX(0, r + d − f) − MAX(0, r − f)`. Summed over ticks, every call in flight
+ * above the free agents is counted once, by the tick that placed it.
+ */
+export function surplusPlaced(ringing: number, placed: number, freeAgents: number): number {
+  return Math.max(0, ringing + placed - freeAgents) - Math.max(0, ringing - freeAgents);
+}
+
+export class PredictivePacingState {
+  private readonly entries = new Map<string, Entry>();
+  private lastCheckAt = Number.NEGATIVE_INFINITY;
+  /** One cadence at a time: a slow counts read is not joined by the next interval's. */
+  private running = false;
+
+  constructor(private readonly deps: PredictivePacingDeps) {}
+
+  /** Start a campaign at 1:1, or refresh its settings and zone from its row. */
+  track(campaign: AgencyCampaignRecord): void {
+    const settings = brakeSettingsOf(campaign);
+    const entry = this.entries.get(campaign.id);
+    if (entry) {
+      entry.settings = settings;
+      entry.timezone = campaign.default_timezone ?? null;
+      return;
+    }
+    this.entries.set(campaign.id, {
+      tenantId: campaign.tenant_id, campaignId: campaign.id, timezone: campaign.default_timezone ?? null,
+      settings, brake: initialBrakeState(), observed: null, fresh: false, dayPct: null, excessSince: null,
+    });
+  }
+
+  has(campaignId: string): boolean {
+    return this.entries.has(campaignId);
+  }
+
+  forget(campaignId: string): void {
+    this.entries.delete(campaignId);
+  }
+
+  /** The tick's observation (see the module note). */
+  observe(campaignId: string, observation: PredictiveObservation): void {
+    const entry = this.entries.get(campaignId);
+    if (!entry) return;
+    entry.observed = observation;
+    entry.fresh = true;
+  }
+
+  /** The ratio pacing rings by now: `brakeRatio` (1 while held, or under the minimum, PD9). */
+  ratio(campaignId: string, agents: number): number {
+    const entry = this.entries.get(campaignId);
+    if (!entry) return 1;
+    return brakeRatio(entry.brake, agents, entry.settings);
+  }
+
+  /** The surplus rule for this tick ({@link surplusToCancel}), remembering its clock. */
+  surplus(campaignId: string, input: { ringing: number; ratio: number; freeAgents: number; cancelsRinging: boolean }): number {
+    const entry = this.entries.get(campaignId);
+    if (!entry) return 0;
+    const decided = surplusToCancel({ ...input, excessSince: entry.excessSince, now: this.deps.now() });
+    entry.excessSince = decided.excessSince;
+    return decided.cancel;
+  }
+
+  /** Tests and the diagnostics: a campaign's brake state. */
+  brakeOf(campaignId: string): BrakeState | null {
+    return this.entries.get(campaignId)?.brake ?? null;
+  }
+
+  /** One cadence: adjust, check when due, publish. Never rejects. */
+  async cadence(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      const now = this.deps.now();
+      for (const entry of this.entries.values()) this.adjust(entry, now);
+      if (now - this.lastCheckAt >= BRAKE_CHECK_MS) {
+        this.lastCheckAt = now;
+        await this.check();
+      }
+      this.publish();
+    } catch (err) {
+      log.error({ err }, 'Predictive brake cadence failed');
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private adjust(entry: Entry, now: number): void {
+    if (!entry.fresh || !entry.observed) return;
+    entry.fresh = false;
+    let waiting = 0;
+    try {
+      waiting = this.deps.takeWaiting(entry.campaignId);
+    } catch (err) {
+      log.warn({ err, campaignId: entry.campaignId }, 'Could not read the answers that found no agent — counting none');
+    }
+    const { oneToOne, freeAgents, agents } = entry.observed;
+    // A PD10 path holds the ratio at 1 (module note); PD9 is the brake's own rule.
+    const pd10 = oneToOne !== null && oneToOne !== 'agents_below_minimum';
+    entry.brake = adjustBrake(entry.brake, { atMs: now, freeAgents, waiting, agents: pd10 ? 0 : agents }, entry.settings);
+  }
+
+  private async check(): Promise<void> {
+    const entries = [...this.entries.values()];
+    if (entries.length === 0) return;
+    let counts: Map<string, BrakeCounts> | null = null;
+    try {
+      counts = await this.deps.counts(entries.map((e) => ({ id: e.campaignId, timezone: e.timezone })));
+    } catch (err) {
+      log.warn({ err, campaigns: entries.length }, 'Could not read the brake\'s abandoned counts — the brake holds where it is');
+    }
+    for (const entry of entries) {
+      // A campaign forgotten while the read was out is not brought back.
+      if (this.entries.get(entry.campaignId) !== entry) continue;
+      const own = counts?.get(entry.campaignId);
+      const today = own?.today ?? UNREAD;
+      const lastMinute = own?.lastMinute ?? UNREAD;
+      entry.brake = checkBrake(entry.brake, today, lastMinute, entry.settings);
+      entry.dayPct = own ? abandonmentRatePct(own.today) : null;
+    }
+  }
+
+  /** The snapshot as published (also what tests read). */
+  samples(): AgencyPredictivePacingSample[] {
+    return [...this.entries.values()].map((entry) => {
+      const oneToOne = entry.observed?.oneToOne ?? null;
+      return {
+        tenant_id: entry.tenantId,
+        campaign_id: entry.campaignId,
+        ratio: oneToOne === null ? brakeRatio(entry.brake, entry.observed?.agents ?? 0, entry.settings) : 1,
+        oneToOneReason: oneToOne,
+        dayAbandonedPct: entry.dayPct,
+        targetAbandonedPct: entry.settings.targetAbandonedPct,
+      };
+    });
+  }
+
+  private publish(): void {
+    setAgencyPredictivePacing(this.samples());
+  }
+}

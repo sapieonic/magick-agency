@@ -16,6 +16,8 @@ import { parseCampaignSeriesQuery } from '../../../agency/campaign-series.js';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { campaignHealth, RECENT_FAILURE_WINDOW_MINUTES } from '../../../agency/campaign-health.js';
 import { carrierCapacityMissing, dialableCallerIds } from '../../../agency/campaign-dialability.js';
+import { readPredictiveOneToOne } from '../../../agency/predictive/one-to-one-read.js';
+import type { AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
 import { resolveCallingWindow, callingWindowState, nextWindowOpen } from '../../../agency/calling-hours.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import {
@@ -145,7 +147,7 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
     } catch (err) {
       log.warn({ err, dependency: 'agency.stations.inboundCapabilityBySession' }, 'Campaign stats dependency degraded — serving fallback');
     }
-    const [dncAppliedVersion, limitRead, concurrencyInUse, connected, accountCounts, dialable, capacityMissing] = await Promise.all([
+    const [dncAppliedVersion, limitRead, concurrencyInUse, connected, accountCounts, dialable, capacityMissing, oneToOne] = await Promise.all([
       bestEffort<number | null>(
         'agency.dnc.appliedVersion',
         () => deps.runtime.dnc.appliedVersion(tenantId),
@@ -214,6 +216,13 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
         async () => (running ? carrierCapacityMissing(campaign) : null),
         null,
       ),
+      // Why a running predictive campaign dials 1:1 (PD9, PD10), by the pacing tick's own rule.
+      // Reads nothing for a power campaign.
+      bestEffort<AgencyPredictiveOneToOneReason | null>(
+        'agency.predictive_one_to_one',
+        () => readPredictiveOneToOne(campaign, stats.agents_by_state, config.processes.mediaWorkers),
+        null,
+      ),
     ]);
     const concurrencyLimit = limitRead ?? 0;
 
@@ -268,6 +277,7 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
         onBreakByReason: health.onBreakByReason,
         dialableCallerIds: dialable,
         carrierCapacityMissing: capacityMissing,
+        predictiveOneToOne: oneToOne,
       }),
     };
     return reply.send(payload);

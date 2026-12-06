@@ -57,7 +57,7 @@ export interface ReservedReturn {
  * A media worker's synchronous `stillAuthorised` is built from these.
  */
 export type AuthorisationRevokedListener = (campaignId: string | null, upTo: number) => void;
-import type { AgentStateMachine } from './agent-state-machine.js';
+import { batchReadFailed, type AgentLiveState, type AgentStateMachine } from './agent-state-machine.js';
 import type { DialDispatcher } from './dial-dispatcher.js';
 import { campaignChangeReasonFor } from './outcome-classifier.js';
 import type { AgencyCampaignChangeReason, AgencyCampaignStatus } from '@magick-agency/contracts/agency';
@@ -71,6 +71,7 @@ import {
   agencyPacingMissedWakeupsTotal,
   agencyPacingShareWithheldTotal,
   agencyPacingTicksTotal,
+  agencyPredictiveSurplusDialsTotal,
   agencyPreDialGateTotal,
   agencyTickIdleTotal,
   clearAgencyCampaignSlots,
@@ -108,6 +109,12 @@ import { pacingStrategyFor, type PacingStrategyLookup } from './pacing/pacing-st
 import { getFeatureFlagService, FLAGS } from '../feature-flags/index.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type AgentQueueReading } from './pacing/agent-queue.js';
+import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pacing';
+import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
+import type { PooledDialer } from './predictive/pooled-dialing.js';
+import { countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
+import { BRAKE_ADJUST_MS, PredictivePacingState, surplusPlaced } from './pacing/predictive-pacing-state.js';
+import { carrierSupportsPredictive } from '../telephony/carrier-catalog.js';
 import {
   CALLBACK_FALLBACK_SWEEP_MS,
   callbackFallbackApplies,
@@ -235,7 +242,30 @@ interface TickPlan {
    * cap (a call on another account of the tenant ending frees it: {@link PacingEngine.onInvalidation}).
    */
   scopeBound?: { credentialId: string | null };
+  /**
+   * Present when the campaign rings first this tick (predictive, docs/predictive.md stage 5): the
+   * dials are pooled ({@link PacingEngine.dialPooledUpTo}), no agent reserved. `freeAgents` and
+   * `ringing` as the plan read them, for the surplus count.
+   */
+  ring?: RingFirst;
 }
+
+/** What a ring-first tick read before its demand ({@link PacingEngine.ringFirstContext}). */
+interface RingFirst {
+  /** The brake's ratio now (`brakeRatio`). */
+  ratio: number;
+  /** The campaign's pooled dials still ringing (`PooledDialer.ringingPooled`). */
+  ringing: number;
+  /** Available agents after the inbound hold-back. */
+  freeAgents: number;
+}
+
+/**
+ * How long a campaign's `agency_predictive_enabled` reading is used by its ticks before one of
+ * them reads it again. The supervise pass refreshes it every 2 s for every predictive campaign it
+ * leads, so a tick normally finds it fresh and costs no round trip; this bounds a stalled pass.
+ */
+export const PREDICTIVE_FLAG_TTL_MS = 10_000;
 
 /**
  * One tick's part of the pending-dial ledger ({@link PacingEngine.pendingDials}): the
@@ -386,6 +416,18 @@ export interface PacingEngineOptions {
    * §4). Default {@link pacingStrategyFor}: power for every campaign in phase 1.
    */
   strategyFor?: PacingStrategyLookup;
+  /**
+   * The ring-first dialler (`predictive/pooled-dialing.ts`, implemented by `AgencyDialer`). Absent:
+   * no campaign rings first, a predictive one included (it dials by power, with no brake and no
+   * gauge). Present: the engine registers {@link PacingEngine.pooledCandidates} with it.
+   */
+  pooledDialer?: PooledDialer;
+  /** `MEDIA_WORKERS` (`config.processes.mediaWorkers`, PD5): above 0 no campaign rings first. Default 0. */
+  mediaWorkers?: number;
+  /**
+   * The brake's minute counts (`agencyPredictiveBrakeRepository.counts`). Tests replace it.
+   */
+  predictiveCounts?: (campaigns: ReadonlyArray<{ id: string; timezone: string | null }>) => Promise<Map<string, BrakeCounts>>;
 }
 
 /** One tick, as the engine saw it. For tests and the measurement harness only. */
@@ -505,6 +547,68 @@ export class PacingEngine {
     this.history = options.history ?? new PacingHistoryAccumulator();
     this.shareWaitMs = options.shareWaitMs ?? PACING_SHARE_WAIT_MS;
     this.strategyFor = options.strategyFor ?? pacingStrategyFor;
+    this.pooled = options.pooledDialer ?? null;
+    this.mediaWorkers = options.mediaWorkers ?? 0;
+    if (this.pooled) {
+      const pooled = this.pooled;
+      const counts: NonNullable<PacingEngineOptions['predictiveCounts']> = options.predictiveCounts
+        ?? ((c) => agencyPredictiveBrakeRepository.counts(c));
+      this.predictive = new PredictivePacingState({
+        now: this.now,
+        counts,
+        takeWaiting: (campaignId) => pooled.takeNoAgentAnswers(campaignId),
+      });
+      pooled.registerPooledCandidates((campaignId) => this.pooledCandidates(campaignId));
+    } else {
+      this.predictive = null;
+    }
+  }
+
+  /** {@link PacingEngineOptions.pooledDialer}; null: nothing rings first. */
+  private readonly pooled: PooledDialer | null;
+  /** {@link PacingEngineOptions.mediaWorkers}. */
+  private readonly mediaWorkers: number;
+  /** The brake per predictive campaign led (`pacing/predictive-pacing-state.ts`); null without a pooled dialler. */
+  readonly predictive: PredictivePacingState | null;
+  /** The brake's cadence timer ({@link BRAKE_ADJUST_MS}), armed with the round timer. */
+  private brakeTimer: NodeJS.Timeout | null = null;
+  /** Per predictive campaign: its `agency_predictive_enabled` reading and when (engine clock). */
+  private readonly predictiveFlags = new Map<string, { on: boolean; at: number }>();
+  /**
+   * Per ring-first campaign: what its last tick read of its sessions, for the answer's pick
+   * ({@link pooledCandidates}): every local session, and the available ones longest idle first.
+   */
+  private readonly pooledSessions = new Map<string, { local: readonly string[]; availableOrder: readonly string[] }>();
+  /** Surplus cancels sent and not yet settled; `halt()` waits for them (bounded). */
+  private readonly inFlightCancels = new InFlight();
+
+  /**
+   * The sessions a pooled dial's answer may be joined to (`PooledCandidateSource`): the campaign's
+   * sessions this process held at its last tick, less those the inbound hold-back keeps now for
+   * waiting inbound callers (IQ2, `pacing/inbound-hold-back.ts`: the preferred sessions, then the
+   * `n` longest idle of the last tick's available agents). Synchronous, from state the engine
+   * already holds; the dialler's pick takes only an `available` one of them, longest waiting first.
+   * Empty for a campaign this engine does not ring first for.
+   */
+  pooledCandidates(campaignId: string): readonly string[] {
+    const known = this.pooledSessions.get(campaignId);
+    if (!known) return [];
+    const state = this.pacingState.get(campaignId);
+    const hold = state?.accountKey ? this.inboundHolds.get(state.accountKey) : undefined;
+    const order = known.availableOrder.map((sessionId) => ({ sessionId }));
+    const kept = holdBackForInbound(order, hold, campaignId, this.now(), (id) => this.holdableForInbound(id));
+    if (kept.length === order.length) return known.local;
+    const keptIds = new Set(kept.map((c) => c.sessionId));
+    const held = new Set(known.availableOrder.filter((id) => !keptIds.has(id)));
+    return known.local.filter((id) => !held.has(id));
+  }
+
+  /**
+   * One run of the brake's cadence (adjust, the minute check when due, publish). The engine's timer
+   * calls it every {@link BRAKE_ADJUST_MS}; tests call it directly. Never rejects.
+   */
+  async runPredictiveCadence(): Promise<void> {
+    await this.predictive?.cadence();
   }
 
   /** {@link PacingEngineOptions.strategyFor}. Asked once per planned tick. */
@@ -642,6 +746,7 @@ export class PacingEngine {
     if (!enabled && this.roundTimer) {
       clearInterval(this.roundTimer);
       this.roundTimer = null;
+      this.stopBrakeTimer();
     } else if (enabled && this.unsubscribeBus && !this.roundTimer) {
       this.startRoundTimer();
     }
@@ -801,6 +906,12 @@ export class PacingEngine {
     );
   }
 
+  /** Settle the surplus cancels sent so far, bounded by {@link tickDrainTimeoutMs}. */
+  private async drainCancels(): Promise<void> {
+    if (await this.inFlightCancels.settle(this.tickDrainTimeoutMs)) return;
+    log.error({ pending: this.inFlightCancels.size }, 'Surplus cancels did not settle before shutdown — continuing without them');
+  }
+
   /**
    * May a tick for this campaign still place a call? False once leadership was
    * given up (`revoked`) or the engine is stopping. Asked at every await boundary
@@ -877,7 +988,7 @@ export class PacingEngine {
       // Wait (bounded) for any tick, owner sweep and pool queue read already in flight — see
       // `inFlightTicks`, `inFlightSweeps` and `inFlightPoolQueueReads`. Together: none waits on
       // another.
-      await Promise.all([this.drainTicks(), this.drainSweeps(), this.drainPoolQueueReads()]);
+      await Promise.all([this.drainTicks(), this.drainSweeps(), this.drainPoolQueueReads(), this.drainCancels()]);
       // Last, so what the final ticks counted is in it. Bounded and never rejects.
       await this.history.close();
     })();
@@ -1051,6 +1162,10 @@ export class PacingEngine {
         if (await this.campaignEnabled(campaign)) {
           this.drainOnly.delete(campaign.id);
           campaigns.push(campaign);
+          // A predictive campaign's own flag (PD10), read here so its ticks find it fresh.
+          if (this.pooled && campaign.status === 'running' && campaign.dialling_mode === 'predictive') {
+            await this.readPredictiveFlag(campaign);
+          }
         }
       } catch (err) {
         // Fail closed, consistent with the flag service's own default: an
@@ -1148,11 +1263,22 @@ export class PacingEngine {
       void this.runRound().catch((err) => log.error({ err }, 'Agency pacing round failed'));
     }, TICK_INTERVAL_MS);
     this.roundTimer.unref?.();
+    // The brake's cadence beside the rounds (only with a ring-first dialler).
+    if (this.predictive && !this.brakeTimer) {
+      this.brakeTimer = setInterval(() => { void this.runPredictiveCadence(); }, BRAKE_ADJUST_MS);
+      this.brakeTimer.unref?.();
+    }
+  }
+
+  private stopBrakeTimer(): void {
+    if (this.brakeTimer) clearInterval(this.brakeTimer);
+    this.brakeTimer = null;
   }
 
   private disarmRounds(): void {
     if (this.roundTimer) clearInterval(this.roundTimer);
     this.roundTimer = null;
+    this.stopBrakeTimer();
     this.unsubscribeBus?.();
     this.unsubscribeBus = null;
     this.campaignCache.clear();
@@ -1217,6 +1343,9 @@ export class PacingEngine {
     this.dedicationReadFailing.delete(campaignId);
     this.scopeReadFailing.delete(campaignId);
     this.windowClosedAt.delete(campaignId);
+    // A new leader starts the brake again at 1:1 (`pacing/predictive-pacing-state.ts`).
+    this.forgetPredictive(campaignId);
+    this.pooledSessions.delete(campaignId);
     // What this campaign counted goes out now rather than at the next interval (a stop, a
     // completion, a lost lease). Off the path: never awaited, never rejects.
     void this.history.flush();
@@ -1566,6 +1695,11 @@ export class PacingEngine {
       // whose ticks mostly idled as stalled, and a paused campaign is not stalled.
       if (campaign.status === 'running') this.countRunningTick(campaign);
       if (startState) startState.runningRow = campaign.status === 'running' ? campaign : null;
+      // The brake exists only while the campaign is running, predictive and dialled (paused, stopped,
+      // made power, drain-only: forgotten; dialling again starts at 1:1).
+      if (campaign.status !== 'running' || campaign.dialling_mode !== 'predictive' || this.drainOnly.has(campaignId)) {
+        this.forgetPredictive(campaignId);
+      }
 
       // ── Refuse BEFORE reserving anything, not after. ────────────────────────
       //
@@ -1650,7 +1784,9 @@ export class PacingEngine {
           // up in that window. Reserving and dialing past this point would place
           // calls without a lease.
           if (!this.mayDial(campaignId)) return;
-          const dialed = await this.dialUpTo(campaign, plan, hold, dialPool, round.fresh);
+          const dialed = plan.ring
+            ? await this.dialPooledUpTo(campaign, plan, plan.ring, hold, dialPool, round.fresh)
+            : await this.dialUpTo(campaign, plan, hold, dialPool, round.fresh);
           if (dialed > 0) return; // did work; completion is only checked on an idle tick
         } else if (plan.idle === 'nothing_due' || plan.idle === 'no_contacts') {
           // Agents are available and nothing is due for them: time passing makes contacts
@@ -1781,6 +1917,13 @@ export class PacingEngine {
         candidates.push({ sessionId, agentUserId: userOf.get(sessionId)!, availableSince: live.since ?? now });
       }
     });
+    // A predictive campaign: which path it dials by this tick (PD9, PD10), the brake's inputs and
+    // the surplus rule, before any early return (agents dropping to none is when surplus matters
+    // most). Null: the power path, exactly as for every power campaign (which does not even await
+    // here, so a power tick's sequence of awaits is unchanged).
+    const ring = this.pooled && campaign.dialling_mode === 'predictive'
+      ? await this.ringFirstContext(campaign, local, states, candidates)
+      : null;
     // The queue frames: forget those of sessions that left (before the early return below, so a
     // campaign whose agents all went away still drops them). Every mode sends them (BE-5).
     const mode = ownerModeOf(campaign);
@@ -1913,8 +2056,12 @@ export class PacingEngine {
     // also clamped to `pickable.length`: the dial reserves one of `pickable` per call, so it
     // could not place more. Ring-first dialling (predictive, phase 2) lifts that clamp, with
     // the ringing and waiting counts power ignores.
-    const strategy = this.strategyFor(campaign);
-    const asked = strategy.demand({ idleAgents: pickable.length });
+    // A ring-first tick (predictive, stage 5) asks `PredictivePacing` at the brake's ratio (PR14:
+    // the ratio alone, never the soon-free forecast), with what is ringing; a customer who answered
+    // with nobody free is not queued (the no-agent action runs at once), so none waits here.
+    const asked = ring
+      ? new PredictivePacing(ring.ratio).demand({ idleAgents: pickable.length, ringing: ring.ringing, waiting: 0 })
+      : this.strategyFor(campaign).demand({ idleAgents: pickable.length });
     if (!(asked > 0)) {
       // Agents pickable (`pickable` is never empty here) and the strategy chose not to dial:
       // its own hold, not an empty roster (`no_contacts`). Out of the split like an empty roster
@@ -1936,7 +2083,9 @@ export class PacingEngine {
     //     Both can still promise more than the claim finds, so the demand is also capped
     //     by what its last contended claim fell short by ({@link demandCap}, MC5).
     const contended = round.contended(accountKey);
-    let demand = Math.max(0, Math.min(asked, pickable.length));
+    // PR4's upper clamp (`pickable.length`) holds on the power path, where each dial reserves one
+    // of `pickable`; ring-first reserves nobody at the dial, so the clamp is lifted there alone.
+    let demand = ring ? Math.max(0, asked) : Math.max(0, Math.min(asked, pickable.length));
     let ownLive: number | null = null;
     if (!contended) {
       // Uncontended: nobody to hold back, so no cap (and none carried into a later contention).
@@ -1979,12 +2128,131 @@ export class PacingEngine {
     if (ownLive !== null) this.recordSlots(campaign.id, ownLive, toDial);
     return {
       toDial, candidates: pickable, accountLimit, occupied,
+      ...(ring ? { ring } : {}),
       ...(toDial === 0 ? { idle: 'no_slots' as const } : {}),
       // A report into a CLOSED split got 0 whatever was left: held back by the share, so not
       // quiescent, and it takes part in the next split.
       ...(withheld > 0 || share.closed ? { shareHeld: true } : {}),
       ...(contended ? { contended: true } : {}),
     };
+  }
+
+  // ─── Predictive: the path, the brake's inputs, the surplus (docs/predictive.md stage 5) ──
+
+  /**
+   * A predictive campaign's tick, before its demand: null for the power path (every power
+   * campaign, and a predictive one that cannot ring first now), else what the ring-first demand
+   * reads. On the way it tells the brake what the tick saw ({@link PredictivePacingState.observe})
+   * and applies the surplus rule (`surplusToCancel`).
+   *
+   * - **The path** (`predictive/runtime-conditions.ts`): 1:1 by the power path when the flag is off,
+   *   media workers run, the carrier cannot cancel a ringing call, or fewer agents than the minimum
+   *   are on the campaign (PD9, PD10); never paused, refused or changed for it. A campaign that
+   *   started predictive and can no longer ring first just takes the power path on this tick; its
+   *   pooled calls still ringing finish as they would (no cancel off the ring-first path).
+   * - **Agents** (PD9): this process's sessions of the campaign whose Redis state is `available`,
+   *   `reserved`, `on_call` or `wrapup`. Under PD5 every session is this process's.
+   * - **Free agents**: `available`, after the inbound hold-back (IQ2), as the pick at the answer
+   *   sees them.
+   * - **A state read that failed as a whole** (`batchReadFailed`): nothing is told and nothing
+   *   decided; the tick finds no agent and dials nothing, as power does.
+   * - **Owner-mode** (`strict` / `preferred`) cannot be predictive (PD4, 0096's CHECK): were one
+   *   to reach here it dials by power, the agent reserved for the owner's contact.
+   */
+  private async ringFirstContext(
+    campaign: AgencyCampaignRecord,
+    local: readonly string[],
+    states: ReadonlyArray<AgentLiveState | null>,
+    candidates: readonly AgentCandidate[],
+  ): Promise<RingFirst | null> {
+    if (!this.pooled || !this.predictive || campaign.dialling_mode !== 'predictive') return null;
+    if (campaign.status !== 'running' || this.drainOnly.has(campaign.id)) return null;
+    if (batchReadFailed(states)) return null;
+    this.predictive.track(campaign);
+    const agents = states.reduce((n, live) => n + (countsTowardMinimum(live?.state) ? 1 : 0), 0);
+    const oneToOne = predictiveOneToOneReason({
+      campaign,
+      predictiveEnabled: await this.predictiveEnabled(campaign),
+      mediaWorkers: this.mediaWorkers,
+      agentsOnCampaign: agents,
+    });
+    // The free agents as the answer's pick sees them: longest idle first, less the inbound hold-back.
+    const ordered = [...candidates].sort((a, b) =>
+      a.availableSince - b.availableSince || a.sessionId.localeCompare(b.sessionId));
+    const free = holdBackForInbound(
+      ordered, this.inboundHolds.get(accountKeyOf(campaign.tenant_id, campaign.account_id)), campaign.id, this.now(),
+      (sessionId) => this.holdableForInbound(sessionId)).length;
+    this.predictive.observe(campaign.id, { oneToOne, freeAgents: free, agents });
+    // Kept on every path: pooled calls placed before a fall back to 1:1 still ring, and their
+    // answers pick from these (`pooledCandidates`).
+    this.pooledSessions.set(campaign.id, { local: [...local], availableOrder: ordered.map((c) => c.sessionId) });
+    if (oneToOne !== null || ownerModeOf(campaign)) return null;
+    const ratio = this.predictive.ratio(campaign.id, agents);
+    const ringing = this.pooled.ringingPooled(campaign.id);
+    const provider = campaign.telephony_provider ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider;
+    const cancel = this.predictive.surplus(campaign.id, {
+      ringing, ratio, freeAgents: free, cancelsRinging: carrierSupportsPredictive(provider),
+    });
+    if (cancel > 0) this.startSurplusCancel(campaign, cancel);
+    return { ratio, ringing, freeAgents: free };
+  }
+
+  /**
+   * Hang up `n` of the campaign's ringing pooled calls (the dialler picks the most recently placed),
+   * in the background: the tick goes on to its demand, which counts them as still ringing until
+   * the dialler stops counting them (so it dials none in their place meanwhile). Counted
+   * `cancelled` by the hangups the dialler says it sent. `halt()` waits for it, bounded.
+   */
+  private startSurplusCancel(campaign: AgencyCampaignRecord, n: number): void {
+    const pooled = this.pooled;
+    if (!pooled) return;
+    void this.inFlightCancels.track((async () => {
+      try {
+        const sent = await pooled.cancelRingingPooled(campaign.id, n);
+        if (sent > 0) {
+          safeEmit('agency-predictive-surplus', () => agencyPredictiveSurplusDialsTotal.inc(
+            { tenant_id: campaign.tenant_id, campaign_id: campaign.id, event: 'cancelled' }, sent));
+        }
+        log.info({ campaignId: campaign.id, asked: n, sent }, 'Cancelled surplus ringing calls — the brake allows fewer now');
+      } catch (err) {
+        log.warn({ err, campaignId: campaign.id, asked: n }, 'Could not cancel surplus ringing calls — they ring on');
+      }
+    })());
+  }
+
+  /**
+   * `agency_predictive_enabled` for the campaign's tenant and account (PD10), from the reading the
+   * supervise pass keeps fresh; read here only when that is older than {@link PREDICTIVE_FLAG_TTL_MS}.
+   */
+  private async predictiveEnabled(campaign: AgencyCampaignRecord): Promise<boolean> {
+    const known = this.predictiveFlags.get(campaign.id);
+    if (known && this.now() - known.at < PREDICTIVE_FLAG_TTL_MS) return known.on;
+    return this.readPredictiveFlag(campaign);
+  }
+
+  /** Read the flag into {@link predictiveFlags}. Fails closed (off: 1:1), as the flag service's own default. */
+  private async readPredictiveFlag(campaign: AgencyCampaignRecord): Promise<boolean> {
+    let on = false;
+    try {
+      on = await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
+        tenantId: campaign.tenant_id,
+        accountId: campaign.account_id,
+      }) === true;
+    } catch (err) {
+      log.warn({ err, campaignId: campaign.id }, 'Could not read the predictive flag — dialling 1:1 until it can');
+    }
+    this.predictiveFlags.set(campaign.id, { on, at: this.now() });
+    return on;
+  }
+
+  /**
+   * The campaign is no longer dialled predictively here: its brake and flag reading go. Its
+   * candidates for the answer's pick stay until the lead is given up ({@link relinquish}): a pooled
+   * call still ringing on a campaign just paused is answered like any other.
+   */
+  private forgetPredictive(campaignId: string): void {
+    this.predictive?.forget(campaignId);
+    this.predictiveFlags.delete(campaignId);
   }
 
   // ─── The pending-dial ledger ({@link pendingDials}) ──────────────────────
@@ -2722,6 +2990,153 @@ export class PacingEngine {
       }
     }
     return dialed;
+  }
+
+  /**
+   * Claim → gates → attempt → pooled dispatch: the ring-first dial (predictive, docs/predictive.md
+   * stage 5). {@link dialUpTo} without the reservation: no agent is reserved at the dial (the
+   * dialler picks one at the answer, from {@link pooledCandidates}), so there is no agent to hand
+   * back on any path; every failure returns the contact exactly as the power path does.
+   *
+   * - The claim is `claimDialable` for the grant, inside {@link withAccountClaim}, so MC4's one live
+   *   call per number across the account's campaigns holds as for power.
+   * - The pre-dial gates run per contact, after the claim and before the attempt row, as power's.
+   * - The caller ID is the campaign's rotation with NO owner (`resolveCallerId` with
+   *   `ownerUserId: null`): never an owner's dedicated number, whoever answers; the dedicated
+   *   numbers are read (as power reads them) only to keep them out of the rotation (DN2/DN3).
+   * - The attempt has `reserved_agent_id` NULL (`createPooled`), and the dispatch carries
+   *   `stillAuthorised` like power's.
+   * - Dials placed beyond the free agents are counted `placed` (`surplusPlaced`).
+   */
+  private async dialPooledUpTo(
+    campaign: AgencyCampaignRecord,
+    plan: TickPlan,
+    ring: RingFirst,
+    hold: DialHold,
+    dialPool: readonly string[],
+    fresh: boolean,
+  ): Promise<number> {
+    const pooled = this.pooled;
+    if (!pooled) return 0;
+    let dedicated: DedicatedCallerIds;
+    try {
+      dedicated = await this.dedications.read(campaign.id, { fresh });
+    } catch (err) {
+      this.recordIdle(campaign.id, campaign.tenant_id, 'dedications_unavailable');
+      this.noteDedicationReadFailed(campaign, err);
+      return 0;
+    }
+    this.noteDedicationReadOk(campaign);
+
+    const claimed = await this.withAccountClaim(accountKeyOf(campaign.tenant_id, campaign.account_id),
+      () => agencyContactRepository.claimDialable(campaign.id, plan.toDial));
+    // A claim longer than asked would be a claim bug: its tail goes back undialled (as `claimPool`).
+    if (claimed.length > plan.toDial) {
+      log.error({ campaignId: campaign.id, asked: plan.toDial, claimed: claimed.length },
+        'Contact claim returned more rows than asked — returning the extra undialled');
+      await agencyContactRepository.unclaimMany(claimed.slice(plan.toDial).map((c) => c.id), new Date());
+    }
+    const contacts = claimed.slice(0, plan.toDial);
+    if (plan.contended) this.noteClaim(campaign.id, contacts.length, plan.toDial);
+    if (contacts.length === 0) {
+      this.recordIdle(campaign.id, campaign.tenant_id, 'no_contacts');
+      return 0;
+    }
+
+    let dialed = 0;
+    const returnRest = (from: number): Promise<void> =>
+      agencyContactRepository.unclaimMany(contacts.slice(from).map((c) => c.id), new Date());
+    try {
+      for (const [index, contact] of contacts.entries()) {
+        this.trimDials(hold, contacts.length - index);
+        const gate = await evaluatePreDialGates({ campaign, contact, now: new Date() }, { dnc: this.dnc });
+        this.recordGate(campaign, gate);
+        if (gate.action === 'halt') {
+          await returnRest(index);
+          log.error(
+            { campaignId: campaign.id, tenantId: campaign.tenant_id, gate: gate.gate, abandoned: contacts.length - index },
+            'Agency pre-dial gate halted the tick — refusing to dial unchecked numbers',
+          );
+          return dialed;
+        }
+        if (gate.action === 'suppress') {
+          this.logSkip(campaign, contact, gate);
+          await agencyContactRepository.markState(contact.id, 'suppressed', { suppressed_reason: gate.suppressedReason });
+          continue;
+        }
+        if (gate.action === 'defer') {
+          this.logSkip(campaign, contact, gate);
+          await agencyContactRepository.unclaim(contact.id, gate.deferUntil);
+          continue;
+        }
+        if (!this.mayDial(campaign.id)) {
+          await returnRest(index);
+          log.warn({ campaignId: campaign.id, abandoned: contacts.length - index },
+            'Agency campaign leadership was given up mid-tick — returning the remainder undialed');
+          return dialed;
+        }
+        const callerId = resolveCallerId({ usable: dialPool, dedicated, ownerUserId: null, offset: dialed });
+        if (!callerId) {
+          await returnRest(index);
+          this.noteMisconfigured(campaign, 'lost its caller IDs mid-tick — returning the claimed contacts');
+          return dialed;
+        }
+        const attempt = await agencyAttemptRepository.createPooled({
+          campaignId: campaign.id,
+          contactId: contact.id,
+          tenantId: campaign.tenant_id,
+          accountId: campaign.account_id,
+          callerId,
+          consumeAgentReopen: true,
+        });
+        if (!attempt) {
+          // The duplicate-dial backstop: back to pending, as power.
+          await agencyContactRepository.unclaim(contact.id, new Date());
+          continue;
+        }
+        this.spendDial(hold);
+        if (!this.mayDial(campaign.id)) {
+          await agencyAttemptRepository.setState(attempt.id, 'ended', { outcome: 'orphaned', ended_at: new Date() })
+            .catch((err) => log.error({ err, attemptId: attempt.id }, 'Failed to end an undialed attempt'));
+          await agencyContactRepository.unclaim(contact.id, new Date(), { restoreAgentReopen: attempt.agent_reopened === true });
+          await returnRest(index + 1);
+          log.warn({ campaignId: campaign.id, attemptId: attempt.id, abandoned: contacts.length - index },
+            'Agency campaign stopped or lost its lease after the attempt insert — returning the remainder undialed');
+          return dialed;
+        }
+        try {
+          await pooled.dialPooled({
+            pooled: true,
+            attemptId: attempt.id,
+            campaignId: campaign.id,
+            contactId: contact.id,
+            tenantId: campaign.tenant_id,
+            accountId: campaign.account_id,
+            callerId: attempt.caller_id,
+            attemptNumber: attempt.attempt_number,
+            bridgeGraceMs: attempt.bridge_grace_ms,
+            campaign,
+            contact,
+            clearance: gate.clearance,
+          }, { stillAuthorised: () => this.mayDial(campaign.id) });
+          dialed++;
+          this.history.count(campaign.id, campaign.tenant_id, 'dials_placed');
+        } catch (err) {
+          log.error({ err, attemptId: attempt.id }, 'Pooled dial dispatch failed');
+          await agencyAttemptRepository.setState(attempt.id, 'ended', { outcome: 'failed', ended_at: new Date() });
+          await agencyContactRepository.unclaim(contact.id, new Date(), { restoreAgentReopen: attempt.agent_reopened === true });
+        } finally {
+          this.settleDial(hold);
+        }
+      }
+      return dialed;
+    } finally {
+      const beyond = surplusPlaced(ring.ringing, dialed, ring.freeAgents);
+      if (beyond > 0) {
+        safeEmit('agency-predictive-surplus', () => agencyPredictiveSurplusDialsTotal.inc(
+          { tenant_id: campaign.tenant_id, campaign_id: campaign.id, event: 'placed' }, beyond));
+      }
+    }
   }
 
   /**
