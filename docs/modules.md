@@ -401,7 +401,7 @@ Files: `agent-queue.ts`, `callback-fallback.ts`, `caller-id-pool.ts`, `campaign-
 |---|---|
 | `apps/server/test/integration/agency/agent-reopen-flag.test.ts` | 6 |
 | `apps/server/test/unit/agency/dedicated-caller-ids.test.ts` | 14 |
-| `apps/server/test/unit/agency/pacing-history-pin.test.ts` | 22 |
+| `apps/server/test/unit/agency/pacing-history-pin.test.ts` | 23 |
 | `apps/server/test/unit/agency/pacing-history.test.ts` | 10 |
 
 
@@ -409,11 +409,11 @@ Predictive dialling, phase 1 (`docs/predictive.md` §8): `pacing/pacing-strategy
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/agency/pacing-engine-strategy.test.ts` (the engine asks the strategy, a smaller demand dials less, a larger one is clamped in the plan; mutation-checked) | — |
+| `apps/server/test/unit/agency/pacing-engine-strategy.test.ts` (the engine asks the strategy, a smaller demand dials less, a larger one is clamped in the plan, none with agents free is `strategy_held` and never `no_contacts`; mutation-checked) | — |
 | `apps/server/test/unit/agency/no-agent-actions.test.ts` (`static_audio`: played, play failed, each no-clip reason, the campaign's scope, the outcome; mutation-checked) | — |
-| `apps/server/test/unit/agency/predictive-estimates-metrics.test.ts` (publishes, null absent, running only, each campaign's agents, errors logged; mutation-checked) | — |
+| `apps/server/test/unit/agency/predictive-estimates-metrics.test.ts` (publishes, null absent, running only, each campaign's agents, errors logged, the boot refresh inside the one-at-a-time guard; mutation-checked) | — |
 | `apps/server/test/unit/scripts/predictive-go-no-go.test.ts` | — |
-| `apps/server/test/integration/agency/predictive-window.test.ts` (the window's SQL equal to `windowSamples` on the same rows, running campaigns only; mutation-checked) | — |
+| `apps/server/test/integration/agency/predictive-window.test.ts` (the window's SQL equal to `windowSamples` on the same rows, a window wider than the handle lookback included, running campaigns only; mutation-checked) | — |
 
 ### `apps/server/src/agency/assignment/`
 
@@ -2095,7 +2095,7 @@ Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `a
 | `packages/domain/test/unit/predictive/predictive-pacing.test.ts` | — |
 | `packages/domain/test/unit/predictive/brake.test.ts` (each PD8 and PD9 rule) | — |
 | `packages/domain/test/unit/predictive/brake-properties.test.ts` (seeded: never above the ceiling or below 1, 1:1 under the minimum agents, 1:1 after a breach, nothing enforced before 50; mutation-checked) | — |
-| `packages/domain/test/unit/predictive/simulator.test.ts` (determinism per seed, power never abandons, a 1.0 ceiling gives power's talk, the gain on a busy scenario, the leaf imports; mutation-checked) | — |
+| `packages/domain/test/unit/predictive/simulator.test.ts` (determinism per seed, power never abandons, a 1.0 ceiling gives power's talk, the gain on a busy scenario, a non-finite setting read as its default, the leaf imports; mutation-checked) | — |
 | `packages/domain/test/unit/predictive/estimates.test.ts` (the settle, the residual and its fallback, wrap-up in the handle samples, the minimum samples, the figures builder; mutation-checked) | — |
 | `packages/domain/test/unit/predictive/histogram-figures.test.ts` | — |
 | `packages/domain/test/unit/predictive/no-agent-action.test.ts` (the kinds, `static_audio` needs a clip and is abandoned, a leaf; mutation-checked) | — |

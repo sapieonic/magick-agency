@@ -156,7 +156,9 @@ behaviour.
 asks `pacingStrategyFor(campaign)` (`apps/server/src/agency/pacing/pacing-strategy.ts`, power for
 every campaign) in `planTick`, where it used to take `pickable.length`; the demand then goes
 through the same bounds as before (MC5's cap, the dialable contacts, the dial scopes, the round's
-split, MC1–MC2). The demand is clamped to `[0, pickable.length]` (PR4). A seeded property test
+split, MC1–MC2). The demand is clamped to `[0, pickable.length]` (PR4). A strategy that asks for
+none while agents are pickable is its own hold, the idle reason `strategy_held`, never
+`no_contacts` (PR15); power never asks for none with an agent pickable. A seeded property test
 holds `powerPacing` equal to the old law over 5,000 cases.
 
 **The no-agent action (§4, PD2, PD7).** `packages/domain/src/predictive/no-agent-action.ts`
@@ -180,7 +182,7 @@ Nothing reads it.
 **Measure (stage 1).** Per running campaign, every 15 s, over the last 10 minutes (PR12):
 - `packages/domain/src/predictive/estimates.ts`, pure: `windowSamples` (the dial half: dials of
   the window older than 75 s, paced dials only, so a dial still ringing is neither an answer nor a
-  non-answer; the handle half: every call whose agent was freed in the window, talk `ended_at − bridged_at` plus the
+  non-answer; the handle half: every call dialled within the last hour whose agent was freed in the window, talk `ended_at − bridged_at` plus the
   measured wrap-up `wrapup_ended_at − wrapup_started_at`), `estimateCampaign` (answer probability,
   time to answer p50 and p90, handle time mean and p50, each null under 20 samples; busy agents, the
   expected number free within 15 s and the expected seconds to the first free one, from each busy
@@ -190,9 +192,11 @@ Nothing reads it.
 - `apps/server/src/db/repositories/agency/predictive-window.repository.ts`: one statement for
   every running campaign (a `LEFT JOIN`, so a running campaign with no dial is still published),
   with each campaign's live session ids; its integration test holds it equal to `windowSamples`
-  on the same rows. `apps/server/src/agency/predictive-estimates-metrics.ts`: the refresher, that
-  statement and one pipelined Redis read of the sessions' states, then the gauges; started and
-  stopped by the agency runtime beside the live-concurrency refresh, refreshed once at boot.
+  on the same rows, a window wider than the hour's lookback included (the lookback bounds the
+  handle half only). `apps/server/src/agency/predictive-estimates-metrics.ts`: the refresher, that
+  statement and one pipelined Redis read of the sessions' states, then the gauges, one refresh at a
+  time; started and stopped by the agency runtime beside the live-concurrency refresh, its first
+  refresh at once (boot), inside the same one-at-a-time guard as the interval's.
 - **Its cost**, on 336,000 attempts (30 days of 10 campaigns, the last hour at 100 dials a minute
   for 6 running ones, 50 live sessions each): 26.5 ms warm (`EXPLAIN (ANALYZE, BUFFERS)`, every
   buffer in memory), a bitmap scan of `idx_agency_attempts_billing` over the last hour's dials
@@ -229,7 +233,8 @@ Nothing reads it.
   tick and the brake on its cadence. `power` reserves an agent before each dial and holds it while
   it rings; `predictive` rings first and joins the longest-waiting free agent at the answer, the
   customer abandoned (static audio) when none is free within the grace. Both modes draw the same
-  outcome for dial *k*, so a ceiling of 1.0 gives power's talk exactly. `compare` runs both.
+  outcome for dial *k*, so a ceiling of 1.0 gives power's talk exactly. `compare` runs both. A
+  non-finite setting reads as its default (non-finite `agents` as 0), as the brake's settings do.
 - Property tests: the ratio never above the ceiling or below 1, 1:1 under the minimum agents, 1:1
   at the next check after the day's rate breaches the target with 50 answered, neither rule before
   50, determinism per seed, power never abandons.
@@ -362,3 +367,4 @@ Manas decides.
 | PR12 | **The live estimates' window**: the last 10 minutes, dials counted by when they were dialled and only once older than 75 s (Plivo's default 45 s ring timeout and the bridge's 30 s margin; a carrier set to ring longer, up to 120 s, would count some late answers before their ring-outs and read the answer rate high: phase 2 should take the settle from the campaign's carrier), so answers, which resolve in seconds, do not outnumber the ring-outs still to come; handle times counted by when the agent was freed, from calls dialled in the last hour; at least 20 samples per estimate; nearest-rank quantiles; failed dials are non-answers; an agent's own dial and a wrap-up redial are out of the dial figures and in the handle samples. Talk is the agent's leg (`ended_at − bridged_at`) and wrap-up the time taken (`wrapup_ended_at − wrapup_started_at`, measured resolutions only, as the supervisor's average wrap-up), never `wrapup_seconds` (the wrap-up the campaign allowed). An agent on a call is conditioned on its talk being longer than its elapsed time (a call whose talk ended earlier would be in wrap-up). Busy is `on_call` and `wrapup` only; an agent on an inbound call is forecast from the outbound samples. With no sample longer than an agent's elapsed time, the time left is taken as exponential with the samples' mean (cautious: "free now" would over-dial) | Default, pending Manas |
 | PR13 | **Figures from histograms** (the go/no-go where the database is out of reach): each bucket's calls spread evenly inside it, the `+Inf` bucket at 1.5× the last bound, talk as the connected hold less the median time to answer, wrap-ups paired by a fixed stride; the team as the median of live dials while dialling | Default, pending Manas |
 | PR14 | **Phase 1's `PredictivePacing` is the brake's ratio alone.** §4 has the predictive strategy add a forecast (which agents will soon be free) to the brake. Phase 1 measures that forecast (`estimateCampaign`: agents free within 15 s, the first-free time, as gauges) but the demand and the simulator do not use it yet: PD8 defines the dialling by the ratio and the brake, and dialling for agents not yet free is more dialling than PD8 describes. Folding it in (e.g. counting the agents expected free within the median time to answer as free) is phase 2's, with its own simulation and Manas's word. The go/no-go is therefore for the ratio-only predictive | Default, pending Manas |
+| PR15 | **A strategy that asks for no dial while agents are pickable is `strategy_held`**, an idle reason of its own on `agency_tick_idle_total`, not `no_contacts` (which reads as an empty roster). No migration and no wire change: the pacing history counts it as `idle_no_agents` ("No agents free"), since its agents are spoken for by the calls in flight, which is what power records in the same state (an agent reserved for a ringing dial is not available). Not `no_slots`, which `concurrency_limit_minutes` reads as the account's limit. The campaign leaves the account's split for that tick, as with `no_contacts` (it asked for none, so its share goes to the account's other campaigns), and the tick is not quiescent: the strategy's inputs move with time, not only with events. Power never asks for none with an agent pickable, so power's behaviour is unchanged | Default, pending Manas |
