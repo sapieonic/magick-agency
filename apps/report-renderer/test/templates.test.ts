@@ -4,7 +4,7 @@
  * block at all (RP5).
  */
 import { describe, expect, it } from 'vitest';
-import { count, dayLabel, duration, pct } from '../src/format';
+import { count, dayLabel, duration, NO_CALLS_TO_RATE, pct } from '../src/format';
 import { renderReportHtml } from '../src/pdf/render-pdf';
 import { accountFixture } from './fixtures/account';
 import { agentClockChangeFixture, agentFixture } from './fixtures/agent';
@@ -175,6 +175,20 @@ describe('campaign report', () => {
     const connect = (calls.human_connects / (calls.dials - calls.redials.placed)) * 100;
     expect(text(block(html, 'data-kpi', 'connect_rate'))).toContain(pct(connect));
     expect(text(block(html, 'data-kpi', 'success_rate'))).toContain(pct((calls.successes / calls.conversations) * 100));
+  });
+
+  it('prints the calls no agent took on a row of their own, named so and never rated (predictive, PD7)', () => {
+    const none = d.activity.agents.find((a) => a.agent_user_id === null)!;
+    expect(none.dials).toBeGreaterThan(0);
+    const rows = [...block(html, 'data-block', 'agents').matchAll(/<tr>(.*?)<\/tr>/gs)]
+      .map((m) => [...m[1]!.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((c) => text(c[1]!).trim()))
+      .filter((cells) => cells.length > 0);
+    const row = rows.find((cells) => cells[0] === 'Not reserved to an agent')!;
+    expect(row[1]).toBe(count(none.dials));
+    // Connect rate and success rate: words, not a rate of nobody's.
+    expect([row[4], row[6]]).toEqual([NO_CALLS_TO_RATE, NO_CALLS_TO_RATE]);
+    // Every other row is a person.
+    expect(rows.filter((cells) => cells[0] === 'Not reserved to an agent')).toHaveLength(1);
   });
 
   /** The Calls by type table's rows: `data-row` → its cells' text, the row label first. */

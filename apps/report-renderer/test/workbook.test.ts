@@ -364,6 +364,20 @@ describe('campaign workbook', async () => {
     expect(at('Missed calls still to follow up (as of generation)')).toBe(4);
     expect(at('Answer rate, open hours')).toBe('No calls to rate');
   });
+  it('writes the calls no agent took on one Agents row, named so, with no rates (predictive, PD7)', () => {
+    const none = d.activity.agents.find((a) => a.agent_user_id === null)!;
+    const sheet = wb.getWorksheet('Agents')!;
+    const head = headerOf(sheet);
+    const rows: unknown[][] = [];
+    sheet.eachRow((r, n) => { if (n > 1) rows.push(head.map((_, i) => r.getCell(i + 1).value)); });
+    const mine = rows.filter((r) => r[0] === 'Not reserved to an agent');
+    expect(mine).toHaveLength(1);
+    const at = (h: string) => mine[0]![head.indexOf(h)];
+    expect(at('Dials')).toBe(none.dials);
+    expect([at('Connect rate'), at('Success rate')]).toEqual([null, null]);
+    // The sheet's dials are the campaign's: the row with no agent is what makes them add up.
+    expect(rows.reduce((s, r) => s + Number(r[head.indexOf('Dials')]), 0)).toBe(d.activity.calls.dials);
+  });
   it('writes one Daily row per day and every attempt', () => {
     expect(wb.getWorksheet('Daily')!.actualRowCount).toBe(d.range.days + 1);
     expect(wb.getWorksheet('Attempts')!.actualRowCount).toBe(d.activity.calls.dials + 1);
