@@ -5,8 +5,8 @@ forecast of how many will answer and which agents will soon be free, held under 
 target by a brake. Today every campaign is a power campaign: one call per free agent, with the
 agent reserved before the dial (`architecture.md`, "Pacing"). Designed 2026-12-04; Manas's
 decisions of 2026-12-06 are §1 and §2 and win over everything below. Being built in three phases (§6):
-phase 1 is built; Manas accepted its rulings PR1–PR15 and gave the go for phase 2 on 2026-12-06,
-and phase 2 is in progress.
+phase 1 is built; Manas accepted its rulings PR1–PR15 and gave the go for phase 2 on 2026-12-06;
+phase 2 is built and reviewed, its rulings (§12) pending Manas.
 
 ## 1. Decisions (Manas, 2026-12-06)
 
@@ -128,7 +128,8 @@ conditions check), 4, 5 and 6, and the metrics and alerts they need. A predictiv
 created through the API and dials predictively on a carrier that declares `cancelsRinging`
 (Plivo and Twilio, PR2) in single-process mode; the floor harness
 and the integration lanes cover ring-first binding, the brake, surplus cancelling and
-`no_agent_available`. Status: **in progress** (go given by Manas, 2026-12-06).
+`no_agent_available`. Status: **built and reviewed** (go given by Manas, 2026-12-06): §11 says
+what was built and the deviations, §12 the rulings it needed (PR16–PR32, pending Manas).
 
 ### Phase 3: product and rollout
 
@@ -211,9 +212,10 @@ Nothing reads it.
   sample counts `_resolved_dials`, `_answered_dials`, `_handled_calls`. A row on the overview
   dashboard, "Predictive: measured", reads them with `max by (campaign_id)`. Nothing in the server
   reads them.
-- **Known gap:** a Redis read that fails as a whole returns every agent as unknown, so that interval
-  publishes 0 busy agents and 0 agents free within 15 s rather than nothing. Harmless while only a dashboard reads it; phase 2's
-  forecast needs `getMany` to report the failure.
+- **Known gap (closed in phase 2, §11):** a Redis read that failed as a whole returned every agent
+  as unknown, so that interval published 0 busy agents and 0 agents free within 15 s rather than
+  nothing. `getMany` now marks a failed batch and the refresher publishes no busy, free-within or
+  next-free figure for that interval.
 - **Its cost on the process**: the estimates themselves run on the main process (which carries call
   audio when `MEDIA_WORKERS=0`), one campaign at a time with the event loop given back between
   them; the expected first-free time is one sorted sweep over the busy agents' residuals (about
@@ -377,3 +379,185 @@ predictive dials by the brake's ratio alone; the soon-free forecast is measured 
 | PR13 | **Figures from histograms** (the go/no-go where the database is out of reach): each bucket's calls spread evenly inside it, the `+Inf` bucket at 1.5× the last bound, talk as the connected hold less the median time to answer, wrap-ups paired by a fixed stride; the team as the median of live dials while dialling | **Decided** (Manas, 2026-12-06) |
 | PR14 | **Phase 1's `PredictivePacing` is the brake's ratio alone.** §4 has the predictive strategy add a forecast (which agents will soon be free) to the brake. Phase 1 measures that forecast (`estimateCampaign`: agents free within 15 s, the first-free time, as gauges) but the demand and the simulator do not use it yet: PD8 defines the dialling by the ratio and the brake, and dialling for agents not yet free is more dialling than PD8 describes. Folding it in (e.g. counting the agents expected free within the median time to answer as free) is phase 2's, with its own simulation and Manas's word. The go/no-go is therefore for the ratio-only predictive | **Decided** (Manas, 2026-12-06) |
 | PR15 | **A strategy that asks for no dial while agents are pickable is `strategy_held`**, an idle reason of its own on `agency_tick_idle_total`, not `no_contacts` (which reads as an empty roster). No migration and no wire change: the pacing history counts it as `idle_no_agents` ("No agents free"), since its agents are spoken for by the calls in flight, which is what power records in the same state (an agent reserved for a ringing dial is not available). Not `no_slots`, which `concurrency_limit_minutes` reads as the account's limit. The campaign leaves the account's split for that tick, as with `no_contacts` (it asked for none, so its share goes to the account's other campaigns), and the tick is not quiescent: the strategy's inputs move with time, not only with events. Power never asks for none with an agent pickable, so power's behaviour is unchanged | **Decided** (Manas, 2026-12-06) |
+
+## 11. Phase 2: what was built
+
+With `agency_predictive_enabled` on for a tenant or account, a campaign can be made predictive
+through the API and dials ring first on a carrier that declares `cancelsRinging` (Plivo and
+Twilio, PR2) while the server runs without media workers (PD5), the brake holding its abandoned
+calls under the target. Power campaigns dial exactly as before: the dialler's, pacing's,
+abandonment's, chaos and floor suites pass unchanged.
+
+**Settings (stage 3, 0096).** `agency_campaigns` gains `dialling_mode` (`power` by default),
+`predictive_ceiling`, `predictive_target_abandoned_pct`, `predictive_min_agents`,
+`no_agent_action` (`static_audio`) and `machine_detection` (stored, off), with CHECKs; on a
+predictive campaign the target sits under the pause limit and the assignment mode is `pool` (PD4's
+backstop). The vocabulary is `packages/contracts/src/agency/predictive.ts`. Both
+validators hold the bounds (`validatePredictiveSettings`: ceiling 1–3, the target above 0 and under
+the campaign's pause limit on a predictive campaign, the minimum 1–1000 whole). The conditions check
+is `apps/server/src/agency/predictive/conditions.ts` (pure), run by `predictiveConditionsRejected`
+(`api/routes/agency-campaigns/guards.ts`) on a create, a PATCH and a retry create, after the shape
+400s and the existing carrier, announcement and assignment checks, in this order (PR24):
+1. `predictive_not_enabled` (409): the flag is off and the request makes the campaign predictive;
+2. `dialling_mode_locked` (409): the mode changes while the campaign is neither a draft nor paused;
+3. PD4, both directions (409): `predictive_needs_shared_list` when the request makes a campaign
+   predictive whose contacts are assigned to agents, `shared_list_needed_by_predictive` when it asks
+   a non-shared assignment of a predictive campaign; neither setting is ever changed for the
+   supervisor (a request that sets predictive and `pool` together is fine);
+4. `predictive_carrier_not_capable` (409): the carrier does not declare `cancelsRinging`;
+5. `predictive_needs_clip` (400): `static_audio` with no abandon clip, or the clip cleared;
+6. `machine_detection_not_supported` (409): asked where the carrier does not declare it (every
+   carrier today).
+Each check fires on what the request changes (PR25): a predictive campaign whose flag was turned off,
+or whose carrier stopped declaring `cancelsRinging`, can still be edited (it dials 1:1, PD10). A
+mode change and any of the six settings are audited by `agency_campaign.config_changed` as every
+campaign field is (AC3). A retry campaign inherits the mode and its settings (PD12,
+`RETRY_INHERITED_CONFIG_KEYS`), also while the flag is off; an override that makes a power parent's
+child predictive needs the flag (PR28). A template's `dialling` section holds the six fields, gated by
+the flag as `assignment` is by its own: where the flag is off it fills in as Power with a
+`section_flag_off` note (§3's "offered as Power … and says so"); it is checked as a campaign is (CT4)
+for what a template can hold: bounds, the target under the `safety` section's limit (or the built-in
+3%), PD4 when `assignment` is set, the carrier and machine detection when `numbers` is set (PR29). The
+console carries the section hidden and names the six settings in Activity; its screens are phase 3's.
+
+**Ring first, pick the agent at the answer (stage 4).** `AgencyDialer.dialPooled`
+(`apps/server/src/agency/agency-dialer.ts`, the contract in `agency/predictive/pooled-dialing.ts`):
+pacing inserts the attempt with `reserved_agent_id` NULL (`createPooled`), the dialler builds an
+agent-neutral panel at the dial (no `booked_by_me`; the caller ID from the pool, never an owner's
+dedicated number) and places the leg unbound, as late binding does. Nobody is told anything while it
+rings: no `reserved`, no per-agent `dial_activity` (a team-level meaning is phase 3). Until the
+answer its command carries no session (`UNBOUND_POOLED_SESSION`, `isPooledUnbound`), and every
+session-keyed path (the release, the frames, the lease, the station grace, the reconnect, inbound's
+supersede) passes it over. At the carrier's answer `onPooledAnswered` asks pacing's candidate source
+(the campaign's local sessions less the inbound hold-back, IQ2) and runs ONE Lua script,
+`RESERVE_POOLED_SCRIPT` (`AgentStateMachine.reservePooled`): among the candidates whose hash is
+`available` with none of the `available` guard's fields (`manual`, `softphone`, `inbound`), the
+smallest `since` (ties on the session id), moved to `reserved` for this attempt in the same step,
+so two answers racing for one agent cannot both take them. Then, synchronously, `reserved` goes to
+that agent's socket and `bindBorrowedBrowserLeg` binds it (late binding's order and re-entrancy);
+`reserved_agent_id` is written after the bind, off the grace's path (`bindPooledAgent`, only while
+NULL), and from there the call is an ordinary late-bound one (on call, wrap-up, outcome). Nobody
+free, or Redis failing: `no_agent_available` and the no-agent action. A picked agent whose station
+fails at the bind is released at once (never left `reserved`), told `released` if the panel reached
+them, and the customer gets the no-agent action, the reason `station_lost` or `bind_failed` (PR17).
+No second pick is tried. The reaper's sweep never reaps a pooled attempt: it is in the dialler's
+`activeAttemptIds()` from before the dial to its settle.
+
+**Measured bind latency.** Answer → the picked agent's socket bound
+(`agency_pooled_bind_latency_seconds`), on a warm process with real Postgres and Redis, 20 agents,
+200 answers in bursts of 20 at once: p50 2–4 ms, p99 5–9 ms over five runs, against the late-binding
+criterion of p99 under 150 ms. Measured from the fake carrier's answer, so a real carrier's webhook
+transit is not in it; the production histogram includes it.
+
+**The no-agent action (stage 6).** `noAgentActionKindOf` reads the campaign's `no_agent_action`
+(an unknown kind runs `static_audio`, never an open line); `static_audio` plays the campaign's
+abandon clip (`abandon_announcement_id`, PR16) on the pooled path exactly as on the power path. The
+registry stays open for `ai_agent` and `reserve_phone`, not built.
+
+**Predictive pacing (stage 5).** `apps/server/src/agency/predictive/runtime-conditions.ts` decides,
+per tick, the path of a predictive campaign, and the health read uses the same rule:
+- **1:1 by the power path** (an agent reserved before each dial) when predictive cannot run (PD10):
+  `agency_predictive_enabled` off now (read per campaign, cached up to 10 s and refreshed by the
+  supervise pass; a failed read is off), media workers (`MEDIA_WORKERS > 0`), or the carrier no
+  longer declaring `cancelsRinging`; and (PD9) fewer agents than `predictive_min_agents` in
+  `available`, `reserved`, `on_call` or `wrapup` (a break, offline or a lapsed lease does not
+  count). In that order, the first reason is the stall `predictive_one_to_one` on the campaign's
+  health (`agency/predictive/one-to-one-read.ts`, through the stats route) and the gauge
+  `agency_predictive_one_to_one`. The campaign keeps its mode and is never paused or refused for
+  it. Pooled calls placed before the fall back that still ring each keep a free agent for their
+  answer (power reserves only the rest), and what rings above `FLOOR(1 × (free + 1))` is
+  cancelled where the carrier can (PR31). The answer's candidates are the campaign's stations held
+  now, so a paused campaign's ringing calls are still answered by its free agents.
+- **Ring first otherwise**: the demand is `PredictivePacing(brakeRatio)` with the idle agents after
+  the inbound hold-back, what is ringing from the dialler, and no waiting customers (nobody is
+  queued; the brake gets them from the dialler instead). PR4's upper clamp is lifted for this path
+  only; everything after is power's bounds (MC5, the dialable contacts, the dial scopes, the
+  round's split, the pending-dial ledger). The contacts are claimed inside the account's claim lock,
+  so MC4's one live call per number holds across a predictive and a power campaign.
+  Ratio 1 (the brake's 1:1) still rings first: under power an agent is reserved while their dial
+  rings, so the brake would never see a free agent and could never climb.
+- **The brake runtime** (`pacing/predictive-pacing-state.ts`): per predictive campaign the process
+  leads, in memory, from 1:1 (PR18). Every 15 s `adjustBrake` with the free agents, the answers that
+  found nobody since the last adjustment (`takeNoAgentAnswers`) and the PD9 count; every 60 s
+  `checkBrake` with today's and the last minute's answered and abandoned calls, one statement for
+  all the process's predictive campaigns (`predictive-brake.repository.ts`, the guardrail's
+  predicate; "today" is the campaign's own calendar day, PR19), a failed read changing nothing. A
+  PD10 fallback holds the ratio at 1 (PR20).
+- **Surplus cancel**: on a ring-first tick, what rings above `FLOOR(ratio × (free + 1))` for 2 s is
+  hung up, newest first, only on a carrier that declares `cancelsRinging` (PR21). A cancelled dial
+  ends `canceled`, its contact back at once, uncharged (`endCancelledRinging`: neither
+  `attempt_count` nor the our-fault ledger moves, and the refusal breaker does not hear of it); a
+  dial answered before the hangup lands is kept as a call.
+
+**Observability.** Per predictive campaign: `agency_predictive_ratio`, `agency_predictive_one_to_one`
+(by reason), `agency_predictive_day_abandoned_pct` and `agency_predictive_target_abandoned_pct`
+(the leader's snapshot, every 15 s); `agency_predictive_surplus_dials_total` (`placed`: each call
+in flight above the free agents counted once, by the tick that placed it; `cancelled`: each hangup
+sent); `agency_pooled_reserve_total` (`reserved`, `none_free`, `error`); the answer-to-agent wait
+and the pooled bind latency histograms; `agency_abandoned_reason_total{reason="no_agent_available"}`.
+The alert `agy-predictive-abandoned-near-target` warns when a campaign's day rate stays above 80% of
+its target for 10 minutes, before the brake drops it to 1:1 or the guardrail pauses it
+(`docs/operations.md`, "Alert runbooks"); the overview dashboard's **Predictive: engine** row shows
+them all.
+
+**Reads with no agent (§7).** Every read that joins `reserved_agent_id` was checked: campaign
+figures (`/stats`, the 24-hour guardrail, the Insights rollup, the campaign report and exports)
+count an answered call with no agent, per-agent figures never attribute it, and lists show it with
+no agent (the report prints "Not reserved to an agent", unrated). One read changed: an agent's My
+calls bounded its range by their first session in the account, which a pooled call bound after it
+was placed could fall before; the bound allows an hour (PR22). Pinned by
+`test/integration/agency/predictive-agentless-reads.test.ts`. The 0028/0030 triggers need no change.
+
+**End to end on the floor harness.** `test/integration/load/floor-predictive.test.ts` runs the
+engine through one real `AgencyRuntime` over real Postgres and Redis (`floor-harness.ts`, its
+carrier now modelling a pooled dial: `answered` alone, then `bridged` from inside the bind, which
+names the agent; the engine's clock passed in through `AgencyRuntimeOptions.pacingNow` so the
+brake's 15 s and 60 s cadence is driven without waiting): ring first at scale (14 agents, the
+ratio climbing to 2, every answer bound to exactly one agent, the day's rate under target); two
+answers for one free agent; the station lost between the pick and the bind; surplus cancel when
+agents fill up, and none on a carrier that cannot (that campaign dials 1:1 and holds its free
+agents for the calls still ringing); the brake tripping to 1:1 after 50 answered and recovering;
+PD9; each PD10 fallback mid-run (the flag, media workers, the carrier), never paused, the mode
+kept; MC4 and the account's split with a predictive and a power campaign sharing numbers. Seeded;
+run under several `LOAD_SEED`s (in the PR). At a staging-like answer rate (about 16%) with 14
+agents at the default ceiling it abandoned no call; with every dial answered it reaches the 2%
+target after about 50 answers and holds at 1:1, as §9's simulation said.
+
+**Reviews.** Two independent reviews of the diff (runtime, concurrency and SQL; domain, API and
+tests) found the fall back to 1:1 and a pause stranding the pooled calls still ringing (fixed,
+PR31), the answer's pick with no deadline inside the grace (fixed, PR32), the brake's minute
+counting only ended calls (fixed: a call answered and still talking counts), the carrier's name in
+the refusals, and test gaps (closed). Left as they are, stated here: a ring-first batch is sized at
+plan time and does not re-check the free agents between its dials (bounded by ratio × free; the
+surplus cancel and the brake answer an over-dial); the inbound hold-back at the answer of a campaign
+no longer ticked uses the account it was last ticked under, and none after the process restarts.
+
+### Deviations from the plan, with reasons
+
+- PD7's reason on the pooled path: the brief said "no agent free, or the bind fails →
+  `no_agent_available`"; a failed bind keeps `station_lost` / `bind_failed` (PR17).
+- The static-audio clip is the abandon clip, not a column of its own (PR16).
+- The 1:1 of PD9 and PD10 dials by the power path, not ring first at ratio 1, so it is exactly
+  power's behaviour (PD9's "dials as a power campaign"); the brake's own 1:1 rings first.
+
+## 12. Rulings made in phase 2 (default, pending Manas)
+
+| ID | Ruling | Status |
+|---|---|---|
+| PR16 | **The static-audio clip is the campaign's abandon clip** (`abandon_announcement_id`): `static_audio` plays it on the pooled path as it always has on the power path; there is no second clip column | Default, pending Manas |
+| PR17 | **No waiting inside the grace, and one pick.** At a pooled call's answer the longest-waiting free agent is picked at once; with nobody free the no-agent action runs at once (the simulator lets a customer wait up to the grace for an agent to free up; the live system does not queue). A picked agent whose station fails at the bind is released and the customer gets the no-agent action, abandoned `station_lost` (the socket gone, the panel not sent) or `bind_failed` (the bridge refused), keeping those reasons' meaning (a workstation fact, not a pacing one); `no_agent_available` only when nobody was picked. No second pick is tried (another round trip inside the grace). The brake counts all three as a customer who waited | Default, pending Manas |
+| PR18 | **The brake lives in the leader's memory**: a new leader, a restart, a pause, a stop, a switch to power or a lost lease starts it again at 1:1 | Default, pending Manas |
+| PR19 | **"Today" for the brake's day rate** is the campaign's own calendar day, from midnight in its `default_timezone` (UTC when it has none or it is unusable); "the last minute" is answers in the last 60 s; both by the guardrail's predicate on ended attempts | Default, pending Manas |
+| PR20 | **A PD10 fallback holds the brake at 1** (as PR10 does for PD9): the ratio climbs from 1 when predictive can run again; the minute check keeps running, so a day-rate hold survives the fallback | Default, pending Manas |
+| PR21 | **Surplus cancel**: only what rings above `FLOOR(ratio × (free agents + 1))` (one agent's slack over PR11's allowance, so a one-agent wobble cancels nothing), only once the excess has lasted 2 s, newest first, never a dial being placed or answered, only on a carrier that declares `cancelsRinging` and only on the ring-first path (a campaign that falls back to 1:1 lets its pooled calls ring out). A cancelled dial is `canceled`, its contact back at once and uncharged; it counts as a placed dial in the campaign's figures (dials, connect-rate denominators) and is never an agent's | Default, pending Manas |
+| PR22 | **My calls includes a predictive call bound to the agent at the answer** even when it was placed before their first session in the account: the list's first-session bound allows an hour | Default, pending Manas |
+| PR23 | **A no-agent abandon is charged to the customer's allowance** like any abandoned call (the existing `abandoned` retry policy). `contact-settlement.ts` already records this as open; it is now reachable on predictive campaigns. Not charging it is a one-clause change | Default, pending Manas |
+| PR24 | **The conditions check's order**: the flag (only when making a campaign predictive), the mode lock, PD4, the carrier, the clip, machine detection; after the shape 400s and the existing carrier, announcement and assignment checks. The flag first: "pause it first" for a mode the account cannot have would mislead | Default, pending Manas |
+| PR25 | **Each check fires on what the request changes** (PD10): a PATCH of a predictive campaign is not refused because the flag was turned off later or its carrier stopped declaring `cancelsRinging`; the carrier is checked on making it predictive or changing the carrier, the clip on making it predictive, changing the action or clearing the clip | Default, pending Manas |
+| PR26 | **The target is held under the pause limit on a predictive campaign only**, as the CHECK is: a power campaign may keep a pause limit under 2%. The refusal names the target when the body sends it or the mode, else the pause limit | Default, pending Manas |
+| PR27 | **Machine detection is judged whatever the mode** (it is the carrier's option, PD6), when the request sets it or changes the carrier; every carrier refuses it until stage 8 | Default, pending Manas |
+| PR28 | **A retry campaign inherits predictive as is** with the flag off (PD12 with PD10); an override that makes a power parent's child predictive needs the flag; the child is judged as a draft | Default, pending Manas |
+| PR29 | **The template section `dialling`** sits after `assignment`, gated by `agency_predictive_enabled`; where the flag is off it fills in as Power with a note. A template is not checked for the clip (no section holds `abandon_announcement_id`; the create checks it), nor PD4 against an `assignment` it leaves unset (the chain decides it; the create answers 409) | Default, pending Manas |
+| PR31 | **A fall back to 1:1 with pooled calls still ringing** (PD9, PD10, a pause): one free agent is held for each call still ringing, so its answer finds somebody, and what rings above `FLOOR(1 × (free + 1))` is cancelled where the carrier can; the answer's candidates are the campaign's stations held now, whether or not the campaign is still led or running | Default, pending Manas |
+| PR32 | **The pick at the answer has a deadline**: the attempt's grace less 500 ms (at least 250 ms). Past it the customer gets the no-agent action (`no_agent_available`, the pick counted `error`), and an agent a late reply reserved is handed back | Default, pending Manas |
+| PR30 | **The ceiling** accepts any finite value from 1 to 3 (no two-decimal limit; the brake keeps its ratio to two decimals) | Default, pending Manas |

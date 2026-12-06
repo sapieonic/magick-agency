@@ -1222,4 +1222,15 @@ only"), on `cancelsRinging` alone (PR3), the strategy's demand clamp
 and PD9 on every tick (PR6–PR10), the predictive demand (PR11), the live estimates' window (PR12),
 figures from histograms (PR13), predictive dialling by the brake's ratio alone, the soon-free
 forecast measured but not dialled on (PR14), and `strategy_held` (PR15). On the same day Manas gave
-the go for phase 2 on the go/no-go's figures from staging's metrics (§9); phase 2 is in progress.
+the go for phase 2 on the go/no-go's figures from staging's metrics (§9). Phase 2 (the engine,
+behind the flag) is built and reviewed (§11); its rulings PR16–PR32 (§12; all default, pending
+Manas) are: the static audio is the abandon clip (PR16); no waiting inside the grace, one pick, and
+a picked agent whose station fails abandoned `station_lost` or `bind_failed` (PR17); the brake in
+the leader's memory from 1:1 (PR18); "today" as the campaign's own day (PR19); a PD10 fallback
+holding the brake at 1 (PR20); the surplus cancel's slack, hold and order, a cancelled ring a placed
+dial of no agent (PR21); My calls' hour of slack (PR22); a no-agent abandon charged to the
+customer's allowance (PR23); the conditions check's order and scope (PR24, PR25); the target under
+the pause limit on a predictive campaign only (PR26); machine detection judged on any mode (PR27);
+a retry inheriting predictive with the flag off (PR28); the template section `dialling` (PR29); the
+ceiling's precision (PR30); a fall back to 1:1 or a pause holding agents for the calls still ringing
+(PR31); and the pick's deadline (PR32).

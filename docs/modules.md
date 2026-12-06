@@ -39,7 +39,8 @@ The files Twilio (TW1–TW33, 2026-12-03) and its two reviews added show `—`: 
 in the PR; a unit file they changed shows the count Vitest printed on 2026-12-03, and an integration
 file they changed keeps its earlier count. The files predictive dialling's phase 1 (2026-12-06) added
 show `—` too (their printed counts are in the PR); a unit file it changed shows the count Vitest
-printed that day, which also corrects an older stale count.
+printed that day, which also corrects an older stale count. So do the files its phase 2 added
+(2026-12-06, the counts in the PR); a file it changed keeps its earlier count.
 
 For how the pieces fit together, read [`architecture.md`](architecture.md); for boundaries,
 [`seams.md`](seams.md).
@@ -414,6 +415,26 @@ Predictive dialling, phase 1 (`docs/predictive.md` §8): `pacing/pacing-strategy
 | `apps/server/test/unit/agency/predictive-estimates-metrics.test.ts` (publishes, null absent, running only, each campaign's agents, errors logged, the boot refresh inside the one-at-a-time guard; mutation-checked) | — |
 | `apps/server/test/unit/scripts/predictive-go-no-go.test.ts` | — |
 | `apps/server/test/integration/agency/predictive-window.test.ts` (the window's SQL equal to `windowSamples` on the same rows, a window wider than the handle lookback included, running campaigns only; mutation-checked) | — |
+
+Predictive dialling, phase 2 (`docs/predictive.md` §11): `predictive/pooled-dialing.ts` (the contract between the ring-first dialer and pacing: `PooledDialCommand`, `PooledDialer`, `PooledCandidateSource`), `predictive/conditions.ts` (the conditions check on a create, a PATCH, a retry and a template: the flag, the mode lock, PD4 both ways, the carrier, the clip, machine detection; PR24–PR29; run by `api/routes/agency-campaigns/guards.ts` `predictiveConditionsRejected`), `predictive/runtime-conditions.ts` (the tick's path rule, ring first or 1:1 by the power path, and the 1:1 reason, PD9 and PD10, shared with the health read), `predictive/one-to-one-read.ts` (the stall `predictive_one_to_one` for the stats route), `pacing/predictive-pacing-state.ts` (the brake per led predictive campaign: the 15 s adjustment, the 60 s check, the snapshot for the `agency_predictive_*` engine gauges, `surplusToCancel`, `surplusPlaced`), `db/repositories/agency/predictive-brake.repository.ts` (today's and the last minute's answered and abandoned calls of the process's predictive campaigns, one statement, the guardrail's predicate). In `agency-dialer.ts`: `dialPooled`, `onPooledAnswered`, `cancelRingingPooled`, `takeNoAgentAnswers`; in `agent-state-machine.ts`: `RESERVE_POOLED_SCRIPT` (`reservePooled`) and `getMany`'s failed batch (`batchReadFailed`); in `pacing-engine.ts`: `ringFirstContext`, `dialPooledUpTo`, `pooledCandidates`; in the attempt repository: `createPooled`, `bindPooledAgent`, `endCancelledRinging`.
+
+| Test file | Cases |
+|---|---|
+| `apps/server/test/unit/agency/predictive-conditions.test.ts` (each refusal, its order, what a request changes; mutation-checked) | — |
+| `apps/server/test/integration/api/agency-campaign-predictive.test.ts` (create and PATCH through the routes, every refusal both ways, bounds, the mode lock, audit, retry inheritance, the template section; mutation-checked) | — |
+| `apps/server/test/integration/agency/pooled-dialing.test.ts` (ring first with no frame to anyone, the pick, the bind, wrap-up; two answers for one agent; the socket lost between answer and bind; no agent free; the guard fields; surplus cancel uncharged; the reaper; the bind latency, p99 under 150 ms; mutation-checked) | — |
+| `apps/server/test/integration/agency/agency-agent-pooled-reserve.test.ts` (the Lua pick on real Redis: the state, each guard field, the order, one winner under concurrency; mutation-checked) | — |
+| `apps/server/test/unit/agency/pacing-engine-predictive.test.ts` (the path, the lifted clamp, the split with a power campaign, the brake's trip, burst and recovery, PD9, each PD10 fallback, surplus cancel and its guard, no owner's caller ID; mutation-checked) | — |
+| `apps/server/test/unit/agency/predictive-runtime-conditions.test.ts` (each reason and their order; mutation-checked) | — |
+| `apps/server/test/unit/agency/predictive-pacing-state.test.ts` | — |
+| `apps/server/test/unit/agency/agent-state-get-many-failure.test.ts` (a failed batch told apart from agents all gone; mutation-checked) | — |
+| `apps/server/test/integration/agency/predictive-pacing.test.ts` (the brake's counts statement, today in the campaign's zone, MC4 across a predictive and a power campaign, a failed state read; mutation-checked) | — |
+| `apps/server/test/integration/agency/predictive-health-stall.test.ts` (the stall through the stats route) | — |
+| `apps/server/test/integration/agency/predictive-agentless-reads.test.ts` (campaign figures count an answered call with no agent, per-agent figures never attribute it, lists show it; My calls' bound, PR22; mutation-checked) | — |
+| `packages/db/test/integration/db/predictive-settings-migration.test.ts` (0096: the defaults, every CHECK, PD4's backstop, the target under the limit on a predictive campaign only, down then up; mutation-checked) | — |
+| `packages/domain/test/unit/predictive/contract-vocabularies.test.ts` (the leaves' kinds and modes held to the contract's) | — |
+| `apps/server/test/unit/agency/pooled-pick-deadline.test.ts` (the pick's deadline, a late pick handed back, PR32) | — |
+| `apps/server/test/integration/load/floor-predictive.test.ts` (through one real runtime: ring first at scale, two answers for one agent, the station lost at the bind, surplus cancel and none on a carrier that cannot, the brake's trip and recovery, PD9, each PD10 fallback, MC4 and the split with a power campaign; seeded; mutation-checked) | — |
 
 ### `apps/server/src/agency/assignment/`
 
