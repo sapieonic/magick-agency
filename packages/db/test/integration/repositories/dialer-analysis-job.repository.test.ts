@@ -150,6 +150,19 @@ describe('dialerAnalysisJobRepository (integration)', () => {
     // The live generation still can.
     expect(await repo.markSkipped(job.id, call.id, claimed!.claim_generation, 'NO_RECORDING', 'n')).toBe(true);
     expect(await callStatus(call.id)).toBe('skipped');
+    expect((await repo.findById(job.id))!.analysis_audio_seconds).toBeNull();
+  });
+
+  it('an ANALYSIS_TOO_SHORT skip records the transcribed audio seconds and keeps the transcript', async () => {
+    const call = await callWithRecording();
+    const job = await enqueue(call);
+    const [claimed] = await repo.claimRunnable(1);
+    expect(await repo.persistTranscript(job.id, call.id, claimed!.claim_generation, TRANSCRIPT)).toBe(true);
+    expect(await repo.markSkipped(job.id, call.id, claimed!.claim_generation, 'ANALYSIS_TOO_SHORT', 'short', { analysisAudioSeconds: 80 })).toBe(true);
+    expect(await repo.findById(job.id)).toMatchObject({ status: 'skipped', error_code: 'ANALYSIS_TOO_SHORT', analysis_audio_seconds: 80 });
+    const row = (await getTestPool().query(`SELECT analysis_status, conversation_log FROM agency_calls WHERE id = $1`, [call.id])).rows[0]!;
+    expect(row.analysis_status).toBe('skipped');
+    expect(row.conversation_log).toEqual(TRANSCRIPT.conversation_log);
   });
 
   it('mirrors failed/expired states, recovery preserves attempts_total, and manual retry respects ceiling', async () => {

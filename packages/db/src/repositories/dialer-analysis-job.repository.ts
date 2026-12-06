@@ -657,6 +657,11 @@ export class DialerAnalysisJobRepository {
    * row's `analysis_status='skipped'`. The call
    * write is DSAR-guarded so an erased call is never resurrected. Returns false
    * when the fence rejects it.
+   *
+   * `opts.analysisAudioSeconds`, for a skip that comes after a paid transcription (the runner's
+   * `ANALYSIS_TOO_SHORT`: transcribed, not analysed), records the audio seconds on the job as
+   * {@link completeWithAnalysis} does, so the usage counts meter it. Without it the statements are
+   * exactly what they were and the column is left alone.
    */
   async markSkipped(
     id: string,
@@ -664,6 +669,7 @@ export class DialerAnalysisJobRepository {
     generation: number,
     errorCode: string,
     errorMessage: string,
+    opts: { analysisAudioSeconds?: number } = {},
   ): Promise<boolean> {
     const pool = getPool();
     const client = await pool.connect();
@@ -674,12 +680,16 @@ export class DialerAnalysisJobRepository {
         await client.query('ROLLBACK');
         return false;
       }
+      const audioSeconds = opts.analysisAudioSeconds;
+      const values: unknown[] = [id, errorCode, errorMessage.slice(0, 2000)];
+      if (audioSeconds !== undefined) values.push(audioSeconds);
       await client.query(
         `UPDATE dialer_analysis_jobs
          SET status = 'skipped',
-             error_code = $2, error_message = $3
+             error_code = $2, error_message = $3${audioSeconds === undefined ? '' : `,
+             analysis_audio_seconds = $4`}
          WHERE id = $1`,
-        [id, errorCode, errorMessage.slice(0, 2000)],
+        values,
       );
       await client.query(
         `UPDATE agency_calls SET analysis_status = 'skipped'

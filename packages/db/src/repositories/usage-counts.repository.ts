@@ -14,7 +14,10 @@ import { getPool } from '../connection.js';
  *  - `connected_calls` — those with `bridged_at IS NOT NULL`;
  *  - `talk_seconds` — Σ `talk_seconds` over those dials;
  *  - `analysis_audio_seconds` — Σ `dialer_analysis_jobs.analysis_audio_seconds`
- *    for the jobs on those dials' calls.
+ *    for the jobs on those dials' calls, whatever their status: a completed job,
+ *    and a job skipped `ANALYSIS_TOO_SHORT` (transcribed, not analysed), whose
+ *    transcribed seconds the runner records with the skip. Other skips and
+ *    failures transcribed nothing billable and leave the column null.
  *
  * ── Manual calls are counted at the agency rate (SP5) ──────────────────────
  * A soft-phone dial (docs/softphone.md) is an agency call, metered like a campaign
