@@ -184,7 +184,8 @@ export function adjustBrake(state: BrakeState, observation: BrakeObservation, se
     // Any customer waited in the minute: over-dialling (module note, rule 1).
     return next(state, clampRatio(current - settings.stepDown, settings), samples, 'down');
   }
-  if (meanWaiting === 0 && meanFree >= settings.upMinFreeAgents) {
+  // Nobody waited (the branch above): agents free on average → up.
+  if (meanFree >= settings.upMinFreeAgents) {
     const up = clampRatio(current + settings.stepUp, settings);
     return next(state, up, samples, up === current ? 'at_ceiling' : 'up');
   }
