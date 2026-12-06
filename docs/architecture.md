@@ -874,7 +874,15 @@ every account the caller belongs to (CH2) where every internal handler is single
   hands over the bytes it fetched (a resumed run fetches them again, from the transcript's
   `source_url`), the service uploads them once and deletes the upload after, and heartbeats the
   job's claim before every request so a slow run is not recovered from under it; profiles in
-  `call_analysis_profiles`, served at `/proxy/call-analysis-profiles`.
+  `call_analysis_profiles`, served at `/proxy/call-analysis-profiles`. The stored analysis's
+  `_meta` has `prompt_tokens`, `completion_tokens` and, when the provider reports them,
+  `thinking_tokens` (absent on older rows; Gemini bills them as output on top of
+  `completion_tokens`). Every answered request logs one line, "Post-call analysis response"
+  (component `post-call-analysis`: `callId`, `provider`, `model`, `modelVersion`, `purpose`,
+  `input`, `finishReason`, `durationMs`, `promptTokens`, `candidateTokens`, `thoughtTokens`,
+  `totalTokens`), the counterpart of the transcriber's "Gemini transcription window response";
+  never the prompt, the answer or a vendor message. A request that throws has no usage and is
+  logged by the retry ("Analysis LLM call retry") or the runner instead.
 - **Why a summary is waiting** (decision AD1): a call's `analysis_status` stays `pending` for as
   long as its job is `queued`, which includes every day the AI vendor refuses (a rate-limited
   requeue uses no attempt). The call reads (the attempt detail, the soft-phone detail's media leg

@@ -48,6 +48,8 @@ export interface CallAnalysisResult {
     analyzed_at?: string;
     prompt_tokens?: number;
     completion_tokens?: number;
+    /** Thinking tokens, when the provider reported them (absent on older rows). */
+    thinking_tokens?: number;
   };
   common?: {
     summary?: string;

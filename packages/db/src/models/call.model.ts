@@ -37,6 +37,12 @@ export interface CallAnalysisResult {
     latency_ms: number;
     prompt_tokens: number;
     completion_tokens: number;
+    /**
+     * Thinking (reasoning) tokens, when the provider reported them; absent on rows written
+     * before they were stored and when it reported none. Gemini bills them as output on top
+     * of `completion_tokens`; OpenAI's `completion_tokens` already include its reasoning tokens.
+     */
+    thinking_tokens?: number;
     analyzed_at: string;
   };
 }

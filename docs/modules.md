@@ -716,7 +716,7 @@ Files: `analysis.service.ts`, `bridge-analysis-hooks.ts`, `dimension-presets.ts`
 |---|---|
 | `apps/server/test/integration/analysis/pipeline.test.ts` (with identical truncated audio rescued by its second transcription, and an unchanged truncated recording transcribed twice over every attempt, TR1) | ~13 |
 | `apps/server/test/integration/analysis/worker-pool.test.ts` | ~2 |
-| `apps/server/test/unit/analysis/analysis.service.test.ts` | 22 |
+| `apps/server/test/unit/analysis/analysis.service.test.ts` | 25 |
 | `apps/server/test/unit/analysis/bootstrap-analysis.test.ts` | 17 |
 | `apps/server/test/unit/analysis/bridge-analysis-hooks.test.ts` (the gate ladder; the talking style gate: a throw costs the call nothing and is counted `gate_error`, a taken place the job does not carry given back) | 37 |
 | `apps/server/test/unit/analysis/dimension-presets.test.ts` | 10 |

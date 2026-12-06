@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   OpenAICtor: vi.fn(),
   AzureOpenAICtor: vi.fn(),
   logWarn: vi.fn(),
+  logInfo: vi.fn(),
 }));
 
 vi.mock('openai', () => ({
@@ -25,7 +26,7 @@ vi.mock('openai', () => ({
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createChildLogger: () => ({
-    info: vi.fn(),
+    info: mocks.logInfo,
     warn: mocks.logWarn,
     error: vi.fn(),
     debug: vi.fn(),
@@ -441,5 +442,112 @@ describe('PostCallAnalysisService with audio input', () => {
     expect(client.uploadFile).not.toHaveBeenCalled();
     expect(client.generateJson.mock.calls[0]![0].input).toEqual([{ type: 'text', text: expect.any(String) }]);
     expect(result._meta.input).toBe('transcript');
+  });
+});
+
+describe('PostCallAnalysisService usage: thinking tokens in _meta, one log line per request', () => {
+  /** The transcript the model is shown carries this, so a log line holding it would leak the call. */
+  const SECRET = 'my card number is 4111';
+  const transcript: ConversationEntry[] = [
+    { role: 'assistant', content: 'Hello, this is Acme.', timestamp: new Date().toISOString() },
+    { role: 'user', content: SECRET, timestamp: new Date().toISOString() },
+  ];
+
+  function fakeClient() {
+    return {
+      provider: 'gemini' as const,
+      model: 'gemini-3.5-flash',
+      capabilities: { fileInput: true },
+      generateJson: vi.fn(),
+      uploadFile: vi.fn(),
+      deleteFile: vi.fn(),
+    };
+  }
+  const service = (client: ReturnType<typeof fakeClient>) =>
+    new PostCallAnalysisService({ client, timeoutMs: 30000, maxConversationTurns: 200, temperature: null });
+  const responseLines = () => mocks.logInfo.mock.calls.filter((c) => c[1] === 'Post-call analysis response');
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('stores the thinking tokens beside prompt and completion tokens, and logs the request without content', async () => {
+    const client = fakeClient();
+    client.generateJson.mockResolvedValueOnce({
+      text: JSON.stringify(validAnalysisResponse),
+      finish: 'stop',
+      providerFinishReason: 'STOP',
+      finishMessage: SECRET,
+      usage: { inputTokens: 900, outputTokens: 50, thoughtTokens: 400, totalTokens: 1350 },
+      model: 'gemini-3.5-flash',
+      modelVersion: 'gemini-3.5-flash-001',
+    });
+
+    const result = await service(client).analyze('call-u1', transcript, emptyConfig);
+
+    expect(result._meta).toEqual({
+      model: 'gemini-3.5-flash',
+      provider: 'gemini',
+      input: 'transcript',
+      latency_ms: expect.any(Number),
+      prompt_tokens: 900,
+      completion_tokens: 50,
+      thinking_tokens: 400,
+      analyzed_at: expect.any(String),
+    });
+    expect(responseLines()).toEqual([[
+      {
+        callId: 'call-u1',
+        provider: 'gemini',
+        model: 'gemini-3.5-flash',
+        modelVersion: 'gemini-3.5-flash-001',
+        purpose: 'post_call_analysis',
+        input: 'transcript',
+        finishReason: 'STOP',
+        promptBlockReason: undefined,
+        durationMs: expect.any(Number),
+        promptTokens: 900,
+        candidateTokens: 50,
+        thoughtTokens: 400,
+        totalTokens: 1350,
+      },
+      'Post-call analysis response',
+    ]]);
+    expect(JSON.stringify(mocks.logInfo.mock.calls)).not.toContain(SECRET);
+    expect(JSON.stringify(mocks.logInfo.mock.calls)).not.toContain('Acme');
+  });
+
+  it('a provider that reports no thinking tokens: no thinking_tokens in _meta (absent, not 0), none in the log', async () => {
+    const client = fakeClient();
+    client.generateJson.mockResolvedValueOnce({
+      text: JSON.stringify(validAnalysisResponse), finish: 'stop', usage: { inputTokens: 10, outputTokens: 5 }, model: 'gemini-3.5-flash',
+    });
+
+    const result = await service(client).analyze('call-u2', transcript, emptyConfig);
+
+    expect(result._meta).not.toHaveProperty('thinking_tokens');
+    expect(result._meta).toMatchObject({ prompt_tokens: 10, completion_tokens: 5 });
+    const [fields] = responseLines()[0]!;
+    expect(fields).toMatchObject({ promptTokens: 10, candidateTokens: 5 });
+    expect(fields).not.toHaveProperty('thoughtTokens');
+    expect(fields).not.toHaveProperty('totalTokens');
+  });
+
+  it('logs every answered request, a retried one included', async () => {
+    vi.useFakeTimers();
+    const client = fakeClient();
+    client.generateJson
+      .mockResolvedValueOnce({ text: '', finish: 'max_tokens', providerFinishReason: 'MAX_TOKENS', usage: { inputTokens: 900, outputTokens: 8192, thoughtTokens: 30 }, model: 'gemini-3.5-flash' })
+      .mockResolvedValueOnce({ text: JSON.stringify(validAnalysisResponse), finish: 'stop', usage: { inputTokens: 900, outputTokens: 60 }, model: 'gemini-3.5-flash' });
+    try {
+      const outcome = service(client).analyze('call-u3', transcript, emptyConfig);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(responseLines().map(([fields]) => [fields.finishReason, fields.candidateTokens, fields.thoughtTokens])).toEqual([
+      ['MAX_TOKENS', 8192, 30],
+      [undefined, 60, undefined],
+    ]);
   });
 });

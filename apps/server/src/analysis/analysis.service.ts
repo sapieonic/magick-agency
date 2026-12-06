@@ -167,6 +167,7 @@ export class PostCallAnalysisService {
       parsed = await withRetry(
         async () => {
           await opts?.heartbeat?.();
+          const requestStart = Date.now();
           const response = await this.client.generateJson({
             purpose: 'post_call_analysis',
             system: systemPrompt,
@@ -175,6 +176,24 @@ export class PostCallAnalysisService {
             ...(this.temperature !== null ? { temperature: this.temperature } : {}),
             timeoutMs: this.timeoutMs,
           });
+          // One line per answered request (a retry logs its own), the analysis counterpart of
+          // the transcriber's "Gemini transcription window response": what was used and how long
+          // it took. Codes and counts only, never the prompt, the answer or a vendor message.
+          log.info(
+            {
+              callId,
+              provider: this.client.provider,
+              model: this.client.model,
+              modelVersion: response.modelVersion,
+              purpose: 'post_call_analysis',
+              input: this.input,
+              finishReason: response.providerFinishReason,
+              promptBlockReason: response.blockReason,
+              durationMs: Date.now() - requestStart,
+              ...usageLogFields(response.usage),
+            },
+            'Post-call analysis response',
+          );
 
           if (!response.text) {
             throw new Error('Empty response from analysis LLM');
@@ -225,6 +244,8 @@ export class PostCallAnalysisService {
         latency_ms: latencyMs,
         prompt_tokens: parsed.usage.inputTokens ?? 0,
         completion_tokens: parsed.usage.outputTokens ?? 0,
+        // Only when the provider reported it: absent is "not reported", never zero.
+        ...(parsed.usage.thoughtTokens != null ? { thinking_tokens: parsed.usage.thoughtTokens } : {}),
         analyzed_at: new Date().toISOString(),
       },
     };
@@ -243,4 +264,17 @@ export class PostCallAnalysisService {
       style: styleRubricVersion === null ? null : { version: styleRubricVersion, raw: parsed.result.style ?? null },
     };
   }
+}
+
+/**
+ * The usage fields of the per-request log line, named as the transcriber's window log names them
+ * (`promptTokens`, `candidateTokens`, `thoughtTokens`, `totalTokens`), each only when reported.
+ */
+function usageLogFields(usage: AiUsage): Record<string, number> {
+  return {
+    ...(usage.inputTokens != null ? { promptTokens: usage.inputTokens } : {}),
+    ...(usage.outputTokens != null ? { candidateTokens: usage.outputTokens } : {}),
+    ...(usage.thoughtTokens != null ? { thoughtTokens: usage.thoughtTokens } : {}),
+    ...(usage.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
+  };
 }
