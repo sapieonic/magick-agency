@@ -149,12 +149,14 @@ describe('predictive estimates refresher', () => {
       windowRow({ campaign_id: 'c2', session_ids: [] }),
       windowRow({ campaign_id: 'c3', session_ids: ['c'] }),
     ]);
-    const getMany = vi.fn().mockResolvedValue([live('on_call', 1), live('wrapup', 1), live('on_call', 1)]);
+    // c1's two agents are free and c3's one is busy: a split that handed c3 the batch's head
+    // (c1's agents) would publish c1: 0 and c3: 0.
+    const getMany = vi.fn().mockResolvedValue([live('available', 1), live('available', 1), live('on_call', 1)]);
     await refreshPredictiveEstimates({ getMany });
     expect(getMany).toHaveBeenCalledTimes(1);
     expect(getMany).toHaveBeenCalledWith(['a', 'b', 'c']);
     const busy = Object.fromEntries((await series('agency_predictive_busy_agents')).map((s) => [s.attrs.campaign_id, s.value]));
-    expect(busy).toEqual({ c1: 2, c2: 0, c3: 1 });
+    expect(busy).toEqual({ c1: 0, c2: 0, c3: 1 });
   });
 
   it('a failing read is logged, never thrown out of the timer, and leaves the snapshot to its TTL', async () => {
