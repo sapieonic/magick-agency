@@ -1184,3 +1184,15 @@ buttons, starting points not called templates, the template editor on the same s
 ## Carrier account modes (CR)
 
 Rulings CR1–CR15 (2026-11-25; some decided, the rest pending Manas) are in [`carriers.md`](carriers.md) §3: which carrier accounts a call may be placed on (the service's own, a tenant's own, or both), VoiceLink on a tenant's own account, numbers added by hand and pinned to a credential, and what adding a carrier means.
+
+## Predictive dialling (PD)
+
+Designed 2026-12-04, nothing built. Manas decided PD1–PD6 on 2026-12-06: power or predictive
+chosen per campaign behind a governance flag (PD1); what happens when no agent is free is an
+action from a growing list, static audio now, a MagickVoice AI agent and a reserve agent's phone
+later (PD2; the AI action needs S7 amended first); Plivo only, through carrier capabilities and
+shared interfaces built to extend (PD3); shared lists only, with care in New campaign (PD4);
+single process only for now (PD5); answering-machine detection a campaign option, no market rules
+(PD6). Defaults PD7–PD12 (abandoned unchanged, the brake, 1:1 below 10 agents, 1:1 where it
+cannot dial predictively, measure first, retry campaigns inherit) are pending. All in
+[`predictive.md`](predictive.md) §1–§2.
