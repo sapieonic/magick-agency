@@ -373,7 +373,7 @@ describe('predictive dialling on the floor (load)', () => {
   describe('surplus ringing calls when agents fill up', () => {
     /**
      * Twelve agents, every dial ringing until answered: the ratio climbs to its ceiling (2) and 24
-     * calls ring. Then eight are answered (eight agents on calls that go on): 4 free, 16 ringing,
+     * calls ring. Then the eight placed last are answered (eight agents on calls that go on): 4 free, 16 ringing,
      * against an allowance of FLOOR(2 × (4 + 1)) = 10.
      */
     async function fillUp(provider: string) {
@@ -390,7 +390,8 @@ describe('predictive dialling on the floor (load)', () => {
       expect(world.brakeSample('C')?.ratio, `seed ${world.seed}`).toBe(2);
       const ringing = ringingPooled(world, 'C');
       expect(ringing.length, `seed ${world.seed}`).toBe(24);
-      await world.carrier.answerNow(ringing.slice(0, 8).map((c) => c.attemptId));
+      // The most recently placed eight: the ones a cancel takes first were it to take answered calls.
+      await world.carrier.answerNow(ringing.slice(-8).map((c) => c.attemptId));
       expect(await world.checkInvariants()).toEqual([]);
       expect((await agentsIn(world, 'C', 'on_call')).length).toBe(8);
       expect(ringingPooled(world, 'C').length).toBe(16);
