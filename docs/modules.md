@@ -1534,7 +1534,7 @@ Files: `gemini-transcriber.ts`, `index.ts`, `recording-fetcher.ts`, `sarvam-tran
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/transcription/gemini-transcriber.test.ts` | 21 |
-| `apps/server/test/unit/transcription/index.test.ts` | 13 |
+| `apps/server/test/unit/transcription/index.test.ts` | 15 |
 | `apps/server/test/unit/transcription/recording-fetcher.test.ts` (with RC3's failure counter by reason, and Plivo's regional media hosts on the real access) | 47 |
 | `apps/server/test/unit/transcription/sarvam-transcriber.test.ts` | 7 |
 
