@@ -56,7 +56,7 @@ import { CarrierRefusalBreaker, refusalStreakOf } from './carrier-refusal-breake
 import { classifyDialRefusal, dialWasSent } from '../core/bridge/dial-refusals.js';
 import type { BreakRegistry } from '@magick-agency/domain/break-manager';
 import { DEFERRED_HANGUP_MS, elapsedSeconds } from '@magick-agency/domain/timers';
-import { resolveAbandonClip } from './abandon-clip.js';
+import { noAgentActionFor, noAgentActionKindOf } from './no-agent-actions.js';
 import { isAbandonedAttempt } from '@magick-agency/domain/abandonment-predicate';
 import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
 import {
@@ -2329,14 +2329,19 @@ export class AgencyDialer {
    * worth trading for the chance to resume. Here nothing has been said yet:
    * there is no conversation to preserve, so waiting buys the customer nothing
    * and costs them up to 8s of silence before the same apology. Answering with
-   * an apology now is the honest outcome, and it keeps the abandonment metric
-   * measuring what regulators mean by it rather than under-counting the cases
-   * where an agent happened to come back.
+   * the campaign's no-agent action now is the honest outcome, and it keeps the
+   * abandonment metric measuring what regulators mean by it rather than
+   * under-counting the cases where an agent happened to come back.
    *
-   * The attempt's terminal write is NOT done here — `localHangup` produces the
-   * bridge's `ended` event and the ordinary lifecycle handler classifies it, so
-   * there is exactly one place an attempt is settled. Writing it here as well
-   * would race that handler for the same row.
+   * What the customer then gets is the campaign's no-agent action (PD2,
+   * `no-agent-actions.ts`): today `static_audio` for every campaign, the apology
+   * clip then a hangup. The call is abandoned whatever the action does (PD7).
+   *
+   * The attempt's terminal write is NOT done here — the action ends the call
+   * through the bridge, `localHangup` produces the bridge's `ended` event and the
+   * ordinary lifecycle handler classifies it, so there is exactly one place an
+   * attempt is settled. Writing it here as well would race that handler for the
+   * same row.
    */
   private async abandonAnsweredCall(live: LiveAttempt): Promise<void> {
     const { cmd } = live;
@@ -2346,26 +2351,11 @@ export class AgencyDialer {
     );
     live.abandoned = true;
 
-    // Scoped against the CAMPAIGN's own tenancy, not the dial command's. They are
-    // the same by construction, but the campaign row is what holds the reference,
-    // so it is the authority on whose announcement the reference is allowed to be.
-    const clip = await resolveAbandonClip(cmd.campaign.abandon_announcement_id, {
-      tenantId: cmd.campaign.tenant_id,
-      accountId: cmd.campaign.account_id,
+    await noAgentActionFor(noAgentActionKindOf(cmd.campaign)).run({
+      attemptId: cmd.attemptId,
+      campaign: cmd.campaign,
+      bridge: this.bridge,
     });
-    if (clip.hash) {
-      const played = await this.bridge.playClipToCarrierThenHangUp(cmd.attemptId, {
-        clipHash: clip.hash,
-        outcome: 'abandoned',
-      });
-      if (played) return;
-      log.warn({ attemptId: cmd.attemptId }, 'Abandon clip could not be played — hanging up bare');
-    }
-
-    // No clip, or it could not reach the carrier. Hang up anyway: an open line
-    // with nobody on it is worse than a short one, and the attempt is still
-    // recorded `abandoned` by the lifecycle handler either way.
-    await this.bridge.forceEndWithOutcome(cmd.attemptId, 'abandoned');
   }
 
   // ─── Presence resilience ──────────────────────────────────────────────────
