@@ -31,7 +31,7 @@ import {
   staticAudioAction,
   type NoAgentActionBridge,
 } from '../../../src/agency/no-agent-actions.js';
-import { NO_AGENT_ACTION_KINDS, noAgentActionSpec } from '@magick-agency/domain/predictive/no-agent-action';
+import { NO_AGENT_ACTION_KINDS } from '@magick-agency/domain/predictive/no-agent-action';
 
 const CAMPAIGN = {
   id: 'camp-1', tenant_id: 't-campaign', account_id: 'a-campaign', abandon_announcement_id: 'ann-1',
@@ -107,22 +107,11 @@ describe('static_audio', () => {
     expect(resolveAbandonClip).toHaveBeenCalledWith(null, { tenantId: 't-campaign', accountId: 'a-campaign' });
     expect(bridge.forceEndWithOutcome).toHaveBeenCalledWith('att-4', 'abandoned');
   });
-
-  it('carries the domain spec: needs a clip, counts as abandoned', () => {
-    expect(staticAudioAction.kind).toBe('static_audio');
-    expect(staticAudioAction.needs).toEqual(['clip']);
-    expect(staticAudioAction.countsAsAbandoned).toBe(true);
-  });
 });
 
 describe('the lookup', () => {
-  it('has a runner for every kind the domain declares, under that kind and spec', () => {
-    for (const kind of NO_AGENT_ACTION_KINDS) {
-      const runner = noAgentActionFor(kind);
-      expect(runner.kind).toBe(kind);
-      expect(runner.needs).toEqual(noAgentActionSpec(kind).needs);
-      expect(runner.countsAsAbandoned).toBe(noAgentActionSpec(kind).countsAsAbandoned);
-    }
+  it('has a runner for every kind the domain declares', () => {
+    for (const kind of NO_AGENT_ACTION_KINDS) expect(typeof noAgentActionFor(kind).run).toBe('function');
   });
 
   it('finds static_audio by its kind', () => {

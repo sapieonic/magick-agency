@@ -1,4 +1,5 @@
 import { createChildLogger } from '@magick-agency/observability';
+import { AGENCY_LIVE_CONCURRENCY_REFRESH_MS } from '@magick-agency/domain/timers';
 import {
   estimateCampaign,
   type BusyAgent,
@@ -36,8 +37,8 @@ const log = createChildLogger({ component: 'agency-predictive-estimates' });
  * sessions) and ONE pipelined Redis read of those sessions' states (`AgentStateMachine.getMany`).
  */
 
-/** How often the estimates are refreshed: the brake's interval (PD8) and the live-concurrency cadence. */
-export const PREDICTIVE_ESTIMATES_REFRESH_MS = 15_000;
+/** How often the estimates are refreshed: the live-concurrency cadence, also the brake's 15 s (PD8). */
+export const PREDICTIVE_ESTIMATES_REFRESH_MS = AGENCY_LIVE_CONCURRENCY_REFRESH_MS;
 
 /**
  * The agents a forecast waits on: those `on_call` (talk left, then a whole wrap-up) or in
@@ -63,30 +64,16 @@ export function busyAgentsOf(states: ReadonlyArray<AgentLiveState | null>, nowMs
 
 /** One campaign's estimates as the gauges' sample. */
 function toSample(row: PredictiveWindowRow, e: CampaignEstimates): AgencyPredictiveEstimateSample {
-  return {
-    tenant_id: row.tenant_id,
-    campaign_id: row.campaign_id,
-    resolvedDials: e.resolvedDials,
-    answerProbability: e.answerProbability,
-    answeredDials: e.answeredDials,
-    timeToAnswerP50Sec: e.timeToAnswerP50Sec,
-    timeToAnswerP90Sec: e.timeToAnswerP90Sec,
-    handledCalls: e.handledCalls,
-    handleMeanSec: e.handleMeanSec,
-    handleP50Sec: e.handleP50Sec,
-    busyAgents: e.busyAgents,
-    agentsFreeWithin15s: e.agentsFreeWithinSec,
-    nextFreeSec: e.nextFreeSec,
-  };
+  return { tenant_id: row.tenant_id, campaign_id: row.campaign_id, ...e };
 }
 
 /**
  * The estimates of every campaign in `windows`, given every session's live state (in the order
  * of the campaigns' `session_ids`, flattened). It runs on the main process, which also carries
  * call audio, so it gives the event loop back between campaigns: one campaign's estimate is a few
- * milliseconds to tens on a large floor (`estimateCampaign`), never all of them in one go.
+ * milliseconds, about 15 for 200 busy agents (`estimateCampaign`), never all of them in one go.
  */
-export async function estimatesOf(
+async function estimatesOf(
   windows: readonly PredictiveWindowRow[],
   states: ReadonlyArray<AgentLiveState | null>,
   nowMs: number,

@@ -450,7 +450,7 @@ observableGauge<'tenant_id' | 'state'>(meter, 'agency_live_manual_calls_current'
 //   no label set outlives it. Labels are `tenant_id` and `campaign_id` only, and only for
 //   RUNNING campaigns (the read's own filter): the cardinality is the running campaigns, a
 //   handful per account. Two quantiles are two gauges, not a `quantile` label.
-// - **Expired at collection** after {@link AGENCY_PREDICTIVE_ESTIMATES_TTL_MS}: these describe
+// - **Expired at collection** after {@link AGENCY_LIVE_ATTEMPTS_TTL_MS} (the same refresh cadence): these describe
 //   the floor right now, so a snapshot minutes old is a reading of something else.
 // - **`null` is absent, never 0.** Below the minimum sample (20) an estimate is not published;
 //   "too few calls to say" and "nobody answers" are different findings. The sample counts are
@@ -477,16 +477,11 @@ export type AgencyPredictiveEstimateSample = {
   /** Agents on a call or in wrap-up right now. A real count: 0 is published. */
   busyAgents: number;
   /** Expected busy agents free within 15 s (0 with nobody busy). */
-  agentsFreeWithin15s: number | null;
+  agentsFreeWithinSec: number | null;
   /** Expected seconds until the first busy agent is free. */
   nextFreeSec: number | null;
 };
 
-/**
- * How long a published snapshot stays exportable: 90 s, six missed refreshes at the 15 s
- * cadence, as {@link AGENCY_LIVE_ATTEMPTS_TTL_MS} and for its reasons (a reading of "now").
- */
-const AGENCY_PREDICTIVE_ESTIMATES_TTL_MS = 90_000;
 
 let _agencyPredictiveEstimates: readonly AgencyPredictiveEstimateSample[] = [];
 let _agencyPredictiveEstimatesAt = 0;
@@ -506,7 +501,7 @@ export function resetAgencyPredictiveEstimates(): void {
 /** The snapshot to export right now, or empty once it has gone stale. */
 function livePredictiveEstimates(): readonly AgencyPredictiveEstimateSample[] {
   if (_agencyPredictiveEstimatesAt === 0) return [];
-  if (Date.now() - _agencyPredictiveEstimatesAt > AGENCY_PREDICTIVE_ESTIMATES_TTL_MS) return [];
+  if (Date.now() - _agencyPredictiveEstimatesAt > AGENCY_LIVE_ATTEMPTS_TTL_MS) return [];
   return _agencyPredictiveEstimates;
 }
 
@@ -571,7 +566,7 @@ observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_busy_agen
 
 observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_agents_free_within_15s', {
   description: 'Running campaign: expected busy agents free within 15 seconds (absent with too few calls to forecast)',
-}, observePredictive((s) => s.agentsFreeWithin15s));
+}, observePredictive((s) => s.agentsFreeWithinSec));
 
 observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_next_free_seconds', {
   description: 'Running campaign: expected seconds until the first busy agent is free (absent with nobody busy or too few calls)',

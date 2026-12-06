@@ -14,7 +14,7 @@ import {
   type WindowOptions,
   type WindowSamples,
 } from '@magick-agency/domain/predictive/estimates';
-import { WRAPUP_MEASURED_RESOLUTIONS_SQL } from './sql-fragments.js';
+import { AGENT_LEG_TALK_ATTEMPT_SQL, MEASURED_WRAPUP_ATTEMPT_SQL, PACED_ATTEMPT_SQL } from './sql-fragments.js';
 
 /** One running campaign's window: {@link WindowSamples} with its labels and its live sessions. */
 export interface PredictiveWindowRow extends WindowSamples {
@@ -38,12 +38,8 @@ const FREED_AT_SQL = `CASE WHEN a.wrapup_started_at IS NULL THEN a.ended_at ELSE
  * A handle sample: bridged, ended, not orphaned, and either no wrap-up or a finished one whose
  * resolution measures the work (the supervisor's average wrap-up's own list).
  */
-const HANDLED_SQL = `a.bridged_at IS NOT NULL
-             AND a.ended_at IS NOT NULL
-             AND a.outcome IS DISTINCT FROM 'orphaned'
-             AND (a.wrapup_started_at IS NULL
-                  OR (a.wrapup_ended_at IS NOT NULL
-                      AND ${WRAPUP_MEASURED_RESOLUTIONS_SQL.replace(/\bwrapup_resolution\b/g, 'a.wrapup_resolution')}))`;
+const HANDLED_SQL = `${AGENT_LEG_TALK_ATTEMPT_SQL}
+             AND (a.wrapup_started_at IS NULL OR (${MEASURED_WRAPUP_ATTEMPT_SQL}))`;
 
 /**
  * One statement for every running campaign. The window's instant is `$4` when a test pins it,
@@ -72,25 +68,21 @@ const WINDOW_SQL = `
          COUNT(a.id) FILTER (WHERE dial_half AND a.answered_at IS NULL AND a.ended_at IS NULL)::int AS unresolved_dials,
          COALESCE(array_agg(GREATEST(0, EXTRACT(EPOCH FROM (a.answered_at - a.dialed_at)))::float8)
                     FILTER (WHERE dial_half AND a.answered_at IS NOT NULL), '{}') AS time_to_answer_sec,
-         COALESCE(array_agg((GREATEST(0, EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at)))
-                             + GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at)), 0)))::float8
-                             ORDER BY a.id)
-                    FILTER (WHERE handle_half), '{}') AS handle_sec,
-         COALESCE(array_agg(GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at)), 0))::float8
-                             ORDER BY a.id)
-                    FILTER (WHERE handle_half), '{}') AS wrapup_sec,
+         -- Paired by ORDER BY a.id: handle_sec[i] and wrapup_sec[i] are the same call.
+         COALESCE(array_agg((a.talk_s + a.wrap_s)::float8 ORDER BY a.id) FILTER (WHERE handle_half), '{}') AS handle_sec,
+         COALESCE(array_agg(a.wrap_s::float8 ORDER BY a.id) FILTER (WHERE handle_half), '{}') AS wrapup_sec,
          ARRAY(SELECT s.id::text FROM agency_agent_sessions s
                 WHERE s.campaign_id = c.id AND s.left_at IS NULL) AS session_ids
     FROM t
     JOIN agency_campaigns c ON c.status = 'running'
     LEFT JOIN LATERAL (
       SELECT a.*,
+             GREATEST(0, EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at))) AS talk_s,
+             GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at)), 0)) AS wrap_s,
              (a.dialed_at > t.at - make_interval(secs => $1::int)
               AND a.dialed_at <= t.at - make_interval(secs => $2::int)
-              -- Paced dials only (the domain's \`AttemptTiming.paced\`): not an agent's own dial,
-              -- not a wrap-up redial. The handle half keeps them: any call keeps its agent busy.
-              AND a.agent_manual = false
-              AND a.redial_of_attempt_id IS NULL) AS dial_half,
+              -- Paced dials only; the handle half keeps the others: any call keeps its agent busy.
+              AND ${PACED_ATTEMPT_SQL}) AS dial_half,
              (${HANDLED_SQL}
               AND ${FREED_AT_SQL} > t.at - make_interval(secs => $1::int)
               AND ${FREED_AT_SQL} <= t.at) AS handle_half

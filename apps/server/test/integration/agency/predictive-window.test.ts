@@ -14,6 +14,8 @@ vi.mock('@magick-agency/db', async (orig) => ({
 }));
 
 const { agencyPredictiveWindowRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { ATTEMPTS_SQL, timingOf } = await import('../../../scripts/predictive-go-no-go.js');
+type AttemptRow = import('../../../scripts/predictive-go-no-go.js').AttemptRow;
 
 /**
  * Predictive dialling, stage 1 (docs/predictive.md §6): the one statement the estimates
@@ -58,20 +60,14 @@ async function handled(
   });
 }
 
-/** The campaign's rows as the domain reads them. */
+/**
+ * The campaign's rows as the domain reads them, through the go/no-go's own read and mapping
+ * (`ATTEMPTS_SQL`, `timingOf`), so that read runs on real Postgres too. The look-back is long
+ * enough to reach the pinned instant.
+ */
 async function timingsOf(campaignId: string): Promise<AttemptTiming[]> {
-  const { rows } = await getTestPool().query(
-    `SELECT dialed_at, answered_at, bridged_at, ended_at, outcome,
-            wrapup_started_at, wrapup_ended_at, wrapup_resolution, reserved_agent_id,
-            (agent_manual = false AND redial_of_attempt_id IS NULL) AS paced
-       FROM agency_call_attempts WHERE campaign_id = $1`, [campaignId]);
-  const ms = (d: Date | null) => (d === null ? null : d.getTime());
-  return rows.map((r) => ({
-    dialedAtMs: ms(r.dialed_at), answeredAtMs: ms(r.answered_at), bridgedAtMs: ms(r.bridged_at),
-    endedAtMs: ms(r.ended_at), outcome: r.outcome, wrapupStartedAtMs: ms(r.wrapup_started_at),
-    wrapupEndedAtMs: ms(r.wrapup_ended_at), wrapupResolution: r.wrapup_resolution, agent: r.reserved_agent_id,
-    paced: r.paced,
-  }));
+  const { rows } = await getTestPool().query<AttemptRow>(ATTEMPTS_SQL, ['36500', [campaignId]]);
+  return rows.map(timingOf);
 }
 
 /** The samples compared as sorted lists to the microsecond (the SQL has no row order). */

@@ -22,12 +22,13 @@
  * free agent), --target 2 (target abandoned %), --min-answered 200 (campaigns with fewer answered
  * calls are skipped), --json <file> (write every result).
  */
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import pg from 'pg';
 import type { CampaignFigures } from '@magick-agency/domain/predictive/figures';
-import { buildCampaignFigures, type AttemptTiming } from '@magick-agency/domain/predictive/estimates';
+import { buildCampaignFigures, quantile, type AttemptTiming } from '@magick-agency/domain/predictive/estimates';
 import { figuresFromHistograms, type CumulativeHistogram } from '@magick-agency/domain/predictive/histogram-figures';
 import { compare, MAX_SIMULATION_AGENTS, MAX_SIMULATION_SEC, type ModeComparison } from '@magick-agency/domain/predictive/simulator';
+import { PACED_ATTEMPT_SQL } from '../src/db/repositories/agency/sql-fragments.js';
 
 interface Options {
   source: 'database' | 'histograms';
@@ -78,8 +79,8 @@ function parseArgs(argv: readonly string[]): Options {
 interface Subject {
   label: string;
   figures: CampaignFigures;
-  /** The team size measured for it, if any. */
-  measuredAgents: number | null;
+  /** The team size measured for it. */
+  measuredAgents: number;
 }
 
 // ─── The attempts table ──────────────────────────────────────────────────────
@@ -93,7 +94,7 @@ interface Subject {
  * for the resolutions that measure it), never `talk_seconds` or `wrapup_seconds` (the latter is the
  * wrap-up the campaign allowed, not the time taken).
  */
-const ATTEMPTS_SQL = `
+export const ATTEMPTS_SQL = `
   SELECT a.campaign_id,
          (EXTRACT(EPOCH FROM a.dialed_at) * 1000)::float8         AS dialed,
          (EXTRACT(EPOCH FROM a.answered_at) * 1000)::float8       AS answered,
@@ -103,27 +104,25 @@ const ATTEMPTS_SQL = `
          (EXTRACT(EPOCH FROM a.wrapup_started_at) * 1000)::float8 AS wrapup_started,
          (EXTRACT(EPOCH FROM a.wrapup_ended_at) * 1000)::float8   AS wrapup_ended,
          a.wrapup_resolution,
-         (a.agent_manual = false AND a.redial_of_attempt_id IS NULL) AS paced,
+         ${PACED_ATTEMPT_SQL} AS paced,
          s.agent_user_id::text                                    AS agent
     FROM agency_call_attempts a
     LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
-   WHERE a.dialed_at IS NOT NULL
-     AND a.dialed_at > now() - ($1 || ' days')::interval
+   WHERE a.dialed_at > now() - ($1 || ' days')::interval
      AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))`;
 
 /**
  * The team size: per hour with any dial, the agents (by user, not session: an agent who logs in
- * again in the hour is one agent) who had a call reserved for them; the median of those hours. An agent logged in but never reserved in an hour is not counted, so on a slow
- * list this reads low: read it with the grid of team sizes.
+ * again in the hour is one agent) who had a paced call reserved for them; the median of those
+ * hours. An agent logged in but never reserved in an hour is not counted, so on a slow list this
+ * reads low: read it with the grid of team sizes.
  */
 const AGENTS_SQL = `
   SELECT campaign_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY agents)::float8 AS agents
     FROM (SELECT a.campaign_id, date_trunc('hour', a.dialed_at) AS hour, COUNT(DISTINCT s.agent_user_id) AS agents
             FROM agency_call_attempts a
             JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
-           WHERE a.dialed_at IS NOT NULL
-             AND a.reserved_agent_id IS NOT NULL
-             AND a.agent_manual = false
+           WHERE ${PACED_ATTEMPT_SQL}
              AND a.dialed_at > now() - ($1 || ' days')::interval
              AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))
            GROUP BY 1, 2) h
@@ -197,26 +196,28 @@ interface HistogramFile {
   tenants: Record<string, {
     attempt_hold: { le: (number | '+Inf')[] } & Record<string, number[]>;
     other_outcomes: Record<string, number>;
-    answer_latency: { le: (number | '+Inf')[]; count: number[] };
-    wrapup: { le: (number | '+Inf')[]; count: number[] };
+    answer_latency: CumulativeHistogram;
+    wrapup: CumulativeHistogram;
     live_attempts: { median_when_active: number };
   }>;
 }
 
-async function fromHistograms(o: Options): Promise<Subject[]> {
-  const { readFileSync } = await import('node:fs');
+/** The outcomes of a dial that was not answered, as the hold histogram labels them. */
+const UNANSWERED = ['no_answer', 'busy', 'failed'] as const;
+
+function fromHistograms(o: Options): Subject[] {
   const file = JSON.parse(readFileSync(o.histogramsFile!, 'utf8')) as HistogramFile;
   return Object.entries(file.tenants).map(([name, t]) => {
     const hold = (outcome: string): CumulativeHistogram => ({ le: t.attempt_hold.le, count: t.attempt_hold[outcome]! });
     const last = (c: readonly number[]): number => c[c.length - 1] ?? 0;
-    const dials = ['connected', 'no_answer', 'busy', 'failed'].reduce((s, k) => s + last(t.attempt_hold[k] ?? []), 0)
+    const dials = ['connected', ...UNANSWERED].reduce((s, k) => s + last(t.attempt_hold[k] ?? []), 0)
       + Object.values(t.other_outcomes).reduce((s, n) => s + n, 0);
     // Under power every live attempt holds its agent, so the median of live attempts while the
     // tenant dialled is a floor on its team (agents in wrap-up or idle are not counted).
     const agents = Math.max(1, Math.round(t.live_attempts.median_when_active));
     const figures = figuresFromHistograms({
       connectedHold: hold('connected'),
-      unansweredHold: ['no_answer', 'busy', 'failed'].map(hold),
+      unansweredHold: UNANSWERED.map(hold),
       answerLatency: t.answer_latency,
       wrapup: t.wrapup,
       dials,
@@ -258,8 +259,8 @@ function summarise(subject: string, agents: number, runs: readonly ModeCompariso
     subject,
     agents,
     seeds: runs.length,
-    powerTalkShare: Math.round((sum((r) => r.power.talkShare) / runs.length) * 1000) / 1000,
-    predictiveTalkShare: Math.round((sum((r) => r.predictive.talkShare) / runs.length) * 1000) / 1000,
+    powerTalkShare: Math.round((powerShare / runs.length) * 1000) / 1000,
+    predictiveTalkShare: Math.round((predShare / runs.length) * 1000) / 1000,
     talkGainPct: powerShare > 0 ? pct(predShare / powerShare - 1) : 0,
     abandonedPct: answered > 0 ? pct(sum((r) => r.predictive.abandoned) / answered) : 0,
     worstRunAbandonedPct: pct(Math.max(...runs.map((r) => r.predictive.abandonedRate))),
@@ -270,23 +271,20 @@ function summarise(subject: string, agents: number, runs: readonly ModeCompariso
 
 function describe(s: Subject): string {
   const f = s.figures;
-  const med = (xs: readonly number[]): number => {
-    const a = [...xs].sort((x, y) => x - y);
-    return a.length === 0 ? 0 : a[Math.floor(a.length / 2)]!;
-  };
+  const med = (xs: readonly number[]): number => quantile(xs, 0.5) ?? 0;
   const meanOf = (xs: readonly number[]): number => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length);
   return `${s.label}: ${f.dials} dials, ${pct(f.answerProbability)}% answered, time to answer median ${med(f.timeToAnswerSec).toFixed(1)} s, `
     + `unanswered dial median ${med(f.noAnswerSec).toFixed(1)} s, ${f.connected.length} connected, talk mean ${meanOf(f.connected.map((c) => c.talkSec)).toFixed(1)} s, `
-    + `wrap-up mean ${meanOf(f.connected.map((c) => c.wrapupSec)).toFixed(1)} s, measured team ${s.measuredAgents ?? '?'}`;
+    + `wrap-up mean ${meanOf(f.connected.map((c) => c.wrapupSec)).toFixed(1)} s, measured team ${s.measuredAgents}`;
 }
 
 async function main(): Promise<void> {
   const o = parseArgs(process.argv.slice(2));
-  const subjects = o.source === 'database' ? await fromDatabase(o) : await fromHistograms(o);
+  const subjects = o.source === 'database' ? await fromDatabase(o) : fromHistograms(o);
   const rows: GridRow[] = [];
   for (const s of subjects) {
     console.log(describe(s));
-    const grid = o.agents ?? [...new Set([Math.min(s.measuredAgents ?? 10, MAX_SIMULATION_AGENTS), 10, 20, 30, 50])]
+    const grid = o.agents ?? [...new Set([Math.min(s.measuredAgents, MAX_SIMULATION_AGENTS), 10, 20, 30, 50])]
       .sort((a, b) => a - b);
     for (const agents of grid) {
       const runs: ModeComparison[] = [];

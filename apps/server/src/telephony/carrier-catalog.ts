@@ -128,5 +128,5 @@ export function carrierDetectsMachines(provider: string | null | undefined): boo
  * declaring `cancelsRinging` and passing the conformance test. Nothing reads it before phase 2.
  */
 export function carrierSupportsPredictive(provider: string | null | undefined): boolean {
-  return findCarrier(provider)?.cancelsRinging === true;
+  return carrierCancelsRinging(provider);
 }

@@ -252,7 +252,7 @@ describe('agency_predictive_* (docs/predictive.md §6, stage 1)', () => {
     resolvedDials: 40, answerProbability: 0.25, answeredDials: 10,
     timeToAnswerP50Sec: null, timeToAnswerP90Sec: null,
     handledCalls: 22, handleMeanSec: 180.5, handleP50Sec: 150,
-    busyAgents: 0, agentsFreeWithin15s: 0, nextFreeSec: null,
+    busyAgents: 0, agentsFreeWithinSec: 0, nextFreeSec: null,
   };
 
   it('labels every gauge by tenant and campaign only (running campaigns, no quantile label)', () => {

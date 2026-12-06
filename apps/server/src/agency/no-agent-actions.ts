@@ -1,10 +1,5 @@
 import { createChildLogger } from '@magick-agency/observability';
-import {
-  DEFAULT_NO_AGENT_ACTION_KIND,
-  NO_AGENT_ACTION_SPECS,
-  type NoAgentActionKind,
-  type NoAgentActionSpec,
-} from '@magick-agency/domain/predictive/no-agent-action';
+import { DEFAULT_NO_AGENT_ACTION_KIND, type NoAgentActionKind } from '@magick-agency/domain/predictive/no-agent-action';
 import type { WebRtcBridgeManager } from '../core/webrtc-bridge-manager.js';
 import type { AgencyCampaignRecord } from '../db/models/agency.model.js';
 import { resolveAbandonClip } from './abandon-clip.js';
@@ -40,8 +35,11 @@ export interface NoAgentActionContext {
   readonly bridge: NoAgentActionBridge;
 }
 
-/** One kind's runner: its declared spec, and what it does. */
-export interface NoAgentActionRunner extends NoAgentActionSpec {
+/**
+ * One kind's runner: what it does. What the kind needs and whether it is abandoned are the
+ * domain's (`noAgentActionSpec`), declared once there, not copied here.
+ */
+export interface NoAgentActionRunner {
   /** Do the action for an answered call with no agent. Ends the call by the bridge; never throws. */
   run(ctx: NoAgentActionContext): Promise<void>;
 }
@@ -51,7 +49,6 @@ export interface NoAgentActionRunner extends NoAgentActionSpec {
  * abandoned call has always done (`abandon-clip.ts` resolves the clip).
  */
 export const staticAudioAction: NoAgentActionRunner = Object.freeze({
-  ...NO_AGENT_ACTION_SPECS.static_audio,
   async run({ attemptId, campaign, bridge }: NoAgentActionContext): Promise<void> {
     // Scoped against the CAMPAIGN's own tenancy, not the dial command's. They are
     // the same by construction, but the campaign row is what holds the reference,
