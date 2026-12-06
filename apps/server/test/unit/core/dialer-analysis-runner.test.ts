@@ -93,6 +93,13 @@ vi.mock('@magick-agency/observability/metrics/voice', async (importOriginal) => 
   trackRecordingFetchFailure: mockTrackRecordingFetchFailure,
 }));
 
+// ── The talking style store (only `release`: a skipped job's taken place) ─────
+const { mockStyleRepo } = vi.hoisted(() => ({ mockStyleRepo: { release: vi.fn().mockResolvedValue(true) } }));
+vi.mock('../../../src/db/repositories/agency.repository.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  agencyCallStyleRepository: mockStyleRepo,
+}));
+
 // ── Audit ───────────────────────────────────────────────────────────────────
 const { mockAuditLogger } = vi.hoisted(() => ({ mockAuditLogger: { log: vi.fn() } }));
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: mockAuditLogger }));
@@ -1156,10 +1163,15 @@ describe('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: transcribed, not analy
 
     expect(transcriber.transcribe).toHaveBeenCalledOnce();
     expect(mockJobRepo.persistTranscript).toHaveBeenCalledOnce();
+    // The transcription was paid for: its audio (min of the recording's 100 s and the transcript's
+    // 95 s, as a completion records it) is metered on the skipped job.
     expect(mockJobRepo.markSkipped).toHaveBeenCalledWith(
       'job-1', 'call-1', 5, ANALYSIS_TOO_SHORT,
       'talk time 29s is under the analysis threshold of 30s; transcribed, not analysed',
+      { analysisAudioSeconds: 95 },
     );
+    // A job without the checklist took no style place: nothing to give back.
+    expect(mockStyleRepo.release).not.toHaveBeenCalled();
     expect(mockJobRepo.persistTranscript.mock.invocationCallOrder[0]!)
       .toBeLessThan(mockJobRepo.markSkipped.mock.invocationCallOrder[0]!);
     expect(analysisService.analyze).not.toHaveBeenCalled();
@@ -1184,7 +1196,20 @@ describe('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: transcribed, not analy
     const job = makeJob({ profile_snapshot: { custom_dimensions: [], style_rubric_version: 1 } });
     expect(await r.run(job)).toBe('skipped');
     expect(analysisService.analyzeCall).not.toHaveBeenCalled();
-    expect(mockJobRepo.markSkipped).toHaveBeenCalledWith('job-1', 'call-1', 5, ANALYSIS_TOO_SHORT, expect.any(String));
+    expect(mockJobRepo.markSkipped).toHaveBeenCalledWith('job-1', 'call-1', 5, ANALYSIS_TOO_SHORT, expect.any(String), { analysisAudioSeconds: 95 });
+    // Enqueued with the checklist before the threshold covered it: its taken place is given back,
+    // after the skip is written.
+    expect(mockStyleRepo.release).toHaveBeenCalledWith('call-1');
+    expect(mockJobRepo.markSkipped.mock.invocationCallOrder[0]!).toBeLessThan(mockStyleRepo.release.mock.invocationCallOrder[0]!);
+  });
+
+  it('a failed give-back is logged, not thrown: the job is still skipped', async () => {
+    const { r } = setup(threshold(30), { talk_time_seconds: 12 });
+    mockStyleRepo.release.mockRejectedValueOnce(new Error('db down'));
+    const job = makeJob({ profile_snapshot: { custom_dimensions: [], style_rubric_version: 1 } });
+    expect(await r.run(job)).toBe('skipped');
+    expect(mockJobRepo.requeueForRetry).not.toHaveBeenCalled();
+    expect(mockJobRepo.markFailed).not.toHaveBeenCalled();
   });
 
   it('a RESUMED job (transcript already stored) is skipped without transcribing again', async () => {
@@ -1197,7 +1222,8 @@ describe('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: transcribed, not analy
     expect(await r.run(makeJob())).toBe('skipped');
     expect(transcriber.transcribe).not.toHaveBeenCalled();
     expect(mockJobRepo.persistTranscript).not.toHaveBeenCalled();
-    expect(mockJobRepo.markSkipped).toHaveBeenCalledWith('job-1', 'call-1', 5, ANALYSIS_TOO_SHORT, expect.any(String));
+    // The earlier attempt's transcription is metered: its 20 s of transcript, under the 100 s recording.
+    expect(mockJobRepo.markSkipped).toHaveBeenCalledWith('job-1', 'call-1', 5, ANALYSIS_TOO_SHORT, expect.any(String), { analysisAudioSeconds: 20 });
   });
 
   it('no talk time on the row: analysed (nothing says it is short)', async () => {
@@ -1209,8 +1235,10 @@ describe('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: transcribed, not analy
   it('a skip fenced out (another generation owns the job) abandons the run, uncounted', async () => {
     const { r } = setup(threshold(30), { talk_time_seconds: 29 });
     mockJobRepo.markSkipped.mockResolvedValueOnce(false);
-    expect(await r.run(makeJob())).toBe('abandoned');
+    expect(await r.run(makeJob({ profile_snapshot: { custom_dimensions: [], style_rubric_version: 1 } }))).toBe('abandoned');
     expect(dialerAnalysisTotal.inc).not.toHaveBeenCalled();
+    // The successor owns the job and its style place.
+    expect(mockStyleRepo.release).not.toHaveBeenCalled();
     expect(mockJobRepo.markAnalyzing).not.toHaveBeenCalled();
   });
 });

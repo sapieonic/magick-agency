@@ -1176,7 +1176,7 @@ Files: `account-concurrency-guard.ts`, `concurrency-guard.ts`, `credential-concu
 | `apps/server/test/unit/core/concurrency-extend-lock.test.ts` | 21 |
 | `apps/server/test/unit/core/concurrency-guard.test.ts` | 25 |
 | `apps/server/test/unit/core/dialer-analysis-race.test.ts` | 4 |
-| `apps/server/test/unit/core/dialer-analysis-runner.test.ts` (with RC3's `access_refused` and `access_error` counted on `surface="analysis"`, and identical audio found short transcribed once more, then never again once found short twice, the count carried across attempts in the `AUDIO_TOO_SHORT` tag, TR1; a call under the analysis talk-time threshold transcribed, then skipped `ANALYSIS_TOO_SHORT`) | 71 |
+| `apps/server/test/unit/core/dialer-analysis-runner.test.ts` (with RC3's `access_refused` and `access_error` counted on `surface="analysis"`, and identical audio found short transcribed once more, then never again once found short twice, the count carried across attempts in the `AUDIO_TOO_SHORT` tag, TR1; a call under the analysis talk-time threshold transcribed, then skipped `ANALYSIS_TOO_SHORT` with its audio seconds metered and its talking style place given back) | 72 |
 | `apps/server/test/unit/core/dialer-analysis-worker-handle.test.ts` | 3 |
 | `apps/server/test/unit/core/dialer-analysis-worker.test.ts` | 26 |
 | `apps/server/test/unit/core/group-lease-hooks.test.ts` | 1 |
@@ -1878,7 +1878,7 @@ Files: `account-settings.repository.ts`, `account.repository.ts`, `agency-call.r
 | `packages/db/test/integration/repositories/call-analysis-profile.repository.test.ts` | ~6 |
 | `packages/db/test/integration/repositories/claim-limit.test.ts` | 5 |
 | `packages/db/test/integration/repositories/credential-call-insert.repository.test.ts` | ~7 |
-| `packages/db/test/integration/repositories/dialer-analysis-job.repository.test.ts` (AD1 too: the outage, the drain cleared by a later completion while refused jobs stay queued, a later refusal, a graceful requeue and a stale recovery keeping a refusal's time, the columns' writers) | 14 |
+| `packages/db/test/integration/repositories/dialer-analysis-job.repository.test.ts` (AD1 too: the outage, the drain cleared by a later completion while refused jobs stay queued, a later refusal, a graceful requeue and a stale recovery keeping a refusal's time, the columns' writers; an `ANALYSIS_TOO_SHORT` skip recording its audio seconds) | 15 |
 | `packages/db/test/integration/repositories/membership.repository.test.ts` | ~33 |
 | `packages/db/test/integration/repositories/phone-number-inbound.repository.test.ts` | 9 |
 | `packages/db/test/integration/repositories/phone-number-sync.repository.test.ts` | 18 |
@@ -1896,7 +1896,7 @@ Files: `account-settings.repository.ts`, `account.repository.ts`, `agency-call.r
 | `packages/db/test/unit/db/repositories/audio-file.repository.test.ts` | 12 |
 | `packages/db/test/unit/db/repositories/audit-find-filtered.test.ts` | 10 |
 | `packages/db/test/unit/db/repositories/call-analysis-profile.repository.test.ts` | 9 |
-| `packages/db/test/unit/db/repositories/dialer-analysis-job.repository.test.ts` | 27 |
+| `packages/db/test/unit/db/repositories/dialer-analysis-job.repository.test.ts` | 30 |
 | `packages/db/test/unit/db/repositories/feature-flag.repository.test.ts` | 12 |
 | `packages/db/test/unit/db/repositories/membership.repository.test.ts` | 33 |
 | `packages/db/test/unit/db/repositories/super-admin-audit.repository.test.ts` | 14 |

@@ -52,6 +52,7 @@ import { trackDialerCallAnalyzed } from '../analytics/posthog.js';
 import { STYLE_MOMENTS_MAX } from '@magick-agency/contracts/api/agency/coaching';
 import { transcriptWindowStart } from '../analysis/prompt-builder.js';
 import { styleReadingWriter } from '../analysis/style-writer.js';
+import { agencyCallStyleRepository } from '../db/repositories/agency.repository.js';
 
 const log = createChildLogger({ component: 'dialer-analysis-runner' });
 
@@ -354,21 +355,34 @@ export class DialerAnalysisRunner {
 
       // ── 7b. Transcript only: under DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS the call keeps
       //        its transcript and is not analysed. A terminal skip like the others (the call row
-      //        reads `skipped`, the transcript stays on it); never a failure, never retried. ─
+      //        reads `skipped`, the transcript stays on it); never a failure, never retried. The
+      //        transcription was paid for, so its audio seconds are recorded on the job as a
+      //        completion records them: the usage counts meter it. ─
       const minAnalysisTalk = this.cfg.minAnalysisTalkTimeSeconds;
       const talkTime = call.talk_time_seconds;
       if (minAnalysisTalk !== undefined && talkTime != null && talkTime < minAnalysisTalk) {
+        const audioSeconds = billableAudioSeconds(recordingDurationSeconds, transcriberDurationSeconds);
+        span?.setAttribute('analysis.audio_seconds', audioSeconds);
         const skipped = await dialerAnalysisJobRepository.markSkipped(
           jobId, callId, generation, ANALYSIS_TOO_SHORT,
           `talk time ${talkTime}s is under the analysis threshold of ${minAnalysisTalk}s; transcribed, not analysed`,
+          { analysisAudioSeconds: audioSeconds },
         );
         if (!skipped) {
           log.warn({ callId, jobId, generation }, 'markSkipped fenced out (stale claim generation); abandoning run');
           return 'abandoned';
         }
         this.countTerminal(tenantId, 'skipped');
+        // A job enqueued with the talking style checklist before the threshold covered its call (the
+        // setting was set or raised since) holds a taken place that no reading will fill: given back,
+        // as the enqueue gives back a place its job does not carry. Best effort: a failure leaves the
+        // row `queued`, which coverage counts `unreadable` (docs/talking-style.md §10, row a).
+        if (snapshot?.style_rubric_version != null) await giveStylePlaceBack(callId);
         log.info(
-          { callId, jobId, talkTimeSeconds: talkTime, minAnalysisTalkTimeSeconds: minAnalysisTalk, turns: entries.length },
+          {
+            callId, jobId, talkTimeSeconds: talkTime, minAnalysisTalkTimeSeconds: minAnalysisTalk,
+            turns: entries.length, audioSeconds,
+          },
           'Dialer call transcribed; analysis skipped (talk time under the analysis threshold)',
         );
         return 'skipped';
@@ -834,6 +848,12 @@ function coveredSeconds(entries: DialerTranscriptEntry[], fallback: number): num
     if (end > max) max = end;
   }
   return max > 0 ? max : fallback;
+}
+
+/** A taken talking style place whose job will never be read, deleted (only a `queued` row). Logged, never thrown. */
+async function giveStylePlaceBack(callId: string): Promise<void> {
+  await agencyCallStyleRepository.release(callId).catch((err: unknown) =>
+    log.warn({ err, callId }, 'Failed to give back the talking style place of a call whose analysis was skipped'));
 }
 
 /** analysis_audio_seconds = min(recording duration, transcriber-reported duration); recorded, not charged. */
