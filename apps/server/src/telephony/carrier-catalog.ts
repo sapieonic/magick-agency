@@ -22,6 +22,13 @@ export interface CarrierDescriptor {
   /** Whether a hang-up stops a dial still ringing (`CarrierModule.cancelsRinging`, SP3). */
   readonly cancelsRinging: boolean;
   /**
+   * Whether this server can ask the carrier to tell a person from an answering machine on an
+   * answered outbound call (docs/predictive.md PD6, §4). Declared false by every carrier until the
+   * detection is wired (stage 8): a capability is declared only once the code behind it exists, so
+   * the campaign option is never offered on a carrier that would ignore it.
+   */
+  readonly machineDetection: boolean;
+  /**
    * The account modes it supports (CR1). `service`: the service's own account, configured from
    * env, the row's credential null. `tenant`: a tenant's own account, the row's credential set.
    */
@@ -96,5 +103,20 @@ export function carrierAccountModeAllowed(provider: string | null | undefined, c
  * reads as unable, so the agent is warned rather than misled.
  */
 export function carrierCancelsRinging(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.cancelsRinging === true;
+}
+
+/** Whether this carrier declares answering-machine detection (PD6). Fails closed like the others. */
+export function carrierDetectsMachines(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.machineDetection === true;
+}
+
+/**
+ * Whether a campaign on this carrier may dial predictively (PD3, docs/predictive.md §4): it rings
+ * more customers than there are free agents, so the surplus must be cancellable while it rings.
+ * Read from the declaration, never from the carrier's name: a new carrier gets predictive by
+ * declaring `cancelsRinging` and passing the conformance test. Nothing reads it before phase 2.
+ */
+export function carrierSupportsPredictive(provider: string | null | undefined): boolean {
   return findCarrier(provider)?.cancelsRinging === true;
 }

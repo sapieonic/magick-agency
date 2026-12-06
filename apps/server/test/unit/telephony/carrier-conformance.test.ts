@@ -12,6 +12,8 @@ import type { AppConfig } from '../../../src/config/index.js';
 import {
   carrierAccountModeAllowed,
   carrierCancelsRinging,
+  carrierDetectsMachines,
+  carrierSupportsPredictive,
   carrierHasServiceAccount,
   carrierNames,
   carrierSupportsInbound,
@@ -190,6 +192,18 @@ describe('carrier conformance: every list equals the catalogue', () => {
     }
   });
 
+  it('every carrier declares machine detection as a boolean (PD6), never by omission', () => {
+    for (const name of carrierNames()) {
+      expect(typeof findCarrier(name)!.machineDetection, name).toBe('boolean');
+    }
+  });
+
+  it('predictive is offered exactly on the carriers that can cancel a ringing call (PD3, §4)', () => {
+    for (const name of carrierNames()) {
+      expect(carrierSupportsPredictive(name), name).toBe(findCarrier(name)!.cancelsRinging);
+    }
+  });
+
   it('each carrier’s webhook base is its own env block’s', () => {
     for (const name of names) {
       expect(findCarrier(name)!.webhookBaseUrl(CONFIG.telephony as TelephonyConfig), name).toBe(baseFor(name));
@@ -201,24 +215,29 @@ describe('carrier conformance: the modes today', () => {
   it('VoiceLink is the service’s account and tenants’ own (CR1), not inbound (CR11), its recordings public', () => {
     expect(findCarrier('voicelink')).toMatchObject({
       accounts: { service: true, tenant: true }, inbound: false, recordingsArePublic: true, cancelsRinging: false,
+      machineDetection: false,
     });
   });
 
   it('Plivo is tenant accounts only, inbound, never a public recording', () => {
     expect(findCarrier('plivo')).toMatchObject({
       accounts: { service: false, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
+      machineDetection: false,
     });
   });
 });
 
 describe('carrier catalogue: the mode helpers', () => {
   it.each([
-    ['voicelink', { service: true, tenant: true, inbound: false }],
-    ['plivo', { service: false, tenant: true, inbound: true }],
+    ['voicelink', { service: true, tenant: true, inbound: false, predictive: false }],
+    ['plivo', { service: false, tenant: true, inbound: true, predictive: true }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);
     expect(carrierSupportsInbound(name)).toBe(want.inbound);
+    // Predictive on Plivo only (PD3); machine detection on neither until stage 8 (PD6).
+    expect(carrierSupportsPredictive(name)).toBe(want.predictive);
+    expect(carrierDetectsMachines(name)).toBe(false);
   });
 
   it('a row’s account mode: a null credential needs a service account, a set one tenant accounts', () => {
@@ -235,6 +254,8 @@ describe('carrier catalogue: the mode helpers', () => {
       expect(carrierTakesTenantAccounts(name)).toBe(false);
       expect(carrierSupportsInbound(name)).toBe(false);
       expect(carrierCancelsRinging(name)).toBe(false);
+      expect(carrierDetectsMachines(name)).toBe(false);
+      expect(carrierSupportsPredictive(name)).toBe(false);
       expect(carrierAccountModeAllowed(name, null)).toBe(false);
       expect(carrierAccountModeAllowed(name, 'cred-1')).toBe(false);
     });

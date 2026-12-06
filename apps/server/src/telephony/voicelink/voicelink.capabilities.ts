@@ -7,6 +7,8 @@ export const voicelinkCapabilities: CarrierDescriptor = {
   name: 'voicelink',
   // No hangup endpoint for a leg still ringing: it rings on (SP3).
   cancelsRinging: false,
+  // No machine detection on its dial request.
+  machineDetection: false,
   // The service's own account, configured from env (B18), and tenants' own VoiceLink logins
   // (CR2–CR5): the credential spec, tenant adapter and recording entry are in this folder and
   // in `recording-access.ts`.

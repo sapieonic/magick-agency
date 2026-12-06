@@ -14,7 +14,7 @@
 import type * as Catalog from '../../src/telephony/carrier-catalog.js';
 
 type CatalogModule = typeof Catalog;
-export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging'>>;
+export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging' | 'machineDetection'>>;
 
 /** Service account only. */
 export const SERVICE_ONLY: CarrierOverride = { accounts: { service: true, tenant: false } };
@@ -33,6 +33,7 @@ export function catalogDouble(actual: CatalogModule, overrides: Record<string, C
       ...(real ?? {
         name: provider,
         cancelsRinging: false,
+        machineDetection: false,
         accounts: { service: false, tenant: false },
         inbound: false,
         recordingsArePublic: false,
@@ -52,5 +53,7 @@ export function catalogDouble(actual: CatalogModule, overrides: Record<string, C
     carrierSupportsInbound: (p) => findCarrier(p)?.inbound === true,
     carrierAccountModeAllowed: (p, credentialId) => (credentialId === null ? carrierHasServiceAccount(p) : carrierTakesTenantAccounts(p)),
     carrierCancelsRinging: (p) => findCarrier(p)?.cancelsRinging === true,
+    carrierDetectsMachines: (p) => findCarrier(p)?.machineDetection === true,
+    carrierSupportsPredictive: (p) => findCarrier(p)?.cancelsRinging === true,
   };
 }
