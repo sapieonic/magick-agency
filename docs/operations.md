@@ -1466,8 +1466,8 @@ and a longer one only delays the retry of a genuinely lost message.
 ## Alert runbooks
 
 Each rule in `grafana/terraform/alert-rules.tf` carries its own runbook in its `description`, which
-the alert shows. The entries below are for the insights rules and the pacing share rule, which all
-only warn, for the carrier credential rules, for the inbound rules, for the
+the alert shows. The entries below are for the insights rules, the pacing share rule and the
+predictive abandoned-rate rule, which all only warn, for the carrier credential rules, for the inbound rules, for the
 reports rules (warn only), for the live call listening rules (warn only), for the Live floor's
 Need help rule (warn only), and for the analysis rule (warn only, last). The insights rules first: a stale or holed Insights page costs no
 call. Their panels are near the bottom of the dashboard's *Agency dialer* row (*Insights Rollup*,
@@ -1591,6 +1591,29 @@ supervisors to run no more campaigns at once than the account has lines, pausing
 can wait; nothing is broken. Otherwise file it with the campaign and account ids and what the logs
 show. A burst of withheld slots with live calls on the campaign is the share rule working, not
 this alert.
+
+### `agy-predictive-abandoned-near-target`
+
+**Means:** for 10 minutes a predictive campaign's abandoned calls today over its answered calls
+today (`agency_predictive_day_abandoned_pct`) stayed above 80% of its target
+(`agency_predictive_target_abandoned_pct`, 2% by default; [`predictive.md`](predictive.md) §5).
+The brake drops the campaign to 1:1 once the day's rate passes the target (PD8) and the 24-hour
+guardrail pauses it at its pause limit (`abandonment_ceiling_pct`, 3% by default): this warns
+before either acts. Both gauges are the pacing leader's, published every 15 s for predictive
+campaigns only, and "today" is the campaign's own calendar day (PR19). Early in a day a few
+answers swing the rate; the brake ignores its day rule before 50 answered calls, the alert only
+holds 10 minutes.
+
+**Check:** the dashboard's *Predictive: engine* row for the campaign: the ratio; the agent picks at
+the answer (`none_free` rising means customers answer with nobody free); the abandoned calls with no
+agent free (`no_agent_available`); the answer-to-agent wait and the pooled bind latency (a slow bind
+abandons calls the agents were free for, `bind_failed` / `station_lost`). Then the floor: agents
+leaving or on breaks while the ratio was high, or wrap-ups running long.
+
+**Do:** nothing is needed for the brake or the guardrail, which act on their own. A supervisor may
+lower the campaign's most calls per free agent, add agents, or move it to power dialling (pause it
+first: the mode changes only while paused). If the bind latency is the cause, treat it as a server
+or carrier latency problem.
 
 ### `agy-carrier-api-refused`
 
