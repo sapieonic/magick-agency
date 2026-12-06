@@ -306,7 +306,9 @@ export class AgencyRuntime {
         // dials and picks the agent at the answer; the engine registers its candidate source on it.
         // With media workers no campaign rings first (PD5): it dials 1:1 and says why (PD10).
         pooledDialer: this.dialer,
-        mediaWorkers: config.processes.mediaWorkers,
+        // Optional-chained: suites that mock the config with only the blocks they read build a
+        // runtime too; an absent block is one process (0), the default.
+        mediaWorkers: config.processes?.mediaWorkers ?? 0,
       },
     );
     if (options.reservedReturn) this.pacing.registerReservedReturn(options.reservedReturn);
