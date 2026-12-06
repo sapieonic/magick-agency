@@ -64,7 +64,8 @@ Three interfaces carry PD2, PD3 and the two modes. Names are proposals.
 
 - **Pacing strategy.** The pacing engine asks the campaign's strategy how many dials to place.
   `PowerPacing` is today's sum (`MIN(limit − occupied, idle)`); `PredictivePacing` adds the
-  forecast and the brake. Both are pure rules in `packages/domain`, tested without a server, and
+  forecast and the brake (as built in phase 1, the brake's ratio only; the forecast of agents
+  soon free is measured but not yet in the demand, PR14). Both are pure rules in `packages/domain`, tested without a server, and
   both stay inside the account's headroom split (MC1–MC2).
 - **No-agent action.** One interface, one implementation per kind, looked up by the campaign's
   chosen kind: `static_audio` now (over `abandon-clip.ts`); `ai_agent` (through MagickVoice) and
@@ -111,11 +112,12 @@ UI and Dart suites green, and its own review. The stages are the units of work i
 Stages 1 and 2, plus the three extension points (§4) with today's behaviour behind them: the
 pacing engine asks a `PowerPacing` strategy for today's sum, the abandon clip runs as the
 `static_audio` no-agent action, the carrier catalogue declares `machineDetection` (false for
-both carriers until stage 8), and `agency_predictive_enabled` is registered, off, offering
+every carrier until stage 8), and `agency_predictive_enabled` is registered, off, offering
 nothing. Every power campaign dials exactly as before, proved by the existing suites unchanged.
 Ends with the go/no-go of PD11: the simulator run on the measured figures of real campaigns,
-written up in this file. Status: **built, awaiting review and Manas's go/no-go** (2026-12-06):
-§8 says what was built, §9 is the go/no-go, §10 the rulings it needed.
+written up in this file. Status: **built and reviewed, awaiting Manas's go/no-go and his word
+on the rulings** (2026-12-06): §8 says what was built, §9 is the go/no-go, §10 the rulings it
+needed.
 
 ### Phase 2: the engine, behind the flag
 
@@ -163,8 +165,8 @@ abandoned (yes). `apps/server/src/agency/no-agent-actions.ts` holds the runners:
 `static_audio` is the abandon clip exactly as `abandonAnsweredCall` played it (the clip resolved
 in the campaign's tenant and account, played then hung up `abandoned`, or a bare forced end), the
 same awaits in the same order; the lookups are synchronous. The action sees two bridge members
-through a `Pick<>`, so the `WebRtcBridgeManager` seam is unchanged. Skipping the action turns 23
-existing unit tests and 4 integration tests red.
+through a `Pick<>`, so the `WebRtcBridgeManager` seam is unchanged. Skipping the action turns
+existing abandonment suites red, unit and integration (the counts are in the PR).
 
 **Carrier capabilities (PD3, PD6).** The carrier catalogue declares `machineDetection` beside
 `cancelsRinging`: false for VoiceLink, Plivo and Twilio until stage 8. `carrierSupportsPredictive`
@@ -203,14 +205,20 @@ Nothing reads it.
   dashboard, "Predictive: measured", reads them with `max by (campaign_id)`. Nothing in the server
   reads them.
 - **Known gap:** a Redis read that fails as a whole returns every agent as unknown, so that interval
-  publishes 0 busy agents rather than nothing. Harmless while only a dashboard reads it; phase 2's
+  publishes 0 busy agents and 0 agents free within 15 s rather than nothing. Harmless while only a dashboard reads it; phase 2's
   forecast needs `getMany` to report the failure.
+- **Its cost on the process**: the estimates themselves run on the main process (which carries call
+  audio when `MEDIA_WORKERS=0`), one campaign at a time with the event loop given back between
+  them; the expected first-free time is one sorted sweep over the busy agents' residuals (about
+  60 ms for 200 busy agents and 600 handled calls; it was 7 s before the review). One refresh runs
+  at a time: an interval that finds the last still running is skipped.
 
 **The brake, predictive pacing and the simulator (stage 2).** Pure and seeded, in
 `packages/domain/src/predictive/`, not wired into dialling:
 - `brake.ts`: PD8 and PD9 as a state machine. `adjustBrake` every 15 s (the last minute's free
   agents and waiting customers), `checkBrake` every minute (the day's rate and the last minute's
-  burst), `brakeRatio` what pacing reads on each tick. Defaults from §5; the judgement calls are
+  burst), `brakeRatio` what pacing reads on each tick. Counts it cannot read (NaN, negative)
+  change nothing, so a failed read never releases a 1:1 hold. Defaults from §5; the judgement calls are
   PR6–PR10.
 - `predictive-pacing.ts`: `PredictivePacing`, demand `max(0, floor(ratio × (idle − waiting)) −
   ringing)` (PR11). At ratio 1 with nothing ringing or waiting it is power's.
@@ -259,8 +267,8 @@ staging (read-only; from `apps/server`, with the staging `DATABASE_URL`):
 
 ```bash
 pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --json go-no-go.json
-pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --ceiling 3                # the headroom
-pnpm tsx scripts/predictive-go-no-go.ts --database --campaign <uuid> --agents 10,15,20   # one campaign
+pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --ceiling 3                # the headroom
+pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --campaign <uuid> --agents 10,15,20   # one campaign
 ```
 
 ### Staging's figures (30 days to 6 Dec 2026)
@@ -292,7 +300,7 @@ five dials per answer at about 25 s of ringing each, then 50 s of talk and 27 s 
 
 The database path was run on a seeded database (two campaigns, dials drawn per call, not real data)
 to prove the read and to show the brake at a higher answer rate: at 22% answered (25 agents) +38%
-talk and 0.0% abandoned; at 40% answered (12 agents) +23% talk and 1.1% abandoned (worst day 1.5%),
+talk and 0.0% abandoned; at 40% answered (12 agents) +22.5% talk and 1.1% abandoned (worst day 1.4%),
 the ratio held near 1.9 by the brake; at 10 agents, 1.6% (worst day 1.9%).
 
 ### What it says, and what it does not
@@ -300,8 +308,12 @@ the ratio held near 1.9 by the brake; at 10 agents, 1.6% (worst day 1.9%).
 - **At our answer rates the gain is large and the abandoned rate tiny.** With one dial in five
   or six answered, two dials per free agent rarely bring two answers at once: at the default
   ceiling agents talk about 45–55% more and the brake almost never acts. The gain falls as the
-  answer rate rises (stage 2's runs on made-up figures at a 3.0 ceiling: about +13% at 50% answered, +3% at 70%), and that is where
-  the brake starts to hold the ratio down.
+  answer rate rises (+22.5% at 40% answered on the seeded database), and that is where the brake
+  starts to hold the ratio down.
+- **The predictive simulated is the brake's ratio alone** (PR14): dials per free agent, not yet
+  dials for agents the forecast says will be free within the ring time. That is the cautious
+  half: it leaves out the extra dials (and the extra gain, and the extra risk of an abandoned
+  call) the forecast would add.
 - **A team under 10 gets nothing (PD9).** B's median of 3 dialling agents would dial 1:1.
 - **What the simulator leaves out**, each of which makes the real figure worse than the simulated
   one: the media set-up after an answer (abandoned calls today come from it, `bridge_late`, and
@@ -311,7 +323,8 @@ the ratio held near 1.9 by the brake; at 10 agents, 1.6% (worst day 1.9%).
   agents fill up are not cancelled in the simulation; on a carrier that can cancel (phase 2) they
   would be, which helps.
 - **The histogram figures are bucketed**, and talk is estimated as the connected hold less the
-  median ring. The database run is exact and is the one to decide on; it reads a campaign's figures
+  median ring; their wrap-ups are every wrap-up (`agency_wrapup_seconds` has every resolution),
+  where the database path counts only the measured ones (PR12). The database run is exact and is the one to decide on; it reads a campaign's figures
   with the same `buildCampaignFigures` as the live estimates.
 
 **Recommendation: go**, for campaigns with at least 10 agents and an answer rate under about 40%,
@@ -327,11 +340,12 @@ Manas decides.
 | PR3 | **Predictive needs `cancelsRinging` only**; `machineDetection` gates only the answering-machine option. §4's "a new carrier gets predictive by declaring both" read as both capabilities for both features; requiring both would keep predictive off every carrier until stage 8 | Default, pending Manas |
 | PR4 | **The strategy's demand is clamped** to `[0, idle agents]` in the engine, so a strategy can neither send a negative demand into the split nor ask for more agents than it can reserve; ring-first dialling (phase 2) lifts the upper clamp | Default, pending Manas |
 | PR5 | **`static_audio` needs a clip** (`needs: ['clip']`) and its outcome is abandoned (PD7). The "could not be played" log line now carries the component `agency-no-agent-action`; no alert or panel reads it | Default, pending Manas |
-| PR6 | **The brake's steps**: up 0.1 and down 0.2 every 15 s (1:1 to 2.0 in 2.5 minutes; down twice as fast since a waiting customer costs more than a waiting agent). Down whenever a customer waited on average over the last minute; up when nobody waited and at least one agent was free on average; otherwise hold. Moving down only when waiting customers outnumbered free agents almost never fired in simulation and let 20% be abandoned | Default, pending Manas |
+| PR6 | **The brake's steps**: up 0.1 and down 0.2 every 15 s (1:1 to 2.0 in 2.5 minutes; down twice as fast since a waiting customer costs more than a waiting agent). Down whenever a customer waited on average over the last minute; up when nobody waited and at least one agent was free on average; otherwise hold. A wait stays in the minute's average for four adjustments, so one customer who waited even a moment takes the ratio down by up to 0.8 (2.0 to 1.2) within the minute. Moving down only when waiting customers outnumbered free agents almost never fired in simulation and let 20% be abandoned | Default, pending Manas |
 | PR7 | **"Nothing is enforced before 50 answered calls" read literally**: neither the day's-rate rule nor the burst rule acts before 50 answered today; the 15 s comparison still moves the ratio within [1, ceiling] and PD9 still applies. The other reading (dial 1:1 until 50 answered) is one line in `checkBrake`; in simulation the literal reading let a single small hour reach 3.4% | Default, pending Manas |
-| PR8 | **Recovery from the day's breach** is at the first minute check at or under the target, with no margin; the ratio then climbs from 1. Pooled days stay under the target; single hours swing round it | Default, pending Manas |
+| PR8 | **Recovery from the day's breach** is at the first minute check at or under the target, with no margin; the ratio then climbs from 1. At our answer rates (15–22%) the day's rule hardly ever fires. At 40–70% answered it does most of the braking, as a sawtooth round the target: in the review's runs (10–15 agents, 8-hour days) pooled days sat at about 2.0% and single days reached about 2.2%, under the 3% pause limit but not under the target. A small margin (recover at the target less 0.25 points) would bring them under; offered, not built | Default, pending Manas |
 | PR9 | **The burst rule** halves the ratio (never below 1) when the last minute had at least 20 answers and more than half (strictly) were abandoned; it does not hold the ratio at 1 | Default, pending Manas |
 | PR10 | **PD9 applies on every tick**, not at the next 15 s adjustment: a team falling under the minimum dials 1:1 at once and climbs from 1 when it is back | Default, pending Manas |
 | PR11 | **Predictive demand** is `floor(ratio × (free agents − waiting customers)) − ringing calls`: a waiting customer takes a free agent before any new dial is counted, and calls in flight never exceed ratio × free agents | Default, pending Manas |
-| PR12 | **The live estimates' window**: the last 10 minutes, dials counted by when they were dialled and only once older than 75 s (Plivo's 45 s ring timeout and the bridge's 30 s margin), so answers, which resolve in seconds, do not outnumber the ring-outs still to come; handle times counted by when the agent was freed, from calls dialled in the last hour; at least 20 samples per estimate; nearest-rank quantiles; failed dials are non-answers; an agent's own dial and a wrap-up redial are out of the dial figures and in the handle samples. Talk is the agent's leg (`ended_at − bridged_at`) and wrap-up the time taken (`wrapup_ended_at − wrapup_started_at`, measured resolutions only, as the supervisor's average wrap-up), never `wrapup_seconds` (the wrap-up the campaign allowed). An agent on a call is conditioned on its talk being longer than its elapsed time (a call whose talk ended earlier would be in wrap-up). Busy is `on_call` and `wrapup` only; an agent on an inbound call is forecast from the outbound samples. With no sample longer than an agent's elapsed time, the time left is taken as exponential with the samples' mean (cautious: "free now" would over-dial) | Default, pending Manas |
+| PR12 | **The live estimates' window**: the last 10 minutes, dials counted by when they were dialled and only once older than 75 s (Plivo's default 45 s ring timeout and the bridge's 30 s margin; a carrier set to ring longer, up to 120 s, would count some late answers before their ring-outs and read the answer rate high: phase 2 should take the settle from the campaign's carrier), so answers, which resolve in seconds, do not outnumber the ring-outs still to come; handle times counted by when the agent was freed, from calls dialled in the last hour; at least 20 samples per estimate; nearest-rank quantiles; failed dials are non-answers; an agent's own dial and a wrap-up redial are out of the dial figures and in the handle samples. Talk is the agent's leg (`ended_at − bridged_at`) and wrap-up the time taken (`wrapup_ended_at − wrapup_started_at`, measured resolutions only, as the supervisor's average wrap-up), never `wrapup_seconds` (the wrap-up the campaign allowed). An agent on a call is conditioned on its talk being longer than its elapsed time (a call whose talk ended earlier would be in wrap-up). Busy is `on_call` and `wrapup` only; an agent on an inbound call is forecast from the outbound samples. With no sample longer than an agent's elapsed time, the time left is taken as exponential with the samples' mean (cautious: "free now" would over-dial) | Default, pending Manas |
 | PR13 | **Figures from histograms** (the go/no-go where the database is out of reach): each bucket's calls spread evenly inside it, the `+Inf` bucket at 1.5× the last bound, talk as the connected hold less the median time to answer, wrap-ups paired by a fixed stride; the team as the median of live dials while dialling | Default, pending Manas |
+| PR14 | **Phase 1's `PredictivePacing` is the brake's ratio alone.** §4 has the predictive strategy add a forecast (which agents will soon be free) to the brake. Phase 1 measures that forecast (`estimateCampaign`: agents free within 15 s, the first-free time, as gauges) but the demand and the simulator do not use it yet: PD8 defines the dialling by the ratio and the brake, and dialling for agents not yet free is more dialling than PD8 describes. Folding it in (e.g. counting the agents expected free within the median time to answer as free) is phase 2's, with its own simulation and Manas's word. The go/no-go is therefore for the ratio-only predictive | Default, pending Manas |

@@ -37,7 +37,9 @@ console files campaign templates (CT1–CT23, 2026-11-22) added are counted stat
 (an `it.each` table counts as one, so a file with one undercounts); the printed counts are in the PR.
 The files Twilio (TW1–TW33, 2026-12-03) and its two reviews added show `—`: their printed counts are
 in the PR; a unit file they changed shows the count Vitest printed on 2026-12-03, and an integration
-file they changed keeps its earlier count.
+file they changed keeps its earlier count. The files predictive dialling's phase 1 (2026-12-06) added
+show `—` too (their printed counts are in the PR); a unit file it changed shows the count Vitest
+printed that day, which also corrects an older stale count.
 
 For how the pieces fit together, read [`architecture.md`](architecture.md); for boundaries,
 [`seams.md`](seams.md).
@@ -338,7 +340,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/retry-policy.test.ts` | 23 |
 | `apps/server/test/unit/agency/retry-selector-parse.test.ts` | 34 |
 | `apps/server/test/unit/agency/roster-row-identity.test.ts` | 3 |
-| `apps/server/test/unit/agency/runtime-collapses.test.ts` | 7 |
+| `apps/server/test/unit/agency/runtime-collapses.test.ts` (with the predictive estimates' refresher started after the live-concurrency one and stopped with it) | 8 |
 | `apps/server/test/unit/agency/session-join-conflict-route.test.ts` | 48 |
 | `apps/server/test/unit/agency/spine-filters.test.ts` | 34 |
 | `apps/server/test/unit/agency/spine-drilldown-routes.test.ts` | 25 |
@@ -897,7 +899,7 @@ Files: `account.routes.ts`, `agency-agents.routes.ts`, `agency-campaigns.routes.
 | `apps/server/test/unit/api/routes/proxy-feature-flags.routes.test.ts` | 4 |
 | `apps/server/test/unit/api/routes/super-admin-account-settings.test.ts` | 24 |
 | `apps/server/test/unit/api/routes/super-admin-accounts.test.ts` | 46 |
-| `apps/server/test/unit/api/routes/super-admin-feature-flags.test.ts` (with `agency_live_listen_enabled`'s handling policy: on the catalog and the detail read, a reason to turn it on, the bulk and global refusals, LS20) | 31 |
+| `apps/server/test/unit/api/routes/super-admin-feature-flags.test.ts` (with `agency_live_listen_enabled`'s handling policy: on the catalog and the detail read, a reason to turn it on, the bulk and global refusals, LS20; with `agency_predictive_enabled`'s handling policy) | 45 |
 | `apps/server/test/unit/api/routes/super-admin-memberships.test.ts` (with the role change and removal re-checking listens, LS10, without waiting for it, LS22 w) | 65 |
 | `apps/server/test/unit/api/routes/super-admin-phone.test.ts` | 22 |
 | `apps/server/test/unit/api/routes/super-admin-telephony-credentials.test.ts` | 99 |
@@ -1327,7 +1329,7 @@ Files: `feature-flag.service.ts`, `flag-policies.ts`, `index.ts`, `registry.ts`
 | `apps/server/test/unit/feature-flags/flag-policies.test.ts` (LS22 p: the env default that turns the consent gate on is named, nothing otherwise, and boot warns once for it, naming the flag and the env var) | 2 |
 | `apps/server/test/unit/feature-flags/flag-snapshot.test.ts` (with `strictSnapshot`: an outage rejects) | 34 |
 | `apps/server/test/unit/feature-flags/registry-contracts.test.ts` | 4 |
-| `apps/server/test/unit/feature-flags/registry.test.ts` (`agency_floor_assist_enabled`: off, tri-scoped, client-exposed, no policy (LF11)) | 21 |
+| `apps/server/test/unit/feature-flags/registry.test.ts` (`agency_floor_assist_enabled`: off, tri-scoped, client-exposed, no policy (LF11); `agency_predictive_enabled`: off, tenant and account only, never bulk (PR1)) | 26 |
 
 ### `apps/server/src/invites/`
 
@@ -1468,7 +1470,7 @@ Files: `carrier-catalog.ts`, `carrier-dial-readiness.ts`, `carrier-errors.ts`, `
 |---|---|
 | `apps/server/test/unit/telephony/byoc-factory.test.ts` | 8 |
 | `apps/server/test/unit/telephony/byoc-registry.test.ts` | 27 |
-| `apps/server/test/unit/telephony/carrier-conformance.test.ts` (every per-carrier list held to the catalogue, docs/carriers.md §4) | 30 |
+| `apps/server/test/unit/telephony/carrier-conformance.test.ts` (every per-carrier list held to the catalogue, docs/carriers.md §4; with `machineDetection` and `carrierSupportsPredictive` pinned for every carrier, docs/predictive.md PR2, PR3) | 32 |
 | `apps/server/test/unit/telephony/carrier-number-source.test.ts` | 3 |
 | `apps/server/test/unit/telephony/carrier-dial-readiness.test.ts` (with the account mode: a tenant VoiceLink account needs its API host) | 11 |
 | `apps/server/test/unit/telephony/voicelink/voicelink-credential-spec.test.ts` | 29 |
@@ -1761,7 +1763,7 @@ Files: `agency.ts`, `errors.ts`, `flags.ts`, `index.ts`, `primitives.ts`, `rbac.
 | `packages/contracts/test/errors.test.ts` (the customer-history, report, inbound and listen code lists: a hand-written snapshot and a two-way type guard; a live row's not-listenable reasons a subset of the listen codes; the number reveal's own code and `customer_phone_withheld`; the floor assist codes (LF4, LF5); the compare codes: snapshot, statuses, the one list the console layer re-exports, no overlap with the other unions) | 36 |
 | `packages/contracts/test/exports.test.ts` (live listening's vocabularies, wire sizes, close codes (`access_unverified`'s 4503 among them) and their re-exports among the rest) | 15 |
 | `packages/contracts/test/listen-history.test.ts` (the listening history: words for exactly the end reasons, the merge gap twice the reconnect window, the page ceiling; words for exactly the call origins) | 4 |
-| `packages/contracts/test/flags.test.ts` (with `agency_live_listen_unrecorded` client-exposed, LS20; a handling policy on the consent gate alone; `agency_floor_assist_enabled`; `agency_compare_enabled`) | 17 |
+| `packages/contracts/test/flags.test.ts` (with `agency_live_listen_unrecorded` client-exposed, LS20; a handling policy on the consent gate alone; `agency_floor_assist_enabled`; `agency_compare_enabled`; `agency_predictive_enabled` pinned: no global scope, no envVar, never bulk) | 47 |
 | `packages/contracts/test/rbac.test.ts` | 74 |
 | `packages/contracts/test/reports.test.ts` (report vocabularies, constants, the RP2 window rule, `reportFileName`, the subpath export, and type-level pins that each dataset block is the screen's wire type) | 13 |
 | `packages/contracts/test/inbound-route-warnings.test.ts` (`inboundRouteWarnings`: no opening hours, a deployment that cannot connect, a call recorded unannounced; the actions offered; the standard recordings' words and slots, only call-back and voicemail promising a call back; the `connect_unavailable` words naming the call-back message) | 10 |
@@ -2111,7 +2113,7 @@ Files: `crypto.ts`, `index.ts`, `log-context.ts`, `logger.ts`, `meter.ts`, `metr
 |---|---|
 | `packages/observability/test/logger.test.ts` | 5 |
 | `packages/observability/test/metric-instruments.test.ts` (the settable gauge: every label set observed; `retire` reports once and goes) | 3 |
-| `packages/observability/test/metrics-agency.test.ts` (with the `agency_listen_*` labels and the active gauge) | 11 |
+| `packages/observability/test/metrics-agency.test.ts` (with the `agency_listen_*` labels and the active gauge; with the `agency_predictive_*` gauges: null absent, snapshot replaced, the TTL) | 15 |
 | `packages/observability/test/metrics-platform.test.ts` (the push senders' instruments and `trackPushSend`) | 3 |
 | `packages/observability/test/tracing.test.ts` | 2 |
 

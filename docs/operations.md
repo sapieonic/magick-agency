@@ -1165,7 +1165,7 @@ are never purged: each save keeps a copy of at most 256 KiB
 Nothing to turn on yet (`docs/predictive.md` §8). `agency_predictive_enabled` (off; tenant and
 account only, no envVar, never bulk, a reason to turn it on; not client-exposed) is registered and
 offers nothing: no campaign can be predictive. What runs on every server is the measurement: every
-15 s one statement over the running campaigns' last 10 minutes (about 25 ms on 336,000 attempts,
+15 s one statement over the running campaigns' last 10 minutes (26.5 ms on 336,000 attempts,
 no index added) and one Redis pipeline, published as the `agency_predictive_*` gauges, on the
 overview dashboard's "Predictive: measured" row.
 
