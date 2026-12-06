@@ -32,8 +32,8 @@ import {
  * What it sends: the system prompt, one user turn of text, the schema as
  * `output_config.format` (adapted to Anthropic's schema limits, `anthropic-schema.ts`), the
  * configured `max_tokens`, `effort` and thinking (`off` sends `{type: "disabled"}`, because
- * newer Claude models think by default). Never `temperature`, `top_p` or `top_k`: current
- * Claude models refuse non-default sampling with a 400, so a request's `temperature` is dropped.
+ * some models think by default). Never `temperature`, `top_p` or `top_k`: some models reject
+ * non-default sampling with a 400, so a request's `temperature` is dropped.
  * No assistant prefill (refused too).
  *
  * What it reads: the `text` blocks only, by type, since a response with thinking on opens with
@@ -77,6 +77,12 @@ export function neutralisedCustomHeaders(raw: string | undefined): Record<string
   return headers;
 }
 
+/**
+ * Whether this process has said ANTHROPIC_CUSTOM_HEADERS is ignored: once is enough, though every
+ * analysis factory run (a fallback, a media child's check) builds a client of its own.
+ */
+let customHeadersWarned = false;
+
 export class AnthropicAiClient implements AiClient {
   readonly provider = 'anthropic' as const;
   readonly model: string;
@@ -89,7 +95,8 @@ export class AnthropicAiClient implements AiClient {
     // (no credential from the environment or disk), the host, the log level and logger, and the
     // span content mode; headers from ANTHROPIC_CUSTOM_HEADERS are removed.
     const customHeaders = neutralisedCustomHeaders(process.env['ANTHROPIC_CUSTOM_HEADERS']);
-    if (Object.keys(customHeaders).length > 0) {
+    if (Object.keys(customHeaders).length > 0 && !customHeadersWarned) {
+      customHeadersWarned = true;
       log.warn({ ignored: Object.keys(customHeaders) }, 'ANTHROPIC_CUSTOM_HEADERS is set; post-call analysis sends none of these headers');
     }
     this.client = new Anthropic({

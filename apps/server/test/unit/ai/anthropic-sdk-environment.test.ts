@@ -82,12 +82,19 @@ describe('anthropic client: the SDK environment variables change nothing', () =>
     // The transcript went in the body, to Anthropic only.
     expect(String(init.body)).toContain(SECRET);
 
-    // ANTHROPIC_LOG=debug would have logged the request: neither our logger nor the console saw it.
+    // ANTHROPIC_LOG=debug would have logged the request: neither our logger nor the console saw it,
+    // and the SDK logged nothing at all (its level stays `warn`, whatever ANTHROPIC_LOG says).
     expect(JSON.stringify(logs.calls)).not.toContain(SECRET);
+    expect(logs.calls.filter(([fields]) => (fields as { sdk?: string } | undefined)?.sdk === 'anthropic')).toEqual([]);
     for (const spy of consoleSpies) expect(JSON.stringify(spy.mock.calls)).not.toContain(SECRET);
     // The ignored headers are named at construction, their values never.
     expect(logs.calls).toContainEqual([{ ignored: ['x-leak', 'X-Forward-To'] }, expect.stringContaining('ANTHROPIC_CUSTOM_HEADERS')]);
     expect(JSON.stringify(logs.calls)).not.toContain('collector.example.test');
+
+    // Said once per process: another client (a fallback, a media child's check) says nothing more.
+    logs.calls.length = 0;
+    createAiClient({ provider: 'anthropic', model: 'other-model', apiKey: 'test-key', maxOutputTokens: 4096, thinking: 'off', effort: 'low' });
+    expect(JSON.stringify(logs.calls)).not.toContain('ANTHROPIC_CUSTOM_HEADERS');
   });
 
   it('neutralisedCustomHeaders reads names as the SDK does (one name: value per line) and sets each to null', () => {
