@@ -403,6 +403,17 @@ Files: `agent-queue.ts`, `callback-fallback.ts`, `caller-id-pool.ts`, `campaign-
 | `apps/server/test/unit/agency/pacing-history.test.ts` | 10 |
 
 
+Predictive dialling, phase 1 (`docs/predictive.md` §8): `pacing/pacing-strategy.ts` (`pacingStrategyFor`, the engine's lookup of a campaign's strategy: power for every campaign; an engine option, `strategyFor`, for tests), `no-agent-actions.ts` (the no-agent action runners, `static_audio` over `abandon-clip.ts`, and the synchronous lookups `noAgentActionFor`, `noAgentActionKindOf`), `predictive-estimates-metrics.ts` (the refresher of the `agency_predictive_*` gauges, every 15 s, its SQL `db/repositories/agency/predictive-window.repository.ts`), and the go/no-go `scripts/predictive-go-no-go.ts` (PD11, opt-in, never run by CI).
+
+| Test file | Cases |
+|---|---|
+| `apps/server/test/unit/agency/pacing-engine-strategy.test.ts` (the engine asks the strategy, a smaller demand dials less, a larger one is clamped in the plan; mutation-checked) | — |
+| `apps/server/test/unit/agency/no-agent-actions.test.ts` (`static_audio`: played, play failed, each no-clip reason, the campaign's scope, the outcome; mutation-checked) | — |
+| `apps/server/test/unit/agency/predictive-estimates-metrics.test.ts` (publishes, null absent, running only, each campaign's agents, errors logged; mutation-checked) | — |
+| `apps/server/test/unit/db/predictive-window-resolutions.test.ts` (the measured wrap-up resolutions equal to the SQL fragment's) | — |
+| `apps/server/test/unit/scripts/predictive-go-no-go.test.ts` | — |
+| `apps/server/test/integration/agency/predictive-window.test.ts` (the window's SQL equal to `windowSamples` on the same rows, running campaigns only; mutation-checked) | — |
+
 ### `apps/server/src/agency/assignment/`
 
 Contact assignment's operations (decisions CA1–CA15): `operation.ts` (a leaf: the operation validator, its canonical form, the preview token and the rebalance arithmetic; `db/repositories/agency/assignment.repository.ts` plans, previews and commits from it) and `unstaff.ts` (CA6 on every unstaff path: an unstaffed agent's `pending` contacts go back to the pool on a `return_to_pool` campaign, one audit row per campaign where they held contacts; it never throws; contacts live at that moment are returned later by the pacing leader's owner sweep, `pacing/callback-fallback.ts` `sweepUnstaffedOwners`; the same statement releases the agent's dedicated caller ID on each of those campaigns whatever `on_unstaff` says, unless the agent has been staffed there again by then, DN7, audited `agency_campaign.agent_caller_id_cleared` only for a number effective on the staffing that closed; before that statement, and whether it succeeds or not, it publishes `dedications_changed` for every campaign whose staffing closed, so the dial paths' cached map drops the dedication, `unstaff-dedications-invalidation.test.ts`). `unstaff.ts` is tested through `agency-contact-assignment.test.ts` and `agency-agent-caller-ids.test.ts` (`apps/server/test/integration/api/`).
@@ -2047,6 +2058,8 @@ Automation rules (`docs/integrations.md` §6–§7, MV20–MV39): `auto-disposit
 
 Campaign templates (`docs/campaign-templates.md` §5): `campaign-templates.ts` (`builtinTemplateSections`, the built-in settings from the contract's column-default constants; `resolveTemplateSections`, CT2's chain and CT5's limits with their notes; `sectionsFromCampaign`, `diffSections`, `sectionSourcesForCreate`, and `normaliseSection` / `sameTemplateValue`, the one comparison; `accountOnlyPartsIn`, `sectionKeysSet`; the rules the server reuses rather than restating them (D13): `withBuiltinFields`, a set section's absent field is its built-in value, `configOfSections`, the flat config of complete sections, and `followedBy`, only an account template follows an organisation template; `sectionOfPath`, the section a campaign field path belongs to, by which the server marks a refused field's section and the template editor reads it back), tested by `test/unit/agency/campaign-templates.test.ts`.
 
+Predictive dialling (`docs/predictive.md` §4, §8; phase 1, nothing wired into dialling but `powerPacing`): `predictive/` (imported by path, `@magick-agency/domain/predictive/<module>`): `pacing-strategy.ts` (`PacingStrategy`, `powerPacing`, `loneCampaignDials`), `predictive-pacing.ts` (`PredictivePacing`, PR11), `brake.ts` (PD8, PD9: `adjustBrake`, `checkBrake`, `brakeRatio`, the defaults of §5, PR6–PR10), `seeded-random.ts` (mulberry32), `simulator.ts` (`simulate`, `compare`: power and predictive on the same figures, seeds and dial draws), `figures.ts` (`CampaignFigures`), `estimates.ts` (the live estimates' window, `estimateCampaign`, the residual of a busy agent's time, `buildCampaignFigures`, PR12), `histogram-figures.ts` (figures from bucketed histograms, PR13), `no-agent-action.ts` (the no-agent action kinds, what each needs, whether it is abandoned; PD2, PD7).
+
 Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `auto-disposition.ts`, `automation-rules.ts`, `break-manager.ts`, `campaign-templates.ts`, `context-columns.ts`, `context-facts.ts`, `context-hero.ts`, `customer-name.ts`, `customer-search-number.ts`, `dnc-search.ts`, `fact-fields.ts`, `fact-phone.ts`, `fact-tiles.ts`, `inbound-schedule.ts`, `index.ts`, `keyset-cursor.ts`, `more-details.ts`, `plivo-number.ts`, `promise-to-pay.ts`, `rates.ts`, `retry-campaign-bounds.ts`, `retry-summary.ts`, `success-disposition.ts`, `timers.ts`, `zone-clock.ts`
 
 | Test file | Cases |
@@ -2077,6 +2090,14 @@ Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `a
 | `packages/domain/test/unit/agency/retry-summary.test.ts` | 19 |
 | `packages/domain/test/unit/agency/station-liveness-timers.test.ts` | 3 |
 | `packages/domain/test/unit/agency/zone-clock.test.ts` (and the legacy zone table: each a current name, ignoring case, with the same clock) | 22 |
+| `packages/domain/test/unit/predictive/pacing-strategy.test.ts` (power against the old law, a seeded property over 5,000 cases that also proves its draws reach every edge; mutation-checked) | — |
+| `packages/domain/test/unit/predictive/predictive-pacing.test.ts` | — |
+| `packages/domain/test/unit/predictive/brake.test.ts` (each PD8 and PD9 rule) | — |
+| `packages/domain/test/unit/predictive/brake-properties.test.ts` (seeded: never above the ceiling or below 1, 1:1 under the minimum agents, 1:1 after a breach, nothing enforced before 50; mutation-checked) | — |
+| `packages/domain/test/unit/predictive/simulator.test.ts` (determinism per seed, power never abandons, a 1.0 ceiling gives power's talk, the gain on a busy scenario, the leaf imports; mutation-checked) | — |
+| `packages/domain/test/unit/predictive/estimates.test.ts` (the settle, the residual and its fallback, wrap-up in the handle samples, the minimum samples, the figures builder; mutation-checked) | — |
+| `packages/domain/test/unit/predictive/histogram-figures.test.ts` | — |
+| `packages/domain/test/unit/predictive/no-agent-action.test.ts` (the kinds, `static_audio` needs a clip and is abandoned, a leaf; mutation-checked) | — |
 
 ## `packages/observability`
 
