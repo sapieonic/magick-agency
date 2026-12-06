@@ -501,6 +501,8 @@ describe('predictive dialling on the floor (load)', () => {
     // Nothing dialled at 1:1 was abandoned: only calls already ringing at the trip could be.
     expect((await abandonment(b.id)).abandoned, `seed ${seed}`).toBeLessThanOrEqual(abandonedAtTrip + ringingAtTrip);
     expect(brake().reason).toBe('day_rate_recovered');
+    // Every answer of the run, the over-dialled ones included, bound once or abandoned with a reason.
+    expect(answeredViolations(await attemptsOf(b.id), seed)).toEqual([]);
     // And it climbs again from 1.
     for (let i = 0; i < 4; i++) await predictiveRound(world, violations);
     expect(world.brakeSample('B')!.ratio, `seed ${seed}`).toBeGreaterThan(1);
