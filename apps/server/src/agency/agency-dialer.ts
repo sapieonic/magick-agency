@@ -13,7 +13,7 @@ import {
   agencyContactRepository,
 } from '../db/repositories/agency.repository.js';
 import type { StationRegistry } from './station-registry.js';
-import { AgentStateMachine, AGENT_LEASE_MS, type AgentSetResult } from './agent-state-machine.js';
+import { AgentStateMachine, AGENT_LEASE_MS, type AgentSetResult, type PooledReservationResult } from './agent-state-machine.js';
 import type { DialCommand, DialOptions } from './dial-dispatcher.js';
 // The pure row → wire projection, imported from its leaf rather than the barrel: the
 // dialer's unit tests replace the barrel wholesale, and the panel's shape is not a mock's to make.
@@ -261,6 +261,42 @@ async function mirrored(write: Promise<unknown>, sessionId: string, failure: str
  * {@link executeDial} for how that is made structural rather than a race we
  * usually win.
  */
+/**
+ * How long the answer's pick may take (PR32): the attempt's grace less half a second for the
+ * bind and the media, never under 250 ms. A pick is one Lua call, a millisecond or two on a
+ * healthy Redis; the bound only matters when Redis is slow or reconnecting.
+ */
+export function pooledPickDeadlineMs(bridgeGraceMs: number): number {
+  const grace = Number.isFinite(bridgeGraceMs) && bridgeGraceMs > 0 ? bridgeGraceMs : 3_000;
+  return Math.max(250, grace - 500);
+}
+
+/**
+ * The pick, or `unavailable` once `deadlineMs` has passed. A reply that lands after the deadline
+ * and reserved somebody is passed to `onLate`, which must hand them back: the answer has already
+ * gone on without them.
+ */
+export async function pickWithin(
+  pick: Promise<PooledReservationResult>,
+  deadlineMs: number,
+  onLate: (sessionId: string) => void,
+): Promise<PooledReservationResult> {
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  const deadline = new Promise<PooledReservationResult>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve({ picked: null, reason: 'unavailable' });
+    }, deadlineMs);
+  });
+  void pick.then((res) => { if (timedOut && res.picked) onLate(res.picked); }, () => undefined);
+  try {
+    return await Promise.race([pick, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class AgencyDialer implements PooledDialer {
   /** attemptId → the renewer keeping its agent lease alive. */
   private readonly leaseRenewers = new Map<string, NodeJS.Timeout>();
@@ -1644,7 +1680,19 @@ export class AgencyDialer implements PooledDialer {
     } catch (err) {
       log.error({ err, attemptId, campaignId }, 'Pooled candidate source threw — no agent for this answer');
     }
-    const pick = await this.agents.reservePooled(candidates, attemptId);
+    // The pick is a Redis round trip inside the answer's grace (AG3): bounded, so a slow or
+    // reconnecting Redis cannot hold a customer in silence past it. Past the deadline the answer
+    // takes the no-agent path at once (`error`), and an agent the late reply reserved after all
+    // is handed straight back (PR32).
+    const pick = await pickWithin(
+      this.agents.reservePooled(candidates, attemptId),
+      pooledPickDeadlineMs(unbound.bridgeGraceMs),
+      (late) => {
+        log.warn({ attemptId, sessionId: late }, 'Pooled pick answered after its deadline — returning the agent');
+        void this.releaseAgent(late).catch((err: unknown) =>
+          log.error({ err, attemptId, sessionId: late }, 'Could not return an agent picked after the deadline'));
+      },
+    );
     const picked = pick.picked;
     const noPick = pick.picked === null ? pick.reason : null;
     agencyPooledReserveTotal.inc({

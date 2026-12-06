@@ -3,10 +3,13 @@
  * process leads, its answered and abandoned calls TODAY and in the LAST MINUTE, in one statement
  * for all of them (`pacing/predictive-pacing-state.ts` asks once a minute).
  *
- * The same two definitions as the 24-hour guardrail (`fleet-metrics.repository.ts`,
- * `window24h`), so the brake and the pause limit judge one number by one rule: answered is an
- * ENDED attempt with `answered_at`, abandoned is `ABANDONED_ATTEMPT_PREDICATE_SQL` (the single
- * definition, PD7), and the period is bounded on `answered_at` (the customer picked up in it).
+ * Abandoned is the guardrail's (`ABANDONED_ATTEMPT_PREDICATE_SQL`, the single definition, PD7,
+ * which judges a call once it has ended). Answered is every attempt with `answered_at`, ended or
+ * not: a call answered in the last minute and still in conversation is an answer that minute, and
+ * counting only ended ones (as the 24-hour guardrail does, where it makes no difference) would leave
+ * the minute's calls still talking out while its abandoned calls, which end in seconds, are all in,
+ * and PR9's burst rule would halve the ratio early. The period is bounded on `answered_at` (the
+ * customer picked up in it).
  *
  * "Today" is the campaign's calendar day in its `default_timezone` (the zone its calling window
  * is read in), from that zone's midnight; a campaign with no usable zone counts the UTC day. The
@@ -61,7 +64,6 @@ export class AgencyPredictiveBrakeRepository {
                  FROM unnest($1::uuid[], $2::text[]) AS c(id, tz)) z
          LEFT JOIN agency_call_attempts a
            ON a.campaign_id = z.campaign_id
-          AND a.state = 'ended'
           AND a.answered_at IS NOT NULL
           AND a.answered_at >= LEAST(z.day_start, now() - interval '1 minute')
         GROUP BY z.campaign_id`,

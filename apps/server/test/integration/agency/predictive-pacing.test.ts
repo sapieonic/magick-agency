@@ -6,8 +6,8 @@ import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js'
  * Predictive pacing live (docs/predictive.md §6, stage 5), on real Postgres and Redis:
  *
  *  1. The brake's minute counts (`agencyPredictiveBrakeRepository.counts`): today in the campaign's
- *     own zone (UTC when it has none usable), the last minute, answered as the guardrail counts it
- *     (ended, `answered_at`), abandoned by `ABANDONED_ATTEMPT_PREDICATE_SQL`; one statement for
+ *     own zone (UTC when it has none usable), the last minute, answered as every attempt with
+ *     `answered_at` (a call still talking included), abandoned by `ABANDONED_ATTEMPT_PREDICATE_SQL`; one statement for
  *     every campaign asked.
  *  2. MC4 across a predictive and a power campaign of one account sharing numbers: the real engine
  *     (claims, attempt inserts, the account claim lock) never has two live calls to one number.
@@ -83,7 +83,9 @@ describe('the brake\'s minute counts (one statement, today in the campaign\'s zo
     await answered(camp.id, recent, 'abandoned');
     await answered(camp.id, recent, 'unbridged');
     await answered(camp.id, recent, 'bridged');
-    // A call still connected is not counted (ended only, as the guardrail).
+    // A call still in conversation is an answer of its minute (else the minute's abandoned calls,
+    // which end in seconds, would outweigh its answers still talking, and PR9 would halve early),
+    // and is not abandoned (the predicate judges an ended call).
     await answered(camp.id, recent, 'live');
     // Another campaign's calls are its own.
     await answered(other.id, recent, 'abandoned');
@@ -95,10 +97,10 @@ describe('the brake\'s minute counts (one statement, today in the campaign\'s zo
     const earlierIsToday = earlier.getTime() >= start.getTime();
     expect(counts.get(camp.id)).toEqual({
       today: {
-        answered: (earlierIsToday ? 2 : 0) + (recentIsToday ? 3 : 0),
+        answered: (earlierIsToday ? 2 : 0) + (recentIsToday ? 4 : 0),
         abandoned: (earlierIsToday ? 1 : 0) + (recentIsToday ? 2 : 0),
       },
-      lastMinute: { answered: 3, abandoned: 2 },
+      lastMinute: { answered: 4, abandoned: 2 },
     });
     expect(counts.get(other.id)).toEqual({ today: { answered: 1, abandoned: 1 }, lastMinute: { answered: 1, abandoned: 1 } });
   });
