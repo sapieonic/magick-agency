@@ -573,7 +573,8 @@ export class AgencyAttemptRepository {
     tenantId: string;
     accountId: string;
     callerId: string;
-    reservedAgentId: string;
+    /** The agent reserved for the dial; null for a pooled dial, whose agent is picked at the answer ({@link createPooled}). */
+    reservedAgentId: string | null;
     /**
      * The agent's own dial of one of their contacts (`my-contact-call.ts`): `agent_manual`,
      * the overrides it spent and the calling-hours note. Absent on a paced dial (the column
@@ -2161,9 +2162,7 @@ export class AgencyAttemptRepository {
     /** As {@link create}'s: consume the contact's pending reopen marker. */
     consumeAgentReopen?: boolean;
   }): Promise<AgencyCallAttemptRecord | null> {
-    // `create`'s `$6` goes to the nullable column as given; its type names a session because
-    // every other caller has one, and a pooled dial is the one that does not.
-    return this.create({ ...input, reservedAgentId: null as unknown as string });
+    return this.create({ ...input, reservedAgentId: null });
   }
 
   /**
