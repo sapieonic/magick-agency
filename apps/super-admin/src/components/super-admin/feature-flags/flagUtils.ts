@@ -150,6 +150,7 @@ const KEY_LABELS: Record<string, string> = {
   agency_talking_style_enabled: 'Talking style coaching',
   agency_talking_style_sample_percent: 'Talking style: share of calls read',
   agency_talking_style_daily_cap: 'Talking style: calls read per day, at most',
+  agency_predictive_enabled: 'Predictive dialling',
   prewarm_enabled: 'Pre-warm AI pipeline on ringing',
   prewarm_ring_delay_ms: 'Pre-warm ring delay (ms)',
   webrtc_max_duration_seconds: 'WebRTC max call duration (seconds)',

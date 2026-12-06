@@ -150,4 +150,6 @@ export const FLAGS = {
   agency_talking_style_sample_percent: numberFlag('agency_talking_style_sample_percent'),
 
   agency_talking_style_daily_cap: numberFlag('agency_talking_style_daily_cap'),
+
+  agency_predictive_enabled: defineFlag<boolean>(AGENCY_FLAGS.agency_predictive_enabled),
 } as const;

@@ -49,14 +49,18 @@ const EXPECTED = {
   agency_talking_style_daily_cap: {
     type: 'number', default: 200, envVar: undefined, clientExposed: undefined, scopes: ['tenant'],
   },
+  // Predictive dialling (PD1): tenant and account only, no env default, offers nothing yet.
+  agency_predictive_enabled: {
+    default: false, envVar: undefined, clientExposed: undefined, scopes: ['tenant', 'account'],
+  },
 } as const;
 
 const TRI_SCOPED = ['global', 'tenant', 'account'] as const;
 
 describe('agency flags', () => {
-  it('are exactly the nineteen keys', () => {
+  it('are exactly the twenty keys', () => {
     expect(Object.keys(AGENCY_FLAGS).sort()).toEqual([...AGENCY_FLAG_KEYS].sort());
-    expect(AGENCY_FLAG_KEYS).toHaveLength(19);
+    expect(AGENCY_FLAG_KEYS).toHaveLength(20);
   });
 
   it.each(AGENCY_FLAG_KEYS)('%s keeps its key, type, default, scopes, envVar and exposure', (key) => {
@@ -99,7 +103,9 @@ describe('agency flags', () => {
 
   it('declares a handling policy only on boolean flags; the consent gate is never bulk and needs a reason', () => {
     const withPolicy = Object.values(AGENCY_FLAGS).filter((f) => 'policy' in f);
-    expect(withPolicy.map((f) => f.key)).toEqual(['agency_live_listen_enabled', 'agency_talking_style_enabled']);
+    expect(withPolicy.map((f) => f.key)).toEqual([
+      'agency_live_listen_enabled', 'agency_talking_style_enabled', 'agency_predictive_enabled',
+    ]);
     for (const f of withPolicy) expect(f.type).toBe('boolean');
     expect(AGENCY_FLAGS.agency_live_listen_enabled.policy).toMatchObject({ bulk_allowed: false, reason_required_to_enable: true });
     expect(AGENCY_FLAGS.agency_live_listen_enabled.policy.warning).toMatch(/monitored/);
@@ -148,6 +154,33 @@ describe('agency_talking_style_enabled: per tenant only', () => {
       expect('envVar' in AGENCY_FLAGS[key]).toBe(false);
       expect('clientExposed' in AGENCY_FLAGS[key]).toBe(false);
     }
+  });
+});
+
+/*
+ * Predictive dialling's governance gate (PD1): off, and never on for every tenant at once. These fail
+ * if anyone gives it a global scope, an env default, a bulk rollout, or lets it reach a browser before
+ * the console offers anything for it (phase 3).
+ */
+describe('agency_predictive_enabled: a governance gate, off, offering nothing yet', () => {
+  const def = AGENCY_FLAGS.agency_predictive_enabled;
+
+  it('is a boolean, off by default, on tenants and accounts only', () => {
+    expect(def.type).toBe('boolean');
+    expect(def.default).toBe(false);
+    expect(def.scopes).toEqual(['tenant', 'account']);
+    expect(def.scopes).not.toContain('global');
+  });
+
+  it('has no envVar and is not client-exposed', () => {
+    expect('envVar' in def).toBe(false);
+    expect('clientExposed' in def).toBe(false);
+  });
+
+  it('is never bulk and needs a reason to turn on', () => {
+    expect(def.policy).toMatchObject({ bulk_allowed: false, reason_required_to_enable: true });
+    expect(def.policy.warning).toMatch(/free agents/);
+    expect(Object.isFrozen(def.policy)).toBe(true);
   });
 });
 
