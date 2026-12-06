@@ -1232,5 +1232,5 @@ dial of no agent (PR21); My calls' hour of slack (PR22); a no-agent abandon char
 customer's allowance (PR23); the conditions check's order and scope (PR24, PR25); the target under
 the pause limit on a predictive campaign only (PR26); machine detection judged on any mode (PR27);
 a retry inheriting predictive with the flag off (PR28); the template section `dialling` (PR29); the
-ceiling's precision (PR30); a fall back to 1:1 or a pause holding agents for the calls still ringing
-(PR31); and the pick's deadline (PR32).
+ceiling's precision (PR30); a fall back to 1:1 holding agents for the calls still ringing, a paused campaign's
+ringing calls still answered (PR31); and the pick's deadline (PR32).

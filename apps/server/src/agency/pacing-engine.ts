@@ -2173,8 +2173,9 @@ export class PacingEngine {
    * - **The path** (`predictive/runtime-conditions.ts`): 1:1 by the power path when the flag is off,
    *   media workers run, the carrier cannot cancel a ringing call, or fewer agents than the minimum
    *   are on the campaign (PD9, PD10); never paused, refused or changed for it. A campaign that
-   *   started predictive and can no longer ring first just takes the power path on this tick; its
-   *   pooled calls still ringing finish as they would (no cancel off the ring-first path).
+   *   started predictive and can no longer ring first takes the power path on this tick; while its
+   *   pooled calls still ring, one free agent is held back for each and what rings above
+   *   `FLOOR(1 × (free + 1))` is cancelled where the carrier can (PR31).
    * - **Agents** (PD9): this process's sessions of the campaign whose Redis state is `available`,
    *   `reserved`, `on_call` or `wrapup`. Under PD5 every session is this process's.
    * - **Free agents**: `available`, after the inbound hold-back (IQ2), as the pick at the answer
