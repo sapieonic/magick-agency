@@ -1,0 +1,38 @@
+{
+  "source": "Grafana Cloud Prometheus, deployment_environment=Staging, 30 days to 2026-12-06, sum by tenant of max_over_time of each series (one series per release); cumulative bucket counts",
+  "notes": [
+    "attempt_hold: agency_attempt_hold_seconds by outcome, seconds from dial to attempt settle (wrap-up separate); for connected it is ring + talk",
+    "answer_latency: agency_answer_latency_seconds, dial to carrier answer, answered attempts",
+    "wrapup: agency_wrapup_seconds, all resolutions",
+    "live_attempts: agency_live_attempts_current summed per tenant, 1-minute steps over 30 days: peak and median of the minutes with any",
+    "max_over_time undercounts a counter reset inside one release (a restart): the counts are a lower bound"
+  ],
+  "tenants": {
+    "A": {
+      "attempt_hold": {
+        "le": [1, 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 300, 600, "+Inf"],
+        "connected": [0, 1, 37, 138, 289, 486, 709, 1096, 1368, 1547, 1830, 1968, 2084, 2147, 2176, 2185],
+        "no_answer": [3, 338, 965, 1252, 1718, 3209, 3641, 3964, 6467, 6493, 6525, 6525, 6525, 6525, 6525, 6525],
+        "busy": [0, 1, 1, 10, 50, 198, 320, 867, 900, 903, 905, 905, 905, 905, 905, 905],
+        "failed": [5, 518, 1093, 1128, 1140, 1182, 1183, 1185, 1185, 1185, 1185, 1185, 1185, 1185, 1185, 1185]
+      },
+      "other_outcomes": { "abandoned": 8, "agent_disconnected": 126, "canceled": 7, "invalid": 41 },
+      "answer_latency": { "le": [2, 4, 6, 8, 10, 15, 20, 25, 30, 45, "+Inf"], "count": [18, 81, 158, 306, 501, 1126, 1631, 1951, 2105, 2193, 2194] },
+      "wrapup": { "le": [2, 5, 8, 12, 18, 25, 35, 50, 75, 120, "+Inf"], "count": [3, 105, 430, 850, 1315, 1618, 1833, 1984, 2092, 2173, 2239] },
+      "live_attempts": { "peak": 35, "median_when_active": 24 }
+    },
+    "B": {
+      "attempt_hold": {
+        "le": [1, 5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120, 180, 300, 600, "+Inf"],
+        "connected": [0, 0, 17, 63, 119, 200, 290, 500, 686, 842, 1127, 1212, 1275, 1315, 1331, 1333],
+        "no_answer": [177, 620, 672, 705, 794, 1294, 1716, 1857, 3848, 3853, 3863, 3868, 3868, 3869, 3869, 3870],
+        "busy": [0, 152, 169, 180, 259, 712, 1055, 3640, 3681, 3689, 3695, 3698, 3699, 3699, 3699, 3699],
+        "failed": [119, 121, 121, 121, 122, 122, 122, 123, 123, 123, 123, 123, 123, 123, 123, 123]
+      },
+      "other_outcomes": { "abandoned": 3, "agent_disconnected": 163, "invalid": 33 },
+      "answer_latency": { "le": [2, 4, 6, 8, 10, 15, 20, 25, 30, 45, "+Inf"], "count": [4, 57, 102, 181, 352, 684, 970, 1179, 1289, 1336, 1336] },
+      "wrapup": { "le": [2, 5, 8, 12, 18, 25, 35, 50, 75, 120, "+Inf"], "count": [5, 30, 104, 173, 446, 823, 1069, 1198, 1262, 1296, 1342] },
+      "live_attempts": { "peak": 9, "median_when_active": 3 }
+    }
+  }
+}
