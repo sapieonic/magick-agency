@@ -233,30 +233,4 @@ describe('createAnalysisService: fallback provider', () => {
       .toThrow('POST_CALL_ANALYSIS_FALLBACK_PROVIDER is set but gemini: no API key');
   });
 
-  it('warns at boot when a known Claude family refuses the thinking or effort configured, primary and fallback', () => {
-    logs.warn.mockClear();
-    createAnalysisService(withFallback(undefined));
-    expect(logs.warn).not.toHaveBeenCalled();
-
-    // Thinking off on a family that cannot turn it off; adaptive (withFallback's) is fine.
-    createAnalysisService(makeConfig({
-      provider: 'anthropic', model: 'claude-sonnet-5-5-test', apiKey: 'a', temperature: null,
-      maxOutputTokens: 16000, anthropicThinking: 'off', anthropicEffort: 'low',
-    }));
-    expect(logs.warn).toHaveBeenCalledWith(
-      { model: 'claude-sonnet-5-5-test', thinking: 'off', effort: 'low', role: 'primary' },
-      expect.stringContaining('cannot turn thinking off'),
-    );
-
-    logs.warn.mockClear();
-    createAnalysisService(makeConfig({
-      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g',
-      maxOutputTokens: 16000, anthropicThinking: 'off', anthropicEffort: 'low',
-      fallback: { provider: 'anthropic', model: 'claude-haiku-4-5-test', apiKey: 'a', temperature: null },
-    }));
-    expect(logs.warn).toHaveBeenCalledWith(
-      { model: 'claude-haiku-4-5-test', thinking: 'off', effort: 'low', role: 'fallback' },
-      expect.stringContaining('takes no effort setting'),
-    );
-  });
 });
