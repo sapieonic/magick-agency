@@ -116,6 +116,13 @@ export interface AgencyRuntimeOptions {
    * runtime's own registry.
    */
   stationDisconnects?: StationDisconnectsReader;
+  /**
+   * The pacing engine's clock (`PacingEngineOptions.now`), which the predictive brake's cadence
+   * (the 15 s adjustment, the minute check, the surplus hold) and the predictive flag's reading
+   * run on. Unset: `Date.now`. Tests that drive rounds without wall-clock intervals (the floor
+   * harness) pass a clock they can move.
+   */
+  pacingNow?: () => number;
 }
 
 /** A registry entry, as the sweep sees it (`StationRegistry.silentSince`). */
@@ -302,6 +309,7 @@ export class AgencyRuntime {
       redis, keyPrefix, this.replicaId, options.pacingStations ?? this.stations, this.agents, dispatcher, this.dnc,
       {
         dedications: this.dedications,
+        ...(options.pacingNow ? { now: options.pacingNow } : {}),
         // Predictive dialling (docs/predictive.md §6 stages 4, 5): the dialer places the ring-first
         // dials and picks the agent at the answer; the engine registers its candidate source on it.
         // With media workers no campaign rings first (PD5): it dials 1:1 and says why (PD10).
