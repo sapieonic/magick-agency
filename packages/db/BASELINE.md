@@ -2332,7 +2332,8 @@ A campaign's dialling mode and its predictive settings (docs/predictive.md §5, 
 target under the campaign's own `abandonment_ceiling_pct`, and `assignment_mode = 'pool'` (PD4's
 backstop; the write paths refuse the conflict with their own codes first). `lock_timeout` 10 s on
 the small campaigns table. **Down** drops the constraints and columns. **Tests**:
-`test/integration/db/predictive-settings-migration.test.ts`.
+`test/integration/db/predictive-settings-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
 
 ## Tests
 
