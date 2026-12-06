@@ -222,6 +222,13 @@ function accountAgentAttemptSql(tenantParam: string, accountParam: string, userP
               AND account_id = ${accountParam}::uuid))`;
 }
 
+/**
+ * How long before an agent's first session in the account a dial bound to them may have been
+ * created: a predictive dial is created with no agent and bound at the answer
+ * ({@link scopedAttemptConditions}).
+ */
+const LATE_BIND_SLACK_SQL = `interval '1 hour'`;
+
 /** When agent USER `userParam` first joined a session in the account; NULL (no row matches) when they never did. */
 function accountAgentFirstSessionSql(tenantParam: string, accountParam: string, userParam: string): string {
   return `(SELECT min(joined_at) FROM agency_agent_sessions
@@ -259,16 +266,24 @@ function scopedAttemptConditions(
     // who never dialled (a supervisor opening My calls) walks the account's whole range to find
     // nothing: measured 361 ms on 2 million attempts, against 0 with it.
     //
-    // Why the bound cannot drop a row of theirs: `reserved_agent_id` is written once, by the two
-    // INSERTs of this file (`create` and the redial), and no UPDATE sets it; it references
+    // Why the bound cannot drop a row of theirs. A power attempt's `reserved_agent_id` is
+    // written by the two INSERTs of this file (`create` and the redial); it references
     // `agency_agent_sessions(id)`, so the session row was committed before the attempt was
     // inserted. Neither INSERT sets `created_at` (DEFAULT now()), and a session's `joined_at`
     // is DEFAULT now() at its INSERT and never written again: a rejoin reuses the row through an
     // upsert that leaves `joined_at`, `account_id` and `agent_user_id` alone (`upsertLiveSession`, and
-    // `sql-fragments.ts` on the session events, which rests on the same fact). So an attempt's
-    // `created_at` is at or after its own session's `joined_at`, which is at or after the
-    // earliest of that agent's sessions in the account. Both clocks are the database's.
-    ...(user ? [`a.created_at >= ${accountAgentFirstSessionSql(tenant, account, user)}`] : []),
+    // `sql-fragments.ts` on the session events, which rests on the same fact). So a power
+    // attempt's `created_at` is at or after its own session's `joined_at`, which is at or after
+    // the earliest of that agent's sessions in the account. Both clocks are the database's.
+    //
+    // A predictive (pooled) dial breaks the first half: it is inserted with no agent and the
+    // agent is written at the answer (`predictive/pooled-dialing.ts`, PD1), so an agent whose
+    // FIRST session here joined while the dial rang is bound to an attempt created before it.
+    // The slack covers that: a dial rings for at most the carrier's timeout and is bound inside
+    // the abandonment grace (AG2) after the answer, seconds either way, and the reaper ends any
+    // attempt left live longer. An hour is far past both and costs an agent's list an hour more
+    // of the account's range; a person with no session here is still NULL, so still no rows.
+    ...(user ? [`a.created_at >= ${accountAgentFirstSessionSql(tenant, account, user)} - ${LATE_BIND_SLACK_SQL}`] : []),
     ...attemptFilterConditions(f, bind, () => (user ? accountAgentAttemptSql(tenant, account, user) : null)),
   ];
 }
