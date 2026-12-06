@@ -111,8 +111,6 @@ beforeAll(async () => {
 
 afterAll(closeTestPool);
 
-const AGENTLESS = () => [ids.abandoned, ids.canceled];
-
 describe('campaign figures count the calls no agent took', () => {
   it('/stats: dials, answered, abandoned and the 24 h rate', async () => {
     const stats = await agencyCampaignRepository.stats(campaign.id);
@@ -231,6 +229,5 @@ describe('the triggers on the attempt table', () => {
     const { rows } = await getTestPool().query<{ follow_up_status: string }>(
       'SELECT follow_up_status FROM agency_inbound_calls WHERE id = $1', [missedFromAbandoned]);
     expect(rows[0]!.follow_up_status).toBe('open');
-    expect(AGENTLESS().every(Boolean)).toBe(true);
   });
 });
