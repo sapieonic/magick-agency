@@ -24,7 +24,8 @@
  */
 import { writeFileSync } from 'node:fs';
 import pg from 'pg';
-import type { CampaignFigures, ConnectedCall } from '@magick-agency/domain/predictive/figures';
+import type { CampaignFigures } from '@magick-agency/domain/predictive/figures';
+import { buildCampaignFigures, type AttemptTiming } from '@magick-agency/domain/predictive/estimates';
 import { figuresFromHistograms, type CumulativeHistogram } from '@magick-agency/domain/predictive/histogram-figures';
 import { compare, MAX_SIMULATION_SEC, type ModeComparison } from '@magick-agency/domain/predictive/simulator';
 
@@ -81,19 +82,27 @@ interface Subject {
 // ─── The attempts table ──────────────────────────────────────────────────────
 
 /**
- * Pacing dials only (not the soft phone's, not an agent's own manual dial: `agent_manual`), that
- * were placed and have ended. Seconds as numbers; `talk_seconds` and `wrapup_seconds` as written.
+ * Pacing dials only (not the soft phone's, not an agent's own manual dial: `agent_manual`) of the
+ * period, as `AttemptTiming` rows for the domain's `buildCampaignFigures`, the one definition of a
+ * campaign's figures (the live estimates read the same columns): talk is the agent's leg
+ * (`ended_at − bridged_at`), wrap-up the time it took (`wrapup_ended_at − wrapup_started_at`, only
+ * for the resolutions that measure it), never `talk_seconds` or `wrapup_seconds` (the latter is the
+ * wrap-up the campaign allowed, not the time taken).
  */
 const ATTEMPTS_SQL = `
   SELECT a.campaign_id,
-         EXTRACT(EPOCH FROM (a.answered_at - a.dialed_at))::float8 AS to_answer,
-         EXTRACT(EPOCH FROM (a.ended_at - a.dialed_at))::float8    AS to_end,
-         (a.bridged_at IS NOT NULL)                                AS bridged,
-         a.talk_seconds, a.wrapup_seconds
+         (EXTRACT(EPOCH FROM a.dialed_at) * 1000)::float8         AS dialed,
+         (EXTRACT(EPOCH FROM a.answered_at) * 1000)::float8       AS answered,
+         (EXTRACT(EPOCH FROM a.bridged_at) * 1000)::float8        AS bridged,
+         (EXTRACT(EPOCH FROM a.ended_at) * 1000)::float8          AS ended,
+         a.outcome,
+         (EXTRACT(EPOCH FROM a.wrapup_started_at) * 1000)::float8 AS wrapup_started,
+         (EXTRACT(EPOCH FROM a.wrapup_ended_at) * 1000)::float8   AS wrapup_ended,
+         a.wrapup_resolution,
+         s.agent_user_id::text                                    AS agent
     FROM agency_call_attempts a
-   WHERE a.state = 'ended'
-     AND a.dialed_at IS NOT NULL
-     AND a.ended_at IS NOT NULL
+    LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
+   WHERE a.dialed_at IS NOT NULL
      AND a.agent_manual = false
      AND a.dialed_at > now() - ($1 || ' days')::interval
      AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))`;
@@ -101,7 +110,7 @@ const ATTEMPTS_SQL = `
 /**
  * The team size: per hour with any dial, the agents who had a call reserved for them; the median
  * of those hours. An agent logged in but never reserved in an hour is not counted, so on a slow
- * list this reads low, which makes predictive look better than it is: read it with the grid.
+ * list this reads low: read it with the grid of team sizes.
  */
 const AGENTS_SQL = `
   SELECT campaign_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY agents)::float8 AS agents
@@ -115,40 +124,26 @@ const AGENTS_SQL = `
            GROUP BY 1, 2) h
    GROUP BY campaign_id`;
 
-interface AttemptRow {
+/** One row of {@link ATTEMPTS_SQL}. */
+export interface AttemptRow {
   campaign_id: string;
-  to_answer: number | null;
-  to_end: number | null;
-  bridged: boolean;
-  talk_seconds: number | null;
-  wrapup_seconds: number | null;
+  dialed: number | null;
+  answered: number | null;
+  bridged: number | null;
+  ended: number | null;
+  outcome: string | null;
+  wrapup_started: number | null;
+  wrapup_ended: number | null;
+  wrapup_resolution: string | null;
+  agent: string | null;
 }
 
-/** {@link CampaignFigures} from one campaign's ended pacing dials. Exported for its test. */
-export function figuresFromAttemptRows(rows: readonly AttemptRow[], agents: number, periodSec: number): CampaignFigures {
-  const timeToAnswerSec: number[] = [];
-  const noAnswerSec: number[] = [];
-  const connected: ConnectedCall[] = [];
-  for (const r of rows) {
-    if (r.to_answer !== null) {
-      timeToAnswerSec.push(Math.max(0, r.to_answer));
-      // Talk is written at the end of a bridged call; wrap-up when it closes (null: none measured).
-      if (r.bridged && r.talk_seconds !== null) {
-        connected.push({ talkSec: Math.max(0, r.talk_seconds), wrapupSec: Math.max(0, r.wrapup_seconds ?? 0) });
-      }
-    } else if (r.to_end !== null) {
-      noAnswerSec.push(Math.max(0, r.to_end));
-    }
-  }
+/** A row as the domain reads it. Exported for its test. */
+export function timingOf(r: AttemptRow): AttemptTiming {
   return {
-    dials: rows.length,
-    answerProbability: rows.length > 0 ? timeToAnswerSec.length / rows.length : 0,
-    timeToAnswerSec,
-    noAnswerSec,
-    connected,
-    agents,
-    periodSec,
-    talkSec: connected.reduce((s, c) => s + c.talkSec, 0),
+    dialedAtMs: r.dialed, answeredAtMs: r.answered, bridgedAtMs: r.bridged, endedAtMs: r.ended,
+    outcome: r.outcome, wrapupStartedAtMs: r.wrapup_started, wrapupEndedAtMs: r.wrapup_ended,
+    wrapupResolution: r.wrapup_resolution, agent: r.agent,
   };
 }
 
@@ -172,9 +167,10 @@ async function fromDatabase(o: Options): Promise<Subject[]> {
     const out: Subject[] = [];
     for (const [id, list] of byCampaign) {
       const agents = Math.max(1, Math.round(teamOf.get(id) ?? 1));
-      const figures = figuresFromAttemptRows(list, agents, o.days * 86_400);
+      // The team for the simulation is the hourly median, not the period's distinct agents.
+      const figures = { ...buildCampaignFigures(list.map(timingOf)), agents };
       if (figures.timeToAnswerSec.length < o.minAnswered || figures.connected.length === 0 || figures.noAnswerSec.length === 0) {
-        console.log(`skipped ${nameOf.get(id) ?? id}: ${figures.timeToAnswerSec.length} answered (fewer than ${o.minAnswered}, or nothing to draw from)`);
+        console.log(`skipped ${nameOf.get(id) ?? id}: ${figures.timeToAnswerSec.length} answered, ${figures.connected.length} handled (fewer than ${o.minAnswered} answered, or nothing to draw from)`);
         continue;
       }
       out.push({ label: `${nameOf.get(id) ?? '?'} (${id})`, figures, measuredAgents: agents });
@@ -296,7 +292,7 @@ async function main(): Promise<void> {
   if (o.json) writeFileSync(o.json, JSON.stringify({ options: o, subjects: subjects.map(describe), rows }, null, 2));
 }
 
-// Run only as a script, so the test can import the builder.
+// Run only as a script, so the test can import `timingOf`.
 if (process.argv[1]?.endsWith('predictive-go-no-go.ts')) {
   main().catch((err) => {
     console.error(err instanceof Error ? err.message : err);
