@@ -470,7 +470,11 @@ export function simulate(
 export interface ModeComparison {
   readonly power: SimulationResult;
   readonly predictive: SimulationResult;
-  /** predictive talk ÷ power talk − 1 (0 when neither talked; Infinity when only predictive did). */
+  /**
+   * predictive talk share ÷ power talk share − 1 (0 when neither talked; Infinity when only
+   * predictive did). Shares (talk ÷ agent-seconds run), so a run the event cap cut short is
+   * compared on the time it did run.
+   */
   readonly talkGain: number;
   /** Predictive's abandoned ÷ answered, 0..1. */
   readonly predictiveAbandonedRate: number;
@@ -490,9 +494,9 @@ export function compare(
   const power = simulate(figures, full, 'power', seed);
   const predictive = simulate(figures, full, 'predictive', seed);
   const talkGain =
-    power.talkSec > 0
-      ? predictive.talkSec / power.talkSec - 1
-      : predictive.talkSec > 0
+    power.talkShare > 0
+      ? predictive.talkShare / power.talkShare - 1
+      : predictive.talkShare > 0
         ? Number.POSITIVE_INFINITY
         : 0;
   return Object.freeze({ power, predictive, talkGain, predictiveAbandonedRate: predictive.abandonedRate });

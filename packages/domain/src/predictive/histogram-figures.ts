@@ -20,7 +20,7 @@
  * with talks by a fixed stride through the wrap-up samples, so long talks are not all given long
  * wrap-ups (which sorting both would do).
  */
-import type { CampaignFigures, ConnectedCall } from './figures.js';
+import type { CampaignFigures, ConnectedCall } from './figures';
 
 /** One cumulative histogram: `le[i]` the bucket's upper bound (`'+Inf'` last), `count[i]` calls at or below it. */
 export interface CumulativeHistogram {
@@ -58,7 +58,12 @@ export function histogramSamples(h: CumulativeHistogram, infAt = 1.5): number[] 
     const bound = h.le[i]!;
     const cum = h.count[i]!;
     if (!Number.isFinite(cum) || cum < below) throw new Error(`histogram: counts must be cumulative (bucket ${i})`);
-    const n = Math.round(cum - below);
+    // Rounded on the cumulative counts, not per bucket, so fractional counts (an `increase()` over
+    // a range) give as many samples as their total, never more.
+    const n = Math.round(cum) - Math.round(below);
+    if (bound === '+Inf' && lastFinite === 0 && n > 0) {
+      throw new Error('histogram: calls in +Inf with no finite bound to place them by');
+    }
     const hi = bound === '+Inf' ? Math.max(lo, lastFinite * infAt) : bound;
     if (bound !== '+Inf') {
       if (bound < lo) throw new Error(`histogram: bounds must ascend (bucket ${i})`);

@@ -57,3 +57,14 @@ describe('figuresFromHistograms', () => {
     expect(f).toMatchObject({ dials: 12, agents: 5, periodSec: 3600 });
   });
 });
+
+describe('histogramSamples on counts from increase() and on a +Inf-only histogram', () => {
+  it('fractional cumulative counts give as many samples as their rounded total, never more', () => {
+    expect(histogramSamples({ le: [1, 2, 3, 4, '+Inf'], count: [0.5, 1, 1.5, 2, 2] })).toHaveLength(2);
+  });
+
+  it('refuses calls in +Inf with no finite bound to place them by', () => {
+    expect(() => histogramSamples({ le: ['+Inf'], count: [3] })).toThrow(/no finite bound/);
+    expect(histogramSamples({ le: ['+Inf'], count: [0] })).toEqual([]);
+  });
+});

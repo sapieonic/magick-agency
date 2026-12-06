@@ -83,3 +83,14 @@ describe('PredictivePacing properties (seeded)', () => {
     }
   });
 });
+
+describe('PredictivePacing on float edges and absurd counts', () => {
+  it('1.15 × 100 free agents is 115 calls, though 1.15 × 100 is 114.99999999999999 in binary', () => {
+    expect(1.15 * 100).toBeLessThan(115);
+    expect(new PredictivePacing(1.15).demand({ idleAgents: 100 })).toBe(115);
+  });
+
+  it('an absurd count never becomes an infinite demand', () => {
+    expect(new PredictivePacing(3).demand({ idleAgents: 1e308 })).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});

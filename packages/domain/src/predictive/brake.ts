@@ -74,6 +74,9 @@ export interface BrakeSettings {
 export const MIN_BRAKE_CEILING = 1;
 export const MAX_BRAKE_CEILING = 3;
 
+/** The smallest step the brake moves by: the ratio is kept to two decimals. */
+export const MIN_BRAKE_STEP = 0.01;
+
 export const DEFAULT_BRAKE_SETTINGS: BrakeSettings = Object.freeze({
   ceiling: 2,
   targetAbandonedPct: 2,
@@ -104,8 +107,9 @@ export function brakeSettings(partial: Partial<BrakeSettings> = {}): BrakeSettin
     smoothingWindowMs: positive(num(partial.smoothingWindowMs, d.smoothingWindowMs), d.smoothingWindowMs),
     enforceFromAnswered: Math.max(0, Math.floor(num(partial.enforceFromAnswered, d.enforceFromAnswered))),
     burstMinAnswered: Math.max(1, Math.floor(num(partial.burstMinAnswered, d.burstMinAnswered))),
-    stepUp: positive(num(partial.stepUp, d.stepUp), d.stepUp),
-    stepDown: positive(num(partial.stepDown, d.stepDown), d.stepDown),
+    // At least 0.01: the ratio is kept to two decimals, so a smaller step would round to no move.
+    stepUp: Math.max(MIN_BRAKE_STEP, positive(num(partial.stepUp, d.stepUp), d.stepUp)),
+    stepDown: Math.max(MIN_BRAKE_STEP, positive(num(partial.stepDown, d.stepDown), d.stepDown)),
     upMinFreeAgents: Math.max(0, num(partial.upMinFreeAgents, d.upMinFreeAgents)),
   });
 }
@@ -130,7 +134,8 @@ export type BrakeReason =
   | 'day_rate_recovered'
   | 'burst_halved'
   | 'not_enforced_yet'
-  | 'checked';
+  | 'checked'
+  | 'counts_unreadable';
 
 export interface BrakeState {
   /** Calls in flight per free agent, within [1, ceiling], two decimals. */
@@ -205,10 +210,15 @@ export function checkBrake(
   lastMinute: AbandonCounts,
   settings: BrakeSettings,
 ): BrakeState {
-  const answeredToday = nonNegative(today.answered);
+  // Counts that could not be read (a failed query reaching here as NaN, or a negative) change
+  // nothing: reading them as 0 would fall under the 50-answer gate and release a 1:1 hold.
+  if (![today.answered, today.abandoned, lastMinute.answered, lastMinute.abandoned].every(isCount)) {
+    return next(state, state.ratio, state.samples, 'counts_unreadable');
+  }
+  const answeredToday = today.answered;
   if (answeredToday < settings.enforceFromAnswered) {
     // Literal reading of "nothing is enforced before 50 answered calls in the day" (module note).
-    return next(state, state.ratio, state.samples, 'not_enforced_yet', false);
+    return next(state, clampRatio(state.ratio, settings), state.samples, 'not_enforced_yet', false);
   }
   const dayPct = (nonNegative(today.abandoned) / answeredToday) * 100;
   if (dayPct > settings.targetAbandonedPct) {
@@ -253,6 +263,11 @@ function clamp(n: number, lo: number, hi: number): number {
 
 function positive(n: number, fallback: number): number {
   return n > 0 ? n : fallback;
+}
+
+/** A count that can be read: finite and not negative. */
+function isCount(n: number): boolean {
+  return Number.isFinite(n) && n >= 0;
 }
 
 function nonNegative(n: number): number {

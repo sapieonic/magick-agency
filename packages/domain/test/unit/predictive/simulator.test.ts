@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -129,14 +129,15 @@ describe('simulate properties (seeded)', () => {
     }
   });
 
-  it('predictive with a ceiling of 1.0 talks as much as power (within 1%) and never abandons', () => {
+  it('predictive with a ceiling of 1.0 talks exactly as much as power and never abandons', () => {
     for (const seed of runSeeds) {
       const { figures, settings } = randomRun(seed);
       const { power, predictive } = compare(figures, { ...settings, brake: { ...settings.brake, ceiling: 1 } }, seed);
       const where = `seed ${seed}`;
       expect(predictive.ratio.max, where).toBe(1);
       expect(predictive.abandoned, where).toBe(0);
-      expect(Math.abs(predictive.talkSec - power.talkSec), where).toBeLessThanOrEqual(0.01 * Math.max(1, power.talkSec));
+      // The same dial draws in both modes (common random numbers): at 1:1 the runs are the same.
+      expect(predictive.talkSec, where).toBe(power.talkSec);
     }
   });
 
@@ -181,14 +182,57 @@ describe('compare', () => {
   });
 });
 
+describe('abandonment, counted call by call (the number the go/no-go reports)', () => {
+  // Every dial answered 5 s after it is placed; 100 s of talk, no wrap-up; 10 agents, the brake
+  // allowed to jump straight to its 2.0 ceiling. The first 10 dials (ratio 1) are answered at
+  // about 6 s and hold every agent until about 106 s; then 20 dials go out (ratio 2), answered at
+  // about 111 s: 10 reach an agent and 10 wait. The grace is 3 s, so those 10 are abandoned at
+  // about 114 s, not before.
+  const figures = {
+    dials: 1, answerProbability: 1, timeToAnswerSec: [5], noAnswerSec: [30],
+    connected: [{ talkSec: 100, wrapupSec: 0 }], agents: 10, periodSec: 1, talkSec: 0,
+  };
+  const run = (durationSec: number) =>
+    simulate(figures, { agents: 10, durationSec, brake: { stepUp: 1, ceiling: 2 } }, 'predictive', 1);
+
+  it('abandons exactly the customers no agent reached within the grace, and only once it has passed', () => {
+    expect(run(113)).toMatchObject({ dials: 30, answered: 30, connected: 20, abandoned: 0 });
+    expect(run(116)).toMatchObject({ dials: 30, answered: 30, connected: 20, abandoned: 10 });
+    const done = run(130);
+    expect(done).toMatchObject({ answered: 30, connected: 20, abandoned: 10 });
+    expect(done.abandonedRate).toBeCloseTo(10 / 30, 12);
+  });
+
+  it('power on the same figures never abandons', () => {
+    expect(simulate(figures, { agents: 10, durationSec: 130 }, 'power', 1).abandoned).toBe(0);
+  });
+});
+
 describe('the predictive rules are leaf modules', () => {
   const DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../src/predictive');
   const ALLOWED = [/^\.\/[a-z-]+$/, /^\.\.\/abandonment-predicate$/];
 
-  it.each(['brake.ts', 'predictive-pacing.ts', 'seeded-random.ts', 'simulator.ts'])('%s imports only its siblings and the abandonment grace, and reads no clock', (file) => {
+  const FILES = readdirSync(DIR).filter((f) => f.endsWith('.ts')).sort();
+
+  it('checks every module in the folder', () => {
+    expect(FILES).toEqual(expect.arrayContaining([
+      'brake.ts', 'estimates.ts', 'figures.ts', 'histogram-figures.ts', 'no-agent-action.ts', 'pacing-strategy.ts',
+      'predictive-pacing.ts', 'seeded-random.ts', 'simulator.ts',
+    ]));
+  });
+
+  it.each(FILES)('%s imports only its siblings and the abandonment grace, and reads no clock', (file) => {
     const source = readFileSync(join(DIR, file), 'utf8');
     const specifiers = [...source.matchAll(/^\s*(?:import|export)[^'"]*from\s+'([^']+)'/gm)].map((m) => m[1] as string);
     for (const s of specifiers) expect(ALLOWED.some((re) => re.test(s)), `${file}: ${s}`).toBe(true);
     expect(source).not.toMatch(/\bDate\.now\(|new Date\(|Math\.random\(|process\.|fetch\(|performance\./);
+  });
+});
+
+describe('compare reads the gain from talk shares', () => {
+  it('a run the event cap cut short is compared on the time it did run', () => {
+    const r = compare(busyFigures(5), { durationSec: 3600, maxEvents: 5000 }, 5);
+    expect(r.power.truncated || r.predictive.truncated).toBe(true);
+    expect(r.talkGain).toBeCloseTo(r.predictive.talkShare / r.power.talkShare - 1, 12);
   });
 });

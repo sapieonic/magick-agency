@@ -16,12 +16,12 @@
  *   ringing − waiting`) rings more while customers already wait.
  * - **Rounding is down** (FLOOR), so the calls in flight never exceed the ratio; a ratio's
  *   fraction becomes a dial only once there are enough free agents for it (1.5 × 1 agent → 1 call,
- *   1.5 × 2 agents → 3). A tiny epsilon absorbs float error (1.15 × 20 is 22.999… in binary).
+ *   1.5 × 2 agents → 3). A tiny epsilon absorbs float error (1.15 × 100 is 114.99999999999999 in binary).
  * - At ratio 1 with nothing ringing or waiting it equals `powerPacing`: one dial per free
  *   agent. The ratio is read inside [1, {@link MAX_BRAKE_CEILING}]; a non-finite one reads as 1.
  */
 import { MAX_BRAKE_CEILING } from './brake';
-import type { PacingInputs, PacingStrategy } from './pacing-strategy';
+import { wholeCount, type PacingInputs, type PacingStrategy } from './pacing-strategy';
 
 const FLOAT_EPSILON = 1e-9;
 
@@ -40,11 +40,7 @@ export class PredictivePacing implements PacingStrategy {
     const ringing = wholeCount(inputs.ringing);
     const waiting = wholeCount(inputs.waiting);
     const free = Math.max(0, idle - waiting);
-    return Math.max(0, Math.floor(this.ratio * free + FLOAT_EPSILON) - ringing);
+    // Bounded, so an absurd count can never become an infinite demand (ratio × 1e308).
+    return Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(this.ratio * free + FLOAT_EPSILON) - ringing));
   }
-}
-
-/** The same reading of a count as `pacing-strategy.ts`: whole, never negative, NaN as 0. */
-function wholeCount(n: number | undefined): number {
-  return n !== undefined && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }

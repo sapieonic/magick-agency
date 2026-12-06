@@ -270,9 +270,12 @@ function residualOf(agent: BusyAgent, handleSec: readonly number[], wrapupSec: r
   }
   if (left.length > 0) return { kind: 'empirical', left };
   // `samples` is non-empty here (the caller checks the minimum on the handle samples, and the
-  // wrap-up samples are the same calls), so the mean is defined; a wrap-up mean of 0 (every call
-  // without a wrap-up) would make the agent free at once, which is what those samples say.
-  return { kind: 'memoryless', meanSec: mean(samples) ?? 0 };
+  // wrap-up samples are the same calls), so the mean is defined. It can be 0 (an agent in a
+  // wrap-up when every measured call had none): the agent has already outlasted all of them, so
+  // "free now" would be the over-dial this fallback exists to avoid. The mean is then at least the
+  // time already spent, and never under a second.
+  const m = mean(samples) ?? 0;
+  return { kind: 'memoryless', meanSec: m > 0 ? m : Math.max(1, e) };
 }
 
 /** The expected time left for one agent, in seconds. */

@@ -454,3 +454,18 @@ describe('the expected first-free time: one sweep, equal to the plain integral',
     expect(performance.now() - started).toBeLessThan(1500);
   });
 });
+
+describe('the memoryless fallback never says "free now"', () => {
+  it('an agent in a wrap-up when every measured call had none: the mean is the time already spent', () => {
+    const handleSec = Array.from({ length: 20 }, (_, i) => 60 + i);
+    const e = estimateCampaign(samples({ handleSec, wrapupSec: handleSec.map(() => 0) }), [{ phase: 'wrapup', elapsedSec: 30 }]);
+    expect(e.nextFreeSec).toBeCloseTo(30, 10);
+    expect(e.agentsFreeWithinSec).toBeCloseTo(1 - Math.exp(-FREE_WITHIN_SEC / 30), 10);
+  });
+
+  it('and at least a second when the wrap-up has only just started', () => {
+    const handleSec = Array.from({ length: 20 }, (_, i) => 60 + i);
+    const e = estimateCampaign(samples({ handleSec, wrapupSec: handleSec.map(() => 0) }), [{ phase: 'wrapup', elapsedSec: 0 }]);
+    expect(e.nextFreeSec).toBeCloseTo(1, 10);
+  });
+});

@@ -6,6 +6,7 @@ import {
   checkBrake,
   DEFAULT_BRAKE_SETTINGS,
   initialBrakeState,
+  MIN_BRAKE_STEP,
   type BrakeObservation,
   type BrakeState,
 } from '../../../src/predictive/brake';
@@ -230,5 +231,35 @@ describe('nothing is enforced before 50 answered calls in the day (PD8, literal 
     const held = checkBrake(at(2), { answered: 100, abandoned: 10 }, { answered: 0, abandoned: 0 }, S);
     expect(held.heldAtOne).toBe(true);
     expect(checkBrake(held, { answered: 0, abandoned: 0 }, { answered: 0, abandoned: 0 }, S).heldAtOne).toBe(false);
+  });
+});
+
+describe('the brake on counts it cannot read, and on steps too small to move', () => {
+  const settings = brakeSettings();
+  const held = checkBrake(initialBrakeState(), { answered: 100, abandoned: 10 }, { answered: 0, abandoned: 0 }, settings);
+
+  it.each([
+    ['answered today NaN', { answered: Number.NaN, abandoned: 0 }, { answered: 0, abandoned: 0 }],
+    ['abandoned today negative', { answered: 100, abandoned: -1 }, { answered: 0, abandoned: 0 }],
+    ['the last minute infinite', { answered: 100, abandoned: 0 }, { answered: Number.POSITIVE_INFINITY, abandoned: 0 }],
+  ])('%s: nothing changes, a 1:1 hold included (never read as 0 and released)', (_name, today, lastMinute) => {
+    expect(held.heldAtOne).toBe(true);
+    const next = checkBrake(held, today, lastMinute, settings);
+    expect(next).toMatchObject({ heldAtOne: true, ratio: held.ratio, reason: 'counts_unreadable' });
+    expect(brakeRatio(next, 20, settings)).toBe(1);
+  });
+
+  it('a step under 0.01 is raised to 0.01, so the ratio still moves (it is kept to two decimals)', () => {
+    const s = brakeSettings({ stepUp: 0.004, stepDown: 0 });
+    expect(s.stepUp).toBe(MIN_BRAKE_STEP);
+    expect(s.stepDown).toBe(DEFAULT_BRAKE_SETTINGS.stepDown);
+    const up = adjustBrake(initialBrakeState(), { atMs: 15_000, freeAgents: 5, waiting: 0, agents: 20 }, s);
+    expect(up).toMatchObject({ ratio: 1.01, reason: 'up' });
+  });
+
+  it('under the 50-answer gate the ratio is still held inside a lowered ceiling', () => {
+    const high = { ...initialBrakeState(), ratio: 2.5 };
+    const next = checkBrake(high, { answered: 10, abandoned: 0 }, { answered: 0, abandoned: 0 }, brakeSettings({ ceiling: 1.5 }));
+    expect(next.ratio).toBe(1.5);
   });
 });

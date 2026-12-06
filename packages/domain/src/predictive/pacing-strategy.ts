@@ -42,8 +42,8 @@ export interface PacingStrategy {
   demand(inputs: PacingInputs): number;
 }
 
-/** A count read as a whole number, never negative (NaN reads as 0). */
-function wholeCount(n: number | undefined): number {
+/** A count read as a whole number, never negative (NaN reads as 0). Shared by every strategy. */
+export function wholeCount(n: number | undefined): number {
   return n !== undefined && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
