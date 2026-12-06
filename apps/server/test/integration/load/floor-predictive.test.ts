@@ -448,7 +448,16 @@ describe('predictive dialling on the floor (load)', () => {
       expect(ringingPooled(world, 'C').length).toBe(16);
       expect(world.brakeSample('C')?.oneToOneReason).toBe('carrier_not_capable');
       expect(await healthOneToOne(world, 'C')).toBe('carrier_not_capable');
-      // By power: one reserved agent per dial, for the four free agents, nothing pooled.
+      // 1:1 by power, but with 16 pooled calls still ringing every free agent is held for their
+      // answers (PR31): power places nothing yet, and the four stay `available` for the pick.
+      expect(world.carrier.dials.length - dialsBefore, `seed ${seed}`).toBe(0);
+      expect((await agentsIn(world, 'C', 'available')).length).toBe(4);
+      // Once the pooled calls have rung out, power dials one reserved agent per call.
+      for (const call of ringingPooled(world, 'C')) await world.carrier.endNow(call.attemptId, 'no-answer');
+      await world.carrier.endBarrier();
+      await world.runtime.pacing.tickOnce(c.id);
+      await world.carrier.endBarrier();
+      expect(await world.checkInvariants()).toEqual([]);
       const placed = world.carrier.dials.slice(dialsBefore);
       expect(placed.length, `seed ${seed}`).toBe(4);
       for (const d of placed) expect(d.pooled).toBe(false);
