@@ -167,7 +167,7 @@ function rig(floor: Array<{ row: any; agents: number }>, options: Partial<Pacing
     const t = ticks.filter((x) => x.campaignId === id && x.mode === 'full').at(-1);
     return t && t.mode === 'full' ? t.plan : undefined;
   };
-  return { e, clock, rows, states, agents, dispatch, counts, lastPlan, ...fake };
+  return { e, clock, rows, states, agents, stations, dispatch, counts, lastPlan, ...fake };
 }
 
 type Rig = ReturnType<typeof rig>;
@@ -311,6 +311,32 @@ describe('ring first: a predictive campaign dials pooled at the brake\'s ratio',
     expect([...r.candidates('camp-p')].sort()).toEqual(['s1', 's2', 's3', 's4']);
     expect(r.candidates('nobody')).toEqual([]);
   });
+
+  it('holds back the sessions waiting inbound callers are kept for (IQ2): the preferred one, then the n longest idle', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 4 }]);
+    vi.mocked(r.stations.get).mockImplementation((sid: string) =>
+      (['s1', 's2', 's3', 's4'].includes(sid) ? { campaignId: 'camp-p', caps: new Set(['inbound']) } : undefined) as any);
+    await r.e.tickOnce('camp-p');
+    (r.e as any).onInvalidation({
+      type: 'inbound_waiting', tenantId: 't1', accountId: 'a1', n: 1,
+      preferredSessionIds: ['s3'], poolCampaignIds: null, ttlMs: 60_000,
+    });
+    // s3 preferred by a caller, and one more (the longest idle of the rest) kept for the queue.
+    const left = [...r.candidates('camp-p')];
+    expect(left).toHaveLength(2);
+    expect(left).not.toContain('s3');
+  });
+
+  it('answers from the stations held now, so a campaign paused (and no longer led) still has its ringing calls taken', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 4 }]);
+    await r.e.tickOnce('camp-p');
+    (r.stations as any).sessionIdsForCampaign = vi.fn((id: string) => (id === 'camp-p' ? ['s1', 's2', 's3', 's4', 's9'] : []));
+    r.rows['camp-p'] = { ...PREDICTIVE, status: 'paused' };
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).relinquish('camp-p');
+    // A station that attached since the last tick (s9) is a candidate too: the registry is read now.
+    expect([...r.candidates('camp-p')].sort()).toEqual(['s1', 's2', 's3', 's4', 's9']);
+  });
 });
 
 describe('the brake, live', () => {
@@ -453,8 +479,38 @@ describe('1:1 by the power path (PD9, PD10), and back', () => {
     await r.e.tickOnce('camp-p');
     expect(r.pooled.dialPooled).not.toHaveBeenCalled();
     expect(r.pooled.cancelRingingPooled).not.toHaveBeenCalled();
-    expect(r.dispatch).toHaveBeenCalledTimes(2);
+    // The 8 pooled calls still ringing each keep a free agent for their answer (PR31): power
+    // places none while they ring, and the free agents stay `available` for the pick.
+    expect(r.dispatch).not.toHaveBeenCalled();
+    expect(r.states['s1']).toBe('available');
     expect(ratioOf(r, 'camp-p')!.oneToOneReason).toBe('carrier_not_capable');
+    // Once they have rung out, the free agents are power's again.
+    r.ringing.set('camp-p', 0);
+    await r.e.tickOnce('camp-p');
+    expect(r.dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('agents falling under the minimum (PD9) with pooled calls ringing: the surplus at 1:1 is cancelled, an agent held for each call left ringing (PR31)', async () => {
+    const r = rig([{ row: { ...PREDICTIVE, predictive_min_agents: 4 }, agents: 6 }]);
+    await climb(r, 'camp-p', 10);
+    // Three agents leave (a break): 3 on the campaign, under the minimum of 4, all free.
+    for (const id of ['s4', 's5', 's6']) r.states[id] = 'break';
+    for (const id of ['s1', 's2', 's3']) r.states[id] = 'available';
+    r.ringing.set('camp-p', 10);
+    vi.mocked(r.pooled.dialPooled).mockClear();
+    r.dispatch.mockClear();
+    await r.e.tickOnce('camp-p');
+    expect(ratioOf(r, 'camp-p')?.oneToOneReason ?? 'agents_below_minimum').toBe('agents_below_minimum');
+    // Every free agent is held for a ringing call: power reserves none of them.
+    expect(r.dispatch).not.toHaveBeenCalled();
+    expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+    expect(r.pooled.cancelRingingPooled).not.toHaveBeenCalled();
+    r.clock.t += SURPLUS_CANCEL_HOLD_MS;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    // At 1:1, FLOOR(1 × (3 + 1)) = 4 may ring: the other 6 are cancelled (the carrier can).
+    expect(r.pooled.cancelRingingPooled).toHaveBeenCalledWith('camp-p', 6);
+    expect(r.dispatch).not.toHaveBeenCalled();
   });
 
   it('a PD10 fall-back holds the brake at 1 and it climbs from 1 when predictive is back', async () => {

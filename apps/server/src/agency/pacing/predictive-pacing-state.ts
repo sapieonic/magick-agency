@@ -215,6 +215,15 @@ export class PredictivePacingState {
     return decided.cancel;
   }
 
+  /**
+   * Forget the surplus clock: nothing of the campaign rings, so a later excess starts its 2 s hold
+   * afresh rather than from an excess seen before a spell of 1:1 dialling.
+   */
+  resetSurplus(campaignId: string): void {
+    const entry = this.entries.get(campaignId);
+    if (entry) entry.excessSince = null;
+  }
+
   /** Tests and the diagnostics: a campaign's brake state. */
   brakeOf(campaignId: string): BrakeState | null {
     return this.entries.get(campaignId)?.brake ?? null;

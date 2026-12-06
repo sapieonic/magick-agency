@@ -39,6 +39,13 @@ export interface PacingStations {
   broadcast(campaignId: string, frame: AgencyStationServerFrame): number;
   /** One agent's frame (the help sweep's `help_cleared` among them). */
   send(sessionId: string, frame: AgencyStationServerFrame): boolean;
+  /**
+   * The sessions whose stations this process holds on the campaign, now (`StationRegistry`). Read
+   * at a pooled call's answer ({@link PacingEngine.pooledCandidates}), which must not depend on the
+   * campaign still being led or ticked: a paused campaign's ringing pooled calls are still answered.
+   * Optional for the test doubles that predate it; absent, the last tick's sessions are used.
+   */
+  sessionIdsForCampaign?(campaignId: string): string[];
 }
 
 /**
@@ -578,29 +585,35 @@ export class PacingEngine {
    * Per ring-first campaign: what its last tick read of its sessions, for the answer's pick
    * ({@link pooledCandidates}): every local session, and the available ones longest idle first.
    */
-  private readonly pooledSessions = new Map<string, { local: readonly string[]; availableOrder: readonly string[] }>();
+  private readonly pooledSessions = new Map<string, { local: readonly string[]; availableOrder: readonly string[]; accountKey: string }>();
   /** Surplus cancels sent and not yet settled; `halt()` waits for them (bounded). */
   private readonly inFlightCancels = new InFlight();
 
   /**
    * The sessions a pooled dial's answer may be joined to (`PooledCandidateSource`): the campaign's
-   * sessions this process held at its last tick, less those the inbound hold-back keeps now for
-   * waiting inbound callers (IQ2, `pacing/inbound-hold-back.ts`: the preferred sessions, then the
-   * `n` longest idle of the last tick's available agents). Synchronous, from state the engine
-   * already holds; the dialler's pick takes only an `available` one of them, longest waiting first.
-   * Empty for a campaign this engine does not ring first for.
+   * sessions this process holds NOW (the station registry, so a campaign paused, relinquished or
+   * not ticked since still has its ringing calls answered by its free agents; the last tick's list
+   * where the registry cannot say), less those the inbound hold-back keeps now for waiting inbound
+   * callers (IQ2, `pacing/inbound-hold-back.ts`: the preferred sessions, then the `n` longest idle,
+   * in the last tick's order of available agents, any others after it). Synchronous; the
+   * dialler's pick takes only an `available` one of them, longest waiting first.
    */
   pooledCandidates(campaignId: string): readonly string[] {
     const known = this.pooledSessions.get(campaignId);
-    if (!known) return [];
-    const state = this.pacingState.get(campaignId);
-    const hold = state?.accountKey ? this.inboundHolds.get(state.accountKey) : undefined;
-    const order = known.availableOrder.map((sessionId) => ({ sessionId }));
-    const kept = holdBackForInbound(order, hold, campaignId, this.now(), (id) => this.holdableForInbound(id));
-    if (kept.length === order.length) return known.local;
+    const local = this.stations.sessionIdsForCampaign?.(campaignId) ?? known?.local ?? [];
+    if (local.length === 0) return local;
+    const accountKey = known?.accountKey ?? this.pacingState.get(campaignId)?.accountKey ?? null;
+    const hold = accountKey ? this.inboundHolds.get(accountKey) : undefined;
+    if (!hold) return local;
+    const present = new Set(local);
+    const ordered = [...(known?.availableOrder ?? []).filter((id) => present.has(id))];
+    const seen = new Set(ordered);
+    for (const id of local) if (!seen.has(id)) ordered.push(id);
+    const kept = holdBackForInbound(ordered.map((sessionId) => ({ sessionId })), hold, campaignId, this.now(),
+      (id) => this.holdableForInbound(id));
+    if (kept.length === ordered.length) return local;
     const keptIds = new Set(kept.map((c) => c.sessionId));
-    const held = new Set(known.availableOrder.filter((id) => !keptIds.has(id)));
-    return known.local.filter((id) => !held.has(id));
+    return local.filter((id) => keptIds.has(id));
   }
 
   /**
@@ -1921,9 +1934,15 @@ export class PacingEngine {
     // the surplus rule, before any early return (agents dropping to none is when surplus matters
     // most). Null: the power path, exactly as for every power campaign (which does not even await
     // here, so a power tick's sequence of awaits is unchanged).
-    const ring = this.pooled && campaign.dialling_mode === 'predictive'
+    const predictivePath = this.pooled && campaign.dialling_mode === 'predictive'
       ? await this.ringFirstContext(campaign, local, states, candidates)
       : null;
+    const ring = predictivePath?.ring ?? null;
+    // A predictive campaign dialling 1:1 by the power path while pooled calls it placed before the
+    // fall back still ring (PD9, PD10): one free agent is left `available` for each, so their
+    // answers find somebody (the pick takes `available` agents only) instead of power reserving
+    // every free agent for new dials and leaving those customers to the no-agent action.
+    const heldForPooled = predictivePath?.heldForPooled ?? 0;
     // The queue frames: forget those of sessions that left (before the early return below, so a
     // campaign whose agents all went away still drops them). Every mode sends them (BE-5).
     const mode = ownerModeOf(campaign);
@@ -1982,6 +2001,12 @@ export class PacingEngine {
     // Both account reads are per ROUND, not per tick (`pacing/round.ts`): the limit
     // through the engine's invalidated cache, the live calls read once per account
     // per round and never carried into the next.
+    if (heldForPooled > 0) {
+      // Longest idle first is kept for the new dials; the most recently freed wait for the pooled
+      // answers (the pick then takes the longest waiting of those still `available`).
+      pickable = pickable.slice(0, Math.max(0, pickable.length - heldForPooled));
+      if (pickable.length === 0) return { toDial: 0, candidates: [], idle: 'strategy_held' };
+    }
     const accountKey = accountKeyOf(campaign.tenant_id, campaign.account_id);
     const accountLimit = await round.limit(accountKey, () => this.loadAccountLimit(campaign, round));
     // The WHOLE ACCOUNT's live calls: every campaign's attempts plus the soft
@@ -2164,7 +2189,7 @@ export class PacingEngine {
     local: readonly string[],
     states: ReadonlyArray<AgentLiveState | null>,
     candidates: readonly AgentCandidate[],
-  ): Promise<RingFirst | null> {
+  ): Promise<{ ring: RingFirst | null; heldForPooled: number } | null> {
     if (!this.pooled || !this.predictive || campaign.dialling_mode !== 'predictive') return null;
     if (campaign.status !== 'running' || this.drainOnly.has(campaign.id)) return null;
     if (batchReadFailed(states)) return null;
@@ -2185,16 +2210,30 @@ export class PacingEngine {
     this.predictive.observe(campaign.id, { oneToOne, freeAgents: free, agents });
     // Kept on every path: pooled calls placed before a fall back to 1:1 still ring, and their
     // answers pick from these (`pooledCandidates`).
-    this.pooledSessions.set(campaign.id, { local: [...local], availableOrder: ordered.map((c) => c.sessionId) });
-    if (oneToOne !== null || ownerModeOf(campaign)) return null;
-    const ratio = this.predictive.ratio(campaign.id, agents);
+    this.pooledSessions.set(campaign.id, {
+      local: [...local], availableOrder: ordered.map((c) => c.sessionId),
+      accountKey: accountKeyOf(campaign.tenant_id, campaign.account_id),
+    });
     const ringing = this.pooled.ringingPooled(campaign.id);
     const provider = campaign.telephony_provider ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider;
-    const cancel = this.predictive.surplus(campaign.id, {
-      ringing, ratio, freeAgents: free, cancelsRinging: carrierSupportsPredictive(provider),
-    });
+    const cancelsRinging = carrierSupportsPredictive(provider);
+    if (oneToOne !== null || ownerModeOf(campaign)) {
+      // 1:1 by the power path. Pooled calls placed before the fall back may still ring: at 1:1 what
+      // rings above the free agents (with PR21's one agent of slack) is cancelled where the carrier
+      // can, and one free agent is held back for each that still rings, so an answer finds somebody
+      // (PR31). Nothing ringing: exactly power.
+      if (ringing === 0) {
+        this.predictive.resetSurplus(campaign.id);
+        return { ring: null, heldForPooled: 0 };
+      }
+      const cancel = this.predictive.surplus(campaign.id, { ringing, ratio: 1, freeAgents: free, cancelsRinging });
+      if (cancel > 0) this.startSurplusCancel(campaign, cancel);
+      return { ring: null, heldForPooled: ringing };
+    }
+    const ratio = this.predictive.ratio(campaign.id, agents);
+    const cancel = this.predictive.surplus(campaign.id, { ringing, ratio, freeAgents: free, cancelsRinging });
     if (cancel > 0) this.startSurplusCancel(campaign, cancel);
-    return { ratio, ringing, freeAgents: free };
+    return { ring: { ratio, ringing, freeAgents: free }, heldForPooled: 0 };
   }
 
   /**
