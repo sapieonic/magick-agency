@@ -183,7 +183,7 @@ production.
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
-| `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`; 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai` or `gemini`; model default `gpt-4o-mini`; `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none. `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s). Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
+| `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`, `DIALER_TRANSCRIBE_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`; unset = `medium`; Gemini 3.x only, 2.x keeps thinking off, with a warning; some models refuse `minimal`), `DIALER_TRANSCRIBE_SERVICE_TIER` and `POST_CALL_ANALYSIS_SERVICE_TIER` (unset sends none; "Gemini service tier" below); calls under `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS` (10) are not transcribed, and calls under `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (unset: none) are transcribed but not analysed (job `skipped`, `ANALYSIS_TOO_SHORT`; no summary, no talking style reading; the transcript shows on the call; the transcribed seconds still count in the super-admin usage `analysis_audio_seconds`; a call enqueued for a talking style reading before the threshold was set or raised gives its daily-cap place back, see docs/talking-style.md); 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai`, `gemini` or `anthropic`; model default `gpt-4o-mini` (`anthropic` has none: `POST_CALL_ANALYSIS_MODEL` is required, refused at boot otherwise); `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none, for models that reject a non-default temperature (`anthropic`: this server sends Anthropic no temperature, so it must be unset or none; a number is refused at boot). `anthropic` reads transcripts only and makes Anthropic a processor of them; `POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS` (default 16000), `POST_CALL_ANALYSIS_ANTHROPIC_THINKING` `off` (default) or `adaptive`, `POST_CALL_ANALYSIS_ANTHROPIC_EFFORT` `low` (default), `medium` or `high`: Anthropic settings, refused at boot unless the primary or the fallback is `anthropic`. This server offers thinking only as these two settings (disabled or adaptive) and always sends an effort; a model that rejects what is sent refuses every request (400, `unsupported_input`): try the model and the settings on staging first. The server sends to `api.anthropic.com` only and ignores the SDK's `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_LOG` and `ANTHROPIC_OPEN_TELEMETRY_*`. A refusal or an answer cut off at the output cap fails the job at once (not retried). `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s). `POST_CALL_ANALYSIS_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`; unset sends none, the model's default): `gemini` only, refused at boot otherwise; not sent to a pre-3 model (a warning at boot). `POST_CALL_ANALYSIS_FALLBACK_PROVIDER` (`gemini`, `anthropic` or `openai_compatible`, i.e. OpenAI; `_FALLBACK_MODEL`, `_FALLBACK_API_KEY`, `_FALLBACK_TEMPERATURE`; transcript input only) is asked when the primary refuses, fails with an error a retry cannot fix, or fails all three requests (not on a rate limit: "Rate limits" below); it must name another provider or model and have a key, else boot is refused (a blank `_FALLBACK_API_KEY` is unset and takes the shared key; a blank `POST_CALL_ANALYSIS_API_KEY`, by contrast, is an empty key, which disables analysis with a warning at boot, as before); `_meta` then records `fallback_used` and the primary's failure. `POST_CALL_ANALYSIS_THINKING_LEVEL` and `POST_CALL_ANALYSIS_SERVICE_TIER` also apply to a `gemini` fallback (and are then accepted behind another primary). Unset: no fallback. Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
 | `RECORDING_URL_SIGNING_SECRET` (16+ chars) | Stable signed playback URLs | Unset: a random per-process key, so signed URLs break on restart |
 | `POSTHOG_ENABLED=true` + `POSTHOG_API_KEY` | Product analytics | Host default `https://us.i.posthog.com` |
 | `OTEL_ENABLED=true` + `OTEL_EXPORTER_OTLP_ENDPOINT` + `OTEL_SERVICE_NAME` | Traces, metrics and logs over OTLP (http/protobuf) | All three or nothing starts (the server warns when only the name is missing). `OTEL_SERVICE_NAME`: `magick-agency` = production, `magick-agency-Staging`, `magick-agency-Dedicated`; anything else (e.g. `agency-dev-<you>`) is not alerted on. Grafana Cloud also needs `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64 id:token>`. `OTEL_METRICS_EXPORT_INTERVAL_MS` default 60000. Alert rules and dashboard: `grafana/README.md` |
@@ -267,7 +267,9 @@ Size it as:
 **slots ≈ calls ending per minute × minutes per job**, then cap it by the vendors' rate limits.
 
 - *Calls ending per minute*: only analysed calls count (the `agency_call_analysis` flag on, talk
-  time ≥ `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS`). A floor of N agents on ~3-minute calls ends
+  time ≥ `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS`). A call under
+  `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` still takes a slot for its transcription but
+  makes no analysis request. A floor of N agents on ~3-minute calls ends
   about N ÷ 3 calls a minute; 500 simultaneous calls end ~167 a minute.
 - *Minutes per job*: the `dialer_analysis_duration_seconds` stages added up (fetch + transcribe +
   analyze; the *Dialer Analysis Latency* panel). Measure it; the default below assumes 2 minutes.
@@ -321,6 +323,36 @@ than a short limit (alert `agy-analysis-vendor-refusing`). Each process logs its
 with how long the vendor refused, when a job of its own completes. The count is per process and a
 restart sets it back to 0.
 
+With a fallback provider (`POST_CALL_ANALYSIS_FALLBACK_PROVIDER`), a rate-limited primary does
+**not** fall back: its 429 goes to the worker as it is, so the breaker pauses and the job is
+requeued without an attempt, exactly as without a fallback. Answering every job from the
+fallback while the primary refuses would hide a quota or billing stop on the primary (no
+pause, no `agy-analysis-vendor-refusing`) and still spend one refused request per job; a primary
+out of quota for good is a configuration change (swap the two providers). The fallback is for
+calls the primary cannot answer (a refusal, a cut-off answer, three failed requests). When the
+primary has failed and the fallback is then rate-limited (a 429, Anthropic's
+`enforced_spend_limit_reached` at its spend cap included, or a 402 billing stop such as
+Anthropic's `billing_error`), the job ends as it would have
+without a fallback: failed at once when the primary's failure was permanent (a refusal, rejected
+input, a cut-off answer), else requeued for retry, **using an attempt**. The fallback's rate limit
+never reaches the breaker, so the primary's healthy traffic is not paused for it, and the
+fallback is not paused either: every job the primary fails asks it once more, one refused (not
+billed) request. Watch for it in the job's `error_message` (it names both failures, the
+fallback's as `rate_limited`) and in the "Post-call analysis failed on the primary" warnings. When
+both fail otherwise, the job takes the more retryable outcome: requeued for retry if either
+failure was retryable (a 5xx, a timeout, an unusable answer), failed at once only when both were
+permanent; the job's `error_message` names both failures.
+
+**What a fallback can cost.** One attempt asks the primary up to three times and then the
+fallback up to three times: up to 6 analysis requests per attempt instead of 3, all of them billed
+in the worst case (an answer that is empty or not JSON is billed and asked again; a refusal or a
+cut-off answer is billed once and not asked again). A job runs at most
+`DIALER_ANALYSIS_MAX_ATTEMPTS` (3) attempts before it fails, so up to 18 billed requests, and at
+most `DIALER_ANALYSIS_MAX_ATTEMPTS_TOTAL` (8) in its life (a supervisor's Retry and the stale
+recovery included; a rate-limited requeue counts toward neither), so never more than 48. The
+transcript is kept from the first attempt, so a later attempt re-asks only the analysis. With
+calls the primary answers, a fallback costs nothing: it is asked only after the primary failed.
+
 **What to watch** (dashboard row *Analysis*): `dialer_analysis_slot_utilization` pinned at 1
 while `dialer_analysis_queue_depth{status="queued"}` grows means too few slots;
 `dialer_analysis_budget_waits_total` rising means the memory budget, not the slots, is the limit;
@@ -328,6 +360,43 @@ while `dialer_analysis_queue_depth{status="queued"}` grows means too few slots;
 `dialer_analysis_rate_limit_consecutive_pauses` climbing instead of falling back to 0 means the
 vendor is not recovering (a short limit reads 1-3; the alert fires at 8). `dialer_analysis_in_flight`
 and `dialer_analysis_memory_reserved_bytes` show the pool itself.
+
+### Gemini service tier
+
+`DIALER_TRANSCRIBE_SERVICE_TIER` (transcription) and `POST_CALL_ANALYSIS_SERVICE_TIER` (analysis
+with `POST_CALL_ANALYSIS_PROVIDER=gemini`) take `flex`, `standard` or `priority` and send it as the
+request's `serviceTier` (the SDK puts it at the top of the request body). Unset, the default, sends
+none: the API's standard tier, the request exactly as before. Either one set with a provider other
+than Gemini (or `DIALER_TRANSCRIBER=sarvam`) is refused at boot rather than ignored.
+
+`flex` is cheaper but lower priority: a request can wait much longer for an answer, and can be
+refused while Google is short of capacity. Nothing here changes for it, so weigh how the existing
+timeouts and retries treat a slow or refused request before turning it on:
+
+- **A slow request is a timeout.** A transcription window that does not answer within
+  `DIALER_TRANSCRIBE_TIMEOUT_MS` (180 s) fails the attempt (`TRANSCRIPTION_FAILED`, retryable):
+  the job is requeued with a backoff (30 s, doubling) and the next attempt uploads the recording
+  again and starts from its first window, so a long call can pay for windows twice. After
+  `DIALER_ANALYSIS_MAX_ATTEMPTS` (3) the job fails. An analysis request that does not answer within
+  `POST_CALL_ANALYSIS_TIMEOUT_MS` (30 s for transcript input, 180 s for audio) is asked twice more
+  in place (2 s, 4 s apart), then the attempt fails the same way; the transcript is kept, so the
+  next attempt only re-asks the analysis. With `flex`, raise the timeout of the step it is on,
+  `POST_CALL_ANALYSIS_TIMEOUT_MS` above all (30 s is tight for a queued request). Keep every
+  timeout under the stale-claim threshold, max(3 × `DIALER_TRANSCRIBE_TIMEOUT_MS`, 5 min) (9 min
+  with the defaults), or a job still waiting on one request is recovered from under it and its
+  answer thrown away. For analysis the job's claim is refreshed before each request, so what
+  must stay under it is `POST_CALL_ANALYSIS_TIMEOUT_MS` plus 4 s (the longest wait before an
+  in-place retry). Boot does not check this: a longer timeout has always been accepted, and
+  refusing one now could stop a deployment that runs today from starting.
+- **A refusal pauses the whole worker.** A refusal that comes back as HTTP 429 /
+  `RESOURCE_EXHAUSTED` is a rate limit ("Rate limits" above): the job is requeued without using an
+  attempt and every claim in every analysis process pauses, transcription and analysis alike, so a
+  flex shortage on one step holds up the other. Any other refusal (a 5xx) is retried like any
+  failed request.
+- **What to watch** after turning it on: `dialer_analysis_duration_seconds` by stage, the
+  `TRANSCRIPTION_FAILED` and `failed` counts, `dialer_analysis_rate_limit_pauses_total`, and the
+  `durationMs` of "Post-call analysis response" lines. Turn it on for one step at a time, on
+  staging first.
 
 ### Sizing the media workers
 
@@ -1980,6 +2049,9 @@ process and a restart sets it back to 0, so after a deploy the alert needs anoth
   `…FreeTier` id is a key without billing.
 - `vendorCode`: `insufficient_quota` (OpenAI) is a billing stop; `RESOURCE_EXHAUSTED` (Gemini)
   is any quota or a prepaid-credit stop, so read `vendorStatus` and `quotaIds`.
+  Anthropic sends `rate_limit_error` (a rate limit), `enforced_spend_limit_reached` (the
+  organisation's monthly spend limit) or, on a `402`, `billing_error` (a billing stop), all
+  paused like a 429.
 - `refusingSince`: when this process's run of pauses began. It is per process and starts again at
   a restart, so a run that seems to begin at a boot may have begun before it.
 
@@ -1992,7 +2064,7 @@ server:
 |---|---|
 | `transcribe` (Gemini) | `DIALER_TRANSCRIBE_API_KEY`, else `GEMINI_API_KEY` |
 | `transcribe` (Sarvam) | `DIALER_TRANSCRIBE_SARVAM_API_KEY`, else `SARVAM_API_KEY` |
-| `analyze` | `POST_CALL_ANALYSIS_API_KEY`, else `GEMINI_API_KEY` (provider `gemini`) or `OPENAI_API_KEY` (no base URL); `POST_CALL_ANALYSIS_AZURE_API_KEY` for `azure_openai` |
+| `analyze` | `POST_CALL_ANALYSIS_API_KEY`, else `GEMINI_API_KEY` (provider `gemini`), `ANTHROPIC_API_KEY` (provider `anthropic`) or `OPENAI_API_KEY` (no base URL); `POST_CALL_ANALYSIS_AZURE_API_KEY` for `azure_openai`. A rate-limited primary never falls back: with a fallback configured, a refusing primary key pauses the worker exactly as without one. A refusing fallback key (`POST_CALL_ANALYSIS_FALLBACK_API_KEY`, else the same shared keys by the fallback's provider) pauses nothing: the jobs the primary fails are failed or retried as without a fallback, and their `error_message` names the fallback's `rate_limited` |
 
 A `…PerMinute…` quota id that refuses 8 probes in a row is not traffic: while paused, the worker
 sends one probe every 12-18 minutes. The key's limit for that model is 0, or something else uses

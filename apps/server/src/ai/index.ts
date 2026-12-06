@@ -1,7 +1,8 @@
 // The AI client layer: every call to an AI provider goes out through a client built
 // here. See `types.ts` for the contract and how to add a provider.
 export { createAiClient, aiClientConfigProblem } from './factory.js';
-export { AiError, retryAfterSeconds } from './types.js';
+export { warnIfThinkingLevelIgnored } from './gemini.client.js';
+export { AiError, isPermanentAiError, retryAfterSeconds, usageLogFields } from './types.js';
 export type {
   AiClient,
   AiClientCapabilities,
@@ -18,6 +19,8 @@ export type {
   AiRateLimitDetail,
   AiStructuredOutputMode,
   AiUsage,
+  AiUsageLogFields,
+  AnthropicClientConfig,
   AzureOpenAiClientConfig,
   GeminiClientConfig,
   OpenAiCompatibleClientConfig,

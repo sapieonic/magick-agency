@@ -29,7 +29,7 @@ runtime, voice engine, analysis), `docs/seams.md` (where files go, the seams), `
   `src/core/bridge/`), carrier modules (VoiceLink and Twilio on the service's account or a tenant's own; Plivo on tenants' own
   accounts; B18–B22, `docs/carriers.md`, `docs/twilio.md`) and the credential store, concurrency guards, audio.
 - **analysis**: post-call transcription and analysis worker, retention. Every AI request goes
-  through the client factory in `src/ai/` (`openai_compatible`, `azure_openai`, `gemini`).
+  through the client factory in `src/ai/` (`openai_compatible`, `azure_openai`, `gemini`, `anthropic`).
 
 **Start order** (`src/index.ts`): platform → voice → agency → analysis, then listen. Shutdown
 closes HTTP first, halts pacing, runs the drains together (media workers, analysis), then stops the

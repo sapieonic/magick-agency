@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+const { mockWarn } = vi.hoisted(() => ({ mockWarn: vi.fn() }));
+
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+  createChildLogger: () => ({ info: vi.fn(), warn: mockWarn, error: vi.fn(), debug: vi.fn() }),
 }));
 
 const { SarvamTranscriber } = await import('../../../src/transcription/sarvam-transcriber.js');
@@ -129,6 +131,49 @@ describe('createTranscriber', () => {
   it('constructs a Gemini transcriber by default', () => {
     const t = createTranscriber({ dialerAnalysis: base } as any);
     expect(t?.provider).toBe('gemini');
+  });
+
+  it('hands DIALER_TRANSCRIBE_THINKING_LEVEL to the Gemini client, and nothing when it is unset', () => {
+    const clientConfig = (t: unknown) => (t as { cfg: { client: { cfg: Record<string, unknown> } } }).cfg.client.cfg;
+    expect(clientConfig(createTranscriber({ dialerAnalysis: base } as any))).toEqual({
+      provider: 'gemini', apiKey: 'gk', model: 'gemini-3.5-flash', timeoutMs: 180000,
+    });
+    expect(clientConfig(createTranscriber({ dialerAnalysis: { ...base, transcribeThinkingLevel: 'low' } } as any)))
+      .toMatchObject({ thinkingLevel: 'low' });
+  });
+
+  it('hands DIALER_TRANSCRIBE_SERVICE_TIER to the Gemini client', () => {
+    const clientConfig = (t: unknown) => (t as { cfg: { client: { cfg: Record<string, unknown> } } }).cfg.client.cfg;
+    expect(clientConfig(createTranscriber({ dialerAnalysis: { ...base, transcribeServiceTier: 'flex' } } as any))).toEqual({
+      provider: 'gemini', apiKey: 'gk', model: 'gemini-3.5-flash', timeoutMs: 180000, serviceTier: 'flex',
+    });
+  });
+
+  describe('DIALER_TRANSCRIBE_THINKING_LEVEL on a model that cannot use it', () => {
+    const IGNORED = 'DIALER_TRANSCRIBE_THINKING_LEVEL is a Gemini 3.x setting; this model keeps thinking off';
+    const ignoredWarnings = () => mockWarn.mock.calls.filter((c) => c[1] === IGNORED);
+    beforeEach(() => mockWarn.mockClear());
+
+    it('warns when a level is set on a pre-3 Gemini model, once per process for that model and level', () => {
+      const cfg = { dialerAnalysis: { ...base, geminiModel: 'gemini-2.5-flash', transcribeThinkingLevel: 'low' } } as any;
+      expect(createTranscriber(cfg)?.provider).toBe('gemini');
+      expect(ignoredWarnings()).toEqual([[{ model: 'gemini-2.5-flash', thinkingLevel: 'low' }, IGNORED]]);
+      createTranscriber(cfg);
+      expect(ignoredWarnings()).toHaveLength(1);
+      createTranscriber({ dialerAnalysis: { ...cfg.dialerAnalysis, transcribeThinkingLevel: 'high' } } as any);
+      expect(ignoredWarnings()).toEqual([
+        [{ model: 'gemini-2.5-flash', thinkingLevel: 'low' }, IGNORED],
+        [{ model: 'gemini-2.5-flash', thinkingLevel: 'high' }, IGNORED],
+      ]);
+    });
+
+    it('says nothing on a Gemini 3.x model, with no level, or with Sarvam', () => {
+      // A model and level no other case uses, so the once-per-process memo cannot hide a warning.
+      createTranscriber({ dialerAnalysis: { ...base, geminiModel: 'gemini-3-pro-preview', transcribeThinkingLevel: 'minimal' } } as any);
+      createTranscriber({ dialerAnalysis: { ...base, geminiModel: 'gemini-2.0-flash' } } as any);
+      createTranscriber({ dialerAnalysis: { ...base, transcriber: 'sarvam', geminiModel: 'gemini-1.5-pro', transcribeThinkingLevel: 'low' } } as any);
+      expect(ignoredWarnings()).toEqual([]);
+    });
   });
 
   it('constructs a Sarvam transcriber when selected', () => {

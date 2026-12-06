@@ -1,13 +1,19 @@
 import type { AppConfig } from '../config/schema.js';
 import { PostCallAnalysisService } from './analysis.service.js';
-import { aiClientConfigProblem, createAiClient, type AiClientConfig } from '../ai/index.js';
+import {
+  aiClientConfigProblem,
+  createAiClient,
+  warnIfThinkingLevelIgnored,
+  type AiClient,
+  type AiClientConfig,
+} from '../ai/index.js';
 import { createChildLogger } from '@magick-agency/observability';
 
 const log = createChildLogger({ component: 'analysis-factory' });
 
 /**
  * The AI client config post-call analysis runs on, from the `postCallAnalysis` block.
- * The API key fallbacks (GEMINI_API_KEY; OPENAI_API_KEY only without a base URL) are
+ * The API key fallbacks (GEMINI_API_KEY; ANTHROPIC_API_KEY; OPENAI_API_KEY only without a base URL) are
  * already applied by the env reader; Azure's own key wins over the shared one here.
  */
 export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig {
@@ -24,7 +30,9 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
         timeoutMs: pca.timeoutMs,
       };
     case 'gemini':
-      return { provider: 'gemini', model: pca.model, apiKey: pca.apiKey ?? '', timeoutMs: pca.timeoutMs };
+      return geminiClientConfig(pca, pca.model, pca.apiKey);
+    case 'anthropic':
+      return anthropicClientConfig(pca, pca.model, pca.apiKey);
     case 'openai_compatible':
       return {
         provider: 'openai_compatible',
@@ -36,6 +44,80 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
         timeoutMs: pca.timeoutMs,
       };
   }
+}
+
+type PostCallAnalysisConfig = AppConfig['postCallAnalysis'];
+
+/** A Gemini client of the block (the primary or the fallback): its thinking level and service tier are the block's. */
+function geminiClientConfig(pca: PostCallAnalysisConfig, model: string, apiKey: string | undefined): AiClientConfig {
+  return {
+    provider: 'gemini',
+    model,
+    apiKey: apiKey ?? '',
+    timeoutMs: pca.timeoutMs,
+    // Unset sends no thinkingConfig (the model's default), exactly as before the setting.
+    ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
+    ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
+  };
+}
+
+/** An Anthropic client of the block (the primary or the fallback). */
+function anthropicClientConfig(pca: PostCallAnalysisConfig, model: string, apiKey: string | undefined): AiClientConfig {
+  return {
+    provider: 'anthropic',
+    model,
+    apiKey: apiKey ?? '',
+    maxOutputTokens: pca.maxOutputTokens,
+    thinking: pca.anthropicThinking,
+    effort: pca.anthropicEffort,
+    timeoutMs: pca.timeoutMs,
+  };
+}
+
+/**
+ * The fallback's client config (`POST_CALL_ANALYSIS_FALLBACK_*`), or null when none is set.
+ * openai_compatible is OpenAI itself here (no base URL or headers); anthropic shares the
+ * block's max output tokens, thinking and effort; gemini its thinking level and service tier
+ * (POST_CALL_ANALYSIS_THINKING_LEVEL / _SERVICE_TIER, accepted at boot for a gemini fallback
+ * behind another primary); every fallback shares the timeout.
+ */
+export function postCallAnalysisFallbackClientConfig(config: AppConfig): AiClientConfig | null {
+  const pca = config.postCallAnalysis;
+  const fb = pca.fallback;
+  if (!fb) return null;
+  switch (fb.provider) {
+    case 'gemini':
+      return geminiClientConfig(pca, fb.model, fb.apiKey);
+    case 'anthropic':
+      return anthropicClientConfig(pca, fb.model, fb.apiKey);
+    case 'openai_compatible':
+      return {
+        provider: 'openai_compatible',
+        model: fb.model,
+        ...(fb.apiKey ? { apiKey: fb.apiKey } : {}),
+        timeoutMs: pca.timeoutMs,
+      };
+  }
+}
+
+/** The setting a Gemini client's thinking level comes from, named when a model cannot use it. */
+const THINKING_LEVEL_SETTING = 'POST_CALL_ANALYSIS_THINKING_LEVEL';
+
+/**
+ * The fallback client, or undefined when none is configured. A configured fallback the client
+ * layer cannot build (the config block refuses a missing key at boot already) is refused here
+ * too, rather than the primary running alone unnoticed.
+ */
+function createFallback(config: AppConfig): { client: AiClient; temperature: number | null } | undefined {
+  const fb = config.postCallAnalysis.fallback;
+  const fbConfig = postCallAnalysisFallbackClientConfig(config);
+  if (!fb || !fbConfig) return undefined;
+  const problem = aiClientConfigProblem(fbConfig);
+  if (problem) {
+    throw new Error(`POST_CALL_ANALYSIS_FALLBACK_PROVIDER is set but ${problem}`);
+  }
+  warnIfThinkingLevelIgnored(fbConfig, THINKING_LEVEL_SETTING, { purpose: 'post_call_analysis', fallback: true });
+  return { client: createAiClient(fbConfig), temperature: fb.temperature };
 }
 
 export function createAnalysisService(config: AppConfig): PostCallAnalysisService | null {
@@ -52,8 +134,15 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
   }
 
   const client = createAiClient(clientConfig);
+  warnIfThinkingLevelIgnored(clientConfig, THINKING_LEVEL_SETTING, { purpose: 'post_call_analysis' });
+  const fallback = createFallback(config);
   log.info(
-    { provider: client.provider, model: client.model, input: config.postCallAnalysis.input },
+    {
+      provider: client.provider,
+      model: client.model,
+      input: config.postCallAnalysis.input,
+      ...(fallback ? { fallbackProvider: fallback.client.provider, fallbackModel: fallback.client.model } : {}),
+    },
     'Post-call analysis service initialized',
   );
   return new PostCallAnalysisService({
@@ -62,6 +151,7 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
     maxConversationTurns: config.postCallAnalysis.maxConversationTurns,
     temperature: config.postCallAnalysis.temperature,
     input: config.postCallAnalysis.input,
+    ...(fallback ? { fallback } : {}),
   });
 }
 

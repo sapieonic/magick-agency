@@ -11,7 +11,7 @@
  * | `answered_calls` | the same attempts with `answered_at IS NOT NULL` (the carrier answered) |
  * | `connected_calls` | the same attempts with `bridged_at IS NOT NULL` (an agent was joined) |
  * | `talk_seconds` | Σ `agency_call_attempts.talk_seconds` over those attempts |
- * | `analysis_audio_seconds` | Σ `dialer_analysis_jobs.analysis_audio_seconds` for jobs on those attempts' calls |
+ * | `analysis_audio_seconds` | Σ `dialer_analysis_jobs.analysis_audio_seconds` for jobs on those attempts' calls: the transcribed seconds of completed jobs and of jobs skipped `ANALYSIS_TOO_SHORT` (transcribed, not analysed) |
  * | `inbound_*` | inbound calls with an account (`agency_inbound_calls`, docs/inbound.md §9), windowed on `arrived_at`: counted apart from the dials (the carrier bills a received call's minutes, holding included, not a dial), with the carrier time (answer to end) and the queue time measured |
  *
  * ── Decisions this shape makes, stated so Lane A can overturn them ──────────

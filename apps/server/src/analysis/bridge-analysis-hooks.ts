@@ -18,7 +18,9 @@
  * (feature absent, not "we chose not to"). On pass, the profile is resolved
  * (explicit row id -> account default -> common-only), snapshotted, and the job
  * enqueued (queued vs awaiting_recording derived in-SQL from recording_url);
- * a recording already present wakes the worker immediately.
+ * a recording already present wakes the worker immediately. A call that passes but is
+ * under `minAnalysisTalkTimeSeconds` is enqueued for its transcript only: the runner skips
+ * its analysis (`ANALYSIS_TOO_SHORT`), and the talking style gate is not run for it.
  *
  * Then the talking style gate (`talking-style-gate.ts`, docs/talking-style.md TS22, TS25): with
  * `agency_talking_style_enabled` on for the tenant, a dialler or soft-phone call taken into the
@@ -44,7 +46,9 @@ import { createTranscriber } from '../transcription/index.js';
 import { getDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.js';
 import type { BridgeAnalysisHooks, BridgeCallFinalizedFacts } from '../seams/bridge-analysis-hooks.js';
 import { agencyCallStyleRepository } from '../db/repositories/agency.repository.js';
+import { isTranscriptOnly } from '../config/blocks/analysis.js';
 import { decideTalkingStyle, type StyleGateDecision, type StyleGateDeps } from './talking-style-gate.js';
+import { giveStylePlaceBack } from './style-writer.js';
 import { agencyStyleCallsTotal } from '@magick-agency/observability/metrics/analysis';
 
 const log = createChildLogger({ component: 'bridge-analysis-hooks' });
@@ -143,7 +147,12 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
 
   // ── Talking style (TS22): only a call taken into the tenant's sample carries the checklist. ──
   // The gate never costs the call its analysis: any throw there is "no style" (`guardedStyleGate`).
-  const style = await guardedStyleGate({ callId, tenantId, talkTimeSeconds: talkTime });
+  // A call under DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS is transcribed but never analysed
+  // (the runner skips it), so it is not read for talking style either: no style row, no place
+  // taken from the daily cap. Unset, the gate runs as before.
+  const style = isTranscriptOnly(config.dialerAnalysis, talkTime)
+    ? NO_STYLE
+    : await guardedStyleGate({ callId, tenantId, talkTimeSeconds: talkTime });
   const snapshot = style.rubricVersion === null
     ? baseSnapshot
     : { ...baseSnapshot, style_rubric_version: style.rubricVersion };
@@ -158,13 +167,13 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
       analysis_language: call.analysis_language ?? profile?.language_hint ?? null,
     });
   } catch (err) {
-    if (style.status === 'queued') await giveStylePlaceBack(callId);
+    if (style.status === 'queued') await giveUnenqueuedStylePlaceBack(callId);
     throw err;
   }
   // A taken place the job does not carry would wait for a reading that never comes: no job (the
   // call row went), or a job that was already there without the checklist (a duplicate finalisation
   // after an enqueue that crashed between its job and its style row) is given back.
-  if (style.status === 'queued' && (job?.profile_snapshot?.style_rubric_version ?? null) === null) await giveStylePlaceBack(callId);
+  if (style.status === 'queued' && (job?.profile_snapshot?.style_rubric_version ?? null) === null) await giveUnenqueuedStylePlaceBack(callId);
 
   log.info({ callId, jobId: job?.id, status: job?.status, profileId: profile?.id ?? null }, 'Dialer analysis enqueued');
 
@@ -193,11 +202,9 @@ async function guardedStyleGate(facts: { callId: string; tenantId: string; talkT
 
 const NO_STYLE: StyleGateDecision = Object.freeze({ status: null, rubricVersion: null });
 
-/** A `queued` style row whose job was never enqueued: deleted, so it does not spend the cap. Logged, never thrown. */
-async function giveStylePlaceBack(callId: string): Promise<void> {
-  await agencyCallStyleRepository.release(callId).catch((err: unknown) =>
-    log.warn({ err, callId }, 'Failed to give back a talking style place whose analysis was not enqueued'));
-}
+/** A taken place the enqueued job does not carry, given back (logged, never thrown). */
+const giveUnenqueuedStylePlaceBack = (callId: string): Promise<void> =>
+  giveStylePlaceBack(callId, 'Failed to give back a talking style place whose analysis was not enqueued');
 
 /**
  * A recording URL landed (VoiceLink late-terminal path with no live session):
