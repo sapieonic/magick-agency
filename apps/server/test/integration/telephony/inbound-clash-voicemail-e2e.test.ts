@@ -306,7 +306,10 @@ describe('voicemail (§7, IB3, IQ14)', () => {
       let done = false;
       const call = ring(world, speaker(() => done));
       await spineWhen(call, 'answered', (r) => r.state === 'greeting' || r.state === 'arrived');
-      expect(accept.mock.calls[0]![0]).toMatchObject({ connectable: false, parkedSeconds: INBOUND_VOICEMAIL_BUDGET_SECONDS });
+      // The row reads `greeting` once the arrival's transaction commits, before the router takes
+      // the stream: the acceptance is waited for, not read in the same breath.
+      const accepted = await waitFor('the stream taken', () => accept.mock.calls[0]?.[0]);
+      expect(accepted).toMatchObject({ connectable: false, parkedSeconds: INBOUND_VOICEMAIL_BUDGET_SECONDS });
       await waitFor('the beep and the recording', () => call.receivedFrameCount >= 30);
       await sleep(2500);
       done = true;
