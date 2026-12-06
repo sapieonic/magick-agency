@@ -64,6 +64,14 @@ export interface GeminiClientConfig {
   /** e.g. `gemini-3.5-flash`. */
   model: string;
   apiKey: string;
+  /**
+   * Gemini 3.x `thinkingLevel` for every request of this client (sent upper-cased). Unset: a
+   * `transcription` request gets `medium`, any other purpose the model's own default (no
+   * `thinkingConfig`). Earlier models have no thinking level: there a `transcription` request
+   * keeps thinking off (`thinkingBudget: 0`) and any other the model's default, whatever this
+   * says. Not every model takes every level (some refuse `minimal`).
+   */
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
   /** Default per-request timeout, and the deadline for an uploaded file to become usable. */
   timeoutMs?: number;
 }

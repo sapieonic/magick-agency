@@ -166,6 +166,20 @@ describe('analysis config block', () => {
     expect(parse({ DIALER_ANALYSIS_ENABLED: 'true', GEMINI_API_KEY: 'g', DIALER_TRANSCRIBE_API_KEY: 'd' }).dialerAnalysis?.geminiApiKey).toBe('d');
   });
 
+  it('DIALER_TRANSCRIBE_THINKING_LEVEL: unset by default (the client sends medium); a level in any case; anything else refused at boot', () => {
+    const on = { DIALER_ANALYSIS_ENABLED: 'true' };
+    expect(parse(on).dialerAnalysis?.transcribeThinkingLevel).toBeUndefined();
+    expect(parse({ ...on, DIALER_TRANSCRIBE_THINKING_LEVEL: '' }).dialerAnalysis?.transcribeThinkingLevel).toBeUndefined();
+    for (const level of ['minimal', 'low', 'medium', 'high']) {
+      expect(parse({ ...on, DIALER_TRANSCRIBE_THINKING_LEVEL: level }).dialerAnalysis?.transcribeThinkingLevel).toBe(level);
+    }
+    expect(parse({ ...on, DIALER_TRANSCRIBE_THINKING_LEVEL: ' LOW ' }).dialerAnalysis?.transcribeThinkingLevel).toBe('low');
+    for (const bad of ['none', 'max', '0']) {
+      const r = parseConfig({ ...base, ...on, DIALER_TRANSCRIBE_THINKING_LEVEL: bad });
+      expect(r.ok, bad).toBe(false);
+    }
+  });
+
   it('reads the retention windows and refuses a row window below the floor', () => {
     const c = parse({ AGENCY_RETENTION_DAYS: '400', AGENCY_TRANSCRIPT_RETENTION_DAYS: '7' });
     expect(c.retention.agencyRetentionDays).toBe(400);

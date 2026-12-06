@@ -131,6 +131,15 @@ describe('createTranscriber', () => {
     expect(t?.provider).toBe('gemini');
   });
 
+  it('hands DIALER_TRANSCRIBE_THINKING_LEVEL to the Gemini client, and nothing when it is unset', () => {
+    const clientConfig = (t: unknown) => (t as { cfg: { client: { cfg: Record<string, unknown> } } }).cfg.client.cfg;
+    expect(clientConfig(createTranscriber({ dialerAnalysis: base } as any))).toEqual({
+      provider: 'gemini', apiKey: 'gk', model: 'gemini-3.5-flash', timeoutMs: 180000,
+    });
+    expect(clientConfig(createTranscriber({ dialerAnalysis: { ...base, transcribeThinkingLevel: 'low' } } as any)))
+      .toMatchObject({ thinkingLevel: 'low' });
+  });
+
   it('constructs a Sarvam transcriber when selected', () => {
     const t = createTranscriber({ dialerAnalysis: { ...base, transcriber: 'sarvam' } } as any);
     expect(t?.provider).toBe('sarvam');

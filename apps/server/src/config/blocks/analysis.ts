@@ -34,6 +34,15 @@ const DEFAULT_ANALYSIS_MODEL = {
 /** An RFC 9110 header name (a token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
+/** Gemini 3.x thinking levels (`ai/gemini.client.ts` sends them upper-cased). */
+const GEMINI_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
+
+/** A blank value is unset; anything else is trimmed and lower-cased (`MEDIUM` reads as `medium`). */
+function lowerCasedOrUnset(v: unknown): unknown {
+  const value = blankAsUnset(v);
+  return typeof value === 'string' ? value.trim().toLowerCase() : value;
+}
+
 /**
  * Post-call analysis: which AI provider (`ai/`) runs it and with what. `openai` is
  * accepted as the older spelling of `openai_compatible` (OpenAI is the
@@ -150,6 +159,14 @@ const dialerAnalysisSchema = z.object({
   transcribeWindowSeconds: z.coerce.number().int().min(60).default(600),
   /** Explicit per-window output ceiling. MAX_TOKENS windows are split adaptively. */
   transcribeMaxOutputTokens: z.coerce.number().int().min(1024).max(65536).default(16384),
+  /**
+   * Gemini 3.x thinking level for transcription requests (`DIALER_TRANSCRIBE_THINKING_LEVEL`).
+   * Unset = `medium`, applied by the client (`ai/gemini.client.ts`), so the request is the one
+   * made before this setting existed. Earlier models keep thinking off (`thinkingBudget: 0`)
+   * whatever it says. Some models refuse `minimal`: the request then fails, so try a level on
+   * staging first. Thinking tokens are billed as output.
+   */
+  transcribeThinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_LEVELS).optional()),
   /** Hard cap on recording bytes buffered — never buffer unbounded audio (C4). */
   maxRecordingBytes: z.coerce.number().int().min(1024).default(50 * 1024 * 1024),
   /** Below this answered talk-time, a summary is pure hallucination — skip it. */
@@ -385,6 +402,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       transcribeTimeoutMs: env['DIALER_TRANSCRIBE_TIMEOUT_MS'],
       transcribeWindowSeconds: env['DIALER_TRANSCRIBE_WINDOW_SECONDS'],
       transcribeMaxOutputTokens: env['DIALER_TRANSCRIBE_MAX_OUTPUT_TOKENS'],
+      transcribeThinkingLevel: env['DIALER_TRANSCRIBE_THINKING_LEVEL'],
       maxRecordingBytes: env['DIALER_MAX_RECORDING_BYTES'],
       minTalkTimeSeconds: env['DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS'],
       recordingWaitMinutes: env['DIALER_ANALYSIS_RECORDING_WAIT_MINUTES'],

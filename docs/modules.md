@@ -703,7 +703,7 @@ Files: `azure-openai.client.ts`, `factory.ts`, `gemini.client.ts`, `index.ts`, `
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/ai/factory.test.ts` | 4 |
-| `apps/server/test/unit/ai/gemini.client.test.ts` | 10 |
+| `apps/server/test/unit/ai/gemini.client.test.ts` | 14 |
 | `apps/server/test/unit/ai/openai-clients.test.ts` | 12 |
 
 ### `apps/server/src/analysis/`
@@ -1130,7 +1130,7 @@ Files: `call-duration-limits.ts`, `env.ts`, `index.ts`, `load.ts`, `schema.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load) | 31 |
+| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load) | 32 |
 | `apps/server/test/unit/config/blocks-disjoint.test.ts` | 2 |
 | `apps/server/test/unit/config/floor-sizing-defaults.test.ts` | 3 |
 | `apps/server/test/unit/config/config.test.ts` (with `agency.listen`) | 22 |
@@ -1531,7 +1531,7 @@ Files: `gemini-transcriber.ts`, `index.ts`, `recording-fetcher.ts`, `sarvam-tran
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/transcription/gemini-transcriber.test.ts` | 21 |
-| `apps/server/test/unit/transcription/index.test.ts` | 11 |
+| `apps/server/test/unit/transcription/index.test.ts` | 12 |
 | `apps/server/test/unit/transcription/recording-fetcher.test.ts` (with RC3's failure counter by reason, and Plivo's regional media hosts on the real access) | 47 |
 | `apps/server/test/unit/transcription/sarvam-transcriber.test.ts` | 7 |
 

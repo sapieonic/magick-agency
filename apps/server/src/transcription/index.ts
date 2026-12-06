@@ -57,6 +57,8 @@ export function createTranscriber(config: AppConfig): Transcriber | null {
       apiKey: cfg.geminiApiKey,
       model: cfg.geminiModel,
       timeoutMs: cfg.transcribeTimeoutMs,
+      // Unset: the client's transcription default (medium on Gemini 3.x).
+      ...(cfg.transcribeThinkingLevel ? { thinkingLevel: cfg.transcribeThinkingLevel } : {}),
     }),
     windowSeconds: cfg.transcribeWindowSeconds,
     maxOutputTokens: cfg.transcribeMaxOutputTokens,

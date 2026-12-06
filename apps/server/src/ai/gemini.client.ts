@@ -70,10 +70,12 @@ const BLOCKED_FINISH_REASONS = new Set(['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTE
  *
  * Model-family tuning lives here so callers never branch on Gemini versions:
  * - **Gemini 3.x**: no sampling overrides (Google's migration guidance), so any
- *   `temperature` is dropped. A `transcription` request gets `thinkingLevel: MEDIUM`.
+ *   `temperature` is dropped. A `transcription` request gets the configured
+ *   `thinkingLevel` (`MEDIUM` when none is), any other request the configured one or, with
+ *   none, the model's default thinking.
  * - **Gemini 2.x**: `temperature` is sent as given. A `transcription` request turns
- *   thinking off (`thinkingBudget: 0`).
- * - Any other purpose keeps the model's default thinking.
+ *   thinking off (`thinkingBudget: 0`); any other purpose keeps the model's default
+ *   thinking. There is no thinking level before 3.x, so a configured one is not sent.
  */
 export class GeminiAiClient implements AiClient {
   readonly provider = 'gemini' as const;
@@ -94,7 +96,7 @@ export class GeminiAiClient implements AiClient {
       resp = await ai.models.generateContent({
         model: this.model,
         contents: [{ role: 'user', parts }],
-        config: generationConfig(this.model, req),
+        config: generationConfig(this.model, req, this.cfg),
       });
     } catch (err) {
       throw classify(err, 'Gemini generateContent failed');
@@ -175,7 +177,20 @@ function geminiMajor(model: string): number {
   return Number(/^(?:models\/)?gemini-(\d+)/i.exec(model)?.[1]);
 }
 
-function generationConfig(model: string, req: AiJsonRequest): Record<string, unknown> {
+/**
+ * True when this client treats `model` as Gemini 3.x or later, the family that takes a
+ * `thinkingLevel` (an alias it cannot read a version from is treated as earlier).
+ */
+export function isGemini3Model(model: string): boolean {
+  const major = geminiMajor(model);
+  return Number.isFinite(major) && major >= 3;
+}
+
+function generationConfig(
+  model: string,
+  req: AiJsonRequest,
+  cfg: Pick<GeminiClientConfig, 'thinkingLevel'>,
+): Record<string, unknown> {
   const config: Record<string, unknown> = {
     responseMimeType: 'application/json',
     responseJsonSchema: req.schema.schema,
@@ -184,11 +199,14 @@ function generationConfig(model: string, req: AiJsonRequest): Record<string, unk
   if (req.maxOutputTokens !== undefined) config['maxOutputTokens'] = req.maxOutputTokens;
   if (req.timeoutMs !== undefined) config['httpOptions'] = { timeout: req.timeoutMs };
 
-  const major = geminiMajor(model);
-  const gemini3 = Number.isFinite(major) && major >= 3;
+  const gemini3 = isGemini3Model(model);
   if (!gemini3 && req.temperature !== undefined) config['temperature'] = req.temperature;
   if (req.purpose === 'transcription') {
-    config['thinkingConfig'] = gemini3 ? { thinkingLevel: 'MEDIUM' } : { thinkingBudget: 0 };
+    config['thinkingConfig'] = gemini3
+      ? { thinkingLevel: (cfg.thinkingLevel ?? 'medium').toUpperCase() }
+      : { thinkingBudget: 0 };
+  } else if (gemini3 && cfg.thinkingLevel !== undefined) {
+    config['thinkingConfig'] = { thinkingLevel: cfg.thinkingLevel.toUpperCase() };
   }
   return config;
 }
