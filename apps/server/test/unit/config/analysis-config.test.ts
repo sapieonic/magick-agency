@@ -160,6 +160,23 @@ describe('analysis config block', () => {
     expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', POST_CALL_ANALYSIS_INPUT: 'audio' }).ok).toBe(true);
   });
 
+  it('POST_CALL_ANALYSIS_THINKING_LEVEL: unset by default; gemini only, refused at boot with another provider', () => {
+    expect(parse().postCallAnalysis.thinkingLevel).toBeUndefined();
+    const gemini = { POST_CALL_ANALYSIS_PROVIDER: 'gemini' };
+    expect(parse(gemini).postCallAnalysis.thinkingLevel).toBeUndefined();
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_THINKING_LEVEL: '' }).postCallAnalysis.thinkingLevel).toBeUndefined();
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_THINKING_LEVEL: 'High' }).postCallAnalysis.thinkingLevel).toBe('high');
+    expect(parseConfig({ ...base, ...gemini, POST_CALL_ANALYSIS_THINKING_LEVEL: 'max' }).ok).toBe(false);
+
+    for (const provider of ['openai_compatible', 'azure_openai']) {
+      const refused = parseConfig({ ...base, POST_CALL_ANALYSIS_PROVIDER: provider, POST_CALL_ANALYSIS_THINKING_LEVEL: 'low' });
+      expect(refused.ok, provider).toBe(false);
+      expect(JSON.stringify(refused)).toContain(`POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${provider}`);
+    }
+    // A disabled block is not refused for it, as for audio input.
+    expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', POST_CALL_ANALYSIS_THINKING_LEVEL: 'low' }).ok).toBe(true);
+  });
+
   it('dialer analysis block appears only when DIALER_ANALYSIS_ENABLED is set, with the transcriber key fallback', () => {
     const c = parse({ DIALER_ANALYSIS_ENABLED: 'true', GEMINI_API_KEY: 'g' });
     expect(c.dialerAnalysis).toMatchObject({ enabled: true, geminiApiKey: 'g', geminiModel: 'gemini-3.5-flash' });

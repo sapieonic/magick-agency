@@ -98,6 +98,14 @@ const postCallAnalysisSchema = z.object({
    * Needs a provider that accepts audio (gemini); refused at boot otherwise.
    */
   input: z.preprocess(blankAsUnset, z.enum(['transcript', 'audio']).default('transcript')),
+  /**
+   * gemini only: the Gemini 3.x thinking level of every analysis request
+   * (`POST_CALL_ANALYSIS_THINKING_LEVEL`). Unset sends no `thinkingConfig`: the model's own
+   * default, as before. Set with another provider, boot is refused (below) rather than the
+   * value ignored. On a pre-3 Gemini model it is not sent (no such setting there) and the
+   * factory warns at boot. Some models refuse `minimal`.
+   */
+  thinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_LEVELS).optional()),
   /** Unset = 30 s for `transcript`, 180 s for `audio` (upload, processing and a longer request). */
   timeoutMs: z.coerce.number().int().min(1000).optional(),
   maxConversationTurns: z.coerce.number().default(200),
@@ -106,6 +114,13 @@ const postCallAnalysisSchema = z.object({
   azureApiVersion: z.string().default('2024-12-01-preview'),
   azureDeployment: z.string().optional(),
 }).superRefine((data, ctx) => {
+  if (data.enabled && data.thinkingLevel !== undefined && data.provider !== 'gemini') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['thinkingLevel'],
+      message: `POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`,
+    });
+  }
   if (data.enabled && data.input === 'audio' && data.provider !== 'gemini') {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -385,6 +400,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       structuredOutput: env['POST_CALL_ANALYSIS_STRUCTURED_OUTPUT'],
       temperature: env['POST_CALL_ANALYSIS_TEMPERATURE'],
       input: env['POST_CALL_ANALYSIS_INPUT'],
+      thinkingLevel: env['POST_CALL_ANALYSIS_THINKING_LEVEL'],
       timeoutMs: env['POST_CALL_ANALYSIS_TIMEOUT_MS'],
       maxConversationTurns: env['POST_CALL_ANALYSIS_MAX_TURNS'],
       azureApiKey: env['POST_CALL_ANALYSIS_AZURE_API_KEY'],

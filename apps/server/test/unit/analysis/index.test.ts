@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 
+const logs = vi.hoisted(() => ({ warn: vi.fn() }));
+
 vi.mock('openai', () => ({
   default: class MockOpenAI {
     chat = { completions: { create: vi.fn() } };
@@ -22,7 +24,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createChildLogger: () => ({
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: logs.warn,
     error: vi.fn(),
     debug: vi.fn(),
   }),
@@ -32,7 +34,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ),
 }));
 
-import { createAnalysisService } from '../../../src/analysis/index.js';
+import { createAnalysisService, postCallAnalysisClientConfig } from '../../../src/analysis/index.js';
 import type { AppConfig } from '../../../src/config/schema.js';
 
 function makeConfig(overrides: Record<string, any> = {}): AppConfig {
@@ -113,5 +115,31 @@ describe('createAnalysisService (factory)', () => {
       azureDeployment: 'gpt-4o',
     }));
     expect(service).toBeNull();
+  });
+});
+
+describe('POST_CALL_ANALYSIS_THINKING_LEVEL on the gemini client', () => {
+  it('unset: the gemini client config is exactly what it was (no thinking level)', () => {
+    expect(postCallAnalysisClientConfig(makeConfig({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g' }))).toEqual({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000,
+    });
+  });
+
+  it('set: handed to the gemini client', () => {
+    expect(postCallAnalysisClientConfig(makeConfig({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', thinkingLevel: 'low',
+    }))).toEqual({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000, thinkingLevel: 'low' });
+  });
+
+  it('warns at boot when the model is not Gemini 3.x (the level is not sent there), and not otherwise', () => {
+    logs.warn.mockClear();
+    expect(createAnalysisService(makeConfig({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', thinkingLevel: 'low' }))).not.toBeNull();
+    expect(createAnalysisService(makeConfig({ provider: 'gemini', model: 'gemini-2.5-flash', apiKey: 'g' }))).not.toBeNull();
+    expect(logs.warn).not.toHaveBeenCalled();
+    expect(createAnalysisService(makeConfig({ provider: 'gemini', model: 'gemini-2.5-flash', apiKey: 'g', thinkingLevel: 'low' }))).not.toBeNull();
+    expect(logs.warn).toHaveBeenCalledWith(
+      { model: 'gemini-2.5-flash', thinkingLevel: 'low' },
+      expect.stringContaining('Gemini 3.x setting'),
+    );
   });
 });

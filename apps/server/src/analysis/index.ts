@@ -1,6 +1,7 @@
 import type { AppConfig } from '../config/schema.js';
 import { PostCallAnalysisService } from './analysis.service.js';
 import { aiClientConfigProblem, createAiClient, type AiClientConfig } from '../ai/index.js';
+import { isGemini3Model } from '../ai/gemini.client.js';
 import { createChildLogger } from '@magick-agency/observability';
 
 const log = createChildLogger({ component: 'analysis-factory' });
@@ -24,7 +25,14 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
         timeoutMs: pca.timeoutMs,
       };
     case 'gemini':
-      return { provider: 'gemini', model: pca.model, apiKey: pca.apiKey ?? '', timeoutMs: pca.timeoutMs };
+      return {
+        provider: 'gemini',
+        model: pca.model,
+        apiKey: pca.apiKey ?? '',
+        timeoutMs: pca.timeoutMs,
+        // Unset sends no thinkingConfig (the model's default), exactly as before the setting.
+        ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
+      };
     case 'openai_compatible':
       return {
         provider: 'openai_compatible',
@@ -52,6 +60,12 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
   }
 
   const client = createAiClient(clientConfig);
+  if (clientConfig.provider === 'gemini' && clientConfig.thinkingLevel && !isGemini3Model(clientConfig.model)) {
+    log.warn(
+      { model: clientConfig.model, thinkingLevel: clientConfig.thinkingLevel },
+      'POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini 3.x setting; this model keeps its default thinking',
+    );
+  }
   log.info(
     { provider: client.provider, model: client.model, input: config.postCallAnalysis.input },
     'Post-call analysis service initialized',
