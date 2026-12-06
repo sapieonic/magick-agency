@@ -90,8 +90,14 @@ function apiError(status: number, type: string, headers: Record<string, string> 
 describe('anthropic client', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('passes the key, host, log level, logger and span content mode explicitly and turns the SDK retries off; reports no file input', () => {
+  it('builds the SDK client on the first request, once, passing the key, host, log level, logger and span content mode explicitly with the SDK retries off; reports no file input', async () => {
     const c = client();
+    // A client built only to check the config (a media child's factory run) builds no SDK client.
+    expect(mocks.ctor).not.toHaveBeenCalled();
+    mocks.create.mockResolvedValue(message());
+    await c.generateJson(request());
+    await c.generateJson(request());
+    expect(mocks.ctor).toHaveBeenCalledOnce();
     expect(mocks.ctor).toHaveBeenCalledWith({
       apiKey: 'test-key',
       maxRetries: 0,

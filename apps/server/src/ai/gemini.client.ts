@@ -2,11 +2,13 @@ import { createChildLogger } from '@magick-agency/observability';
 import {
   AiError,
   type AiClient,
+  type AiClientConfig,
   type AiFile,
   type AiFinish,
   type AiInputPart,
   type AiJsonRequest,
   type AiJsonResponse,
+  type AiPurpose,
   type AiRateLimitDetail,
   type AiUsage,
   type GeminiClientConfig,
@@ -185,6 +187,31 @@ function geminiMajor(model: string): number {
 export function isGemini3Model(model: string): boolean {
   const major = geminiMajor(model);
   return Number.isFinite(major) && major >= 3;
+}
+
+/** The thinking-level warnings already logged: the factories also run on every call (the enqueue gate). */
+const warnedThinkingLevels = new Set<string>();
+
+/**
+ * A pre-3 Gemini model has no thinking level, so this client does not send a configured one
+ * (`generationConfig`) and the setting that asked for it (`setting`, an env var's name) would
+ * otherwise be ignored without a word. Says so once per process for each message, model and
+ * level; nothing for another provider, a 3.x model or no level. `use` says what the request
+ * does instead: a transcription keeps thinking off, any other purpose the model's default.
+ */
+export function warnIfThinkingLevelIgnored(
+  cfg: AiClientConfig,
+  setting: string,
+  use: { purpose: AiPurpose; fallback?: boolean },
+): void {
+  if (cfg.provider !== 'gemini' || !cfg.thinkingLevel || isGemini3Model(cfg.model)) return;
+  const { model, thinkingLevel } = cfg;
+  const instead = use.purpose === 'transcription' ? 'keeps thinking off' : 'keeps its default thinking';
+  const message = `${setting} is a Gemini 3.x setting; this ${use.fallback ? 'fallback ' : ''}model ${instead}`;
+  const key = `${message}\n${model}\n${thinkingLevel}`;
+  if (warnedThinkingLevels.has(key)) return;
+  warnedThinkingLevels.add(key);
+  log.warn({ model, thinkingLevel, ...(use.fallback ? { fallback: true } : {}) }, message);
 }
 
 function generationConfig(

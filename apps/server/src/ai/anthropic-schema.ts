@@ -30,9 +30,26 @@ const isSchema = (v: unknown): v is Schema => typeof v === 'object' && v !== nul
  * A schema still over a limit afterwards is refused here with `unsupported_input` (not retried),
  * rather than sent for a 400. A schema with no union types (the analysis without the
  * checklist, with any custom dimensions) comes back equal to the one given.
+ *
+ * The given schema is never changed, and the result is built afresh (shares no object with it).
+ * It is kept per given schema object, so a call's retries and its fallback adapt it once: the
+ * result is shared, and no caller may change it (the client only sends it).
  */
 export function adaptSchemaForAnthropic(schema: Schema): Schema {
-  const adapted = rewriteNullableBooleans(structuredClone(schema)) as Schema;
+  let adapted = adaptedSchemas.get(schema);
+  if (!adapted) {
+    adapted = adapt(schema);
+    adaptedSchemas.set(schema, adapted);
+  }
+  return adapted;
+}
+
+/** {@link adaptSchemaForAnthropic}'s results, by the schema object they were adapted from. */
+const adaptedSchemas = new WeakMap<Schema, Schema>();
+
+function adapt(schema: Schema): Schema {
+  // A fresh copy: every object and array is rebuilt, so the rewrites below never touch `schema`.
+  const adapted = rewriteNullableBooleans(schema) as Schema;
 
   let unions = countUnionParameters(adapted);
   if (unions > ANTHROPIC_SCHEMA_LIMITS.unionParameters) {

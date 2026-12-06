@@ -47,7 +47,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 }));
 
 import { PostCallAnalysisService, bothProvidersFailed } from '../../../src/analysis/analysis.service.js';
-import { AiError, PERMANENT_AI_ERROR_KINDS, createAiClient, type AiClient, type AiClientConfig } from '../../../src/ai/index.js';
+import { AiError, createAiClient, isPermanentAiError, type AiClient, type AiClientConfig } from '../../../src/ai/index.js';
 
 /** The service on a real AI client over the mocked `openai` SDK. */
 function makeService(client: AiClientConfig, temperature: number | null = 0.3): PostCallAnalysisService {
@@ -893,7 +893,7 @@ describe('bothProvidersFailed: the more retryable outcome when the primary and t
     const err = bothProvidersFailed(primary, ai(p, 'anthropic'), fallback, ai(f, 'gemini'));
     expect(err).toBeInstanceOf(AiError);
     expect(err).toMatchObject({ kind, provider: 'anthropic' });
-    expect(PERMANENT_AI_ERROR_KINDS.has((err as AiError).kind)).toBe(!retried);
+    expect(isPermanentAiError(err)).toBe(!retried);
     expect((err as Error).message).toContain(`anthropic test-model: ${p}: ${p} here`);
     expect((err as Error).message).toContain(`gemini gemini-3.5-flash: ${f}: ${f} here`);
   });

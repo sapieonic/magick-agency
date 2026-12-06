@@ -1,7 +1,6 @@
 import type { AppConfig } from '../config/schema.js';
 import { createChildLogger } from '@magick-agency/observability';
-import { createAiClient } from '../ai/index.js';
-import { isGemini3Model } from '../ai/gemini.client.js';
+import { createAiClient, warnIfThinkingLevelIgnored, type AiClientConfig } from '../ai/index.js';
 import { GeminiTranscriber } from './gemini-transcriber.js';
 import { SarvamTranscriber } from './sarvam-transcriber.js';
 import type { Transcriber } from './types.js';
@@ -52,41 +51,23 @@ export function createTranscriber(config: AppConfig): Transcriber | null {
     log.warn('Dialer analysis transcriber=gemini but no Gemini API key available — disabling');
     return null;
   }
-  if (cfg.transcribeThinkingLevel && !isGemini3Model(cfg.geminiModel)) {
-    warnThinkingLevelIgnored(cfg.geminiModel, cfg.transcribeThinkingLevel);
-  }
+  const clientConfig: AiClientConfig = {
+    provider: 'gemini',
+    apiKey: cfg.geminiApiKey,
+    model: cfg.geminiModel,
+    timeoutMs: cfg.transcribeTimeoutMs,
+    // Unset: the client's transcription default (medium on Gemini 3.x).
+    ...(cfg.transcribeThinkingLevel ? { thinkingLevel: cfg.transcribeThinkingLevel } : {}),
+    // Unset sends no serviceTier (the API's standard tier).
+    ...(cfg.transcribeServiceTier ? { serviceTier: cfg.transcribeServiceTier } : {}),
+  };
+  // A pre-3 model transcribes with thinking off (`thinkingBudget: 0`), whatever the level says.
+  warnIfThinkingLevelIgnored(clientConfig, 'DIALER_TRANSCRIBE_THINKING_LEVEL', { purpose: 'transcription' });
   return new GeminiTranscriber({
-    client: createAiClient({
-      provider: 'gemini',
-      apiKey: cfg.geminiApiKey,
-      model: cfg.geminiModel,
-      timeoutMs: cfg.transcribeTimeoutMs,
-      // Unset: the client's transcription default (medium on Gemini 3.x).
-      ...(cfg.transcribeThinkingLevel ? { thinkingLevel: cfg.transcribeThinkingLevel } : {}),
-      // Unset sends no serviceTier (the API's standard tier).
-      ...(cfg.transcribeServiceTier ? { serviceTier: cfg.transcribeServiceTier } : {}),
-    }),
+    client: createAiClient(clientConfig),
     windowSeconds: cfg.transcribeWindowSeconds,
     maxOutputTokens: cfg.transcribeMaxOutputTokens,
   });
-}
-
-/** The model/level pairs already warned about: the factory also runs on every call (the enqueue gate). */
-const warnedThinkingLevels = new Set<string>();
-
-/**
- * A pre-3 Gemini model transcribes with thinking off (`thinkingBudget: 0`), so
- * `DIALER_TRANSCRIBE_THINKING_LEVEL` would otherwise be ignored without a word.
- * Logged once per process for each model and level.
- */
-function warnThinkingLevelIgnored(model: string, thinkingLevel: string): void {
-  const key = `${model}:${thinkingLevel}`;
-  if (warnedThinkingLevels.has(key)) return;
-  warnedThinkingLevels.add(key);
-  log.warn(
-    { model, thinkingLevel },
-    'DIALER_TRANSCRIBE_THINKING_LEVEL is a Gemini 3.x setting; this model keeps thinking off',
-  );
 }
 
 export { GeminiTranscriber } from './gemini-transcriber.js';

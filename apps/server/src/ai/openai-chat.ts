@@ -7,6 +7,7 @@ import {
   type AiProvider,
   type AiRateLimitDetail,
   type AiStructuredOutputMode,
+  joinTextInput,
   retryAfterSeconds,
 } from './types.js';
 
@@ -25,12 +26,7 @@ export async function chatCompletionJson(
   },
   req: AiJsonRequest,
 ): Promise<AiJsonResponse> {
-  const userText = req.input.map((part) => {
-    if (part.type !== 'text') {
-      throw new AiError('unsupported_operation', args.provider, `${args.provider} does not accept file input`);
-    }
-    return part.text;
-  }).join('\n\n');
+  const userText = joinTextInput(req.input, args.provider, `${args.provider} does not accept file input`);
 
   const system = args.structuredOutput === 'json_object'
     ? [req.system, jsonObjectInstruction(req.schema.schema)].filter(Boolean).join('\n\n')

@@ -3,7 +3,7 @@ import type { ConversationEntry } from '@magick-agency/db/models/conversation-en
 import type { AnalyticsConfig } from '@magick-agency/db/models/prompt.model';
 import { buildAnalysisPrompt, buildJsonSchema, uniqueDimensions } from './prompt-builder.js';
 import { withRetry } from '../utils/retry.js';
-import { AiError, PERMANENT_AI_ERROR_KINDS, type AiClient, type AiInputPart, type AiUsage } from '../ai/index.js';
+import { AiError, isPermanentAiError, usageLogFields, type AiClient, type AiInputPart, type AiUsage } from '../ai/index.js';
 import { Traced } from '@magick-agency/observability';
 import { createChildLogger } from '@magick-agency/observability';
 
@@ -348,7 +348,7 @@ export class PostCallAnalysisService {
 const isRateLimited = (err: unknown): boolean => err instanceof AiError && err.kind === 'rate_limited';
 
 /** Retried by the worker on a later attempt: anything but a permanent AI error (a rate limit included). */
-const isRetryable = (err: unknown): boolean => !(err instanceof AiError && PERMANENT_AI_ERROR_KINDS.has(err.kind));
+const isRetryable = (err: unknown): boolean => !isPermanentAiError(err);
 
 /** `provider model: kind: message`, short, for an error message naming both failures. */
 function describeFailure(client: AiClient, err: unknown): string {
@@ -383,18 +383,3 @@ export function bothProvidersFailed(primary: AiClient, primaryErr: unknown, fall
   return new AiError((primaryErr as AiError).kind, primary.provider, message, undefined, { cause: fallbackErr });
 }
 
-/**
- * The usage fields of the per-request log line, named as the transcriber's window log names them
- * (`promptTokens`, `candidateTokens`, `thoughtTokens`, `totalTokens`), each only when reported.
- * `candidateTokens` is the provider's billed output: thinking included on Anthropic and OpenAI,
- * not on Gemini, whose `thoughtTokens` are billed on top (`AiUsage.outputTokens`). Sum
- * `candidateTokens + thoughtTokens` for Gemini lines only.
- */
-function usageLogFields(usage: AiUsage): Record<string, number> {
-  return {
-    ...(usage.inputTokens != null ? { promptTokens: usage.inputTokens } : {}),
-    ...(usage.outputTokens != null ? { candidateTokens: usage.outputTokens } : {}),
-    ...(usage.thoughtTokens != null ? { thoughtTokens: usage.thoughtTokens } : {}),
-    ...(usage.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
-  };
-}

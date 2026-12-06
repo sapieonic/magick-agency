@@ -23,7 +23,7 @@ import {
 } from '../telephony/recording-access.js';
 import { TranscriptionError, type Transcriber, type TranscriptionResult } from '../transcription/types.js';
 import type { AnalysisAudio, AnalysisOutcome, PostCallAnalysisService } from '../analysis/index.js';
-import { AiError, PERMANENT_AI_ERROR_KINDS } from '../ai/index.js';
+import { AiError, isPermanentAiError } from '../ai/index.js';
 import type { AnalyticsConfig } from '@magick-agency/db/models/prompt.model';
 import type { CallAnalysisResult } from '@magick-agency/db/models/call.model';
 import type { ConversationEntry } from '@magick-agency/db/models/conversation-entry.model';
@@ -715,12 +715,12 @@ export class DialerAnalysisRunner {
       return 'rate_limited';
     }
 
-    // An AI-layer kind no later attempt fixes (`PERMANENT_AI_ERROR_KINDS`: a refusal or a cut-off
+    // An AI-layer kind no later attempt fixes (`isPermanentAiError`: a refusal or a cut-off
     // answer comes back the same for the same transcript and settings, and has already been
     // through the fallback provider when one is configured) fails the job at once.
     const retryable = isTx
       ? (err as TranscriptionError).retryable
-      : !(isAi && PERMANENT_AI_ERROR_KINDS.has(err.kind));
+      : !isPermanentAiError(err);
     const attemptsExhausted = attempts >= this.cfg.maxAttempts;
 
     if (!retryable || attemptsExhausted) {

@@ -22,32 +22,10 @@ import {
   type AiRateLimitDetail,
   type AiUsage,
   type AnthropicClientConfig,
+  joinTextInput,
   retryAfterSeconds,
 } from './types.js';
 
-/**
- * Anthropic's Messages API through its own SDK, for transcript-only JSON answers (post-call
- * analysis). Claude takes text, images and PDFs, not audio, so `fileInput` is false.
- *
- * What it sends: the system prompt, one user turn of text, the schema as
- * `output_config.format` (adapted to Anthropic's schema limits, `anthropic-schema.ts`), the
- * configured `max_tokens`, `effort` and thinking (`off` sends `{type: "disabled"}`, because
- * some models think by default). Never `temperature`, `top_p` or `top_k`: some models reject
- * non-default sampling with a 400, so a request's `temperature` is dropped.
- * No assistant prefill (refused too).
- *
- * What it reads: the `text` blocks only, by type, since a response with thinking on opens with
- * `thinking` blocks. Unlike the other clients it throws on two finishes, because the caller
- * would otherwise parse half an answer: `refusal` is `refused` and `max_tokens` (or the context
- * window running out) is `output_truncated`, both not retried in place (`utils/retry.ts`),
- * since the same request gets the same answer.
- *
- * Errors use the SDK's classes: 429 is `rate_limited` and a 402 billing stop is too (the
- * worker backs off without spending an attempt); 401, 403 and 404 (key, access, model) are
- * `invalid_config`; 400, 413 and 422 are `unsupported_input`; 5xx (529 overloaded included),
- * timeouts and connection errors are `request_failed`, which the caller retries. The SDK's own
- * retries are off: one request per call, as with every client here.
- */
 /** Anthropic's API. Fixed: `ANTHROPIC_BASE_URL` in the environment must not send keys or transcripts elsewhere. */
 export const ANTHROPIC_API_BASE_URL = 'https://api.anthropic.com';
 
@@ -83,40 +61,67 @@ export function neutralisedCustomHeaders(raw: string | undefined): Record<string
  */
 let customHeadersWarned = false;
 
+/**
+ * Anthropic's Messages API through its own SDK, for transcript-only JSON answers (post-call
+ * analysis). Claude takes text, images and PDFs, not audio, so `fileInput` is false.
+ *
+ * What it sends: the system prompt, one user turn of text, the schema as
+ * `output_config.format` (adapted to Anthropic's schema limits, `anthropic-schema.ts`), the
+ * configured `max_tokens`, `effort` and thinking (`off` sends `{type: "disabled"}`, because
+ * some models think by default). Never `temperature`, `top_p` or `top_k`: some models reject
+ * non-default sampling with a 400, so a request's `temperature` is dropped.
+ * No assistant prefill (refused too).
+ *
+ * What it reads: the `text` blocks only, by type, since a response with thinking on opens with
+ * `thinking` blocks. Unlike the other clients it throws on two finishes, because the caller
+ * would otherwise parse half an answer: `refusal` is `refused` and `max_tokens` (or the context
+ * window running out) is `output_truncated`, both not retried in place (`utils/retry.ts`),
+ * since the same request gets the same answer.
+ *
+ * Errors use the SDK's classes: 429 is `rate_limited` and a 402 billing stop is too (the
+ * worker backs off without spending an attempt); 401, 403 and 404 (key, access, model) are
+ * `invalid_config`; 400, 413 and 422 are `unsupported_input`; 5xx (529 overloaded included),
+ * timeouts and connection errors are `request_failed`, which the caller retries. The SDK's own
+ * retries are off: one request per call, as with every client here.
+ */
 export class AnthropicAiClient implements AiClient {
   readonly provider = 'anthropic' as const;
   readonly model: string;
   readonly capabilities = { fileInput: false };
-  private readonly client: Anthropic;
+  /** Headers from ANTHROPIC_CUSTOM_HEADERS, each set to null so the SDK sends none of them. */
+  private readonly customHeaders: Record<string, null>;
+  /** Built on the first request: a factory run that only checks the config builds no SDK client. */
+  private sdk: Anthropic | null = null;
 
   constructor(private readonly cfg: AnthropicClientConfig) {
     this.model = cfg.model;
-    // Everything the SDK would otherwise read from the environment is given explicitly: the key
-    // (no credential from the environment or disk), the host, the log level and logger, and the
-    // span content mode; headers from ANTHROPIC_CUSTOM_HEADERS are removed.
-    const customHeaders = neutralisedCustomHeaders(process.env['ANTHROPIC_CUSTOM_HEADERS']);
-    if (Object.keys(customHeaders).length > 0 && !customHeadersWarned) {
+    this.customHeaders = neutralisedCustomHeaders(process.env['ANTHROPIC_CUSTOM_HEADERS']);
+    if (Object.keys(this.customHeaders).length > 0 && !customHeadersWarned) {
       customHeadersWarned = true;
-      log.warn({ ignored: Object.keys(customHeaders) }, 'ANTHROPIC_CUSTOM_HEADERS is set; post-call analysis sends none of these headers');
+      log.warn({ ignored: Object.keys(this.customHeaders) }, 'ANTHROPIC_CUSTOM_HEADERS is set; post-call analysis sends none of these headers');
     }
-    this.client = new Anthropic({
-      apiKey: cfg.apiKey,
+  }
+
+  /**
+   * The SDK client. Everything the SDK would otherwise read from the environment is given
+   * explicitly: the key (no credential from the environment or disk), the host, the log level
+   * and logger, and the span content mode; headers from ANTHROPIC_CUSTOM_HEADERS are removed.
+   */
+  private client(): Anthropic {
+    this.sdk ??= new Anthropic({
+      apiKey: this.cfg.apiKey,
       maxRetries: 0,
       baseURL: ANTHROPIC_API_BASE_URL,
-      defaultHeaders: customHeaders,
+      defaultHeaders: this.customHeaders,
       logLevel: 'warn',
       logger: sdkLogger,
       openTelemetry: { traces: { contentMode: 'metadata_only' } },
     });
+    return this.sdk;
   }
 
   async generateJson(req: AiJsonRequest): Promise<AiJsonResponse> {
-    const userText = req.input.map((part) => {
-      if (part.type !== 'text') {
-        throw new AiError('unsupported_operation', this.provider, 'anthropic does not accept file input here');
-      }
-      return part.text;
-    }).join('\n\n');
+    const userText = joinTextInput(req.input, this.provider, 'anthropic does not accept file input here');
 
     const body: Anthropic.MessageCreateParamsNonStreaming = {
       model: this.model,
@@ -131,9 +136,10 @@ export class AnthropicAiClient implements AiClient {
     };
 
     const timeoutMs = req.timeoutMs ?? this.cfg.timeoutMs;
+    const client = this.client();
     let message: Anthropic.Message;
     try {
-      message = await this.client.messages.create(body, timeoutMs !== undefined ? { timeout: timeoutMs } : undefined);
+      message = await client.messages.create(body, timeoutMs !== undefined ? { timeout: timeoutMs } : undefined);
     } catch (err) {
       throw toAiError(err);
     }
@@ -151,8 +157,9 @@ export class AnthropicAiClient implements AiClient {
 
 function toResponse(model: string, message: Anthropic.Message): AiJsonResponse {
   const stop = message.stop_reason;
+  const usage = toUsage(message.usage);
   // Both were answered and billed: the error carries what they cost.
-  const answered = { usage: toUsage(message.usage), providerFinishReason: stop ?? undefined };
+  const answered = { usage, providerFinishReason: stop ?? undefined };
   if (stop === 'refusal') {
     const category = message.stop_details?.category ?? 'unspecified';
     throw new AiError('refused', 'anthropic', `anthropic declined to answer (stop_reason refusal, category ${category})`, undefined, answered);
@@ -177,7 +184,7 @@ function toResponse(model: string, message: Anthropic.Message): AiJsonResponse {
     text: texts.join(''),
     finish,
     ...(stop ? { providerFinishReason: stop } : {}),
-    usage: toUsage(message.usage),
+    usage,
     model,
     ...(message.model ? { modelVersion: message.model } : {}),
     outputTokenCount: message.usage.output_tokens,

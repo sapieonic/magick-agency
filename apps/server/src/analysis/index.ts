@@ -1,7 +1,12 @@
 import type { AppConfig } from '../config/schema.js';
 import { PostCallAnalysisService } from './analysis.service.js';
-import { aiClientConfigProblem, createAiClient, type AiClient, type AiClientConfig } from '../ai/index.js';
-import { isGemini3Model } from '../ai/gemini.client.js';
+import {
+  aiClientConfigProblem,
+  createAiClient,
+  warnIfThinkingLevelIgnored,
+  type AiClient,
+  type AiClientConfig,
+} from '../ai/index.js';
 import { createChildLogger } from '@magick-agency/observability';
 
 const log = createChildLogger({ component: 'analysis-factory' });
@@ -25,15 +30,7 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
         timeoutMs: pca.timeoutMs,
       };
     case 'gemini':
-      return {
-        provider: 'gemini',
-        model: pca.model,
-        apiKey: pca.apiKey ?? '',
-        timeoutMs: pca.timeoutMs,
-        // Unset sends no thinkingConfig (the model's default), exactly as before the setting.
-        ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
-        ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
-      };
+      return geminiClientConfig(pca, pca.model, pca.apiKey);
     case 'anthropic':
       return anthropicClientConfig(pca, pca.model, pca.apiKey);
     case 'openai_compatible':
@@ -51,6 +48,20 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
 
 type PostCallAnalysisConfig = AppConfig['postCallAnalysis'];
 
+/** A Gemini client of the block (the primary or the fallback): its thinking level and service tier are the block's. */
+function geminiClientConfig(pca: PostCallAnalysisConfig, model: string, apiKey: string | undefined): AiClientConfig {
+  return {
+    provider: 'gemini',
+    model,
+    apiKey: apiKey ?? '',
+    timeoutMs: pca.timeoutMs,
+    // Unset sends no thinkingConfig (the model's default), exactly as before the setting.
+    ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
+    ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
+  };
+}
+
+/** An Anthropic client of the block (the primary or the fallback). */
 function anthropicClientConfig(pca: PostCallAnalysisConfig, model: string, apiKey: string | undefined): AiClientConfig {
   return {
     provider: 'anthropic',
@@ -76,14 +87,7 @@ export function postCallAnalysisFallbackClientConfig(config: AppConfig): AiClien
   if (!fb) return null;
   switch (fb.provider) {
     case 'gemini':
-      return {
-        provider: 'gemini',
-        model: fb.model,
-        apiKey: fb.apiKey ?? '',
-        timeoutMs: pca.timeoutMs,
-        ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
-        ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
-      };
+      return geminiClientConfig(pca, fb.model, fb.apiKey);
     case 'anthropic':
       return anthropicClientConfig(pca, fb.model, fb.apiKey);
     case 'openai_compatible':
@@ -96,25 +100,24 @@ export function postCallAnalysisFallbackClientConfig(config: AppConfig): AiClien
   }
 }
 
+/** The setting a Gemini client's thinking level comes from, named when a model cannot use it. */
+const THINKING_LEVEL_SETTING = 'POST_CALL_ANALYSIS_THINKING_LEVEL';
+
 /**
  * The fallback client, or undefined when none is configured. A configured fallback the client
  * layer cannot build (the config block refuses a missing key at boot already) is refused here
  * too, rather than the primary running alone unnoticed.
  */
 function createFallback(config: AppConfig): { client: AiClient; temperature: number | null } | undefined {
+  const fb = config.postCallAnalysis.fallback;
   const fbConfig = postCallAnalysisFallbackClientConfig(config);
-  if (!fbConfig) return undefined;
+  if (!fb || !fbConfig) return undefined;
   const problem = aiClientConfigProblem(fbConfig);
   if (problem) {
     throw new Error(`POST_CALL_ANALYSIS_FALLBACK_PROVIDER is set but ${problem}`);
   }
-  if (fbConfig.provider === 'gemini' && fbConfig.thinkingLevel && !isGemini3Model(fbConfig.model)) {
-    log.warn(
-      { model: fbConfig.model, thinkingLevel: fbConfig.thinkingLevel, fallback: true },
-      'POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini 3.x setting; this fallback model keeps its default thinking',
-    );
-  }
-  return { client: createAiClient(fbConfig), temperature: config.postCallAnalysis.fallback?.temperature ?? null };
+  warnIfThinkingLevelIgnored(fbConfig, THINKING_LEVEL_SETTING, { purpose: 'post_call_analysis', fallback: true });
+  return { client: createAiClient(fbConfig), temperature: fb.temperature };
 }
 
 export function createAnalysisService(config: AppConfig): PostCallAnalysisService | null {
@@ -131,12 +134,7 @@ export function createAnalysisService(config: AppConfig): PostCallAnalysisServic
   }
 
   const client = createAiClient(clientConfig);
-  if (clientConfig.provider === 'gemini' && clientConfig.thinkingLevel && !isGemini3Model(clientConfig.model)) {
-    log.warn(
-      { model: clientConfig.model, thinkingLevel: clientConfig.thinkingLevel },
-      'POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini 3.x setting; this model keeps its default thinking',
-    );
-  }
+  warnIfThinkingLevelIgnored(clientConfig, THINKING_LEVEL_SETTING, { purpose: 'post_call_analysis' });
   const fallback = createFallback(config);
   log.info(
     {
