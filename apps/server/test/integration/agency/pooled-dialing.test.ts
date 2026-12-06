@@ -369,6 +369,45 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(agent.socket.ofType('released')[0]).toMatchObject({ attempt_id: attemptId, reason: 'abandoned', requires_disposition: false });
   });
 
+  it('answered and bound while its own dial is in flight, then ended outcome-unknown: the agent is released and told', async () => {
+    world = await makeWorld({ agents: 1, contacts: 1 });
+    const { rt, bridge, agents } = world;
+    const agent = agents[0]!;
+    // The carrier answers before its create-call returns, and the create-call then fails with an
+    // outcome it cannot tell (a timeout, an unreadable body): the bridge ends the call first.
+    let attemptOf!: (id: string) => void;
+    const placed = new Promise<string>((resolve) => { attemptOf = resolve; });
+    let fail!: () => void;
+    const failed = new Promise<void>((resolve) => { fail = resolve; });
+    const original = bridge.createUnboundBridgedCall.bind(bridge);
+    bridge.createUnboundBridgedCall = async (params: { correlation: { agencyAttemptId: string } }) => {
+      await original(params);
+      attemptOf(params.correlation.agencyAttemptId);
+      await failed;
+      const call = bridge.calls.get(params.correlation.agencyAttemptId)!;
+      call.ended = true;
+      (bridge as unknown as { emit(ev: Record<string, unknown>): void }).emit({
+        callId: call.callId, correlationId: call.attemptId, phase: 'ended', status: 'failed',
+        answered: true, errorCode: 'TELEPHONY_INIT_OUTCOME_UNKNOWN',
+      });
+      throw Object.assign(new Error('dial outcome unknown'), { dialOutcomeUnknown: true });
+    };
+    const baseline = agent.socket.sent.length;
+    const dialing = world.dial();
+    const attemptId = await placed;
+    bridge.answer(attemptId);
+    await waitFor(() => attemptRow(attemptId), (r) => r['reserved_agent_id'] === agent.sessionId, 'the bind');
+    expect(world.framesOf(agent, baseline)).toContain('bridged');
+    fail();
+    await dialing;
+    const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'ended', 'the settle');
+    expect(row['outcome']).toBe('failed');
+    // Not left on a dead call: released, and told the call it was shown has gone.
+    await waitFor(() => rt.agents.get(agent.sessionId), (st) => st?.state !== 'on_call' && st?.state !== 'reserved', 'the release');
+    expect(rt.dialer.hasLiveAttempt(agent.sessionId)).toBe(false);
+    expect(world.framesOf(agent, baseline)).toContain('released');
+  });
+
   it('never picks an agent with a guard field or on a break, nor one the candidate source holds back', async () => {
     world = await makeWorld({ agents: 6, contacts: 1 });
     const { rt, redis, bridge, agents } = world;

@@ -927,7 +927,10 @@ export class AgencyDialer implements PooledDialer {
         agencyPredictiveSurplusDialsTotal.inc({ tenant_id: tenantId, campaign_id: campaignId, event: 'cancelled' });
         return true;
       } catch (err) {
-        // The mark stays: a dial that ends after all still settles as the cancel it was.
+        // The hangup may not have gone: the call rings on, so it is counted ringing again (a mark
+        // left on would drop it from `ringingPooled` and pacing would dial a replacement beside
+        // it). If it ends after all, it settles as an ordinary ring-out (final review).
+        delete live.surplusCancel;
         log.error({ err, attemptId }, 'Could not cancel a surplus ringing dial');
         return false;
       }
@@ -1015,7 +1018,11 @@ export class AgencyDialer implements PooledDialer {
           : reason !== 'failed' || capacityRefused ? 'return_now'
             : 'return_delayed';
     log.warn({ err, attemptId, outcomeUnknown, fate }, 'Agency dial failed');
-    await this.abandonBeforeDial(cmd, reason, panelDelivered, fate);
+    // The record's command and panel as they are NOW, not as the dial captured them: a carrier that
+    // answered while the dial was still in flight (late binding, a pooled dial) has since bound an
+    // agent and sent them the panel, and they are the ones to release and to tell (final review:
+    // a pooled call bound during its own dial, then ended outcome-unknown, left its agent on_call).
+    await this.abandonBeforeDial(live.cmd, reason, panelDelivered || live.panelDelivered, fate);
   }
 
   /**
@@ -1672,6 +1679,17 @@ export class AgencyDialer implements PooledDialer {
     const answeredAt = ev.answeredAt ?? new Date();
     live.answeredAt = answeredAt;
     agencyAnswerLatencySeconds.observe({ tenant_id: tenantId }, elapsedSeconds(live.dialedAt, answeredAt));
+    // The answer goes to the row NOW, before the pick, not after it: a customer who hangs up while
+    // the pick is out must find `answered_at` on the row when the `ended` arm settles it, or the
+    // row reads "never answered" while the answered counter says otherwise. Issued here, awaited
+    // at the fence below; the pick does not wait on it (final review).
+    const answeredWrite = agencyAttemptRepository.setState(attemptId, 'answered', {
+      answered_at: answeredAt,
+      only_from: ['dialing'],
+    }).catch((err) => log.error(
+      { err, attemptId },
+      'Could not record the carrier answer on the pooled attempt row — still evaluating the no-agent branch',
+    ));
 
     // ── 1–2. The pick: one round trip ─────────────────────────────────────
     let candidates: readonly string[] = [];
@@ -1695,10 +1713,6 @@ export class AgencyDialer implements PooledDialer {
     );
     const picked = pick.picked;
     const noPick = pick.picked === null ? pick.reason : null;
-    agencyPooledReserveTotal.inc({
-      tenant_id: tenantId, campaign_id: campaignId,
-      result: picked ? 'reserved' : noPick === 'unavailable' ? 'error' : 'none_free',
-    });
 
     // ── 3. From here to the bind: synchronous ─────────────────────────────
     let bound = false;
@@ -1706,6 +1720,14 @@ export class AgencyDialer implements PooledDialer {
     // the customer's no-agent action never waits on it (nor the agent on the clip).
     let returning: Promise<unknown> = Promise.resolve();
     const stillLive = this.liveByAttempt.get(attemptId) === live && live.state === 'answered';
+    // Counted only for a customer still on the line: a call that ended during the pick took nobody,
+    // whatever the script reserved (that agent goes straight back, below).
+    if (stillLive) {
+      agencyPooledReserveTotal.inc({
+        tenant_id: tenantId, campaign_id: campaignId,
+        result: picked ? 'reserved' : noPick === 'unavailable' ? 'error' : 'none_free',
+      });
+    }
     if (!stillLive) {
       // The call ended while the pick was in flight (a customer who picked up and put the phone
       // straight down): its `ended` arm has settled it with no agent. An agent picked for it goes
@@ -1760,24 +1782,33 @@ export class AgencyDialer implements PooledDialer {
       );
     }
 
-    // ── 4. After the bind: the row names its agent ────────────────────────
-    if (bound) {
-      await agencyAttemptRepository.bindPooledAgent(attemptId, picked!).then((landed) => {
-        if (!landed) log.warn({ attemptId, sessionId: picked }, 'Pooled attempt already named an agent — left as it is');
-      }, (err) => log.error(
-        { err, attemptId, sessionId: picked },
-        'Could not write the picked agent on the pooled attempt — the call goes on; the row has no agent',
-      ));
+    // An agent was picked: whether their station took the call, on late binding's own series, so
+    // `agency_bind_total` joins `agency_abandoned_reason_total` on the label for pooled calls too.
+    if (stillLive && picked) {
+      agencyBindTotal.inc({ tenant_id: tenantId, campaign_id: campaignId, result: bound ? 'bound' : (live.abandonReason ?? 'bind_failed') });
     }
 
-    // The fence `onAnswered` documents: the answer recorded and counted on every path.
-    await agencyAttemptRepository.setState(attemptId, 'answered', {
-      answered_at: answeredAt,
-      only_from: ['dialing'],
-    }).catch((err) => log.error(
-      { err, attemptId },
-      'Could not record the carrier answer on the pooled attempt row — still evaluating the no-agent branch',
-    ));
+    // ── 4. After the bind: the row names its agent ────────────────────────
+    // Tried twice: everything the agent does next on this call (the hangup, the outcome, the
+    // redial, listening, Need help) finds the call through this column, so one lost write would
+    // leave them owing an outcome on a call they are refused (final review).
+    if (bound) {
+      for (let tryNo = 1; tryNo <= 2; tryNo++) {
+        try {
+          const landed = await agencyAttemptRepository.bindPooledAgent(attemptId, picked!);
+          if (!landed) log.warn({ attemptId, sessionId: picked }, 'Pooled attempt already named an agent — left as it is');
+          break;
+        } catch (err) {
+          log.error({ err, attemptId, sessionId: picked, tryNo },
+            tryNo === 1 ? 'Could not write the picked agent on the pooled attempt — trying once more'
+              : 'Could not write the picked agent on the pooled attempt — the call goes on; the row has no agent');
+        }
+      }
+    }
+
+    // The fence `onAnswered` documents: the answer recorded (issued before the pick) and counted on
+    // every path.
+    await answeredWrite;
     agencyAnsweredTotal.inc({ tenant_id: tenantId, campaign_id: campaignId });
 
     // No agent behind a customer still on the line, and not bridged meanwhile: the no-agent
