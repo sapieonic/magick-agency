@@ -35,6 +35,10 @@ const SPEC_TABLE: Record<string, string[]> = {
     'assignment_mode', 'on_unstaff', 'callback_owner_grace_minutes', 'callback_fallback',
     'allow_agent_retry', 'agent_retry_rounds', 'agent_retry_cooldown_minutes',
   ],
+  dialling: [
+    'dialling_mode', 'predictive_ceiling', 'predictive_target_abandoned_pct', 'predictive_min_agents',
+    'no_agent_action', 'machine_detection',
+  ],
   inbound: ['inbound_sticky_enabled'],
   numbers: ['caller_ids', 'telephony_provider', 'telephony_credential_id'],
   automations: ['automation_rules'],
@@ -70,9 +74,10 @@ describe('campaign template sections', () => {
     expect(AGENCY_CAMPAIGN_TEMPLATE_SECTIONS.recording).toContain('analysis_profile_id');
   });
 
-  it('gate assignment and inbound on their features\' flags', () => {
+  it('gate assignment, dialling and inbound on their features\' flags', () => {
     expect(AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS).toEqual({
       assignment: 'agency_contact_assignment_enabled',
+      dialling: 'agency_predictive_enabled',
       inbound: 'agency_inbound_enabled',
     });
     for (const flag of Object.values(AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS)) expect(AGENCY_FLAGS[flag]).toBeDefined();

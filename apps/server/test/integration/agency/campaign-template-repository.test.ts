@@ -359,7 +359,7 @@ describe('the campaign side', () => {
       based_on: { id: randomUUID(), name: 'Organisation default', version: 7 },
       sections: {
         outcomes: 'account', retries: 'organisation', hours: 'campaign', wrapup: 'builtin', breaks: 'builtin', recording: 'builtin',
-        agent_screen: 'builtin', safety: 'builtin', assignment: 'builtin', inbound: 'builtin', numbers: 'campaign',
+        agent_screen: 'builtin', safety: 'builtin', assignment: 'builtin', dialling: 'builtin', inbound: 'builtin', numbers: 'campaign',
         automations: 'builtin',
       },
     };

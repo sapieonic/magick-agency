@@ -27,7 +27,8 @@ import type { AgencyCampaignActor } from '@magick-agency/contracts/agency';
 // an allow-list.
 import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.response.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
-import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, contextColumnsRejected, ownedCampaign, replyCarrierRefusal } from './guards.js';
+import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, contextColumnsRejected, ownedCampaign, predictiveConditionsRejected, replyCarrierRefusal } from './guards.js';
+import { predictiveViewAfter } from '../../../agency/predictive/conditions.js';
 import { serviceCallerIdsJudged, servicePinnedRefusalLocked } from '../../../agency/campaign-carrier.js';
 import { ACTOR_NAME_MAX, ACTOR_USER_ID_MAX } from './lifecycle.js';
 import { UUID_RE } from '../../../utils/uuid.js';
@@ -363,6 +364,13 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
     };
     const carrierOpts = { judgeAllServiceCallerIds: true };
     if (await carrierRejected(request, reply, overrides, carrierEffective, parent, carrierOpts)) return reply;
+    // Predictive dialling (PD12): the child inherits the parent's mode and settings as they are, a
+    // predictive parent's child included where the flag has since been turned off (it then dials
+    // 1:1 and keeps its mode, PD10; the retry is not refused for it). The conditions are judged as
+    // a PATCH of the parent would be, on what the overrides change, with the child's status
+    // (`draft`: a new campaign), so only an override that makes the child predictive needs the flag.
+    if (await predictiveConditionsRejected(request, reply, { ...parent, status: 'draft' }, overrides,
+      predictiveViewAfter(parent, overrides))) return reply;
     // ... and again in the create's transaction, with the numbers' rows held `FOR SHARE`.
     const lockedCallerIds = serviceCallerIdsJudged(carrierEffective, carrierFieldsChanged(overrides), parent, carrierOpts);
 

@@ -406,6 +406,13 @@ export type AgencyCampaignConfigColumns = Pick<
   | 'abandon_announcement_id'
   | 'abandonment_ceiling_pct'
   | 'abandonment_grace_ms'
+  // Predictive dialling (0096, PD12): the mode and its settings.
+  | 'dialling_mode'
+  | 'predictive_ceiling'
+  | 'predictive_target_abandoned_pct'
+  | 'predictive_min_agents'
+  | 'no_agent_action'
+  | 'machine_detection'
 >;
 
 export interface AgencyContactRecord {

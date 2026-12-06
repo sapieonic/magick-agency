@@ -59,13 +59,13 @@ describe('the retry bound constants', () => {
     expect(RETRY_IDEMPOTENCY_KEY_PATTERN.test('')).toBe(false);
   });
 
-  it('inherits exactly the thirty listed config columns, and no lifecycle column', () => {
+  it('inherits exactly the thirty-six listed config columns, and no lifecycle column', () => {
     // The list is what a retry copies from its parent. A LIFECYCLE column
     // landing in it would carry the parent's run onto a campaign that has never
     // dialled — a terminal status, a start time, or a stale auto-pause record on
     // a draft. `campaign-retry-repository.test.ts` asserts they are absent from
     // the INSERT; this asserts they are absent from the SOURCE of that list.
-    expect(RETRY_INHERITED_CONFIG_KEYS).toHaveLength(30);
+    expect(RETRY_INHERITED_CONFIG_KEYS).toHaveLength(36);
     // The abandonment grace (0075, AG4): the child's calls are judged as the parent's, as its ceiling is.
     expect(RETRY_INHERITED_CONFIG_KEYS as readonly string[]).toContain('abandonment_ceiling_pct');
     expect(RETRY_INHERITED_CONFIG_KEYS as readonly string[]).toContain('abandonment_grace_ms');
@@ -75,6 +75,10 @@ describe('the retry bound constants', () => {
     expect(RETRY_INHERITED_CONFIG_KEYS as readonly string[]).toContain('outcome_dispositions');
     // Automation rules (0079, MV33): they name the inherited catalog's codes.
     expect(RETRY_INHERITED_CONFIG_KEYS as readonly string[]).toContain('automation_rules');
+    // Predictive dialling (0096, PD12): the mode and its settings.
+    for (const key of ['dialling_mode', 'predictive_ceiling', 'predictive_target_abandoned_pct', 'predictive_min_agents', 'no_agent_action', 'machine_detection']) {
+      expect(RETRY_INHERITED_CONFIG_KEYS as readonly string[]).toContain(key);
+    }
     for (const forbidden of [
       'status', 'started_at', 'ended_at', 'completed_at', 'contacts_total',
       'parent_campaign_id', 'root_campaign_id', 'retry_generation', 'retry_selector',

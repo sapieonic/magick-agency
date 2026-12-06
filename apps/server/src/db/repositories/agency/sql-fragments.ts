@@ -648,8 +648,8 @@ export function readAttemptMetrics(row: {
 }
 
 /**
- * The thirty-two columns a campaign is created with, in the order `create()` and
- * `retryFromCampaign` bind `$1..$32`. A retry appends its five lineage columns
+ * The thirty-eight columns a campaign is created with, in the order `create()` and
+ * `retryFromCampaign` bind `$1..$38`. A retry appends its five lineage columns
  * after them. One list, so a column added to the config is added to both writers or
  * to neither — an optional input field beside an explicit column list typechecks
  * and silently drops the value.
@@ -661,7 +661,9 @@ export const CAMPAIGN_INSERT_COLUMNS_SQL = `tenant_id, account_id, name, caller_
           abandon_announcement_id, abandonment_ceiling_pct, allow_wrapup_redial,
           assignment_mode, on_unstaff, callback_owner_grace_minutes, callback_fallback,
           allow_agent_retry, agent_retry_rounds, agent_retry_cooldown_minutes, telephony_credential_id,
-          outcome_dispositions, inbound_sticky_enabled, abandonment_grace_ms`;
+          outcome_dispositions, inbound_sticky_enabled, abandonment_grace_ms,
+          dialling_mode, predictive_ceiling, predictive_target_abandoned_pct, predictive_min_agents,
+          no_agent_action, machine_detection`;
 
 /**
  * A campaign's average handle time in seconds over its attempts (unqualified columns of
