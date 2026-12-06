@@ -239,12 +239,11 @@ export function simulate(
   /** The wrap-up the agent's current call will take, set when its talk starts. */
   const wrapupFor: number[] = Array.from({ length: agents }, () => 0);
   /** Free agents, longest-waiting first (predictive picks from the front). */
-  let freeAgents: number[] = Array.from({ length: agents }, (_, i) => i);
+  const freeAgents: number[] = Array.from({ length: agents }, (_, i) => i);
   /** For each call: the agent it holds (power) or -1. */
   const callAgent: number[] = [];
   /** Answered customers waiting for an agent, oldest first (predictive). */
-  let waitingCalls: number[] = [];
-  const callWaiting = new Set<number>();
+  const waitingCalls: number[] = [];
 
   let ringing = 0;
   let talking = 0;
@@ -290,9 +289,7 @@ export function simulate(
 
   const agentComesFree = (agent: number, now: number): void => {
     if (mode === 'predictive' && waitingCalls.length > 0) {
-      const call = waitingCalls[0]!;
-      waitingCalls = waitingCalls.slice(1);
-      callWaiting.delete(call);
+      const call = waitingCalls.shift()!;
       startTalk(agent, call, now);
       return;
     }
@@ -339,8 +336,7 @@ export function simulate(
           const call = dials++;
           let agent = -1;
           if (mode === 'power') {
-            agent = freeAgents[0]!;
-            freeAgents = freeAgents.slice(1);
+            agent = freeAgents.shift()!;
             agentState[agent] = 'reserved';
           }
           callAgent[call] = agent;
@@ -365,20 +361,18 @@ export function simulate(
         if (reserved >= 0) {
           startTalk(reserved, event.call, now);
         } else if (freeAgents.length > 0) {
-          const agent = freeAgents[0]!;
-          freeAgents = freeAgents.slice(1);
+          const agent = freeAgents.shift()!;
           startTalk(agent, event.call, now);
         } else {
-          waitingCalls = [...waitingCalls, event.call];
-          callWaiting.add(event.call);
+          waitingCalls.push(event.call);
           queue.push(now + graceMs, { kind: 'grace_end', call: event.call });
         }
         break;
       }
       case 'grace_end': {
-        if (callWaiting.has(event.call)) {
-          callWaiting.delete(event.call);
-          waitingCalls = waitingCalls.filter((c) => c !== event.call);
+        const i = waitingCalls.indexOf(event.call);
+        if (i >= 0) {
+          waitingCalls.splice(i, 1);
           abandoned++;
           minuteAbandoned++;
         }
@@ -476,8 +470,6 @@ export interface ModeComparison {
    * compared on the time it did run.
    */
   readonly talkGain: number;
-  /** Predictive's abandoned ÷ answered, 0..1. */
-  readonly predictiveAbandonedRate: number;
 }
 
 /**
@@ -499,5 +491,5 @@ export function compare(
       : predictive.talkShare > 0
         ? Number.POSITIVE_INFINITY
         : 0;
-  return Object.freeze({ power, predictive, talkGain, predictiveAbandonedRate: predictive.abandonedRate });
+  return Object.freeze({ power, predictive, talkGain });
 }

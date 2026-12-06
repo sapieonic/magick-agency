@@ -1,7 +1,7 @@
 /**
  * ─── THE BRAKE: HOW MANY CALLS A PREDICTIVE CAMPAIGN RINGS PER FREE AGENT ────
  *
- * A LEAF module: no imports, no I/O, no clock (docs/predictive.md PD8, PD9, §5). The caller owns
+ * A LEAF module (its one import, the abandonment rate, is a leaf too): no I/O, no clock (docs/predictive.md PD8, PD9, §5). The caller owns
  * time: every function takes the moment or the counts it needs and returns a new state, so the
  * same calls give the same ratio, in the server (phase 2) and in the simulator (`./simulator.ts`).
  *
@@ -45,6 +45,7 @@
  * target (no margin below it). At 1:1 nothing is abandoned, so the day's rate falls as answers
  * accumulate, and the climb back is the 15 s rule's, 0.1 at a time, which is its own damping.
  */
+import { abandonmentRatePct } from '../abandonment-predicate';
 
 /** What the brake reads from the campaign's settings (§5) and its own tuning. */
 export interface BrakeSettings {
@@ -215,21 +216,21 @@ export function checkBrake(
   if (![today.answered, today.abandoned, lastMinute.answered, lastMinute.abandoned].every(isCount)) {
     return next(state, state.ratio, state.samples, 'counts_unreadable');
   }
-  const answeredToday = today.answered;
-  if (answeredToday < settings.enforceFromAnswered) {
+  if (today.answered < settings.enforceFromAnswered) {
     // Literal reading of "nothing is enforced before 50 answered calls in the day" (module note).
     return next(state, clampRatio(state.ratio, settings), state.samples, 'not_enforced_yet', false);
   }
-  const dayPct = (nonNegative(today.abandoned) / answeredToday) * 100;
-  if (dayPct > settings.targetAbandonedPct) {
+  // The day's rate by the compliance number's own definition (null, nothing answered: under).
+  const dayPct = abandonmentRatePct(today);
+  if (dayPct !== null && dayPct > settings.targetAbandonedPct) {
     return next(state, 1, state.samples, state.heldAtOne ? 'held_day_rate' : 'day_rate_over_target', true);
   }
-  const recovered = state.heldAtOne;
-  const minuteAnswered = nonNegative(lastMinute.answered);
-  if (minuteAnswered >= settings.burstMinAnswered && nonNegative(lastMinute.abandoned) * 2 > minuteAnswered) {
+  if (lastMinute.answered >= settings.burstMinAnswered && lastMinute.abandoned * 2 > lastMinute.answered) {
     return next(state, clampRatio(state.ratio / 2, settings), state.samples, 'burst_halved', false);
   }
-  return next(state, clampRatio(state.ratio, settings), state.samples, recovered ? 'day_rate_recovered' : 'checked', false);
+  return next(
+    state, clampRatio(state.ratio, settings), state.samples, state.heldAtOne ? 'day_rate_recovered' : 'checked', false,
+  );
 }
 
 /**

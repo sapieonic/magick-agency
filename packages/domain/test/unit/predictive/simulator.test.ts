@@ -173,7 +173,6 @@ describe('compare', () => {
     expect(c.power.agents).toBe(20);
     expect(c.power.durationSec).toBe(3600);
     expect(c.talkGain).toBeCloseTo(c.predictive.talkSec / c.power.talkSec - 1, 12);
-    expect(c.predictiveAbandonedRate).toBe(c.predictive.abandonedRate);
   });
 
   it('a gain of 0 when neither mode talks', () => {
@@ -210,7 +209,7 @@ describe('abandonment, counted call by call (the number the go/no-go reports)', 
 
 describe('the predictive rules are leaf modules', () => {
   const DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../src/predictive');
-  const ALLOWED = [/^\.\/[a-z-]+$/, /^\.\.\/abandonment-predicate$/];
+  const ALLOWED = [/^\.\/[a-z-]+$/, /^\.\.\/abandonment-predicate$/, /^\.\.\/agent-compare\/percentiles$/];
 
   const FILES = readdirSync(DIR).filter((f) => f.endsWith('.ts')).sort();
 

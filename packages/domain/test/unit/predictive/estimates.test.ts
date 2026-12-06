@@ -16,6 +16,7 @@ import {
   type AttemptTiming,
   type WindowSamples,
 } from '../../../src/predictive/estimates';
+import { seededRandom } from '../../../src/predictive/seeded-random';
 
 /*
  * Stage 1 of predictive dialling (docs/predictive.md §6): the rolling estimates a running
@@ -33,6 +34,7 @@ function attempt(agoSec: number, over: Partial<AttemptTiming> = {}): AttemptTimi
     bridgedAtMs: null,
     endedAtMs: null,
     outcome: null,
+    paced: true,
     wrapupStartedAtMs: null,
     wrapupEndedAtMs: null,
     wrapupResolution: null,
@@ -74,6 +76,7 @@ function handledCall(
     wrapupEndedAtMs: wrapSec === null ? null : freed,
     wrapupResolution: wrapSec === null ? null : 'disposition_submitted',
     agent: null,
+    paced: true,
     ...over,
   };
 }
@@ -381,7 +384,7 @@ describe('paced dials only in the dial figures (an agent\'s own dial and a wrap-
   const NOW = 10_000_000;
   const call = (over: Partial<AttemptTiming>): AttemptTiming => ({
     dialedAtMs: NOW - 200_000, answeredAtMs: NOW - 190_000, bridgedAtMs: NOW - 189_000, endedAtMs: NOW - 129_000,
-    outcome: 'connected', wrapupStartedAtMs: null, wrapupEndedAtMs: null, wrapupResolution: null, agent: 'u1', ...over,
+    outcome: 'connected', wrapupStartedAtMs: null, wrapupEndedAtMs: null, wrapupResolution: null, agent: 'u1', paced: true, ...over,
   });
 
   it('windowSamples: out of the dial half, in the handle half', () => {
@@ -421,8 +424,7 @@ describe('the expected first-free time: one sweep, equal to the plain integral',
   }
 
   it('agrees over seeded random floors, ties and a memoryless agent included', () => {
-    let seed = 20261206;
-    const rnd = (): number => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 2 ** 32; };
+    const rnd = seededRandom(20261206);
     for (let run = 0; run < 300; run += 1) {
       const agents = 1 + Math.floor(rnd() * 6);
       const n = 20 + Math.floor(rnd() * 30);

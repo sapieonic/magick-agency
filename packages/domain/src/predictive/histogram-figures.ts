@@ -20,6 +20,7 @@
  * with talks by a fixed stride through the wrap-up samples, so long talks are not all given long
  * wrap-ups (which sorting both would do).
  */
+import { percentileCont } from '../agent-compare/percentiles';
 import type { CampaignFigures, ConnectedCall } from './figures';
 
 /** One cumulative histogram: `le[i]` the bucket's upper bound (`'+Inf'` last), `count[i]` calls at or below it. */
@@ -76,12 +77,6 @@ export function histogramSamples(h: CumulativeHistogram, infAt = 1.5): number[] 
   return out;
 }
 
-/** The median of ascending samples, 0 for none. */
-function median(sorted: readonly number[]): number {
-  if (sorted.length === 0) return 0;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
-}
 
 /** A stride through `n` items that visits each once (coprime with `n`), near `n·0.618`. */
 function coprimeStride(n: number): number {
@@ -96,7 +91,7 @@ function coprimeStride(n: number): number {
 export function figuresFromHistograms(input: HistogramInput): CampaignFigures {
   const infAt = input.infAt ?? 1.5;
   const timeToAnswerSec = histogramSamples(input.answerLatency, infAt);
-  const ringMedian = median(timeToAnswerSec);
+  const ringMedian = timeToAnswerSec.length === 0 ? 0 : percentileCont(timeToAnswerSec, 0.5);
   const holds = histogramSamples(input.connectedHold, infAt);
   const wraps = histogramSamples(input.wrapup, infAt);
   const stride = coprimeStride(wraps.length);

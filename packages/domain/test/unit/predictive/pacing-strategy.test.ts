@@ -5,22 +5,11 @@ import {
   type PacingInputs,
   type PacingStrategy,
 } from '../../../src/predictive/pacing-strategy';
+import { seededRandom } from '../../../src/predictive/seeded-random';
 
 /** The power law the pacing engine applied before it asked a strategy (MC1, a lone campaign). */
 function oldPowerLaw(limit: number, occupied: number, idle: number): number {
   return Math.max(0, Math.min(limit - occupied, idle));
-}
-
-/** mulberry32: a tiny seeded PRNG, so a red case is reproducible from its seed. */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 /**
@@ -86,7 +75,7 @@ describe('loneCampaignDials (MC1, a campaign alone on its account)', () => {
 
 describe('power pacing is the old power law (seeded property)', () => {
   it(`MAX(0, MIN(limit − occupied, idle)) for ${CASES} random accounts, ringing and waiting changing nothing (seed ${SEED})`, () => {
-    const rand = mulberry32(SEED);
+    const rand = seededRandom(SEED);
     for (let i = 0; i < CASES; i++) {
       const limit = count(rand, 60);
       const occupied = count(rand, 80);
@@ -105,7 +94,7 @@ describe('power pacing is the old power law (seeded property)', () => {
   });
 
   it('the draws reach the edges the law turns on (zeros, a full account, an account over its limit)', () => {
-    const rand = mulberry32(SEED);
+    const rand = seededRandom(SEED);
     let zeroIdle = 0, full = 0, over = 0, headroomBinds = 0, idleBinds = 0;
     for (let i = 0; i < CASES; i++) {
       const limit = count(rand, 60);

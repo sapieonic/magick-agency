@@ -102,12 +102,13 @@ export interface AttemptTiming {
    */
   readonly agent: string | null;
   /**
-   * Whether pacing placed it (absent: yes). An agent's own dial (`agent_manual`) and a wrap-up
+   * Whether pacing placed it. Required, so a reader that forgets to select it does not compile
+   * (absent was "paced", which would count agents' own dials silently). An agent's own dial (`agent_manual`) and a wrap-up
    * redial (`redial_of_attempt_id`) are not: they are left out of the dial figures (answer
    * probability, time to answer, unanswered dials), which describe what a paced dial brings, and
    * kept in the handle samples, since any call keeps its agent busy.
    */
-  readonly paced?: boolean;
+  readonly paced: boolean;
 }
 
 /** What a window holds, before any estimate: counts and the raw samples. */
@@ -143,6 +144,12 @@ function secondsBetween(fromMs: number, toMs: number): number {
   return Math.max(0, (toMs - fromMs) / 1000);
 }
 
+/** The agent leg's talk of a bridged call that ended and is not orphaned, else null. */
+function talkOf(row: AttemptTiming): number | null {
+  if (row.bridgedAtMs === null || row.endedAtMs === null || row.outcome === 'orphaned') return null;
+  return secondsBetween(row.bridgedAtMs, row.endedAtMs);
+}
+
 /**
  * The agent-leg talk and measured wrap-up of a handled call, or null when the row is not a
  * handle sample (not bridged, not ended, orphaned, still in wrap-up, or a wrap-up that does not
@@ -150,9 +157,9 @@ function secondsBetween(fromMs: number, toMs: number): number {
  * end when there was no wrap-up.
  */
 function handled(row: AttemptTiming): { talkSec: number; wrapupSec: number; freedAtMs: number } | null {
-  if (row.bridgedAtMs === null || row.endedAtMs === null || row.outcome === 'orphaned') return null;
-  const talkSec = secondsBetween(row.bridgedAtMs, row.endedAtMs);
-  if (row.wrapupStartedAtMs === null) return { talkSec, wrapupSec: 0, freedAtMs: row.endedAtMs };
+  const talkSec = talkOf(row);
+  if (talkSec === null) return null;
+  if (row.wrapupStartedAtMs === null) return { talkSec, wrapupSec: 0, freedAtMs: row.endedAtMs! };
   if (row.wrapupEndedAtMs === null) return null;
   if (row.wrapupResolution === null || !MEASURED_WRAPUP_RESOLUTIONS.includes(row.wrapupResolution)) return null;
   return {
@@ -182,7 +189,7 @@ export function windowSamples(
   for (const row of rows) {
     if (row.dialedAtMs === null) continue;
     // The dial half: paced dials dialled in (now − window, now − settle].
-    if (row.paced !== false && row.dialedAtMs > nowMs - windowMs && row.dialedAtMs <= nowMs - settleMs) {
+    if (row.paced && row.dialedAtMs > nowMs - windowMs && row.dialedAtMs <= nowMs - settleMs) {
       if (!resolved(row)) {
         unresolvedDials += 1;
       } else {
@@ -211,8 +218,11 @@ export function windowSamples(
  * second. Null for no samples.
  */
 export function quantile(samples: readonly number[], p: number): number | null {
-  if (samples.length === 0) return null;
-  const sorted = [...samples].sort((a, b) => a - b);
+  return samples.length === 0 ? null : quantileOfSorted(Float64Array.from(samples).sort(), p);
+}
+
+/** {@link quantile} of samples already sorted ascending (sort once, read several ranks). */
+function quantileOfSorted(sorted: ArrayLike<number>, p: number): number {
   const rank = Math.min(sorted.length, Math.max(1, Math.ceil(p * sorted.length)));
   return sorted[rank - 1]!;
 }
@@ -285,7 +295,11 @@ function expectedLeft(r: Residual): number {
 
 /** The chance one agent is free within `t` seconds. */
 function freeWithin(r: Residual, t: number): number {
-  if (r.kind === 'empirical') return r.left.filter((x) => x <= t).length / r.left.length;
+  if (r.kind === 'empirical') {
+    let within = 0;
+    for (const x of r.left) if (x <= t) within += 1;
+    return within / r.left.length;
+  }
   return r.meanSec <= 0 ? 1 : 1 - Math.exp(-t / r.meanSec);
 }
 
@@ -312,8 +326,16 @@ function expectedFirstFree(residuals: readonly Residual[]): number {
   // Each agent's survival on [from, to) is (its residuals above `from`) ÷ (all of them); `c` is
   // their product, kept as each agent's count drops. Every residual is above 0 (`H > e`), so all
   // agents start at 1; once any agent's last residual is passed the product is 0 for good.
+  // The sweep ends when the first agent runs out of residuals: at the smallest of the agents'
+  // largest residuals. Nothing after it is read, so nothing after it is sorted.
+  let cutoff = Number.POSITIVE_INFINITY;
+  for (const left of empirical) {
+    let largest = 0;
+    for (const at of left) if (at > largest) largest = at;
+    if (largest < cutoff) cutoff = largest;
+  }
   const events: Array<{ at: number; agent: number }> = [];
-  empirical.forEach((left, agent) => { for (const at of left) events.push({ at, agent }); });
+  empirical.forEach((left, agent) => { for (const at of left) if (at <= cutoff) events.push({ at, agent }); });
   events.sort((x, y) => x.at - y.at);
   const above = empirical.map((left) => left.length);
   let c = 1;
@@ -384,16 +406,18 @@ export function estimateCampaign(
   } else if (enoughHandled) {
     const residuals = busy.map((a) => residualOf(a, samples.handleSec, samples.wrapupSec));
     agentsFreeWithinSec = residuals.reduce((sum, r) => sum + freeWithin(r, freeWithinSec), 0);
-    nextFreeSec = residuals.length > 0 ? expectedFirstFree(residuals) : null;
+    nextFreeSec = expectedFirstFree(residuals);
   }
 
+  // Each sample array sorted once, as a typed array (a numeric sort, no comparator).
+  const answers = enoughAnswers ? Float64Array.from(samples.timeToAnswerSec).sort() : null;
   return {
     resolvedDials: samples.resolvedDials,
     answeredDials: samples.answeredDials,
     unresolvedDials: samples.unresolvedDials,
     answerProbability: enoughDials ? samples.answeredDials / samples.resolvedDials : null,
-    timeToAnswerP50Sec: enoughAnswers ? quantile(samples.timeToAnswerSec, 0.5) : null,
-    timeToAnswerP90Sec: enoughAnswers ? quantile(samples.timeToAnswerSec, 0.9) : null,
+    timeToAnswerP50Sec: answers ? quantileOfSorted(answers, 0.5) : null,
+    timeToAnswerP90Sec: answers ? quantileOfSorted(answers, 0.9) : null,
     handledCalls: samples.handleSec.length,
     handleMeanSec: enoughHandled ? mean(samples.handleSec) : null,
     handleP50Sec: enoughHandled ? quantile(samples.handleSec, 0.5) : null,
@@ -403,7 +427,7 @@ export function estimateCampaign(
   };
 }
 
-/** The expected time left of one busy agent, exported for the simulator and its tests. */
+/** The expected time left of one busy agent (its tests read one agent's residual through it). */
 export function expectedSecondsLeft(
   agent: BusyAgent, handleSec: readonly number[], wrapupSec: readonly number[],
 ): number | null {
@@ -437,22 +461,21 @@ export function buildCampaignFigures(rows: readonly AttemptTiming[]): CampaignFi
   let talkSec = 0;
   for (const row of rows) {
     if (row.dialedAtMs === null || !resolved(row)) continue;
-    const paced = row.paced !== false;
-    if (paced) dials += 1;
+    if (row.paced) dials += 1;
     firstDialMs = Math.min(firstDialMs, row.dialedAtMs);
     for (const end of [row.endedAtMs, row.wrapupEndedAtMs, row.answeredAtMs]) {
       if (end !== null) lastEndMs = Math.max(lastEndMs, end);
     }
     if (row.agent !== null) agents.add(row.agent);
-    if (paced && row.answeredAtMs !== null) {
-      answered += 1;
-      timeToAnswerSec.push(secondsBetween(row.dialedAtMs, row.answeredAtMs));
-    } else if (paced) {
-      noAnswerSec.push(secondsBetween(row.dialedAtMs, row.endedAtMs!));
+    if (row.paced) {
+      if (row.answeredAtMs !== null) {
+        answered += 1;
+        timeToAnswerSec.push(secondsBetween(row.dialedAtMs, row.answeredAtMs));
+      } else {
+        noAnswerSec.push(secondsBetween(row.dialedAtMs, row.endedAtMs!));
+      }
     }
-    if (row.bridgedAtMs !== null && row.endedAtMs !== null && row.outcome !== 'orphaned') {
-      talkSec += secondsBetween(row.bridgedAtMs, row.endedAtMs);
-    }
+    talkSec += talkOf(row) ?? 0;
     const h = handled(row);
     if (h) connected.push({ talkSec: h.talkSec, wrapupSec: h.wrapupSec });
   }
