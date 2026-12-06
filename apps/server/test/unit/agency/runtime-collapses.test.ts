@@ -156,6 +156,7 @@ describe('AgencyRuntime — the hop collapses (in-process equivalence)', () => {
 
     await runtime.stop();
     expect(order).toEqual(['pacing.stop', 'reaper.stop', 'dialer.stop', 'wrapup.stop']);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('stops the predictive estimates\' timer on stop, and not before start', async () => {
@@ -171,7 +172,6 @@ describe('AgencyRuntime — the hop collapses (in-process equivalence)', () => {
     expect(stopTimer).not.toHaveBeenCalled();
     await runtime.stop();
     expect(stopTimer).toHaveBeenCalledTimes(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

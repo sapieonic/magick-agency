@@ -82,7 +82,7 @@ describe('predictive estimates refresher', () => {
   it('publishes each running campaign\'s estimates, labelled by tenant and campaign', async () => {
     windows.mockResolvedValue([windowRow({ session_ids: ['s1', 's2', 's3'] })]);
     const getMany = vi.fn().mockResolvedValue([
-      live('on_call', 150), // residuals 10..50 → 1 in 5 within 15 s
+      live('on_call', 150), // talk over 150 s (handles 170..200 less a 10 s wrap-up): residuals 20..50, none within 15 s
       live('available', 5),
       live('wrapup', 4), // every wrap-up 10 s → 6 s left, certainly within 15 s
     ]);
@@ -102,7 +102,7 @@ describe('predictive estimates refresher', () => {
     expect(await series('agency_predictive_busy_agents')).toEqual([{ value: 2, attrs }]);
     const free = await series('agency_predictive_agents_free_within_15s');
     expect(free).toHaveLength(1);
-    expect(free[0]!.value).toBeCloseTo(1.2, 10);
+    expect(free[0]!.value).toBeCloseTo(1, 10);
     const next = await series('agency_predictive_next_free_seconds');
     expect(next).toHaveLength(1);
     expect(next[0]!.value).toBeCloseTo(6, 10);

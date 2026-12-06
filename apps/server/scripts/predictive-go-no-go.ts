@@ -27,7 +27,7 @@ import pg from 'pg';
 import type { CampaignFigures } from '@magick-agency/domain/predictive/figures';
 import { buildCampaignFigures, type AttemptTiming } from '@magick-agency/domain/predictive/estimates';
 import { figuresFromHistograms, type CumulativeHistogram } from '@magick-agency/domain/predictive/histogram-figures';
-import { compare, MAX_SIMULATION_SEC, type ModeComparison } from '@magick-agency/domain/predictive/simulator';
+import { compare, MAX_SIMULATION_AGENTS, MAX_SIMULATION_SEC, type ModeComparison } from '@magick-agency/domain/predictive/simulator';
 
 interface Options {
   source: 'database' | 'histograms';
@@ -67,6 +67,9 @@ function parseArgs(argv: readonly string[]): Options {
     else throw new Error(`unknown option ${a}`);
   }
   if (!chosen) throw new Error('say where the figures come from: --database or --histograms <file>');
+  if (o.agents?.some((n) => !(Number.isInteger(n) && n >= 1 && n <= MAX_SIMULATION_AGENTS))) {
+    throw new Error(`--agents takes whole numbers from 1 to ${MAX_SIMULATION_AGENTS} (the simulator's limit)`);
+  }
   if (!(o.hours > 0 && o.hours * 3600 <= MAX_SIMULATION_SEC)) throw new Error(`--hours must be above 0 and at most ${MAX_SIMULATION_SEC / 3600}`);
   return o;
 }
@@ -82,8 +85,9 @@ interface Subject {
 // ─── The attempts table ──────────────────────────────────────────────────────
 
 /**
- * Pacing dials only (not the soft phone's, not an agent's own manual dial: `agent_manual`) of the
- * period, as `AttemptTiming` rows for the domain's `buildCampaignFigures`, the one definition of a
+ * Every dial of the period (the soft phone's are not in this table), as `AttemptTiming` rows, each
+ * marked `paced` unless it is an agent's own dial (`agent_manual`) or a wrap-up redial (the domain
+ * keeps those out of the dial figures and in the handle samples, as the live estimates do), for the domain's `buildCampaignFigures`, the one definition of a
  * campaign's figures (the live estimates read the same columns): talk is the agent's leg
  * (`ended_at − bridged_at`), wrap-up the time it took (`wrapup_ended_at − wrapup_started_at`, only
  * for the resolutions that measure it), never `talk_seconds` or `wrapup_seconds` (the latter is the
@@ -99,11 +103,11 @@ const ATTEMPTS_SQL = `
          (EXTRACT(EPOCH FROM a.wrapup_started_at) * 1000)::float8 AS wrapup_started,
          (EXTRACT(EPOCH FROM a.wrapup_ended_at) * 1000)::float8   AS wrapup_ended,
          a.wrapup_resolution,
+         (a.agent_manual = false AND a.redial_of_attempt_id IS NULL) AS paced,
          s.agent_user_id::text                                    AS agent
     FROM agency_call_attempts a
     LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
    WHERE a.dialed_at IS NOT NULL
-     AND a.agent_manual = false
      AND a.dialed_at > now() - ($1 || ' days')::interval
      AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))`;
 
@@ -135,6 +139,7 @@ export interface AttemptRow {
   wrapup_started: number | null;
   wrapup_ended: number | null;
   wrapup_resolution: string | null;
+  paced: boolean;
   agent: string | null;
 }
 
@@ -143,7 +148,7 @@ export function timingOf(r: AttemptRow): AttemptTiming {
   return {
     dialedAtMs: r.dialed, answeredAtMs: r.answered, bridgedAtMs: r.bridged, endedAtMs: r.ended,
     outcome: r.outcome, wrapupStartedAtMs: r.wrapup_started, wrapupEndedAtMs: r.wrapup_ended,
-    wrapupResolution: r.wrapup_resolution, agent: r.agent,
+    wrapupResolution: r.wrapup_resolution, agent: r.agent, paced: r.paced,
   };
 }
 
@@ -163,7 +168,11 @@ async function fromDatabase(o: Options): Promise<Subject[]> {
     const teamOf = new Map(teams.map((t) => [t.campaign_id, t.agents]));
     const nameOf = new Map(names.map((n) => [n.id, n.name]));
     const byCampaign = new Map<string, AttemptRow[]>();
-    for (const r of rows) byCampaign.set(r.campaign_id, [...(byCampaign.get(r.campaign_id) ?? []), r]);
+    for (const r of rows) {
+      const list = byCampaign.get(r.campaign_id);
+      if (list) list.push(r);
+      else byCampaign.set(r.campaign_id, [r]);
+    }
     const out: Subject[] = [];
     for (const [id, list] of byCampaign) {
       const agents = Math.max(1, Math.round(teamOf.get(id) ?? 1));
@@ -231,14 +240,18 @@ interface GridRow {
   /** The worst single run. */
   worstRunAbandonedPct: number;
   meanRatio: number;
+  /** Runs (of either mode) that hit the simulator's event cap and stopped early. */
+  truncatedRuns: number;
 }
 
 const pct = (n: number): number => Math.round(n * 1000) / 10;
 
 function summarise(subject: string, agents: number, runs: readonly ModeComparison[]): GridRow {
   const sum = (f: (r: ModeComparison) => number): number => runs.reduce((s, r) => s + f(r), 0);
-  const powerTalk = sum((r) => r.power.talkSec);
-  const predTalk = sum((r) => r.predictive.talkSec);
+  // The gain from talk SHARES (talk ÷ agent-seconds actually run), so a run that stopped early at
+  // the event cap is compared on the time it did run, not read as less talk.
+  const powerShare = sum((r) => r.power.talkShare);
+  const predShare = sum((r) => r.predictive.talkShare);
   const answered = sum((r) => r.predictive.answered);
   return {
     subject,
@@ -246,10 +259,11 @@ function summarise(subject: string, agents: number, runs: readonly ModeCompariso
     seeds: runs.length,
     powerTalkShare: Math.round((sum((r) => r.power.talkShare) / runs.length) * 1000) / 1000,
     predictiveTalkShare: Math.round((sum((r) => r.predictive.talkShare) / runs.length) * 1000) / 1000,
-    talkGainPct: powerTalk > 0 ? pct(predTalk / powerTalk - 1) : 0,
+    talkGainPct: powerShare > 0 ? pct(predShare / powerShare - 1) : 0,
     abandonedPct: answered > 0 ? pct(sum((r) => r.predictive.abandoned) / answered) : 0,
     worstRunAbandonedPct: pct(Math.max(...runs.map((r) => r.predictive.abandonedRate))),
     meanRatio: Math.round((sum((r) => r.predictive.ratio.mean) / runs.length) * 100) / 100,
+    truncatedRuns: runs.filter((r) => r.power.truncated || r.predictive.truncated).length,
   };
 }
 
@@ -271,7 +285,8 @@ async function main(): Promise<void> {
   const rows: GridRow[] = [];
   for (const s of subjects) {
     console.log(describe(s));
-    const grid = o.agents ?? [...new Set([s.measuredAgents ?? 10, 10, 20, 30, 50])].sort((a, b) => a - b);
+    const grid = o.agents ?? [...new Set([Math.min(s.measuredAgents ?? 10, MAX_SIMULATION_AGENTS), 10, 20, 30, 50])]
+      .sort((a, b) => a - b);
     for (const agents of grid) {
       const runs: ModeComparison[] = [];
       for (let seed = 1; seed <= o.seeds; seed += 1) {
@@ -287,8 +302,11 @@ async function main(): Promise<void> {
   console.table(rows.map((r) => ({
     subject: r.subject, agents: r.agents, 'talk gain %': r.talkGainPct, 'abandoned % (pooled)': r.abandonedPct,
     'worst run %': r.worstRunAbandonedPct, 'power talk share': r.powerTalkShare,
-    'predictive talk share': r.predictiveTalkShare, 'mean ratio': r.meanRatio,
+    'predictive talk share': r.predictiveTalkShare, 'mean ratio': r.meanRatio, 'truncated runs': r.truncatedRuns,
   })));
+  if (rows.some((r) => r.truncatedRuns > 0)) {
+    console.warn('Some runs hit the event cap and stopped early: read those rows with care (fewer hours or seeds).');
+  }
   if (o.json) writeFileSync(o.json, JSON.stringify({ options: o, subjects: subjects.map(describe), rows }, null, 2));
 }
 

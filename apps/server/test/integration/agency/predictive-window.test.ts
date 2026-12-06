@@ -62,13 +62,15 @@ async function handled(
 async function timingsOf(campaignId: string): Promise<AttemptTiming[]> {
   const { rows } = await getTestPool().query(
     `SELECT dialed_at, answered_at, bridged_at, ended_at, outcome,
-            wrapup_started_at, wrapup_ended_at, wrapup_resolution, reserved_agent_id
+            wrapup_started_at, wrapup_ended_at, wrapup_resolution, reserved_agent_id,
+            (agent_manual = false AND redial_of_attempt_id IS NULL) AS paced
        FROM agency_call_attempts WHERE campaign_id = $1`, [campaignId]);
   const ms = (d: Date | null) => (d === null ? null : d.getTime());
   return rows.map((r) => ({
     dialedAtMs: ms(r.dialed_at), answeredAtMs: ms(r.answered_at), bridgedAtMs: ms(r.bridged_at),
     endedAtMs: ms(r.ended_at), outcome: r.outcome, wrapupStartedAtMs: ms(r.wrapup_started_at),
     wrapupEndedAtMs: ms(r.wrapup_ended_at), wrapupResolution: r.wrapup_resolution, agent: r.reserved_agent_id,
+    paced: r.paced,
   }));
 }
 
@@ -106,10 +108,14 @@ describe('AgencyPredictiveWindowRepository.windows (real Postgres)', () => {
     await seed(a, { state: 'ended', outcome: 'no_answer', dialed_at: ago(600), ended_at: ago(570) }); // on the window's edge: out
     await seed(a, { state: 'ended', outcome: 'no_answer', dialed_at: ago(700), ended_at: ago(670) }); // older: out
     await seed(a, { state: 'queued' }); // never dialled
+    // Not paced: an agent's own dial and a wrap-up redial are out of the dial half (in the handle half below).
+    const first = await seed(a, { state: 'ended', outcome: 'no_answer', dialed_at: ago(400), ended_at: ago(380), agent_manual: true });
+    await seed(a, { state: 'ended', outcome: 'abandoned', dialed_at: ago(200), answered_at: ago(195), ended_at: ago(190), redial_of_attempt_id: first.id, redial_number: 1 });
     // ── The handle half ──
     await handled(a, 30, 90, null); // no wrap-up: wrap-up 0
     await handled(a, 100, 1400, 25); // dialled ~25 min ago, freed in the window
     await handled(a, 250, 60, 12, { wrapup_resolution: 'auto_return' });
+    await handled(a, 60, 45, 5, { agent_manual: true }); // an agent's own call: a handle sample, not a dial
     await handled(a, 40, 60, 12, { wrapup_resolution: 'forced' }); // does not measure the work: out
     await handled(a, 40, 60, 12, { wrapup_ended_at: null, wrapup_resolution: null }); // still in wrap-up: out
     await handled(a, 40, 60, null, { outcome: 'orphaned' }); // out
@@ -123,10 +129,10 @@ describe('AgencyPredictiveWindowRepository.windows (real Postgres)', () => {
     // The seeding reaches every branch: none of these is vacuous.
     // Resolved: the abandoned, rang-out and failed dials, and the five handled calls dialled 75–600 s ago.
     expect(expected).toMatchObject({ resolvedDials: 8, answeredDials: 6, unresolvedDials: 1 });
-    expect(expected.handleSec).toHaveLength(3);
+    expect(expected.handleSec).toHaveLength(4);
     expectSameSamples(rows[0]!, expected);
-    expect([...rows[0]!.handleSec].sort((x, y) => x - y)).toEqual([90, 72, 1425].sort((x, y) => x - y));
-    expect([...rows[0]!.wrapupSec].sort((x, y) => x - y)).toEqual([0, 12, 25]);
+    expect([...rows[0]!.handleSec].sort((x, y) => x - y)).toEqual([90, 72, 50, 1425].sort((x, y) => x - y));
+    expect([...rows[0]!.wrapupSec].sort((x, y) => x - y)).toEqual([0, 5, 12, 25]);
   });
 
   it('agrees with the domain at now() when no instant is pinned', async () => {

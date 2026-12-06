@@ -177,13 +177,13 @@ Nothing reads it.
 
 **Measure (stage 1).** Per running campaign, every 15 s, over the last 10 minutes (PR12):
 - `packages/domain/src/predictive/estimates.ts`, pure: `windowSamples` (the dial half: dials of
-  the window older than 75 s, so a dial still ringing is neither an answer nor a non-answer; the
-  handle half: calls whose agent was freed in the window, talk `ended_at − bridged_at` plus the
+  the window older than 75 s, paced dials only, so a dial still ringing is neither an answer nor a
+  non-answer; the handle half: every call whose agent was freed in the window, talk `ended_at − bridged_at` plus the
   measured wrap-up `wrapup_ended_at − wrapup_started_at`), `estimateCampaign` (answer probability,
   time to answer p50 and p90, handle time mean and p50, each null under 20 samples; busy agents, the
   expected number free within 15 s and the expected seconds to the first free one, from each busy
-  agent's elapsed time: an agent on a call draws from talk + wrap-up, one in wrap-up from wrap-up
-  alone, each by the empirical residual `E[H − e | H > e]`), and `buildCampaignFigures` (a closed
+  agent's elapsed time `e`: an agent on a call draws the time left (talk + wrap-up − `e`) from the
+  calls whose talk is longer than `e`, one in wrap-up from the wrap-ups longer than `e`), and `buildCampaignFigures` (a closed
   period's `CampaignFigures`, which the go/no-go reads).
 - `apps/server/src/db/repositories/agency/predictive-window.repository.ts`: one statement for
   every running campaign (a `LEFT JOIN`, so a running campaign with no dial is still published),
@@ -240,9 +240,11 @@ from §5: ceiling 2.0, target 2%, 10 agents at least, grace 3 s.
 
 Two sources:
 
-- **The attempts table** (`--database`): every ended pacing dial of the period (not the soft
-  phone's, not an agent's own dial), read in one `READ ONLY` transaction. One sample per call: time
-  to answer, the unanswered dial's length, talk and wrap-up as written. The team is the median, over
+- **The attempts table** (`--database`): every dial of the period, read in one `READ ONLY`
+  transaction and built into figures by the live estimates' own `buildCampaignFigures`. One sample
+  per call: time to answer and the unanswered dial's length from paced dials only (an agent's own
+  dial and a wrap-up redial are not paced), talk (`ended_at − bridged_at`) and the wrap-up taken
+  (measured resolutions only) from every handled call. The team is the median, over
   the hours with a dial, of the agents who had a call reserved in that hour.
 - **The dialler's Prometheus histograms** (`--histograms`), where the database is not reachable:
   `agency_attempt_hold_seconds` by outcome, `agency_answer_latency_seconds`,
@@ -331,5 +333,5 @@ Manas decides.
 | PR9 | **The burst rule** halves the ratio (never below 1) when the last minute had at least 20 answers and more than half (strictly) were abandoned; it does not hold the ratio at 1 | Default, pending Manas |
 | PR10 | **PD9 applies on every tick**, not at the next 15 s adjustment: a team falling under the minimum dials 1:1 at once and climbs from 1 when it is back | Default, pending Manas |
 | PR11 | **Predictive demand** is `floor(ratio × (free agents − waiting customers)) − ringing calls`: a waiting customer takes a free agent before any new dial is counted, and calls in flight never exceed ratio × free agents | Default, pending Manas |
-| PR12 | **The live estimates' window**: the last 10 minutes, dials counted by when they were dialled and only once older than 75 s (Plivo's 45 s ring timeout and the bridge's 30 s margin), so answers, which resolve in seconds, do not outnumber the ring-outs still to come; handle times counted by when the agent was freed, from calls dialled in the last hour; at least 20 samples per estimate; nearest-rank quantiles; failed dials are non-answers. Talk is the agent's leg (`ended_at − bridged_at`) and wrap-up the time taken (`wrapup_ended_at − wrapup_started_at`, measured resolutions only, as the supervisor's average wrap-up), never `wrapup_seconds` (the wrap-up the campaign allowed). Busy is `on_call` and `wrapup` only; an agent on an inbound call is forecast from the outbound samples. With no sample longer than an agent's elapsed time, the time left is taken as exponential with the samples' mean (cautious: "free now" would over-dial) | Default, pending Manas |
+| PR12 | **The live estimates' window**: the last 10 minutes, dials counted by when they were dialled and only once older than 75 s (Plivo's 45 s ring timeout and the bridge's 30 s margin), so answers, which resolve in seconds, do not outnumber the ring-outs still to come; handle times counted by when the agent was freed, from calls dialled in the last hour; at least 20 samples per estimate; nearest-rank quantiles; failed dials are non-answers; an agent's own dial and a wrap-up redial are out of the dial figures and in the handle samples. Talk is the agent's leg (`ended_at − bridged_at`) and wrap-up the time taken (`wrapup_ended_at − wrapup_started_at`, measured resolutions only, as the supervisor's average wrap-up), never `wrapup_seconds` (the wrap-up the campaign allowed). An agent on a call is conditioned on its talk being longer than its elapsed time (a call whose talk ended earlier would be in wrap-up). Busy is `on_call` and `wrapup` only; an agent on an inbound call is forecast from the outbound samples. With no sample longer than an agent's elapsed time, the time left is taken as exponential with the samples' mean (cautious: "free now" would over-dial) | Default, pending Manas |
 | PR13 | **Figures from histograms** (the go/no-go where the database is out of reach): each bucket's calls spread evenly inside it, the `+Inf` bucket at 1.5× the last bound, talk as the connected hold less the median time to answer, wrap-ups paired by a fixed stride; the team as the median of live dials while dialling | Default, pending Manas |

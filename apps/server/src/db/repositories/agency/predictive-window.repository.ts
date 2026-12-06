@@ -43,16 +43,18 @@ const HANDLED_SQL = `a.bridged_at IS NOT NULL
              AND a.outcome IS DISTINCT FROM 'orphaned'
              AND (a.wrapup_started_at IS NULL
                   OR (a.wrapup_ended_at IS NOT NULL
-                      AND ${WRAPUP_MEASURED_RESOLUTIONS_SQL.replace('wrapup_resolution', 'a.wrapup_resolution')}))`;
+                      AND ${WRAPUP_MEASURED_RESOLUTIONS_SQL.replace(/\bwrapup_resolution\b/g, 'a.wrapup_resolution')}))`;
 
 /**
  * One statement for every running campaign. The window's instant is `$4` when a test pins it,
  * else `now()`; `t.at` names it once so every bound below reads the same instant.
  *
- * - **The join bound is the index's range.** `a.campaign_id = c.id AND a.dialed_at > at − lookback`
- *   is a range on `idx_agency_attempts_campaign_dialed (campaign_id, dialed_at)` per running
- *   campaign (found by `idx_agency_campaigns_active`): the read is bounded by the last hour of a
- *   running campaign's dials, never by its history.
+ * - **The join bound is an index's range.** `a.campaign_id = c.id AND a.dialed_at > at − lookback`
+ *   can be a range on `idx_agency_attempts_campaign_dialed (campaign_id, dialed_at)` per running
+ *   campaign. On the measured seed (docs/predictive.md §8, "Its cost") the planner chose a bitmap
+ *   scan of `idx_agency_attempts_billing (dialed_at, campaign_id)` over the last hour's dials of
+ *   EVERY campaign, joined to the running ones: either way the read is bounded by the last hour of
+ *   dials, never by history, but with that plan it grows with the whole fleet's last hour.
  * - **LEFT JOIN**, so a running campaign with no dial in the hour is a row of zeros: the
  *   refresher learns the running campaigns from this read alone, and still publishes their
  *   busy agents.
@@ -71,9 +73,11 @@ const WINDOW_SQL = `
          COALESCE(array_agg(GREATEST(0, EXTRACT(EPOCH FROM (a.answered_at - a.dialed_at)))::float8)
                     FILTER (WHERE dial_half AND a.answered_at IS NOT NULL), '{}') AS time_to_answer_sec,
          COALESCE(array_agg((GREATEST(0, EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at)))
-                             + GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at)), 0)))::float8)
+                             + GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at)), 0)))::float8
+                             ORDER BY a.id)
                     FILTER (WHERE handle_half), '{}') AS handle_sec,
-         COALESCE(array_agg(GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at)), 0))::float8)
+         COALESCE(array_agg(GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at)), 0))::float8
+                             ORDER BY a.id)
                     FILTER (WHERE handle_half), '{}') AS wrapup_sec,
          ARRAY(SELECT s.id::text FROM agency_agent_sessions s
                 WHERE s.campaign_id = c.id AND s.left_at IS NULL) AS session_ids
@@ -82,7 +86,11 @@ const WINDOW_SQL = `
     LEFT JOIN LATERAL (
       SELECT a.*,
              (a.dialed_at > t.at - make_interval(secs => $1::int)
-              AND a.dialed_at <= t.at - make_interval(secs => $2::int)) AS dial_half,
+              AND a.dialed_at <= t.at - make_interval(secs => $2::int)
+              -- Paced dials only (the domain's \`AttemptTiming.paced\`): not an agent's own dial,
+              -- not a wrap-up redial. The handle half keeps them: any call keeps its agent busy.
+              AND a.agent_manual = false
+              AND a.redial_of_attempt_id IS NULL) AS dial_half,
              (${HANDLED_SQL}
               AND ${FREED_AT_SQL} > t.at - make_interval(secs => $1::int)
               AND ${FREED_AT_SQL} <= t.at) AS handle_half

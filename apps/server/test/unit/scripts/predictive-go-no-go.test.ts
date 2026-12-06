@@ -5,7 +5,7 @@ import { timingOf, type AttemptRow } from '../../../scripts/predictive-go-no-go.
 const T0 = 1_765_000_000_000;
 const row = (over: Partial<AttemptRow>): AttemptRow => ({
   campaign_id: 'c1', dialed: T0, answered: null, bridged: null, ended: T0 + 30_000, outcome: 'no_answer',
-  wrapup_started: null, wrapup_ended: null, wrapup_resolution: null, agent: 'u1', ...over,
+  wrapup_started: null, wrapup_ended: null, wrapup_resolution: null, paced: true, agent: 'u1', ...over,
 });
 
 describe('the go/no-go: a campaign\'s dials read as the domain reads them (PD11)', () => {
@@ -13,9 +13,11 @@ describe('the go/no-go: a campaign\'s dials read as the domain reads them (PD11)
     expect(timingOf(row({
       answered: T0 + 1, bridged: T0 + 2, ended: T0 + 3, outcome: 'connected',
       wrapup_started: T0 + 4, wrapup_ended: T0 + 5, wrapup_resolution: 'disposition_submitted', agent: 'u9',
+      paced: false,
     }))).toEqual({
       dialedAtMs: T0, answeredAtMs: T0 + 1, bridgedAtMs: T0 + 2, endedAtMs: T0 + 3, outcome: 'connected',
       wrapupStartedAtMs: T0 + 4, wrapupEndedAtMs: T0 + 5, wrapupResolution: 'disposition_submitted', agent: 'u9',
+      paced: false,
     });
   });
 

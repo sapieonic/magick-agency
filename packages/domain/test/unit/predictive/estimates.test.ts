@@ -249,15 +249,29 @@ describe('estimateCampaign: when busy agents become free', () => {
     expect(e.nextFreeSec).toBeNull();
   });
 
-  it('draws an agent on a call from the residual E[H − e | H > e]', () => {
-    // e = 150: the samples above are 160..200, residuals 10..50, mean 30.
+  it('conditions an agent on a call on its TALK being longer than e, not its talk + wrap-up', () => {
+    // Ten calls of 10 s talk + 100 s wrap-up and ten of 200 s talk + no wrap-up. 50 s into a call,
+    // the agent cannot be one of the first ten (it would be in wrap-up), so the time left is 150 s;
+    // conditioning on talk + wrap-up > 50 would mix in the first ten and read 105 s.
+    const handles = [...Array(10).fill(110), ...Array(10).fill(200)];
+    const wraps = [...Array(10).fill(100), ...Array(10).fill(0)];
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 50 }, handles, wraps)).toBe(150);
+    // 5 s in, both kinds are still possible: (105 + 195) / 2.
+    expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 5 }, handles, wraps)).toBe(150);
+    // In wrap-up 50 s: only the 100 s wrap-ups are still running.
+    expect(expectedSecondsLeft({ phase: 'wrapup', elapsedSec: 50 }, handles, wraps)).toBe(50);
+  });
+
+  it('draws an agent on a call from the residual E[H − e | talk > e]', () => {
+    // No wrap-ups: talk is the handle. e = 150: the samples above are 160..200, residuals 10..50, mean 30.
     expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 150 }, HANDLES, [])).toBe(30);
     // e = 0: every sample, mean 105.
     expect(expectedSecondsLeft({ phase: 'call', elapsedSec: 0 }, HANDLES, [])).toBe(105);
+    // With a 10 s wrap-up on every call (`window`), talk is 0..190: at e = 150 the calls still
+    // possible are those with talk 160..190 (handles 170..200), residuals {20, 30, 40, 50}.
     const e = estimateCampaign(window, [{ phase: 'call', elapsedSec: 150 }]);
-    // Free within 15 s: residuals 10 of {10, 20, 30, 40, 50} → 1 in 5.
-    expect(e.agentsFreeWithinSec).toBeCloseTo(0.2, 10);
-    expect(e.nextFreeSec).toBeCloseTo(30, 10);
+    expect(e.agentsFreeWithinSec).toBe(0);
+    expect(e.nextFreeSec).toBeCloseTo(35, 10);
   });
 
   it('draws an agent in wrap-up from the wrap-up samples, from the start of its wrap-up', () => {
@@ -283,8 +297,9 @@ describe('estimateCampaign: when busy agents become free', () => {
   });
 
   it('sums the chances over agents, and takes the expected first-free across them', () => {
-    // Agent A: residuals {10, 20, 30, 40, 50} (e = 150). Agent B: residual {10} only (e = 190).
-    const e = estimateCampaign(window, [
+    // No wrap-ups, so talk is the handle. Agent A: residuals {10, 20, 30, 40, 50} (e = 150).
+    // Agent B: residual {10} only (e = 190).
+    const e = estimateCampaign(samples({ handleSec: HANDLES, wrapupSec: HANDLES.map(() => 0) }), [
       { phase: 'call', elapsedSec: 150 },
       { phase: 'call', elapsedSec: 190 },
     ]);
@@ -295,14 +310,16 @@ describe('estimateCampaign: when busy agents become free', () => {
   });
 
   it('integrates the first-free time exactly across empirical and memoryless agents', () => {
-    // A: residuals {10, 30} (each ½). M: exponential, mean 20 (λ = 1/20).
-    // E[min] = ∫₀^10 e^{−t/20} dt + ½ ∫₁₀^30 e^{−t/20} dt = 20(1 − e^{−½}) + 10(e^{−½} − e^{−3/2}).
+    // Every call has a 20 s wrap-up. A, 30 s into a call: talk over 30 leaves the handles 60 and 80
+    // (talk 40, 60), residuals {30, 50} (each ½). M, in a wrap-up longer than every sample:
+    // exponential, mean 20 (λ = 1/20).
+    // E[min] = ∫₀^30 e^{−t/20} dt + ½ ∫₃₀^50 e^{−t/20} dt = 20(1 − e^{−3/2}) + 10(e^{−3/2} − e^{−5/2}).
     const e = estimateCampaign(
-      samples({ handleSec: [...Array(18).fill(1), 40, 60], wrapupSec: Array(20).fill(20) }),
+      samples({ handleSec: [...Array(18).fill(21), 60, 80], wrapupSec: Array(20).fill(20) }),
       [{ phase: 'call', elapsedSec: 30 }, { phase: 'wrapup', elapsedSec: 100 }],
       { minSamples: 20 },
     );
-    const expected = 20 * (1 - Math.exp(-0.5)) + 10 * (Math.exp(-0.5) - Math.exp(-1.5));
+    const expected = 20 * (1 - Math.exp(-1.5)) + 10 * (Math.exp(-1.5) - Math.exp(-2.5));
     expect(e.nextFreeSec).toBeCloseTo(expected, 10);
   });
 
@@ -357,5 +374,32 @@ describe('buildCampaignFigures (the go/no-go and the simulator)', () => {
     expect(f.agents).toBe(3);
     // First dial 5000 s ago; last end the latest of every end (the call freed 30 s ago).
     expect(f.periodSec).toBe(5000 - 30);
+  });
+});
+
+describe('paced dials only in the dial figures (an agent\'s own dial and a wrap-up redial are not)', () => {
+  const NOW = 10_000_000;
+  const call = (over: Partial<AttemptTiming>): AttemptTiming => ({
+    dialedAtMs: NOW - 200_000, answeredAtMs: NOW - 190_000, bridgedAtMs: NOW - 189_000, endedAtMs: NOW - 129_000,
+    outcome: 'connected', wrapupStartedAtMs: null, wrapupEndedAtMs: null, wrapupResolution: null, agent: 'u1', ...over,
+  });
+
+  it('windowSamples: out of the dial half, in the handle half', () => {
+    const w = windowSamples([call({}), call({ paced: false }), call({ paced: true })], NOW);
+    expect(w).toMatchObject({ resolvedDials: 2, answeredDials: 2 });
+    expect(w.timeToAnswerSec).toHaveLength(2);
+    expect(w.handleSec).toEqual([60, 60, 60]);
+  });
+
+  it('buildCampaignFigures: out of the dials, answers and unanswered dials, in the handled calls', () => {
+    const f = buildCampaignFigures([
+      call({}),
+      call({ paced: false }),
+      call({ paced: false, answeredAtMs: null, bridgedAtMs: null, endedAtMs: NOW - 170_000, outcome: 'no_answer' }),
+    ]);
+    expect(f.dials).toBe(1);
+    expect(f.answerProbability).toBe(1);
+    expect(f.noAnswerSec).toEqual([]);
+    expect(f.connected).toHaveLength(2);
   });
 });

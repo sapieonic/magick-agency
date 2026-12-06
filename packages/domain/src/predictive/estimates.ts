@@ -101,6 +101,13 @@ export interface AttemptTiming {
    * go/no-go should pass the agent's user id, as a session is one shift). Null when none.
    */
   readonly agent: string | null;
+  /**
+   * Whether pacing placed it (absent: yes). An agent's own dial (`agent_manual`) and a wrap-up
+   * redial (`redial_of_attempt_id`) are not: they are left out of the dial figures (answer
+   * probability, time to answer, unanswered dials), which describe what a paced dial brings, and
+   * kept in the handle samples, since any call keeps its agent busy.
+   */
+  readonly paced?: boolean;
 }
 
 /** What a window holds, before any estimate: counts and the raw samples. */
@@ -174,8 +181,8 @@ export function windowSamples(
   const wrapupSec: number[] = [];
   for (const row of rows) {
     if (row.dialedAtMs === null) continue;
-    // The dial half: dialled in (now − window, now − settle].
-    if (row.dialedAtMs > nowMs - windowMs && row.dialedAtMs <= nowMs - settleMs) {
+    // The dial half: paced dials dialled in (now − window, now − settle].
+    if (row.paced !== false && row.dialedAtMs > nowMs - windowMs && row.dialedAtMs <= nowMs - settleMs) {
       if (!resolved(row)) {
         unresolvedDials += 1;
       } else {
@@ -233,8 +240,9 @@ export interface BusyAgent {
  * An agent on a call `e` seconds draws from the handle samples (talk + wrap-up: the whole of what
  * it still has to do), an agent `e` seconds into its wrap-up from the wrap-up samples (its talk is
  * done; the hash's `since` was restamped when the wrap-up began). Either way the time left is the
- * residual `H − e` over the samples with `H > e` (the agent is still busy, so its `H` is more
- * than `e`), each equally likely.
+ * residual `H − e` over the samples the agent could still be: on a call, those whose TALK is
+ * longer than `e` (a call whose talk ended before `e` would be in its wrap-up); in wrap-up, those
+ * whose wrap-up is longer than `e`. Each is equally likely.
  *
  * **When no sample exceeds `e`** (the agent has outlasted every call in the window), there is
  * nothing to condition on. The forecast then takes the time left as memoryless with the mean of
@@ -250,7 +258,16 @@ type Residual =
 function residualOf(agent: BusyAgent, handleSec: readonly number[], wrapupSec: readonly number[]): Residual {
   const samples = agent.phase === 'call' ? handleSec : wrapupSec;
   const e = Math.max(0, Number.isFinite(agent.elapsedSec) ? agent.elapsedSec : 0);
-  const left = samples.filter((h) => h > e).map((h) => h - e);
+  // What being busy for `e` seconds proves: on a call, that the TALK is longer than `e` (a call
+  // whose talk ended earlier is in its wrap-up by now, whatever its wrap-up's length); in wrap-up,
+  // that the wrap-up is. `handleSec[i]` and `wrapupSec[i]` are the same call (paired by
+  // construction), so the talk is their difference. Conditioning on `talk + wrap-up > e` instead
+  // would keep calls that could not be this one and read the time left short.
+  const left: number[] = [];
+  for (let i = 0; i < samples.length; i += 1) {
+    const proven = agent.phase === 'call' ? handleSec[i]! - (wrapupSec[i] ?? 0) : samples[i]!;
+    if (proven > e) left.push(samples[i]! - e);
+  }
   if (left.length > 0) return { kind: 'empirical', left };
   // `samples` is non-empty here (the caller checks the minimum on the handle samples, and the
   // wrap-up samples are the same calls), so the mean is defined; a wrap-up mean of 0 (every call
@@ -404,16 +421,17 @@ export function buildCampaignFigures(rows: readonly AttemptTiming[]): CampaignFi
   let talkSec = 0;
   for (const row of rows) {
     if (row.dialedAtMs === null || !resolved(row)) continue;
-    dials += 1;
+    const paced = row.paced !== false;
+    if (paced) dials += 1;
     firstDialMs = Math.min(firstDialMs, row.dialedAtMs);
     for (const end of [row.endedAtMs, row.wrapupEndedAtMs, row.answeredAtMs]) {
       if (end !== null) lastEndMs = Math.max(lastEndMs, end);
     }
     if (row.agent !== null) agents.add(row.agent);
-    if (row.answeredAtMs !== null) {
+    if (paced && row.answeredAtMs !== null) {
       answered += 1;
       timeToAnswerSec.push(secondsBetween(row.dialedAtMs, row.answeredAtMs));
-    } else {
+    } else if (paced) {
       noAnswerSec.push(secondsBetween(row.dialedAtMs, row.endedAtMs!));
     }
     if (row.bridgedAtMs !== null && row.endedAtMs !== null && row.outcome !== 'orphaned') {
