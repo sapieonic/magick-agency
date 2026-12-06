@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useTenant } from '../../contexts/TenantContext';
 import { agencyPersona } from '../../utils/agencyPersona';
 import { AgentNav } from './AgentNav';
+import { AgentAccountMenu } from './AgentAccountMenu';
 import type { AgentSurfaceId } from '../../utils/agencyAgentSurfaces';
 import { AccountUnavailable } from '../common/AccountUnavailable';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
@@ -144,6 +145,10 @@ export function AgentSurfaceShell({
               <p className={styles.subtitle}>{subtitle}</p>
             </div>
             {actions ? <div className={styles.headerActions}>{actions}</div> : null}
+            {/* Sign out and account switching: these pages have no console top bar to carry them. */}
+            <div className={actions ? styles.headerAccount : `${styles.headerActions} ${styles.headerAccount}`}>
+              <AgentAccountMenu />
+            </div>
           </div>
 
           {/*

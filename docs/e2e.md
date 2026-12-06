@@ -238,6 +238,12 @@ place), campaign templates, Insights and Compare agents, call analysis (the fake
 answer, but their answers are not yet checked against the analysis worker's parsing), and the
 mobile app. Add them as specs in the same style.
 
+**Twilio is not covered yet** ([`twilio.md`](twilio.md) TW26): the preload does not send
+`api.twilio.com` to the simulator, and no spec dials on a Twilio account. The server's mock Twilio
+carrier (`apps/server/test/mocks/twilio/`) is written so the simulator can mount it later, the way
+the Plivo mock is meant to be; until then every Twilio path runs only in the server's integration
+suites (`apps/server/test/integration/telephony/twilio-*.test.ts`).
+
 ## 5. Adding a spec
 
 1. A file `specs/NN-<what>.spec.ts`, importing `test` and `expect` from `src/fixtures/test.ts`.

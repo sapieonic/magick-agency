@@ -31,6 +31,7 @@ import { SOFTPHONE_SURFACE } from '../../utils/agencyAgentSurfaces';
 import { SoftphoneScreen } from '../../components/softphone/StationSoftphone';
 import { SOFTPHONE_LEAVE_BLOCKED_COPY, SOFTPHONE_STAYS_OPEN_COPY } from '../../components/softphone/SoftphoneHeader';
 import { AgentNav } from '../../components/agency/AgentNav';
+import { AgentAccountMenu } from '../../components/agency/AgentAccountMenu';
 import { SideNeedHelpButton, StationBanner, StationFrame, type FrameView } from '../../components/agency/station/StationFrame';
 import { SupervisorBanner } from '../../components/agency/station/SupervisorBanner';
 import { FloorAssistAnnouncer, useFloorAssistAnnouncer, useSupervisorMessageShown } from '../../components/agency/SupervisorMessages';
@@ -362,7 +363,8 @@ function SoftphoneConsole({
               />
             </>
           ),
-          menu: () => null,
+          // Switching account or signing out loads a new page, so both wait for the call as the nav does.
+          menu: () => <AgentAccountMenu lockedReason={leaveReason ? SOFTPHONE_LEAVE_BLOCKED_COPY : null} />,
           banners: (
             <>
               {micNotice ? (

@@ -423,6 +423,12 @@ back. No hint: run in P. The worker gone: an answer callback is answered with th
 (nothing can stream the call), a status or recording runs in P (the late path off the call
 row). A forwarded callback that fails or misses the 10 s deadline is a hangup (answer) or 503.
 
+Twilio's (`POST /api/v1/webhooks/twilio/webrtc-{answer,status,recording}/:callId`,
+`api/routes/webhooks/twilio.ts`, docs/twilio.md §2.7) go the same way by `carrier.twilio_callback`,
+the same shape with only `x-twilio-signature` in `headers`; W*k* runs `handleTwilioCallback`. A
+Twilio media stream carries its token and hint in the path (`…/pstn-stream/<token>/<k>`, TW8), so
+the handoff reads the hint from that segment.
+
 ### 3.3 Answered, bridged, ended: back to pacing and the stats
 
 Everything the call does after the dial happens in W*k*, in process, as today:
@@ -536,6 +542,7 @@ runs. The worker trusts a command only from its parent channel.
 | `core.inject` | req | `{method, url, headers, payload?}` | 15 s, then 504 |
 | `carrier.webhook` | req | `{callId, token, body}` | 10 s, then 503 |
 | `carrier.plivo_callback` | req | `{kind, callId, token, url, params, headers}` → `{statusCode, contentType, body}` | 10 s, then hangup XML (answer) or 503 |
+| `carrier.twilio_callback` | req | `{kind, callId, token, url, params, headers}` → `{statusCode, contentType, body}` | 10 s, then hangup TwiML (answer) or 503 |
 | `agent.return_reserved` | req | `{sessionId}` | 5 s, then `offline` write in P |
 | `station.broadcast` | event | `{campaignId, frame}` | — |
 | `concurrency.invalidate` | event | `{tenantId, accountId}`: drop the provider guard's 5 s `limitCache` and the degraded-mode local cache, as the seam does in P | — |

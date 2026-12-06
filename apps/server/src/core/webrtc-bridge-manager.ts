@@ -33,9 +33,11 @@ import {
 } from '../analytics/posthog.js';
 import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from '../telephony/types.js';
 import { findCarrierModule } from '../telephony/carrier-modules.js';
+import { carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
+import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import type { CarrierEventFacts } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
-import type { CallEvent, TelephonyProvider } from '../telephony/types.js';
+import type { CallEvent, ProviderCallStatus, TelephonyProvider } from '../telephony/types.js';
 import type { WebRtcCallRecord, WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
 import {
   WebRtcCallError,
@@ -58,6 +60,9 @@ import {
 import { BridgeWsTokens, type WsTokenPurpose } from './bridge/ws-tokens.js';
 import { admitBridgeCall } from './bridge/admission.js';
 import { UnrequestedRecordings } from './bridge/unrequested-recording.js';
+import {
+  RECORDING_RECOVERY_BATCH, RECORDING_RECOVERY_INTERVAL_MS, RECORDING_RECOVERY_PASS_MAX, RecordingRecoveryQueue,
+} from './bridge/recording-recovery.js';
 import { isAcceptableAlawMessage, rawDataToBuffer } from './bridge/browser-leg-media.js';
 import { LISTEN_TAP_DEFAULT_FAULT_BUDGET } from './bridge/listen-tap.js';
 import {
@@ -230,6 +235,11 @@ function closeQuietly(ws: WebSocket): void {
  */
 const SLOT_TTL_GRACE_SECONDS = 60;
 /**
+ * What a carrier-side limit on a bound inbound call adds past our own max duration
+ * (`limitInboundCallOnCarrier`), so our hangup, with its outcome, always comes first.
+ */
+const CARRIER_TIME_LIMIT_MARGIN_SECONDS = 60;
+/**
  * Slack added to a clip's own duration before hanging up on it.
  *
  * Providers buffer playback, so "we finished sending" is not "the customer
@@ -291,8 +301,10 @@ const CARRIER_LEGS_SETTLED_MAX = 10_000;
 
 /**
  * A carrier's call state (`getCallStatus`, lower-cased) that says the call is over, and the
- * status the row settles as when the ring deadline finds it so (`ringDeadlinePassed`). Never
- * answered here, so a `completed` is read as unanswered too.
+ * status the row settles as when the ring deadline finds it so (`ringDeadlinePassed`), for a
+ * carrier whose lifecycle does not classify its own states (`CarrierLifecycle.classifyEndedState`:
+ * Twilio does, so its `completed` settles as its terminal callback would). Never answered here,
+ * so a `completed` is read as unanswered too (Plivo, docs/twilio.md §5 Q12).
  */
 const RING_DEADLINE_CARRIER_ENDED: Readonly<Record<string, WebRtcCallStatus>> = {
   'busy': 'busy',
@@ -304,6 +316,30 @@ const RING_DEADLINE_CARRIER_ENDED: Readonly<Record<string, WebRtcCallStatus>> = 
   'canceled': 'no_answer',
   'completed': 'no_answer',
 };
+
+/**
+ * How the ring deadline settles a call the carrier says has ended, or undefined when it does not
+ * say so. A carrier whose lifecycle classifies its own states gets the verdict its terminal
+ * callback would give (with `TELEPHONY_ERROR` on a `failed`, as `handleCarrierStatus` writes it
+ * for a call nobody answered); any other carrier, {@link RING_DEADLINE_CARRIER_ENDED}.
+ */
+function ringDeadlineSettlement(
+  provider: string,
+  state: ProviderCallStatus,
+): { status: WebRtcCallStatus; outcome: string; errorCode?: string; errorMessage?: string } | undefined {
+  const classifyEndedState = findCarrierModule(provider)?.lifecycle?.classifyEndedState;
+  if (classifyEndedState) {
+    const verdict = classifyEndedState(state);
+    if (!verdict) return undefined;
+    return {
+      status: verdict.status,
+      outcome: verdict.outcome,
+      ...(verdict.status === 'failed' ? { errorCode: 'TELEPHONY_ERROR', ...(verdict.rawCause ? { errorMessage: verdict.rawCause } : {}) } : {}),
+    };
+  }
+  const status = Object.hasOwn(RING_DEADLINE_CARRIER_ENDED, state.status) ? RING_DEADLINE_CARRIER_ENDED[state.status] : undefined;
+  return status ? { status, outcome: 'ring_deadline_carrier_ended' } : undefined;
+}
 
 export class WebRtcBridgeManager {
   private readonly sessions = new Map<string, WebRtcBridgeSession>();
@@ -317,6 +353,15 @@ export class WebRtcBridgeManager {
    * which the carrier answers "already gone".
    */
   private readonly carrierLegsSettled = new Map<string, 'terminal' | 'hung_up'>();
+  /**
+   * Answered calls that ended here with nothing sent to their carrier leg: the carrier ended
+   * it (its terminal, the media stream's `stop` or close). A `ringing` for one of these is a
+   * callback delivered out of order (ringing comes before the answer), not a leg still being
+   * connected, so {@link hangupStrayCarrierLeg} sends nothing for it. Not noted for a teardown
+   * that hung the leg up: one whose hangup failed gives its claim back, and a later callback
+   * may still send it. Process-local and bounded as {@link carrierLegsSettled} is.
+   */
+  private readonly answeredLegsEndedByCarrier = new Set<string>();
   /**
    * Recordings a carrier delivered for a call that did not ask for one (RC1): discarded at
    * every door ({@link recordingUrlFor}, {@link persistLateCarrierData}), logged and counted
@@ -344,7 +389,11 @@ export class WebRtcBridgeManager {
     this.telephonyRegistry = new TelephonyProviderRegistry(config, { credentials: getTelephonyCredentialService });
     this.keyPrefix = config.redis.keyPrefix;
     this.tokens = new BridgeWsTokens(redis, this.keyPrefix);
+    this.recordingRecovery = new RecordingRecoveryQueue(redis, this.keyPrefix);
   }
+
+  /** Recorded calls that ended with no recording URL, to ask the carrier about (TW31). */
+  private readonly recordingRecovery: RecordingRecoveryQueue;
 
   /** The per-call credentials — `bridge/ws-tokens.ts`. */
   private readonly tokens: BridgeWsTokens;
@@ -844,6 +893,13 @@ export class WebRtcBridgeManager {
         trackCarrierDialRefusal(provider, 'not_sent');
         throw new CarrierDialNotSentError(provider, 'configuration', 'no webhook base URL is configured for this carrier');
       }
+      // The service's own account of a carrier whose service account is optional and not
+      // configured here (docs/twilio.md TW3): refused before the carrier, as the base above.
+      // A service account required at load (VoiceLink's) is never refused here.
+      if (!session.telephonyCredentialId && carrierHasServiceAccount(provider) && !serviceAccountDialReady(provider)) {
+        trackCarrierDialRefusal(provider, 'not_sent');
+        throw new CarrierDialNotSentError(provider, 'configuration', 'the service account on this carrier is not configured');
+      }
       // The account the leg is placed on: the tenant credential pinned on the row,
       // resolved for `dial` (active only, and of this tenant and provider), or, when it
       // is null, the service's own account through the synchronous lookup (which knows
@@ -862,6 +918,7 @@ export class WebRtcBridgeManager {
         base,
         callId: record.id,
         mediaUrlInDialRequest: Boolean(session.carrier?.mediaUrlInDialRequest),
+        streamTokenIn: session.carrier?.streamTokenIn ?? 'query',
         providerToken,
         webhookToken,
         routeHint: this.options.carrierRouteHint ?? null,
@@ -1375,7 +1432,8 @@ export class WebRtcBridgeManager {
       bufferedAmount: () => (session.pstnWs as unknown as { bufferedAmount?: number } | null)?.bufferedAmount ?? 0,
       send: (payloadBase64: string) => {
         if (!session.pstnWs || !session.carrier) return;
-        this.send(session.pstnWs, session.carrier.media.frameOutbound(payloadBase64, session.providerStreamId));
+        const frame = session.carrier.media.frameOutbound(payloadBase64, session.providerStreamId);
+        if (frame) this.send(session.pstnWs, frame);
       },
     };
   }
@@ -1448,8 +1506,8 @@ export class WebRtcBridgeManager {
     let urls: CarrierUrls;
     try {
       urls = buildCarrierUrls({
-        base, callId: params.callId, mediaUrlInDialRequest: false, providerToken, webhookToken: undefined,
-        routeHint: this.options.carrierRouteHint ?? null,
+        base, callId: params.callId, mediaUrlInDialRequest: false, streamTokenIn: carrier.streamTokenIn,
+        providerToken, webhookToken: undefined, routeHint: this.options.carrierRouteHint ?? null,
       });
     } catch (err) {
       log.error({ err, callId: params.callId, provider }, 'Inbound call: the webhook base is not a URL — no stream to offer');
@@ -1875,6 +1933,42 @@ export class WebRtcBridgeManager {
       this.inBackground(this.localHangup(session.callId, { status: session.localEndStatus(), outcome: 'max_duration_reached' }),
         session.callId, 'Error ending an inbound call on max duration');
     });
+    this.inBackground(this.limitInboundCallOnCarrier(session, maxDuration), session.callId, 'Error limiting an inbound call on the carrier');
+  }
+
+  /**
+   * Bound a bound inbound call's length on the carrier's side too, for a carrier whose answer
+   * cannot (`TelephonyProvider.limitCallDuration`: Twilio, whose TwiML has no stream timeout as
+   * Plivo's answer does). Counted from the call's start, as a dial's limit is: the time it has run
+   * so far, the max duration just re-armed, and {@link CARRIER_TIME_LIMIT_MARGIN_SECONDS} so our own
+   * max duration ends it first. Only on a carrier whose module declares it
+   * (`CarrierModule.limitsInboundCallDuration`), checked before the credential is resolved, so any
+   * other carrier's bind costs no lookup. Once per call. Best effort: a failure is logged and never
+   * ends the call. Never throws.
+   */
+  private async limitInboundCallOnCarrier(session: WebRtcBridgeSession, boundMaxSeconds: number): Promise<void> {
+    if (session.inboundCarrierLimitSet) return;
+    session.inboundCarrierLimitSet = true;
+    const callId = session.callId;
+    if (!findCarrierModule(session.provider)?.limitsInboundCallDuration) return;
+    if (!session.carrierCallId) return;
+    let adapter: TelephonyProvider;
+    try {
+      adapter = await this.telephonyRegistry.getForCredentialId(session.provider, session.telephonyCredentialId, 'call_control', session.tenantId);
+    } catch (err) {
+      log.warn({ err, callId }, 'Inbound call not limited on the carrier: the carrier account cannot be resolved');
+      return;
+    }
+    if (typeof adapter.limitCallDuration !== 'function') return;
+    const ranSeconds = Math.ceil(Math.max(0, Date.now() - session.startedAt.getTime()) / 1000);
+    const maxSeconds = ranSeconds + boundMaxSeconds + CARRIER_TIME_LIMIT_MARGIN_SECONDS;
+    if (session.isTearingDown) return;
+    try {
+      await adapter.limitCallDuration(session.carrierCallId, maxSeconds);
+      log.info({ callId, maxSeconds }, 'Inbound call limited on the carrier at the bind');
+    } catch (err) {
+      log.warn({ err, callId }, 'Inbound call not limited on the carrier: it refused or could not be asked (our own max duration still ends it)');
+    }
   }
 
   /**
@@ -1909,6 +2003,8 @@ export class WebRtcBridgeManager {
     try {
       callbackUrl = buildCarrierUrls({
         base: this.webhookUrls.baseUrl(session.provider), callId, mediaUrlInDialRequest: false,
+        // No stream URL is built here (no provider token), so where its token would go is moot.
+        streamTokenIn: session.carrier?.streamTokenIn ?? 'query',
         providerToken: undefined, webhookToken, routeHint: this.options.carrierRouteHint ?? null,
       }).recordingCallbackUrl;
     } catch (err) {
@@ -1932,12 +2028,20 @@ export class WebRtcBridgeManager {
    * The adapter an inbound callback is checked against: the tenant credential in its URL, resolved
    * for `call_control` (anything not shredded still serves: a disabled or invalid credential's
    * calls are still verified, docs/inbound.md §10) and checked to be of `tenantId` and `provider`.
-   * Null when it cannot be resolved: the callback is refused. Not part of the dialer seam.
+   * Null when the credential cannot serve (`isCredentialUnavailable`: not found, revoked, shredded,
+   * of another tenant or carrier): the callback is refused. Throws when it could not be read (the
+   * database, the credential store, or this server's keyring): a fault of ours, which the route
+   * answers as one (a status callback 503, which the carrier retries), never as a refusal. Not
+   * part of the dialer seam.
    */
   async inboundCallbackAdapter(credentialId: string, tenantId: string, provider: string): Promise<TelephonyProvider | null> {
     try {
       return await this.telephonyRegistry.getForCredentialId(provider, credentialId, 'call_control', tenantId);
     } catch (err) {
+      if (!isCredentialUnavailable(err)) {
+        log.error({ err, credentialId, provider }, 'Could not read the carrier account an inbound callback must be checked against — answering it as a fault');
+        throw err;
+      }
       log.warn({ err, credentialId, provider }, 'Cannot resolve the carrier account an inbound callback must be checked against — refusing it');
       return null;
     }
@@ -1945,7 +2049,9 @@ export class WebRtcBridgeManager {
 
   /**
    * Record a verified inbound callback's nonce for its credential: `replay` for one already seen,
-   * `unavailable` when Redis cannot answer (fails closed: `BridgeWsTokens.claimCredentialCallbackNonce`).
+   * `unavailable` when Redis cannot answer (`BridgeWsTokens.claimCredentialCallbackNonce`). The
+   * caller decides what that means: Plivo's inbound callbacks fail closed (refused with a 503);
+   * Twilio's inbound status callback fails open (TW32: processed with a warning).
    */
   claimInboundCallbackNonce(credentialId: string, nonce: string): Promise<'claimed' | 'replay' | 'unavailable'> {
     return this.tokens.claimCredentialCallbackNonce(credentialId, nonce);
@@ -2278,8 +2384,11 @@ export class WebRtcBridgeManager {
         // Browser PCM16 16kHz → carrier wire audio (stateful transcode), framed
         // the way the carrier expects.
         const wire = session.codec.pcm16kToCarrier(pcm);
-        if (session.pstnWs && this.mayRelayToPstn(session)) {
-          this.send(session.pstnWs, session.carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId));
+        const frame = session.pstnWs && this.mayRelayToPstn(session)
+          ? session.carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId)
+          : null;
+        if (session.pstnWs && frame) {
+          this.send(session.pstnWs, frame);
           this.recordRelayFrame(session, 'b2p', t0);
         }
       }
@@ -2325,8 +2434,9 @@ export class WebRtcBridgeManager {
       const wire = session.browserMediaPassthrough
         ? alaw
         : session.codec!.pcm16kToCarrier(session.browserAlawCodec().alawToPcm16k(alaw));
-      if (this.mayRelayToPstn(session)) {
-        this.send(session.pstnWs, carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId));
+      const frame = this.mayRelayToPstn(session) ? carrier.media.frameOutbound(wire.toString('base64'), session.providerStreamId) : null;
+      if (frame) {
+        this.send(session.pstnWs, frame);
         this.recordRelayFrame(session, 'b2p', t0);
       }
     } catch (err) {
@@ -2469,8 +2579,8 @@ export class WebRtcBridgeManager {
     const parsed = media.parseStart(data);
     if (!parsed.ok) {
       log.error(
-        { callId: session.callId, provider: session.provider, encoding: parsed.encoding, rate: parsed.rate },
-        'Carrier start with unsupported media format — ending call',
+        { callId: session.callId, provider: session.provider, encoding: parsed.encoding, rate: parsed.rate, reason: parsed.reason ?? 'format' },
+        'Carrier start with unsupported media format or a malformed stream id — ending call',
       );
       this.inBackground(this.endCall(session.callId, {
         status: 'failed',
@@ -2702,6 +2812,14 @@ export class WebRtcBridgeManager {
     this.carrierLegsSettled.set(callId, how);
   }
 
+  /** Remember an answered call that ended with nothing sent to its leg ({@link answeredLegsEndedByCarrier}). */
+  private noteAnsweredLegEndedByCarrier(callId: string): void {
+    if (this.answeredLegsEndedByCarrier.size >= CARRIER_LEGS_SETTLED_MAX) {
+      this.answeredLegsEndedByCarrier.delete(this.answeredLegsEndedByCarrier.values().next().value!);
+    }
+    this.answeredLegsEndedByCarrier.add(callId);
+  }
+
   /**
    * Claim the one hangup of `callId`'s carrier leg: false when the carrier has reported
    * its terminal or a hangup or cancel has already gone out. Synchronous, so two paths
@@ -2758,8 +2876,11 @@ export class WebRtcBridgeManager {
    *    carrier whose only lever is closing our media socket has nothing to send here;
    *  - with a non-empty call id (an empty one may address every call on the account);
    *  - at most once per call, and never once the carrier has reported the call's terminal
-   *    ({@link claimCarrierLegHangup}).
-   * Never throws.
+   *    ({@link claimCarrierLegHangup});
+   *  - never for a `ringing` of a call answered here that the carrier ended (its stream's
+   *    `stop` or close, {@link answeredLegsEndedByCarrier}): callbacks are not delivered in
+   *    order, and that one is stale, not a leg still connecting.
+   * A late callback that sends nothing is logged at info, as what it is. Never throws.
    */
   private async hangupStrayCarrierLeg(
     callId: string,
@@ -2776,8 +2897,22 @@ export class WebRtcBridgeManager {
     // Already settled: skip the adapter lookup. The claim itself is taken once there is an
     // adapter to send with: a claim taken before, with no adapter, marked the leg hung up
     // when nothing was sent.
-    if (this.carrierLegsSettled.has(callId)) return;
-    const adapter = await this.carrierCallbackAdapter(callId, provider);
+    if (this.carrierLegsSettled.has(callId)) {
+      log.info(
+        { callId, provider, carrierCallId, eventType, why, settled: this.carrierLegsSettled.get(callId) },
+        'Late carrier progress for a call whose leg has ended or been hung up — nothing sent',
+      );
+      return;
+    }
+    if (eventType === 'ringing' && this.answeredLegsEndedByCarrier.has(callId)) {
+      log.info(
+        { callId, provider, carrierCallId, eventType, why },
+        'Ringing callback for a call that was answered and has ended — delivered out of order, nothing sent',
+      );
+      return;
+    }
+    // An account that could not be read (the lookup throws) is as one that cannot be resolved.
+    const adapter = await this.carrierCallbackAdapter(callId, provider).catch(() => null);
     if (!adapter) {
       log.error(
         { callId, provider, carrierCallId, eventType, why },
@@ -2816,21 +2951,24 @@ export class WebRtcBridgeManager {
    * Fill a call row's recording URL and carrier id from a carrier event that has no live
    * session to go to, and wake a dialer-analysis job waiting on the recording. Idempotent:
    * a recording URL already on the row is kept. A row placed on another carrier is left
-   * alone. Never throws.
+   * alone. Never throws. Resolves `written` when it wrote the recording URL, `failed` when
+   * the row could not be read or written (logged), else `unchanged` (no row, another
+   * carrier's, a URL already there, or one the call did not ask for).
    */
   private async persistLateCarrierData(
     callId: string,
     provider: string,
     facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'>,
     what: 'terminal' | 'recording',
-  ): Promise<void> {
+  ): Promise<'written' | 'unchanged' | 'failed'> {
+    let patch: Record<string, unknown>;
     try {
       const existing = await webrtcCallRepository.findById(callId);
-      if (!existing) return;
+      if (!existing) return 'unchanged';
       // `provider` is absent only on a hand-built row; a real row always names its carrier.
       if (existing.provider && existing.provider !== provider) {
         log.warn({ callId, provider, callProvider: existing.provider }, 'Late carrier event from another carrier than the call was placed on — ignoring');
-        return;
+        return 'unchanged';
       }
       // RC1: a call that did not ask for a recording keeps none (the row's own flag, which an
       // inbound call's refused admission may have taken back after the leg was answered).
@@ -2839,7 +2977,7 @@ export class WebRtcBridgeManager {
         this.unrequestedRecordings.discard(callId, provider, 'late');
         recordingUrl = undefined;
       }
-      const patch: Record<string, unknown> = {};
+      patch = {};
       if (recordingUrl && !existing.recording_url) patch.recording_url = recordingUrl;
       if (facts.carrierCallId && facts.carrierCallId !== existing.provider_call_id) {
         patch.provider_call_id = facts.carrierCallId;
@@ -2848,11 +2986,19 @@ export class WebRtcBridgeManager {
         await webrtcCallRepository.update(callId, patch);
         log.info({ callId, provider, patch: Object.keys(patch) }, `Persisted late carrier ${what} data`);
       }
-      // A late recording_url may satisfy a dialer-analysis job still awaiting one.
-      if (patch.recording_url) await getBridgeAnalysisHooks().onRecordingReady(callId);
     } catch (err) {
       log.error({ err, callId, provider }, `Failed to persist late carrier ${what} data`);
+      return 'failed';
     }
+    if (!patch.recording_url) return 'unchanged';
+    // A late recording_url may satisfy a dialer-analysis job still awaiting one. The URL is
+    // written whatever the hook does.
+    try {
+      await getBridgeAnalysisHooks().onRecordingReady(callId);
+    } catch (err) {
+      log.error({ err, callId, provider }, 'Recording-ready hook failed for a late carrier recording');
+    }
+    return 'written';
   }
 
   /**
@@ -2860,29 +3006,147 @@ export class WebRtcBridgeManager {
    * recording URL. On a live call it is kept for the terminal write (which hands it to
    * analysis at finalize); once the call has ended or is ending, it is written to the row
    * at once and recording-ready fires, as for a late VoiceLink completion.
+   *
+   * On a carrier that recovers missing recordings (TW31), a call whose late write did not fail
+   * (its row now holds the URL, or has nothing to recover) leaves the recovery queue here, so
+   * the queue holds only the calls whose callback never came. One whose write failed stays,
+   * for the sweep to retry.
+   *
+   * Resolves what became of the URL: `live` (kept on the live session for the terminal write),
+   * or the late write's `written`, `unchanged` or `failed` ({@link persistLateCarrierData}).
+   * Never throws.
    */
   async handleCarrierRecording(
     callId: string,
     provider: string,
     recording: { recordingUrl: string; carrierCallId?: string },
-  ): Promise<void> {
-    if (!recording.recordingUrl) return;
+  ): Promise<'live' | 'written' | 'unchanged' | 'failed'> {
+    if (!recording.recordingUrl) return 'unchanged';
     const session = this.sessions.get(callId);
     if (session && session.provider === provider && !session.endHandled) {
       session.recordingUrl = this.recordingUrlFor(session, recording.recordingUrl, 'live') ?? null;
-      return;
+      return 'live';
     }
-    await this.persistLateCarrierData(
+    const result = await this.persistLateCarrierData(
       callId, provider, { carrierCallId: recording.carrierCallId ?? '', recordingUrl: recording.recordingUrl }, 'recording',
     );
+    if (result !== 'failed' && findCarrierModule(provider)?.recoversMissingRecordings) {
+      await this.recordingRecovery.remove(callId);
+    }
+    return result;
+  }
+
+  /**
+   * Whether a call that ended with no recording URL is to have it fetched from the carrier
+   * later (TW31): its carrier declares `recoversMissingRecordings`, it asked for a recording,
+   * the far end answered, and (inbound) the recording was started at the bind.
+   */
+  private mayRecoverRecording(session: WebRtcBridgeSession): boolean {
+    if (!findCarrierModule(session.provider)?.recoversMissingRecordings) return false;
+    if (!session.recordEnabled || session.answeredAt == null) return false;
+    return !session.inboundConnectable || session.inboundRecordingStarted;
+  }
+
+  /**
+   * Fetch the recordings whose callback never came (TW31): each recorded call noted at its end
+   * with no recording URL ({@link mayRecoverRecording}) and still in the queue (its callback
+   * takes it out, {@link handleCarrierRecording}), once it ended long enough ago for the
+   * callback to have arrived (`bridge/recording-recovery.ts`). A pass reads the due calls page
+   * by page (`batch` a page, oldest first) until none is left, so no call ages out unasked
+   * while the sweep keeps up; it stops after `maxPerPass` calls or one sweep interval, and the
+   * next pass starts again from the oldest. The carrier is asked on the account the call was
+   * placed on (its pinned credential resolved for `recording`, as playback resolves it: a
+   * revoked one is not asked, B21, or the service's own account), and what it answers is stored
+   * through the callback's own path ({@link handleCarrierRecording}): the URL the adapter
+   * builds, written only to a row that asked for a recording and has none, recording-ready
+   * fired. A call whose row already has its URL, or that cannot have one, is dropped; one the
+   * carrier has no finished recording for yet, whose account cannot be resolved, or whose URL
+   * could not be written, is kept for the next pass until it ages out. `signal` ends the pass
+   * after the call it is on (shutdown). Main process only (`bootstrap/voice.ts`); never throws.
+   * Resolves how many recordings it stored.
+   */
+  async recoverMissingRecordings(
+    opts: { now?: number; batch?: number; maxPerPass?: number; signal?: AbortSignal } = {},
+  ): Promise<number> {
+    const now = opts.now ?? Date.now();
+    const batch = Math.max(1, opts.batch ?? RECORDING_RECOVERY_BATCH);
+    const maxPerPass = opts.maxPerPass ?? RECORDING_RECOVERY_PASS_MAX;
+    const stopAt = Date.now() + RECORDING_RECOVERY_INTERVAL_MS;
+    let stored = 0;
+    let looked = 0;
+    // The calls this pass kept in the queue: still at its front, so the next page starts after
+    // them. A call another path takes out meanwhile shifts the page by one: that call is looked
+    // at by the next pass instead.
+    let kept = 0;
+    for (;;) {
+      if (opts.signal?.aborted) break;
+      if (looked >= maxPerPass || Date.now() >= stopAt) {
+        log.warn({ looked, stored, kept }, 'Missing recording pass stopped at its bound — the next pass goes on from the oldest');
+        break;
+      }
+      const limit = Math.min(batch, maxPerPass - looked);
+      const due = await this.recordingRecovery.due(now, limit, kept);
+      for (const callId of due) {
+        if (opts.signal?.aborted) return stored;
+        looked += 1;
+        const result = await this.recoverMissingRecording(callId);
+        if (result === 'stored') stored += 1;
+        else if (result === 'kept') kept += 1;
+      }
+      if (due.length < limit) break;
+    }
+    return stored;
+  }
+
+  /** One call of {@link recoverMissingRecordings}: its recording stored, the call dropped, or kept for the next pass. */
+  private async recoverMissingRecording(callId: string): Promise<'stored' | 'dropped' | 'kept'> {
+    try {
+      const row = await webrtcCallRepository.findById(callId);
+      if (
+        !row || row.recording_url || !row.recording_requested || !row.provider_call_id || !row.ended_at
+        || !findCarrierModule(row.provider)?.recoversMissingRecordings
+      ) {
+        await this.recordingRecovery.remove(callId);
+        return 'dropped';
+      }
+      let adapter: TelephonyProvider;
+      try {
+        adapter = await this.telephonyRegistry.getForCredentialId(
+          row.provider, row.telephony_credential_id ?? null, 'recording', row.tenant_id);
+      } catch (err) {
+        log.warn({ err, callId, provider: row.provider }, 'Missing recording not fetched: the call`s carrier account cannot be used for recordings');
+        return 'kept';
+      }
+      const recordingUrl = await adapter.getRecordingUrl(row.provider_call_id);
+      if (!recordingUrl) return 'kept';
+      // The callback's own path, which also takes the call out of the queue unless the write failed.
+      const result = await this.handleCarrierRecording(callId, row.provider, { recordingUrl, carrierCallId: row.provider_call_id });
+      if (result === 'written') {
+        log.warn({ callId, provider: row.provider }, 'Recording callback never came — fetched the recording from the carrier and stored it');
+        return 'stored';
+      }
+      if (result === 'unchanged') return 'dropped';
+      log.warn({ callId, provider: row.provider, result }, 'Fetched a missing recording from the carrier but could not store it — kept for the next pass');
+      return 'kept';
+    } catch (err) {
+      log.error({ err, callId }, 'Fetching a missing recording from the carrier failed');
+      return 'kept';
+    }
   }
 
   /**
    * The adapter that checks a carrier callback for `callId`: the account the call was
    * placed on (the tenant credential pinned on it, resolved for `call_control`, or the
    * service's own account). Read off the live session, else off the call row (a callback
-   * after teardown). Null when the call is unknown, was placed on another carrier, or
-   * its credential cannot be resolved: the callback is then refused.
+   * after teardown). Null when the call is unknown, was placed on another carrier, its
+   * credential cannot serve (`isCredentialUnavailable`: revoked, shredded, of another
+   * tenant), or it is pinned to no credential on a carrier with no service account: the
+   * callback is then refused.
+   *
+   * Throws when the call row or its credential could not be READ (the database, the
+   * credential store, or this server's keyring): that says nothing about the callback, so
+   * the routes answer it as a fault (a status or recording callback 503, its replay key
+   * given back, which the carrier retries), never as a refusal (a 403, never retried).
    */
   async carrierCallbackAdapter(callId: string, provider: string): Promise<TelephonyProvider | null> {
     const session = this.sessions.get(callId);
@@ -2894,8 +3158,8 @@ export class WebRtcBridgeManager {
       try {
         row = await webrtcCallRepository.findById(callId);
       } catch (err) {
-        log.error({ err, callId, provider }, 'Could not read the call a carrier callback names');
-        return null;
+        log.error({ err, callId, provider }, 'Could not read the call a carrier callback names — answering it as a fault');
+        throw err;
       }
       if (!row) return null;
       pin = { provider: row.provider, credentialId: row.telephony_credential_id ?? null, tenantId: row.tenant_id };
@@ -2907,6 +3171,15 @@ export class WebRtcBridgeManager {
     try {
       return await this.telephonyRegistry.getForCredentialId(provider, pin.credentialId, 'call_control', pin.tenantId);
     } catch (err) {
+      // With no credential pinned nothing is read: the service's own adapter is built from env,
+      // and a carrier with no service account (Plivo) throws for good.
+      if (pin.credentialId && !isCredentialUnavailable(err)) {
+        log.error(
+          { err, callId, provider, telephonyCredentialId: pin.credentialId },
+          'Could not read the carrier account a callback must be checked against — answering it as a fault',
+        );
+        throw err;
+      }
       log.error(
         { err, callId, provider, telephonyCredentialId: pin.credentialId },
         'Cannot resolve the carrier account a callback must be checked against — refusing it',
@@ -3201,16 +3474,18 @@ export class WebRtcBridgeManager {
     const session = live();
     if (!session) return;
     const carrierCallId = session.carrierCallId || session.providerCallId || null;
-    let carrierStatus = 'unknown';
+    let carrierState: ProviderCallStatus = { status: 'unknown' };
     if (carrierCallId) {
       try {
-        carrierStatus = (await adapter.getCallStatus(carrierCallId)).status || 'unknown';
+        const read = await adapter.getCallStatus(carrierCallId);
+        carrierState = { ...read, status: read.status || 'unknown' };
       } catch (err) {
         log.warn({ err, callId, provider: session.provider }, 'Could not read the call`s state from the carrier at its ring deadline');
       }
     }
     if (!live()) return;
-    const ended = Object.hasOwn(RING_DEADLINE_CARRIER_ENDED, carrierStatus) ? RING_DEADLINE_CARRIER_ENDED[carrierStatus] : undefined;
+    const carrierStatus = carrierState.status;
+    const ended = ringDeadlineSettlement(session.provider, carrierState);
     log.warn(
       { callId, provider: session.provider, carrierCallId, providerRequestId: session.providerRequestId, carrierStatus },
       ended
@@ -3218,7 +3493,7 @@ export class WebRtcBridgeManager {
         : 'No answer or terminal callback by the ring deadline — ending the call and its carrier leg',
     );
     await this.endCall(callId, ended
-      ? { status: ended, outcome: 'ring_deadline_carrier_ended', hangupProvider: false }
+      ? { ...ended, hangupProvider: false }
       : { status: 'no_answer', outcome: 'ring_deadline_passed', hangupProvider: true });
   }
 
@@ -3286,6 +3561,7 @@ export class WebRtcBridgeManager {
     if (!session) return;
     if (session.endHandled) return;
     session.endHandled = true;
+    if (!opts.hangupProvider && session.answeredAt != null) this.noteAnsweredLegEndedByCarrier(callId);
     // Listeners end before the awaits below (the carrier's hangup, the terminal write): frames
     // still arriving on either leg meanwhile are not theirs to hear (LS15 f).
     session.endListenTap('call_ended');
@@ -3320,6 +3596,9 @@ export class WebRtcBridgeManager {
       });
     } catch (err) {
       log.error({ err, callId }, 'Failed to persist terminal WebRTC call row');
+    }
+    if (!recordingUrl && this.mayRecoverRecording(session)) {
+      this.inBackground(this.recordingRecovery.add(callId, Date.now()), callId, 'Error noting a recording to fetch from the carrier');
     }
 
     // Product analytics — terminal funnel event (best-effort, PII-free).

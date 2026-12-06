@@ -366,6 +366,8 @@ TRUST_PROXY_HOPS=2
 - Only if a tenant will dial on its own Plivo account (step 8.6):
   `PLIVO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/plivo`, on the same name and
   keeping its path.
+- Only if calls will go on Twilio, the service's account or a tenant's (step 8.9):
+  `TWILIO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/twilio`, likewise.
 - Leave `CONSOLE_BIND` and `SUPER_ADMIN_BIND` unset (loopback) for the Caddy setup.
 
 ### 6.3 Everything else
@@ -492,6 +494,8 @@ super-admin keeps calling its own origin: only nginx's :8081 block proxies `/sup
    VOICELINK_WEBHOOK_BASE_URL=https://api.example.com/api/v1/webhooks/voicelink
    # only with Plivo (step 8.6):
    # PLIVO_WEBHOOK_BASE_URL=https://api.example.com/api/v1/webhooks/plivo
+   # only with Twilio (step 8.9):
+   # TWILIO_WEBHOOK_BASE_URL=https://api.example.com/api/v1/webhooks/twilio
    ```
 
    - `CONSOLE_API_BASE_URL` is a build arg of the `web` image: the API's origin, with no path and
@@ -695,7 +699,8 @@ PLIVO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/plivo
   offered for campaigns, a campaign pinned to one cannot start or resume (409 `carrier_not_ready`),
   and any Plivo dial is refused before anything is sent (`CARRIER_DIAL_NOT_SENT`).
 - `PLIVO_CALLS_PER_SECOND` (default 2, Plivo's account default) and the other `PLIVO_*` timings:
-  `docs/operations.md`, "Key settings and defaults".
+  `docs/operations.md`, "Key settings and defaults". A number setting left blank
+  (`PLIVO_CALLS_PER_SECOND=`) takes its default.
 
 Recreate the server, then follow `docs/operations.md`, "Enabling Plivo for a tenant" (add the
 credential, sync its numbers, the concurrency allocation, the campaign's carrier).
@@ -796,6 +801,62 @@ inbound notice's routes included). Never set `FF_AGENCY_LIVE_LISTEN=true` in pro
 listening on for every tenant with no reason and no audit row (dev and staging only; boot warns
 while it is set).
 
+### 8.9 Twilio (optional)
+
+Skip this unless calls will go on Twilio ([`docs/twilio.md`](docs/twilio.md)): on the service's own
+Twilio account, on tenants' own Twilio accounts, or both. **Set `TWILIO_WEBHOOK_BASE_URL` in
+production only after the staging check has passed** (`docs/operations.md`, "Twilio: the staging
+check", TW30). A release carrying migration `0095_twilio_active.sql` may go to production before
+that: while the base is unset, every Twilio dial is refused before anything is sent, no Twilio
+account (the service's or a tenant's) is offered for campaigns or started, and enabling inbound on a
+Twilio credential is refused. In `docker/.env`:
+
+```ini
+TWILIO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/twilio
+# the service's own Twilio account (optional; both or neither):
+# TWILIO_ACCOUNT_SID=AC<32 lowercase hex>
+# TWILIO_AUTH_TOKEN=<32 lowercase hex>
+# tenants' own Twilio accounts need the keyring of step 8.6:
+# TELEPHONY_CREDENTIAL_KEYS=v1:<openssl rand -base64 32>
+# TELEPHONY_CREDENTIAL_ACTIVE_KEY=v1
+```
+
+- `TWILIO_WEBHOOK_BASE_URL` is the public https origin plus `/api/v1/webhooks/twilio` (the API name
+  with step 7.3), no query or fragment, or the server does not start. Twilio fetches each call's
+  TwiML and posts its callbacks there, signing each over the URL exactly as written, and opens the
+  media socket on that host. Unset, every Twilio dial is refused before anything is sent.
+- The media socket's token is in its URL path (`…/pstn-stream/<token>/…`). Our logs redact it; if a
+  load balancer or proxy in front of Caddy or nginx logs request paths (step 10), switch that off
+  for `/api/v1/webrtc-call/`.
+- `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` (Twilio console → Account info; a subaccount is
+  better than the main account): both set or both unset, or the server does not start. Unset, the
+  service's Twilio account is not offered on campaigns. With `TELEPHONY_ENABLED_PROVIDERS` naming
+  `twilio`, the pair and the base are required.
+- `TWILIO_CALLS_PER_SECOND` (default 1, Twilio's account default) and the other `TWILIO_*`
+  settings: `docs/operations.md`, "Key settings and defaults". A number setting left blank
+  (`TWILIO_CALLS_PER_SECOND=`) takes its default.
+- Egress to `api.twilio.com` on 443 (3.1).
+
+Recreate the server, then follow `docs/operations.md`, "Enabling Twilio".
+
+**Inbound calls on Twilio numbers** (optional, tenants' own accounts only). As 8.6's inbound part:
+`MEDIA_WORKERS=0`, and host the fallback TwiML off this deployment, then set
+`TWILIO_INBOUND_FALLBACK_URL` to it (empty or an absolute `https:` URL with no fragment, or the
+server does not start). Twilio fetches it with GET when our answer URL fails. Answer `GET` with
+`Content-Type: text/xml` and:
+
+```xml
+<Response>
+  <Say language="en-GB">Thank you for calling. All our lines are busy at the moment. Please try again shortly. Goodbye.</Say>
+  <Hangup/>
+</Response>
+```
+
+The same busy words as Plivo's file, in the language the server's own Twilio messages use. Check it
+with `curl -si <url>`. In production the server warns at boot while a Twilio credential has inbound
+enabled without it ("no TWILIO_INBOUND_FALLBACK_URL"). After setting or changing it, **Re-point**
+every Twilio credential with inbound enabled.
+
 ## 9. Verify the deployment
 
 Run through this once before letting agents in. With the API on its own host, step 7.3 says
@@ -823,6 +884,11 @@ which name each check uses.
       ("MEDIA_WORKERS is above 0", "no PLIVO_INBOUND_FALLBACK_ANSWER_URL"); one test call to a
       linked number on a route reaches an agent (`docs/operations.md`, "Setting up inbound calls
       for a tenant").
+- [ ] Twilio (only with step 8.9): the boot log is clean of Twilio settings errors; a test call on
+      the Twilio account rings, connects and its recording plays; with Twilio inbound,
+      `TWILIO_INBOUND_FALLBACK_URL` answers 200 with the TwiML and the boot log has no "no
+      TWILIO_INBOUND_FALLBACK_URL" warning. Before `TWILIO_WEBHOOK_BASE_URL` is set in production:
+      the staging check (`docs/operations.md`, "Twilio: the staging check").
 - [ ] The full pre-deploy checklist in [`docs/status.md`](docs/status.md) ("Pre-deploy checklist").
 
 ## 10. Variant: AWS load balancer and ACM instead of Caddy
@@ -1154,8 +1220,9 @@ Update all of these together, then recreate the server:
 1. the new DNS record (and Mailjet's records if the mail domain changes);
 2. the Caddyfile (or the ACM certificate and ALB listener);
 3. Firebase's authorised domains;
-4. `CONSOLE_BASE_URL`, `VOICELINK_WEBHOOK_BASE_URL` and (with Plivo) `PLIVO_WEBHOOK_BASE_URL` in
-   `docker/.env`;
+4. `CONSOLE_BASE_URL`, `VOICELINK_WEBHOOK_BASE_URL`, (with Plivo) `PLIVO_WEBHOOK_BASE_URL` and
+   (with Twilio) `TWILIO_WEBHOOK_BASE_URL` in `docker/.env`; then Re-point every credential with
+   inbound enabled, Plivo's and Twilio's (the carrier keeps the URLs it was given);
 5. with the API on its own host (step 7.3), `CORS_ALLOWED_ORIGINS` and `CONSOLE_API_BASE_URL`, then
    rebuild `web`.
 
@@ -1224,6 +1291,9 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 | Calls ring but the console never shows them connecting or ending | `VOICELINK_WEBHOOK_BASE_URL` wrong (bare origin, old domain, http) | Step 6.2; recreate the server |
 | Plivo accounts are not offered for campaigns, start or resume of a Plivo campaign answers 409 `carrier_not_ready`, or every Plivo dial fails before it reaches Plivo (call rows `failed` with `CARRIER_DIAL_NOT_SENT`, the log "Plivo dial not sent", and the campaign auto-paused `carrier_refusing_calls` after five) | `PLIVO_WEBHOOK_BASE_URL` unset (a value that is not an absolute `https:` URL without a query or fragment stops the server from starting, with that message) | Step 8.6; recreate the server, then resume the campaign |
 | A Plivo campaign pauses by itself (`carrier_auth`, `carrier_account_unavailable` or `carrier_refusing_calls`) | Plivo refused the credential (401), the credential is no longer active, or Plivo refused five dials in a row (a destination not enabled, no credit, a caller ID it rejects) | `docs/operations.md`, "Enabling Plivo for a tenant", "Automatic pauses" |
+| The service's Twilio account is not offered for campaigns, or a campaign on it answers 409 `carrier_not_ready` | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` unset, or `TWILIO_WEBHOOK_BASE_URL` unset | Step 8.9; recreate the server |
+| Twilio dials fail before they reach Twilio (log "Twilio dial not sent: …"), or a Twilio campaign pauses by itself | As the two Plivo rows above, with Twilio's settings and account | Step 8.9; `docs/operations.md`, "Enabling Twilio" |
+| Twilio callbacks refused (WARN "Twilio callback with a signature that does not verify — refusing") | `TWILIO_WEBHOOK_BASE_URL` is not the URL Twilio called (another host, a different path, a proxy rewriting it), or the Auth Token changed at Twilio | Set the base to the public URL as Twilio reaches it; rotate the credential's secret, or set `TWILIO_AUTH_TOKEN` for the service's account |
 | Uploads fail with "S3 client not initialized" | `S3_AUDIO_BUCKET` / `AWS_*` missing | Step 3.4 |
 | Recording playback answers 502 "not hosted on an allowed carrier host" | Recordings come from another VoiceLink host | `VOICELINK_RECORDING_HOSTS` (`docs/operations.md`, "Recordings") |
 | The console says "We could not reach the service that stores this recording" | One of the proxy's failure reasons (host, redirect, carrier status, timeout, network) | `recording_fetch_failures_total` by `reason`, then the `recording-proxy` logs (`docs/operations.md`, "Recordings that will not play") |

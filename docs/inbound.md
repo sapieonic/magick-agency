@@ -3,7 +3,13 @@
 Customers ring back the numbers agency dials them from. This is the design for answering those
 calls on Plivo numbers (tenants' own accounts, B18–B22), putting the caller through to the agent who
 spoke to them where possible, and turning every call nobody takes into a follow-up. VoiceLink
-follows later behind the same router. Designed and reviewed 2026-11-09; Manas locked IB1–IB8 the
+follows later behind the same router. **Twilio numbers on tenants' own accounts take inbound calls
+too** (2026-12-03, [`twilio.md`](twilio.md) §2.10, TW19–TW22): the operator service, the URLs and
+the purpose token are carrier-neutral (`telephony/inbound/`), each inbound carrier an entry in
+`telephony/inbound/inbound-carriers.ts` with its own callback routes. Twilio's TwiML App is the same
+object as Plivo's Application; this document calls either the **inbound app**. Where a section below
+names Plivo, Twilio works the same way unless it says otherwise; nothing Twilio-facing has run on a
+real account (the staging check, TW30). Designed and reviewed 2026-11-09; Manas locked IB1–IB8 the
 same day. **P1 is built** (§12): the foundation (§9), the operator side (§8.1, §8.2), the
 webhooks, what callers hear and the follow-ups (§3.4), and the account's console (§8.4), with the
 review's fixes. **P2 is built** (§12): callers put through to agents on the console (§6), the
@@ -21,8 +27,8 @@ analysis, "press 1 for a callback") and P4 are open. Inbound calls in a campaign
 report, and in customer history, were built on 2026-11-22 with the call log
 ([`call-log.md`](call-log.md) §6 and §8); the account report still prints no inbound figures.
 
-It replaces launch decision 3 ("inbound calls play a message and hang up") for Plivo numbers that a
-super-admin links to inbound. Unlinked numbers, and every VoiceLink number, keep today's behaviour.
+It replaces launch decision 3 ("inbound calls play a message and hang up") for Plivo and Twilio
+numbers that a super-admin links to inbound. Unlinked numbers, and every VoiceLink number, keep today's behaviour.
 
 ## 1. Decisions
 
@@ -88,6 +94,19 @@ Waiting ("parked") mode on our stream: greeting, then recording notice (IB7) if 
 Connected: inbound outcome + wrap-up (§6); hangup via the credential-level status URL
 ```
 
+On Twilio the same flow runs on the routes `…/webhooks/twilio/inbound-answer/:credentialId` and
+`…/inbound-status/:credentialId` (the TwiML App's `VoiceUrl` and `StatusCallback`): the signature is
+`X-Twilio-Signature` over the stored URL plus the query, the status callback's replay key is its
+signature's hash (Twilio signs no nonce). When Redis cannot answer, the replay guard answers
+`unavailable`: Plivo's inbound callbacks then fail closed (503), and Twilio's status callback fails
+**open**, processed with a warning (TW32). The App's `StatusCallback` asks Twilio to retry a 5xx
+(the connection overrides `#rc=2&rp=ct,5xx`, never stored or signed). From and To arrive already in
+E.164 (Twilio's five keypad numbers for a withheld caller, `+266696687` ANONYMOUS among them, read
+as withheld), the reply is TwiML (`<Connect><Stream>` to the path-token stream URL,
+`<Say language="en-GB">`, `<Hangup/>`), and a callback whose `AccountSid` names another account is
+refused ([`twilio.md`](twilio.md) §2.10). On both carriers a callback whose query carries `token`
+more than once is refused as having no token.
+
 ### 3.1 Webhooks
 
 | Route | Set where | Matched by |
@@ -96,17 +115,20 @@ Connected: inbound outcome + wrap-up (§6); hangup via the credential-level stat
 | `POST /api/v1/webhooks/plivo/inbound-status/:credentialId` | the Application's `hangup_url` | `CallUUID` → `agency_inbound_calls.provider_call_id` (`uq_agency_inbound_calls_provider_call`), the row's tenant and credential checked against the URL's; nonce set per credential |
 | per-call recording / stream URLs | rendered by us per call | call id + per-call token, as outbound (Q6) |
 
-The Application's fallback answer URL points at a static "we can't take your call" XML, so a
+The Application's fallback answer URL (on Twilio, the TwiML App's `VoiceFallbackUrl`) points at a static "we can't take your call" XML, so a
 deploy or outage never leaves a caller in silence: `PLIVO_INBOUND_FALLBACK_ANSWER_URL` when the
 operator sets one (a file hosted off this deployment, fetched with GET, §3.3), else our own
 `POST /api/v1/webhooks/plivo/inbound-fallback` (which covers a failing answer route, not this server
-being down). Signatures are verified against the URL stored on the credential, never rebuilt from
-env, because the URL lives in the tenant's Plivo account; the credential page shows a health check
+being down); on Twilio `TWILIO_INBOUND_FALLBACK_URL`, else `POST /api/v1/webhooks/twilio/inbound-fallback`
+(TW22). Signatures are verified against the URL stored on the credential, never rebuilt from
+env, because the URL lives in the tenant's carrier account; the credential page shows a health check
 (the Application's URLs compared with the stored ones) and a Re-point action.
 
-All three URLs are built in one module, `apps/server/src/telephony/plivo/inbound-urls.ts`, on
-`PLIVO_WEBHOOK_BASE_URL` as written (only trailing slashes stripped, as the outbound dial's URLs):
-`plivoInboundUrls` (what Enable and Re-point give the carrier and store, WITHOUT the token),
+All three URLs are built in one module for every inbound carrier, `apps/server/src/telephony/inbound/inbound-urls.ts`
+(moved from `telephony/plivo/`, which re-exports it), on the carrier's webhook base
+(`PLIVO_WEBHOOK_BASE_URL`, `TWILIO_WEBHOOK_BASE_URL`) as written (only trailing slashes stripped, as
+the outbound dial's URLs): `inboundUrls` (Plivo's old name `plivoInboundUrls` re-exported; what
+Enable and Re-point give the carrier and store, WITHOUT the token),
 `withInboundToken` (`?token=` appended for the carrier) and `inboundSignedUrl` (the signature's
 subject: the stored URL plus the request's own query), which the webhooks use. Do not reuse `plivoCallEvent` (it hardcodes `outbound` and reads
 the answer callback as answered); inbound events get their own reader and fixture entries.
@@ -164,6 +186,22 @@ It is on the pre-deploy checklist (`DEPLOYMENT.md` 8.6 and 9), and with `NODE_EN
 server warns at boot while a credential has inbound enabled and the variable is unset
 (`inbound-monitor.ts`).
 
+**On Twilio** the TwiML App's `VoiceFallbackUrl` is the same idea: `TWILIO_INBOUND_FALLBACK_URL`
+(a static TwiML file off this deployment, fetched with GET; `DEPLOYMENT.md` 8.9), else our own
+`POST /api/v1/webhooks/twilio/inbound-fallback`, which answers fixed TwiML
+(`TWILIO_INBOUND_FALLBACK_TWIML`). A file to host, answering `GET` with `Content-Type: text/xml`:
+
+```xml
+<Response>
+  <Say language="en-GB">Thank you for calling. All our lines are busy at the moment. Please try again shortly. Goodbye.</Say>
+  <Hangup/>
+</Response>
+```
+
+The boot warning is per carrier: it names `TWILIO_INBOUND_FALLBACK_URL` while a Twilio credential has
+inbound enabled without it. After setting or changing it, Re-point every Twilio credential with
+inbound enabled.
+
 ### 3.4 What P1 builds of this (the webhook slice)
 
 Built: the three webhooks, the answer and the hangup, what the caller hears, the follow-ups and the
@@ -182,7 +220,10 @@ plays with `playClipSequenceThenHangUp` (docs/seams.md §3.1).
   (`claimCredentialCallbackNonce` answers `claimed`, `replay` or `unavailable`; with no Redis
   configured at all, a dev process, every nonce is claimed). A refusal is `<Hangup/>` on the
   answer URL, 403 on the hangup URL; a fault is the fallback message, 503 on the hangup URL, the
-  nonce given back. The fallback answer URL answers fixed XML to anyone.
+  nonce given back. A credential that could not be READ (its row, the credential store or the
+  keyring: `inboundCallbackAdapter` throws) is a fault, not a refusal; one that cannot serve
+  (revoked, shredded, another tenant's) is refused. Twilio's inbound routes draw the same line
+  (`docs/twilio.md` §2.10). The fallback answer URL answers fixed XML to anyone.
 - **Tenant isolation**: a `CallUUID` is unique per provider (`uq_agency_inbound_calls_provider_call`),
   not per credential, so the answer's insert, on a conflict, uses the existing row only when it is
   this tenant's and arrived on this credential (a retried answer). A row of another tenant or
@@ -1326,8 +1367,8 @@ Analysis of voicemails is P3.
 
 | Level | Who | What |
 |---|---|---|
-| Tenant's Plivo credential | super-admin | **Enable inbound**: create one Plivo Application on the tenant's account (answer, hangup and fallback answer URLs); store `inbound_app_id`, the URLs, the token's hash. Health check and Re-point on the credential page; **Disable** deletes it, refused while numbers are linked |
-| Each number | super-admin (IB6) | **Link to inbound** per number, never on sync. Store the number's previous Plivo app (`inbound_previous_app_id`) so Unlink restores it |
+| Tenant's carrier credential (Plivo, Twilio) | super-admin | **Enable inbound**: create one inbound app on the tenant's account (Plivo's Application, Twilio's TwiML App: answer, hangup and fallback answer URLs); store `inbound_app_id`, the URLs, the token's hash. Health check and Re-point on the credential page; **Disable** deletes it, refused while numbers are linked |
+| Each number | super-admin (IB6) | **Link to inbound** per number, never on sync. Store the number's previous app (`inbound_previous_app_id`) so Unlink restores it. On Twilio, Link sets the number's `VoiceApplicationSid` (an empty value clears it) and never touches its own `VoiceUrl`. A number on the service's own Twilio account cannot be linked (`not_synced`, TW21) |
 | Tenant / account | super-admin | Flag `agency_inbound_enabled` (default off), the kill switch: off, every call on the account's linked numbers is answered with the closed message by the carrier (no queue, no stream, no voicemail, whatever the route's actions; closed too with the route at its `max_concurrent`, never "all lines busy") with its `closed` Missed row, and the route editor and queue tiles are hidden; the Missed list, its voicemails and Mark handled, and the finish routes of calls already taken stay available |
 | Account | account admin (`agency.calls.manage`) | **Every call must belong to a campaign** (Settings › Calls, [`call-log.md`](call-log.md) §5): off by default; on, every route needs a campaign for unknown callers and an inbound call takes no outcome until it is filed under a campaign |
 | Account | account admin (`agency.inbound.write`) | Inbound routes: name, numbers, hours/timezone/holidays, clips (greeting, hold, closed, busy, call-back, recording notice; uploaded from the editor, IQ28), sticky mode/wait/lookback, agent pool, queue limits, after-hours and overflow actions, recording and summary profile, outcome catalog for unmatched callers |
@@ -1342,29 +1383,59 @@ on the credential service: docs/seams.md §3.4). Routes, all super-admin, beside
 Refusals are the credential routes' codes (`inbound_enabled`, `inbound_not_enabled`,
 `inbound_numbers_linked`, `inbound_unconfigured` 503, `phone_number_not_linkable`,
 `phone_number_not_linked`, `carrier_number_missing`, `carrier_refused`, and the existing
-`carrier_rejected` / `carrier_unreachable`). The REST calls are `PlivoAdapter`'s (fixed host; shapes in
-`plivo-inbound.wire.ts`, pinned by the fixture's `inbound` entries, unverified until P0).
+`carrier_rejected` / `carrier_unreachable`). The service is carrier-neutral (TW19): the REST calls are
+the credential's carrier's `InboundCarrierApi` client from the registry (`telephony/inbound/inbound-carriers.ts`):
+`PlivoAdapter`'s (fixed host; shapes in `plivo-inbound.wire.ts`, pinned by the fixture's `inbound`
+entries, unverified until P0) or `TwilioInboundApi` (`twilio/twilio-inbound.api.ts`, fixed host,
+shapes in `twilio-inbound.wire.ts`; a number found by its E.164). Operator answers name the carrier
+and its env setting from the registry's copy. The console calls the object the "inbound app".
 
 - The Application is named `inbound-<credential id>` on the tenant's account. Health compares each
   URL's address, method and (answer, hangup) token with what is stored: `ok`, `url_mismatch`
   (naming the URLs), `app_missing`, `unreachable`; `stored_urls_current` says whether env would give
-  the same URLs now. Re-point updates the Application (new token; the old one accepted for
-  `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`, 24 h); an Application gone from the account is made again
-  and every linked number moved onto it.
+  the same URLs now. It also reads each linked, active number at the carrier (the first 25, one
+  request each, `INBOUND_HEALTH_NUMBERS_MAX`) and names those whose calls do not reach us: attached
+  to a SIP trunk (Twilio, `numbers_on_trunk`, TW33), and on no app or another one, not on a trunk
+  (`numbers_off_app`, on either carrier: moved in the carrier's console, or a Twilio number taken
+  off a trunk, which leaves it on no App). A check whose carrier fails on the numbers names none.
+  Re-point updates the Application (new token; the old one accepted for
+  `INBOUND_TOKEN_REPOINT_GRACE_SECONDS`, 24 h) and, once that is committed, reads each linked
+  number still on the account (the first 25, as the health check) and puts one found off the
+  Application, and not on a trunk, back on it; one on a trunk is left there. That walk holds no
+  lock and no transaction: a failure in it (the carrier's or any other) stops it, and the number
+  it failed on, the rest and any past the first 25 are named not checked, while the Re-point and
+  its new token stand. Its answer
+  (`repoint`: `numbers_restored`, `numbers_on_trunk`, `numbers_not_checked`) and its audit row
+  (`restored_numbers`, `numbers_left_on_trunk`, `numbers_not_checked`) name them, and the console
+  says so. An Application gone from the account is made again and every linked number moved onto
+  it (the answer names them as restored; the audit row as `moved_numbers`), except on Twilio while
+  a linked number is on a SIP trunk: moving it would take it off the trunk, so Re-point refuses
+  before any write (`phone_number_not_linkable`, naming the numbers); that check reads each
+  linked number before the credential is locked again for the make and the moves. Another
+  Re-point that made the Application meanwhile refuses this one (`version_conflict`, nothing
+  written). So the console's remedy for
+  a number on a trunk is: Unlink it to leave it there, or have it taken off the trunk and then
+  Re-point; for a number off the app: Re-point.
 - Link: only an active number synced from the credential, assigned to its tenant, while the
-  credential is active with inbound enabled. The app the carrier had it on is stored
-  (`inbound_previous_app_id`) and Unlink restores it (none: the number is left on no app).
+  credential is active with inbound enabled, and (Twilio) not attached to a SIP trunk: Twilio
+  clears a number's trunk when its App is set, so linking would take it off the tenant's trunk
+  (TW33). The app the carrier had it on is stored (`inbound_previous_app_id`) and Unlink restores
+  it (none: the number is left on no app), unless the number is on a SIP trunk now: then it is left
+  on its trunk.
 - **Partial failures.** Each operator write runs its carrier WRITE inside the database transaction
   that records it, the credential row locked (`lockInbound`; a link takes it `FOR SHARE`), and
   commits last: a carrier refusal writes nothing. Enable, Link, Unlink and Re-point call the
   carrier and then write the row; Disable writes (`disableInbound`) and then deletes the
   Application, in the same transaction, so a refused delete rolls the write back all the same. The
   read-only carrier answers a write starts from (Enable's find-by-name, Link's current app) are
-  read before the lock, so the row and a pool connection are held only across the carrier writes
-  (one or two requests, plus Re-point's rare recreate path: its find-by-name and one move per
-  linked number); a find-by-name reads at most 5 pages (`PLIVO_APPLICATIONS_MAX_PAGES`, logged when
-  reached). Kept rather than redesigned: these are super-admin actions on one credential, each
-  request bounded by `PLIVO_REQUEST_TIMEOUT_MS`, and the lock is what makes "commit last" safe. If
+  read before the lock, as are Re-point's recreate path's trunk check and find-by-name, and
+  Re-point's walk over the numbers of an Application still there runs after its commit; so the
+  row and a pool connection are held only across the carrier writes the commit records (one or
+  two requests; Re-point's rare recreate path: the make and one move per linked number, two
+  requests a move on Twilio; the worst case per carrier is in `db-hygiene.md` §5 step 1); a
+  find-by-name reads at most 5 pages (logged when reached). Kept rather than redesigned: these
+  are super-admin actions on one credential, each request bounded by its carrier's request
+  timeout, and the lock is what makes "commit last" safe. If
   the commit fails after the carrier accepted:
   Enable left an Application nothing stores, which the next Enable adopts by its name (an
   Application made in a transaction that fails before the commit is deleted on the spot); Re-point
@@ -1387,9 +1458,15 @@ Refusals are the credential routes' codes (`inbound_enabled`, `inbound_not_enabl
   the button does, one at a time; the results are counted in `agency_inbound_applications{health}`
   (`ok`, `url_mismatch`, `app_missing`, `unreachable`, and `failed` when the check could not run:
   the carrier refused the credential or its secret cannot be opened), every series set each pass,
-  and each one not `ok` is logged with its credential and tenant. With none enabled nothing is
-  asked or logged and the gauges read 0. Alerts: `agy-inbound-application-broken` (pages) and
-  `agy-inbound-application-unchecked`.
+  and each one not `ok` is logged with its credential and tenant. The same pass logs, per
+  credential, its linked numbers found on a SIP trunk (Twilio, TW33; "Numbers linked to inbound are
+  attached to a SIP trunk", with the remedy: unlink to leave them there, or off the trunk and then
+  Re-point) and those found off the inbound app ("Numbers linked to inbound are not on the inbound
+  app", with Re-point as the remedy), and sets their totals as `agency_inbound_numbers_on_trunk`
+  and `agency_inbound_numbers_off_app` (0 when none, or when no check could ask). With none
+  enabled nothing is asked or logged and the gauges read 0. Alerts:
+  `agy-inbound-application-broken` (pages), `agy-inbound-application-unchecked`,
+  `agy-inbound-numbers-on-trunk` and `agy-inbound-numbers-off-app`.
 - **Before a route exists.** The Link confirmation says that until an account route answers the
   number its callers hear the closed message. The numbers list badges a linked number no route
   answers "Inbound · no route" (`inbound_route_name` on the list, `GET /super-admin/phone-numbers`),
@@ -1402,7 +1479,7 @@ Refusals are the credential routes' codes (`inbound_enabled`, `inbound_not_enabl
 ### 8.2 Number lifecycle cascade
 
 One function, called from account tagging, unassign, retire by sync (PL5) and revoke: marks the
-route number inactive, clears the link, and while the credential still works unlinks the Plivo
+route number inactive, clears the link, and while the credential still works unlinks the carrier
 number back to its previous app. Revoke is refused while numbers are linked. Each step audited.
 A credential disable is not a cascade (below): its numbers stay linked.
 
@@ -1412,7 +1489,7 @@ number that may no longer be (not `active`, or not assigned to its credential's 
 then, while the number is still the account's (`active`), put back on its previous app through the
 credential (`call_control`: a disabled credential still opens). Audited `phone_number.inbound_unlinked`
 with `cause` (`unlinked` by hand, `unassigned`, `retired_by_sync`, `retired`, `deleted`; rows
-written before credential disables stopped unlinking may say `credential_disabled`) and `carrier` (`restored`, `number_missing`, `skipped_not_active`, `failed`:
+written before credential disables stopped unlinking may say `credential_disabled`) and `carrier` (`restored`, `number_missing`, `skipped_not_active`, `skipped_on_trunk` (Twilio: the number is on a SIP trunk now and is left there, TW33), `failed`:
 the previous app id is in the row, to put back by hand). It never fails the write that called it (a
 failure is logged; the next sync's reconcile retries). Call sites: `DELETE /super-admin/phone-numbers/:id/assign/:tenantId`,
 `DELETE /super-admin/phone-numbers/:id` (retire), `POST …/:id/delete`, `PUT /super-admin/phone-numbers/:id`
@@ -1432,7 +1509,7 @@ for the route's own attach rule; a tagging route, when one is added, should call
 
 ### 8.3 Which account a call belongs to
 
-Plivo numbers sync to the tenant untagged, so several accounts may share one:
+Synced numbers (Plivo, Twilio) come to the tenant untagged, so several accounts may share one:
 matched contact's account (if it may use the number) → the number's route → tenant default
 (closed message + Missed row, no account). The tenant default's Missed rows are shown to
 super-admins on the number's Inbound panel (count and latest, §8.1), the only screen that can.
@@ -1842,11 +1919,12 @@ Inventory: `packages/db/BASELINE.md` "0071"; the design is [`call-log.md`](call-
 - Startup and periodic sweep: non-terminal `agency_inbound_calls` rows become `failed` (a bridged
   one `answered`, its outcome still owed) with a follow-up (the spine is durable, so the follow-up
   survives); `failed`, not `abandoned_in_queue`, because we dropped those callers.
-- While we are unreachable Plivo plays the Application's fallback answer XML.
+- While we are unreachable the carrier plays the inbound app's fallback (Plivo's fallback answer
+  XML, Twilio's `VoiceFallbackUrl`).
 - A disabled or invalid credential: answered if the signature still verifies (closed message +
   Missed row), flagged on the credential page. Its links and routes are kept (§8.2), so enabling
   it again answers as before.
-- An Application changed or deleted in Plivo's console: found by the scheduled health check
+- An inbound app changed or deleted in the carrier's console: found by the scheduled health check
   (§8.1) within 15 minutes, `agy-inbound-application-broken`.
 - Mode B (§6.1): a ring dies with the process like any offer; the agents on `away_ring` (their
   Redis keys, or the database when a key lapsed) are restored by the reconcile at boot and every
@@ -1917,6 +1995,7 @@ went unanswered and who then overflows is in Missed as today. How each ring ende
 | P2 | Connect agents (console, single process, IB8): parked mode with looped hold, inbound reservation + panel + outcome + wrap-up, sticky loose/strict, team queue, `inbound_waiting` on the pacing bus, take-from-wrap-up CAS, in-flight clash (§5.4), concurrency answers (§5.3), voicemail, supervisor queue tile | **done**, with the fix pass (both rounds; below the table). The build's rulings are IQ1–IQ24 (`decisions.md`). **Foundation done** (`feat(db,contracts,server,console,mobile): inbound P2 foundation`, §9.1): `0027_inbound_connect.sql`; the contracts (`AgencyInboundCall`, the `inbound_call` and `customer_waiting` frames for console stations only, release reason `inbound_call`, the inbound call codes, `customer_on_inbound_call`, the queue tile, `voicemail_url`, `on_inbound_call`, the constants, the reserved code `inbound_call`); the `inbound_waiting` bus event with no consumer; the agent hash's `inbound` field (`reserveForInbound`, `releaseInbound`, `rehydrateInbound`, `available` refused `-3` and answered `409 inbound_call_live`, no attempt reserved onto it); the spine's agent-side writes; the busy probe's inbound arm (pacing, the agent's own dial and retry, the soft phone's pre-dial); `settleFromInbound` and `unclaimUncharged`; the campaign's `inbound_sticky_enabled` on create, PATCH and retry. Nothing connects yet: the connector, queue, hold loop, voicemail and the console panel follow. `AGENCY_INBOUND_AVAILABLE_ACTIONS` stays `callback` until the voicemail flow lands. **Bridge and voice done** (WP-B, docs/seams.md §3.1): a connectable call is parked (borrowed-unbound; its budget, answer XML stream timeout and slot TTL are parked + max duration; a parked backstop), `playInboundHold` (the preamble once, then the hold clip or the built-in generated hold tone on a loop, IQ24; never hangs up), `stopInboundHold`, `recordInboundAudio` (prompt, beep, a bounded carrier tap with nobody bound), the bind stopping the hold synchronously, re-arming the max duration and counting talk time from it, and the recording from `bridged` through Plivo's Record API (its request and callback shapes unverified until P0). **Connector done** (WP-C1, §6 "The server"): the `queue` plan gated on the flag and one process, the preamble then the queue, sticky loose/strict, the team queue and its limits, the offer and the bind, the release hook taking an agent from wrap-up, `inbound_waiting` consumed by pacing, the station's drop and reconnect, the restart, the outcome routes and their audit, the lapse sweep, the queue tiles route, the metrics; `onPreambleDone` added to the hold seam and `cleared` to `customer_waiting`. **In-flight clash and voicemail done** (WP-C2, `feat(server,contracts,console): inbound P2 in-flight clash and voicemail`; §5.4, §7, §8.4): a queued caller's ringing dial cancelled on Plivo and its agent handed the call (held through the caller's preamble, never `available`; the dial `canceled` / `inbound_call`, its contact uncharged, released `inbound_call`; the bridged-first race kept as a call; VoiceLink and the soft phone's own dial left alone); a caller past the maximum wait marked leaving at once so no lock waits behind an exit; voicemail after hours and from the queue (recorded from our stream, kept when the caller spoke, a WAV in the bucket on the call-data retention, the Missed row with `voicemail_url`, streamed by `GET /inbound/missed/:id/voicemail` with ranges); `AGENCY_INBOUND_AVAILABLE_ACTIONS` widened; route warnings for a silent overflow or a voicemail with no prompt (API and editor, advisory). No migration. Tests (on the code commit): `pnpm lint` clean; unit: server 477 files, 9458 passed (1 expected fail, 42 skipped), console 316 files, 6014, contracts 13 files, 367; server integration `INTEGRATION_LANE=rest` 239 files, 2513 passed (9 expected fail, 2 skipped), `wall-clock` 3 files, 15; new suites `inbound-clash-voicemail-e2e` 5, `agency-dialer-inbound-clash` 7, `inbound-voicemail` 5, `inbound-route-warnings` 6, the connector races +7 (19), the routes +4 (17). **Review fix pass done** (`fix(server,console): inbound P2 review fixes`; §4.3, §5.2, §5.4, §6, §7, §8.4): the station heartbeat renews a `wrapup` lease this process vouches for (45 s, as `available`'s), so the release hook takes an agent from a wrap-up of any length with no `available` instant and a `/break` asked for during it is queued, while an unvouched `wrapup` key lapses and rehydrates as `break`; `releaseAgent` announces `available` only after its mirror and frame; `inbound_waiting` holds no team agent for a strict caller whose sticky agent is not away or for a hand-over, and the connector searches again on each republish; no hand-over (so no cancelled dial) to a phone, a station not OPEN or the soft phone; a failed `connected` write ends `answered`, not `abandoned_in_queue`; the inbound stop ends and settles its calls before the runtime stops; a turned-away caller asks for no recording; a voicemail's budget covers its recording whatever the account's ceiling, a voicemail whose row cannot be written is discarded, the purge's voicemail step runs last and survives a failed delete or a missing bucket, and playback has no automatic HEAD; the Insights override lookup skips `inbound_call` (docs/insights.md "System dispositions"); the console says a call on offer went back to the queue when a reconnect finds it gone. By design and documented: the outcome window's busy number (§6). No migration. Tests (on the code commit): `pnpm lint` clean; unit: server 478 files, 9467 passed (1 expected fail, 42 skipped), console 316 files, 6016; server integration `INTEGRATION_LANE=rest` 239 files, 2520 passed (9 expected fail, 2 skipped; one unhandled timer error from `report-assembler-deadline.test.ts`, a flake in a file this pass does not touch), `wall-clock` 4 files, 19; `packages/db` integration 68 files, 696; new suites `inbound-wrapup-lease` 4 (wall-clock), `station-heartbeat-lease` 5; the connector races +3 (22), `inbound-connect-e2e` +1 (14), `inbound-clash-voicemail-e2e` +1 (6), the insights oracle +1 (8), the state cycle +1 (2). **Console done** (WP-D, §6): the station's `inbound_call` and `customer_waiting` handling and restore after `ready`, the inbound chime, `InboundCallView` in the station's geometry with the outcome, notes, callback, hang-up, mute, DNC and the lapse countdown, the waiting pill, the supervisor's queue tiles and the floor's "Inbound call", the campaign's "Put callers through to their agent", voicemail playback on the Missed list and the route editor's actions from `AGENCY_INBOUND_AVAILABLE_ACTIONS`; built against the call routes' paths in `api/inbound.ts` (`INBOUND_PATHS`) and mock answers; since the connector landed, those paths are in the route table's console-paths fixture (`agency-route-table.test.ts`: served, at the console's path and method). Not run here: the console in a browser against a running server. **Verification pass done** (`test(db): …`, `test(server): …`; no product change): the full run's three reds were test-order assumptions, each reproduced and made deterministic. The 0003 and 0004 partial-index plan tests plan over a roster and attempts of their own (`insertPlanRoster`): over what earlier files left (`agency_contacts` analyzed empty, the partial indexes bloated by dead rows, `idx_agency_contacts_insights` rebuilt small by a down → up across `0026`) the planner priced indexes by pages and took the insights index; over a campaign-shaped roster it takes the partial indexes with or without `0026`, so no index changed. `inbound-connect-e2e` 2b read B's offer and A's cleared "customer waiting" frame at the instant the spine row read `offered`, which the connector commits before it sends them; it now waits for both and pins A's notices as exactly [waiting, cleared]. **Final review fix pass, what callers hear** (IQ25–IQ28, IQ44; §3.4, §6, §7, §8.4): our standard recordings (six WAVs, British English, `assets/inbound/`, the words one set with the carrier's `<Speak>`) play wherever a slot is unset on our stream: the queue's exit (no caller put down in silence; the silent path, its log line and warning removed), the voicemail prompt (a route with no recordings takes voicemail), the recording notice (IB7 kept whenever the notice switch is on), the "please hold" for no greeting; DNC callers hear the closed words, never a callback promise (round 2: the busy words in opening hours, IQ27); recordings uploaded from the route editor (checked and decoded before storage, S3 + `audio_files`, tenant and account scoped, audited) and deleted when nothing uses them; the editor's copy says what callers hear, a new route opens Monday to Friday 09:00–17:30, warnings for no hours, recording unannounced and a deployment that cannot connect; "Wait for their agent" says what strict does. No migration. **Final review fix pass, Missed calls and supervisor tools** (IQ33, IQ41, IQ42; `0028_inbound_missed_follow_up.sql`; §7, §8.4, §11): a Missed row closes on its own when the customer is put through (`reached`); supervisors reassign, a departed assignee reads "Former member"; the nav badge; Missed calls and the summary readable with the flag off while there are rows; the floor's "Close and make available" for an inbound wrap-up; the inbound summary; the voicemail fetched only from its own route and never cached. **Fix pass round 2, the server runtime** (IQ27, IQ29, IQ30, IQ32, IQ36, IQ40; `0029_inbound_reach_settles.sql`; §3.4, §5.1, §6, §7, §8.1, §9.2): a caller nobody could take is answered with the overflow action before the greeting (no "please hold"); a station closed within the 15 s rejoin grace still counts as one who could take a caller; withheld and DNC callers hear the busy words in opening hours, never "we're closed", and leave voicemail with a seventh, neutral standard recording; a decline or refused bind past the maximum wait returns its agent before the exit; the kill switch wins over `max_concurrent` and takes no voicemail; an unmatched call's wrap-up is 120 s; a lapsed or supervisor-closed outcome settles the booked inbound callback (a contact it reopened goes back to exhausted); the carrier's duration from the hangup callback counts in `inbound_seconds` |
 | P3 | Mobile app frames (Dart wire), pickups from break and soft phone, media-worker handover, reports/Insights (**done 2026-11-22** for a campaign's Insights and report, and for customer history, by the call log: [`call-log.md`](call-log.md) §6, §8; the account report prints no inbound figures yet), "press 1 for a callback" if DTMF works | **mobile app frames done** (2026-11-10; IQ46 and IQ47, both **Decided**; §4.3, §5.1, §5.2, §5.4, §6 "Mobile stations"; [`mobile.md`](mobile.md) "Inbound calls", "Missed calls"). **The Dart wire types** (`feat(mobile,contracts): Dart wire types for inbound calls and the Missed list`): `agency_wire`'s `inbound.dart`, the two frames decoded, the inbound vocabularies and refusals, `fixtures/agent/inbound.json`. **The Missed list** (`feat(mobile): Missed calls tab with Call back`): a segment of My calls with the open count badged, Mark handled and Reopen, Call back into the soft phone (it fills the pad and never dials). **The station** (`feat(mobile): take inbound calls on the station`, then `test(mobile): hold the inbound hang-up bar the way a finger does` and `docs(mobile): say what of inbound calls has not run; the Missed list is not behind the flag`): `caps=inbound` on every connect, the offer, the call and the outcome on the campaign call's parts, the chime made in the engine (Dart reference, Kotlin, Swift, shared vectors), "Your customer is waiting", the reconnect check. **The server** (`feat(server,contracts): offer inbound calls to mobile stations that declare caps=inbound`, then `fix(server): never offer an inbound call to a station that lost the capability mid-offer`): the station upgrade's `caps=inbound`, the capability on the live socket, every mobile exclusion replaced by it, `AGENCY_STATION_INBOUND_EVENTS` (renamed from the console-only list), a phone silent on a live inbound call dropped as on a campaign call (M1), an older build's reattach handled as a lost station, an offer refused to a station that lost the capability before the spine's write; the inbound vocabularies and `station_capabilities` in `literals.json`. **Two review rounds** (`docs: ratify IQ46 and record the mobile app's inbound defaults as IQ47`; app: `fix(mobile): keep notes restored after a restart over the server's older copy`, `fix(mobile): give a waiting Call back a lifetime and close the override prompt it replaces`, `fix(mobile): keep the Missed list and badge fresh mid-shift and list only the agent's own rows`, `docs(mobile): the Missed list's refresh rule, assignee=me and the Call back lifetime`, `fix(mobile): check the inbound vocabularies as extracted and drop the unused lapse constant`, `fix(mobile): follow inbound calls in the server's own frame order, and keep a let-go call gone`, `fix(mobile): a refused soft-phone outcome sends the last notes; an agent's Missed fixture row`; server: `fix(server): keep pacing's inbound hold-back and an older build's ready to stations that can take the caller`, `test(server): tighten the IQ46 guards and accept the pool tick's reservation in the cluster device_away case`, `docs(server,contracts): correct the inbound capability comments and which inbound routes the flag gates`, `test(server): pin that onStationCannotTakeInbound settles only after the agent's return`): the server's frame order followed (a neutral screen for the `reserved` before the offer), a let-go copy kept gone, the reconnect check kept going after any non-answer, restored notes kept over the server's older copy, a refused outcome re-sending the notes (the soft phone's too), the Missed count polled every 60 s in the foreground and re-read on a settle and on entering, `assignee=me`, a 5-minute Call back lifetime; pacing's hold-back and an older build's `ready` kept to stations that can take the caller. Not run on a real phone or carrier; iOS does not compile yet and the chime's Swift has never been compiled; the chime's Kotlin was compiled and `ChimeTest.kt` passed offline on a JVM during review, but CI does not run the Android unit tests (`mobile.md` "Not verified yet"). **Pilot rulings built** (2026-11-11, IQ48–IQ57, `decisions.md` §4; `0032`, `0033`; §4.1, §5.1, §6, §7, §9.3; [`mobile.md`](mobile.md)): Missed calls on duty with a one-step Call back, an answered inbound call as a sticky signal, the Team view and claim, the 30 s device-away return and could-take, the `phone_call` pause, the route's wrap-up window, `match_name`, the DNC note, the floor's "Update app", the badge's `assignee`; in-app voicemail playback after the pilot (IQ53). **Remaining:** pickups from a catalog break and from an idle soft phone (§4.3; until then the console's soft phone says, under Call while inbound is on, that inbound calls do not ring there and go to agents on a campaign station or to Missed calls, a stopgap: [`softphone.md`](softphone.md) §7 "Inbound calls"), the media-worker handover (IB8, gated on P0), inbound in reports, Insights and customer history (§11's "Not built"), the analysis of voicemails (§7, IQ14), "press 1 for a callback" if P0 shows DTMF works over the stream. **Mode B, ringing an away agent's phone** (2026-11-12, IQ58–IQ74 and N1–N5, all **default, pending Manas**; §6.1, §9.4; [`mobile.md`](mobile.md) "Ringing while away (Mode B)"): **server and Android built, iOS designed only, not field-tested** (below the table) |
 | P4 | VoiceLink behind a carrier-module `inbound` capability | not started |
+| Twilio | Inbound on tenants' own Twilio accounts ([`twilio.md`](twilio.md) §2.10, TW19–TW22): the operator service made carrier-neutral (`telephony/inbound/`, the registry), Twilio's inbound client (a TwiML App per credential), its answer, status and fallback routes, its TwiML | **built** 2026-12-03 against the mock Twilio carrier (`twilio-inbound-e2e`, `twilio-inbound-admin`, `twilio-inbound-connect-bridge`); the Plivo inbound suites unchanged in what they assert. Not run on a real Twilio account (TW30); the inbound recording's callback through the outbound recording route is proven end to end on the mock carrier, not yet on a real call. The second review's fixes: the App's status callback retried on a 5xx, all five withheld-caller numbers, a repeated token refused on both carriers, no App ever set on a number on a SIP trunk and such numbers counted by the 15-minute pass (TW33) |
 
 **Mode B** (2026-11-12, `0036_inbound_ring.sql` and `0037_away_ring_sessions_index.sql`, flag
 `agency_inbound_ring_enabled`). Built and

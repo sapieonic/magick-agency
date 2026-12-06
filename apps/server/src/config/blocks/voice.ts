@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { envBoolean, type Env } from '../env.js';
+import { blankAsUnset, envBoolean, type Env } from '../env.js';
 import {
   DEFAULT_RATE_LIMIT_CARRIER_MEDIA_MAX,
   DEFAULT_RATE_LIMIT_INTERNAL_MAX,
@@ -115,21 +115,21 @@ const plivoSchema = z.object({
    * `PLIVO_CALLS_PER_SECOND`: new calls a second per Plivo account (Plivo's default
    * account limit is 2). Counted across every process in Redis.
    */
-  callsPerSecond: z.coerce.number().int().min(1).max(100).default(2),
+  callsPerSecond: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(2)),
   /**
    * `PLIVO_DIAL_RATE_MAX_WAIT_MS`: the longest a dial waits for a calls-per-second slot
    * before it is refused unsent (a retryable refusal). Default 5 s.
    */
-  dialRateMaxWaitMs: z.coerce.number().int().min(0).max(60_000).default(5_000),
+  dialRateMaxWaitMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(0).max(60_000).default(5_000)),
   /**
    * `PLIVO_REQUEST_TIMEOUT_MS`: abandon a Plivo REST request after this long. A timed-out
    * create-call may have placed the call, so it is never retried. Default 15 s. An inbound
    * repoint holds a transaction open across up to (7 + linked numbers) of these requests, so
    * `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, when set, must stay above that (`db-hygiene.md` §5).
    */
-  requestTimeoutMs: z.coerce.number().int().min(1000).max(120_000).default(15_000),
+  requestTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(120_000).default(15_000)),
   /** `PLIVO_RING_TIMEOUT_SECONDS`: how long Plivo lets a dial ring. Default 45 s. */
-  ringTimeoutSeconds: z.coerce.number().int().min(5).max(120).default(45),
+  ringTimeoutSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(120).default(45)),
   /**
    * `PLIVO_INBOUND_FALLBACK_ANSWER_URL`: the fallback answer URL an inbound Plivo Application is
    * given (docs/inbound.md §3.1, §10): XML Plivo runs when our answer URL fails, so an outage of
@@ -157,6 +157,75 @@ const plivoSchema = z.object({
   }),
 });
 
+/** Twilio's Account SID: a main account's or a subaccount's (docs/twilio.md §2.2). */
+export const TWILIO_ACCOUNT_SID_PATTERN = /^AC[0-9a-f]{32}$/;
+/** Twilio's Auth Token: 32 lowercase hex characters (docs/twilio.md §2.2). */
+export const TWILIO_AUTH_TOKEN_PATTERN = /^[0-9a-f]{32}$/;
+
+/** An env URL that must be empty or an absolute `https:` URL (no fragment; no query unless `allowQuery`). */
+function httpsUrlOrEmpty(envName: string, example: string, allowQuery: boolean) {
+  return z.string().optional().default('').superRefine((value, ctx) => {
+    if (value === '') return;
+    let url: URL | null = null;
+    try {
+      url = new URL(value);
+    } catch {
+      url = null;
+    }
+    const queryRefused = !allowQuery && (url?.search !== '' || value.includes('?'));
+    if (!url || url.protocol !== 'https:' || url.hash !== '' || value.includes('#') || queryRefused) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `${envName} must be empty or an absolute https: URL with no ${allowQuery ? 'fragment' : 'query or fragment'}, e.g. ${example}`,
+      });
+    }
+  });
+}
+
+/**
+ * Twilio (docs/twilio.md, TW3, TW28): what every Twilio adapter shares, and the service's own
+ * Twilio account. Tenants' own Twilio accounts are credentials (`telephonyCredentials`), never
+ * env. The service's account is OPTIONAL: `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` are both
+ * set or both unset, and required when `TELEPHONY_ENABLED_PROVIDERS` names `twilio`
+ * ({@link telephonySchema}). Unset, the service's Twilio account is not offered, a campaign on it
+ * is not started and a dial on it is refused unsent (`CarrierDescriptor.serviceAccountReady`).
+ * Errors name the setting, never its value.
+ */
+const twilioSchema = z.object({
+  /**
+   * `TWILIO_WEBHOOK_BASE_URL`: this server's public base for Twilio's callbacks, e.g.
+   * `https://<public host>/api/v1/webhooks/twilio`. Env only, never tenant data. Unset (empty),
+   * no Twilio account can dial (PL12). Set, an absolute `https:` URL with no query or fragment
+   * (the callbacks and their signatures are built by appending to it).
+   */
+  webhookBaseUrl: httpsUrlOrEmpty('TWILIO_WEBHOOK_BASE_URL', 'https://<public host>/api/v1/webhooks/twilio', false),
+  /** `TWILIO_ACCOUNT_SID`: the service's own Twilio account (public). Empty: no service account. */
+  accountSid: z.string().optional().default('').refine((v) => v === '' || TWILIO_ACCOUNT_SID_PATTERN.test(v), {
+    message: 'TWILIO_ACCOUNT_SID must be empty or AC followed by 32 lowercase hex characters',
+  }),
+  /** `TWILIO_AUTH_TOKEN`: the service account's Auth Token. Secret: never log, never echo. */
+  authToken: z.string().optional().default('').refine((v) => v === '' || TWILIO_AUTH_TOKEN_PATTERN.test(v), {
+    message: 'TWILIO_AUTH_TOKEN must be empty or 32 lowercase hex characters',
+  }),
+  /**
+   * `TWILIO_CALLS_PER_SECOND`: new calls a second per Twilio account (Twilio's account default
+   * is 1, and it queues dials past it rather than refusing them). Counted across every process
+   * in Redis (`telephony/dial-rate.ts`).
+   */
+  callsPerSecond: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(100).default(1)),
+  /** `TWILIO_DIAL_RATE_MAX_WAIT_MS`: the longest a dial waits for a slot before it is refused unsent. */
+  dialRateMaxWaitMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(0).max(60_000).default(5_000)),
+  /** `TWILIO_REQUEST_TIMEOUT_MS`: abandon a Twilio REST request after this long. A timed-out create-call is never retried. */
+  requestTimeoutMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(120_000).default(15_000)),
+  /** `TWILIO_RING_TIMEOUT_SECONDS`: how long Twilio lets a dial ring (`Timeout`). */
+  ringTimeoutSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(120).default(45)),
+  /**
+   * `TWILIO_INBOUND_FALLBACK_URL`: the fallback URL an inbound TwiML App is given (TW22), hosted
+   * off this deployment. Empty: our own `…/inbound-fallback` route. Empty or an absolute https: URL.
+   */
+  inboundFallbackUrl: httpsUrlOrEmpty('TWILIO_INBOUND_FALLBACK_URL', 'https://<static host>/twilio/inbound-fallback.xml', true),
+});
+
 /**
  * The service's own carrier account: VoiceLink, configured here from env. Tenant
  * carrier accounts (BYOC, decision B18) are not configured here; they are stored
@@ -169,9 +238,37 @@ const plivoSchema = z.object({
  */
 export const telephonySchema = z.object({
   requireVoicelink: z.boolean().default(false),
+  /** Set by the env reader when `TELEPHONY_ENABLED_PROVIDERS` names `twilio` (TW3). */
+  requireTwilio: z.boolean().default(false),
   voicelink: voicelinkSchema.default({}),
   plivo: plivoSchema.default({}),
+  twilio: twilioSchema.default({}),
 }).superRefine((data, ctx) => {
+  // TW3: the service's Twilio account is both halves or neither, and both (with the webhook
+  // base) when the deployment names Twilio as enabled.
+  const sid = data.twilio.accountSid !== '';
+  const token = data.twilio.authToken !== '';
+  if (sid !== token) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['twilio', sid ? 'authToken' : 'accountSid'],
+      message: 'TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN must both be set or both be unset',
+    });
+  }
+  if (data.requireTwilio) {
+    const required = [
+      ['accountSid', 'TWILIO_ACCOUNT_SID'], ['authToken', 'TWILIO_AUTH_TOKEN'], ['webhookBaseUrl', 'TWILIO_WEBHOOK_BASE_URL'],
+    ] as const;
+    for (const [field, envName] of required) {
+      if (data.twilio[field] === '') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['twilio', field],
+          message: `${envName} is required when TELEPHONY_ENABLED_PROVIDERS names twilio`,
+        });
+      }
+    }
+  }
   if (!data.requireVoicelink) return;
   const provider = 'voicelink';
   const requireField = (path: string, value: string | undefined) => {
@@ -376,6 +473,18 @@ export function readVoiceEnv(env: Env): Record<string, unknown> {
         requestTimeoutMs: env['PLIVO_REQUEST_TIMEOUT_MS'],
         ringTimeoutSeconds: env['PLIVO_RING_TIMEOUT_SECONDS'],
         inboundFallbackAnswerUrl: env['PLIVO_INBOUND_FALLBACK_ANSWER_URL'],
+      },
+      requireTwilio: enabledProviders.includes('twilio'),
+      twilio: {
+        webhookBaseUrl: env['TWILIO_WEBHOOK_BASE_URL'],
+        // Trimmed: a pasted value with a stray space or line break is the same account.
+        accountSid: env['TWILIO_ACCOUNT_SID']?.trim(),
+        authToken: env['TWILIO_AUTH_TOKEN']?.trim(),
+        callsPerSecond: env['TWILIO_CALLS_PER_SECOND'],
+        dialRateMaxWaitMs: env['TWILIO_DIAL_RATE_MAX_WAIT_MS'],
+        requestTimeoutMs: env['TWILIO_REQUEST_TIMEOUT_MS'],
+        ringTimeoutSeconds: env['TWILIO_RING_TIMEOUT_SECONDS'],
+        inboundFallbackUrl: env['TWILIO_INBOUND_FALLBACK_URL'],
       },
     },
     telephonyCredentials: {

@@ -10,8 +10,10 @@
  *
  * A campaign pinned to a tenant carrier account whose carrier cannot place calls from this
  * server (`carrierDialReady`: its webhook base is not configured) would have every dial
- * refused before the carrier, so it is not started. The service's own account is not
- * judged here: its base is required at load.
+ * refused before the carrier, so it is not started. The service's own account is judged only
+ * on a carrier whose service account is optional (`serviceAccountDialReady`, docs/twilio.md
+ * TW3): one that is not configured is not started either. A service account required at load
+ * (VoiceLink's) is not judged here.
  *
  * ── PL13: a stored caller ID is dialled only while the carrier account still has it ──
  *
@@ -66,7 +68,8 @@ import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-numb
 import { providerConcurrencyRepository } from '@magick-agency/db/repositories/provider-concurrency.repository';
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import type { AgencyCampaignRecord } from '../db/models/agency.model.js';
-import { carrierDialReady } from '../telephony/carrier-dial-readiness.js';
+import { carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
+import { carrierDialReady, serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { DEFAULT_CAMPAIGN_PROVIDER } from './campaign-carrier.js';
 import { usableCallerIds } from './pacing/caller-id-pool.js';
@@ -242,10 +245,13 @@ export interface CampaignDialBlocker {
   message: string;
 }
 
+// Two causes, one message: the server cannot receive the carrier's call updates, or the
+// service's own account on that carrier is not configured. So it names neither (nor the vendor).
 const CARRIER_NOT_READY: CampaignDialBlocker = {
   status: 409,
   code: 'carrier_not_ready',
-  message: 'This campaign’s carrier account cannot place calls yet: the platform is not set up to receive its call updates. Contact support to finish setting it up, or move the campaign to another carrier account.',
+  message: 'This campaign’s carrier account cannot place calls yet, as it is not fully set up on the platform. '
+    + 'Contact support to finish setting it up, or move the campaign to another carrier account.',
 };
 
 const CALLER_IDS_UNAVAILABLE: CampaignDialBlocker = {
@@ -263,13 +269,20 @@ const CARRIER_CAPACITY_UNALLOCATED: CampaignDialBlocker = {
 };
 
 /**
- * The PL12 check alone: a campaign pinned to a tenant carrier account whose carrier cannot
- * dial from this server, or null (never for the service's own account). No read.
+ * The PL12 check alone: a campaign whose carrier account cannot dial from this server, or null.
+ * A tenant carrier account by `carrierDialReady`; the service's own account by
+ * `serviceAccountDialReady` (TW3), which passes a service account required at load unjudged. A
+ * null credential on a carrier with no service account is left to the account-mode rule (CR8).
+ * No read.
  */
 export function carrierNotReadyBlocker(
   campaign: Pick<AgencyCampaignRecord, 'telephony_provider' | 'telephony_credential_id'>,
 ): CampaignDialBlocker | null {
-  return campaign.telephony_credential_id && !carrierDialReady(campaign.telephony_provider, 'tenant') ? CARRIER_NOT_READY : null;
+  if (campaign.telephony_credential_id) {
+    return carrierDialReady(campaign.telephony_provider, 'tenant') ? null : CARRIER_NOT_READY;
+  }
+  if (!carrierHasServiceAccount(campaign.telephony_provider)) return null;
+  return serviceAccountDialReady(campaign.telephony_provider) ? null : CARRIER_NOT_READY;
 }
 
 /**

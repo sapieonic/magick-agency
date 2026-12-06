@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   carrierDialReady: vi.fn<(provider: string, account: 'service' | 'tenant') => boolean>(),
+  serviceAccountDialReady: vi.fn<(provider: string) => boolean>(),
   findCredentialNumbersForAccount: vi.fn<(...args: unknown[]) => Promise<string[]>>(),
   getProviderLimit: vi.fn<(...args: unknown[]) => Promise<{ mode: string; limit: number | null }>>(),
   findPinnedAmong: vi.fn<(numbers: string[]) => Promise<string[]>>(),
@@ -12,7 +13,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@magick-agency/db/repositories/phone-number.repository', () => ({
   phoneNumberRepository: { findPinnedAmong: mocks.findPinnedAmong },
 }));
-vi.mock('../../../src/telephony/carrier-dial-readiness.js', () => ({ carrierDialReady: mocks.carrierDialReady }));
+vi.mock('../../../src/telephony/carrier-dial-readiness.js', () => ({
+  carrierDialReady: mocks.carrierDialReady, serviceAccountDialReady: mocks.serviceAccountDialReady,
+}));
 vi.mock('@magick-agency/db/repositories/tenant-phone-assignment.repository', () => ({
   tenantPhoneAssignmentRepository: { findCredentialNumbersForAccount: mocks.findCredentialNumbersForAccount },
 }));
@@ -31,6 +34,7 @@ const codes = async (campaign: object) => (await campaignDialBlockers(campaign a
 beforeEach(() => {
   invalidateDialableCallerIds();
   mocks.carrierDialReady.mockReset().mockReturnValue(true);
+  mocks.serviceAccountDialReady.mockReset().mockReturnValue(true);
   mocks.findCredentialNumbersForAccount.mockReset().mockResolvedValue(['+911']);
   mocks.getProviderLimit.mockReset().mockResolvedValue({ mode: 'legacy_total', limit: null });
   mocks.findPinnedAmong.mockReset().mockResolvedValue([]);
@@ -58,6 +62,16 @@ describe('campaignDialBlockers', () => {
     mocks.getProviderLimit.mockResolvedValue({ mode: 'provider_breakdown', limit: 0 });
     expect(await codes({ ...pinned, telephony_credential_id: null })).toEqual(['carrier_capacity_unallocated']);
     expect(mocks.findCredentialNumbersForAccount).not.toHaveBeenCalled();
+  });
+
+  it('a service-account campaign on a carrier whose service account cannot dial from this server is not started (TW3)', async () => {
+    const service = { ...pinned, telephony_provider: 'voicelink', telephony_credential_id: null };
+    mocks.serviceAccountDialReady.mockReturnValue(false);
+    expect(await codes(service)).toEqual(['carrier_not_ready']);
+    expect(mocks.serviceAccountDialReady).toHaveBeenCalledWith('voicelink');
+    expect(mocks.carrierDialReady).not.toHaveBeenCalled();
+    mocks.serviceAccountDialReady.mockReturnValue(true);
+    expect(await codes(service)).toEqual([]);
   });
 
   it('a service-account campaign whose every caller ID is pinned to a credential cannot dial (CR9); one left is enough', async () => {

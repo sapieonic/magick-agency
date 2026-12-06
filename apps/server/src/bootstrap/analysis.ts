@@ -4,6 +4,7 @@ import { initDialerAnalysisWorker } from '../core/dialer-analysis-worker.js';
 import { setDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.js';
 import { createTranscriber } from '../transcription/index.js';
 import { createAnalysisService } from '../analysis/index.js';
+import { twilioServiceRecordingAccount } from '../telephony/recording-access.js';
 import { createBridgeAnalysisHooks } from '../analysis/bridge-analysis-hooks.js';
 import { resetBridgeAnalysisHooks, setBridgeAnalysisHooks } from '../seams/bridge-analysis-hooks.js';
 import { runRetentionPurge } from '../maintenance/retention-purge.js';
@@ -120,6 +121,8 @@ export async function startAnalysis(ctx: AppContext, opts: StartAnalysisOptions 
           config: dialerAnalysis,
           recordingHosts: config.voicelinkRecording.allowedHosts,
           plivoRedirectHosts: config.plivoRecording.redirectHosts,
+          twilioService: twilioServiceRecordingAccount(config.telephony.twilio),
+          twilioRedirectHosts: config.twilioRecording.redirectHosts,
           styleMaxMoments: config.talkingStyle.maxMoments,
         })
       : null;

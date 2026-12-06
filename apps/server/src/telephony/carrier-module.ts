@@ -2,7 +2,7 @@
 // its media-stream wire protocol and how a hangup reaches it. One `CarrierModule` per
 // carrier, registered in `carrier-modules.ts`; the bridge asks the module instead of
 // branching on a provider name (decision B18).
-import type { CallEvent } from './types.js';
+import type { CallEvent, ProviderCallStatus } from './types.js';
 
 /** A per-call, stateful codec between the carrier's wire audio and the browser's PCM16 16 kHz. */
 export interface CarrierMediaCodec {
@@ -21,11 +21,12 @@ export interface CarrierStreamStart {
 /**
  * Result of reading a stream `start` frame. A frame that negotiates a format the
  * codec cannot decode is `ok: false`, and the bridge ends the call rather than
- * relay garbage.
+ * relay garbage. So is one whose ids a carrier requires are malformed (`reason`
+ * says which, for the log line; absent for a format refusal).
  */
 export type CarrierStartResult =
   | ({ ok: true } & CarrierStreamStart)
-  | { ok: false; encoding: string; rate: string };
+  | { ok: false; encoding: string; rate: string; reason?: 'stream_id' };
 
 export interface CarrierMediaProtocol {
   /** The negotiated wire format, for log lines (e.g. `A-law 8kHz`). */
@@ -51,8 +52,10 @@ export interface CarrierMediaProtocol {
   /**
    * Frame a base64 payload of carrier wire audio for sending to the carrier. (Inbound
    * media is `{event:'media', media:{payload}}` on every carrier, so it needs no hook.)
+   * Null: nothing can be sent yet (a carrier that takes a frame only with the stream's
+   * id, before the stream named one); the bridge sends nothing.
    */
-  frameOutbound(payloadBase64: string, streamId: string | null): Record<string, unknown>;
+  frameOutbound(payloadBase64: string, streamId: string | null): Record<string, unknown> | null;
   /**
    * Encode a cached PCM16 clip in the carrier's wire format. `byteRate` is wire bytes
    * per second of audio, which the clip pacer needs. Null when nothing can be played.
@@ -96,6 +99,18 @@ export interface CarrierEventFacts {
 export interface CarrierLifecycle {
   /** Read an event this carrier's parser produced. Never throws. */
   readEvent(event: CallEvent): CarrierEventFacts;
+  /**
+   * Classify the call's state as the adapter's `getCallStatus` read it, for the ring deadline
+   * (`WebRtcBridgeManager.ringDeadlinePassed`): the verdict this carrier's own terminal callback
+   * would give the call with no answer seen here, or null when the state does not say the call
+   * has ended (ringing, queued, live, unknown). So a call settles the same whichever of the two
+   * gets there first (docs/twilio.md §2.5). Never throws.
+   *
+   * Optional: absent, the bridge reads the state through its own table
+   * (`RING_DEADLINE_CARRIER_ENDED`, outcome `ring_deadline_carrier_ended`). Twilio only today;
+   * Plivo's CDR states are unconfirmed until its live check (docs/twilio.md §5 Q12).
+   */
+  classifyEndedState?(state: ProviderCallStatus): CarrierTerminalOutcome | null;
 }
 
 export interface CarrierModule {
@@ -117,6 +132,18 @@ export interface CarrierModule {
    */
   readonly mediaUrlInDialRequest: boolean;
   /**
+   * Where the media-stream URL carries its provider token and the media worker hint
+   * (`core/bridge/carrier-urls.ts`, docs/twilio.md TW8):
+   *
+   *  - `query`: `…/webrtc-call/:id/pstn-stream?token=<token>[&w=<slot>]` (VoiceLink, Plivo);
+   *  - `path`: `…/webrtc-call/:id/pstn-stream/<token>[/<slot>]`, for a carrier that drops the
+   *    stream URL's query string.
+   *
+   * The token check, the hold of early frames and the handoff are the same code either way;
+   * only where the two values are read differs (`api/routes/webrtc-call.routes.ts`).
+   */
+  readonly streamTokenIn: 'query' | 'path';
+  /**
    * Whether hanging up a call the far end has NOT answered stops it ringing: the
    * module-level statement of the adapter's `ProviderCapabilities.cancelRinging`, read
    * where no adapter is at hand (one on a tenant's account opens its secrets). The soft
@@ -130,4 +157,20 @@ export interface CarrierModule {
    * a carrier without it drives no status handling, and its events are refused.
    */
   readonly lifecycle?: CarrierLifecycle;
+  /**
+   * True for a carrier whose recording callback may never come (it does not retry one we
+   * answered 5xx): a recorded call that ends with no recording URL is noted, and the main
+   * process asks the adapter for it (`getRecordingUrl`) once the callback has had its time,
+   * storing what it answers through the callback's own path (`core/bridge/recording-recovery.ts`,
+   * docs/twilio.md TW31). Absent: the carrier's callback is the only way a recording arrives.
+   */
+  readonly recoversMissingRecordings?: boolean;
+  /**
+   * True for a carrier whose adapters bound a live call's length on the carrier's side
+   * (`TelephonyProvider.limitCallDuration`: Twilio, whose inbound answer cannot carry a limit).
+   * Read by the bridge before it resolves a call's credential at an inbound bind, so a carrier
+   * without it costs no lookup. Absent: the carrier's answer bounds the call (Plivo's stream
+   * timeout). Held equal to the adapters by `test/unit/telephony/carrier-conformance.test.ts`.
+   */
+  readonly limitsInboundCallDuration?: boolean;
 }

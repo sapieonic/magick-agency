@@ -12,6 +12,7 @@ import type {
 import type { TelephonyConfig } from '../carrier-catalog.js';
 import { plivoSpec } from '../plivo/plivo.credential-spec.js';
 import { voicelinkSpec } from '../voicelink/voicelink.credential-spec.js';
+import { twilioSpec } from '../twilio/twilio.credential-spec.js';
 
 /** The carrier's verdict on a credential. */
 export type CredentialCheck =
@@ -101,7 +102,7 @@ export {
 } from '../plivo/plivo.credential-spec.js';
 export { plivoNumberToE164 } from '@magick-agency/domain/plivo-number';
 
-const SPECS: ReadonlyMap<string, CredentialSpec> = new Map([plivoSpec, voicelinkSpec].map((s) => [s.provider, s]));
+const SPECS: ReadonlyMap<string, CredentialSpec> = new Map([plivoSpec, voicelinkSpec, twilioSpec].map((s) => [s.provider, s]));
 
 export function findCredentialSpec(provider: string): CredentialSpec | undefined {
   return SPECS.get(provider);

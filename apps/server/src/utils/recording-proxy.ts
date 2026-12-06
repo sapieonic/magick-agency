@@ -97,22 +97,26 @@ export async function discardResponseBody(res: Response): Promise<void> {
 export const MAX_RECORDING_REDIRECTS = 3;
 
 /**
- * A URL (the first, or a redirect hop) is not on the recording-host allow-list. Carries hosts
- * only, never a URL: a carrier's signed recording URL holds its secret in the path or query.
+ * A URL (the first, or a redirect hop) is not on the recording-host allow-list, or (reason
+ * `url_not_allowed`, the first URL only) its host is but the access's `urlAllowed` refuses the
+ * URL itself (docs/twilio.md TW14). Carries hosts only, never a URL: a carrier's signed recording
+ * URL holds its secret in the path or query.
  * `host` is the refused URL's host (a redirect's TARGET at `hop > 0`; null when unparseable or
  * not https); `redirectedFrom` the host that answered with the redirect (null at hop 0).
  */
 export class RecordingHostRefusedError extends Error {
   constructor(
     public readonly host: string | null,
-    public readonly reason: 'off_list' | 'too_many_redirects',
+    public readonly reason: 'off_list' | 'too_many_redirects' | 'url_not_allowed',
     public readonly hop: number,
     public readonly redirectedFrom: string | null = null,
   ) {
     super(
       reason === 'too_many_redirects'
         ? `Recording fetch followed more than ${MAX_RECORDING_REDIRECTS} redirects`
-        : `Recording host ${host === null ? '(unparseable or non-https URL)' : `"${host}"`} is not on the recording-host allow-list`
+        : reason === 'url_not_allowed'
+          ? `Recording URL on ${host === null ? '(unparseable host)' : `"${host}"`} is not one this account may fetch`
+          : `Recording host ${host === null ? '(unparseable or non-https URL)' : `"${host}"`} is not on the recording-host allow-list`
           + (hop > 0 ? ` (redirect hop ${hop})` : ''),
     );
     this.name = 'RecordingHostRefusedError';
@@ -146,6 +150,31 @@ export interface FetchAllowedOptions {
    * RC4, operator config only). Never the first URL; the hop still carries no header but Range.
    */
   redirectHosts?: readonly string[];
+  /**
+   * A check of the FIRST URL as a whole, beyond its host (`RecordingAccess.urlAllowed`,
+   * docs/twilio.md TW14): false refuses the fetch before any request. Redirect hops are not
+   * asked (they never carry the credential).
+   */
+  urlAllowed?: (url: URL) => boolean;
+}
+
+/**
+ * Whether a recording URL is one its access lets a request go to first: its host on the
+ * allow-list (exact-or-subdomain, or exact with `exactHosts`), and, when the access has one,
+ * the URL itself passing `urlAllowed` (TW14). A throwing `urlAllowed` refuses. Every first
+ * request goes through this: the fetch below, and the playback proxy's redirect to the carrier.
+ */
+export function recordingFirstUrlAllowed(
+  rawUrl: string,
+  access: { allowedHosts: readonly string[]; exactHosts?: boolean; urlAllowed?: (url: URL) => boolean },
+): boolean {
+  if (!recordingHostMatches(rawUrl, access.allowedHosts, access.exactHosts === true)) return false;
+  if (!access.urlAllowed) return true;
+  try {
+    return access.urlAllowed(new URL(rawUrl)) === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -156,7 +185,8 @@ export interface FetchAllowedOptions {
  * list; at most {@link MAX_RECORDING_REDIRECTS} hops are followed.
  *
  * `init.headers` go to the FIRST URL only. A redirect hop carries `Range` and nothing
- * else, so a credential (B21) never follows a redirect, whoever answers it.
+ * else, so a credential (B21) never follows a redirect, whoever answers it. The first URL
+ * must also pass `opts.urlAllowed` when given (TW14), checked before any request.
  * Throws {@link RecordingHostRefusedError}; other fetch errors propagate.
  */
 export async function fetchWithAllowedRedirects(
@@ -173,6 +203,9 @@ export async function fetchWithAllowedRedirects(
       || (hop > 0 && redirectHosts.length > 0 && recordingHostMatches(current, redirectHosts, true));
     if (!allowed) {
       throw new RecordingHostRefusedError(recordingHostname(current), 'off_list', hop, redirectedFrom);
+    }
+    if (hop === 0 && opts.urlAllowed && !recordingFirstUrlAllowed(current, { allowedHosts, exactHosts: opts.exactHosts === true, urlAllowed: opts.urlAllowed })) {
+      throw new RecordingHostRefusedError(recordingHostname(current), 'url_not_allowed', 0, null);
     }
     const hopInit: RequestInit = hop === 0
       ? { ...init, redirect: 'manual' }
@@ -335,7 +368,7 @@ export async function proxyCallRecording(
   // file itself, which their browser can reach where our egress cannot. Only a URL the fetch
   // would have taken: the same allow-list check, else the same refusal as a fetch's.
   if (recordingRedirectsToCarrier(provider, callRecord.telephony_credential_id)) {
-    if (!recordingHostMatches(callRecord.recording_url, access.allowedHosts, access.exactHosts)) {
+    if (!recordingFirstUrlAllowed(callRecord.recording_url, access)) {
       failed('host_not_allowed');
       log.warn(
         { callId: callRecord.id, provider, reason: 'host_not_allowed', hop: 0, host },
@@ -373,7 +406,11 @@ export async function proxyCallRecording(
     try {
       upstream = await fetchWithAllowedRedirects(
         callRecord.recording_url, { headers, signal: headersTimeout.signal }, access.allowedHosts,
-        { exactHosts: access.exactHosts, ...(access.redirectHosts ? { redirectHosts: access.redirectHosts } : {}) },
+        {
+          exactHosts: access.exactHosts,
+          ...(access.redirectHosts ? { redirectHosts: access.redirectHosts } : {}),
+          ...(access.urlAllowed ? { urlAllowed: access.urlAllowed } : {}),
+        },
       );
     } finally {
       clearTimeout(timer);

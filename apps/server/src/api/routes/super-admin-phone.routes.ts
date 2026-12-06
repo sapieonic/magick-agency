@@ -69,16 +69,22 @@ const SYNCED_NUMBERS = 'Numbers on this carrier come from the tenant’s carrier
 /**
  * Why a number may not be added by hand on `provider` with `credentialId` (CR1, CR6), or null
  * when it may. A carrier the catalogue does not know allows neither mode.
+ *
+ * A number with no credential (the service's own account) is added by hand on any carrier with
+ * a service account, whether or not its tenant numbers sync: the service account's numbers are
+ * never synced (docs/twilio.md TW16, amending CR6). A number with a credential is added by hand
+ * only on a `manual` carrier; a `sync` carrier's tenant numbers come from the sync.
  */
 export function numberModeRefusal(provider: string, credentialId: string | null): string | null {
   const source = carrierNumberSource(provider);
-  if (source === 'sync') return SYNCED_NUMBERS;
   if (credentialId === null) {
     if (carrierHasServiceAccount(provider)) return null;
+    if (source === 'sync') return SYNCED_NUMBERS;
     return source === 'manual'
       ? 'Numbers on this carrier are on a tenant’s own carrier account: choose the credential the number belongs to'
       : 'This carrier is not one this service can dial on';
   }
+  if (source === 'sync') return SYNCED_NUMBERS;
   if (source === 'manual') return null;
   return 'This carrier has no tenant carrier accounts: add the number without a credential';
 }

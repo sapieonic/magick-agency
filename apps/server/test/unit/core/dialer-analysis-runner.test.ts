@@ -321,6 +321,23 @@ describe('DialerAnalysisRunner.run', () => {
     expect(mockFetchRecordingBytes).toHaveBeenLastCalledWith('https://rec/call-1.wav', expect.objectContaining({ allowedHosts: [] }));
   });
 
+  // docs/twilio.md TW14: the access's check of the first URL goes to the fetch, which applies it
+  // before any request (`recording-url-allowed.test.ts`).
+  it('hands the fetch the access`s urlAllowed, when the access has one', async () => {
+    const urlAllowed = vi.fn(() => false);
+    await new DialerAnalysisRunner({
+      transcriber: makeTranscriber() as never, analysisService: makeAnalysisService() as never, config: CFG,
+      resolveRecordingAccess: async () => ({ allowedHosts: ['rec'], headers: {}, exactHosts: true, urlAllowed }),
+    }).run(makeJob());
+    expect(mockFetchRecordingBytes).toHaveBeenLastCalledWith('https://rec/call-1.wav', expect.objectContaining({ urlAllowed }));
+
+    await new DialerAnalysisRunner({
+      transcriber: makeTranscriber() as never, analysisService: makeAnalysisService() as never, config: CFG,
+      resolveRecordingAccess: async () => ({ allowedHosts: ['rec'], headers: {}, exactHosts: true }),
+    }).run(makeJob());
+    expect(mockFetchRecordingBytes.mock.calls.at(-1)![1]).not.toHaveProperty('urlAllowed');
+  });
+
   describe('a BYOC (Plivo) recording on the tenant credential (B21)', () => {
     const AUTH = `Basic ${Buffer.from('MAXXXXXXXXXXXXXXXXXX:tok_abcdefghijklmnop').toString('base64')}`;
     const plivoCall = (over: Partial<WebRtcCallRecord> = {}) => makeCall({

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/sapieonic/magick-agency/compare/observability-v0.22.0...observability-v0.23.0) (2026-12-05)
+
+
+### Features
+
+* **server,super-admin,console,contracts,db,observability:** Twilio as a third carrier, on the service's account and tenants' own, outbound and inbound (TW1–TW33) ([#144](https://github.com/sapieonic/magick-agency/issues/144)) ([9796cab](https://github.com/sapieonic/magick-agency/commit/9796cab33ab821f54b4d5337060cd5b8562daea1))
+
 ## [0.22.0](https://github.com/sapieonic/magick-agency/compare/observability-v0.21.0...observability-v0.22.0) (2026-12-01)
 
 

@@ -811,3 +811,99 @@ describe('SAPhoneNumbersPage — Move to a tenant’s account (docs/carriers.md 
       .toBe('No tenant has an active Swar (VoiceLink) account. Add one under Telephony credentials first.');
   });
 });
+
+/**
+ * The first carrier with a service account AND tenant numbers that sync (docs/twilio.md TW16,
+ * TW21; Twilio): "Add number" offers it for the service's own account only, with no Account
+ * picker; a tenant's numbers on it come from Sync numbers, never moved there by hand; a number
+ * on the service's account has no inbound panel.
+ */
+describe('SAPhoneNumbersPage — a carrier with a service account and synced tenant numbers (TW16)', () => {
+  const TWILIO = {
+    id: 'prov-twilio', name: 'twilio', display_name: 'Twilio', status: 'active', takes_tenant_credentials: true,
+    service_account: true, tenant_accounts: true, number_source: 'sync', supports_inbound: true, ...AT,
+  };
+  const TWILIO_CREDS = [
+    makeCredential({ id: 'cred-tw', provider: 'twilio', label: 'Acme Twilio', account_ref: `AC${'a'.repeat(32)}` }),
+    makeCredential({ id: 'cred-tw-zen', tenant_id: 'tenant-zen', provider: 'twilio', label: 'Zen Twilio', account_ref: `AC${'b'.repeat(32)}` }),
+  ];
+
+  beforeEach(() => {
+    mocks.listTelephonyProviders.mockResolvedValue([...PROVIDERS, TWILIO]);
+    mocks.listTelephonyCredentials.mockResolvedValue([...CREDENTIALS, ...TWILIO_CREDS]);
+  });
+
+  async function openAdd() {
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => screen.getByText('+918046733449'));
+    fireEvent.click(screen.getByRole('button', { name: /add number/i }));
+    const scope = within(screen.getByRole('dialog'));
+    await waitFor(() => expect(mocks.listTenants).toHaveBeenCalled());
+    return scope;
+  }
+
+  it('is offered by its operator name; the synced-carriers note still names only the carrier with no service account', async () => {
+    const scope = await openAdd();
+    const offered = Array.from((scope.getByLabelText('Provider') as HTMLSelectElement).options).map(o => [o.value, o.textContent]);
+    expect(offered).toContainEqual(['prov-twilio', 'Tarang (Twilio)']);
+    expect(offered.map(([v]) => v)).not.toContain('prov-byoc');
+    expect(scope.getByTestId('synced-carriers-hint').textContent)
+      .toBe('Numbers on Pravah (Plivo) come from a tenant’s own carrier account: use Sync numbers on its credential under Telephony credentials.');
+    expect(scope.queryByTestId('service-account-hint')).toBeNull();
+  });
+
+  it('asks for no account although tenants have active accounts on it, says where theirs come from, and sends a null credential', async () => {
+    const scope = await openAdd();
+    fireEvent.change(scope.getByPlaceholderText('+919876543210'), { target: { value: '+14155550199' } });
+    fireEvent.change(scope.getByLabelText('Provider'), { target: { value: 'prov-twilio' } });
+    expect(scope.queryByLabelText('Account')).toBeNull();
+    expect(scope.queryByTestId('account-hint')).toBeNull();
+    expect(scope.getByTestId('service-account-hint').textContent).toBe(
+      'This number is added to the service’s own Tarang (Twilio) account. A tenant’s own numbers on this carrier come from Sync numbers on its credential under Telephony credentials.',
+    );
+    fireEvent.click(scope.getByRole('button', { name: /add number/i }));
+    await waitFor(() => expect(mocks.createPhoneNumber).toHaveBeenCalledTimes(1));
+    expect(mocks.createPhoneNumber.mock.calls[0]![0]).toEqual(expect.objectContaining({
+      phone_number: '+14155550199', provider_id: 'prov-twilio', telephony_credential_id: null,
+    }));
+  });
+
+  it('drops the note when another carrier is chosen', async () => {
+    const scope = await openAdd();
+    fireEvent.change(scope.getByLabelText('Provider'), { target: { value: 'prov-twilio' } });
+    expect(scope.getByTestId('service-account-hint')).toBeTruthy();
+    fireEvent.change(scope.getByLabelText('Provider'), { target: { value: 'prov-1' } });
+    expect(scope.queryByTestId('service-account-hint')).toBeNull();
+    expect(scope.getByLabelText('Account')).toBeTruthy();
+  });
+
+  it('a number on its service account: no Move to a tenant’s account and no inbound panel (TW21)', async () => {
+    const svc = makePhone({ id: 'pn-tw', phone_number: '+14155550111', provider_id: 'prov-twilio', provider_name: 'twilio', provider_display_name: 'Twilio' });
+    mocks.listPhoneNumbers.mockResolvedValue([svc]);
+    mocks.getPhoneNumberDetail.mockResolvedValue({ phone_number: svc, assignments: [] });
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => expect(mocks.listTelephonyProviders).toHaveBeenCalled());
+    fireEvent.click((await screen.findByText('+14155550111')).closest('tr')!);
+    expect(await screen.findByText('No tenants assigned.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Move to a tenant’s account' })).toBeNull();
+    expect(screen.queryByTestId('number-inbound')).toBeNull();
+    expect(mocks.getPhoneNumberInbound).not.toHaveBeenCalled();
+  });
+
+  it('a synced number on a tenant’s account gets no inbound panel while the carrier takes no inbound calls (CR11)', async () => {
+    const synced = makePhone({
+      id: 'pn-tw-synced', phone_number: '+14155550112', provider_id: 'prov-twilio', provider_name: 'twilio', provider_display_name: 'Twilio',
+      telephony_credential_id: 'cred-tw',
+    });
+    mocks.listPhoneNumbers.mockResolvedValue([synced]);
+    mocks.getPhoneNumberDetail.mockResolvedValue({ phone_number: synced, assignments: [] });
+    mocks.listTelephonyProviders.mockResolvedValue([...PROVIDERS, { ...TWILIO, supports_inbound: false }]);
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => expect(mocks.listTelephonyProviders).toHaveBeenCalled());
+    fireEvent.click((await screen.findByText('+14155550112')).closest('tr')!);
+    expect(await screen.findByText('No tenants assigned.')).toBeTruthy();
+    expect(screen.queryByTestId('number-inbound')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move to a tenant’s account' })).toBeNull();
+    expect(mocks.getPhoneNumberInbound).not.toHaveBeenCalled();
+  });
+});

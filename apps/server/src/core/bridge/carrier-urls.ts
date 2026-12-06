@@ -15,6 +15,11 @@
  * carrier's socket and posts to the worker that holds the call, decided before the dial
  * so nothing can race it. It is routing, never authority: the token is still what the
  * owning worker verifies. Absent (one process) the URLs carry no hint.
+ *
+ * Where the stream URL carries its token and hint is the carrier module's `streamTokenIn`
+ * (docs/twilio.md TW8): `query` (`…/pstn-stream?token=<t>&w=<slot>`, byte for byte what the
+ * bridge always built) or `path` (`…/pstn-stream/<t>/<slot>`), for a carrier that drops the
+ * stream URL's query string. The callbacks always carry theirs in the query.
  */
 import { normalizeWebhookBase } from '../../utils/webhook-base.js';
 
@@ -35,10 +40,17 @@ export type CarrierCallbackRoute = 'webrtc-answer' | 'webrtc-status' | 'webrtc-r
  * origin parsed out of the base, plus the path the request arrived on) would lower-case
  * the host, drop a default port, and lose a path prefix a reverse proxy strips: every
  * callback refused.
+ *
+ * Never a fragment. An adapter may add one when it hands the URL to its carrier (Twilio's
+ * connection overrides, `withTwilioCallbackRetries`): a carrier signs the URL without it, and no
+ * request carries it, so the URL rebuilt here for the check is still the one signed.
  */
 export function carrierCallbackUrl(base: string, route: CarrierCallbackRoute, callId: string, query = ''): string {
   return `${normalizeWebhookBase(base)}/${route}/${callId}${query}`;
 }
+
+/** Where a carrier's media-stream URL carries its token and hint (`CarrierModule.streamTokenIn`). */
+export type StreamTokenPlace = 'query' | 'path';
 
 /** The server's own path of every carrier's webhook namespace, after any prefix a proxy adds. */
 const WEBHOOK_NAMESPACE_PATH = /\/api\/v1\/webhooks\/[^/]+$/;
@@ -52,11 +64,20 @@ const WEBHOOK_NAMESPACE_PATH = /\/api\/v1\/webhooks\/[^/]+$/;
  * before (VoiceLink's documented base, `https://<host>/api/v1/webhooks/voicelink`, builds the
  * same URL either way).
  */
-function streamUrlFor(base: string, callId: string, providerToken: string, hint: string): string {
+function streamUrlFor(
+  base: string, callId: string, providerToken: string, routeHint: string | null, place: StreamTokenPlace,
+): string {
   const url = new URL(base);
   const path = url.pathname.replace(/\/+$/, '');
   const prefix = WEBHOOK_NAMESPACE_PATH.test(path) ? path.replace(WEBHOOK_NAMESPACE_PATH, '') : '';
-  return `wss://${url.host}${prefix}/api/v1/webrtc-call/${callId}/pstn-stream?token=${providerToken}${hint}`;
+  const stream = `wss://${url.host}${prefix}/api/v1/webrtc-call/${callId}/pstn-stream`;
+  if (place === 'path') {
+    // Each value one path segment, escaped so neither can add a segment or a query of its own.
+    const hint = routeHint ? `/${encodeURIComponent(routeHint)}` : '';
+    return `${stream}/${encodeURIComponent(providerToken)}${hint}`;
+  }
+  const hint = routeHint ? `&${CARRIER_ROUTE_HINT_PARAM}=${encodeURIComponent(routeHint)}` : '';
+  return `${stream}?token=${providerToken}${hint}`;
 }
 
 export interface CarrierUrls {
@@ -77,12 +98,16 @@ export function buildCarrierUrls(input: {
   base: string;
   callId: string;
   mediaUrlInDialRequest: boolean;
+  /** Where the stream URL carries its token and hint (`CarrierModule.streamTokenIn`). Default `query`. */
+  streamTokenIn?: StreamTokenPlace;
   providerToken: string | undefined;
   webhookToken: string | undefined;
   routeHint?: string | null;
 }): CarrierUrls {
   const hint = input.routeHint ? `&${CARRIER_ROUTE_HINT_PARAM}=${encodeURIComponent(input.routeHint)}` : '';
-  const streamUrl = input.providerToken ? streamUrlFor(input.base, input.callId, input.providerToken, hint) : undefined;
+  const streamUrl = input.providerToken
+    ? streamUrlFor(input.base, input.callId, input.providerToken, input.routeHint ?? null, input.streamTokenIn ?? 'query')
+    : undefined;
   // A provider with no carrier module gets untokenized callbacks (and no hint: nothing
   // routes them but their call id).
   const callback = (route: CarrierCallbackRoute): string => carrierCallbackUrl(

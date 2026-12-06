@@ -769,7 +769,11 @@ describe('work: decompression bounded by the compressed size, cells by a budget'
     const buf = zipParts(parts);
     const run = await timed(() => openXlsxWorkbook(buf, LIMITS));
     expect(run.error).toMatchObject({ kind: 'too_complex' });
-    expect(run.ms).toBeLessThan(5_000);
+    // Refused at the decompression bound in about 3 s on a developer machine and 4 to 5 s on a
+    // busy CI runner; a reader that refused only after inflating the whole 256 MiB takes about
+    // 14 s on the same machine (and one with no bound refuses nothing). 10 s keeps that apart
+    // without failing on a slow runner.
+    expect(run.ms).toBeLessThan(10_000);
   });
 
   it('counts empty cells against the budget a pass may visit', async () => {

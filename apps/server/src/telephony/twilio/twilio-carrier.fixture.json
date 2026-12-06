@@ -1,0 +1,490 @@
+{
+  "description": "Twilio carrier fixture: callback params -> normalizeTwilioCallback / twilioCallEvent / classifyTwilioOutcome / the recording URL we build. Ids are placeholders ($ACCOUNT_SID, $CALL_SID, $RECORDING_SID) the test fills in, so no Twilio-shaped id is written here. Parameter names are Twilio's; values are illustrative until a live capture on staging (docs/twilio.md TW30). A change to the normaliser or classifier that alters any mapping reds its test.",
+  "eventNullMeans": "twilioCallEvent returned null (a recording callback, or a status that drives no event)",
+  "classificationNullMeans": "not a terminal status callback; classifyTwilioOutcome is not run",
+  "answeredMeans": "classification is run with the bridge's answer anchor folded in (classify(true)); absent: the callback's own wasAnswered",
+  "recordingUrlMeans": "for a recording entry, what twilioRecordingUrlFromCallback builds for the callback's own account; null: nothing is stored",
+  "entries": [
+    {
+      "name": "answer",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "answer",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "in-progress"
+      },
+      "normalized": {
+        "kind": "answer",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "in-progress",
+        "sipResponseCode": "",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": true
+      },
+      "event": {
+        "eventType": "answer",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": null
+      },
+      "classification": null
+    },
+    {
+      "name": "ringing",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "ringing",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "0"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "ringing",
+        "sipResponseCode": "",
+        "sequenceNumber": "0",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": {
+        "eventType": "ringing",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": null
+      },
+      "classification": null
+    },
+    {
+      "name": "initiated",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "initiated",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "0"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "initiated",
+        "sipResponseCode": "",
+        "sequenceNumber": "0",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": null,
+      "classification": null
+    },
+    {
+      "name": "queued",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "queued",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "0"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "queued",
+        "sipResponseCode": "",
+        "sequenceNumber": "0",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": null,
+      "classification": null
+    },
+    {
+      "name": "in-progress status (the answered event, never asked for)",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "in-progress",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "1"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "in-progress",
+        "sipResponseCode": "",
+        "sequenceNumber": "1",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": true
+      },
+      "event": null,
+      "classification": null
+    },
+    {
+      "name": "completed, answered (a call duration: talked on)",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "answered": true,
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "completed",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "2",
+        "CallDuration": "42",
+        "Duration": "1"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "completed",
+        "sipResponseCode": "",
+        "callDurationSec": 42,
+        "sequenceNumber": "2",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": true
+      },
+      "event": {
+        "eventType": "hangup",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": "completed"
+      },
+      "classification": {
+        "status": "completed",
+        "outcome": "remote_hangup",
+        "rawCause": "completed"
+      }
+    },
+    {
+      "name": "completed, no duration and no answer seen (picked up, never put through here)",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "completed",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "2",
+        "CallDuration": "0",
+        "Duration": "0"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "completed",
+        "sipResponseCode": "",
+        "callDurationSec": 0,
+        "sequenceNumber": "2",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": {
+        "eventType": "hangup",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": "failed"
+      },
+      "classification": {
+        "status": "failed",
+        "outcome": "completed",
+        "rawCause": "completed"
+      }
+    },
+    {
+      "name": "busy",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "busy",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "1",
+        "CallDuration": "0",
+        "SipResponseCode": "486"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "busy",
+        "sipResponseCode": "486",
+        "callDurationSec": 0,
+        "sequenceNumber": "1",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": {
+        "eventType": "hangup",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": "busy"
+      },
+      "classification": {
+        "status": "busy",
+        "outcome": "busy",
+        "rawCause": "busy|486"
+      }
+    },
+    {
+      "name": "no-answer",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "no-answer",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "1",
+        "CallDuration": "0",
+        "SipResponseCode": "487"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "no-answer",
+        "sipResponseCode": "487",
+        "callDurationSec": 0,
+        "sequenceNumber": "1",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": {
+        "eventType": "hangup",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": "no_answer"
+      },
+      "classification": {
+        "status": "no_answer",
+        "outcome": "no_answer",
+        "rawCause": "no-answer|487"
+      }
+    },
+    {
+      "name": "canceled (our hangup while ringing)",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "canceled",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "1",
+        "CallDuration": "0"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "canceled",
+        "sipResponseCode": "",
+        "callDurationSec": 0,
+        "sequenceNumber": "1",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": {
+        "eventType": "hangup",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": "canceled"
+      },
+      "classification": {
+        "status": "canceled",
+        "outcome": "canceled",
+        "rawCause": "canceled"
+      }
+    },
+    {
+      "name": "failed",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "status",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "failed",
+        "CallbackSource": "call-progress-events",
+        "Timestamp": "Thu, 03 Dec 2026 10:00:05 +0000",
+        "SequenceNumber": "1",
+        "CallDuration": "0",
+        "SipResponseCode": "404"
+      },
+      "normalized": {
+        "kind": "status",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "failed",
+        "sipResponseCode": "404",
+        "callDurationSec": 0,
+        "sequenceNumber": "1",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": false
+      },
+      "event": {
+        "eventType": "hangup",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": "failed"
+      },
+      "classification": {
+        "status": "failed",
+        "outcome": "failed|404",
+        "rawCause": "failed|404"
+      }
+    },
+    {
+      "name": "recording completed",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "recording",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "CallSid": "$CALL_SID",
+        "RecordingSid": "$RECORDING_SID",
+        "RecordingUrl": "https://api.twilio.com/2010-04-01/Accounts/$ACCOUNT_SID/Recordings/$RECORDING_SID",
+        "RecordingStatus": "completed",
+        "RecordingDuration": "41",
+        "RecordingChannels": "1",
+        "RecordingStartTime": "Thu, 03 Dec 2026 10:00:06 +0000",
+        "RecordingSource": "StartCallRecordingTwiML",
+        "RecordingTrack": "both",
+        "ErrorCode": "0"
+      },
+      "normalized": {
+        "kind": "recording",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "",
+        "sipResponseCode": "",
+        "recordingSid": "$RECORDING_SID",
+        "recordingStatus": "completed",
+        "recordingDurationSec": 41,
+        "wasAnswered": false
+      },
+      "event": null,
+      "classification": null,
+      "recordingUrl": "https://api.twilio.com/2010-04-01/Accounts/$ACCOUNT_SID/Recordings/$RECORDING_SID.mp3"
+    },
+    {
+      "name": "recording absent",
+      "source": "Twilio's documented callback parameters (Url, StatusCallback, recordingStatusCallback); values illustrative until a live capture (docs/twilio.md TW30)",
+      "kind": "recording",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "CallSid": "$CALL_SID",
+        "RecordingSid": "$RECORDING_SID",
+        "RecordingStatus": "absent",
+        "RecordingDuration": "0",
+        "ErrorCode": "0"
+      },
+      "normalized": {
+        "kind": "recording",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "",
+        "sipResponseCode": "",
+        "recordingSid": "$RECORDING_SID",
+        "recordingStatus": "absent",
+        "recordingDurationSec": 0,
+        "wasAnswered": false
+      },
+      "event": null,
+      "classification": null,
+      "recordingUrl": null
+    }
+  ]
+}

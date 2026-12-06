@@ -1,8 +1,8 @@
 // Two kinds of adapter, one map per account mode (docs/carriers.md §2.3). An adapter on the
-// service's own carrier account is built from env by `SERVICE_ADAPTERS` (VoiceLink); any name
+// service's own carrier account is built from env by `SERVICE_ADAPTERS` (VoiceLink, Twilio); any name
 // with no entry there throws `Unknown telephony provider: <name>`. An adapter on a tenant's own
 // carrier account (BYOC, decision B18) is built by `TENANT_ADAPTERS` from a credential the
-// credential service resolves (Plivo, VoiceLink). A carrier registers one line in the map of each mode its
+// credential service resolves (Plivo, VoiceLink, Twilio). A carrier registers one line in the map of each mode its
 // catalogue entry declares (`carrier-catalog.ts`, CR14); the conformance test
 // (`test/unit/telephony/carrier-conformance.test.ts`) holds both maps equal to the catalogue.
 import type { TelephonyProvider } from './types.js';
@@ -10,6 +10,7 @@ import type { AppConfig } from '../config/index.js';
 import { VoicelinkAdapter } from './voicelink/voicelink.adapter.js';
 import { createVoicelinkTenantAdapter } from './voicelink/voicelink-tenant.js';
 import { createPlivoAdapter } from './plivo/plivo.adapter.js';
+import { createTwilioAdapter, createTwilioServiceAdapter } from './twilio/twilio.adapter.js';
 import { findCarrier } from './carrier-catalog.js';
 import {
   CredentialUnavailableError,
@@ -93,6 +94,8 @@ const SERVICE_ADAPTERS: ReadonlyMap<string, { settings: (config: AppConfig) => u
     settings: (config: AppConfig) => config.telephony.voicelink,
     build: (config: AppConfig) => new VoicelinkAdapter(config.telephony.voicelink, { accountMode: 'service' }),
   }],
+  // The service's own Twilio account, optional (docs/twilio.md TW3): unconfigured, its adapter refuses every dial unsent.
+  ['twilio', { settings: (config: AppConfig) => config.telephony.twilio, build: createTwilioServiceAdapter }],
 ]);
 
 /** Tenant-account adapters by provider name: one per carrier whose catalogue entry declares `accounts.tenant`. */
@@ -100,6 +103,8 @@ const TENANT_ADAPTERS: ReadonlyMap<string, TenantAdapterFactory> = new Map<strin
   ['plivo', createPlivoAdapter],
   // The tenant's own VoiceLink login (CR2, CR4); the API and webhook bases stay this deployment's.
   ['voicelink', createVoicelinkTenantAdapter],
+  // The tenant's own Twilio account (TW4); the API host is a constant, the webhook base this deployment's.
+  ['twilio', createTwilioAdapter],
 ]);
 
 /** The providers with an adapter on the service's own account. The conformance test reads it. */

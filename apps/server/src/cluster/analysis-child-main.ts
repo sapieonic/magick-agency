@@ -24,6 +24,7 @@ import type { PostCallAnalysisService } from '../analysis/index.js';
 import type { DialerAnalysisConfig } from '../core/dialer-analysis-runner.js';
 import { IpcChannel, parentTransport } from './ipc-channel.js';
 import { startAnalysisChild } from './analysis-child.js';
+import { twilioServiceRecordingAccount } from '../telephony/recording-access.js';
 import { analysisChildDbPoolMax } from './db-connection-budget.js';
 
 const log = createChildLogger({ component: 'analysis-child' });
@@ -80,6 +81,8 @@ export async function runAnalysisChildProcess(opts: AnalysisChildProcessOptions)
     config: analysisConfig,
     recordingHosts: opts.overrides?.recordingHosts ?? config.voicelinkRecording.allowedHosts,
     plivoRedirectHosts: config.plivoRecording.redirectHosts,
+    twilioService: twilioServiceRecordingAccount(config.telephony.twilio),
+    twilioRedirectHosts: config.twilioRecording.redirectHosts,
     styleMaxMoments: config.talkingStyle.maxMoments,
   });
 

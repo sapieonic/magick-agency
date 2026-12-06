@@ -14,7 +14,7 @@
 import type * as Catalog from '../../src/telephony/carrier-catalog.js';
 
 type CatalogModule = typeof Catalog;
-export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging' | 'machineDetection'>>;
+export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging' | 'machineDetection' | 'serviceAccountReady'>>;
 
 /** Service account only. */
 export const SERVICE_ONLY: CarrierOverride = { accounts: { service: true, tenant: false } };

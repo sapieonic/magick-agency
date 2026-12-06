@@ -495,6 +495,18 @@
     "attributes": []
   },
   {
+    "name": "agency_inbound_numbers_off_app",
+    "kind": "ObservableGauge",
+    "description": "Numbers linked to inbound that the last scheduled health check found on no inbound app or another one at their carrier, and not on a SIP trunk: their calls do not reach here until a Re-point puts them back; 0 when none, or when no check could ask",
+    "attributes": []
+  },
+  {
+    "name": "agency_inbound_numbers_on_trunk",
+    "kind": "ObservableGauge",
+    "description": "Numbers linked to inbound that the last scheduled health check found attached to a SIP trunk on their carrier account: their calls go to the trunk, not here (docs/twilio.md TW33); 0 when none, or when no check could ask",
+    "attributes": []
+  },
+  {
     "name": "agency_inbound_offers_total",
     "kind": "Counter",
     "description": "Offers of an inbound caller to an agent, by how each ended: connected, caller_left (hung up while offered), station_lost, lease_lost, refused (the call or the session was no longer free, or the station could no longer take inbound calls), declined (the agent hung up the offer, or declined the ring), bind_refused (the bridge would not bind the agent's socket), unanswered (a ring expired, lapsed after the answer, or its push failed), answered_elsewhere (a station agent took the caller mid-ring) or cancelled (a ring ended with its away break); by the station's client (web: the console, mobile: a phone) and by channel (station: the station socket, push: a ring to an away phone)",

@@ -181,6 +181,7 @@ production.
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
 | `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19) and accounts' MagickVoice integration keys (MV5) | Master keyring that seals the credentials super-admins add and the MagickVoice keys account admins paste (`v1:<base64 32 bytes>,…`). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
+| `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
 | `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`; 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai` or `gemini`; model default `gpt-4o-mini`; `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none. `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s). Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
 | `RECORDING_URL_SIGNING_SECRET` (16+ chars) | Stable signed playback URLs | Unset: a random per-process key, so signed URLs break on restart |
@@ -210,16 +211,21 @@ production.
 | `DB_POOL_MIN`, `DB_POOL_MAX` | `2`, `30` | pg pool of the server process (the primary, with workers), one for every area. 30 for a 500-agent floor. **Per process**: worker processes open their own pools (`MEDIA_WORKER_DB_POOL_MAX` below; an analysis worker `min(DB_POOL_MAX, DIALER_ANALYSIS_CONCURRENCY + 2)`), and the sum must fit Postgres's `max_connections` with room for migrations and an operator ("Sizing the media workers", *Postgres connections*). Saturation: `db_pool_clients_waiting`, `db_pool_acquire_seconds` |
 | `DB_SSL_CA` | unset (Node's roots) | PEM text of a private CA, not a path; `\n` escapes allowed |
 | `DB_SSL_REJECT_UNAUTHORIZED` | `true` | Only `true` / `false` parse; `false` is the one opt-out |
-| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS` | `0` (off) | Postgres session timeouts on the server's pools, every process (not migrations): a connection idle inside a transaction is ended, a lock wait fails (55P03), a statement is cancelled (57014). Milliseconds, `0` or `1000` to `3600000`; `0` leaves the role's and database's value (each new connection RESETs it). Turn on in that order with the values in [`db-hygiene.md`](../db-hygiene.md) ("5. Timeouts"): the idle limit above the inbound actions' longest run of Plivo calls, (7 + linked numbers) × `PLIVO_REQUEST_TIMEOUT_MS`; the lock limit from the lock-wait log; the statement limit only after measuring the longest report read. The report cursor replaces the idle and statement limits for its own transaction with the report's 10-minute deadline (`REPORT_BUILD_TIMEOUT_MS`), or the role's or database's value when lower; never with no limit |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS` | `0` (off) | Postgres session timeouts on the server's pools, every process (not migrations): a connection idle inside a transaction is ended, a lock wait fails (55P03), a statement is cancelled (57014). Milliseconds, `0` or `1000` to `3600000`; `0` leaves the role's and database's value (each new connection RESETs it). Turn on in that order with the values in [`db-hygiene.md`](../db-hygiene.md) ("5. Timeouts"): the idle limit above the inbound actions' longest run of carrier requests under a lock, a Re-point whose app is gone: (2 + linked numbers) × `PLIVO_REQUEST_TIMEOUT_MS` on a Plivo credential, (2 + 2 × linked numbers) × `TWILIO_REQUEST_TIMEOUT_MS` on a Twilio one; the lock limit from the lock-wait log; the statement limit only after measuring the longest report read. The report cursor replaces the idle and statement limits for its own transaction with the report's 10-minute deadline (`REPORT_BUILD_TIMEOUT_MS`), or the role's or database's value when lower; never with no limit |
 | `REDIS_KEY_PREFIX` | empty | Prefix on every Redis key, and on the cache-invalidation pub/sub channel (`<prefix>cache:invalidate:db<N>`, N the URL's Redis db). Pub/sub is server-wide, not per db, so two deployments on one Redis are separated by a different prefix or a different db |
 | `REDIS_COMMAND_TIMEOUT_MS`, `REDIS_MAX_RETRIES_PER_REQUEST`, `REDIS_CONNECT_TIMEOUT_MS` | `2000`, `1`, `2000` | Redis client bounds: a Redis that is gone or stalled fails each command within the timeout (a rejection, so call tokens fail open per Q6, and the agent lease renewer keeps renewing through it). ioredis's defaults took ~10 s to show on `/readyz` and held some requests ~30 s |
 | `MAX_CONCURRENT_CALLS` | `1000` | Global guard ceiling: call legs holding a slot, ringing and `ending` included (a 500-call floor holds ~860 at peak; sizing in `config/blocks/voice.ts`). Per-account limits come from super-admin settings, default 5 |
 | `VOICELINK_LOGIN_TIMEOUT_MS`, `VOICELINK_ADD_LEAD_TIMEOUT_MS` | `10000`, `15000` | VoiceLink REST timeouts, per request (a 401's retry gets a fresh one; the `add_lead` value also bounds a CDR lookup). A timed-out `add_lead` fails the dial (agent and slots released at once) but may have queued the lead: never retried, the contact's redial deferred 15 min, a late carrier media connect refused and hung up (`voicelink.adapter.ts`, `post`) |
-| `PLIVO_CALLS_PER_SECOND` | `2` (1–100) | New calls a second per Plivo account (Plivo's account default), counted across every process in Redis (a sliding 1000 ms window per account: no 1000 ms span admits more). One value for every tenant's account: raise it only when every Plivo account in use allows more |
+| `PLIVO_CALLS_PER_SECOND` | `2` (1–100) | New calls a second per Plivo account (Plivo's account default), counted across every process in Redis (a sliding 1000 ms window per account: no 1000 ms span admits more). One value for every tenant's account: raise it only when every Plivo account in use allows more. A blank value, here and in the other `PLIVO_*` number settings below, counts as unset and takes the default |
 | `PLIVO_DIAL_RATE_MAX_WAIT_MS` | `5000` (0–60000) | The longest a dial waits for a calls-per-second slot; then it is refused unsent (`carrier_rate_limited`), a retryable refusal the dialler treats as back-pressure |
-| `PLIVO_REQUEST_TIMEOUT_MS` | `15000` (1000–120000) | Each Plivo REST request (create-call, cancel, hangup, number sync). A timed-out create-call may have placed the call: never retried, the contact's redial deferred 15 min as for VoiceLink. With `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` on, raise that first: an inbound repoint holds a transaction open across up to (7 + linked numbers) of these requests ([`db-hygiene.md`](../db-hygiene.md) §5 step 1) |
+| `PLIVO_REQUEST_TIMEOUT_MS` | `15000` (1000–120000) | Each Plivo REST request (create-call, cancel, hangup, number sync). A timed-out create-call may have placed the call: never retried, the contact's redial deferred 15 min as for VoiceLink. With `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` on, raise that first: an inbound Re-point whose Application is gone holds a transaction open across up to (2 + linked numbers) of these requests ([`db-hygiene.md`](../db-hygiene.md) §5 step 1) |
 | `PLIVO_INBOUND_FALLBACK_ANSWER_URL` | empty | The fallback answer URL inbound Plivo Applications get ([`inbound.md`](inbound.md) §3.3): a static XML file hosted off this deployment, fetched with GET, so a caller hears something while this server is down. Empty: this server's own `…/inbound-fallback` route (POST). Absolute `https:`, no fragment, or the server does not start. Read at Enable and Re-point: after a change, Re-point each credential with inbound enabled |
 | `PLIVO_RING_TIMEOUT_SECONDS` | `45` (5–120) | How long Plivo lets a dial ring (`ring_timeout`). A call with no answer or terminal callback 30 s past it is ended by the bridge (`ring_deadline_passed`), so a lost callback does not hold its slots and agent to the max duration |
+| `TWILIO_CALLS_PER_SECOND` | `1` (1–100) | New calls a second per Twilio account, the service's and each tenant's; a subaccount counts with its parent and the parent's other subaccounts (TW12) (Twilio's account default; Twilio queues dials past its rate rather than refusing them, so our gate keeps under it, TW12). Counted across every process in Redis, as Plivo's. One value for every Twilio account: raise it only when every account in use allows more. A blank value, here and in the other `TWILIO_*` number settings below, counts as unset and takes the default |
+| `TWILIO_DIAL_RATE_MAX_WAIT_MS` | `5000` (0–60000) | As `PLIVO_DIAL_RATE_MAX_WAIT_MS`, for Twilio's gate (`carrier_rate_limited`, retryable) |
+| `TWILIO_REQUEST_TIMEOUT_MS` | `15000` (1000–120000) | Each Twilio REST request (create-call, hangup, call status, recording, number sync, the inbound TwiML App and number updates). A timed-out create-call may have placed the call: never retried, as Plivo's. With `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` on, raise that first: an inbound Re-point whose TwiML App is gone holds a transaction open across up to (2 + 2 × linked numbers) of these requests, since setting a number's App is two (a lookup of the number by its E.164, then the write; [`db-hygiene.md`](../db-hygiene.md) §5 step 1) |
+| `TWILIO_RING_TIMEOUT_SECONDS` | `45` (5–120) | How long Twilio lets a dial ring (`Timeout`); the bridge's ring deadline is 30 s past it, as Plivo's |
+| `TWILIO_INBOUND_FALLBACK_URL` | empty | The `VoiceFallbackUrl` inbound TwiML Apps get ([`inbound.md`](inbound.md) §3.3): a static TwiML file hosted off this deployment, fetched with GET. Empty: this server's own `…/twilio/inbound-fallback` route (POST). Empty or an absolute `https:` URL with no fragment (a query is allowed), or the server does not start. Read at Enable and Re-point: after a change, Re-point each Twilio credential with inbound enabled. In production the server warns at boot while a Twilio credential has inbound enabled and this is empty |
 | `CALL_TIMEOUT_SECONDS` | `300` | Guard lease timeout |
 | `CONCURRENCY_RECONCILE_INTERVAL_MS` | `300000` | Self-heal reconcile cadence |
 | `STALE_CALL_SWEEP_MINUTES` | `30` | Stale bridged-call sweep |
@@ -230,6 +236,7 @@ production.
 | `MOBILE_IOS_STORE_URL`, `MOBILE_ANDROID_STORE_URL` | unset | Store links on `GET /client-config`; https only |
 | `VOICELINK_RECORDING_HOSTS` | `recording.app.voicelink.co.in` | Recording fetch allow-list |
 | `PLIVO_RECORDING_REDIRECT_HOSTS` | empty | Hosts a Plivo recording fetch may follow a redirect to (exact, no credential); empty follows none (RC4, "Recordings that will not play") |
+| `TWILIO_RECORDING_REDIRECT_HOSTS` | empty | The same for a Twilio recording fetch ([`twilio.md`](twilio.md) §2.8): exact hosts, never the first URL, never sent the credential; empty follows none. Whether Twilio answers a recording with a redirect, and to which host, is one of the staging check's questions ("Twilio: the staging check") |
 | `DIALER_ANALYSIS_CONCURRENCY` | `8` (1-256) | Analysis jobs in flight in this process; see "Sizing the analysis worker" |
 | `DIALER_ANALYSIS_MEMORY_BUDGET_BYTES` | `536870912` (512 MiB) | Recording bytes the analysis slots may hold; at least 2 × `DIALER_MAX_RECORDING_BYTES` |
 | `MEDIA_WORKERS` | `0` (0-64) | Media worker processes ([`scaling.md`](scaling.md)). 0 = one process, as before. N = a primary plus N workers that hold the agents' sockets and relay the audio. On 2 vCPUs more than 1 buys little; 500 calls needs more cores whatever the layout (§8.1) |
@@ -584,7 +591,9 @@ first; the whole order is "Setting up inbound calls for a tenant" below. **Check
 the Application with what is stored (the server also checks every Application every 15 minutes:
 `agy-inbound-application-broken`); after `url_mismatch`, `app_missing` or a change of
 `PLIVO_WEBHOOK_BASE_URL` / `PLIVO_INBOUND_FALLBACK_ANSWER_URL`, **Re-point** (calls already
-answered keep working for 24 h on the old token). Unassigning, retiring or deleting a linked number,
+answered keep working for 24 h on the old token). Check health also names linked numbers moved off
+the Application in the carrier's console (and, on Twilio, those on a SIP trunk); Re-point puts a
+moved one back and says which (`agy-inbound-numbers-off-app`). Unassigning, retiring or deleting a linked number,
 and a sync that retires it, unlink it automatically (each restored at Plivo when possible; the audit
 row `phone_number.inbound_unlinked` says `carrier: failed` with the app to put back by hand
 otherwise). **Disabling the credential keeps its links and routes**: while it is disabled its callers
@@ -691,13 +700,20 @@ finished (draft, running, paused or stopping) is pinned to the credential; the r
 five of them (tenant / account, status).
 
 `carrier_dial_refusals_total{provider,kind}` counts dials on a tenant's carrier account (Plivo,
-VoiceLink) that placed no known call (`auth_rejected`, `rate_limited`, `outcome_unknown`, `refused`,
+Twilio, VoiceLink) and on the service's Twilio account that placed no known call (`auth_rejected`, `rate_limited`, `outcome_unknown`, `refused`,
 `api_refused` for a VoiceLink account that took a fresh login and refused the dial itself with 401,
 CR4, and `not_sent` for a dial refused before anything was sent: no webhook base, a malformed
 number or caller ID, the API unreachable).
-A steady `rate_limited` means the dial rate is above `PLIVO_CALLS_PER_SECOND`; dials then wait and
-retry on the next pacing tick. A steady `not_sent` is configuration or network: read the
-`Plivo dial not sent` log lines.
+A steady `rate_limited` means the dial rate is above `PLIVO_CALLS_PER_SECOND` (or, with
+`provider="twilio"`, `TWILIO_CALLS_PER_SECOND`); dials then wait and retry on the next pacing tick.
+A steady `not_sent` is configuration or network: read the `Plivo dial not sent` (or
+`Twilio dial not sent: …`) log lines.
+
+A Twilio account's refusals map to the same pauses ([`twilio.md`](twilio.md) §2.6): a 401 on a
+tenant's account pauses `carrier_auth` and marks the credential, five 4xx in a row pause
+`carrier_refusing_calls` (the refusal reads `Twilio create call error …`), and a 429 or our gate
+is back-pressure. On the service's own Twilio account there is no credential to mark: a 401 there
+means `TWILIO_AUTH_TOKEN` is wrong or was changed at Twilio; set it and restart.
 
 ### Mode B pilot scorecard
 
@@ -714,6 +730,153 @@ the pilot starts, not measured values.
 | `ring_missed` ends per agent per day | `increase(agency_away_ring_ended_total{reason="ring_missed",$s}[1d])` divided by the agents opted in (the devices with ringing on); the audit trail (`Phone stopped ringing for inbound calls`, why: missed rings) names them | at most 1; an agent above it most days is asked whether ringing suits them |
 | Push failures | `agency_inbound_rings_total{result="push_failed"}` over all rings, and `agency_push_sends_total{result!="ok"}` by result; the `agy-inbound-ring-push-failed` alert warns above 0.2 | below 0.02 outside an incident; `invalid` and `unregistered` explained device by device |
 | Bind headroom | `histogram_quantile(0.9, sum by (le) (rate(agency_inbound_ring_bind_seconds_bucket{$s}[7d])))` against the 15 s accept grace; `accept_lapsed` in `agency_inbound_rings_total` | p90 below 8 s; `accept_lapsed` below 0.05 of answered rings |
+
+## Enabling Twilio
+
+Twilio is dialled on the service's own Twilio account, on a tenant's own Twilio account, or both
+([`twilio.md`](twilio.md), TW1–TW33, default pending Manas). A call flows as Plivo's: the carrier
+fetches TwiML from our answer URL, streams μ-law audio to our socket, and posts status and
+recording callbacks. Every request goes to `api.twilio.com` (TW5: accounts homed in another Twilio
+region are not supported, nor a number whose inbound calls are routed to another region).
+**Do not set `TWILIO_WEBHOOK_BASE_URL` in production before the staging check below has passed**
+(TW30, §5 Q7). A release carrying `0095_twilio_active.sql` may go to production: while the base is
+unset, every Twilio dial is refused before anything is sent, no Twilio account (the service's or a
+tenant's) is offered for campaigns and a campaign on one is not started (409 `carrier_not_ready`),
+and enabling inbound on a Twilio credential is refused (`inbound_unconfigured`).
+
+Once per deployment:
+
+1. `TWILIO_WEBHOOK_BASE_URL=https://<public host>/api/v1/webhooks/twilio` (the same public host as
+   the other carriers; nginx already sends `/api/*` to the server). Restart. Nothing is set on
+   Twilio's side for outbound: each dial names its own TwiML and callback URLs. The media socket's
+   URL carries its token in the path (`…/webrtc-call/:id/pstn-stream/<token>/<worker>`, TW8),
+   redacted in our own log lines and request logs; a proxy or load balancer in front that logs
+   request paths logs it too, so turn path logging off there for `/api/v1/webrtc-call/`.
+2. **The service's own account (optional, TW3).** `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`
+   (Twilio console → Account info; a subaccount works too and is the better choice, TW4, but its
+   calls a second are counted with its main account's and every other subaccount of it registered
+   here, TW12). Both or neither. Set, the service's Twilio account appears in the campaign's
+   "Carrier" choice; numbers on it are added by hand in super-admin (Phone Numbers → Add number →
+   Twilio, no credential, TW16). Its recordings are fetched with the same pair.
+3. For tenants' accounts, the keyring, as for Plivo ("Optional blocks").
+
+Per tenant, the steps of "Enabling Plivo for a tenant" with Twilio's words:
+
+1. **Add the credential.** Super-admin → Telephony Credentials → add, for the tenant, the Account
+   SID and the Auth Token (API keys are not accepted: they cannot check a signature, TW4). It is
+   checked with Twilio before it is stored. The tenant's account must allow the destinations it
+   will call (Twilio's geo permissions).
+2. **Sync numbers.** The account's voice-capable numbers, read page by page; verified caller IDs are
+   not synced (TW17). Conflicts and takeovers as Plivo's (PL5).
+3. **Concurrency.** An account on a per-carrier breakdown needs a `twilio` allocation, as Plivo's;
+   a credential's own cap (CR13) applies too.
+4. **The campaign.** Pick the Twilio account in "Carrier". A campaign on the service's account
+   refuses a number pinned to a tenant's credential (CR9).
+
+**Inbound** (tenants' own accounts only; a number on the service's account cannot be linked,
+`not_synced`, TW21), as "Setting up inbound calls for a tenant" with `MEDIA_WORKERS=0`: host the
+fallback TwiML and set `TWILIO_INBOUND_FALLBACK_URL` (`DEPLOYMENT.md` 8.9), then **Enable inbound**
+on the credential (one TwiML App, named `inbound-<credential id>`), **Check health** `ok`, the flag,
+the route, then **Link to inbound** per number (sets its `VoiceApplicationSid`; Unlink puts back the
+one it had). Check health, Re-point, Disable and the `agy-inbound-*` alerts work the same for both
+carriers; where the logs and alerts say Application, read Twilio's TwiML App.
+
+### Twilio: the staging check
+
+TW30: before `TWILIO_WEBHOOK_BASE_URL` is set in production. On staging, with a real Twilio account
+(a subaccount is best, its numbers on the US1 region) added as a tenant credential and, on a second
+pass, set as the service's pair. Write down what was seen; a fact that differs from
+[`twilio.md`](twilio.md) (the facts marked "to confirm") goes back to the plan before Twilio is
+switched on. A step that needs a 503 or a delay in front of a route uses a test proxy on staging
+only.
+
+1. **Recording media.** A recorded call: play it in the console and let the analysis run. Read the
+   `recording-proxy` logs for the call: did `api.twilio.com` answer the `.mp3` itself, or redirect,
+   and to which host? Twilio's documentation does not say. A `redirect_refused` with a stable
+   `redirectHost` that Twilio documents as its own goes on `TWILIO_RECORDING_REDIRECT_HOSTS`; never
+   list a host the logs did not name. If it redirects, every Twilio playback and analysis fetch
+   fails until that is set: do this step first.
+2. **Hangup while ringing, queued and ended.** Start a campaign call to a phone you hold and end it
+   from the agent station before answering. The phone must stop ringing within a few seconds and
+   the call row end cancelled. This confirms that `Status=completed` ends a ringing call (§2.3). If
+   it keeps ringing, stop and report: the adapter must change. Read the server log for the call:
+   did Twilio answer the `Status=completed` 200, or 400 with 21220 (then a `Status=canceled`
+   follows it)? Do the same once while the call is still queued (dial two calls within a second on a
+   1-a-second account), and once on a call that has just ended (send `Status=completed` by hand with
+   `curl` and the test account's pair), and write down all three answers.
+3. **Customer hangs up, agent hangs up.** One answered call of each, with audio both ways; the
+   customer's hangup ends the call `pstn_stream_stopped`.
+4. **Number paging.** On an account with more than 100 numbers (a sync reads 100 a page),
+   **Sync numbers** and check every voice number arrived once, and that no log line says
+   "Twilio sent a next page that is not this account’s number list".
+5. **Spoken messages.** An inbound call out of hours and one with nobody free: the closed and
+   call-back messages are spoken clearly in British English (`<Say language="en-GB">`, no voice
+   named, so the account's default text-to-speech voice is used). Note the account's Text-to-Speech
+   setting; if the voice or language is wrong, or the `<Say>` fails (an error in Twilio's call log
+   and the caller hears nothing), report it: the TwiML must then name a voice. Change nothing by hand.
+6. **Withheld callers.** Ring a linked number from a phone with its number withheld, out of hours.
+   Twilio's call log shows the `From` it sent: it must be one of the five keypad numbers of
+   [`twilio.md`](twilio.md) §2.10, or not a number at all. The call's `from_e164` in
+   `agency_inbound_calls` must be NULL and its Missed row must have no number. Write down which
+   `From` arrived.
+7. **One full inbound call.** Enable inbound on the credential, link a number, ring it: the agent's
+   station gets the inbound panel, the call connects with audio both ways, the route records it,
+   and the recording plays and is analysed. This is the first proof on a real call of the inbound
+   recording's callback on the outbound recording route (§2.8). The log must say "Inbound call
+   limited on the carrier at the bind", not "Inbound call not limited on the carrier": Twilio took
+   `TimeLimit` on a live call.
+8. **Where `TimeLimit` counts from.** On a test call to a phone you hold, live for 2 minutes, send
+   `POST …/Calls/{sid}.json` with `TimeLimit=180` by hand. If the call ends about a minute later,
+   Twilio counts from the call's start, as the code assumes; if it runs 3 more minutes, it counts
+   from the update, and `limitCallDuration` must change. Write down the largest `TimeLimit` Twilio
+   accepts if it refuses 86400.
+9. **The answer URL's timeout.** With a delay in front of the inbound answer route, ring the linked
+   number with the delay at 3 s, then 6 s, then 12 s: from which delay does the caller hear the
+   fallback (Twilio fetched the `VoiceFallbackUrl`)? It must be above our 4 s answer budget
+   (`agy-inbound-answer-slow` assumes so). Do the same for the outbound answer URL at 3 s: the call
+   must still connect.
+10. **Fallback.** With the fallback TwiML hosted, stop the server briefly and ring the linked number:
+    the caller hears the fallback message.
+11. **Live listening** on one outbound call: both legs heard.
+12. **Callbacks answered 5xx** (TW9, TW31, TW32). With a test route answering 503 once in front of
+    each of the four callback URLs that carry the connection overrides (an outbound call's status
+    callback, an outbound recording's callback from the TwiML, an inbound recording's callback from
+    the Recordings API, and the inbound App's status callback), make a recorded call of each kind:
+    Twilio must post each callback again within seconds, and the call row must get its hangup and
+    recording from that retry (no `Recording callback never came` line).
+13. **A recording callback that never comes** (TW31). With the test route answering 503 to every
+    try of one call's recording callback, the recording must still be on the call within 5 minutes
+    of its end, fetched by the recovery pass (`Recording callback never came` in the log). This is
+    the only check of the real answer of `GET …/Calls/{sid}/Recordings.json`.
+14. **A number on a SIP trunk** (TW33). On an account with an Elastic SIP Trunk, attach a linked
+    number to it in Twilio's console. Its `voice_application_sid` must read empty afterwards (Twilio
+    cleared our App); a call to it must reach the trunk; the credential's health check must name it,
+    the next health pass log it ("Numbers linked to inbound are attached to a SIP trunk") and
+    `agency_inbound_numbers_on_trunk` read 1. **Unlink** it: it must stay on the trunk (audit
+    `carrier: 'skipped_on_trunk'`). **Link** must then refuse it. Link a second number, attach it to
+    the trunk, then take it off the trunk in the console: its `voice_application_sid` must still read
+    empty (taking it off does not give the App back; if it does, write that down), the health check
+    must name it under `numbers_off_app`, and the next pass log it ("Numbers linked to inbound are
+    not on the inbound app") and `agency_inbound_numbers_off_app` read 1. **Re-point**: it must say
+    the number was put back on the inbound app, the number must read our App, and a call to it must
+    reach us. Take the first number off the trunk and link it again to finish.
+15. **A number routed to another region.** Change the inbound processing region of a linked number to
+    IE1 in Twilio's console and ring it: is the answer callback refused (signed with another
+    region's token), and if not, are the recording and the hangup refused 404? Write down what was
+    seen, then put it back on US1. Nothing in the code handles this (TW5).
+16. **One full outbound call on the service's account** (the second pass): steps 1, 2, 3 and 12
+    (the outbound callbacks).
+17. **Subaccounts and the calls a second** (TW12). Two subaccounts of one parent, each at Twilio's
+    default of 1 a second: with `curl` and each one's own pair, send one create-call on each in the
+    same second (outside our gate, to phones you hold), then two more on the parent. Read
+    `queue_time` on each answer and the `ringing` times in Twilio's call log. If the second of a
+    pair is held about a second, the parent's rate is shared and the gate's owner key stays (it
+    counts a subaccount in its parent's window); if no call is held, each subaccount has its own
+    rate and the owner key can go. Write down which, and the account's rate as Twilio shows it.
+
+Then Disable inbound and revoke the test credential (or keep it for the next check), and record the
+result in [`status.md`](status.md), "Twilio, on the service's account and tenants' own". Only then
+may `TWILIO_WEBHOOK_BASE_URL` be set in production.
 
 ## Enabling live call listening for a tenant
 
@@ -1030,6 +1193,14 @@ revoked, shredded, another tenant's or unopenable cannot be fetched: playback an
 retried, and recovers once the key is restored). Revoking a credential therefore ends playback and
 analysis of that tenant's earlier recordings on it.
 
+Twilio recordings ([`twilio.md`](twilio.md) §2.8, TW13, TW14) stay on the Twilio account, the
+tenant's or the service's, and are fetched on demand the same way: from `api.twilio.com` only, and
+only at the exact path of that account's recording (`/2010-04-01/Accounts/<sid>/Recordings/RE….mp3`,
+no query), with HTTP Basic on the first request only. Any other URL is refused before a request is
+made. Revoking a tenant's credential ends playback as for Plivo; while the service's pair is not
+set, its recordings are refused as unavailable for now (`credential_unavailable`, retried, not
+permanent).
+
 ### Recordings a call did not ask for
 
 A call records only when it asked to (`agency_calls.recording_requested`, decided at the dial or
@@ -1076,12 +1247,12 @@ The console says "We could not reach the service that stores this recording. The
 fine — try again in a few minutes." for every answer of the recording route but a 403 (recording
 not enabled for the account) or a 404 (not recorded, purged, or the credential cannot serve it).
 Every recording reaches the console through our proxy, VoiceLink's included (the public call
-detail always points the player at `/proxy/agency/.../recording`), so this covers both carriers.
+detail always points the player at `/proxy/agency/.../recording`), so this covers every carrier.
 The server's answers that land there (RC3):
 
 | Status | `reason` in the log and in `recording_fetch_failures_total{surface="playback"}` | What it means |
 |---|---|---|
-| 502 | `host_not_allowed` | The stored URL's host is not the carrier's recording host (VoiceLink: `VOICELINK_RECORDING_HOSTS`; Plivo: `media.plivo.com` and its subdomains). The log names `host` |
+| 502 | `host_not_allowed` | The stored URL's host is not the carrier's recording host (VoiceLink: `VOICELINK_RECORDING_HOSTS`; Plivo: `media.plivo.com` and its subdomains; Twilio: `api.twilio.com`). The log names `host`. For Twilio the counter's `host_not_allowed` also covers a URL on `api.twilio.com` that is not the account's recording path (the log says `url_not_allowed`): a stored URL we did not build, never cured by listing a host |
 | 502 | `redirect_refused` | The carrier's host redirected to a host off its list. The log names `redirectHost` (the target) and `redirectedFrom`, hosts only (a signed URL's query is a secret) |
 | 502 | `too_many_redirects` | More than 3 hops |
 | 502 | `upstream_unauthorized` | The carrier answered 401 or 403 (`upstreamStatus` logged): for Plivo, the tenant's credential is wrong for the recording, or a redirect that came back to the media host without the credential |
@@ -1116,6 +1287,10 @@ load, so case does not matter; refused at boot with a scheme, port, path, wildca
 URL, and as any hop: from a Plivo media host or from an earlier listed hop (at most 3 hops). A hop
 never carries the credential (only `Range`). Empty, the default, follows no redirect, as before.
 Never list a host the logs did not name.
+
+**Following a Twilio redirect** works the same way with `TWILIO_RECORDING_REDIRECT_HOSTS` (empty
+by default: none followed). Whether `api.twilio.com` redirects a recording, and where, is step 1 of
+"Twilio: the staging check".
 
 ## Postgres TLS
 
@@ -1480,27 +1655,53 @@ caller of a tenant (or of the deployment) from reaching anyone.
   health check refused for a credential" (`code`). **Do:** `carrier_rejected`: the tenant rotated
   or closed their Plivo account; rotate the credential's secret. `secret_unavailable`: the keyring
   (`agy-credential-keyring-missing-keys`). `unreachable`: Plivo's status, our egress.
+- **`agy-inbound-numbers-on-trunk`**. **Means:** the health pass found linked numbers that the tenant
+  attached to a SIP trunk on its Twilio account (TW33). Twilio took them off our TwiML App when the
+  trunk was set, so their callers reach the tenant's trunk, not our agents. **Check:** the WARN
+  "Numbers linked to inbound are attached to a SIP trunk" (`credentialId`, `tenantId`, `numbers`), or
+  Check health on the credential (it names them). **Do:** ask the tenant which they want. The trunk
+  takes the calls: **Unlink** each number (it stays on its trunk; nothing is written at Twilio,
+  audited `skipped_on_trunk`). Our agents take them: the tenant takes each number off the trunk in
+  Twilio's console (that leaves it on no App, so `agy-inbound-numbers-off-app` would follow), then
+  **Re-point** the credential: it puts each linked number found off our App, and not on a trunk,
+  back on it, and says which (audited `restored_numbers`). The gauge falls on the next pass.
+- **`agy-inbound-numbers-off-app`**. **Means:** the health pass found linked numbers, not on a SIP
+  trunk, that are on no inbound app or another one at the carrier (Plivo's Application, Twilio's
+  TwiML App): moved in the carrier's console, or taken off a Twilio trunk, which leaves a number on
+  no App. Their callers reach whatever the number points at now (its own voice URL, another app,
+  or nothing), not our agents. **Check:** the WARN "Numbers linked to inbound are not on the
+  inbound app" (`credentialId`, `tenantId`, `numbers`), or Check health on the credential (it names
+  them). **Do:** ask the tenant whether the move was meant. Our agents take the calls:
+  **Re-point** the credential; it puts each such number back on our app and says which (audited
+  `restored_numbers`; a number the carrier failed on is named not checked: Re-point again; one
+  Re-point checks the first 25 linked numbers, and names any past them not checked). The
+  number is meant to go elsewhere: **Unlink** it (Unlink puts it back on the app it was on before
+  it was linked; tell the tenant if that is not the one they want now). The gauge falls on the
+  next pass.
 - **`agy-inbound-connect-unavailable`** (critical). **Means:** the server runs with `MEDIA_WORKERS`
   above 0 while a credential has inbound enabled: nobody is put through, every open-route caller is
   told "we'll call you back" (IB8; deployment invariant 8). **Do:** `MEDIA_WORKERS=0` and redeploy;
   or disable inbound on every credential first if the workers must stay.
 - **`agy-inbound-answer-fallback`**. **Means:** 2+ answers in an hour fell back (the answer threw)
   or ran past the 4 s budget (`timed_out`): callers told to try again, with no Missed row.
-  **Check:** the ERRORs "Inbound answer over its budget" and "Inbound Plivo callback failed";
+  **Check:** the ERRORs "Inbound answer over its budget" and "Inbound Plivo callback failed" (or
+  "Inbound Twilio callback failed");
   `agy-inbound-answer-slow`. **Do:** almost always Postgres (the answer's one transaction) or Redis
   (the stream slot); fix that.
 - **`agy-inbound-answer-slow`**. **Means:** the answer's p95 is above 2 s (half its budget) over
-  15 minutes with 5+ answers. Plivo's own answer timeout is not verified yet (P0), so a slow answer
-  may already fail at the carrier. **Do:** as above.
+  15 minutes with 5+ answers. Plivo's own answer timeout is not verified yet (P0), nor Twilio's
+  (step 9 of "Twilio: the staging check"), so a slow answer may already fail at the carrier.
+  **Do:** as above.
 - **`agy-inbound-answer-refused`**. **Means:** 5+ answer callbacks in 15 minutes did not verify
   (token, signature or nonce) and were hung up. **Check:** whether
   `agy-inbound-application-broken` fires too (a stale token after a failed Re-point: Re-point);
-  else the WARN logs of `component=plivo-inbound-webhooks` name the credential: something else is posting
-  to the answer URL.
+  else the WARN logs of `component=plivo-inbound-webhooks` (Twilio's: `component=twilio-inbound-webhooks`,
+  token and signature, with no nonce) name the credential: something else is posting to the answer
+  URL.
 - **`agy-inbound-calls-failed`**. **Means:** 3+ calls in an hour ended `failed`: answered, but the
   carrier never opened our stream (or the slot was refused, or the answer ran out of budget after
   writing). **Check:** those rows' `agency_calls` leg `error_code`; the carrier reaching
-  `PLIVO_WEBHOOK_BASE_URL`'s host for the media socket.
+  `PLIVO_WEBHOOK_BASE_URL`'s (or `TWILIO_WEBHOOK_BASE_URL`'s) host for the media socket.
 - **`agy-inbound-callers-unserved`**. **Means:** callers have waited for 15 minutes with no offer
   in the last 10: nobody who can take them is on the route's pool (all on a break, on a phone, or
   outside the pool), or the connector is stuck. **Check:** the console's queue tiles; then the logs

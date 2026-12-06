@@ -2,13 +2,16 @@
 // the carrier catalogue (`telephony/carrier-catalog.ts`), so a carrier added to the catalogue
 // with a piece missing for a mode it declares, or a piece registered for a mode it does not
 // declare, goes red here rather than at its first call. The lists: the carrier modules, the
-// service and tenant adapter maps (`factory.ts`), the credential specs, and the recording
-// access entries per mode (`recording-access.ts`).
+// service and tenant adapter maps (`factory.ts`), the credential specs, the recording access
+// entries per mode (`recording-access.ts`), and the inbound registry
+// (`telephony/inbound/inbound-carriers.ts`, docs/twilio.md TW19).
 //
 // The current modes are pinned too: VoiceLink takes both the service's account and tenants'
-// (docs/carriers.md step 2, CR2–CR5), Plivo tenant accounts only.
+// (docs/carriers.md step 2, CR2–CR5), Plivo tenant accounts only, Twilio both (docs/twilio.md TW1);
+// Plivo and Twilio take inbound calls on tenant accounts (CR11, TW19).
 import { describe, it, expect } from 'vitest';
 import type { AppConfig } from '../../../src/config/index.js';
+import { telephonySchema } from '../../../src/config/blocks/voice.js';
 import {
   carrierAccountModeAllowed,
   carrierCancelsRinging,
@@ -21,7 +24,7 @@ import {
   findCarrier,
   type TelephonyConfig,
 } from '../../../src/telephony/carrier-catalog.js';
-import { carrierModuleNames } from '../../../src/telephony/carrier-modules.js';
+import { carrierModuleNames, findCarrierModule } from '../../../src/telephony/carrier-modules.js';
 import {
   findServiceAdapterFactory,
   findTenantAdapterFactory,
@@ -31,7 +34,8 @@ import {
 import { accountRefReserved, credentialSpecs, findCredentialSpec } from '../../../src/telephony/credentials/credential-specs.js';
 import { recordingAccessModes, recordingAccessProviders } from '../../../src/telephony/recording-access.js';
 import type { ResolvedCredential } from '../../../src/telephony/credentials/credential-service.js';
-import type { InboundCarrierApi } from '../../../src/telephony/credentials/inbound-service.js';
+import type { InboundCarrierApi } from '../../../src/telephony/inbound/inbound-carrier-api.js';
+import { findInboundCarrier, inboundCarrierNames } from '../../../src/telephony/inbound/inbound-carriers.js';
 import { Secret } from '../../../src/telephony/credentials/secret.js';
 import { recordsOnDemand, type TelephonyProvider } from '../../../src/telephony/types.js';
 
@@ -39,6 +43,10 @@ const sorted = (names: Iterable<string>) => [...new Set(names)].sort();
 
 /** A distinct webhook base per carrier, so a descriptor reading another carrier's block shows. */
 const baseFor = (name: string) => `https://srv.test/api/v1/webhooks/${name}-from-env`;
+
+/** The service's own Twilio pair under {@link CONFIG}, built from pieces (no literal Twilio-shaped id). */
+const TWILIO_SERVICE_SID = `AC${'5e'.repeat(16)}`;
+const TWILIO_SERVICE_TOKEN = 'a1'.repeat(16);
 
 /** Inert env for every carrier: each adapter constructor only stores what it is given. */
 const CONFIG = {
@@ -49,6 +57,10 @@ const CONFIG = {
       webhookBaseUrl: baseFor('voicelink'), defaultCountryCode: '91',
     },
     plivo: { webhookBaseUrl: baseFor('plivo') },
+    twilio: {
+      webhookBaseUrl: baseFor('twilio'), accountSid: TWILIO_SERVICE_SID, authToken: TWILIO_SERVICE_TOKEN,
+      callsPerSecond: 1, dialRateMaxWaitMs: 5000, requestTimeoutMs: 15000, ringTimeoutSeconds: 45, inboundFallbackUrl: '',
+    },
   },
 } as unknown as AppConfig;
 
@@ -59,6 +71,18 @@ const CONFIG = {
  */
 const SERVICE_ACCOUNT: Record<string, { ref: string; secrets: string[] }> = {
   voicelink: { ref: 'Service-VL-Login', secrets: ['Service-VL-Login', 'service-vl-password'] },
+  // The Auth Token is held in a `Secret` (a private field no walk can reach), so only the SID is
+  // searched for here; `twilio/twilio-adapter.test.ts` shows the tenant adapter signs and
+  // authenticates with the credential's token, never the service's.
+  twilio: { ref: TWILIO_SERVICE_SID, secrets: [TWILIO_SERVICE_SID] },
+};
+
+/**
+ * A well-formed value per field for a carrier whose spec and adapter check shapes; any other
+ * carrier's fields all take one plain token ({@link credentialFor}).
+ */
+const CREDENTIAL_VALUES: Record<string, Record<string, string>> = {
+  twilio: { account_sid: `AC${'7c'.repeat(16)}`, auth_token: 'b2'.repeat(16) },
 };
 
 /** Every string reachable from `root` through own properties, Maps, Sets and arrays (cycles cut). */
@@ -80,16 +104,16 @@ function reachableStrings(root: unknown): string[] {
 /** A credential for `provider` built from its spec's own fields, every value one plain token. */
 function credentialFor(provider: string): ResolvedCredential {
   const spec = findCredentialSpec(provider)!;
-  const value = 'MAABCDEFGHIJKLMNOPQR';
-  const publicConfig = Object.fromEntries(spec.fields.filter((f) => !f.secret).map((f) => [f.key, value]));
-  const secret = Object.fromEntries(spec.fields.filter((f) => f.secret).map((f) => [f.key, value]));
+  const value = (key: string) => CREDENTIAL_VALUES[provider]?.[key] ?? 'MAABCDEFGHIJKLMNOPQR';
+  const publicConfig = Object.fromEntries(spec.fields.filter((f) => !f.secret).map((f) => [f.key, value(f.key)]));
+  const secret = Object.fromEntries(spec.fields.filter((f) => f.secret).map((f) => [f.key, value(f.key)]));
   return {
     id: 'cred-1', tenantId: 't1', provider, accountRef: spec.accountRef(publicConfig), publicConfig,
     version: 1, secret: new Secret(secret), previous: [],
   };
 }
 
-/** Every member a tenant adapter needs to serve inbound (`InboundCarrierApi`), listed whole. */
+/** Every member an inbound client serves (`InboundCarrierApi`), listed whole. */
 const INBOUND_METHODS = [
   'createInboundApplication', 'getInboundApplication', 'updateInboundApplication', 'deleteInboundApplication',
   'findInboundApplications', 'getNumberApp', 'setNumberApp',
@@ -148,6 +172,33 @@ describe('carrier conformance: every list equals the catalogue', () => {
     }
   });
 
+  it('a carrier module declares limitsInboundCallDuration exactly when its adapters implement limitCallDuration', () => {
+    const built: Array<[string, TelephonyProvider]> = [
+      ...serviceProviderNames().map((n): [string, TelephonyProvider] => [n, findServiceAdapterFactory(n)!(CONFIG)]),
+      ...tenantProviderNames().map((n): [string, TelephonyProvider] => [n, findTenantAdapterFactory(n)!(credentialFor(n), CONFIG)]),
+    ];
+    for (const [name, adapter] of built) {
+      expect(findCarrierModule(name)!.limitsInboundCallDuration === true, name).toBe(typeof adapter.limitCallDuration === 'function');
+    }
+    // Today: Twilio only (its inbound TwiML cannot bound the call; Plivo's answer does).
+    expect(sorted(carrierModuleNames().filter((n) => findCarrierModule(n)!.limitsInboundCallDuration))).toEqual(['twilio']);
+  });
+
+  it('a lifecycle that classifies the ring deadline`s carrier state never settles a call the carrier has not ended', () => {
+    const classifying = carrierModuleNames().filter((n) => findCarrierModule(n)!.lifecycle?.classifyEndedState);
+    // Today: Twilio only (docs/twilio.md §2.5); Plivo and VoiceLink read the bridge's table. That
+    // each verdict is the carrier's own terminal classification is its fixture test's to show.
+    expect(sorted(classifying)).toEqual(['twilio']);
+    for (const name of classifying) {
+      const classify = findCarrierModule(name)!.lifecycle!.classifyEndedState!;
+      // Still live, not placed yet, or nothing known: the bridge must end and hang it up itself.
+      for (const status of ['', 'unknown', 'live', 'queued', 'initiated', 'ringing', 'in-progress', 'exploded']) {
+        expect(classify({ status }), `${name}: ${status}`).toBeNull();
+        expect(classify({ status, duration: 30 }), `${name}: ${status} with a duration`).toBeNull();
+      }
+    }
+  });
+
   it('a carrier with both modes reserves its service account`s ref, so no tenant credential can name it (CR3)', () => {
     const both = names.filter((n) => findCarrier(n)!.accounts.service && findCarrier(n)!.accounts.tenant);
     expect(both.length).toBeGreaterThan(0);
@@ -158,11 +209,14 @@ describe('carrier conformance: every list equals the catalogue', () => {
       expect(typeof spec.reservedAccountRefs, name).toBe('function');
       const telephony = CONFIG.telephony as TelephonyConfig;
       expect(spec.reservedAccountRefs!(telephony), name).toContain(own!.ref);
-      // And a tenant's form naming it, in any case, is refused as reserved.
+      // And a tenant's form naming it, in any case, is refused: as reserved, or by the form's own
+      // shape (Twilio's SID takes lower-case hex only). The ref as written must parse and be reserved.
       const field = spec.fields.find((f) => !f.secret)!.key;
+      expect(accountRefReserved(spec, spec.accountRef(spec.publicSchema.parse({ [field]: own!.ref })), telephony), name).toBe(true);
       for (const typed of [own!.ref, own!.ref.toUpperCase(), ` ${own!.ref.toLowerCase()} `]) {
-        const parsed = spec.publicSchema.parse({ [field]: typed });
-        expect(accountRefReserved(spec, spec.accountRef(parsed), telephony), `${name}: ${typed}`).toBe(true);
+        const parsed = spec.publicSchema.safeParse({ [field]: typed });
+        if (!parsed.success) continue;
+        expect(accountRefReserved(spec, spec.accountRef(parsed.data), telephony), `${name}: ${typed}`).toBe(true);
       }
     }
   });
@@ -182,13 +236,20 @@ describe('carrier conformance: every list equals the catalogue', () => {
     }
   });
 
-  it('inbound is declared only on tenant accounts, by a carrier whose tenant adapter serves it', () => {
-    for (const name of names.filter((n) => findCarrier(n)!.inbound)) {
+  it('inbound is declared exactly by the carriers in the inbound registry, on tenant accounts, each client serving it', () => {
+    const inbound = sorted(names.filter((n) => findCarrier(n)!.inbound));
+    expect(sorted(inboundCarrierNames())).toEqual(inbound);
+    for (const name of inbound) {
       expect(carrierTakesTenantAccounts(name), name).toBe(true);
-      const adapter = findTenantAdapterFactory(name)!(credentialFor(name), CONFIG) as unknown as Record<string, unknown>;
-      for (const method of INBOUND_METHODS) expect(typeof adapter[method], `${name}.${method}`).toBe('function');
-      // A connected inbound call is recorded from its bind (docs/inbound.md §5).
-      expect(recordsOnDemand(adapter as unknown as TelephonyProvider), name).toBe(true);
+      const entry = findInboundCarrier(name)!;
+      expect(entry.provider, name).toBe(name);
+      const client = entry.client(credentialFor(name), CONFIG) as unknown as Record<string, unknown>;
+      for (const method of INBOUND_METHODS) expect(typeof client[method], `${name}.${method}`).toBe('function');
+      // Its settings are its own env block's (the webhook base the URLs are built on).
+      expect(entry.settings(CONFIG.telephony).webhookBaseUrl, name).toBe(baseFor(name));
+      // A connected inbound call is recorded from its bind (docs/inbound.md §5), by the tenant adapter.
+      const adapter = findTenantAdapterFactory(name)!(credentialFor(name), CONFIG);
+      expect(recordsOnDemand(adapter), name).toBe(true);
     }
   });
 
@@ -209,6 +270,21 @@ describe('carrier conformance: every list equals the catalogue', () => {
       expect(findCarrier(name)!.webhookBaseUrl(CONFIG.telephony as TelephonyConfig), name).toBe(baseFor(name));
     }
   });
+
+  // docs/twilio.md TW3: a carrier whose service account is optional judges it from env. Only a
+  // carrier with a service adapter may declare it, and with nothing configured it says not ready
+  // (the service account is then neither offered nor dialled), never throwing.
+  it('serviceAccountReady is declared only by a carrier with a service adapter, and is false on an empty env', () => {
+    const empty = telephonySchema.parse({}) as TelephonyConfig;
+    for (const name of names) {
+      const descriptor = findCarrier(name)!;
+      if (!descriptor.serviceAccountReady) continue;
+      expect(descriptor.accounts.service, `${name}: serviceAccountReady without a service account`).toBe(true);
+      expect(findServiceAdapterFactory(name), `${name}: serviceAccountReady without a service adapter`).toBeDefined();
+      expect(() => descriptor.serviceAccountReady!(empty), name).not.toThrow();
+      expect(descriptor.serviceAccountReady(empty), name).toBe(false);
+    }
+  });
 });
 
 describe('carrier conformance: the modes today', () => {
@@ -217,6 +293,8 @@ describe('carrier conformance: the modes today', () => {
       accounts: { service: true, tenant: true }, inbound: false, recordingsArePublic: true, cancelsRinging: false,
       machineDetection: false,
     });
+    // Its service account is judged as before, by its own env checks at boot (TW3).
+    expect(findCarrier('voicelink')!.serviceAccountReady).toBeUndefined();
   });
 
   it('Plivo is tenant accounts only, inbound, never a public recording', () => {
@@ -225,12 +303,28 @@ describe('carrier conformance: the modes today', () => {
       machineDetection: false,
     });
   });
+
+  it('Twilio is the service’s account and tenants’ own (TW1), inbound on tenant accounts (TW19), never a public recording (TW13)', () => {
+    expect(findCarrier('twilio')).toMatchObject({
+      accounts: { service: true, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
+      machineDetection: false,
+    });
+    // Its service account is optional (TW3): judged from env, ready only with both halves.
+    const ready = findCarrier('twilio')!.serviceAccountReady!;
+    expect(ready(CONFIG.telephony as TelephonyConfig)).toBe(true);
+    const half = { ...CONFIG.telephony, twilio: { ...(CONFIG.telephony as TelephonyConfig).twilio, authToken: '' } } as TelephonyConfig;
+    expect(ready(half)).toBe(false);
+    // A tenant account needs nothing more from env: the API host is a constant (TW5).
+    expect(findCarrier('twilio')!.tenantAccountsReady).toBeUndefined();
+  });
 });
 
 describe('carrier catalogue: the mode helpers', () => {
   it.each([
     ['voicelink', { service: true, tenant: true, inbound: false, predictive: false }],
     ['plivo', { service: false, tenant: true, inbound: true, predictive: true }],
+    // Twilio can cancel a ringing call (TW), so the capability rule offers it predictive too (PR2).
+    ['twilio', { service: true, tenant: true, inbound: true, predictive: true }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);
@@ -245,9 +339,11 @@ describe('carrier catalogue: the mode helpers', () => {
     expect(carrierAccountModeAllowed('voicelink', 'cred-1')).toBe(true);
     expect(carrierAccountModeAllowed('plivo', null)).toBe(false);
     expect(carrierAccountModeAllowed('plivo', 'cred-1')).toBe(true);
+    expect(carrierAccountModeAllowed('twilio', null)).toBe(true);
+    expect(carrierAccountModeAllowed('twilio', 'cred-1')).toBe(true);
   });
 
-  it.each(['nope', '', 'Plivo', 'VOICELINK', '__proto__', 'constructor', null, undefined])(
+  it.each(['nope', '', 'Plivo', 'VOICELINK', 'Twilio', '__proto__', 'constructor', null, undefined])(
     'a name no carrier answers to (%j) is false everywhere', (name) => {
       expect(findCarrier(name)).toBeUndefined();
       expect(carrierHasServiceAccount(name)).toBe(false);

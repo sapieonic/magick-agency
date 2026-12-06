@@ -53,6 +53,17 @@ describe('telephony.plivo config', () => {
     expect(issue?.message).toMatch(/PLIVO_INBOUND_FALLBACK_ANSWER_URL must be empty or an absolute https: URL/);
   });
 
+  it('a blank number is unset, so its default applies (not 0, which would refuse the boot)', () => {
+    for (const blank of ['', '  ']) {
+      expect(plivo({
+        PLIVO_CALLS_PER_SECOND: blank,
+        PLIVO_DIAL_RATE_MAX_WAIT_MS: blank,
+        PLIVO_REQUEST_TIMEOUT_MS: blank,
+        PLIVO_RING_TIMEOUT_SECONDS: blank,
+      })).toMatchObject({ callsPerSecond: 2, dialRateMaxWaitMs: 5000, requestTimeoutMs: 15000, ringTimeoutSeconds: 45 });
+    }
+  });
+
   it.each([
     ['PLIVO_CALLS_PER_SECOND', '0'],
     ['PLIVO_CALLS_PER_SECOND', '1.5'],

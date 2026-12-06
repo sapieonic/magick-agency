@@ -5,12 +5,14 @@ import { blankAsUnset, envBoolean, type Env } from '../env.js';
 /**
  * Analysis config (decision B4: one config block per area, so blocks never collide):
  * `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`,
- * `recordingUrlSigningSecret`, `retention` and `talkingStyle`.
+ * `twilioRecording`, `recordingUrlSigningSecret`, `retention` and `talkingStyle`.
  *  - `voicelinkRecording.allowedHosts`: the allow-list the recording fetcher and playback
  *    proxy enforce; defaults to VoiceLink's recording host when `VOICELINK_RECORDING_HOSTS`
  *    is unset (Manas, 2026-10-09);
  *  - `plivoRecording.redirectHosts`: hosts a Plivo recording fetch may follow a redirect to
  *    (`PLIVO_RECORDING_REDIRECT_HOSTS`, empty by default: no redirect followed, RC4);
+ *  - `twilioRecording.redirectHosts`: the same for a Twilio recording fetch
+ *    (`TWILIO_RECORDING_REDIRECT_HOSTS`, empty by default, docs/twilio.md §2.8);
  *  - `recordingUrlSigningSecret` is read through config, never straight off `process.env`;
  *  - `retention` has no run-level window: `agencyRetentionDays` is optional and unset
  *    means the row purge does not run (Manas, 2026-10-09: deleting call records is not a
@@ -261,6 +263,19 @@ const plivoRecordingSchema = z.object({
   })).default([]),
 });
 
+/**
+ * Twilio recordings (docs/twilio.md §2.8, RC4's rule). A Twilio recording is fetched with the
+ * account's pair from exactly `api.twilio.com` and this account's own recording path
+ * (`telephony/recording-access.ts`); a redirect from there is refused unless its host is on
+ * `redirectHosts` (`TWILIO_RECORDING_REDIRECT_HOSTS`, comma-separated, exact hosts). Empty, the
+ * default: no redirect is followed. A redirect hop never carries the credential.
+ */
+const twilioRecordingSchema = z.object({
+  redirectHosts: z.array(z.string().refine(isPlainRecordingHost, {
+    message: 'TWILIO_RECORDING_REDIRECT_HOSTS takes bare lowercase hostnames (e.g. files.example.com): no scheme, port, path, wildcard, IP address or localhost',
+  })).default([]),
+});
+
 const retentionSchema = z.object({
   /** Slack incoming-webhook URL for purge run summaries. Unset = no Slack report. */
   slackWebhookUrl: z.string().url().optional(),
@@ -323,6 +338,7 @@ export const analysisConfigSchema = z.object({
   dialerAnalysis: dialerAnalysisSchema.optional(),
   voicelinkRecording: voicelinkRecordingSchema.default({}),
   plivoRecording: plivoRecordingSchema.default({}),
+  twilioRecording: twilioRecordingSchema.default({}),
   /** HMAC key for signed recording playback URLs (>= 16 chars); else an ephemeral key. */
   recordingUrlSigningSecret: z.string().optional(),
   retention: retentionSchema.default({}),
@@ -393,6 +409,12 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
     },
     plivoRecording: {
       redirectHosts: (env['PLIVO_RECORDING_REDIRECT_HOSTS'] ?? '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    },
+    twilioRecording: {
+      redirectHosts: (env['TWILIO_RECORDING_REDIRECT_HOSTS'] ?? '')
         .split(',')
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean),

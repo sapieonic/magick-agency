@@ -40,7 +40,9 @@ async function main(): Promise<void> {
     });
     hello(ws, 'station', req);
   });
-  app.get<{ Params: { id: string } }>('/api/v1/webrtc-call/:id/pstn-stream', { websocket: true }, (ws, req) => {
+  // The query form and the path-token forms (docs/twilio.md TW8) run the same handler, as in
+  // `webrtc-call.routes.ts`.
+  const pstnLeg = (ws: WebSocket, req: { params: { id: string }; ip: string; url: string; headers: Record<string, unknown> }): void => {
     const call = legOf(req.params.id);
     call.pstn = ws;
     ws.on('message', (data: Buffer) => {
@@ -50,7 +52,10 @@ async function main(): Promise<void> {
       }
     });
     hello(ws, 'pstn', req);
-  });
+  };
+  app.get<{ Params: { id: string } }>('/api/v1/webrtc-call/:id/pstn-stream', { websocket: true }, pstnLeg);
+  app.get<{ Params: { id: string } }>('/api/v1/webrtc-call/:id/pstn-stream/:token', { websocket: true }, pstnLeg);
+  app.get<{ Params: { id: string } }>('/api/v1/webrtc-call/:id/pstn-stream/:token/:w', { websocket: true }, pstnLeg);
   const stations = new StationRegistry(null, '', `test:mw${slot}`);
   app.get<{ Params: { sessionId: string } }>('/probe/station/:sessionId', { websocket: true }, (ws, req) => {
     const { sessionId } = req.params;

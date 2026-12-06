@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
   warn: vi.fn(),
   connect: vi.fn(),
   health: vi.fn(),
+  onTrunk: vi.fn(),
+  offApp: vi.fn(),
 }));
 
 vi.mock('@magick-agency/observability', () => ({
@@ -19,30 +21,35 @@ vi.mock('@magick-agency/observability/metrics/agency', () => ({
   INBOUND_APPLICATION_HEALTHS: ['ok', 'url_mismatch', 'app_missing', 'unreachable', 'failed'],
   trackInboundConnectAvailable: h.connect,
   trackInboundApplicationHealth: h.health,
+  trackInboundNumbersOnTrunk: h.onTrunk,
+  trackInboundNumbersOffApp: h.offApp,
 }));
 
 import { runInboundHealthPass, startInboundMonitor, type InboundMonitorDeps } from '../../../src/telephony/credentials/inbound-monitor.js';
 
 const T = '11111111-1111-4111-8111-111111111111';
 const cred = (n: number) => `0f9c2a4e-6b1d-4c3e-9a8f-1b2c3d4e5f6${n}`;
-const check = (health: 'ok' | 'url_mismatch' | 'app_missing' | 'unreachable', mismatched: string[] = []) =>
-  ({ ok: true as const, value: { inbound: {}, health: { health, mismatched, stored_urls_current: true, checked_at: '' } } });
+const check = (health: 'ok' | 'url_mismatch' | 'app_missing' | 'unreachable', mismatched: string[] = [], onTrunk: string[] = [], offApp: string[] = []) =>
+  ({ ok: true as const, value: { inbound: {}, health: { health, mismatched, stored_urls_current: true, numbers_on_trunk: onTrunk, numbers_off_app: offApp, checked_at: '' } } });
 
 let enabled: Array<{ credential_id: string; tenant_id: string; status: 'active' | 'disabled' | 'invalid' }>;
 let deps: InboundMonitorDeps;
 let healthOf: ReturnType<typeof vi.fn>;
 const stops: Array<() => void> = [];
+/** Every credential here is on Plivo; its fallback setting is `url` ('' unset), as the inbound registry names it. */
+const fallbackFor = (url: string) => (provider: string) =>
+  (provider === 'plivo' ? { env: 'PLIVO_INBOUND_FALLBACK_ANSWER_URL', url } : null);
 
 beforeEach(() => {
   vi.clearAllMocks();
   enabled = [];
   healthOf = vi.fn();
   deps = {
-    credentials: { listInboundEnabled: vi.fn(async () => enabled) },
+    credentials: { listInboundEnabled: vi.fn(async () => enabled), findInbound: vi.fn(async () => ({ provider: 'plivo' }) as never) },
     inbound: { health: healthOf as never },
     mediaWorkers: 0,
     production: true,
-    fallbackAnswerUrl: 'https://static.example.net/inbound-fallback.xml',
+    fallbackOf: fallbackFor('https://static.example.net/inbound-fallback.xml'),
   };
 });
 
@@ -79,8 +86,67 @@ describe('the health pass', () => {
     expect(logged).toEqual([[cred(2), 'url_mismatch'], [cred(3), 'app_missing'], [cred(4), 'carrier_rejected'], [cred(5), 'threw']]);
   });
 
+  it('a linked number put on a SIP trunk (TW33) is logged with its credential and counted, though the Application is ok', async () => {
+    enabled = [
+      { credential_id: cred(1), tenant_id: T, status: 'active' },
+      { credential_id: cred(2), tenant_id: T, status: 'active' },
+      { credential_id: cred(3), tenant_id: T, status: 'active' },
+    ];
+    healthOf.mockImplementation(async (id: string) => {
+      if (id === cred(1)) return check('ok', [], ['+14155550101', '+14155550102']);
+      if (id === cred(2)) return check('url_mismatch', ['answer_url'], ['+14155550103']);
+      return check('ok');
+    });
+
+    expect(await runInboundHealthPass(deps)).toEqual({ ok: 2, url_mismatch: 1, app_missing: 0, unreachable: 0, failed: 0 });
+    expect(h.onTrunk).toHaveBeenCalledWith(3);
+    expect(h.offApp).toHaveBeenCalledWith(0);
+    const trunkLogs = h.warn.mock.calls.filter(([, msg]) => String(msg).includes('SIP trunk')).map(([fields]) => fields);
+    // The remedy that works: unlink (it stays on the trunk), or off the trunk and then Re-point.
+    expect(warnings().filter((m) => m.includes('SIP trunk'))[0]).toMatch(/a super-admin unlinks them\. To take their calls here, the tenant takes them off the trunk, then a super-admin re-points the credential$/);
+    expect(trunkLogs).toEqual([
+      expect.objectContaining({ credentialId: cred(1), tenantId: T, numbers: ['+14155550101', '+14155550102'] }),
+      expect.objectContaining({ credentialId: cred(2), tenantId: T, numbers: ['+14155550103'] }),
+    ]);
+
+    // Taken off the trunk (or unlinked): the next pass logs nothing and the gauge reads 0.
+    h.warn.mockClear();
+    healthOf.mockResolvedValue(check('ok'));
+    await runInboundHealthPass(deps);
+    expect(h.onTrunk).toHaveBeenLastCalledWith(0);
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
+  it('a linked number off the inbound app (moved, or taken off a trunk) is logged with its credential and counted, with Re-point as the remedy', async () => {
+    enabled = [
+      { credential_id: cred(1), tenant_id: T, status: 'active' },
+      { credential_id: cred(2), tenant_id: T, status: 'active' },
+    ];
+    healthOf.mockImplementation(async (id: string) => (id === cred(1)
+      ? check('ok', [], ['+14155550101'], ['+14155550102', '+14155550103'])
+      : check('ok', [], [], ['+14155550104'])));
+
+    expect(await runInboundHealthPass(deps)).toEqual({ ok: 2, url_mismatch: 0, app_missing: 0, unreachable: 0, failed: 0 });
+    expect(h.offApp).toHaveBeenCalledWith(3);
+    expect(h.onTrunk).toHaveBeenCalledWith(1);
+    const offLogs = h.warn.mock.calls.filter(([, msg]) => String(msg).includes('not on the inbound app'));
+    expect(offLogs.map(([fields]) => fields)).toEqual([
+      expect.objectContaining({ credentialId: cred(1), tenantId: T, numbers: ['+14155550102', '+14155550103'] }),
+      expect.objectContaining({ credentialId: cred(2), tenantId: T, numbers: ['+14155550104'] }),
+    ]);
+    expect(String(offLogs[0]![1])).toMatch(/A super-admin re-points the credential to put them back$/);
+
+    h.warn.mockClear();
+    healthOf.mockResolvedValue(check('ok'));
+    await runInboundHealthPass(deps);
+    expect(h.offApp).toHaveBeenLastCalledWith(0);
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
   it('with no credential enabled: asks nothing, logs nothing, and sets every series to 0', async () => {
     expect(await runInboundHealthPass(deps)).toEqual({ ok: 0, url_mismatch: 0, app_missing: 0, unreachable: 0, failed: 0 });
+    expect(h.onTrunk).toHaveBeenCalledWith(0);
+    expect(h.offApp).toHaveBeenCalledWith(0);
     expect(healthOf).not.toHaveBeenCalled();
     expect(h.warn).not.toHaveBeenCalled();
     expect(h.health).toHaveBeenCalledWith({ ok: 0, url_mismatch: 0, app_missing: 0, unreachable: 0, failed: 0 });
@@ -90,6 +156,8 @@ describe('the health pass', () => {
     deps.credentials.listInboundEnabled = vi.fn().mockRejectedValue(new Error('db down'));
     expect(await runInboundHealthPass(deps)).toBeNull();
     expect(h.health).not.toHaveBeenCalled();
+    expect(h.onTrunk).not.toHaveBeenCalled();
+    expect(h.offApp).not.toHaveBeenCalled();
   });
 });
 
@@ -117,13 +185,13 @@ describe('start', () => {
     enabled = [{ credential_id: cred(1), tenant_id: T, status: 'active' }];
     healthOf.mockResolvedValue(check('ok'));
     const fallbackWarnings = () => warnings().filter((m) => m.includes('PLIVO_INBOUND_FALLBACK_ANSWER_URL'));
-    stops.push(await startInboundMonitor({ ...deps, fallbackAnswerUrl: '' }));
+    stops.push(await startInboundMonitor({ ...deps, fallbackOf: fallbackFor('') }));
     expect(fallbackWarnings()).toHaveLength(1);
     h.warn.mockClear();
     stops.push(await startInboundMonitor(deps));                                          // set
-    stops.push(await startInboundMonitor({ ...deps, fallbackAnswerUrl: '', production: false })); // a dev box
+    stops.push(await startInboundMonitor({ ...deps, fallbackOf: fallbackFor(''), production: false })); // a dev box
     enabled = [];
-    stops.push(await startInboundMonitor({ ...deps, fallbackAnswerUrl: '' }));            // no inbound
+    stops.push(await startInboundMonitor({ ...deps, fallbackOf: fallbackFor('') }));            // no inbound
     expect(fallbackWarnings()).toEqual([]);
   });
 

@@ -11,6 +11,7 @@
 import type { AppConfig } from '../config/index.js';
 import { plivoCapabilities } from './plivo/plivo.capabilities.js';
 import { voicelinkCapabilities } from './voicelink/voicelink.capabilities.js';
+import { twilioCapabilities } from './twilio/twilio.capabilities.js';
 
 /** The env-only carrier settings (`config.telephony`). */
 export type TelephonyConfig = AppConfig['telephony'];
@@ -54,10 +55,19 @@ export interface CarrierDescriptor {
    * nothing more is needed (Plivo's API host is a constant). Read from env only.
    */
   tenantAccountsReady?(telephony: TelephonyConfig): boolean;
+  /**
+   * Whether the service's own account on this carrier is configured, for a carrier whose service
+   * account is OPTIONAL (docs/twilio.md TW3): read by `carrierDialReady(p, 'service')` with the
+   * webhook base, so a service account that is not ready is not offered, a campaign on it is not
+   * started, and a dial on it is refused unsent. Absent: the service account is required at load
+   * (VoiceLink's, `config/blocks/voice.ts`) and is not judged again. Declared only with
+   * `accounts.service` (the conformance test). Read from env only.
+   */
+  serviceAccountReady?(telephony: TelephonyConfig): boolean;
 }
 
 const CATALOG: ReadonlyMap<string, CarrierDescriptor> = new Map(
-  [voicelinkCapabilities, plivoCapabilities].map((c) => [c.name, c]),
+  [voicelinkCapabilities, plivoCapabilities, twilioCapabilities].map((c) => [c.name, c]),
 );
 
 /** The descriptor for a provider name, or undefined for a name no carrier answers to. */

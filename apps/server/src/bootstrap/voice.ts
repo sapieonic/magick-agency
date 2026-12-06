@@ -11,6 +11,7 @@ import {
 import type { AppContext } from '../app-context.js';
 import { TelephonyGuardHost } from '../core/telephony-guard-host.js';
 import { WebRtcBridgeManager } from '../core/webrtc-bridge-manager.js';
+import { RECORDING_RECOVERY_INTERVAL_MS } from '../core/bridge/recording-recovery.js';
 import { createConcurrencyControl } from '../core/voice-concurrency-control.js';
 import { setTelephonyReleaseObserver } from '../core/telephony-release.js';
 import { setConcurrencyControl } from '../seams/concurrency-control.js';
@@ -21,10 +22,12 @@ import { getDecodeGateStats } from '../utils/decode-gate.js';
 import { shutdownAnalytics } from '../analytics/posthog.js';
 import { getTelephonyCredentialService, getTelephonyInboundService } from '../telephony/credentials/index.js';
 import { startInboundMonitor } from '../telephony/credentials/inbound-monitor.js';
+import { inboundFallbackOf } from '../telephony/inbound/inbound-carriers.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { agencyIntegrationLinkRepository } from '../db/repositories/agency.repository.js';
 import type { TelephonyCredentialService } from '../telephony/credentials/credential-service.js';
 import { RedisPlivoDialRateLimiter, setPlivoDialRateLimiter } from '../telephony/plivo/plivo-dial-rate.js';
+import { RedisDialRateLimiter, setDialRateLimiter } from '../telephony/dial-rate.js';
 
 /**
  * The voice engine's background work and process-wide singletons.
@@ -56,10 +59,15 @@ export function ensureVoiceEngine(redis: Redis | null, opts: { carrierRouteHint?
   guardHost.registerWebrtcActiveIdsProvider(() => bridge.getActiveCallIds());
   // The super-admin concurrency writes reach the guards through this seam.
   setConcurrencyControl(createConcurrencyControl(guardHost));
-  // Plivo's per-account calls-per-second gate counts in Redis, so every process that
-  // dials (the primary and each media worker) shares one window per account. The client
-  // applies the key prefix. Without Redis it stays in-memory, per process.
-  if (redis) setPlivoDialRateLimiter(new RedisPlivoDialRateLimiter(redis, ''));
+  // The per-account calls-per-second gates count in Redis, so every process that dials (the
+  // primary and each media worker) shares one window per account: Plivo's, keyed by auth_id
+  // (`plivo:dial_rate:<auth_id>`, as before), and the carrier-neutral one later carriers use,
+  // keyed `<carrier>:<account>` (`telephony/dial-rate.ts`). The client applies the key prefix.
+  // Without Redis they stay in-memory, per process.
+  if (redis) {
+    setPlivoDialRateLimiter(new RedisPlivoDialRateLimiter(redis, ''));
+    setDialRateLimiter(new RedisDialRateLimiter(redis, ''));
+  }
   engine = { guardHost, bridge };
   return engine;
 }
@@ -129,6 +137,34 @@ export async function startCredentialHousekeeping(
   }, intervalMs);
   timer.unref();
   return () => clearInterval(timer);
+}
+
+/**
+ * The sweep that fetches recordings whose callback never came (docs/twilio.md TW31,
+ * `WebRtcBridgeManager.recoverMissingRecordings`): every `intervalMs`, a pass never starting
+ * while the previous one runs. Main process only: calls ended in a media worker are noted in
+ * Redis and recovered here. Returns the stop function: no pass starts after it, a pass that is
+ * running is told to stop after the call it is on, and the stop resolves once that pass has
+ * ended, so none runs on after the pool and Redis close.
+ */
+export function startRecordingRecovery(
+  bridge: Pick<WebRtcBridgeManager, 'recoverMissingRecordings'>,
+  intervalMs = RECORDING_RECOVERY_INTERVAL_MS,
+): () => Promise<void> {
+  let running: Promise<void> | null = null;
+  const stopping = new AbortController();
+  const timer = setInterval(() => {
+    if (running || stopping.signal.aborted) return;
+    running = bridge.recoverMissingRecordings({ signal: stopping.signal })
+      .then(() => undefined, (err: unknown) => logger.warn({ err }, 'Missing recording recovery pass failed'))
+      .finally(() => { running = null; });
+  }, intervalMs);
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    stopping.abort();
+    await running;
+  };
 }
 
 /**
@@ -210,11 +246,15 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     inbound: getTelephonyInboundService(),
     mediaWorkers: config.processes.mediaWorkers,
     production: config.server.env === 'production',
-    fallbackAnswerUrl: config.telephony.plivo.inboundFallbackAnswerUrl,
+    fallbackOf: inboundFallbackOf(config.telephony),
   });
+  const stopRecordingRecovery = startRecordingRecovery(bridge);
 
   return async () => {
     if (ttsCacheSweepTimer) clearInterval(ttsCacheSweepTimer);
+    // A recovery pass still running ends after the call it is on; awaited below, beside the
+    // bridge's own shutdown rather than ahead of it, and before the pool closes.
+    const recoveryStopped = stopRecordingRecovery();
     stopCredentialHousekeeping();
     stopInboundMonitor();
     // End active WebRTC bridge calls (hang up carrier leg, release slots) before
@@ -222,5 +262,6 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     await bridge.gracefulShutdown().catch((err) => logger.error({ err }, 'webrtc-bridge shutdown failed'));
     await guardHost.gracefulShutdown().catch((err) => logger.error({ err }, 'guard host shutdown failed'));
     await shutdownAnalytics().catch((err) => logger.error({ err }, 'analytics flush failed'));
+    await recoveryStopped;
   };
 }

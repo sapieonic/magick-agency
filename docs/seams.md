@@ -5,7 +5,7 @@ each module area owns, which config keys each declares, where shared infrastruct
 cross-module seams. Read it before moving a file, adding a config key, route plugin or
 bootstrap, or changing anything under `apps/server/src/seams/`. Source comments cite this file.
 Checked against the tree on 2026-10-09; §3.1 on 2026-10-30; §3.1, §3.4, §4 and §5 on 2026-11-07
-(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22; §2's integrations family and `agency.magickvoice` keys on 2026-11-28; §2's automation run log and `agency.automations` keys on 2026-11-29.
+(Plivo steps 3 and 4); §2 and §3.6 on 2026-11-12 (Mode B); §3.1 on 2026-11-16 (live call listening); §4's listen revocation and §3.1's `hasActiveCall` on 2026-11-17; §2's campaign templates family on 2026-11-22; §2's integrations family and `agency.magickvoice` keys on 2026-11-28; §2's automation run log and `agency.automations` keys on 2026-11-29; §2's Twilio keys, §3.5 and §5 on 2026-12-03 (Twilio, docs/twilio.md).
 
 The rule for the seams below: change the interface deliberately, in one commit with its consumers
 and its pinning test, never by adapting one side to the other.
@@ -143,9 +143,37 @@ by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
 | `platform.ts` | `firebase`, `superAdmin`, `mailjet`, `brand`, `invites`, `localCache`, `consoleBaseUrl`, `auditPartitions`, `userRateLimit`, `mobile`, `push` |
 | `agency.ts` | `agency` |
 | `voice.ts` | `concurrency`, `telephony`, `telephonyCredentials`, `rateLimit`, `s3`, `staticCallTts`, `audio`, `analytics` |
-| `analysis.ts` | `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`, `recordingUrlSigningSecret`, `retention`, `talkingStyle` (docs/talking-style.md §10.7: `TALKING_STYLE_MIN_TALK_SECONDS`, `TALKING_STYLE_MAX_MOMENTS`) |
+| `analysis.ts` | `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`, `twilioRecording`, `recordingUrlSigningSecret`, `retention`, `talkingStyle` (docs/talking-style.md §10.7: `TALKING_STYLE_MIN_TALK_SECONDS`, `TALKING_STYLE_MAX_MOMENTS`) |
 
 A module that needs S3 reads `config.s3` rather than declaring its own key.
+
+Twilio (docs/twilio.md, TW-A to TW-E) adds keys inside existing top-level keys and one top-level key:
+
+- `voice.ts`: `telephony.twilio` (`webhookBaseUrl`, `accountSid`, `authToken`, `callsPerSecond`,
+  `dialRateMaxWaitMs`, `requestTimeoutMs`, `ringTimeoutSeconds`, `inboundFallbackUrl`; the
+  `TWILIO_*` names in `operations.md`) and `telephony.requireTwilio` (set when
+  `TELEPHONY_ENABLED_PROVIDERS` names `twilio`), under the block's `telephony` key. The service's
+  Twilio account is optional: both halves or neither, refused at load otherwise (TW3).
+- `analysis.ts`: `twilioRecording` (`redirectHosts`, `TWILIO_RECORDING_REDIRECT_HOSTS`), a new
+  top-level key beside `plivoRecording`.
+- The inbound registry, `telephony/inbound/inbound-carriers.ts` (TW19): each inbound carrier's
+  client factory, settings, error reading and operator copy, read by the inbound operator service,
+  its wiring (`telephony/credentials/index.ts`) and the inbound monitor, so none of them imports a
+  carrier. Inside the voice area; not a seam.
+- The IPC message `carrier.twilio_callback` (`cluster/ipc-protocol.ts`): Twilio's answer, status
+  and recording callbacks forwarded by the primary to the media worker their URL's `w` names, the
+  same shape as `carrier.plivo_callback` with Twilio's one signature header
+  (`x-twilio-signature`); the worker runs `handleTwilioCallback` (`api/routes/webhooks/twilio.ts`).
+  The forwarder is `MediaCluster.twilioCallbackForwarder` (`cluster/media-cluster.ts`).
+- The path-token stream routes (TW8): `GET /api/v1/webrtc-call/:id/pstn-stream/:token` and
+  `…/:token/:w` beside the query form (`PSTN_STREAM_ROUTES`, `api/routes/webrtc-call.routes.ts`),
+  for a carrier module that says `streamTokenIn: 'path'`. The same handler, the same handoff (the
+  hint read from the `:w` segment, `wsOwner.hintParam`), the media-leg rate-limit bucket and the
+  frame-size table; the token segment is redacted in log lines and spans (`utils/redact-url.ts`)
+  and in request logs (`packages/observability/src/url-scrub.ts`).
+
+No bootstrap or seam is added: the calls-per-second gate moved to `telephony/dial-rate.ts` and is
+still set at voice bootstrap; Twilio's inbound routes call the same `InboundCallRouter` (§3.5).
 
 `api/routes/proxy-agency-integrations.routes.ts` (the account's MagickVoice link, docs/integrations.md
 §2) is the same kind: `GET`, `POST` and `DELETE /proxy/agency/integrations/magickvoice` and `POST
@@ -436,9 +464,13 @@ same reason (no bootstrap state), and none of them opens a secret except through
 ### 3.5 Voice engine (inbound carrier callbacks) → agency (inbound router)
 
 `apps/server/src/seams/inbound-call-router.ts`. The voice area owns the carrier-facing surface of
-an inbound call (`api/routes/webhooks/plivo-inbound.ts` under `/api/v1/webhooks/plivo`: the
-credential's purpose token, the V3 signature over the URL stored on the credential plus the query,
-the per-credential nonce, the XML Plivo runs); what the call means is the agency area's, reached
+an inbound call, one route file per inbound carrier (`api/routes/webhooks/plivo-inbound.ts` under
+`/api/v1/webhooks/plivo`: the credential's purpose token, the V3 signature over the URL stored on
+the credential plus the query, the per-credential nonce, the XML Plivo runs;
+`api/routes/webhooks/twilio-inbound.ts` under `/api/v1/webhooks/twilio`: the same token, Twilio's
+signature over the stored URL plus the query, the status callback's signature hash as its replay
+key, the TwiML Twilio runs, docs/twilio.md §2.10). The router is carrier-neutral: Twilio's route
+renders the same decisions as TwiML (`spoken` as `<Say language="en-GB">`); what the call means is the agency area's, reached
 only through `InboundCallRouter`: `answer(arrival, { signal })` returns a decision (`stream` with
 the URL; `spoken` with an `InboundSpokenMessage`, `closed`, `callback` or `busy`, whose XML is the
 voice area's, `PLIVO_INBOUND_SPOKEN_XML`, saying the words of the standard recordings the agency area
@@ -454,7 +486,8 @@ is answered with the fixed fallback message and nothing is written. Tests:
 `test/unit/api/routes/plivo-inbound-webhooks.test.ts` (the route with a stub router, the unwired
 default included, each spoken message, the signal), `test/integration/agency/inbound-call-router.test.ts`
 (the router on real Postgres with a fake bridge) and `test/integration/telephony/plivo-inbound-e2e.test.ts`
-(through `buildApp` and the bootstraps).
+(through `buildApp` and the bootstraps). Twilio's: `test/unit/api/routes/twilio-inbound-webhooks.test.ts`,
+`test/integration/telephony/twilio-inbound-e2e.test.ts` and `twilio-inbound-connect-bridge.test.ts`.
 
 ### 3.6 Agency (ringing an away phone) → platform (push senders)
 
@@ -599,3 +632,6 @@ real routes by `test/integration/agency/live-listen-e2e.test.ts` and, across pro
   that have not been provisioned. Not attempted. See [`status.md`](status.md).
 - **One real Plivo call and recording** (Plivo step 5) needs a tenant's Plivo account. Every Plivo
   path has run only against the mock carrier (`apps/server/test/mocks/plivo/`).
+- **One real Twilio call, inbound and outbound, with recording** (the staging check of
+  docs/twilio.md TW30) needs a Twilio account. Every Twilio path has run only against the mock
+  carrier (`apps/server/test/mocks/twilio/`).

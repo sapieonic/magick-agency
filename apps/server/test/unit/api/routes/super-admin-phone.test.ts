@@ -49,6 +49,7 @@ vi.mock('../../../../src/telephony/carrier-catalog.js', async (importOriginal) =
 beforeEach(() => {
   carriers['voicelink'] = SERVICE_ONLY;
   carriers['acme'] = TENANT_ONLY;
+  carriers['plivo'] = undefined;
 });
 
 vi.mock('../../../../src/auth/super-admin.middleware.js', () => ({
@@ -421,6 +422,13 @@ describe('numbers by hand follow the carrier`s account modes (CR6)', () => {
     // A carrier the catalogue does not know: neither.
     expect(numberModeRefusal('nobody', null)).toMatch(/not one this service can dial on/);
     expect(numberModeRefusal('nobody', CRED)).toMatch(/no tenant carrier accounts/);
+  });
+
+  // docs/twilio.md TW16 (amends CR6): a carrier with a service account AND synced tenant numbers.
+  it('a carrier with a service account whose tenant numbers sync: by hand with no credential, never with one', () => {
+    carriers['plivo'] = HYBRID;
+    expect(numberModeRefusal('plivo', null)).toBeNull();
+    expect(numberModeRefusal('plivo', CRED)).toMatch(/sync them from its credential/);
   });
 
   it('with a credential on a carrier that takes numbers by hand: created pinned and assigned in one write, audited with the credential and tenant', async () => {

@@ -3,8 +3,10 @@ import {
   createRecordingAccessResolver,
   PLIVO_RECORDING_HOSTS,
   RecordingAccessRefusedError,
+  recordingAccessDepsFromConfig,
   recordingAccessProviders,
   refuseAllRecordingAccess,
+  twilioServiceRecordingAccount,
   type RecordingCallRef,
 } from '../../../src/telephony/recording-access.js';
 import {
@@ -252,12 +254,47 @@ describe('recording access: the table', () => {
   });
 
   it('lists exactly the carriers it can fetch for', () => {
-    expect(recordingAccessProviders().sort()).toEqual(['plivo', 'voicelink']);
+    expect(recordingAccessProviders().sort()).toEqual(['plivo', 'twilio', 'voicelink']);
   });
 
   it('the refuse-all default gives VoiceLink an empty list and refuses every BYOC credential', async () => {
     expect((await refuseAllRecordingAccess(voicelinkCall())).allowedHosts).toEqual([]);
     const err = await refusal(refuseAllRecordingAccess(plivoCall()));
     expect(err).toMatchObject({ reason: 'credential_unavailable', credentialKind: 'store_unconfigured' });
+  });
+});
+
+// docs/twilio.md TW3, §2.8: the deps carry the service's Twilio account and Twilio's redirect hosts,
+// for Twilio's entries (`test/unit/telephony/twilio/twilio-recording-access.test.ts`), built from
+// config in one place.
+describe('the recording access deps from config', () => {
+  const config = (accountSid: string, authToken: string) => ({
+    voicelinkRecording: { allowedHosts: VL_HOSTS },
+    plivoRecording: { redirectHosts: ['files.plivo.test'] },
+    twilioRecording: { redirectHosts: ['files.twilio.test'] },
+    telephony: { twilio: { accountSid, authToken } },
+  });
+  const credentials = () => source(cred());
+
+  it('carries every carrier`s hosts and the service`s Twilio account when both halves are set', () => {
+    expect(recordingAccessDepsFromConfig(config('sid', 'token'), credentials)).toEqual({
+      voicelinkHosts: VL_HOSTS,
+      plivoRedirectHosts: ['files.plivo.test'],
+      twilioService: { accountSid: 'sid', authToken: 'token' },
+      twilioRedirectHosts: ['files.twilio.test'],
+      credentials,
+    });
+  });
+
+  it('no Twilio service account unless both halves are set', () => {
+    expect(twilioServiceRecordingAccount({ accountSid: '', authToken: '' })).toBeNull();
+    expect(twilioServiceRecordingAccount({ accountSid: 'sid', authToken: '' })).toBeNull();
+    expect(twilioServiceRecordingAccount({ accountSid: '', authToken: 'token' })).toBeNull();
+    expect(twilioServiceRecordingAccount(undefined)).toBeNull();
+    expect(recordingAccessDepsFromConfig(config('', ''), credentials).twilioService).toBeNull();
+  });
+
+  it('Twilio has an entry on both account modes (TW-B), read from these deps', () => {
+    expect(recordingAccessProviders()).toContain('twilio');
   });
 });

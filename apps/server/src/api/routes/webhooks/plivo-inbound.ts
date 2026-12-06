@@ -23,7 +23,10 @@
 //     cannot answer, the check fails CLOSED (QA-F11): a 503 on either URL, so Plivo answers the
 //     caller from the Application's fallback answer URL (and retries a hangup), and a replay
 //     cannot slip through an outage.
-// A refusal on the answer URL is a hangup (`<Hangup/>`); on the status URL a 403.
+// A refusal on the answer URL is a hangup (`<Hangup/>`); on the status URL a 403. A credential
+// that could not be READ (its row, the credential store or the keyring: `findInboundForCallback`
+// or `inboundCallbackAdapter` throws) is a fault, not a refusal: the fallback message on the
+// answer URL, a 503 on the status URL (Plivo retries it).
 //
 // The fallback answer URL takes no token and reads nothing: it is what Plivo plays while we are
 // unreachable, so it answers the same fixed XML to anyone (rate-limited as every webhook, by the
@@ -44,6 +47,7 @@ import { UUID_RE } from '../../../utils/uuid.js';
 import { withTimeout } from '../../../utils/with-timeout.js';
 import { PLIVO_HANGUP_XML } from '../../../telephony/plivo/plivo.adapter.js';
 import { hashInboundToken } from '../../../telephony/plivo/inbound-token.js';
+import { inboundQueryToken } from '../../../telephony/inbound/inbound-token.js';
 import { PLIVO_INBOUND_ROUTES, inboundSignedUrl } from '../../../telephony/plivo/inbound-urls.js';
 import { PLIVO_SIGNATURE_V3_NONCE_HEADER, headerValue } from '../../../telephony/plivo/plivo-signature.js';
 import {
@@ -104,7 +108,10 @@ interface Verified {
   nonce: string;
 }
 
-/** Checks 1–3 of the header. Null: refused (logged, with ids only); `unavailable`: the replay guard could not be asked. */
+/**
+ * Checks 1–3 of the header. Null: refused (logged, with ids only); `unavailable`: the replay guard
+ * could not be asked. Throws when the credential could not be read: a fault, answered as one.
+ */
 async function verify(bridge: WebRtcBridgeManager, input: PlivoInboundCallbackInput): Promise<Verified | null | 'unavailable'> {
   const { kind, credentialId } = input;
   if (!UUID_RE.test(credentialId)) {
@@ -267,7 +274,7 @@ export function registerPlivoInboundWebhookRoutes(
 ): void {
   const route = (kind: Kind): void => {
     app.post(`/plivo/${PLIVO_INBOUND_ROUTES[kind]}/:credentialId`, async (
-      request: FastifyRequest<{ Params: { credentialId: string }; Querystring: { token?: string } }>,
+      request: FastifyRequest<{ Params: { credentialId: string }; Querystring: Record<string, unknown> }>,
       reply: FastifyReply,
     ) => {
       const send = (a: Answer) => reply.code(a.statusCode).type(a.contentType).send(a.body);
@@ -276,7 +283,7 @@ export function registerPlivoInboundWebhookRoutes(
       return send(await handlePlivoInboundCallback(bridge, {
         kind,
         credentialId: request.params.credentialId,
-        token: request.query?.token,
+        token: inboundQueryToken(request.query),
         requestUrl: request.url,
         params: formParams(request.body),
         headers: signatureHeaders(request.headers),
