@@ -45,12 +45,16 @@ const HANDLED_SQL = `${AGENT_LEG_TALK_ATTEMPT_SQL}
  * One statement for every running campaign. The window's instant is `$4` when a test pins it,
  * else `now()`; `t.at` names it once so every bound below reads the same instant.
  *
- * - **The join bound is an index's range.** `a.campaign_id = c.id AND a.dialed_at > at − lookback`
- *   can be a range on `idx_agency_attempts_campaign_dialed (campaign_id, dialed_at)` per running
+ * - **The join bound is an index's range.** `a.campaign_id = c.id AND a.dialed_at > at −
+ *   GREATEST(window, lookback)` can be a range on `idx_agency_attempts_campaign_dialed (campaign_id, dialed_at)` per running
  *   campaign. On the measured seed (docs/predictive.md §8, "Its cost") the planner chose a bitmap
  *   scan of `idx_agency_attempts_billing (dialed_at, campaign_id)` over the last hour's dials of
  *   EVERY campaign, joined to the running ones: either way the read is bounded by the last hour of
  *   dials, never by history, but with that plan it grows with the whole fleet's last hour.
+ *   The bound is the wider of the two halves' own: the dial half reaches back `window`, the handle
+ *   half (dialled within the lookback) `lookback`, each half keeping its own condition inside, so
+ *   a window wider than the lookback still counts every paced dial `windowSamples` counts. At the
+ *   defaults (600 s, 3600 s) it is the lookback, as it always was.
  * - **LEFT JOIN**, so a running campaign with no dial in the hour is a row of zeros: the
  *   refresher learns the running campaigns from this read alone, and still publishes their
  *   busy agents.
@@ -84,11 +88,12 @@ const WINDOW_SQL = `
               -- Paced dials only; the handle half keeps the others: any call keeps its agent busy.
               AND ${PACED_ATTEMPT_SQL}) AS dial_half,
              (${HANDLED_SQL}
+              AND a.dialed_at > t.at - make_interval(secs => $3::int)
               AND ${FREED_AT_SQL} > t.at - make_interval(secs => $1::int)
               AND ${FREED_AT_SQL} <= t.at) AS handle_half
         FROM agency_call_attempts a
        WHERE a.campaign_id = c.id
-         AND a.dialed_at > t.at - make_interval(secs => $3::int)
+         AND a.dialed_at > t.at - make_interval(secs => GREATEST($1::int, $3::int))
     ) a ON true
    GROUP BY c.tenant_id, c.id`;
 

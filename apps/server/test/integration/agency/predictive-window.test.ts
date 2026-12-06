@@ -131,6 +131,27 @@ describe('AgencyPredictiveWindowRepository.windows (real Postgres)', () => {
     expect([...rows[0]!.wrapupSec].sort((x, y) => x - y)).toEqual([0, 5, 12, 25]);
   });
 
+  it('with a window wider than the handle lookback, still equals windowSamples: the lookback bounds the handle half only', async () => {
+    const a = await insertAgencyCampaign({ status: 'running' });
+    const opts = { windowSec: 7200, handleLookbackSec: 3600 };
+    // Paced dials older than the lookback and inside the window: the dial half counts them.
+    await seed(a, { state: 'ended', outcome: 'no_answer', dialed_at: ago(5000), ended_at: ago(4970) });
+    await seed(a, { state: 'ended', outcome: 'abandoned', dialed_at: ago(4000), answered_at: ago(3993), ended_at: ago(3990) });
+    await seed(a, { state: 'ended', outcome: 'no_answer', dialed_at: ago(7300), ended_at: ago(7270) }); // past the window: out
+    // Handled calls: freed in the window, but only those dialled within the lookback are handle samples.
+    await handled(a, 4000, 90, 10); // dialled ~4106 s ago: a dial, not a handle sample
+    await handled(a, 2000, 90, 10); // dialled ~2106 s ago: both
+    await handled(a, 100, 3700, 0); // dialled ~3806 s ago, freed in the window: a dial, not a handle sample
+
+    const rows = await agencyPredictiveWindowRepository.windows({ at: AT, ...opts });
+    expect(rows).toHaveLength(1);
+    const expected = windowSamples(await timingsOf(a.id), AT.getTime(), opts);
+    // Not vacuous: the dials past the lookback are counted, the handle calls dialled past it are not.
+    expect(expected).toMatchObject({ resolvedDials: 5, answeredDials: 4, unresolvedDials: 0 });
+    expect(expected.handleSec).toEqual([100]);
+    expectSameSamples(rows[0]!, expected);
+  });
+
   it('agrees with the domain at now() when no instant is pinned', async () => {
     const a = await insertAgencyCampaign({ status: 'running' });
     const now = Date.now();
