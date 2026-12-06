@@ -58,6 +58,7 @@ Nothing else outside `telephony/twilio/` and Twilio's own routes branches on the
 |---|---|---|
 | `name` | `'twilio'` | `agency_calls.provider` and `telephony_provider` are `VARCHAR(20)`; `telephony_providers.name` seeded by migration `0094` |
 | `cancelsRinging` | `true` | A call has its id (`CA…`) from the create-call answer, and `POST …/Calls/{sid}.json` with `Status=completed` ends it ringing or live. SP3's warning is not shown |
+| `machineDetection` | `false` | No answering-machine detection on the dial yet (docs/predictive.md PD6, stage 8). With `cancelsRinging` true, `carrierSupportsPredictive` offers Twilio predictive dialling like Plivo (docs/predictive.md PR2, pending Manas); nothing reads it before phase 2 |
 | `accounts` | `{ service: true, tenant: true }` | Manas asked for both |
 | `inbound` | `true` (TW-E is built) | Tenant accounts only (TW19, TW21) |
 | `recordingsArePublic` | `false` | Twilio asks for HTTP Basic on every media URL **(checked)**, so every recording goes through the recording proxy on both account modes (CR12, B21) |

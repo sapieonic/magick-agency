@@ -41,7 +41,7 @@ describe('feature-flag registry', () => {
       }
     });
 
-    it('declares exactly agency_call_analysis, agency_dialer_enabled, agency_late_binding, agency_softphone_enabled, agency_console_alaw8, agency_contact_assignment_enabled, agency_reports_enabled, agency_inbound_enabled, agency_inbound_ring_enabled, agency_live_listen_enabled, agency_live_listen_unrecorded, agency_floor_assist_enabled, agency_compare_enabled, agency_team_performance_enabled, agency_campaign_templates_enabled, agency_automations_enabled, agency_talking_style_enabled, agency_talking_style_sample_percent, agency_talking_style_daily_cap', () => {
+    it('declares exactly agency_call_analysis, agency_dialer_enabled, agency_late_binding, agency_softphone_enabled, agency_console_alaw8, agency_contact_assignment_enabled, agency_reports_enabled, agency_inbound_enabled, agency_inbound_ring_enabled, agency_live_listen_enabled, agency_live_listen_unrecorded, agency_floor_assist_enabled, agency_compare_enabled, agency_team_performance_enabled, agency_campaign_templates_enabled, agency_automations_enabled, agency_talking_style_enabled, agency_talking_style_sample_percent, agency_talking_style_daily_cap, agency_predictive_enabled', () => {
       expect(getFlag('agency_call_analysis')).toBeDefined();
       expect(getFlag('agency_dialer_enabled')).toBeDefined();
       expect(getFlag('agency_late_binding')).toBeDefined();
@@ -61,6 +61,7 @@ describe('feature-flag registry', () => {
       expect(getFlag('agency_talking_style_enabled')).toBeDefined();
       expect(getFlag('agency_talking_style_sample_percent')).toBeDefined();
       expect(getFlag('agency_talking_style_daily_cap')).toBeDefined();
+      expect(getFlag('agency_predictive_enabled')).toBeDefined();
       expect(allFlags().map((f) => f.key)).toEqual([
         'agency_call_analysis', 'agency_dialer_enabled', 'agency_late_binding', 'agency_softphone_enabled',
         'agency_console_alaw8', 'agency_contact_assignment_enabled', 'agency_reports_enabled', 'agency_inbound_enabled',
@@ -68,6 +69,7 @@ describe('feature-flag registry', () => {
         'agency_floor_assist_enabled', 'agency_compare_enabled', 'agency_team_performance_enabled',
         'agency_campaign_templates_enabled', 'agency_automations_enabled',
         'agency_talking_style_enabled', 'agency_talking_style_sample_percent', 'agency_talking_style_daily_cap',
+        'agency_predictive_enabled',
       ]);
     });
 
@@ -239,6 +241,17 @@ describe('feature-flag registry', () => {
       expect(f.clientExposed).toBe(true);
       expect(f.envVar).toBe('FF_AGENCY_AUTOMATIONS');
       expect(f.policy).toBeUndefined();
+    });
+
+    it('agency_predictive_enabled is boolean, default OFF, tenant and account only, server-only, never bulk', () => {
+      const f = getFlag('agency_predictive_enabled')!;
+      expect(f.type).toBe('boolean');
+      // Off, offering nothing yet (docs/predictive.md, PD1, phase 1).
+      expect(f.default).toBe(false);
+      expect(f.scopes).toEqual(['tenant', 'account']);
+      expect(f.clientExposed).toBeFalsy();
+      expect(f.envVar).toBeUndefined();
+      expect(f.policy).toMatchObject({ bulk_allowed: false, reason_required_to_enable: true });
     });
   });
 

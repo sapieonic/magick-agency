@@ -261,6 +261,10 @@ describe('the tenant`s Auth Token rotated while a call is up (TW9: the rotation 
 
     const row = await terminalRow(callId);
     expect(row).toMatchObject({ status: 'completed', provider_call_id: call.sid, telephony_credential_id: r.credentialId });
+    // The row is no sign the terminal callback was answered: the carrier stops the stream before it
+    // posts the callback, and the stream's `stop` alone ends the row. Wait for the callback itself
+    // (recorded once our answer to it has been read), then read how it was answered.
+    await waitFor('the terminal status callback answered', () => call.callbacks.some((c) => c.to === 'status' && c.what === 'completed'));
     expect(call.callbacks.filter((c) => c.to === 'status').map((c) => [c.what, c.status])).toEqual([['ringing', 200], ['ringing', 403], ['completed', 200]]);
 
     // The old version retired longer ago than the grace (as the clock would have it a day on).

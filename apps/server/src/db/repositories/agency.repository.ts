@@ -120,6 +120,11 @@ export {
   agencyLiveConcurrencyRepository,
 } from './agency/fleet-metrics.repository.js';
 export type { AgencyLiveAttemptStateRow, AgencyLiveManualCallStateRow } from './agency/fleet-metrics.repository.js';
+export {
+  AgencyPredictiveWindowRepository,
+  agencyPredictiveWindowRepository,
+} from './agency/predictive-window.repository.js';
+export type { PredictiveWindowRow } from './agency/predictive-window.repository.js';
 export { AgencyAgentStatsRepository, agencyAgentStatsRepository } from './agency/agent-stats.repository.js';
 export {
   AgencyInsightsPacingRepository,

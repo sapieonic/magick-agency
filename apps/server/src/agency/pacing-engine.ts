@@ -104,6 +104,7 @@ import {
 } from './pacing/dial-scopes.js';
 import { AGENCY_CAMPAIGN_COLUMN_DEFAULTS } from '@magick-agency/contracts/agency';
 import { holdBackForInbound, type InboundHold } from './pacing/inbound-hold-back.js';
+import { pacingStrategyFor, type PacingStrategyLookup } from './pacing/pacing-strategy.js';
 import { getFeatureFlagService, FLAGS } from '../feature-flags/index.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type AgentQueueReading } from './pacing/agent-queue.js';
@@ -308,6 +309,11 @@ export const DEDICATION_READ_FAILURE_LOG_MS = 60_000;
  * `nothing_due` is contact assignment's (`strict` / `preferred`): agents are available but
  * none has a contact due (own, or in `preferred` mode the pool), so none was reserved. Benign,
  * and NOT quiescent: time passing makes contacts due, and no event announces that.
+ *
+ * `strategy_held` is the pacing strategy's (docs/predictive.md §4): agents were pickable and the
+ * campaign's strategy asked for no dial (predictive, with enough calls already ringing). Power
+ * never records it. Benign, out of the account's split like `no_contacts`, and NOT quiescent:
+ * the strategy's inputs (its brake, its forecasts) move with time, not only with events.
  */
 
 /** Why a scheduled tick ran in full (a metric label, see `agencyPacingTicksTotal`). */
@@ -375,6 +381,11 @@ export interface PacingEngineOptions {
    * repositories admission reads and the concurrency-control seam.
    */
   scopes?: PacingScopeSource;
+  /**
+   * Which strategy a campaign asks for its demand by (`pacing/pacing-strategy.ts`, docs/predictive.md
+   * §4). Default {@link pacingStrategyFor}: power for every campaign in phase 1.
+   */
+  strategyFor?: PacingStrategyLookup;
 }
 
 /** One tick, as the engine saw it. For tests and the measurement harness only. */
@@ -493,7 +504,11 @@ export class PacingEngine {
     this.dedications = options.dedications ?? new DedicatedCallerIdCache(ttl, this.now);
     this.history = options.history ?? new PacingHistoryAccumulator();
     this.shareWaitMs = options.shareWaitMs ?? PACING_SHARE_WAIT_MS;
+    this.strategyFor = options.strategyFor ?? pacingStrategyFor;
   }
+
+  /** {@link PacingEngineOptions.strategyFor}. Asked once per planned tick. */
+  private readonly strategyFor: PacingStrategyLookup;
 
   /** {@link PacingEngineOptions.shareWaitMs}. Read per round. */
   private readonly shareWaitMs: number;
@@ -1620,7 +1635,7 @@ export class PacingEngine {
         // runs beside the dialing, and a move wakes the campaign for the next round.
         this.maybeStartOwnerSweeps(campaign);
         const plan = await this.planTick(campaign, round, hold);
-        // Reported, or returned before it could (`no_agents`, `nothing_due`, `no_contacts`):
+        // Reported, or returned before it could (`no_agents`, `nothing_due`, `no_contacts`, `strategy_held`):
         // out of the split.
         round.withdraw(campaignId);
         inRound = null;
@@ -1644,6 +1659,11 @@ export class PacingEngine {
           // count reading 0 (MC2): the same state, found before the claim rather than by it.
           willBeQuiescent = false;
           openPendingSeen = plan.openPendingSeen === true;
+        } else if (plan.idle === 'strategy_held') {
+          // The strategy held back with agents free: its inputs move with time (its brake, its
+          // forecasts) and nothing publishes that, so not quiescent. Nothing was claimed, so
+          // completion is evaluated as on any idle tick.
+          willBeQuiescent = false;
         } else if (plan.shareHeld) {
           // `no_slots` only because the account's split (MC1) gave this round's slots to
           // another campaign while the account had headroom: not quiescent (MC5). No event
@@ -1886,9 +1906,27 @@ export class PacingEngine {
      *     take one. Attempts already in flight have their agent and must not be
      *     charged against this half.
      */
+    // ── The campaign's demand: its pacing strategy's (docs/predictive.md §4) ─────────
+    // The strategy says how many dials the campaign would like; everything below bounds it
+    // exactly as before. Power (every campaign in phase 1, `pacing/pacing-strategy.ts`) asks one
+    // per pickable agent, so its demand is `pickable.length` as it always was. The demand is
+    // also clamped to `pickable.length`: the dial reserves one of `pickable` per call, so it
+    // could not place more. Ring-first dialling (predictive, phase 2) lifts that clamp, with
+    // the ringing and waiting counts power ignores.
+    const strategy = this.strategyFor(campaign);
+    const asked = strategy.demand({ idleAgents: pickable.length });
+    if (!(asked > 0)) {
+      // Agents pickable (`pickable` is never empty here) and the strategy chose not to dial:
+      // its own hold, not an empty roster (`no_contacts`). Out of the split like an empty roster
+      // (`runTick` withdraws it), so its share goes to the account's other campaigns (MC1): it
+      // asked for none. Power asks one per pickable agent, so it never comes here.
+      if (!round.contended(accountKey)) this.demandCap.delete(campaign.id);
+      return { toDial: 0, candidates: [], accountLimit, occupied, idle: 'strategy_held' };
+    }
     // ── The account's split (decisions MC1, MC2) ──────────────────────────────
-    // `MAX(0, MIN(limit − occupied, idle))` for a campaign alone on its account this round,
-    // exactly as before, with no further statement. With two or more of the account's
+    // `MAX(0, MIN(limit − occupied, demand))` for a campaign alone on its account this round
+    // (`loneCampaignDials`), with no further statement: for power `MAX(0, MIN(limit − occupied,
+    // idle))`, exactly as before. With two or more of the account's
     // campaigns in the round, the round splits the headroom: each slot to the campaign with
     // the fewest live calls that can use one (`pacing/round.ts`). Each then states:
     //   • its own live attempts (one grouped read per account per round), and
@@ -1898,7 +1936,7 @@ export class PacingEngine {
     //     Both can still promise more than the claim finds, so the demand is also capped
     //     by what its last contended claim fell short by ({@link demandCap}, MC5).
     const contended = round.contended(accountKey);
-    let demand = pickable.length;
+    let demand = Math.max(0, Math.min(asked, pickable.length));
     let ownLive: number | null = null;
     if (!contended) {
       // Uncontended: nobody to hold back, so no cap (and none carried into a later contention).

@@ -171,6 +171,7 @@ describe('super-admin feature-flags routes', () => {
         'agency_floor_assist_enabled', 'agency_compare_enabled', 'agency_team_performance_enabled',
         'agency_campaign_templates_enabled', 'agency_automations_enabled',
         'agency_talking_style_enabled', 'agency_talking_style_sample_percent', 'agency_talking_style_daily_cap',
+        'agency_predictive_enabled',
       ]);
     });
 
@@ -379,11 +380,11 @@ describe('super-admin feature-flags routes', () => {
       reason_required_to_enable: true,
     };
 
-    it('the catalog and the detail read carry its policy; other flags carry none but talking style\'s', async () => {
+    it('the catalog and the detail read carry its policy; other flags carry none but talking style\'s and predictive dialling\'s', async () => {
       const catalog = (await app.inject({ method: 'GET', url: '/super-admin/feature-flags', headers: authHeaders() })).json();
       const byKey = new Map<string, unknown>(catalog.flags.map((f: { key: string }) => [f.key, f]));
       expect((byKey.get(FLAG) as { policy?: unknown }).policy).toEqual(POLICY);
-      const withPolicy = new Set([FLAG, 'agency_talking_style_enabled']);
+      const withPolicy = new Set([FLAG, 'agency_talking_style_enabled', 'agency_predictive_enabled']);
       for (const [key, entry] of byKey) if (!withPolicy.has(key)) expect(entry, key).not.toHaveProperty('policy');
       const detail = (await app.inject({ method: 'GET', url: `/super-admin/feature-flags/${FLAG}`, headers: authHeaders() })).json();
       expect(detail.flag.policy).toEqual(POLICY);

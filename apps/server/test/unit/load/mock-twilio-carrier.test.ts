@@ -872,15 +872,19 @@ describe('scripted calls against a bare server', () => {
     it('late: the recording is finished when the call ends (listed, its media served), its callback posted when the script says', async () => {
       carrier.setAutoRecordingCallbacks(false);
       let checked = false;
+      // Set when the script reaches the step after `hangup`: the call has ended and its terminal
+      // callback has been posted and answered (the call reads as ended before that callback is sent).
+      let hungUp = false;
       const call = await place({
         name: 'late recording callback',
-        steps: [{ do: 'answer' }, { do: 'connect' }, { do: 'hangup' }, { do: 'waitFor', until: () => checked, what: 'the test' }, { do: 'recording' }],
+        steps: [
+          { do: 'answer' }, { do: 'connect' }, { do: 'hangup' },
+          { do: 'waitFor', until: () => { hungUp = true; return checked; }, what: 'the test' },
+          { do: 'recording' },
+        ],
       });
-      await new Promise<void>((resolve, reject) => {
-        const t0 = Date.now();
-        const tick = () => (call.ended ? resolve() : Date.now() - t0 > 5_000 ? reject(new Error('no end')) : setTimeout(tick, 5));
-        tick();
-      });
+      await vi.waitFor(() => expect(hungUp).toBe(true), { timeout: 5_000 });
+      expect(call.ended).toBe(true);
       const rec = call.recordings[0]!;
       expect(rec.status).toBe('completed');
       expect(posts.map(route)).toEqual(['webrtc-answer:in-progress', 'webrtc-status:completed']);

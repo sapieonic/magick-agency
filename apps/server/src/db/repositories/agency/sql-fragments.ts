@@ -10,6 +10,7 @@
 // record must count the SAME thing, and two spellings of a JSONB predicate is how
 // two screens come to disagree about how many sales there were.
 import { successDispositionSql } from '@magick-agency/domain/success-disposition';
+import { MEASURED_WRAPUP_RESOLUTIONS } from '@magick-agency/domain/predictive/estimates';
 import { AGENCY_REDIALED_DISPOSITION_CODE } from '@magick-agency/contracts/agency';
 import { AUTO_DISPOSITION_CODE } from '../../../agency/disposition.js';
 import { NAME_GUESS_COLUMNS, squashColumnName } from '@magick-agency/domain/customer-name';
@@ -162,7 +163,7 @@ export function inboundUnsettledCallLateralSql(sessionId: string): string {
  * "shorten the allotment" — the opposite of what those events mean.
  */
 export const WRAPUP_MEASURED_RESOLUTIONS_SQL =
-  "wrapup_resolution IN ('disposition_submitted','auto_return','agent_returned')";
+  `wrapup_resolution IN (${MEASURED_WRAPUP_RESOLUTIONS.map((r) => `'${r}'`).join(',')})`;
 
 /**
  * A machine connect is an agent who sat through an answering machine, and the
@@ -525,6 +526,13 @@ export const HUMAN_CONNECT_ATTEMPT_SQL = `${CONVERSATION_ATTEMPT_SQL}
 
 /** The connect rate's denominator: placed, and not a wrap-up redial. See {@link HUMAN_CONNECT_ATTEMPT_SQL}. */
 export const PLACED_FIRST_DIAL_SQL = `(a.dialed_at IS NOT NULL AND a.redial_number = 0)`;
+
+/**
+ * A dial pacing placed (`AttemptTiming.paced` in `@magick-agency/domain/predictive/estimates`): not
+ * an agent's own dial (`agent_manual`) and not a wrap-up redial (`redial_of_attempt_id`). Names the
+ * attempt `a`. The predictive estimates' window, the go/no-go and their test read it.
+ */
+export const PACED_ATTEMPT_SQL = `(a.agent_manual = false AND a.redial_of_attempt_id IS NULL)`;
 
 /**
  * The attempts whose `ended_at - bridged_at` is the AGENT's talk time: bridged, ended, and not
