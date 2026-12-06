@@ -754,16 +754,69 @@ describe('PostCallAnalysisService with a fallback provider', () => {
     expect(fallback.generateJson).toHaveBeenCalledTimes(1);
   });
 
-  it('when the fallback is rate-limited after the primary failed, its rate limit goes to the worker', async () => {
+  it('primary refused, fallback rate-limited: the primary\'s refusal, naming both; never the fallback\'s rate limit', async () => {
     const primary = fakeClient('anthropic', 'test-model');
     primary.generateJson.mockRejectedValueOnce(new AiError('output_truncated', 'anthropic', 'cut off'));
     const fallback = fakeClient('gemini', 'gemini-3.5-flash');
     fallback.generateJson.mockRejectedValueOnce(new AiError('rate_limited', 'gemini', 'quota', 429));
 
-    await expect(withFallback(primary, fallback).analyze('call-f7', makeLog(), emptyConfig))
-      .rejects.toMatchObject({ kind: 'rate_limited', provider: 'gemini' });
+    const err = await withFallback(primary, fallback).analyze('call-f7', makeLog(), emptyConfig).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(AiError);
+    expect(err).toMatchObject({ kind: 'output_truncated', provider: 'anthropic', nonRetryable: true });
+    expect((err as Error).message).toContain('gemini gemini-3.5-flash: rate_limited: quota');
     expect(primary.generateJson).toHaveBeenCalledTimes(1);
     expect(fallback.generateJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('primary unusable three times, fallback at its spend cap (402): a retryable request_failed, not a rate limit', async () => {
+    vi.useFakeTimers();
+    const primary = fakeClient('anthropic', 'test-model');
+    primary.generateJson.mockResolvedValue({ text: 'not json', finish: 'stop', usage: { inputTokens: 5, outputTokens: 1 }, model: 'test-model' });
+    const fallback = fakeClient('gemini', 'gemini-3.5-flash');
+    fallback.generateJson.mockRejectedValue(new AiError('rate_limited', 'gemini', 'billing', 402, { rateLimit: { vendorCode: 'billing_error' } }));
+    let err: unknown;
+    try {
+      const outcome = withFallback(primary, fallback).analyze('call-f13', makeLog(), emptyConfig).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(30_000);
+      err = await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(err).toBeInstanceOf(AiError);
+    expect(err).toMatchObject({ kind: 'request_failed', provider: 'anthropic', nonRetryable: false });
+    expect((err as AiError).rateLimit).toBeUndefined();
+    expect(primary.generateJson).toHaveBeenCalledTimes(3);
+    // A rate limit is not retried in place: one request to the fallback.
+    expect(fallback.generateJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('a heartbeat that fails while the fallback is about to be asked ends the run with its own error, not a request_failed', async () => {
+    vi.useFakeTimers();
+    const primary = fakeClient('anthropic', 'test-model');
+    primary.generateJson.mockRejectedValue(new AiError('request_failed', 'anthropic', 'overloaded', 529));
+    const fallback = fakeClient('gemini', 'gemini-3.5-flash');
+    const fenced = Object.assign(new Error('fenced'), { nonRetryable: true });
+    // Three heartbeats for the primary's three requests, then the claim is gone.
+    const heartbeat = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(fenced);
+    let err: unknown;
+    try {
+      const outcome = withFallback(primary, fallback).analyze('call-f14', makeLog(), emptyConfig, { heartbeat }).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(30_000);
+      err = await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(err).toBe(fenced);
+    expect(heartbeat).toHaveBeenCalledTimes(4);
+    expect(primary.generateJson).toHaveBeenCalledTimes(3);
+    expect(fallback.generateJson).not.toHaveBeenCalled();
   });
 
   it('logs the billed requests that failed: a refusal with its usage, an answer that is not JSON', async () => {
@@ -851,8 +904,20 @@ describe('bothProvidersFailed: the more retryable outcome when the primary and t
     expect((err as Error).message).toContain('anthropic test-model: error: Invalid JSON in analysis response');
   });
 
-  it('a rate-limited fallback: its own error, for the breaker', () => {
+  it('a rate-limited fallback: the primary\'s outcome alone, never the fallback\'s rate limit (no breaker, no free requeue)', () => {
     const limited = ai('rate_limited', 'gemini');
-    expect(bothProvidersFailed(primary, ai('refused', 'anthropic'), fallback, limited)).toBe(limited);
+    for (const [p, kind] of [
+      ['refused', 'refused'],
+      ['output_truncated', 'output_truncated'],
+      ['request_failed', 'request_failed'],
+      ['timeout', 'request_failed'],
+    ] as const) {
+      const err = bothProvidersFailed(primary, ai(p, 'anthropic'), fallback, limited);
+      expect(err).not.toBe(limited);
+      expect(err).toMatchObject({ kind, provider: 'anthropic' });
+      expect(err.message).toContain('gemini gemini-3.5-flash: rate_limited: rate_limited here');
+    }
+    const unusable = bothProvidersFailed(primary, new Error('Empty response from analysis LLM'), fallback, limited);
+    expect(unusable).toMatchObject({ kind: 'request_failed', provider: 'anthropic' });
   });
 });

@@ -361,18 +361,23 @@ function describeFailure(client: AiClient, err: unknown): string {
  * The error a call fails with when the primary and the fallback both failed: the more
  * retryable outcome, so a fallback never makes the job fail where the primary alone would
  * have been tried again.
- *  - The fallback rate-limited: its own error, so the worker's breaker pauses for that vendor
- *    and the job is requeued without using an attempt.
+ *  - The fallback rate-limited: the primary's outcome alone, as if there were no fallback (a
+ *    permanent primary failure fails the job now; anything else is a retryable
+ *    `request_failed` that uses an attempt). Never a `rate_limited` error: the job would be
+ *    requeued without using an attempt and the primary billed again on every pass for as long
+ *    as the fallback stays limited (a spend cap can last the month), and the worker's
+ *    process-wide breaker would pause the primary's healthy traffic for the fallback's limit.
  *  - Either failure retryable (a server error, a timeout, an unusable answer): a retryable
  *    `request_failed` naming both.
  *  - Both permanent: a permanent error of the primary's kind naming both.
  * The message names both failures, so the job's `error_message` shows the primary's too.
  */
-export function bothProvidersFailed(primary: AiClient, primaryErr: unknown, fallback: AiClient, fallbackErr: unknown): unknown {
-  if (isRateLimited(fallbackErr)) return fallbackErr;
+export function bothProvidersFailed(primary: AiClient, primaryErr: unknown, fallback: AiClient, fallbackErr: unknown): AiError {
   const message = `Post-call analysis failed on the primary (${describeFailure(primary, primaryErr)}) `
     + `and on the fallback (${describeFailure(fallback, fallbackErr)})`;
-  if (isRetryable(primaryErr) || isRetryable(fallbackErr)) {
+  // A rate-limited fallback says nothing about the call: only the primary's failure counts.
+  const fallbackCounts = !isRateLimited(fallbackErr);
+  if (isRetryable(primaryErr) || (fallbackCounts && isRetryable(fallbackErr))) {
     return new AiError('request_failed', primary.provider, message, undefined, { cause: fallbackErr });
   }
   return new AiError((primaryErr as AiError).kind, primary.provider, message, undefined, { cause: fallbackErr });

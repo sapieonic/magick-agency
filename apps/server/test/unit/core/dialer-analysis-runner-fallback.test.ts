@@ -3,7 +3,8 @@
  * AI clients underneath): what a job becomes when one or both providers fail. The service's
  * own tests cover which error it throws; these cover what the worker does with it, so the two
  * cannot drift apart: a fallback must never turn a job the primary alone would retry into a
- * permanent failure, and a rate-limited primary must still reach the worker's breaker.
+ * permanent failure, a rate-limited primary must still reach the worker's breaker, and a
+ * rate-limited fallback must not (nor requeue the job for free while the primary is billed).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -44,6 +45,7 @@ vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn
 import { DialerAnalysisRunner, type DialerAnalysisConfig } from '../../../src/core/dialer-analysis-runner.js';
 import { PostCallAnalysisService } from '../../../src/analysis/analysis.service.js';
 import { AiError, type AiClient, type AiErrorKind } from '../../../src/ai/index.js';
+import { auditLogger } from '../../../src/audit/audit-logger.js';
 import { makeJobRecord } from '../../helpers/dialer-analysis-job.js';
 import type { WebRtcCallRecord } from '@magick-agency/db/models/agency-call.model';
 
@@ -204,7 +206,7 @@ describe('DialerAnalysisRunner with a fallback provider (real analysis service)'
     expect(mockJobRepo.requeueForRetry).not.toHaveBeenCalled();
   });
 
-  it('primary refuses, fallback rate-limited: the breaker hears of the fallback\'s vendor; requeued without an attempt', async () => {
+  it('primary refuses, fallback rate-limited: failed now on the primary\'s refusal; the breaker never hears of the fallback', async () => {
     const primary = fakeClient('anthropic', 'test-model');
     primary.generateJson.mockRejectedValue(fail('refused', 'anthropic'));
     const fallback = fakeClient('gemini', 'gemini-3.5-flash');
@@ -212,8 +214,59 @@ describe('DialerAnalysisRunner with a fallback provider (real analysis service)'
 
     const { outcome, onRateLimited } = await runWith(primary, fallback);
 
-    expect(outcome).toBe('rate_limited');
-    expect(onRateLimited).toHaveBeenCalledWith(expect.objectContaining({ vendor: 'gemini' }));
+    expect(outcome).toBe('failed');
+    expect(onRateLimited).not.toHaveBeenCalled();
+    expect(mockJobRepo.requeueRateLimited).not.toHaveBeenCalled();
+    const message = mockJobRepo.markFailed.mock.calls[0]![4] as string;
+    expect(message).toContain('anthropic test-model: refused');
+    expect(message).toContain('gemini gemini-3.5-flash: rate_limited');
+  });
+
+  it('primary answers unusably three times, fallback at its spend cap (402): requeued for retry using an attempt; no breaker', async () => {
+    const primary = fakeClient('gemini', 'gemini-3.5-flash');
+    primary.generateJson.mockResolvedValue({ ...ok, text: '' });
+    const fallback = fakeClient('anthropic', 'test-model');
+    fallback.generateJson.mockRejectedValue(fail('rate_limited', 'anthropic', 402));
+
+    const { outcome, onRateLimited } = await runWith(primary, fallback);
+
+    expect(outcome).toBe('retry');
+    expect(onRateLimited).not.toHaveBeenCalled();
+    expect(mockJobRepo.requeueRateLimited).not.toHaveBeenCalled();
+    expect(mockJobRepo.requeueForRetry).toHaveBeenCalledOnce();
+    expect(primary.generateJson).toHaveBeenCalledTimes(3);
+    expect(fallback.generateJson).toHaveBeenCalledOnce();
+
+    // On the last attempt the same pair fails the job: the attempts bound what the primary is billed.
+    vi.clearAllMocks();
+    for (const fn of Object.values(mockJobRepo)) fn.mockResolvedValue(true);
+    const analysisService = new PostCallAnalysisService({
+      client: primary as AiClient, timeoutMs: 30000, maxConversationTurns: 200, temperature: null,
+      fallback: { client: fallback as AiClient, temperature: null },
+    });
+    const runner = new DialerAnalysisRunner({ transcriber: transcriber as never, analysisService, config: CFG });
+    const last = runner.run({ ...job(), attempts: CFG.maxAttempts }, { onRateLimited });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await last).toBe('failed');
+    expect(onRateLimited).not.toHaveBeenCalled();
+  });
+
+  it('the claim lost just before the fallback is asked: abandoned, never failed or audited as a provider failure', async () => {
+    const primary = fakeClient('anthropic', 'test-model');
+    primary.generateJson.mockRejectedValue(fail('request_failed', 'anthropic', 503));
+    const fallback = fakeClient('gemini', 'gemini-3.5-flash');
+    // Alive while the primary is asked; fenced out once its three requests have failed.
+    mockJobRepo.heartbeat.mockImplementation(async () => primary.generateJson.mock.calls.length < 3);
+
+    const { outcome, onRateLimited } = await runWith(primary, fallback);
+
+    expect(outcome).toBe('abandoned');
+    expect(primary.generateJson).toHaveBeenCalledTimes(3);
+    expect(fallback.generateJson).not.toHaveBeenCalled();
     expect(mockJobRepo.markFailed).not.toHaveBeenCalled();
+    expect(mockJobRepo.requeueForRetry).not.toHaveBeenCalled();
+    expect(mockJobRepo.requeueRateLimited).not.toHaveBeenCalled();
+    expect(onRateLimited).not.toHaveBeenCalled();
+    expect(auditLogger.log).not.toHaveBeenCalledWith(expect.objectContaining({ eventType: 'dialer_call.analysis.failed' }));
   });
 });

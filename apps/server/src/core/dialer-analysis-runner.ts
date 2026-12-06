@@ -23,7 +23,7 @@ import {
 } from '../telephony/recording-access.js';
 import { TranscriptionError, type Transcriber, type TranscriptionResult } from '../transcription/types.js';
 import type { AnalysisAudio, AnalysisOutcome, PostCallAnalysisService } from '../analysis/index.js';
-import { AiError, type AiErrorKind } from '../ai/index.js';
+import { AiError, PERMANENT_AI_ERROR_KINDS } from '../ai/index.js';
 import type { AnalyticsConfig } from '@magick-agency/db/models/prompt.model';
 import type { CallAnalysisResult } from '@magick-agency/db/models/call.model';
 import type { ConversationEntry } from '@magick-agency/db/models/conversation-entry.model';
@@ -79,15 +79,6 @@ const RATE_LIMIT_BACKOFF_BASE_SECONDS = 60;
  * `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (the job's `error_code`).
  */
 export const ANALYSIS_TOO_SHORT = 'ANALYSIS_TOO_SHORT';
-/**
- * AI-layer error kinds a later attempt cannot fix: the job fails at once. A refusal or a
- * truncated answer comes back the same for the same transcript and settings (and has already
- * been through the fallback provider, when one is configured).
- */
-const PERMANENT_AI_ERRORS: ReadonlySet<AiErrorKind> = new Set([
-  'unsupported_input', 'unsupported_operation', 'invalid_config', 'refused', 'output_truncated',
-]);
-
 /** Internal control-flow signal: another replica/recovery generation owns the job. */
 class StaleAnalysisClaimError extends Error {
   /** `utils/retry.ts` must not ask again for a run that lost its claim. */
@@ -724,9 +715,12 @@ export class DialerAnalysisRunner {
       return 'rate_limited';
     }
 
+    // An AI-layer kind no later attempt fixes (`PERMANENT_AI_ERROR_KINDS`: a refusal or a cut-off
+    // answer comes back the same for the same transcript and settings, and has already been
+    // through the fallback provider when one is configured) fails the job at once.
     const retryable = isTx
       ? (err as TranscriptionError).retryable
-      : !(isAi && PERMANENT_AI_ERRORS.has(err.kind));
+      : !(isAi && PERMANENT_AI_ERROR_KINDS.has(err.kind));
     const attemptsExhausted = attempts >= this.cfg.maxAttempts;
 
     if (!retryable || attemptsExhausted) {
