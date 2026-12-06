@@ -56,7 +56,9 @@ vi.mock('@opentelemetry/api', () => {
   };
 });
 
-const { trackInboundQueueWaiting, trackListenSessionsActive } = await import('../src/metrics/agency.js');
+const {
+  trackInboundQueueWaiting, trackListenSessionsActive, setAgencyPredictiveEstimates, resetAgencyPredictiveEstimates,
+} = await import('../src/metrics/agency.js');
 
 const SOURCE = readFileSync(resolve(__dirname, '../src/metrics/agency.ts'), 'utf8');
 
@@ -228,6 +230,72 @@ describe('agency_listen_* (docs/listening.md)', () => {
     expect(collect()).toEqual([3]);
     trackListenSessionsActive(-1);
     expect(collect()).toEqual([0]);
+  });
+});
+
+describe('agency_predictive_* (docs/predictive.md §6, stage 1)', () => {
+  const NAMES = [
+    'agency_predictive_answer_probability', 'agency_predictive_resolved_dials',
+    'agency_predictive_time_to_answer_p50_seconds', 'agency_predictive_time_to_answer_p90_seconds',
+    'agency_predictive_answered_dials', 'agency_predictive_handle_mean_seconds',
+    'agency_predictive_handle_p50_seconds', 'agency_predictive_handled_calls',
+    'agency_predictive_busy_agents', 'agency_predictive_agents_free_within_15s',
+    'agency_predictive_next_free_seconds',
+  ];
+  const collect = (name: string) => {
+    const seen: Array<{ value: number; attrs?: Record<string, unknown> }> = [];
+    otel.gauges.get(name)!({ observe: (value, attrs) => { seen.push({ value, attrs }); } });
+    return seen;
+  };
+  const sample = {
+    tenant_id: 't1', campaign_id: 'c1',
+    resolvedDials: 40, answerProbability: 0.25, answeredDials: 10,
+    timeToAnswerP50Sec: null, timeToAnswerP90Sec: null,
+    handledCalls: 22, handleMeanSec: 180.5, handleP50Sec: 150,
+    busyAgents: 0, agentsFreeWithin15s: 0, nextFreeSec: null,
+  };
+
+  it('labels every gauge by tenant and campaign only (running campaigns, no quantile label)', () => {
+    for (const name of NAMES) expect(declaredLabels(name), name).toEqual(['tenant_id', 'campaign_id']);
+  });
+
+  it('publishes each figure, a null as absent (never 0), and a real 0 as 0', () => {
+    resetAgencyPredictiveEstimates();
+    setAgencyPredictiveEstimates([sample]);
+    const attrs = { tenant_id: 't1', campaign_id: 'c1' };
+    expect(collect('agency_predictive_answer_probability')).toEqual([{ value: 0.25, attrs }]);
+    expect(collect('agency_predictive_resolved_dials')).toEqual([{ value: 40, attrs }]);
+    expect(collect('agency_predictive_time_to_answer_p50_seconds')).toEqual([]);
+    expect(collect('agency_predictive_time_to_answer_p90_seconds')).toEqual([]);
+    expect(collect('agency_predictive_answered_dials')).toEqual([{ value: 10, attrs }]);
+    expect(collect('agency_predictive_handle_mean_seconds')).toEqual([{ value: 180.5, attrs }]);
+    expect(collect('agency_predictive_handle_p50_seconds')).toEqual([{ value: 150, attrs }]);
+    expect(collect('agency_predictive_handled_calls')).toEqual([{ value: 22, attrs }]);
+    expect(collect('agency_predictive_busy_agents')).toEqual([{ value: 0, attrs }]);
+    expect(collect('agency_predictive_agents_free_within_15s')).toEqual([{ value: 0, attrs }]);
+    expect(collect('agency_predictive_next_free_seconds')).toEqual([]);
+    // A NaN is not a measurement either.
+    setAgencyPredictiveEstimates([{ ...sample, handleMeanSec: Number.NaN }]);
+    expect(collect('agency_predictive_handle_mean_seconds')).toEqual([]);
+    resetAgencyPredictiveEstimates();
+  });
+
+  it('replaces the snapshot whole, and expires it at collection after 90 s without a refresh', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-06T10:00:00Z'));
+      setAgencyPredictiveEstimates([sample, { ...sample, campaign_id: 'c2' }]);
+      expect(collect('agency_predictive_busy_agents')).toHaveLength(2);
+      setAgencyPredictiveEstimates([{ ...sample, campaign_id: 'c2' }]);
+      expect(collect('agency_predictive_busy_agents').map((s) => s.attrs?.campaign_id)).toEqual(['c2']);
+      vi.setSystemTime(new Date('2026-12-06T10:01:30Z'));
+      expect(collect('agency_predictive_busy_agents')).toHaveLength(1);
+      vi.setSystemTime(new Date('2026-12-06T10:01:30.001Z'));
+      for (const name of NAMES) expect(collect(name), name).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      resetAgencyPredictiveEstimates();
+    }
   });
 });
 

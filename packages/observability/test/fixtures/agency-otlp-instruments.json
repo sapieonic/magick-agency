@@ -820,6 +820,110 @@
     ]
   },
   {
+    "name": "agency_predictive_agents_free_within_15s",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: expected busy agents free within 15 seconds (absent with too few calls to forecast)",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_answer_probability",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: share of resolved dials answered in the last 10 minutes, 0..1 (absent below 20 dials)",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_answered_dials",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: answered dials in the last 10 minutes, the sample behind the time to answer",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_busy_agents",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: agents on a call or in wrap-up now",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_handle_mean_seconds",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: mean talk plus wrap-up seconds of calls freed in the last 10 minutes (absent below 20 calls)",
+    "unit": "s",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_handle_p50_seconds",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: median talk plus wrap-up seconds of calls freed in the last 10 minutes (absent below 20 calls)",
+    "unit": "s",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_handled_calls",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: calls whose agent was freed in the last 10 minutes, the sample behind the handle time",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_next_free_seconds",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: expected seconds until the first busy agent is free (absent with nobody busy or too few calls)",
+    "unit": "s",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_resolved_dials",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: dials in the last 10 minutes that resolved, the sample behind the answer probability",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_time_to_answer_p50_seconds",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: median seconds from dial to answer in the last 10 minutes (absent below 20 answers)",
+    "unit": "s",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_time_to_answer_p90_seconds",
+    "kind": "ObservableGauge",
+    "description": "Running campaign: 90th percentile seconds from dial to answer in the last 10 minutes (absent below 20 answers)",
+    "unit": "s",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
     "name": "agency_reports_assemble_seconds",
     "kind": "Histogram",
     "description": "Seconds the assembler took to build and upload one report dataset, claim to recorded",

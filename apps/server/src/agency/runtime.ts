@@ -26,6 +26,7 @@ import { PacingEngine, type PacingStations, type ReservedReturn } from './pacing
 import { AgencyReaper, type AgencyReaperDeps } from './reaper.js';
 import { refreshAbandonmentWindow, startAbandonmentMetricsRefresh } from './abandonment-metrics.js';
 import { refreshLiveConcurrency, startLiveConcurrencyRefresh } from './live-concurrency-metrics.js';
+import { refreshPredictiveEstimates, startPredictiveEstimatesRefresh } from './predictive-estimates-metrics.js';
 import {
   ABANDONMENT_REFRESH_MS, AGENCY_LIVE_CONCURRENCY_REFRESH_MS,
   STATION_HEARTBEAT_SWEEP_MS,
@@ -142,6 +143,8 @@ export class AgencyRuntime {
   private abandonmentMetrics: { stop: () => void } | null = null;
   /** The live-concurrency refresh handle, live only between start and stop. */
   private liveConcurrencyMetrics: { stop: () => void } | null = null;
+  /** The predictive estimates' refresh handle (docs/predictive.md §6, stage 1), live only between start and stop. */
+  private predictiveEstimatesMetrics: { stop: () => void } | null = null;
   /**
    * The silent-station sweep. Armed by {@link wakeStationSweep} on every attach,
    * and dormant whenever this replica holds no stations.
@@ -1071,6 +1074,11 @@ export class AgencyRuntime {
     this.liveConcurrencyMetrics = startLiveConcurrencyRefresh(AGENCY_LIVE_CONCURRENCY_REFRESH_MS);
     void refreshLiveConcurrency().catch((err) =>
       log.warn({ err }, 'Initial agency live-concurrency refresh failed — the timer will retry'));
+    // Predictive dialling, stage 1: every running campaign's rolling estimates, as gauges.
+    // Nothing reads them in process; refreshed once at boot for the live-concurrency reason.
+    this.predictiveEstimatesMetrics = startPredictiveEstimatesRefresh(this.agents);
+    void refreshPredictiveEstimates(this.agents).catch((err) =>
+      log.warn({ err }, 'Initial predictive estimates refresh failed — the timer will retry'));
     log.info({ replicaId: this.replicaId }, 'Agency dialer runtime started');
   }
 
@@ -1093,6 +1101,9 @@ export class AgencyRuntime {
     // if the process somehow lingers.
     this.liveConcurrencyMetrics?.stop();
     this.liveConcurrencyMetrics = null;
+    // Timer only, the snapshot kept, as the live-concurrency one.
+    this.predictiveEstimatesMetrics?.stop();
+    this.predictiveEstimatesMetrics = null;
     this.dialer.stop();
     this.manualDialer.stop();
     // Timers only — agents are NOT returned to the pool here. Their sockets die

@@ -21,7 +21,7 @@ vi.mock('@magick-agency/observability', () => ({
   createChildLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { findSuppressed, abandonment, liveConcurrency } = vi.hoisted(() => ({
+const { findSuppressed, abandonment, liveConcurrency, predictive } = vi.hoisted(() => ({
   findSuppressed: vi.fn(),
   abandonment: {
     refreshAbandonmentWindow: vi.fn(async () => undefined),
@@ -31,6 +31,10 @@ const { findSuppressed, abandonment, liveConcurrency } = vi.hoisted(() => ({
     refreshLiveConcurrency: vi.fn(async () => undefined),
     startLiveConcurrencyRefresh: vi.fn(() => ({ stop: vi.fn() })),
   },
+  predictive: {
+    refreshPredictiveEstimates: vi.fn(async () => undefined),
+    startPredictiveEstimatesRefresh: vi.fn(() => ({ stop: vi.fn() })),
+  },
 }));
 vi.mock('../../../src/dnc/dnc.repository.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/dnc/dnc.repository.js')>()),
@@ -38,6 +42,7 @@ vi.mock('../../../src/dnc/dnc.repository.js', async (importOriginal) => ({
 }));
 vi.mock('../../../src/agency/abandonment-metrics.js', () => abandonment);
 vi.mock('../../../src/agency/live-concurrency-metrics.js', () => liveConcurrency);
+vi.mock('../../../src/agency/predictive-estimates-metrics.js', () => predictive);
 
 import { AgencyRuntime } from '../../../src/agency/runtime.js';
 import { DncRegistry } from '../../../src/agency/dnc-registry.js';
@@ -123,14 +128,21 @@ describe('AgencyRuntime — the hop collapses (in-process equivalence)', () => {
     liveConcurrency.startLiveConcurrencyRefresh.mockImplementation(() => {
       order.push('liveConcurrency.refresh'); return { stop: vi.fn() };
     });
+    predictive.startPredictiveEstimatesRefresh.mockImplementation(() => {
+      order.push('predictive.refresh'); return { stop: vi.fn() };
+    });
 
     await runtime.start();
     expect(order).toEqual([
       'dialer.start', 'reaper.reapOnStartup', 'reaper.start', 'pacing.start',
-      'abandonment.refresh', 'liveConcurrency.refresh',
+      'abandonment.refresh', 'liveConcurrency.refresh', 'predictive.refresh',
     ]);
     expect(abandonment.refreshAbandonmentWindow).toHaveBeenCalledTimes(1);
     expect(liveConcurrency.refreshLiveConcurrency).toHaveBeenCalledTimes(1);
+    // The predictive estimates read the agents' states through the runtime's own state machine.
+    expect(predictive.refreshPredictiveEstimates).toHaveBeenCalledTimes(1);
+    expect(predictive.refreshPredictiveEstimates).toHaveBeenCalledWith(runtime.agents);
+    expect(predictive.startPredictiveEstimatesRefresh).toHaveBeenCalledWith(runtime.agents);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -144,6 +156,22 @@ describe('AgencyRuntime — the hop collapses (in-process equivalence)', () => {
 
     await runtime.stop();
     expect(order).toEqual(['pacing.stop', 'reaper.stop', 'dialer.stop', 'wrapup.stop']);
+  });
+
+  it('stops the predictive estimates\' timer on stop, and not before start', async () => {
+    const runtime = new AgencyRuntime(fakeBridge(), null, '');
+    const stopTimer = vi.fn();
+    predictive.startPredictiveEstimatesRefresh.mockImplementation(() => ({ stop: stopTimer }));
+    vi.spyOn(runtime.dialer, 'start').mockImplementation(() => {});
+    vi.spyOn(runtime.reaper, 'reapOnStartup').mockResolvedValue({ attempts: 0, agents: 0 } as never);
+    vi.spyOn(runtime.reaper, 'start').mockImplementation(() => {});
+    vi.spyOn(runtime.pacing, 'start').mockImplementation(() => {});
+    vi.spyOn(runtime.pacing, 'stop').mockResolvedValue(undefined);
+    await runtime.start();
+    expect(stopTimer).not.toHaveBeenCalled();
+    await runtime.stop();
+    expect(stopTimer).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
