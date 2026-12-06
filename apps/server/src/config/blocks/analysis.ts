@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import { STYLE_MIN_TALK_SECONDS, STYLE_MOMENTS_MAX } from '@magick-agency/contracts/api/agency/coaching';
+import {
+  ANTHROPIC_EFFORTS,
+  ANTHROPIC_THINKING_MODES,
+  GEMINI_SERVICE_TIERS,
+  GEMINI_THINKING_LEVELS,
+} from '../../ai/types.js';
 import { blankAsUnset, envBoolean, type Env } from '../env.js';
 
 /**
@@ -65,18 +71,35 @@ function defaultTemperature(provider: AnalysisProvider): number | null {
 }
 
 /**
- * The provider post-call analysis falls back to when the primary fails for a call (refused,
- * a non-retryable error, or retries used up). Transcript only, a key and a model, resolved
- * like the primary's: the model defaults per provider (anthropic must name one), the key
- * falls back to the provider's shared key (`readAnalysisEnv`).
+ * The model and temperature a primary or fallback runs with: the ones set, else its provider's
+ * defaults. Only unset takes the default: `none` (null) stays none.
  */
-/** The shared key each fallback provider falls back to (`fallbackAnalysisKey`), for the boot message. */
+function withProviderDefaults<T extends { provider: AnalysisProvider; model?: string | undefined; temperature?: number | null | undefined }>(
+  side: T,
+): Omit<T, 'model' | 'temperature'> & { model: string; temperature: number | null } {
+  return {
+    ...side,
+    model: side.model ?? defaultAnalysisModel(side.provider),
+    temperature: side.temperature === undefined ? defaultTemperature(side.provider) : side.temperature,
+  };
+}
+
+/**
+ * The shared key each provider falls back to without a key of its own (`fallbackAnalysisKey`),
+ * also named in the boot message of a fallback with no key. Azure has none.
+ */
 const SHARED_KEY_ENV: Record<(typeof FALLBACK_PROVIDERS)[number], string> = {
   openai_compatible: 'OPENAI_API_KEY',
   gemini: 'GEMINI_API_KEY',
   anthropic: 'ANTHROPIC_API_KEY',
 };
 
+/**
+ * The provider post-call analysis falls back to when the primary fails for a call (refused,
+ * a non-retryable error, or retries used up). Transcript only, a key and a model, resolved
+ * like the primary's: the model defaults per provider (anthropic must name one), the key
+ * falls back to the provider's shared key (`readAnalysisEnv`).
+ */
 const analysisFallbackSchema = z.object({
   provider: z.preprocess(providerAlias, z.enum(FALLBACK_PROVIDERS)),
   model: z.preprocess(blankAsUnset, z.string().optional()),
@@ -87,16 +110,50 @@ const analysisFallbackSchema = z.object({
 /** An RFC 9110 header name (a token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
-/** Gemini 3.x thinking levels (`ai/gemini.client.ts` sends them upper-cased). */
-const GEMINI_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
-
-/** Gemini API service tiers (`@google/genai` `ServiceTier`), sent as given. */
-const GEMINI_SERVICE_TIERS = ['flex', 'standard', 'priority'] as const;
-
 /** A blank value is unset; anything else is trimmed and lower-cased (`MEDIUM` reads as `medium`). */
 function lowerCasedOrUnset(v: unknown): unknown {
   const value = blankAsUnset(v);
   return typeof value === 'string' ? value.trim().toLowerCase() : value;
+}
+
+/**
+ * Refuses each of `settings` (a key and its env var) that is set while `need.provider` is not
+ * used, rather than ignoring it: `need.selector` is the variable that picks the provider and
+ * `need.actual` what it picked; `need.orFallback`, the analysis fallback could be it too.
+ */
+function refuseSettingsWithout<K extends string>(
+  ctx: z.RefinementCtx,
+  data: { [P in K]?: unknown },
+  settings: ReadonlyArray<readonly [K, string]>,
+  need: { provider: 'gemini' | 'anthropic'; selector: string; actual: string; orFallback?: boolean },
+): void {
+  const vendor = need.provider === 'gemini' ? 'a Gemini' : 'an Anthropic';
+  const orFallback = need.orFallback ? ` (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=${need.provider})` : '';
+  for (const [key, env] of settings) {
+    if (data[key] === undefined) continue;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [key],
+      message: `${env} is ${vendor} setting: it needs ${need.selector}=${need.provider}, not ${need.actual}${orFallback}`,
+    });
+  }
+}
+
+/**
+ * An anthropic primary or fallback (`envPrefix` `POST_CALL_ANALYSIS_` or
+ * `POST_CALL_ANALYSIS_FALLBACK_`): its model is named, and no temperature is set.
+ */
+function checkAnthropic(
+  side: { model?: string | undefined; temperature?: number | null | undefined },
+  envPrefix: string,
+  issue: (key: 'model' | 'temperature', message: string) => void,
+): void {
+  if (!side.model) {
+    issue('model', `${envPrefix}MODEL must be set for ${envPrefix}PROVIDER=anthropic: there is no default Claude model`);
+  }
+  if (typeof side.temperature === 'number') {
+    issue('temperature', `${envPrefix}TEMPERATURE must be unset or none for anthropic: this server sends Anthropic no temperature`);
+  }
 }
 
 /**
@@ -186,45 +243,34 @@ const postCallAnalysisSchema = z.object({
    */
   maxOutputTokens: z.preprocess(blankAsUnset, z.coerce.number().int().min(1024).max(64000).optional()),
   /** anthropic only: `off` (unset) sends thinking disabled; `adaptive` lets the model think. */
-  anthropicThinking: z.preprocess(blankAsUnset, z.enum(['off', 'adaptive']).optional()),
+  anthropicThinking: z.preprocess(blankAsUnset, z.enum(ANTHROPIC_THINKING_MODES).optional()),
   /** anthropic only: `output_config.effort`; unset = `low`. */
-  anthropicEffort: z.preprocess(blankAsUnset, z.enum(['low', 'medium', 'high']).optional()),
+  anthropicEffort: z.preprocess(blankAsUnset, z.enum(ANTHROPIC_EFFORTS).optional()),
   /** Unset = no fallback: a failed analysis fails as it always has. */
   fallback: analysisFallbackSchema.optional(),
 }).superRefine((data, ctx) => {
   if (!data.enabled) return;
   const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
-  // The Gemini settings apply to every Gemini client of the block: the primary, the fallback, or both.
-  const geminiClient = data.provider === 'gemini' || data.fallback?.provider === 'gemini';
-  if (data.serviceTier !== undefined && !geminiClient) {
-    issue('serviceTier', `POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini)`);
+  // A provider's settings apply to every client of the block on it: the primary, the fallback, or both.
+  const uses = (provider: AnalysisProvider) => data.provider === provider || data.fallback?.provider === provider;
+  const unused = { selector: 'POST_CALL_ANALYSIS_PROVIDER', actual: data.provider, orFallback: true };
+  if (!uses('gemini')) {
+    refuseSettingsWithout(ctx, data, [
+      ['serviceTier', 'POST_CALL_ANALYSIS_SERVICE_TIER'],
+      ['thinkingLevel', 'POST_CALL_ANALYSIS_THINKING_LEVEL'],
+    ], { provider: 'gemini', ...unused });
   }
-  if (data.thinkingLevel !== undefined && !geminiClient) {
-    issue('thinkingLevel', `POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=gemini)`);
-  }
-  // Likewise the Anthropic settings, for an anthropic primary or fallback.
-  const anthropicClient = data.provider === 'anthropic' || data.fallback?.provider === 'anthropic';
-  if (!anthropicClient) {
-    for (const [key, env] of [
+  if (!uses('anthropic')) {
+    refuseSettingsWithout(ctx, data, [
       ['maxOutputTokens', 'POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS'],
       ['anthropicThinking', 'POST_CALL_ANALYSIS_ANTHROPIC_THINKING'],
       ['anthropicEffort', 'POST_CALL_ANALYSIS_ANTHROPIC_EFFORT'],
-    ] as const) {
-      if (data[key] === undefined) continue;
-      issue(key, `${env} is an Anthropic setting: it needs POST_CALL_ANALYSIS_PROVIDER=anthropic, not ${data.provider} (or POST_CALL_ANALYSIS_FALLBACK_PROVIDER=anthropic)`);
-    }
+    ], { provider: 'anthropic', ...unused });
   }
   if (data.input === 'audio' && data.provider !== 'gemini') {
     issue('input', `POST_CALL_ANALYSIS_INPUT=audio needs a provider that accepts audio (gemini), not ${data.provider}`);
   }
-  if (data.provider === 'anthropic') {
-    if (!data.model) {
-      issue('model', 'POST_CALL_ANALYSIS_MODEL must be set for POST_CALL_ANALYSIS_PROVIDER=anthropic: there is no default Claude model');
-    }
-    if (typeof data.temperature === 'number') {
-      issue('temperature', 'POST_CALL_ANALYSIS_TEMPERATURE must be unset or none for anthropic: this server sends Anthropic no temperature');
-    }
-  }
+  if (data.provider === 'anthropic') checkAnthropic(data, 'POST_CALL_ANALYSIS_', issue);
   const fb = data.fallback;
   if (fb) {
     if (data.input !== 'transcript') {
@@ -240,30 +286,15 @@ const postCallAnalysisSchema = z.object({
       && (fb.model ?? defaultAnalysisModel(fb.provider)) === (data.model ?? defaultAnalysisModel(data.provider))) {
       issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_PROVIDER and POST_CALL_ANALYSIS_FALLBACK_MODEL name the primary\'s provider and model: a fallback must be another provider or model');
     }
-    if (fb.provider === 'anthropic') {
-      if (!fb.model) {
-        issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_MODEL must be set for POST_CALL_ANALYSIS_FALLBACK_PROVIDER=anthropic: there is no default Claude model');
-      }
-      if (typeof fb.temperature === 'number') {
-        issue('fallback', 'POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE must be unset or none for anthropic: this server sends Anthropic no temperature');
-      }
-    }
+    if (fb.provider === 'anthropic') checkAnthropic(fb, 'POST_CALL_ANALYSIS_FALLBACK_', (_key, message) => issue('fallback', message));
   }
 }).transform((data) => ({
-  ...data,
-  model: data.model ?? defaultAnalysisModel(data.provider),
-  temperature: data.temperature === undefined ? defaultTemperature(data.provider) : data.temperature,
+  ...withProviderDefaults(data),
   timeoutMs: data.timeoutMs ?? (data.input === 'audio' ? 180_000 : 30_000),
   maxOutputTokens: data.maxOutputTokens ?? 16000,
   anthropicThinking: data.anthropicThinking ?? 'off',
   anthropicEffort: data.anthropicEffort ?? 'low',
-  fallback: data.fallback && {
-    ...data.fallback,
-    model: data.fallback.model ?? defaultAnalysisModel(data.fallback.provider),
-    temperature: data.fallback.temperature === undefined
-      ? defaultTemperature(data.fallback.provider)
-      : data.fallback.temperature,
-  },
+  fallback: data.fallback && withProviderDefaults(data.fallback),
 }));
 
 /**
@@ -378,17 +409,10 @@ const dialerAnalysisSchema = z.object({
 }).superRefine((data, ctx) => {
   // The Gemini transcription settings mean nothing to Sarvam: refused rather than ignored.
   if (data.enabled && data.transcriber !== 'gemini') {
-    for (const [key, env] of [
+    refuseSettingsWithout(ctx, data, [
       ['transcribeThinkingLevel', 'DIALER_TRANSCRIBE_THINKING_LEVEL'],
       ['transcribeServiceTier', 'DIALER_TRANSCRIBE_SERVICE_TIER'],
-    ] as const) {
-      if (data[key] === undefined) continue;
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: [key],
-        message: `${env} is a Gemini setting: it needs DIALER_TRANSCRIBER=gemini, not ${data.transcriber}`,
-      });
-    }
+    ], { provider: 'gemini', selector: 'DIALER_TRANSCRIBER', actual: data.transcriber });
   }
   if (data.enabled && data.minAnalysisTalkTimeSeconds !== undefined && data.minAnalysisTalkTimeSeconds < data.minTalkTimeSeconds) {
     ctx.addIssue({
@@ -411,6 +435,19 @@ const dialerAnalysisSchema = z.object({
     });
   }
 });
+
+/**
+ * Is a call of this talk time transcribed but not analysed (`minAnalysisTalkTimeSeconds`)? The
+ * enqueue then takes no talking style place for it, and the runner skips its analysis. Unset
+ * threshold or unknown talk time: no.
+ */
+export function isTranscriptOnly(
+  cfg: { minAnalysisTalkTimeSeconds?: number | undefined },
+  talkTimeSeconds: number | null | undefined,
+): boolean {
+  const min = cfg.minAnalysisTalkTimeSeconds;
+  return min !== undefined && talkTimeSeconds != null && talkTimeSeconds < min;
+}
 
 /**
  * The host VoiceLink serves call recordings from, e.g.
@@ -547,17 +584,14 @@ export const analysisConfigSchema = z.object({
 });
 
 /**
- * The shared key a provider falls back to. OPENAI_API_KEY is OpenAI's, so it is used
- * only when no base URL points the client somewhere else.
+ * The shared key a provider falls back to ({@link SHARED_KEY_ENV}). OPENAI_API_KEY is OpenAI's,
+ * so it is used only when no base URL points the client somewhere else.
  */
 function fallbackAnalysisKey(env: Env, provider: string | undefined, baseUrl: string | undefined): string | undefined {
-  if (provider === 'gemini') return env['GEMINI_API_KEY'];
-  if (provider === 'anthropic') return env['ANTHROPIC_API_KEY'];
+  if (provider === 'gemini' || provider === 'anthropic') return env[SHARED_KEY_ENV[provider]];
   if (provider === 'azure_openai') return undefined;
-  return baseUrl ? undefined : env['OPENAI_API_KEY'];
+  return baseUrl ? undefined : env[SHARED_KEY_ENV.openai_compatible];
 }
-
-const nonBlank = (v: string | undefined): string | undefined => (v?.trim() ? v : undefined);
 
 /** The fallback provider's settings, or undefined when POST_CALL_ANALYSIS_FALLBACK_PROVIDER is unset or blank. */
 function readAnalysisFallbackEnv(env: Env): Record<string, unknown> | undefined {
@@ -568,8 +602,8 @@ function readAnalysisFallbackEnv(env: Env): Record<string, unknown> | undefined 
     model: env['POST_CALL_ANALYSIS_FALLBACK_MODEL'],
     // The fallback has no base URL: openai_compatible is OpenAI itself.
     // Blank is unset: the shared key, not an empty one. No key at all is refused at boot.
-    apiKey: nonBlank(env['POST_CALL_ANALYSIS_FALLBACK_API_KEY'])
-      ?? nonBlank(fallbackAnalysisKey(env, provider === 'openai' ? 'openai_compatible' : provider, undefined)),
+    apiKey: blankAsUnset(env['POST_CALL_ANALYSIS_FALLBACK_API_KEY'])
+      ?? blankAsUnset(fallbackAnalysisKey(env, provider, undefined)),
     temperature: env['POST_CALL_ANALYSIS_FALLBACK_TEMPERATURE'],
   };
 }

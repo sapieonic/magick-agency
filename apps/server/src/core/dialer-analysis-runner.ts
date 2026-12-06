@@ -34,7 +34,7 @@ import type {
 } from '@magick-agency/db/models/agency-call.model';
 import type { DialerAnalysisJobRecord } from '@magick-agency/db/models/dialer-analysis-job.model';
 import { auditLogger } from '../audit/audit-logger.js';
-import { RECORDING_COPIES } from '../config/blocks/analysis.js';
+import { RECORDING_COPIES, isTranscriptOnly } from '../config/blocks/analysis.js';
 import { UNBUDGETED_LEASE, type RecordingLease } from './recording-byte-budget.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { Traced } from '@magick-agency/observability';
@@ -51,8 +51,7 @@ import {
 import { trackDialerCallAnalyzed } from '../analytics/posthog.js';
 import { STYLE_MOMENTS_MAX } from '@magick-agency/contracts/api/agency/coaching';
 import { transcriptWindowStart } from '../analysis/prompt-builder.js';
-import { styleReadingWriter } from '../analysis/style-writer.js';
-import { agencyCallStyleRepository } from '../db/repositories/agency.repository.js';
+import { giveStylePlaceBack, styleReadingWriter } from '../analysis/style-writer.js';
 
 const log = createChildLogger({ component: 'dialer-analysis-runner' });
 
@@ -351,7 +350,7 @@ export class DialerAnalysisRunner {
       //        completion records them: the usage counts meter it. ─
       const minAnalysisTalk = this.cfg.minAnalysisTalkTimeSeconds;
       const talkTime = call.talk_time_seconds;
-      if (minAnalysisTalk !== undefined && talkTime != null && talkTime < minAnalysisTalk) {
+      if (isTranscriptOnly(this.cfg, talkTime)) {
         const audioSeconds = billableAudioSeconds(recordingDurationSeconds, transcriberDurationSeconds);
         span?.setAttribute('analysis.audio_seconds', audioSeconds);
         const skipped = await dialerAnalysisJobRepository.markSkipped(
@@ -368,7 +367,9 @@ export class DialerAnalysisRunner {
         // setting was set or raised since) holds a taken place that no reading will fill: given back,
         // as the enqueue gives back a place its job does not carry. Best effort: a failure leaves the
         // row `queued`, which coverage counts `unreadable` (docs/talking-style.md §10, row a).
-        if (snapshot?.style_rubric_version != null) await giveStylePlaceBack(callId);
+        if (snapshot?.style_rubric_version != null) {
+          await giveStylePlaceBack(callId, 'Failed to give back the talking style place of a call whose analysis was skipped');
+        }
         log.info(
           {
             callId, jobId, talkTimeSeconds: talkTime, minAnalysisTalkTimeSeconds: minAnalysisTalk,
@@ -842,12 +843,6 @@ function coveredSeconds(entries: DialerTranscriptEntry[], fallback: number): num
     if (end > max) max = end;
   }
   return max > 0 ? max : fallback;
-}
-
-/** A taken talking style place whose job will never be read, deleted (only a `queued` row). Logged, never thrown. */
-async function giveStylePlaceBack(callId: string): Promise<void> {
-  await agencyCallStyleRepository.release(callId).catch((err: unknown) =>
-    log.warn({ err, callId }, 'Failed to give back the talking style place of a call whose analysis was skipped'));
 }
 
 /** analysis_audio_seconds = min(recording duration, transcriber-reported duration); recorded, not charged. */

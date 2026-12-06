@@ -114,6 +114,16 @@ export function styleReadingWriter(input: StyleWriterInput): StyleWriter {
   };
 }
 
+/**
+ * A `queued` style row (a taken place under the daily cap) whose reading will never come, deleted
+ * so it does not spend the cap: the enqueue's job does not carry it, or the runner skipped the
+ * analysis. Best effort: a failure is logged as `failure` and never thrown; the row then stays
+ * `queued`, which coverage counts `unreadable`.
+ */
+export async function giveStylePlaceBack(callId: string, failure: string): Promise<void> {
+  await agencyCallStyleRepository.release(callId).catch((err: unknown) => log.warn({ err, callId }, failure));
+}
+
 /** The analysis's per-turn sentiments, as the reading takes them (anything malformed is skipped there). */
 function turnSentimentsOf(analysis: CallAnalysisResult): StyleTurnSentiment[] {
   const turns = (analysis.common as { turn_sentiments?: unknown } | undefined)?.turn_sentiments;
