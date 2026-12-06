@@ -496,7 +496,8 @@ describe('surplus ringing is cancelled when the brake allows fewer', () => {
       await r.e.tickOnce('camp-p');
       await (r.e as any).drainCancels();
       expect(r.pooled.cancelRingingPooled).toHaveBeenCalledWith('camp-p', 8);
-      expect(inc).toHaveBeenCalledWith({ tenant_id: 't1', campaign_id: 'camp-p', event: 'cancelled' }, 8);
+      // The dialer counts each hangup it sends (`cancelRingingPooled`); pacing does not count them again.
+      expect(inc).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'cancelled' }), expect.anything());
     } finally {
       inc.mockRestore();
     }

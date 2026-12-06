@@ -2208,11 +2208,8 @@ export class PacingEngine {
     if (!pooled) return;
     void this.inFlightCancels.track((async () => {
       try {
+        // Counted `cancelled` by the dialer, where each hangup is sent: not here too.
         const sent = await pooled.cancelRingingPooled(campaign.id, n);
-        if (sent > 0) {
-          safeEmit('agency-predictive-surplus', () => agencyPredictiveSurplusDialsTotal.inc(
-            { tenant_id: campaign.tenant_id, campaign_id: campaign.id, event: 'cancelled' }, sent));
-        }
         log.info({ campaignId: campaign.id, asked: n, sent }, 'Cancelled surplus ringing calls — the brake allows fewer now');
       } catch (err) {
         log.warn({ err, campaignId: campaign.id, asked: n }, 'Could not cancel surplus ringing calls — they ring on');

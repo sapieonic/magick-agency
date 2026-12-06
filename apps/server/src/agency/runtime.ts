@@ -300,7 +300,14 @@ export class AgencyRuntime {
     this.dispatcher = dispatcher;
     this.pacing = new PacingEngine(
       redis, keyPrefix, this.replicaId, options.pacingStations ?? this.stations, this.agents, dispatcher, this.dnc,
-      { dedications: this.dedications },
+      {
+        dedications: this.dedications,
+        // Predictive dialling (docs/predictive.md §6 stages 4, 5): the dialer places the ring-first
+        // dials and picks the agent at the answer; the engine registers its candidate source on it.
+        // With media workers no campaign rings first (PD5): it dials 1:1 and says why (PD10).
+        pooledDialer: this.dialer,
+        mediaWorkers: config.processes.mediaWorkers,
+      },
     );
     if (options.reservedReturn) this.pacing.registerReservedReturn(options.reservedReturn);
     // The engine's "something may want to know a campaign finished" seam carries the
