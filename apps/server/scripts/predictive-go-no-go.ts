@@ -8,8 +8,12 @@
  *
  * Two sources:
  *
- *   # The attempts table (exact, one sample per call). DATABASE_URL as the server's; the reads run
- *   # in one READ ONLY transaction, so it is safe against staging or production.
+ *   # The attempts table (exact, one sample per call). DATABASE_URL as the server's. Read-only and
+ *   # bounded: one grouped query lists the campaigns in scope with their dial counts, then each
+ *   # campaign is read by its own short statements, so one campaign's rows are in memory at a time
+ *   # (at most --max-dials-per-campaign, the most recent) and no snapshot stays open across the run.
+ *   # Every statement runs read-only under a statement timeout. The listing still scans the period's
+ *   # attempts once, so against production run it with --campaign, or off-peak.
  *   pnpm tsx scripts/predictive-go-no-go.ts --database --days 30                 # every campaign with enough calls
  *   pnpm tsx scripts/predictive-go-no-go.ts --database --campaign <uuid> --days 14
  *
@@ -19,18 +23,22 @@
  *
  * Options: --agents 10,20,30 (team sizes to simulate; default: the measured size, then 10, 20, 30
  * and 50), --seeds 10, --hours 8 (a simulated calling day, at most 8), --ceiling 2 (most calls per
- * free agent), --target 2 (target abandoned %), --min-answered 200 (campaigns with fewer answered
- * calls are skipped), --json <file> (write every result).
+ * free agent, 1 to 3), --target 2 (target abandoned %), --min-answered 200 (campaigns with fewer
+ * answered calls are skipped; 0 skips only those with nothing to draw from), --json <file> (write
+ * every result). The database read: --days 30, --campaign <uuid> (repeatable),
+ * --max-dials-per-campaign 200000 (a campaign with more dials in the period is read from its most
+ * recent ones), --statement-timeout-ms 60000 (each statement's limit).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import pg from 'pg';
 import type { CampaignFigures } from '@magick-agency/domain/predictive/figures';
 import { buildCampaignFigures, quantile, type AttemptTiming } from '@magick-agency/domain/predictive/estimates';
 import { figuresFromHistograms, type CumulativeHistogram } from '@magick-agency/domain/predictive/histogram-figures';
+import { MAX_BRAKE_CEILING, MIN_BRAKE_CEILING } from '@magick-agency/domain/predictive/brake';
 import { compare, MAX_SIMULATION_AGENTS, MAX_SIMULATION_SEC, type ModeComparison } from '@magick-agency/domain/predictive/simulator';
 import { PACED_ATTEMPT_SQL } from '../src/db/repositories/agency/sql-fragments.js';
 
-interface Options {
+export interface Options {
   source: 'database' | 'histograms';
   histogramsFile?: string;
   campaigns: string[];
@@ -41,11 +49,26 @@ interface Options {
   ceiling: number;
   target: number;
   minAnswered: number;
+  maxDialsPerCampaign: number;
+  statementTimeoutMs: number;
   json?: string;
 }
 
-function parseArgs(argv: readonly string[]): Options {
-  const o: Options = { source: 'database', campaigns: [], days: 30, seeds: 10, hours: 8, ceiling: 2, target: 2, minAnswered: 200 };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A whole number of at least `min`, or a clear error naming the option. */
+function whole(option: string, raw: string, min: number): number {
+  const n = Number(raw);
+  if (raw.trim() === '' || !Number.isInteger(n) || n < min) throw new Error(`${option} takes a whole number of at least ${min}, got "${raw}"`);
+  return n;
+}
+
+/** The command line as options, every value checked. Exported for its test. */
+export function parseArgs(argv: readonly string[]): Options {
+  const o: Options = {
+    source: 'database', campaigns: [], days: 30, seeds: 10, hours: 8, ceiling: 2, target: 2, minAnswered: 200,
+    maxDialsPerCampaign: 200_000, statementTimeoutMs: 60_000,
+  };
   let chosen = false;
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]!;
@@ -56,14 +79,21 @@ function parseArgs(argv: readonly string[]): Options {
     };
     if (a === '--database') { o.source = 'database'; chosen = true; }
     else if (a === '--histograms') { o.source = 'histograms'; o.histogramsFile = v(); chosen = true; }
-    else if (a === '--campaign') o.campaigns.push(v());
-    else if (a === '--days') o.days = Number(v());
+    else if (a === '--campaign') {
+      const id = v();
+      if (!UUID.test(id)) throw new Error(`--campaign takes a campaign id (a UUID), got "${id}"`);
+      o.campaigns.push(id);
+    }
+    else if (a === '--days') o.days = whole(a, v(), 1);
     else if (a === '--agents') o.agents = v().split(',').map(Number);
-    else if (a === '--seeds') o.seeds = Number(v());
+    else if (a === '--seeds') o.seeds = whole(a, v(), 1);
     else if (a === '--hours') o.hours = Number(v());
     else if (a === '--ceiling') o.ceiling = Number(v());
     else if (a === '--target') o.target = Number(v());
-    else if (a === '--min-answered') o.minAnswered = Number(v());
+    // 0 is allowed: no answered-count floor, only "something to draw from" (the simulator's own need).
+    else if (a === '--min-answered') o.minAnswered = whole(a, v(), 0);
+    else if (a === '--max-dials-per-campaign') o.maxDialsPerCampaign = whole(a, v(), 1);
+    else if (a === '--statement-timeout-ms') o.statementTimeoutMs = whole(a, v(), 1);
     else if (a === '--json') o.json = v();
     else throw new Error(`unknown option ${a}`);
   }
@@ -72,11 +102,15 @@ function parseArgs(argv: readonly string[]): Options {
     throw new Error(`--agents takes whole numbers from 1 to ${MAX_SIMULATION_AGENTS} (the simulator's limit)`);
   }
   if (!(o.hours > 0 && o.hours * 3600 <= MAX_SIMULATION_SEC)) throw new Error(`--hours must be above 0 and at most ${MAX_SIMULATION_SEC / 3600}`);
+  if (!(o.ceiling >= MIN_BRAKE_CEILING && o.ceiling <= MAX_BRAKE_CEILING)) {
+    throw new Error(`--ceiling takes a number from ${MIN_BRAKE_CEILING} to ${MAX_BRAKE_CEILING}`);
+  }
+  if (!(o.target >= 0 && Number.isFinite(o.target))) throw new Error('--target takes a number of at least 0 (abandoned %)');
   return o;
 }
 
 /** One campaign (or tenant) to simulate. */
-interface Subject {
+export interface Subject {
   label: string;
   figures: CampaignFigures;
   /** The team size measured for it. */
@@ -112,10 +146,48 @@ export const ATTEMPTS_SQL = `
      AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))`;
 
 /**
+ * One campaign's read: {@link ATTEMPTS_SQL} from `$3` on (null: the whole period), `$3` being the
+ * cut-off {@link CUTOFF_SQL} gives for a campaign over `--max-dials-per-campaign`. No ORDER BY, as
+ * {@link ATTEMPTS_SQL}: the rows come in the order the scan gives them, the order the single read
+ * of every campaign gave, so the same table gives the same samples and the same results (the
+ * simulator draws a sample by its position, so an ORDER BY would change every result).
+ */
+const CAMPAIGN_ATTEMPTS_SQL = `${ATTEMPTS_SQL}
+     AND ($3::timestamptz IS NULL OR a.dialed_at >= $3::timestamptz)`;
+
+/**
+ * The campaigns in scope, biggest first, each with its dials in the period and an upper bound on
+ * its answered paced dials (the figures count only resolved ones), so a campaign under
+ * `--min-answered` is skipped without reading its rows. Grouped: the result is a row per campaign.
+ */
+const CAMPAIGNS_SQL = `
+  SELECT a.campaign_id::text AS id, c.name, COUNT(*)::int AS dials,
+         (COUNT(*) FILTER (WHERE ${PACED_ATTEMPT_SQL} AND a.answered_at IS NOT NULL))::int AS answered
+    FROM agency_call_attempts a
+    LEFT JOIN agency_campaigns c ON c.id = a.campaign_id
+   WHERE a.dialed_at > now() - ($1 || ' days')::interval
+     AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))
+   GROUP BY a.campaign_id, c.name
+   ORDER BY dials DESC, a.campaign_id`;
+
+/**
+ * The dial time of a campaign's `$3`-th most recent dial in the period: its read starts there.
+ * As text, so the microseconds survive the round trip (a JS Date keeps milliseconds). Dials that
+ * share that instant are all read, so the cap can be passed by a few.
+ */
+const CUTOFF_SQL = `
+  SELECT a.dialed_at::text AS since
+    FROM agency_call_attempts a
+   WHERE a.campaign_id = $1::uuid
+     AND a.dialed_at > now() - ($2 || ' days')::interval
+   ORDER BY a.dialed_at DESC
+  OFFSET $3::int - 1 LIMIT 1`;
+
+/**
  * The team size: per hour with any dial, the agents (by user, not session: an agent who logs in
  * again in the hour is one agent) who had a paced call reserved for them; the median of those
  * hours. An agent logged in but never reserved in an hour is not counted, so on a slow list this
- * reads low: read it with the grid of team sizes.
+ * reads low: read it with the grid of team sizes. Over the same dials as the campaign's read (`$3`).
  */
 const AGENTS_SQL = `
   SELECT campaign_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY agents)::float8 AS agents
@@ -124,7 +196,8 @@ const AGENTS_SQL = `
             JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
            WHERE ${PACED_ATTEMPT_SQL}
              AND a.dialed_at > now() - ($1 || ' days')::interval
-             AND ($2::uuid[] IS NULL OR a.campaign_id = ANY($2::uuid[]))
+             AND a.campaign_id = ANY($2::uuid[])
+             AND ($3::timestamptz IS NULL OR a.dialed_at >= $3::timestamptz)
            GROUP BY 1, 2) h
    GROUP BY campaign_id`;
 
@@ -152,39 +225,62 @@ export function timingOf(r: AttemptRow): AttemptTiming {
   };
 }
 
+/** A campaign in scope, from {@link CAMPAIGNS_SQL}. */
+interface CampaignInScope {
+  id: string;
+  name: string | null;
+  dials: number;
+  answered: number;
+}
+
+/** Postgres's code for a statement cancelled by `statement_timeout`. */
+const QUERY_CANCELED = '57014';
+
 async function fromDatabase(o: Options): Promise<Subject[]> {
   const url = process.env['DATABASE_URL'];
   if (!url) throw new Error('DATABASE_URL is not set');
-  const client = new pg.Client({ connectionString: url });
+  const client = new pg.Client({ connectionString: url, application_name: 'predictive-go-no-go' });
   await client.connect();
   try {
-    await client.query('BEGIN TRANSACTION READ ONLY');
-    const ids = o.campaigns.length > 0 ? o.campaigns : null;
-    const { rows } = await client.query<AttemptRow>(ATTEMPTS_SQL, [String(o.days), ids]);
-    const { rows: teams } = await client.query<{ campaign_id: string; agents: number }>(AGENTS_SQL, [String(o.days), ids]);
-    const { rows: names } = await client.query<{ id: string; name: string }>(
-      'SELECT id, name FROM agency_campaigns WHERE id = ANY($1::uuid[])', [[...new Set(rows.map((r) => r.campaign_id))]]);
-    await client.query('COMMIT');
-    const teamOf = new Map(teams.map((t) => [t.campaign_id, t.agents]));
-    const nameOf = new Map(names.map((n) => [n.id, n.name]));
-    const byCampaign = new Map<string, AttemptRow[]>();
-    for (const r of rows) {
-      const list = byCampaign.get(r.campaign_id);
-      if (list) list.push(r);
-      else byCampaign.set(r.campaign_id, [r]);
-    }
+    // Every statement read-only and timed out, each its own transaction, so no snapshot is held
+    // from one campaign to the next.
+    await client.query(
+      "SELECT set_config('default_transaction_read_only', 'on', false), set_config('statement_timeout', $1, false)",
+      [String(o.statementTimeoutMs)],
+    );
+    const days = String(o.days);
+    const { rows: campaigns } = await client.query<CampaignInScope>(CAMPAIGNS_SQL, [days, o.campaigns.length > 0 ? o.campaigns : null]);
     const out: Subject[] = [];
-    for (const [id, list] of byCampaign) {
-      const agents = Math.max(1, Math.round(teamOf.get(id) ?? 1));
-      // The team for the simulation is the hourly median, not the period's distinct agents.
-      const figures = { ...buildCampaignFigures(list.map(timingOf)), agents };
-      if (figures.timeToAnswerSec.length < o.minAnswered || figures.connected.length === 0 || figures.noAnswerSec.length === 0) {
-        console.log(`skipped ${nameOf.get(id) ?? id}: ${figures.timeToAnswerSec.length} answered, ${figures.connected.length} handled (fewer than ${o.minAnswered} answered, or nothing to draw from)`);
+    for (const c of campaigns) {
+      const name = c.name ?? c.id;
+      if (c.answered < o.minAnswered) {
+        console.log(`skipped ${name}: at most ${c.answered} answered, fewer than ${o.minAnswered} (not read)`);
         continue;
       }
-      out.push({ label: `${nameOf.get(id) ?? '?'} (${id})`, figures, measuredAgents: agents });
+      let since: string | null = null;
+      if (c.dials > o.maxDialsPerCampaign) {
+        const { rows: cut } = await client.query<{ since: string }>(CUTOFF_SQL, [c.id, days, o.maxDialsPerCampaign]);
+        since = cut[0]?.since ?? null;
+        console.log(`${name}: ${c.dials} dials in the period, reading the latest ${o.maxDialsPerCampaign} (from ${since}; --max-dials-per-campaign)`);
+      }
+      const { rows } = await client.query<AttemptRow>(CAMPAIGN_ATTEMPTS_SQL, [days, [c.id], since]);
+      const { rows: team } = await client.query<{ agents: number }>(AGENTS_SQL, [days, [c.id], since]);
+      // The team for the simulation is the hourly median, not the period's distinct agents.
+      const agents = Math.max(1, Math.round(team[0]?.agents ?? 1));
+      const figures = { ...buildCampaignFigures(rows.map(timingOf)), agents };
+      if (figures.timeToAnswerSec.length < o.minAnswered || figures.connected.length === 0 || figures.noAnswerSec.length === 0) {
+        console.log(`skipped ${name}: ${figures.timeToAnswerSec.length} answered, ${figures.connected.length} handled (fewer than ${o.minAnswered} answered, or nothing to draw from)`);
+        continue;
+      }
+      out.push({ label: `${c.name ?? '?'} (${c.id})`, figures, measuredAgents: agents });
     }
     return out;
+  } catch (err) {
+    if ((err as { code?: unknown }).code === QUERY_CANCELED) {
+      throw new Error(`a read took longer than --statement-timeout-ms ${o.statementTimeoutMs} and was cancelled: `
+        + 'narrow it with --campaign or fewer --days, or raise the timeout off-peak');
+    }
+    throw err;
   } finally {
     await client.end();
   }
@@ -192,40 +288,103 @@ async function fromDatabase(o: Options): Promise<Subject[]> {
 
 // ─── Saved histograms ────────────────────────────────────────────────────────
 
-interface HistogramFile {
-  tenants: Record<string, {
-    attempt_hold: { le: (number | '+Inf')[] } & Record<string, number[]>;
-    other_outcomes: Record<string, number>;
-    answer_latency: CumulativeHistogram;
-    wrapup: CumulativeHistogram;
-    live_attempts: { median_when_active: number };
-  }>;
+interface HistogramTenant {
+  /** Cumulative counts per outcome, each as long as `le`. An outcome the tenant never had may be left out. */
+  attempt_hold: { le: (number | '+Inf')[] } & Partial<Record<string, number[]>>;
+  other_outcomes?: Record<string, number>;
+  answer_latency: CumulativeHistogram;
+  wrapup: CumulativeHistogram;
+  live_attempts: { median_when_active: number };
+}
+
+export interface HistogramFile {
+  tenants: Record<string, HistogramTenant>;
 }
 
 /** The outcomes of a dial that was not answered, as the hold histogram labels them. */
 const UNANSWERED = ['no_answer', 'busy', 'failed'] as const;
 
-function fromHistograms(o: Options): Subject[] {
-  const file = JSON.parse(readFileSync(o.histogramsFile!, 'utf8')) as HistogramFile;
-  return Object.entries(file.tenants).map(([name, t]) => {
-    const hold = (outcome: string): CumulativeHistogram => ({ le: t.attempt_hold.le, count: t.attempt_hold[outcome]! });
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isNumbers = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => typeof n === 'number' && Number.isFinite(n));
+
+/** The file's shape, checked before any figure is built, so a bad file fails naming what is wrong. */
+function checkHistogramFile(file: unknown): asserts file is HistogramFile {
+  if (!isObject(file) || !isObject(file['tenants']) || Object.keys(file['tenants']).length === 0) {
+    throw new Error('histograms file: expected { "tenants": { "<name>": {...} } } with at least one tenant');
+  }
+  for (const [name, t] of Object.entries(file['tenants'])) {
+    const at = `histograms file, tenant ${name}`;
+    if (!isObject(t)) throw new Error(`${at}: not an object`);
+    const hold = t['attempt_hold'];
+    if (!isObject(hold) || !Array.isArray(hold['le']) || hold['le'].length === 0) {
+      throw new Error(`${at}: attempt_hold.le must be a non-empty list of bucket bounds`);
+    }
+    const buckets = hold['le'].length;
+    for (const [outcome, count] of Object.entries(hold)) {
+      if (outcome !== 'le' && !(isNumbers(count) && count.length === buckets)) {
+        throw new Error(`${at}: attempt_hold.${outcome} must be ${buckets} cumulative counts, one per bound in le`);
+      }
+    }
+    for (const key of ['answer_latency', 'wrapup'] as const) {
+      const h = t[key];
+      if (!isObject(h) || !Array.isArray(h['le']) || !isNumbers(h['count'])) throw new Error(`${at}: ${key} must be { le, count }`);
+    }
+    if (t['other_outcomes'] !== undefined && !(isObject(t['other_outcomes']) && isNumbers(Object.values(t['other_outcomes'])))) {
+      throw new Error(`${at}: other_outcomes must map outcomes to counts`);
+    }
+    const live = t['live_attempts'];
+    if (!isObject(live) || typeof live['median_when_active'] !== 'number' || !Number.isFinite(live['median_when_active'])) {
+      throw new Error(`${at}: live_attempts.median_when_active must be a number`);
+    }
+  }
+}
+
+/**
+ * Each tenant of a saved histograms file as a subject. An outcome missing from `attempt_hold` is
+ * an empty histogram, in the dial count and in the samples alike; a tenant left with nothing to
+ * draw from (no connected call, or no unanswered dial) is skipped, as the database read skips a
+ * campaign. Exported for its test.
+ */
+export function subjectsFromHistograms(file: unknown): { subjects: Subject[]; skipped: string[] } {
+  checkHistogramFile(file);
+  const subjects: Subject[] = [];
+  const skipped: string[] = [];
+  for (const [name, t] of Object.entries(file.tenants)) {
+    const none = t.attempt_hold.le.map(() => 0);
+    const hold = (outcome: string): CumulativeHistogram => ({ le: t.attempt_hold.le, count: t.attempt_hold[outcome] ?? none });
     const last = (c: readonly number[]): number => c[c.length - 1] ?? 0;
-    const dials = ['connected', ...UNANSWERED].reduce((s, k) => s + last(t.attempt_hold[k] ?? []), 0)
-      + Object.values(t.other_outcomes).reduce((s, n) => s + n, 0);
+    const dials = ['connected', ...UNANSWERED].reduce((s, k) => s + last(t.attempt_hold[k] ?? none), 0)
+      + Object.values(t.other_outcomes ?? {}).reduce((s, n) => s + n, 0);
     // Under power every live attempt holds its agent, so the median of live attempts while the
     // tenant dialled is a floor on its team (agents in wrap-up or idle are not counted).
     const agents = Math.max(1, Math.round(t.live_attempts.median_when_active));
-    const figures = figuresFromHistograms({
-      connectedHold: hold('connected'),
-      unansweredHold: UNANSWERED.map(hold),
-      answerLatency: t.answer_latency,
-      wrapup: t.wrapup,
-      dials,
-      agents,
-      periodSec: 30 * 86_400,
-    });
-    return { label: `tenant ${name}`, figures, measuredAgents: agents };
-  });
+    let figures: CampaignFigures;
+    try {
+      figures = figuresFromHistograms({
+        connectedHold: hold('connected'),
+        unansweredHold: UNANSWERED.map(hold),
+        answerLatency: t.answer_latency,
+        wrapup: t.wrapup,
+        dials,
+        agents,
+        periodSec: 30 * 86_400,
+      });
+    } catch (err) {
+      throw new Error(`histograms file, tenant ${name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (figures.connected.length === 0 || figures.noAnswerSec.length === 0) {
+      skipped.push(`skipped tenant ${name}: ${figures.connected.length} connected, ${figures.noAnswerSec.length} unanswered (nothing to draw from)`);
+      continue;
+    }
+    subjects.push({ label: `tenant ${name}`, figures, measuredAgents: agents });
+  }
+  return { subjects, skipped };
+}
+
+function fromHistograms(o: Options): Subject[] {
+  const { subjects, skipped } = subjectsFromHistograms(JSON.parse(readFileSync(o.histogramsFile!, 'utf8')));
+  for (const line of skipped) console.log(line);
+  return subjects;
 }
 
 // ─── The runs ────────────────────────────────────────────────────────────────
@@ -309,7 +468,7 @@ async function main(): Promise<void> {
   if (o.json) writeFileSync(o.json, JSON.stringify({ options: o, subjects: subjects.map(describe), rows }, null, 2));
 }
 
-// Run only as a script, so the test can import `timingOf`.
+// Run only as a script, so the tests can import its helpers.
 if (process.argv[1]?.endsWith('predictive-go-no-go.ts')) {
   main().catch((err) => {
     console.error(err instanceof Error ? err.message : err);

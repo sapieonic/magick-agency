@@ -249,8 +249,14 @@ from §5: ceiling 2.0, target 2%, 10 agents at least, grace 3 s.
 
 Two sources:
 
-- **The attempts table** (`--database`): every dial of the period, read in one `READ ONLY`
-  transaction and built into figures by the live estimates' own `buildCampaignFigures`. One sample
+- **The attempts table** (`--database`): every dial of the period, built into figures by the live
+  estimates' own `buildCampaignFigures`. Read-only and bounded: one grouped query lists the
+  campaigns in scope with their dials (a campaign with fewer answered dials than `--min-answered`
+  is skipped unread), then each campaign is read by its own short statements, so one campaign's
+  rows are in memory at a time (its most recent `--max-dials-per-campaign`, default 200,000) and
+  no snapshot is held across the run; every statement runs read-only under
+  `--statement-timeout-ms` (default 60,000). The listing still scans the period's attempts once,
+  so against production run it with `--campaign`, or off-peak. One sample
   per call: time to answer and the unanswered dial's length from paced dials only (an agent's own
   dial and a wrap-up redial are not paced), talk (`ended_at − bridged_at`) and the wrap-up taken
   (measured resolutions only) from every handled call. The team is the median, over
@@ -271,6 +277,12 @@ pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 
 pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --ceiling 3                # the headroom
 pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --campaign <uuid> --agents 10,15,20   # one campaign
 ```
+
+Options are checked before anything runs: `--days`, `--seeds`, `--max-dials-per-campaign` and
+`--statement-timeout-ms` take whole numbers of at least 1, `--min-answered` of at least 0 (0
+skips only a campaign with nothing to draw from), `--ceiling` 1 to 3, `--campaign` a campaign id.
+A histograms file is checked for its shape first; an outcome missing from `attempt_hold` (a
+tenant with no busy dial, say) counts as none, and a tenant with nothing to draw from is skipped.
 
 ### Staging's figures (30 days to 6 Dec 2026)
 
