@@ -150,6 +150,22 @@ describe('simulate properties (seeded)', () => {
   });
 });
 
+describe('the brake in the simulator', () => {
+  it('holds predictive under the 3% pause limit on a campaign that answers 70% (15 agents, ceiling 3, ten hours pooled)', () => {
+    let answered = 0;
+    let abandoned = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const figures = randomFigures(seed, { answerProbability: 0.7, agents: 15, meanTalkSec: 90 });
+      const r = simulate(figures, { agents: 15, durationSec: 3600, brake: { ceiling: 3 } }, 'predictive', seed);
+      expect(r.ratio.max, `seed ${seed}`).toBeGreaterThan(1);
+      answered += r.answered;
+      abandoned += r.abandoned;
+    }
+    expect(abandoned).toBeGreaterThan(0);
+    expect(abandoned / answered).toBeLessThanOrEqual(0.03);
+  });
+});
+
 describe('compare', () => {
   it('gives the talk gain and predictive’s abandoned rate over the same seed', () => {
     const c = compare(busyFigures(11), {}, 11);

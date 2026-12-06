@@ -9,10 +9,16 @@
  * It is always within [1, ceiling]. Three rules move it:
  *
  * 1. **Every 15 s, {@link adjustBrake}** (PD8): free agents against answered customers waiting,
- *    each averaged over the last minute (the samples this state keeps). Customers waited while
- *    fewer agents were free to take them → down by {@link BrakeSettings.stepDown}; nobody waited
- *    and at least {@link BrakeSettings.upMinFreeAgents} agents were free on average → up by
- *    {@link BrakeSettings.stepUp}; otherwise it holds. Never above the ceiling, never below 1.
+ *    each averaged over the last minute (the samples this state keeps). Any customer waited in
+ *    the minute → down by {@link BrakeSettings.stepDown}; nobody waited and at least
+ *    {@link BrakeSettings.upMinFreeAgents} agent was free on average → up by
+ *    {@link BrakeSettings.stepUp}; otherwise (nobody waited, nobody free) it holds. Never above
+ *    the ceiling, never below 1. A customer who waits at all is the sign of over-dialling, since
+ *    ring-first joins a free agent at once: an earlier draft moved down only when waiting
+ *    customers outnumbered free agents, and in the simulator that almost never fired (the grace
+ *    is 3 s, so the minute's mean of waiting customers stays tiny) and left the day's rate rule to
+ *    do all the braking in a 1:1 sawtooth; with no minute check at all it let 20% through where
+ *    this rule alone holds about 6% (`simulator.test.ts`, the 70% answer campaign).
  * 2. **Every minute, {@link checkBrake}** (PD8): abandoned today over answered today above the
  *    target → straight to 1:1, held there until the day's rate is back at or under the target
  *    (then rule 1 climbs again from 1). More than half of the last minute's answers abandoned,
@@ -28,7 +34,7 @@
  * under 50) also releases a 1:1 hold. THE OTHER READING, to put to Manas: "enforced" means the
  * whole brake, so a predictive campaign dials 1:1 (as power) until 50 calls were answered today,
  * and only then may the ratio rise. That one is safer on a small day and slower to gain; switching
- * to it is one line in `brakeRatio` (answer 1 under the gate).
+ * to it is small: `checkBrake` holds 1:1 under the gate as it does on a breach.
  *
  * ── Step sizes (defaults, pending Manas) ── up 0.1 and down 0.2 per 15 s: climbing from 1:1 to
  * the 2.0 default ceiling takes 10 steps (2.5 minutes) of agents waiting with nobody waiting;
@@ -174,7 +180,8 @@ export function adjustBrake(state: BrakeState, observation: BrakeObservation, se
   const meanFree = mean(samples.map((s) => s.freeAgents));
   const meanWaiting = mean(samples.map((s) => s.waiting));
   const current = clampRatio(state.ratio, settings);
-  if (meanWaiting > 0 && meanWaiting > meanFree) {
+  if (meanWaiting > 0) {
+    // Any customer waited in the minute: over-dialling (module note, rule 1).
     return next(state, clampRatio(current - settings.stepDown, settings), samples, 'down');
   }
   if (meanWaiting === 0 && meanFree >= settings.upMinFreeAgents) {

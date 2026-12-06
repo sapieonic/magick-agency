@@ -77,14 +77,18 @@ describe('the 15 s adjustment (PD8)', () => {
     expect(adjustBrake(initialBrakeState(), obs(15_000, 0.5, 0), S).ratio).toBe(1);
   });
 
-  it('moves down 0.2 when customers wait and fewer agents are free to take them', () => {
+  it('moves down 0.2 when customers wait', () => {
     const s = adjustBrake(at(1.8), obs(15_000, 0, 2), S);
     expect(s.ratio).toBe(1.6);
     expect(s.reason).toBe('down');
   });
 
-  it('holds when customers wait but as many agents are free to take them', () => {
-    const s = adjustBrake(at(1.5), obs(15_000, 2, 2), S);
+  it('moves down whenever a customer waited, even with agents free (ring-first joins a free agent at once)', () => {
+    expect(adjustBrake(at(1.5), obs(15_000, 4, 0.05), S).ratio).toBe(1.3);
+  });
+
+  it('holds when nobody waited and nobody was free', () => {
+    const s = adjustBrake(at(1.5), obs(15_000, 0, 0), S);
     expect(s.ratio).toBe(1.5);
     expect(s.reason).toBe('hold');
   });
@@ -100,7 +104,7 @@ describe('the 15 s adjustment (PD8)', () => {
   });
 
   it('a lowered ceiling pulls a higher ratio down to it', () => {
-    expect(adjustBrake(at(2), obs(15_000, 1, 1), brakeSettings({ ceiling: 1.5 })).ratio).toBe(1.5);
+    expect(adjustBrake(at(2), obs(15_000, 0, 0), brakeSettings({ ceiling: 1.5 })).ratio).toBe(1.5);
     expect(brakeRatio(at(2), AGENTS, brakeSettings({ ceiling: 1.5 }))).toBe(1.5);
   });
 
@@ -114,20 +118,21 @@ describe('the 15 s adjustment (PD8)', () => {
     expect(s.ratio).toBe(2);
   });
 
-  it('smooths over the last minute: one waiting sample holds the ratio back until it is a minute old', () => {
-    // At 15 s: a customer waiting, nobody free → down (from 1.5 to 1.3).
-    let s = adjustBrake(at(1.5), obs(15_000, 0, 1), S);
-    expect(s.ratio).toBe(1.3);
+  it('smooths over the last minute: one waiting sample keeps the ratio coming down until it is a minute old', () => {
+    // At 15 s: a customer waiting, nobody free → down (from 2 to 1.8).
+    let s = adjustBrake(at(2), obs(15_000, 0, 1), S);
+    expect(s.ratio).toBe(1.8);
     // 30 s, 45 s, 60 s: agents free, nobody waiting, but the window still holds the 15 s sample.
     s = adjustBrake(s, obs(30_000, 3, 0), S);
     s = adjustBrake(s, obs(45_000, 3, 0), S);
     s = adjustBrake(s, obs(60_000, 3, 0), S);
-    expect(s.ratio).toBe(1.3);
-    expect(s.reason).toBe('hold');
+    expect(s.ratio).toBe(1.2);
+    expect(s.reason).toBe('down');
     // 75 s: the 15 s sample is a minute old and leaves the window → up.
     s = adjustBrake(s, obs(75_000, 3, 0), S);
     expect(s.samples.map((x) => x.atMs)).toEqual([30_000, 45_000, 60_000, 75_000]);
-    expect(s.ratio).toBe(1.4);
+    expect(s.ratio).toBe(1.3);
+    expect(s.reason).toBe('up');
   });
 });
 
