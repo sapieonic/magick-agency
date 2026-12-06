@@ -105,7 +105,7 @@ describe('analysis config block', () => {
   it('accepts openai as the older spelling of openai_compatible', () => {
     expect(parse({ POST_CALL_ANALYSIS_PROVIDER: 'openai' }).postCallAnalysis.provider).toBe('openai_compatible');
     expect(parse({ POST_CALL_ANALYSIS_PROVIDER: 'azure_openai' }).postCallAnalysis.provider).toBe('azure_openai');
-    expect(parseConfig({ ...base, POST_CALL_ANALYSIS_PROVIDER: 'anthropic' }).ok).toBe(false);
+    expect(parseConfig({ ...base, POST_CALL_ANALYSIS_PROVIDER: 'mistral' }).ok).toBe(false);
   });
 
   it('reads the OpenAI-compatible endpoint settings', () => {
@@ -205,6 +205,76 @@ describe('analysis config block', () => {
       expect(refused.ok, env).toBe(false);
       expect(JSON.stringify(refused)).toContain(`${env} is a Gemini setting: it needs DIALER_TRANSCRIBER=gemini, not sarvam`);
     }
+  });
+
+  describe('anthropic', () => {
+    const anthropic = { POST_CALL_ANALYSIS_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_MODEL: 'test-model' };
+    const issues = (extra: Record<string, string>) => JSON.stringify(parseConfig({ ...base, ...extra }));
+
+    it('boots with only the provider and a model: no temperature, max output tokens 16000, thinking off, effort low', () => {
+      const c = parse({ ...anthropic, ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o' }).postCallAnalysis;
+      expect(c).toMatchObject({
+        provider: 'anthropic',
+        model: 'test-model',
+        apiKey: 'a',
+        temperature: null,
+        maxOutputTokens: 16000,
+        anthropicThinking: 'off',
+        anthropicEffort: 'low',
+        input: 'transcript',
+        timeoutMs: 30000,
+      });
+      // The shared key never stands in for a dedicated one.
+      expect(parse({ ...anthropic, ANTHROPIC_API_KEY: 'a', POST_CALL_ANALYSIS_API_KEY: 'd' }).postCallAnalysis.apiKey).toBe('d');
+    });
+
+    it('needs POST_CALL_ANALYSIS_MODEL: there is no default Claude model', () => {
+      const r = issues({ POST_CALL_ANALYSIS_PROVIDER: 'anthropic' });
+      expect(r).toContain('"ok":false');
+      expect(r).toContain('POST_CALL_ANALYSIS_MODEL must be set for POST_CALL_ANALYSIS_PROVIDER=anthropic');
+      expect(issues({ POST_CALL_ANALYSIS_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_MODEL: ' ' })).toContain('POST_CALL_ANALYSIS_MODEL must be set');
+      // A disabled block is not refused for it.
+      expect(parseConfig({ ...base, POST_CALL_ANALYSIS_PROVIDER: 'anthropic', POST_CALL_ANALYSIS_ENABLED: 'false' }).ok).toBe(true);
+    });
+
+    it('refuses a temperature (Claude models return a 400 for one); none and blank are fine', () => {
+      expect(issues({ ...anthropic, POST_CALL_ANALYSIS_TEMPERATURE: '0.3' }))
+        .toContain('POST_CALL_ANALYSIS_TEMPERATURE must be unset or none for anthropic');
+      expect(parseConfig({ ...base, ...anthropic, POST_CALL_ANALYSIS_TEMPERATURE: '0' }).ok).toBe(false);
+      expect(parse({ ...anthropic, POST_CALL_ANALYSIS_TEMPERATURE: 'none' }).postCallAnalysis.temperature).toBeNull();
+      expect(parse({ ...anthropic, POST_CALL_ANALYSIS_TEMPERATURE: '' }).postCallAnalysis.temperature).toBeNull();
+      // Every other provider keeps 0.3 when unset.
+      expect(parse({ POST_CALL_ANALYSIS_PROVIDER: 'gemini' }).postCallAnalysis.temperature).toBe(0.3);
+    });
+
+    it('refuses audio input: Claude reads the transcript only', () => {
+      const r = issues({ ...anthropic, POST_CALL_ANALYSIS_INPUT: 'audio' });
+      expect(r).toContain('"ok":false');
+      expect(r).toContain('POST_CALL_ANALYSIS_INPUT=audio needs a provider that accepts audio (gemini), not anthropic');
+    });
+
+    it('reads max output tokens, thinking and effort, and refuses values outside their sets', () => {
+      const c = parse({
+        ...anthropic,
+        POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS: '8000',
+        POST_CALL_ANALYSIS_ANTHROPIC_THINKING: 'adaptive',
+        POST_CALL_ANALYSIS_ANTHROPIC_EFFORT: 'high',
+      }).postCallAnalysis;
+      expect(c).toMatchObject({ maxOutputTokens: 8000, anthropicThinking: 'adaptive', anthropicEffort: 'high' });
+      expect(parse({ ...anthropic, POST_CALL_ANALYSIS_ANTHROPIC_EFFORT: 'medium' }).postCallAnalysis.anthropicEffort).toBe('medium');
+      expect(parse({ ...anthropic, POST_CALL_ANALYSIS_ANTHROPIC_THINKING: '' }).postCallAnalysis.anthropicThinking).toBe('off');
+      expect(parse({ ...anthropic, POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS: '' }).postCallAnalysis.maxOutputTokens).toBe(16000);
+      for (const [key, bad] of [
+        ['POST_CALL_ANALYSIS_ANTHROPIC_THINKING', 'enabled'],
+        ['POST_CALL_ANALYSIS_ANTHROPIC_EFFORT', 'max'],
+        ['POST_CALL_ANALYSIS_ANTHROPIC_EFFORT', 'xhigh'],
+        ['POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS', '512'],
+        ['POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS', '100000'],
+        ['POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS', '1.5'],
+      ] as const) {
+        expect(parseConfig({ ...base, ...anthropic, [key]: bad }).ok, `${key}=${bad}`).toBe(false);
+      }
+    });
   });
 
   it('dialer analysis block appears only when DIALER_ANALYSIS_ENABLED is set, with the transcriber key fallback', () => {

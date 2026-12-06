@@ -18,18 +18,45 @@ import { blankAsUnset, envBoolean, type Env } from '../env.js';
  *    means the row purge does not run (Manas, 2026-10-09: deleting call records is not a
  *    safe default); `agencyTranscriptRetentionDays` defaults to 30 days (Manas,
  *    2026-10-09), so the transcript half runs out of the box;
- *  - `postCallAnalysis.apiKey` falls back to GEMINI_API_KEY for gemini, and to
- *    OPENAI_API_KEY only when no base URL is set (OpenAI's key never goes to another host);
+ *  - `postCallAnalysis.apiKey` falls back to GEMINI_API_KEY for gemini, ANTHROPIC_API_KEY for
+ *    anthropic, and to OPENAI_API_KEY only when no base URL is set (OpenAI's key never goes to
+ *    another host);
  *  - `postCallAnalysis` and `dialerAnalysis` pick and configure a client of the AI layer
  *    (`ai/`), which every AI call goes through.
  */
 
-/** The model when POST_CALL_ANALYSIS_MODEL is unset, per provider. */
-const DEFAULT_ANALYSIS_MODEL = {
+const ANALYSIS_PROVIDERS = ['openai_compatible', 'azure_openai', 'gemini', 'anthropic'] as const;
+type AnalysisProvider = (typeof ANALYSIS_PROVIDERS)[number];
+
+/**
+ * The model when POST_CALL_ANALYSIS_MODEL is unset, per provider. None for anthropic: the
+ * operator names the Claude model (refused at boot when unset).
+ */
+const DEFAULT_ANALYSIS_MODEL: Record<Exclude<AnalysisProvider, 'anthropic'>, string> = {
   openai_compatible: 'gpt-4o-mini',
   azure_openai: 'gpt-4o-mini',
   gemini: 'gemini-3.5-flash',
-} as const;
+};
+
+function defaultAnalysisModel(provider: AnalysisProvider): string {
+  return provider === 'anthropic' ? '' : DEFAULT_ANALYSIS_MODEL[provider];
+}
+
+/** `openai` is the older spelling of `openai_compatible`. */
+const providerAlias = (v: unknown): unknown => (v === 'openai' ? 'openai_compatible' : v);
+
+/**
+ * Sampling temperature: a number, `none` (null) to send none, or unset (undefined), which the
+ * block resolves per provider: 0.3, or none for anthropic, whose models refuse one.
+ */
+const temperatureSetting = z.preprocess(
+  (v) => (v === '' ? undefined : v === 'none' ? null : v),
+  z.union([z.null(), z.coerce.number().min(0).max(2)]).optional(),
+);
+
+function defaultTemperature(provider: AnalysisProvider): number | null {
+  return provider === 'anthropic' ? null : 0.3;
+}
 
 /** An RFC 9110 header name (a token). */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -53,12 +80,9 @@ function lowerCasedOrUnset(v: unknown): unknown {
  */
 const postCallAnalysisSchema = z.object({
   enabled: envBoolean.default(true),
-  provider: z.preprocess(
-    (v) => (v === 'openai' ? 'openai_compatible' : v),
-    z.enum(['openai_compatible', 'azure_openai', 'gemini']),
-  ).default('openai_compatible'),
+  provider: z.preprocess(providerAlias, z.enum(ANALYSIS_PROVIDERS)).default('openai_compatible'),
   apiKey: z.string().optional(),
-  /** Unset = the provider's default (`DEFAULT_ANALYSIS_MODEL`). */
+  /** Unset = the provider's default (`DEFAULT_ANALYSIS_MODEL`); anthropic has none and needs it set. */
   model: z.preprocess(blankAsUnset, z.string().optional()),
   /** openai_compatible only: the endpoint's base URL with its version path. Unset = OpenAI. */
   baseUrl: z.preprocess(blankAsUnset, z.string().url().optional()),
@@ -89,12 +113,11 @@ const postCallAnalysisSchema = z.object({
   structuredOutput: z.preprocess(blankAsUnset, z.enum(['json_schema', 'json_object']).default('json_schema')),
   /**
    * Sampling temperature. `none` sends none, for models that refuse one (OpenAI's
-   * reasoning models). Gemini 3.x ignores it either way (`ai/gemini.client.ts`).
+   * reasoning models). Gemini 3.x ignores it either way (`ai/gemini.client.ts`). Unset =
+   * 0.3, or none for anthropic, where a number is refused at boot (Claude models return a
+   * 400 for any non-default sampling).
    */
-  temperature: z.preprocess(
-    (v) => (v === '' ? undefined : v === 'none' ? null : v),
-    z.union([z.null(), z.coerce.number().min(0).max(2)]).default(0.3),
-  ),
+  temperature: temperatureSetting,
   /**
    * `transcript` (default): the model reads the transcript only. `audio`: the recording
    * is sent too, so tone, emotion, interruptions and silences inform the analysis.
@@ -123,31 +146,39 @@ const postCallAnalysisSchema = z.object({
   azureEndpoint: z.string().optional(),
   azureApiVersion: z.string().default('2024-12-01-preview'),
   azureDeployment: z.string().optional(),
+  /**
+   * anthropic only (the others send no ceiling): `max_tokens`, which Anthropic requires.
+   * Thinking, when on, counts toward it; an answer cut off by it fails as `output_truncated`.
+   */
+  maxOutputTokens: z.preprocess(blankAsUnset, z.coerce.number().int().min(1024).max(64000).default(16000)),
+  /** anthropic only: `off` (default) sends thinking disabled; `adaptive` lets the model think. */
+  anthropicThinking: z.preprocess(blankAsUnset, z.enum(['off', 'adaptive']).default('off')),
+  /** anthropic only: `output_config.effort`. */
+  anthropicEffort: z.preprocess(blankAsUnset, z.enum(['low', 'medium', 'high']).default('low')),
 }).superRefine((data, ctx) => {
-  if (data.enabled && data.serviceTier !== undefined && data.provider !== 'gemini') {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['serviceTier'],
-      message: `POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`,
-    });
+  if (!data.enabled) return;
+  const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  if (data.serviceTier !== undefined && data.provider !== 'gemini') {
+    issue('serviceTier', `POST_CALL_ANALYSIS_SERVICE_TIER is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`);
   }
-  if (data.enabled && data.thinkingLevel !== undefined && data.provider !== 'gemini') {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['thinkingLevel'],
-      message: `POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`,
-    });
+  if (data.thinkingLevel !== undefined && data.provider !== 'gemini') {
+    issue('thinkingLevel', `POST_CALL_ANALYSIS_THINKING_LEVEL is a Gemini setting: it needs POST_CALL_ANALYSIS_PROVIDER=gemini, not ${data.provider}`);
   }
-  if (data.enabled && data.input === 'audio' && data.provider !== 'gemini') {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['input'],
-      message: `POST_CALL_ANALYSIS_INPUT=audio needs a provider that accepts audio (gemini), not ${data.provider}`,
-    });
+  if (data.input === 'audio' && data.provider !== 'gemini') {
+    issue('input', `POST_CALL_ANALYSIS_INPUT=audio needs a provider that accepts audio (gemini), not ${data.provider}`);
+  }
+  if (data.provider === 'anthropic') {
+    if (!data.model) {
+      issue('model', 'POST_CALL_ANALYSIS_MODEL must be set for POST_CALL_ANALYSIS_PROVIDER=anthropic: there is no default Claude model');
+    }
+    if (typeof data.temperature === 'number') {
+      issue('temperature', 'POST_CALL_ANALYSIS_TEMPERATURE must be unset or none for anthropic: Claude models refuse a sampling temperature');
+    }
   }
 }).transform((data) => ({
   ...data,
-  model: data.model ?? DEFAULT_ANALYSIS_MODEL[data.provider],
+  model: data.model ?? defaultAnalysisModel(data.provider),
+  temperature: data.temperature === undefined ? defaultTemperature(data.provider) : data.temperature,
   timeoutMs: data.timeoutMs ?? (data.input === 'audio' ? 180_000 : 30_000),
 }));
 
@@ -437,6 +468,7 @@ export const analysisConfigSchema = z.object({
  */
 function fallbackAnalysisKey(env: Env, provider: string | undefined): string | undefined {
   if (provider === 'gemini') return env['GEMINI_API_KEY'];
+  if (provider === 'anthropic') return env['ANTHROPIC_API_KEY'];
   if (provider === 'azure_openai') return undefined;
   return env['POST_CALL_ANALYSIS_BASE_URL'] ? undefined : env['OPENAI_API_KEY'];
 }
@@ -462,6 +494,9 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       azureEndpoint: env['POST_CALL_ANALYSIS_AZURE_ENDPOINT'],
       azureApiVersion: env['POST_CALL_ANALYSIS_AZURE_API_VERSION'],
       azureDeployment: env['POST_CALL_ANALYSIS_AZURE_DEPLOYMENT'],
+      maxOutputTokens: env['POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS'],
+      anthropicThinking: env['POST_CALL_ANALYSIS_ANTHROPIC_THINKING'],
+      anthropicEffort: env['POST_CALL_ANALYSIS_ANTHROPIC_EFFORT'],
     },
     dialerAnalysis: env['DIALER_ANALYSIS_ENABLED'] ? {
       enabled: env['DIALER_ANALYSIS_ENABLED'],

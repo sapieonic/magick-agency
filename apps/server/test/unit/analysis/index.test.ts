@@ -34,7 +34,10 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ),
 }));
 
-import { createAnalysisService, postCallAnalysisClientConfig } from '../../../src/analysis/index.js';
+import {
+  createAnalysisService,
+  postCallAnalysisClientConfig,
+} from '../../../src/analysis/index.js';
 import type { AppConfig } from '../../../src/config/schema.js';
 
 function makeConfig(overrides: Record<string, any> = {}): AppConfig {
@@ -115,6 +118,19 @@ describe('createAnalysisService (factory)', () => {
       azureDeployment: 'gpt-4o',
     }));
     expect(service).toBeNull();
+  });
+
+  it('anthropic: builds the client config from the block (max output tokens, thinking, effort, timeout)', () => {
+    const config = makeConfig({
+      provider: 'anthropic', model: 'test-model', apiKey: 'a', temperature: null,
+      maxOutputTokens: 16000, anthropicThinking: 'off', anthropicEffort: 'low',
+    });
+    expect(postCallAnalysisClientConfig(config)).toEqual({
+      provider: 'anthropic', model: 'test-model', apiKey: 'a',
+      maxOutputTokens: 16000, thinking: 'off', effort: 'low', timeoutMs: 30000,
+    });
+    expect(createAnalysisService(config)?.['client'].provider).toBe('anthropic');
+    expect(createAnalysisService(makeConfig({ ...config.postCallAnalysis, apiKey: undefined }))).toBeNull();
   });
 });
 

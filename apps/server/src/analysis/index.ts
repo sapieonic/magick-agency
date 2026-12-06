@@ -8,7 +8,7 @@ const log = createChildLogger({ component: 'analysis-factory' });
 
 /**
  * The AI client config post-call analysis runs on, from the `postCallAnalysis` block.
- * The API key fallbacks (GEMINI_API_KEY; OPENAI_API_KEY only without a base URL) are
+ * The API key fallbacks (GEMINI_API_KEY; ANTHROPIC_API_KEY; OPENAI_API_KEY only without a base URL) are
  * already applied by the env reader; Azure's own key wins over the shared one here.
  */
 export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig {
@@ -34,6 +34,8 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
         ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
         ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
       };
+    case 'anthropic':
+      return anthropicClientConfig(pca, pca.model, pca.apiKey);
     case 'openai_compatible':
       return {
         provider: 'openai_compatible',
@@ -45,6 +47,20 @@ export function postCallAnalysisClientConfig(config: AppConfig): AiClientConfig 
         timeoutMs: pca.timeoutMs,
       };
   }
+}
+
+type PostCallAnalysisConfig = AppConfig['postCallAnalysis'];
+
+function anthropicClientConfig(pca: PostCallAnalysisConfig, model: string, apiKey: string | undefined): AiClientConfig {
+  return {
+    provider: 'anthropic',
+    model,
+    apiKey: apiKey ?? '',
+    maxOutputTokens: pca.maxOutputTokens,
+    thinking: pca.anthropicThinking,
+    effort: pca.anthropicEffort,
+    timeoutMs: pca.timeoutMs,
+  };
 }
 
 export function createAnalysisService(config: AppConfig): PostCallAnalysisService | null {

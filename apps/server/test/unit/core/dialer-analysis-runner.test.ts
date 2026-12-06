@@ -913,7 +913,7 @@ describe('DialerAnalysisRunner.run', () => {
     expect(mockJobRepo.markFailed).not.toHaveBeenCalled();
   });
 
-  it.each(['unsupported_input', 'unsupported_operation', 'invalid_config'] as const)(
+  it.each(['unsupported_input', 'unsupported_operation', 'invalid_config', 'refused', 'output_truncated'] as const)(
     'an AI-layer %s error during analysis ⇒ failed immediately',
     async (kind) => {
       const analysisService = { analyze: vi.fn().mockRejectedValue(new AiError(kind, 'gemini', 'no')) };

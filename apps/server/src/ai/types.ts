@@ -12,7 +12,7 @@
  * (the map is typed over `AiProvider`, so a missing entry does not compile).
  */
 
-export type AiProvider = 'openai_compatible' | 'azure_openai' | 'gemini';
+export type AiProvider = 'openai_compatible' | 'azure_openai' | 'gemini' | 'anthropic';
 
 /**
  * What the request is for. Lets a provider apply tuning that is specific to its model
@@ -82,7 +82,32 @@ export interface GeminiClientConfig {
   timeoutMs?: number;
 }
 
-export type AiClientConfig = OpenAiCompatibleClientConfig | AzureOpenAiClientConfig | GeminiClientConfig;
+/** Anthropic thinking: `off` sends `{type: "disabled"}`, `adaptive` lets the model decide. */
+export type AnthropicThinking = 'off' | 'adaptive';
+/** `output_config.effort` levels this server lets an operator pick. */
+export type AnthropicEffort = 'low' | 'medium' | 'high';
+
+export interface AnthropicClientConfig {
+  provider: 'anthropic';
+  /** The Claude model id. Never defaulted: the operator names it (`POST_CALL_ANALYSIS_MODEL`). */
+  model: string;
+  apiKey: string;
+  /**
+   * `max_tokens`, which Anthropic requires on every request. Thinking, when on, counts
+   * toward it. A request's own `maxOutputTokens` wins.
+   */
+  maxOutputTokens: number;
+  thinking: AnthropicThinking;
+  effort: AnthropicEffort;
+  /** Default per-request timeout; a request's own `timeoutMs` wins. */
+  timeoutMs?: number;
+}
+
+export type AiClientConfig =
+  | OpenAiCompatibleClientConfig
+  | AzureOpenAiClientConfig
+  | GeminiClientConfig
+  | AnthropicClientConfig;
 
 /** A file uploaded to the provider, referenced from a request instead of sent inline. */
 export interface AiFile {
@@ -131,6 +156,10 @@ export interface AiUsage {
   outputTokens?: number;
   thoughtTokens?: number;
   totalTokens?: number;
+  /** Prompt tokens read from the provider's cache (Anthropic); part of `inputTokens`. */
+  cacheReadInputTokens?: number;
+  /** Prompt tokens written to the provider's cache (Anthropic); part of `inputTokens`. */
+  cacheCreationInputTokens?: number;
 }
 
 export interface AiJsonResponse {
@@ -175,6 +204,10 @@ export interface AiClient {
  * - `unsupported_input`: the provider could not process the input (a file it rejected);
  * - `unsupported_operation`: this provider or config cannot do what was asked;
  * - `invalid_config`: the client config is missing something required;
+ * - `refused`: the provider's safety system declined to answer this input (Anthropic's
+ *   `stop_reason: refusal`); the same input is refused again;
+ * - `output_truncated`: the answer hit the output ceiling before it was complete (Anthropic's
+ *   `stop_reason: max_tokens`); the same request with the same ceiling is cut off again;
  * - `request_failed`: everything else.
  */
 export type AiErrorKind =
@@ -183,11 +216,13 @@ export type AiErrorKind =
   | 'unsupported_input'
   | 'unsupported_operation'
   | 'invalid_config'
+  | 'refused'
+  | 'output_truncated'
   | 'request_failed';
 
 /** Kinds that asking again moments later cannot fix (rate limits want a longer backoff). */
 const NOT_RETRIED_IN_PLACE: ReadonlySet<AiErrorKind> = new Set([
-  'rate_limited', 'unsupported_input', 'unsupported_operation', 'invalid_config',
+  'rate_limited', 'unsupported_input', 'unsupported_operation', 'invalid_config', 'refused', 'output_truncated',
 ]);
 
 /**

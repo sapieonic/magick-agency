@@ -859,11 +859,16 @@ every account the caller belongs to (CH2) where every internal handler is single
   "Dialer recording re-fetch succeeded" carries `recordingUnchanged` (a second transcription of
   the same bytes rescued a transcriber's miss).
 - **AI client layer** (`ai/`): the one place AI requests go out. `createAiClient` builds an
-  `AiClient` for `openai_compatible` (OpenAI or any Chat Completions endpoint), `azure_openai` or
-  `gemini` (native SDK, Files API); each does one request (the OpenAI SDK's own retries are off)
-  and returns a neutral response. Retries, windowing and prompts stay with the callers. An
+  `AiClient` for `openai_compatible` (OpenAI or any Chat Completions endpoint), `azure_openai`,
+  `gemini` (native SDK, Files API) or `anthropic` (Anthropic's SDK, text only: post-call analysis
+  on the transcript); each does one request (the OpenAI and Anthropic SDKs' own retries are off)
+  and returns a neutral response. Retries, windowing and prompts stay with the callers. The
+  Anthropic client sends the analysis schema rewritten to fit Anthropic's structured output limits
+  without changing what it accepts (`ai/anthropic-schema.ts`: the talking style checklist has more
+  nullable fields than they allow), never a temperature, and thinking off unless configured. An
   `AiError` carries a `kind`: the runner requeues `rate_limited` without using an attempt and
-  fails `unsupported_input`, `unsupported_operation` and `invalid_config` at once. Sarvam (speech-to-text only) calls its API directly.
+  fails `unsupported_input`, `unsupported_operation`, `invalid_config`, `refused` (the model
+  declined) and `output_truncated` (the answer hit the output cap) at once. Sarvam (speech-to-text only) calls its API directly.
 - **Transcribers** (`transcription/`): Gemini (default `gemini-3.5-flash`, 600 s windows, through
   the `ai/` gemini client) or Sarvam.
   `recording-fetcher.ts` fetches only from the hosts `telephony/recording-access.ts` allows for the

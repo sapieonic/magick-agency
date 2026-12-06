@@ -1,3 +1,4 @@
+import { AnthropicAiClient } from './anthropic.client.js';
 import { AzureOpenAiClient } from './azure-openai.client.js';
 import { GeminiAiClient } from './gemini.client.js';
 import { OpenAiCompatibleClient } from './openai-compatible.client.js';
@@ -13,6 +14,7 @@ const BUILDERS: { [P in AiProvider]: (cfg: ConfigFor<P>) => AiClient } = {
   openai_compatible: (cfg) => new OpenAiCompatibleClient(cfg),
   azure_openai: (cfg) => new AzureOpenAiClient(cfg),
   gemini: (cfg) => new GeminiAiClient(cfg),
+  anthropic: (cfg) => new AnthropicAiClient(cfg),
 };
 
 /**
@@ -32,6 +34,9 @@ export function aiClientConfigProblem(cfg: AiClientConfig): string | null {
       return null;
     case 'gemini':
       return !cfg.apiKey ? 'gemini: no API key' : null;
+    case 'anthropic':
+      if (!cfg.apiKey) return 'anthropic: no API key';
+      return Number.isInteger(cfg.maxOutputTokens) && cfg.maxOutputTokens > 0 ? null : 'anthropic: no max output tokens';
   }
 }
 

@@ -78,8 +78,14 @@ const RATE_LIMIT_BACKOFF_BASE_SECONDS = 60;
  * `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (the job's `error_code`).
  */
 export const ANALYSIS_TOO_SHORT = 'ANALYSIS_TOO_SHORT';
-/** AI-layer error kinds a later attempt cannot fix: the job fails at once. */
-const PERMANENT_AI_ERRORS: ReadonlySet<AiErrorKind> = new Set(['unsupported_input', 'unsupported_operation', 'invalid_config']);
+/**
+ * AI-layer error kinds a later attempt cannot fix: the job fails at once. A refusal or a
+ * truncated answer comes back the same for the same transcript and settings (and has already
+ * been through the fallback provider, when one is configured).
+ */
+const PERMANENT_AI_ERRORS: ReadonlySet<AiErrorKind> = new Set([
+  'unsupported_input', 'unsupported_operation', 'invalid_config', 'refused', 'output_truncated',
+]);
 
 /** Internal control-flow signal: another replica/recovery generation owns the job. */
 class StaleAnalysisClaimError extends Error {

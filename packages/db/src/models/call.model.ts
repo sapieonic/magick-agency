@@ -31,7 +31,7 @@ export interface CallAnalysisResult {
   _meta: {
     model: string;
     /** `openai` is how rows written before the AI layer's `openai_compatible` name read. */
-    provider: 'openai_compatible' | 'azure_openai' | 'gemini' | 'openai';
+    provider: 'openai_compatible' | 'azure_openai' | 'gemini' | 'anthropic' | 'openai';
     /** What the model was given. Absent on rows written before audio input existed (= transcript). */
     input?: 'transcript' | 'audio';
     latency_ms: number;
@@ -40,7 +40,8 @@ export interface CallAnalysisResult {
     /**
      * Thinking (reasoning) tokens, when the provider reported them; absent on rows written
      * before they were stored and when it reported none. Gemini bills them as output on top
-     * of `completion_tokens`; OpenAI's `completion_tokens` already include its reasoning tokens.
+     * of `completion_tokens`; OpenAI's and Anthropic's `completion_tokens` already include their
+     * reasoning tokens.
      */
     thinking_tokens?: number;
     analyzed_at: string;
