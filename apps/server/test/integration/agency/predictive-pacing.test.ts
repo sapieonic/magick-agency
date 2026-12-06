@@ -29,7 +29,7 @@ vi.mock('../../../src/feature-flags/index.js', async (orig) => ({
 
 const { insertAgencyAttempt, insertAgencyCampaign, insertAgencyContact, insertAgentSession } = await import('./agency-factories.js');
 const { DEFAULTS, insertTenant } = await import('../../../../../packages/db/test/integration/setup/factories.js');
-const { agencyPredictiveBrakeRepository, brakeDayZone } = await import('../../../src/db/repositories/agency.repository.js');
+const { agencyContactRepository, agencyPredictiveBrakeRepository, brakeDayZone } = await import('../../../src/db/repositories/agency.repository.js');
 const { PacingEngine } = await import('../../../src/agency/pacing-engine.js');
 const { PacingHistoryAccumulator } = await import('../../../src/agency/pacing/pacing-history.js');
 const { InProcessPacingInvalidationBus } = await import('../../../src/agency/pacing/invalidation-bus.js');
@@ -169,12 +169,30 @@ describe('MC4 across a predictive and a power campaign of one account', () => {
       },
     );
     engine.setAutoRounds(false);
+    // Each claim waits (up to 300 ms) for the other campaign's, so without the account claim lock
+    // the two statements run at the same instant, each reading the other's numbers as idle. With
+    // it the second cannot start until the first has finished, and the wait simply lapses.
+    const original = agencyContactRepository.claimDialable.bind(agencyContactRepository);
+    let waiting: (() => void) | null = null;
+    const claim = vi.spyOn(agencyContactRepository, 'claimDialable').mockImplementation(async (...args) => {
+      if (waiting) {
+        waiting();
+        waiting = null;
+      } else {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => { waiting = null; resolve(); }, 300);
+          waiting = () => { clearTimeout(timer); resolve(); };
+        });
+      }
+      return original(...args);
+    });
     try {
-      // Both campaigns' ticks at once, many times: the claims race for the shared numbers.
-      for (let i = 0; i < 4; i++) {
+      // Both campaigns' ticks at once, several times: the claims race for the shared numbers.
+      for (let i = 0; i < 3; i++) {
         await Promise.all([engine.tickOnce(predictive.id), engine.tickOnce(power.id)]);
       }
     } finally {
+      claim.mockRestore();
       await engine.stop();
     }
     expect(pooled.dialPooled.mock.calls.length).toBeGreaterThan(0);
