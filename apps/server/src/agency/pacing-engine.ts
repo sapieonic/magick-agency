@@ -2194,6 +2194,9 @@ export class PacingEngine {
     if (!this.pooled || !this.predictive || campaign.dialling_mode !== 'predictive') return null;
     if (campaign.status !== 'running' || this.drainOnly.has(campaign.id)) return null;
     if (batchReadFailed(states)) return null;
+    // A tick that started before the lead was given up (or a stop) must not bring the campaign's
+    // brake and candidates back after `relinquish` forgot them (final review).
+    if (!this.mayDial(campaign.id)) return null;
     this.predictive.track(campaign);
     const agents = states.reduce((n, live) => n + (countsTowardMinimum(live?.state) ? 1 : 0), 0);
     const oneToOne = predictiveOneToOneReason({

@@ -37,6 +37,29 @@ export function brakeDayZone(timezone: string | null | undefined): string {
   return isUsableTimezone(timezone) ? timezone!.trim() : 'UTC';
 }
 
+/**
+ * The counts statement (exported for its plan test, `predictive-brake-plan.test.ts`): $1 the
+ * campaigns, $2 their zones, one row per campaign.
+ */
+export const BRAKE_COUNTS_SQL = `SELECT z.campaign_id::text AS campaign_id,
+        COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start)::int AS answered_today,
+        COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_today,
+        COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute')::int AS answered_minute,
+        COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute' AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_minute
+   FROM (SELECT c.id AS campaign_id,
+                date_trunc('day', now() AT TIME ZONE c.tz) AT TIME ZONE c.tz AS day_start
+           FROM unnest($1::uuid[], $2::text[]) AS c(id, tz)) z
+   LEFT JOIN agency_call_attempts a
+     ON a.campaign_id = z.campaign_id
+    AND a.answered_at IS NOT NULL
+    AND a.answered_at >= LEAST(z.day_start, now() - interval '1 minute')
+    -- A constant bound the planner can use as the index range (\`idx_agency_attempts_answered\`):
+    -- the one above depends on \`z\`, so it is only a filter, and without this the statement
+    -- read every answered attempt in the database each minute. Today's midnight in any zone is
+    -- at most 24 hours ago (26 leaves slack), so it drops nothing the period reads (final review).
+    AND a.answered_at >= now() - interval '26 hours'
+  GROUP BY z.campaign_id`;
+
 export class AgencyPredictiveBrakeRepository {
   /**
    * Counts for every campaign asked, one row each (a campaign with no answered call has zeros:
@@ -54,19 +77,7 @@ export class AgencyPredictiveBrakeRepository {
       answered_today: number; abandoned_today: number;
       answered_minute: number; abandoned_minute: number;
     }>(
-      `SELECT z.campaign_id::text AS campaign_id,
-              COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start)::int AS answered_today,
-              COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_today,
-              COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute')::int AS answered_minute,
-              COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute' AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_minute
-         FROM (SELECT c.id AS campaign_id,
-                      date_trunc('day', now() AT TIME ZONE c.tz) AT TIME ZONE c.tz AS day_start
-                 FROM unnest($1::uuid[], $2::text[]) AS c(id, tz)) z
-         LEFT JOIN agency_call_attempts a
-           ON a.campaign_id = z.campaign_id
-          AND a.answered_at IS NOT NULL
-          AND a.answered_at >= LEAST(z.day_start, now() - interval '1 minute')
-        GROUP BY z.campaign_id`,
+      BRAKE_COUNTS_SQL,
       [campaigns.map((c) => c.id), campaigns.map((c) => brakeDayZone(c.timezone))],
     );
     for (const r of rows) {

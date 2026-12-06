@@ -916,7 +916,7 @@
   {
     "name": "agency_predictive_day_abandoned_pct",
     "kind": "ObservableGauge",
-    "description": "Predictive campaign: abandoned over answered calls today, percent (absent with nothing answered); the brake holds it under the target",
+    "description": "Predictive campaign: abandoned over answered calls today, percent (absent under 50 answered today, as the brake gates it); the brake holds it under the target",
     "attributes": [
       "campaign_id",
       "tenant_id"

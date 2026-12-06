@@ -1885,7 +1885,7 @@ export type AgencyPredictivePacingSample = {
   ratio: number;
   /** Why it dials 1:1 (PD9, PD10), or null when predictive runs. */
   oneToOneReason: string | null;
-  /** Abandoned over answered today on the campaign, percent, or null with nothing answered. */
+  /** Abandoned over answered today on the campaign, percent, or null under 50 answered today (the brake's gate). */
   dayAbandonedPct: number | null;
   /** The campaign's target abandoned rate, percent. */
   targetAbandonedPct: number;
@@ -1929,7 +1929,7 @@ observableGauge<'tenant_id' | 'campaign_id' | 'reason'>(meter, 'agency_predictiv
 });
 
 observableGauge<'tenant_id' | 'campaign_id'>(meter, 'agency_predictive_day_abandoned_pct', {
-  description: 'Predictive campaign: abandoned over answered calls today, percent (absent with nothing answered); the brake holds it under the target',
+  description: 'Predictive campaign: abandoned over answered calls today, percent (absent under 50 answered today, as the brake gates it); the brake holds it under the target',
 }, (observe) => {
   for (const s of livePredictivePacing()) {
     if (s.dayAbandonedPct !== null && Number.isFinite(s.dayAbandonedPct)) {

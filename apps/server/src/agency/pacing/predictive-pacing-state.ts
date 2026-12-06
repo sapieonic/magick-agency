@@ -88,6 +88,14 @@ interface Entry {
   dayPct: number | null;
   /** Engine clock: since when ringing has been over the allowance (surplus rule), or null. */
   excessSince: number | null;
+  /**
+   * A tick has seen the campaign at 1:1 (PD9 or PD10) since the last adjustment: the next
+   * adjustment sets the ratio to 1 whatever the latest tick saw, so a spell shorter than the 15 s
+   * cadence still restarts the climb from 1 (PR10, PR20).
+   */
+  fellBack: boolean;
+  /** Whether a minute check has judged this campaign yet: a new one is checked at its first cadence. */
+  checked: boolean;
 }
 
 /** What the state reads from outside: the clock, the counts statement, the waiting customers. */
@@ -180,6 +188,7 @@ export class PredictivePacingState {
     this.entries.set(campaign.id, {
       tenantId: campaign.tenant_id, campaignId: campaign.id, timezone: campaign.default_timezone ?? null,
       settings, brake: initialBrakeState(), observed: null, fresh: false, dayPct: null, excessSince: null,
+      fellBack: false, checked: false,
     });
   }
 
@@ -188,7 +197,9 @@ export class PredictivePacingState {
   }
 
   forget(campaignId: string): void {
-    this.entries.delete(campaignId);
+    // Published at once without it: a campaign paused, stopped or given up stops reporting now,
+    // not when the snapshot's 90 s expiry or the next cadence comes round (final review).
+    if (this.entries.delete(campaignId)) this.publish();
   }
 
   /** The tick's observation (see the module note). */
@@ -197,6 +208,7 @@ export class PredictivePacingState {
     if (!entry) return;
     entry.observed = observation;
     entry.fresh = true;
+    if (observation.oneToOne !== null) entry.fellBack = true;
   }
 
   /** The ratio pacing rings by now: `brakeRatio` (1 while held, or under the minimum, PD9). */
@@ -238,7 +250,13 @@ export class PredictivePacingState {
       for (const entry of this.entries.values()) this.adjust(entry, now);
       if (now - this.lastCheckAt >= BRAKE_CHECK_MS) {
         this.lastCheckAt = now;
-        await this.check();
+        await this.check([...this.entries.values()]);
+      } else {
+        // A campaign started (or re-led, PR18) since the last check is judged now, not up to a
+        // minute later: a day already over its target holds it at 1:1 from its first cadence. Only
+        // those: a second check inside the minute would apply the burst rule twice to one minute.
+        const unchecked = [...this.entries.values()].filter((e) => !e.checked);
+        if (unchecked.length > 0) await this.check(unchecked);
       }
       this.publish();
     } catch (err) {
@@ -257,15 +275,18 @@ export class PredictivePacingState {
     } catch (err) {
       log.warn({ err, campaignId: entry.campaignId }, 'Could not read the answers that found no agent — counting none');
     }
-    const { oneToOne, freeAgents, agents } = entry.observed;
-    // A PD10 path holds the ratio at 1 (module note); PD9 is the brake's own rule.
-    const pd10 = oneToOne !== null && oneToOne !== 'agents_below_minimum';
-    entry.brake = adjustBrake(entry.brake, { atMs: now, freeAgents, waiting, agents: pd10 ? 0 : agents }, entry.settings);
+    const { freeAgents, agents } = entry.observed;
+    // Any 1:1 seen since the last adjustment (PD9 or PD10, even one tick of it) holds the ratio at 1
+    // for this adjustment: 0 agents is under every minimum (0096 keeps it at 1 or more), which is
+    // `adjustBrake`'s own PD9 rule. Ring first again, it climbs from 1 (PR10, PR20).
+    const fellBack = entry.fellBack;
+    entry.fellBack = false;
+    entry.brake = adjustBrake(entry.brake, { atMs: now, freeAgents, waiting, agents: fellBack ? 0 : agents }, entry.settings);
   }
 
-  private async check(): Promise<void> {
-    const entries = [...this.entries.values()];
+  private async check(entries: readonly Entry[]): Promise<void> {
     if (entries.length === 0) return;
+    for (const entry of entries) entry.checked = true;
     let counts: Map<string, BrakeCounts> | null = null;
     try {
       counts = await this.deps.counts(entries.map((e) => ({ id: e.campaignId, timezone: e.timezone })));
@@ -279,7 +300,9 @@ export class PredictivePacingState {
       const today = own?.today ?? UNREAD;
       const lastMinute = own?.lastMinute ?? UNREAD;
       entry.brake = checkBrake(entry.brake, today, lastMinute, entry.settings);
-      entry.dayPct = own ? abandonmentRatePct(own.today) : null;
+      // Published only from the brake's own gate (50 answered today, PD8): a rate over a handful of
+      // answers (1 abandoned of 3) is noise the brake ignores, and the near-target alert must too.
+      entry.dayPct = own && own.today.answered >= entry.settings.enforceFromAnswered ? abandonmentRatePct(own.today) : null;
     }
   }
 

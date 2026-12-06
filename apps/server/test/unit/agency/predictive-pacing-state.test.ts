@@ -92,3 +92,76 @@ describe('PredictivePacingState', () => {
     expect(s.brakeOf('c1')!.ratio).toBe(1);
   });
 });
+
+describe('PredictivePacingState: short fallbacks and a new campaign\'s first check (final review)', () => {
+  const row = (id: string) => ({
+    id, tenant_id: 't1', default_timezone: null,
+    predictive_ceiling: 2, predictive_target_abandoned_pct: 2, predictive_min_agents: 3,
+  } as never);
+  const quiet = async () => new Map<string, never>();
+
+  it('a 1:1 spell shorter than the cadence still restarts the climb from 1 (PR10, PR20)', async () => {
+    let clock = 0;
+    const s = new PredictivePacingState({ now: () => clock, counts: quiet, takeWaiting: () => 0 });
+    s.track(row('c1'));
+    for (let i = 1; i <= 10; i++) {
+      s.observe('c1', { oneToOne: null, freeAgents: 2, agents: 5 });
+      clock = i * 15_000;
+      await s.cadence();
+    }
+    expect(s.ratio('c1', 5)).toBe(2);
+    // Between two adjustments: one tick under the minimum, then back above it.
+    s.observe('c1', { oneToOne: 'agents_below_minimum', freeAgents: 2, agents: 2 });
+    s.observe('c1', { oneToOne: null, freeAgents: 2, agents: 5 });
+    clock += 15_000;
+    await s.cadence();
+    expect(s.ratio('c1', 5)).toBe(1);
+  });
+
+  it('judges a campaign tracked since the last check at its first cadence, not a minute later', async () => {
+    let clock = 0;
+    const counts = vi.fn(async (asked: ReadonlyArray<{ id: string }>) => new Map(asked.map((c) => [c.id, {
+      today: { answered: 100, abandoned: 5 }, lastMinute: { answered: 2, abandoned: 0 },
+    }])));
+    const s = new PredictivePacingState({ now: () => clock, counts, takeWaiting: () => 0 });
+    s.track(row('c1'));
+    s.observe('c1', { oneToOne: null, freeAgents: 2, agents: 5 });
+    clock = 15_000;
+    await s.cadence();
+    expect(counts).toHaveBeenCalledTimes(1);
+    // A second campaign starts 15 s into the minute, on a day already over its target.
+    s.track(row('c2'));
+    s.observe('c2', { oneToOne: null, freeAgents: 2, agents: 5 });
+    clock = 30_000;
+    await s.cadence();
+    expect(counts).toHaveBeenCalledTimes(2);
+    expect(counts).toHaveBeenLastCalledWith([{ id: 'c2', timezone: null }]);
+    expect(s.brakeOf('c2')).toMatchObject({ heldAtOne: true });
+    // The first campaign is not judged twice in one minute.
+    s.observe('c1', { oneToOne: null, freeAgents: 2, agents: 5 });
+    s.observe('c2', { oneToOne: null, freeAgents: 2, agents: 5 });
+    clock = 45_000;
+    await s.cadence();
+    expect(counts).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the day rate published for the near-target alert', () => {
+  it('is absent under 50 answered today, as the brake gates its day rule (PD8)', async () => {
+    const set = vi.spyOn(metrics, 'setAgencyPredictivePacing');
+    let answered = 3;
+    const counts = vi.fn(async () => new Map([['c1', { today: { answered, abandoned: 1 }, lastMinute: { answered: 1, abandoned: 0 } }]]));
+    let clock = 0;
+    const s = new PredictivePacingState({ now: () => clock, counts, takeWaiting: () => 0 });
+    s.track({ id: 'c1', tenant_id: 't1', default_timezone: null, predictive_ceiling: 2, predictive_target_abandoned_pct: 2, predictive_min_agents: 1 } as never);
+    s.observe('c1', { oneToOne: null, freeAgents: 1, agents: 2 });
+    clock = 15_000;
+    await s.cadence();
+    expect(set).toHaveBeenLastCalledWith([expect.objectContaining({ dayAbandonedPct: null })]);
+    answered = 50;
+    s.observe('c1', { oneToOne: null, freeAgents: 1, agents: 2 });
+    clock = 15_000 + 60_000;
+    await s.cadence();
+    expect(set).toHaveBeenLastCalledWith([expect.objectContaining({ dayAbandonedPct: 2 })]);
+  });
+});
