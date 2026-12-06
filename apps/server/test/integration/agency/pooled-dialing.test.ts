@@ -426,13 +426,30 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(await rt.dialer.cancelRingingPooled(campaignId, 5)).toBe(0);
   });
 
-  it('a ringing pooled attempt is the dialer\'s own: the reaper\'s sweep leaves it, however old', async () => {
+  it('a pooled attempt ringing or answered awaiting its pick is the dialer\'s own: the reaper\'s sweep leaves it, however old', async () => {
     world = await makeWorld({ agents: 1, contacts: 1 });
     const { rt } = world;
     const attemptId = await world.dial();
     await getTestPool().query(`UPDATE agency_call_attempts SET created_at = now() - interval '1 hour' WHERE id = $1`, [attemptId]);
+    expect(rt.dialer.activeAttemptIds()).toContain(attemptId);
     await rt.reaper.sweepOnce();
     expect((await attemptRow(attemptId))['state']).toBe('dialing');
+
+    // Answered, with the pick still in flight: still the dialer's, still not reaped.
+    let releasePick!: () => void;
+    const pickHeld = new Promise<void>((r) => { releasePick = r; });
+    const original = rt.agents.reservePooled.bind(rt.agents);
+    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, id) => {
+      await pickHeld;
+      return original(ids, id);
+    });
+    world.bridge.answer(attemptId);
+    expect(rt.dialer.activeAttemptIds()).toContain(attemptId);
+    await rt.reaper.sweepOnce();
+    expect((await attemptRow(attemptId))['state']).toBe('dialing');
+    releasePick();
+    const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'bridged', 'the bind after the sweep');
+    expect(row['reserved_agent_id']).toBe(world.agents[0]!.sessionId);
   });
 
   it('answer to bound on a warm process: p99 under 150 ms', async () => {
