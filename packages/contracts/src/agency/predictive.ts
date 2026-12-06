@@ -15,7 +15,7 @@ export type AgencyDiallingMode = (typeof AGENCY_DIALLING_MODES)[number];
 
 /**
  * What a customer who answers with no agent free gets (PD2). `static_audio` (the campaign's
- * abandon clip, `abandon_announcement_id`) alone today; `magickvoice_ai_agent` and
+ * abandon clip, `abandon_announcement_id`) alone today; `ai_agent` (through MagickVoice) and
  * `reserve_phone` are planned kinds, not built. `packages/domain/src/predictive/no-agent-action.ts`
  * declares what each kind needs and whether its outcome is abandoned (PD7).
  */
