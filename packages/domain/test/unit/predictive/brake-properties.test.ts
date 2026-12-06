@@ -69,84 +69,106 @@ function randomRun(seed: number, steps = 240): { settings: BrakeSettings; trace:
   return { settings, trace };
 }
 
-function forEachStep(assert: (step: Step, settings: BrakeSettings, where: string) => void): void {
-  for (const seed of seeds) {
-    const { settings, trace } = randomRun(seed);
-    trace.forEach((step, i) => assert(step, settings, `seed ${seed}, step ${i} (${step.kind})`));
-  }
+/** The runs, made once for every property below. */
+let runs: { seed: number; settings: BrakeSettings; trace: Step[] }[] | undefined;
+function allRuns(): { seed: number; settings: BrakeSettings; trace: Step[] }[] {
+  runs ??= seeds.map((seed) => ({ seed, ...randomRun(seed) }));
+  return runs;
 }
+
+/**
+ * Checks every step of every run; `check` returns a message when the property fails. Plain
+ * comparisons rather than one `expect` per step (some 2.5 million of them would be slow); the
+ * first failures are asserted empty, so the message names the seed and the step.
+ */
+function expectEveryStep(check: (step: Step, settings: BrakeSettings) => string | undefined): void {
+  const failures: string[] = [];
+  for (const { seed, settings, trace } of allRuns()) {
+    trace.forEach((step, i) => {
+      const failure = check(step, settings);
+      if (failure !== undefined && failures.length < 5) failures.push(`seed ${seed}, step ${i} (${step.kind}): ${failure}`);
+    });
+  }
+  expect(failures).toEqual([]);
+}
+
+/** How many steps of all runs match: each property must meet its case often enough to mean something. */
+function countSteps(match: (step: Step, settings: BrakeSettings) => boolean): number {
+  let n = 0;
+  for (const { settings, trace } of allRuns()) for (const step of trace) if (match(step, settings)) n++;
+  return n;
+}
+
+const overTarget = (step: Step, settings: BrakeSettings): boolean =>
+  step.kind === 'check' &&
+  step.today.answered >= settings.enforceFromAnswered &&
+  (step.today.abandoned / step.today.answered) * 100 > settings.targetAbandonedPct;
+
+const underGate = (step: Step, settings: BrakeSettings): boolean =>
+  step.kind === 'check' && step.today.answered < settings.enforceFromAnswered;
 
 describe('brake properties (seeded)', () => {
   it('the ratio is never above the ceiling or below 1', () => {
-    forEachStep((step, settings, where) => {
-      expect(step.after.ratio, where).toBeGreaterThanOrEqual(1);
-      expect(step.after.ratio, where).toBeLessThanOrEqual(settings.ceiling);
+    expectEveryStep((step, settings) => {
       const paced = brakeRatio(step.after, step.agents, settings);
-      expect(paced, where).toBeGreaterThanOrEqual(1);
-      expect(paced, where).toBeLessThanOrEqual(settings.ceiling);
+      for (const [name, r] of [['state', step.after.ratio], ['paced', paced]] as const) {
+        if (!(r >= 1 && r <= settings.ceiling)) return `${name} ratio ${r} outside [1, ${settings.ceiling}]`;
+      }
+      return undefined;
     });
   });
 
   it('the ratio pacing reads is 1 whenever agents are under the minimum (PD9)', () => {
-    let seen = 0;
-    forEachStep((step, settings, where) => {
-      if (step.agents < settings.minimumAgents) {
-        seen++;
-        expect(brakeRatio(step.after, step.agents, settings), where).toBe(1);
-        if (step.kind === 'adjust') expect(step.after.ratio, where).toBe(1);
-      }
+    expect(countSteps((step, settings) => step.agents < settings.minimumAgents)).toBeGreaterThan(1000);
+    expectEveryStep((step, settings) => {
+      if (step.agents >= settings.minimumAgents) return undefined;
+      const paced = brakeRatio(step.after, step.agents, settings);
+      if (paced !== 1) return `paced ${paced} with ${step.agents} agents under ${settings.minimumAgents}`;
+      if (step.kind === 'adjust' && step.after.ratio !== 1) return `state ${step.after.ratio} after an adjustment`;
+      return undefined;
     });
-    expect(seen).toBeGreaterThan(1000);
   });
 
-  it('at a check whose day rate is over the target with enough answered, the ratio drops to 1 and stays there', () => {
-    let seen = 0;
-    forEachStep((step, settings, where) => {
-      if (step.kind !== 'check') return;
-      const { answered, abandoned } = step.today;
-      if (answered >= settings.enforceFromAnswered && (abandoned / answered) * 100 > settings.targetAbandonedPct) {
-        seen++;
-        expect(step.after.ratio, where).toBe(1);
-        expect(step.after.heldAtOne, where).toBe(true);
-        expect(brakeRatio(step.after, step.agents, settings), where).toBe(1);
-      }
+  it('at a check whose day rate is over the target with enough answered, the ratio drops to 1 and is held', () => {
+    expect(countSteps(overTarget)).toBeGreaterThan(500);
+    expectEveryStep((step, settings) => {
+      if (!overTarget(step, settings)) return undefined;
+      if (step.after.ratio !== 1 || !step.after.heldAtOne) return `ratio ${step.after.ratio}, held ${step.after.heldAtOne}`;
+      if (brakeRatio(step.after, step.agents, settings) !== 1) return 'pacing does not read 1';
+      return undefined;
     });
-    expect(seen).toBeGreaterThan(500);
   });
 
   it('while held, the 15 s rule never raises it', () => {
-    forEachStep((step, settings, where) => {
-      if (step.kind === 'adjust' && step.before.heldAtOne) {
-        expect(step.after.ratio, where).toBe(1);
-        expect(brakeRatio(step.after, step.agents, settings), where).toBe(1);
-      }
-    });
+    expectEveryStep((step, settings) =>
+      step.kind === 'adjust' && step.before.heldAtOne && (step.after.ratio !== 1 || brakeRatio(step.after, step.agents, settings) !== 1)
+        ? `ratio ${step.after.ratio} while held`
+        : undefined,
+    );
   });
 
   it('neither abandonment rule acts before enough answered calls today', () => {
-    let seen = 0;
-    forEachStep((step, settings, where) => {
-      if (step.kind === 'check' && step.today.answered < settings.enforceFromAnswered) {
-        seen++;
-        expect(step.after.ratio, where).toBe(step.before.ratio);
-        expect(step.after.heldAtOne, where).toBe(false);
-      }
-    });
-    expect(seen).toBeGreaterThan(500);
+    expect(countSteps(underGate)).toBeGreaterThan(500);
+    expectEveryStep((step, settings) =>
+      underGate(step, settings) && (step.after.ratio !== step.before.ratio || step.after.heldAtOne)
+        ? `${step.today.answered} answered: ratio ${step.before.ratio} → ${step.after.ratio}, held ${step.after.heldAtOne}`
+        : undefined,
+    );
   });
 
   it('a check never raises the ratio', () => {
-    forEachStep((step, settings, where) => {
-      if (step.kind === 'check') expect(step.after.ratio, where).toBeLessThanOrEqual(Math.max(1, step.before.ratio));
-    });
+    expectEveryStep((step) =>
+      step.kind === 'check' && step.after.ratio > Math.max(1, step.before.ratio)
+        ? `ratio ${step.before.ratio} → ${step.after.ratio}`
+        : undefined,
+    );
   });
 
   it('one adjustment moves the ratio by at most one step', () => {
-    forEachStep((step, settings, where) => {
-      if (step.kind !== 'adjust' || step.agents < settings.minimumAgents || step.before.heldAtOne) return;
+    expectEveryStep((step, settings) => {
+      if (step.kind !== 'adjust' || step.agents < settings.minimumAgents || step.before.heldAtOne) return undefined;
       const delta = step.after.ratio - Math.min(step.before.ratio, settings.ceiling);
-      expect(delta, where).toBeLessThanOrEqual(settings.stepUp + 0.006);
-      expect(delta, where).toBeGreaterThanOrEqual(-settings.stepDown - 0.006);
+      return delta > settings.stepUp + 0.006 || delta < -settings.stepDown - 0.006 ? `moved ${delta}` : undefined;
     });
   });
 });
