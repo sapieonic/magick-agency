@@ -184,6 +184,13 @@ export const CONFIG_FIELD_LABEL: Readonly<Record<string, string>> = {
   daily_target_calls: 'daily target',
   phone_display: 'customer’s number on screen',
   agent_script: 'script',
+  // Predictive dialling (docs/predictive.md §5), as §5 names them.
+  dialling_mode: 'dialling mode',
+  predictive_ceiling: 'most calls per free agent',
+  predictive_target_abandoned_pct: 'target abandoned rate',
+  predictive_min_agents: 'fewest agents',
+  no_agent_action: 'when no agent is free',
+  machine_detection: 'answering-machine check',
 };
 
 /** `phone_display`'s values as campaign Settings names them (AS9), never the wire's. */

@@ -20,7 +20,8 @@ export type TemplateTabId = Exclude<SetupStepId, 'contacts'>;
 export const TEMPLATE_TAB_SECTIONS: Readonly<Record<TemplateTabId, readonly AgencyCampaignTemplateSectionKey[]>> = {
   basics: ['numbers'],
   purpose: ['outcomes', 'automations', 'agent_screen'],
-  agents: ['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'inbound'],
+  // The dialling mode on Agents & timing beside contact assignment (docs/predictive.md §3).
+  agents: ['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'dialling', 'inbound'],
 };
 
 /** The tab that edits section `key`. */

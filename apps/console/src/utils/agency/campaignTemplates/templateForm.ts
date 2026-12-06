@@ -6,6 +6,7 @@ import {
   type AgencyCampaignTemplateScope,
   type AgencyCampaignTemplateSectionKey,
   type AgencyCampaignTemplateSections,
+  type AgencyCampaignTemplateSectionValues,
 } from '@magick-agency/contracts/api/agency/campaign-templates';
 import type { AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
 import {
@@ -14,6 +15,7 @@ import {
   resolveTemplateSections,
   sectionOfPath,
   sectionsFromCampaign,
+  withBuiltinFields,
 } from '@magick-agency/domain/campaign-templates';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
 import {
@@ -71,6 +73,11 @@ export interface TemplateForm {
   station: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; script: ScriptForm };
   callerIds: string[];
   carrier: CarrierChoice;
+  /**
+   * The dialling section (predictive, docs/predictive.md §3), carried as it is: no editor shows it
+   * until phase 3 (`templateSectionKeys` hides it), so a template or campaign that holds it keeps it.
+   */
+  dialling: Required<AgencyCampaignTemplateSectionValues<'dialling'>>;
 }
 
 /** What every section is named on screen, in `AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS` order. */
@@ -219,6 +226,7 @@ export function formOfConfig(config: AgencyCampaignTemplateConfig | Partial<Agen
     station: { dailyTarget: station.dailyTarget, phoneDisplay: station.phoneDisplay, script: station.script },
     callerIds: [...(campaign.caller_ids ?? [])],
     carrier: carrierOfCampaign(campaign),
+    dialling: withBuiltinFields('dialling', campaign) as TemplateForm['dialling'],
   };
 }
 
@@ -236,7 +244,7 @@ export function filledConfig(
     chosen: { scope, sections },
     basedOn: inherited ? { sections: inherited } : null,
     builtin: builtinTemplateSections(),
-    can: { record: true, assignment: true, inbound: true },
+    can: { record: true, assignment: true, inbound: true, predictive: true },
   }).config;
 }
 
@@ -262,6 +270,7 @@ export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign
     caller_ids: [...form.callerIds],
     telephony_provider: form.carrier.telephony_provider,
     telephony_credential_id: form.carrier.telephony_credential_id,
+    ...form.dialling,
   };
 }
 
@@ -316,9 +325,7 @@ export function withSectionFrom(target: TemplateForm, source: TemplateForm, key:
     case 'inbound':
       return { ...target, config: { ...target.config, inboundSticky: c.inboundSticky } };
     case 'dialling':
-      // The form holds no dialling settings yet (predictive's editor is phase 3, docs/predictive.md),
-      // and the section is never shown (`templateSectionKeys`): nothing to take.
-      return target;
+      return { ...target, dialling: { ...source.dialling } };
     case 'breaks':
       return { ...target, breakReasons: source.breakReasons };
     case 'recording':
