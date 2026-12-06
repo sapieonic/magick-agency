@@ -190,8 +190,8 @@ const DIAL_ACTIVITY_MAX_ENTRIES = 10_000;
 
 /**
  * How long a campaign's count of no-agent answers is kept untaken ({@link AgencyDialer.takeNoAgentAnswers}):
- * pacing takes it every tick of a running predictive campaign, so an entry this old belongs to a
- * campaign nothing paces any more.
+ * pacing takes it at every 15 s brake adjustment of a predictive campaign it leads, so an entry this
+ * old belongs to a campaign nothing paces any more.
  */
 const NO_AGENT_ANSWERS_TTL_MS = 10 * 60_000;
 /** Far above the campaigns one process paces. */
