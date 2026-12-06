@@ -227,6 +227,13 @@ describe('analysis config block', () => {
     }
   });
 
+  it('reads DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS; unset by default', () => {
+    const on = { DIALER_ANALYSIS_ENABLED: 'true' };
+    expect(parse(on).dialerAnalysis?.minAnalysisTalkTimeSeconds).toBeUndefined();
+    expect(parse({ ...on, DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '45' }).dialerAnalysis?.minAnalysisTalkTimeSeconds).toBe(45);
+    expect(parseConfig({ ...base, ...on, DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '5' }).ok).toBe(false);
+  });
+
   it('reads the retention windows and refuses a row window below the floor', () => {
     const c = parse({ AGENCY_RETENTION_DAYS: '400', AGENCY_TRANSCRIPT_RETENTION_DAYS: '7' });
     expect(c.retention.agencyRetentionDays).toBe(400);

@@ -18,7 +18,9 @@
  * (feature absent, not "we chose not to"). On pass, the profile is resolved
  * (explicit row id -> account default -> common-only), snapshotted, and the job
  * enqueued (queued vs awaiting_recording derived in-SQL from recording_url);
- * a recording already present wakes the worker immediately.
+ * a recording already present wakes the worker immediately. A call that passes but is
+ * under `minAnalysisTalkTimeSeconds` is enqueued for its transcript only: the runner skips
+ * its analysis (`ANALYSIS_TOO_SHORT`), and the talking style gate is not run for it.
  *
  * Then the talking style gate (`talking-style-gate.ts`, docs/talking-style.md TS22, TS25): with
  * `agency_talking_style_enabled` on for the tenant, a dialler or soft-phone call taken into the
@@ -143,7 +145,12 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
 
   // ── Talking style (TS22): only a call taken into the tenant's sample carries the checklist. ──
   // The gate never costs the call its analysis: any throw there is "no style" (`guardedStyleGate`).
-  const style = await guardedStyleGate({ callId, tenantId, talkTimeSeconds: talkTime });
+  // A call under DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS is transcribed but never analysed
+  // (the runner skips it), so it is not read for talking style either: no style row, no place
+  // taken from the daily cap. Unset, the gate runs as before.
+  const minAnalysisTalk = config.dialerAnalysis.minAnalysisTalkTimeSeconds;
+  const transcriptOnly = minAnalysisTalk !== undefined && talkTime < minAnalysisTalk;
+  const style = transcriptOnly ? NO_STYLE : await guardedStyleGate({ callId, tenantId, talkTimeSeconds: talkTime });
   const snapshot = style.rubricVersion === null
     ? baseSnapshot
     : { ...baseSnapshot, style_rubric_version: style.rubricVersion };

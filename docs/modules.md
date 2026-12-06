@@ -719,7 +719,7 @@ Files: `analysis.service.ts`, `bridge-analysis-hooks.ts`, `dimension-presets.ts`
 | `apps/server/test/integration/analysis/worker-pool.test.ts` | ~2 |
 | `apps/server/test/unit/analysis/analysis.service.test.ts` | 25 |
 | `apps/server/test/unit/analysis/bootstrap-analysis.test.ts` | 17 |
-| `apps/server/test/unit/analysis/bridge-analysis-hooks.test.ts` (the gate ladder; the talking style gate: a throw costs the call nothing and is counted `gate_error`, a taken place the job does not carry given back) | 37 |
+| `apps/server/test/unit/analysis/bridge-analysis-hooks.test.ts` (the gate ladder; the talking style gate: a throw costs the call nothing and is counted `gate_error`, a taken place the job does not carry given back, not run under the analysis talk-time threshold) | 38 |
 | `apps/server/test/unit/analysis/dimension-presets.test.ts` | 10 |
 | `apps/server/test/unit/analysis/index.test.ts` | 13 |
 | `apps/server/test/unit/analysis/profile-preflight.test.ts` | 6 |
@@ -1131,7 +1131,7 @@ Files: `call-duration-limits.ts`, `env.ts`, `index.ts`, `load.ts`, `schema.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load) | 35 |
+| `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load) | 36 |
 | `apps/server/test/unit/config/blocks-disjoint.test.ts` | 2 |
 | `apps/server/test/unit/config/floor-sizing-defaults.test.ts` | 3 |
 | `apps/server/test/unit/config/config.test.ts` (with `agency.listen`) | 22 |
@@ -1139,7 +1139,7 @@ Files: `call-duration-limits.ts`, `env.ts`, `index.ts`, `load.ts`, `schema.ts`
 | `apps/server/test/unit/config/open-questions-config.test.ts` | 38 |
 | `apps/server/test/unit/config/otel-config.test.ts` | 4 |
 | `apps/server/test/unit/config/push-config.test.ts` (`PUSH_*`: parsed keys, every refusal by env key, no key material in a dump) | 24 |
-| `apps/server/test/unit/config/schema.dialer-analysis.test.ts` | 12 |
+| `apps/server/test/unit/config/schema.dialer-analysis.test.ts` | 13 |
 
 ### `apps/server/src/config/blocks/`
 
@@ -1174,7 +1174,7 @@ Files: `account-concurrency-guard.ts`, `concurrency-guard.ts`, `credential-concu
 | `apps/server/test/unit/core/concurrency-extend-lock.test.ts` | 21 |
 | `apps/server/test/unit/core/concurrency-guard.test.ts` | 25 |
 | `apps/server/test/unit/core/dialer-analysis-race.test.ts` | 4 |
-| `apps/server/test/unit/core/dialer-analysis-runner.test.ts` (with RC3's `access_refused` and `access_error` counted on `surface="analysis"`, and identical audio found short transcribed once more, then never again once found short twice, the count carried across attempts in the `AUDIO_TOO_SHORT` tag, TR1) | 62 |
+| `apps/server/test/unit/core/dialer-analysis-runner.test.ts` (with RC3's `access_refused` and `access_error` counted on `surface="analysis"`, and identical audio found short transcribed once more, then never again once found short twice, the count carried across attempts in the `AUDIO_TOO_SHORT` tag, TR1; a call under the analysis talk-time threshold transcribed, then skipped `ANALYSIS_TOO_SHORT`) | 69 |
 | `apps/server/test/unit/core/dialer-analysis-worker-handle.test.ts` | 3 |
 | `apps/server/test/unit/core/dialer-analysis-worker.test.ts` | 26 |
 | `apps/server/test/unit/core/group-lease-hooks.test.ts` | 1 |

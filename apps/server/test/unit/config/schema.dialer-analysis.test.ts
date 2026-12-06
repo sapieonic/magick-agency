@@ -41,6 +41,20 @@ describe('dialerAnalysis configuration schema', () => {
     expect(dialerSchema.safeParse({ memoryBudgetBytes: 2 * 1024 * 1024 * 1024 }).success).toBe(true);
   });
 
+  it('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: unset by default; refused below the transcription floor, naming both', () => {
+    expect(dialerSchema.parse({}).minAnalysisTalkTimeSeconds).toBeUndefined();
+    expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: '' }).minAnalysisTalkTimeSeconds).toBeUndefined();
+    expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: '30' }).minAnalysisTalkTimeSeconds).toBe(30);
+    expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: 10 }).minAnalysisTalkTimeSeconds).toBe(10);
+    const below = dialerSchema.safeParse({ minTalkTimeSeconds: 20, minAnalysisTalkTimeSeconds: 19 });
+    expect(below.success).toBe(false);
+    const message = below.success ? '' : below.error.issues.map((i) => i.message).join(' ');
+    expect(message).toContain('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS (19)');
+    expect(message).toContain('DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS (20)');
+    expect(dialerSchema.safeParse({ minAnalysisTalkTimeSeconds: -1 }).success).toBe(false);
+    expect(dialerSchema.safeParse({ minAnalysisTalkTimeSeconds: 'soon' }).success).toBe(false);
+  });
+
   it('parses the string false as false rather than the z.coerce.boolean trap', () => {
     expect(dialerSchema.parse({ enabled: 'false' }).enabled).toBe(false);
     expect(dialerSchema.parse({ enabled: '0' }).enabled).toBe(false);

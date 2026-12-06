@@ -210,6 +210,13 @@ const dialerAnalysisSchema = z.object({
   maxRecordingBytes: z.coerce.number().int().min(1024).default(50 * 1024 * 1024),
   /** Below this answered talk-time, a summary is pure hallucination — skip it. */
   minTalkTimeSeconds: z.coerce.number().int().min(0).default(10),
+  /**
+   * Below this talk time a call is transcribed but not analysed (no summary, no talking style
+   * reading): the job ends `skipped` with `ANALYSIS_TOO_SHORT`, the transcript kept
+   * (`DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS`). Unset: every transcribed call is analysed,
+   * as before. At least `minTalkTimeSeconds` (checked below), under which nothing is transcribed.
+   */
+  minAnalysisTalkTimeSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(0).optional()),
   /** Give the carrier this long to POST the recording URL before `expired`. */
   recordingWaitMinutes: z.coerce.number().int().min(1).default(30),
   /** Provider-call attempt ceiling before terminal `failed` (infra churn excluded). */
@@ -267,6 +274,15 @@ const dialerAnalysisSchema = z.object({
         message: `${env} is a Gemini setting: it needs DIALER_TRANSCRIBER=gemini, not ${data.transcriber}`,
       });
     }
+  }
+  if (data.minAnalysisTalkTimeSeconds !== undefined && data.minAnalysisTalkTimeSeconds < data.minTalkTimeSeconds) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['minAnalysisTalkTimeSeconds'],
+      message:
+        `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS (${data.minAnalysisTalkTimeSeconds}) must be >= `
+        + `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS (${data.minTalkTimeSeconds}): calls under that are not transcribed at all`,
+    });
   }
   // A budget below one worst-case recording would let that recording exceed it.
   const worstCase = data.maxRecordingBytes * RECORDING_COPIES;
@@ -461,6 +477,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       transcribeServiceTier: env['DIALER_TRANSCRIBE_SERVICE_TIER'],
       maxRecordingBytes: env['DIALER_MAX_RECORDING_BYTES'],
       minTalkTimeSeconds: env['DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS'],
+      minAnalysisTalkTimeSeconds: env['DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS'],
       recordingWaitMinutes: env['DIALER_ANALYSIS_RECORDING_WAIT_MINUTES'],
       maxAttempts: env['DIALER_ANALYSIS_MAX_ATTEMPTS'],
       maxAttemptsTotal: env['DIALER_ANALYSIS_MAX_ATTEMPTS_TOTAL'],

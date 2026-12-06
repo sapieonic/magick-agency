@@ -828,7 +828,11 @@ every account the caller belongs to (CH2) where every internal handler is single
   flight, generation-matched.
 - **Runner** (`core/dialer-analysis-runner.ts`): load the call, take config from the job's profile
   snapshot, resume an existing transcript or fetch and transcribe the recording, persist, run the
-  LLM analysis, complete in one transaction. A transcript covering under 80 % of the call's
+  LLM analysis, complete in one transaction. A call whose talk time is under
+  `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (unset: none) stops after the persist: the job
+  ends `skipped` with `ANALYSIS_TOO_SHORT` (the call row `skipped`, its transcript kept and shown),
+  no analysis request and no talking style reading (the enqueue does not run the style gate for it,
+  so it takes no place from the daily cap); not a failure, never retried. A transcript covering under 80 % of the call's
   recorded duration is a truncated fetch (a carrier serving the file before it is finished): the
   runner re-fetches it in the same attempt (`DIALER_ANALYSIS_RECORDING_FETCH_RETRIES`, default 2,
   delay doubling from `DIALER_ANALYSIS_RECORDING_FETCH_RETRY_DELAY_SECONDS`), then requeues it

@@ -73,6 +73,11 @@ const RETRY_BACKOFF_BASE_SECONDS = 30;
 const RETRY_BACKOFF_CAP_SECONDS = 1800;
 /** Rate-limit backoff base (s) — longer, jittered, and does NOT consume an attempt. */
 const RATE_LIMIT_BACKOFF_BASE_SECONDS = 60;
+/**
+ * The skip code of a call transcribed but not analysed, its talk time under
+ * `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (the job's `error_code`).
+ */
+export const ANALYSIS_TOO_SHORT = 'ANALYSIS_TOO_SHORT';
 /** AI-layer error kinds a later attempt cannot fix: the job fails at once. */
 const PERMANENT_AI_ERRORS: ReadonlySet<AiErrorKind> = new Set(['unsupported_input', 'unsupported_operation', 'invalid_config']);
 
@@ -340,6 +345,28 @@ export class DialerAnalysisRunner {
       }
 
       span?.setAttribute('analysis.turns', entries.length);
+
+      // ── 7b. Transcript only: under DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS the call keeps
+      //        its transcript and is not analysed. A terminal skip like the others (the call row
+      //        reads `skipped`, the transcript stays on it); never a failure, never retried. ─
+      const minAnalysisTalk = this.cfg.minAnalysisTalkTimeSeconds;
+      const talkTime = call.talk_time_seconds;
+      if (minAnalysisTalk !== undefined && talkTime != null && talkTime < minAnalysisTalk) {
+        const skipped = await dialerAnalysisJobRepository.markSkipped(
+          jobId, callId, generation, ANALYSIS_TOO_SHORT,
+          `talk time ${talkTime}s is under the analysis threshold of ${minAnalysisTalk}s; transcribed, not analysed`,
+        );
+        if (!skipped) {
+          log.warn({ callId, jobId, generation }, 'markSkipped fenced out (stale claim generation); abandoning run');
+          return 'abandoned';
+        }
+        this.countTerminal(tenantId, 'skipped');
+        log.info(
+          { callId, jobId, talkTimeSeconds: talkTime, minAnalysisTalkTimeSeconds: minAnalysisTalk, turns: entries.length },
+          'Dialer call transcribed; analysis skipped (talk time under the analysis threshold)',
+        );
+        return 'skipped';
+      }
 
       // ── 8. transcribing → analyzing (fenced). ────────────────────────────────
       const marked = await dialerAnalysisJobRepository.markAnalyzing(jobId, generation);
