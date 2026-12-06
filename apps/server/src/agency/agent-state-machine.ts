@@ -1096,7 +1096,8 @@ export class AgentStateMachine {
    * agent is treated as gone, which fails closed for dialing), and so is every
    * entry when the pipeline itself cannot run.
    *
-   * A read that failed AS A WHOLE (no Redis, the pipeline threw or answered nothing) is told
+   * A read that failed AS A WHOLE (no Redis, the pipeline threw or answered nothing, or every
+   * command in it answered an error) is told
    * apart by {@link batchReadFailed} on the array it returns: every entry is still `null`, so a
    * caller that does not ask (the pacing tick: no agent, no dial) behaves exactly as before,
    * while one that publishes a count (the predictive estimates: "0 busy" would be a reading)
@@ -1110,14 +1111,20 @@ export class AgentStateMachine {
       for (const sessionId of sessionIds) pipeline.hgetall(this.key(sessionId));
       const results = await pipeline.exec();
       if (!results) return failedBatchRead(sessionIds.length);
-      return sessionIds.map((sessionId, i) => {
-        const [err, h] = results?.[i] ?? [new Error('missing pipeline result'), null];
+      let failed = 0;
+      const states = sessionIds.map((sessionId, i) => {
+        const [err, h] = results[i] ?? [new Error('missing pipeline result'), null];
         if (err) {
+          failed++;
           log.warn({ err, sessionId }, 'Agent state read failed');
           return null;
         }
         return parseLiveState(h as Record<string, string> | null);
       });
+      // Every command refused (a closed connection answers each one with an error rather than
+      // rejecting the pipeline): nothing was read, so the whole batch failed.
+      if (failed === sessionIds.length) return failedBatchRead(sessionIds.length);
+      return states;
     } catch (err) {
       log.warn({ err, count: sessionIds.length }, 'Agent state batch read failed');
       return failedBatchRead(sessionIds.length);
