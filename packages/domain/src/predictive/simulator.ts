@@ -29,7 +29,9 @@
  *
  * Bounded: `durationSec` at most {@link MAX_SIMULATION_SEC}, `agents` at most
  * {@link MAX_SIMULATION_AGENTS}, and at most `maxEvents` events (the run stops early and says
- * `truncated`).
+ * `truncated`). A non-finite setting reads as its default, as `brakeSettings` reads the brake's
+ * (a NaN tick or duration would otherwise never end the run, and break the event queue's order);
+ * `agents`, which has none, reads as 0.
  */
 import { DEFAULT_ABANDONMENT_GRACE_MS } from '../abandonment-predicate';
 import {
@@ -181,6 +183,11 @@ function pick<T>(samples: readonly T[], u: number): T {
   return samples[Math.min(samples.length - 1, Math.floor(u * samples.length))]!;
 }
 
+/** `v` when it is a finite number, else `fallback` (left out, NaN or ±Infinity). */
+function finiteOr(v: number | undefined, fallback: number): number {
+  return v !== undefined && Number.isFinite(v) ? v : fallback;
+}
+
 /** Seconds to whole ms, never negative. */
 function ms(sec: number): number {
   return Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : 0;
@@ -204,12 +211,14 @@ export function simulate(
   seed: number,
 ): SimulationResult {
   checkFigures(figures);
-  const agents = Math.max(0, Math.min(MAX_SIMULATION_AGENTS, Math.floor(settings.agents)));
-  const durationMs = Math.min(MAX_SIMULATION_SEC, Math.max(0, settings.durationSec ?? DEFAULT_SIMULATION_SEC)) * 1000;
-  const graceMs = Math.max(0, settings.graceMs ?? DEFAULT_ABANDONMENT_GRACE_MS);
-  const tickMs = Math.max(1, settings.tickMs ?? DEFAULT_SIMULATION_TICK_MS);
-  const maxEvents = Math.max(1, settings.maxEvents ?? DEFAULT_MAX_EVENTS);
-  const lineLimit = settings.lineLimit ?? Number.POSITIVE_INFINITY;
+  // A non-finite setting reads as its default (no limit for `lineLimit`, 0 for `agents`).
+  const agents = Math.max(0, Math.min(MAX_SIMULATION_AGENTS, Math.floor(finiteOr(settings.agents, 0))));
+  const durationMs =
+    Math.min(MAX_SIMULATION_SEC, Math.max(0, finiteOr(settings.durationSec, DEFAULT_SIMULATION_SEC))) * 1000;
+  const graceMs = Math.max(0, finiteOr(settings.graceMs, DEFAULT_ABANDONMENT_GRACE_MS));
+  const tickMs = Math.max(1, finiteOr(settings.tickMs, DEFAULT_SIMULATION_TICK_MS));
+  const maxEvents = Math.max(1, finiteOr(settings.maxEvents, DEFAULT_MAX_EVENTS));
+  const lineLimit = finiteOr(settings.lineLimit, Number.POSITIVE_INFINITY);
   const brakeConfig = brakeSettings(settings.brake);
 
   // Dial k's outcome: three draws from the outcome stream, the same k in both modes.

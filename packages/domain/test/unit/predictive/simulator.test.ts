@@ -92,6 +92,48 @@ describe('simulate: worked cases', () => {
     expect(r.durationSec).toBe(8 * 3600);
   });
 
+  describe('reads a non-finite setting as its default, as brakeSettings does', () => {
+    const NON_FINITE = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+    // Predictive over the ratio: the grace, the tick and the line limit all change the run.
+    const base: SimulationSettings = { agents: 10, durationSec: 600, brake: { ceiling: 3, minimumAgents: 1 } };
+
+    it('a non-finite duration runs the default hour, not to the event cap', () => {
+      const asDefault = simulate(ALWAYS, { agents: 1 }, 'predictive', 1);
+      expect(asDefault).toMatchObject({ durationSec: 3600, truncated: false });
+      for (const durationSec of NON_FINITE) {
+        expect(simulate(ALWAYS, { agents: 1, durationSec }, 'predictive', 1), String(durationSec)).toEqual(asDefault);
+      }
+    });
+
+    for (const key of ['tickMs', 'graceMs', 'maxEvents', 'lineLimit'] as const) {
+      it(`a non-finite ${key} runs as if it were left out`, () => {
+        const asDefault = simulate(ALWAYS, base, 'predictive', 1);
+        expect(asDefault.truncated).toBe(false);
+        expect(asDefault.dials).toBeGreaterThan(0);
+        for (const v of NON_FINITE) {
+          expect(simulate(ALWAYS, { ...base, [key]: v }, 'predictive', 1), `${key}: ${v}`).toEqual(asDefault);
+        }
+      });
+    }
+
+    it('the settings above are not vacuous: a finite value of each changes the run', () => {
+      const asDefault = simulate(ALWAYS, base, 'predictive', 1);
+      expect(simulate(ALWAYS, { ...base, tickMs: 5000 }, 'predictive', 1)).not.toEqual(asDefault);
+      expect(simulate(ALWAYS, { ...base, graceMs: 0 }, 'predictive', 1)).not.toEqual(asDefault);
+      expect(simulate(ALWAYS, { ...base, maxEvents: 100 }, 'predictive', 1)).not.toEqual(asDefault);
+      expect(simulate(ALWAYS, { ...base, lineLimit: 2 }, 'predictive', 1)).not.toEqual(asDefault);
+    });
+
+    it('non-finite agents read as none: nothing dials and every figure is a number', () => {
+      const none = simulate(ALWAYS, { agents: 0, durationSec: 300 }, 'predictive', 1);
+      expect(none).toMatchObject({ agents: 0, dials: 0, truncated: false });
+      for (const agents of NON_FINITE) {
+        const r = simulate(ALWAYS, { agents, durationSec: 300 }, 'predictive', 1);
+        expect(r, String(agents)).toEqual(none);
+      }
+    });
+  });
+
   it('records the ratio once a minute in predictive', () => {
     const r = simulate(busyFigures(3), { agents: 20, durationSec: 600 }, 'predictive', 3);
     expect(r.ratio.series.map((p) => p.atSec)).toEqual([60, 120, 180, 240, 300, 360, 420, 480, 540]);
