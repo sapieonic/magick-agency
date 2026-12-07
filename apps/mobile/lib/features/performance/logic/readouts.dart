@@ -13,10 +13,36 @@ import 'en_in_format.dart';
 /// and a real `0`, the only one that is a claim about the shift.
 
 
+// ── Predictive calls the agent TOOK (docs/compare-agents.md CP19; the console's `callsTaken.ts`) ──
+// A predictive campaign rings customers for the whole team and puts a free agent through only when
+// one answers. Such a call is a call the agent took, never a dial placed for them: the server leaves
+// it out of their dials and of both counts of their connect rate, and sends it as `calls_taken`. An
+// agent who only took such calls has no connect rate: "—" with the reason, never a figure near 100%.
+
+/// The figure's name.
+const callsTakenLabel = 'Calls taken';
+
+/// The short reason beside a connect rate's "—".
+const rungForTeamShort = 'Rung for the team';
+
+/// The full reason, for a screen reader.
+const rungForTeamWords = 'No connect rate: predictive calls are rung for the whole team, not dialled for one agent.';
+
+/// Whether a connect rate that cannot be quoted is missing because the agent's calls were
+/// predictive calls they took (`connectRateRungForTeam`).
+bool connectRateRungForTeam({required bool quotable, required int callsTaken}) => !quotable && callsTaken > 0;
+
 /// One headline figure (`HeadlineFigure`).
 @immutable
 class HeadlineFigure {
-  const HeadlineFigure({required this.key, required this.label, required this.hint, required this.value, required this.known});
+  const HeadlineFigure({
+    required this.key,
+    required this.label,
+    required this.hint,
+    required this.value,
+    required this.known,
+    this.why,
+  });
 
   final String key;
   final String label;
@@ -28,12 +54,21 @@ class HeadlineFigure {
   /// False when [value] stands in for an absent measurement (rendered dimmed,
   /// never as a warning).
   final bool known;
+
+  /// Why the value is a dash (CP19's connect rate): the short words under it,
+  /// [rungForTeamWords] for a screen reader. Null otherwise.
+  final String? why;
 }
 
 /// Dials · connect rate · conversations, always all three, always in that
-/// order (`headlineTrio`). Null [totals] is "did not load".
+/// order (`headlineTrio`), and Calls taken fourth only when the agent took a
+/// predictive call. Null [totals] is "did not load".
 List<HeadlineFigure> headlineTrio(AgentStatsTotals? totals) {
   final rate = totals?.connectRatePct;
+  final taken = totals?.callsTaken ?? 0;
+  // CP19: with nothing dialled for them, the connect rate is a dash with its reason, never "Not
+  // measured yet" nor near 100%.
+  final rung = totals != null && connectRateRungForTeam(quotable: rate != null, callsTaken: taken);
   return [
     HeadlineFigure(
       key: 'attempts',
@@ -47,8 +82,9 @@ List<HeadlineFigure> headlineTrio(AgentStatsTotals? totals) {
       label: 'Connect rate',
       hint: 'How often a dial reached a person.',
       // Null is "nobody has been dialled yet", which is not a 0% connect rate.
-      value: totals == null ? '—' : (rate == null ? 'Not measured yet' : EnIn.pct(rate)),
+      value: totals == null || rung ? '—' : (rate == null ? 'Not measured yet' : EnIn.pct(rate)),
       known: rate != null,
+      why: rung ? rungForTeamShort : null,
     ),
     HeadlineFigure(
       key: 'connected',
@@ -57,6 +93,15 @@ List<HeadlineFigure> headlineTrio(AgentStatsTotals? totals) {
       value: totals == null ? '—' : EnIn.count(totals.connected),
       known: totals != null,
     ),
+    // The fourth figure only where there is one, so a power agent's tiles keep their three.
+    if (taken > 0)
+      HeadlineFigure(
+        key: 'calls_taken',
+        label: callsTakenLabel,
+        hint: 'Predictive calls put through to you when a customer answered. They count as conversations, not as dials.',
+        value: EnIn.count(taken),
+        known: true,
+      ),
   ];
 }
 
@@ -144,6 +189,10 @@ Readout wrapupReadout(AgentStatsTotals? totals) => _served(
 /// readouts are not floored on the agent's own page, exactly as the console.
 String rowConnectRate(AgentCampaignRow row) {
   final rate = row.connectRatePct;
+  // CP19: predictive calls the agent took are in neither count; with no rate to quote, say why.
+  if (connectRateRungForTeam(quotable: rate != null && row.ratesReportable == true, callsTaken: row.callsTaken)) {
+    return '— (${rungForTeamShort.toLowerCase()})';
+  }
   if (rate == null) return '—';
   if (row.ratesReportable != true) return 'Not enough calls';
   return EnIn.pct(rate);

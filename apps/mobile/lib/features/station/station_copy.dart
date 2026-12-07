@@ -64,6 +64,9 @@ abstract final class StationCopy {
   static const talkTime = 'Talk time';
   static const willPay = 'Will pay';
   static const dialled = 'Numbers dialled';
+
+  /// CP19: predictive calls put through to the agent, on a day nothing was dialled for them.
+  static const callsTaken = 'Calls taken';
   static const myCallLaterList = 'My call-later list';
   static const callLaterComesToYou = 'These calls will come to you on time.';
   static const callLaterPool = 'We will call them on time. Another agent may get the call.';

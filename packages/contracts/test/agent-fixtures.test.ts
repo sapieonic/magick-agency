@@ -384,6 +384,7 @@ const READS = {
   my_campaigns: fits<AgencyApi.AgencyStaffingHistory>()(reads.my_campaigns),
   my_stats: fits<AgencyApi.AgencyAgentStats>()(reads.my_stats),
   my_stats_unmeasured: fits<AgencyApi.AgencyAgentStats>()(reads.my_stats_unmeasured),
+  my_stats_calls_taken: fits<AgencyApi.AgencyAgentStats>()(reads.my_stats_calls_taken),
   my_attempts: fits<AgencyApi.AgencyKeysetPage<AgencyApi.AgencyAttempt>>()(reads.my_attempts),
   my_attempts_last_page: fits<AgencyApi.AgencyKeysetPage<AgencyApi.AgencyAttempt>>()(reads.my_attempts_last_page),
   my_contacts_summary: fits<AgencyApi.AgencyMyContactsSummary>()(reads.my_contacts_summary),
@@ -392,6 +393,7 @@ const READS = {
   // Agent station (BE-1 to BE-3): My day with a target and call-laters, and a pool campaign's empty day.
   my_day: fits<AgencyApi.AgencyMyDay>()(reads.my_day),
   my_day_pool_no_target: fits<AgencyApi.AgencyMyDay>()(reads.my_day_pool_no_target),
+  my_day_calls_taken: fits<AgencyApi.AgencyMyDay>()(reads.my_day_calls_taken),
   // My calls (docs/call-log.md §7): every type on one page, To follow up with its callbacks, a last page.
   my_calls: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls),
   my_calls_to_follow_up: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls_to_follow_up),
@@ -704,7 +706,7 @@ const INBOUND_LITERAL_FIELDS: InboundField[] = [
   ...['Amount Due', 'Due Date', 'Tenure (months)', 'Alt Phone', 'Auto Debit'].map(
     (c): InboundField => ['session', 'bootstrap_facts_chosen', `context_display.types.${c}`, 'context_field_types'],
   ),
-  ...['my_day', 'my_day_pool_no_target'].map((s): InboundField => ['reads', s, 'call_later.left_today_goes_to', 'my_call_later_left_goes_to']),
+  ...['my_day', 'my_day_pool_no_target', 'my_day_calls_taken'].map((s): InboundField => ['reads', s, 'call_later.left_today_goes_to', 'my_call_later_left_goes_to']),
   ['reads', 'my_day', 'target.metric', 'my_day_target_metrics'],
 ];
 

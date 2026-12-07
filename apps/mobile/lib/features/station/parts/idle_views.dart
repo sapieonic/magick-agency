@@ -503,7 +503,8 @@ class _Pulse extends StatelessWidget {
 
 /// My day: three number tiles from the agent's own numbers for today (design-spec §4: tiles on the
 /// phone). Calls today (connected; "/ 120" and a bar once the campaign has a target), Talk time, and
-/// Will pay once the server sends it, numbers dialled until then. Nothing while the first read is
+/// Will pay once the server sends it, numbers dialled until then (Calls taken instead on a
+/// predictive day, when nothing was dialled for the agent, CP19). Nothing while the first read is
 /// out or when it fails: no tile shows a number it does not have.
 class MyDayCard extends ConsumerWidget {
   const MyDayCard({super.key});
@@ -540,6 +541,8 @@ class MyDayCard extends ConsumerWidget {
                 ),
                 if (willPay != null)
                   NumberTile(key: const Key('my-day-will-pay'), label: StationCopy.willPay, value: '$willPay')
+                else if (day.showsCallsTaken)
+                  NumberTile(key: const Key('my-day-calls-taken'), label: StationCopy.callsTaken, value: '${day.callsTaken}')
                 else
                   NumberTile(key: const Key('my-day-dialled'), label: StationCopy.dialled, value: '${day.dialled}'),
               ],

@@ -29,7 +29,15 @@ import '../performance/performance_controller.dart' show localCalendarProvider, 
 /// My day, as the Ready screen's three tiles show it.
 @immutable
 class MyDayView {
-  const MyDayView({required this.callsToday, required this.talkSeconds, required this.dialled, this.target, this.willPay, this.dayEnd});
+  const MyDayView({
+    required this.callsToday,
+    required this.talkSeconds,
+    required this.dialled,
+    this.callsTaken = 0,
+    this.target,
+    this.willPay,
+    this.dayEnd,
+  });
 
   /// Connected calls today on this campaign (AS6: a target counts conversations).
   final int callsToday;
@@ -37,6 +45,15 @@ class MyDayView {
 
   /// Numbers dialled for the agent today: the third tile when there is no Will pay.
   final int dialled;
+
+  /// Predictive calls put through to the agent today (CP19): the third tile instead of
+  /// [dialled] when nothing was dialled for them, as the console's My day.
+  final int callsTaken;
+
+  /// The third tile when there is no Will pay: Calls taken on a predictive day (nothing dialled
+  /// for the agent; "0 numbers dialled" beside 30 calls would read as a fault), else Numbers
+  /// dialled.
+  bool get showsCallsTaken => callsTaken > 0 && dialled == 0;
 
   /// The campaign's daily target in connected calls (AS6, BE-2): "/ 120" and the bar; null without
   /// one.
@@ -57,10 +74,11 @@ class MyDayView {
       other.callsToday == callsToday &&
       other.talkSeconds == talkSeconds &&
       other.dialled == dialled &&
+      other.callsTaken == callsTaken &&
       other.target == target &&
       other.willPay == willPay;
   @override
-  int get hashCode => Object.hash(callsToday, talkSeconds, dialled, target, willPay);
+  int get hashCode => Object.hash(callsToday, talkSeconds, dialled, callsTaken, target, willPay);
 }
 
 /// `GET /proxy/agency/my-day?campaign_id=` (BE-1).
@@ -123,6 +141,7 @@ final stationMyDayProvider = FutureProvider.family<MyDayView?, String>((ref, cam
       callsToday: day.calls,
       talkSeconds: day.talkSeconds,
       dialled: day.dialed,
+      callsTaken: day.callsTaken,
       target: target != null && target.metric == MyDayTargetMetric.calls && target.value > 0 ? target.value : null,
       willPay: day.willPay,
       dayEnd: day.dayEnd,
@@ -135,7 +154,7 @@ final stationMyDayProvider = FutureProvider.family<MyDayView?, String>((ref, cam
     () => ref.read(performanceApiProvider).myStats(AgentStatsQuery(from: range.from, to: range.to, campaignId: campaignId)),
   );
   final t = stats.totals;
-  return MyDayView(callsToday: t.connected, talkSeconds: t.talkSeconds.round(), dialled: t.attempts);
+  return MyDayView(callsToday: t.connected, talkSeconds: t.talkSeconds.round(), dialled: t.attempts, callsTaken: t.callsTaken);
 }, retry: _noRetry);
 
 /// One call-later the agent has today, as the Ready list shows it.

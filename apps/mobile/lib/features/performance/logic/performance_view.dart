@@ -47,6 +47,7 @@ class CampaignRowView {
     required this.campaignId,
     required this.name,
     required this.dials,
+    this.callsTaken,
     required this.connectRate,
     required this.conversations,
     required this.counted,
@@ -56,6 +57,10 @@ class CampaignRowView {
   final String campaignId;
   final String name;
   final String dials;
+
+  /// Predictive calls the agent took on this campaign (CP19); null when no
+  /// campaign row has any, so a power agent's line keeps its words.
+  final String? callsTaken;
 
   /// The console's floored per-campaign rate ("Not enough calls" under 20).
   final String connectRate;
@@ -69,13 +74,14 @@ class CampaignRowView {
       other.campaignId == campaignId &&
       other.name == name &&
       other.dials == dials &&
+      other.callsTaken == callsTaken &&
       other.connectRate == connectRate &&
       other.conversations == conversations &&
       other.counted == counted &&
       other.onCalls == onCalls;
 
   @override
-  int get hashCode => Object.hash(campaignId, name, dials, connectRate, conversations, counted, onCalls);
+  int get hashCode => Object.hash(campaignId, name, dials, callsTaken, connectRate, conversations, counted, onCalls);
 }
 
 CalendarDate _wallDate(LocalCalendar calendar, DateTime instant) {
@@ -112,6 +118,8 @@ PerformanceView buildPerformanceView({
     inProgress: window.inProgress,
   );
 
+  // CP19: a Calls taken figure on every campaign line only where the agent took a predictive call.
+  final anyTaken = stats.byCampaign.any((row) => row.callsTaken > 0);
   return PerformanceView(
     tiles: headlineTrio(totals),
     conversion: conversionReadout(totals),
@@ -126,6 +134,7 @@ PerformanceView buildPerformanceView({
           campaignId: row.campaignId,
           name: campaignLabel(row.campaignId, campaignNames),
           dials: EnIn.count(row.attempts),
+          callsTaken: anyTaken ? EnIn.count(row.callsTaken) : null,
           connectRate: rowConnectRate(row),
           conversations: EnIn.count(row.connected),
           counted: EnIn.count(row.successes),

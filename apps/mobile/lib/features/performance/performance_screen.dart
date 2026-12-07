@@ -377,9 +377,10 @@ class _Tile extends StatelessWidget {
     final t = context.tokens;
     final text = Theme.of(context).textTheme;
     final long = figure.value.length > 6;
+    final why = figure.why;
     return Semantics(
       container: true,
-      label: '${figure.label}: ${figure.value}',
+      label: why == null ? '${figure.label}: ${figure.value}' : '${figure.label}: ${figure.value}. $rungForTeamWords',
       excludeSemantics: true,
       child: AppCard(
         key: Key('tile-${figure.key}'),
@@ -395,6 +396,7 @@ class _Tile extends StatelessWidget {
                   ? text.labelLarge!.copyWith(color: figure.known ? t.textPrimary : t.textMuted)
                   : monoStyle(context, size: 22, weight: FontWeight.w500, color: figure.known ? t.textPrimary : t.textMuted),
             ),
+            if (why != null) Text(why, key: Key('tile-${figure.key}-why'), style: text.bodySmall),
           ],
         ),
       ),
@@ -494,7 +496,8 @@ class _CampaignBreakdown extends StatelessWidget {
                     Text(r.name, style: text.titleSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 2),
                     Text(
-                      'Dials ${r.dials} · Connect rate ${r.connectRate} · Conversations ${r.conversations} · '
+                      'Dials ${r.dials} · ${r.callsTaken == null ? '' : '$callsTakenLabel ${r.callsTaken} · '}'
+                      'Connect rate ${r.connectRate} · Conversations ${r.conversations} · '
                       'Counted ${r.counted} · On calls ${r.onCalls}',
                       style: text.bodySmall,
                     ),
