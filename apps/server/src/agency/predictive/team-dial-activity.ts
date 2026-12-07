@@ -113,9 +113,7 @@ export class TeamDialActivity {
    */
   forget(campaignId: string): void {
     const entry = this.campaigns.get(campaignId);
-    if (!entry) return;
-    if (entry.timer) clearTimeout(entry.timer);
-    entry.timer = null;
+    if (entry?.timer) clearTimeout(entry.timer);
     this.campaigns.delete(campaignId);
   }
 
@@ -124,7 +122,6 @@ export class TeamDialActivity {
     this.stopped = true;
     for (const entry of this.campaigns.values()) {
       if (entry.timer) clearTimeout(entry.timer);
-      entry.timer = null;
     }
     this.campaigns.clear();
   }
