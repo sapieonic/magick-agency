@@ -438,7 +438,7 @@ describe('config is inherited from the parent, then patched', () => {
   it('refuses an override the create route would refuse — a bad retry policy', async () => {
     const res = await postRetry({
       selector: { state: ['pending'] },
-      config_overrides: { retry_policy: { machine: { max_attempts: 2 } } },
+      config_overrides: { retry_policy: { answering_machine: { max_attempts: 2 } } },
     });
     expect(res.statusCode).toBe(400);
   });

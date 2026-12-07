@@ -454,6 +454,11 @@ export type AgencyRetryRule = NonNullable<AgencyDisposition['retry']>;
  * `agent_disconnected`'s pre-bridge half — which is what makes a rule keyed here
  * read (`resolveOurFaultRedial` takes the configured cap and delay) and why the
  * form treats it as an our-fault row.
+ *
+ * `machine` is the customer's own row, like `no_answer`: answering-machine detection settles a
+ * dial a machine answered as `machine` (docs/predictive.md stage 8), charged to `attempt_count`
+ * and routed by this key or the server's default (`DEFAULT_RETRY_POLICY.machine`). On a campaign
+ * with detection off nothing produces it, so its rule is read only once detection is on.
  */
 export type AgencyRetryOutcome =
   | 'no_answer'
@@ -464,7 +469,8 @@ export type AgencyRetryOutcome =
   | 'connected'
   | 'agent_disconnected'
   | 'orphaned'
-  | 'canceled';
+  | 'canceled'
+  | 'machine';
 
 export type AgencyRetryPolicy = Partial<Record<AgencyRetryOutcome, AgencyRetryRule>>;
 
@@ -724,7 +730,7 @@ export interface AgencyCampaign {
   predictive_min_agents?: number;
   /** Predictive: what a customer who answers with no agent free gets (PD2): `static_audio` plays the abandon clip. */
   no_agent_action?: AgencyNoAgentAction;
-  /** Answering-machine detection (PD6): stored, off by default, refused where the carrier does not declare it; read from stage 8. */
+  /** Answering-machine detection (PD6): off by default, refused where the carrier does not declare it; a dial a machine answers is hung up before any agent is joined and settles `machine` (stage 8). */
   machine_detection?: boolean;
   /** Contact assignment (0009): how pacing reads each contact's owner. Changed only while draft or paused. */
   assignment_mode?: AgencyAssignmentMode;

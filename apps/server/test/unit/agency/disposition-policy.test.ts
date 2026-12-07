@@ -257,11 +257,11 @@ describe('the built-in codes carry their built-in semantics', () => {
     for (const d of BUILT_IN_DISPOSITIONS) expect(Object.isFrozen(d)).toBe(true);
   });
 
-  it('voicemail is retry-driven, because AMD being out of scope makes an outcome rule impossible', () => {
-    // With AMD off the carrier reports `connected` for a voicemail pickup, so there
-    // is no `machine` outcome for a policy to key on — asserted here so the absence
-    // is a pinned property rather than an omission someone "fixes".
-    expect('machine' in DEFAULT_RETRY_POLICY).toBe(false);
+  it('voicemail an agent heard is retry-driven by its disposition; the machine check has its own outcome', () => {
+    // With the answering-machine check off the carrier reports `connected` for a voicemail
+    // pickup, so the disposition carries its retry. With it on, a machine answer is the outcome
+    // `machine` and has its own default (stage 8), never an agent's to write up.
+    expect(DEFAULT_RETRY_POLICY.machine).toEqual({ delay_minutes: 120, max_attempts: 3 });
     expect(BUILT_IN_DISPOSITIONS.find((d) => d.code === 'voicemail')!.retry).toBeTruthy();
   });
 });
@@ -465,7 +465,14 @@ describe('every outcome × every disposition', () => {
     // Net +1 each, +2 overall. The precedence gets STRONGER, not weaker: the two
     // halves now differ on more of the grid, so a implementation consulting the
     // wrong one has more places to be caught.
-    expect(disagreements.length).toBe(42);
+    //
+    // ── 42 → 43: `machine` was given a default (answering-machine detection) ─
+    //
+    // It used to answer `completed` for every arm (`no_policy_for_outcome`); it now answers
+    // as `no_answer` does (`pending` while attempts are left), so it differs from the
+    // dispositions on the same cells as `no_answer`: it LOSES `retry — budget left`
+    // and `callback` (both `pending` now) and GAINS the three `completed` arms. Net +1.
+    expect(disagreements.length).toBe(43);
 
     // The named cells the criteria turn on, asserted individually so a future
     // count change cannot quietly drop one of them.
@@ -483,14 +490,14 @@ describe('every outcome × every disposition', () => {
     // which is the whole point — our own fault must not be the thing that ends it.
     expect(disagreements).toContain('agent_disconnected × terminal');
     expect(disagreements).toContain('orphaned × terminal');
+    expect(disagreements).toContain('machine × terminal');
   });
 
   it('covers the union exhaustively rather than a sample of it', () => {
     // The guard that makes "every outcome" true rather than aspirational: a value
     // added to `AgencyAttemptOutcome` without being added here would leave the
-    // table silently partial. `machine` is in the union and deliberately absent
-    // from the retry policy (AMD is out of scope), so it is exactly the kind of member that gets
-    // forgotten.
+    // table silently partial. `machine` is the member that came to life last (answering-machine
+    // detection), so it is exactly the kind that gets forgotten.
     expect(ALL_OUTCOMES).toHaveLength(9);
     expect(new Set(ALL_OUTCOMES).size).toBe(ALL_OUTCOMES.length);
     expect(ALL_OUTCOMES).toContain('machine');

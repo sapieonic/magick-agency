@@ -26,11 +26,10 @@ import {
  * cannot be asserted with an exact value, and anything clock-derived is asserted
  * exactly.
  *
- * There is deliberately **no `machine` key** anywhere here. With AMD off the
- * system can never classify an outcome as `machine`: a call answered by voicemail is
- * `outcome='connected'`, and the only signal it was a machine is the agent's
- * disposition. Voicemail retry is therefore disposition-driven and belongs to
- * `disposition-policy.ts`.
+ * `machine` has a key since answering-machine detection produces it (docs/predictive.md stage
+ * 8): a dial a machine answered, hung up before any agent was joined. On a campaign with
+ * detection off a call answered by voicemail is still `outcome='connected'`, and its retry is
+ * disposition-driven (`disposition-policy.ts`).
  */
 
 /**
@@ -62,6 +61,10 @@ export const DEFAULT_RETRY_POLICY: AgencyRetryPolicy = {
   busy: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.busy },
   failed: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.failed },
   abandoned: { delay_minutes: 5, max_attempts: 2 },
+  // A machine answered (answering-machine detection, docs/predictive.md stage 8): the customer's
+  // own ledger, like `no_answer`, and as many tries; two hours apart rather than one, since a
+  // phone that goes to voicemail now is likelier to be answered at another part of the day.
+  machine: { delay_minutes: 120, max_attempts: 3 },
   // Never retried: a bad number does not become good, and a connected call is
   // terminal unless the agent's disposition says otherwise (`disposition-policy.ts`).
   invalid: { max_attempts: 0 },
@@ -126,16 +129,12 @@ export const DEFAULT_RETRY_POLICY: AgencyRetryPolicy = {
   // a plausible audit trail, and a real person who was never reached taken off
   // the list for good. The entry costs nothing and closes that.
   //
-  // ── Why this is not the `machine` case ───────────────────────────────────
+  // ── Why this is not an unproducible key ──────────────────────────────────
   //
-  // This file argues the opposite way about `machine` — deliberately no key at
-  // all — and the distinction is which kind of silence each absence buys.
-  // `machine` is **unproducible**: with AMD off nothing can classify an
-  // outcome as `machine`, so a key would be dead configuration that looks live,
-  // and its absence costs nothing because the lookup never happens. `canceled`
-  // is produced **constantly** and merely routed elsewhere, so its absence is a
-  // live lookup away from retiring customers. Same table, opposite answers, for
-  // the reason that decides both: whether the outcome can occur.
+  // `machine` once had no key at all, for the opposite reason: nothing could produce it, so a
+  // key would have been dead configuration that looks live. Answering-machine detection now
+  // produces it, so it has a live entry above. `canceled` is produced **constantly** and merely
+  // routed elsewhere, so its absence would be a live lookup away from retiring customers.
   //
   // The values, if it is ever read: `orphaned`'s shape, for `orphaned`'s reason.
   // Nobody was reached, so nothing about the number has been learned and there is

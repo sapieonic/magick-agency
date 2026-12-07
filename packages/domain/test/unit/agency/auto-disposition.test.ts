@@ -3,10 +3,11 @@ import { AGENCY_AUTO_DISPOSITION_OUTCOMES } from '@magick-agency/contracts/agenc
 import { autoDispositionRefusal, isAutoDispositionOutcome, outcomeSuppresses } from '../../../src/auto-disposition';
 
 describe('isAutoDispositionOutcome (OD2)', () => {
-  it('accepts exactly the five unanswered outcomes', () => {
-    const all = ['connected', 'no_answer', 'busy', 'failed', 'machine', 'invalid', 'abandoned',
+  it('accepts exactly the six unanswered outcomes (`machine` since answering-machine detection, OD2 amended)', () => {
+    const all = ['connected', 'no_answer', 'busy', 'failed', 'invalid', 'abandoned', 'machine',
       'agent_disconnected', 'orphaned', 'canceled', 'ringing', ''];
     expect(all.filter(isAutoDispositionOutcome)).toEqual([...AGENCY_AUTO_DISPOSITION_OUTCOMES]);
+    expect(isAutoDispositionOutcome('machine')).toBe(true);
   });
 });
 

@@ -2,7 +2,7 @@
  * Automatic outcomes for unanswered calls (decisions OD1–OD8, `docs/decisions.md`).
  *
  * A campaign may map each outcome a call ends with when nobody spoke to the customer
- * (no answer, busy, failed, invalid number, abandoned) to one code of its own
+ * (no answer, busy, failed, invalid number, abandoned, answering machine) to one code of its own
  * disposition catalog. When an attempt ends with a mapped outcome, the dialer stamps
  * that code on the attempt as its automatic outcome
  * (`agency_call_attempts.auto_disposition_code`), so whoever reads the call later
@@ -27,7 +27,10 @@
  *  - `connected`: an agent spoke to the customer and records the outcome themselves.
  *  - `agent_disconnected`, `orphaned`, `canceled`: our own faults and our own
  *    teardowns, charged to the our-fault ledger. They say nothing about the customer.
- *  - `machine`: never produced (no answering-machine detection).
+ *
+ * `machine` is here since answering-machine detection produces it (docs/predictive.md stage 8;
+ * OD2, amended): a machine answered and the call was hung up before any agent was joined, so
+ * nobody spoke to the customer. Migration 0098 widened the attempts CHECK to match.
  *
  * VoiceLink reports a switched-off handset as `busy` (`classifyVoicelinkOutcome`), so
  * "switched off" is mapped through `busy`. A declined call arrives as `busy` or as
@@ -39,6 +42,7 @@ export const AGENCY_AUTO_DISPOSITION_OUTCOMES = [
   'failed',
   'invalid',
   'abandoned',
+  'machine',
 ] as const;
 
 /** One outcome a campaign may map ({@link AGENCY_AUTO_DISPOSITION_OUTCOMES}). */

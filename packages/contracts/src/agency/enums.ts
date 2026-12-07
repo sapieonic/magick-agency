@@ -43,13 +43,16 @@ export type AgencyContactState =
   | 'suppressed';
 
 /**
- * How an attempt finished, as classified from carrier events — never from AMD
- * (answering-machine detection is out of scope, so the system can never classify an outcome as
- * `machine`; a call answered by voicemail is `connected` and the ONLY signal it
- * was a machine is the agent's disposition).
+ * How an attempt finished, as classified from carrier events.
  *
- * `machine` is nonetheless declared because the schema lists it as a legal column value
- * and a future AMD-enabled version would emit it. Nothing in v1 produces it.
+ * `machine`: the carrier's answering-machine detection said a machine answered (docs/predictive.md
+ * stage 8). Produced only on a campaign with `machine_detection` on, on a carrier that declares the
+ * capability (`carrierDetectsMachines`: Plivo and Twilio). The call is hung up at the carrier's
+ * verdict, before any agent is joined: never answered in our sense (no `answered_at`), never
+ * bridged, so never abandoned (PD7) and never in an answered denominator. It is the customer's own
+ * ledger (`attempt_count`), with a retry policy and an automatic outcome like `no_answer` (OD2,
+ * amended). With detection off, a call answered by voicemail is `connected` and the only signal
+ * it was a machine is the agent's disposition, as before.
  *
  * ── `canceled`: a dial WE stopped before anyone picked up ───────────────────
  *
@@ -75,9 +78,7 @@ export type AgencyContactState =
  * in the baseline schema only as a trailing `--` comment, which enforces nothing.
  *
  * ⚠️ **Do not read that comment as the vocabulary.** It says
- * `connected|no_answer|busy|failed|machine|invalid|abandoned` and is wrong in both
- * directions: it lists `machine`, which nothing can produce while
- * answering-machine detection is out of scope, and omits
+ * `connected|no_answer|busy|failed|machine|invalid|abandoned` and omits
  * `agent_disconnected`, `orphaned` and `canceled`, all three of which are
  * produced constantly. This union is the vocabulary. Every gate on
  * this string is therefore TypeScript-side, and it is pinned in five places in
@@ -85,8 +86,10 @@ export type AgencyContactState =
  * inverted `Record` check), `retry-summary.ts`'s `OUTCOME_COPY`,
  * `retry-policy.ts`'s `DEFAULT_RETRY_POLICY`, `campaign-config.ts`'s
  * `RETRY_POLICY_OUTCOMES` and `outcome-classifier.ts` itself — plus the public API layer's
- * `RETRY_POLICY_OUTCOMES` and the console's `src/types/agency.ts`. Adding a member
- * means updating every one of those pins.
+ * `RETRY_POLICY_OUTCOMES`, the retry policy's `AgencyRetryOutcome` (with the console's
+ * `RETRY_OUTCOMES` and `OUTCOME_LABELS`), `ATTEMPT_OUTCOME_LABELS` (and the mobile app's copy of
+ * it) and the console's `src/types/agency.ts`. Adding a member means updating every one of those
+ * pins.
  */
 export type AgencyAttemptOutcome =
   | 'connected'
@@ -130,14 +133,12 @@ export type AgencyAttemptOutcome =
  *   station loss on the default (flag-off) path was reported as a pacing problem.
  *   Asserting a cause we did not observe is worse than admitting we did not.
  * - `no_agent_available` — a pacing controller dialed with nobody free.
- *   ⚠️ **Declared but UNPRODUCIBLE today**, on purpose and in the same spirit as
- *   `machine` in {@link AgencyAttemptOutcome}: pacing is strictly 1:1
+ *   ⚠️ **Declared but UNPRODUCIBLE on a power campaign**: pacing is strictly 1:1
  *   (`pacing-engine.ts` reserves agents before claiming contacts and bounds the
  *   target by `reserved.length`), and the dialer refuses to dial at all when the
  *   station has gone (`executeDial`'s pre-dial recheck). So no "we dialed and
- *   nobody was free" event can occur until over-dialing is built. Kept because it
- *   is the name for the thing an operator will need then — but note `machine`'s
- *   lesson: do not build configuration on an unproducible value.
+ *   nobody was free" event can occur on one. A predictive campaign (ring first, the
+ *   agent picked at the answer) produces it when nobody is free (docs/predictive.md §11).
  */
 export type AgencyAbandonReason =
   | 'station_lost'

@@ -1977,7 +1977,7 @@ describe('campaign config at the proxy boundary', () => {
     const res = await app.inject({
       method: 'PATCH',
       url: `${PREFIX}/campaigns/campaign-1`,
-      payload: { retry_policy: { machine: { max_attempts: 2 } } },
+      payload: { retry_policy: { answering_machine: { max_attempts: 2 } } },
     });
 
     // Validating only on create would leave every rule reachable one PATCH later —

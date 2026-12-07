@@ -306,18 +306,17 @@ describe('the retry policy', () => {
     ).toEqual([]);
   });
 
-  it('rejects `machine`, and the message says WHY it would never fire', () => {
-    const message = messageFor({ retry_policy: { machine: { max_attempts: 2 } } }, 'retry_policy.machine');
+  it('accepts `machine`: answering-machine detection produces it (stage 8)', () => {
+    // Refused while nothing could classify an outcome as `machine`. The answering-machine check
+    // now settles a dial a machine answered as `machine`, the customer's own row, so a rule here
+    // fires on a campaign with the check on (docs/predictive.md stage 8).
+    expect(fields({ retry_policy: { machine: { max_attempts: 2, delay_minutes: 120 } } })).toEqual([]);
+  });
 
-    /**
-     * The highest-value rule in the file. With AMD off the system can never
-     * classify an outcome as `machine` — a call answered by voicemail is
-     * `connected`, because the carrier cannot tell us otherwise. So a `machine`
-     * rule is not an ignored typo; it is a retry policy an operator configured,
-     * saw stored, and which will never fire once. The message has to say that and
-     * point at the disposition, or the operator retypes it.
-     */
-    expect(message).toContain('never');
+  it('`answering_machine` is refused, and the message names `machine` and why', () => {
+    const message = messageFor({ retry_policy: { answering_machine: { max_attempts: 2 } } }, 'retry_policy.answering_machine');
+    expect(message).toContain('never fire');
+    expect(message).toContain("'machine'");
     expect(message).toContain('voicemail');
     expect(message).toContain('connected');
   });
@@ -444,7 +443,7 @@ describe('the retry policy: our-fault outcomes', () => {
   it('leaves the SILENTLY-INERT guidance exactly as it was', () => {
     // Widening the list must not dilute the one message
     // that explains WHY a carefully-configured rule would never fire.
-    for (const key of ['machine', 'voicemail', 'answering_machine']) {
+    for (const key of ['voicemail', 'answering_machine']) {
       const message = messageFor({ retry_policy: { [key]: { max_attempts: 2 } } }, `retry_policy.${key}`);
       expect(message, key).toContain('never fire');
       expect(message, key).toContain('voicemail');

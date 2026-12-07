@@ -181,10 +181,10 @@ describe('classifyAttemptOutcome — the truth table', () => {
     })).toBe('agent_disconnected');
   });
 
-  it('never produces `machine` — AMD is out of scope', () => {
-    // The carrier cannot tell us a machine answered, so voicemail is `connected`
-    // and only the agent's disposition says otherwise. Inventing `machine` here
-    // would be a lie the retry engine acts on.
+  it('never infers `machine` from a status: only the bridge\'s machine end produces it', () => {
+    // With detection off the carrier cannot tell us a machine answered, so voicemail is
+    // `connected` and only the agent's disposition says otherwise. Inventing `machine` from a
+    // status would be a lie the retry engine acts on.
     for (const status of EVERY_STATUS) {
       for (const answered of [true, false]) {
         for (const bridged of [true, false]) {
@@ -192,6 +192,18 @@ describe('classifyAttemptOutcome — the truth table', () => {
         }
       }
     }
+  });
+
+  it('the bridge\'s machine end (answering-machine detection) is `machine`, never abandoned', () => {
+    // The bridge ends a dial the carrier's detection called a machine before any answer anchor
+    // (docs/predictive.md stage 8): unanswered in our sense, unbridged, so not abandoned.
+    for (const status of EVERY_STATUS) {
+      expect(classifyAttemptOutcome({ status, outcome: 'machine', answered: false, bridged: false })).toBe('machine');
+      // Even folded with an answer (a late terminal), the verdict stands: nobody was joined.
+      expect(classifyAttemptOutcome({ status, outcome: 'machine', answered: true, bridged: false })).toBe('machine');
+    }
+    // A bridged call is a conversation, whatever a late verdict says.
+    expect(classifyAttemptOutcome({ status: 'completed', outcome: 'machine', answered: true, bridged: true })).toBe('connected');
   });
 
   it('always returns SOMETHING — an unmapped event would strand the contact', () => {
@@ -414,6 +426,12 @@ describe('releaseReasonFor / requiresDisposition', () => {
   it('maps every outcome, and null, to a reason', () => {
     for (const o of outcomes) expect(releaseReasonFor(o)).toBeTruthy();
     expect(releaseReasonFor(null)).toBe('reservation_expired');
+  });
+
+  it('a machine answer reads as nobody answering to the agent who watched it ring', () => {
+    expect(releaseReasonFor('machine')).toBe('no_answer');
+    expect(releaseMessageFor(releaseReasonFor('machine'))).toBe('No answer.');
+    expect(requiresDisposition('machine')).toBe(false);
   });
 
   it('distinguishes the agent hanging up from the call simply ending', () => {

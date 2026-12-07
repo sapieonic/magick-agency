@@ -14,10 +14,13 @@ import type {
  * requires zero outstanding contacts). Outcome classification is what makes a
  * campaign terminate at all.
  *
- * There is deliberately no path to `machine`. With AMD off the carrier
- * cannot tell us a human did not answer, so a call picked up by voicemail is
- * `connected` and the only signal it was a machine is the agent's disposition.
- * Inventing a `machine` outcome here would be a lie the retry engine would act on.
+ * `machine` has exactly one path: the bridge's own end of a dial the carrier's
+ * answering-machine detection said a machine answered (`outcome: 'machine'`,
+ * docs/predictive.md stage 8). That end is never answer-anchored and never bridged,
+ * so the abandonment predicate excludes it as it does a ring-out. Nothing here
+ * infers `machine` from a status: with detection off the carrier cannot tell us a
+ * human did not answer, so a call picked up by voicemail is `connected` and the only
+ * signal it was a machine is the agent's disposition.
  *
  * ── `answered` AND `bridged`, as two parameters ─────────────────────────────
  *
@@ -154,6 +157,10 @@ export function classifyAttemptOutcome(opts: {
   // was there: it survives a `bridged_at` written by a bind that raced the
   // apology, and it keeps the outcome stable if either status arm is ever changed.
   if (opts.outcome === 'abandoned') return 'abandoned';
+  // The carrier's answering-machine verdict, which the bridge acts on before any answer
+  // anchor (`WebRtcBridgeManager`'s machine end). A bridged call is a conversation whatever a
+  // late verdict says, so only an unbridged one is a machine.
+  if (opts.outcome === 'machine' && !opts.bridged) return 'machine';
 
   // An unroutable / unallocated number is permanently bad. It is classified apart
   // from `failed` because the retry policy treats it as terminal (max_attempts 0)
@@ -166,7 +173,7 @@ export function classifyAttemptOutcome(opts: {
     case 'busy':
       return 'busy';
     case 'completed':
-      // Bridged ⇒ a human (or a machine — with AMD off we cannot tell) was on the line.
+      // Bridged ⇒ a human (or a machine the detection did not catch, or with it off) was on the line.
       if (opts.bridged) return 'connected';
       // Answered, never bridged: a customer who spoke to nobody. This is the
       // ring-cancel shape — a cancel that VoiceLink could not act on, so the phone
@@ -262,6 +269,10 @@ export function releaseReasonFor(
     case 'canceled':
       return opts.agentHungUp ? 'agent_hangup' : 'completed';
     case 'no_answer':
+    // A machine answered and the call was hung up before anyone was joined: to the agent who
+    // watched it ring (power), nobody answered. No reason of its own, so the station and the
+    // app need no new copy.
+    case 'machine':
       return 'no_answer';
     case 'busy':
       return 'busy';
@@ -273,7 +284,6 @@ export function releaseReasonFor(
       return 'agent_disconnected';
     case 'orphaned':
       return 'orphaned';
-    case 'machine':
     case 'failed':
       return 'failed';
     default:

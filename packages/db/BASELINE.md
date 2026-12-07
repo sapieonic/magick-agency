@@ -941,7 +941,7 @@ calls", OD1–OD8).
   when the attempt ended with a mapped outcome. Separate from `disposition_code` (what a person
   recorded), which every rate, agent count and wrap-up rule reads (OD4).
   **`ck_agency_attempt_auto_disposition`**: only on an attempt whose `outcome` is one of the five
-  (a NULL outcome is refused too). Added **NOT VALID**: every existing row is NULL, so validating
+  (a NULL outcome is refused too; 0098 adds `machine`, the sixth). Added **NOT VALID**: every existing row is NULL, so validating
   would scan the largest table under ACCESS EXCLUSIVE to prove nothing; enforced on every write.
 - **Locking.** ADD COLUMN without a rewrite on both tables; the campaigns CHECK scans
   `agency_campaigns` once.
@@ -2333,6 +2333,17 @@ target under the campaign's own `abandonment_ceiling_pct`, and `assignment_mode 
 backstop; the write paths refuse the conflict with their own codes first). `lock_timeout` 10 s on
 the small campaigns table. **Down** drops the constraints and columns. **Tests**:
 `test/integration/db/predictive-settings-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0098 — `migrations/0098_machine_auto_disposition.sql`
+
+An automatic outcome on a `machine` attempt (docs/predictive.md stage 8; docs/decisions.md OD2,
+amended): `ck_agency_attempt_auto_disposition` is dropped and added back NOT VALID (no scan of the
+attempts table, enforced on writes) with six outcomes, `machine` beside 0022's five; the column
+comment of `agency_campaigns.outcome_dispositions` names it too. Answering-machine detection
+settles a dial a machine answered as `machine` (Plivo and Twilio, `docs/carriers.md`).
+`lock_timeout` 10 s. **Down** puts 0022's five back, NOT VALID. **Tests**:
+`test/integration/db/machine-auto-disposition-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
 ## Tests
