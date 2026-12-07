@@ -23,7 +23,8 @@ const { BRAKE_COUNTS_SQL } = await import('../../../src/db/repositories/agency/p
  * name-only assertion.
  *
  * Mutation-checked: without the constant `now() - interval '26 hours'` bound the scan has no
- * index condition and this fails.
+ * index condition and the first test fails; with the attempts joined directly (no CTE) the second
+ * finds the nested loop that read each campaign's history on the keyset index (a BitmapAnd).
  */
 
 const CAMPAIGNS = 20;
@@ -35,6 +36,18 @@ function indexScans(plan: unknown, out: Array<{ index: string; cond: string }> =
     const node = plan as Record<string, unknown>;
     if (typeof node['Index Name'] === 'string') out.push({ index: node['Index Name'], cond: String(node['Index Cond'] ?? '') });
     for (const v of Object.values(node)) if (v && typeof v === 'object') indexScans(v, out);
+  }
+  return out;
+}
+
+/** Scans of the attempts table with a Nested Loop above them: read once per outer row. */
+function attemptScansUnderLoop(plan: unknown, underLoop = false, out: string[] = []): string[] {
+  if (Array.isArray(plan)) for (const p of plan) attemptScansUnderLoop(p, underLoop, out);
+  else if (plan && typeof plan === 'object') {
+    const node = plan as Record<string, unknown>;
+    const loop = underLoop || node['Node Type'] === 'Nested Loop';
+    if (node['Relation Name'] === 'agency_call_attempts' && loop) out.push(String(node['Index Name'] ?? node['Node Type']));
+    for (const v of Object.values(node)) if (v && typeof v === 'object') attemptScansUnderLoop(v, loop, out);
   }
   return out;
 }
@@ -77,15 +90,25 @@ describe('the brake\'s counts plan', () => {
     for (const s of answered) expect(s.cond).toMatch(/answered_at/);
   });
 
-  it('reads the attempts once, never per campaign through its whole history', async () => {
-    const asked = campaigns.slice(0, 10);
-    const { rows } = await getTestPool().query<{ 'QUERY PLAN': unknown }>(
-      `EXPLAIN (FORMAT JSON) ${BRAKE_COUNTS_SQL}`, [asked, asked.map(() => 'UTC')]);
-    const plan = rows[0]!['QUERY PLAN'];
-    const scans = indexScans(plan);
-    // No index of the attempts table but the answered one: the keyset index is a campaign's
-    // whole history (review D: a nested loop walked it per campaign every minute).
-    const attempts = scans.filter((s) => s.index.startsWith('idx_agency_attempts') || s.index.startsWith('uq_agency_attempt'));
-    expect(attempts.map((s) => s.index), JSON.stringify(scans)).toEqual(['idx_agency_attempts_answered']);
+  it('reads the attempts once, never per campaign under a loop', async () => {
+    // Hash and merge joins off: the plan the planner fell to on a large table (review D, 2M
+    // attempts: a nested loop that read the attempts once per campaign asked, each campaign's
+    // whole history on the keyset index). At this test's size it would pick a hash join on its
+    // own and hide the shape; with them off, only a statement that reads the attempts before
+    // the join (the CTE) keeps every attempts scan outside a loop.
+    const client = await getTestPool().connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL enable_hashjoin = off');
+      await client.query('SET LOCAL enable_mergejoin = off');
+      const asked = campaigns.slice(0, 10);
+      const { rows } = await client.query<{ 'QUERY PLAN': unknown }>(
+        `EXPLAIN (FORMAT JSON) ${BRAKE_COUNTS_SQL}`, [asked, asked.map(() => 'UTC')]);
+      const looped = attemptScansUnderLoop(rows[0]!['QUERY PLAN']);
+      expect(looped, JSON.stringify(rows[0]!['QUERY PLAN'])).toEqual([]);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
   });
 });
