@@ -176,12 +176,12 @@ through a `Pick<>`, so the `WebRtcBridgeManager` seam is unchanged. Skipping the
 existing abandonment suites red, unit and integration (the counts are in the PR).
 
 **Carrier capabilities (PD3, PD6).** The carrier catalogue declares `machineDetection` beside
-`cancelsRinging`: false for VoiceLink, Plivo and Twilio until stage 8. `carrierSupportsPredictive`
+`cancelsRinging`: `machineDetection` false for VoiceLink, Plivo and Twilio until stage 8 (now true for Plivo and Twilio, §13). `carrierSupportsPredictive`
 reads `cancelsRinging`, `carrierDetectsMachines` the new capability; nothing read either in phase 1 (phase 2 reads them,
 §11). The conformance test pins every carrier's value and both helpers (PR2, PR3).
 
 **The flag (PD1).** `agency_predictive_enabled`: off, on tenants and accounts only, no
-environment default, never in a bulk rollout, a reason to turn it on, not sent to browsers (PR1).
+environment default, never in a bulk rollout, a reason to turn it on, not sent to browsers (PR1; client-exposed since phase 3, §13).
 Nothing read it in phase 1 (phase 2 does, §11).
 
 **Measure (stage 1).** Per running campaign, every 15 s, over the last 10 minutes (PR12):
@@ -637,7 +637,7 @@ figures never count either: neither is an agent's call.
 
 ### What phase 3 built
 
-Status: being built (2026-12-07); this list grows as each piece lands.
+Status: built (2026-12-07), reviewed; the pilot not started.
 
 - **The attempt's markers (0097).** `pooled` (a dial placed ring first, its agent picked at the
   answer) and `surplus_cancelled` (a ring pacing hung up as surplus), written by `createPooled` and
@@ -660,6 +660,14 @@ Status: being built (2026-12-07); this list grows as each piece lands.
 - **Answering-machine detection (stage 8, PR44–PR46).** Synchronous detection on Plivo and Twilio,
   a machine hung up before the answer is anchored, the `machine` outcome (OD2 amended, PL17, 0098),
   the carriers' `machineDetection` declared true and pinned by the conformance test.
+- **The no-agent message in the console (PR47–PR50).** `GET`/`POST /proxy/agency/abandon-clips` and
+  its preview: the account's clips listed, uploaded through the inbound recording pipeline and
+  played; `abandon_announcement_id` typed on the campaign.
+- **Choosing the mode in the console (PR51–PR53, `docs/campaign-setup.md` CS27–CS38).** The "How to
+  dial" block on Agents & timing in New campaign and Settings (the two cards, the reasons Predictive
+  cannot be chosen, PD4's prompt both ways, the team-size fact, the Predictive settings fold with the
+  message first, the mode lock), the template editor's `dialling` section, and the retry dialog's
+  line for a predictive parent (CS37).
 
 ## 14. Rulings made in phase 3 (default, pending Manas)
 

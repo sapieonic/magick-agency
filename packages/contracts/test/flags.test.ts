@@ -160,8 +160,8 @@ describe('agency_talking_style_enabled: per tenant only', () => {
 
 /*
  * Predictive dialling's governance gate (PD1): off, and never on for every tenant at once. These fail
- * if anyone gives it a global scope, an env default, a bulk rollout, or lets it reach a browser before
- * the console offers anything for it (phase 3).
+ * if anyone gives it a global scope, an env default or a bulk rollout. It reaches the browser since
+ * phase 3, where New campaign and Settings offer the mode only where it is on (PR1).
  */
 describe('agency_predictive_enabled: a governance gate, off by default, read by the console', () => {
   const def = AGENCY_FLAGS.agency_predictive_enabled;

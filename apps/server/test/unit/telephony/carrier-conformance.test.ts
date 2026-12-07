@@ -386,7 +386,7 @@ describe('carrier conformance: answering-machine detection (docs/predictive.md s
     expect(lifecycle.readEvent(person).answeredByMachine ?? false).toBe(false);
   });
 
-  it('a carrier that does not declare it never reads a verdict, whatever its callbacks carry', () => {
+  it('a carrier that does not declare it is not probed, and carrierDetectsMachines is false for it', () => {
     for (const name of carrierNames().filter((n) => !findCarrier(n)!.machineDetection)) {
       expect(MACHINE_DETECTION_PROBES[name], name).toBeUndefined();
       expect(carrierDetectsMachines(name), name).toBe(false);
