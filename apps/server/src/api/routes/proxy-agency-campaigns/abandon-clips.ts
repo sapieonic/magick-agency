@@ -40,18 +40,13 @@ import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { deleteFile, getFileStream, isS3NotFound, isStorageConfigured, uploadFile } from '../../../storage/s3.js';
 import { UUID_RE } from '../../../utils/uuid.js';
-import {
-  inboundRecordingKey,
-  inboundRecordingRefusalMessage,
-  inboundRecordingSlug,
-  prepareInboundRecording,
-} from '../../../agency/inbound/inbound-recordings.js';
+import { inboundRecordingKey, inboundRecordingSlug } from '../../../agency/inbound/inbound-recordings.js';
 import { callCore } from '../../core-dispatch.js';
 import { sendRefusal } from '../helpers/refusal.js';
 import { accountOrRefuse } from '../helpers/account-scope.js';
 import { dialerEnabled } from '../helpers/dialer-gate.js';
 import { audioPreviewHeaders } from '../helpers/audio-preview.js';
-import { inboundRefusalBody } from '../agency/inbound-answer.js';
+import { readUploadedRecording } from '../helpers/recording-upload.js';
 import { sendClipNotFound, type AbandonClipAudioLocation } from '../agency-campaigns/abandon-clips.js';
 
 const log = createChildLogger({ component: 'proxy-agency-abandon-clips' });
@@ -127,43 +122,8 @@ async function uploadClip(request: FastifyRequest, reply: FastifyReply): Promise
   // The dialer flag before the body is read: an account without it has nothing decoded or stored
   // (the internal handler's `gate` would refuse only after both). The same 403 `feature_disabled`.
   if (!(await dialerEnabled(request, reply))) return reply;
-  if (!isStorageConfigured()) {
-    // A reviewed, fixed-shape 503 of ours: the error mask passes it, so the console reads its code.
-    request.preserveReviewedUpstreamError = true;
-    const { status, body } = inboundRefusalBody({ code: 'inbound_clip_storage_unavailable' });
-    return reply.code(status).send(body);
-  }
-  const refuse = (reason: Parameters<typeof inboundRecordingRefusalMessage>[0]) => {
-    const { status, body } = inboundRefusalBody({
-      code: 'inbound_clip_invalid', upload_reason: reason, message: inboundRecordingRefusalMessage(reason),
-    });
-    return reply.code(status).send(body);
-  };
-
-  let file;
-  let bytes: Buffer;
-  try {
-    file = await request.file();
-    if (!file) return refuse('no_file');
-    bytes = await file.toBuffer();
-  } catch (err) {
-    const code = (err as { code?: unknown }).code;
-    if (code === 'FST_REQ_FILE_TOO_LARGE') return refuse('too_large');
-    if (code === 'FST_INVALID_MULTIPART_CONTENT_TYPE') return refuse('no_file');
-    // A body cut off mid-part or over the parts limits: the caller's malformed upload, as the
-    // inbound upload answers it. Anything with its own status keeps it.
-    if (typeof (err as { statusCode?: unknown }).statusCode === 'number') throw err;
-    log.warn({ err, tenantId: request.tenantId }, 'Abandon clip upload refused: malformed multipart body');
-    return refuse('undecodable');
-  }
-  const nameField = file.fields['name'];
-  const name = nameField && !Array.isArray(nameField) && nameField.type === 'field' && typeof nameField.value === 'string'
-    ? nameField.value
-    : undefined;
-
-  const prepared = await prepareInboundRecording({ bytes, filename: file.filename, mimetype: file.mimetype, name });
-  if (!prepared.ok) return refuse(prepared.reason);
-  const rec = prepared.recording;
+  const rec = await readUploadedRecording(request, reply, log, 'Abandon clip');
+  if (!rec) return reply;
 
   const key = inboundRecordingKey(request.tenantId!, accountId, rec.ext);
   await uploadFile(key, rec.bytes, rec.contentType);

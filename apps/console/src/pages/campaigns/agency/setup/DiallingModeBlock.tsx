@@ -9,13 +9,12 @@ import {
 import { AdvancedFold, ChoiceCardGroup, ChoicePrompt, SetupCard, SetupSection, SwitchRow } from '../../../../components/campaign-setup';
 import {
   DIALLING_CONFLICT_COPY,
-  DIALLING_FIELDS,
   DIALLING_MODE_CARDS,
   MACHINE_CHECK_HINT,
   MACHINE_CHECK_OFF_LINE,
+  PREDICTIVE_FOLD_FIELDS,
   PREDICTIVE_UNAVAILABLE_COPY,
   assignsToAgents,
-  isPredictiveFoldField,
   machineSwitchShown,
   predictiveUnavailableLine,
   teamSizeNote,
@@ -190,7 +189,7 @@ export function DiallingModeBlock({
 
   /* The fold: open while a finding is inside it, once chosen here, or when asked; else as the supervisor leaves it. */
   const [ownOpen, setOwnOpen] = useState(false);
-  const foldFinding = DIALLING_FIELDS.some((field) => isPredictiveFoldField(field) && errors.message(field) !== null);
+  const foldFinding = PREDICTIVE_FOLD_FIELDS.some((field) => errors.message(field) !== null);
   useEffect(() => {
     if (forceFoldOpen) setOwnOpen(true);
   }, [forceFoldOpen]);

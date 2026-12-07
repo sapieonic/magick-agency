@@ -1,3 +1,4 @@
+import { ApiError } from './client';
 import { buildAuthHeaders } from './authHeaders';
 import { captureApiError } from './error-analytics';
 
@@ -27,4 +28,35 @@ export async function fetchAudioBlobUrl(
   } catch {
     return { status: 'unavailable', message: copy.failed };
   }
+}
+
+/**
+ * Upload one named audio file (an inbound recording, an abandon clip) and read the JSON answer.
+ * Multipart, so it uses `fetch` with the shared auth headers (`apiFetch` would set a JSON content
+ * type and break the boundary). The name goes before the file: the server reads the fields that
+ * precede it. A refusal throws `ApiError` with the server's body as `details`.
+ */
+export async function postNamedAudioFile<T>(
+  url: string,
+  file: File,
+  name: string,
+  tenantId?: string,
+  accountId?: string,
+): Promise<T> {
+  const form = new FormData();
+  if (name.trim()) form.append('name', name.trim());
+  form.append('file', file);
+  const headers = await buildAuthHeaders(tenantId, accountId);
+  const res = await fetch(url, { method: 'POST', headers, body: form });
+  if (!res.ok) {
+    let details: unknown;
+    try {
+      details = await res.json();
+    } catch {
+      details = undefined;
+    }
+    captureApiError(url, res);
+    throw new ApiError(res.status, details, res.headers.get('x-request-id') ?? undefined);
+  }
+  return (await res.json()) as T;
 }
