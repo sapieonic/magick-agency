@@ -230,6 +230,18 @@ describe('upload', () => {
     expect(taken.json().code).toBe('abandon_clip_name_taken');
     expect(await counts()).toEqual({ files: before.files + 1, announcements: before.announcements });
 
+    // An active announcement whose file has another name holds its name too, and the file the
+    // upload wrote before the announcement collided is not left behind (one transaction).
+    const file = (await q(`INSERT INTO audio_files (tenant_id, account_id, name, slug, original_filename, content_type, size_bytes, s3_key)
+             VALUES ($1, $2, 'apology-file', 'apology-file', 'a.wav', 'audio/wav', 10, 'k/a.wav') RETURNING id`, [w.tenant, w.account])).rows[0].id;
+    await q(`INSERT INTO announcements (tenant_id, account_id, name, type, audio_file_id) VALUES ($1, $2, 'Apology', 'audio', $3)`,
+      [w.tenant, w.account, file]);
+    const mid = await counts();
+    const apology = await upload('Apology');
+    expect(apology.statusCode, apology.body).toBe(409);
+    expect(apology.json().code).toBe('abandon_clip_name_taken');
+    expect(await counts()).toEqual(mid);
+
     // Another account may use the name.
     expect((await upload('Sorry', 'account_admin', w.other)).statusCode).toBe(201);
   });
