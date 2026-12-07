@@ -6,7 +6,7 @@ target by a brake. Today every campaign is a power campaign: one call per free a
 agent reserved before the dial (`architecture.md`, "Pacing"). Designed 2026-12-04; Manas's
 decisions of 2026-12-06 are §1 and §2 and win over everything below. Being built in three phases (§6):
 phase 1 is built; Manas accepted its rulings PR1–PR15 and gave the go for phase 2 on 2026-12-06;
-phase 2 is built and reviewed, its rulings (§12) pending Manas.
+phase 2 is built and reviewed, its rulings (§12) pending Manas; phase 3 is built (§13), its rulings (§14) pending Manas.
 
 ## 1. Decisions (Manas, 2026-12-06)
 
@@ -135,9 +135,10 @@ what was built and the deviations, §12 the rulings it needed (PR16–PR34, pend
 
 Stage 3's console side (New campaign's step 4 cards and the conflict handling of §3, Settings,
 templates), stage 7 (the station and the app), stage 8 (answering-machine detection), an e2e spec
-with a simulated carrier that can cancel ringing, docs, and a pilot on one tenant. Status: **being
-built** (2026-12-07): §13 says what is built and the two proposals pending Manas, §14 the rulings;
-the pilot's runbook and checklist are in `docs/operations.md` ("Predictive: the pilot runbook").
+with a simulated carrier that can cancel ringing, docs, and a pilot on one tenant. Status: **built,
+reviewed and verified** (2026-12-07), on branch `predictive/phase-3`: §13 says what is built and the
+two proposals pending Manas, §14 the rulings (PR35–PR56, pending Manas); the pilot has not started,
+and its runbook and checklist are in `docs/operations.md` ("Predictive: the pilot runbook").
 
 ## 7. What it changes elsewhere
 
