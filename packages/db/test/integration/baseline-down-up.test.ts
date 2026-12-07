@@ -136,6 +136,7 @@ const ALL_MIGRATIONS = [
   '0094_twilio_provider',
   '0095_twilio_active',
   '0096_predictive_campaign_settings',
+  '0097_pooled_attempt_markers',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */
