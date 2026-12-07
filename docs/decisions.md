@@ -1233,4 +1233,4 @@ customer's allowance (PR23); the conditions check's order and scope (PR24, PR25)
 the pause limit on a predictive campaign only (PR26); machine detection judged on any mode (PR27);
 a retry inheriting predictive with the flag off (PR28); the template section `dialling` (PR29); the
 ceiling's precision (PR30); a fall back to 1:1 holding agents for the calls still ringing, a paused campaign's
-ringing calls still answered (PR31); the pick's deadline (PR32); and the conditions judged again under the campaign row's lock (PR33).
+ringing calls still answered (PR31); the pick's deadline (PR32); the conditions and the target judged again under the campaign row's lock (PR33); and the near-target alert's threshold (PR34).
