@@ -888,12 +888,16 @@ every account the caller belongs to (CH2) where every internal handler is single
   same bytes get one more transcription before that is believed (TR1). A truncated fetch is
   re-fetched in the same attempt (`DIALER_ANALYSIS_RECORDING_FETCH_RETRIES`, default 2, delay
   doubling from `DIALER_ANALYSIS_RECORDING_FETCH_RETRY_DELAY_SECONDS`). Each fetch is
-  fingerprinted (length and SHA-256): a re-fetch that returns the very bytes already found
-  truncated, in this attempt or the job's previous one, fails the job at once as a
-  non-retryable `AUDIO_TOO_SHORT`, with no further wait and no requeue, whatever attempts are
-  left (TR2: the carrier is not changing the file). By the transcript fallback that is the
-  second short transcript of the same bytes. A file still changing and still short when the
-  re-fetches are spent is requeued `AUDIO_TOO_SHORT`, an attempt used. The fingerprint travels
+  fingerprinted (length and SHA-256). Identical bytes found truncated again fail the job as a
+  non-retryable `AUDIO_TOO_SHORT`, with no requeue, whatever attempts are left (TR2: the
+  carrier is not changing the file). By the file measure a re-fetch is only a download, so
+  the same short file is fetched again on every in-attempt re-fetch (a CDN can serve the same
+  partial object for a while), the attempt is requeued, and only the next attempt's fetch of
+  the very same bytes, after the job's backoff, is final: an unchanged short file is requeued
+  at most once. By the transcript fallback each verdict is a paid transcription, so the second
+  short transcript of the same bytes is final at once, within the attempt too. A file still
+  changing and still short when the re-fetches are spent is requeued `AUDIO_TOO_SHORT`, an
+  attempt used. The fingerprint travels
   in the requeued job's `error_message` (`[recording sha256=… bytes=… covered=…s shortCount=N
   from=file|transcript]`; a tag without `shortCount` or `from`, written before them, reads as
   1 and `transcript`), read back only under `error_code = AUDIO_TOO_SHORT` and only while the
