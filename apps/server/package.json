@@ -9,7 +9,7 @@
     "start": "node --max-old-space-size=4096 --max-http-header-size=16384 dist/index.js",
     "lint": "tsc --noEmit -p tsconfig.json --incremental --tsBuildInfoFile node_modules/.cache/tsc/lint.tsbuildinfo",
     "test": "vitest run",
-    "test:integration": "vitest run -c vitest.config.integration.ts --passWithNoTests"
+    "test:integration": "node scripts/test-integration.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
