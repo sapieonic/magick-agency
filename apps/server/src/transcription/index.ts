@@ -56,9 +56,9 @@ export function createTranscriber(config: AppConfig): Transcriber | null {
     apiKey: cfg.geminiApiKey,
     model: cfg.geminiModel,
     timeoutMs: cfg.transcribeTimeoutMs,
-    // Unset: the client's transcription default (medium on Gemini 3.x).
+    // Unset: the client's default (`low` on Gemini 3.x).
     ...(cfg.transcribeThinkingLevel ? { thinkingLevel: cfg.transcribeThinkingLevel } : {}),
-    // Unset sends no serviceTier (the API's standard tier).
+    // Always set for Gemini: the config block's default is flex (`standard` sends none).
     ...(cfg.transcribeServiceTier ? { serviceTier: cfg.transcribeServiceTier } : {}),
   };
   // A pre-3 model transcribes with thinking off (`thinkingBudget: 0`), whatever the level says.

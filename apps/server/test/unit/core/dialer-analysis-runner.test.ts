@@ -308,7 +308,7 @@ describe('DialerAnalysisRunner.run', () => {
       expect(mockFetchRecordingBytes.mock.calls[0]![1]).toEqual({
         // No `exactHosts`: exact-or-subdomain of media.plivo.com (PL6 as amended 2026-11-18).
         allowedHosts: ['media.plivo.com'], headers: { Authorization: AUTH },
-        maxBytes: CFG.maxRecordingBytes, timeoutMs: CFG.transcribeTimeoutMs, provider: 'plivo',
+        maxBytes: CFG.maxRecordingBytes, timeoutMs: CFG.recordingFetchTimeoutMs, provider: 'plivo',
       });
     });
 
@@ -445,7 +445,7 @@ describe('DialerAnalysisRunner.run', () => {
     expect(mockFetchRecordingBytes).toHaveBeenCalledOnce();
     expect(mockFetchRecordingBytes.mock.calls[0]![0]).toBe('https://rec/call-1.wav');
     expect(mockFetchRecordingBytes.mock.calls[0]![1]).toEqual({
-      allowedHosts: ['rec'], maxBytes: CFG.maxRecordingBytes, timeoutMs: CFG.transcribeTimeoutMs, provider: 'voicelink',
+      allowedHosts: ['rec'], maxBytes: CFG.maxRecordingBytes, timeoutMs: CFG.recordingFetchTimeoutMs, provider: 'voicelink',
     });
     expect(analysisService.analyze.mock.calls[0]![3]).toHaveProperty('audio');
     expect(mockJobRepo.completeWithAnalysis).toHaveBeenCalledOnce();

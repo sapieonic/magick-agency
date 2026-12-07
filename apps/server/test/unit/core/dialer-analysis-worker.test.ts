@@ -80,7 +80,7 @@ vi.mock('../../../src/core/dialer-analysis-worker-handle.js', () => ({
   setDialerAnalysisWorker: mockSetHandle,
 }));
 
-import { DialerAnalysisWorker, initDialerAnalysisWorker } from '../../../src/core/dialer-analysis-worker.js';
+import { DialerAnalysisWorker, initDialerAnalysisWorker, staleClaimThresholdMs } from '../../../src/core/dialer-analysis-worker.js';
 import type { DialerAnalysisConfig, DialerAnalysisRunContext } from '../../../src/core/dialer-analysis-runner.js';
 import { PERSISTENT_RATE_LIMIT_PAUSES, VendorRateLimitBreaker } from '../../../src/core/vendor-rate-limit-breaker.js';
 import type { RecordingByteBudget } from '../../../src/core/recording-byte-budget.js';
@@ -89,7 +89,7 @@ import { makeJobRecord } from '../../helpers/dialer-analysis-job.js';
 
 const CFG: DialerAnalysisConfig = {
   enabled: true, transcriber: 'gemini', geminiModel: 'g', geminiApiKey: 'k',
-  transcribeTimeoutMs: 180000, transcribeWindowSeconds: 600, transcribeMaxOutputTokens: 16384, maxRecordingBytes: 1000,
+  transcribeTimeoutMs: 180000, recordingFetchTimeoutMs: 180000, transcribeWindowSeconds: 600, transcribeMaxOutputTokens: 16384, maxRecordingBytes: 1000,
   minTalkTimeSeconds: 10, recordingWaitMinutes: 30, maxAttempts: 3, maxAttemptsTotal: 8,
   concurrency: 2, pollIntervalMs: 1000, settleSeconds: 15,
 } as DialerAnalysisConfig;
@@ -124,6 +124,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('staleClaimThresholdMs', () => {
+  it('outlasts three transcription windows and one analysis request plus a minute; never under 5 min', () => {
+    // Standard tier defaults: 3 × 180 s.
+    expect(staleClaimThresholdMs(180_000, 30_000)).toBe(9 * 60_000);
+    // Flex defaults (15 min each): 3 × 15 min.
+    expect(staleClaimThresholdMs(900_000, 900_000)).toBe(45 * 60_000);
+    // Sarvam transcription (180 s) behind a 15 min flex analysis: the analysis request must not look stale.
+    expect(staleClaimThresholdMs(180_000, 900_000)).toBe(16 * 60_000);
+    expect(staleClaimThresholdMs(5_000)).toBe(5 * 60_000);
+  });
 });
 
 describe('DialerAnalysisWorker.sweepOnce ordering', () => {

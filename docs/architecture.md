@@ -896,7 +896,7 @@ every account the caller belongs to (CH2) where every internal handler is single
 - **Runner** (`core/dialer-analysis-runner.ts`): load the call, take config from the job's profile
   snapshot, resume an existing transcript or fetch and transcribe the recording, persist, run the
   LLM analysis, complete in one transaction. A call whose talk time is under
-  `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (unset: none) stops after the persist: the job
+  `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (unset: 30 s; 0: none) stops after the persist: the job
   ends `skipped` with `ANALYSIS_TOO_SHORT` (the call row `skipped`, its transcript kept and shown,
   the transcribed seconds recorded in `analysis_audio_seconds` so usage counts still meter them),
   no analysis request and no talking style reading (the enqueue does not run the style gate for it,

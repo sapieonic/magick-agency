@@ -67,6 +67,7 @@ describe('gemini client', () => {
       responseMimeType: 'application/json',
       responseJsonSchema: SCHEMA.schema,
       systemInstruction: 'You analyse calls.',
+      thinkingConfig: { thinkingLevel: 'LOW' },
     });
     expect(res).toEqual({
       text: '{"ok":true}',
@@ -79,12 +80,15 @@ describe('gemini client', () => {
     });
   });
 
-  it('Gemini 3.x: drops temperature (Google migration guidance); analysis keeps default thinking', async () => {
-    mocks.generateContent.mockResolvedValueOnce({ text: '{}', candidates: [{ finishReason: 'STOP' }] });
+  it('Gemini 3.x: drops temperature (Google migration guidance); analysis gets LOW thinking unless model_default', async () => {
+    mocks.generateContent.mockResolvedValue({ text: '{}', candidates: [{ finishReason: 'STOP' }] });
     await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'models/gemini-3.5-flash' }).generateJson(analysisRequest());
-    const config = mocks.generateContent.mock.calls[0]![0].config;
+    await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-3.5-flash', thinkingLevel: 'model_default' })
+      .generateJson(analysisRequest());
+    const [config, modelDefault] = mocks.generateContent.mock.calls.map((c) => c[0].config);
     expect(config).not.toHaveProperty('temperature');
-    expect(config).not.toHaveProperty('thinkingConfig');
+    expect(config.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
+    expect(modelDefault).not.toHaveProperty('thinkingConfig');
   });
 
   it('Gemini 2.x: keeps the requested temperature; analysis keeps default thinking', async () => {
@@ -95,20 +99,20 @@ describe('gemini client', () => {
     expect(config).not.toHaveProperty('thinkingConfig');
   });
 
-  it('transcription purpose: MEDIUM thinking on 3.x, thinking off on 2.x', async () => {
+  it('transcription purpose: LOW thinking on 3.x, thinking off on 2.x', async () => {
     mocks.generateContent.mockResolvedValue({ text: '{}', candidates: [{ finishReason: 'STOP' }] });
     const req = analysisRequest({ purpose: 'transcription', temperature: 0, maxOutputTokens: 1024 });
     await gemini('gemini-3.5-flash').generateJson(req);
     await gemini('gemini-2.5-flash').generateJson(req);
     expect(mocks.generateContent.mock.calls[0]![0].config).toMatchObject({
-      maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: 'MEDIUM' },
+      maxOutputTokens: 1024, thinkingConfig: { thinkingLevel: 'LOW' },
     });
     expect(mocks.generateContent.mock.calls[1]![0].config).toMatchObject({
       maxOutputTokens: 1024, temperature: 0, thinkingConfig: { thinkingBudget: 0 },
     });
   });
 
-  // With no thinking level configured, the request is the one made before the setting existed.
+  // With no thinking level configured: LOW on 3.x (the cheaper default since 2026-12); 2.x as ever.
   it('transcription purpose, nothing configured: the exact config sent on 3.x and on 2.x', async () => {
     mocks.generateContent.mockResolvedValue({ text: '{}', candidates: [{ finishReason: 'STOP' }] });
     const req = analysisRequest({ purpose: 'transcription', system: undefined, temperature: 0, maxOutputTokens: 1024 });
@@ -118,7 +122,7 @@ describe('gemini client', () => {
       responseMimeType: 'application/json',
       responseJsonSchema: SCHEMA.schema,
       maxOutputTokens: 1024,
-      thinkingConfig: { thinkingLevel: 'MEDIUM' },
+      thinkingConfig: { thinkingLevel: 'LOW' },
     });
     expect(mocks.generateContent.mock.calls[1]![0].config).toEqual({
       responseMimeType: 'application/json',
@@ -132,16 +136,19 @@ describe('gemini client', () => {
   it('a configured thinking level: sent upper-cased on 3.x for transcription; never on 2.x, which keeps thinking off', async () => {
     mocks.generateContent.mockResolvedValue({ text: '{}', candidates: [{ finishReason: 'STOP' }] });
     const req = analysisRequest({ purpose: 'transcription', temperature: 0 });
-    for (const thinkingLevel of ['minimal', 'low', 'medium', 'high'] as const) {
+    for (const thinkingLevel of ['minimal', 'low', 'medium', 'high', 'model_default'] as const) {
       await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-3.5-flash', thinkingLevel }).generateJson(req);
     }
     await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-2.5-flash', thinkingLevel: 'high' }).generateJson(req);
+    await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-2.5-flash', thinkingLevel: 'model_default' }).generateJson(req);
     const sent = mocks.generateContent.mock.calls.map((c) => c[0].config.thinkingConfig);
     expect(sent).toEqual([
       { thinkingLevel: 'MINIMAL' },
       { thinkingLevel: 'LOW' },
       { thinkingLevel: 'MEDIUM' },
       { thinkingLevel: 'HIGH' },
+      undefined, // model_default: the model's own default thinking
+      { thinkingBudget: 0 },
       { thinkingBudget: 0 },
     ]);
   });
@@ -154,16 +161,21 @@ describe('gemini client', () => {
     expect(mocks.generateContent.mock.calls[1]![0].config).not.toHaveProperty('thinkingConfig');
   });
 
-  it('a configured service tier goes on every request, any model and purpose; none is sent otherwise', async () => {
+  it('a configured service tier goes on every request, any model and purpose; none is sent for standard or none', async () => {
     mocks.generateContent.mockResolvedValue({ text: '{}', candidates: [{ finishReason: 'STOP' }] });
     await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-3.5-flash', serviceTier: 'flex' })
       .generateJson(analysisRequest({ purpose: 'transcription' }));
     await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-2.5-flash', serviceTier: 'flex' }).generateJson(analysisRequest());
     await gemini().generateJson(analysisRequest());
+    await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-3.5-flash', serviceTier: 'standard' }).generateJson(analysisRequest());
+    await createAiClient({ provider: 'gemini', apiKey: 'k', model: 'gemini-3.5-flash', serviceTier: 'priority' }).generateJson(analysisRequest());
     const configs = mocks.generateContent.mock.calls.map((c) => c[0].config);
-    expect(configs[0]).toMatchObject({ serviceTier: 'flex', thinkingConfig: { thinkingLevel: 'MEDIUM' } });
+    expect(configs[0]).toMatchObject({ serviceTier: 'flex', thinkingConfig: { thinkingLevel: 'LOW' } });
     expect(configs[1]).toMatchObject({ serviceTier: 'flex' });
     expect(configs[2]).not.toHaveProperty('serviceTier');
+    // standard is the API's default: sent as none, the request of before the setting.
+    expect(configs[3]).not.toHaveProperty('serviceTier');
+    expect(configs[4]).toMatchObject({ serviceTier: 'priority' });
   });
 
   it('isGemini3Model: a 3.x or later id, with or without models/; an alias it cannot read is not', () => {

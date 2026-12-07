@@ -55,8 +55,9 @@ function geminiClientConfig(pca: PostCallAnalysisConfig, model: string, apiKey: 
     model,
     apiKey: apiKey ?? '',
     timeoutMs: pca.timeoutMs,
-    // Unset sends no thinkingConfig (the model's default), exactly as before the setting.
+    // Unset: the client's default (`low` on Gemini 3.x); `model_default` sends none.
     ...(pca.thinkingLevel ? { thinkingLevel: pca.thinkingLevel } : {}),
+    // Set whenever the block has a Gemini client: the config block's default is flex.
     ...(pca.serviceTier ? { serviceTier: pca.serviceTier } : {}),
   };
 }

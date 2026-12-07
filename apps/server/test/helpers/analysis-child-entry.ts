@@ -62,7 +62,7 @@ const analysisService = {
 
 const config = {
   enabled: true, transcriber: 'gemini', geminiModel: 'g', geminiApiKey: 'k',
-  transcribeTimeoutMs: 5000, transcribeWindowSeconds: 600, transcribeMaxOutputTokens: 16384, maxRecordingBytes: 1_000_000,
+  transcribeTimeoutMs: 5000, recordingFetchTimeoutMs: 5000, transcribeWindowSeconds: 600, transcribeMaxOutputTokens: 16384, maxRecordingBytes: 1_000_000,
   memoryBudgetBytes: 64 * 1024 * 1024,
   minTalkTimeSeconds: 10, recordingWaitMinutes: 30, maxAttempts: 3, maxAttemptsTotal: 8, concurrency: slots,
   pollIntervalMs: 60_000, settleSeconds: 0, recordingFetchRetries: 0, recordingFetchRetryDelaySeconds: 1, processes: 0,
