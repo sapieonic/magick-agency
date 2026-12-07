@@ -15,12 +15,14 @@ const mocks = vi.hoisted(() => ({
   callCore: vi.fn<(req: CoreCallRequest) => Promise<Omit<CoreCallResult, 'headers'>>>(),
   audit: vi.fn(),
   prepare: vi.fn(),
+  dialerEnabled: vi.fn(),
   storage: { configured: true, files: new Map<string, { body: Buffer; type: string }>(), deleted: [] as string[] },
 }));
 
 vi.mock('../../../../src/api/core-dispatch.js', async (importOriginal) =>
   (await import('../../../helpers/core-dispatch-double.js')).coreDispatchDouble(await importOriginal(), mocks.callCore as never));
 vi.mock('../../../../src/rbac/rbac.middleware.js', () => ({ requirePermission: () => async () => {} }));
+vi.mock('../../../../src/api/routes/helpers/dialer-gate.js', () => ({ dialerEnabled: mocks.dialerEnabled }));
 vi.mock('../../../../src/audit/platform/audit-logger.js', () => ({ platformAuditLogger: { log: mocks.audit } }));
 vi.mock('../../../../src/agency/inbound/inbound-recordings.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/agency/inbound/inbound-recordings.js')>()),
@@ -86,6 +88,7 @@ beforeEach(async () => {
   mocks.storage.deleted.length = 0;
   account = ACCOUNT;
   mocks.prepare.mockResolvedValue(prepared());
+  mocks.dialerEnabled.mockResolvedValue(true);
   app = Fastify();
   app.addHook('onRequest', async (req) => {
     const r = req as unknown as { tenantId: string; accountId: string | null; user: { id: string } };
@@ -205,6 +208,19 @@ describe('POST /proxy/agency/abandon-clips', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().code).toBe('inbound_clip_storage_unavailable');
     expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(mocks.callCore).not.toHaveBeenCalled();
+  });
+
+  it('the dialer flag off: its 403 before the body is read, nothing decoded, stored or asked', async () => {
+    mocks.dialerEnabled.mockImplementation(async (_req: unknown, reply: { code: (n: number) => { send: (b: unknown) => Promise<unknown> } }) => {
+      await reply.code(403).send({ error: 'Feature Not Enabled', code: 'feature_disabled', message: 'x' });
+      return false;
+    });
+    const res = await upload();
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('feature_disabled');
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(mocks.storage.files.size).toBe(0);
     expect(mocks.callCore).not.toHaveBeenCalled();
   });
 
