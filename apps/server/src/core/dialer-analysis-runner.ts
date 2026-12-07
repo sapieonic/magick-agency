@@ -88,7 +88,8 @@ const TRANSCRIPT_MIN_COVERAGE_RATIO = 0.8;
  * bytes are taken as truly truncated (decision TR1). "Short" is then judged from the
  * transcript's own timestamps, which a transcriber can get wrong on complete audio (an
  * early stop, squeezed timestamps), so identical audio gets one more transcription; the
- * second short one fails the job at once (TR2).
+ * second short one fails the job at once (TR2: the fetch loop's `sameAsTruncated` check).
+ * A tag already at this count (written before TR2) fails the job without transcribing.
  */
 const SHORT_TRANSCRIPTIONS_BEFORE_FINAL = 2;
 /** Base backoff (s) for a retryable transcribe/analyze failure — doubled per attempt, capped. */
@@ -644,8 +645,10 @@ export class DialerAnalysisRunner {
         truncated = foundTruncated(fetched.bytes, sameAsTruncated, covered, 'transcript');
       }
 
-      // The same bytes found truncated again: the carrier is not changing the file (TR2).
-      if (sameAsTruncated && (truncated.lengthFrom === 'file' || truncated.shortCount >= SHORT_TRANSCRIPTIONS_BEFORE_FINAL)) {
+      // The same bytes found truncated again, by a file length that reads the same every
+      // time or by their second short transcript (TR1): the carrier is not changing the
+      // file, so no wait or requeue can help (TR2).
+      if (sameAsTruncated) {
         throw this.unchangedTruncated(ctx, expectedSeconds, truncated, fileLength, transcriptions);
       }
       lastTruncated = truncated;
