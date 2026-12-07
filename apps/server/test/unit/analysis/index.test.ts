@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 
+const logs = vi.hoisted(() => ({ warn: vi.fn() }));
+
 vi.mock('openai', () => ({
   default: class MockOpenAI {
     chat = { completions: { create: vi.fn() } };
@@ -22,7 +24,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createChildLogger: () => ({
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: logs.warn,
     error: vi.fn(),
     debug: vi.fn(),
   }),
@@ -32,7 +34,11 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ),
 }));
 
-import { createAnalysisService } from '../../../src/analysis/index.js';
+import {
+  createAnalysisService,
+  postCallAnalysisClientConfig,
+  postCallAnalysisFallbackClientConfig,
+} from '../../../src/analysis/index.js';
 import type { AppConfig } from '../../../src/config/schema.js';
 
 function makeConfig(overrides: Record<string, any> = {}): AppConfig {
@@ -114,4 +120,117 @@ describe('createAnalysisService (factory)', () => {
     }));
     expect(service).toBeNull();
   });
+
+  it('anthropic: builds the client config from the block (max output tokens, thinking, effort, timeout)', () => {
+    const config = makeConfig({
+      provider: 'anthropic', model: 'test-model', apiKey: 'a', temperature: null,
+      maxOutputTokens: 16000, anthropicThinking: 'off', anthropicEffort: 'low',
+    });
+    expect(postCallAnalysisClientConfig(config)).toEqual({
+      provider: 'anthropic', model: 'test-model', apiKey: 'a',
+      maxOutputTokens: 16000, thinking: 'off', effort: 'low', timeoutMs: 30000,
+    });
+    expect(createAnalysisService(config)?.['client'].provider).toBe('anthropic');
+    expect(createAnalysisService(makeConfig({ ...config.postCallAnalysis, apiKey: undefined }))).toBeNull();
+  });
+});
+
+describe('POST_CALL_ANALYSIS_SERVICE_TIER on the gemini client', () => {
+  it('set: handed to the gemini client (unset: see the thinking level tests, no serviceTier)', () => {
+    expect(postCallAnalysisClientConfig(makeConfig({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', serviceTier: 'flex',
+    }))).toEqual({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000, serviceTier: 'flex' });
+  });
+});
+
+describe('POST_CALL_ANALYSIS_THINKING_LEVEL on the gemini client', () => {
+  it('unset: the gemini client config is exactly what it was (no thinking level)', () => {
+    expect(postCallAnalysisClientConfig(makeConfig({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g' }))).toEqual({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000,
+    });
+  });
+
+  it('set: handed to the gemini client', () => {
+    expect(postCallAnalysisClientConfig(makeConfig({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', thinkingLevel: 'low',
+    }))).toEqual({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000, thinkingLevel: 'low' });
+  });
+
+  it('warns at boot when the model is not Gemini 3.x (the level is not sent there), and not otherwise', () => {
+    logs.warn.mockClear();
+    expect(createAnalysisService(makeConfig({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', thinkingLevel: 'low' }))).not.toBeNull();
+    expect(createAnalysisService(makeConfig({ provider: 'gemini', model: 'gemini-2.5-flash', apiKey: 'g' }))).not.toBeNull();
+    expect(logs.warn).not.toHaveBeenCalled();
+    expect(createAnalysisService(makeConfig({ provider: 'gemini', model: 'gemini-2.5-flash', apiKey: 'g', thinkingLevel: 'low' }))).not.toBeNull();
+    expect(logs.warn).toHaveBeenCalledWith(
+      { model: 'gemini-2.5-flash', thinkingLevel: 'low' },
+      expect.stringContaining('Gemini 3.x setting'),
+    );
+  });
+});
+
+describe('createAnalysisService: fallback provider', () => {
+  const withFallback = (fallback: Record<string, unknown> | undefined) => makeConfig({
+    provider: 'anthropic', model: 'test-model', apiKey: 'a', temperature: null,
+    maxOutputTokens: 16000, anthropicThinking: 'adaptive', anthropicEffort: 'medium', fallback,
+  });
+
+  it('no fallback configured: none built', () => {
+    const config = withFallback(undefined);
+    expect(postCallAnalysisFallbackClientConfig(config)).toBeNull();
+    expect(createAnalysisService(config)?.['fallback']).toBeNull();
+  });
+
+  it('gemini fallback: its own model and key, the shared timeout, its temperature passed to the service', () => {
+    const config = withFallback({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', temperature: 0.3 });
+    expect(postCallAnalysisFallbackClientConfig(config)).toEqual({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000,
+    });
+    const fallback = createAnalysisService(config)?.['fallback'];
+    expect([fallback?.client.provider, fallback?.client.model, fallback?.temperature]).toEqual(['gemini', 'gemini-3.5-flash', 0.3]);
+  });
+
+  it('anthropic and openai fallbacks: anthropic shares the block settings; openai is OpenAI itself (no base URL)', () => {
+    const behindGemini = makeConfig({
+      provider: 'gemini', apiKey: 'g', baseUrl: 'https://example.test/v1',
+      maxOutputTokens: 8000, anthropicThinking: 'off', anthropicEffort: 'high',
+      fallback: { provider: 'anthropic', model: 'test-model', apiKey: 'a', temperature: null },
+    });
+    expect(postCallAnalysisFallbackClientConfig(behindGemini)).toEqual({
+      provider: 'anthropic', model: 'test-model', apiKey: 'a',
+      maxOutputTokens: 8000, thinking: 'off', effort: 'high', timeoutMs: 30000,
+    });
+    expect(postCallAnalysisFallbackClientConfig(makeConfig({
+      baseUrl: 'https://example.test/v1',
+      fallback: { provider: 'openai_compatible', model: 'gpt-4o-mini', apiKey: 'o', temperature: 0.3 },
+    }))).toEqual({ provider: 'openai_compatible', model: 'gpt-4o-mini', apiKey: 'o', timeoutMs: 30000 });
+  });
+
+  it('gemini fallback: takes the block\'s Gemini thinking level and service tier, and warns when its model has no thinking level', () => {
+    const config = withFallback({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', temperature: 0.3 });
+    config.postCallAnalysis.thinkingLevel = 'low';
+    config.postCallAnalysis.serviceTier = 'flex';
+    expect(postCallAnalysisFallbackClientConfig(config)).toEqual({
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'g', timeoutMs: 30000, thinkingLevel: 'low', serviceTier: 'flex',
+    });
+    // The anthropic primary takes neither.
+    expect(postCallAnalysisClientConfig(config)).not.toHaveProperty('thinkingLevel');
+    expect(postCallAnalysisClientConfig(config)).not.toHaveProperty('serviceTier');
+
+    logs.warn.mockClear();
+    expect(createAnalysisService(config)).not.toBeNull();
+    expect(logs.warn).not.toHaveBeenCalled();
+    config.postCallAnalysis.fallback!.model = 'gemini-2.5-flash';
+    expect(createAnalysisService(config)?.['fallback']?.client.model).toBe('gemini-2.5-flash');
+    expect(logs.warn).toHaveBeenCalledWith(
+      { model: 'gemini-2.5-flash', thinkingLevel: 'low', fallback: true },
+      expect.stringContaining('Gemini 3.x setting'),
+    );
+  });
+
+  it('a fallback without its key is refused, not run without (the config block refuses it at boot first)', () => {
+    expect(() => createAnalysisService(withFallback({ provider: 'gemini', model: 'gemini-3.5-flash', apiKey: undefined, temperature: 0.3 })))
+      .toThrow('POST_CALL_ANALYSIS_FALLBACK_PROVIDER is set but gemini: no API key');
+  });
+
 });

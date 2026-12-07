@@ -26,6 +26,25 @@ describe('createAiClient', () => {
   });
 });
 
+describe('createAiClient: anthropic', () => {
+  const anthropic = {
+    provider: 'anthropic' as const, model: 'test-model', apiKey: 'k', maxOutputTokens: 16000, thinking: 'off' as const, effort: 'low' as const,
+  };
+
+  it('builds a transcript-only anthropic client', () => {
+    const client = createAiClient(anthropic);
+    expect([client.provider, client.model, client.capabilities.fileInput]).toEqual(['anthropic', 'test-model', false]);
+  });
+
+  it('needs a key, a model and a positive max output tokens', () => {
+    expect(aiClientConfigProblem(anthropic)).toBeNull();
+    expect(aiClientConfigProblem({ ...anthropic, apiKey: '' })).toMatch(/anthropic: no API key/);
+    expect(aiClientConfigProblem({ ...anthropic, model: '' })).toMatch(/no model/);
+    expect(aiClientConfigProblem({ ...anthropic, maxOutputTokens: 0 })).toMatch(/no max output tokens/);
+    expect(() => createAiClient({ ...anthropic, apiKey: '' })).toThrow(expect.objectContaining({ kind: 'invalid_config', provider: 'anthropic' }));
+  });
+});
+
 describe('aiClientConfigProblem', () => {
   it('openai_compatible needs a key, unless a base URL points at a keyless endpoint', () => {
     expect(aiClientConfigProblem({ provider: 'openai_compatible', model: 'm' })).toMatch(/no API key/);

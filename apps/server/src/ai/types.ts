@@ -12,7 +12,7 @@
  * (the map is typed over `AiProvider`, so a missing entry does not compile).
  */
 
-export type AiProvider = 'openai_compatible' | 'azure_openai' | 'gemini';
+export type AiProvider = 'openai_compatible' | 'azure_openai' | 'gemini' | 'anthropic';
 
 /**
  * What the request is for. Lets a provider apply tuning that is specific to its model
@@ -59,16 +59,65 @@ export interface AzureOpenAiClientConfig {
   timeoutMs?: number;
 }
 
+/** Gemini 3.x thinking levels (sent upper-cased). */
+export const GEMINI_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
+export type GeminiThinkingLevel = (typeof GEMINI_THINKING_LEVELS)[number];
+
+/** Gemini API service tiers (`@google/genai` `ServiceTier`), sent as given. */
+export const GEMINI_SERVICE_TIERS = ['flex', 'standard', 'priority'] as const;
+export type GeminiServiceTier = (typeof GEMINI_SERVICE_TIERS)[number];
+
 export interface GeminiClientConfig {
   provider: 'gemini';
   /** e.g. `gemini-3.5-flash`. */
   model: string;
   apiKey: string;
+  /**
+   * Gemini 3.x `thinkingLevel` for every request of this client (sent upper-cased). Unset: a
+   * `transcription` request gets `medium`, any other purpose the model's own default (no
+   * `thinkingConfig`). Earlier models have no thinking level: there a `transcription` request
+   * keeps thinking off (`thinkingBudget: 0`) and any other the model's default, whatever this
+   * says. Not every model takes every level (some refuse `minimal`).
+   */
+  thinkingLevel?: GeminiThinkingLevel;
+  /**
+   * The request's `serviceTier` (`@google/genai` `ServiceTier`; the SDK sends it at the top of
+   * the request body): `flex` is cheaper, lower priority and slower. Unset: none is sent (the
+   * API's default, standard).
+   */
+  serviceTier?: GeminiServiceTier;
   /** Default per-request timeout, and the deadline for an uploaded file to become usable. */
   timeoutMs?: number;
 }
 
-export type AiClientConfig = OpenAiCompatibleClientConfig | AzureOpenAiClientConfig | GeminiClientConfig;
+/** Anthropic thinking: `off` sends `{type: "disabled"}`, `adaptive` lets the model decide. */
+export const ANTHROPIC_THINKING_MODES = ['off', 'adaptive'] as const;
+export type AnthropicThinking = (typeof ANTHROPIC_THINKING_MODES)[number];
+/** `output_config.effort` levels this server lets an operator pick. */
+export const ANTHROPIC_EFFORTS = ['low', 'medium', 'high'] as const;
+export type AnthropicEffort = (typeof ANTHROPIC_EFFORTS)[number];
+
+export interface AnthropicClientConfig {
+  provider: 'anthropic';
+  /** The Claude model id. Never defaulted: the operator names it (`POST_CALL_ANALYSIS_MODEL`). */
+  model: string;
+  apiKey: string;
+  /**
+   * `max_tokens`, which Anthropic requires on every request. Thinking, when on, counts
+   * toward it. A request's own `maxOutputTokens` wins.
+   */
+  maxOutputTokens: number;
+  thinking: AnthropicThinking;
+  effort: AnthropicEffort;
+  /** Default per-request timeout; a request's own `timeoutMs` wins. */
+  timeoutMs?: number;
+}
+
+export type AiClientConfig =
+  | OpenAiCompatibleClientConfig
+  | AzureOpenAiClientConfig
+  | GeminiClientConfig
+  | AnthropicClientConfig;
 
 /** A file uploaded to the provider, referenced from a request instead of sent inline. */
 export interface AiFile {
@@ -82,6 +131,17 @@ export interface AiFile {
 export type AiInputPart =
   | { type: 'text'; text: string }
   | { type: 'file'; file: AiFile };
+
+/**
+ * The text parts of a text-only provider's user turn, joined by a blank line. A file part throws
+ * `unsupported_operation` with `fileRefusal` as the message.
+ */
+export function joinTextInput(input: AiInputPart[], provider: AiProvider, fileRefusal: string): string {
+  return input.map((part) => {
+    if (part.type !== 'text') throw new AiError('unsupported_operation', provider, fileRefusal);
+    return part.text;
+  }).join('\n\n');
+}
 
 /** A JSON Schema plus the name and strictness OpenAI's `json_schema` response format wants. */
 export interface AiJsonSchema {
@@ -114,9 +174,41 @@ export type AiFinish = 'stop' | 'max_tokens' | 'blocked' | 'no_output' | 'other'
 
 export interface AiUsage {
   inputTokens?: number;
+  /**
+   * Output tokens as the provider bills them. Thinking is part of it on Anthropic and the OpenAI
+   * clients, but not on Gemini, which reports and bills `thoughtTokens` on top: the billed output
+   * is `outputTokens + thoughtTokens` there, and `outputTokens` alone everywhere else.
+   */
   outputTokens?: number;
+  /** Thinking (reasoning) tokens, when reported: extra to `outputTokens` on Gemini only. */
   thoughtTokens?: number;
   totalTokens?: number;
+  /** Prompt tokens read from the provider's cache (Anthropic); part of `inputTokens`. */
+  cacheReadInputTokens?: number;
+  /** Prompt tokens written to the provider's cache (Anthropic); part of `inputTokens`. */
+  cacheCreationInputTokens?: number;
+}
+
+/**
+ * An {@link AiUsage} as a per-request log line names it (the transcriber's window line and the
+ * analysis's response line alike), each count only when reported. `candidateTokens` is the
+ * provider's billed output: thinking included on Anthropic and OpenAI, not on Gemini, whose
+ * `thoughtTokens` are billed on top. Sum `candidateTokens + thoughtTokens` for Gemini lines only.
+ */
+export interface AiUsageLogFields {
+  promptTokens?: number;
+  candidateTokens?: number;
+  thoughtTokens?: number;
+  totalTokens?: number;
+}
+
+export function usageLogFields(usage: AiUsage): AiUsageLogFields {
+  return {
+    ...(usage.inputTokens != null ? { promptTokens: usage.inputTokens } : {}),
+    ...(usage.outputTokens != null ? { candidateTokens: usage.outputTokens } : {}),
+    ...(usage.thoughtTokens != null ? { thoughtTokens: usage.thoughtTokens } : {}),
+    ...(usage.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
+  };
 }
 
 export interface AiJsonResponse {
@@ -161,6 +253,10 @@ export interface AiClient {
  * - `unsupported_input`: the provider could not process the input (a file it rejected);
  * - `unsupported_operation`: this provider or config cannot do what was asked;
  * - `invalid_config`: the client config is missing something required;
+ * - `refused`: the provider's safety system declined to answer this input (Anthropic's
+ *   `stop_reason: refusal`); the same input is refused again;
+ * - `output_truncated`: the answer hit the output ceiling before it was complete (Anthropic's
+ *   `stop_reason: max_tokens`); the same request with the same ceiling is cut off again;
  * - `request_failed`: everything else.
  */
 export type AiErrorKind =
@@ -169,12 +265,29 @@ export type AiErrorKind =
   | 'unsupported_input'
   | 'unsupported_operation'
   | 'invalid_config'
+  | 'refused'
+  | 'output_truncated'
   | 'request_failed';
 
-/** Kinds that asking again moments later cannot fix (rate limits want a longer backoff). */
-const NOT_RETRIED_IN_PLACE: ReadonlySet<AiErrorKind> = new Set([
-  'rate_limited', 'unsupported_input', 'unsupported_operation', 'invalid_config',
+/**
+ * Kinds that no later attempt fixes either: the same input, settings and model get the same
+ * answer ({@link isPermanentAiError}).
+ */
+const PERMANENT_AI_ERROR_KINDS: ReadonlySet<AiErrorKind> = new Set<AiErrorKind>([
+  'unsupported_input', 'unsupported_operation', 'invalid_config', 'refused', 'output_truncated',
 ]);
+
+/** Kinds that asking again moments later cannot fix (rate limits want a longer backoff). */
+const NOT_RETRIED_IN_PLACE: ReadonlySet<AiErrorKind> = new Set<AiErrorKind>(['rate_limited', ...PERMANENT_AI_ERROR_KINDS]);
+
+/**
+ * True for an {@link AiError} of a kind no later attempt fixes. The analysis runner fails such a
+ * job at once; the analysis service reads it to tell a failure worth retrying from one that is
+ * not when both its providers failed. Anything else (a rate limit included) is false.
+ */
+export function isPermanentAiError(err: unknown): boolean {
+  return err instanceof AiError && PERMANENT_AI_ERROR_KINDS.has(err.kind);
+}
 
 /**
  * What a vendor said about a `rate_limited` error, as far as it said anything. Logged so an
@@ -206,17 +319,26 @@ export function retryAfterSeconds(raw: unknown, perSecond = 1): number | undefin
 export class AiError extends Error {
   /** Set on `rate_limited` errors when the vendor's response said why. */
   readonly rateLimit?: AiRateLimitDetail;
+  /**
+   * Set when the provider answered (and billed) but the answer was unusable: a refusal or a
+   * cut-off answer. What the request cost, for the caller's per-request log line.
+   */
+  readonly usage?: AiUsage;
+  /** The provider's own finish reason, verbatim, when it answered. */
+  readonly providerFinishReason?: string;
 
   constructor(
     readonly kind: AiErrorKind,
     readonly provider: AiProvider,
     message: string,
     readonly status?: number,
-    options?: { cause?: unknown; rateLimit?: AiRateLimitDetail },
+    options?: { cause?: unknown; rateLimit?: AiRateLimitDetail; usage?: AiUsage; providerFinishReason?: string },
   ) {
     super(message, options);
     this.name = 'AiError';
     this.rateLimit = options?.rateLimit;
+    this.usage = options?.usage;
+    this.providerFinishReason = options?.providerFinishReason;
   }
 
   /** Read by `utils/retry.ts`: these kinds are not retried in place. */

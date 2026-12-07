@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.20.1](https://github.com/sapieonic/magick-agency/compare/domain-v0.20.0...domain-v0.20.1) (2026-12-06)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.37.0
+
 ## [0.20.0](https://github.com/sapieonic/magick-agency/compare/domain-v0.19.1...domain-v0.20.0) (2026-12-06)
 
 

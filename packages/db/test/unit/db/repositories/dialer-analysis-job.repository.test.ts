@@ -319,6 +319,54 @@ describe('DialerAnalysisJobRepository', () => {
     });
   });
 
+  describe('markSkipped — the transcribed audio of an ANALYSIS_TOO_SHORT skip is metered', () => {
+    /** The fence's SELECT ... FOR UPDATE answers with the claimed generation. */
+    function fencedAt(generation: number) {
+      mocks.clientQuery
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ claim_generation: generation }], rowCount: 1 }) // fence
+        .mockResolvedValueOnce({ rowCount: 1 }) // UPDATE job → skipped
+        .mockResolvedValueOnce({ rowCount: 1 }) // UPDATE agency_calls → skipped
+        .mockResolvedValueOnce({}); // COMMIT
+    }
+
+    it('without audio seconds: the job statement is exactly what it was, the column untouched', async () => {
+      fencedAt(4);
+      expect(await repo.markSkipped('j1', 'wc-1', 4, 'NO_RECORDING', 'no url')).toBe(true);
+      const [sql, values] = mocks.clientQuery.mock.calls[2]!;
+      expect(sql).toBe(`UPDATE dialer_analysis_jobs
+         SET status = 'skipped',
+             error_code = $2, error_message = $3
+         WHERE id = $1`);
+      expect(values).toEqual(['j1', 'NO_RECORDING', 'no url']);
+      expect(mocks.clientQuery.mock.calls[3]![0]).toContain("analysis_status = 'skipped'");
+      expect(mocks.clientQuery).toHaveBeenLastCalledWith('COMMIT');
+    });
+
+    it('with audio seconds: recorded on the job in the same statement, as completeWithAnalysis records them', async () => {
+      fencedAt(4);
+      expect(await repo.markSkipped('j1', 'wc-1', 4, 'ANALYSIS_TOO_SHORT', 'short', { analysisAudioSeconds: 17 })).toBe(true);
+      const [sql, values] = mocks.clientQuery.mock.calls[2]!;
+      expect(sql).toBe(`UPDATE dialer_analysis_jobs
+         SET status = 'skipped',
+             error_code = $2, error_message = $3,
+             analysis_audio_seconds = $4
+         WHERE id = $1`);
+      expect(values).toEqual(['j1', 'ANALYSIS_TOO_SHORT', 'short', 17]);
+      expect(mocks.clientQuery).toHaveBeenLastCalledWith('COMMIT');
+    });
+
+    it('a rejected fence writes nothing, audio seconds or not', async () => {
+      mocks.clientQuery
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ claim_generation: 5 }], rowCount: 1 }) // another generation
+        .mockResolvedValueOnce({}); // ROLLBACK
+      expect(await repo.markSkipped('j1', 'wc-1', 4, 'ANALYSIS_TOO_SHORT', 'short', { analysisAudioSeconds: 17 })).toBe(false);
+      expect(mocks.clientQuery.mock.calls.some((c) => String(c[0]).startsWith('UPDATE'))).toBe(false);
+      expect(mocks.clientQuery).toHaveBeenLastCalledWith('ROLLBACK');
+    });
+  });
+
   describe('expireAwaitingRecording — mirrors analysis_status=expired (FIX 2)', () => {
     it('mirrors expired onto the swept call rows via a CTE (atomic)', async () => {
       mocks.poolQuery.mockResolvedValueOnce({ rows: [{ id: 'j1', call_id: 'wc-1' }], rowCount: 1 });

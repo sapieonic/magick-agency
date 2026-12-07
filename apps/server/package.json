@@ -1,6 +1,6 @@
 {
   "name": "@magick-agency/server",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "private": true,
   "description": "The one Magick Agency process: identity, tenancy, super-admin, API, station WS, voice engine, pacing, analysis worker.",
   "scripts": {
@@ -12,6 +12,7 @@
     "test:integration": "vitest run -c vitest.config.integration.ts --passWithNoTests"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@aws-sdk/client-s3": "^3.1147.0",
     "@aws-sdk/client-sqs": "^3.1156.0",
     "@aws-sdk/lib-storage": "^3.1147.0",

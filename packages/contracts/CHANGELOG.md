@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.36.0...contracts-v0.37.0) (2026-12-06)
+
+
+### Features
+
+* **server:** opt-in LLM cost controls, Anthropic analysis provider and fallback ([#149](https://github.com/sapieonic/magick-agency/issues/149)) ([a40cdfb](https://github.com/sapieonic/magick-agency/commit/a40cdfb859c33214b071e5d007e1a83b3d982439))
+
 ## [0.36.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.35.0...contracts-v0.36.0) (2026-12-06)
 
 

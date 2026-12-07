@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.33.0](https://github.com/sapieonic/magick-agency/compare/db-v0.32.1...db-v0.33.0) (2026-12-06)
+
+
+### Features
+
+* **server:** opt-in LLM cost controls, Anthropic analysis provider and fallback ([#149](https://github.com/sapieonic/magick-agency/issues/149)) ([a40cdfb](https://github.com/sapieonic/magick-agency/commit/a40cdfb859c33214b071e5d007e1a83b3d982439))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.37.0
+    * @magick-agency/domain bumped to 0.20.1
+
 ## [0.32.1](https://github.com/sapieonic/magick-agency/compare/db-v0.32.0...db-v0.32.1) (2026-12-06)
 
 

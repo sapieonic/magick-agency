@@ -85,5 +85,10 @@ export function trackDialerLlmAnalysis(args: {
     // ── Business dimensions ──
     call_id: args.callId,
     call_type: 'webrtc_call',
+    // Thinking tokens as reported (`_meta.thinking_tokens`): part of $ai_output_tokens on
+    // Anthropic and OpenAI, extra to it on Gemini. Absent when not reported.
+    ...(meta.thinking_tokens != null ? { thinking_tokens: meta.thinking_tokens } : {}),
+    // Present only with a fallback provider configured: whether it answered.
+    ...(meta.fallback_used != null ? { fallback_used: meta.fallback_used } : {}),
   });
 }

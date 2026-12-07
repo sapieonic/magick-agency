@@ -1,6 +1,6 @@
 import { createChildLogger } from '@magick-agency/observability';
 import type { DialerSpeakerRole, DialerTranscriptEntry } from '@magick-agency/db/models/agency-call.model';
-import { AiError, type AiClient, type AiFile, type AiJsonResponse, type AiJsonSchema, type AiUsage } from '../ai/index.js';
+import { AiError, usageLogFields, type AiClient, type AiFile, type AiJsonResponse, type AiJsonSchema, type AiUsageLogFields } from '../ai/index.js';
 import {
   TranscriptionError,
   type Transcriber,
@@ -217,7 +217,7 @@ export class GeminiTranscriber implements Transcriber {
       throw toTranscriptionError(err, 'Gemini transcription request failed');
     }
 
-    const usage = compactUsage(resp.usage);
+    const usage = usageLogFields(resp.usage);
     const finishReason = resp.providerFinishReason;
     log.info(
       {
@@ -308,16 +308,9 @@ const MAX_LEAF_TOKEN_RETRIES = 1;
 const GEMINI_MAX_OUTPUT_TOKENS = 65_536;
 const PERMANENT_FINISH_REASONS = new Set(['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII']);
 
-interface TokenUsageSnapshot {
-  promptTokens?: number;
-  candidateTokens?: number;
-  thoughtTokens?: number;
-  totalTokens?: number;
-}
-
 /** Internal signal: this time window must be divided before retrying. */
 class WindowTooLargeError extends Error {
-  constructor(readonly usage: TokenUsageSnapshot) {
+  constructor(readonly usage: AiUsageLogFields) {
     super('Gemini transcription window reached MAX_TOKENS');
     this.name = 'WindowTooLargeError';
   }
@@ -349,16 +342,7 @@ function windowLabel(win: Window): string {
   return win.end === undefined ? `starting at ${win.start}s` : `${win.start}-${win.end}s`;
 }
 
-function compactUsage(usage: AiUsage): TokenUsageSnapshot {
-  return {
-    ...(usage.inputTokens != null ? { promptTokens: usage.inputTokens } : {}),
-    ...(usage.outputTokens != null ? { candidateTokens: usage.outputTokens } : {}),
-    ...(usage.thoughtTokens != null ? { thoughtTokens: usage.thoughtTokens } : {}),
-    ...(usage.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
-  };
-}
-
-function formatUsageSuffix(usage: TokenUsageSnapshot): string {
+function formatUsageSuffix(usage: AiUsageLogFields): string {
   const parts = Object.entries(usage).map(([key, value]) => `${key}=${value}`);
   return parts.length > 0 ? ` (${parts.join(', ')})` : '';
 }

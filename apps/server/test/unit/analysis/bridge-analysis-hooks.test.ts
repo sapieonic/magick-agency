@@ -482,4 +482,25 @@ describe('bridge analysis hooks — the talking style gate (docs/talking-style.m
     await hooks.onCallFinalized(facts({ talkTimeSeconds: 120 }));
     expect(mockStyleRepo.release).toHaveBeenCalledTimes(2);
   });
+
+  it('under DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: enqueued for the transcript, never read for style (no row, no cap place)', async () => {
+    styleFlags.value = { enabled: true, sample: 100, cap: 200 };
+    mockConfig.dialerAnalysis = { enabled: true, minTalkTimeSeconds: 10, minAnalysisTalkTimeSeconds: 60, settleSeconds: 15 };
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 59 }));
+    expect(mockJobRepo.enqueueFromCall).toHaveBeenCalledTimes(1);
+    expect(mockJobRepo.enqueueFromCall.mock.calls[0]![0]).toStrictEqual(BEFORE_STYLE);
+    expect(mockFlagService.strictSnapshot).not.toHaveBeenCalled();
+    expect(mockStyleRepo.findSubject).not.toHaveBeenCalled();
+    expect(mockStyleRepo.takeOrCap).not.toHaveBeenCalled();
+    expect(mockStyleRepo.decide).not.toHaveBeenCalled();
+    expect(mockRepo.update).not.toHaveBeenCalled();
+
+    // At the threshold the call is analysed, so the gate runs as before.
+    await hooks.onCallFinalized(facts({ talkTimeSeconds: 60 }));
+    expect(mockStyleRepo.takeOrCap).toHaveBeenCalledTimes(1);
+    expect(mockJobRepo.enqueueFromCall.mock.calls[1]![0]).toStrictEqual({
+      ...BEFORE_STYLE,
+      profile_snapshot: { ...BEFORE_STYLE.profile_snapshot, style_rubric_version: 1 },
+    });
+  });
 });

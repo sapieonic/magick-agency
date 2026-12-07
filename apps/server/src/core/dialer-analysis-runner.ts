@@ -23,7 +23,7 @@ import {
 } from '../telephony/recording-access.js';
 import { TranscriptionError, type Transcriber, type TranscriptionResult } from '../transcription/types.js';
 import type { AnalysisAudio, AnalysisOutcome, PostCallAnalysisService } from '../analysis/index.js';
-import { AiError, type AiErrorKind } from '../ai/index.js';
+import { AiError, isPermanentAiError } from '../ai/index.js';
 import type { AnalyticsConfig } from '@magick-agency/db/models/prompt.model';
 import type { CallAnalysisResult } from '@magick-agency/db/models/call.model';
 import type { ConversationEntry } from '@magick-agency/db/models/conversation-entry.model';
@@ -34,7 +34,7 @@ import type {
 } from '@magick-agency/db/models/agency-call.model';
 import type { DialerAnalysisJobRecord } from '@magick-agency/db/models/dialer-analysis-job.model';
 import { auditLogger } from '../audit/audit-logger.js';
-import { RECORDING_COPIES } from '../config/blocks/analysis.js';
+import { RECORDING_COPIES, isTranscriptOnly } from '../config/blocks/analysis.js';
 import { UNBUDGETED_LEASE, type RecordingLease } from './recording-byte-budget.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { Traced } from '@magick-agency/observability';
@@ -51,7 +51,7 @@ import {
 import { trackDialerCallAnalyzed } from '../analytics/posthog.js';
 import { STYLE_MOMENTS_MAX } from '@magick-agency/contracts/api/agency/coaching';
 import { transcriptWindowStart } from '../analysis/prompt-builder.js';
-import { styleReadingWriter } from '../analysis/style-writer.js';
+import { giveStylePlaceBack, styleReadingWriter } from '../analysis/style-writer.js';
 
 const log = createChildLogger({ component: 'dialer-analysis-runner' });
 
@@ -73,9 +73,11 @@ const RETRY_BACKOFF_BASE_SECONDS = 30;
 const RETRY_BACKOFF_CAP_SECONDS = 1800;
 /** Rate-limit backoff base (s) — longer, jittered, and does NOT consume an attempt. */
 const RATE_LIMIT_BACKOFF_BASE_SECONDS = 60;
-/** AI-layer error kinds a later attempt cannot fix: the job fails at once. */
-const PERMANENT_AI_ERRORS: ReadonlySet<AiErrorKind> = new Set(['unsupported_input', 'unsupported_operation', 'invalid_config']);
-
+/**
+ * The skip code of a call transcribed but not analysed, its talk time under
+ * `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (the job's `error_code`).
+ */
+export const ANALYSIS_TOO_SHORT = 'ANALYSIS_TOO_SHORT';
 /** Internal control-flow signal: another replica/recovery generation owns the job. */
 class StaleAnalysisClaimError extends Error {
   /** `utils/retry.ts` must not ask again for a run that lost its claim. */
@@ -340,6 +342,43 @@ export class DialerAnalysisRunner {
       }
 
       span?.setAttribute('analysis.turns', entries.length);
+
+      // ── 7b. Transcript only: under DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS the call keeps
+      //        its transcript and is not analysed. A terminal skip like the others (the call row
+      //        reads `skipped`, the transcript stays on it); never a failure, never retried. The
+      //        transcription was paid for, so its audio seconds are recorded on the job as a
+      //        completion records them: the usage counts meter it. ─
+      const minAnalysisTalk = this.cfg.minAnalysisTalkTimeSeconds;
+      const talkTime = call.talk_time_seconds;
+      if (isTranscriptOnly(this.cfg, talkTime)) {
+        const audioSeconds = billableAudioSeconds(recordingDurationSeconds, transcriberDurationSeconds);
+        span?.setAttribute('analysis.audio_seconds', audioSeconds);
+        const skipped = await dialerAnalysisJobRepository.markSkipped(
+          jobId, callId, generation, ANALYSIS_TOO_SHORT,
+          `talk time ${talkTime}s is under the analysis threshold of ${minAnalysisTalk}s; transcribed, not analysed`,
+          { analysisAudioSeconds: audioSeconds },
+        );
+        if (!skipped) {
+          log.warn({ callId, jobId, generation }, 'markSkipped fenced out (stale claim generation); abandoning run');
+          return 'abandoned';
+        }
+        this.countTerminal(tenantId, 'skipped');
+        // A job enqueued with the talking style checklist before the threshold covered its call (the
+        // setting was set or raised since) holds a taken place that no reading will fill: given back,
+        // as the enqueue gives back a place its job does not carry. Best effort: a failure leaves the
+        // row `queued`, which coverage counts `unreadable` (docs/talking-style.md §10, row a).
+        if (snapshot?.style_rubric_version != null) {
+          await giveStylePlaceBack(callId, 'Failed to give back the talking style place of a call whose analysis was skipped');
+        }
+        log.info(
+          {
+            callId, jobId, talkTimeSeconds: talkTime, minAnalysisTalkTimeSeconds: minAnalysisTalk,
+            turns: entries.length, audioSeconds,
+          },
+          'Dialer call transcribed; analysis skipped (talk time under the analysis threshold)',
+        );
+        return 'skipped';
+      }
 
       // ── 8. transcribing → analyzing (fenced). ────────────────────────────────
       const marked = await dialerAnalysisJobRepository.markAnalyzing(jobId, generation);
@@ -677,9 +716,12 @@ export class DialerAnalysisRunner {
       return 'rate_limited';
     }
 
+    // An AI-layer kind no later attempt fixes (`isPermanentAiError`: a refusal or a cut-off
+    // answer comes back the same for the same transcript and settings, and has already been
+    // through the fallback provider when one is configured) fails the job at once.
     const retryable = isTx
       ? (err as TranscriptionError).retryable
-      : !(isAi && PERMANENT_AI_ERRORS.has(err.kind));
+      : !isPermanentAiError(err);
     const attemptsExhausted = attempts >= this.cfg.maxAttempts;
 
     if (!retryable || attemptsExhausted) {

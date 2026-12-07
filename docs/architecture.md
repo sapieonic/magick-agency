@@ -867,7 +867,13 @@ every account the caller belongs to (CH2) where every internal handler is single
   flight, generation-matched.
 - **Runner** (`core/dialer-analysis-runner.ts`): load the call, take config from the job's profile
   snapshot, resume an existing transcript or fetch and transcribe the recording, persist, run the
-  LLM analysis, complete in one transaction. A transcript covering under 80 % of the call's
+  LLM analysis, complete in one transaction. A call whose talk time is under
+  `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (unset: none) stops after the persist: the job
+  ends `skipped` with `ANALYSIS_TOO_SHORT` (the call row `skipped`, its transcript kept and shown,
+  the transcribed seconds recorded in `analysis_audio_seconds` so usage counts still meter them),
+  no analysis request and no talking style reading (the enqueue does not run the style gate for it,
+  so it takes no place from the daily cap; a job enqueued with a style rubric before the threshold
+  was set or raised gives its `queued` place back, best effort); not a failure, never retried. A transcript covering under 80 % of the call's
   recorded duration is a truncated fetch (a carrier serving the file before it is finished): the
   runner re-fetches it in the same attempt (`DIALER_ANALYSIS_RECORDING_FETCH_RETRIES`, default 2,
   delay doubling from `DIALER_ANALYSIS_RECORDING_FETCH_RETRY_DELAY_SECONDS`), then requeues it
@@ -894,11 +900,16 @@ every account the caller belongs to (CH2) where every internal handler is single
   "Dialer recording re-fetch succeeded" carries `recordingUnchanged` (a second transcription of
   the same bytes rescued a transcriber's miss).
 - **AI client layer** (`ai/`): the one place AI requests go out. `createAiClient` builds an
-  `AiClient` for `openai_compatible` (OpenAI or any Chat Completions endpoint), `azure_openai` or
-  `gemini` (native SDK, Files API); each does one request (the OpenAI SDK's own retries are off)
-  and returns a neutral response. Retries, windowing and prompts stay with the callers. An
+  `AiClient` for `openai_compatible` (OpenAI or any Chat Completions endpoint), `azure_openai`,
+  `gemini` (native SDK, Files API) or `anthropic` (Anthropic's SDK, text only: post-call analysis
+  on the transcript); each does one request (the OpenAI and Anthropic SDKs' own retries are off)
+  and returns a neutral response. Retries, windowing and prompts stay with the callers. The
+  Anthropic client sends the analysis schema rewritten to fit Anthropic's structured output limits
+  without changing what it accepts (`ai/anthropic-schema.ts`: the talking style checklist has more
+  nullable fields than they allow), never a temperature, and thinking off unless configured. An
   `AiError` carries a `kind`: the runner requeues `rate_limited` without using an attempt and
-  fails `unsupported_input`, `unsupported_operation` and `invalid_config` at once. Sarvam (speech-to-text only) calls its API directly.
+  fails `unsupported_input`, `unsupported_operation`, `invalid_config`, `refused` (the model
+  declined) and `output_truncated` (the answer hit the output cap) at once. Sarvam (speech-to-text only) calls its API directly.
 - **Transcribers** (`transcription/`): Gemini (default `gemini-3.5-flash`, 600 s windows, through
   the `ai/` gemini client) or Sarvam.
   `recording-fetcher.ts` fetches only from the hosts `telephony/recording-access.ts` allows for the
@@ -909,11 +920,31 @@ every account the caller belongs to (CH2) where every internal handler is single
   every redirect hop. A refused
   access fails the job without a retry; a keyring fault is retried.
 - **LLM analysis** (`analysis/`): any `ai/` provider (`POST_CALL_ANALYSIS_PROVIDER`), on the transcript,
-  or with `POST_CALL_ANALYSIS_INPUT=audio` (gemini) on the recording plus the transcript: the runner
+  with an optional second provider (`POST_CALL_ANALYSIS_FALLBACK_PROVIDER`, transcript only) asked
+  once the first has failed the call for good (refused, an error a retry cannot fix, or three
+  failed requests; never a failed heartbeat or a rate limit; a rate-limited fallback leaves the
+  job to the primary's outcome, using an attempt, and never pauses the worker: docs/operations.md
+  "Rate limits", with what a fallback can cost); `_meta` records the provider and model that
+  answered, `fallback_used` and the first one's failure. Or with
+  `POST_CALL_ANALYSIS_INPUT=audio` (gemini) on the recording plus the transcript: the runner
   hands over the bytes it fetched (a resumed run fetches them again, from the transcript's
   `source_url`), the service uploads them once and deletes the upload after, and heartbeats the
   job's claim before every request so a slow run is not recovered from under it; profiles in
-  `call_analysis_profiles`, served at `/proxy/call-analysis-profiles`.
+  `call_analysis_profiles`, served at `/proxy/call-analysis-profiles`. The stored analysis's
+  `_meta` has `prompt_tokens`, `completion_tokens` and, when the provider reports them,
+  `thinking_tokens` (absent on older rows; Gemini bills them as output on top of
+  `completion_tokens`). Every answered request logs one line, "Post-call analysis response"
+  (component `post-call-analysis`: `callId`, `provider`, `model`, `modelVersion`, `purpose`,
+  `input`, `outcome`, `finishReason`, `durationMs`, `promptTokens`, `candidateTokens`,
+  `thoughtTokens`, `totalTokens`; with a fallback configured, `fallback` and the provider and
+  model of the client that answered), the counterpart of the transcriber's "Gemini transcription
+  window response"; never the prompt, the answer or a vendor message. `outcome` is `ok`, or why a
+  billed answer was not used: `empty`, `invalid_json`, `refused`, `output_truncated`.
+  `candidateTokens` is the billed output: thinking included on Anthropic and OpenAI, not on
+  Gemini, whose `thoughtTokens` are billed on top, so sum `candidateTokens + thoughtTokens` for
+  Gemini lines only. A request that got no answer (an HTTP error, a timeout) is not billed and is
+  logged by the retry ("Analysis LLM call retry") or the runner instead. The span's
+  `analysis.provider` and `analysis.model` name the client that answered too.
 - **Why a summary is waiting** (decision AD1): a call's `analysis_status` stays `pending` for as
   long as its job is `queued`, which includes every day the AI vendor refuses (a rate-limited
   requeue uses no attempt). The call reads (the attempt detail, the soft-phone detail's media leg
