@@ -9,6 +9,9 @@
   border: 1px solid var(--warning);
   border-radius: var(--radius-lg);
   background: var(--warning-subtle);
+  /* Room above the top bar and below the sticky save bar when it is scrolled into view. */
+  scroll-margin-top: 72px;
+  scroll-margin-bottom: 112px;
 }
 
 .text {
