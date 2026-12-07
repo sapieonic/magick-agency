@@ -267,8 +267,9 @@ return {1, st}
  * qualifies. So the agents held are the ones the inbound search would offer the waiting callers
  * now, never an order read on an earlier tick (a held agent who has since left `available` frees
  * no one, and an agent who has since become free is held in their place). The preferred sessions
- * are out of the candidates before the script (the caller's {@link PooledPickHold}). With no
- * hold-back the one pass below, as before: no sort.
+ * are out of the candidates before the script (the caller's {@link PooledPickHold}). One read
+ * pass either way; with no hold-back it keeps the longest-waiting qualifier as it reads, with no
+ * sort.
  *
  * The write is the CAS to `reserved`'s: `state = reserved`, `attempt`, a fresh `since`, `ring`,
  * `push` and `reason` cleared, the lease. Returns the picked session id, or nil (none qualified).
@@ -279,15 +280,24 @@ local bestSince = nil
 local bestId = nil
 local now = tonumber(ARGV[3])
 local hold = tonumber(ARGV[4]) or 0
-if hold > 0 then
-  local holdable = ARGV[5]
-  local free = {}
-  for i = 1, #KEYS do
-    local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
-    if f[1] == 'available' then
-      free[#free + 1] = { i = i, since = tonumber(f[2]) or now, id = ARGV[5 + i], ok = refuse_fields(f[3], f[4], f[5]) == 0 }
+local free = {}
+for i = 1, #KEYS do
+  local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
+  if f[1] == 'available' then
+    local since = tonumber(f[2]) or now
+    local id = ARGV[5 + i]
+    local ok = refuse_fields(f[3], f[4], f[5]) == 0
+    if hold > 0 then
+      free[#free + 1] = { i = i, since = since, id = id, ok = ok }
+    elseif ok and (best == nil or since < bestSince or (since == bestSince and id < bestId)) then
+      best = i
+      bestSince = since
+      bestId = id
     end
   end
+end
+if hold > 0 then
+  local holdable = ARGV[5]
   table.sort(free, function(a, b)
     if a.since ~= b.since then return a.since < b.since end
     return a.id < b.id
@@ -299,19 +309,6 @@ if hold > 0 then
       best = c.i
       bestId = c.id
       break
-    end
-  end
-else
-  for i = 1, #KEYS do
-    local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
-    if f[1] == 'available' and refuse_fields(f[3], f[4], f[5]) == 0 then
-      local since = tonumber(f[2]) or now
-      local id = ARGV[5 + i]
-      if best == nil or since < bestSince or (since == bestSince and id < bestId) then
-        best = i
-        bestSince = since
-        bestId = id
-      end
     end
   end
 end
@@ -826,8 +823,9 @@ export class AgentStateMachine {
   ): Promise<PooledReservationResult> {
     if (!this.redis) return { picked: null, reason: 'unavailable' };
     if (sessionIds.length === 0) return { picked: null, reason: 'none_free' };
-    const holdN = hold && hold.n > 0 ? hold.n : 0;
-    const holdable = holdN > 0 ? sessionIds.map((_, i) => (hold!.holdable[i] ? '1' : '0')).join('') : '';
+    const held = hold && hold.n > 0 ? hold : null;
+    const holdN = held?.n ?? 0;
+    const holdable = held ? sessionIds.map((_, i) => (held.holdable[i] ? '1' : '0')).join('') : '';
     try {
       const res = await this.redis.eval(
         RESERVE_POOLED_SCRIPT, sessionIds.length, ...sessionIds.map((id) => this.key(id)),
