@@ -215,9 +215,9 @@ describe('a paused campaign', () => {
 
   it.each([
     ['carrier', { carriers: [{ ...PLIVO_OWN, supports_predictive: false }], mediaWorkers: false },
-      'This campaign’s carrier account cannot stop a call while it rings, which predictive needs.'],
+      'This campaign’s carrier account cannot stop a call while it rings.'],
     ['media workers', { carriers: [PLIVO_OWN], mediaWorkers: true },
-      'Not available on this service yet: calls here are shared across several machines.'],
+      'This service cannot dial predictively yet.'],
   ] as const)('shows Predictive disabled for the %s, with the reason', async (_name, setup, line) => {
     mocks.carriers = [...setup.carriers];
     mocks.mediaWorkers = setup.mediaWorkers;
@@ -247,6 +247,117 @@ describe('the message for when no agent is free (CS28)', () => {
     fireEvent.change(screen.getByTestId('abandon-clip-select'), { target: { value: '' } });
     expect(screen.getByText('Choose the message to play when no agent is free.')).toBeTruthy();
     expect((screen.getByRole('button', { name: /save changes/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('the answering-machine check (PR52)', () => {
+  it('Predictive with the check on, then Power: sends it off and says so', async () => {
+    mocks.carriers = [{ ...PLIVO_OWN, supports_machine_detection: true }];
+    const stored = { dialling_mode: 'predictive' as const, machine_detection: true };
+    mocks.getAgencyCampaign.mockResolvedValue(campaign(stored));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    fireEvent.click(radio('Power'));
+    expect(screen.getByTestId('machine-detection-turned-off').textContent).toBe(
+      'The answering-machine check was turned off: it is offered with Predictive only.',
+    );
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power', machine_detection: false });
+  });
+
+  it('a stored power campaign with it on shows the switch, under How to dial', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'power', machine_detection: true }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    const row = within(screen.getByTestId('dialling-mode')).getByTestId('machine-detection');
+    expect(within(row).getByRole('switch').getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('the carrier changed in this edit (409 predictive_carrier_not_capable)', () => {
+  it('says the save will be refused, not that it dials 1:1; the stored carrier says 1:1', async () => {
+    const OTHER: AgencyCarrier = { ...PLIVO_OWN, telephony_credential_id: 'cred-2', label: 'Old account', supports_predictive: false };
+    mocks.carriers = [{ ...PLIVO_OWN, supports_predictive: false }, OTHER];
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'predictive' }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    expect(screen.getByTestId('dialling-mode-one-to-one').textContent).toMatch(/Until that changes, this campaign dials 1:1\.$/);
+
+    openTab('basics');
+    fireEvent.change(screen.getByLabelText(/^Carrier/), { target: { value: 'plivo:cred-2' } });
+    openTab('agents');
+    const line = screen.getByTestId('dialling-mode-one-to-one').textContent;
+    expect(line).toMatch(/A save with Predictive will be refused: choose Power, or another carrier account on Name & number\.$/);
+    expect(line).not.toMatch(/1:1/);
+  });
+});
+
+describe('the message, for every campaign (CS39)', () => {
+  it('is in Advanced on a power campaign, and a change is sent', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'power', abandon_announcement_id: null }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    const section = screen.getByTestId('abandon-clip-advanced');
+    expect(screen.queryByTestId('predictive-settings')).toBeNull();
+    fireEvent.change(within(section).getByTestId('abandon-clip-select'), { target: { value: 'clip-1' } });
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ abandon_announcement_id: 'clip-1' });
+  });
+
+  it('is in Advanced with the flag off, and a change is sent with nothing predictive', async () => {
+    mocks.flags = new Set();
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'predictive', abandon_announcement_id: null }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    fireEvent.change(within(screen.getByTestId('abandon-clip-advanced')).getByTestId('abandon-clip-select'), { target: { value: 'clip-1' } });
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ abandon_announcement_id: 'clip-1' });
+    expect(sentPredictiveKeys()).toEqual([]);
+  });
+});
+
+describe('a link to #abandon-message (Insights’ Fix)', () => {
+  async function land(over: Partial<AgencyCampaign>) {
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scroll(this: Element) { scrolled.push(this.id); };
+    try {
+      mocks.getAgencyCampaign.mockResolvedValue(campaign(over));
+      renderPage('/agency/campaigns/camp-1/settings#abandon-message');
+      await screen.findByLabelText(/campaign name/i);
+      await waitFor(() => expect(scrolled).toContain('abandon-message'));
+      expect(currentTab()).toBe('agents');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  }
+
+  it('opens the Predictive settings at the message on a predictive campaign', async () => {
+    await land({ dialling_mode: 'predictive' });
+    const settings = screen.getByTestId('predictive-settings') as HTMLDetailsElement;
+    expect(settings.open).toBe(true);
+    expect(within(settings).getByTestId('abandon-clip-select')).toBeTruthy();
+  });
+
+  it('opens Advanced at the message on a power campaign', async () => {
+    await land({ dialling_mode: 'power' });
+    const section = screen.getByTestId('abandon-clip-advanced');
+    expect((section.closest('details') as HTMLDetailsElement).open).toBe(true);
+    expect(within(section).getByTestId('abandon-clip-select')).toBeTruthy();
+  });
+
+  it('opens Advanced at the message with the flag off', async () => {
+    mocks.flags = new Set();
+    await land({ dialling_mode: 'predictive' });
+    expect((screen.getByTestId('abandon-clip-advanced').closest('details') as HTMLDetailsElement).open).toBe(true);
   });
 });
 

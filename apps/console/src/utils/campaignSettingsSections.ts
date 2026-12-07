@@ -1,4 +1,11 @@
 import type { SetupStepId } from './campaignSetup/setupSteps';
+import type { AbandonClipPlacement } from './agency/dialling';
+
+/**
+ * The campaign's message for abandoned calls (its abandon clip, CS39): one id for whichever place
+ * the campaign shows it, so Insights' "Fix" and search land on it there.
+ */
+export const ABANDON_CLIP_SECTION_ID = 'abandon-message';
 
 /**
  * The sections of a campaign's Settings page (`/agency/campaigns/:id/settings`), in page order.
@@ -106,7 +113,7 @@ export const CAMPAIGN_SETTINGS_SECTIONS: CampaignSettingsSectionDef[] = [
     keywords: [
       'dialling mode', 'how to dial', 'power', 'power dialling', 'predictive', 'predictive dialling', 'ratio',
       'calls per agent', 'calls per free agent', 'target abandoned rate', 'fewest agents', 'minimum agents',
-      'no agent free', 'abandon message', 'abandon clip', 'recorded message', 'answering machine', 'machine detection',
+      'answering machine', 'machine detection',
     ],
   },
   {
@@ -116,6 +123,17 @@ export const CAMPAIGN_SETTINGS_SECTIONS: CampaignSettingsSectionDef[] = [
     tab: 'agents',
     advanced: true,
     keywords: ['retry', 'retries', 'redial', 'attempts', 'busy', 'no answer', 'gap between tries', 'abandonment', 'abandon rate', 'ceiling', 'auto pause', 'pacing', 'abandonment grace', 'audio connects'],
+  },
+  {
+    // CS39: the message played when no agent is free. Under How to dial's Predictive settings on a
+    // predictive campaign (with the flag on), else in Advanced beside the abandonment limit (the
+    // page order here is a power campaign's): `campaignSettingsSectionsFor` says which, by the
+    // campaign's stored mode.
+    id: ABANDON_CLIP_SECTION_ID,
+    label: 'Message for abandoned calls',
+    tab: 'agents',
+    advanced: true,
+    keywords: ['no agent free', 'abandon message', 'abandon clip', 'recorded message', 'upload a recording'],
   },
   {
     // CS13: contact assignment and inbound callers (each behind its flag) and the break limits.
@@ -133,6 +151,11 @@ export interface CampaignSettingsSectionContext {
   canSupervise: boolean;
   /** `agency_predictive_enabled` is on: How to dial is shown (docs/predictive.md §3). */
   predictive?: boolean;
+  /**
+   * Where this campaign shows its message (CS39, `abandonClipPlacement`): under Predictive, the
+   * section is not in Advanced (a link opens How to dial's fold instead). Left out: Advanced.
+   */
+  clipPlacement?: AbandonClipPlacement;
 }
 
 /** The sections a campaign's Settings page has for this reader, in page order. */
@@ -141,6 +164,11 @@ export function campaignSettingsSectionsFor(ctx: CampaignSettingsSectionContext)
     if (section.id === 'roster-uploads') return ctx.canSupervise;
     if (section.id === 'dialling-mode') return ctx.predictive === true;
     return true;
+  }).map((section) => {
+    if (section.id !== ABANDON_CLIP_SECTION_ID || ctx.clipPlacement !== 'predictive') return section;
+    // Under Predictive: How to dial's fold, not Advanced.
+    const { advanced: _advanced, ...rest } = section;
+    return rest;
   });
 }
 

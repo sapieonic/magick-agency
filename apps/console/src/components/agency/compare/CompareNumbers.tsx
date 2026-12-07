@@ -5,7 +5,7 @@ import {
   COUNTS_DISAGREE_SHORT,
   NONE_DUE_WORDS,
   NO_LOGGED_IN_WORDS,
-  RUNG_FOR_TEAM_SHORT,
+  RUNG_FOR_TEAM_CLAUSE,
   RUNG_FOR_TEAM_WORDS,
   formatMetricValue,
   infoLabel,
@@ -34,7 +34,7 @@ const WITHHELD_CELL: Readonly<Record<WithheldKind, string>> = {
 /** The line under a withheld cell: what too few had and needs, or why it is not shown. */
 function withheldCellSub(withheld: WithheldKind, info: AgencyCompareMetricInfo, denominator: number | null) {
   if (withheld === 'counts_disagree') return <span className={styles.cellSub}>{COUNTS_DISAGREE_SHORT.toLowerCase()}</span>;
-  if (withheld === 'rung_for_team') return <span className={styles.cellSub} title={RUNG_FOR_TEAM_WORDS}>{RUNG_FOR_TEAM_SHORT.toLowerCase()}</span>;
+  if (withheld === 'rung_for_team') return <span className={styles.cellSub} title={RUNG_FOR_TEAM_WORDS}>{RUNG_FOR_TEAM_CLAUSE}</span>;
   if (withheld === 'too_few' && denominator !== null && info.definition.min_denominator !== null) {
     return <span className={styles.cellSub}>{`${formatCount(denominator)} of ${formatCount(info.definition.min_denominator)} needed`}</span>;
   }

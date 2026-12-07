@@ -25,12 +25,12 @@ vi.mock('../../../api/abandonClips', () => ({ fetchAbandonClipBlobUrl: mocks.fet
 
 import { AbandonClipField } from '../../../pages/campaigns/agency/setup/AbandonClipField';
 
-function renderField(start: string | null = null) {
+function renderField(start: string | null = null, extra: { placement?: 'predictive' | 'advanced' } = {}) {
   const seen = { value: start };
   function Harness() {
     const [value, setValue] = useState<string | null>(start);
     seen.value = value;
-    return <AbandonClipField value={value} onChange={setValue} finding={null} />;
+    return <AbandonClipField value={value} onChange={setValue} finding={null} {...extra} />;
   }
   render(<Harness />);
   return seen;
@@ -50,20 +50,41 @@ describe('AbandonClipField', () => {
     mocks.upload.mockResolvedValue({ ok: true, value: { id: 'clip-2', name: 'Busy', duration_seconds: 4, created_at: 'x' } });
     const seen = renderField();
     const file = new File(['RIFF'], 'Busy message.wav', { type: 'audio/wav' });
+    fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [file] } });
+    expect((screen.getByTestId('abandon-clip-name') as HTMLInputElement).value).toBe('Busy message');
     await act(async () => {
-      fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [file] } });
+      fireEvent.click(screen.getByTestId('abandon-clip-upload-confirm'));
     });
     expect(mocks.upload).toHaveBeenCalledWith(file, 'Busy message');
     await waitFor(() => expect(seen.value).toBe('clip-2'));
   });
 
-  it('says a refused upload in its words', async () => {
-    mocks.upload.mockResolvedValue({ ok: false, refusal: { code: 'abandon_clip_name_taken', status: 409, uploadReason: null, message: 'A clip with this name already exists.' } });
-    renderField();
+  it('says a name already used in its words, and uploads again under the name changed', async () => {
+    mocks.upload.mockResolvedValueOnce({ ok: false, refusal: { code: 'abandon_clip_name_taken', status: 409, uploadReason: null, message: 'A clip with this name already exists.' } });
+    mocks.upload.mockResolvedValueOnce({ ok: true, value: { id: 'clip-3', name: 'a (Hindi)', duration_seconds: 4, created_at: 'x' } });
+    const seen = renderField();
+    const file = new File(['x'], 'a.wav');
+    fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [file] } });
     await act(async () => {
-      fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [new File(['x'], 'a.wav')] } });
+      fireEvent.click(screen.getByTestId('abandon-clip-upload-confirm'));
     });
     expect(await screen.findByText('A clip with this name already exists.')).toBeTruthy();
+    // The name stays to change; the upload is tried again under it.
+    fireEvent.change(screen.getByTestId('abandon-clip-name'), { target: { value: 'a (Hindi)' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('abandon-clip-upload-confirm'));
+    });
+    expect(mocks.upload).toHaveBeenLastCalledWith(file, 'a (Hindi)');
+    await waitFor(() => expect(seen.value).toBe('clip-3'));
+    expect(screen.queryByTestId('abandon-clip-name')).toBeNull();
+  });
+
+  it('words the picker by where it stands (CS39)', () => {
+    renderField();
+    expect(screen.getByText('Customers hear this, then the call ends. It also plays on this campaign’s abandoned calls when it dials as Power.')).toBeTruthy();
+    cleanup();
+    renderField(null, { placement: 'advanced' });
+    expect(screen.getByText('Customers who answer when no agent is free hear this, then the call ends.')).toBeTruthy();
   });
 
   it('offers no upload where the server cannot store audio', () => {

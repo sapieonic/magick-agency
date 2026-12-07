@@ -2,6 +2,7 @@ import type { AgencyAttemptOutcome } from '../../../types/agency';
 import type { AgencyInsightsRoster } from '../../../types/agency-insights';
 import { AGENCY_UNASSIGNED_FILTER } from '@magick-agency/contracts/api/agency/agency-spine';
 import { campaignCallLogPath } from '../callLog';
+import { ABANDON_CLIP_SECTION_ID } from '../../campaignSettingsSections';
 
 /**
  * Every drill-down link on the Insights tab: a number opens the list whose rows
@@ -143,12 +144,13 @@ export function settingsLink(campaignId: string): string {
 }
 
 /**
- * Where the message for abandoned calls is chosen: Settings' How to dial (`#dialling-mode`), whose
- * Predictive settings hold it ("When no agent is free", docs/campaign-setup.md CS28). Where the
- * page does not show that section (`agency_predictive_enabled` off) the link opens Settings.
+ * Where the message for abandoned calls is chosen (docs/campaign-setup.md CS39): Settings'
+ * `#abandon-message`, which the page opens wherever this campaign shows it, first under How to
+ * dial's Predictive settings on a predictive campaign, else in Agents & timing's Advanced beside
+ * the abandonment limit (every power campaign, and every campaign with the flag off).
  */
 export function abandonClipLink(campaignId: string): string {
-  return `${settingsLink(campaignId)}#dialling-mode`;
+  return `${settingsLink(campaignId)}#${ABANDON_CLIP_SECTION_ID}`;
 }
 
 export function contactsUploadLink(campaignId: string): string {

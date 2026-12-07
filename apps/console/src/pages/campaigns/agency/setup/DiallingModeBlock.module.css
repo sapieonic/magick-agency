@@ -106,7 +106,23 @@
   max-width: 420px;
 }
 
-/* Every box property set, so neither the global `button` nor its phone 44px floor shows. */
+/* A recording chosen and waiting for its name. */
+.uploadRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Two classes to outrank the global `input` rule's full width on a wide screen. */
+.clipRow > .clipName {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 320px;
+  margin: 0;
+}
+
+/* Every box property set, so the global `button`'s look does not show; text-sized on a desk. */
 .linkButton {
   min-height: 0;
   margin: 0;
@@ -118,4 +134,14 @@
   color: var(--accent);
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* On a phone or a touch screen the global 44px floor stays: a target a finger can hit. */
+@media (max-width: 768px), (pointer: coarse) {
+  .linkButton {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 4px;
+  }
 }

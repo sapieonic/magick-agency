@@ -1126,21 +1126,25 @@ export default function CampaignBuilderPage() {
               dialling={predictiveEnabled
                 ? {
                   unavailable: predictiveUnavailable({ carrier: chosenCarrierListing, mediaWorkers }),
+                  // The carrier is chosen here: a predictive save on one that cannot is refused (409).
+                  carrierChanged: true,
                   machineDetection: machineDetectionOffered(chosenCarrierListing),
                   // A new campaign is a draft: the mode may change.
                   lockedLine: null,
-                  clip: (finding) => (
-                    <AbandonClipField
-                      value={config.abandonClipId}
-                      onChange={(abandonClipId) => {
-                        setConfig((current) => ({ ...current, abandonClipId }));
-                        markDirty();
-                      }}
-                      finding={finding}
-                    />
-                  ),
                 }
                 : undefined}
+              // The message, for every campaign (CS39): under Predictive, or in Advanced.
+              abandonClip={(finding, placement) => (
+                <AbandonClipField
+                  value={config.abandonClipId}
+                  onChange={(abandonClipId) => {
+                    setConfig((current) => ({ ...current, abandonClipId }));
+                    markDirty();
+                  }}
+                  finding={finding}
+                  placement={placement}
+                />
+              )}
               inbound={inboundEnabled}
               // The automatic outcomes for unanswered calls are under step 3's Advanced.
               unansweredOutcomes={false}

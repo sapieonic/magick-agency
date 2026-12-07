@@ -317,7 +317,7 @@ function MetricCell({ cell }: { cell: RosterCell }) {
   return (
     <span
       className={cell.kind === 'withheld' ? styles.withheld : styles.unmeasured}
-      title={cell.kind === 'withheld' ? withheldRateTitle(cell) : undefined}
+      title={cell.kind === 'withheld' ? withheldRateTitle(cell) : cell.kind === 'unmeasured' ? cell.why : undefined}
     >
       <span className={styles.absentText}>{cell.text}</span>
       <span className={styles.subline}>{cell.note}</span>

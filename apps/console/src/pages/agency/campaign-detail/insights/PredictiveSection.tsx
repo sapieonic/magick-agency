@@ -13,9 +13,10 @@ import styles from './Insights.module.css';
  * block, every 10 s), never the tab's range. Nothing for a power campaign, and nothing until the
  * stats have loaded.
  *
- * Today's abandoned rate is drawn against the brake's TARGET, on the same meter Health draws the
- * guardrail on; the pause limit is a line of words, because it is judged over the rolling 24 hours,
- * a different window, and one meter with both lines would compare unlike numbers silently.
+ * Today's abandoned rate is drawn against the brake's TARGET, on Health's meter in its `target`
+ * tone (a neutral marker, no red past it: over the target is not about to pause); the pause limit
+ * is a line of words, named as Health's own meter names it, because it is judged over the rolling
+ * 24 hours, a different window, and one meter with both lines would compare unlike numbers silently.
  */
 export function PredictiveSection({
   stats,
@@ -41,7 +42,7 @@ export function PredictiveSection({
       <StatGrid>
         <Kpi
           label="Calls per free agent"
-          hint="How many customers the dialler rings for each free agent. The brake raises it while agents wait and lowers it when customers answer with nobody free."
+          hint="How many customers the dialler rings for each free agent. It rises while agents wait and falls when customers answer with nobody free."
           value={figures.ratio.value}
           withheld={figures.ratio.withheld}
           sub={figures.ratio.sub}
@@ -58,6 +59,8 @@ export function PredictiveSection({
                   ceilingPct={abandoned.targetPct}
                   ratePct={abandoned.ratePct}
                   scaleMaxPct={insightsScaleMaxPct(abandoned.targetPct, abandoned.ratePct)}
+                  // A goal, not where it pauses: a neutral marker, no red past it.
+                  tone="target"
                 />
               ) : null}
               <span className={styles.kpiLine}>{abandoned.sub}</span>
@@ -68,7 +71,7 @@ export function PredictiveSection({
         />
         <Kpi label="No agent free" value={figures.noAgent.value} withheld={figures.noAgent.withheld} sub={figures.noAgent.sub} testId="kpi-predictive-no-agent" />
         <Kpi label="Rings cancelled" value={figures.ringsCancelled.value} withheld={figures.ringsCancelled.withheld} sub={figures.ringsCancelled.sub} testId="kpi-predictive-rings-cancelled" />
-        <Kpi label="Dials placed ring first" value={figures.pooledDials.value} withheld={figures.pooledDials.withheld} sub={figures.pooledDials.sub} testId="kpi-predictive-pooled" />
+        <Kpi label="Calls rung for the team" value={figures.pooledDials.value} withheld={figures.pooledDials.withheld} sub={figures.pooledDials.sub} testId="kpi-predictive-pooled" />
         <Kpi label="Answer to agent" value={figures.wait.value} withheld={figures.wait.withheld} sub={figures.wait.sub} testId="kpi-predictive-wait" />
       </StatGrid>
     </Panel>

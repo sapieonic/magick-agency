@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { useState } from 'react';
 import { AgentsTimingStep, type AgentsTimingStepProps } from '../../../pages/campaigns/agency/setup/AgentsTimingStep';
@@ -29,7 +29,13 @@ const AGENTS = [agent('u-asha', 'Asha Rao'), agent('u-ravi', 'Ravi Kumar'), agen
 type Dialling = NonNullable<AgentsTimingStepProps['dialling']>;
 const OPEN: Dialling = { unavailable: null, machineDetection: false, lockedLine: null, clipSet: null };
 
-function renderStep(options: { config?: Partial<CampaignConfigState>; dialling?: Dialling | null; assignment?: boolean; readOnly?: boolean } = {}) {
+function renderStep(options: {
+  config?: Partial<CampaignConfigState>;
+  dialling?: Dialling | null;
+  assignment?: boolean;
+  readOnly?: boolean;
+  abandonClip?: AgentsTimingStepProps['abandonClip'];
+} = {}) {
   const seen = {} as { config: CampaignConfigState; changes: number };
   seen.changes = 0;
   function Harness() {
@@ -58,8 +64,9 @@ function renderStep(options: { config?: Partial<CampaignConfigState>; dialling?:
         }}
         assignment={options.assignment === false ? undefined : { modeLocked: false }}
         dialling={options.dialling === null ? undefined : options.dialling ?? OPEN}
+        abandonClip={options.abandonClip}
         readOnly={options.readOnly}
-        anchors={{ dialling: 'dialling-mode' }}
+        anchors={{ dialling: 'dialling-mode', abandonClip: 'abandon-message' }}
         now={NOW}
       />
     );
@@ -109,8 +116,8 @@ describe('the two cards', () => {
 
 describe('Predictive disabled, with its reason in one line', () => {
   it.each([
-    ['carrier', 'This campaign’s carrier account cannot stop a call while it rings, which predictive needs.'],
-    ['media_workers', 'Not available on this service yet: calls here are shared across several machines.'],
+    ['carrier', 'This campaign’s carrier account cannot stop a call while it rings.'],
+    ['media_workers', 'This service cannot dial predictively yet.'],
   ] as const)('%s', (reason, line) => {
     const seen = renderStep({ dialling: { ...OPEN, unavailable: reason } });
     expect(radio('Predictive').matches(':disabled')).toBe(true);
@@ -124,7 +131,33 @@ describe('Predictive disabled, with its reason in one line', () => {
   it('keeps a predictive campaign predictive and says it dials 1:1 (PD10)', () => {
     renderStep({ config: predictiveConfig(), dialling: { ...OPEN, unavailable: 'media_workers' } });
     expect(radio('Predictive').checked).toBe(true);
-    expect(screen.getByTestId('dialling-mode-one-to-one').textContent).toMatch(/Until that changes, this campaign dials 1:1\./);
+    expect(screen.getByTestId('dialling-mode-one-to-one').textContent).toBe(
+      'This service cannot dial predictively yet. Until that changes, this campaign dials 1:1.',
+    );
+    // Read with the cards.
+    const line = screen.getByTestId('dialling-mode-one-to-one');
+    expect(cards().getAttribute('aria-describedby')).toContain(line.id);
+  });
+
+  it('keeps the 1:1 line for a stored campaign on its own carrier', () => {
+    renderStep({ config: predictiveConfig(), dialling: { ...OPEN, unavailable: 'carrier', carrierChanged: false } });
+    expect(screen.getByTestId('dialling-mode-one-to-one').textContent).toBe(
+      'This campaign’s carrier account cannot stop a call while it rings. Until that changes, this campaign dials 1:1.',
+    );
+  });
+
+  it('says the save will be refused when the carrier was chosen in this edit (409 predictive_carrier_not_capable)', () => {
+    renderStep({ config: predictiveConfig(), dialling: { ...OPEN, unavailable: 'carrier', carrierChanged: true } });
+    const line = screen.getByTestId('dialling-mode-one-to-one').textContent;
+    expect(line).toBe(
+      'This campaign’s carrier account cannot stop a call while it rings. A save with Predictive will be refused: choose Power, or another carrier account on Name & number.',
+    );
+    expect(line).not.toMatch(/1:1/);
+  });
+
+  it('keeps the 1:1 wording for media workers whatever the carrier did', () => {
+    renderStep({ config: predictiveConfig(), dialling: { ...OPEN, unavailable: 'media_workers', carrierChanged: true } });
+    expect(screen.getByTestId('dialling-mode-one-to-one').textContent).toMatch(/Until that changes, this campaign dials 1:1\.$/);
   });
 });
 
@@ -150,6 +183,25 @@ describe('the shared-list conflict (PD4)', () => {
     expect(seen.config.dialling.mode).toBe('predictive');
     expect(seen.config.assignment.mode).toBe('pool');
     expect(screen.queryByTestId('dialling-conflict')).toBeNull();
+  });
+
+  it('puts the focus back on the chosen card after either button, not on the page', async () => {
+    renderStep({ config: assigned('strict') });
+    fireEvent.click(radio('Predictive'));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Power' }));
+    await waitFor(() => expect(document.activeElement).toBe(radio('Power')));
+    fireEvent.click(radio('Predictive'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use a shared list' }));
+    await waitFor(() => expect(document.activeElement).toBe(radio('Predictive')));
+  });
+
+  it('puts the focus back on contact assignment after the other prompt', async () => {
+    renderStep({ config: predictiveConfig() });
+    fireEvent.click(screen.getByText('Advanced settings (most campaigns don’t need these)'));
+    fireEvent.click(within(screen.getByTestId('assignment-mode')).getByRole('radio', { name: /Own contacts only/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep the shared list' }));
+    await waitFor(() => expect((document.activeElement as HTMLInputElement | null)?.checked).toBe(true));
+    expect(within(screen.getByTestId('assignment-mode')).getByRole('radio', { name: /Shared/ })).toBe(document.activeElement);
   });
 
   it('"Keep Power" changes neither', () => {
@@ -189,6 +241,27 @@ describe('the shared-list conflict (PD4)', () => {
     expect(seen.config.dialling.mode).toBe('power');
   });
 
+  it('"Switch to Power" turns the answering-machine check off and says so under How to dial', () => {
+    const seen = renderStep({ config: predictiveConfig({ dialling: { ...emptyCampaignConfig().dialling, mode: 'predictive', machineDetection: true } }) });
+    fireEvent.click(screen.getByText('Advanced settings (most campaigns don’t need these)'));
+    fireEvent.click(within(screen.getByTestId('assignment-mode')).getByRole('radio', { name: /Own contacts first/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Power' }));
+    expect(seen.config.dialling.mode).toBe('power');
+    expect(seen.config.dialling.machineDetection).toBe(false);
+    expect(screen.getByTestId('machine-detection-turned-off').textContent).toBe(
+      'The answering-machine check was turned off: it is offered with Predictive only.',
+    );
+  });
+
+  it('closes the shared-list prompt when contact assignment is made shared in Advanced', () => {
+    renderStep({ config: { assignment: { ...emptyCampaignConfig().assignment, mode: 'strict' } } });
+    fireEvent.click(radio('Predictive'));
+    expect(screen.getByTestId('dialling-conflict')).toBeTruthy();
+    fireEvent.click(screen.getByText('Advanced settings (most campaigns don’t need these)'));
+    fireEvent.click(within(screen.getByTestId('assignment-mode')).getByRole('radio', { name: /Shared/ }));
+    expect(screen.queryByTestId('dialling-conflict')).toBeNull();
+  });
+
   it('lets a power campaign assign contacts without asking', () => {
     const seen = renderStep();
     fireEvent.click(screen.getByText('Advanced settings (most campaigns don’t need these)'));
@@ -222,7 +295,7 @@ describe('the team-size fact (PD9)', () => {
 
 describe('the Predictive settings', () => {
   it('come in order: when no agent is free first, then the ratio, the target, the fewest agents', () => {
-    renderStep({ config: predictiveConfig(), dialling: { ...OPEN, clip: () => <div data-testid="clip-slot">picker</div> } });
+    renderStep({ config: predictiveConfig(), abandonClip: () => <div data-testid="clip-slot">picker</div> });
     const settings = screen.getByTestId('predictive-settings');
     const order = ['no-agent-action', 'predictive-ceiling', 'predictive-target', 'predictive-min-agents']
       .map((id) => within(settings).getByTestId(id));
@@ -265,6 +338,103 @@ describe('the Predictive settings', () => {
     const seen = renderStep({ config: predictiveConfig(), dialling: { ...OPEN, machineDetection: true } });
     fireEvent.click(screen.getByTestId('machine-detection-switch'));
     expect(seen.config.dialling.machineDetection).toBe(true);
+  });
+
+  it('says what the answering-machine check costs: a few seconds of silence (PR44)', () => {
+    renderStep({ config: predictiveConfig(), dialling: { ...OPEN, machineDetection: true } });
+    expect(within(screen.getByTestId('machine-detection')).getByText(/Customers may hear a few seconds of silence after they answer/)).toBeTruthy();
+  });
+});
+
+describe('the answering-machine check is never on and hidden (PR52)', () => {
+  const withCheck = (mode: 'power' | 'predictive') => ({
+    dialling: { ...emptyCampaignConfig().dialling, mode, machineDetection: true },
+  });
+
+  it('choosing Power turns it off and says so', () => {
+    const seen = renderStep({ config: withCheck('predictive'), dialling: { ...OPEN, machineDetection: true } });
+    fireEvent.click(radio('Power'));
+    expect(seen.config.dialling.mode).toBe('power');
+    expect(seen.config.dialling.machineDetection).toBe(false);
+    const line = screen.getByTestId('machine-detection-turned-off');
+    expect(line.textContent).toBe('The answering-machine check was turned off: it is offered with Predictive only.');
+    expect(cards().getAttribute('aria-describedby')).toContain(line.id);
+    // Back to Predictive: the line goes; the check stays off until turned on again.
+    fireEvent.click(radio('Predictive'));
+    expect(screen.queryByTestId('machine-detection-turned-off')).toBeNull();
+    expect(seen.config.dialling.machineDetection).toBe(false);
+  });
+
+  it('choosing Power with it off says nothing about it', () => {
+    renderStep({ config: predictiveConfig(), dialling: { ...OPEN, machineDetection: true } });
+    fireEvent.click(radio('Power'));
+    expect(screen.queryByTestId('machine-detection-turned-off')).toBeNull();
+    expect(screen.queryByTestId('machine-detection')).toBeNull();
+  });
+
+  it('a stored power campaign with it on shows the switch under How to dial, which can only turn it off', () => {
+    const seen = renderStep({ config: withCheck('power') });
+    const row = within(screen.getByTestId('dialling-mode')).getByTestId('machine-detection');
+    expect(row).toBeTruthy();
+    expect(screen.queryByTestId('predictive-settings')).toBeNull();
+    const toggle = screen.getByTestId('machine-detection-switch') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(toggle.disabled).toBe(false);
+    fireEvent.click(toggle);
+    expect(seen.config.dialling.machineDetection).toBe(false);
+    // Still on screen, off, and not offered to turn on under Power.
+    const after = screen.getByTestId('machine-detection-switch') as HTMLButtonElement;
+    expect(after.getAttribute('aria-checked')).toBe('false');
+    expect(after.disabled).toBe(true);
+    expect(within(screen.getByTestId('machine-detection')).getByText('Offered with Predictive only.')).toBeTruthy();
+  });
+
+  it('a power campaign with it off shows no switch', () => {
+    renderStep({ dialling: { ...OPEN, machineDetection: true } });
+    expect(screen.queryByTestId('machine-detection')).toBeNull();
+  });
+});
+
+describe('the message for abandoned calls, for every campaign (CS39)', () => {
+  const slot = (_finding: string | null, placement: string) => <div data-testid="clip-slot" data-placement={placement}>picker</div>;
+
+  it('is first under Predictive on a predictive campaign, at the anchor', () => {
+    renderStep({ config: predictiveConfig(), abandonClip: slot });
+    const picker = screen.getByTestId('clip-slot');
+    expect(picker.dataset.placement).toBe('predictive');
+    expect(within(screen.getByTestId('no-agent-action')).getByTestId('clip-slot')).toBe(picker);
+    expect(picker.closest('#abandon-message')).toBeTruthy();
+    expect(screen.queryByTestId('abandon-clip-advanced')).toBeNull();
+  });
+
+  it('is in Advanced beside the abandonment limit on a power campaign, at the anchor', () => {
+    renderStep({ abandonClip: slot });
+    const section = screen.getByTestId('abandon-clip-advanced');
+    expect(section.id).toBe('abandon-message');
+    expect(within(screen.getByTestId('advanced-settings')).getByTestId('clip-slot').dataset.placement).toBe('advanced');
+    expect(within(section).getByRole('heading', { name: 'Message for abandoned calls' })).toBeTruthy();
+  });
+
+  it('is in Advanced with the flag off, whatever the stored mode', () => {
+    renderStep({ config: predictiveConfig(), dialling: null, abandonClip: slot });
+    expect(screen.getByTestId('abandon-clip-advanced')).toBeTruthy();
+    expect(screen.getByTestId('clip-slot').dataset.placement).toBe('advanced');
+  });
+
+  it('moves with the mode', () => {
+    renderStep({ abandonClip: slot });
+    expect(screen.getByTestId('clip-slot').dataset.placement).toBe('advanced');
+    fireEvent.click(radio('Predictive'));
+    expect(screen.getAllByTestId('clip-slot')).toHaveLength(1);
+    expect(screen.getByTestId('clip-slot').dataset.placement).toBe('predictive');
+  });
+});
+
+describe('the predictive numbers on a power campaign', () => {
+  it('hold nothing: a hidden box is never a finding', () => {
+    renderStep({ config: { dialling: { ...emptyCampaignConfig().dialling, ceiling: 9, minAgents: 0 } } });
+    expect(screen.queryByText('Enter a number from 1.0 to 3.0.')).toBeNull();
+    expect(screen.queryByText(/Enter a whole number/)).toBeNull();
   });
 });
 

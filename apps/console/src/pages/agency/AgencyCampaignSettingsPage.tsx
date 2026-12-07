@@ -10,6 +10,7 @@ import { useFeatureFlagEnabled } from '../../hooks/useFeatureFlagEnabled';
 import { INBOUND_FLAG } from '../../utils/inbound/inboundFlag';
 import {
   PREDICTIVE_FLAG,
+  abandonClipPlacement,
   diallingModeLocked,
   diallingModeLockedLine,
   machineDetectionOffered,
@@ -120,6 +121,7 @@ import { staffingFailureMessage, useCampaignStaffing } from '../../hooks/useCamp
 import { SETUP_STEPS, setupStepOfField, type SetupStepId } from '../../utils/campaignSetup/setupSteps';
 import { isPurposePresetId, withPreset } from '../../utils/campaignSetup/purposePresets';
 import {
+  ABANDON_CLIP_SECTION_ID,
   campaignSettingsSectionsFor,
   sectionIdOfHash,
   settingsTabOfChange,
@@ -474,7 +476,12 @@ export function AgencyCampaignSettingsPage() {
     The sections this campaign's page has, in page order, each with its tab, by the rule search
     reads too (`campaignSettingsSectionsFor`).
   */
-  const sections = useMemo(() => campaignSettingsSectionsFor({ canSupervise, predictive: predictiveEnabled }), [canSupervise, predictiveEnabled]);
+  /* The message is under Predictive on a campaign stored as predictive (flag on), else in Advanced (CS39). */
+  const storedMode = campaign?.dialling_mode ?? 'power';
+  const sections = useMemo(
+    () => campaignSettingsSectionsFor({ canSupervise, predictive: predictiveEnabled, clipPlacement: abandonClipPlacement({ predictiveEnabled, mode: storedMode }) }),
+    [canSupervise, predictiveEnabled, storedMode],
+  );
   const historyVisible = sections.some((section) => section.id === 'roster-uploads');
 
   /* ── Tabs, links into them, and going to a finding ────────────────────── */
@@ -519,7 +526,8 @@ export function AgencyCampaignSettingsPage() {
     if (!section) return;
     setTab(section.tab);
     if (section.advanced) setAdvancedPulse(true);
-    if (section.id === 'dialling-mode') setDiallingPulse(true);
+    // How to dial, or the message where it is under Predictive: its fold opens.
+    if (section.id === 'dialling-mode' || (section.id === ABANDON_CLIP_SECTION_ID && !section.advanced)) setDiallingPulse(true);
     setScrollTarget({ id: section.id });
   }, [ready, location, sections]);
 
@@ -1236,25 +1244,29 @@ export function AgencyCampaignSettingsPage() {
                 dialling={predictiveEnabled
                   ? {
                     unavailable: predictiveUnavailable({ carrier: carrierListing, mediaWorkers }),
+                    // Moved in this edit: a predictive save on a carrier that cannot is refused (409).
+                    carrierChanged: saved !== null && !sameCarrier(carrier, saved.carrier),
                     machineDetection: machineDetectionOffered(carrierListing),
                     lockedLine: diallingModeLocked(campaign.status) ? diallingModeLockedLine(campaign.status) : null,
-                    clip: (finding) => (
-                      <AbandonClipField
-                        value={config.abandonClipId}
-                        onChange={(abandonClipId) => setConfig((current) => (current ? { ...current, abandonClipId } : current))}
-                        finding={finding}
-                        readOnly={!canEdit}
-                      />
-                    ),
                     forceFoldOpen: diallingPulse,
                   }
                   : undefined}
+                // The message, for every campaign (CS39): under Predictive, or in Advanced.
+                abandonClip={(finding, placement) => (
+                  <AbandonClipField
+                    value={config.abandonClipId}
+                    onChange={(abandonClipId) => setConfig((current) => (current ? { ...current, abandonClipId } : current))}
+                    finding={finding}
+                    placement={placement}
+                    readOnly={!canEdit}
+                  />
+                )}
                 inbound={inboundEnabled}
                 // Purpose & buttons shows them, in its Advanced.
                 unansweredOutcomes={false}
                 // A break limit's finding is held open; a link to a setting inside opens it once.
                 forceAdvancedOpen={breakLimitsInvalid || advancedPulse}
-                anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents', dialling: 'dialling-mode' }}
+                anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents', dialling: 'dialling-mode', abandonClip: ABANDON_CLIP_SECTION_ID }}
                 readOnly={!canEdit}
               />
             </AutomationEditorContext.Provider>

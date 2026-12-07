@@ -275,7 +275,7 @@ describe('the campaign cards', () => {
     ], fmt);
     expect(ringing!.predictive).toBe('Predictive · 1.4 calls per free agent (most 2.5)');
     expect(flagOff!.predictive).toBeNull();
-    expect(flagOff!.stall).toBe('Dialling 1:1: predictive is off for this account.');
+    expect(flagOff!.stall).toBe('Dialling 1:1: predictive dialling is not turned on for this account.');
   });
 });
 

@@ -437,7 +437,7 @@ describe('the campaign cards', () => {
     expect(screen.getByTestId('home-campaign-predictive-c2').textContent)
       .toBe('Predictive, dialling 1:1: 6 agents on the campaign, predictive needs 10');
     expect(screen.queryByTestId('home-campaign-predictive-c3')).toBeNull();
-    expect(screen.getByTestId('home-campaign-c3').textContent).toContain('Dialling 1:1: predictive is off on this server.');
+    expect(screen.getByTestId('home-campaign-c3').textContent).toContain('Dialling 1:1: this service cannot dial predictively yet.');
     expect(screen.queryByTestId('home-campaign-predictive-c4')).toBeNull();
   });
 

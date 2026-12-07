@@ -246,6 +246,8 @@ export function TemplateSectionEditors({
           ticked={null}
           unavailable={null}
           machineDetection={(carriers ?? []).some((c) => machineDetectionOffered(c))}
+          // No message in a template (PR29): each campaign chooses its own.
+          noClipLine="Each campaign made from this template chooses its own message."
           lockedLine={null}
           errors={errors}
         />

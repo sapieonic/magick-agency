@@ -1,6 +1,6 @@
 import { durationWords, statClock } from '../format/duration';
 import { formatCount, pct as formatPct } from '../format/number';
-import type { AgencyAgentStatsTotals } from '../../types/agency-stats';
+import { AGENCY_ROSTER_MIN_RATE_DENOMINATOR, type AgencyAgentStatsTotals } from '../../types/agency-stats';
 import type { PerformanceReadout } from '../agencyCampaignPerformance';
 import { CALLS_TAKEN_LABEL, callsTaken, connectRateRungForTeam, RUNG_FOR_TEAM_WORDS } from './callsTaken';
 
@@ -107,9 +107,15 @@ export interface HeadlineFigure {
  */
 export function headlineTrio(totals: AgencyAgentStatsTotals | undefined): HeadlineFigure[] {
   const rate = totals?.connect_rate_pct;
-  // CP19: predictive calls put through to the agent are not their dials. With none dialled for
-  // them, the connect rate is a dash with its reason, never "Not measured yet" nor near 100%.
-  const rung = totals !== undefined && connectRateRungForTeam(typeof rate === 'number', totals);
+  /*
+    CP19: predictive calls put through to the agent are not their dials. An agent who took such
+    calls has a connect rate to quote only on as many dials of their own as the roster asks
+    (`rates_reportable`: AGENCY_ROSTER_MIN_RATE_DENOMINATOR placed): below that it is a dash with
+    its reason, as the roster shows it, never 100% on 2 dials beside 40 calls taken.
+  */
+  const quotable = typeof rate === 'number'
+    && (callsTaken(totals) === 0 || (totals?.attempts ?? 0) >= AGENCY_ROSTER_MIN_RATE_DENOMINATOR);
+  const rung = totals !== undefined && connectRateRungForTeam(quotable, totals);
   const taken = callsTaken(totals);
   const trio: HeadlineFigure[] = [
     {

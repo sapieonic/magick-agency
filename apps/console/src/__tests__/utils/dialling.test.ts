@@ -7,10 +7,14 @@ import {
   diallingModeLocked,
   diallingModeLockedLine,
   diallingPayload,
+  abandonClipPlacement,
   machineDetectionOffered,
+  machineSwitchShown,
   predictiveRefusalFields,
   predictiveUnavailable,
+  predictiveUnavailableLine,
   teamSizeNote,
+  toPower,
 } from '../../utils/agency/dialling';
 import {
   buildConfigPayload,
@@ -52,6 +56,48 @@ describe('the dialling settings on the form', () => {
     expect(Object.keys(payload).filter((k) => k.startsWith('predictive') || k === 'dialling_mode' || k === 'machine_detection')).toEqual([]);
   });
 
+  it('never sends a hidden predictive number that would be refused; the answering-machine check always', () => {
+    const power = { ...DEFAULT_DIALLING_CONFIG, ceiling: Number.NaN, machineDetection: false };
+    expect(diallingPayload(power, 'all')).toEqual({ dialling_mode: 'power', no_agent_action: 'static_audio', machine_detection: false });
+    expect(diallingPayload(power, 'settings_only')).toEqual({ no_agent_action: 'static_audio', machine_detection: false });
+    // Within bounds (a template's), they ride along on Power, the target judged against no pause limit.
+    expect(diallingPayload({ ...DEFAULT_DIALLING_CONFIG, minAgents: 6, targetPct: 5 }, 'all')).toMatchObject({
+      predictive_ceiling: 2, predictive_target_abandoned_pct: 5, predictive_min_agents: 6,
+    });
+  });
+
+  it('turns the answering-machine check off with Power, and sends it off', () => {
+    const on = { ...DEFAULT_DIALLING_CONFIG, mode: 'predictive' as const, machineDetection: true };
+    expect(toPower(on)).toEqual({ ...on, mode: 'power', machineDetection: false });
+    expect(buildConfigPayload({ ...emptyCampaignConfig(), dialling: toPower(on) }, 'none', { dialling: 'all' }).machine_detection).toBe(false);
+    // The flag off: nothing about it is sent at all.
+    expect(buildConfigPayload({ ...emptyCampaignConfig(), dialling: on }, 'none', { dialling: 'none' })).not.toHaveProperty('machine_detection');
+  });
+
+  it('shows the answering-machine switch under Predictive where offered, and wherever it is on', () => {
+    const power = DEFAULT_DIALLING_CONFIG;
+    const predictive = { ...DEFAULT_DIALLING_CONFIG, mode: 'predictive' as const };
+    expect(machineSwitchShown(predictive, true)).toBe(true);
+    expect(machineSwitchShown(predictive, false)).toBe(false);
+    expect(machineSwitchShown(power, true)).toBe(false);
+    expect(machineSwitchShown({ ...power, machineDetection: true }, false)).toBe(true);
+    expect(machineSwitchShown({ ...predictive, machineDetection: true }, false)).toBe(true);
+  });
+
+  it('sends a changed message whatever the flag (CS39), and an unchanged one never', () => {
+    const config = { ...emptyCampaignConfig(), abandonClipId: 'clip-1', abandonClipStoredId: null };
+    expect(buildConfigPayload(config, 'none', { dialling: 'none' }).abandon_announcement_id).toBe('clip-1');
+    expect(buildConfigPayload(config, 'none', { dialling: 'all' }).abandon_announcement_id).toBe('clip-1');
+    expect(buildConfigPayload({ ...config, abandonClipStoredId: 'clip-1' }, 'none')).not.toHaveProperty('abandon_announcement_id');
+    expect(buildConfigPayload({ ...config, abandonClipId: null, abandonClipStoredId: 'clip-1' }, 'none').abandon_announcement_id).toBeNull();
+  });
+
+  it('places the message under Predictive only for a predictive campaign with the flag on', () => {
+    expect(abandonClipPlacement({ predictiveEnabled: true, mode: 'predictive' })).toBe('predictive');
+    expect(abandonClipPlacement({ predictiveEnabled: true, mode: 'power' })).toBe('advanced');
+    expect(abandonClipPlacement({ predictiveEnabled: false, mode: 'predictive' })).toBe('advanced');
+  });
+
   it('sends the shared list with Predictive where contact assignment is off and hidden', () => {
     const config = { ...emptyCampaignConfig(), dialling: { ...DEFAULT_DIALLING_CONFIG, mode: 'predictive' as const } };
     expect(buildConfigPayload(config, 'none', { dialling: 'all' }).assignment_mode).toBe('pool');
@@ -82,6 +128,16 @@ describe('why Predictive cannot be chosen', () => {
     expect(predictiveUnavailable({ carrier: { ...capable, supports_predictive: false }, mediaWorkers: true })).toBe('carrier');
     expect(predictiveUnavailable({ carrier: capable, mediaWorkers: true })).toBe('media_workers');
     expect(predictiveUnavailable({ carrier: null, mediaWorkers: false })).toBeNull();
+  });
+
+  it('says a carrier chosen in this edit will be refused, and 1:1 otherwise', () => {
+    expect(predictiveUnavailableLine('carrier', true)).toBe(
+      'This campaign’s carrier account cannot stop a call while it rings. A save with Predictive will be refused: choose Power, or another carrier account on Name & number.',
+    );
+    expect(predictiveUnavailableLine('carrier', false)).toBe(
+      'This campaign’s carrier account cannot stop a call while it rings. Until that changes, this campaign dials 1:1.',
+    );
+    expect(predictiveUnavailableLine('media_workers', true)).toBe('This service cannot dial predictively yet. Until that changes, this campaign dials 1:1.');
   });
 
   it('offers the answering-machine check only where declared', () => {
@@ -120,6 +176,10 @@ describe('the settings’ bounds, as the server’s', () => {
     expect(diallingFindings({ ...DEFAULT_DIALLING_CONFIG, targetPct: 5 }, 3)).toEqual({});
   });
 
+  it('judges nothing on a power campaign: its predictive boxes are hidden and not sent', () => {
+    expect(diallingFindings({ ...DEFAULT_DIALLING_CONFIG, ceiling: 9, targetPct: 0, minAgents: 0 }, 3, false)).toEqual({});
+  });
+
   it('makes a predictive campaign without a message a finding, only when that is known', () => {
     expect(diallingFindings(predictive, 3, false)).toEqual({ abandon_announcement_id: 'Choose the message to play when no agent is free.' });
     expect(diallingFindings(predictive, 3, null)).toEqual({});
@@ -130,6 +190,7 @@ describe('the settings’ bounds, as the server’s', () => {
   it('is part of the form’s check only where asked (the flag on)', () => {
     const config = { ...emptyCampaignConfig(), dialling: { ...predictive, ceiling: 9 } };
     expect(validateConfig(config)).not.toHaveProperty('predictive_ceiling');
+    expect(validateConfig({ ...config, dialling: { ...config.dialling, mode: 'power' } }, { dialling: { clip: null } })).not.toHaveProperty('predictive_ceiling');
     expect(validateConfig(config, { dialling: { clip: null } })).toHaveProperty('predictive_ceiling');
   });
 
@@ -155,7 +216,7 @@ describe('the server’s refusals, in words, on the field that holds them', () =
     ['predictive_needs_shared_list', { dialling_mode: 'Predictive needs a shared list: any free agent may take any customer. Use a shared list, or keep Power.' }],
     ['shared_list_needed_by_predictive', { assignment_mode: 'Predictive needs a shared list. To assign customers to agents, switch to Power first.' }],
     ['predictive_carrier_not_capable', {
-      dialling_mode: 'This campaign’s carrier account cannot stop a call while it rings, which predictive needs. Choose Power, or another carrier account on Name & number.',
+      dialling_mode: 'This campaign’s carrier account cannot stop a call while it rings. Choose Power, or another carrier account on Name & number.',
     }],
     ['predictive_needs_clip', { abandon_announcement_id: 'Choose the message to play when no agent is free.' }],
     ['machine_detection_not_supported', { machine_detection: 'This campaign’s carrier account cannot check for answering machines. Turn the check off.' }],

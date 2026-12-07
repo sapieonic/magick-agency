@@ -19,8 +19,11 @@ export const CALLS_TAKEN_LABEL = 'Calls taken';
 /** What a call taken is, in one clause (a header hint, a definition). */
 export const CALLS_TAKEN_HINT = 'Predictive calls put through when a customer answered. Rung for the whole team, so not dials.';
 
-/** The short reason beside a connect rate's "—" (a cell's subline, a narrow chart). */
+/** The short reason beside a connect rate's "—" where it stands alone (a cell's subline under the dash): sentence case. */
 export const RUNG_FOR_TEAM_SHORT = 'Rung for the team';
+
+/** The same reason inside a sentence or in a lower-case table ("— (rung for the team)", Compare's cells). */
+export const RUNG_FOR_TEAM_CLAUSE = 'rung for the team';
 
 /** The full reason, for a tooltip or a screen reader. */
 export const RUNG_FOR_TEAM_WORDS = 'No connect rate: predictive calls are rung for the whole team, not dialled for one agent.';

@@ -8,7 +8,7 @@ import type {
   AgencyStaffingHistoryEntry,
 } from '../types/agency-stats';
 import { agentPct, agentSeconds } from './agency/agentReadouts';
-import { connectRateRungForTeam, RUNG_FOR_TEAM_SHORT } from './agency/callsTaken';
+import { connectRateRungForTeam, RUNG_FOR_TEAM_CLAUSE } from './agency/callsTaken';
 // The windows, the day series and the readouts live in `./agency/`, re-exported
 // so every import of this module keeps working.
 export * from './agency/agentWindows';
@@ -356,7 +356,7 @@ export function rowConnectRate(row: { connect_rate_pct: number | null; rates_rep
   */
   // CP19: predictive calls the agent took are in neither count; with no rate to quote, say why.
   if (connectRateRungForTeam(typeof row.connect_rate_pct === 'number' && row.rates_reportable === true, row)) {
-    return `— (${RUNG_FOR_TEAM_SHORT.toLowerCase()})`;
+    return `— (${RUNG_FOR_TEAM_CLAUSE})`;
   }
   if (typeof row.connect_rate_pct !== 'number') return '—';
   if (row.rates_reportable !== true) return 'Not enough calls';

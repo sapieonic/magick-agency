@@ -78,8 +78,20 @@
   box-shadow: 0 0 0 3px var(--border-focus);
 }
 
+/*
+  Disabled: only the parts that are not words someone must read are faded (the control, the icon,
+  the title and the description of a card that cannot be chosen). The reason line stays at full
+  strength, and a selected card stays as it is (a running campaign's chosen mode, read-only): it
+  is the answer the page is showing, not an offer.
+*/
 .card[data-disabled='true'] {
   cursor: not-allowed;
+}
+
+.card[data-disabled='true']:not([data-selected='true']) .control,
+.card[data-disabled='true']:not([data-selected='true']) .icon,
+.card[data-disabled='true']:not([data-selected='true']) .titleRow,
+.card[data-disabled='true']:not([data-selected='true']) .description {
   opacity: 0.6;
 }
 
@@ -160,8 +172,9 @@
   color: var(--text-secondary);
 }
 
+/* Why the card cannot be chosen: meaning, so secondary text at full strength, never faded. */
 .reason {
   font-size: 12px;
   line-height: 1.4;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
