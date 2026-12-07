@@ -3053,11 +3053,28 @@ pressed Resume 87 times, each paused again within a minute.
   increment (7 of 11 shown on 23 Nov); Throughput and Abandonment Causes now add it, and
   `pnpm test:grafana` holds them to it. Grafana Cloud's created-timestamp zero ingestion would fix it
   for every query; it is off on the stack and only their support can turn it on.
-- **Open:** station drops on a hidden Chrome tab (the 10 s heartbeat timer is throttled to once a
-  minute after 5 minutes hidden, the 30 s grace closes the socket every 2 minutes), and a ringing
-  dial ended as `agent_disconnected` on a tab that was still there (the pre-bind grace is not
-  cleared by a late ping). Researched, not built: clear the grace on any ping, then have the server
-  ask the console for its ping.
+- **Station drops on a hidden Chrome tab: built.** Chrome throttles a hidden tab's 10 s ping
+  timer to once a minute, and the 30 s grace closed the socket every minute or two. The server now
+  pings every console itself every 10 s; a pong renews its liveness and, at most every 8 s, its
+  ownership key and lease, so a quiet tab stays attached and dialable. A console whose app has
+  not pinged for 3 minutes is still closed 4408 (a dead page whose browser still answers pongs),
+  and one that stops answering is closed 30–35 s after its last pong, as before. A phone keeps
+  its 3 s probe and 10 s grace, and its pongs still renew nothing in Redis. A ringing dial's
+  pre-bind grace armed by the sweep for silence is now disarmed by a ping or pong on the same
+  socket, so a quiet tab no longer loses its dial as `agent_disconnected`; a real close still
+  ends it after 8 s. That one changes phones too: a phone silent past its 10 s grace before the
+  bind had its grace armed as a close (never disarmed), and now its next pong disarms it, so a
+  phone whose connection stalls for a moment keeps its ringing dial.
+- **Reconnect no longer comes back offline.** A station back within the 45 s `offline` lease its
+  close wrote got `offline`, and the console showed the start-of-day screen; it now lands in
+  `break` (or the named break it was on), as one back after the lease lapsed always did. The agent
+  still clicks Ready: restoring `available` automatically is a product decision, not taken.
+- **`agy-station-drops-burst` counts lost stations only.** `agency_station_disconnects_total` is
+  counted 20 s after the drop with `outcome` `lost` (not back by then, the floor's own "gone") or
+  `returned` (a blip); the alert fires on 5 or more `lost` in 5m for a tenant. Most staging drops
+  were back within 2 s.
+- **Not verified:** the hidden-tab fix has not been watched in a real browser left in the
+  background for an hour; the new `outcome` label has no live data yet.
 
 **Not verified:** the warning has not been seen in a real browser; the new panel has no live data
 until the server is deployed.
@@ -3248,6 +3265,31 @@ account (built to its v1 through the fake and the simulator), in a real browser.
   recording link (MV66), 402 retried for an hour (MV76), and the assumptions MagickVoice has not
   stated (an events retention of at least 7 days, MV122; a redelivery window of days, MV114).
 
+### Complete recordings failed as truncated, 2026-12-07 (TR2, [`decisions.md`](decisions.md) "Truncated recordings (TR)")
+
+The staging run of 2026-12-05 failed 320 analysis jobs `AUDIO_TOO_SHORT` after 960 attempts,
+72 % of them calls under 30 s, though by file size every recording held at least 95 % of its
+call. A recording was judged by its transcript's last timestamp against the talk time
+(`recording_duration_seconds` is never written), so speech ending a few seconds before the
+hang-up read as a cut-short file; each re-fetch returned the same bytes and the job was still
+requeued. Changes:
+- **The file decides** (TR2): the runner reads the downloaded recording's own length before
+  transcribing it (`audio/audio-length.ts`, `measureRecordingLength`: MP3 frames walked, WAV
+  `data` bytes present; no decoder, so no `mpg123` or `sndfile-programs` needed). A file
+  holding the call is analysed however early its speech ends; a file under 80 % of the call and
+  more than 2 s short is not transcribed. Other formats keep the transcript measure (TR1).
+  `decode.ts`'s announcement estimators now read headers through the same helpers.
+- **No futile retries** (TR2): the same truncated bytes found again fail the job with no
+  requeue (a non-retryable `AUDIO_TOO_SHORT`, Loki "Dialer recording unchanged since it was
+  found truncated; failing without retry"): by the file measure when the next attempt fetches
+  the very same file after the job's backoff (within an attempt a re-fetch is only a download,
+  so an unchanged short file is requeued at most once), by the transcript measure at its
+  second short transcript, within the attempt too. A file still changing is retried as before.
+Jobs already failed this way are not requeued by this change; a manual retry judges them afresh.
+Not verified: a real carrier recording measured (the frame walk is tested on synthetic
+MPEG-2.5 8 kHz 32 kbps frames, the carriers' shape in the staging logs, and the committed LAME
+fixture), Twilio's and Plivo's WAV and MP3 recordings in particular.
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon
@@ -3387,6 +3429,7 @@ The full list is [`decisions.md`](decisions.md), §5. In short, all with Manas:
 | Live floor (2026-11-18) | Decide LF2 (a currency for Will pay), LF3 (customer names on the agent cards) and LF8 (Join call, whisper); ratify LF1, LF9 and LF10, and Phase 3's defaults LF11–LF35, LF37 and LF38 (LF21: no late callbacks to an agent on a break; LF27: Agents on every campaign's Settings). LF4–LF7 (Phase 3) decided 2026-11-19 and built; LF36 decided 2026-11-26 and built; LF39 decided 2026-11-24 and built (`decisions.md`, "Live floor (LF)") |
 | Archived campaigns (2026-11-21) | Ratify AR1–AR7: a flag beside the status; draft and stopped only, not completed; archived campaigns out of every list, picker and search (a picker keeps one it holds); `agency.campaigns.write`; only Start refused on an archived campaign, the console offering no new work on it |
 | Staging reports (2026-11-19) | Ratify AD1–AD2 (a summary reads "delayed" server-wide while the AI vendor's newest answer is a refusal) and TR1 (identical audio transcribed at most twice across attempts that end short, at worst 2 per attempt); run `terraform apply` in `grafana/` so `agy-analysis-vendor-refusing` exists; decide P3 soft-phone pickup, and a note on the agent app's Phone tab meanwhile |
+| Staging run (2026-12-05) | Ratify TR2 (a recording judged truncated by its file's own length, not its speech; a short file not transcribed; the same truncated bytes found again fail the job with no requeue, a file's only on the next attempt, so it is requeued at most once); decide whether to store the carrier's reported recording duration (`recording_duration_seconds` is never written, so the expected length is the talk time) |
 | Predictive dialling (2026-12-06) | PD1–PD12 decided ([`predictive.md`](predictive.md)); PR1–PR15 decided (Manas, 2026-12-06; PR2 amends PD3: any carrier declaring `cancelsRinging` qualifies, Twilio included). Phase 1 built; Manas gave the go for phase 2 on the go/no-go's staging figures (§9). Phase 2 (the engine, behind the flag) built and reviewed (§11). Open for Manas: rulings PR16–PR34 (§12), in particular PR17 (a picked agent whose station fails at the bind is `station_lost`/`bind_failed`, not `no_agent_available`), PR21 (surplus cancel above one agent's slack, after 2 s), PR23 (a no-agent abandon charged to the customer's allowance) and PR31 (a fall back to 1:1 holds agents for the calls still ringing); still his to make: the go/no-go's exact database run on staging (§9); phase 3 (console, templates UI, station and app, machine detection, a pilot) not started |
 
 ## Deployment invariants

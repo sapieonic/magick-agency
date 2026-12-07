@@ -95,6 +95,9 @@ export function useStationShortcuts(
       // not automatically a text field — and the hang-up's `E`,`E` reads it too.
       const inTextField = isTextEntryTarget(event.target);
 
+      // A held Enter repeats. Each repeat is not a new press, and on What happened? each one
+      // was another Save: one press, one action.
+      if (event.key === 'Enter' && event.repeat) return;
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
         // Read at fire time: a picked callback time may have passed since the last
         // render, and nothing above the Save control repaints on a clock.

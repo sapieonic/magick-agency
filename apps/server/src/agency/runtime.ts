@@ -17,7 +17,7 @@ import {
   SOFTPHONE_BREAK_REASON,
   type AgencyAgentState,
 } from '@magick-agency/contracts/agency';
-import { StationRegistry, stationGraceFor } from './station-registry.js';
+import { StationRegistry, stationGraceFor, stationSilence } from './station-registry.js';
 import { AgentStateMachine, AGENT_LEASE_MS, type AgentLiveState } from './agent-state-machine.js';
 import { AgencyDialer } from './agency-dialer.js';
 import { CarrierRefusalBreaker } from './carrier-refusal-breaker.js';
@@ -351,6 +351,9 @@ export class AgencyRuntime {
       // A soft-phone session (no campaign) is never `available`; nothing to wake.
       if (campaignId) publishPacingInvalidation({ type: 'agent_available', sessionId, campaignId });
     });
+    // Any sign of life on a station's socket disarms a pre-bind grace the sweep armed for its
+    // silence: a quiet tab is not a lost station (`AgencyDialer.noteStationAlive`).
+    this.stations.onAlive((sessionId, sign) => this.dialer.noteStationAlive(sessionId, sign));
     this.awayRing = new AwayRingService({ agents: this.agents, stations: this.stations, inbound: () => this.inbound, breaks: this.breaks });
     // The loaded config's, over the block's defaults. Deliberate, not drift: many unit tests mock
     // `config` without the `agency` block, so the typed config is read with optional chaining and
@@ -438,7 +441,8 @@ export class AgencyRuntime {
    * both must land in `break`: after a restart the reaper has written
    * `offline`, and before one the row may say `available`, so no row-derived rule
    * is safe. `break` is the one answer that is correct in every case — the agent
-   * chooses to go available, and nothing dials into them until they do.
+   * chooses to go available, and nothing dials into them until they do. An `offline`
+   * lease is the same absence (the station's close wrote it) and lands there too.
    *
    * ── The soft phone (docs/softphone.md §2, §4.1) ─────────────────────────────
    * A soft-phone session, or a campaign session whose row is on the `soft_phone`
@@ -557,7 +561,13 @@ export class AgencyRuntime {
       }
       // No key now: the lapsed-lease rule below, as for a key that was never there.
     }
-    if (current && !orphanedWrapup) return current.state;
+    // ── An `offline` key is a station that went, not a state to come back in ──────────────
+    // The station's close writes `offline` with a 45 s lease (`releaseStationOnClose`), and so do
+    // the other "no station" writes (a worker's exit, an inbound call whose agent had gone). A
+    // reconnect inside those 45 s found it and answered `offline`, so an agent who was Ready came
+    // back to the start-of-day screen after a two-second blip, and only one back after the lease
+    // lapsed got the `break` this rule promises. It is the same absence either way: `break`, below.
+    if (current && current.state !== 'offline' && !orphanedWrapup) return current.state;
 
     // A row still on an absence whose key lapsed (its maximum age, or a re-seed not run yet) comes
     // back as `device_away` (the agent is on screen, and `break` with no `ring` is not `away_ring`),
@@ -723,7 +733,7 @@ export class AgencyRuntime {
    * diagnostic with an outage:
    *
    * 1. **Never a socket that is mid-attempt** (one exception for a phone, below). This socket IS the media leg,
-   *    and media frames do not renew `lastSeen` — only `ping` does — so a console
+   *    and media frames do not renew `lastSeen` — only a `ping` or a pong does — so a console
    *    whose heartbeat timer died while its audio kept flowing is exactly the shape
    *    that would be closed here. That would put a live customer on silence and arm
    *    the deferred hangup, on the strength of a timer the *client* stopped. The
@@ -776,8 +786,21 @@ export class AgencyRuntime {
    *
    * Each entry is held to its own client kind's grace ({@link stationGraceFor}): 30s
    * for the web console, unchanged, and `MOBILE_STATION_HEARTBEAT_GRACE_MS` (10s) for
-   * the mobile app, whose `lastSeen` is also renewed by protocol pongs (the registry's
-   * probe). A number passed in applies to every entry, as it always did.
+   * the mobile app. Both are renewed by protocol pongs as well as app pings (the
+   * registry's probe: every 10s on the web, 3s on a phone). A number passed in applies
+   * to every entry, as it always did.
+   *
+   * ── A console has two silences ────────────────────────────────────────────
+   *
+   * `unanswered`: no pong (nor ping) inside 30s, the transport is gone; closed 4408
+   * 30–35s after its last sign of life, as before. `app_silent`: its pongs keep coming
+   * but its app has not pinged for `WEB_STATION_APP_SILENCE_MS` (3 minutes,
+   * {@link stationSilence}); closed 4408 the same way. The pongs are what keep a hidden
+   * tab (whose `ping` timer Chrome runs once a minute) attached; the backstop is what
+   * still closes a page whose script has died while the browser keeps the connection.
+   * On a live attempt neither closes a console (rule 1); an unbound dial gets its
+   * pre-bind grace armed for that silence, and a later sign of life on the socket
+   * disarms it (`AgencyDialer.noteStationAlive`: a ping either, a pong `unanswered` only).
    *
    * ── How the mobile probe and rule 1 interact ──────────────────────────────
    *
@@ -834,7 +857,11 @@ export class AgencyRuntime {
     now = Date.now(),
   ): number {
     let acted = 0;
+    const graceOf = (e: StationEntry): number => (typeof graceMs === 'number' ? graceMs : graceMs(e));
     for (const entry of this.stations.silentSince(graceMs, now)) {
+      // Which silence: nothing answered inside the grace, or (a console) pongs but no app ping
+      // inside its backstop. `silentSince` returned it, so it is one of the two.
+      const silence = stationSilence(entry, graceOf(entry), now) ?? 'unanswered';
       // Rule 1, and it guards the detach arm as well as the close arm: an attempt
       // still in its deferred-hangup window is the reaper's to resolve, and
       // dropping the ownership key from under it would remove the very exclusion
@@ -868,7 +895,10 @@ export class AgencyRuntime {
           acted++;
           continue;
         }
-        this.dialer.noteStationClosed(entry.sessionId);
+        // Armed for the silence, not a close: a sign of life on this socket (a ping, a
+        // pong) disarms it (`AgencyDialer.noteStationAlive`), so a console whose hidden tab
+        // was merely quiet keeps its dial.
+        this.dialer.noteStationSilent(entry.sessionId, silence);
         continue;
       }
       // A live soft-phone call: this socket IS its media leg (bound before the dial,
@@ -931,8 +961,12 @@ export class AgencyRuntime {
         sessionId: entry.sessionId,
         campaignId: entry.campaignId,
         clientKind: entry.clientKind,
+        silence,
         silentForMs: now - entry.lastSeen,
-      }, 'Station heartbeat lapsed past its grace — closing the socket');
+        appSilentForMs: now - entry.lastAppPing,
+      }, silence === 'app_silent'
+        ? 'Station answers pongs but its console has not pinged past the backstop — closing the socket'
+        : 'Station heartbeat lapsed past its grace — closing the socket');
       // 4408: re-mint and retry, exactly as 4401 is. The console must come back.
       try { entry.ws.close(AGENCY_STATION_CLOSE.HEARTBEAT_TIMEOUT, 'station_heartbeat_timeout'); } catch { /* already gone */ }
       acted++;

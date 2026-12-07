@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
@@ -114,6 +115,9 @@ import {
   STATION_HEARTBEAT_GRACE_MS,
   STATION_HEARTBEAT_SWEEP_MS,
   STATION_SWEEP_IDLE_PASSES_BEFORE_DORMANT,
+  WEB_STATION_APP_SILENCE_MS,
+  WEB_STATION_PRESENCE_RENEW_MS,
+  WEB_STATION_PROBE_MS,
 } from '@magick-agency/domain/timers';
 
 /** Shape-interpreted Redis — enough for the agent state machine to be real. */
@@ -402,13 +406,16 @@ describe('a frame sent immediately on open is answered, not dropped', () => {
 
 /** A station socket that records what the sweep asked to be sent on the wire. */
 function fakeWs(readyState = 1) {
-  return {
+  // An emitter, because the registry probes every station (`pong`, `close`); it never answers
+  // here, so `lastSeen` moves only when a test says so.
+  return Object.assign(new EventEmitter(), {
     readyState,
     OPEN: 1,
     closeArgs: [] as [number | undefined, string | undefined][],
     send() { /* frames are not the subject here */ },
+    ping() { /* unanswered */ },
     close(code?: number, reason?: string) { this.closeArgs.push([code, reason]); this.readyState = 2; },
-  };
+  });
 }
 
 describe('the advertised heartbeat grace is enforced', () => {
@@ -655,5 +662,290 @@ describe('the sweep is demand-driven and self-dormant', () => {
     expect(runtime.isStationSweepArmed()).toBe(true);
     runtime.stopStationSweep();
     expect(runtime.isStationSweepArmed()).toBe(false);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A web console's two silences: kept by its pongs, closed by its app-silence backstop
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Chrome runs a hidden tab's timers about once a minute, so a console in the background
+// pinged once a minute and the 30 s grace closed it with 4408 every minute or so. The
+// server now pings every web station itself (`WEB_STATION_PROBE_MS`) and the browser answers
+// those pongs whatever the tab's timers do; a pong renews `lastSeen`. What a pong cannot
+// prove is that the page's script is alive, so a console whose app has not pinged for
+// `WEB_STATION_APP_SILENCE_MS` is still closed, the same way.
+
+/** A console socket whose browser answers the server's protocol pings (as a real one does). */
+function answeringWs() {
+  const ws = fakeWs();
+  let answers = true;
+  return Object.assign(ws, {
+    ping() { if (answers) queueMicrotask(() => ws.emit('pong')); },
+    stopAnswering() { answers = false; },
+  });
+}
+
+describe('a web console is kept by its pongs and closed by its app-silence backstop', () => {
+  let runtime: AgencyRuntime;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-05T09:00:00.000Z'));
+    runtime = new AgencyRuntime({} as never, new ShapeRedis() as never, '');
+  });
+
+  afterEach(() => {
+    runtime.stopStationSweep();
+    vi.useRealTimers();
+  });
+
+  it('a quiet tab that answers pongs outlives the 30 s grace, and is closed 4408 at the 3 minute backstop', async () => {
+    // FALSIFIED twice: a pong not renewing `lastSeen` closes it at ~30 s; `stationAppSilenceMs`
+    // answering null for the web keeps it attached forever.
+    const ws = answeringWs();
+    await runtime.stations.attach({ sessionId: 'sess-1', ws: ws as never, ...ENTRY, clientKind: 'web' });
+    runtime.wakeStationSweep();
+
+    // Well past the grace several times over, with no app ping at all: still attached.
+    await vi.advanceTimersByTimeAsync(WEB_STATION_APP_SILENCE_MS - STATION_HEARTBEAT_SWEEP_MS);
+    expect(ws.closeArgs).toEqual([]);
+    const entry = runtime.stations.get('sess-1')!;
+    expect(Date.now() - entry.lastSeen).toBeLessThanOrEqual(WEB_STATION_PROBE_MS);
+    expect(Date.now() - entry.lastAppPing).toBeGreaterThan(STATION_HEARTBEAT_GRACE_MS * 5);
+
+    // The backstop: closed on the first sweep past it, with the heartbeat-timeout code.
+    await vi.advanceTimersByTimeAsync(STATION_HEARTBEAT_SWEEP_MS * 2);
+    expect(ws.closeArgs).toEqual([[4408, 'station_heartbeat_timeout']]);
+  });
+
+  it('a once-a-minute app ping (a hidden tab\'s throttled timer) keeps the console attached indefinitely', async () => {
+    const ws = answeringWs();
+    await runtime.stations.attach({ sessionId: 'sess-1', ws: ws as never, ...ENTRY, clientKind: 'web' });
+    runtime.wakeStationSweep();
+    for (let minute = 0; minute < 10; minute++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await runtime.stations.heartbeat('sess-1')).toBe(true);
+    }
+    expect(ws.closeArgs).toEqual([]);
+  });
+
+  it('a console that stops answering is still closed 30–35 s after its last sign of life', async () => {
+    const ws = answeringWs();
+    await runtime.stations.attach({ sessionId: 'sess-1', ws: ws as never, ...ENTRY, clientKind: 'web' });
+    runtime.wakeStationSweep();
+    await vi.advanceTimersByTimeAsync(WEB_STATION_PROBE_MS * 3);
+    const lastLife = runtime.stations.get('sess-1')!.lastSeen;
+    ws.stopAnswering();
+
+    await vi.waitUntil(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+      return ws.closeArgs.length > 0;
+    }, { timeout: 60_000, interval: 0 });
+    const closedAfter = Date.now() - lastLife;
+    expect(closedAfter).toBeGreaterThan(STATION_HEARTBEAT_GRACE_MS);
+    expect(closedAfter).toBeLessThanOrEqual(STATION_HEARTBEAT_GRACE_MS + STATION_HEARTBEAT_SWEEP_MS + 1_000);
+    expect(ws.closeArgs).toEqual([[4408, 'station_heartbeat_timeout']]);
+  });
+
+  it('on an unannounced dial the sweep arms the pre-bind grace for the silence it found, not as a close', async () => {
+    vi.spyOn(runtime.dialer, 'hasLiveAttempt').mockReturnValue(true);
+    const silent = vi.spyOn(runtime.dialer, 'noteStationSilent').mockImplementation(() => {});
+    const closed = vi.spyOn(runtime.dialer, 'noteStationClosed');
+
+    const quiet = answeringWs();
+    await runtime.stations.attach({ sessionId: 'quiet', ws: quiet as never, ...ENTRY, clientKind: 'web' });
+    const gone = fakeWs();
+    await runtime.stations.attach({ sessionId: 'gone', ws: gone as never, ...ENTRY, clientKind: 'web' });
+
+    await vi.advanceTimersByTimeAsync(STATION_HEARTBEAT_GRACE_MS + WEB_STATION_PROBE_MS);
+    runtime.sweepSilentStations();
+    expect(silent.mock.calls).toEqual([['gone', 'unanswered']]);
+
+    await vi.advanceTimersByTimeAsync(WEB_STATION_APP_SILENCE_MS);
+    silent.mockClear();
+    runtime.sweepSilentStations();
+    expect(silent.mock.calls).toContainEqual(['quiet', 'app_silent']);
+    expect(closed).not.toHaveBeenCalled();
+    // Rule 1 still holds: neither is closed on a live attempt.
+    expect(quiet.closeArgs).toEqual([]);
+    expect(gone.closeArgs).toEqual([]);
+  });
+
+  it('a pong and an app ping reach the dialer as signs of life (the runtime\'s wiring)', async () => {
+    // FALSIFIED by dropping the `stations.onAlive` wiring in the runtime's constructor.
+    const alive = vi.spyOn(runtime.dialer, 'noteStationAlive');
+    const ws = answeringWs();
+    await runtime.stations.attach({ sessionId: 'sess-1', ws: ws as never, ...ENTRY, clientKind: 'web' });
+    await vi.advanceTimersByTimeAsync(WEB_STATION_PROBE_MS);
+    expect(alive).toHaveBeenCalledWith('sess-1', 'transport');
+    await runtime.stations.heartbeat('sess-1');
+    expect(alive).toHaveBeenCalledWith('sess-1', 'app');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A console's pongs renew its presence (the ownership key and the lease), not only `lastSeen`
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// A hidden tab pings once a minute and the `available` lease is 45 s, so without this a quiet
+// console stayed attached on its pongs while its lease lapsed and pacing stopped dialling it:
+// a Ready screen that never rings. Pongs are sent here by the CLIENT unprompted (`ws` emits
+// `pong` for any pong frame), so the test does not wait on the 10 s probe.
+
+describe('a console\'s pong renews its presence, throttled; a phone\'s does not', () => {
+  let app: FastifyInstance;
+  let runtime: AgencyRuntime;
+  const open: WebSocket[] = [];
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    // Only `Date` is faked, so the throttle can be stepped over while sockets run on real time.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-05T09:00:00.000Z'));
+    repos.session.findById.mockResolvedValue(SESSION);
+    runtime = new AgencyRuntime({} as never, new ShapeRedis() as never, '');
+    vi.spyOn(runtime.tokens, 'verifyAndConsume').mockResolvedValue(true);
+    await runtime.agents.set('sess-1', 'available', { leaseMs: AGENT_LEASE_MS.available });
+    app = Fastify();
+    await app.register(websocket);
+    await app.register(async (a) => registerStationSocket(a as never, runtime), { prefix: '/api/v1/agency' });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+  });
+
+  afterEach(async () => {
+    for (const ws of open.splice(0)) ws.terminate();
+    runtime.stopStationSweep();
+    await app.close();
+    vi.useRealTimers();
+  });
+
+  async function connect(client: 'web' | 'mobile'): Promise<WebSocket> {
+    const { port } = app.server.address() as AddressInfo;
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/agency/station/sess-1?token=tok&client=${client}`);
+    open.push(ws);
+    const ready = new Promise<void>((resolve) => ws.on('message', (raw) => {
+      try { if (JSON.parse(raw.toString()).event === 'ready') resolve(); } catch { /* media */ }
+    }));
+    await ready;
+    return ws;
+  }
+
+  /**
+   * `vi.waitFor` steps faked timers (here, the clock) on every retry, which would move the
+   * throttle's clock under the test; this polls on real time and leaves `Date` alone.
+   */
+  async function until(check: () => void): Promise<void> {
+    for (let i = 0; ; i++) {
+      try { check(); return; } catch (err) { if (i > 200) throw err; }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  /** Lets a pong cross the loopback and its renewal chain settle. */
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 10)); };
+
+  it('renews the ownership key and the agent\'s lease, at most once per WEB_STATION_PRESENCE_RENEW_MS', async () => {
+    // FALSIFIED by dropping the console's `pong` listener in `handleStationSocket`: nothing is
+    // renewed, and a hidden tab's 45 s lease lapses between its once-a-minute pings.
+    const ws = await connect('web');
+    const owned = vi.spyOn(runtime.stations, 'renewFromProbe');
+    const renew = vi.spyOn(runtime.agents, 'renew');
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS);
+
+    ws.pong();
+    await until(() => expect(renew).toHaveBeenCalledTimes(1));
+    expect(owned).toHaveBeenCalledTimes(1);
+    expect(renew).toHaveBeenCalledWith('sess-1', 'available', AGENT_LEASE_MS.available);
+
+    // A burst inside the throttle renews nothing more.
+    ws.pong(); ws.pong();
+    await settle();
+    expect(owned).toHaveBeenCalledTimes(1);
+    expect(renew).toHaveBeenCalledTimes(1);
+
+    // An app ping past the throttle renews, and counts as a renewal for it: a visible tab's pong
+    // after its ping renews nothing more, so it costs what it did.
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS);
+    ws.send(JSON.stringify({ event: 'ping', ts: 1 }));
+    await until(() => expect(renew).toHaveBeenCalledTimes(2));
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS - 1);
+    ws.pong();
+    await settle();
+    expect(renew).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(Date.now() + 1);
+    ws.pong();
+    await until(() => expect(renew).toHaveBeenCalledTimes(3));
+    expect(owned).toHaveBeenCalledTimes(2);
+  });
+
+  it('a console\'s ping inside the throttle is answered and is still the app\'s sign of life, but renews nothing in Redis or the database', async () => {
+    // FALSIFIED by the ping path renewing unthrottled (as it first did): a visible tab whose
+    // pong lands 8–10 s after its ping renewed its presence twice per 10 s.
+    const ws = await connect('web');
+    const frames: Array<Record<string, unknown>> = [];
+    ws.on('message', (raw) => { try { frames.push(JSON.parse(raw.toString())); } catch { /* media */ } });
+    const renew = vi.spyOn(runtime.agents, 'renew');
+    const claim = vi.spyOn(runtime.stations as never as { claimOwnership: (id: string) => Promise<void> }, 'claimOwnership');
+    const alive = vi.spyOn(runtime.dialer, 'noteStationAlive');
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS);
+    ws.pong();
+    await until(() => expect(renew).toHaveBeenCalledTimes(1));
+    expect(claim).toHaveBeenCalledTimes(1);
+    const reads = repos.session.findById.mock.calls.length;
+
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS - 1);
+    ws.send(JSON.stringify({ event: 'ping', ts: 2 }));
+    await until(() => expect(frames.some((f) => f['event'] === 'pong' && f['ts'] === 2)).toBe(true));
+    await settle();
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(repos.session.findById.mock.calls.length).toBe(reads);
+    // Everything else an app ping feeds: the sweep's two instants and the dialer's grace.
+    const entry = runtime.stations.get('sess-1')!;
+    expect(entry.lastAppPing).toBe(Date.now());
+    expect(entry.lastSeen).toBe(Date.now());
+    expect(alive).toHaveBeenCalledWith('sess-1', 'app');
+
+    // Past the throttle, the ping renews again.
+    vi.setSystemTime(Date.now() + 1);
+    ws.send(JSON.stringify({ event: 'ping', ts: 3 }));
+    await until(() => expect(renew).toHaveBeenCalledTimes(2));
+    expect(claim).toHaveBeenCalledTimes(2);
+    expect(repos.session.findById.mock.calls.length).toBe(reads + 1);
+    await until(() => expect(frames.some((f) => f['event'] === 'pong' && f['ts'] === 3)).toBe(true));
+  });
+
+  it('a phone\'s every ping renews, however close together (its pongs renew nothing, so nothing is throttled)', async () => {
+    const ws = await connect('mobile');
+    const renew = vi.spyOn(runtime.agents, 'renew');
+    ws.send(JSON.stringify({ event: 'ping', ts: 1 }));
+    await until(() => expect(renew).toHaveBeenCalledTimes(1));
+    vi.setSystemTime(Date.now() + 1_000);
+    ws.send(JSON.stringify({ event: 'ping', ts: 2 }));
+    await until(() => expect(renew).toHaveBeenCalledTimes(2));
+  });
+
+  it('closes 4404 when the session has left, as the app ping does', async () => {
+    const ws = await connect('web');
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
+    repos.session.findById.mockResolvedValue({ ...SESSION, left_at: new Date() });
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS);
+    ws.pong();
+    expect(await closed).toBe(4404);
+  });
+
+  it('a phone\'s pong renews `lastSeen` only: its Redis renewal stays with its app ping', async () => {
+    const ws = await connect('mobile');
+    const owned = vi.spyOn(runtime.stations, 'renewFromProbe');
+    const renew = vi.spyOn(runtime.agents, 'renew');
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS * 2);
+    ws.pong();
+    await until(() => expect(runtime.stations.get('sess-1')!.lastSeen).toBe(Date.now()));
+    await settle();
+    expect(owned).not.toHaveBeenCalled();
+    expect(renew).not.toHaveBeenCalled();
   });
 });

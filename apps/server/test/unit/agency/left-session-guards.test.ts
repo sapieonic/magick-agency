@@ -1070,3 +1070,62 @@ describe('/leave and the soft phone', () => {
     expect(h.runtime.stations.detach).not.toHaveBeenCalled();
   });
 });
+
+// The stuck "What happened?" screen: a required outcome holds the wrap-up with no time
+// limit, and if the system closed that call as `no_disposition` meanwhile, nothing can
+// be saved on it. Refusing `/available` then held the agent on it for good.
+//
+// FALSIFICATION: drop the `closedBySystem` read and the first case reds on a 409.
+describe('/available with an outcome owed on a call the system closed', () => {
+  const heldWrapup = {
+    attempt_id: 'att-1', requires_disposition: true, disposition_submitted: false,
+  };
+  // `clearAllMocks` keeps implementations: a staged row or failure must not leak.
+  afterEach(() => { repos.attempt.findById.mockReset(); });
+
+  it('lets the agent go, and ends the wrap-up as forced, not agent_returned', async () => {
+    h.runtime.wrapup.stateFor.mockReturnValue(heldWrapup);
+    repos.attempt.findById.mockResolvedValue({ id: 'att-1', disposition_code: 'no_disposition' });
+
+    const res = await post('/available');
+
+    expect(res.statusCode).toBe(200);
+    expect(repos.attempt.findById).toHaveBeenCalledWith('att-1');
+    // Not the agent's early finish: that would put a call nobody wrote up into the
+    // average of how long write-up work takes.
+    expect(h.runtime.wrapup.cancel).toHaveBeenCalledWith('sess-1', 'forced');
+    expect(h.runtime.agents.set).toHaveBeenCalledWith('sess-1', 'available', expect.anything());
+  });
+
+  it('still refuses while the outcome can be saved', async () => {
+    h.runtime.wrapup.stateFor.mockReturnValue(heldWrapup);
+    repos.attempt.findById.mockResolvedValue({ id: 'att-1', disposition_code: null });
+
+    const res = await post('/available');
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('attempt_not_dispositionable');
+    expect(h.runtime.wrapup.cancel).not.toHaveBeenCalled();
+    expect(h.runtime.agents.set).not.toHaveBeenCalled();
+  });
+
+  it('a read that fails keeps the refusal', async () => {
+    h.runtime.wrapup.stateFor.mockReturnValue(heldWrapup);
+    repos.attempt.findById.mockRejectedValue(new Error('connection terminated'));
+
+    const res = await post('/available');
+
+    expect([res.statusCode, res.json().code]).toEqual([409, 'attempt_not_dispositionable']);
+    expect(h.runtime.agents.set).not.toHaveBeenCalled();
+  });
+
+  it('a wrap-up that owes nothing never reads the row, and ends as agent_returned', async () => {
+    h.runtime.wrapup.stateFor.mockReturnValue({ ...heldWrapup, requires_disposition: false });
+
+    const res = await post('/available');
+
+    expect(res.statusCode).toBe(200);
+    expect(repos.attempt.findById).not.toHaveBeenCalled();
+    expect(h.runtime.wrapup.cancel).toHaveBeenCalledWith('sess-1', 'agent_returned');
+  });
+});

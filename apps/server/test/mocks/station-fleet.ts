@@ -28,6 +28,9 @@ import { createRng, type Rng } from '../helpers/load-scale.js';
  * Scripted per agent, so a scenario reads as what the floor does:
  *
  *   - heartbeat at the protocol cadence (`startHeartbeat`), or go silent (`stopHeartbeat`);
+ *   - answer the server's protocol pings (the default, as a browser's network stack does
+ *     even for a hidden tab), or stop answering them (`stopAnsweringProbes`: a transport
+ *     that is gone in the direction the server can see);
  *   - ready / not-ready / disposition, through the {@link FleetActions} adapter the
  *     test supplies (the HTTP routes in an integration world, nothing in a
  *     transport-only one) — the fleet does not know how a world is wired;
@@ -141,12 +144,24 @@ export class StationLeg {
   closed: LegClose | null = null;
   /** Pings this leg has sent. Pongs are in `frames`. */
   pingsSent = 0;
+  /** The server's protocol pings (RFC 6455) this leg received, and how many it answered. */
+  probesReceived = 0;
+  probesAnswered = 0;
+  /** Whether it answers them (`stopAnsweringProbes`). */
+  answersProbes = true;
   private heartbeat: NodeJS.Timeout | null = null;
   private readonly closedPromise: Promise<LegClose>;
 
   constructor(url: string) {
     this.openedAt = performance.now();
-    this.ws = new WebSocket(url);
+    // Pongs answered here rather than by `ws` itself, so a test can stop them.
+    this.ws = new WebSocket(url, { autoPong: false });
+    this.ws.on('ping', (data: Buffer) => {
+      this.probesReceived++;
+      if (!this.answersProbes || this.ws.readyState !== WebSocket.OPEN) return;
+      this.ws.pong(data);
+      this.probesAnswered++;
+    });
     // Listeners attached synchronously, BEFORE the handshake completes: the
     // server writes `ready` inside its upgrade handler's own microtask chain, so a
     // listener attached after `open` can miss it.
@@ -230,6 +245,15 @@ export class StationLeg {
 
   get heartbeating(): boolean {
     return this.heartbeat !== null;
+  }
+
+  /**
+   * Stop answering the server's protocol pings, and stop pinging: to the server, a console
+   * whose connection is gone (no close frame), while the socket here stays open.
+   */
+  stopAnsweringProbes(): void {
+    this.stopHeartbeat();
+    this.answersProbes = false;
   }
 
   /** Stop reading. The server's writes queue behind a full TCP window. */

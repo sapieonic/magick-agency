@@ -63,6 +63,8 @@ export const NotesField = forwardRef<HTMLTextAreaElement, NotesFieldProps>(funct
     }
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
+      // A held Ctrl+Enter repeats; one press is one save.
+      if (event.repeat) return;
       onSubmit?.();
     }
     // Everything else — including every single-key shortcut — is left alone. The

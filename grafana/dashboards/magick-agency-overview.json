@@ -1601,7 +1601,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Station sockets that closed while their agent was working (agent station BE-11), by app and the state the drop interrupted (`agency_station_disconnects_total`): available, reserved, on a call, in wrap-up, or `break` on a live soft-phone call. A break, a socket another device took over, and the agent's own Leave never count. Counted by the process that held the socket. Supervisors see a working agent gone 20 s or more as a `disconnected` alert on every console page. A burst across many agents of one tenant at once is a network or deployment problem, not agents walking away: `agy-station-drops-burst` pages on it (runbook in docs/operations.md).",
+      "description": "Station sockets that closed while their agent was working (agent station BE-11), by app, the state the drop interrupted and its outcome (`agency_station_disconnects_total`): available, reserved, on a call, in wrap-up, or `break` on a live soft-phone call; `lost` when the agent had not reconnected 20 s later, `returned` (a blip) when they had. A drop is counted when its outcome is known, so up to 20 s after it. A break, a socket another device took over, and the agent's own Leave never count. Counted by the process that held the socket. Supervisors see a working agent gone 20 s or more (a `lost` drop) as a `disconnected` alert on every console page. A burst of `lost` drops across many agents of one tenant at once is a network or deployment problem, not agents walking away: `agy-station-drops-burst` pages on it (runbook in docs/operations.md).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1648,9 +1648,9 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum by (client_kind, state) (rate(agency_station_disconnects_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) * 3600)",
+          "expr": "sum by (client_kind, state, outcome) (rate(agency_station_disconnects_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) * 3600)",
           "interval": "1m",
-          "legendFormat": "{{client_kind}} {{state}}/hr",
+          "legendFormat": "{{client_kind}} {{state}} {{outcome}}/hr",
           "refId": "A"
         }
       ]

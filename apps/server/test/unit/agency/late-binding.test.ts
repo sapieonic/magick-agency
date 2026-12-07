@@ -687,6 +687,95 @@ describe('late binding: the carrier answers', () => {
       expect(h.bridge.forceEndWithOutcome).not.toHaveBeenCalledWith('att-1', 'abandoned');
     });
 
+    // ── A quiet tab is not a lost station ─────────────────────────────────────
+    //
+    // The silent-station sweep arms this grace for a socket that is still OPEN but
+    // silent (`noteStationSilent`). On the 5 Dec staging run that was a hidden Chrome
+    // tab whose `ping` timer ran once a minute: its next ping landed on a healthy
+    // socket and changed nothing, and 8 s after the sweep the dial was ended
+    // `agent_disconnected` under an agent who was still there (151 dials). Now any
+    // sign of life on that socket disarms a grace armed for silence.
+    it('a grace armed for silence is disarmed by the next sign of life: a pong for `unanswered`, an app ping for either', async () => {
+      // FALSIFIED: with `noteStationAlive` a no-op, every case below ends the dial at the deadline.
+      vi.useFakeTimers();
+      try {
+        for (const [silence, sign] of [['unanswered', 'transport'], ['unanswered', 'app'], ['app_silent', 'app']] as const) {
+          vi.clearAllMocks();
+          const h = await harness({ lateBinding: true });
+          await h.dialer.executeDial(makeCmd());
+
+          h.dialer.noteStationSilent('s1', silence);
+          await vi.advanceTimersByTimeAsync(DEFERRED_HANGUP_MS - 1_000);
+          h.dialer.noteStationAlive('s1', sign);
+          await vi.advanceTimersByTimeAsync(DEFERRED_HANGUP_MS * 2);
+
+          expect(h.bridge.forceEndWithOutcome, `${silence} then ${sign}`).not.toHaveBeenCalled();
+          expect(h.dialer.hasLiveAttempt('s1')).toBe(true);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a pong does not disarm a grace armed because the console stopped pinging while its pongs kept coming (`app_silent`)', async () => {
+      // The pongs are what made it `app_silent`: letting them disarm it would re-arm and
+      // disarm it on every sweep and bind the answer to a page that cannot take it.
+      // FALSIFIED: with any sign disarming any silence, the dial is never ended here.
+      vi.useFakeTimers();
+      try {
+        const h = await harness({ lateBinding: true });
+        await h.dialer.executeDial(makeCmd());
+
+        h.dialer.noteStationSilent('s1', 'app_silent');
+        h.dialer.noteStationAlive('s1', 'transport');
+        await vi.advanceTimersByTimeAsync(DEFERRED_HANGUP_MS + 20);
+
+        expect(h.bridge.forceEndWithOutcome).toHaveBeenCalledWith('att-1', 'agent_disconnected');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a close takes over a grace armed for silence, on the original deadline, and no sign of life disarms it', async () => {
+      // FALSIFIED: with the close leaving the cause as a silence, the app ping below disarms it.
+      vi.useFakeTimers();
+      try {
+        const h = await harness({ lateBinding: true });
+        await h.dialer.executeDial(makeCmd());
+
+        h.dialer.noteStationSilent('s1', 'unanswered');
+        await vi.advanceTimersByTimeAsync(DEFERRED_HANGUP_MS - 100);
+        h.dialer.noteStationClosed('s1');
+        h.dialer.noteStationAlive('s1', 'app');
+        await vi.advanceTimersByTimeAsync(200);
+
+        // Fired on the silence's deadline, not 8 s after the close.
+        expect(h.bridge.forceEndWithOutcome).toHaveBeenCalledWith('att-1', 'agent_disconnected');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a grace armed by a close is never disarmed by a sign of life (only a reattach does)', async () => {
+      vi.useFakeTimers();
+      try {
+        const h = await harness({ lateBinding: true });
+        await h.dialer.executeDial(makeCmd());
+
+        h.dialer.noteStationClosed('s1');
+        h.dialer.noteStationAlive('s1', 'transport');
+        h.dialer.noteStationAlive('s1', 'app');
+        // A later silence report does not downgrade it either.
+        h.dialer.noteStationSilent('s1', 'unanswered');
+        h.dialer.noteStationAlive('s1', 'app');
+        await vi.advanceTimersByTimeAsync(DEFERRED_HANGUP_MS + 20);
+
+        expect(h.bridge.forceEndWithOutcome).toHaveBeenCalledWith('att-1', 'agent_disconnected');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('does nothing for an ANNOUNCED attempt — the bridge owns that one', async () => {
       vi.useFakeTimers();
       try {

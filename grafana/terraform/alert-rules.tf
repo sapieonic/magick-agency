@@ -606,17 +606,21 @@ locals {
         name = "Many agents of one tenant lost their station at once"
         # Agent station BE-11: agency_station_disconnects_total counts a station that closed while its
         # agent was working (never a break, a take-over or a Leave), by tenant (the dialer's label
-        # convention: no account label; the floor's disconnected alerts name the account). Five or
-        # more in 5m for one tenant is a network, proxy or deployment problem, not agents walking
-        # away one by one. Sparse counter: the new-series guard, by tenant.
-        expr          = "sum by (service_name, tenant_id) (((agency_station_disconnects_total{${local.agency}} unless agency_station_disconnects_total{${local.agency}} offset 5m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 5m)) or increase(agency_station_disconnects_total{${local.agency}}[5m]))"
+        # convention: no account label; the floor's disconnected alerts name the account), 20 s after
+        # the drop with its outcome: `lost` when no station of the session had attached again by
+        # then (the floor's own "gone", the supervisors' disconnected alert), `returned` when one
+        # had. Only `lost` counts here: a blip the agent came back from in seconds (most drops, and
+        # all of a hidden tab's old heartbeat cuts) is not an outage. Five or more lost in 5m for one
+        # tenant is a network, proxy or deployment problem, not agents walking away one by one.
+        # Sparse counter: the new-series guard, by tenant.
+        expr          = "sum by (service_name, tenant_id) (((agency_station_disconnects_total{outcome=\"lost\",${local.agency}} unless agency_station_disconnects_total{outcome=\"lost\",${local.agency}} offset 5m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 5m)) or increase(agency_station_disconnects_total{outcome=\"lost\",${local.agency}}[5m]))"
         op            = "gt"
         threshold     = 4.5
         for           = "0s"
         severity      = "warning"
         no_data_state = "OK"
-        summary       = "Five or more working agents of one tenant lost their station within 5 minutes"
-        description   = "agency_station_disconnects_total advanced by 5 or more in 5m for tenant_id={{ $labels.tenant_id }} on {{ $labels.service_name }}: that many agents' stations (console tabs or phones) closed while they were available, reserved, on a call or in wrap-up. One agent's drop is their wifi; many at once is shared: the office network or its proxy, our ingress or load balancer, a deploy that restarted the server, or the app crashing on a release. Supervisors already see each agent gone 20 s or more as a disconnected alert on every console page (GET /proxy/agency/floor/alerts). Check the client_kind and state labels in Explore (web or mobile; on_call means live customers were affected: the deferred hang-up holds a dropped call for its grace, then ends it), agency_station_reconnect_seconds for whether they came back, the server's restarts and the ingress logs at that time. Runbook: docs/operations.md, 'Alert runbooks', the Live floor."
+        summary       = "Five or more working agents of one tenant lost their station for 20 s or more within 5 minutes"
+        description   = "agency_station_disconnects_total{outcome=\"lost\"} advanced by 5 or more in 5m for tenant_id={{ $labels.tenant_id }} on {{ $labels.service_name }}: that many agents' stations (console tabs or phones) closed while they were available, reserved, on a call or in wrap-up, and had not come back 20 s later (a drop is counted then; one back sooner is outcome=\"returned\" and does not count here). One agent's drop is their wifi; many at once is shared: the office network or its proxy, our ingress or load balancer, a deploy that restarted the server, or the app crashing on a release. Supervisors already see each agent gone 20 s or more as a disconnected alert on every console page (GET /proxy/agency/floor/alerts). Check the client_kind and state labels in Explore (web or mobile; on_call means live customers were affected: the deferred hang-up holds a dropped call for its grace, then ends it), the returned outcome beside it (many blips at once is the same shared cause, recovering), agency_station_reconnect_seconds for when they came back, the server's restarts and the ingress logs at that time. Runbook: docs/operations.md, 'Alert runbooks', the Live floor."
       },
     ]
 

@@ -109,9 +109,10 @@ export class MemoryRedis {
       return 1;
     }
     const h = this.live(this.hashes, key);
-    if (script.includes("redis.call('EXISTS'")) {
-      // RENEW: state-matched PEXPIRE
-      if (!h || h['state'] !== a[0]) return 0;
+    if (script.includes("redis.call('EXISTS'") || (script.includes("'HMGET'") && script.includes("'PEXPIRE'") && !script.includes("'HSET'"))) {
+      // RENEW: state-matched PEXPIRE (the current script reads `state` and `ring` with HMGET;
+      // a lease on `away_ring` is never renewed, and nothing here writes `ring`)
+      if (!h || h['state'] !== a[0] || h['ring'] === '1') return 0;
       this.hashes.set(key, { value: h, expiresAt: Date.now() + Number(a[1]) });
       return 1;
     }

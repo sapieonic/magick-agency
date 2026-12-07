@@ -213,7 +213,11 @@ describe('client kind on the session (0006)', () => {
     await closeStation(phone.ws, sessionId);
     expect(runtime().stations.probeCount()).toBe(0);
 
-    // The same app again: nothing written (the row's updated_at does not move).
+    // The same app again: nothing written (the row's updated_at does not move). The close's
+    // `offline` lease is put back on a live break first: a reconnect over `offline` lands the
+    // agent in `break` and writes that to the row (`rehydrateAgent`), so without this the attach's
+    // own write could not be told from the rehydrate's.
+    await runtime().agents.set(sessionId, 'break', { leaseMs: AGENT_LEASE_MS.break });
     const before = await sessionRow(sessionId);
     const again = await openStation(await stationUrl(sessionId, '&client=mobile'));
     expect(again.ready).not.toBeNull();
@@ -228,8 +232,10 @@ describe('client kind on the session (0006)', () => {
     expect(browser.ready).not.toBeNull();
     expect((await sessionRow(sessionId)).client_kind).toBe('web');
     expect(runtime().stations.get(sessionId)?.clientKind).toBe('web');
-    expect(runtime().stations.probeCount()).toBe(0);
+    // A console is probed too (every 10 s, `WEB_STATION_PROBE_MS`), and its probe goes with it.
+    expect(runtime().stations.probeCount()).toBe(1);
     await closeStation(browser.ws, sessionId);
+    expect(runtime().stations.probeCount()).toBe(0);
   });
 
   it('the supervisor\'s floor serves client_kind', async () => {

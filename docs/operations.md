@@ -2053,20 +2053,25 @@ expiry is read on every alerts and floor read; the sweep that sends the agent's 
 tenant, counts breaks that ran past their reason's limit, once when each ended (BE-12; the
 dashboard's Agent station row; supervisors see a break over time live as a `break_over` alert, and
 the agent report sums the minutes over). `agency_station_disconnects_total` counts stations that
-went while their agent was working, by tenant, app and state (BE-11), and
-`agency_station_reconnect_seconds` how long they were away; a burst is
+went while their agent was working, by tenant, app, state and `outcome` (BE-11): counted 20 s
+after the drop, `lost` when the agent had not reconnected by then, `returned` (a blip) when they
+had. `agency_station_reconnect_seconds` is how long they were away; a burst of lost ones is
 `agy-station-drops-burst` below.
 
 ### `agy-station-drops-burst` (the Live floor)
 
 **Means:** five or more stations of one tenant's working agents (available, reserved, on a call,
-in wrap-up, or on a soft-phone call) closed within 5 minutes (`agency_station_disconnects_total`,
-summed by `tenant_id`). A break, a station another device took over and the agent's own Leave
-never count. Warns only. One agent dropping is their wifi; many at once is something they share.
+in wrap-up, or on a soft-phone call) closed within 5 minutes and were not back 20 s later
+(`agency_station_disconnects_total{outcome="lost"}`, summed by `tenant_id`; the 20 s is the
+floor's own "gone", when supervisors get a `disconnected` alert). A drop is counted when its
+outcome is known, up to 20 s after it; one back sooner is `outcome="returned"` and does not count
+here. A break, a station another device took over and the agent's own Leave never count. Warns
+only. One agent dropping is their wifi; many at once is something they share.
 
 **Check:** the `client_kind` and `state` labels in Explore (web consoles or the app; `on_call`
 means live customers were affected: the deferred hang-up holds a dropped call for its grace, then
-ends it), `agency_station_reconnect_seconds` (did they come back, and how fast), whether the server
+ends it), the `returned` outcome beside it (many blips at once is the same shared cause,
+recovering), `agency_station_reconnect_seconds` (when they came back), whether the server
 restarted then (a deploy, `agy-service-not-reporting`, `agy-cluster-child-crash`), and the ingress
 or load balancer logs for closed WebSockets. Ask the tenant whether their office network or proxy
 dropped. Supervisors already see each agent gone 20 s or more as a `disconnected` alert on every

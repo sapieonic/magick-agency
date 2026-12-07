@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { presenceRefusedLine } from '../../utils/agency/stationCopy';
+import { presenceRefusedLine, saveRefusedLine } from '../../utils/agency/stationCopy';
 import { setAgentAvailable } from '../../api/agency';
 import { useAgencyStation, type UseAgencyStationResult } from '../../hooks/useAgencyStation';
 import { DiagnosticsLog } from '../../utils/agencyDiagnostics';
@@ -100,6 +100,8 @@ export interface AgencyConsoleState {
   keysRemapped: boolean;
   submitting: boolean;
   dispositionSubmitted: boolean;
+  /** The server's final refusal of this call's save: Save stays closed until the next call. */
+  saveClosed: boolean;
   submit: () => void;
   /**
    * Tells the hook whether the code about to be submitted was picked with a
@@ -384,7 +386,13 @@ export function useAgencyConsole(
    * A redial in flight locks the pad: an outcome saved now would land on the call
    * being redialed, which the server has already closed. A refused redial frees it.
    */
-  const padEnabled = gate.padUnlocked && disposition.waitingForDialer === null && !redial.inFlight;
+  const padEnabled =
+    gate.padUnlocked &&
+    disposition.waitingForDialer === null &&
+    !redial.inFlight &&
+    // A final refusal (the call was closed, saved as something else, or is not this
+    // agent's): no answer on the pad can be saved, so it does not take one.
+    disposition.finalRefusal === null;
   const { submit: submitDisposition } = disposition;
   const { isInFlight: redialInFlight } = redial;
   const submit = useCallback(() => {
@@ -496,11 +504,17 @@ export function useAgencyConsole(
     // dialer has gone quiet.
     padDisabledReason: padEnabled
       ? null
-      : (disposition.waitingForDialer ?? (redial.inFlight ? PAD_REDIALING_COPY : PAD_DISABLED_COPY)),
+      : (disposition.waitingForDialer ??
+        (redial.inFlight
+          ? PAD_REDIALING_COPY
+          : disposition.finalRefusal !== null
+            ? (disposition.padRejection ?? saveRefusedLine(disposition.finalRefusal))
+            : PAD_DISABLED_COPY)),
     padRejection: disposition.padRejection,
     keysRemapped: disposition.keysRemapped,
     submitting: disposition.submitting,
     dispositionSubmitted: disposition.dispositionSubmitted,
+    saveClosed: disposition.finalRefusal !== null,
     submit,
     noteCodeSelectionMethod: disposition.noteCodeSelectionMethod,
     waitingForDialer: disposition.waitingForDialer,

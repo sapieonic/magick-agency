@@ -270,7 +270,8 @@ void main() {
           joinRefusedCopy(code: c, status: 409),
         for (final c in [null, 'attempt_not_dispositionable', 'inbound_call_live', 'session_ended', 'campaign_not_running'])
           presenceRefusedCopy(c),
-        for (final c in [null, 'unknown_disposition_code', 'note_required', 'already_dispositioned', 'not_your_attempt'])
+        for (final c in [null, 'unknown_disposition_code', 'note_required', 'already_dispositioned', 'not_your_attempt',
+            'attempt_auto_closed'])
           saveRefusedCopy(c),
         for (final c in wire.AgencyErrorCode.values) redialRefusalCopy(c),
         for (final s in SwitchStage.values) switchFailureCopy(s, 'Renewals'),

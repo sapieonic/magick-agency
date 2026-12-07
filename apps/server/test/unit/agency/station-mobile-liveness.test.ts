@@ -66,6 +66,7 @@ import {
   MOBILE_STATION_PROBE_MS,
   STATION_HEARTBEAT_GRACE_MS,
   STATION_HEARTBEAT_SWEEP_MS,
+  WEB_STATION_PROBE_MS,
 } from '@magick-agency/domain/timers';
 
 /**
@@ -159,16 +160,42 @@ describe('the mobile probe (StationRegistry)', () => {
     expect(reg.get('s1')!.lastSeen).toBe(T0.getTime() + 7_000);
   });
 
-  it('never probes a web station: no timer, no listener, lastSeen moves only on a client ping', async () => {
+  it('probes a web station too, at its own 10s cadence: a pong renews lastSeen, never lastAppPing', async () => {
+    // FALSIFIED: with the probe armed for `mobile` only, a console is never pinged and a
+    // hidden tab (its `ping` timer run once a minute) is closed every couple of minutes.
     const ws = new FakeWs();
     await reg.attach({ sessionId: 's1', ws: ws as never, ...ENTRY });
     expect(reg.get('s1')?.clientKind).toBe('web');
-    expect(reg.probeCount()).toBe(0);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(ws.probeListeners()).toBe(0);
-    vi.setSystemTime(T0.getTime() + 5_000);
-    ws.emit('pong');
-    expect(reg.get('s1')!.lastSeen).toBe(T0.getTime());
+    expect(reg.probeCount()).toBe(1);
+    expect(ws.probeListeners()).toBe(3);
+
+    vi.advanceTimersByTime(WEB_STATION_PROBE_MS - 1);
+    expect(ws.pings).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(ws.pings).toBe(1);
+    await Promise.resolve(); // the pong
+    expect(reg.get('s1')!.lastSeen).toBe(T0.getTime() + WEB_STATION_PROBE_MS);
+    // An app-level sign of life only: the web backstop still sees the console as quiet.
+    expect(reg.get('s1')!.lastAppPing).toBe(T0.getTime());
+    // In memory: the ownership key is renewed from a pong by the station socket, not here.
+    expect(redis.set).toHaveBeenCalledTimes(1); // the attach's claim
+  });
+
+  it('every sign of life on the current socket is told to onAlive: a ping as app, a pong as transport; a superseded socket\'s is not', async () => {
+    const seen: Array<[string, string]> = [];
+    reg.onAlive((sessionId, sign) => seen.push([sessionId, sign]));
+    const old = new FakeWs();
+    old.autoPong = false;
+    await reg.attach({ sessionId: 's1', ws: old as never, ...ENTRY });
+    old.emit('pong');
+    await reg.heartbeat('s1', old as never);
+    expect(seen).toEqual([['s1', 'transport'], ['s1', 'app']]);
+
+    const fresh = new FakeWs();
+    await reg.attach({ sessionId: 's1', ws: fresh as never, ...ENTRY });
+    old.emit('pong');
+    expect(await reg.heartbeat('s1', old as never)).toBe(false);
+    expect(seen).toHaveLength(2);
   });
 
   it('stops on detach: the timer and every listener go', async () => {
@@ -217,13 +244,20 @@ describe('the mobile probe (StationRegistry)', () => {
     expect(fresh.pings).toBeGreaterThan(0);
   });
 
-  it('a web reconnect superseding a mobile station stops the probe (continue on the browser)', async () => {
+  it('a web reconnect superseding a mobile station stops the phone\'s probe and starts the console\'s, at the web cadence (continue on the browser)', async () => {
     const phone = new FakeWs();
     await reg.attach({ sessionId: 's1', ws: phone as never, ...ENTRY, clientKind: 'mobile' });
-    await reg.attach({ sessionId: 's1', ws: new FakeWs() as never, ...ENTRY, clientKind: 'web' });
+    const browser = new FakeWs();
+    await reg.attach({ sessionId: 's1', ws: browser as never, ...ENTRY, clientKind: 'web' });
     expect(reg.get('s1')?.clientKind).toBe('web');
-    expect(reg.probeCount()).toBe(0);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(phone.probeListeners()).toBe(0);
+    expect(reg.probeCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(MOBILE_STATION_PROBE_MS * 3);
+    expect(browser.pings).toBe(0);
+    expect(phone.pings).toBe(0);
+    vi.advanceTimersByTime(WEB_STATION_PROBE_MS - MOBILE_STATION_PROBE_MS * 3);
+    expect(browser.pings).toBe(1);
   });
 
   it('does not arm a probe on a socket that is already closing', async () => {
@@ -333,13 +367,42 @@ describe('the sweep, per station (AgencyRuntime)', () => {
     await runtime.stations.attach({ sessionId: 'phone', ws: phone as never, ...ENTRY, clientKind: 'mobile' });
     vi.spyOn(runtime.dialer, 'hasLiveAttempt').mockReturnValue(true);
     vi.spyOn(runtime.dialer, 'hasUnannouncedAttempt').mockReturnValue(true);
-    const noteClosed = vi.spyOn(runtime.dialer, 'noteStationClosed');
+    const noteSilent = vi.spyOn(runtime.dialer, 'noteStationSilent');
 
     expect(runtime.sweepSilentStations(undefined, T0.getTime() + MOBILE_STATION_HEARTBEAT_GRACE_MS + 1)).toBe(0);
     expect(phone.closeArgs).toEqual([]);
     expect(phone.terminated).toBe(0);
-    expect(noteClosed).toHaveBeenCalledWith('phone');
+    expect(noteSilent).toHaveBeenCalledWith('phone', 'unanswered');
     expect(runtime.stations.isLocallyOwned('phone')).toBe(true);
+  });
+
+  it('a phone\'s pre-bind grace armed for silence is disarmed by its next pong; one armed by a close is not', async () => {
+    // A change for phones, deliberately: the sweep used to arm this grace as a close
+    // (`noteStationClosed`), so a phone whose pongs stalled for 10 s (a lift, a weak cell) lost
+    // its ringing dial 8 s later even when its transport came back at once. It is now armed
+    // for the silence (`unanswered`), and the next pong (every 3 s) disarms it: the socket is
+    // still the agent's and the dial may bind. A phone that stays dark is unchanged: no pong,
+    // the grace runs out, `agent_disconnected`.
+    // FALSIFIED by arming it with `noteStationClosed` again, or by a pong not reaching the dialer.
+    const phone = new FakeWs();
+    phone.autoPong = false;
+    await runtime.stations.attach({ sessionId: 'phone', ws: phone as never, ...ENTRY, clientKind: 'mobile' });
+    vi.spyOn(runtime.dialer, 'hasLiveAttempt').mockReturnValue(true);
+    vi.spyOn(runtime.dialer, 'hasUnannouncedAttempt').mockReturnValue(true);
+    const graces = (runtime.dialer as unknown as { unboundStationGrace: Map<string, { cause: string }> }).unboundStationGrace;
+
+    expect(runtime.sweepSilentStations(undefined, Date.now() + MOBILE_STATION_HEARTBEAT_GRACE_MS + 1)).toBe(0);
+    expect(graces.get('phone')?.cause).toBe('unanswered');
+    phone.emit('pong');
+    expect(graces.has('phone')).toBe(false);
+
+    // Dark again, and this time the socket closes: a close is never disarmed by life.
+    expect(runtime.sweepSilentStations(undefined, Date.now() + MOBILE_STATION_HEARTBEAT_GRACE_MS + 1)).toBe(0);
+    expect(graces.get('phone')?.cause).toBe('unanswered');
+    runtime.dialer.noteStationClosed('phone');
+    expect(graces.get('phone')?.cause).toBe('closed');
+    phone.emit('pong');
+    expect(graces.get('phone')?.cause).toBe('closed');
   });
 
   it('drops a phone silent past its 10s grace on a call the agent can see (M1), and only then', async () => {
@@ -349,6 +412,7 @@ describe('the sweep, per station (AgencyRuntime)', () => {
     vi.spyOn(runtime.dialer, 'hasLiveAttempt').mockReturnValue(true);
     vi.spyOn(runtime.dialer, 'hasUnannouncedAttempt').mockReturnValue(false);
     const noteClosed = vi.spyOn(runtime.dialer, 'noteStationClosed');
+    const noteSilent = vi.spyOn(runtime.dialer, 'noteStationSilent');
 
     expect(runtime.sweepSilentStations(undefined, T0.getTime() + MOBILE_STATION_HEARTBEAT_GRACE_MS)).toBe(0);
     expect(phone.terminated).toBe(0);
@@ -359,6 +423,7 @@ describe('the sweep, per station (AgencyRuntime)', () => {
     expect(phone.terminated).toBe(1);
     expect(phone.closeArgs).toEqual([]);
     expect(noteClosed).not.toHaveBeenCalled();
+    expect(noteSilent).not.toHaveBeenCalled();
   });
 
   it('a silent web console on a call is still never closed (rule 1 unchanged for the web)', async () => {

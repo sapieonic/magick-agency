@@ -16,7 +16,7 @@ import {
   type DispositionBlockReason,
 } from '../utils/agencyDispositionForm';
 import { handleSubmitResponse } from '../utils/agencyDispositionSubmit';
-import { LAST_OUTCOME_LOST, saveRefusedLine, savedLine } from '../utils/agency/stationCopy';
+import { LAST_CALL_AUTO_CLOSED, LAST_OUTCOME_LOST, saveRefusedLine, savedLine } from '../utils/agency/stationCopy';
 import { advisoryAgentState, describeDiscard } from '../utils/agencyStaleResponse';
 import { resyncCatalog, selectionAfterResync, numberKeysRemapped } from '../utils/agencyCatalogSync';
 import { errorBody, errorStatus } from '../utils/agencyErrors';
@@ -26,6 +26,7 @@ import { useLatestRef } from './useLatestRef';
 import type { ServerClock } from './useServerClock';
 import type { UseAgencyStationResult } from './useAgencyStation';
 import type {
+  AgencyActionErrorCode,
   AgencyAgentState,
   AgencyDisposition,
   AgencyDispositionResponse,
@@ -106,6 +107,12 @@ export interface DispositionSubmitState {
   noteKeysRemapped: (remapped: boolean) => void;
   submitting: boolean;
   dispositionSubmitted: boolean;
+  /**
+   * The server's final refusal of this call's save (`FINAL_SAVE_REFUSALS`): no retry
+   * can change it, so Save is closed until the next call. Null while a save can still
+   * go through, a network failure or a 5xx included.
+   */
+  finalRefusal: AgencyActionErrorCode | null;
   submit: () => void;
   noteCodeSelectionMethod: (method: 'number_key' | 'click') => void;
   waitingForDialer: string | null;
@@ -146,8 +153,11 @@ export function useDispositionSubmit(options: {
    */
   const selectionMethodRef = useRef<'number_key' | 'click'>('click');
   const [dispositionSubmitted, setDispositionSubmitted] = useState(false);
+  const [finalRefusal, setFinalRefusal] = useState<AgencyActionErrorCode | null>(null);
   const [waitingForDialer, setWaitingForDialer] = useState<string | null>(null);
   const [lostDispositionNotice, setLostDispositionNotice] = useState<string | null>(null);
+  /** The call the system closed under the agent: its notice lasts until the next call. */
+  const autoClosedAttempt = useRef<string | null>(null);
 
   /**
    * The reconciliation window's view of the station, read at **fire time**.
@@ -173,6 +183,11 @@ export function useDispositionSubmit(options: {
     setPadRejection(null);
     setKeysRemapped(false);
     setDispositionSubmitted(false);
+    setFinalRefusal(null);
+    // The auto-closed notice is about one call; the next call's arrival retires it.
+    if (currentAttemptId !== null && currentAttemptId !== autoClosedAttempt.current) {
+      setLostDispositionNotice((n) => (n === LAST_CALL_AUTO_CLOSED ? null : n));
+    }
     // Analytics-only: the next code picked on this attempt starts as 'click'
     // until a number key says otherwise.
     selectionMethodRef.current = 'click';
@@ -268,6 +283,8 @@ export function useDispositionSubmit(options: {
      * reaches this function without going near the button.
      */
     if (dispositionSubmitted) return;
+    // A final refusal is the call's fact; sending again can only be refused again.
+    if (finalRefusal !== null) return;
     const attemptId = currentAttemptId;
     if (attemptId === null) return;
 
@@ -298,7 +315,7 @@ export function useDispositionSubmit(options: {
       }
 
       // ONE door, and the stale guard is inside it, in front of the classifier.
-      const outcome = handleSubmitResponse(inFlight, raw, notesRef.current.attemptId);
+      const outcome = handleSubmitResponse(inFlight, raw, notesRef.current.attemptId, payload.disposition_code);
 
       switch (outcome.kind) {
         case 'discarded':
@@ -463,24 +480,26 @@ export function useDispositionSubmit(options: {
           return;
         }
 
-        case 'conflict':
-          setPadRejection(
-            outcome.recordedCode
-              ? `What happened is already saved for this call: ${findDisposition(catalog, outcome.recordedCode)?.label ?? outcome.recordedCode}.`
-              : 'Something else is already saved for this call.',
-          );
+        case 'conflict': {
+          const line = outcome.recordedCode
+            ? `What happened is already saved for this call: ${findDisposition(catalog, outcome.recordedCode)?.label ?? outcome.recordedCode}.`
+            : 'Something else is already saved for this call.';
+          setPadRejection(line);
+          announce(line);
+          // Final: the record is not rewritable, so Save closes for this call.
+          setFinalRefusal(outcome.code);
           if (bootstrap) {
             trackAgencyDispositionFailed({
               campaign_id: bootstrap.campaign_id,
               kind: 'conflict',
-              // `DispositionOutcome`'s `conflict` variant carries no error code —
-              // only `recordedCode`, which is a disposition code and not sendable.
-              code: null,
+              // The server's code. `recordedCode` is a disposition code and is not sent.
+              code: outcome.code,
               catalog_resynced: false,
               keys_remapped: false,
             });
           }
           return;
+        }
 
         case 'rejected': {
           let keysRemappedNow = false;
@@ -501,6 +520,15 @@ export function useDispositionSubmit(options: {
           }
           // Nothing clears the notes on any error path.
           announce(saveRefusedLine(outcome.code));
+          // Closed for this call when no retry can change the answer; a network failure,
+          // a 5xx or a field to fix stays open for another press.
+          if (outcome.final) setFinalRefusal(outcome.code);
+          // The server has ended the wrap-up, so the next screen comes at once: it says
+          // why the call went without the agent's answer.
+          if (outcome.code === 'attempt_auto_closed') {
+            autoClosedAttempt.current = inFlight.attemptId;
+            setLostDispositionNotice(LAST_CALL_AUTO_CLOSED);
+          }
           if (bootstrap) {
             trackAgencyDispositionFailed({
               campaign_id: bootstrap.campaign_id,
@@ -517,6 +545,7 @@ export function useDispositionSubmit(options: {
   }, [
     submitting,
     dispositionSubmitted,
+    finalRefusal,
     currentAttemptId,
     catalog,
     form,
@@ -558,6 +587,7 @@ export function useDispositionSubmit(options: {
     noteKeysRemapped,
     submitting,
     dispositionSubmitted,
+    finalRefusal,
     submit,
     noteCodeSelectionMethod,
     waitingForDialer,

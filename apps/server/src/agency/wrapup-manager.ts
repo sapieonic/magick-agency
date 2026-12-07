@@ -5,6 +5,7 @@ import { AgentStateMachine, AGENT_LEASE_MS } from './agent-state-machine.js';
 import type { AgencyBreakReason, AgencyWrapupHoldReason, AgencyWrapupState } from '@magick-agency/contracts/agency';
 import { agencyWrapupSeconds } from '@magick-agency/observability/metrics/agency';
 import { elapsedSeconds } from '@magick-agency/domain/timers';
+import { closedBySystem } from './disposition.js';
 
 const log = createChildLogger({ component: 'agency-wrapup' });
 
@@ -276,7 +277,7 @@ export class WrapupManager {
     // handed the agent to `onReturn` or to a live entry, returns `false` having
     // touched nothing, or throws having left no entry and no timer and never
     // having called `onReturn`. Exactly one release, whichever it is.
-    let handOff = false;
+    let handOff: WrapupResolution | null = null;
     try {
       await this.agents.set(params.sessionId, 'wrapup', {
         attemptId: params.attemptId,
@@ -365,13 +366,24 @@ export class WrapupManager {
        * Fixing that is a console-side change (surface release copy outside the
        * wrap-up rail) and is deliberately not smuggled into this one.
        */
-      if (params.requiresDisposition && attempt?.disposition_code) {
+      if (params.requiresDisposition && closedBySystem(attempt)) {
+        // The reaper's `no_disposition`, not the agent's outcome: nothing can be saved on
+        // this call now (the route refuses it `attempt_auto_closed`), so the agent goes as
+        // `releaseClosed` lets them go, recorded `forced`. Recorded `disposition_submitted`
+        // it was counted as write-up work the agent did. Reached when the close lands
+        // while this wrap-up is being opened, e.g. one re-entered after a refused redial.
+        log.info(
+          { sessionId: params.sessionId, attemptId: params.attemptId },
+          'Call closed automatically when wrap-up began — returning the agent',
+        );
+        handOff = 'forced';
+      } else if (params.requiresDisposition && attempt?.disposition_code) {
         entry.dispositionSubmitted = true;
         log.info(
           { sessionId: params.sessionId, attemptId: params.attemptId },
           'Disposition already recorded when wrap-up began — returning the agent',
         );
-        handOff = true;
+        handOff = 'disposition_submitted';
       } else {
         if (willAutoReturn) {
           entry.timer = setTimeout(() => {
@@ -429,7 +441,7 @@ export class WrapupManager {
       throw err;
     }
 
-    if (handOff) {
+    if (handOff !== null) {
       // `resolve` deletes the entry before it awaits, so nothing is left behind
       // here whatever `onReturn` does. Its rejection is NOT rethrown: `onReturn`
       // IS the release, it has run, and a throw would make the caller release
@@ -437,7 +449,7 @@ export class WrapupManager {
       // the first, so the second would put an agent who asked for a break back
       // in the pool. A failed release is the release path's to report, as it is
       // when there is no wrap-up at all.
-      await this.resolve(params.sessionId, 'disposition_submitted').catch((err) =>
+      await this.resolve(params.sessionId, handOff).catch((err) =>
         log.error({ err, sessionId: params.sessionId }, 'Returning the agent after a recorded disposition failed'));
     }
     return true;
@@ -563,6 +575,25 @@ export class WrapupManager {
     if (!entry || entry.attemptId !== attemptId || entry.redialRemaining === remaining) return;
     entry.redialRemaining = remaining;
     this.push(entry);
+  }
+
+  /**
+   * The call this session's wrap-up is for was closed by the system (the reaper's
+   * `no_disposition`): nothing is owed on it any more, so the wrap-up ends and the agent
+   * is returned, as a supervisor's `force` returns them (a queued break applies). A no-op
+   * (false) unless the session's wrap-up is for `attemptId`, so an old call's refusal
+   * never ends the wrap-up of a newer one.
+   *
+   * Recorded as `forced`: like a supervisor's, it is not evidence of how long write-up
+   * work takes, so the supervisor's average leaves it out (and the column's CHECK has no
+   * other value that says so).
+   */
+  async releaseClosed(sessionId: string, attemptId: string): Promise<boolean> {
+    const entry = this.entries.get(sessionId);
+    if (!entry || entry.attemptId !== attemptId) return false;
+    log.info({ sessionId, attemptId }, 'Wrap-up ended: its call was closed automatically');
+    await this.resolve(sessionId, 'forced');
+    return true;
   }
 
   /** Supervisor override — end a held wrap-up and return the agent. */

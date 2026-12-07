@@ -370,7 +370,7 @@ describe('a superseded station socket must not release the socket that replaced 
     leg.ws.send(JSON.stringify({ event: 'ping', ts: 3 }));
     await vi.waitFor(() => expect(leg.frames.some((f) => f.event === 'pong')).toBe(true));
 
-    expect(heartbeat).toHaveBeenCalledWith('sess-1', serverSocket);
+    expect(heartbeat).toHaveBeenCalledWith('sess-1', serverSocket, expect.anything());
   });
 
   it('a SOLE socket closing still takes the agent offline', async () => {
@@ -510,29 +510,43 @@ describe('a decision made before an await must be re-asked after it', () => {
 });
 
 describe('agent station BE-11: a working agent\'s station going counts as a drop (agency_station_disconnects_total)', () => {
-  it('an available agent\'s station closes: counted once, by tenant, app and the state it interrupted (read before the offline write)', async () => {
-    // FALSIFIED: with the state read issued after the release, it reads `offline` and nothing is counted.
+  // The close handler reports the drop (`noteWorkingDrop`); the registry counts it once it knows
+  // whether the station came back within 20 s (`station-registry.test.ts` pins that verdict).
+  it('an available agent\'s station closes: reported once, by tenant, app and the state it interrupted (read before the offline write); counted when its verdict is in', async () => {
+    // FALSIFIED: with the state read issued after the release, it reads `offline` and nothing is reported.
+    const noted = vi.spyOn(h.runtime.stations, 'noteWorkingDrop');
     await h.runtime.agents.set('sess-1', 'available', { leaseMs: AGENT_LEASE_MS.available });
     const leg = await h.open();
     leg.ws.close();
     await leg.closed;
-    await vi.waitFor(() => expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1));
-    expect(metrics.trackStationDisconnect).toHaveBeenCalledWith('t1', 'web', 'available');
+    await vi.waitFor(() => expect(noted).toHaveBeenCalledTimes(1));
+    expect(noted).toHaveBeenCalledWith('sess-1', { tenantId: 't1', clientKind: 'web', state: 'available' });
     expect((await h.runtime.agents.get('sess-1'))?.state).toBe('offline');
+    // Not counted yet: it may still come back. A reconnect is the verdict `returned`.
+    expect(metrics.trackStationDisconnect).not.toHaveBeenCalled();
+    expect(h.runtime.stations.pendingDropCount()).toBe(1);
+    const back = await h.open();
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledWith('t1', 'web', 'available', 'returned');
+    expect(h.runtime.stations.pendingDropCount()).toBe(0);
+    back.ws.close();
+    await back.closed;
   });
 
   it('a superseded socket\'s close, and a station that goes while its agent is on a break, are not drops', async () => {
+    const noted = vi.spyOn(h.runtime.stations, 'noteWorkingDrop');
     await h.runtime.agents.set('sess-1', 'available', { leaseMs: AGENT_LEASE_MS.available });
     const first = await h.open();
     const second = await h.open();
     await first.closed;
     await settle();
-    expect(metrics.trackStationDisconnect).not.toHaveBeenCalled();
+    expect(noted).not.toHaveBeenCalled();
 
     await h.runtime.agents.set('sess-1', 'break', { leaseMs: AGENT_LEASE_MS.break });
     second.ws.close();
     await second.closed;
     await settle();
+    expect(noted).not.toHaveBeenCalled();
     expect(metrics.trackStationDisconnect).not.toHaveBeenCalled();
   });
 });

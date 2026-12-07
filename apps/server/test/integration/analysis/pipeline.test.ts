@@ -3,6 +3,7 @@ import { closePool, initDbPool } from '@magick-agency/db';
 import { dialerAnalysisJobRepository as jobs } from '@magick-agency/db/repositories/dialer-analysis-job.repository';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import { insertWebrtcCall } from '../../../../../packages/db/test/integration/setup/factories.js';
+import { mp3Recording } from '../../helpers/recording-audio.js';
 
 /*
  * The runner and worker are unit-tested against mocked repositories and the flow tests
@@ -11,7 +12,9 @@ import { insertWebrtcCall } from '../../../../../packages/db/test/integration/se
  * global `fetch` is stubbed) and fake transcriber / analysis service (Gemini, Sarvam and
  * OpenAI are never called). Cases: skip, resume, truncation-retry and
  * backoff on real rows (the same bytes rescued by their second transcription), an unchanged
- * truncated recording transcribed twice over every attempt, `analysis_audio_seconds` recorded, off-list recording host a
+ * truncated recording transcribed twice, then failed with attempts left (TR2), an MP3 judged
+ * by its own length (early speech analysed, an unchanged short file never transcribed and
+ * failed on the next attempt), `analysis_audio_seconds` recorded, off-list recording host a
  * permanent failure. "One real recording transcribed and analysed on the pilot account" is
  * NOT attempted (no vendor account; see docs/seams.md).
  *
@@ -174,11 +177,11 @@ describe('dialer analysis pipeline over real Postgres', () => {
     await w.gracefulShutdown();
   });
 
-  it('TRUNCATION, UNCHANGED RECORDING: the same audio is transcribed twice over the job, then never again', async () => {
+  it('TRUNCATION, UNCHANGED RECORDING: the same audio is transcribed twice over the job, then the job fails with attempts left (TR2)', async () => {
     const { call, job } = await newCall();
     const short = makeTranscriber({ entries: ENTRIES(40), durationSeconds: 40 });
     const { w } = worker(short);
-    // Every attempt the job has; the fingerprint and its count go through the real row's error_message.
+    // The fingerprint and its count go through the real row's error_message.
     const transcriptionsAfter: number[] = [];
     for (let i = 0; i < 3; i++) {
       await sweep(w);
@@ -186,13 +189,76 @@ describe('dialer analysis pipeline over real Postgres', () => {
       await getTestPool().query(`UPDATE dialer_analysis_jobs SET next_attempt_at = now() - interval '1 second' WHERE id = $1 AND status = 'queued'`, [job.id]);
     }
     const failed = (await jobs.findById(job.id))!;
-    expect(failed).toMatchObject({ status: 'failed', attempts: 3, error_code: 'AUDIO_TOO_SHORT' });
-    expect(failed.error_message).toMatch(/\[recording sha256=[0-9a-f]{64} bytes=3 covered=40s shortCount=2\]$/);
+    // Attempt 2 of 3 transcribed the same bytes again, short again: failed there, not requeued.
+    expect(failed).toMatchObject({ status: 'failed', attempts: 2, error_code: 'AUDIO_TOO_SHORT' });
+    expect(failed.error_message).toMatch(/^recording unchanged since it was found truncated .*\[recording sha256=[0-9a-f]{64} bytes=3 covered=40s shortCount=2 from=transcript\]$/);
     expect((await callRow(call.id)).analysis_status).toBe('failed');
-    expect(fetch).toHaveBeenCalledTimes(3);
-    // Attempts 1 and 2 transcribed; the last attempt fetched the same bytes and did not.
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(transcriptionsAfter).toEqual([1, 2, 2]);
     await w.gracefulShutdown();
+  });
+
+  describe("FILE LENGTH: an MP3's own length decides truncation (TR2)", () => {
+    const stubMp3 = (seconds: number) => {
+      const bytes = mp3Recording(seconds);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes, { status: 200, headers: { 'content-type': 'audio/mpeg' } })));
+    };
+
+    it('a recording holding the call is analysed though its speech ends early', async () => {
+      stubMp3(100);
+      const { call, job } = await newCall();
+      const { w, transcriber } = worker(makeTranscriber({ entries: ENTRIES(13), durationSeconds: 13 }));
+      await sweep(w);
+      expect(await jobs.findById(job.id)).toMatchObject({ status: 'completed', attempts: 1, error_code: null });
+      expect((await callRow(call.id)).analysis_status).toBe('completed');
+      expect(transcriber.transcribe).toHaveBeenCalledOnce();
+      await w.gracefulShutdown();
+    });
+
+    it('an unchanged short file is never transcribed: requeued once, then failed on the next attempt\'s first fetch', async () => {
+      stubMp3(40);
+      const { call, job } = await newCall();
+      const { w, transcriber } = worker();
+      await sweep(w);
+      const retried = (await jobs.findById(job.id))!;
+      expect(retried).toMatchObject({ status: 'queued', attempts: 1, error_code: 'AUDIO_TOO_SHORT' });
+      expect(retried.error_message).toMatch(/^the recording file holds 40\.0s of an expected 100s call .*shortCount=1 from=file\]$/);
+      expect(retried.next_attempt_at!.getTime()).toBeGreaterThan(Date.now() + 10_000);
+
+      await getTestPool().query(`UPDATE dialer_analysis_jobs SET next_attempt_at = now() - interval '1 second' WHERE id = $1`, [job.id]);
+      await sweep(w);
+      const failed = (await jobs.findById(job.id))!;
+      expect(failed).toMatchObject({ status: 'failed', attempts: 2, error_code: 'AUDIO_TOO_SHORT' });
+      expect(failed.error_message).toMatch(/^recording unchanged since it was found truncated \(the recording file holds 40\.0s of an expected 100s call\); not retried .*shortCount=2 from=file\]$/);
+      expect((await callRow(call.id)).analysis_status).toBe('failed');
+      expect(transcriber.transcribe).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await w.gracefulShutdown();
+    });
+
+    it('with in-attempt re-fetches the same short file is fetched again (a download), requeued once, then failed on the next attempt', async () => {
+      stubMp3(40);
+      const { job } = await newCall();
+      const transcriber = makeTranscriber();
+      // One in-attempt re-fetch, after the shortest delay the config allows (1 s).
+      const w = new DialerAnalysisWorker({
+        transcriber: transcriber as never, analysisService: analysisService() as never,
+        config: { ...CFG, recordingFetchRetries: 1 } as Cfg, recordingHosts: [HOST],
+      });
+      await sweep(w);
+      expect(await jobs.findById(job.id)).toMatchObject({ status: 'queued', attempts: 1, error_code: 'AUDIO_TOO_SHORT' });
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      await getTestPool().query(`UPDATE dialer_analysis_jobs SET next_attempt_at = now() - interval '1 second' WHERE id = $1`, [job.id]);
+      await sweep(w);
+      const failed = (await jobs.findById(job.id))!;
+      expect(failed).toMatchObject({ status: 'failed', attempts: 2, error_code: 'AUDIO_TOO_SHORT' });
+      expect(failed.error_message).toMatch(/^recording unchanged since it was found truncated .*from=file\]$/);
+      // The failing attempt fetched once: no in-attempt wait once the bytes matched the previous attempt's.
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(transcriber.transcribe).not.toHaveBeenCalled();
+      await w.gracefulShutdown();
+    });
   });
 
   it('BACKOFF CEILING: a retryable failure past maxAttempts is terminal and mirrors failed onto the call', async () => {

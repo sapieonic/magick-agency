@@ -283,19 +283,33 @@ every account the caller belongs to (CH2) where every internal handler is single
   (0006), folded into the attach's own session read and only when it changes
   (`readForStationAttach`), so a session continued on another device follows it; the supervisor's
   floor marks mobile agents with it. Liveness is the registry entry's `lastSeen`, renewed by the
-  client's app-level `ping` (which alone renews the Redis ownership key and the lease), and held to
-  a **per-station grace** (`packages/domain/src/timers.ts`): 30 s for the web, 10 s
-  (`MOBILE_STATION_HEARTBEAT_GRACE_MS`) for the mobile app. A mobile station is also sent an RFC 6455
-  ping every 3 s (`MOBILE_STATION_PROBE_MS`), and every protocol pong, or ping from the app, renews
-  `lastSeen` in memory only, never Postgres or Redis; the probe's timer and listeners go with the
-  socket (detach, supersede or close). The silent-station sweep runs every 5 s, so a silent console
-  is closed 4408 30–35 s after its last sign of life, and a silent phone is dropped 10–15 s after
+  client's app-level `ping` and by the server's own probe, and held to a **per-station grace**
+  (`packages/domain/src/timers.ts`): 30 s for the web, 10 s (`MOBILE_STATION_HEARTBEAT_GRACE_MS`) for
+  the mobile app. Every station is sent an RFC 6455 ping by the registry's probe, every 3 s to a
+  phone (`MOBILE_STATION_PROBE_MS`) and every 10 s to a console (`WEB_STATION_PROBE_MS`), and every
+  protocol pong, or ping from the client, renews `lastSeen`; the probe's timer and listeners go
+  with the socket (detach, supersede or close). The app `ping` also renews the Redis ownership key
+  and the agent's lease (after the left-session check). A phone's pongs renew nothing else, but a
+  console's do the same, and a console's ping and pong share one throttle: at most one renewal
+  per 8 s (`WEB_STATION_PRESENCE_RENEW_MS`; a ping inside it is still answered and still counts as
+  the app's sign of life): Chrome runs a hidden tab's timers about once a minute, so a hidden console
+  pings once a minute, past its 30 s grace and its 45 s `available` lease, while the browser
+  still answers pongs at once. A pong cannot show the page's script is alive, so a console also
+  has an app-silence backstop: one whose app has not pinged for 3 minutes
+  (`WEB_STATION_APP_SILENCE_MS`, `stationSilence`) is closed 4408 like a silent one. The
+  silent-station sweep runs every 5 s, so a silent console is closed 4408 30–35 s after its last
+  sign of life (pong or ping), and a silent phone is dropped 10–15 s after
   with `terminate`, never `close` (on a dead transport `close` waits out `ws`'s 30 s closing
   timeout, leaving the agent attached and dialable; the app treats any close as a reconnect). A
   console with a live attempt is never closed by the sweep (the bridge's deferred hangup owns the
   call). A phone silent on a call the agent can see is dropped the same way and the 8 s deferred
   hangup decides the call (M1); on either app an unbound dial is not closed but gets its pre-bind
-  grace armed. A live soft-phone call follows the same rule (M1 as amended): a console is never
+  grace armed for the silence it found (`AgencyDialer.noteStationSilent`), and any later sign of
+  life on the same socket disarms it (`noteStationAlive`: an app ping either silence, a pong only
+  an unanswered one, since a pong is what an app-silent console still sends). A close takes over a
+  silence-armed grace on its original deadline and is never disarmed. A station back after a drop
+  lands in `break` (a named break it was on is resumed), also inside the 45 s `offline` lease the
+  close wrote (`rehydrateAgent`). A live soft-phone call follows the same rule (M1 as amended): a console is never
   closed, a silent phone is dropped, and the bridge's rule for a manual leg decides (an immediate
   hangup before the answer, the 8 s deferred hangup after it). The join (`X-Client`, parsed by
   `utils/client-header.ts`) serves the mobile app `heartbeat_grace_ms` 10 000. The `media=` format
@@ -569,6 +583,20 @@ every account the caller belongs to (CH2) where every internal handler is single
   statement that locks both rows and writes only while the attempt has no disposition and the
   contact is still parked `connected` for it (no newer attempt, no soft-phone claim); it counts
   only the closes that landed. An un-dispositioned wrap-up redial is swept like a connected call.
+  Lapsed is not abandoned: a wrap-up held for a required outcome has no time limit, so the sweep
+  spares one that opened and has not ended while its agent's session is live and reads `wrapup`,
+  or `offline` (a dropped station) for under 5 minutes, with no later call for it that is live or
+  was dialled (the two arms of `heldWrapupSql`, each on a partial index of
+  `agency_call_attempts`; a reservation refused before its dial never held the agent, so it does
+  not end the hold). The close applies the same fragment again, so an agent back on the outcome
+  screen since the read keeps the call. A left session, a station gone longer or a restart makes
+  it abandoned, and it is closed as before; an agent who comes back to such a call is released by
+  the disposition route and `/available` (`attempt_auto_closed`). **No upper bound:** a wrap-up
+  held at an open, connected station is never closed by the sweep, however long it sits. It parks
+  its contact (`connected`, not redialled) until the agent saves or leaves, or a supervisor steps
+  in (saves it on the agent's behalf, or force-available, which ends the wrap-up so the sweep
+  closes it). Inbound and soft-phone wrap-ups are in their own tables, so a later call of those
+  kinds does not end the hold.
 - **Disposition** (`api/routes/agency/attempts.ts`). `recordDisposition` is one guarded UPDATE:
   the same code again is a successful replay, a different code a 409. The contact write after it
   (`AgencyContactRepository.releaseFromDisposition`) is one statement that lands only while the
@@ -873,32 +901,47 @@ every account the caller belongs to (CH2) where every internal handler is single
   the transcribed seconds recorded in `analysis_audio_seconds` so usage counts still meter them),
   no analysis request and no talking style reading (the enqueue does not run the style gate for it,
   so it takes no place from the daily cap; a job enqueued with a style rubric before the threshold
-  was set or raised gives its `queued` place back, best effort); not a failure, never retried. A transcript covering under 80 % of the call's
-  recorded duration is a truncated fetch (a carrier serving the file before it is finished): the
-  runner re-fetches it in the same attempt (`DIALER_ANALYSIS_RECORDING_FETCH_RETRIES`, default 2,
-  delay doubling from `DIALER_ANALYSIS_RECORDING_FETCH_RETRY_DELAY_SECONDS`), then requeues it
-  `AUDIO_TOO_SHORT`, an attempt used. A transcription is paid for, so the same audio is
-  transcribed at most twice across attempts that each end `AUDIO_TOO_SHORT` (decision TR1): a
-  fetch whose bytes (length and SHA-256) match audio already found truncated is transcribed once
-  more, since "short" is read from the
-  transcript's own timestamps and a transcriber can stop early on a complete file; once those
-  bytes have come back short twice, in this attempt or earlier ones, a fetch of them is not
-  transcribed and counts as still truncated. Different audio is always transcribed, and starts its
-  own count. The fingerprint and its count travel in the requeued job's `error_message`
-  (`[recording sha256=… bytes=… covered=…s shortCount=N]`; a tag without `shortCount`, written
-  before it existed, reads as 1), read back only under `error_code = AUDIO_TOO_SHORT` and only while
-  the call's current `recording_duration_seconds` still finds it short, so a rate-limited requeue
-  or a manual retry transcribes afresh, as does any other ending in between (a retryable
-  `TRANSCRIPTION_FAILED` from a vendor 5xx or timeout, a re-fetch that throws). The job keeps all
-  its attempts: an unchanged truncated file costs 2 transcriptions over a run of `AUDIO_TOO_SHORT`
-  attempts, later attempts a fetch each, at worst 2 per attempt when other endings come between,
-  and a carrier that finishes late is still caught. Loki (component `dialer-analysis-runner`):
-  "Skipped transcribing a dialer recording identical to audio already found truncated" (`transcriptionSkipped`,
-  `shortTranscriptions`, `sincePreviousAttempt`) per skip; "Dialer recording still truncated after
-  in-attempt retries" carries the attempt's `transcriptions`, `shortTranscriptions`,
-  `recordingUnchanged` (the last fetch matched the truncated audio) and `transcriptionSkipped`;
-  "Dialer recording re-fetch succeeded" carries `recordingUnchanged` (a second transcription of
-  the same bytes rescued a transcriber's miss).
+  was set or raised gives its `queued` place back, best effort); not a failure, never retried. Truncation (a carrier serving
+  the file before it is finished) is judged against the call's expected length,
+  `recording_duration_seconds ?? talk_time_seconds`, and by the downloaded FILE's own length
+  where it can be read, before anything is transcribed (decision TR2; `audio/audio-length.ts`,
+  `measureRecordingLength`, no decoder): an MP3 by walking its Layer III frames (exact for CBR
+  and VBR; a Xing header frame holds no audio and is not counted; the walk must reach the end
+  of the file, short of a cut-short last frame and an ID3v1 tag, or nothing is read), a WAV
+  (sniffed by its `RIFF…WAVE` magic) by the `data` bytes present (not the size its header
+  declares, which a cut-short file keeps). A file holding under 80 % of the call and more than
+  2 s short of it (`FILE_MIN_COVERAGE_RATIO`, `FILE_SHORTFALL_GRACE_SECONDS`) is truncated and
+  is not transcribed; any other file is transcribed and analysed however early the speech in
+  it ends (goodbyes, trailing silence). A file whose length cannot be read (OGG, FLAC, M4A,
+  unrecognised bytes, an MP3 the walk cannot follow) falls back to the transcript: its last
+  word ending before 80 % of the call (`TRANSCRIPT_MIN_COVERAGE_RATIO`) is truncated, and the
+  same bytes get one more transcription before that is believed (TR1). A truncated fetch is
+  re-fetched in the same attempt (`DIALER_ANALYSIS_RECORDING_FETCH_RETRIES`, default 2, delay
+  doubling from `DIALER_ANALYSIS_RECORDING_FETCH_RETRY_DELAY_SECONDS`). Each fetch is
+  fingerprinted (length and SHA-256). Identical bytes found truncated again fail the job as a
+  non-retryable `AUDIO_TOO_SHORT`, with no requeue, whatever attempts are left (TR2: the
+  carrier is not changing the file). By the file measure a re-fetch is only a download, so
+  the same short file is fetched again on every in-attempt re-fetch (a CDN can serve the same
+  partial object for a while), the attempt is requeued, and only the next attempt's fetch of
+  the very same bytes, after the job's backoff, is final: an unchanged short file is requeued
+  at most once. By the transcript fallback each verdict is a paid transcription, so the second
+  short transcript of the same bytes is final at once, within the attempt too. A file still
+  changing and still short when the re-fetches are spent is requeued `AUDIO_TOO_SHORT`, an
+  attempt used. The fingerprint travels
+  in the requeued job's `error_message` (`[recording sha256=… bytes=… covered=…s shortCount=N
+  from=file|transcript]`; a tag without `shortCount` or `from`, written before them, reads as
+  1 and `transcript`), read back only under `error_code = AUDIO_TOO_SHORT` and only while the
+  call's current expected length still finds it short, so a rate-limited requeue or a manual
+  retry judges afresh, as does any other ending in between. A tag from the transcript measure
+  on bytes the file measure can read is measured again: a complete file earlier failed by its
+  early speech is analysed. Loki (component `dialer-analysis-runner`): "Dialer recording file is
+  shorter than the call; not transcribed" (`fileSeconds`, `expectedSeconds`,
+  `fileCoverageRatio`, `recordingFormat`, `recordingUnchanged`) per short file; "Dialer
+  recording still truncated after in-attempt retries" (retryable) and "Dialer recording
+  unchanged since it was found truncated; failing without retry" (final) carry `lengthFrom`,
+  `coverageRatio`, `transcriptions` and, for the transcript measure, `shortTranscriptions`;
+  "Dialer recording re-fetch succeeded" carries `lengthFrom` and `recordingUnchanged` (a
+  second transcription of the same bytes rescued a transcriber's miss).
 - **AI client layer** (`ai/`): the one place AI requests go out. `createAiClient` builds an
   `AiClient` for `openai_compatible` (OpenAI or any Chat Completions endpoint), `azure_openai`,
   `gemini` (native SDK, Files API) or `anthropic` (Anthropic's SDK, text only: post-call analysis
