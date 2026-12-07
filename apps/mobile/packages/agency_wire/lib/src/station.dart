@@ -48,6 +48,10 @@ enum StationEvent implements WireEnum {
   /// answered started or ended unanswered. See [DialActivityFrame].
   dialActivity('dial_activity'),
 
+  /// Ring first (AS21): a predictive campaign's dials ringing for the whole
+  /// team, no agent's yet. See [TeamDialActivityFrame].
+  teamDialActivity('team_dial_activity'),
+
   /// Inbound calls: sent only to a station that declared [StationCapability.inbound]
   /// on its upgrade (`caps=inbound`). See [InboundCallFrame].
   inboundCall('inbound_call'),
@@ -123,6 +127,7 @@ sealed class StationFrame {
         'manual_call' => ManualCallFrame.fromJson(decoded),
         'queue' => QueueFrame.fromJson(decoded),
         'dial_activity' => DialActivityFrame.fromJson(decoded),
+        'team_dial_activity' => TeamDialActivityFrame.fromJson(decoded),
         'inbound_call' => InboundCallFrame.fromJson(decoded),
         'customer_waiting' => CustomerWaitingFrame.fromJson(decoded),
         'supervisor_message' => SupervisorMessageFrame.fromJson(decoded),
@@ -209,6 +214,7 @@ final class ReadyFrame extends StationFrame {
     this.pendingBreakReason,
     this.queue,
     this.dialActivity,
+    this.teamDialActivity,
     this.help,
   }) : stateRaw = stateRaw ?? state.wire,
        pendingStateRaw = pendingStateRaw ?? pendingState?.wire;
@@ -233,6 +239,7 @@ final class ReadyFrame extends StationFrame {
       pendingBreakReason: j.strOrNull('pending_break_reason'),
       queue: queue == null ? null : QueueState.fromJson(queue),
       dialActivity: DialActivity.tryFromJson(j['dial_activity']),
+      teamDialActivity: TeamDialActivity.tryFromJson(j['team_dial_activity']),
       help: SessionHelp.tryFromJson(j['help']),
     );
   }
@@ -250,6 +257,13 @@ final class ReadyFrame extends StationFrame {
   /// count 0. Never set beside [activeAttempt]. Read leniently: a malformed
   /// one is null here, never the whole snapshot lost to an [UnknownFrame].
   final DialActivity? dialActivity;
+
+  /// Ring first (AS21): present exactly when the session's campaign is
+  /// predictive, ringing or not; null on a power campaign, a soft-phone
+  /// session, and from a server older than the field. Its presence is how the
+  /// station knows the campaign's calls ring for the team. Read leniently, as
+  /// [dialActivity].
+  final TeamDialActivity? teamDialActivity;
 
   /// The break's code when [state] is `break` (e.g. `device_away`: the app was
   /// paused for leaving the foreground). Null when not on break, on a break
@@ -288,6 +302,7 @@ final class ReadyFrame extends StationFrame {
       other.pendingBreakReason == pendingBreakReason &&
       other.queue == queue &&
       other.dialActivity == dialActivity &&
+      other.teamDialActivity == teamDialActivity &&
       other.help == help;
 
   @override
@@ -302,6 +317,7 @@ final class ReadyFrame extends StationFrame {
     pendingBreakReason,
     queue,
     dialActivity,
+    teamDialActivity,
     help,
   );
 
@@ -859,6 +875,39 @@ final class DialActivityFrame extends StationFrame {
   String toString() => 'DialActivityFrame($campaignId, $activity)';
 }
 
+/// Ring first (AS21): whether a predictive campaign's dials ring for the team
+/// changed. Sent on a change, at most once a second, only to the campaign's
+/// agents who are `available`; one entering `available` is sent the value
+/// once. The `ready` frame's [ReadyFrame.teamDialActivity] carries it at
+/// reconnect. Carries no contact, number or attempt id.
+///
+/// A new event rather than a new meaning of `dial_activity`: a build from
+/// before it decodes it as an [UnknownFrame] and ignores it.
+///
+/// Contract: `AgencyStationTeamDialActivityFrame` (`agency/station.ts`).
+final class TeamDialActivityFrame extends StationFrame {
+  const TeamDialActivityFrame({required this.campaignId, required this.activity});
+
+  factory TeamDialActivityFrame.fromJson(Map<String, Object?> j) =>
+      TeamDialActivityFrame(campaignId: j.str('campaign_id'), activity: TeamDialActivity.fromJson(j));
+
+  final String campaignId;
+  final TeamDialActivity activity;
+
+  @override
+  StationEvent get event => StationEvent.teamDialActivity;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TeamDialActivityFrame && other.campaignId == campaignId && other.activity == activity;
+
+  @override
+  int get hashCode => Object.hash(campaignId, activity);
+
+  @override
+  String toString() => 'TeamDialActivityFrame($campaignId, $activity)';
+}
+
 /// An inbound call offered to or connected with this station changed: the
 /// whole call, on every change, and once more right after `ready` on a
 /// reconnect. Play the inbound chime once per call id, on `offered`.
@@ -1183,6 +1232,43 @@ final class DialActivity {
 
   @override
   String toString() => 'DialActivity(ringing: $ringing, unanswered: $unansweredInARow)';
+}
+
+/// Ring first (AS21): whether any of a predictive campaign's dials, which ring
+/// with no agent until the customer answers, is ringing now. A yes or no, not
+/// a count.
+///
+/// Contract: `AgencyTeamDialActivity` (`agency/station.ts`).
+@immutable
+final class TeamDialActivity {
+  const TeamDialActivity({required this.ringing});
+
+  factory TeamDialActivity.fromJson(Map<String, Object?> j) => TeamDialActivity(ringing: j.boolean('ringing'));
+
+  /// [value] as team dial activity, or null when absent or unreadable (the
+  /// optional `ready.team_dial_activity`; the frame itself stays strict).
+  static TeamDialActivity? tryFromJson(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    try {
+      return TeamDialActivity.fromJson(value);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// At least one of the campaign's ring-first dials is ringing now.
+  final bool ringing;
+
+  Map<String, Object?> toJson() => <String, Object?>{'ringing': ringing};
+
+  @override
+  bool operator ==(Object other) => other is TeamDialActivity && other.ringing == ringing;
+
+  @override
+  int get hashCode => ringing.hashCode;
+
+  @override
+  String toString() => 'TeamDialActivity(ringing: $ringing)';
 }
 
 /// The contact handed to the agent at reservation.

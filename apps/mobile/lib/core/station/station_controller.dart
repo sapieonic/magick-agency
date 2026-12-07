@@ -912,6 +912,13 @@ class StationController extends Notifier<StationView?>
         // "Waiting". The next dial ringing ends it in the dispatch ([_dropDialGapHoldIfOver]).
         if (!activity.ringing && (_station.dialActivity?.ringing ?? false)) _startDialGapHold();
         _dispatch(DialActivityAction(activity));
+      case TeamDialActivityFrame(:final campaignId, :final activity):
+        // Ring first (AS21): the campaign's calls ringing for the team. This station's campaign only.
+        if (campaignId != _s?.hosted.campaignId) {
+          _log.debug('team_dial_activity frame for another campaign', {'campaign_id': campaignId});
+          break;
+        }
+        _dispatch(TeamDialActivityAction(activity));
       case PongFrame():
         // The socket hands pongs to [_onPong] itself; none arrive here.
         break;

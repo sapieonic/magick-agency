@@ -112,6 +112,8 @@ interface OldAgencyStationReadyFrame {
   queue?: Api.AgencyQueueState;
   // Added deliberately (late binding): the hidden dials ringing for the agent at reconnect.
   dial_activity?: Api.AgencyDialActivity;
+  // Added deliberately (ring first, AS21): the campaign's team dial activity, predictive only.
+  team_dial_activity?: Api.AgencyTeamDialActivity;
   active_wrapup?: Api.AgencyWrapupState;
   missed_release?: Api.AgencyMissedRelease;
   pending_state?: Api.AgencyAgentState;

@@ -8,6 +8,7 @@ import type {
   AgencyStationErrorFrame,
   AgencyStationReadyFrame,
   AgencyStationReleasedFrame,
+  AgencyTeamDialActivity,
 } from '../types/agency';
 import type {
   AgencyCampaignChangeReason,
@@ -18,7 +19,7 @@ import type {
   AgencyStationSupervisorMessageFrame,
 } from '@magick-agency/contracts/agency';
 import type { AgencyManualCall } from '../types/softphone';
-import { parseDialActivity } from './agencyStationIdle';
+import { parseDialActivity, parseTeamDialActivity } from './agencyStationIdle';
 import type { AgencyInboundCall, AgencyStationCustomerWaitingFrame } from '../types/inbound';
 import type { WrapupAnchor } from './agencyWrapup';
 import { newerCall } from './softphone/callState';
@@ -122,6 +123,14 @@ export interface StationState {
    * when it delivers that frame and sends nothing to say so, so the client must.
    */
   dialActivity: AgencyDialActivity | null;
+  /**
+   * Ring first (AS21): whether the campaign's dials ring for the team now, on a predictive
+   * campaign. `null` on every other campaign: `ready.team_dial_activity` is present exactly on a
+   * predictive one, so its presence is how the station knows to word its waiting screen for the
+   * team (no flag, no mode read). A `team_dial_activity` frame moves `ringing` only once a `ready`
+   * has said the campaign rings for the team.
+   */
+  teamDialActivity: AgencyTeamDialActivity | null;
   /**
    * The agent's open Need help request (LF4, LF15): set by the HTTP answer to the agent's own
    * raise (`help_set`), stated by `ready.help` on every (re)connect (a snapshot: absent means none
@@ -256,6 +265,7 @@ export const INITIAL_STATION_STATE: StationState = {
   inboundCall: null,
   customerWaiting: null,
   dialActivity: null,
+  teamDialActivity: null,
   help: null,
   helpNotice: null,
   helpEndedAt: null,
@@ -295,6 +305,8 @@ export type StationAction =
   | { type: 'customer_waiting'; frame: AgencyStationCustomerWaitingFrame }
   /** A `dial_activity` frame for this station's campaign. */
   | { type: 'dial_activity'; activity: AgencyDialActivity }
+  /** A `team_dial_activity` frame for this station's campaign (AS21). */
+  | { type: 'team_dial_activity'; activity: AgencyTeamDialActivity }
   /**
    * The HTTP answer to the agent's own raise (the request now open) or cancel (`null`): the raise
    * itself sends no frame (LF15), so its answer is what shows it.
@@ -381,6 +393,8 @@ export function stationReducer(state: StationState, action: StationAction): Stat
         // `active_attempt` by contract; a call on screen wins if a server ever sent both.
         // Checked as the `dial_activity` frame is (`parseDialActivity`): malformed reads as absent.
         dialActivity: frame.active_attempt ? null : parseDialActivity(frame.dial_activity),
+        // A snapshot: present exactly on a predictive campaign (AS21), absent clears it.
+        teamDialActivity: parseTeamDialActivity(frame.team_dial_activity),
         ...readyHelp(state, frame.help),
       };
       if (frame.state === 'wrapup') {
@@ -625,6 +639,13 @@ export function stationReducer(state: StationState, action: StationAction): Stat
       }
       // `parseDialActivity` already made `next` a fresh object of the two fields.
       return { ...state, dialActivity: next };
+    }
+
+    case 'team_dial_activity': {
+      // Only on a campaign `ready` said rings for the team; a restated value costs no render.
+      const held = state.teamDialActivity;
+      if (held === null || held.ringing === action.activity.ringing) return state;
+      return { ...state, teamDialActivity: action.activity };
     }
   }
 }

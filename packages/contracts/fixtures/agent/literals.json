@@ -145,6 +145,7 @@
       "manual_call",
       "queue",
       "dial_activity",
+      "team_dial_activity",
       "inbound_call",
       "customer_waiting",
       "supervisor_message",

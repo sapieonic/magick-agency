@@ -701,6 +701,17 @@ class QueueView {
   int get hashCode => Object.hash(due, reason, nextDueAt);
 }
 
+/// Ring first (AS21): on a predictive campaign, whether its calls ring for the
+/// team now. Its dials ring with no agent; the agent who has waited longest is
+/// picked when the customer answers.
+enum TeamCalls {
+  /// At least one of the campaign's calls is ringing for the team.
+  ringing,
+
+  /// None is ringing now.
+  quiet,
+}
+
 /// Late binding's hidden dials, as the waiting screen shows them: the dialer
 /// rings a customer for this agent and shows them nothing unless the customer
 /// answers, so without this a phone ringing for them, nothing due and a stuck
@@ -1031,6 +1042,7 @@ class StationView {
     this.fatal,
     this.queue,
     this.dialActivity,
+    this.teamCalls,
     this.myContactsOffered = false,
     this.assignsContacts = false,
     this.inbound,
@@ -1103,6 +1115,10 @@ class StationView {
   /// Late binding's hidden dials, when the waiting screen has something to say
   /// about them ([DialActivityView]); null otherwise.
   final DialActivityView? dialActivity;
+
+  /// Ring first (AS21): on a predictive campaign, whether its calls ring for
+  /// the team now; null on every other campaign, which keeps its usual words.
+  final TeamCalls? teamCalls;
 
   /// Whether this campaign has a My contacts for the agent (contact
   /// assignment), as the join bootstrap says: it assigns contacts (not
@@ -1183,6 +1199,7 @@ class StationView {
       other.fatal == fatal &&
       other.queue == queue &&
       other.dialActivity == dialActivity &&
+      other.teamCalls == teamCalls &&
       other.myContactsOffered == myContactsOffered &&
       other.assignsContacts == assignsContacts &&
       other.inbound == inbound &&

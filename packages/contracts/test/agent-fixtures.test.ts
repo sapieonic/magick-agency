@@ -183,6 +183,9 @@ const STATION = {
   dial_activity_ringing: fits<Core.AgencyStationDialActivityFrame>()(station.dial_activity_ringing),
   dial_activity_unanswered: fits<Core.AgencyStationDialActivityFrame>()(station.dial_activity_unanswered),
   ready_dial_activity: fits<Core.AgencyStationReadyFrame>()(station.ready_dial_activity),
+  team_dial_activity_ringing: fits<Core.AgencyStationTeamDialActivityFrame>()(station.team_dial_activity_ringing),
+  team_dial_activity_quiet: fits<Core.AgencyStationTeamDialActivityFrame>()(station.team_dial_activity_quiet),
+  ready_team_dial_activity: fits<Core.AgencyStationReadyFrame>()(station.ready_team_dial_activity),
   // Inbound calls (docs/inbound.md §6): one call through its states, a withheld caller, the wait notice.
   inbound_call_offered: fits<Core.AgencyStationInboundCallFrame>()(station.inbound_call_offered),
   inbound_call_connected: fits<Core.AgencyStationInboundCallFrame>()(station.inbound_call_connected),

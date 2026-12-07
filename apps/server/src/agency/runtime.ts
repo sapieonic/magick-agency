@@ -20,6 +20,7 @@ import {
 import { StationRegistry, stationGraceFor } from './station-registry.js';
 import { AgentStateMachine, AGENT_LEASE_MS, type AgentLiveState } from './agent-state-machine.js';
 import { AgencyDialer } from './agency-dialer.js';
+import { TeamDialActivity } from './predictive/team-dial-activity.js';
 import { CarrierRefusalBreaker } from './carrier-refusal-breaker.js';
 import { LocalDialDispatcher, type DialDispatcher } from './dial-dispatcher.js';
 import { PacingEngine, type PacingStations, type ReservedReturn } from './pacing-engine.js';
@@ -123,6 +124,12 @@ export interface AgencyRuntimeOptions {
    * harness) pass a clock they can move.
    */
   pacingNow?: () => number;
+  /**
+   * The team dial activity's least time between two checks of a campaign (AS21). Unset: one
+   * second (`TEAM_DIAL_ACTIVITY_INTERVAL_MS`). Tests shorten it so the coalescing is seen without
+   * waiting whole seconds.
+   */
+  teamDialActivityIntervalMs?: number;
 }
 
 /** A registry entry, as the sweep sees it (`StationRegistry.silentSince`). */
@@ -142,6 +149,8 @@ export class AgencyRuntime {
   readonly stations: StationRegistry;
   readonly agents: AgentStateMachine;
   readonly dialer: AgencyDialer;
+  /** Ring first: the campaign's dials ringing for its waiting agents, as a team (AS21). */
+  readonly teamDialActivity: TeamDialActivity;
   readonly wrapup: WrapupManager;
   readonly breaks: BreakRegistry;
   readonly pacing: PacingEngine;
@@ -340,6 +349,16 @@ export class AgencyRuntime {
     // An agent entering `available` is offered a waiting inbound caller at once (synchronously
     // here, where pacing waits for its next tick): docs/inbound.md §2, "Pacing and inbound".
     this.agents.onAvailable((sessionId) => this.inbound?.onAgentAvailable(sessionId));
+    // Ring first (AS21): the waiting agents of a predictive campaign are told, as a team, whether
+    // its dials ring; one entering `available` is told the campaign's last value.
+    this.teamDialActivity = new TeamDialActivity({
+      ringing: (campaignId) => this.dialer.cancellablePooled(campaignId),
+      stations: this.stations,
+      agents: this.agents,
+      ...(options.teamDialActivityIntervalMs ? { intervalMs: options.teamDialActivityIntervalMs } : {}),
+    });
+    this.dialer.registerPooledRinging((campaignId) => this.teamDialActivity.noteRinging(campaignId));
+    this.agents.onAvailable((sessionId) => this.teamDialActivity.onAgentAvailable(sessionId));
     this.inboundCalls = new InboundCallService({
       bridge,
       agents: this.agents,
@@ -1055,6 +1074,7 @@ export class AgencyRuntime {
     // The listens first (each ends `server_shutdown`, its row closed) while the bridge still runs.
     await this.listen.shutdown();
     this.stopStationSweep();
+    this.teamDialActivity.stop();
     this.dialer.stop();
     this.manualDialer.stop();
     this.wrapup.stop();
@@ -1120,6 +1140,7 @@ export class AgencyRuntime {
     // Timer only, the snapshot kept, as the live-concurrency one.
     this.predictiveEstimatesMetrics?.stop();
     this.predictiveEstimatesMetrics = null;
+    this.teamDialActivity.stop();
     this.dialer.stop();
     this.manualDialer.stop();
     // Timers only — agents are NOT returned to the pool here. Their sockets die

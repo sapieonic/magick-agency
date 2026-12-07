@@ -287,6 +287,8 @@ function StationScreen({
     agentState === 'available' && dialing && connection === 'open' && panelAttempt === null && !inboundActive,
   );
   const diallingCustomer = dialActivity?.dialling === true;
+  // Ring first (AS21): a predictive campaign's calls ring for the team. `null` elsewhere.
+  const teamCalls = station.teamDialActivity === null ? null : station.teamDialActivity.ringing ? 'ringing' : 'quiet';
 
   // ── Start of day ────────────────────────────────────────────────────────────
   const notWorkingYet = agentState === 'offline' && live === null;
@@ -373,6 +375,7 @@ function StationScreen({
     campaignReason: station.campaignReason,
     queue,
     diallingCustomer,
+    teamCalls,
     breakReasonLabel: cons.breakReasonLabel,
     breakLimitMinutes: cons.breakLimitMinutes,
     breakElapsedMs,
@@ -1037,7 +1040,15 @@ function StationScreen({
         <>
           <WaitingCard
             quiet={quiet}
-            headline={quiet ? STATION_COPY.noCallsBody : diallingCustomer ? STATION_COPY.dialling : STATION_COPY.nextCallComing}
+            headline={
+              quiet
+                ? STATION_COPY.noCallsBody
+                : diallingCustomer
+                  ? STATION_COPY.dialling
+                  : teamCalls === 'ringing'
+                    ? STATION_COPY.teamRinging
+                    : STATION_COPY.nextCallComing
+            }
             waiting={station.agentStateSince ? <>{STATION_COPY.waiting}: <b><SinceClock anchor={station.agentStateSince} clock={clock} /></b></> : null}
             line={unanswered > 0 ? STATION_COPY.noAnswerFromLast(unanswered) : null}
           />

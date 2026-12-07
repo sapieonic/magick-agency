@@ -7,6 +7,7 @@ import type {
   AgencySessionBootstrap,
   AgencyStationErrorFrame,
   AgencyStationReleasedFrame,
+  AgencyTeamDialActivity,
 } from '../../types/agency';
 import type {
   AgencyCampaignChangeReason,
@@ -260,6 +261,11 @@ export interface UseAgencyStationResult {
    * console smooths the gap between one dial and the next (`useDialActivityDisplay`).
    */
   dialActivity: AgencyDialActivity | null;
+  /**
+   * Ring first (AS21): whether a predictive campaign's dials ring for the team now
+   * (`team_dial_activity`, `ready.team_dial_activity`); `null` on every other campaign.
+   */
+  teamDialActivity: AgencyTeamDialActivity | null;
   /**
    * Floor assist (LF4, LF15): the agent's open Need help request, as the raise's answer, `ready`
    * and `help_cleared` state it; what the station says about the last one (answered, lapsed);
