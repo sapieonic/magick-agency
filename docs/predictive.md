@@ -135,8 +135,9 @@ what was built and the deviations, §12 the rulings it needed (PR16–PR34, pend
 
 Stage 3's console side (New campaign's step 4 cards and the conflict handling of §3, Settings,
 templates), stage 7 (the station and the app), stage 8 (answering-machine detection), an e2e spec
-with a simulated carrier that can cancel ringing, docs, and a pilot on one tenant. Status: not
-started.
+with a simulated carrier that can cancel ringing, docs, and a pilot on one tenant. Status: **being
+built** (2026-12-07): §13 says what is built and the two proposals pending Manas, §14 the rulings;
+the pilot's runbook and checklist are in `docs/operations.md` ("Predictive: the pilot runbook").
 
 ## 7. What it changes elsewhere
 
@@ -614,3 +615,22 @@ not waited for (it can only log when the pool closes); the near-target alert's t
 | PR32 | **The pick at the answer has a deadline**: the attempt's grace less 500 ms (at least 250 ms). Past it the customer gets the no-agent action (`no_agent_available`, the pick counted `error`), and an agent a late reply reserved is handed back | Default, pending Manas |
 | PR33 | **A PATCH's conditions judged under the campaign row's lock.** A PATCH naming a field the conditions read (the mode, the assignment mode, the carrier, the clip, the no-agent action, machine detection), the target or the pause limit is judged inside its write, on the row as locked: the conditions and the predictive bounds (the target under the pause limit, PR26), so two PATCHes at once cannot together make a predictive campaign with no clip, off the shared list or with its target at its pause limit, and answer the same 409 or 400 as alone, never a 500. The flag is read by the route, outside the lock, when the PATCH makes the campaign predictive on the row it read; under the lock only when it makes it predictive there alone (another PATCH switched it to power meanwhile) | Default, pending Manas |
 | PR34 | **The near-target alert warns at 80% of the target for 10 minutes.** At our answer rates (15–22%) the day's rate seldom nears the target. At 40–70% answered the day rule settles into PR8's sawtooth round the target, so the warning can stay on for much of such a campaign's day while the brake does its normal work. Kept as the brief's early warning; the alternatives are to warn only above the target, or to build PR8's margin (recover at the target less 0.25 points), which would also bring those days under it | Default, pending Manas |
+
+## 13. Phase 3: product and rollout
+
+### Two proposals pending Manas
+
+Both are open questions, not built: the server behaves as phase 2 left it until Manas decides.
+The screens and reports show both figures apart, so they read true under either answer, and the
+attempt carries what each needs (0097: `pooled`, `surplus_cancelled`).
+
+| ID | Proposal | Today | Status |
+|---|---|---|---|
+| PR23-alt | **A "no agent free" abandon on a predictive campaign does not spend the customer's attempt.** It is our pacing's fault that nobody was free, not the customer's: settle it on the our-fault ledger (`agency_contacts.our_fault_attempts`, bounded by `OUR_FAULT_REDIAL_BOUND`) and redial later, as an `agent_disconnected` call is. A `station_lost` or `bind_failed` abandon on the pooled path would follow the same rule | PR23: charged to the customer's allowance like any abandoned call (`abandoned` retry policy) | **Proposed, pending Manas** |
+| PR21-alt | **Rings cancelled as surplus are not dials.** A ring pacing hung up before any answer (`surplus_cancelled`) reached nobody and was our choice: leave it out of the campaign's dials and the connect rate's denominators, and show it apart as "Rings cancelled" | PR21: counted as a placed dial in the campaign's figures (dials, connect-rate denominators), never an agent's | **Proposed, pending Manas** |
+
+How the screens hold under either answer: the campaign's predictive panel shows "No agent free"
+abandons and "Rings cancelled" as figures of their own beside the dials, and says whether the
+rings are counted in the dials (one line of copy changes if Manas takes PR21-alt). Per-agent
+figures never count either: neither is an agent's call.
+
