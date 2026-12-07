@@ -370,12 +370,23 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
       bridge.end(attemptId, 'completed');
       return res;
     });
+    // The answer's own row write held back until the end has been written: the order a loaded
+    // process can produce (its write is issued before the pick but not awaited). The ended row
+    // must carry the answer itself, not rely on that write landing first.
+    const setState = agencyAttemptRepository.setState.bind(agencyAttemptRepository);
+    let releaseAnswered!: () => void;
+    const answeredHeld = new Promise<void>((resolve) => { releaseAnswered = resolve; });
+    vi.spyOn(agencyAttemptRepository, 'setState').mockImplementation(async (id, state, patch) => {
+      if (state === 'answered') await answeredHeld;
+      return setState(id, state, patch);
+    });
     const baseline = agent.socket.sent.length;
     attemptId = await world.dial();
     bridge.answer(attemptId);
     const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'ended', 'the end');
     expect(row['reserved_agent_id']).toBeNull();
     expect(row['answered_at']).not.toBeNull();
+    releaseAnswered();
     await waitFor(() => rt.agents.get(agent.sessionId), (s) => s?.state === 'available', 'back to available');
     expect(picks).not.toHaveBeenCalled();
     expect(binds).not.toHaveBeenCalled();

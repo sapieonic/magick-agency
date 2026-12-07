@@ -2603,6 +2603,12 @@ export class AgencyDialer implements PooledDialer {
       outcome,
       ended_at: new Date(),
       talk_seconds: ev.talkTimeSeconds,
+      // The carrier's answer, in the same statement as the end: the `answered` arm's own write is
+      // issued without being awaited (a pooled answer issues it before its pick), so on a call the
+      // customer drops at once it can land after this one, and until it did the ended row read
+      // "never answered" to every reader. The same instant that write carries (`live.answeredAt`,
+      // the bridge's anchor), so `COALESCE` changes nothing when it landed first.
+      ...(live.answeredAt ? { answered_at: live.answeredAt } : {}),
       // Only on an abandoned attempt: NULL in this column means "not abandoned",
       // and `COALESCE` in `setState` would keep a stale value rather than clear
       // it, so writing it unconditionally would be writing a claim.
