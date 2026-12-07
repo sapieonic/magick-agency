@@ -12,13 +12,26 @@
  * customer picked up in it).
  *
  * "Today" is the campaign's calendar day in its `default_timezone` (the zone its calling window
- * is read in), from that zone's midnight; a campaign with no usable zone counts the UTC day. The
- * zone is checked here (`isUsableTimezone`) before it reaches Postgres, so one campaign's bad
- * zone cannot fail the statement for every campaign.
+ * is read in), from that zone's midnight; a campaign with no usable zone counts the UTC day (PR19).
+ * The zone is checked here before it reaches Postgres, so one campaign's bad zone cannot fail the
+ * statement for every campaign: first by this process's `Intl` (`isUsableTimezone`, which refuses
+ * an abbreviation such as `EST`), then against Postgres's own zone database (`postgresZoneName`,
+ * `agency/zone.ts`), because the statement cuts the day with `AT TIME ZONE` and Postgres's tzdata
+ * can lack a zone ICU knows (a newly added zone, an older server image): such a zone raises
+ * `22023`, and every led campaign would read NaN counts. The statement gets Postgres's own name
+ * for the zone (a legacy name it lacks, such as `Asia/Calcutta`, resolves to the current one),
+ * else UTC for that campaign alone.
+ *
+ * No round trip a minute for it: a zone Postgres knows is remembered for the process's life (by
+ * `postgresZoneName`), one it does not know here for {@link UNKNOWN_ZONE_RETRY_MS}. Reading
+ * `pg_timezone_names` inside the statement instead would add about 10 ms to every minute's
+ * statement (the view reads every zone file; about 300 ms on a connection's first read; measured
+ * on Postgres 16).
  */
 import { getPool } from '@magick-agency/db';
 import { ABANDONED_ATTEMPT_PREDICATE_SQL } from '@magick-agency/domain/abandonment-predicate';
 import { isUsableTimezone } from '@magick-agency/domain/zone-clock';
+import { postgresZoneName } from '../../../agency/zone.js';
 
 /** Answered and abandoned calls over one period. */
 export interface BrakePeriodCounts {
@@ -32,9 +45,41 @@ export interface BrakeCounts {
   readonly lastMinute: BrakePeriodCounts;
 }
 
-/** The zone "today" is cut in for a campaign: its own when usable, else UTC. */
+/** The zone "today" is cut in for a campaign, by `Intl` alone: its own when usable, else UTC. */
 export function brakeDayZone(timezone: string | null | undefined): string {
   return isUsableTimezone(timezone) ? timezone!.trim() : 'UTC';
+}
+
+/** How long a zone Postgres did not know is cut in UTC before Postgres is asked again. */
+export const UNKNOWN_ZONE_RETRY_MS = 60 * 60_000;
+
+/** Zones Postgres did not know (lower-cased) → when it was asked. */
+const unknownZones = new Map<string, number>();
+
+/**
+ * The zone the statement cuts "today" in for each campaign, in order: {@link brakeDayZone}'s, as
+ * Postgres names it, else UTC. Throws when Postgres cannot be asked (the caller reads that as
+ * counts it cannot read, as it does a failed statement).
+ */
+export async function brakeDayZones(timezones: ReadonlyArray<string | null>, now = Date.now()): Promise<string[]> {
+  const intl = timezones.map((tz) => brakeDayZone(tz));
+  const resolved = new Map<string, string>();
+  await Promise.all([...new Set(intl)].map(async (zone) => {
+    if (zone === 'UTC') { resolved.set(zone, zone); return; }
+    const key = zone.toLowerCase();
+    const missedAt = unknownZones.get(key);
+    if (missedAt !== undefined && now - missedAt < UNKNOWN_ZONE_RETRY_MS) { resolved.set(zone, 'UTC'); return; }
+    const name = await postgresZoneName(zone);
+    if (name === null) unknownZones.set(key, now);
+    else unknownZones.delete(key);
+    resolved.set(zone, name ?? 'UTC');
+  }));
+  return intl.map((zone) => resolved.get(zone)!);
+}
+
+/** Forget the zones Postgres did not know (tests). */
+export function resetBrakeUnknownZonesForTests(): void {
+  unknownZones.clear();
 }
 
 /**
@@ -70,8 +115,8 @@ SELECT z.campaign_id::text AS campaign_id,
 export class AgencyPredictiveBrakeRepository {
   /**
    * Counts for every campaign asked, one row each (a campaign with no answered call has zeros:
-   * the `LEFT JOIN`). Throws when the statement fails; the caller reads that as counts it cannot
-   * read (NaN), which `checkBrake` turns into no change.
+   * the `LEFT JOIN`). Throws when the statement or a zone's lookup ({@link brakeDayZones}) fails;
+   * the caller reads that as counts it cannot read (NaN), which `checkBrake` turns into no change.
    *
    * The predicate's columns are unqualified (it is written for the attempts table alone): it is
    * evaluated inside the CTE, where that table is the only relation.
@@ -85,7 +130,7 @@ export class AgencyPredictiveBrakeRepository {
       answered_minute: number; abandoned_minute: number;
     }>(
       BRAKE_COUNTS_SQL,
-      [campaigns.map((c) => c.id), campaigns.map((c) => brakeDayZone(c.timezone))],
+      [campaigns.map((c) => c.id), await brakeDayZones(campaigns.map((c) => c.timezone))],
     );
     for (const r of rows) {
       out.set(r.campaign_id, {
