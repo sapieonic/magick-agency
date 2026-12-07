@@ -281,7 +281,7 @@
   {
     "name": "agency_bind_total",
     "kind": "Counter",
-    "description": "Late-bind attempts by result: bound, or the AgencyAbandonReason that stopped it",
+    "description": "Binds of a picked agent (late binding, and a pooled call at its answer) by result: bound, or the AgencyAbandonReason that stopped it",
     "attributes": [
       "campaign_id",
       "result",

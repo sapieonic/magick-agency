@@ -225,9 +225,9 @@ export function predictiveConditionsRefusal(input: {
  *    assignment mode is refused, keyed by `dialling_mode`. With `assignment` unset the mode comes
  *    from the chain at New campaign, and the create's check judges it there.
  *  - The carrier, when the template sets `numbers` (account templates, CT15): one that does not
- *    declare `cancelsRinging` is refused, keyed by `telephony_provider`; and (whatever the mode)
- *    `machine_detection` on a carrier that does not declare `machineDetection`, keyed by
- *    `machine_detection`.
+ *    declare `cancelsRinging` is refused, keyed by `telephony_provider`.
+ *  - `machine_detection` (whatever the mode), keyed by `machine_detection`: on the template's own
+ *    carrier when it sets `numbers`, else refused while no carrier declares `machineDetection`.
  *
  * Not judged on a template: the flag (a template is offered as Power where the account cannot use
  * predictive, CT5's `section_flag_off`), the clip (no section holds `abandon_announcement_id`; the

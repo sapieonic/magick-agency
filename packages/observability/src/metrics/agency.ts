@@ -940,7 +940,7 @@ export const agencyAnswerToBridgeSeconds = histogram<'tenant_id' | 'provider'>(m
  * listed `no_agent_available` as a possible result; it never was.
  */
 export const agencyBindTotal = counter<'tenant_id' | 'campaign_id' | 'result'>(meter, 'agency_bind_total', {
-  description: 'Late-bind attempts by result: bound, or the AgencyAbandonReason that stopped it',
+  description: 'Binds of a picked agent (late binding, and a pooled call at its answer) by result: bound, or the AgencyAbandonReason that stopped it',
 });
 
 /**
