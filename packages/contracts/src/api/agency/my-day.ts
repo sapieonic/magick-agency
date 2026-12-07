@@ -115,8 +115,9 @@ export interface AgencyMyDay {
   dialed: number;
   /**
    * Predictive calls put through to this agent today when a customer answered (rung for the
-   * team, not dialled for them; `calls` counts them like any call they handled). Always sent by
-   * this server; absent from an older one, read as 0.
+   * team, not dialled for them; `calls` counts them like any call they handled, so this is never
+   * above `calls` but for a write lost to a fault: the agent is written on the call only after it
+   * was put through to them). Always sent by this server; absent from an older one, read as 0.
    */
   calls_taken?: number;
   /** The agent's talk time today, in whole seconds (the record's `talk_seconds` rule). */
