@@ -712,6 +712,28 @@ describe('StationRegistry.noteWorkingDrop: a blip (`returned`) or `lost`, at the
     expect(reg.pendingDropCount()).toBe(0);
   });
 
+  it('two drops reported back to back (the first report\'s state read outlived a reattach and a second drop): the first is `returned`, the second gets its own full 20 s', async () => {
+    // FALSIFIED by `noteWorkingDrop` not settling a drop still pending: the first is overwritten,
+    // never counted, and its timer counts the second `lost` early.
+    const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
+    const first = fakeWs();
+    await reg.attach({ sessionId: 's1', ws: first as any, ...ENTRY });
+    await reg.detach('s1', first as any);
+    reg.noteWorkingDrop('s1', DROP);
+    vi.advanceTimersByTime(5_000);
+    reg.noteWorkingDrop('s1', { ...DROP, state: 'wrapup' });
+    expect(metrics.trackStationDisconnect.mock.calls).toEqual([['t1', 'web', 'available', 'returned']]);
+
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS - 1);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(metrics.trackStationDisconnect.mock.calls).toEqual([
+      ['t1', 'web', 'available', 'returned'],
+      ['t1', 'web', 'wrapup', 'lost'],
+    ]);
+    expect(reg.pendingDropCount()).toBe(0);
+  });
+
   it('each session has its own verdict', async () => {
     const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
     for (const id of ['a', 'b']) {
