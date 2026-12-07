@@ -102,6 +102,11 @@ export const STATION_COPY = {
   callLaterSoon: (minutes: number) => (minutes <= 0 ? 'now' : `in ${minutes} min`),
   noAnswerFromLast: (n: number) => (n === 1 ? 'No answer from the last number.' : `No answer from the last ${n} numbers.`),
   diallingSubtitle: 'We are calling a customer for you. Stay on this screen.',
+  // Ring first (AS21): a predictive campaign's calls ring for the whole team, and the customer
+  // goes to the agent who has waited longest when they answer.
+  teamRinging: 'Calls are ringing for your team…',
+  teamRingingSubtitle: 'You will see the customer as soon as they answer. Stay on this screen.',
+  teamQuietSubtitle: 'Calls ring for your whole team. You will see the customer as soon as they answer.',
   takeBreak: 'Take break',
 
   // 02b banners

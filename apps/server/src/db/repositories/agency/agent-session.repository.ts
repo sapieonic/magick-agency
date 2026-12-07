@@ -546,7 +546,9 @@ export class AgencyAgentSessionRepository {
    * null when there is no such session; the caller's `left_at` check is unchanged. The row
    * carries its campaign's `assignment_mode` as `campaign_assignment_mode` (null for a
    * soft-phone session), joined here so the attach reads the campaign row only on a `strict`
-   * or `preferred` campaign, whose `ready` carries the agent's queue (CA3).
+   * or `preferred` campaign, whose `ready` carries the agent's queue (CA3), and its
+   * `dialling_mode` as `campaign_dialling_mode`, so a predictive campaign's `ready` carries the
+   * team's dial activity (AS21) with no further read.
    *
    * `$2` is typed at each use (`42P08` otherwise). `cur` and `upd` project the same
    * table's columns in the same order, so the `UNION ALL` lines up; `cur` is the
@@ -565,7 +567,7 @@ export class AgencyAgentSessionRepository {
             AND cur.client_kind IS DISTINCT FROM $2::varchar
          RETURNING s.*
        )
-       SELECT r.*, c.assignment_mode AS campaign_assignment_mode
+       SELECT r.*, c.assignment_mode AS campaign_assignment_mode, c.dialling_mode AS campaign_dialling_mode
          FROM (SELECT * FROM upd
                UNION ALL
                SELECT * FROM cur WHERE NOT EXISTS (SELECT 1 FROM upd)) r

@@ -92,6 +92,12 @@ export interface StationViewInput {
   queue: AgencyQueueState | null | undefined;
   /** Late binding: a hidden dial for this agent is ringing, which outranks "nothing due". */
   diallingCustomer: boolean;
+  /**
+   * Ring first (AS21): on a predictive campaign, whether its calls ring for the team now
+   * (`ringing`, which outranks "nothing due" as a hidden dial does) or not (`quiet`); null or
+   * absent on any other campaign, which keeps today's words.
+   */
+  teamCalls?: 'ringing' | 'quiet' | null;
   breakReasonLabel: string | null;
   breakLimitMinutes: number | null;
   /** How long the agent has been on break, in ms; null when not on break or not known yet. */
@@ -196,6 +202,7 @@ export function stationScreen(input: StationViewInput): StationScreen {
   // available
   if (input.diallingCustomer) return 'ready';
   if (!input.dialing) return 'no_calls';
+  if (input.teamCalls === 'ringing') return 'ready';
   if (input.queue && input.queue.due === false) return 'no_calls';
   return 'ready';
 }
@@ -212,7 +219,16 @@ function bandFor(screen: StationScreen, input: StationViewInput): Pick<StationVi
       return { tone: 'problem', icon: 'wifi_off', title: STATION_COPY.noInternetTitle, subtitle: STATION_COPY.noInternetSubtitle };
     }
     case 'ready':
-      return { tone: 'ready', icon: 'headphones', title: STATION_COPY.readyTitle, subtitle: STATION_COPY.readySubtitle };
+      return {
+        tone: 'ready',
+        icon: 'headphones',
+        title: STATION_COPY.readyTitle,
+        subtitle: input.teamCalls === 'ringing'
+          ? STATION_COPY.teamRingingSubtitle
+          : input.teamCalls === 'quiet'
+            ? STATION_COPY.teamQuietSubtitle
+            : STATION_COPY.readySubtitle,
+      };
     case 'no_calls':
       return {
         tone: 'quiet',

@@ -289,6 +289,13 @@ abstract final class StationCopy {
   // number, the name or anything else about the contact.
   static const diallingHeadline = 'Dialling a customer…';
 
+  // ── Ring first (AS21): a predictive campaign's calls ring for the whole team ──
+  // The customer goes to the agent who has waited longest when they answer; until then nobody
+  // is shown anything about them.
+  static const teamRingingHeadline = 'Calls are ringing for your team…';
+  static const teamRingingLine = 'You will see the customer as soon as they answer.';
+  static const teamQuietLine = 'Calls ring for your whole team. You will see the customer as soon as they answer.';
+
   /// The line under the headline after hidden dials went unanswered; null for none.
   static String? unansweredLine(int unansweredInARow) => unansweredInARow <= 0
       ? null

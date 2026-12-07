@@ -35,7 +35,7 @@ import {
   withDeadline,
 } from '../utils/agencyStationLiveness';
 import { INITIAL_STATION_STATE, stationReducer, type StationHelpPressAction } from '../utils/agencyStationReducer';
-import { parseDialActivity } from '../utils/agencyStationIdle';
+import { parseDialActivity, parseTeamDialActivity } from '../utils/agencyStationIdle';
 import { toAbsoluteWsUrl } from '../utils/agencyStationWsUrl';
 import { useStationUnloadGuard } from './useStationUnloadGuard';
 import type {
@@ -216,6 +216,7 @@ export function useAgencyStation(
     inboundCall,
     customerWaiting,
     dialActivity,
+    teamDialActivity,
     help,
     helpNotice,
     helpFrames,
@@ -1067,6 +1068,26 @@ export function useAgencyStation(
           return;
         }
 
+        case 'team_dial_activity': {
+          /**
+           * Ring first (AS21): whether the campaign's dials ring for the team, sent on a change to
+           * the campaign's waiting agents. It moves the waiting screen's copy and nothing else: no
+           * agent state, no panel, no cue. Guarded like `dial_activity`.
+           */
+          const activity = parseTeamDialActivity(frame);
+          if (!activity) {
+            logDiagnostic('team_dial_activity_malformed', JSON.stringify(frame).slice(0, 200));
+            return;
+          }
+          const stationCampaign = bootstrapRef.current?.campaign_id ?? null;
+          if (stationCampaign && typeof frame.campaign_id === 'string' && frame.campaign_id !== stationCampaign) {
+            logDiagnostic('team_dial_activity_other_campaign', frame.campaign_id);
+            return;
+          }
+          dispatch({ type: 'team_dial_activity', activity });
+          return;
+        }
+
         case 'inbound_call': {
           /**
            * **An inbound call's every change** (P2, `docs/inbound.md` §6), and its restatement
@@ -1761,6 +1782,7 @@ export function useAgencyStation(
     inboundCall,
     customerWaiting,
     dialActivity,
+    teamDialActivity,
     help,
     helpNotice,
     helpFrames,

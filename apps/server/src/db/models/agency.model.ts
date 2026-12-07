@@ -608,10 +608,13 @@ export interface AgencyAgentSessionRecord {
 /**
  * The station attach's session read (`readForStationAttach`): the session row, plus its
  * campaign's `assignment_mode` (null for a soft-phone session, which has no campaign), so the
- * attach reads the campaign row only when the mode needs it (contact assignment, CA3).
+ * attach reads the campaign row only when the mode needs it (contact assignment, CA3), and its
+ * `dialling_mode`.
  */
 export type AgencyStationAttachRecord = AgencyAgentSessionRecord & {
   campaign_assignment_mode: AgencyAssignmentMode | null;
+  /** The campaign's `dialling_mode` (null for a soft-phone session): a predictive one's `ready` says so (AS21). */
+  campaign_dialling_mode: AgencyDiallingMode | null;
 };
 
 /** A session on a campaign: the kind every campaign-scoped path works with. */

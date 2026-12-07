@@ -176,6 +176,7 @@ class StationViewMapper {
       fatal: fatal,
       queue: _queueFor(s.queue),
       dialActivity: dialActivityOf(s, gapHeld: dialGapHeld),
+      teamCalls: teamCallsOf(s),
       myContactsOffered: myContactsOfferedBy(bootstrap),
       assignsContacts: assignsContactsBy(bootstrap),
       inbound: _inboundFor(s.inboundOnScreen, inboundHangupFailure, masked: bootstrap?.masksPhone ?? false),
@@ -415,6 +416,14 @@ class StationViewMapper {
     final dialling = a.ringing || gapHeld;
     if (!dialling && a.unansweredInARow == 0) return null;
     return DialActivityView(dialling: dialling, unansweredInARow: a.unansweredInARow);
+  }
+
+  /// Ring first (AS21): the campaign's calls for the team, when `ready` said
+  /// the campaign is predictive; null otherwise.
+  static TeamCalls? teamCallsOf(StationState s) {
+    final a = s.teamDialActivity;
+    if (a == null) return null;
+    return a.ringing ? TeamCalls.ringing : TeamCalls.quiet;
   }
 
   /// The agent's own queue, its next time on this device's clock.
