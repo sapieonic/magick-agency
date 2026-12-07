@@ -95,6 +95,8 @@ describe('agent workbook', async () => {
       ['Talking (agent leg)', 'talk_time'],
       ['Occupancy (talk + wrap-up ÷ station)', 'occupancy'],
       ['On a call, share of station time', 'on_call_share'],
+      ['Dials', 'dials'],
+      ['Calls taken', 'calls_taken'],
       ['Connect rate', 'connect_rate'],
       ['Success rate', 'success_rate'],
       ['Average handle time', 'aht'],
@@ -168,7 +170,8 @@ describe('agent workbook', async () => {
     const legacy = d.per_campaign.find((r) => !r.rates_reportable)!;
     let cell: unknown;
     ws.eachRow((r) => {
-      if (r.getCell(1).value === legacy.campaign_name) cell = r.getCell(7).value;
+      // Column 8: Campaign, Time zone, Dials, Calls taken (RP17), Connected, First dials, People reached, Connect rate.
+      if (r.getCell(1).value === legacy.campaign_name) cell = r.getCell(8).value;
     });
     expect(cell).toBe('Not enough calls to rate');
   });

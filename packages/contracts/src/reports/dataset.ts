@@ -55,6 +55,8 @@ export interface ReportRange {
 export const REPORT_DEFINITION_KEYS = {
   agent: [
     'dials',
+    // Predictive (RP17): calls put through to the agent at the answer, not dials.
+    'calls_taken',
     'first_dials',
     'connected',
     'connect_rate',
@@ -89,6 +91,8 @@ export const REPORT_DEFINITION_KEYS = {
   ],
   campaign: [
     'dials',
+    // Predictive (RP17): the agents table's calls taken.
+    'calls_taken',
     'first_dials',
     'connected',
     'conversations',
@@ -117,6 +121,7 @@ export const REPORT_DEFINITION_KEYS = {
   ],
   account: [
     'dials',
+    'calls_taken',
     'first_dials',
     'connected',
     'conversations',

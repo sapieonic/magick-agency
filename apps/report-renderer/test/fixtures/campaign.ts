@@ -610,6 +610,7 @@ export function campaignFixture(options: { attemptsCap?: number } = {}): { datas
 export function campaignDefinitions() {
   return [
     { key: 'dials', label: 'Dials', text: 'Every call placed in the window, wrap-up redials included.' },
+    { key: 'calls_taken', label: 'Calls taken', text: 'In the agents table: predictive calls put through to each agent when a customer answered. They are in the campaign\'s dials, but not in an agent\'s own dials or connect rate, which count only the dials placed for that agent; an agent who only took predictive calls has no connect rate, shown as a dash.' },
     { key: 'first_dials', label: 'First dials', text: 'Dials that were not wrap-up redials: the connect rate\'s denominator.' },
     { key: 'connected', label: 'Connected', text: 'Calls answered and bridged to an agent, not counting wrap-up redials.' },
     { key: 'conversations', label: 'Conversations', text: 'Calls an agent spoke on, a wrap-up redial chain once: the success rate\'s denominator.' },

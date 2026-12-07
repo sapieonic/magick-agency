@@ -107,8 +107,18 @@ export interface AgencyMyDay {
    * same number. The target bar counts these.
    */
   calls: number;
-  /** Every attempt dialled for this agent today, answered or not. Context only, never the bar. */
+  /**
+   * Every attempt dialled for this agent today (reserved to them before it was placed), answered or
+   * not. Context only, never the bar. A predictive call put through to them at the answer is not
+   * one: it is in {@link calls_taken} (CP19).
+   */
   dialed: number;
+  /**
+   * Predictive calls put through to this agent today when a customer answered (rung for the
+   * team, not dialled for them; `calls` counts them like any call they handled). Always sent by
+   * this server; absent from an older one, read as 0.
+   */
+  calls_taken?: number;
   /** The agent's talk time today, in whole seconds (the record's `talk_seconds` rule). */
   talk_seconds: number;
   /**

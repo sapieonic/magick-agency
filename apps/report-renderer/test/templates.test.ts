@@ -407,3 +407,58 @@ describe('account report', () => {
     expect(text(block(html, 'data-block', 'notes'))).toContain('stops at 5,000 rows');
   });
 });
+
+describe('predictive calls taken (RP17): never a near-100% connect rate', () => {
+  it('agent review: an agent who only took predictive calls reads a dash with its reason, and the calls taken', () => {
+    const { dataset: base } = agentFixture();
+    const taken = base.record.connected;
+    const d = {
+      ...base,
+      record: { ...base.record, attempts: 0, calls_taken: taken, connect_rate_pct: null },
+      roster_row: base.roster_row ? { ...base.roster_row, attempts: 0, calls_taken: taken, connect_rate_pct: null, rates_reportable: false } : null,
+      daily: base.daily.map((r) => ({ ...r, calls_taken: r.connected, dials: 0, first_dials: 0, human_connects: 0 })),
+      per_campaign: base.per_campaign.map((r) => ({ ...r, attempts: 0, first_dials: 0, human_connects: 0, calls_taken: r.connected, connect_rate_pct: null, rates_reportable: false })),
+    };
+    const html = renderReportHtml(d, NO_FONTS);
+    const kpi = text(block(html, 'data-kpi', 'connect_rate'));
+    expect(kpi).toContain('— (predictive calls only)');
+    expect(kpi).toContain('rung for the whole team');
+    expect(kpi).not.toMatch(/100(\.0)?%/);
+    expect(text(block(html, 'data-kpi', 'connected'))).toContain(`of 0 dials and ${count(taken)} predictive calls taken`);
+    const page = text(block(html, 'data-page', 'campaigns'));
+    expect(page).toContain('Calls taken');
+    expect(page).toContain('— (predictive calls only)');
+  });
+
+  it('agent review: a power-only review keeps its columns', () => {
+    const { dataset: d } = agentFixture();
+    // The definitions page names every figure; the tables keep their columns.
+    const html = renderReportHtml(d, NO_FONTS);
+    expect(text(block(html, 'data-page', 'campaigns'))).not.toContain('Calls taken');
+    expect(text(block(html, 'data-page', 'presence'))).not.toContain('Calls taken');
+  });
+
+  it('campaign report: the agents table shows calls taken and a dash for an agent with no dials of their own', () => {
+    const { dataset: base } = campaignFixture();
+    const first = base.activity.agents.find((a) => a.agent_user_id !== null)!;
+    const d = {
+      ...base,
+      activity: {
+        ...base.activity,
+        agents: base.activity.agents.map((a) => (a === first ? { ...a, calls_taken: a.dials, dials: 0, redials: 0, human_connects: 0 } : a)),
+      },
+    };
+    const agents = text(block(renderReportHtml(d, NO_FONTS), 'data-block', 'agents'));
+    expect(agents).toContain('Calls taken');
+    expect(agents).toContain('— (predictive calls only)');
+    expect(agents).toContain('rung for the whole team');
+  });
+
+  it('account report: an agent row with calls taken and no rate reads the dash', () => {
+    const { dataset: base } = accountFixture();
+    const d = { ...base, agents: base.agents.map((a, i) => (i === 0 ? { ...a, attempts: 0, calls_taken: a.connected, connect_rate_pct: null, rates_reportable: false } : a)) };
+    const agents = text(block(renderReportHtml(d, NO_FONTS), 'data-block', 'agents'));
+    expect(agents).toContain('Calls taken');
+    expect(agents).toContain('— (predictive calls only)');
+  });
+});

@@ -2,6 +2,7 @@ import { agentDurationLong, agentPct, agentSeconds } from '../../agencyAgentPerf
 import { AGENCY_ROSTER_MIN_RATE_DENOMINATOR } from '../../../types/agency-stats';
 import type { AgencyRosterAgentRowWithName } from '../../../types/agency-stats';
 import { formatCount } from '../../format/number';
+import { connectRateRungForTeam, RUNG_FOR_TEAM_SHORT } from '../callsTaken';
 
 /*
   The roster's per-row cells: each metric as measured / withheld / unmeasured,
@@ -181,6 +182,11 @@ export function successRateReportable(row: AgencyRosterAgentRowWithName): boolea
  * carry and is deferred to phase 02. It is not derivable here.)
  */
 export function connectRateCell(row: AgencyRosterAgentRowWithName): RosterCell {
+  // CP19: an agent who took predictive calls and has no rate to quote (none or too few dials
+  // placed for them) reads "—" with the reason, never "Not enough calls" over their 0 dials.
+  if (connectRateRungForTeam(row.connect_rate_pct !== null && row.rates_reportable, row)) {
+    return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT };
+  }
   if (row.connect_rate_pct === null) return unmeasuredCell();
   // The denominator of a CONNECT rate is dials. Rates and their denominators
   // travel together — the contract's rule, and the reason the two withheld cells

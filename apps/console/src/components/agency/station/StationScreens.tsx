@@ -280,6 +280,16 @@ export function MyDayCard({ day }: { day: MyDay }) {
         <span className={styles.num}>{day.willPay}</span>
       </div>,
     );
+  } else if (day.callsTaken > 0 && (day.dialled ?? 0) === 0) {
+    // CP19: on a predictive day nothing is dialled for the agent; their calls were put through
+    // to them. "0 numbers dialled" beside 30 calls would read as a fault.
+    rows.push(
+      <div key="taken" className={styles.stat} data-tone="coming" data-testid="my-day-calls-taken">
+        <span className={styles.statIcon} aria-hidden="true"><PhoneOutgoing size={22} /></span>
+        <span className={styles.statLabel}>{STATION_COPY.callsTaken}</span>
+        <span className={styles.num}>{day.callsTaken}</span>
+      </div>,
+    );
   } else if (day.dialled !== null) {
     rows.push(
       <div key="dialled" className={styles.stat} data-tone="coming" data-testid="my-day-dialled">

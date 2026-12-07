@@ -1191,8 +1191,9 @@ describe('benchmark.aht: percentiles for a metric the object had only as a poole
     expect(benchmark.occupancy_pct.median).toBeCloseTo(49.5);
     // And the object gained exactly three keys, so a fourth arriving unnoticed is a
     // failure here rather than a surprise on the wire.
+    // `calls_taken` added deliberately (predictive, CP19): Σ the rows' predictive calls taken.
     expect(Object.keys(benchmark).sort()).toEqual([
-      'agents', 'agents_rated', 'aht', 'aht_seconds', 'attempts', 'break_seconds',
+      'agents', 'agents_rated', 'aht', 'aht_seconds', 'attempts', 'break_seconds', 'calls_taken',
       'connect_rate', 'connect_rate_pct', 'connected', 'occupancy_pct',
       'shift_seconds', 'success_rate', 'success_rate_pct', 'successes',
       'talk_seconds', 'wrapup_seconds',

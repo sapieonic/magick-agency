@@ -7,6 +7,7 @@ import {
 } from './agencyAgentPerformance';
 import { agentDisplayName } from './agencyAgentFloor';
 import { unmeasuredCell, withheldRateCell, type RosterCell } from './agencyAgentRoster';
+import { connectRateRungForTeam, RUNG_FOR_TEAM_SHORT } from './agency/callsTaken';
 import type {
   AgencyGroupDimension,
   AgencyGroupPage,
@@ -349,6 +350,10 @@ export function contributionSuccessRateReportable(row: AgencyGroupRow): boolean 
  * derivation and same deletion as the roster's `connectRateCell`.
  */
 export function contributionConnectRateCell(row: AgencyGroupRow): RosterCell {
+  // CP19: a cell of predictive calls the agent took, with no rate to quote, says why.
+  if (connectRateRungForTeam(row.connect_rate_pct !== null && contributionRatesReportable(row), row)) {
+    return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT };
+  }
   if (row.connect_rate_pct === null) return unmeasuredCell();
   // A connect rate's denominator is DIALS. The roster's words and the roster's
   // helper, so the two tables cannot come to say this differently.

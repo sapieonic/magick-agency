@@ -2,6 +2,7 @@ import { durationWords, statClock } from '../format/duration';
 import { formatCount, pct as formatPct } from '../format/number';
 import type { AgencyAgentStatsTotals } from '../../types/agency-stats';
 import type { PerformanceReadout } from '../agencyCampaignPerformance';
+import { CALLS_TAKEN_LABEL, callsTaken, connectRateRungForTeam, RUNG_FOR_TEAM_WORDS } from './callsTaken';
 
 /*
   The per-agent surface's figures and readouts: the shared percentage, duration
@@ -76,7 +77,7 @@ export function agentCount(value: number | undefined): string {
 
 /** One of the three headline figures, in the order they are read. */
 export interface HeadlineFigure {
-  key: 'attempts' | 'connect_rate' | 'connected';
+  key: 'attempts' | 'connect_rate' | 'connected' | 'calls_taken';
   label: string;
   /**
    * What the label means, in one short clause. **Rendered**, not advisory.
@@ -91,6 +92,8 @@ export interface HeadlineFigure {
   value: string;
   /** False when {@link value} is a stand-in for an absent measurement. */
   known: boolean;
+  /** Why the value is a dash, for a tooltip and a screen reader (CP19's connect rate). */
+  why?: string;
 }
 
 /**
@@ -104,7 +107,11 @@ export interface HeadlineFigure {
  */
 export function headlineTrio(totals: AgencyAgentStatsTotals | undefined): HeadlineFigure[] {
   const rate = totals?.connect_rate_pct;
-  return [
+  // CP19: predictive calls put through to the agent are not their dials. With none dialled for
+  // them, the connect rate is a dash with its reason, never "Not measured yet" nor near 100%.
+  const rung = totals !== undefined && connectRateRungForTeam(typeof rate === 'number', totals);
+  const taken = callsTaken(totals);
+  const trio: HeadlineFigure[] = [
     {
       key: 'attempts',
       label: 'Dials',
@@ -125,8 +132,9 @@ export function headlineTrio(totals: AgencyAgentStatsTotals | undefined): Headli
       hint: 'How often a dial reached a person.',
       // `null` is "nobody has been dialled yet", which is not a 0% connect rate:
       // a dial that never happened has not failed to reach anybody.
-      value: rate === undefined ? '—' : rate === null ? 'Not measured yet' : agentPct(rate),
+      value: rate === undefined || rung ? '—' : rate === null ? 'Not measured yet' : agentPct(rate),
       known: typeof rate === 'number',
+      ...(rung ? { why: RUNG_FOR_TEAM_WORDS } : {}),
     },
     {
       key: 'connected',
@@ -136,6 +144,17 @@ export function headlineTrio(totals: AgencyAgentStatsTotals | undefined): Headli
       known: typeof totals?.connected === 'number',
     },
   ];
+  // The fourth figure only where there is one, so a power agent's tiles keep their three.
+  if (taken > 0) {
+    trio.push({
+      key: 'calls_taken',
+      label: CALLS_TAKEN_LABEL,
+      hint: 'Predictive calls put through to you when a customer answered. They count as conversations, not as dials.',
+      value: agentCount(taken),
+      known: true,
+    });
+  }
+  return trio;
 }
 
 // ─── The derived readouts ────────────────────────────────────────────────────

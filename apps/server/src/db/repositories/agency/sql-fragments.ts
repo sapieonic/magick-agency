@@ -555,6 +555,36 @@ export const MEASURED_WRAPUP_ATTEMPT_SQL = `a.wrapup_started_at IS NOT NULL
                   AND ${WRAPUP_MEASURED_RESOLUTIONS_SQL.replace('wrapup_resolution', 'a.wrapup_resolution')}`;
 
 /**
+ * The four expressions every attempts aggregate shares, campaign or agent: conversations,
+ * successes, the agent's talk and measured wrap-up. One text, interpolated by both
+ * {@link AGENCY_ATTEMPT_METRICS_SQL} and {@link AGENCY_AGENT_ATTEMPT_METRICS_SQL}, so they are the
+ * same bytes wherever a call handled is counted (a predictive call the agent took included).
+ */
+const HANDLED_METRICS_SQL = `-- Conversations, not bridged legs: a redialled conversation counts once
+              -- (CONVERSATION_ATTEMPT_SQL). attempts counts every dial, redials included.
+              COUNT(*) FILTER (WHERE ${CONVERSATION_ATTEMPT_SQL})::text AS connected,
+              COUNT(*) FILTER (WHERE ${CONVERSATION_ATTEMPT_SQL}
+                AND ${successDispositionSql({ attempt: 'a', catalog: 'c.disposition_catalog' })})::text
+                AS successes,
+              -- The AGENT's leg: ended_at - bridged_at, never the persisted
+              -- talk_seconds column (anchored on the carrier's answer, and nonzero
+              -- even when no agent bridged -- an abandoned attempt settles carrying
+              -- the apology clip's talk time). Orphans are excluded: the reaper
+              -- stamps ended_at at SWEEP time, so one crashed conversation would
+              -- contribute its whole time-until-sweep to whichever group it lands
+              -- in -- an agent's day, their roster line, or a grouped cell.
+              COALESCE(SUM(EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at))) FILTER (
+                WHERE ${AGENT_LEG_TALK_ATTEMPT_SQL}), 0)::text AS talk_seconds,
+              -- MEASURED wrap-up, never the wrapup_seconds allotment copied from
+              -- the campaign at wrap-up entry (averaging that hands
+              -- the operator their own setting back as if it were evidence), and
+              -- only the three resolutions that are evidence of how long wrap-up
+              -- takes.
+              COALESCE(SUM(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at))) FILTER (
+                WHERE ${MEASURED_WRAPUP_ATTEMPT_SQL}), 0)::text
+                AS wrapup_seconds`;
+
+/**
  * The FIVE metric expressions every agency attempts aggregate selects, in ONE
  * spelling.
  *
@@ -588,29 +618,7 @@ export const MEASURED_WRAPUP_ATTEMPT_SQL = `a.wrapup_started_at IS NOT NULL
  * cast it back to `numeric` — text ordering would rank `'9'` above `'400'`.
  */
 export const AGENCY_ATTEMPT_METRICS_SQL = `COUNT(*)::text AS attempts,
-              -- Conversations, not bridged legs: a redialled conversation counts once
-              -- (CONVERSATION_ATTEMPT_SQL). attempts counts every dial, redials included.
-              COUNT(*) FILTER (WHERE ${CONVERSATION_ATTEMPT_SQL})::text AS connected,
-              COUNT(*) FILTER (WHERE ${CONVERSATION_ATTEMPT_SQL}
-                AND ${successDispositionSql({ attempt: 'a', catalog: 'c.disposition_catalog' })})::text
-                AS successes,
-              -- The AGENT's leg: ended_at - bridged_at, never the persisted
-              -- talk_seconds column (anchored on the carrier's answer, and nonzero
-              -- even when no agent bridged -- an abandoned attempt settles carrying
-              -- the apology clip's talk time). Orphans are excluded: the reaper
-              -- stamps ended_at at SWEEP time, so one crashed conversation would
-              -- contribute its whole time-until-sweep to whichever group it lands
-              -- in -- an agent's day, their roster line, or a grouped cell.
-              COALESCE(SUM(EXTRACT(EPOCH FROM (a.ended_at - a.bridged_at))) FILTER (
-                WHERE ${AGENT_LEG_TALK_ATTEMPT_SQL}), 0)::text AS talk_seconds,
-              -- MEASURED wrap-up, never the wrapup_seconds allotment copied from
-              -- the campaign at wrap-up entry (averaging that hands
-              -- the operator their own setting back as if it were evidence), and
-              -- only the three resolutions that are evidence of how long wrap-up
-              -- takes.
-              COALESCE(SUM(EXTRACT(EPOCH FROM (a.wrapup_ended_at - a.wrapup_started_at))) FILTER (
-                WHERE ${MEASURED_WRAPUP_ATTEMPT_SQL}), 0)::text
-                AS wrapup_seconds,
+              ${HANDLED_METRICS_SQL},
               -- The connect rate's two counts (HUMAN_CONNECT_ATTEMPT_SQL): every
               -- connect_rate_pct the agent record serves is human_connects / first_dials.
               COUNT(*) FILTER (WHERE ${HUMAN_CONNECT_ATTEMPT_SQL})::text AS human_connects,
@@ -645,6 +653,53 @@ export function readAttemptMetrics(row: {
     talk_seconds: Number(row.talk_seconds),
     wrapup_seconds: Number(row.wrapup_seconds),
   };
+}
+
+/**
+ * ── Per-agent figures: a pooled call is a call the agent TOOK, never a dial placed for them ──
+ *
+ * A predictive campaign rings first with no agent (`agency_call_attempts.pooled`, 0097,
+ * `createPooled`) and writes `reserved_agent_id` only when a customer answers and an agent is
+ * picked. Read by `reserved_agent_id`, such an attempt is in the agent's rows only because it was
+ * answered, so counting it as one of their dials put every predictive agent's dials at their
+ * answered calls and their connect rate near 100% (docs/compare-agents.md CP19,
+ * docs/team-performance.md TP21, docs/reports.md RP17). Per call, not per campaign, so an agent
+ * who worked a power and a predictive campaign in one window is counted right on both.
+ *
+ * {@link AGENCY_AGENT_ATTEMPT_METRICS_SQL} is {@link AGENCY_ATTEMPT_METRICS_SQL} for a read grouped
+ * by the reserved agent (the agent record, the roster and Compare and Team performance through it,
+ * the grouped cells, My day, the agent report):
+ *
+ *  - `attempts` (Dials): the dials placed FOR the agent, `NOT pooled` (wrap-up redials included:
+ *    the agent placed those, whatever call they continue);
+ *  - `first_dials` and `human_connects`, the connect rate's two counts: over the same dials only,
+ *    so a connect rate is over dials the agent was reserved for before the customer answered.
+ *    An agent who only took pooled calls has no first dial: their rate is null ("—"), never 100%;
+ *  - `calls_taken`: the pooled calls put through to the agent at the answer;
+ *  - `connected`, `successes`, `talk_seconds`, `wrapup_seconds` (and so the success rate, the
+ *    average call and the time to choose): unchanged, every call the agent handled, pooled ones
+ *    included, since those are calls they spoke on.
+ *
+ * Rows written before 0097 carry `pooled = false` (no backfill; staging's pilot only): a pooled
+ * call of then still reads as a dial.
+ *
+ * Campaign figures (`/stats`, the series, the rollup, the campaign and account reports' campaign
+ * rows) keep {@link AGENCY_ATTEMPT_METRICS_SQL}: every dial of the campaign is a dial, whoever took
+ * it. A surplus-cancelled ring and an answer with no agent free carry no agent at all, so no
+ * per-agent figure can count them.
+ */
+export const POOLED_ATTEMPT_SQL = 'a.pooled';
+export const AGENCY_AGENT_ATTEMPT_METRICS_SQL = `COUNT(*) FILTER (WHERE NOT ${POOLED_ATTEMPT_SQL})::text AS attempts,
+              ${HANDLED_METRICS_SQL},
+              -- The connect rate's two counts, over the dials placed for the agent only.
+              COUNT(*) FILTER (WHERE ${HUMAN_CONNECT_ATTEMPT_SQL}
+                AND NOT ${POOLED_ATTEMPT_SQL})::text AS human_connects,
+              COUNT(*) FILTER (WHERE ${PLACED_FIRST_DIAL_SQL} AND NOT ${POOLED_ATTEMPT_SQL})::text AS first_dials,
+              COUNT(*) FILTER (WHERE ${POOLED_ATTEMPT_SQL})::text AS calls_taken`;
+
+/** {@link AGENCY_AGENT_ATTEMPT_METRICS_SQL}'s `calls_taken`, as a number. */
+export function readCallsTaken(row: { calls_taken?: string | null }): { calls_taken: number } {
+  return { calls_taken: Number(row.calls_taken ?? 0) };
 }
 
 /**

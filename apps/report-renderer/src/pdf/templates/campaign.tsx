@@ -9,7 +9,7 @@ import {
   AGENCY_CALLS_BY_TYPE_NO_RATE, AGENCY_OUTBOUND_CONNECT_RATE_LABEL, agencyCallsByTypeFootnote, type CampaignReportDataset,
 } from '@magick-agency/contracts/reports';
 import { bucketDate, count, dateTime, dayLabel, duration, pct, plural, rangeLabel, rate, rateText, share, shortDate, unknownUser } from '../../format';
-import { campaignCallsByType, campaignFigures, campaignOutcomeRows, recordingShare, type CampaignCallsByType } from '../../rates';
+import { agentActivityConnectRate, campaignCallsByType, campaignFigures, campaignOutcomeRows, recordingShare, type CampaignCallsByType } from '../../rates';
 import { HourColumns, StackedColumns, tickEvery } from '../charts';
 import { DefinitionsPage, Kpis, Legend, NameOrId, Notes, PageHeader, RateCell, Section, STATUS_WORDS, rateKpi } from '../components';
 import { INK, STATE_COLOURS } from '../styles';
@@ -309,6 +309,8 @@ function TrendsPage({ d, floor, header }: { d: CampaignReportDataset; floor: num
     .slice(0, 3)
     .map((x) => x.h.hour);
   const agents = d.activity.agents;
+  // RP17: the Calls taken column only where an agent took a predictive call.
+  const anyTaken = agents.some((a) => (a.calls_taken ?? 0) > 0);
   return (
     <div className="page" data-page="trends">
       {header}
@@ -373,6 +375,7 @@ function TrendsPage({ d, floor, header }: { d: CampaignReportDataset; floor: num
             <tr>
               <th>Agent</th>
               <th className="num">Dials</th>
+              {anyTaken ? <th className="num">Calls taken</th> : null}
               <th className="num">Connected</th>
               <th className="num">People reached</th>
               <th className="num">Connect rate</th>
@@ -392,9 +395,10 @@ function TrendsPage({ d, floor, header }: { d: CampaignReportDataset; floor: num
                     <NameOrId name={a.agent_name ?? (a.agent_user_id ? d.agent_names[a.agent_user_id] : null)} id={a.agent_user_id} />
                   </td>
                   <td className="num">{count(a.dials)}</td>
+                  {anyTaken ? <td className="num">{count(a.calls_taken ?? 0)}</td> : null}
                   <td className="num">{count(a.connected)}</td>
                   <td className="num">{count(a.human_connects)}</td>
-                  <RateCell rate={a.agent_user_id ? rate(a.human_connects, a.dials - a.redials, floor) : { kind: 'none' }} />
+                  <RateCell rate={a.agent_user_id ? agentActivityConnectRate(a, floor) : { kind: 'none' }} />
                   <td className="num">{count(a.successes)}</td>
                   <RateCell rate={a.agent_user_id ? rate(a.successes, a.conversations, floor) : { kind: 'none' }} />
                   <td className="num">{duration(a.talk_seconds)}</td>
@@ -405,6 +409,11 @@ function TrendsPage({ d, floor, header }: { d: CampaignReportDataset; floor: num
             })}
           </tbody>
         </table>
+        {anyTaken ? (
+          <p className="small muted" style={{ marginTop: 5 }}>
+            Calls taken are predictive calls put through to an agent when a customer answered: rung for the whole team, they are in the campaign’s dials but not in the agent’s own dials or connect rate. The row with no agent holds the dials nobody took.
+          </p>
+        ) : null}
         {d.activity.never_joined.length > 0 ? (
           <p className="small muted" style={{ marginTop: 5 }}>
             Staffed but never joined: {d.activity.never_joined.map((id) => nameOf(d, id)).join(', ')}.

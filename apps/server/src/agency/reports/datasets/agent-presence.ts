@@ -160,6 +160,8 @@ export function foldPresence(intervals: readonly PresenceInterval[], days: reado
 export interface DayAttempts {
   date: string;
   attempts: number;
+  /** Predictive calls put through to the agent (RP17); absent reads as 0. */
+  calls_taken?: number;
   first_dials: number;
   connected: number;
   human_connects: number;
@@ -190,6 +192,7 @@ export function dailyRows(presence: readonly DayPresence[], attempts: readonly D
       available_s: p.available_s,
       break_s: p.break_s,
       dials: a?.attempts ?? 0,
+      calls_taken: a?.calls_taken ?? 0,
       first_dials: a?.first_dials ?? 0,
       connected: a?.connected ?? 0,
       conversations: a?.connected ?? 0,

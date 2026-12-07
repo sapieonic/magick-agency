@@ -288,6 +288,8 @@ interface OldAgencyAgentStatsTotals {
   wrapup_seconds: number;
   aht_seconds: number | null;
   campaigns: number;
+  // Added deliberately (predictive, CP19): the predictive calls the agent took, not dials.
+  calls_taken?: number;
   occupancy?: Api.AgencyOccupancy | null;
 }
 
@@ -298,6 +300,8 @@ interface OldAgencyAgentStatsBucket {
   successes: number;
   talk_seconds: number;
   wrapup_seconds: number;
+  // Added deliberately (predictive, CP19): the predictive calls the agent took, not dials.
+  calls_taken?: number;
   occupancy?: Api.AgencyOccupancy | null;
 }
 
@@ -328,12 +332,17 @@ interface OldAgencyRosterAgentRow {
   last_dialed_at: string | null;
   rates_reportable: boolean;
   success_rate_reportable?: boolean;
+  // Added deliberately (predictive, CP19): the predictive calls the agent took, not dials.
+  calls_taken?: number;
 }
 
 interface OldAgencyRosterBenchmark {
   agents: number;
   agents_rated: number;
   attempts: number;
+  // Added deliberately (predictive, CP19): the predictive calls the agent took, not dials.
+  calls_taken?: number;
+
   connected: number;
   successes: number;
   talk_seconds: number;
@@ -375,6 +384,8 @@ interface OldAgencyGroupRow {
   aht_seconds: number | null;
   rates_reportable?: boolean;
   success_rate_reportable?: boolean;
+  // Added deliberately (predictive, CP19): the predictive calls the agent took, not dials.
+  calls_taken?: number;
 }
 
 interface OldAgencyGroupPage {

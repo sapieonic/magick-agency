@@ -31,6 +31,10 @@
  *  - `agents`: the rollup's per-agent rows (the null "no agent" row included, so they sum to the
  *    totals) joined to `agentStateSeconds` (the shared occupancy intervals), with names. An agent
  *    who was online but placed nothing gets a row of zero dials.
+ *    A predictive call an agent took (`pooled`, 0097) is in their rollup row as a dial; the live
+ *    read of the calls each agent took (`insightsCallsTaken`, IN15) moves it out of their dials and
+ *    their connect rate's numerator into `calls_taken` (CP19), run only where the campaign can hold
+ *    pooled dials (`campaignMayHavePooledDials`).
  *  - `never_joined`: staffed agents with neither state time nor a dial in range.
  *  - `dnc_marked`: the campaign-scoped agent marks written in range.
  *  - `pending_buckets`: the rollup's `asOf`.
@@ -51,6 +55,11 @@ import {
   agencyInsightsReadRepository,
   agencyInsightsRollupRepository,
 } from '../../db/repositories/agency.repository.js';
+import {
+  campaignMayHavePooledDials,
+  insightsCallsTaken,
+  type InsightsCallsTakenRow,
+} from '../../db/repositories/agency/insights-calls-taken.js';
 import { agentNamesOrNone } from '../agency-agent-identity.js';
 import { cachedAllocation } from './allocation.js';
 import { campaignZone, rangeWire, type ServedInsightsRange } from './range.js';
@@ -93,6 +102,26 @@ export function outcomesByType(
     .sort((a, b) => b.total - a.total || String(a.code).localeCompare(String(b.code)));
 }
 
+/**
+ * An agent's rollup dial columns with the predictive calls they took moved out of their dials
+ * and their connect rate's numerator (CP19, IN15). The rollup attributes a pooled call to the
+ * agent it was put through to; the live count can run a few seconds ahead of the rollup, so each
+ * subtraction stops at 0 rather than serve a negative count.
+ */
+export function withCallsTaken<T extends { dials: number; human_connects: number }>(
+  dials: T,
+  taken: Pick<InsightsCallsTakenRow, 'calls_taken' | 'human_connects'> | undefined,
+): T & { calls_taken: number } {
+  if (!taken) return { ...dials, calls_taken: 0 };
+  const callsTaken = Math.min(taken.calls_taken, dials.dials);
+  return {
+    ...dials,
+    dials: dials.dials - callsTaken,
+    human_connects: Math.max(0, dials.human_connects - taken.human_connects),
+    calls_taken: callsTaken,
+  };
+}
+
 const NO_STATE = { online_seconds: 0, available: 0, on_call: 0, wrapup: 0, break_by_reason: {} as Record<string, number> };
 
 export async function computeActivity(
@@ -117,6 +146,8 @@ export async function computeActivity(
     cachedAllocation(campaign),
   ]);
   if (!rollup || !freshness || !callbacks) throw new InsightsCampaignGone();
+  const noAgentDials = rollup.agents.find((a) => a.agent_user_id === null)?.dials ?? 0;
+  const taken = campaignMayHavePooledDials(campaign, noAgentDials) ? await insightsCallsTaken(q) : [];
 
   const labels = new Map((Array.isArray(catalog) ? catalog : []).filter((d) => d && typeof d.code === 'string').map((d) => [d.code, d.label ?? null]));
   const success = new Set(successCodes(catalog));
@@ -145,9 +176,10 @@ export async function computeActivity(
     };
   };
   const zero = { dials: 0, connected: 0, conversations: 0, human_connects: 0, successes: 0, talk_seconds: 0, wrapup_seconds: 0, wrapup_measured: 0, redials: 0, retries: 0, overrides: 0 };
+  const takenByAgent = new Map(taken.map((t) => [t.agent_user_id, t]));
   const agents: AgencyInsightsAgentActivityRow[] = [
-    ...rollup.agents.map(({ agent_user_id, ...dials }) => agentRow(agent_user_id, dials)),
-    ...stateOnly.map((s) => agentRow(s.agent_user_id, zero)),
+    ...rollup.agents.map(({ agent_user_id, ...dials }) => agentRow(agent_user_id, withCallsTaken(dials, agent_user_id === null ? undefined : takenByAgent.get(agent_user_id)))),
+    ...stateOnly.map((s) => agentRow(s.agent_user_id, { ...zero, calls_taken: 0 })),
   ];
 
   const present = new Set([...dialledIds, ...states.map((s) => s.agent_user_id)]);

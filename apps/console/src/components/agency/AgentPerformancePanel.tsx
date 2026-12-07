@@ -17,8 +17,9 @@ import {
   agentWrapupReadout,
   type AgentStatsWindow,
 } from '../../utils/agencyAgentPerformance';
+import { CALLS_TAKEN_HINT, CALLS_TAKEN_LABEL, callsTaken } from '../../utils/agency/callsTaken';
 import type { PerformanceReadout } from '../../utils/agencyCampaignPerformance';
-import type { AgencyAgentStats, AgencyAgentStatsByCampaign } from '../../types/agency-stats';
+import type { AgencyAgentStats, AgencyAgentStatsByCampaign, AgencyAgentStatsTotals } from '../../types/agency-stats';
 import type { PeriodState, PeriodStates } from '../../hooks/useAgentPerformance';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { AgentBucketChart } from './AgentBucketChart';
@@ -270,7 +271,7 @@ export function AgentPerformancePanel({
         </p>
       )}
 
-      <HeadlineKey />
+      <HeadlineKey totals={active.status === 'ready' ? active.stats.totals : undefined} />
 
       <div id={detailId} role="tabpanel" className={styles.detail}>
         {active.status === 'loading' && (
@@ -374,7 +375,7 @@ function PeriodTile({
       ) : (
         <span className={styles.trio}>
           {figures.map((figure) => (
-            <span key={figure.key} className={styles.figure} data-testid={`${period}-${figure.key}`}>
+            <span key={figure.key} className={styles.figure} data-testid={`${period}-${figure.key}`} title={figure.why}>
               <span className={figure.known ? styles.figureValue : styles.figureValueUnknown}>
                 {state.status === 'loading' ? '…' : figure.value}
               </span>
@@ -411,13 +412,15 @@ function PeriodTile({
  * function rather than restating them is what keeps this and the tiles from
  * drifting into two vocabularies for one number.
  */
-function HeadlineKey() {
+function HeadlineKey({ totals }: { totals?: AgencyAgentStatsTotals }) {
+  // The labels and hints only; the selected period's totals decide whether a Calls taken figure
+  // is defined too and whether the connect rate's dash needs its reason (CP19).
   return (
     <dl className={styles.headlineKey} data-testid="headline-key">
-      {headlineTrio(undefined).map((figure) => (
+      {headlineTrio(totals).map((figure) => (
         <div key={figure.key} className={styles.headlineKeyRow}>
           <dt className={styles.headlineKeyTerm}>{figure.label}</dt>
-          <dd className={styles.headlineKeyHint}>{figure.hint}</dd>
+          <dd className={styles.headlineKeyHint}>{figure.why ?? figure.hint}</dd>
         </div>
       ))}
     </dl>
@@ -539,6 +542,8 @@ function CampaignBreakdown({
   campaignNames: ReadonlyMap<string, string | null>;
 }) {
   const rows: AgencyAgentStatsByCampaign[] = stats.by_campaign;
+  // CP19: a Calls taken column only where the agent took a predictive call.
+  const anyTaken = rows.some((row) => callsTaken(row) > 0);
 
   return (
     <section className={styles.breakdown} aria-label="By campaign">
@@ -562,6 +567,7 @@ function CampaignBreakdown({
               <tr>
                 <th scope="col">Campaign</th>
                 <th scope="col">Dials</th>
+                {anyTaken && <th scope="col" title={CALLS_TAKEN_HINT}>{CALLS_TAKEN_LABEL}</th>}
                 <th scope="col">Connect rate</th>
                 <th scope="col">Conversations</th>
                 <th scope="col">Counted</th>
@@ -573,6 +579,7 @@ function CampaignBreakdown({
                 <tr key={row.campaign_id} data-testid={`campaign-row-${row.campaign_id}`}>
                   <th scope="row">{campaignLabel(row.campaign_id, campaignNames)}</th>
                   <td>{agentCount(row.attempts)}</td>
+                  {anyTaken && <td data-testid={`campaign-taken-${row.campaign_id}`}>{agentCount(callsTaken(row))}</td>}
                   {/* Served per campaign (the totals' definition), floored on its own
                       denominator: no first dials reads as an em dash, under the roster's
                       floor as "Not enough calls". */}

@@ -38,6 +38,11 @@ export interface MyDay {
   willPay: number | null;
   /** Numbers dialled today: the third tile when there is no Will pay. */
   dialled: number | null;
+  /**
+   * Predictive calls put through to the agent today (CP19): not numbers dialled for them. The
+   * third tile says "Calls taken" instead when they took such calls and nothing was dialled for them.
+   */
+  callsTaken: number;
 }
 
 export interface CallLaterRow {
@@ -90,6 +95,7 @@ export function fromMyDay(day: AgencyMyDay): MyDayReads {
       talkSeconds: day.talk_seconds,
       willPay: day.will_pay,
       dialled: day.dialed,
+      callsTaken: day.calls_taken ?? 0,
     },
     callLaters: {
       rows: later.rows
@@ -138,7 +144,7 @@ async function fallbackReads(
   const totals = stats.status === 'fulfilled' ? stats.value.totals : null;
   return {
     myDay: totals
-      ? { calls: totals.connected, target: null, talkSeconds: totals.talk_seconds, willPay: null, dialled: totals.attempts }
+      ? { calls: totals.connected, target: null, talkSeconds: totals.talk_seconds, willPay: null, dialled: totals.attempts, callsTaken: totals.calls_taken ?? 0 }
       : null,
     callLaters: rows ? { rows, today: rows.filter((r) => !r.overdue).length, comesToMe: true, leftTodayGoesTo: null } : null,
   };

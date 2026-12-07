@@ -282,7 +282,7 @@ export interface CompareMetricDefinition {
  * |---|---|---|
  * | `calls_handled` | conversations | roster row `connected` |
  * | `calls_per_hour` | conversations / logged-in seconds (breaks inside, CP5) | roster `connected`, `shift_seconds` |
- * | `connect_rate` | human connects / placed first dials | roster (`connect_rate_pct`'s counts; floor = `rates_reportable`) |
+ * | `connect_rate` | human connects / placed first dials, over the dials placed for the agent (CP19) | roster (`connect_rate_pct`'s counts; floor = `rates_reportable`) |
  * | `success_rate` | successes / conversations | roster `successes`, `connected` (floor = `success_rate_reportable`) |
  * | `promises_rate` | promises recorded / conversations, dialler + soft phone + inbound (CP2) | the promise columns of 0041 on the three call tables, by the agent who took the call |
  * | `promised_amount` | sum of `promise_amount` on those promises | the same |
@@ -523,10 +523,13 @@ export interface AgencyCompareQuery {
  *   which is not "too few";
  * - `counts_disagree`: the counts cannot both be right, so the value is withheld though they clear
  *   the floor (the roster's `occupancy_pct` rule; see `value`);
- * - `no_logged_in_time`: `calls_per_hour` with no logged-in time to divide by.
+ * - `no_logged_in_time`: `calls_per_hour` with no logged-in time to divide by;
+ * - `rung_for_team`: `connect_rate` under its floor for an agent who took predictive calls
+ *   (`calls_taken > 0`): those calls were rung for the whole team and are not dials placed for the
+ *   agent, so they are not in the rate (CP19). The console shows "—" with the reason, never 100%.
  */
-export type AgencyCompareWithheld = 'too_few' | 'none_due' | 'counts_disagree' | 'no_logged_in_time';
-export const AGENCY_COMPARE_WITHHELD = ['too_few', 'none_due', 'counts_disagree', 'no_logged_in_time'] as const satisfies readonly AgencyCompareWithheld[];
+export type AgencyCompareWithheld = 'too_few' | 'none_due' | 'counts_disagree' | 'no_logged_in_time' | 'rung_for_team';
+export const AGENCY_COMPARE_WITHHELD = ['too_few', 'none_due', 'counts_disagree', 'no_logged_in_time', 'rung_for_team'] as const satisfies readonly AgencyCompareWithheld[];
 
 /** One agent's figure for one metric. Every figure travels with its counts (CP9). */
 export interface AgencyCompareValue {
