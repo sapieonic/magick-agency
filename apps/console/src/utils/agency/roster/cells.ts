@@ -2,7 +2,7 @@ import { agentDurationLong, agentPct, agentSeconds } from '../../agencyAgentPerf
 import { AGENCY_ROSTER_MIN_RATE_DENOMINATOR } from '../../../types/agency-stats';
 import type { AgencyRosterAgentRowWithName } from '../../../types/agency-stats';
 import { formatCount } from '../../format/number';
-import { connectRateRungForTeam, RUNG_FOR_TEAM_SHORT } from '../callsTaken';
+import { connectRateRungForTeam, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../callsTaken';
 
 /*
   The roster's per-row cells: each metric as measured / withheld / unmeasured,
@@ -25,6 +25,8 @@ export type RosterCell =
       /** An em dash. The explanation is {@link note}, never a `0`. */
       text: string;
       note: string;
+      /** The full reason for a tooltip, where the note is a short form of one (CP19's "Rung for the team"). */
+      why?: string;
     }
   | {
       kind: 'withheld';
@@ -185,7 +187,7 @@ export function connectRateCell(row: AgencyRosterAgentRowWithName): RosterCell {
   // CP19: an agent who took predictive calls and has no rate to quote (none or too few dials
   // placed for them) reads "—" with the reason, never "Not enough calls" over their 0 dials.
   if (connectRateRungForTeam(row.connect_rate_pct !== null && row.rates_reportable, row)) {
-    return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT };
+    return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
   }
   if (row.connect_rate_pct === null) return unmeasuredCell();
   // The denominator of a CONNECT rate is dials. Rates and their denominators

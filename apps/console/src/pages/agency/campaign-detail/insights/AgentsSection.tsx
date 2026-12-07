@@ -53,7 +53,7 @@ export function agentConnectRateCell(row: Row): { text: string; why?: string; no
   if (row.agent_user_id === null) return { text: '—' };
   const rate = agentConnectRate(row);
   if (connectRateRungForTeam(rate.kind === 'value', row)) {
-    return { text: '—', note: RUNG_FOR_TEAM_SHORT.toLowerCase(), why: RUNG_FOR_TEAM_WORDS };
+    return { text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
   }
   return { text: rateText(rate) };
 }

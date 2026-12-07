@@ -51,10 +51,10 @@ describe('the roster (Analytics by agent)', () => {
   });
 
   it('the connect rate is a dash with the reason, not "Not enough calls" over 0 dials', () => {
-    expect(connectRateCell(asha)).toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT });
+    expect(connectRateCell(asha)).toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS });
     // Ten dials of her own under the floor, beside calls taken: still the reason, not a 40% figure.
     expect(connectRateCell(rosterRow({ attempts: 10, calls_taken: 200, connect_rate_pct: 40, rates_reportable: false })))
-      .toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT });
+      .toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS });
   });
 
   it('a power row is unchanged', () => {
@@ -74,7 +74,7 @@ describe('the roster (Analytics by agent)', () => {
     expect(contributionConnectRateCell({
       key: { agent_user_id: 'a' }, attempts: 0, calls_taken: 40, connected: 40, successes: 4, talk_seconds: 0, wrapup_seconds: 0,
       connect_rate_pct: null, success_rate_pct: 10, aht_seconds: 60, rates_reportable: false, success_rate_reportable: true,
-    })).toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT });
+    })).toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS });
   });
 });
 
@@ -90,6 +90,15 @@ describe('the agent record (scorecard, My performance)', () => {
     expect(figures.map((f) => f.key)).toEqual(['attempts', 'connect_rate', 'connected', 'calls_taken']);
     expect(figures[1]).toMatchObject({ value: '—', known: false, why: RUNG_FOR_TEAM_WORDS });
     expect(figures[3]).toMatchObject({ label: CALLS_TAKEN_LABEL, value: '30' });
+  });
+
+  it('agrees with the roster: 2 dials of their own at 100% beside 40 calls taken is a dash, not 100%', () => {
+    const thin = headlineTrio(totals({ attempts: 2, connect_rate_pct: 100, calls_taken: 40 }));
+    expect(thin[1]).toMatchObject({ value: '—', why: RUNG_FOR_TEAM_WORDS });
+    // The roster's floor (20 dials of their own) reached: the rate is quoted.
+    const enough = headlineTrio(totals({ attempts: 20, connect_rate_pct: 45, calls_taken: 40 }));
+    expect(enough[1]!.value).toBe('45%');
+    expect(enough[1]).not.toHaveProperty('why');
   });
 
   it('a power agent keeps the three figures and "Not measured yet" for no dials', () => {
@@ -113,7 +122,7 @@ describe('the campaign Agents tab', () => {
   });
 
   it('a dash with the reason for an agent who only took predictive calls, never 100%', () => {
-    expect(agentConnectRateCell(row({ calls_taken: 120, connected: 120, conversations: 120 }))).toEqual({ text: '—', note: 'rung for the team', why: RUNG_FOR_TEAM_WORDS });
+    expect(agentConnectRateCell(row({ calls_taken: 120, connected: 120, conversations: 120 }))).toEqual({ text: '—', note: 'Rung for the team', why: RUNG_FOR_TEAM_WORDS });
   });
 
   it('the no-agent row has no agent\'s rate to quote; a power agent is as before', () => {

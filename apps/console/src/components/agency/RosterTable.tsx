@@ -40,7 +40,7 @@ import type {
   AgencyRosterSort,
 } from '../../types/agency-stats';
 import { formatCount } from '../../utils/format/number';
-import { CALLS_TAKEN_HINT, callsTakenLine, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../../utils/agency/callsTaken';
+import { CALLS_TAKEN_HINT, callsTakenLine } from '../../utils/agency/callsTaken';
 import styles from './RosterTable.module.css';
 
 /**
@@ -564,7 +564,7 @@ function MetricCell({ cell }: { cell: RosterCell }) {
   return (
     <span
       className={cell.kind === 'withheld' ? styles.withheld : styles.unmeasured}
-      title={cell.kind === 'withheld' ? withheldRateTitle(cell) : cell.note === RUNG_FOR_TEAM_SHORT ? RUNG_FOR_TEAM_WORDS : undefined}
+      title={cell.kind === 'withheld' ? withheldRateTitle(cell) : cell.why}
     >
       <span className={styles.absentText}>{cell.text}</span>
       <span className={styles.subline}>{cell.note}</span>

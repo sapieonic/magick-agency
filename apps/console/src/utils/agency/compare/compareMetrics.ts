@@ -21,7 +21,7 @@ import {
   type CompareMetricGroup,
   type CompareMetricUnit,
 } from '@magick-agency/contracts/api/agency/compare';
-import { RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../callsTaken';
+import { RUNG_FOR_TEAM_CLAUSE, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../callsTaken';
 import { isCountableRef, resolveCompareMetric } from '@magick-agency/domain/agent-compare/metrics';
 import { COMPARE_LENS_LAYOUT, compareLensDefaults } from '@magick-agency/domain/agent-compare/lens';
 import { durationWords } from '../../format/duration';
@@ -196,7 +196,7 @@ export function withheldKind(
 export const COUNTS_DISAGREE_WORDS = 'Not shown: its counts don’t agree';
 export const COUNTS_DISAGREE_SHORT = 'Counts don’t agree';
 export const NO_LOGGED_IN_WORDS = 'No logged-in time';
-export { RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS };
+export { RUNG_FOR_TEAM_CLAUSE, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS };
 
 /** How each reason is worded: in full, short (a narrow chart, the table), and as a screen reader hears it in a chart's summary. */
 interface WithheldCopy {
