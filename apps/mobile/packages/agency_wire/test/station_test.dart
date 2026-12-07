@@ -206,6 +206,22 @@ void main() {
       expect(f.status, CampaignStatus.completed);
       expect(f.reason, CampaignChangeReason.listExhausted);
       expect(f.dialing, isFalse);
+      // No mode from an older server.
+      expect(f.diallingMode, isNull);
+    });
+
+    test('campaign_state carries the mode on a resume (AS21); a wrong type is no mode, never a bad frame', () {
+      final f = sample<CampaignStateFrame>('campaign_state_resumed_power');
+      expect(f.reason, CampaignChangeReason.resumed);
+      expect(f.diallingMode, DiallingMode.power);
+      final odd = decodeAs<CampaignStateFrame>(
+        '{"event":"campaign_state","campaign_id":"c","status":"running","reason":"resumed","dialing":true,"message":"","dialling_mode":3}',
+      );
+      expect(odd.diallingMode, isNull);
+      final later = decodeAs<CampaignStateFrame>(
+        '{"event":"campaign_state","campaign_id":"c","status":"running","reason":"resumed","dialing":true,"message":"","dialling_mode":"blended"}',
+      );
+      expect(later.diallingMode, DiallingMode.unknown);
     });
 
     test('pong with and without the echoed ts', () {

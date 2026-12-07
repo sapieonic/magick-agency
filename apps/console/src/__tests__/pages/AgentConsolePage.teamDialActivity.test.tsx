@@ -121,27 +121,35 @@ async function emit(...frames: unknown[]) {
 const panel = () => screen.getByTestId('station-body');
 const headline = () => within(panel()).getByTestId('waiting-headline').textContent;
 const subtitle = () => screen.getByTestId('band-subtitle').textContent;
+const teamLine = () => within(panel()).queryByTestId('team-line')?.textContent ?? null;
+const band = () => screen.getByTestId('station-band').textContent;
 
 describe('the waiting screen on a predictive campaign says the calls ring for the team (AS21)', () => {
-  it('nothing ringing: the usual headline, and the subtitle says how calls come', async () => {
+  it('nothing ringing: the usual headline, and the card says how calls come', async () => {
     await available({ team_dial_activity: { ringing: false } });
     expect(screen.getByTestId('band-title').textContent).toBe(STATION_COPY.readyTitle);
     expect(headline()).toBe(STATION_COPY.nextCallComing);
-    expect(subtitle()).toBe(STATION_COPY.teamQuietSubtitle);
+    expect(teamLine()).toBe(STATION_COPY.teamQuietLine);
+    expect(subtitle()).toBe(STATION_COPY.readySubtitle);
   });
 
-  it('calls ringing for the team: said in the panel and the band, with nothing about any customer', async () => {
+  it('calls ringing for the team: said in the card, never in the band\'s live region, with nothing about any customer', async () => {
     await available({ team_dial_activity: { ringing: false } });
+    const liveRegion = screen.getByTestId('station-band');
+    expect(liveRegion.getAttribute('aria-live')).toBe('polite');
+    const announced = band();
     await emit(team(true));
     expect(headline()).toBe(STATION_COPY.teamRinging);
-    expect(subtitle()).toBe(STATION_COPY.teamRingingSubtitle);
-    const band = screen.getByTestId('station-band');
-    expect(band.getAttribute('aria-live')).toBe('polite');
+    expect(teamLine()).toBe(STATION_COPY.teamRingingLine);
+    // The live region's text does not move with the team's value: nothing is read aloud.
+    expect(band()).toBe(announced);
+    expect(liveRegion.textContent).not.toContain(STATION_COPY.teamRingingLine);
     expect(screen.queryByText(ATTEMPT.phone_e164)).toBeNull();
-    // Nothing rings any more: back to the quiet words.
+    // Nothing rings any more: back to the quiet words, and still nothing announced.
     await emit(team(false));
     expect(headline()).toBe(STATION_COPY.nextCallComing);
-    expect(subtitle()).toBe(STATION_COPY.teamQuietSubtitle);
+    expect(teamLine()).toBe(STATION_COPY.teamQuietLine);
+    expect(band()).toBe(announced);
   });
 
   it('the agent is picked at the answer: the call comes, as on any campaign', async () => {
@@ -155,13 +163,54 @@ describe('the waiting screen on a predictive campaign says the calls ring for th
   it('a reconnect while calls ring says so at once', async () => {
     await available({ team_dial_activity: { ringing: true } });
     expect(headline()).toBe(STATION_COPY.teamRinging);
-    expect(subtitle()).toBe(STATION_COPY.teamRingingSubtitle);
+    expect(teamLine()).toBe(STATION_COPY.teamRingingLine);
   });
 
   it('a frame for another campaign is dropped', async () => {
     await available({ team_dial_activity: { ringing: false } });
     await emit(team(true, 'camp-other'));
     expect(headline()).toBe(STATION_COPY.nextCallComing);
+  });
+
+  it('a frame naming no campaign is dropped, as the app drops it', async () => {
+    await available({ team_dial_activity: { ringing: false } });
+    await emit({ event: 'team_dial_activity', ringing: true });
+    expect(headline()).toBe(STATION_COPY.nextCallComing);
+    expect(teamLine()).toBe(STATION_COPY.teamQuietLine);
+  });
+});
+
+describe('a switch of mode while paused, said by the resume\'s campaign_state (AS21)', () => {
+  const state = (status: string, reason: string, dialling_mode?: string) => ({
+    event: 'campaign_state', campaign_id: 'camp-1', status, reason, dialing: status === 'running', message: '',
+    ...(dialling_mode ? { dialling_mode } : {}),
+  });
+
+  it('resumed as power: the team words go, and a later team frame is not taken', async () => {
+    await available({ team_dial_activity: { ringing: true } });
+    await emit(state('paused', 'paused_by_supervisor'));
+    expect(teamLine()).not.toBeNull();
+    await emit(state('running', 'resumed', 'power'));
+    expect(headline()).toBe(STATION_COPY.nextCallComing);
+    expect(teamLine()).toBeNull();
+    await emit(team(true));
+    expect(headline()).toBe(STATION_COPY.nextCallComing);
+    expect(teamLine()).toBeNull();
+  });
+
+  it('resumed as predictive: the team words start, quiet, and later frames are taken', async () => {
+    await available();
+    expect(teamLine()).toBeNull();
+    await emit(state('running', 'resumed', 'predictive'));
+    expect(teamLine()).toBe(STATION_COPY.teamQuietLine);
+    await emit(team(true));
+    expect(headline()).toBe(STATION_COPY.teamRinging);
+  });
+
+  it('a frame with no mode (an older server) keeps what ready said', async () => {
+    await available({ team_dial_activity: { ringing: true } });
+    await emit(state('running', 'resumed'));
+    expect(headline()).toBe(STATION_COPY.teamRinging);
   });
 });
 
@@ -170,8 +219,10 @@ describe('a power campaign keeps its words', () => {
     await available();
     expect(headline()).toBe(STATION_COPY.nextCallComing);
     expect(subtitle()).toBe(STATION_COPY.readySubtitle);
+    expect(teamLine()).toBeNull();
     await emit(team(true));
     expect(headline()).toBe(STATION_COPY.nextCallComing);
     expect(subtitle()).toBe(STATION_COPY.readySubtitle);
+    expect(teamLine()).toBeNull();
   });
 });

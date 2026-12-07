@@ -359,6 +359,9 @@ export class AgencyRuntime {
     });
     this.dialer.registerPooledRinging((campaignId) => this.teamDialActivity.noteRinging(campaignId));
     this.agents.onAvailable((sessionId) => this.teamDialActivity.onAgentAvailable(sessionId));
+    // A campaign switched to power (while paused) is forgotten at its next tick: its agents are
+    // sent no more team frames, and the resume's `campaign_state` names the mode.
+    this.pacing.registerNotPredictive((campaignId) => this.teamDialActivity.forget(campaignId));
     this.inboundCalls = new InboundCallService({
       bridge,
       agents: this.agents,

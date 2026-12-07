@@ -865,6 +865,24 @@ describe('the team\'s dial activity on ring first (AS21, integration)', () => {
     expect(got).toHaveLength(2);
   });
 
+  it('a campaign switched to power while paused is forgotten at its next tick: nothing more is sent to its agents', async () => {
+    world = await makeWorld({ agents: 2, contacts: 1, teamDialActivityIntervalMs: 150 });
+    const { rt, bridge, agents, campaignId } = world;
+    const got = agents.map(recordTeamFrames);
+    const attemptId = await world.dial();
+    await until(() => got[1]!.length === 1, 'ringing');
+    await rt.agents.set(agents[1]!.sessionId, 'break', { breakReason: 'lunch' });
+    // Paused and made power (PR31: the ring-first call still rings); the tick reads the row.
+    await getTestPool().query(`UPDATE agency_campaigns SET status = 'paused', dialling_mode = 'power' WHERE id = $1`, [campaignId]);
+    await rt.pacing.tickOnce(campaignId);
+    bridge.end(attemptId, 'no_answer');
+    await new Promise((r) => setTimeout(r, 600));
+    // No closing frame, and nothing to an agent entering available.
+    await rt.agents.set(agents[1]!.sessionId, 'available');
+    expect(got[0]!.map((g) => g.frame['ringing'])).toEqual([true]);
+    expect(got[1]!.map((g) => g.frame['ringing'])).toEqual([true]);
+  });
+
   it('an agent who comes back to `available` is told the campaign\'s value they missed while busy', async () => {
     world = await makeWorld({ agents: 2, contacts: 1, teamDialActivityIntervalMs: 150 });
     const { rt, bridge, agents, campaignId } = world;

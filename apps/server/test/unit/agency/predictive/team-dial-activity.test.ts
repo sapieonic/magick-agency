@@ -163,6 +163,26 @@ describe('team dial activity (AS21)', () => {
     expect(w.sent.map((s) => s.sessionId)).toEqual(['s1', 's2', 's3']);
   });
 
+  it('a campaign forgotten (made power) is sent nothing more: no closing frame, nothing to an agent entering available', async () => {
+    w.ringing.set('c1', 1);
+    w.activity.noteRinging('c1');
+    w.activity.noteRinging('c2');
+    await tick(0);
+    w.sent.length = 0;
+    w.activity.forget('c1');
+    // Its poll is gone: the end of its ringing sends no `false`.
+    w.ringing.set('c1', 0);
+    await tick(TEAM_DIAL_ACTIVITY_INTERVAL_MS * 3);
+    expect(w.sent.filter((s) => s.frame['campaign_id'] === 'c1')).toEqual([]);
+    w.activity.onAgentAvailable('s1');
+    expect(w.sent.filter((s) => s.frame['campaign_id'] === 'c1')).toEqual([]);
+    expect(w.activity.stateFor('c1')).toEqual({ ringing: false });
+    // Another campaign is untouched.
+    w.activity.onAgentAvailable('other');
+    expect(w.sent.at(-1)).toEqual({ sessionId: 'other', frame: { event: 'team_dial_activity', campaign_id: 'c2', ringing: false } });
+    w.activity.forget('never-seen');
+  });
+
   it('stop clears its timers and sends nothing after', async () => {
     w.ringing.set('c1', 1);
     w.activity.noteRinging('c1');

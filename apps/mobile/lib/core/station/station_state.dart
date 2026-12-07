@@ -476,10 +476,14 @@ final class ReleasedAction extends StationAction {
 }
 
 final class CampaignStateAction extends StationAction {
-  const CampaignStateAction({required this.dialing, this.message, this.reason});
+  const CampaignStateAction({required this.dialing, this.message, this.reason, this.diallingMode});
   final bool dialing;
   final String? message;
   final CampaignChangeReason? reason;
+
+  /// The campaign's mode as the frame says (AS21); null from an older server,
+  /// and [DiallingMode.unknown] from a newer one, both leaving the team value.
+  final DiallingMode? diallingMode;
 }
 
 /// [offsetMs]: the estimator's new offset, or null when the pong carried no sample.
@@ -761,12 +765,23 @@ StationState _reduce(StationState state, StationAction action) {
       }
       return next;
 
-    case CampaignStateAction(:final dialing, :final message, :final reason):
+    case CampaignStateAction(:final dialing, :final message, :final reason, :final diallingMode):
       final shown = dialing ? null : message;
       final why = dialing ? null : reason;
-      return dialing == state.dialing && shown == state.campaignMessage && why == state.campaignReason
+      // The mode changes only while paused and agents stay connected through a
+      // pause: the resume's frame says it (AS21). Power: the team's words go and
+      // later team frames are not taken. Predictive: they start, not ringing.
+      final team = switch (diallingMode) {
+        DiallingMode.power => null,
+        DiallingMode.predictive => state.teamDialActivity ?? const TeamDialActivity(ringing: false),
+        _ => state.teamDialActivity,
+      };
+      return dialing == state.dialing &&
+              shown == state.campaignMessage &&
+              why == state.campaignReason &&
+              team == state.teamDialActivity
           ? state
-          : state._with(dialing: dialing, campaignMessage: shown, campaignReason: why);
+          : state._with(dialing: dialing, campaignMessage: shown, campaignReason: why, teamDialActivity: team);
 
     case PongAction(:final offsetMs):
       final offset = offsetMs ?? state.clockOffsetMs;

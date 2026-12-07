@@ -558,12 +558,16 @@ final class CampaignStateFrame extends StationFrame {
     String? reasonRaw,
     required this.dialing,
     required this.message,
+    this.diallingMode,
   }) : statusRaw = statusRaw ?? status.wire,
        reasonRaw = reasonRaw ?? reason.wire;
 
   factory CampaignStateFrame.fromJson(Map<String, Object?> j) {
     final status = j.str('status');
     final reason = j.str('reason');
+    // Optional and never fatal: absent (an older server) or not a string is null, and the frame's
+    // other fields still apply.
+    final mode = j['dialling_mode'];
     return CampaignStateFrame(
       campaignId: j.str('campaign_id'),
       status: CampaignStatus.fromWire(status),
@@ -572,6 +576,7 @@ final class CampaignStateFrame extends StationFrame {
       reasonRaw: reason,
       dialing: j.boolean('dialing'),
       message: j.str('message'),
+      diallingMode: mode is String ? DiallingMode.fromWire(mode) : null,
     );
   }
 
@@ -587,6 +592,11 @@ final class CampaignStateFrame extends StationFrame {
   /// Fallback copy for a reason this build does not recognise.
   final String message;
 
+  /// The campaign's mode now (AS21), null from an older server. A switch
+  /// (only while paused) is first said by the resume's frame: `power` clears
+  /// the team's words, `predictive` starts them.
+  final DiallingMode? diallingMode;
+
   @override
   StationEvent get event => StationEvent.campaignState;
 
@@ -597,10 +607,11 @@ final class CampaignStateFrame extends StationFrame {
       other.statusRaw == statusRaw &&
       other.reasonRaw == reasonRaw &&
       other.dialing == dialing &&
-      other.message == message;
+      other.message == message &&
+      other.diallingMode == diallingMode;
 
   @override
-  int get hashCode => Object.hash(campaignId, statusRaw, reasonRaw, dialing, message);
+  int get hashCode => Object.hash(campaignId, statusRaw, reasonRaw, dialing, message, diallingMode);
 
   @override
   String toString() => 'CampaignStateFrame($campaignId, $statusRaw, $reasonRaw, dialing: $dialing)';

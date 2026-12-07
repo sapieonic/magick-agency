@@ -106,9 +106,11 @@ export const STATION_COPY = {
   diallingSubtitle: 'We are calling a customer for you. Stay on this screen.',
   // Ring first (AS21): a predictive campaign's calls ring for the whole team, and the customer
   // goes to the agent who has waited longest when they answer.
+  // The two lines sit in the waiting card under its headline, as in the agent app, never in the
+  // band: the band is the screen's polite live region, and the team's value is not announced.
   teamRinging: 'Calls are ringing for your team…',
-  teamRingingSubtitle: 'You will see the customer as soon as they answer. Stay on this screen.',
-  teamQuietSubtitle: 'Calls ring for your whole team. You will see the customer as soon as they answer.',
+  teamRingingLine: 'You will see the customer as soon as they answer.',
+  teamQuietLine: 'Calls ring for your whole team. You will see the customer as soon as they answer.',
   takeBreak: 'Take break',
 
   // 02b banners

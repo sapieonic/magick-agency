@@ -36,6 +36,7 @@ final Map<String, Map<String, Decoder>> decoders = {
       'agent_state_break',
       'agent_state_break_queued',
       'campaign_state_exhausted',
+      'campaign_state_resumed_power',
       'pong',
       'pong_without_ts',
       'error',

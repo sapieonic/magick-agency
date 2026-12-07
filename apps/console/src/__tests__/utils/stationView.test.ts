@@ -92,10 +92,11 @@ describe('the band says where the agent is (spec §3)', () => {
     expect(v(patch).subtitle).toBe(subtitle);
   });
 
-  it('02 on a predictive campaign says the calls ring for the team (AS21); a power campaign keeps its words', () => {
-    expect(v({ agentState: 'available', teamCalls: 'ringing' }).subtitle).toBe('You will see the customer as soon as they answer. Stay on this screen.');
-    expect(v({ agentState: 'available', teamCalls: 'quiet' }).subtitle).toBe('Calls ring for your whole team. You will see the customer as soon as they answer.');
+  it('02 the band never carries the team\'s words (AS21): its live region does not move with the team value', () => {
+    expect(v({ agentState: 'available', teamCalls: 'ringing' }).subtitle).toBe('Next call is coming. Stay on this screen.');
+    expect(v({ agentState: 'available', teamCalls: 'quiet' }).subtitle).toBe('Next call is coming. Stay on this screen.');
     expect(v({ agentState: 'available', teamCalls: null }).subtitle).toBe('Next call is coming. Stay on this screen.');
+    expect(v({ agentState: 'available', teamCalls: 'ringing' }).title).toBe(v({ agentState: 'available', teamCalls: 'quiet' }).title);
     expect(v({ agentState: 'available' }).subtitle).toBe('Next call is coming. Stay on this screen.');
   });
 

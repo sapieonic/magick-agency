@@ -930,5 +930,12 @@
       "pool",
       "waits_for_me"
     ]
+  },
+  "dialling_modes": {
+    "source": "packages/contracts/src/agency/predictive.ts#AGENCY_DIALLING_MODES",
+    "values": [
+      "power",
+      "predictive"
+    ]
   }
 }

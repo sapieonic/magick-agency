@@ -818,6 +818,16 @@ export class PacingEngine {
     this.reservedReturn = r;
   }
 
+  /**
+   * Told of each campaign a tick finds not predictive (AS21): the team's dial activity forgets it,
+   * so a campaign switched to power (only while paused) sends its agents no more team frames.
+   */
+  private notPredictive: ((campaignId: string) => void) | null = null;
+
+  registerNotPredictive(listener: ((campaignId: string) => void) | null): void {
+    this.notPredictive = listener;
+  }
+
   private async returnReserved(sessionId: string): Promise<void> {
     if (this.reservedReturn) {
       await this.reservedReturn.returnReserved(sessionId);
@@ -1714,6 +1724,8 @@ export class PacingEngine {
       if (campaign.status !== 'running' || campaign.dialling_mode !== 'predictive' || this.drainOnly.has(campaignId)) {
         this.forgetPredictive(campaignId);
       }
+      // A campaign made power: no more team frames to its agents (a map lookup when nothing is held).
+      if (campaign.dialling_mode !== 'predictive') this.notPredictive?.(campaignId);
 
       // ── Refuse BEFORE reserving anything, not after. ────────────────────────
       //

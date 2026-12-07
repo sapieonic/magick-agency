@@ -262,6 +262,15 @@
     "dialing": false,
     "message": "Every contact on this campaign has been called."
   },
+  "campaign_state_resumed_power": {
+    "event": "campaign_state",
+    "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
+    "status": "running",
+    "reason": "resumed",
+    "dialing": true,
+    "message": "The campaign has resumed — calls will start again shortly.",
+    "dialling_mode": "power"
+  },
   "pong": {
     "event": "pong",
     "ts": 1793428800123,

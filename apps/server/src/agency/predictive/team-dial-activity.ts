@@ -105,6 +105,20 @@ export class TeamDialActivity {
     this.deps.stations.send(sessionId, frameOf(campaignId, entry.sent));
   }
 
+  /**
+   * `campaignId` is no longer predictive (a switch to power while paused, seen by the pacing tick):
+   * its value goes, its check is cancelled, and nothing more is sent to its agents, not even the
+   * closing `false` (the resume's `campaign_state` carries the mode, and a client clears its team
+   * words on it). A ring-first dial placed later (never, on a power campaign) would start afresh.
+   */
+  forget(campaignId: string): void {
+    const entry = this.campaigns.get(campaignId);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = null;
+    this.campaigns.delete(campaignId);
+  }
+
   /** Clear every timer; nothing is sent after. */
   stop(): void {
     this.stopped = true;

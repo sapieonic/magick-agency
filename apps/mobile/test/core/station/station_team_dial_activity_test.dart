@@ -111,6 +111,43 @@ void main() {
       });
     });
 
+    test('a switch to power while paused: the resume\'s campaign_state clears the team words, and later frames are not taken', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        _readyTeam(app, ringing: true);
+        app.frame({'event': 'campaign_state', 'campaign_id': 'camp-1', 'status': 'paused', 'reason': 'paused_by_supervisor', 'dialing': false, 'message': 'Paused.', 'dialling_mode': 'predictive'});
+        expect(app.view!.teamCalls, TeamCalls.ringing);
+        app.frame(stationFrame('campaign_state_resumed_power'));
+        expect(app.view!.teamCalls, isNull);
+        _team(app, ringing: true);
+        expect(app.view!.teamCalls, isNull);
+        app.dispose();
+      });
+    });
+
+    test('a switch to predictive while paused: the team words start on the resume, quiet', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        app.readyFrame('available');
+        expect(app.view!.teamCalls, isNull);
+        app.frame({'event': 'campaign_state', 'campaign_id': 'camp-1', 'status': 'running', 'reason': 'resumed', 'dialing': true, 'message': '', 'dialling_mode': 'predictive'});
+        expect(app.view!.teamCalls, TeamCalls.quiet);
+        _team(app, ringing: true);
+        expect(app.view!.teamCalls, TeamCalls.ringing);
+        app.dispose();
+      });
+    });
+
+    test('a campaign_state with no mode (an older server) keeps what ready said', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        _readyTeam(app, ringing: true);
+        app.frame({'event': 'campaign_state', 'campaign_id': 'camp-1', 'status': 'running', 'reason': 'resumed', 'dialing': true, 'message': ''});
+        expect(app.view!.teamCalls, TeamCalls.ringing);
+        app.dispose();
+      });
+    });
+
     test('reconnect: ready states it again (the fixture the server sends)', () {
       fakeAsync((async) {
         final app = App(async)..start();

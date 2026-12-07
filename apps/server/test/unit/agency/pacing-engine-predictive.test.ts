@@ -634,6 +634,25 @@ describe('1:1 by the power path (PD9, PD10), and back', () => {
   });
 });
 
+describe('a switch of mode while paused reaches the agents (AS21)', () => {
+  it('resumed as power: the resume\'s campaign_state names the mode, and the team\'s dial activity is told to forget the campaign', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 2 }]);
+    const forgot: string[] = [];
+    r.e.registerNotPredictive((id) => forgot.push(id));
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual([]);
+    r.rows['camp-p'] = { ...PREDICTIVE, status: 'paused', pause_reason: 'supervisor' };
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual([]);
+    r.rows['camp-p'] = { ...PREDICTIVE, dialling_mode: 'power' };
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual(['camp-p']);
+    const frames = r.stations.broadcast.mock.calls.map((c: any[]) => c[1]);
+    expect(frames.at(-1)).toMatchObject({ event: 'campaign_state', status: 'running', reason: 'resumed', dialling_mode: 'power' });
+    expect(frames.at(-2)).toMatchObject({ event: 'campaign_state', status: 'paused', dialling_mode: 'predictive' });
+  });
+});
+
 describe('surplus ringing is cancelled when the brake allows fewer', () => {
   it('agents drop: what is ringing over FLOOR(ratio × (free + 1)) is cancelled after the hold', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 6 }]);

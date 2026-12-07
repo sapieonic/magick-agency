@@ -223,11 +223,9 @@ function bandFor(screen: StationScreen, input: StationViewInput): Pick<StationVi
         tone: 'ready',
         icon: 'headphones',
         title: STATION_COPY.readyTitle,
-        subtitle: input.teamCalls === 'ringing'
-          ? STATION_COPY.teamRingingSubtitle
-          : input.teamCalls === 'quiet'
-            ? STATION_COPY.teamQuietSubtitle
-            : STATION_COPY.readySubtitle,
+        // Never the team's words (AS21): the band is a live region, and they change with every
+        // call ringing for the team. They are in the waiting card.
+        subtitle: STATION_COPY.readySubtitle,
       };
     case 'no_calls':
       return {
