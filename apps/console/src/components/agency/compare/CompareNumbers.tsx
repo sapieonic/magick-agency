@@ -5,13 +5,12 @@ import {
   COUNTS_DISAGREE_SHORT,
   NONE_DUE_WORDS,
   NO_LOGGED_IN_WORDS,
-  RUNG_FOR_TEAM_CLAUSE,
-  RUNG_FOR_TEAM_WORDS,
   formatMetricValue,
   infoLabel,
   withheldKind,
   type WithheldKind,
 } from '../../../utils/agency/compare/compareMetrics';
+import { RUNG_FOR_TEAM_CLAUSE, RUNG_FOR_TEAM_WORDS } from '../../../utils/agency/callsTaken';
 import { durationWords } from '../../../utils/format/duration';
 import { formatCount } from '../../../utils/format/number';
 import { agentColour, type ChartAgent } from './CompareCharts';
