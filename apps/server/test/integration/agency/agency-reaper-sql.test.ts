@@ -902,17 +902,69 @@ describe('a wrap-up its agent is still in, at their station, is not swept', () =
     expect(found).toContain(neverOpened.attemptId);
   });
 
-  it('sweeps an old wrap-up once a later call was reserved to the same session', async () => {
+  it('sweeps an old wrap-up once a later call was dialled for the same session', async () => {
     const w = await heldWrapup();
     expect(await lapsed()).not.toContain(w.attemptId);
 
     // The agent is in wrap-up for a NEWER call; this one's end was never written.
     const other = await insertAgencyContact(w.campaignId, { state: 'connected', attempt_count: 1 });
+    const later = new Date();
     await insertAgencyAttempt(w.campaignId, other.id as string, {
       state: 'ended', outcome: 'connected', reserved_agent_id: w.sessionId,
+      dialed_at: later, bridged_at: later, ended_at: later,
     });
 
     expect(await lapsed(), 'an old call was held by the wrap-up of a newer one').toContain(w.attemptId);
+  });
+
+  it('sweeps it while a later call is live for the same session, dialled or not yet', async () => {
+    const w = await heldWrapup();
+    const other = await insertAgencyContact(w.campaignId, { state: 'in_flight', attempt_count: 1 });
+    // Reserved, not yet dialled: the agent took a new call, so the old wrap-up is over.
+    await insertAgencyAttempt(w.campaignId, other.id as string, {
+      state: 'queued', reserved_agent_id: w.sessionId,
+    });
+
+    expect(await lapsed()).toContain(w.attemptId);
+  });
+
+  it('a later call that ended without being dialled does not end the hold', async () => {
+    // A pre-dial refusal on a reservation never held the agent: the session row says where
+    // they are. Left out on purpose, so the later-call check stays on its partial indexes.
+    const w = await heldWrapup();
+    const other = await insertAgencyContact(w.campaignId, { state: 'pending', attempt_count: 1 });
+    await insertAgencyAttempt(w.campaignId, other.id as string, {
+      state: 'ended', outcome: 'abandoned', reserved_agent_id: w.sessionId, dialed_at: null,
+    });
+
+    expect(await lapsed()).not.toContain(w.attemptId);
+  });
+
+  it('the close re-checks the hold: an agent back since the read keeps their call', async () => {
+    const w = await heldWrapup();
+    // Read while their station had been gone past the grace ...
+    await getTestPool().query(
+      `UPDATE agency_agent_sessions SET state = 'offline', state_since = now() - make_interval(secs => $2 + 60)
+        WHERE id = $1`,
+      [w.sessionId, STATION_GONE_SECONDS],
+    );
+    expect(await lapsed()).toContain(w.attemptId);
+    // ... then they came back to the outcome screen before the stamp.
+    await agencyAgentSessionRepository.setState(w.sessionId, 'wrapup');
+
+    const close = {
+      attemptId: w.attemptId, contactId: w.contactId, dispositionCode: AUTO_DISPOSITION_CODE,
+      contactState: 'completed', lastOutcome: 'connected', nextAttemptAt: null, suppressedReason: null,
+      stationGoneSeconds: STATION_GONE_SECONDS,
+    };
+    expect(await agencyAttemptRepository.closeLapsedWrapup(close), 'closed under an agent who came back').toBeNull();
+    expect((await attemptRow(w.attemptId))['disposition_code']).toBeNull();
+    expect((await contactRow(w.contactId))['state']).toBe('connected');
+
+    // Gone again for good: the same close lands, so the re-check is the hold and nothing else.
+    await agencyAgentSessionRepository.leave(w.sessionId);
+    expect(await agencyAttemptRepository.closeLapsedWrapup(close)).not.toBeNull();
+    expect((await attemptRow(w.attemptId))['disposition_code']).toBe(AUTO_DISPOSITION_CODE);
   });
 
   it('holds only for its own agent: another session in wrap-up does not keep it', async () => {
