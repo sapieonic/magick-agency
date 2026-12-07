@@ -9,7 +9,7 @@ import type { AgencyCampaign } from '../../types/agency-campaign';
  * off. The rest of the dialog is `AgencyRetryDialog.test.tsx`'s.
  */
 
-const carrierMocks = vi.hoisted(() => ({ listAgencyCarriers: vi.fn(async () => [] as unknown[]) }));
+const carrierMocks = vi.hoisted(() => ({ listAgencyCarriers: vi.fn(async () => ({ carriers: [] as unknown[], media_workers: false })) }));
 const mocks = vi.hoisted(() => ({
   retryPreview: vi.fn(),
   createRetry: vi.fn(),
@@ -49,12 +49,12 @@ const PARENT: AgencyCampaign = {
   disposition_catalog: [],
 };
 
-function renderDialog() {
+function renderDialog(over: { campaign?: Partial<AgencyCampaign> } = {}) {
   render(
     <MemoryRouter>
       <AgencyRetryDialog
         open
-        campaign={PARENT}
+        campaign={{ ...PARENT, ...over.campaign }}
         selector={DEFAULT_RETRY_SELECTOR}
         origin="campaign"
         onClose={vi.fn()}
@@ -107,6 +107,14 @@ describe('Keep the parent’s assignments', () => {
     await confirmCreate();
     await waitFor(() => expect(mocks.createRetry).toHaveBeenCalled());
     expect(mocks.createRetry.mock.calls[0]![1].keep_assignments).toBe(false);
+  });
+
+  it('says on a predictive parent that the owners are kept but not followed (PD4)', async () => {
+    renderDialog({ campaign: { dialling_mode: 'predictive' } });
+    await screen.findByTestId('retry-matched');
+    expect(screen.getByText(
+      'Each contact keeps the agent it was assigned to, but a predictive campaign dials from a shared list: any free agent may take any customer.',
+    )).toBeTruthy();
   });
 
   it('is neither shown nor sent with the flag off', async () => {

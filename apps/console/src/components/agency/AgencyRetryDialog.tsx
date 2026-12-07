@@ -535,6 +535,16 @@ export function AgencyRetryDialog({
             </p>
           )}
 
+          {/*
+            PD12: a retry inherits how its parent dials, the flag on or off (PR28). Said, so a
+            predictive parent's retry is not taken for a power one; changed in its own Settings.
+          */}
+          {campaign.dialling_mode === 'predictive' && (
+            <p className={styles.parentRunningNote} data-testid="retry-predictive">
+              The retry dials predictively, as {campaign.name} does. You can change that in its settings while it is a draft.
+            </p>
+          )}
+
           <div className={styles.field}>
             <label className={styles.label} htmlFor="retry-name">
               Campaign name
@@ -620,7 +630,10 @@ export function AgencyRetryDialog({
               </label>
               <p className={styles.overridesHint}>
                 {keepAssignments
-                  ? 'Each contact stays with the agent it was assigned to on the original campaign.'
+                  ? campaign.dialling_mode === 'predictive'
+                    // PD4: a predictive campaign dials from a shared list, so an owner is kept but not followed.
+                    ? 'Each contact keeps the agent it was assigned to, but a predictive campaign dials from a shared list: any free agent may take any customer.'
+                    : 'Each contact stays with the agent it was assigned to on the original campaign.'
                   : 'Every contact starts in the pool, unassigned.'}
               </p>
             </div>
