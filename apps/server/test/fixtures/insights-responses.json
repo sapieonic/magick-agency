@@ -3,8 +3,8 @@
   "placeholders": {
     "campaign": "00000000-0000-4000-8000-0000000000c1",
     "agent": "00000000-0000-4000-8000-0000000000a0",
-    "from": "2026-11-22T11:15:00.000Z",
-    "to": "2026-11-22T15:30:00.000Z"
+    "from": "2026-12-07T12:45:00.000Z",
+    "to": "2026-12-07T17:00:00.000Z"
   },
   "summary": {
     "campaign_id": "00000000-0000-4000-8000-0000000000c1",
@@ -14,20 +14,20 @@
       "id": "00000000-0000-4000-8000-000000000005",
       "name": "Load Account 0"
     },
-    "created_at": "2026-11-22T09:15:00.000Z",
+    "created_at": "2026-12-07T10:45:00.000Z",
     "created_by": null,
-    "started_at": "2026-11-22T10:15:00.000Z",
+    "started_at": "2026-12-07T11:45:00.000Z",
     "ended_at": null,
     "transitions": [
       {
         "to_status": "paused",
-        "at": "2026-11-22T12:25:00.000Z",
+        "at": "2026-12-07T13:55:00.000Z",
         "reason": "abandonment_ceiling",
         "actor": null
       },
       {
         "to_status": "paused",
-        "at": "2026-11-22T12:30:00.000Z",
+        "at": "2026-12-07T14:00:00.000Z",
         "reason": "carrier_auth",
         "actor": null
       }
@@ -135,7 +135,7 @@
         }
       ]
     },
-    "generated_at": "2026-11-22T15:18:07.017Z"
+    "generated_at": "2026-12-07T16:50:26.872Z"
   },
   "allocation": {
     "campaign_id": "00000000-0000-4000-8000-0000000000c1",
@@ -146,13 +146,13 @@
         "agent_name": "agent 0.1",
         "staffed": true,
         "state": "offline",
-        "last_seen_at": "2026-11-22T15:18:06.793Z",
+        "last_seen_at": "2026-12-07T16:50:26.691Z",
         "allocated": 24,
         "attempted": 16,
         "not_attempted": 8,
         "due_now": 4,
         "waiting_retry": 2,
-        "callbacks_due_today": 2,
+        "callbacks_due_today": 0,
         "callbacks_overdue": 0,
         "reached": 2,
         "successes": 2,
@@ -163,40 +163,15 @@
         "retries_reopened": 6,
         "retries_manual": 8,
         "overrides_used": 3,
-        "last_activity_at": "2026-11-22T14:13:18.000Z",
+        "last_activity_at": "2026-12-07T15:43:18.000Z",
         "due_while_absent": 0
-      },
-      {
-        "agent_user_id": "00000000-0000-4000-8000-0000000000a0",
-        "agent_name": "agent 0.0",
-        "staffed": true,
-        "state": "offline",
-        "last_seen_at": "2026-11-22T14:35:00.000Z",
-        "allocated": 26,
-        "attempted": 16,
-        "not_attempted": 10,
-        "due_now": 5,
-        "waiting_retry": 2,
-        "callbacks_due_today": 2,
-        "callbacks_overdue": 0,
-        "reached": 2,
-        "successes": 2,
-        "not_reached": 0,
-        "exhausted": 2,
-        "dnc": 2,
-        "redials": 1,
-        "retries_reopened": 6,
-        "retries_manual": 9,
-        "overrides_used": 3,
-        "last_activity_at": "2026-11-22T13:35:46.000Z",
-        "due_while_absent": 5
       },
       {
         "agent_user_id": "00000000-0000-4000-8000-0000000000a2",
         "agent_name": "agent 0.2",
         "staffed": true,
         "state": "offline",
-        "last_seen_at": "2026-11-22T15:18:06.799Z",
+        "last_seen_at": "2026-12-07T16:50:26.707Z",
         "allocated": 0,
         "attempted": 0,
         "not_attempted": 0,
@@ -213,8 +188,33 @@
         "retries_reopened": 3,
         "retries_manual": 1,
         "overrides_used": 1,
-        "last_activity_at": "2026-11-22T12:59:34.000Z",
+        "last_activity_at": "2026-12-07T14:29:34.000Z",
         "due_while_absent": 0
+      },
+      {
+        "agent_user_id": "00000000-0000-4000-8000-0000000000a0",
+        "agent_name": "agent 0.0",
+        "staffed": true,
+        "state": "offline",
+        "last_seen_at": "2026-12-07T16:05:00.000Z",
+        "allocated": 26,
+        "attempted": 16,
+        "not_attempted": 10,
+        "due_now": 5,
+        "waiting_retry": 2,
+        "callbacks_due_today": 0,
+        "callbacks_overdue": 0,
+        "reached": 2,
+        "successes": 2,
+        "not_reached": 0,
+        "exhausted": 2,
+        "dnc": 2,
+        "redials": 1,
+        "retries_reopened": 6,
+        "retries_manual": 9,
+        "overrides_used": 3,
+        "last_activity_at": "2026-12-07T15:05:46.000Z",
+        "due_while_absent": 5
       }
     ],
     "unassigned": {
@@ -223,7 +223,7 @@
       "not_attempted": 4,
       "due_now": 2,
       "waiting_retry": 1,
-      "callbacks_due_today": 1,
+      "callbacks_due_today": 0,
       "callbacks_overdue": 0,
       "reached": 1,
       "successes": 1,
@@ -234,7 +234,7 @@
       "retries_reopened": 0,
       "retries_manual": 3,
       "overrides_used": 1,
-      "last_activity_at": "2026-11-22T12:50:31.000Z"
+      "last_activity_at": "2026-12-07T14:20:31.000Z"
     },
     "totals": {
       "allocated": 62,
@@ -242,7 +242,7 @@
       "not_attempted": 22,
       "due_now": 11,
       "waiting_retry": 5,
-      "callbacks_due_today": 5,
+      "callbacks_due_today": 0,
       "callbacks_overdue": 0,
       "reached": 5,
       "successes": 5,
@@ -253,7 +253,7 @@
       "retries_reopened": 15,
       "retries_manual": 21,
       "overrides_used": 8,
-      "last_activity_at": "2026-11-22T14:13:18.000Z"
+      "last_activity_at": "2026-12-07T15:43:18.000Z"
     },
     "imbalance": {
       "high": [
@@ -271,7 +271,7 @@
         {
           "agent_user_id": "00000000-0000-4000-8000-0000000000a0",
           "due": 5,
-          "away_since": "2026-11-22T14:35:00.000Z",
+          "away_since": "2026-12-07T16:05:00.000Z",
           "staffed": true
         }
       ],
@@ -293,13 +293,13 @@
         "ok": true
       }
     ],
-    "generated_at": "2026-11-22T15:18:07.127Z"
+    "generated_at": "2026-12-07T16:50:26.946Z"
   },
   "activity": {
     "campaign_id": "00000000-0000-4000-8000-0000000000c1",
     "range": {
-      "from": "2026-11-22T11:15:00.000Z",
-      "to": "2026-11-22T15:30:00.000Z",
+      "from": "2026-12-07T12:45:00.000Z",
+      "to": "2026-12-07T17:00:00.000Z",
       "lifetime": false,
       "clamped": false,
       "timezone": "Asia/Kolkata"
@@ -405,7 +405,7 @@
     ],
     "callbacks": {
       "booked": 4,
-      "open_due_today": 5,
+      "open_due_today": 0,
       "open_overdue": 0,
       "kept_on_time": 0,
       "kept_late": 0,
@@ -467,7 +467,8 @@
         "wrapup_measured": 10,
         "redials": 4,
         "retries": 14,
-        "overrides": 3
+        "overrides": 3,
+        "calls_taken": 0
       },
       {
         "agent_user_id": "00000000-0000-4000-8000-0000000000a0",
@@ -491,7 +492,8 @@
         "wrapup_measured": 8,
         "redials": 1,
         "retries": 15,
-        "overrides": 3
+        "overrides": 3,
+        "calls_taken": 0
       },
       {
         "agent_user_id": "00000000-0000-4000-8000-0000000000a2",
@@ -515,7 +517,8 @@
         "wrapup_measured": 2,
         "redials": 0,
         "retries": 4,
-        "overrides": 1
+        "overrides": 1,
+        "calls_taken": 0
       },
       {
         "agent_user_id": null,
@@ -537,7 +540,8 @@
         "wrapup_measured": 2,
         "redials": 1,
         "retries": 2,
-        "overrides": 1
+        "overrides": 1,
+        "calls_taken": 0
       }
     ],
     "never_joined": [],
@@ -579,15 +583,15 @@
         "ok": true
       }
     ],
-    "as_of": "2026-11-22T15:18:06.813Z",
+    "as_of": "2026-12-07T16:50:26.725Z",
     "pending_buckets": 0,
-    "generated_at": "2026-11-22T15:18:07.167Z"
+    "generated_at": "2026-12-07T16:50:26.973Z"
   },
   "trends": {
     "campaign_id": "00000000-0000-4000-8000-0000000000c1",
     "range": {
-      "from": "2026-11-22T11:15:00.000Z",
-      "to": "2026-11-22T15:30:00.000Z",
+      "from": "2026-12-07T12:45:00.000Z",
+      "to": "2026-12-07T17:00:00.000Z",
       "lifetime": false,
       "clamped": false,
       "timezone": "Asia/Kolkata"
@@ -595,55 +599,55 @@
     "bucket": "hour",
     "buckets": [
       {
-        "bucket_start": "2026-11-22T10:30:00.000Z",
-        "dials": 7,
-        "first_dials": 7,
-        "human_connects": 3,
-        "connected": 3,
-        "conversations": 3,
-        "successes": 0,
-        "abandoned": 1,
-        "answered": 4,
+        "bucket_start": "2026-12-07T12:30:00.000Z",
+        "dials": 19,
+        "first_dials": 19,
+        "human_connects": 6,
+        "connected": 6,
+        "conversations": 6,
+        "successes": 2,
+        "abandoned": 3,
+        "answered": 9,
         "agents_online_peak": 3
       },
       {
-        "bucket_start": "2026-11-22T11:30:00.000Z",
-        "dials": 26,
-        "first_dials": 24,
+        "bucket_start": "2026-12-07T13:30:00.000Z",
+        "dials": 30,
+        "first_dials": 27,
+        "human_connects": 8,
+        "connected": 8,
+        "conversations": 8,
+        "successes": 5,
+        "abandoned": 4,
+        "answered": 15,
+        "agents_online_peak": 3
+      },
+      {
+        "bucket_start": "2026-12-07T14:30:00.000Z",
+        "dials": 28,
+        "first_dials": 26,
         "human_connects": 7,
         "connected": 7,
         "conversations": 7,
         "successes": 5,
-        "abandoned": 4,
-        "answered": 13,
+        "abandoned": 5,
+        "answered": 14,
         "agents_online_peak": 3
       },
       {
-        "bucket_start": "2026-11-22T12:30:00.000Z",
-        "dials": 30,
-        "first_dials": 28,
-        "human_connects": 8,
-        "connected": 8,
-        "conversations": 8,
-        "successes": 4,
-        "abandoned": 6,
-        "answered": 16,
+        "bucket_start": "2026-12-07T15:30:00.000Z",
+        "dials": 5,
+        "first_dials": 4,
+        "human_connects": 1,
+        "connected": 1,
+        "conversations": 1,
+        "successes": 0,
+        "abandoned": 1,
+        "answered": 3,
         "agents_online_peak": 3
       },
       {
-        "bucket_start": "2026-11-22T13:30:00.000Z",
-        "dials": 19,
-        "first_dials": 17,
-        "human_connects": 4,
-        "connected": 4,
-        "conversations": 4,
-        "successes": 3,
-        "abandoned": 2,
-        "answered": 8,
-        "agents_online_peak": 3
-      },
-      {
-        "bucket_start": "2026-11-22T14:30:00.000Z",
+        "bucket_start": "2026-12-07T16:30:00.000Z",
         "dials": 0,
         "first_dials": 0,
         "human_connects": 0,
@@ -652,7 +656,7 @@
         "successes": 0,
         "abandoned": 0,
         "answered": 0,
-        "agents_online_peak": 3
+        "agents_online_peak": 0
       }
     ],
     "best_hours": [
@@ -770,45 +774,45 @@
       },
       {
         "hour": 16,
-        "dials": 7,
-        "first_dials": 7,
-        "human_connects": 3,
-        "connected": 3
+        "dials": 0,
+        "first_dials": 0,
+        "human_connects": 0,
+        "connected": 0
       },
       {
         "hour": 17,
-        "dials": 26,
-        "first_dials": 24,
-        "human_connects": 7,
-        "connected": 7
+        "dials": 0,
+        "first_dials": 0,
+        "human_connects": 0,
+        "connected": 0
       },
       {
         "hour": 18,
+        "dials": 19,
+        "first_dials": 19,
+        "human_connects": 6,
+        "connected": 6
+      },
+      {
+        "hour": 19,
         "dials": 30,
-        "first_dials": 28,
+        "first_dials": 27,
         "human_connects": 8,
         "connected": 8
       },
       {
-        "hour": 19,
-        "dials": 19,
-        "first_dials": 17,
-        "human_connects": 4,
-        "connected": 4
-      },
-      {
         "hour": 20,
-        "dials": 0,
-        "first_dials": 0,
-        "human_connects": 0,
-        "connected": 0
+        "dials": 28,
+        "first_dials": 26,
+        "human_connects": 7,
+        "connected": 7
       },
       {
         "hour": 21,
-        "dials": 0,
-        "first_dials": 0,
-        "human_connects": 0,
-        "connected": 0
+        "dials": 5,
+        "first_dials": 4,
+        "human_connects": 1,
+        "connected": 1
       },
       {
         "hour": 22,
@@ -825,15 +829,15 @@
         "connected": 0
       }
     ],
-    "as_of": "2026-11-22T15:18:06.813Z",
+    "as_of": "2026-12-07T16:50:26.725Z",
     "pending_buckets": 0,
-    "generated_at": "2026-11-22T15:18:07.203Z"
+    "generated_at": "2026-12-07T16:50:27.004Z"
   },
   "health": {
     "campaign_id": "00000000-0000-4000-8000-0000000000c1",
     "range": {
-      "from": "2026-11-22T11:15:00.000Z",
-      "to": "2026-11-22T15:30:00.000Z",
+      "from": "2026-12-07T12:45:00.000Z",
+      "to": "2026-12-07T17:00:00.000Z",
       "lifetime": false,
       "clamped": false,
       "timezone": "Asia/Kolkata"
@@ -846,7 +850,7 @@
       "ceiling_pct": 3,
       "auto_pauses": [
         {
-          "at": "2026-11-22T12:25:00.000Z",
+          "at": "2026-12-07T13:55:00.000Z",
           "measured_pct": 3.4,
           "ceiling_pct": 3
         }
@@ -895,8 +899,8 @@
       "episodes": [
         {
           "reason": "no_agents",
-          "started_at": "2026-11-22T12:55:00.000Z",
-          "ended_at": "2026-11-22T12:58:00.000Z",
+          "started_at": "2026-12-07T14:25:00.000Z",
+          "ended_at": "2026-12-07T14:28:00.000Z",
           "minutes": 3
         }
       ],
@@ -907,9 +911,9 @@
       "recorded": 0
     },
     "analysis": null,
-    "pacing_history_since": "2026-11-22T12:05:00.000Z",
-    "as_of": "2026-11-22T15:18:06.813Z",
+    "pacing_history_since": "2026-12-07T13:35:00.000Z",
+    "as_of": "2026-12-07T16:50:26.725Z",
     "pending_buckets": 0,
-    "generated_at": "2026-11-22T15:18:07.249Z"
+    "generated_at": "2026-12-07T16:50:27.025Z"
   }
 }
