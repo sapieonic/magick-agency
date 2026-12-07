@@ -46,12 +46,19 @@ export function resolveDisposition(
   return match ? { ok: true, entry: match } : { ok: false, allowed: entries.map((d) => d.code) };
 }
 
+/** The system closed this attempt: its wrap-up lapsed with nothing saved ({@link AUTO_DISPOSITION_CODE}). */
+export function closedBySystem(attempt: Pick<AgencyCallAttemptRecord, 'disposition_code'> | null | undefined): boolean {
+  return attempt?.disposition_code === AUTO_DISPOSITION_CODE;
+}
+
 /**
  * Whether this attempt can be dispositioned at all, and why not if it cannot.
  *
- * Two refusals, deliberately distinct from `already_dispositioned` so the
- * console can say "this call was auto-closed" rather than "you already did
- * this" — different facts, and only one of them is the agent's doing.
+ * Two refusals, each distinct from `already_dispositioned` so the console can
+ * say "this call was closed automatically" or "it never connected" rather than
+ * "you already did this": different facts, and only one of them is the agent's
+ * doing. A call the system closed is `attempt_auto_closed`, and the route lets
+ * the agent go on it (their wrap-up for it ends).
  *
  * **Never reached the agent** is keyed on `bridged_at`, not on the outcome. The
  * outcome is a classification that can be absent or late; `bridged_at` is the
@@ -85,7 +92,12 @@ export function dispositionRefusal(attempt: AgencyCallAttemptRecord): AgencyActi
   // TODO: `no_disposition` feeds the retry policy, so anything that lets a later
   // submission replace it has to decide whether the retry decision is recomputed
   // retroactively. Do not "just allow it" here.
-  if (attempt.disposition_code === AUTO_DISPOSITION_CODE) return 'attempt_not_dispositionable';
+  //
+  // What changed is who meets it. The reaper spares a wrap-up its agent is still in
+  // (`findLapsedWrapups`), so this refusal reaches an agent who was gone when the call
+  // was closed and came back to it; the route then ends their wrap-up for it, so a call
+  // nothing can save no longer holds them out of the pool.
+  if (closedBySystem(attempt)) return 'attempt_auto_closed';
   return null;
 }
 
@@ -216,7 +228,9 @@ export function dispositionErrorMessage(code: AgencyActionErrorCode): string {
     case 'promise_not_expected':
       return 'This outcome does not record a promise to pay. Remove the promised date and amount, or pick the promise outcome.';
     case 'attempt_not_dispositionable':
-      return 'This call can no longer be dispositioned — it was auto-closed or never connected.';
+      return 'This call cannot be dispositioned: it never connected, or its redial has not ended.';
+    case 'attempt_auto_closed':
+      return 'This call was closed automatically because no outcome was saved in time, so it cannot be dispositioned now. The agent can take the next call.';
     case 'already_dispositioned':
       return 'This call already has a different disposition recorded.';
     case 'attempt_not_live':

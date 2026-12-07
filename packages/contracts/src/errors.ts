@@ -68,13 +68,17 @@ export type AgencyActionErrorCode =
   /** `callback_at` is unparseable or in the past. */
   | 'invalid_callback_at'
   /**
-   * The attempt is not in a state that can be dispositioned — it never reached the
-   * agent, or its wrap-up is long over and the reaper already wrote
-   * `no_disposition`. Distinct from `already_dispositioned` so the console can
-   * offer "this call was auto-closed" rather than "you already did this".
+   * The attempt is not in a state that can be dispositioned: it never reached the
+   * agent (or, a wrap-up redial, has not ended yet). Also `POST /sessions/:id/available`'s
+   * refusal while the agent's wrap-up still owes an outcome. A call the system closed is
+   * `attempt_auto_closed` and one with an outcome saved is `already_dispositioned`, so the
+   * console can say which fact it is: only one of them is the agent's doing.
    */
   | 'attempt_not_dispositionable'
-  /** A disposition is already recorded. Deliberately not an overwrite (see below). */
+  /**
+   * A different disposition is already recorded. Deliberately not an overwrite (see
+   * below). The body's `disposition_code` names the recorded code.
+   */
   | 'already_dispositioned'
   /** `reason` is not in the campaign's `break_reasons`. `allowed_codes` is set. */
   | 'unknown_break_reason'
@@ -224,17 +228,26 @@ export type AgencyActionErrorCode =
   /** `promise_amount` is not a decimal ≥ 0 with at most two places and twelve digits before them. */
   | 'invalid_promise_amount'
   /** A promise was sent with an outcome whose entry does not set `requires_promise`. */
-  | 'promise_not_expected';
+  | 'promise_not_expected'
+  /**
+   * `POST /attempts/:id/disposition` refused (409): the system closed this call. Its wrap-up
+   * lapsed with nothing saved and the reaper wrote `no_disposition` (the agent had left, or
+   * their station was gone past the grace), so nothing can be saved on it now. Final: the same
+   * request answers the same. Not a dead end: when the reserved agent's wrap-up is still for
+   * this call the refusal ends it, so they can take the next call (`POST
+   * /sessions/:id/available` lets them go too, and answers as usual).
+   */
+  | 'attempt_auto_closed';
 
 /**
  * Runtime list of {@link AgencyActionErrorCode} (the union above is the
  * authority).
  *
- * ⚠️ **33 members** — 16 before `session_on_other_campaign` and
+ * ⚠️ **34 members** — 16 before `session_on_other_campaign` and
  * `agent_on_live_call`, 18 before `not_staffed`, 19 before `state_changing`, 20 before
  * the six wrap-up redial codes, 26 before `station_on_other_device` and
  * `session_in_other_tenant` (OS1, OS3), 28 before `agent_away_ring` (Mode B), 29 before the
- * four promise-to-pay codes (PT8).
+ * four promise-to-pay codes (PT8), 33 before `attempt_auto_closed`.
  * `test/errors.test.ts` snapshots the list.
  *
  * Order is the declaration order of the union.
@@ -273,6 +286,7 @@ export const AGENCY_ACTION_ERROR_CODES = [
   'invalid_promise_date',
   'invalid_promise_amount',
   'promise_not_expected',
+  'attempt_auto_closed',
 ] as const satisfies readonly AgencyActionErrorCode[];
 
 /**

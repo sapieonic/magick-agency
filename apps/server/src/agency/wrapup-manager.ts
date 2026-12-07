@@ -565,6 +565,25 @@ export class WrapupManager {
     this.push(entry);
   }
 
+  /**
+   * The call this session's wrap-up is for was closed by the system (the reaper's
+   * `no_disposition`): nothing is owed on it any more, so the wrap-up ends and the agent
+   * is returned, as a supervisor's `force` returns them (a queued break applies). A no-op
+   * (false) unless the session's wrap-up is for `attemptId`, so an old call's refusal
+   * never ends the wrap-up of a newer one.
+   *
+   * Recorded as `forced`: like a supervisor's, it is not evidence of how long write-up
+   * work takes, so the supervisor's average leaves it out (and the column's CHECK has no
+   * other value that says so).
+   */
+  async releaseClosed(sessionId: string, attemptId: string): Promise<boolean> {
+    const entry = this.entries.get(sessionId);
+    if (!entry || entry.attemptId !== attemptId) return false;
+    log.info({ sessionId, attemptId }, 'Wrap-up ended: its call was closed automatically');
+    await this.resolve(sessionId, 'forced');
+    return true;
+  }
+
   /** Supervisor override — end a held wrap-up and return the agent. */
   async force(sessionId: string): Promise<boolean> {
     if (!this.entries.has(sessionId)) return false;

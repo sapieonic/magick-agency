@@ -6,7 +6,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { getTenantId, getAccountId } from '../../middleware/auth.middleware.js';
 import { getFeatureFlagService, FLAGS } from '../../../feature-flags/index.js';
 import { createChildLogger } from '@magick-agency/observability';
-import { agencyAgentSessionRepository, agencyCampaignRepository } from '../../../db/repositories/agency.repository.js';
+import { agencyAgentSessionRepository, agencyAttemptRepository, agencyCampaignRepository } from '../../../db/repositories/agency.repository.js';
+import { closedBySystem } from '../../../agency/disposition.js';
 import type { AgencyRuntime } from '../../../agency/runtime.js';
 import { AGENT_LEASE_MS } from '../../../agency/agent-state-machine.js';
 import { onSoftphoneBreak, owedInboundCallId, owedSoftphoneCall, setAvailableGuarded } from '../../../agency/softphone/session-guard.js';
@@ -447,13 +448,24 @@ export async function registerSessionRoutes(sub: FastifyInstance, runtime: Agenc
     // one control would let an agent skip every disposition by clicking
     // Available — and the disposition is the record of what was said to a
     // customer, not a formality. The supervisor override is a separate route.
+    //
+    // Unless the system closed that call meanwhile (its wrap-up lapsed with the agent gone
+    // and the reaper wrote `no_disposition`): nothing can be saved on it any more, so
+    // refusing would hold them on it for good. They go available, and the wrap-up ends
+    // below as one the system closed. Read off the row only on this refusal path; a read
+    // that fails keeps the refusal.
     const wrapup = runtime.wrapup.stateFor(session.id);
+    let wrapupClosedBySystem = false;
     if (wrapup && wrapup.requires_disposition && !wrapup.disposition_submitted) {
-      const err: AgencyActionErrorResponse = {
-        error: 'Disposition Required', code: 'attempt_not_dispositionable',
-        message: 'Submit a disposition for your last call before going available.',
-      };
-      return reply.code(409).send(err);
+      wrapupClosedBySystem = closedBySystem(
+        await agencyAttemptRepository.findById(wrapup.attempt_id).catch(() => null));
+      if (!wrapupClosedBySystem) {
+        const err: AgencyActionErrorResponse = {
+          error: 'Disposition Required', code: 'attempt_not_dispositionable',
+          message: 'Submit a disposition for your last call before going available.',
+        };
+        return reply.code(409).send(err);
+      }
     }
     // ── …and neither may an agent with a dial ringing they cannot see ──────
     //
@@ -507,8 +519,10 @@ export async function registerSessionRoutes(sub: FastifyInstance, runtime: Agenc
     // resolves the wrap-up on its own path, so reaching here means none was
     // submitted and none was required — the agent simply finished early. The
     // distinction is load-bearing for the average wrap-up statistic, which these
-    // fastest wrap-ups would otherwise be missing from entirely.
-    runtime.wrapup.cancel(session.id, 'agent_returned');
+    // fastest wrap-ups would otherwise be missing from entirely. A wrap-up whose call the
+    // system closed ends `forced`, as the disposition route's release ends it
+    // (`WrapupManager.releaseClosed`): not the agent's work either.
+    runtime.wrapup.cancel(session.id, wrapupClosedBySystem ? 'forced' : 'agent_returned');
 
     // On the soft phone's break before the write: going available ends it (SP7), and
     // the public layer audits that (`softphone_audit`, `softphone-audit.ts`).

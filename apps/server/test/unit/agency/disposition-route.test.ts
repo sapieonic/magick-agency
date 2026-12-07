@@ -140,7 +140,7 @@ function makeRuntime() {
   return {
     replicaId: 'r1',
     agents: { get: vi.fn().mockResolvedValue({ state: 'available', attemptId: null, since: 1 }), set: vi.fn(), clear: vi.fn() },
-    wrapup: { noteDisposition: vi.fn().mockResolvedValue(true), stateFor: vi.fn(() => null) },
+    wrapup: { noteDisposition: vi.fn().mockResolvedValue(true), stateFor: vi.fn(() => null), releaseClosed: vi.fn().mockResolvedValue(true) },
     stations: { send: vi.fn(() => true), detach: vi.fn(), attach: vi.fn(), isLocallyOwned: vi.fn(() => true) },
     // The soft phone's runtime surface (docs/softphone.md): nothing live in these tests.
     softphone: { hasLiveCall: vi.fn(() => false), reattachStation: vi.fn(async () => null) },
@@ -318,11 +318,49 @@ describe('POST /attempts/:id/disposition — idempotency', () => {
 
     expect(res.statusCode).toBe(409);
     expect(res.json().code).toBe('already_dispositioned');
+    // It names what IS recorded, so a console that sent the same code from a second tab
+    // can tell "already saved, as you meant" from "saved as something else".
+    expect(res.json().disposition_code).toBe('sale');
     // The refusal must be total: a contact moved or a wrap-up released on a
     // rejected submission leaves the agent returned to the pool with the call
     // still unwritten-up.
     expect(repos.contact.releaseFromDisposition).not.toHaveBeenCalled();
     expect(runtime.wrapup.noteDisposition).not.toHaveBeenCalled();
+    expect(runtime.wrapup.releaseClosed).not.toHaveBeenCalled();
+  });
+
+  it('losing the race to the `no_disposition` sweep answers attempt_auto_closed and releases the agent', async () => {
+    // Read open, then the reaper closed it before the guarded write: the write matches
+    // nothing, and the re-read shows the system's code. Answering `already_dispositioned`
+    // here would tell the agent they had saved something, and leave them held.
+    const app = await buildApp();
+    repos.attempt.findById
+      .mockResolvedValueOnce(attemptRow())
+      .mockResolvedValue(attemptRow({ disposition_code: AUTO_DISPOSITION_CODE }));
+    repos.attempt.recordDisposition.mockResolvedValue(null);
+
+    const res = await dispose(app, { agent_user_id: 'u-agent', disposition_code: 'sale' });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('attempt_auto_closed');
+    expect(res.json().disposition_code).toBeUndefined();
+    expect(runtime.wrapup.releaseClosed).toHaveBeenCalledWith('sess-1', 'att-1');
+    expect(repos.contact.releaseFromDisposition).not.toHaveBeenCalled();
+  });
+
+  it('a re-read that fails still answers already_dispositioned, without a code to name', async () => {
+    const app = await buildApp();
+    repos.attempt.findById
+      .mockResolvedValueOnce(attemptRow())
+      .mockRejectedValue(new Error('connection terminated'));
+    repos.attempt.recordDisposition.mockResolvedValue(null);
+
+    const res = await dispose(app, { agent_user_id: 'u-agent', disposition_code: 'sale' });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('already_dispositioned');
+    expect('disposition_code' in res.json()).toBe(false);
+    expect(runtime.wrapup.releaseClosed).not.toHaveBeenCalled();
   });
 
   it('a replay whose contact has moved on writes nothing to it and still answers the same 200', async () => {
@@ -742,8 +780,30 @@ describe('POST /attempts/:id/disposition — refusals, and the order they come i
     const app = await buildApp();
     repos.attempt.findById.mockResolvedValue(attemptRow({ disposition_code: AUTO_DISPOSITION_CODE }));
     const res = await dispose(app, { agent_user_id: 'u-agent', disposition_code: 'sale' });
-    // The console offers "this call was auto-closed", not "you already did this".
+    // The console offers "this call was auto-closed", not "you already did this", and not
+    // the never-connected refusal either: this one ends the agent's wrap-up.
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('attempt_auto_closed');
+    // The agent is let go: nothing is owed on the call any more, and without this the
+    // pad holds them on a call that can never be saved (the stuck screen).
+    expect(runtime.wrapup.releaseClosed).toHaveBeenCalledWith('sess-1', 'att-1');
+    expect(repos.attempt.recordDisposition).not.toHaveBeenCalled();
+  });
+
+  it('a release that throws still answers attempt_auto_closed', async () => {
+    const app = await buildApp();
+    runtime.wrapup.releaseClosed.mockRejectedValue(new Error('redis down'));
+    repos.attempt.findById.mockResolvedValue(attemptRow({ disposition_code: AUTO_DISPOSITION_CODE }));
+    const res = await dispose(app, { agent_user_id: 'u-agent', disposition_code: 'sale' });
+    expect([res.statusCode, res.json().code]).toEqual([409, 'attempt_auto_closed']);
+  });
+
+  it('a never-connected call is still attempt_not_dispositionable and releases nobody', async () => {
+    const app = await buildApp();
+    repos.attempt.findById.mockResolvedValue(attemptRow({ bridged_at: null, outcome: 'no_answer' }));
+    const res = await dispose(app, { agent_user_id: 'u-agent', disposition_code: 'sale' });
     expect(res.json().code).toBe('attempt_not_dispositionable');
+    expect(runtime.wrapup.releaseClosed).not.toHaveBeenCalled();
   });
 
   it('an unknown code 400s WITH the valid set echoed', async () => {

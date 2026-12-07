@@ -7,6 +7,8 @@ import { getPool } from '@magick-agency/db';
 import { agencyAttemptRepository, agencyContactRepository, promiseDateText } from '../../../db/repositories/agency.repository.js';
 import {
   checkActor,
+  closedBySystem,
+  dispositionErrorMessage,
   dispositionRefusal,
   promiseZoneFor,
   resolveDisposition,
@@ -26,6 +28,7 @@ import { automationGateFor, enqueueOutcomeRuns } from '../../../agency/integrati
 import { ownerModeOf } from '../../../agency/pacing/agent-queue.js';
 import type { AgencyRuntime } from '../../../agency/runtime.js';
 import type {
+  AgencyActionErrorResponse,
   AgencyDisposition,
   AgencyDispositionRequest,
   AgencyDispositionResponse,
@@ -40,6 +43,42 @@ import type {
 import { requireOwnedAttempt, resolveCallbackDialTime, resolveReservedAgentUserId, sendActionError } from './helpers.js';
 
 const log = createChildLogger({ component: 'agency-routes' });
+
+/**
+ * Refuse an outcome on a call the system closed (`attempt_auto_closed`, the reaper's
+ * `no_disposition`), and let its agent go.
+ *
+ * Nothing can be saved on that call, and before this the refusal was all the agent got:
+ * their wrap-up for it was still held (`/available` refused while an outcome is owed), so
+ * they could neither save, take the next call nor leave. So when the reserved session's
+ * wrap-up is for this call it ends here (`releaseClosed`, a no-op for any other: an old
+ * call's refusal never ends a newer wrap-up), and the agent goes back to the pool, or to
+ * the break they queued. A failed release is logged and the refusal still answers: the
+ * agent's `/available` releases them the same way.
+ */
+async function refuseAutoClosed(
+  reply: FastifyReply,
+  runtime: AgencyRuntime,
+  attempt: { id: string; reserved_agent_id: string | null },
+): Promise<FastifyReply> {
+  if (attempt.reserved_agent_id) {
+    await runtime.wrapup.releaseClosed(attempt.reserved_agent_id, attempt.id).catch((err: unknown) =>
+      log.error({ err, attemptId: attempt.id, sessionId: attempt.reserved_agent_id },
+        'Could not release the agent from the wrap-up of an automatically closed call'));
+  }
+  return sendActionError(reply, 409, 'attempt_auto_closed');
+}
+
+/** `409 already_dispositioned`, naming the recorded code when it is known. */
+function sendAlreadyDispositioned(reply: FastifyReply, recordedCode: string | null): FastifyReply {
+  const body: AgencyActionErrorResponse = {
+    error: 'Conflict',
+    code: 'already_dispositioned',
+    message: dispositionErrorMessage('already_dispositioned'),
+    ...(recordedCode ? { disposition_code: recordedCode } : {}),
+  };
+  return reply.code(409).send(body);
+}
 
 /**
  * Registered by `agencyRoutes` inside its authenticated scope (`sub`, the one carrying
@@ -119,6 +158,7 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
 
     // ── 2. Is there anything here to disposition ─────────────────────────
     const refusal = dispositionRefusal(attempt);
+    if (refusal === 'attempt_auto_closed') return refuseAutoClosed(reply, runtime, attempt);
     if (refusal) return sendActionError(reply, 409, refusal);
 
     // ── 3. The code, then the fields it makes mandatory ──────────────────
@@ -237,7 +277,14 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
       // The predicate only fails on a DIFFERENT code — a same-code replay is a
       // successful write above. Silently rewriting the record of what was said
       // to a customer is not a retry.
-      return sendActionError(reply, 409, 'already_dispositioned');
+      //
+      // Read once more to say which code (the refusal path only): the console reads a
+      // recorded code equal to its own as saved. And the different code may be the
+      // reaper's, stamped between step 2's read and this write: then it is the
+      // auto-closed answer, and the agent is let go as step 2 would have.
+      const recorded = await agencyAttemptRepository.findById(attempt.id).catch(() => null);
+      if (closedBySystem(recorded)) return refuseAutoClosed(reply, runtime, attempt);
+      return sendAlreadyDispositioned(reply, recorded?.disposition_code ?? null);
     }
 
     // ── 5. The contact: `completed`, or `pending` for a callback or retry ──
