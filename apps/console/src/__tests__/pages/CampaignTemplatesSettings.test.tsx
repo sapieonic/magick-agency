@@ -977,7 +977,12 @@ describe('apply to draft campaigns (CTC7)', () => {
   const openApply = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply to draft campaigns…' }));
     await act(async () => {});
-    return screen.getByRole('dialog');
+    const dialog = screen.getByRole('dialog');
+    // The modal takes the focus on a 50 ms timer (`useDialogFocus`), as a person opening it sees it
+    // before acting. Let it land first: a step that finished inside those 50 ms (a fast or loaded
+    // runner) had its own focus, the results summary's (U12), taken back by that timer.
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    return dialog;
   };
 
   it('says the drafts could not be read, with Retry, rather than that there are none', async () => {
