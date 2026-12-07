@@ -40,6 +40,12 @@ vi.mock('../../hooks/usePhoneNumbers', () => ({
     loading: false, error: null, reload: vi.fn(), defaultNumber: '+912200000001',
   }),
 }));
+vi.mock('../../hooks/useAbandonClips', () => ({
+  useAbandonClips: () => ({
+    clips: [{ id: 'clip-1', name: 'Sorry, all agents busy', duration_seconds: 12, created_at: '2026-12-01T10:00:00Z' }],
+    uploadAvailable: true, loading: false, error: null, uploading: false, reload: vi.fn(), upload: vi.fn(),
+  }),
+}));
 vi.mock('../../hooks/useAgencyCarriers', () => ({
   useAgencyCarriers: () => ({ carriers: mocks.carriers, mediaWorkers: mocks.mediaWorkers, error: null }),
 }));
@@ -102,6 +108,8 @@ function campaign(over: Partial<AgencyCampaign> = {}): AgencyCampaign {
     predictive_min_agents: 10,
     no_agent_action: 'static_audio',
     machine_detection: false,
+    // Its message for when no agent is free (CS28): a predictive campaign without one is held.
+    abandon_announcement_id: 'clip-1',
     ...over,
   };
 }
@@ -218,6 +226,27 @@ describe('a paused campaign', () => {
     openTab('agents');
     expect(radio('Predictive').disabled).toBe(true);
     expect(screen.getByText(line)).toBeTruthy();
+  });
+});
+
+describe('the message for when no agent is free (CS28)', () => {
+  it('shows the campaign’s message, sends it only when changed, and holds a predictive campaign without one', async () => {
+    const stored = { dialling_mode: 'predictive' as const, abandon_announcement_id: 'clip-1' };
+    mocks.getAgencyCampaign.mockResolvedValue(campaign(stored));
+    mocks.updateAgencyCampaign.mockImplementation(async (_id: string, body: Partial<AgencyCampaign>) => campaign({ ...stored, ...body }));
+    renderPage();
+    await screen.findByLabelText(/campaign name/i);
+    openTab('agents');
+    fireEvent.click(screen.getByText('Predictive settings'));
+    const select = screen.getByTestId('abandon-clip-select') as HTMLSelectElement;
+    expect(select.value).toBe('clip-1');
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).not.toHaveProperty('abandon_announcement_id');
+
+    fireEvent.change(screen.getByTestId('abandon-clip-select'), { target: { value: '' } });
+    expect(screen.getByText('Choose the message to play when no agent is free.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: /save changes/i }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

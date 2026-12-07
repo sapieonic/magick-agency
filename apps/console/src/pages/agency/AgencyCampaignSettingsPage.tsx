@@ -115,6 +115,7 @@ import {
   useAutomationEditor,
 } from '../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from '../campaigns/agency/setup/AgentsTimingStep';
+import { AbandonClipField } from '../campaigns/agency/setup/AbandonClipField';
 import { staffingFailureMessage, useCampaignStaffing } from '../../hooks/useCampaignStaffing';
 import { SETUP_STEPS, setupStepOfField, type SetupStepId } from '../../utils/campaignSetup/setupSteps';
 import { isPurposePresetId, withPreset } from '../../utils/campaignSetup/purposePresets';
@@ -444,11 +445,11 @@ export function AgencyCampaignSettingsPage() {
   const automationEditor = useAutomationEditor({ enabled: canEdit, columns: imported.ready ? imported.columns : null });
   /*
     What the form is checked with: the rules where their editor is shown (MV93), and how it dials
-    where the flag is on. Whether the campaign has its message for when no agent is free cannot be
-    read yet, so that is left to the server (`predictive_needs_clip`, said on the field).
+    where the flag is on, a predictive campaign without its message for when no agent is free a
+    finding (the form's `abandonClipId`; the server's 400 `predictive_needs_clip`).
   */
   const ruleChecks = useMemo(
-    () => (predictiveEnabled ? { ...automationEditor.checks, dialling: { clip: null } } : automationEditor.checks),
+    () => (predictiveEnabled ? { ...automationEditor.checks, dialling: {} } : automationEditor.checks),
     [automationEditor.checks, predictiveEnabled],
   );
   const rulesListed = automationEditor.listed;
@@ -1237,7 +1238,14 @@ export function AgencyCampaignSettingsPage() {
                     unavailable: predictiveUnavailable({ carrier: carrierListing, mediaWorkers }),
                     machineDetection: machineDetectionOffered(carrierListing),
                     lockedLine: diallingModeLocked(campaign.status) ? diallingModeLockedLine(campaign.status) : null,
-                    clipSet: null,
+                    clip: (finding) => (
+                      <AbandonClipField
+                        value={config.abandonClipId}
+                        onChange={(abandonClipId) => setConfig((current) => (current ? { ...current, abandonClipId } : current))}
+                        finding={finding}
+                        readOnly={!canEdit}
+                      />
+                    ),
                     forceFoldOpen: diallingPulse,
                   }
                   : undefined}

@@ -405,6 +405,13 @@ export interface CampaignConfigState {
    * settings. Sent only where `agency_predictive_enabled` is on (`buildConfigPayload`'s `dialling`).
    */
   dialling: DiallingConfigState;
+  /**
+   * The campaign's abandon clip (`abandon_announcement_id`, PR16): the message played when no
+   * agent is free, chosen under the Predictive settings (CS28). `null`: none.
+   */
+  abandonClipId: string | null;
+  /** The clip as loaded, so a save sends it only when it changed (never sent; form bookkeeping). */
+  abandonClipStoredId: string | null;
 }
 
 /**

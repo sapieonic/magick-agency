@@ -78,6 +78,7 @@ import {
   useAutomationEditor,
 } from '../../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from './setup/AgentsTimingStep';
+import { AbandonClipField } from './setup/AbandonClipField';
 import { BreakLimitsEditor } from './BreakLimitsEditor';
 import {
   basicsBlockReason,
@@ -378,12 +379,11 @@ export default function CampaignBuilderPage() {
   const automationGate = useAutomationEditor();
   /*
     What the form is checked with: the rules where their editor is shown (MV93), and how it dials
-    where the flag is on. A new campaign has no message for when no agent is free (the create sends
-    none), so a predictive one is held on step 4 until it has one (the server's 400
-    `predictive_needs_clip`).
+    where the flag is on, a predictive campaign held on step 4 until it has its message for when no
+    agent is free (the form's `abandonClipId`; the server's 400 `predictive_needs_clip`).
   */
   const ruleChecks = useMemo(
-    () => (predictiveEnabled ? { ...automationGate.checks, dialling: { clip: false } } : automationGate.checks),
+    () => (predictiveEnabled ? { ...automationGate.checks, dialling: {} } : automationGate.checks),
     [automationGate.checks, predictiveEnabled],
   );
   /** The rules listed (the flag on, linked or not): what a save and the create send (MV93). */
@@ -1129,7 +1129,16 @@ export default function CampaignBuilderPage() {
                   machineDetection: machineDetectionOffered(chosenCarrierListing),
                   // A new campaign is a draft: the mode may change.
                   lockedLine: null,
-                  clipSet: false,
+                  clip: (finding) => (
+                    <AbandonClipField
+                      value={config.abandonClipId}
+                      onChange={(abandonClipId) => {
+                        setConfig((current) => ({ ...current, abandonClipId }));
+                        markDirty();
+                      }}
+                      finding={finding}
+                    />
+                  ),
                 }
                 : undefined}
               inbound={inboundEnabled}

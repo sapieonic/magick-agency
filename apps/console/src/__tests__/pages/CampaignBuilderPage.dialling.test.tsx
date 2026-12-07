@@ -39,6 +39,12 @@ vi.mock('../../contexts/FeatureFlagsContext', () => ({
 vi.mock('../../contexts/GovernanceContext', () => ({
   useGovernance: () => ({ isEnabled: () => true, map: {}, loading: false, refresh: vi.fn() }),
 }));
+vi.mock('../../hooks/useAbandonClips', () => ({
+  useAbandonClips: () => ({
+    clips: [{ id: 'clip-1', name: 'Sorry, all agents busy', duration_seconds: 12, created_at: '2026-12-01T10:00:00Z' }],
+    uploadAvailable: true, loading: false, error: null, uploading: false, reload: vi.fn(), upload: vi.fn(),
+  }),
+}));
 vi.mock('../../hooks/useAgencyCarriers', () => ({
   useAgencyCarriers: () => ({ carriers: mocks.carriers, mediaWorkers: mocks.mediaWorkers, error: null }),
 }));
@@ -142,6 +148,18 @@ describe('with the flag on', () => {
     goToStep('Agents & timing');
     fireEvent.click(radio('Power'));
     expect(saveDraftButton().disabled).toBe(false);
+  });
+
+  it('saves a predictive campaign once its message is chosen, with the message and the shared list', async () => {
+    await openAgents();
+    fireEvent.click(radio('Predictive'));
+    expect(saveDraftButton().disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('abandon-clip-select'), { target: { value: 'clip-1' } });
+    expect(screen.queryByText('Choose the message to play when no agent is free.')).toBeNull();
+    expect(saveDraftButton().disabled).toBe(false);
+    fireEvent.click(saveDraftButton());
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sent()).toMatchObject({ dialling_mode: 'predictive', abandon_announcement_id: 'clip-1' });
   });
 
   it('shows Predictive disabled on a carrier account that cannot stop a ringing call', async () => {

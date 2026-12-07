@@ -82,14 +82,15 @@ export interface AgentsTimingStepProps {
    * cannot be chosen; `machineDetection`: the carrier declares the answering-machine check;
    * `lockedLine`: why the mode cannot change now (not a draft nor paused), else null; `clip`: the
    * message picker, first in the predictive settings; `clipSet`: whether the campaign has a message
-   * (null when it cannot be told), a predictive campaign without one being a finding here.
+   * (null when it cannot be told; left out, the form's `abandonClipId` says), a predictive campaign
+   * without one being a finding here.
    */
   dialling?: {
     unavailable: PredictiveUnavailableReason | null;
     machineDetection: boolean;
     lockedLine: string | null;
     clip?: (finding: string | null) => ReactNode;
-    clipSet: boolean | null;
+    clipSet?: boolean | null;
     forceFoldOpen?: boolean;
   };
   /** The `agency_inbound_enabled` flag is on: "Put callers through to their agent". */
@@ -172,7 +173,7 @@ export function AgentsTimingStep({
     const found = Object.fromEntries(
       Object.entries(validateConfig(config, {
         ...(editorOn && automation ? automation.checks : {}),
-        ...(dialling ? { dialling: { clip: dialling.clipSet } } : {}),
+        ...(dialling ? { dialling: dialling.clipSet === undefined ? {} : { clip: dialling.clipSet } } : {}),
       }))
         .filter(([field]) => !field.startsWith('automation_rules') || isCampaignRulePath(field, config.automationRules)),
     );

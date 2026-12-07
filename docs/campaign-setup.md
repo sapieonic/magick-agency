@@ -115,11 +115,11 @@ campaign, then Settings.
   is locked). The block is `pages/campaigns/agency/setup/DiallingModeBlock.tsx`, placed by
   `AgentsTimingStep` when the page passes `dialling` (the flag on); the assignment side of PD4 is the
   step's, around `AssignmentFields`; the two-button question is `components/campaign-setup/ChoicePrompt`.
-  The message picker is `AbandonClipPicker` (controlled: the list, the choice, the upload and the
-  preview are the page's). Not wired yet: the account's recordings and the campaign's
-  `abandon_announcement_id` need the clip routes and the contract field (built separately), so New
-  campaign holds a predictive campaign on step 4 (no message can be set) and Settings leaves the
-  message to the server's 400.
+  The message picker is `AbandonClipPicker` (controlled), fed by `AbandonClipField` from the
+  account's clips (`useAbandonClips`, `/proxy/agency/abandon-clips`: list, upload where the server
+  can store audio, preview by blob URL). The form holds the campaign's `abandon_announcement_id` as
+  `abandonClipId` beside the one loaded, and a save sends it only when it changed, and only with the
+  flag on.
 - **Excel upload** (CS7): built. The picker's list, its label, the sheet notice's words, the busy
   line, the size refusal's words and the download name live once in `utils/agencyCustomerFile.ts`;
   taking a file (drop or picker, one at a time, the picker cleared after each pick so the same

@@ -214,6 +214,8 @@ export const EMPTY_CAMPAIGN_CONFIG: CampaignConfigState = {
   outcomeDispositions: {},
   automationRules: [],
   dialling: { ...DEFAULT_DIALLING_CONFIG },
+  abandonClipId: null,
+  abandonClipStoredId: null,
 };
 
 /**
@@ -446,6 +448,8 @@ export function configFromCampaign(campaign: AgencyCampaign): CampaignConfigStat
     automationRules: copyRules(campaign.automation_rules ?? []),
     // Absent on a campaign read from a server that predates predictive dialling: Power, the defaults.
     dialling: diallingFromCampaign(campaign),
+    abandonClipId: campaign.abandon_announcement_id ?? null,
+    abandonClipStoredId: campaign.abandon_announcement_id ?? null,
   };
 }
 
@@ -788,6 +792,14 @@ export function buildConfigPayload(
       cannot change (`settings_only`, `dialling_mode_locked`).
     */
     ...diallingPayload(state.dialling, opts.dialling ?? 'none'),
+    /*
+      The abandon clip where its picker is shown (the flag on), and only when it changed: re-sending
+      a clip since retired would be refused (404 `announcement_not_found`) for a save about something
+      else. `null` clears it.
+    */
+    ...((opts.dialling ?? 'none') !== 'none' && state.abandonClipId !== state.abandonClipStoredId
+      ? { abandon_announcement_id: state.abandonClipId }
+      : {}),
     /*
       Predictive needs the shared list (PD4). With contact assignment off its control is hidden and
       the mode is not sent (`none`), so a campaign stored on another mode could never be made

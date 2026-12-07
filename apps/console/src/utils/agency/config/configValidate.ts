@@ -52,9 +52,10 @@ export interface ConfigCheckOptions {
   /**
    * How it dials too (`diallingFindings`): only where `agency_predictive_enabled` is on, the one
    * place the settings are shown and sent. `clip`: whether the campaign has a message to play when
-   * no agent is free (`null` when it cannot be told).
+   * no agent is free (`null` when it cannot be told, as on a template); left out, the form's own
+   * `abandonClipId` says.
    */
-  dialling?: { clip: boolean | null };
+  dialling?: { clip?: boolean | null };
 }
 
 /**
@@ -70,7 +71,10 @@ export function validateConfig(
   const errors: Record<string, string> = opts.automationRules
     ? automationRuleFindings(state.automationRules, state.dispositions, opts.automationTemplates ?? null)
     : {};
-  if (opts.dialling) Object.assign(errors, diallingFindings(state.dialling, state.abandonmentCeilingPct, opts.dialling.clip));
+  if (opts.dialling) {
+    const clip = opts.dialling.clip === undefined ? state.abandonClipId !== null : opts.dialling.clip;
+    Object.assign(errors, diallingFindings(state.dialling, state.abandonmentCeilingPct, clip));
+  }
   const seen = new Set<string>();
 
   state.dispositions.forEach((entry, i) => {
