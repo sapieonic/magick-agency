@@ -53,12 +53,8 @@ import { deleteFile, getFileStream, isS3NotFound, isStorageConfigured, uploadFil
 import { UUID_RE } from '../../../utils/uuid.js';
 import { sendRefusal } from '../helpers/refusal.js';
 import { audioPreviewHeaders } from '../helpers/audio-preview.js';
-import {
-  inboundRecordingKey,
-  inboundRecordingRefusalMessage,
-  inboundRecordingSlug,
-  prepareInboundRecording,
-} from '../../../agency/inbound/inbound-recordings.js';
+import { readUploadedRecording } from '../helpers/recording-upload.js';
+import { inboundRecordingKey, inboundRecordingSlug } from '../../../agency/inbound/inbound-recordings.js';
 import { INBOUND_STANDARD_CLIP_FILES, inboundStandardClipDir } from '../../../agency/inbound/inbound-standard-clip-files.js';
 import { callCore } from '../../core-dispatch.js';
 import type { InboundClipAudioLocation } from '../agency/inbound-clips.js';
@@ -76,9 +72,6 @@ import {
 const log = createChildLogger({ component: 'proxy-agency-inbound' });
 
 const STANDARD_RECORDINGS: ReadonlySet<string> = new Set(AGENCY_INBOUND_STANDARD_RECORDINGS);
-
-/** The preview's headers (`../helpers/audio-preview.ts`), shared with the abandon clips' preview. */
-const previewHeaders = audioPreviewHeaders;
 
 function clipNotFound(reply: FastifyReply): FastifyReply {
   const { status, body } = inboundRefusalBody({ code: 'inbound_clip_not_found' });
@@ -106,44 +99,8 @@ export async function registerInboundClipRoutes(app: FastifyInstance): Promise<v
       // The object's key names the account: none, nothing is read or stored (SWE-N5).
       const accountId = inboundAccountOrRefuse(request, reply);
       if (!accountId) return reply;
-      if (!isStorageConfigured()) {
-        // A reviewed, fixed-shape 503 of ours: the error mask passes it, so the console reads its code.
-        request.preserveReviewedUpstreamError = true;
-        const { status, body } = inboundRefusalBody({ code: 'inbound_clip_storage_unavailable' });
-        return reply.code(status).send(body);
-      }
-      const refuse = (reason: Parameters<typeof inboundRecordingRefusalMessage>[0]) => {
-        const { status, body } = inboundRefusalBody({
-          code: 'inbound_clip_invalid', upload_reason: reason, message: inboundRecordingRefusalMessage(reason),
-        });
-        return reply.code(status).send(body);
-      };
-
-      let file;
-      let bytes: Buffer;
-      try {
-        file = await request.file();
-        if (!file) return refuse('no_file');
-        bytes = await file.toBuffer();
-      } catch (err) {
-        const code = (err as { code?: unknown }).code;
-        if (code === 'FST_REQ_FILE_TOO_LARGE') return refuse('too_large');
-        if (code === 'FST_INVALID_MULTIPART_CONTENT_TYPE') return refuse('no_file');
-        // A body cut off mid-part (busboy's `Unexpected end of form`) or over the parts limits: the
-        // caller's malformed upload, as the roster upload answers it. Anything with its own status
-        // keeps it.
-        if (typeof (err as { statusCode?: unknown }).statusCode === 'number') throw err;
-        log.warn({ err, tenantId: request.tenantId }, 'Inbound recording upload refused: malformed multipart body');
-        return refuse('undecodable');
-      }
-      const nameField = file.fields['name'];
-      const name = nameField && !Array.isArray(nameField) && nameField.type === 'field' && typeof nameField.value === 'string'
-        ? nameField.value
-        : undefined;
-
-      const prepared = await prepareInboundRecording({ bytes, filename: file.filename, mimetype: file.mimetype, name });
-      if (!prepared.ok) return refuse(prepared.reason);
-      const rec = prepared.recording;
+      const rec = await readUploadedRecording(request, reply, log, 'Inbound recording');
+      if (!rec) return reply;
 
       const key = inboundRecordingKey(request.tenantId!, accountId, rec.ext);
       await uploadFile(key, rec.bytes, rec.contentType);
@@ -209,7 +166,7 @@ export async function registerInboundClipRoutes(app: FastifyInstance): Promise<v
       log.error({ err, clipId: where.clip_id }, 'Could not read an inbound recording from storage');
       return reply.code(502).send({ error: 'Bad Gateway', message: 'The recording could not be read.' });
     }
-    previewHeaders(reply, where.content_type, object.contentLength);
+    audioPreviewHeaders(reply, where.content_type, object.contentLength);
     return reply.send(object.body);
   });
 
@@ -229,7 +186,7 @@ export async function registerInboundClipRoutes(app: FastifyInstance): Promise<v
         log.error({ err, recording, file }, 'A standard inbound recording is missing from this image');
         return reply.code(503).send({ error: 'Service Unavailable', message: 'Our standard recordings cannot be played right now.' });
       }
-      previewHeaders(reply, 'audio/wav', size);
+      audioPreviewHeaders(reply, 'audio/wav', size);
       return reply.send(fs.createReadStream(file));
     },
   );
