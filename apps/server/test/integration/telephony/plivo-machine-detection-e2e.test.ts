@@ -13,8 +13,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  *      the customer's ledger (two hours) with its automatic outcome; the guardrail's window and
  *      the brake's counts hold no answer and no abandon; the campaign keeps running;
  *  (b) a person (`Machine=false`): answered and bridged as any call;
- *  (c) a campaign without the check sends no detection;
- *  (d) a verdict on a call that never asked for detection is not acted on.
+ *  (c) a verdict on a call that never asked for detection is not acted on;
+ *  (d) a campaign without the check sends no detection.
  */
 
 const { env } = vi.hoisted(() => {
@@ -131,6 +131,7 @@ describe('answering-machine detection on the tenant`s own Plivo account', () => 
     await waitFor('the agent back to available', async () => (await runtime.agents.get(station!.sessionId))?.state === 'available');
     expect(station!.frames.some((f) => f['event'] === 'bridged')).toBe(false);
     const released = station!.frames.filter((f) => f['event'] === 'released');
+    expect(released.length).toBeGreaterThan(0);
     for (const f of released) expect(f['requires_disposition']).toBe(false);
 
     // Not answered, not abandoned: the guardrail's window and the brake's counts hold nothing.
@@ -168,7 +169,7 @@ describe('answering-machine detection on the tenant`s own Plivo account', () => 
     expect(facts['answered_at']).not.toBeNull();
   });
 
-  it('(d) a machine verdict on a call that never asked for detection changes nothing: answered as any call', async () => {
+  it('(c) a machine verdict on a call that never asked for detection changes nothing: answered as any call', async () => {
     const r = rig!;
     r.carrier.setScript(() => ({
       name: 'unasked verdict',
@@ -195,7 +196,7 @@ describe('answering-machine detection on the tenant`s own Plivo account', () => 
     expect(facts['outcome']).toBe('connected');
   });
 
-  it('(c) a campaign without the check sends no detection', async () => {
+  it('(d) a campaign without the check sends no detection', async () => {
     const r = rig!;
     r.carrier.setScript(() => ({ name: 'rings out', steps: [{ do: 'ring' }, { do: 'hangup', status: 'no-answer' }] }));
     const { campaignId } = await plivoCampaign(r);
