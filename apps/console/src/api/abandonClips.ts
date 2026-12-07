@@ -1,8 +1,6 @@
 import { API_BASE } from '../config';
-import { ApiError, apiFetch } from './client';
-import { buildAuthHeaders } from './authHeaders';
-import { captureApiError } from './error-analytics';
-import { fetchAudioBlobUrl, type BlobAudio } from './blobAudio';
+import { apiFetch } from './client';
+import { fetchAudioBlobUrl, postNamedAudioFile, type BlobAudio } from './blobAudio';
 import { NETWORK_ERROR_MESSAGE } from './errorFamily';
 import { errorCode, errorStatus } from '../utils/agencyErrors';
 import {
@@ -29,9 +27,6 @@ import {
  */
 
 const CLIPS = `${API_BASE}/proxy/agency/abandon-clips`;
-
-/** The limits a file is checked against before it is sent (the server checks them again). */
-export const ABANDON_CLIP_LIMITS = AGENCY_ABANDON_CLIP_UPLOAD_LIMITS;
 
 /** The file input's `accept`: the types a clip may be. */
 export const ABANDON_CLIP_ACCEPT = AGENCY_ABANDON_CLIP_UPLOAD_LIMITS.extensions.join(',');
@@ -110,11 +105,7 @@ export async function listAbandonClips(tenantId?: string, accountId?: string): P
   return apiFetch<AgencyAbandonClipsResponse>(CLIPS, {}, tenantId, accountId);
 }
 
-/**
- * Upload one clip. Multipart, so it uses `fetch` with the shared auth headers (`apiFetch` would set
- * a JSON content type and break the boundary). The name goes before the file: the server reads the
- * fields that precede it; with no name the server names the clip from the file.
- */
+/** Upload one clip (`postNamedAudioFile`); with no name the server names the clip from the file. */
 export async function uploadAbandonClip(
   file: File,
   name: string,
@@ -128,23 +119,8 @@ export async function uploadAbandonClip(
       refusal: { code: 'inbound_clip_invalid', status: null, uploadReason: 'too_large', message: ABANDON_CLIP_UPLOAD_REFUSAL_COPY.too_large },
     };
   }
-  const form = new FormData();
-  if (name.trim()) form.append('name', name.trim());
-  form.append('file', file);
   try {
-    const headers = await buildAuthHeaders(tenantId, accountId);
-    const res = await fetch(CLIPS, { method: 'POST', headers, body: form });
-    if (!res.ok) {
-      let details: unknown;
-      try {
-        details = await res.json();
-      } catch {
-        details = undefined;
-      }
-      captureApiError(CLIPS, res);
-      throw new ApiError(res.status, details, res.headers.get('x-request-id') ?? undefined);
-    }
-    const body = (await res.json()) as AgencyAbandonClipResponse;
+    const body = await postNamedAudioFile<AgencyAbandonClipResponse>(CLIPS, file, name, tenantId, accountId);
     return { ok: true, value: body.clip };
   } catch (err) {
     return { ok: false, refusal: abandonClipRefusal(err) };
