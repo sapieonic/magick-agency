@@ -653,7 +653,7 @@ describe('the parent’s carrier account in the caller-ID picker', () => {
 
   it('is named by its label from the carriers list', async () => {
     carrierMocks.listAgencyCarriers.mockResolvedValueOnce([
-      { telephony_provider: 'plivo', telephony_credential_id: CRED, label: 'Acme main', status: 'active' },
+      { telephony_provider: 'plivo', telephony_credential_id: CRED, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false },
     ]);
     renderDialog({ campaign: pinned });
     expect(await screen.findByText('No numbers on Pravah (Acme main) are assigned to this account.')).toBeTruthy();
@@ -661,7 +661,7 @@ describe('the parent’s carrier account in the caller-ID picker', () => {
 
   it('says the account is not active when the list no longer offers it', async () => {
     carrierMocks.listAgencyCarriers.mockResolvedValueOnce([
-      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
+      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false },
     ]);
     renderDialog({ campaign: pinned });
     expect(await screen.findByText('This campaign’s Pravah carrier account is not active.')).toBeTruthy();

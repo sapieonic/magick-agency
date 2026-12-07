@@ -984,11 +984,30 @@ export interface AgencyCarrier {
   label: string | null;
   /** Always `active` today: an inactive carrier or credential is not listed. */
   status: 'active';
+  /**
+   * A campaign on this carrier may dial predictively (`docs/predictive.md` PD3, PR2): the carrier
+   * declares that a hang-up stops a ringing call (`cancelsRinging`). Read from the carrier's
+   * declaration, never its name. New campaign and Settings show Predictive disabled, with the
+   * reason, where it is false (§3); the server refuses it (409 `predictive_carrier_not_capable`).
+   */
+  supports_predictive: boolean;
+  /**
+   * The carrier declares answering-machine detection (`machineDetection`, PD6). The console offers
+   * the campaign's answering-machine option only where it is true; the server refuses it
+   * elsewhere (409 `machine_detection_not_supported`).
+   */
+  supports_machine_detection: boolean;
 }
 
 /** `GET /proxy/agency/carriers` (`agency.campaigns.read`): the service's carriers first, then the tenant's accounts by label. */
 export interface AgencyCarriersResponse {
   carriers: AgencyCarrier[];
+  /**
+   * The server runs media workers (`MEDIA_WORKERS > 0`), so a predictive campaign dials 1:1 on it
+   * (PD5, PD10). New campaign and Settings show Predictive disabled, with this reason (§3). A
+   * server-wide fact, the same for every tenant.
+   */
+  media_workers: boolean;
 }
 
 // ── Retry campaigns — the three routes' wire shapes ───────────

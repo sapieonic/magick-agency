@@ -72,7 +72,7 @@ vi.mock('../../hooks/usePhoneNumbers', () => ({
 // cases are in `AgencyCampaignSettingsPage.carrier.test.tsx`.
 vi.mock('../../hooks/useAgencyCarriers', () => ({
   useAgencyCarriers: () => ({
-    carriers: [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' }],
+    carriers: [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false }],
     error: null,
   }),
 }));

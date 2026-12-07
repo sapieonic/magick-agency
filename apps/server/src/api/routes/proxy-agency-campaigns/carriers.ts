@@ -12,6 +12,9 @@
  *    accounts (`carrierTakesTenantAccounts`) and can dial from this server
  *    (`carrierDialReady`, PL12: not while its webhook base is unset): its id, carrier and
  *    label. Never `account_ref`, config or any secret.
+ * Each carrier says whether it can dial predictively and detect answering machines (its
+ * catalogue declarations), and the response whether this server runs media workers, so New
+ * campaign and Settings can say why Predictive cannot be chosen (docs/predictive.md §3).
  * Which accounts a carrier offers comes from its catalogue entry's account modes (CR1), not
  * its name.
  *
@@ -23,9 +26,17 @@ import type { FastifyInstance } from 'fastify';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { telephonyProviderRepository } from '../../../db/repositories/telephony-provider.repository.js';
-import { carrierHasServiceAccount, carrierTakesTenantAccounts } from '../../../telephony/carrier-catalog.js';
+import {
+  carrierDetectsMachines, carrierHasServiceAccount, carrierSupportsPredictive, carrierTakesTenantAccounts,
+} from '../../../telephony/carrier-catalog.js';
 import { carrierDialReady, serviceAccountDialReady } from '../../../telephony/carrier-dial-readiness.js';
+import { config } from '../../../config/index.js';
 import type { AgencyCarrier, AgencyCarriersResponse } from '@magick-agency/contracts/api/agency/agency-campaign';
+
+/** What New campaign and Settings need of a carrier to offer predictive and the machine check (docs/predictive.md §3). */
+function capabilities(provider: string): Pick<AgencyCarrier, 'supports_predictive' | 'supports_machine_detection'> {
+  return { supports_predictive: carrierSupportsPredictive(provider), supports_machine_detection: carrierDetectsMachines(provider) };
+}
 
 /** Registered by `proxyAgencyCampaignsRoutes` on its own instance, after its hooks. */
 export async function registerCarrierRoutes(app: FastifyInstance): Promise<void> {
@@ -41,13 +52,17 @@ export async function registerCarrierRoutes(app: FastifyInstance): Promise<void>
     const carriers: AgencyCarrier[] = [
       ...providers
         .filter((p) => carrierHasServiceAccount(p.name) && serviceAccountDialReady(p.name))
-        .map((p): AgencyCarrier => ({ telephony_provider: p.name, telephony_credential_id: null, label: null, status: 'active' })),
+        .map((p): AgencyCarrier => ({
+          telephony_provider: p.name, telephony_credential_id: null, label: null, status: 'active', ...capabilities(p.name),
+        })),
       ...credentials
         .filter((c) => c.status === 'active' && active.has(c.provider) && carrierTakesTenantAccounts(c.provider)
           && carrierDialReady(c.provider, 'tenant'))
-        .map((c): AgencyCarrier => ({ telephony_provider: c.provider, telephony_credential_id: c.id, label: c.label, status: 'active' })),
+        .map((c): AgencyCarrier => ({
+          telephony_provider: c.provider, telephony_credential_id: c.id, label: c.label, status: 'active', ...capabilities(c.provider),
+        })),
     ];
-    const body: AgencyCarriersResponse = { carriers };
+    const body: AgencyCarriersResponse = { carriers, media_workers: config.processes.mediaWorkers > 0 };
     return reply.send(body);
   });
 }

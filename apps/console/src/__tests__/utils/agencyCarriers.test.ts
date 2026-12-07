@@ -16,11 +16,11 @@ import type { AgencyCarrier } from '../../types/agency-campaign';
 import { CARRIER_ACCOUNT_PAUSE_REASONS } from '@magick-agency/contracts/agency';
 
 const CRED_A = '11111111-1111-4111-8111-111111111111';
-const SERVICE: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' };
-const OWN_A: AgencyCarrier = { telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active' };
+const SERVICE: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false };
+const OWN_A: AgencyCarrier = { telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false };
 const CRED_VL = '44444444-4444-4444-8444-444444444444';
 /** The tenant's own account on the service's carrier (docs/carriers.md CR6, CR10). */
-const OWN_VL: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: CRED_VL, label: 'Acme direct', status: 'active' };
+const OWN_VL: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: CRED_VL, label: 'Acme direct', status: 'active', supports_predictive: false, supports_machine_detection: false };
 
 describe('carrierName', () => {
   it('names the service’s account by alias and a tenant’s by alias and label, never the identifier', () => {

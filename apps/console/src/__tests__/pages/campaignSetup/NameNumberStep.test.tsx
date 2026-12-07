@@ -44,9 +44,10 @@ vi.mock('../../../hooks/usePhoneNumbers', () => ({
   }),
 }));
 
-const SERVICE_LISTED = { ...SERVICE_CARRIER, label: null, status: 'active' as const };
+const CAPS = { supports_predictive: false, supports_machine_detection: false };
+const SERVICE_LISTED = { ...SERVICE_CARRIER, label: null, status: 'active' as const, ...CAPS };
 const ONE_CARRIER = carrierOptions([SERVICE_LISTED], null);
-const TWO_CARRIERS = carrierOptions([SERVICE_LISTED, { ...TENANT_A, label: 'Acme main', status: 'active' as const }], null);
+const TWO_CARRIERS = carrierOptions([SERVICE_LISTED, { ...TENANT_A, label: 'Acme main', status: 'active' as const, ...CAPS }], null);
 
 function renderStep(over: Partial<NameNumberStepProps> = {}) {
   const props: NameNumberStepProps = {
