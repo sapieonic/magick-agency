@@ -145,14 +145,13 @@ export function surplusToCancel(input: {
   cancelsRinging: boolean;
   excessSince: number | null;
   now: number;
-  holdMs?: number;
 }): { cancel: number; excessSince: number | null } {
   if (!input.cancelsRinging) return { cancel: 0, excessSince: null };
   const allowed = Math.floor(input.ratio * (Math.max(0, input.freeAgents) + 1) + FLOAT_EPSILON);
   const excess = input.ringing - allowed;
   if (!(excess > 0)) return { cancel: 0, excessSince: null };
   if (input.excessSince === null) return { cancel: 0, excessSince: input.now };
-  if (input.now - input.excessSince < (input.holdMs ?? SURPLUS_CANCEL_HOLD_MS)) {
+  if (input.now - input.excessSince < SURPLUS_CANCEL_HOLD_MS) {
     return { cancel: 0, excessSince: input.excessSince };
   }
   return { cancel: excess, excessSince: null };
@@ -221,15 +220,6 @@ export class PredictivePacingState {
     const decided = surplusToCancel({ ...input, excessSince: entry.excessSince, now: this.deps.now() });
     entry.excessSince = decided.excessSince;
     return decided.cancel;
-  }
-
-  /**
-   * Forget the surplus clock: nothing of the campaign rings, so a later excess starts its 2 s hold
-   * afresh rather than from an excess seen before a spell of 1:1 dialling.
-   */
-  resetSurplus(campaignId: string): void {
-    const entry = this.entries.get(campaignId);
-    if (entry) entry.excessSince = null;
   }
 
   /** Tests and the diagnostics: a campaign's brake state. */

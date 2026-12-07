@@ -119,9 +119,8 @@ import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type A
 import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pacing';
 import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
 import type { PooledDialer } from './predictive/pooled-dialing.js';
-import { countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
+import { campaignCancelsRinging, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
 import { BRAKE_ADJUST_MS, PredictivePacingState, surplusPlaced } from './pacing/predictive-pacing-state.js';
-import { carrierSupportsPredictive } from '../telephony/carrier-catalog.js';
 import {
   CALLBACK_FALLBACK_SWEEP_MS,
   callbackFallbackApplies,
@@ -607,7 +606,7 @@ export class PacingEngine {
     const hold = accountKey ? this.inboundHolds.get(accountKey) : undefined;
     if (!hold) return local;
     const present = new Set(local);
-    const ordered = [...(known?.availableOrder ?? []).filter((id) => present.has(id))];
+    const ordered = (known?.availableOrder ?? []).filter((id) => present.has(id));
     const seen = new Set(ordered);
     for (const id of local) if (!seen.has(id)) ordered.push(id);
     const kept = holdBackForInbound(ordered.map((sessionId) => ({ sessionId })), hold, campaignId, this.now(),
@@ -1933,31 +1932,6 @@ export class PacingEngine {
         candidates.push({ sessionId, agentUserId: userOf.get(sessionId)!, availableSince: live.since ?? now });
       }
     });
-    // A predictive campaign: which path it dials by this tick (PD9, PD10), the brake's inputs and
-    // the surplus rule, before any early return (agents dropping to none is when surplus matters
-    // most). Null: the power path, exactly as for every power campaign (which does not even await
-    // here, so a power tick's sequence of awaits is unchanged).
-    const predictivePath = this.pooled && campaign.dialling_mode === 'predictive'
-      ? await this.ringFirstContext(campaign, local, states, candidates)
-      : null;
-    const ring = predictivePath?.ring ?? null;
-    // A predictive campaign dialling 1:1 by the power path while pooled calls it placed before the
-    // fall back still ring (PD9, PD10): one free agent is left `available` for each, so their
-    // answers find somebody (the pick takes `available` agents only) instead of power reserving
-    // every free agent for new dials and leaving those customers to the no-agent action.
-    //
-    // The same holds whatever the campaign's mode NOW: one switched to power while paused, then
-    // resumed while the calls it rang first still ring, would otherwise reserve every free agent
-    // for new power dials and leave each of those answers to the no-agent action (final review,
-    // PR31). A campaign that never rang first has nothing ringing pooled: 0, and power as before.
-    const heldForPooled = predictivePath?.heldForPooled
-      ?? (this.pooled && campaign.dialling_mode !== 'predictive' ? this.pooled.ringingPooled(campaign.id) : 0);
-    // The queue frames: forget those of sessions that left (before the early return below, so a
-    // campaign whose agents all went away still drops them). Every mode sends them (BE-5).
-    const mode = ownerModeOf(campaign);
-    this.pruneQueueSent(campaign.id, sessions.map((s) => s.id));
-    if (candidates.length === 0) return { toDial: 0, candidates: [], idle: 'no_agents' };
-
     // ── Fairness: longest-idle first. ───────────────────────────────────────
     // The requirement is that no agent's idle time diverges over a 200-call run,
     // which is a property of the ORDER, not of the count. Whatever order
@@ -1969,9 +1943,31 @@ export class PacingEngine {
     // selection rule, and because a released agent's `since` is restamped when
     // they return to `available`, the queue rotates on its own.
     //
-    // Ties broken on session id, so the order is total and a tick is reproducible.
+    // Ties broken on session id, so the order is total and a tick is reproducible. Sorted before
+    // the predictive read below, which keeps this order for the answer's pick.
     candidates.sort((a, b) =>
       a.availableSince - b.availableSince || a.sessionId.localeCompare(b.sessionId));
+
+    // A predictive campaign: which path it dials by this tick (PD9, PD10), the brake's inputs and
+    // the surplus rule, before any early return (agents dropping to none is when surplus matters
+    // most). Null: the power path, exactly as for every power campaign (which does not even await
+    // here, so a power tick's sequence of awaits is unchanged), or a predictive campaign dialling
+    // 1:1 by it.
+    const ring = this.pooled && campaign.dialling_mode === 'predictive'
+      ? await this.ringFirstContext(campaign, local, states, candidates)
+      : null;
+    // Off the ring-first path, one free agent is left `available` for each pooled call still
+    // ringing, so its answer finds somebody (the pick takes `available` agents only) instead of
+    // power reserving every free agent for new dials and leaving those customers to the no-agent
+    // action: a predictive campaign dialling 1:1 (PD9, PD10), or one switched to power while its
+    // calls rang (PR31). A campaign that never rang first has nothing ringing pooled: 0, and power
+    // as before.
+    const heldForPooled = ring ? 0 : this.pooled?.ringingPooled(campaign.id) ?? 0;
+    // The queue frames: forget those of sessions that left (before the early return below, so a
+    // campaign whose agents all went away still drops them). Every mode sends them (BE-5).
+    const mode = ownerModeOf(campaign);
+    this.pruneQueueSent(campaign.id, sessions.map((s) => s.id));
+    if (candidates.length === 0) return { toDial: 0, candidates: [], idle: 'no_agents' };
 
     // ── Inbound callers first (docs/inbound.md §5.2, IQ2) ─────────────────────
     // While inbound callers wait for this account's agents, the agents they are sticky to and the
@@ -2183,12 +2179,12 @@ export class PacingEngine {
    *   media workers run, the carrier cannot cancel a ringing call, or fewer agents than the minimum
    *   are on the campaign (PD9, PD10); never paused, refused or changed for it. A campaign that
    *   started predictive and can no longer ring first takes the power path on this tick; while its
-   *   pooled calls still ring, one free agent is held back for each and what rings above
-   *   `FLOOR(1 × (free + 1))` is cancelled where the carrier can (PR31).
+   *   pooled calls still ring, what rings above `FLOOR(1 × (free + 1))` is cancelled where the
+   *   carrier can, and the tick holds one free agent back for each that still rings (PR31).
    * - **Agents** (PD9): this process's sessions of the campaign whose Redis state is `available`,
    *   `reserved`, `on_call` or `wrapup`. Under PD5 every session is this process's.
-   * - **Free agents**: `available`, after the inbound hold-back (IQ2), as the pick at the answer
-   *   sees them.
+   * - **Free agents**: `available` (`candidates`, already longest idle first), after the inbound
+   *   hold-back (IQ2), as the pick at the answer sees them.
    * - **A state read that failed as a whole** (`batchReadFailed`): nothing is told and nothing
    *   decided; the tick finds no agent and dials nothing, as power does.
    * - **Owner-mode** (`strict` / `preferred`) cannot be predictive (PD4, 0096's CHECK): were one
@@ -2199,7 +2195,7 @@ export class PacingEngine {
     local: readonly string[],
     states: ReadonlyArray<AgentLiveState | null>,
     candidates: readonly AgentCandidate[],
-  ): Promise<{ ring: RingFirst | null; heldForPooled: number } | null> {
+  ): Promise<RingFirst | null> {
     if (!this.pooled || !this.predictive || campaign.dialling_mode !== 'predictive') return null;
     if (campaign.status !== 'running' || this.drainOnly.has(campaign.id)) return null;
     if (batchReadFailed(states)) return null;
@@ -2218,38 +2214,27 @@ export class PacingEngine {
       agentsOnCampaign: agents,
     });
     // The free agents as the answer's pick sees them: longest idle first, less the inbound hold-back.
-    const ordered = [...candidates].sort((a, b) =>
-      a.availableSince - b.availableSince || a.sessionId.localeCompare(b.sessionId));
     const free = holdBackForInbound(
-      ordered, this.inboundHolds.get(accountKeyOf(campaign.tenant_id, campaign.account_id)), campaign.id, this.now(),
+      candidates, this.inboundHolds.get(accountKeyOf(campaign.tenant_id, campaign.account_id)), campaign.id, this.now(),
       (sessionId) => this.holdableForInbound(sessionId)).length;
     this.predictive.observe(campaign.id, { oneToOne, freeAgents: free, agents });
     // Kept on every path: pooled calls placed before a fall back to 1:1 still ring, and their
     // answers pick from these (`pooledCandidates`).
     this.pooledSessions.set(campaign.id, {
-      local: [...local], availableOrder: ordered.map((c) => c.sessionId),
+      local, availableOrder: candidates.map((c) => c.sessionId),
       accountKey: accountKeyOf(campaign.tenant_id, campaign.account_id),
     });
     const ringing = this.pooled.ringingPooled(campaign.id);
-    const provider = campaign.telephony_provider ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider;
-    const cancelsRinging = carrierSupportsPredictive(provider);
-    if (oneToOne !== null || ownerModeOf(campaign)) {
-      // 1:1 by the power path. Pooled calls placed before the fall back may still ring: at 1:1 what
-      // rings above the free agents (with PR21's one agent of slack) is cancelled where the carrier
-      // can, and one free agent is held back for each that still rings, so an answer finds somebody
-      // (PR31). Nothing ringing: exactly power.
-      if (ringing === 0) {
-        this.predictive.resetSurplus(campaign.id);
-        return { ring: null, heldForPooled: 0 };
-      }
-      const cancel = this.predictive.surplus(campaign.id, { ringing, ratio: 1, freeAgents: free, cancelsRinging });
-      if (cancel > 0) this.startSurplusCancel(campaign, cancel);
-      return { ring: null, heldForPooled: ringing };
-    }
-    const ratio = this.predictive.ratio(campaign.id, agents);
-    const cancel = this.predictive.surplus(campaign.id, { ringing, ratio, freeAgents: free, cancelsRinging });
+    // 1:1 by the power path: pooled calls placed before the fall back may still ring, and what
+    // rings above the free agents (with PR21's one agent of slack) is cancelled at ratio 1 where
+    // the carrier can (PR31). Nothing ringing resets the surplus clock, as on the ring-first path.
+    const oneToOnePath = oneToOne !== null || ownerModeOf(campaign) !== null;
+    const ratio = oneToOnePath ? 1 : this.predictive.ratio(campaign.id, agents);
+    const cancel = this.predictive.surplus(campaign.id, {
+      ringing, ratio, freeAgents: free, cancelsRinging: campaignCancelsRinging(campaign),
+    });
     if (cancel > 0) this.startSurplusCancel(campaign, cancel);
-    return { ring: { ratio, ringing, freeAgents: free }, heldForPooled: 0 };
+    return oneToOnePath ? null : { ratio, ringing, freeAgents: free };
   }
 
   /**

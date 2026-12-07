@@ -41,6 +41,11 @@ export interface PredictiveRuntimeInputs {
   agentsOnCampaign: number;
 }
 
+/** Whether the campaign's carrier (the column's default when unset) declares `cancelsRinging` (PD3, PR2). */
+export function campaignCancelsRinging(campaign: Pick<AgencyCampaignRecord, 'telephony_provider'>): boolean {
+  return carrierSupportsPredictive(campaign.telephony_provider ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider);
+}
+
 /** The agent states that count toward a campaign's minimum (PD9): on the campaign, not on a break. */
 const ON_CAMPAIGN: ReadonlySet<AgencyAgentState> = new Set<AgencyAgentState>(['available', 'reserved', 'on_call', 'wrapup']);
 
@@ -55,8 +60,7 @@ export function countsTowardMinimum(state: AgencyAgentState | null | undefined):
 export function predictiveOneToOneReason(input: PredictiveRuntimeInputs): AgencyPredictiveOneToOneReason | null {
   if (!input.predictiveEnabled) return 'flag_off';
   if (input.mediaWorkers > 0) return 'media_workers';
-  const provider = input.campaign.telephony_provider ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider;
-  if (!carrierSupportsPredictive(provider)) return 'carrier_not_capable';
+  if (!campaignCancelsRinging(input.campaign)) return 'carrier_not_capable';
   if (!(input.agentsOnCampaign >= input.campaign.predictive_min_agents)) return 'agents_below_minimum';
   return null;
 }
