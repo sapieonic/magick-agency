@@ -76,6 +76,17 @@ const PREDICTIVE_ONE_TO_ONE_COPY: Record<AgencyPredictiveOneToOneReason, string>
 };
 
 /**
+ * What to do about it. Only a campaign short of agents goes back to predictive on its own; the
+ * others wait on a change someone has to make.
+ */
+const PREDICTIVE_ONE_TO_ONE_ADVICE: Record<AgencyPredictiveOneToOneReason, string> = {
+  flag_off: 'Ask support to turn predictive dialling back on for this account.',
+  media_workers: 'Ask support: predictive dialling needs a change to this server’s set-up.',
+  carrier_not_capable: 'Pause it and choose a carrier that can cancel ringing calls, or move it to power dialling.',
+  agents_below_minimum: 'It goes back to predictive on its own once enough agents join.',
+};
+
+/**
  * Sort codes into the priority order and drop anything unrecognised.
  *
  * Unknown codes are dropped rather than appended: a code this build has no label
@@ -353,9 +364,7 @@ export function stallCopy(
       return diagnosis({
         headline: `Dialling 1:1: ${PREDICTIVE_ONE_TO_ONE_COPY[stall.reason] ?? 'predictive dialling cannot run now'}.`,
         facts: [],
-        advice: stall.reason === 'flag_off'
-          ? 'The campaign keeps dialling, one call for each free agent. Ask support to turn predictive dialling back on for this account.'
-          : 'The campaign keeps dialling, one call for each free agent, and goes back to predictive on its own when it can.',
+        advice: `The campaign keeps dialling, one call for each free agent. ${PREDICTIVE_ONE_TO_ONE_ADVICE[stall.reason] ?? ''}`.trim(),
       });
   }
 }

@@ -394,5 +394,15 @@ describe('predictive_one_to_one copy', () => {
     expect(off.headline).toBe('Dialling 1:1: predictive is off for this account.');
     expect(off.advice).not.toMatch(/on its own/);
     expect(off.advice).toMatch(/support/);
+    // Neither a server setting nor a carrier changes by itself.
+    const server = stallCopy({ code: 'predictive_one_to_one', reason: 'media_workers' }, fmt);
+    expect(server.advice).not.toMatch(/on its own/);
+    expect(server.advice).toMatch(/support/);
+    const carrier = stallCopy({ code: 'predictive_one_to_one', reason: 'carrier_not_capable' }, fmt);
+    expect(carrier.advice).not.toMatch(/on its own/);
+    expect(carrier.advice).toMatch(/carrier that can cancel ringing calls/);
+    // A reason this build does not know: no promise either way.
+    const unknown = stallCopy({ code: 'predictive_one_to_one', reason: 'something_new' as never }, fmt);
+    expect(unknown.advice).toBe('The campaign keeps dialling, one call for each free agent.');
   });
 });
