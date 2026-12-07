@@ -1165,7 +1165,16 @@ are never purged: each save keeps a copy of at most 256 KiB
 `docs/predictive.md` (§11 for what is built). Off unless turned on: `agency_predictive_enabled`
 (off; tenant and account only, no envVar, never bulk, a reason to turn it on; not client-exposed)
 is turned on per tenant or account in super-admin's flags, and only then may a campaign be made
-predictive (through the API until phase 3's screens). A predictive campaign rings first only when:
+predictive (through the API until phase 3's screens): `PATCH /proxy/agency/campaigns/:id` (or the
+create) with `dialling_mode: "predictive"`. The campaign must be a draft or paused (else 409
+`dialling_mode_locked`), its contacts on a shared list (`assignment_mode: "pool"`, else 409
+`predictive_needs_shared_list`), on a carrier that declares `cancelsRinging` (else 409
+`predictive_carrier_not_capable`), with an abandon clip (`abandon_announcement_id`, else 400
+`predictive_needs_clip`), and its target (`predictive_target_abandoned_pct`, 2% by default) under
+its pause limit (`abandonment_ceiling_pct`, else 400). The other settings are
+`predictive_ceiling` (1–3, 2 by default) and `predictive_min_agents` (10 by default); with the flag
+off the request answers 409 `predictive_not_enabled` (`docs/predictive.md` §11, the order PR24).
+A predictive campaign rings first only when:
 
 - the server runs without media workers (`MEDIA_WORKERS=0`, PD5);
 - its carrier declares `cancelsRinging` (Plivo and Twilio today, not VoiceLink: PR2);

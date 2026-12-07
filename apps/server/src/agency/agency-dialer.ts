@@ -1679,10 +1679,10 @@ export class AgencyDialer implements PooledDialer {
     const answeredAt = ev.answeredAt ?? new Date();
     live.answeredAt = answeredAt;
     agencyAnswerLatencySeconds.observe({ tenant_id: tenantId }, elapsedSeconds(live.dialedAt, answeredAt));
-    // The answer goes to the row NOW, before the pick, not after it: a customer who hangs up while
-    // the pick is out must find `answered_at` on the row when the `ended` arm settles it, or the
-    // row reads "never answered" while the answered counter says otherwise. Issued here, awaited
-    // at the fence below; the pick does not wait on it (final review).
+    // The answer goes to the row NOW, as the pick starts, not after it: the row reads `answered`
+    // while the pick is out (as late binding's does from the answer), so nothing that reads the
+    // row meanwhile, the `ended` arm included, sees a call still ringing. Issued here, awaited at
+    // the fence below; the pick does not wait on it (final review).
     const answeredWrite = agencyAttemptRepository.setState(attemptId, 'answered', {
       answered_at: answeredAt,
       only_from: ['dialing'],
