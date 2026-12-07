@@ -9,7 +9,9 @@
  *   /mailjet/v3.1/send                                                Mailjet mailbox
  *   /recordings/<path>                                                the recording host
  *   /openai/v1/chat/completions, /gemini/*                            AI endpoints
- *   /mv/integrations/v1/*                                             MagickVoice's v1 API (`/me`, connections,
+ *   /plivo/v1/Account/<auth_id>/*                                     Plivo's REST API (the preload sends api.plivo.com
+ *                                                                     here): one mock account per tenant's account
+ *   /mv/integrations/v1/*                                           MagickVoice's v1 API (`/me`, connections,
  *                                                                     templates, messages, automations, runs,
  *                                                                     events), the server's
  *                                                                     AGENCY_MAGICKVOICE_BASE_URL; events are
@@ -27,7 +29,9 @@ import { Mailbox, handleChatCompletion, handleGemini, recordingWav } from './ven
 import { INTEGRATIONS_API_PREFIX, IntegrationsApiSim, type SimRefusal } from './integrations.js';
 import type { SimConnectionInput, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplateInput } from './integrations-messaging.js';
 import type { SimAutomationInput, SimDelivery, SimEvent, SimRunStatus, SimTamper } from './integrations-events.js';
-import { VoicelinkSim, type PersonaName, PERSONA_BY_SUFFIX, normaliseNumber } from './voicelink.js';
+import { Cues, VoicelinkSim, sleep, type SimCall } from './voicelink.js';
+import { PLIVO_PREFIX, PlivoSim } from './plivo.js';
+import { PERSONA_BY_SUFFIX, PERSONA_NAMES, normaliseNumber, runSeed, type Persona, type PersonaName } from './personas.js';
 
 export interface SimOptions {
   port: number;
@@ -36,9 +40,11 @@ export interface SimOptions {
   voicelink: { username: string; password: string };
   /** The server's loopback origin, where carrier webhooks and media sockets go. */
   serverOrigin: string;
+  /** What `random` customers draw from (`personas.ts`): one seed and one number give the same call. Default: a fresh one. */
+  seed?: number;
 }
 
-const PERSONAS = new Set<PersonaName>(['answer', 'busy', 'no_answer', 'failed', 'answer_then_hangup', 'silent']);
+const PERSONAS = new Set<PersonaName>(PERSONA_NAMES);
 
 export class Simulator {
   readonly firebase: FakeFirebaseAuth;
@@ -46,13 +52,47 @@ export class Simulator {
   readonly mail = new Mailbox();
   readonly integrations = new IntegrationsApiSim();
   readonly voicelink: VoicelinkSim;
+  readonly plivo: PlivoSim;
+  /** Per-number persona overrides and the spec's cues, shared by both carriers. */
+  readonly overrides = new Map<string, Persona>();
+  readonly cues = new Cues();
+  private readonly seedValue: number;
   private server: http.Server | null = null;
   private readonly sockets = new Set<Socket>();
   private port = 0;
 
   constructor(private readonly opts: SimOptions) {
     this.firebase = new FakeFirebaseAuth(opts.projectId);
-    this.voicelink = new VoicelinkSim({ ...opts.voicelink, serverOrigin: () => opts.serverOrigin });
+    this.seedValue = opts.seed ?? runSeed(undefined);
+    const shared = { serverOrigin: () => opts.serverOrigin, overrides: this.overrides, cues: this.cues, seed: this.seedValue };
+    this.voicelink = new VoicelinkSim({ ...opts.voicelink, ...shared });
+    this.plivo = new PlivoSim(shared);
+  }
+
+  get seed(): number {
+    return this.seedValue;
+  }
+
+  /** Every call either carrier placed (to `number` only, when given), oldest first. */
+  calls(number?: string | null): SimCall[] {
+    const all = [...this.voicelink.calls, ...this.plivo.calls].sort((a, b) => a.placedAt - b.placedAt);
+    if (!number) return all;
+    const key = normaliseNumber(number);
+    return all.filter((c) => c.number === key);
+  }
+
+  /**
+   * Every customer still on a call hangs up, and this waits (up to `timeoutMs`) until each call
+   * has ended at its carrier. Run after every test, so no call outlives the test that placed it.
+   * The number of calls that were live.
+   */
+  async hangupAll(timeoutMs = 10_000): Promise<number> {
+    const n = this.voicelink.liveCount + this.plivo.liveCount;
+    this.voicelink.hangupEveryone();
+    this.plivo.hangupEveryone();
+    const deadline = Date.now() + timeoutMs;
+    while (this.voicelink.liveCount + this.plivo.liveCount > 0 && Date.now() < deadline) await sleep(100);
+    return n;
   }
 
   get origin(): string {
@@ -78,6 +118,7 @@ export class Simulator {
 
   async stop(): Promise<void> {
     await this.voicelink.stop();
+    await this.plivo.stop();
     if (!this.server) return;
     const s = this.server;
     this.server = null;
@@ -87,6 +128,9 @@ export class Simulator {
 
   reset(): void {
     this.voicelink.reset();
+    this.plivo.reset();
+    this.overrides.clear();
+    this.cues.clear();
     this.mail.reset();
     this.s3.reset();
     this.integrations.reset();
@@ -119,6 +163,9 @@ export class Simulator {
     }
     if (path.startsWith('/openai/') && path.endsWith('/chat/completions')) return handleChatCompletion(res);
     if (path.startsWith('/gemini/')) return handleGemini(method, url, this.origin, res);
+    if (path.startsWith(`${PLIVO_PREFIX}/`)) {
+      return this.plivo.handle({ method, path: path.slice(PLIVO_PREFIX.length), search: url.search, headers: req.headers, body: raw }, res);
+    }
     if (path.startsWith(`${INTEGRATIONS_API_PREFIX}/`)) {
       return this.integrations.handle({
         method, path: path.slice(INTEGRATIONS_API_PREFIX.length), search: url.search, headers: req.headers, body: raw.toString('utf8'),
@@ -127,7 +174,7 @@ export class Simulator {
 
     // ── control ──
     if (path === '/_sim/health') {
-      return json(200, { ok: true, voicelinkBaseUrl: this.voicelink.baseUrl, personas: PERSONA_BY_SUFFIX });
+      return json(200, { ok: true, voicelinkBaseUrl: this.voicelink.baseUrl, personas: PERSONA_BY_SUFFIX, seed: this.seed });
     }
     if (path === '/_sim/reset' && method === 'POST') {
       this.reset();
@@ -149,31 +196,44 @@ export class Simulator {
       return json(200, { idToken: this.firebase.idToken(user) });
     }
     if (path === '/_sim/calls' && method === 'GET') {
-      const number = url.searchParams.get('number');
-      return json(200, { calls: number ? this.voicelink.callsTo(number) : this.voicelink.calls });
+      const since = Number(url.searchParams.get('since') ?? '0') || 0;
+      return json(200, { calls: this.calls(url.searchParams.get('number')).filter((c) => c.placedAt >= since) });
     }
     if (path === '/_sim/calls/hangup-all' && method === 'POST') {
-      return json(200, { hungUp: await this.voicelink.hangupAll() });
+      return json(200, { hungUp: await this.hangupAll() });
     }
     const hangup = /^\/_sim\/calls\/([^/]+)\/hangup$/.exec(path);
     if (hangup && method === 'POST') {
-      const ok = this.voicelink.hangup(decodeURIComponent(hangup[1]!));
+      const number = decodeURIComponent(hangup[1]!);
+      const ok = this.plivo.hangup(number) || this.voicelink.hangup(number);
+      return json(ok ? 200 : 404, { ok });
+    }
+    // An `on_cue` customer still ringing answers now (the oldest such call to the number).
+    const answer = /^\/_sim\/calls\/([^/]+)\/answer$/.exec(path);
+    if (answer && method === 'POST') {
+      const ok = this.cues.answer(decodeURIComponent(answer[1]!));
       return json(ok ? 200 : 404, { ok });
     }
     if (path === '/_sim/personas' && method === 'POST') {
       const b = bodyJson();
       const persona = String(b['persona']) as PersonaName;
       if (!PERSONAS.has(persona)) return json(400, { error: `unknown persona ${persona}` });
-      this.voicelink.overrides.set(normaliseNumber(String(b['number'])), {
-        name: persona,
-        ...(typeof b['ringMs'] === 'number' ? { ringMs: b['ringMs'] } : {}),
-        ...(typeof b['talkMs'] === 'number' ? { talkMs: b['talkMs'] } : {}),
+      const num = (k: 'ringMs' | 'talkMs' | 'answerProbability' | 'minRingMs') => (typeof b[k] === 'number' ? { [k]: b[k] as number } : {});
+      this.overrides.set(normaliseNumber(String(b['number'])), {
+        name: persona, ...num('ringMs'), ...num('talkMs'), ...num('answerProbability'), ...num('minRingMs'),
       });
       return json(200, { ok: true });
     }
     if (path === '/_sim/personas' && method === 'DELETE') {
-      this.voicelink.overrides.clear();
+      this.overrides.clear();
       return json(200, { ok: true });
+    }
+    if (path === '/_sim/plivo/accounts' && method === 'POST') {
+      const b = bodyJson();
+      return json(200, { account: await this.plivo.createAccount(typeof b['numbers'] === 'number' ? { numbers: b['numbers'] } : {}) });
+    }
+    if (path === '/_sim/plivo/requests' && method === 'GET') {
+      return json(200, { requests: this.plivo.requests(url.searchParams.get('authId')) });
     }
     if (path === '/_sim/mail' && method === 'GET') {
       const to = url.searchParams.get('to');

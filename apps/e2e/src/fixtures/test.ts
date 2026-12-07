@@ -5,7 +5,8 @@
  *  - `world`: a fresh tenant seeded for this test (`world.ts`);
  *  - `supervisorApi`: the console API as the world's supervisor (`console-api.ts`);
  *  - `newUserPage(user)`: a page in a context of its own, signed in as `user`;
- *  - after each test, every simulated customer still on a call hangs up.
+ *  - after each test, every simulated customer still on a call hangs up, and a failed test prints
+ *    the simulator's seed.
  */
 import { test as base, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { urls } from '../env.js';
@@ -52,9 +53,15 @@ interface Fixtures {
 export const test = base.extend<Fixtures>({
   // Set up first, so torn down last (after the test's browser contexts close): no call a test
   // left open runs on into the next one.
-  endLiveCalls: [async ({}, use) => {
+  endLiveCalls: [async ({}, use, testInfo) => {
     await use();
     await sim.hangupAll();
+    // The seed `random` customers drew from, so a failure can be replayed (E2E_SIM_SEED).
+    if (testInfo.status !== testInfo.expectedStatus) {
+      const { seed } = await sim.health().catch(() => ({ seed: null }));
+      testInfo.annotations.push({ type: 'sim seed', description: `E2E_SIM_SEED=${seed}` });
+      console.log(`[e2e] "${testInfo.title}" failed; the simulator's seed was ${seed} (E2E_SIM_SEED=${seed} replays it)`);
+    }
   }, { auto: true }],
   context: async ({ context }, use) => {
     await routeIdentity(context);

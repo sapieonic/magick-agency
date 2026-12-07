@@ -23,6 +23,10 @@ export interface CampaignOptions {
   /** Start it (default true). */
   start?: boolean;
   outcomes?: Array<Record<string, unknown>>;
+  /** The carrier account and its caller IDs (default: the service's VoiceLink and the world's first caller ID). */
+  carrier?: { provider: 'voicelink' | 'plivo'; credentialId: string | null; callerIds: string[] };
+  /** More campaign fields, as New campaign sends them (e.g. the predictive settings). */
+  fields?: Record<string, unknown>;
 }
 
 export const DEFAULT_OUTCOMES = [
@@ -116,9 +120,9 @@ export class ConsoleApi {
   async createCampaign(world: World, opts: CampaignOptions): Promise<{ id: string }> {
     const campaign = await this.req<{ id: string }>('POST', '/proxy/agency/campaigns', {
       name: opts.name,
-      caller_ids: [world.callerIds[0]],
-      telephony_provider: 'voicelink',
-      telephony_credential_id: null,
+      caller_ids: opts.carrier?.callerIds ?? [world.callerIds[0]],
+      telephony_provider: opts.carrier?.provider ?? 'voicelink',
+      telephony_credential_id: opts.carrier?.credentialId ?? null,
       abandonment_ceiling_pct: 3,
       abandonment_grace_ms: 3000,
       template_id: null,
@@ -139,6 +143,7 @@ export class ConsoleApi {
       agent_script: {},
       phone_display: 'full',
       daily_target_calls: null,
+      ...opts.fields,
     });
     await this.importContacts(campaign.id, opts.contacts);
     for (const agent of opts.agents ?? world.agents) {
@@ -150,11 +155,29 @@ export class ConsoleApi {
   }
 }
 
+/** The simulator's personas by the number's last two digits (docs/e2e.md §2, `src/sim/personas.ts`). */
+export type PersonaSuffix = '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08' | '09';
+
 /**
  * A national mobile number unique to this run whose last two digits are `suffix` (the
- * simulator's persona: 01 answer, 02 busy, 03 no answer, 04 failed, 05 answer then hang up).
+ * simulator's persona: 01 answer, 02 busy, 03 no answer, 04 failed, 05 answer then hang up,
+ * 06 silent, 07 random, 08 long ring, 09 on cue).
  */
-export function phoneWithPersona(suffix: '01' | '02' | '03' | '04' | '05' | '06'): string {
+export function phoneWithPersona(suffix: PersonaSuffix): string {
   const middle = String(Math.floor(Math.random() * 10_000_000)).padStart(7, '0');
   return `9${middle}${suffix}`;
+}
+
+/**
+ * The `index`th number of a seeded set: fixed by the run's seed, `label` and `index`, so a
+ * `random` customer (07) does the same with the same `E2E_SIM_SEED` (its draw is the seed and the
+ * number). Numbers of other labels or seeds differ.
+ */
+export function seededPhone(seed: number, label: string, index: number, suffix: PersonaSuffix): string {
+  let h = 0x811c9dc5;
+  for (const ch of `${seed}:${label}:${index}`) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `9${String(h % 10_000_000).padStart(7, '0')}${suffix}`;
 }

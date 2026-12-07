@@ -1,12 +1,8 @@
 /**
  * The simulated VoiceLink carrier: the server's own test mock (`apps/server/test/mocks/voicelink`),
  * driven by personas instead of fixed scripts, so a browser spec controls what the "customer"
- * does.
- *
- * A persona is picked per dialled number:
- *  1. an override a spec set (`POST /_sim/personas`), else
- *  2. the number's last two digits (the default table below), so a spec that loads a CSV of
- *     numbers knows each outcome without talking to the simulator at all.
+ * does. The personas (`./personas.ts`) are the same on every simulated carrier; the pieces both
+ * carriers share (the call record, the ring, the spec's cues) are here.
  *
  * An answered call streams paced A-law frames until the agent hangs up (the bridge closes the
  * media socket), the spec hangs up for the customer (`POST /_sim/calls/:number/hangup`), or the
@@ -15,72 +11,111 @@
 import { MockVoicelinkCarrier, CarrierCall, type LeadRequest } from '../../../server/test/mocks/voicelink/index.js';
 import { hasSound } from './audio.js';
 import { RECORDING_HOST } from '../env.js';
+import { normaliseNumber, personaFor, planFor, type Persona, type PersonaName } from './personas.js';
 
-export type PersonaName = 'answer' | 'busy' | 'no_answer' | 'failed' | 'answer_then_hangup' | 'silent';
+export { normaliseNumber, personaFor, PERSONA_BY_SUFFIX, type Persona, type PersonaName } from './personas.js';
 
-export interface Persona {
-  name: PersonaName;
-  /** Ring time before the answer (or before the no-answer / busy verdict), ms. */
-  ringMs?: number;
-  /** `answer_then_hangup`: talk time before the customer hangs up, ms. */
-  talkMs?: number;
-}
-
-/** The last two digits of the dialled number pick the outcome (docs: apps/e2e/CLAUDE.md). */
-export const PERSONA_BY_SUFFIX: Record<string, PersonaName> = {
-  '01': 'answer',
-  '02': 'busy',
-  '03': 'no_answer',
-  '04': 'failed',
-  '05': 'answer_then_hangup',
-  '06': 'silent',
-};
-
-const DEFAULT_RING_MS = 800;
-const DEFAULT_TALK_MS = 4000;
 /** An answered call's ceiling, so a forgotten call cannot stream forever. */
-const MAX_TALK_MS = 10 * 60_000;
+export const MAX_TALK_MS = 10 * 60_000;
 
 export interface SimCall {
   callId: string;
+  /** Which simulated carrier placed it. */
+  carrier: 'voicelink' | 'plivo';
   number: string;
   persona: PersonaName;
+  /** What the persona resolved to for this call (`random` draws it from the run's seed). */
+  plan: { outcome: string; ringMs: number };
   state: 'ringing' | 'answered' | 'ended';
   placedAt: number;
   answeredAt: number | null;
   endedAt: number | null;
   /** Who ended an answered call. */
   endedBy: 'agent' | 'customer' | null;
-  /** Frames the bridge sent us (the agent's voice), and how many carried sound. */
+  /** The server called it off while it rang (Plivo: a surplus cancel, or a teardown before the answer). */
+  cancelled: boolean;
+  /** Frames the bridge sent us (the agent's voice, or a clip), and how many carried sound. */
   framesFromServer: number;
   nonSilentFramesFromServer: number;
   framesToServer: number;
   recordingUrl: string | null;
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const nowIso = () => new Date().toISOString();
 
-/** Strip a country code / formatting so the persona table and overrides match on the national number. */
-export function normaliseNumber(n: string): string {
-  const digits = n.replace(/\D/g, '');
-  return digits.length > 10 ? digits.slice(-10) : digits;
+/**
+ * Waits out a ring: `'cue'` once the spec answers the call, `'stop'` once `stop()` is true (the
+ * call ended at the carrier), `'timeout'` after `ms`.
+ */
+export async function ringFor(ms: number, cue: Promise<void> | null, stop: () => boolean): Promise<'cue' | 'stop' | 'timeout'> {
+  let cued = false;
+  void cue?.then(() => { cued = true; });
+  const deadline = Date.now() + ms;
+  for (;;) {
+    if (cued) return 'cue';
+    if (stop()) return 'stop';
+    if (Date.now() >= deadline) return 'timeout';
+    await sleep(Math.min(50, Math.max(1, deadline - Date.now())));
+  }
 }
 
-export function personaFor(number: string, overrides: Map<string, Persona>): Persona {
-  const key = normaliseNumber(number);
-  const o = overrides.get(key);
-  if (o) return o;
-  return { name: PERSONA_BY_SUFFIX[key.slice(-2)] ?? 'answer' };
+/** The spec's cues for `on_cue` customers still ringing, by national number, oldest call first. */
+export class Cues {
+  private readonly waiting = new Map<string, Array<{ id: string; resolve: () => void }>>();
+
+  /** A promise the spec's answer resolves, for the ringing call `id` to `number`. */
+  wait(number: string, id: string): Promise<void> {
+    const key = normaliseNumber(number);
+    return new Promise<void>((resolve) => {
+      const list = this.waiting.get(key) ?? [];
+      list.push({ id, resolve });
+      this.waiting.set(key, list);
+    });
+  }
+
+  /** Answer the oldest ringing `on_cue` call to `number`. False when none is waiting. */
+  answer(number: string): boolean {
+    const key = normaliseNumber(number);
+    const next = this.waiting.get(key)?.shift();
+    if (!next) return false;
+    this.forget(number, next.id);
+    next.resolve();
+    return true;
+  }
+
+  /** The call `id` no longer rings. */
+  forget(number: string, id: string): void {
+    const key = normaliseNumber(number);
+    const list = (this.waiting.get(key) ?? []).filter((w) => w.id !== id);
+    if (list.length === 0) this.waiting.delete(key);
+    else this.waiting.set(key, list);
+  }
+
+  clear(): void {
+    this.waiting.clear();
+  }
 }
 
 export class VoicelinkSim {
   readonly carrier: MockVoicelinkCarrier;
-  readonly overrides = new Map<string, Persona>();
   readonly calls: SimCall[] = [];
   private readonly live = new Map<string, { call: CarrierCall; sim: SimCall; hangup: () => void }>();
+  private readonly overrides: Map<string, Persona>;
+  private readonly cues: Cues;
+  private readonly seed: number;
 
-  constructor(opts: { username: string; password: string; serverOrigin: () => string }) {
+  constructor(opts: {
+    username: string;
+    password: string;
+    serverOrigin: () => string;
+    overrides: Map<string, Persona>;
+    cues: Cues;
+    seed: number;
+  }) {
+    this.overrides = opts.overrides;
+    this.cues = opts.cues;
+    this.seed = opts.seed;
     this.carrier = new MockVoicelinkCarrier({
       username: opts.username,
       password: opts.password,
@@ -110,27 +145,16 @@ export class VoicelinkSim {
 
   reset(): void {
     for (const l of this.live.values()) l.hangup();
-    this.overrides.clear();
     this.calls.length = 0;
     this.carrier.reset();
   }
 
-  callsTo(number: string): SimCall[] {
-    const key = normaliseNumber(number);
-    return this.calls.filter((c) => c.number === key);
+  get liveCount(): number {
+    return this.live.size;
   }
 
-  /**
-   * Every customer still on a call hangs up, and this waits (up to `timeoutMs`) until each call
-   * has sent its terminal webhooks. Run after every test, so no call outlives the test that
-   * placed it. The number of calls that were live.
-   */
-  async hangupAll(timeoutMs = 10_000): Promise<number> {
-    const n = this.live.size;
+  hangupEveryone(): void {
     for (const l of this.live.values()) l.hangup();
-    const deadline = Date.now() + timeoutMs;
-    while (this.live.size > 0 && Date.now() < deadline) await sleep(100);
-    return n;
   }
 
   /** The customer hangs up the newest live call to `number`. False when there is none. */
@@ -145,29 +169,40 @@ export class VoicelinkSim {
   private async drive(call: CarrierCall): Promise<void> {
     const lead: LeadRequest = call.lead;
     const persona = personaFor(lead.customer_number, this.overrides);
+    const plan = planFor(persona, lead.customer_number, this.seed);
     const sim: SimCall = {
       callId: call.callId,
+      carrier: 'voicelink',
       number: normaliseNumber(lead.customer_number),
       persona: persona.name,
+      plan: { outcome: plan.outcome, ringMs: plan.ringMs },
       state: 'ringing',
       placedAt: Date.now(),
       answeredAt: null,
       endedAt: null,
       endedBy: null,
+      cancelled: false,
       framesFromServer: 0,
       nonSilentFramesFromServer: 0,
       framesToServer: 0,
       recordingUrl: null,
     };
     this.calls.push(sim);
-    const ringMs = persona.ringMs ?? DEFAULT_RING_MS;
     const end = () => { sim.state = 'ended'; sim.endedAt = Date.now(); };
 
     await call.run({ name: 'ring', steps: [{ do: 'webhook', spec: { event: 'call.initiated', call: { status: 'initiated' } } }] });
     await call.run({ name: 'ring', steps: [{ do: 'webhook', spec: { event: 'call.ringing', call: { status: 'ringing', ringingAt: nowIso() } } }] });
-    await sleep(ringMs);
+    let outcome = plan.outcome;
+    if (outcome === 'cue') {
+      // Rings until the spec answers it; never answered in time, it is a no answer.
+      const rang = await ringFor(plan.ringMs, this.cues.wait(sim.number, sim.callId), () => false);
+      this.cues.forget(sim.number, sim.callId);
+      outcome = rang === 'cue' ? 'answer' : 'no_answer';
+    } else {
+      await sleep(plan.ringMs);
+    }
 
-    switch (persona.name) {
+    switch (outcome) {
       case 'busy':
         await call.run({ name: 'busy', steps: [{ do: 'webhook', spec: { event: 'call.ended', call: { status: 'ended', hangupCause: '17 - User busy', hangupReason: 'User busy', sipStatus: '486' } } }] });
         end();
@@ -184,7 +219,7 @@ export class VoicelinkSim {
         break;
     }
 
-    // Answered personas: open the media socket, answer, stream until someone hangs up.
+    // Answered: open the media socket, answer, stream until someone hangs up.
     const answeredAt = nowIso();
     await call.run({
       name: 'answer',
@@ -206,8 +241,7 @@ export class VoicelinkSim {
     };
     this.live.set(call.callId, { call, sim, hangup });
 
-    const ceiling = persona.name === 'answer_then_hangup' ? persona.talkMs ?? DEFAULT_TALK_MS : MAX_TALK_MS;
-    const loud = persona.name !== 'silent';
+    const ceiling = plan.talkMs ?? MAX_TALK_MS;
     // Stream in 1 s chunks of 20 ms frames so a hangup is noticed promptly.
     const t0 = Date.now();
     // Frames are judged once each, as they arrive: a long call never re-decodes its history.
@@ -218,7 +252,7 @@ export class VoicelinkSim {
       sim.framesFromServer = received.length;
     };
     while (!stopStreaming && call.ws && call.ws.readyState === 1 && Date.now() - t0 < ceiling) {
-      const pattern = Array.from({ length: 50 }, (_, i) => loud && i % 10 < 7);
+      const pattern = Array.from({ length: 50 }, (_, i) => plan.loud && i % 10 < 7);
       await call.run({ name: 'talk', steps: [{ do: 'media', pattern, frameMs: 20 }] });
       sim.framesToServer = call.mediaSentPattern.length;
       countReceived();
