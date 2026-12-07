@@ -649,12 +649,22 @@ not the band: at 200% text the band's clock leaves its subtitle too narrow). Rin
 "Nothing due now", a paused campaign keeps its copy, a hidden dial of the agent's own is said
 first, and it names no customer. A power campaign's screen is unchanged.
 
+**A switch of mode while connected.** The mode changes only while the campaign is paused, and the
+agents stay connected through a pause, so the resume's `campaign_state` frame says it: it carries
+the campaign's `dialling_mode` (optional, `CampaignStateFrame.diallingMode`, the `DiallingMode`
+enum, literals `dialling_modes`). `power` clears the team value (the team words go, and later team
+frames are not taken until a `ready` says predictive again); `predictive` starts it, not ringing.
+Absent (an older server), not a string, or a mode this build does not know leaves what `ready`
+said. The server also stops sending team frames to a campaign made power (AS21).
+
 **What an older build does with it.** `StationFrame.decode` turns the unknown event into an
 `UnknownFrame` (`reason: unknown event`), never a throw; the controller's `UnknownFrame` arm logs it
 at `debug`, which a release build drops (`Log.minLevel` is `info` there), so nothing reaches
 telemetry (only `warn` and above become PostHog events) and nothing changes on screen.
 `ReadyFrame.fromJson` reads only the fields it knows, so the extra `team_dial_activity` costs the
 snapshot nothing. Checked by running the decoder as it was before this change on the new frames.
+The same for `campaign_state.dialling_mode`: `CampaignStateFrame.fromJson` before it read only its
+own fields, checked by decoding the `campaign_state_resumed_power` fixture with that decoder.
 No capability is asked for the frame (AS21): there is nothing in it an older build could misread.
 
 ## The soft phone

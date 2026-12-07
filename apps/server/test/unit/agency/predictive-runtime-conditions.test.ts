@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { AGENCY_PREDICTIVE_ONE_TO_ONE_REASONS } from '@magick-agency/contracts/agency';
 import {
+  campaignMaySurplusCancel,
   countsTowardMinimum,
   predictiveOneToOneReason,
   type PredictiveRuntimeInputs,
@@ -63,5 +64,21 @@ describe('countsTowardMinimum (PD9)', () => {
     expect(countsTowardMinimum('offline')).toBe(false);
     expect(countsTowardMinimum(null)).toBe(false);
     expect(countsTowardMinimum(undefined)).toBe(false);
+  });
+});
+
+describe('campaignMaySurplusCancel (PR21 as amended for PR44)', () => {
+  it('a carrier that cancels ringing calls, no machine detection: yes', () => {
+    expect(campaignMaySurplusCancel({ telephony_provider: 'plivo', machine_detection: false })).toBe(true);
+    expect(campaignMaySurplusCancel({ telephony_provider: 'twilio', machine_detection: false })).toBe(true);
+  });
+
+  it('machine detection on: never, whatever the carrier', () => {
+    expect(campaignMaySurplusCancel({ telephony_provider: 'plivo', machine_detection: true })).toBe(false);
+    expect(campaignMaySurplusCancel({ telephony_provider: 'twilio', machine_detection: true })).toBe(false);
+  });
+
+  it('a carrier that cannot cancel a ringing call: never', () => {
+    expect(campaignMaySurplusCancel({ telephony_provider: 'voicelink', machine_detection: false })).toBe(false);
   });
 });

@@ -949,7 +949,11 @@ export function useAgencyStation(
         case 'campaign_state': {
           // `dialing` and not `status`: deriving the predicate from `status`
           // forces every client to re-derive it, and they will disagree.
-          dispatch({ type: 'campaign_state', dialing: frame.dialing, reason: frame.reason });
+          // `dialling_mode` (AS21): a switch to power clears the team's words, one to predictive
+          // starts them. Anything else (an older server) leaves what `ready` said.
+          const diallingMode = frame.dialling_mode === 'power' || frame.dialling_mode === 'predictive'
+            ? frame.dialling_mode : undefined;
+          dispatch({ type: 'campaign_state', dialing: frame.dialing, reason: frame.reason, ...(diallingMode ? { diallingMode } : {}) });
           logDiagnostic('campaign_state', `${frame.status} (${frame.reason})`);
           return;
         }
@@ -1058,7 +1062,7 @@ export function useAgencyStation(
             return;
           }
           const stationCampaign = bootstrapRef.current?.campaign_id ?? null;
-          if (stationCampaign && typeof frame.campaign_id === 'string' && frame.campaign_id !== stationCampaign) {
+          if (stationCampaign && frame.campaign_id !== stationCampaign) {
             logDiagnostic('dial_activity_other_campaign', frame.campaign_id);
             return;
           }
@@ -1075,7 +1079,8 @@ export function useAgencyStation(
            * agent state, no panel, no cue. Guarded like `dial_activity`.
            */
           const activity = parseTeamDialActivity(frame);
-          if (!activity) {
+          // A frame naming no campaign is dropped, as the app's decoder drops it.
+          if (!activity || typeof frame.campaign_id !== 'string') {
             logDiagnostic('team_dial_activity_malformed', JSON.stringify(frame).slice(0, 200));
             return;
           }

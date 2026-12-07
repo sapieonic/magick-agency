@@ -363,6 +363,11 @@ export interface AgencyAgentStatsTotals {
    * none of `attempts`, `first_dials` or `human_connects`, and in `connected`, `successes`, talk and
    * wrap-up like any call they handled (docs/compare-agents.md CP19). Always sent by this server;
    * absent from an older one, read as 0.
+   *
+   * Never above {@link connected}: the agent is written on a pooled attempt only after its bind
+   * (`bindPooledAgent`), so every call taken was put through and is a conversation (a taken call
+   * redialled in wrap-up is counted once, by its redial). Only a write lost to a fault (the agent
+   * written, the bridge's stamp not) could make it exceed `connected`.
    */
   calls_taken?: number;
   occupancy: AgencyAgentOccupancy;

@@ -183,7 +183,7 @@
       "wrapup_seconds": 840,
       "aht_seconds": 210,
       "campaigns": 1,
-      "calls_taken": 30,
+      "calls_taken": 28,
       "occupancy": {
         "shift_seconds": 28800,
         "by_state": {
@@ -204,7 +204,7 @@
         "successes": 6,
         "talk_seconds": 5040,
         "wrapup_seconds": 840,
-        "calls_taken": 30,
+        "calls_taken": 28,
         "occupancy": {
           "shift_seconds": 28800,
           "by_state": {
@@ -228,7 +228,7 @@
         "wrapup_seconds": 840,
         "human_connects": 0,
         "first_dials": 0,
-        "calls_taken": 30,
+        "calls_taken": 28,
         "connect_rate_pct": null,
         "rates_reportable": false
       }
@@ -492,7 +492,7 @@
     "day_end": "2026-11-20T18:30:00.000Z",
     "calls": 28,
     "dialed": 0,
-    "calls_taken": 30,
+    "calls_taken": 28,
     "talk_seconds": 6720,
     "will_pay": null,
     "successes": 6,

@@ -18,6 +18,7 @@ import type {
   AgencyStationSupervisorMessageFrame,
 } from './floor-assist';
 import type { AllListed } from '../primitives';
+import type { AgencyDiallingMode } from './predictive';
 
 // ─── Which client is on the other end ───────────────────────────────────────
 
@@ -707,6 +708,14 @@ export interface AgencyStationCampaignStateFrame {
   dialing: boolean;
   /** Fallback copy for a reason the console does not recognise. */
   message: string;
+  /**
+   * The campaign's dialling mode now (docs/agent-station.md AS21). The mode changes only while the
+   * campaign is paused, and the agents stay connected through a pause, so a resume's frame is the
+   * first word of a switch: `power` clears a client's team words and it takes no
+   * `team_dial_activity` until a `ready` says the campaign is predictive again; `predictive` starts
+   * them (not ringing). Absent from an older server: the client keeps what its `ready` said.
+   */
+  dialling_mode?: AgencyDiallingMode;
 }
 
 /**

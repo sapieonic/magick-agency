@@ -12,6 +12,7 @@ import type {
 } from '../types/agency';
 import type {
   AgencyCampaignChangeReason,
+  AgencyDiallingMode,
   AgencyHelpAnswerHow,
   AgencySessionHelp,
   AgencyStationHelpAnsweredFrame,
@@ -289,7 +290,13 @@ export type StationAction =
    * whose panel stays up through wrap-up, or null — see the module note.
    */
   | { type: 'released'; frame: AgencyStationReleasedFrame; at: number; retain: AgencyReservedAttempt | null }
-  | { type: 'campaign_state'; dialing: boolean; reason?: AgencyCampaignChangeReason | null }
+  | {
+    type: 'campaign_state';
+    dialing: boolean;
+    reason?: AgencyCampaignChangeReason | null;
+    /** The campaign's mode as the frame says (AS21); absent from an older server. */
+    diallingMode?: AgencyDiallingMode;
+  }
   /** The reconnect ladder scheduled its next try (`at`, local epoch ms), or stopped (`null`). */
   | { type: 'retry_scheduled'; at: number | null }
   /** `offsetMs`: the estimator's new offset, or null when the pong carried no sample. */
@@ -492,8 +499,15 @@ export function stationReducer(state: StationState, action: StationAction): Stat
       return { ...state, ...next };
     }
 
-    case 'campaign_state':
-      return patch(state, { dialing: action.dialing, campaignReason: action.reason ?? null });
+    case 'campaign_state': {
+      // The mode changes only while paused, and agents stay connected through a pause: the resume's
+      // frame says it (AS21). Power: the team's words go and later team frames are not taken.
+      // Predictive: they start, not ringing, until a frame says otherwise.
+      let teamDialActivity = state.teamDialActivity;
+      if (action.diallingMode === 'power') teamDialActivity = null;
+      else if (action.diallingMode === 'predictive') teamDialActivity = teamDialActivity ?? { ringing: false };
+      return patch(state, { dialing: action.dialing, campaignReason: action.reason ?? null, teamDialActivity });
+    }
 
     case 'pong':
       return patch(

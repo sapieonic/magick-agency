@@ -222,6 +222,7 @@ export function WaitingCard({
   headline,
   waiting,
   line,
+  teamLine = null,
 }: {
   /** 02c: the pause sign and "Calls will start again". */
   quiet: boolean;
@@ -229,6 +230,8 @@ export function WaitingCard({
   waiting: ReactNode;
   /** "No answer from the last 2 numbers." (late binding), plain text under the pulse. */
   line: string | null;
+  /** Ring first (AS21): how the team's calls come, outside the band's live region. */
+  teamLine?: string | null;
 }) {
   return (
     <section className={styles.card} data-testid={quiet ? 'no-calls' : 'waiting'}>
@@ -241,6 +244,7 @@ export function WaitingCard({
         <h2 data-testid="waiting-headline">{headline}</h2>
         {quiet ? <p>{STATION_COPY.noCallsHint}</p> : <p>{waiting}</p>}
         {line ? <p data-testid="dial-activity">{line}</p> : null}
+        {teamLine ? <p data-testid="team-line">{teamLine}</p> : null}
       </div>
     </section>
   );

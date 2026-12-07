@@ -1051,6 +1051,14 @@ function StationScreen({
             }
             waiting={station.agentStateSince ? <>{STATION_COPY.waiting}: <b><SinceClock anchor={station.agentStateSince} clock={clock} /></b></> : null}
             line={unanswered > 0 ? STATION_COPY.noAnswerFromLast(unanswered) : null}
+            // Ring first (AS21): in the card, as the app has it, never in the band's live region.
+            teamLine={
+              teamCalls === null || diallingCustomer
+                ? null
+                : teamCalls === 'ringing' && !quiet
+                  ? STATION_COPY.teamRingingLine
+                  : STATION_COPY.teamQuietLine
+            }
           />
           {showDay || showLater ? (
             <div className={stationStyles.col}>

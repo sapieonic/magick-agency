@@ -59,11 +59,11 @@ void main() {
     test('a predictive-only agent: calls taken, no dials, no connect rate (CP19)', () {
       final s = AgentStats.fromJson(fixture('reads.json', 'my_stats_calls_taken'));
       expect(s.totals.attempts, 0);
-      expect(s.totals.callsTaken, 30);
+      expect(s.totals.callsTaken, 28);
       expect(s.totals.connected, 28);
       expect(s.totals.connectRatePct, isNull);
-      expect(s.buckets.single.callsTaken, 30);
-      expect(s.byCampaign.single.callsTaken, 30);
+      expect(s.buckets.single.callsTaken, 28);
+      expect(s.byCampaign.single.callsTaken, 28);
       expect(s.byCampaign.single.firstDials, 0);
       expect(s.byCampaign.single.ratesReportable, isFalse);
       // An older server sends none: read as 0, on every level.

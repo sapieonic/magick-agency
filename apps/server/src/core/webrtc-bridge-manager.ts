@@ -330,6 +330,26 @@ const RING_DEADLINE_CARRIER_ENDED: Readonly<Record<string, WebRtcCallStatus>> = 
 };
 
 /**
+ * A carrier terminal that says the far end answered, for a call we ended `canceled` before any
+ * answer here (pacing's surplus cancel, PR21; an agent's dismissed dial). Synchronous
+ * answering-machine detection holds the answer callback after a person picks up (PR44), so such a
+ * cancel may have hung up on a person: pacing no longer surplus-cancels on a campaign that detects
+ * machines, and this reports any that still happen. The settlement stays as written. Never throws.
+ */
+function warnIfCancelledCallWasAnswered(
+  callId: string,
+  provider: string,
+  row: Pick<WebRtcCallRecord, 'outcome' | 'answered_at' | 'agency_attempt_id'>,
+  wasAnswered: boolean,
+): void {
+  if (!wasAnswered || row.outcome !== 'canceled' || row.answered_at != null) return;
+  log.warn(
+    { callId, provider, agencyAttemptId: row.agency_attempt_id },
+    'Carrier says a call we cancelled before the answer was answered — the person may have been hung up on',
+  );
+}
+
+/**
  * How the ring deadline settles a call the carrier says has ended, or undefined when it does not
  * say so. A carrier whose lifecycle classifies its own states gets the verdict its terminal
  * callback would give (with `TELEPHONY_ERROR` on a `failed`, as `handleCarrierStatus` writes it
@@ -3003,7 +3023,7 @@ export class WebRtcBridgeManager {
   private async persistLateCarrierData(
     callId: string,
     provider: string,
-    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'>,
+    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'> & Partial<Pick<CarrierEventFacts, 'wasAnswered'>>,
     what: 'terminal' | 'recording',
   ): Promise<'written' | 'unchanged' | 'failed'> {
     let patch: Record<string, unknown>;
@@ -3015,6 +3035,7 @@ export class WebRtcBridgeManager {
         log.warn({ callId, provider, callProvider: existing.provider }, 'Late carrier event from another carrier than the call was placed on — ignoring');
         return 'unchanged';
       }
+      if (what === 'terminal') warnIfCancelledCallWasAnswered(callId, provider, existing, facts.wasAnswered === true);
       // RC1: a call that did not ask for a recording keeps none (the row's own flag, which an
       // inbound call's refused admission may have taken back after the leg was answered).
       let recordingUrl = facts.recordingUrl;

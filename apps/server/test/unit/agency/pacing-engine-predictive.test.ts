@@ -634,6 +634,25 @@ describe('1:1 by the power path (PD9, PD10), and back', () => {
   });
 });
 
+describe('a switch of mode while paused reaches the agents (AS21)', () => {
+  it('resumed as power: the resume\'s campaign_state names the mode, and the team\'s dial activity is told to forget the campaign', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 2 }]);
+    const forgot: string[] = [];
+    r.e.registerNotPredictive((id) => forgot.push(id));
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual([]);
+    r.rows['camp-p'] = { ...PREDICTIVE, status: 'paused', pause_reason: 'supervisor' };
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual([]);
+    r.rows['camp-p'] = { ...PREDICTIVE, dialling_mode: 'power' };
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual(['camp-p']);
+    const frames = r.stations.broadcast.mock.calls.map((c: any[]) => c[1]);
+    expect(frames.at(-1)).toMatchObject({ event: 'campaign_state', status: 'running', reason: 'resumed', dialling_mode: 'power' });
+    expect(frames.at(-2)).toMatchObject({ event: 'campaign_state', status: 'paused', dialling_mode: 'predictive' });
+  });
+});
+
 describe('surplus ringing is cancelled when the brake allows fewer', () => {
   it('agents drop: what is ringing over FLOOR(ratio × (free + 1)) is cancelled after the hold', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 6 }]);
@@ -707,6 +726,41 @@ describe('surplus ringing is cancelled when the brake allows fewer', () => {
     r.clock.t += SURPLUS_CANCEL_HOLD_MS * 5;
     await r.e.tickOnce('camp-p');
     expect(r.pooled.cancelRingingPooled).not.toHaveBeenCalled();
+  });
+
+  it('a campaign that detects answering machines cancels nothing: a dial read as ringing may be answered (PR21 as amended for PR44)', async () => {
+    const r = rig([{ row: { ...PREDICTIVE, machine_detection: true }, agents: 6 }]);
+    await climb(r, 'camp-p', 10); // ratio 2
+    r.ringing.set('camp-p', 12);
+    for (const id of ['s2', 's3', 's4', 's5', 's6']) r.states[id] = 'on_call';
+    await r.e.tickOnce('camp-p');
+    r.clock.t += SURPLUS_CANCEL_HOLD_MS * 5;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    expect(r.pooled.cancelRingingPooled).not.toHaveBeenCalled();
+    // Detection turned off: the same excess is cancelled as ever.
+    r.rows['camp-p'] = { ...PREDICTIVE, machine_detection: false };
+    await r.e.tickOnce('camp-p');
+    r.clock.t += SURPLUS_CANCEL_HOLD_MS;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    expect(r.pooled.cancelRingingPooled).toHaveBeenCalledWith('camp-p', 8);
+  });
+
+  it('nor on a fall back to 1:1 (PR31) when it detects machines', async () => {
+    const r = rig([{ row: { ...PREDICTIVE, predictive_min_agents: 4, machine_detection: true }, agents: 6 }]);
+    await climb(r, 'camp-p', 10);
+    for (const id of ['s4', 's5', 's6']) r.states[id] = 'break';
+    for (const id of ['s1', 's2', 's3']) r.states[id] = 'available';
+    r.ringing.set('camp-p', 10);
+    r.dispatch.mockClear();
+    await r.e.tickOnce('camp-p');
+    r.clock.t += SURPLUS_CANCEL_HOLD_MS * 5;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    expect(r.pooled.cancelRingingPooled).not.toHaveBeenCalled();
+    // Each free agent is still held for a ringing call.
+    expect(r.dispatch).not.toHaveBeenCalled();
   });
 
   it('an excess that clears within the hold cancels nothing', async () => {

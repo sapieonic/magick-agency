@@ -244,10 +244,14 @@ function isRingingPooled(live: LiveAttempt, campaignId: string): boolean {
 
 /**
  * A ringing pooled dial of `campaignId` that may be hung up now (`AgencyDialer.cancellablePooled`,
- * `cancelRingingPooled`): placed, not still being placed (the carrier may not have it yet).
+ * `cancelRingingPooled`): placed, not still being placed (the carrier may not have it yet), and
+ * not placed with answering-machine detection. Pacing already cancels nothing on a campaign that
+ * detects machines (`campaignMaySurplusCancel`); this keeps a dial placed while detection was on
+ * out of reach after it is turned off: synchronous detection holds the carrier's answer callback
+ * after a person picks up, so such a dial may be answered while it reads as ringing here (PR44).
  */
 function isCancellablePooled(live: LiveAttempt, campaignId: string): boolean {
-  return isRingingPooled(live, campaignId) && !live.placing;
+  return isRingingPooled(live, campaignId) && !live.placing && live.cmd.campaign.machine_detection !== true;
 }
 
 /**

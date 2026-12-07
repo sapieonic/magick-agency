@@ -53,13 +53,14 @@ of the linked account's automations for the picker, and the run log saying an au
 and a pause's reason (§12, MV140–MV146). Built against MagickVoice's Phase-3 API as specified, through
 the fake.
 
-Rulings MV1–MV99, MV105–MV135 and MV140–MV158 are below, by section (MV1–MV19 the link, MV20–MV41 the
+Rulings MV1–MV99, MV105–MV135 and MV140–MV159 are below, by section (MV1–MV19 the link, MV20–MV41 the
 rules and their outbox, MV42–MV55 the hooks and the safety checks, MV56–MV63 the run log's read,
 MV64–MV67 the variable catalogue, MV68–MV76 the send and the status check, MV77–MV80 the rule editor's
 reads, MV81–MV84 the review's fixes, MV85–MV95 the rule editor, MV96–MV97 the send's answer after
 review, MV98–MV99 the follow-ups of 2026-11-30, MV105–MV119 the signed events, the signing secret and
 `run_automation` live, MV120–MV129 events as the source of status, MV130–MV135 the campaign triggers,
-MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's own v1, MV156–MV158 the review's fixes of 2026-12-01). They are this build's rulings for Manas to confirm.
+MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's own v1, MV156–MV158 the review's fixes of 2026-12-01, MV159 the
+`machine` outcome). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
@@ -297,7 +298,8 @@ A rule is `trigger` + `conditions` (all must hold) → `action`:
 
 **Triggers** (MV22): `call.dispositioned` with outcome codes (a code of the campaign's
 `disposition_catalog`, or `no_disposition`); `call.unanswered` with outcomes from the unanswered set
-(`AGENCY_AUTO_DISPOSITION_OUTCOMES`: `no_answer`, `busy`, `failed`, `invalid`, `abandoned`); and
+(`AGENCY_AUTO_DISPOSITION_OUTCOMES`: `no_answer`, `busy`, `failed`, `invalid`, `abandoned`, `machine`,
+MV159); and
 `campaign.paused`, `campaign.stopped`, `campaign.completed`.
 
 **Conditions** (MV25):
@@ -889,6 +891,12 @@ assumptions they correct are marked in place.
 | MV156 | A template's dotted name on a campaign made from it | A template's replace keeps a dotted value name its current version holds (MV142 amended), so a campaign made from it keeps it too, never refused for a name nobody wrote: at New campaign the internal create judges the body's rules against themselves when its `template_source` says the automations section is the template's (`account` or `organisation`; `templateKeptRules`, `template-source.ts`), and an apply (CT16) that writes the automations section judges them against the rules it writes. The record is the server's own (the public create strips a client's), and it says the rules are the template version's as filled in, which already held the names. A section the caller sent is `campaign` and is judged as sent: a new dotted name there is refused as before. The names are not dropped at the fill-in: that would make the campaign's rules differ from the template's (CT9 records them as the template's) and start the automation without a value it was given; kept, the run is skipped `rule_invalid` with the line that says to rename it (MV150), which is the same answer the template's own campaigns get. Amends MV142 |
 | MV157 | Only the stuck event is gone past | MV121's count of failed passes is one event's: `events_apply_failed_event_id` (0089) names the event whose apply threw on the passes `events_apply_failures` counts, and a throw of another event starts the count again at 1 for that one. At five, the next pass goes past **that event only** (`unapplied`); any other event whose apply throws on the same pass stops the pass with the cursor before the page and is counted as its own, as on any pass. So a database fault that outlasts the stuck event's five passes no longer sends every event on the page that failed once past with it: they are applied when the fault clears. An event gone past is kept in `events_apply_passed_event_ids` (at most 100, a page's most) while the cursor stays: a pass that reads the page again tries it, and if it still throws goes past it without counting it again, so two stuck events on one page are each gone past in turn rather than taking the count from each other for ever. All three (the count, the event, the list) start again when the cursor moves (`moveEventsCursor`); the count and the event also when a pass applies at the cursor with nothing thrown. A new migration, not an edit of 0088: 0088 may already be applied where this branch ran. Amends MV121 |
 | MV158 | A page that does not say `has_more` | MagickVoice's v1 sends `has_more` on every automations and events page (a required boolean: on the automations list true exactly when `next_cursor` is not null; on the events feed true when more events are already waiting, its `next_cursor` kept on the last page too). The adapter no longer reads one that is absent (or null) as `false`: it leaves it absent (`has_more?: boolean` on both pages), and each reader stops on it only when it was sent. Otherwise it goes on by the cursor: the picker's read (`allPages`) reads the next page while `next_cursor` is new and ends, not cut, on the page without one; the events sweep reads on while a page moves the cursor and counts the link caught up on the page that moves it no further (one more read than with `has_more`, never fewer). Before, a page with `next_cursor` and no `has_more` ended the picker after its first 20 automations with `truncated: false`, and counted a link caught up after one page. Amends MV105, MV125, MV140 |
+
+### Ruling MV159: the `machine` outcome (2026-12-07)
+
+| ID | Topic | Rule |
+|---|---|---|
+| MV159 | Unanswered rules see `machine` | Answering-machine detection (`docs/predictive.md` stage 8, PR44–PR46) settles a dial a machine answered as `machine`, and OD2 (amended) makes it the sixth automatic outcome, so the unanswered set (`AGENCY_AUTO_DISPOSITION_OUTCOMES`) a `call.unanswered` rule names from now holds `machine` too: a rule may name it, the rule editor offers it, and the settle of a machine's call fires the rules that name it, through the same hook as the other five (MV45), with the same safety checks (MV49–MV55). A rule saved before names only what it named: nothing that named the five starts firing on machines. A machine has no notes, call-back or promise (MV65). Amends MV22 |
 
 ## Routes and wire
 

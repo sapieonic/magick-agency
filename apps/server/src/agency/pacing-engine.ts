@@ -119,7 +119,7 @@ import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type A
 import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pacing';
 import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
 import type { PooledCandidates, PooledDialer } from './predictive/pooled-dialing.js';
-import { campaignCancelsRinging, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
+import { campaignMaySurplusCancel, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
 import { predictiveFlagOn } from './predictive/flag.js';
 import { BRAKE_ADJUST_MS, PredictivePacingState, surplusPlaced } from './pacing/predictive-pacing-state.js';
 import {
@@ -816,6 +816,16 @@ export class PacingEngine {
   /** Hand every reserved-agent return to `r` instead (media workers: the agent's own worker). */
   registerReservedReturn(r: ReservedReturn | null): void {
     this.reservedReturn = r;
+  }
+
+  /**
+   * Told of each campaign a tick finds not predictive (AS21): the team's dial activity forgets it,
+   * so a campaign switched to power (only while paused) sends its agents no more team frames.
+   */
+  private notPredictive: ((campaignId: string) => void) | null = null;
+
+  registerNotPredictive(listener: ((campaignId: string) => void) | null): void {
+    this.notPredictive = listener;
   }
 
   private async returnReserved(sessionId: string): Promise<void> {
@@ -1714,6 +1724,8 @@ export class PacingEngine {
       if (campaign.status !== 'running' || campaign.dialling_mode !== 'predictive' || this.drainOnly.has(campaignId)) {
         this.forgetPredictive(campaignId);
       }
+      // A campaign made power: no more team frames to its agents (a map lookup when nothing is held).
+      if (campaign.dialling_mode !== 'predictive') this.notPredictive?.(campaignId);
 
       // ── Refuse BEFORE reserving anything, not after. ────────────────────────
       //
@@ -2232,7 +2244,8 @@ export class PacingEngine {
     // count: the second scan of the live calls is skipped.
     const cancel = this.predictive.surplus(campaign.id, {
       ringing, cancellable: ringing > 0 ? this.pooled.cancellablePooled(campaign.id) : 0, ratio, freeAgents: free,
-      cancelsRinging: campaignCancelsRinging(campaign),
+      // Never on a campaign that detects machines: a dial it reads as ringing may be answered (PR21 as amended for PR44).
+      cancelsRinging: campaignMaySurplusCancel(campaign),
     });
     if (cancel > 0) this.startSurplusCancel(campaign, cancel);
     return oneToOnePath ? null : { ratio, ringing, freeAgents: free };
