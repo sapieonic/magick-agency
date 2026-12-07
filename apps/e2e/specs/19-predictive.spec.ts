@@ -99,6 +99,9 @@ async function createInNewCampaign(sup: Page, world: Fixtures['world'], plivo: P
   // The fold, the message first: none yet on this account, so one is uploaded (and chosen).
   await expect(sup.getByTestId('no-agent-action-line')).toHaveText('Play a recorded message, then end the call.');
   await sup.getByTestId('abandon-clip-file').setInputFiles({ name: 'sorry.wav', mimeType: 'audio/wav', buffer: recordingWav(4) });
+  // The recording is named before it is sent (CS44), prefilled from the file's name.
+  await expect(sup.getByTestId('abandon-clip-name')).not.toHaveValue('');
+  await sup.getByTestId('abandon-clip-upload-confirm').click();
   await expect(sup.getByTestId('abandon-clip-select')).not.toHaveValue('', { timeout: 20_000 });
   await expect(sup.getByTestId('abandon-clip-play')).toBeVisible();
   await sup.getByTestId('predictive-min-agents').fill('1');
@@ -164,7 +167,8 @@ test.describe('predictive dialling on Plivo', () => {
     await expect.poll(async () => (await sim.calls()).filter((c) => [meera, kiran].includes(c.number) && c.state === 'ringing').length,
       { timeout: 30_000 }).toBe(1);
     await expect(page.getByText('Calls are ringing for your team…')).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText('You will see the customer as soon as they answer. Stay on this screen.')).toBeVisible();
+    // The team's words sit in the waiting card, out of the band's live region (AS21, PR56).
+    await expect(page.getByTestId('team-line')).toHaveText('You will see the customer as soon as they answer.');
     for (const name of ['Meera Iyer', 'Kiran Rao']) await expect(page.getByText(name)).toHaveCount(0);
     const first = (await sim.calls()).find((c) => [meera, kiran].includes(c.number))!.number;
     const second = first === meera ? kiran : meera;
