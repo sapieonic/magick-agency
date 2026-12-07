@@ -216,6 +216,7 @@ export const buildAgentReview: ReportDatasetBuilder<'agent'> = async ({ run, now
     recordShiftSeconds: record.occupancy?.shift_seconds ?? 0,
     rosterRow: rosterRow !== null,
     future: run.range_to.getTime() > now.getTime(),
+    callsTaken: record.calls_taken ?? 0,
   });
 
   const agentName = names.get(agentUserId) ?? agentUserId;
@@ -292,6 +293,8 @@ export function agentNotes(o: {
   recordShiftSeconds: number;
   rosterRow: boolean;
   future: boolean;
+  /** `record.calls_taken`: predictive calls put through to the agent (RP17). */
+  callsTaken?: number;
 }): string[] {
   const notes = [
     'Time comes from recorded state changes: a session with no recorded changes shows no time.',
@@ -306,7 +309,9 @@ export function agentNotes(o: {
     // The report measured logged-in time but the agent record's occupancy read served none.
     notes.push('The agent record\'s occupancy was unavailable for this run, so the on-call shares are not shown; logged-in time and the days are measured.');
   }
-  if (!o.rosterRow) notes.push('The agent placed no dials in the window, so there is no floor row for them.');
+  if (!o.rosterRow) notes.push('The agent handled no dialler calls in the window, so there is no floor row for them.');
+  // RP17: a predictive call put through to the agent is a call they took, not one of their dials.
+  if ((o.callsTaken ?? 0) > 0) notes.push('Calls taken are predictive calls put through to the agent when a customer answered. They were rung for the whole team, so they are not in the agent\'s dials or connect rate; they are in connected calls, successes, talk time and handle time.');
   notes.push(...commonNotes({ future: o.future, later: 'time' }));
   if (!o.supervisor) notes.push('This copy is the agent\'s own: it leaves out the floor comparison and call analysis, and shows phone numbers to the last four digits.');
   return notes;
@@ -328,6 +333,7 @@ export function sessionColumns(): ReportDetailSource['columns'] {
     col('wrapup_s', 'Wrap-up', 'duration_s'),
     col('break_s', 'Break', 'duration_s'),
     col('dials', 'Dials', 'int'),
+    col('calls_taken', 'Calls taken', 'int'),
     col('drops', 'Dropped calls', 'int'),
   ];
 }
@@ -360,6 +366,7 @@ export function sessionCells(r: ReportSessionDetailRow, withAgent: boolean, agen
     available + onCall + wrapup + brk,
     available, onCall, wrapup, brk,
     Number(r.dials ?? 0),
+    Number(r.calls_taken ?? 0),
     Number(r.drops ?? 0),
   ];
   return withAgent ? [agentName ?? null, ...cells] : cells;

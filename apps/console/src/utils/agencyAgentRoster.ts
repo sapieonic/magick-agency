@@ -9,6 +9,7 @@ import { plural } from './format/number';
 import { initialsFor } from './initials';
 import { benchmarkUsable, cohortComparable } from './agency/roster/benchmark';
 import { successRateReportable } from './agency/roster/cells';
+import { callsTaken } from './agency/callsTaken';
 // The cells, the benchmark, the page notes and the columns live in
 // `./agency/roster/`, re-exported so every import of this module keeps working.
 export * from './agency/roster/cells';
@@ -139,7 +140,10 @@ export function rosterFlag(
   benchmark: AgencyRosterBenchmark,
   comparable: boolean,
 ): RosterFlag | null {
-  if (!row.rates_reportable) {
+  // CP19: an agent who only took predictive calls has too few dials for a connect rate, yet
+  // enough connects for the conversion band. "Too few to rate" would call 300 calls thin.
+  const takenEnough = !row.rates_reportable && callsTaken(row) > 0 && successRateReportable(row);
+  if (!row.rates_reportable && !takenEnough) {
     return {
       kind: 'thin',
       label: 'Too few to rate',
@@ -150,7 +154,7 @@ export function rosterFlag(
           name their own denominators (see `withheldRateTitle`), so a chip still
           saying "calls" would be the third vocabulary in one row for two quantities.
         */
-        `Fewer than ${AGENCY_ROSTER_MIN_RATE_DENOMINATOR} dials, so their rates are not ` +
+        `Fewer than ${AGENCY_ROSTER_MIN_RATE_DENOMINATOR} ${callsTaken(row) > 0 ? 'calls' : 'dials'}, so their rates are not ` +
         'comparable and did not count towards the team’s median.',
     };
   }

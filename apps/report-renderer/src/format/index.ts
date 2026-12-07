@@ -49,16 +49,33 @@ export function duration(seconds: number): string {
 
 // ── Rates ───────────────────────────────────────────────────────────────────
 
-/** A rate under the floor rules: a value, no denominator at all, or withheld below the floor. */
+/**
+ * A rate under the floor rules: a value, no denominator at all, withheld below the floor, or (an
+ * agent's connect rate only) not measured because the agent's calls were predictive calls rung
+ * for the whole team (RP17): a dash with its reason, never a near-100% figure.
+ */
 export type Rate =
   | { kind: 'value'; pct: number; numerator: number; denominator: number }
   | { kind: 'none' }
-  | { kind: 'withheld'; denominator: number; floor: number };
+  | { kind: 'withheld'; denominator: number; floor: number }
+  | { kind: 'rung_for_team' };
 
 /** The words for a rate with nothing behind it. */
 export const NO_CALLS_TO_RATE = 'No calls to rate';
 /** The words for a rate below its floor. */
 export const NOT_ENOUGH_CALLS = 'Not enough calls to rate';
+/** An agent's connect rate when their calls were predictive calls they took (RP17). */
+export const RUNG_FOR_TEAM = '— (predictive calls only)';
+
+/**
+ * An agent's served connect rate (the roster row's or the record's) with the predictive calls
+ * they took (RP17): a rate that cannot be quoted from an agent who took such calls is
+ * `rung_for_team`, since those calls were rung for the whole team and are in neither count.
+ */
+export function agentServedConnectRate(value: number | null | undefined, reportable: boolean, callsTaken: number | undefined, denominator = 0): Rate {
+  const served = servedRate(value, reportable, denominator);
+  return served.kind !== 'value' && (callsTaken ?? 0) > 0 ? { kind: 'rung_for_team' } : served;
+}
 
 /** `numerator / denominator × 100` under the floor: none on 0, withheld below `floor`. */
 export function rate(numerator: number, denominator: number, floor: number): Rate {
@@ -81,6 +98,7 @@ export function servedRate(value: number | null | undefined, reportable: boolean
 export function rateText(r: Rate): string {
   if (r.kind === 'none') return NO_CALLS_TO_RATE;
   if (r.kind === 'withheld') return NOT_ENOUGH_CALLS;
+  if (r.kind === 'rung_for_team') return RUNG_FOR_TEAM;
   return pct(r.pct);
 }
 

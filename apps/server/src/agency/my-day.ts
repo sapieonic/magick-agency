@@ -120,7 +120,9 @@ export interface MyCallLaterSourceRow {
 
 /** The read's counts and the agent's own numbers, as `buildMyDay` takes them. */
 export interface MyDayCounts {
+  /** Dials placed for the agent (predictive calls put through to them are not: `calls_taken`). */
   dialed: number;
+  calls_taken: number;
   calls: number;
   talk_seconds: number;
   successes: number;
@@ -166,6 +168,7 @@ export function buildMyDay(
     day_end: window.end.toISOString(),
     calls: counts.calls,
     dialed: counts.dialed,
+    calls_taken: counts.calls_taken,
     talk_seconds: Math.round(counts.talk_seconds),
     will_pay: campaignRecordsPromises(campaign.disposition_catalog) ? counts.promises : null,
     successes: counts.successes,

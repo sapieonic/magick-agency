@@ -51,6 +51,11 @@ export interface CompareAgentSources {
     measured_wrapups: number;
     human_connects: number;
     first_dials: number;
+    /**
+     * Predictive calls put through to the agent at the answer: in `connected` and the rest, in
+     * neither of the connect rate's counts (CP19). Absent reads as 0.
+     */
+    calls_taken?: number;
   };
   /** The roster's occupancy fold scoped to the campaign (`foldOccupancy`); null when not read for this agent. */
   occupancy: AgencyAgentOccupancy | null;
@@ -203,6 +208,21 @@ export function impossibleFigure(metric: Pick<AgencyCompareMetricInfo, 'ref' | '
   return false;
 }
 
+/**
+ * A connect rate under its floor for an agent who took predictive calls (CP19): those calls were
+ * rung for the whole team, not dialled for the agent, so they are in neither of the rate's counts
+ * and the figure is withheld as `rung_for_team`, never shown near 100%. Connect rate is neutral
+ * (CP10), so no finding is ever made on it either way; this only says why the bar is missing.
+ */
+export function rungForTeam(
+  metric: Pick<AgencyCompareMetricInfo, 'ref'>,
+  a: Pick<CompareAgentSources, 'roster'>,
+  value: Pick<AgencyCompareValue, 'reportable'>,
+): boolean {
+  return metric.ref.kind === 'builtin' && metric.ref.key === 'connect_rate'
+    && !value.reportable && (a.roster.calls_taken ?? 0) > 0;
+}
+
 /** Everything {@link assembleCompareResponse} needs. */
 export interface CompareAssembleInput {
   campaignId: string;
@@ -239,6 +259,8 @@ export function assembleCompareResponse(input: CompareAssembleInput): AgencyComp
       if (impossibleFigure(metric, a, counts)) {
         out.add(a.agent_user_id);
         perAgent.set(a.agent_user_id, { ...value, value: null, reportable: false, interval: null, withheld: 'counts_disagree' });
+      } else if (rungForTeam(metric, a, value)) {
+        perAgent.set(a.agent_user_id, { ...value, withheld: 'rung_for_team' });
       } else {
         perAgent.set(a.agent_user_id, value);
       }

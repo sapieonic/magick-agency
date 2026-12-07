@@ -75,7 +75,7 @@ describe('compare vocabularies (SNAPSHOT, written out by hand)', () => {
   });
 
   it('the reasons a figure is withheld', () => {
-    expect([...AGENCY_COMPARE_WITHHELD]).toEqual(['too_few', 'none_due', 'counts_disagree', 'no_logged_in_time']);
+    expect([...AGENCY_COMPARE_WITHHELD]).toEqual(['too_few', 'none_due', 'counts_disagree', 'no_logged_in_time', 'rung_for_team']);
   });
 });
 

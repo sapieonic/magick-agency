@@ -672,12 +672,13 @@ function blankDial(t: number, campaign: string, outcome: Call['outcome'], redial
 // The server's agent definitions (`datasets/definitions.ts`), keys, labels and texts as it writes them.
 function agentDefinitions(self: boolean) {
   const defs = [
-    { key: 'dials', label: 'Dials', text: 'Every call placed for the agent in the window, wrap-up redials included.' },
+    { key: 'dials', label: 'Dials', text: 'Every call placed for the agent in the window (the agent was reserved before it was dialled), wrap-up redials included. A predictive call put through to the agent when the customer answered is not one of their dials: see Calls taken.' },
+    { key: 'calls_taken', label: 'Calls taken', text: 'Predictive calls put through to the agent when a customer answered. A predictive campaign rings customers for the whole team and picks a free agent only when one answers, so these are calls the agent took, not dials placed for them: they count in connected calls, successes, talk time and handle time, and not in dials or the connect rate.' },
     { key: 'first_dials', label: 'First dials', text: 'Dials that were not wrap-up redials: the connect rate\'s denominator.' },
     { key: 'connected', label: 'Connected', text: 'Calls bridged to the agent, counted once per conversation: a wrap-up redial chain is one conversation, counted at the call that carries its outcome.' },
-    { key: 'connect_rate', label: 'Connect rate', text: 'People reached ÷ first dials. A person is reached when a conversation is closed with an outcome other than voicemail or "no outcome". Shown in words below 20 first dials.' },
+    { key: 'connect_rate', label: 'Connect rate', text: 'People reached ÷ first dials, over the dials placed for the agent. A person is reached when a conversation is closed with an outcome other than voicemail or "no outcome". Shown in words below 20 first dials; an agent who only took predictive calls has no connect rate, shown as a dash.' },
     { key: 'successes', label: 'Successes', text: 'Conversations closed with an outcome the campaign marks as a success, by each campaign\'s current outcome list.' },
-    { key: 'success_rate', label: 'Success rate', text: 'Successes ÷ conversations (connected calls). Shown in words below 20 first dials.' },
+    { key: 'success_rate', label: 'Success rate', text: 'Successes ÷ conversations (connected calls, predictive calls taken included). Shown in words below 20 connected calls.' },
     { key: 'talk_time', label: 'Talk time', text: 'The agent\'s leg of each connected call: from the moment it was bridged to the agent until it ended. Calls the system closed after a fault are left out.' },
     { key: 'wrapup_time', label: 'Wrap-up time', text: 'Measured wrap-up: from the end of the call until the agent submitted an outcome, returned early or was returned automatically. Wrap-ups ended by a supervisor, by the agent leaving or by the campaign stopping are left out.' },
     { key: 'aht', label: 'Average handle time', text: '(Talk time + wrap-up time) ÷ connected calls.' },

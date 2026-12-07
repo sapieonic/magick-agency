@@ -94,6 +94,8 @@ export const STATION_COPY = {
   talkTime: 'Talk time',
   willPay: 'Will pay',
   numbersDialled: 'Numbers dialled',
+  /** CP19: predictive calls put through to the agent, in place of numbers dialled for them. */
+  callsTaken: 'Calls taken',
   customer: 'Customer',
   late: 'Late',
   myCallLaterList: 'My call-later list',

@@ -16,6 +16,10 @@ const ROSTER_FLOOR = AGENCY_ROSTER_MIN_RATE_DENOMINATOR;
 const INSIGHTS_FLOOR = AGENCY_INSIGHTS_MIN_RATE_DENOMINATOR;
 const ON_TIME = AGENCY_INSIGHTS_CALLBACK_ON_TIME_MINUTES;
 
+/** RP17: what a call taken is, for the agent review (its own figures) and the agents tables. */
+const CALLS_TAKEN_AGENT = 'Predictive calls put through to the agent when a customer answered. A predictive campaign rings customers for the whole team and picks a free agent only when one answers, so these are calls the agent took, not dials placed for them: they count in connected calls, successes, talk time and handle time, and not in dials or the connect rate.';
+const CALLS_TAKEN_TEAM = 'In the agents table: predictive calls put through to each agent when a customer answered. They are in the campaign\'s dials, but not in an agent\'s own dials or connect rate, which count only the dials placed for that agent; an agent who only took predictive calls has no connect rate, shown as a dash.';
+
 /** The callback classes (IN4), shared by the agent review and the campaign report. */
 const CALLBACK_DEFINITIONS: ReportDefinition[] = [
   d('callbacks_booked', 'Callbacks booked', 'Calls in the window that ended with a callback time set, counted at the dial that booked them.'),
@@ -28,12 +32,13 @@ const CALLBACK_DEFINITIONS: ReportDefinition[] = [
 /** The agent review's definitions, in print order. `self` leaves out the comparison and analysis. */
 export function agentDefinitions(audience: 'supervisor' | 'self'): ReportDefinition[] {
   const out: ReportDefinition[] = [
-    d('dials', 'Dials', 'Every call placed for the agent in the window, wrap-up redials included.'),
+    d('dials', 'Dials', 'Every call placed for the agent in the window (the agent was reserved before it was dialled), wrap-up redials included. A predictive call put through to the agent when the customer answered is not one of their dials: see Calls taken.'),
+    d('calls_taken', 'Calls taken', CALLS_TAKEN_AGENT),
     d('first_dials', 'First dials', 'Dials that were not wrap-up redials: the connect rate\'s denominator.'),
     d('connected', 'Connected', 'Calls bridged to the agent, counted once per conversation: a wrap-up redial chain is one conversation, counted at the call that carries its outcome.'),
-    d('connect_rate', 'Connect rate', `People reached ÷ first dials. A person is reached when a conversation is closed with an outcome other than voicemail or "no outcome". Shown in words below ${ROSTER_FLOOR} first dials.`),
+    d('connect_rate', 'Connect rate', `People reached ÷ first dials, over the dials placed for the agent. A person is reached when a conversation is closed with an outcome other than voicemail or "no outcome". Shown in words below ${ROSTER_FLOOR} first dials; an agent who only took predictive calls has no connect rate, shown as a dash.`),
     d('successes', 'Successes', 'Conversations closed with an outcome the campaign marks as a success, by each campaign\'s current outcome list.'),
-    d('success_rate', 'Success rate', `Successes ÷ conversations (connected calls). Shown in words below ${ROSTER_FLOOR} first dials.`),
+    d('success_rate', 'Success rate', `Successes ÷ conversations (connected calls, predictive calls taken included). Shown in words below ${ROSTER_FLOOR} connected calls.`),
     d('talk_time', 'Talk time', 'The agent\'s leg of each connected call: from the moment it was bridged to the agent until it ended. Calls the system closed after a fault are left out.'),
     d('wrapup_time', 'Wrap-up time', 'Measured wrap-up: from the end of the call until the agent submitted an outcome, returned early or was returned automatically. Wrap-ups ended by a supervisor, by the agent leaving or by the campaign stopping are left out.'),
     d('aht', 'Average handle time', '(Talk time + wrap-up time) ÷ connected calls.'),
@@ -70,6 +75,7 @@ export function agentDefinitions(audience: 'supervisor' | 'self'): ReportDefinit
 export function campaignDefinitions(): ReportDefinition[] {
   return [
     d('dials', 'Dials', 'Every call placed in the window, wrap-up redials included.'),
+    d('calls_taken', 'Calls taken', CALLS_TAKEN_TEAM),
     d('first_dials', 'First dials', 'Dials that were not wrap-up redials: the connect rate\'s denominator.'),
     d('connected', 'Connected', 'Calls answered and bridged to an agent, not counting wrap-up redials.'),
     d('conversations', 'Conversations', 'Calls an agent spoke on, a wrap-up redial chain once: the success rate\'s denominator.'),
@@ -104,7 +110,7 @@ export function accountDefinitions(): ReportDefinition[] {
       // The campaign text points at Soft-phone calls, which this report leaves out.
       .map((x) => (x.key === 'connect_rate' ? ACCOUNT_CONNECT_RATE : x)),
     d('totals', 'Account totals', 'Each figure summed over the covered campaigns; every rate of the totals is worked out again from the summed counts, never averaged across campaigns.'),
-    d('agent_rates', 'Agent rates', `Each agent's connect rate (people reached ÷ first dials), success rate (successes ÷ connected calls) and handle time ((talk + wrap-up) ÷ connected calls) over all the account's campaigns. Shown in words below ${ROSTER_FLOOR} first dials.`),
+    d('agent_rates', 'Agent rates', `Each agent's connect rate (people reached ÷ first dials, over the dials placed for the agent; a dash for an agent who only took predictive calls), success rate (successes ÷ connected calls) and handle time ((talk + wrap-up) ÷ connected calls) over all the account's campaigns. Shown in words below ${ROSTER_FLOOR} first dials.`),
     d('occupancy', 'Occupancy (handling)', '(Talk time + wrap-up time) ÷ logged-in time, breaks included, from the recorded state changes.'),
     d('floor_comparison', 'Floor comparison', `The middle half (25th to 75th percentile) of the account's agents who dialled in the window, over agents with at least ${ROSTER_FLOOR} first dials.`),
   ];

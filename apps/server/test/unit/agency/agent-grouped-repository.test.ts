@@ -432,7 +432,9 @@ describe('the five metric expressions are the SHARED ones, byte for byte', () =>
    */
   const metricBlock = (statement: string): string => {
     const lines = statement.split('\n');
-    const start = lines.findIndex((line) => line.includes('COUNT(*)::text AS attempts'));
+    // The per-agent block (AGENCY_AGENT_ATTEMPT_METRICS_SQL, CP19) counts its attempts with a
+    // filter, so the marker is the column's name, not the campaign block's bare COUNT(*).
+    const start = lines.findIndex((line) => /::text AS attempts\b/.test(line));
     const end = lines.findIndex((line) => line.includes('AS wrapup_seconds'));
     if (start < 0 || end < 0) throw new Error('metric block markers not found');
     return lines.slice(start, end + 1)
@@ -476,7 +478,9 @@ describe('the five metric expressions are the SHARED ones, byte for byte', () =>
     expect(grouped).toBe(roster);
     expect(grouped).toBe(perAgent);
     // And it is the real block, not three empty strings agreeing.
-    expect(grouped).toContain('COUNT(*)::text AS attempts');
+    // Grouped by agent: the per-agent block, whose dials leave out the predictive calls the agent
+    // took (CP19).
+    expect(grouped).toContain('COUNT(*) FILTER (WHERE NOT a.pooled)::text AS attempts');
     expect(grouped).toContain("a.outcome IS DISTINCT FROM 'orphaned'");
     expect(grouped).toContain("a.wrapup_resolution IN ('disposition_submitted','auto_return','agent_returned')");
     expect(grouped).toContain("e->'is_success' = 'true'::jsonb");

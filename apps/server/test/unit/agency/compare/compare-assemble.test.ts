@@ -210,3 +210,41 @@ describe('assembleCompareResponse', () => {
     })).toThrow(/not in the cohort/);
   });
 });
+
+describe('predictive calls taken (CP19): the connect rate over dials placed for the agent', () => {
+  // Six agents on power work; Asha, who only took predictive calls (300 conversations, no dial
+  // placed for her); Meera, with 10 dials of her own and 200 calls taken.
+  const team = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => agent(x));
+  const asha = agent('asha', { roster: { connected: 300, successes: 60, human_connects: 0, first_dials: 0, calls_taken: 300 } });
+  const meera = agent('meera', { roster: { connected: 205, human_connects: 4, first_dials: 10, calls_taken: 200 } });
+  const m = resolve([b('connect_rate'), b('success_rate'), b('calls_handled')]);
+  const res = assembleCompareResponse({
+    campaignId: 'camp', from: 'x', to: 'y', timezone: 'UTC', asOf: new Date(0),
+    metrics: m.metrics, trendMetric: null, picked: ['asha', 'meera', 'a'], cohort: [...team, asha, meera], names: new Map(), trend: null,
+  });
+  const values = (id: string) => res.agents.find((x) => x.agent_user_id === id)!.values;
+
+  it('an agent who only took predictive calls: no connect rate, withheld as rung for the team (never 100%)', () => {
+    expect(values('asha')['connect_rate']).toMatchObject({ value: null, numerator: 0, denominator: 0, reportable: false, withheld: 'rung_for_team' });
+    // Their calls handled and success rate are calls they handled.
+    expect(values('asha')['calls_handled']).toMatchObject({ value: 300, reportable: true });
+    expect(values('asha')['success_rate']).toMatchObject({ value: 60 / 300, reportable: true });
+  });
+
+  it('dials of her own under the floor beside calls taken: rung for the team, not too few', () => {
+    expect(values('meera')['connect_rate']).toMatchObject({ value: 0.4, denominator: 10, reportable: false, withheld: 'rung_for_team' });
+  });
+
+  it('a power agent is unchanged', () => {
+    expect(values('a')['connect_rate']).toMatchObject({ value: 36 / 60, reportable: true, withheld: null });
+  });
+
+  it('no finding is ever made on the connect rate (neutral, CP10), predictive or not', () => {
+    expect([...res.findings, ...res.not_clear].filter((f) => f.metric === 'connect_rate')).toEqual([]);
+  });
+
+  it('the band leaves out the rates it cannot quote; the pooled rate is over dials placed for agents', () => {
+    expect(res.cohort.per_metric['connect_rate']!.agents_rated).toBe(6);
+    expect(res.cohort.per_metric['connect_rate']!.pooled).toBeCloseTo((6 * 36 + 4) / (6 * 60 + 10), 9);
+  });
+});

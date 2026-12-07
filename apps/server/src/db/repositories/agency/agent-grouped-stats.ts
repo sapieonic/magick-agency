@@ -26,6 +26,7 @@ import {
   type AgentGroupedParams,
 } from '../../../agency/agent-record.js';
 import {
+  AGENCY_AGENT_ATTEMPT_METRICS_SQL,
   AGENCY_ATTEMPT_METRICS_SQL,
   readConnectCounts,
   AGENCY_RESOLVED_ZONE_JOIN_SQL,
@@ -180,6 +181,8 @@ interface AgencyGroupRawRow {
   successes: string;
   human_connects: string;
   first_dials: string;
+  /** Only on a read grouped by `agent` (the per-agent metrics); absent otherwise. */
+  calls_taken?: string;
   talk_seconds: string;
   wrapup_seconds: string;
   total_groups: string;
@@ -256,6 +259,10 @@ function groupRowFromSql(row: AgencyGroupRawRow, groupBy: readonly AgencyGroupDi
     successes,
     talk_seconds: talkSeconds,
     wrapup_seconds: wrapupSeconds,
+    // Grouped by agent, the per-agent metrics (sql-fragments.ts AGENCY_AGENT_ATTEMPT_METRICS_SQL):
+    // a predictive call put through to the agent is a call taken, not a dial. Grouped without
+    // the agent, every dial of the cell is a dial (a campaign figure), so none is "taken".
+    ...(row.calls_taken === undefined ? {} : { calls_taken: Number(row.calls_taken) }),
     // `null`, never `0`, on a zero denominator — the imported rule, unchanged.
     //
     // Note that `attempts` is >= 1 on every row this statement can emit (`COUNT(*)`
@@ -565,9 +572,14 @@ export async function agentGroupedStats(
   // already have. Both branches issue the identical text with the identical
   // values, built once here, so they cannot drift in what they ASK; they differ
   // only in whether a companion read is held to the same snapshot.
+  // Grouped by agent, a row is a PERSON's figures: a predictive call put through to them at the
+  // answer is a call they took, not a dial placed for them (AGENCY_AGENT_ATTEMPT_METRICS_SQL,
+  // CP19). Without the agent, a cell is the campaign's dials, every one of them a dial.
+  const byAgent = p.groupBy.includes('agent');
+  const metricsSql = byAgent ? AGENCY_AGENT_ATTEMPT_METRICS_SQL : AGENCY_ATTEMPT_METRICS_SQL;
   const groupedSql = `WITH grouped AS (
        SELECT ${innerSelect},
-              ${AGENCY_ATTEMPT_METRICS_SQL}
+              ${metricsSql}
          FROM agency_call_attempts a
          ${sessionJoin}
          JOIN agency_campaigns c ON c.id = a.campaign_id
@@ -581,7 +593,7 @@ export async function agentGroupedStats(
      )
      SELECT ${outerSelect},
             g.attempts, g.connected, g.successes, g.talk_seconds, g.wrapup_seconds,
-            g.human_connects, g.first_dials,
+            g.human_connects, g.first_dials,${byAgent ? ' g.calls_taken,' : ''}
             -- PRE-limit by construction: a window function is evaluated before
             -- LIMIT, so this counts the groups the CTE produced rather than the
             -- rows that survived the slice. A second COUNT(*) statement would be a

@@ -351,12 +351,12 @@ describe('two campaigns in different zones still sum exactly', () => {
       {
         campaign_id: 'camp-in',
         attempts: 70, connected: 19, successes: 7, talk_seconds: 5700, wrapup_seconds: 700,
-        human_connects: 19, first_dials: 70, connect_rate_pct: expect.closeTo((19 / 70) * 100), rates_reportable: true,
+        human_connects: 19, first_dials: 70, calls_taken: 0, connect_rate_pct: expect.closeTo((19 / 70) * 100), rates_reportable: true,
       },
       {
         campaign_id: 'camp-us',
         attempts: 20, connected: 5, successes: 1, talk_seconds: 1500, wrapup_seconds: 200,
-        human_connects: 5, first_dials: 20, connect_rate_pct: 25, rates_reportable: true,
+        human_connects: 5, first_dials: 20, calls_taken: 0, connect_rate_pct: 25, rates_reportable: true,
       },
     ]);
     const total = byCampaign.reduce((acc, c) => acc + c.attempts, 0);

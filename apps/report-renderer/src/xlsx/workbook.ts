@@ -21,10 +21,10 @@ import type {
   ReportDetailSheet,
 } from '@magick-agency/contracts/reports';
 import { AGENCY_CALL_LOG_TYPE_LABELS, AGENCY_CALLS_BY_TYPE_RATE_LABELS, AGENCY_OUTBOUND_CONNECT_RATE_LABEL } from '@magick-agency/contracts/reports';
-import { average, bucketDate, count, pct, rate, rateText, servedRate, share, unknownUser, type Rate } from '../format';
+import { agentServedConnectRate, average, bucketDate, count, pct, rate, rateText, servedRate, share, unknownUser, type Rate } from '../format';
 import { definitionText as def } from '../definitions';
 import type { DetailReader } from '../io';
-import { accountFigures, agentConnectRate, agentSuccessRate, campaignCallsByType, campaignFigures, campaignOutcomeRows, recordingShare, rosterSuccessReportable } from '../rates';
+import { accountFigures, agentActivityConnectRate, agentConnectRate, agentSuccessRate, campaignCallsByType, campaignFigures, campaignOutcomeRows, recordingShare, rosterSuccessReportable } from '../rates';
 import { excelValue, NUM_FMT, sheetName, writeTable, type SheetColumn } from './sheet';
 
 type Row = unknown[];
@@ -191,7 +191,9 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
     { metric: 'Occupancy (talk + wrap-up ÷ station)', value: d.occupancy.handling_pct ?? 'Not measured', type: 'percent', definition: def(d, 'occupancy') },
     { metric: 'On a call, share of station time', value: d.occupancy.on_call_pct ?? 'Not measured', type: 'percent', definition: def(d, 'on_call_share') },
     { metric: 'On a call, share excluding breaks', value: d.occupancy.on_call_pct_excl_break ?? 'Not measured', type: 'percent' },
-    { metric: 'Dials', value: d.record.attempts, type: 'int' },
+    { metric: 'Dials', value: d.record.attempts, type: 'int', definition: def(d, 'dials') },
+    // RP17: predictive calls put through to the agent, apart from their dials.
+    { metric: 'Calls taken', value: d.record.calls_taken ?? 0, type: 'int', definition: def(d, 'calls_taken') },
     { metric: 'First dials', value: firstDials, type: 'int' },
     { metric: 'Connected', value: d.record.connected, type: 'int' },
     { metric: 'Conversations', value: conversations, type: 'int' },
@@ -240,6 +242,7 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
       { header: 'Idle', type: 'duration_s' },
       { header: 'Break', type: 'duration_s' },
       { header: 'Dials', type: 'int' },
+      { header: 'Calls taken', type: 'int' },
       { header: 'First dials', type: 'int' },
       { header: 'Connected', type: 'int' },
       { header: 'Conversations', type: 'int' },
@@ -247,7 +250,7 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
       { header: 'Successes', type: 'int' },
       { header: 'Talk', type: 'duration_s' },
     ],
-    d.daily.map((r) => [r.date, r.first_in, r.last_out, r.sessions, r.drops, r.station_s, r.on_call_s, r.wrapup_s, r.available_s, r.break_s, r.dials, r.first_dials, r.connected, r.conversations, r.human_connects, r.successes, r.talk_s]),
+    d.daily.map((r) => [r.date, r.first_in, r.last_out, r.sessions, r.drops, r.station_s, r.on_call_s, r.wrapup_s, r.available_s, r.break_s, r.dials, r.calls_taken ?? 0, r.first_dials, r.connected, r.conversations, r.human_connects, r.successes, r.talk_s]),
     { zone },
   );
   await writeDetail(wb, d, detailFile(d, 'sessions'), read);
@@ -305,6 +308,7 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
       { header: 'Campaign', type: 'text' },
       { header: 'Time zone', type: 'text' },
       { header: 'Dials', type: 'int' },
+      { header: 'Calls taken', type: 'int' },
       { header: 'Connected', type: 'int' },
       { header: 'First dials', type: 'int' },
       { header: 'People reached', type: 'int' },
@@ -319,10 +323,11 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
       r.campaign_name,
       zoneOf(r.campaign_id),
       r.attempts,
+      r.calls_taken ?? 0,
       r.connected,
       r.first_dials,
       r.human_connects,
-      rateCell(servedRate(r.connect_rate_pct, r.rates_reportable)),
+      rateCell(agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r.calls_taken)),
       r.successes,
       r.talk_seconds,
       r.wrapup_seconds,
@@ -336,7 +341,7 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
     const r = d.roster_row;
     const succOk = r ? rosterSuccessReportable(r) : false;
     const rows: Row[] = [
-      ['Connect rate', '%', r ? rateCell(servedRate(r.connect_rate_pct, r.rates_reportable)) : 'No dials', c.connect_rate.p25, c.connect_rate.median, c.connect_rate.p75, d.benchmark.pool_size],
+      ['Connect rate', '%', r ? rateCell(agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r.calls_taken)) : 'No dials', c.connect_rate.p25, c.connect_rate.median, c.connect_rate.p75, d.benchmark.pool_size],
       ['Occupancy', '%', d.occupancy.handling_pct ?? 'Not measured', c.occupancy_pct.p25, c.occupancy_pct.median, c.occupancy_pct.p75, d.benchmark.pool_size],
       ['Success rate', '%', r ? rateCell(servedRate(r.success_rate_pct, succOk)) : 'No dials', c.success_rate.p25, c.success_rate.median, c.success_rate.p75, null],
     ];
@@ -500,6 +505,7 @@ async function campaignWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: Campa
     [
       { header: 'Agent', type: 'text' },
       { header: 'Dials', type: 'int' },
+      { header: 'Calls taken', type: 'int' },
       { header: 'Connected', type: 'int' },
       { header: 'Conversations', type: 'int' },
       { header: 'People reached', type: 'int' },
@@ -520,10 +526,11 @@ async function campaignWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: Campa
     d.activity.agents.map((a) => [
       name(a.agent_user_id, a.agent_name),
       a.dials,
+      a.calls_taken ?? 0,
       a.connected,
       a.conversations,
       a.human_connects,
-      a.agent_user_id ? rateCell(rate(a.human_connects, a.dials - a.redials, floor)) : null,
+      a.agent_user_id ? rateCell(agentActivityConnectRate(a, floor)) : null,
       a.successes,
       a.agent_user_id ? rateCell(rate(a.successes, a.conversations, floor)) : null,
       a.talk_seconds,
@@ -680,6 +687,7 @@ async function accountWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: Accoun
       { header: 'Agent', type: 'text' },
       { header: 'Campaigns', type: 'int' },
       { header: 'Dials', type: 'int' },
+      { header: 'Calls taken', type: 'int' },
       { header: 'Connected', type: 'int' },
       { header: 'Successes', type: 'int' },
       { header: 'Connect rate', type: 'percent' },
@@ -692,18 +700,19 @@ async function accountWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: Accoun
       { header: 'Rates reportable', type: 'bool' },
     ],
     [
-      ['Floor 25th percentile', null, null, null, null, c.connect_rate.p25, c.success_rate.p25, c.aht?.p25 ?? null, c.occupancy_pct.p25, null, null, null, null],
-      ['Floor median', null, null, null, null, c.connect_rate.median, c.success_rate.median, c.aht?.median ?? null, c.occupancy_pct.median, null, null, null, null],
-      ['Floor 75th percentile', null, null, null, null, c.connect_rate.p75, c.success_rate.p75, c.aht?.p75 ?? null, c.occupancy_pct.p75, null, null, null, null],
+      ['Floor 25th percentile', null, null, null, null, null, c.connect_rate.p25, c.success_rate.p25, c.aht?.p25 ?? null, c.occupancy_pct.p25, null, null, null, null],
+      ['Floor median', null, null, null, null, null, c.connect_rate.median, c.success_rate.median, c.aht?.median ?? null, c.occupancy_pct.median, null, null, null, null],
+      ['Floor 75th percentile', null, null, null, null, null, c.connect_rate.p75, c.success_rate.p75, c.aht?.p75 ?? null, c.occupancy_pct.p75, null, null, null, null],
       ...d.agents.map((a) => {
         const succOk = rosterSuccessReportable(a);
         return [
           a.agent_name ?? unknownUser(a.agent_user_id),
           a.campaigns,
           a.attempts,
+          a.calls_taken ?? 0,
           a.connected,
           a.successes,
-          rateCell(servedRate(a.connect_rate_pct, a.rates_reportable)),
+          rateCell(agentServedConnectRate(a.connect_rate_pct, a.rates_reportable, a.calls_taken)),
           rateCell(servedRate(a.success_rate_pct, succOk)),
           a.aht_seconds === null ? null : succOk ? a.aht_seconds : 'Not enough calls to rate',
           a.occupancy_pct ?? 'Not measured',
