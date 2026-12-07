@@ -6,7 +6,6 @@ import {
   type AgencyCampaignTemplateScope,
   type AgencyCampaignTemplateSectionKey,
   type AgencyCampaignTemplateSections,
-  type AgencyCampaignTemplateSectionValues,
 } from '@magick-agency/contracts/api/agency/campaign-templates';
 import type { AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
 import {
@@ -15,7 +14,6 @@ import {
   resolveTemplateSections,
   sectionOfPath,
   sectionsFromCampaign,
-  withBuiltinFields,
 } from '@magick-agency/domain/campaign-templates';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
 import {
@@ -65,7 +63,10 @@ import type { ConfigCheckOptions } from '../config/configValidate';
 
 /** Every section's editors' state: what the template editor, New campaign's chips and Reset read. */
 export interface TemplateForm {
-  /** Outcomes, retries, hours, wrap-up, the abandonment limit, assignment, inbound and the automation rules (`automationRules`, CT24). */
+  /**
+   * Outcomes, retries, hours, wrap-up, the abandonment limit, assignment, inbound, how it dials
+   * (`dialling`, predictive, docs/predictive.md §3) and the automation rules (`automationRules`, CT24).
+   */
   config: CampaignConfigState;
   recording: CampaignRecordingState;
   breakReasons: BreakReasonsForm;
@@ -73,12 +74,11 @@ export interface TemplateForm {
   station: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; script: ScriptForm };
   callerIds: string[];
   carrier: CarrierChoice;
-  /**
-   * The dialling section (predictive, docs/predictive.md §3), carried as it is: no editor shows it
-   * until phase 3 (`templateSectionKeys` hides it), so a template or campaign that holds it keeps it.
-   */
-  dialling: Required<AgencyCampaignTemplateSectionValues<'dialling'>>;
 }
+
+/** Predictive with contacts assigned to agents in the same template (PD4): said on the dialling section. */
+export const TEMPLATE_SHARED_LIST_FINDING =
+  'Predictive needs a shared list: any free agent may take any customer. Set contact assignment to the shared pool, or choose Power.';
 
 /** What every section is named on screen, in `AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS` order. */
 export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, string>> = {
@@ -109,8 +109,8 @@ export function templateSectionKeys(
   automations = false,
 ): AgencyCampaignTemplateSectionKey[] {
   const accountOnly: readonly AgencyCampaignTemplateSectionKey[] = AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS;
-  // A gated section shows only when its feature is said to be on: `dialling` (predictive, phase 3
-  // of docs/predictive.md) is not read by the console yet, so it is never shown.
+  // A gated section shows only when its feature is said to be on (CT5): `dialling` with
+  // `agency_predictive_enabled` (docs/predictive.md §3).
   return AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS.filter(
     (key) => !(scope === 'organisation' && accountOnly.includes(key))
       && !(key in AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS && on[key as keyof typeof on] !== true)
@@ -151,6 +151,12 @@ export const FIELD_LABELS: Readonly<Record<string, string>> = {
   agent_retry_rounds: 'agent retry rounds',
   agent_retry_cooldown_minutes: 'the wait between agent retries',
   inbound_sticky_enabled: 'putting callers through to their agent',
+  dialling_mode: 'how it dials',
+  predictive_ceiling: 'the most calls per free agent',
+  predictive_target_abandoned_pct: 'the target abandoned rate',
+  predictive_min_agents: 'the fewest agents',
+  no_agent_action: 'what happens when no agent is free',
+  machine_detection: 'the answering-machine check',
   caller_ids: 'the numbers',
   telephony_provider: 'the carrier',
   telephony_credential_id: 'the carrier account',
@@ -226,7 +232,6 @@ export function formOfConfig(config: AgencyCampaignTemplateConfig | Partial<Agen
     station: { dailyTarget: station.dailyTarget, phoneDisplay: station.phoneDisplay, script: station.script },
     callerIds: [...(campaign.caller_ids ?? [])],
     carrier: carrierOfCampaign(campaign),
-    dialling: withBuiltinFields('dialling', campaign) as TemplateForm['dialling'],
   };
 }
 
@@ -260,7 +265,8 @@ function breakReasonsValue(form: BreakReasonsForm): AgencyCampaign['break_reason
 export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign> {
   return {
     // The automation rules always: a section holds them whole, whether or not its editor is shown (CT24).
-    ...buildConfigPayload(form.config, 'all', { automationRules: true }),
+    // The dialling section always too: a template holds it whole, as it holds the rules.
+    ...buildConfigPayload(form.config, 'all', { automationRules: true, dialling: 'all' }),
     record_calls: form.recording.record,
     analysis_profile_id: resolveProfileId(form.recording.profileId),
     break_reasons: breakReasonsValue(form.breakReasons),
@@ -270,7 +276,6 @@ export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign
     caller_ids: [...form.callerIds],
     telephony_provider: form.carrier.telephony_provider,
     telephony_credential_id: form.carrier.telephony_credential_id,
-    ...form.dialling,
   };
 }
 
@@ -325,7 +330,7 @@ export function withSectionFrom(target: TemplateForm, source: TemplateForm, key:
     case 'inbound':
       return { ...target, config: { ...target.config, inboundSticky: c.inboundSticky } };
     case 'dialling':
-      return { ...target, dialling: { ...source.dialling } };
+      return { ...target, config: { ...target.config, dialling: { ...c.dialling } } };
     case 'breaks':
       return { ...target, breakReasons: source.breakReasons };
     case 'recording':
@@ -356,7 +361,12 @@ export function templateFormErrors(
   const set = new Set(setKeys);
   const errors: Record<string, string> = {};
   // The rules are checked where their editor is shown (CT24, MV93), as on a campaign.
-  const ruleChecks = { ...checks, automationRules: checks.automationRules === true && set.has('automations') };
+  const ruleChecks = {
+    ...checks,
+    automationRules: checks.automationRules === true && set.has('automations'),
+    // How it dials, where the section is set: its bounds (a template holds no message, PR29).
+    ...(set.has('dialling') ? { dialling: { clip: null } } : {}),
+  };
   for (const [path, message] of Object.entries(validateConfig(form.config, ruleChecks))) {
     const key = sectionOfPath(path);
     if (key !== null && set.has(key)) errors[path] = message;
@@ -368,6 +378,10 @@ export function templateFormErrors(
     const target = dailyTargetError(form.station.dailyTarget);
     if (target) errors['daily_target_calls'] = target;
     Object.assign(errors, templateScriptErrors(form.station.script));
+  }
+  // PD4 between this template's own two sections, as the server judges it (PR29).
+  if (set.has('dialling') && set.has('assignment') && form.config.dialling.mode === 'predictive' && form.config.assignment.mode !== 'pool') {
+    errors['dialling_mode'] = TEMPLATE_SHARED_LIST_FINDING;
   }
   if (set.has('numbers') && form.callerIds.length === 0) errors['caller_ids'] = 'Pick at least one number, or let each new campaign pick its own.';
   return errors;

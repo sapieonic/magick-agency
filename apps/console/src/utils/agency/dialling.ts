@@ -1,0 +1,256 @@
+import {
+  AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
+  AGENCY_PREDICTIVE_CEILING_MAX,
+  AGENCY_PREDICTIVE_CEILING_MIN,
+  AGENCY_PREDICTIVE_MIN_AGENTS_MAX,
+  AGENCY_PREDICTIVE_MIN_AGENTS_MIN,
+  type AgencyAssignmentMode,
+  type AgencyCampaignStatus,
+  type AgencyDiallingMode,
+  type AgencyNoAgentAction,
+  type AgencyPredictiveRefusalCode,
+} from '@magick-agency/contracts/agency';
+import type { ClientExposedAgencyFlagKey } from '@magick-agency/contracts/flags';
+import type { AgencyCampaign, AgencyCarrier } from '../../types/agency-campaign';
+import { errorCode } from '../agencyErrors';
+import { formatCount } from '../format/number';
+
+/*
+  How a campaign dials (docs/predictive.md §3, §5; docs/campaign-setup.md CS27–): Power or
+  Predictive, and the predictive settings that fold under the Predictive card. Pure: the cards'
+  copy, why Predictive cannot be chosen, the shared-list conflict (PD4) both ways, the team-size
+  fact (PD9), the settings' bounds (the server's `validatePredictiveSettings`, the same numbers),
+  what a save sends, and what each of the server's refusals says. The step
+  (`pages/campaigns/agency/setup/DiallingModeBlock.tsx`) renders them.
+*/
+
+/** The flag that offers the choice at all (PD1). Off: the cards are not shown and nothing predictive is sent. */
+export const PREDICTIVE_FLAG: ClientExposedAgencyFlagKey = 'agency_predictive_enabled';
+
+/** The dialling settings as the form holds them. Numbers are `NaN` while their box is empty. */
+export interface DiallingConfigState {
+  mode: AgencyDiallingMode;
+  /** Most calls per free agent, 1.0–3.0 (`predictive_ceiling`). */
+  ceiling: number;
+  /** Target abandoned rate in percent, above 0 and under the pause limit (`predictive_target_abandoned_pct`). */
+  targetPct: number;
+  /** Fewest agents for predictive, whole 1–1,000 (`predictive_min_agents`, PD9). */
+  minAgents: number;
+  noAgentAction: AgencyNoAgentAction;
+  machineDetection: boolean;
+}
+
+export const DEFAULT_DIALLING_CONFIG: Readonly<DiallingConfigState> = Object.freeze({
+  mode: AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.dialling_mode,
+  ceiling: AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.predictive_ceiling,
+  targetPct: AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.predictive_target_abandoned_pct,
+  minAgents: AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.predictive_min_agents,
+  noAgentAction: AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.no_agent_action,
+  machineDetection: AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.machine_detection,
+});
+
+/** The dialling settings off a campaign (or a template's filled-in config), each `??` its column default. */
+export function diallingFromCampaign(campaign: Partial<AgencyCampaign>): DiallingConfigState {
+  const d = DEFAULT_DIALLING_CONFIG;
+  return {
+    mode: campaign.dialling_mode ?? d.mode,
+    ceiling: campaign.predictive_ceiling ?? d.ceiling,
+    targetPct: campaign.predictive_target_abandoned_pct ?? d.targetPct,
+    minAgents: campaign.predictive_min_agents ?? d.minAgents,
+    noAgentAction: campaign.no_agent_action ?? d.noAgentAction,
+    machineDetection: campaign.machine_detection ?? d.machineDetection,
+  };
+}
+
+/**
+ * Which dialling settings a save sends, as `AssignmentPayloadScope` does for assignment:
+ *  - `all`: the mode and the five settings;
+ *  - `settings_only`: the five settings, not the mode (the campaign is neither a draft nor paused,
+ *    so the mode cannot change: the cards are read-only);
+ *  - `none`: `agency_predictive_enabled` is off: nothing predictive is sent, so the campaign keeps
+ *    what it stores (PD10: a predictive campaign keeps its mode and dials 1:1).
+ */
+export type DiallingPayloadScope = 'all' | 'settings_only' | 'none';
+
+/** The dialling fields of a save. */
+export function diallingPayload(state: DiallingConfigState, scope: DiallingPayloadScope): Partial<AgencyCampaign> {
+  if (scope === 'none') return {};
+  return {
+    ...(scope === 'all' ? { dialling_mode: state.mode } : {}),
+    predictive_ceiling: state.ceiling,
+    predictive_target_abandoned_pct: state.targetPct,
+    predictive_min_agents: state.minAgents,
+    no_agent_action: state.noAgentAction,
+    machine_detection: state.machineDetection,
+  };
+}
+
+/** The statuses in which the mode may change (§3, the server's `dialling_mode_locked`). */
+export function diallingModeLocked(status: AgencyCampaignStatus | string | null | undefined): boolean {
+  return status !== undefined && status !== null && status !== 'draft' && status !== 'paused';
+}
+
+/** The one line beside read-only cards: why the mode cannot change now. */
+export function diallingModeLockedLine(status: AgencyCampaignStatus | string | null | undefined): string {
+  return status === 'running' || status === 'stopping'
+    ? 'Pause the campaign to change how it dials.'
+    : 'How a campaign dials can change only while it is a draft or paused.';
+}
+
+/* ── The cards ─────────────────────────────────────────────────────────── */
+
+/** The cards, in order, with §3's one sentence each. */
+export const DIALLING_MODE_CARDS: readonly { value: AgencyDiallingMode; title: string; description: string }[] = [
+  { value: 'power', title: 'Power', description: 'One call for each free agent. Every customer who answers reaches an agent.' },
+  {
+    value: 'predictive',
+    title: 'Predictive',
+    description: 'Rings more customers than free agents so agents wait less. A few customers may answer when nobody is free.',
+  },
+];
+
+export type PredictiveUnavailableReason = 'carrier' | 'media_workers';
+
+/** Why Predictive cannot be chosen, in one line each (§3). Never names a vendor. */
+export const PREDICTIVE_UNAVAILABLE_COPY: Record<PredictiveUnavailableReason, string> = {
+  carrier: 'This campaign’s carrier account cannot stop a call while it rings, which predictive needs.',
+  media_workers: 'Not available on this service yet: calls here are shared across several machines.',
+};
+
+/**
+ * Why Predictive cannot be chosen now, or null. `carrier` is the campaign's carrier account as
+ * `/carriers` lists it (`undefined` while the list is not read, or it does not list it: nothing is
+ * called incapable on a guess). The carrier is said first, since a supervisor can act on it (another
+ * carrier account on Name & number); media workers (PD5) hold for every campaign on this service.
+ */
+export function predictiveUnavailable(input: {
+  carrier: Pick<AgencyCarrier, 'supports_predictive'> | null | undefined;
+  mediaWorkers: boolean;
+}): PredictiveUnavailableReason | null {
+  if (input.carrier && input.carrier.supports_predictive === false) return 'carrier';
+  if (input.mediaWorkers) return 'media_workers';
+  return null;
+}
+
+/** Whether the answering-machine switch is offered: only where the carrier declares it (PD6). */
+export function machineDetectionOffered(carrier: Pick<AgencyCarrier, 'supports_machine_detection'> | null | undefined): boolean {
+  return carrier?.supports_machine_detection === true;
+}
+
+/* ── The shared list (PD4), both ways ──────────────────────────────────── */
+
+/** Contacts assigned to agents: the modes predictive cannot be combined with. */
+export function assignsToAgents(mode: AgencyAssignmentMode): boolean {
+  return mode !== 'pool';
+}
+
+/** A choice that waits for the supervisor's pick: neither setting changes until then (PD4). */
+export type DiallingConflict =
+  /** Predictive chosen while contacts are assigned to agents. */
+  | { kind: 'needs_shared_list' }
+  /** A non-shared assignment chosen on a predictive campaign. */
+  | { kind: 'shared_list_needed'; mode: AgencyAssignmentMode };
+
+export const DIALLING_CONFLICT_COPY = {
+  needs_shared_list: {
+    text: 'Predictive needs a shared list: any free agent may take any customer.',
+    accept: 'Use a shared list',
+    decline: 'Keep Power',
+  },
+  shared_list_needed: {
+    text: 'Predictive needs a shared list. To assign customers to agents, switch to Power first.',
+    accept: 'Switch to Power',
+    decline: 'Keep the shared list',
+  },
+} as const;
+
+/* ── Team size (PD9) ───────────────────────────────────────────────────── */
+
+/** The fact under the cards with fewer agents ticked than the minimum, or null. */
+export function teamSizeNote(ticked: number, minAgents: number): string | null {
+  if (!Number.isInteger(minAgents) || minAgents < 1 || ticked >= minAgents) return null;
+  return `With fewer than ${formatCount(minAgents)} agents this campaign will dial 1:1 until more join.`;
+}
+
+/* ── The settings' bounds (the server's, `validatePredictiveSettings`) ─── */
+
+export const CLIP_FINDING = 'Choose the message to play when no agent is free.';
+
+/**
+ * The dialling settings' findings, keyed by body path as the server keys its `details`. The bounds
+ * are judged whatever the mode (the server judges any value sent); the target under the pause
+ * limit, and the clip, on a predictive campaign only (PR26, PR5). `clip`: whether the campaign has
+ * a message to play (`null` when it cannot be told: no finding).
+ */
+export function diallingFindings(
+  state: DiallingConfigState,
+  pauseLimitPct: number,
+  clip: boolean | null = null,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const finite = Number.isFinite;
+  if (!(finite(state.ceiling) && state.ceiling >= AGENCY_PREDICTIVE_CEILING_MIN && state.ceiling <= AGENCY_PREDICTIVE_CEILING_MAX)) {
+    out['predictive_ceiling'] = `Enter a number from ${AGENCY_PREDICTIVE_CEILING_MIN.toFixed(1)} to ${AGENCY_PREDICTIVE_CEILING_MAX.toFixed(1)}.`;
+  }
+  if (!(finite(state.targetPct) && state.targetPct > 0 && state.targetPct <= 100)) {
+    out['predictive_target_abandoned_pct'] = 'Enter a rate above 0%.';
+  } else if (state.mode === 'predictive' && finite(pauseLimitPct) && state.targetPct >= pauseLimitPct) {
+    out['predictive_target_abandoned_pct'] = `Keep it below the pause limit (${pauseLimitPct}%), so the brake acts before the campaign is paused.`;
+  }
+  if (!(Number.isInteger(state.minAgents) && state.minAgents >= AGENCY_PREDICTIVE_MIN_AGENTS_MIN
+    && state.minAgents <= AGENCY_PREDICTIVE_MIN_AGENTS_MAX)) {
+    out['predictive_min_agents'] = `Enter a whole number from ${AGENCY_PREDICTIVE_MIN_AGENTS_MIN} to ${AGENCY_PREDICTIVE_MIN_AGENTS_MAX.toLocaleString('en-IN')}.`;
+  }
+  if (state.mode === 'predictive' && state.noAgentAction === 'static_audio' && clip === false) {
+    out['abandon_announcement_id'] = CLIP_FINDING;
+  }
+  return out;
+}
+
+/** The fields this block shows a finding on (`setupStepOfField` puts each on Agents & timing). */
+export const DIALLING_FIELDS = [
+  'dialling_mode',
+  'predictive_ceiling',
+  'predictive_target_abandoned_pct',
+  'predictive_min_agents',
+  'no_agent_action',
+  'abandon_announcement_id',
+  'machine_detection',
+] as const;
+
+/** Whether `field` is one the predictive fold shows (so a finding there opens it). */
+export function isPredictiveFoldField(field: string): boolean {
+  return field !== 'dialling_mode' && (DIALLING_FIELDS as readonly string[]).includes(field);
+}
+
+/* ── The server's refusals ─────────────────────────────────────────────── */
+
+/**
+ * Each conditions refusal (`AgencyPredictiveRefusalCode`) said on the field that holds it, so the
+ * step holding it comes forward and the sentence sits beside the control. `status`: the campaign's,
+ * for the mode lock's line.
+ */
+export function predictiveRefusalFields(
+  err: unknown,
+  status?: AgencyCampaignStatus | string | null,
+): Record<string, string> | null {
+  const code = errorCode(err) as AgencyPredictiveRefusalCode | null;
+  switch (code) {
+    case 'predictive_not_enabled':
+      return { dialling_mode: 'Predictive dialling is not turned on for this account. Choose Power.' };
+    case 'dialling_mode_locked':
+      return { dialling_mode: diallingModeLockedLine(status ?? 'running') };
+    case 'predictive_needs_shared_list':
+      return { dialling_mode: `${DIALLING_CONFLICT_COPY.needs_shared_list.text} Use a shared list, or keep Power.` };
+    case 'shared_list_needed_by_predictive':
+      return { assignment_mode: DIALLING_CONFLICT_COPY.shared_list_needed.text };
+    case 'predictive_carrier_not_capable':
+      return { dialling_mode: `${PREDICTIVE_UNAVAILABLE_COPY.carrier} Choose Power, or another carrier account on Name & number.` };
+    case 'predictive_needs_clip':
+      return { abandon_announcement_id: CLIP_FINDING };
+    case 'machine_detection_not_supported':
+      return { machine_detection: 'This campaign’s carrier account cannot check for answering machines. Turn the check off.' };
+    default:
+      return null;
+  }
+}

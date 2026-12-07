@@ -1,3 +1,4 @@
+import type { DiallingConfigState } from '../dialling';
 import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
   AGENCY_DEFAULT_DISPOSITION_CATALOG,
@@ -399,6 +400,11 @@ export interface CampaignConfigState {
    * `automationRules`, MV93).
    */
   automationRules: AgencyAutomationRule[];
+  /**
+   * How the campaign dials (docs/predictive.md §3, §5): Power or Predictive and the predictive
+   * settings. Sent only where `agency_predictive_enabled` is on (`buildConfigPayload`'s `dialling`).
+   */
+  dialling: DiallingConfigState;
 }
 
 /**
