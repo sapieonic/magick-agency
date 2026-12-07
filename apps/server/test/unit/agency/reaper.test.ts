@@ -155,7 +155,7 @@ vi.mock('../../../src/feature-flags/index.js', () => ({
   },
 }));
 
-import { AgencyReaper, type AgencyReaperDeps } from '../../../src/agency/reaper.js';
+import { AgencyReaper, WRAPUP_HOLD_STATION_GONE_MS, type AgencyReaperDeps } from '../../../src/agency/reaper.js';
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS } from '../../../src/telephony/carrier-errors.js';
 import { OUR_FAULT_REDIAL_BOUND } from '../../../src/agency/retry-policy.js';
 // The real meter provider, installed before `metrics.ts` creates its instruments:
@@ -941,6 +941,17 @@ describe('AgencyReaper auto-disposition sweep', () => {
     // sweep for the row. The guarded UPDATE makes that safe, but the agent would
     // still lose their write-up about half the time.
     expect(graceSeconds * 1000).toBeGreaterThan(SWEEP_INTERVAL_MS);
+  });
+
+  it('asks the query to spare a held wrap-up through a dropped station for a few minutes', async () => {
+    await new AgencyReaper(noDeps()).sweepLapsedWrapups();
+
+    // The query's default is no grace at all: a station that dropped for one sweep tick
+    // would cost the agent the outcome they are still on the screen to save
+    // (`agency-reaper-sql.test.ts`, section 3c, runs the SQL).
+    const stationGoneSeconds = repos.attempt.findLapsedWrapups.mock.calls[0]![2] as number;
+    expect(stationGoneSeconds).toBe(WRAPUP_HOLD_STATION_GONE_MS / 1000);
+    expect(stationGoneSeconds * 1000).toBeGreaterThan(2 * SWEEP_INTERVAL_MS);
   });
 
   it('keeps going when one row fails to close', async () => {

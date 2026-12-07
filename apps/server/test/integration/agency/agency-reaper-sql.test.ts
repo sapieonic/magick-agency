@@ -19,9 +19,9 @@ const {
   insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt, insertAgentSession,
   insertManualCall, insertSoftphoneSession, noLiveAttempts,
 } = await import('./agency-factories.js');
-const { AgencyReaper } = await import('../../../src/agency/reaper.js');
+const { AgencyReaper, WRAPUP_HOLD_STATION_GONE_MS } = await import('../../../src/agency/reaper.js');
 const {
-  agencyAttemptRepository, agencyContactRepository,
+  agencyAttemptRepository, agencyContactRepository, agencyAgentSessionRepository,
 } = await import('../../../src/db/repositories/agency.repository.js');
 const { requiresDisposition } = await import('../../../src/agency/outcome-classifier.js');
 const { AUTO_DISPOSITION_CODE } = await import('../../../src/agency/disposition.js');
@@ -777,6 +777,150 @@ describe('a lapsed-wrap-up close writes only while the row is still what the swe
     expect(await contactAfter(w.contactId)).toMatchObject({
       state: 'completed', last_outcome: 'connected', last_disposition: AUTO_DISPOSITION_CODE, attempt_count: 1,
     });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// (3c) A wrap-up its agent is still in is not swept, however long ago it lapsed.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * A required outcome holds the wrap-up with no time limit, so `ended_at + wrapup_seconds +
+ * grace` runs out with the agent still on the "What happened?" screen. The sweep closed those
+ * as `no_disposition` (51 times on one staging day) and every Save after it was refused 409:
+ * the agent could neither save, take the next call nor leave. `findLapsedWrapups` now spares a
+ * wrap-up that opened and has not ended while its agent's session is live and reads `wrapup`
+ * (or `offline`, a dropped station, for less than the grace), and no later call was reserved
+ * to that session. Everything else is an abandoned wrap-up and is swept as before; each case
+ * below pairs a hold with the change that ends it, so no assertion is vacuous.
+ */
+describe('a wrap-up its agent is still in, at their station, is not swept', () => {
+  const CATALOG = JSON.stringify([{ code: 'sale', label: 'Sale' }]);
+  const STATION_GONE_SECONDS = WRAPUP_HOLD_STATION_GONE_MS / 1000;
+
+  /**
+   * A wrap-up held for its outcome, long past its lapse: opened when the call ended, never
+   * ended, reserved to a session in the given shape (`wrapup` by default: the agent is there).
+   */
+  async function heldWrapup(session: Record<string, unknown> = {}) {
+    const w = await conversationAwaitingWrapup({
+      endedSecondsAgo: 3600, wrapupSeconds: 0, campaign: { disposition_catalog: CATALOG },
+    });
+    const sessionId = (await insertAgentSession(w.campaignId, { state: 'wrapup', ...session })).id as string;
+    await getTestPool().query(
+      `UPDATE agency_call_attempts
+          SET reserved_agent_id = $2, wrapup_seconds = 0, wrapup_started_at = ended_at,
+              created_at = ended_at - interval '2 minutes'
+        WHERE id = $1`,
+      [w.attemptId, sessionId],
+    );
+    return { ...w, sessionId };
+  }
+
+  async function lapsed(): Promise<string[]> {
+    return (await agencyAttemptRepository.findLapsedWrapups(GRACE_SECONDS, undefined, STATION_GONE_SECONDS)).map((r) => r.id);
+  }
+
+  it('spares a wrap-up whose agent is still on the outcome screen, and the sweep writes nothing', async () => {
+    const w = await heldWrapup();
+
+    expect(await lapsed(), 'closed a wrap-up its agent is still in').not.toContain(w.attemptId);
+    expect(await reaper().sweepLapsedWrapups()).toBe(0);
+    expect((await attemptRow(w.attemptId))['disposition_code']).toBeNull();
+    expect((await contactRow(w.contactId))['state']).toBe('connected');
+
+    // The agent saves: the hold was for them, and their write lands.
+    expect(await agencyAttemptRepository.recordDisposition({
+      attemptId: w.attemptId, dispositionCode: 'sale', notes: null, callbackAt: null,
+      actorUserId: '6c1d0c8e-3d0e-4c7a-8b44-00000000b002', onBehalf: false,
+    })).not.toBeNull();
+  });
+
+  it('sweeps it once the agent leaves (Finish work, the idle-session sweep)', async () => {
+    const w = await heldWrapup();
+    expect(await lapsed()).not.toContain(w.attemptId);
+
+    await agencyAgentSessionRepository.leave(w.sessionId);
+
+    expect(await lapsed(), 'a left session kept its wrap-up: the contact is stranded').toContain(w.attemptId);
+    expect(await reaper().sweepLapsedWrapups()).toBe(1);
+    expect((await attemptRow(w.attemptId))['disposition_code']).toBe(AUTO_DISPOSITION_CODE);
+    expect((await contactRow(w.contactId))['state']).toBe('completed');
+  });
+
+  it('keeps it through a dropped station for the grace, and sweeps it after (the reaper passes the grace)', async () => {
+    const w = await heldWrapup();
+    // The station's close, as `releaseStationOnClose` writes it: `offline`, `state_since` now.
+    await agencyAgentSessionRepository.setState(w.sessionId, 'offline');
+
+    expect(await lapsed(), 'a blip in the agent\'s connection cost them their write-up').not.toContain(w.attemptId);
+    // Through the reaper: it must hand the query its grace (the query's default is none).
+    expect(await reaper().sweepLapsedWrapups()).toBe(0);
+    expect(
+      (await agencyAttemptRepository.findLapsedWrapups(GRACE_SECONDS)).map((r) => r.id),
+      'without the grace the dropped station is not held: the case above would be vacuous',
+    ).toContain(w.attemptId);
+
+    // Gone past the grace: the agent is not coming back to it.
+    await getTestPool().query(
+      `UPDATE agency_agent_sessions SET state_since = now() - make_interval(secs => $2 + 60) WHERE id = $1`,
+      [w.sessionId, STATION_GONE_SECONDS],
+    );
+    expect(await lapsed()).toContain(w.attemptId);
+    expect(await reaper().sweepLapsedWrapups()).toBe(1);
+    expect((await attemptRow(w.attemptId))['disposition_code']).toBe(AUTO_DISPOSITION_CODE);
+  });
+
+  it('sweeps it after a restart, which drops every wrap-up the process held', async () => {
+    const w = await heldWrapup();
+    // The startup reaper's write: `offline`, `state_since` left as the wrap-up began.
+    await getTestPool().query(
+      `UPDATE agency_agent_sessions SET state_since = now() - interval '1 hour' WHERE id = $1`, [w.sessionId]);
+    expect(await lapsed()).not.toContain(w.attemptId);
+
+    await agencyAgentSessionRepository.markAllOffline();
+
+    expect(await lapsed()).toContain(w.attemptId);
+  });
+
+  it('sweeps a wrap-up that has ended, or never opened, whatever the session reads', async () => {
+    const ended = await heldWrapup();
+    const neverOpened = await heldWrapup();
+    expect(await lapsed()).not.toContain(ended.attemptId);
+    expect(await lapsed()).not.toContain(neverOpened.attemptId);
+
+    // `persistEnd`'s write (the agent went available, a supervisor forced it) ...
+    await agencyAttemptRepository.setState(ended.attemptId, 'ended', {
+      wrapup_ended_at: new Date(), wrapup_resolution: 'forced',
+    });
+    // ... and a wrap-up whose start was never written (`enter`'s write failed).
+    await getTestPool().query(
+      'UPDATE agency_call_attempts SET wrapup_started_at = NULL WHERE id = $1', [neverOpened.attemptId]);
+
+    const found = await lapsed();
+    expect(found, 'an ended wrap-up was held by a session that is in wrap-up for nothing').toContain(ended.attemptId);
+    expect(found).toContain(neverOpened.attemptId);
+  });
+
+  it('sweeps an old wrap-up once a later call was reserved to the same session', async () => {
+    const w = await heldWrapup();
+    expect(await lapsed()).not.toContain(w.attemptId);
+
+    // The agent is in wrap-up for a NEWER call; this one's end was never written.
+    const other = await insertAgencyContact(w.campaignId, { state: 'connected', attempt_count: 1 });
+    await insertAgencyAttempt(w.campaignId, other.id as string, {
+      state: 'ended', outcome: 'connected', reserved_agent_id: w.sessionId,
+    });
+
+    expect(await lapsed(), 'an old call was held by the wrap-up of a newer one').toContain(w.attemptId);
+  });
+
+  it('holds only for its own agent: another session in wrap-up does not keep it', async () => {
+    const w = await heldWrapup({ state: 'available' });
+    // Someone else's wrap-up on the same campaign.
+    await insertAgentSession(w.campaignId, { state: 'wrapup' });
+
+    expect(await lapsed()).toContain(w.attemptId);
   });
 });
 
