@@ -564,10 +564,18 @@ every account the caller belongs to (CH2) where every internal handler is single
   only the closes that landed. An un-dispositioned wrap-up redial is swept like a connected call.
   Lapsed is not abandoned: a wrap-up held for a required outcome has no time limit, so the sweep
   spares one that opened and has not ended while its agent's session is live and reads `wrapup`,
-  or `offline` (a dropped station) for under 5 minutes, with no later call reserved to it. A left
-  session, a station gone longer or a restart makes it abandoned, and it is closed as before; an
-  agent who comes back to such a call is released by the disposition route and `/available`
-  (`attempt_auto_closed`).
+  or `offline` (a dropped station) for under 5 minutes, with no later call for it that is live or
+  was dialled (the two arms of `heldWrapupSql`, each on a partial index of
+  `agency_call_attempts`; a reservation refused before its dial never held the agent, so it does
+  not end the hold). The close applies the same fragment again, so an agent back on the outcome
+  screen since the read keeps the call. A left session, a station gone longer or a restart makes
+  it abandoned, and it is closed as before; an agent who comes back to such a call is released by
+  the disposition route and `/available` (`attempt_auto_closed`). **No upper bound:** a wrap-up
+  held at an open, connected station is never closed by the sweep, however long it sits. It parks
+  its contact (`connected`, not redialled) until the agent saves or leaves, or a supervisor steps
+  in (saves it on the agent's behalf, or force-available, which ends the wrap-up so the sweep
+  closes it). Inbound and soft-phone wrap-ups are in their own tables, so a later call of those
+  kinds does not end the hold.
 - **Disposition** (`api/routes/agency/attempts.ts`). `recordDisposition` is one guarded UPDATE:
   the same code again is a successful replay, a different code a 409. The contact write after it
   (`AgencyContactRepository.releaseFromDisposition`) is one statement that lands only while the

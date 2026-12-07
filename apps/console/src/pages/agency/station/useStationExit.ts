@@ -5,7 +5,7 @@ import { clearLiveSession } from '../../../utils/agencyLiveSession';
 import { agentLandingPath } from '../../../utils/agencyStationExit';
 import { getRoleLevel } from '../../../utils/permissions';
 import { trackAgencyStationExit } from '../../../analytics/events';
-import { errorCode, errorStatus, isSessionGone } from '../../../utils/agencyErrors';
+import { errorCode, errorStatus } from '../../../utils/agencyErrors';
 import { leaveRefusedLine } from '../../../utils/agency/stationCopy';
 import type { Role } from '../../../types/auth';
 import { AGENCY_ACTION_ERROR_CODES } from '../../../types/agency';
@@ -95,9 +95,14 @@ export function useStationExit({
    * The reason is the station's own words keyed on the server's code
    * (`leaveRefusedLine`): "Finish your call first" for a live call, never a bare "Try
    * again" that a retry cannot fix. A session that has already ended
-   * (`session_ended`, or gone: 404) is the leave done, not a failure: the work is
-   * finished, so the agent goes as on a success. Refusing it held them on a screen
-   * whose every retry answered the same.
+   * (`session_ended`) is the leave done, not a failure: the work is finished, so the
+   * agent goes as on a success. Refusing it held them on a screen whose every retry
+   * answered the same.
+   *
+   * Only that code, not `isSessionGone`'s any-404: `/leave`'s 404 carries no code and
+   * also answers a session the server cannot match to this agent, tenant or account (and
+   * a proxy or a missing route answers 404 as well). Going on one could leave the agent
+   * in the pool believing they had left, so it stays a failure the dialog shows.
    */
   const confirmLeave = useCallback(() => {
     const sessionId = bootstrap?.session_id;
@@ -128,12 +133,12 @@ export function useStationExit({
     leaveAgencySession(sessionId, tenantId ?? undefined, accountId ?? undefined)
       .then(done)
       .catch((err: unknown) => {
-        if (isSessionGone(err)) {
+        const code = errorCode(err);
+        if (code === 'session_ended') {
           done();
           return;
         }
         setLeaving(false);
-        const code = errorCode(err);
         const status = errorStatus(err);
         setLeaveFailure(leaveRefusedLine(code));
         trackAgencyStationExit({

@@ -161,6 +161,8 @@ String saveRefusedCopy(String? code) => switch (code) {
       'datetime_required' => 'Choose when to call again.',
       'invalid_callback_at' => 'That time has passed. Choose when to call again.',
       'attempt_not_dispositionable' => 'This call was closed, so it cannot be saved now.',
+      // The reaper closed it as not saved; the server lets the agent take the next call.
+      'attempt_auto_closed' => 'This call was closed because what happened was not saved in time. You can take the next call.',
       'already_dispositioned' => 'What happened is already saved for this call.',
       'not_your_attempt' => 'This call has moved on. It is not yours to save.',
       'session_ended' => 'Your work was closed. Open today’s work again.',

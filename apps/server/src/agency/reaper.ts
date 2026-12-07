@@ -549,6 +549,8 @@ export class AgencyReaper {
         lastOutcome: row.outcome,
         nextAttemptAt: decision.nextAttemptAt ?? null,
         suppressedReason: decision.suppressedReason ?? null,
+        // The close re-checks the hold the read applied, with the same grace.
+        stationGoneSeconds: WRAPUP_HOLD_STATION_GONE_MS / 1000,
       };
       // The flag is read once per account in a sweep, however many of its wrap-ups lapsed.
       const account = `${row.tenant_id}:${row.account_id}`;

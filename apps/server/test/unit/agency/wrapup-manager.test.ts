@@ -295,6 +295,22 @@ describe('WrapupManager acceptance', () => {
     expect(w.active()).toBe(0);
   });
 
+  it('a call the system closed as the wrap-up opened returns the agent as `forced`, not as their save', async () => {
+    // The reaper's `no_disposition` read off the row `enter` stamps: nothing can be saved on
+    // it, so the agent goes, but it is not write-up work they did (it was recorded
+    // `disposition_submitted`, one of the three averaged resolutions).
+    repos.attempt.setState.mockResolvedValueOnce({ id: 'att-1', disposition_code: 'no_disposition' });
+    const onReturn = vi.fn(async () => {});
+    const w = new WrapupManager(fakeStations() as any, fakeAgents() as any, onReturn);
+
+    await w.enter(enterParams({ wrapupSeconds: 0, autoReturn: false, requiresDisposition: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(onReturn).toHaveBeenCalledWith('s1', 'forced');
+    expect(w.active()).toBe(0);
+    expect(repos.attempt.setState.mock.calls.at(-1)?.[2].wrapup_resolution).toBe('forced');
+  });
+
   it('does not hold an agent at expiry for a disposition already on the row', async () => {
     // The symptom as the operator saw it. Without the fix this reaches `onExpiry`
     // with `dispositionSubmitted` false and holds `disposition_required` forever.
