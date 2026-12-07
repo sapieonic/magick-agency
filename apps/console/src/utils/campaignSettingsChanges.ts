@@ -36,10 +36,10 @@ export function samePool(a: readonly string[], b: readonly string[]): boolean {
  * Config keys that are not a setting someone edits: the stored abandonment ceiling is kept
  * beside the edited one only to remember what was stored.
  */
-const NOT_A_SETTING = new Set<string>(['abandonmentCeilingStoredPct']);
+const NOT_A_SETTING = new Set<string>(['abandonmentCeilingStoredPct', 'abandonClipStoredId']);
 
 /** Config groups whose fields are each a setting of their own on the page. */
-const GROUPED = new Set<string>(['window', 'assignment']);
+const GROUPED = new Set<string>(['window', 'assignment', 'dialling']);
 
 /** JSON with object keys sorted, so two equal values compare equal whatever their key order. */
 function stable(value: unknown): string {

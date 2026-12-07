@@ -1977,7 +1977,7 @@ describe('campaign config at the proxy boundary', () => {
     const res = await app.inject({
       method: 'PATCH',
       url: `${PREFIX}/campaigns/campaign-1`,
-      payload: { retry_policy: { machine: { max_attempts: 2 } } },
+      payload: { retry_policy: { answering_machine: { max_attempts: 2 } } },
     });
 
     // Validating only on create would leave every rule reachable one PATCH later —
@@ -2410,6 +2410,11 @@ describe('every campaign route carries its RBAC permission', () => {
     // settings to fill the fields a create or edit sends, and by a read-only viewer of the
     // settings to name the campaign's carrier, so it sits on the campaign read floor.
     ['get', '/carriers', 'agency.campaigns.read'],
+    // The account's abandon clips (docs/predictive.md PR16): whoever may read a campaign's settings
+    // may see and hear the clip it plays; adding one is the campaign write's, as naming one is.
+    ['get', '/abandon-clips', 'agency.campaigns.read'],
+    ['post', '/abandon-clips', 'agency.campaigns.write'],
+    ['get', '/abandon-clips/:id/audio', 'agency.campaigns.read'],
   ];
 
   it.each(EXPECTED)('%s %s requires %s', (verb, path, permission) => {

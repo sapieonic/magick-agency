@@ -21,6 +21,7 @@ import { TIME_RE, comparableTime, isUsableTimezone } from './callingWindow';
 import type { AssignmentConfigState, CampaignConfigState } from './configConstants';
 import { reservedDispositionCodeMessage } from '../systemDisposition';
 import { ceilingFieldError } from '../abandonmentCeiling';
+import { diallingFindings, predictiveRefusalFields } from '../dialling';
 import { abandonmentGraceError } from '../abandonmentGrace';
 import { dispositionLabel } from '../../agencySpineCopy';
 import { automationRuleFindings } from '../../integrations/automationRuleForm';
@@ -48,6 +49,13 @@ export interface ConfigCheckOptions {
    * against its template's parameters (`automationRuleFindings`).
    */
   automationTemplates?: readonly AgencyIntegrationTemplate[] | null;
+  /**
+   * How it dials too (`diallingFindings`): only where `agency_predictive_enabled` is on, the one
+   * place the settings are shown and sent. `clip`: whether the campaign has a message to play when
+   * no agent is free (`null` when it cannot be told, as on a template); left out, the form's own
+   * `abandonClipId` says.
+   */
+  dialling?: { clip?: boolean | null };
 }
 
 /**
@@ -63,6 +71,10 @@ export function validateConfig(
   const errors: Record<string, string> = opts.automationRules
     ? automationRuleFindings(state.automationRules, state.dispositions, opts.automationTemplates ?? null)
     : {};
+  if (opts.dialling) {
+    const clip = opts.dialling.clip === undefined ? state.abandonClipId !== null : opts.dialling.clip;
+    Object.assign(errors, diallingFindings(state.dialling, state.abandonmentCeilingPct, clip));
+  }
   const seen = new Set<string>();
 
   state.dispositions.forEach((entry, i) => {
@@ -348,6 +360,13 @@ export function configBlockReason(state: CampaignConfigState, opts: ConfigCheckO
  */
 export function fieldErrorsFromResponse(err: unknown): Record<string, string> {
   if (err === null || typeof err !== 'object') return {};
+  /*
+    The predictive conditions' refusals carry the values they judged in `details`
+    (`{ dialling_mode: 'predictive', assignment_mode: 'strict' }`), not messages: each is said in
+    words on the field that holds it instead (`predictiveRefusalFields`).
+  */
+  const predictive = predictiveRefusalFields(err);
+  if (predictive !== null) return predictive;
   const body = (err as { details?: unknown }).details;
   if (body === null || typeof body !== 'object') return {};
   const details = (body as { details?: unknown }).details;

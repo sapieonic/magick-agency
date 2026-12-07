@@ -35,7 +35,7 @@ against.
 | `AgencyWrapupState` | `seconds_total: number`; `held_reason: AgencyWrapupHoldReason \| null` (required; 2 members) | no `seconds_total`; `held_reason?: AgencyWrapupHold \| null` (2 members) | `supervisor_hold` is declared on both sides but nothing produces it (`docs/decisions.md`, still open) |
 | `AgencyStationReadyFrame` | `active_wrapup?: AgencyWrapupState` (dialer) | `active_wrapup?: AgencyWrapupState` (console, above) | Otherwise the dialer frame |
 | `AgencySupervisorAgent` | no name | `agent_name: string \| null` | Public API layer enrichment: it joins the name from `users`. `on_inbound_call` (P2), `inbound_outcome_owed?` (the inbound wrap-up) and `can_take_inbound` (IQ56, a route field like `connected`) are inherited unchanged |
-| `AgencyCampaignStats` | every counter required | every counter optional; `agents` is the console's `AgencySupervisorAgent[]`; adds `agents_peak?: number \| null` | `agents_peak` has no producer; the console degrades on absence. `stall`, `other_stalls`, `concurrency_limit`, `concurrency_in_use` and `abandonment_ceiling_pct` keep the dialer declaration. `concurrency?: AgencyCampaignConcurrency \| null` (MC7) is optional on both sides, like `attempts_retried` |
+| `AgencyCampaignStats` | every counter required | every counter optional; `agents` is the console's `AgencySupervisorAgent[]`; adds `agents_peak?: number \| null` | `agents_peak` has no producer; the console degrades on absence. `stall`, `other_stalls`, `concurrency_limit`, `concurrency_in_use` and `abandonment_ceiling_pct` keep the dialer declaration. `concurrency?: AgencyCampaignConcurrency \| null` (MC7) and `predictive?: AgencyPredictiveStats \| null` (a predictive campaign's engine and today's figures; `null` for power) are optional on both sides, like `attempts_retried` |
 | `AgencyRetryCreateResponse` (declared, not derived) | generic discriminated union `AgencyRetryCreated<T> \| AgencyRetryReplayed<T>` on `idempotent_replay` | one interface: `campaign: AgencyCampaign`, `idempotent_replay?: boolean`, `contacts_seeded: number \| null`, `duplicates_collapsed?: number \| null`, `excluded: … \| null` | Same wire; the console flattens the union |
 | `AgencyCampaignLineage` | `campaigns: AgencyLineageCampaign[]` | `campaigns: AgencyCampaignLineageEntry[]` | Entries differ only in `status: string` (§2) |
 | `AgencyAgentStatsBucket` / `AgencyAgentStatsTotals` | `occupancy: AgencyAgentOccupancy` (required) | `occupancy?: AgencyOccupancy \| null` | The console treats occupancy as possibly unmeasured |
@@ -80,7 +80,8 @@ package root.
   `AgencyActiveAttempt`, `AgencyMissedRelease`, `AgencyReservedAttempt`, `AgencyPriorAttempt`, and
   the media / reserved / countdown / bridged / released / agent_state / campaign_state / pong /
   error / bridge_ended frames; contact assignment's `queue` frame with `AgencyQueueState` and
-  `AgencyQueueIdleReason`; late binding's `dial_activity` frame with `AgencyDialActivity`; for the
+  `AgencyQueueIdleReason`; late binding's `dial_activity` frame with `AgencyDialActivity`; ring first's `team_dial_activity`
+  frame with `AgencyTeamDialActivity` (AS21); for the
   wrap-up redial, `AgencyRedialInfo`, `AgencyRedialResponse`
   and the constants `AGENCY_WRAPUP_REDIAL_LIMIT` and `AGENCY_REDIALED_DISPOSITION_CODE`
   (`AgencyRedialRequest` is not re-exported: see §5).
@@ -110,7 +111,8 @@ package root.
 - `agency-campaign.ts`: `AgencyCampaignStatus` (the same binding again), `AgencyAgentLiveState`,
   `AgencyAgentsByState`, `AgencyStallCode` / `AgencyStall`, `AgencyRetryPreview`,
   `AgencyCampaignActor` (`name: string | null`; the console renders the id when it is null),
-  `AgencyCampaignConcurrency` (the `concurrency` block on the campaign stats, decisions MC7); the
+  `AgencyCampaignConcurrency` (the `concurrency` block on the campaign stats, decisions MC7),
+  `AgencyPredictiveStats` / `AgencyPredictiveToday` (its `predictive` block); the
   campaign config defaults (`AGENCY_DEFAULT_DISPOSITION_CATALOG` and its neighbours from
   `../../agency/campaign-defaults.ts`) and, for New campaign (AS4), the "Collections" starter set
   `AGENCY_COLLECTIONS_STARTER_CATALOG`, the same frozen objects.
@@ -168,6 +170,9 @@ Shapes the public API layer owns outright: the campaign object (`AgencyCampaign`
 `inbound_sticky_enabled?` from P2 of inbound calls, `abandonment_grace_ms?` (the abandonment grace
 in ms, whole seconds 1000–5000, default 3000; decisions AG1–AG5; a template's `safety`
 section holds it beside `abandonment_ceiling_pct`, `campaign-template-sections.ts`), the
+abandon clip `abandon_announcement_id?` (an active audio announcement of the account, the row column
+always served; the clips a campaign may name are `GET /proxy/agency/abandon-clips`, whose shapes
+`AgencyAbandonClip*` in `abandon-clips.ts` the public layer also owns outright), the
 predictive settings `dialling_mode?`, `predictive_ceiling?`, `predictive_target_abandoned_pct?`,
 `predictive_min_agents?`, `no_agent_action?` and `machine_detection?` (0096; typed by the dialer
 contract's `AgencyDiallingMode` and `AgencyNoAgentAction`, `agency/predictive.ts`, not copied;

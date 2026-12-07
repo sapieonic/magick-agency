@@ -1,3 +1,4 @@
+import type { DiallingConfigState } from '../dialling';
 import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
   AGENCY_DEFAULT_DISPOSITION_CATALOG,
@@ -151,6 +152,7 @@ export const RETRY_OUTCOMES = [
   'connected',
   'agent_disconnected',
   'canceled',
+  'machine',
 ] as const satisfies readonly AgencyRetryOutcome[];
 
 /**
@@ -264,6 +266,9 @@ export const OUTCOME_LABELS: Record<AgencyRetryOutcome, string> = {
   // our-fault ledger family. Redundant with "by us" on purpose — the grouping is
   // worth more than the four words.
   canceled: 'Stopped by us before answer (our fault)',
+  // The customer's own row: the answering-machine check hung up on a machine (stage 8). Read
+  // only on a campaign with the check on; the same words as the call log's.
+  machine: 'Answering machine',
 };
 
 /**
@@ -395,6 +400,18 @@ export interface CampaignConfigState {
    * `automationRules`, MV93).
    */
   automationRules: AgencyAutomationRule[];
+  /**
+   * How the campaign dials (docs/predictive.md §3, §5): Power or Predictive and the predictive
+   * settings. Sent only where `agency_predictive_enabled` is on (`buildConfigPayload`'s `dialling`).
+   */
+  dialling: DiallingConfigState;
+  /**
+   * The campaign's abandon clip (`abandon_announcement_id`, PR16): the message played when no
+   * agent is free, chosen under the Predictive settings (CS28). `null`: none.
+   */
+  abandonClipId: string | null;
+  /** The clip as loaded, so a save sends it only when it changed (never sent; form bookkeeping). */
+  abandonClipStoredId: string | null;
 }
 
 /**

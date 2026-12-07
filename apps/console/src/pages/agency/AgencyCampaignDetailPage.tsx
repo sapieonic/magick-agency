@@ -235,6 +235,7 @@ export function AgencyCampaignDetailPage() {
           shellStatus={campaign.status}
           view={panel}
           onCallbacksOverdue={reportCallbacksOverdue}
+          liveStats={stats}
         />
       ) : panel === 'agents' ? null : role === undefined ? (
         <LoadingSpinner />

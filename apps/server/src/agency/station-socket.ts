@@ -705,6 +705,12 @@ export async function handleStationSocket(
   // binding): a socket that dropped mid-ring comes back to "Dialling a customer…", not to a
   // screen that looks idle. Never beside a resumed attempt, which is on screen already.
   const dialActivity = activeAttempt ? null : runtime.dialer.dialActivityFor(sessionId);
+  // Ring first (AS21): on a predictive campaign, whether its dials ring for the team now (the value
+  // last sent to its waiting agents). Its presence is how the station knows the campaign rings for
+  // the team; absent on a power campaign and a soft-phone session.
+  const teamDialActivity = campaignId && session.campaign_dialling_mode === 'predictive'
+    ? runtime.teamDialActivity.stateFor(campaignId)
+    : null;
   // PEEKED. A queued break is announced only by the HTTP response that queued it
   // and the `agent_state` frame beside it, both of which died with the old socket —
   // and the next `agent_state` this agent gets is the one `releaseAgent` sends when
@@ -740,6 +746,7 @@ export async function handleStationSocket(
     ...(activeWrapup ? { active_wrapup: activeWrapup } : {}),
     ...(queue ? { queue } : {}),
     ...(dialActivity ? { dial_activity: dialActivity } : {}),
+    ...(teamDialActivity ? { team_dial_activity: teamDialActivity } : {}),
     // Only meaningful when nothing was resumed: an attempt that ended while the
     // socket was away, so the agent is told what happened to the call they were on
     // rather than finding an empty console.

@@ -110,6 +110,8 @@ type CampaignScopedAuditAction = Exclude<
   | 'agency_inbound_call.handled'
   | 'agency_inbound_clip.uploaded'
   | 'agency_inbound_clip.deleted'
+  // An abandon clip is the account's, chosen by any of its campaigns (docs/predictive.md PR16).
+  | 'agency_abandon_clip.uploaded'
   | 'agency_inbound_call.reassigned'
   | 'agency_inbound_call.reopened'
   | 'agency_inbound_call.claimed'

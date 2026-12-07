@@ -76,6 +76,8 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
   /** The account's `agency.analytics`: whether the create may carry a profile. */
   analyticsEnabled: boolean;
   assignmentEnabled: boolean;
+  /** `agency_predictive_enabled`: the create carries how it dials (the template's dialling section) only then. */
+  predictiveEnabled?: boolean;
   /** What the form is checked with: the rules where the editor is shown, against its templates (MV93). */
   checks?: ConfigCheckOptions;
   /**
@@ -109,6 +111,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     campaignId, config, recording, callerIds, carrier, breakReasons, agentScreen, recordingEnabled, analyticsEnabled, assignmentEnabled,
     checks = NO_CHECKS,
     sendAutomationRules = false,
+    predictiveEnabled = false,
   } = input;
   const inputRef = useRef(input);
   inputRef.current = input;
@@ -178,14 +181,20 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     const wholeRecording = recordingFields.record_calls !== undefined && recordingFields.analysis_profile_id !== undefined;
     return {
       template_id: startFrom.template?.id ?? null,
-      ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: sendAutomationRules }),
+      ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', {
+        automationRules: sendAutomationRules,
+        dialling: predictiveEnabled ? 'all' : 'none',
+      }),
       ...(wholeRecording ? recordingFields : {}),
       break_reasons: builderFields.break_reasons,
       agent_script: builderFields.agent_script,
       phone_display: builderFields.phone_display,
       daily_target_calls: builderFields.daily_target_calls,
     };
-  }, [startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled, checks, sendAutomationRules]);
+  }, [
+    startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled,
+    checks, sendAutomationRules, predictiveEnabled,
+  ]);
 
   /**
    * The numbers the last filling-in put on Basics (the template's, or none when it leaves them
@@ -471,7 +480,7 @@ const NO_NUMBERS: Numbers = { callerIds: [], chosenCarrier: null };
 
 /** The sections New campaign's own steps edit: what a late filling-in keeps when typed (CTC8). */
 const TYPED_SECTIONS: readonly AgencyCampaignTemplateSectionKey[] = [
-  'outcomes', 'retries', 'hours', 'wrapup', 'breaks', 'recording', 'agent_screen', 'safety', 'assignment', 'inbound', 'automations',
+  'outcomes', 'retries', 'hours', 'wrapup', 'breaks', 'recording', 'agent_screen', 'safety', 'assignment', 'dialling', 'inbound', 'automations',
 ];
 
 /** The start leaves the numbers to the operator: an organisation template, the built-in settings, or an account template that sets none. */

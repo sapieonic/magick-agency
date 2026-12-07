@@ -634,3 +634,50 @@ abandons and "Rings cancelled" as figures of their own beside the dials, and say
 rings are counted in the dials (one line of copy changes if Manas takes PR21-alt). Per-agent
 figures never count either: neither is an agent's call.
 
+
+### What phase 3 built
+
+Status: being built (2026-12-07); this list grows as each piece lands.
+
+- **The attempt's markers (0097).** `pooled` (a dial placed ring first, its agent picked at the
+  answer) and `surplus_cancelled` (a ring pacing hung up as surplus), written by `createPooled` and
+  `endCancelledRinging`. Catalogue only, measured on two million attempts (`db-hygiene.md`).
+- **What the console needs to offer the mode.** `GET /proxy/agency/carriers` says per carrier
+  `supports_predictive` and `supports_machine_detection` (the catalogue's declarations), and
+  `media_workers` for the server; `agency_predictive_enabled` is client-exposed (PR1).
+- **The no-agent clip on a carrier whose stream follows the answer (PR35).** A fix of a phase 2
+  defect the e2e spec found: the clip was never heard on Plivo or Twilio.
+- **Monitoring.** The campaign stats' `predictive` block (`predictive-today.repository.ts`, one
+  statement by an index range, about 11 ms warm), the health strip's 1:1 reasons with their numbers,
+  Live floor's card, and the Health tab's "Predictive dialling" panel (`docs/insights.md`;
+  PR36–PR41).
+- **Per-agent figures (PR42).** A pooled call is a call the agent took, never a dial placed for
+  them: Insights' Agents tab (IN15), the roster, the agent record and Compare agents (CP19), Team
+  performance (TP21, no visible change), the reports (RP17), My day and the app's own figures.
+- **The station and the app (stage 7, PR43, AS21).** The `team_dial_activity` frame and the
+  waiting screen's copy for a predictive campaign, in the console and the Flutter app; an older app
+  build ignores the frame.
+- **Answering-machine detection (stage 8, PR44–PR46).** Synchronous detection on Plivo and Twilio,
+  a machine hung up before the answer is anchored, the `machine` outcome (OD2 amended, PL17, 0098),
+  the carriers' `machineDetection` declared true and pinned by the conformance test.
+
+## 14. Rulings made in phase 3 (default, pending Manas)
+
+| ID | Ruling | Status |
+|---|---|---|
+| PR35 | **The no-agent clip waits for the carrier's media**, up to 5 s (`CLIP_MEDIA_WAIT_MS`). Plivo and Twilio open their stream only after our answer XML, and a ring-first call (and a power call whose agent's station is gone at the answer, or whose late bind fails) decides there is nobody before the stream exists: it used to give up and hang up bare. A stream that never comes still ends in a hangup. On staging, 9 answer-time abandons in 30 days, none with a clip configured, so no customer lost a clip there; the fix is self-contained and can ship to main on its own | Default, pending Manas |
+| PR36 | **The health read's day is the brake's** (PR19): today's answered and abandoned are the brake's counts, and the rate is withheld ("Not judged yet") under the brake's 50 answered (PD8, PR7), as the near-target gauge is | Default, pending Manas |
+| PR37 | **The ratio on screen comes only from the process that leads the campaign** (PR18), null where it does not and on a campaign not running; a 1:1 path reads 1 with its reason. The strip's agent count is the floor's tally, which can differ from the tick's Redis read for a moment | Default, pending Manas |
+| PR38 | **Figures the open proposals touch are shown apart and say how they are counted.** Rings cancelled: "Counted in the campaign's dials and connect rate" (PR21 as it stands; one constant changes if Manas takes PR21-alt). No-agent abandons: "Counted as abandoned calls" (true under PR23 and PR23-alt). The 24-hour pause limit is never drawn on the meter of today's rate: it is a line of words naming its own window | Default, pending Manas |
+| PR39 | **Dials are counted by when they were placed, answers by when the customer answered.** The answer-to-agent wait is the median and 90th percentile of `bridged_at − answered_at` over today's ring-first calls joined to an agent (a call joined after its grace included, though abandoned) | Default, pending Manas |
+| PR40 | **Surplus dials placed are not shown on the console**: they live in Prometheus (`agency_predictive_surplus_dials_total`) and in the process's memory, which a restart resets; rings cancelled are shown instead, from the attempts | Default, pending Manas |
+| PR41 | **Today's predictive figures are read per request**, not cached with the stats' other SQL, so they are never behind the live ratio they sit beside (one index range, about 11 ms warm) | Default, pending Manas |
+| PR42 | **A pooled call is a call the agent took, never a dial placed for them, per call.** Per-agent dials and both connect-rate counts take non-pooled attempts only; "Calls taken" is shown beside them; a connect rate with no dial of the agent's own reads "—" ("rung for the team"), never near 100%; Compare withholds it (`rung_for_team`) so no finding fires on it; handled, talk and success figures keep every call the agent handled. Campaign figures are unchanged. Rows before 0097 read as dials (not backfilled). The Agents tab reads calls taken live, since the Insights rollup has no pooled measure; a rollup measure (a migration) is the exact fix, proposed for later | Default, pending Manas |
+| PR43 | **The team's dial activity is a new event, `team_dial_activity`, a yes or no**, not a new meaning of `dial_activity` (which an old build would read as "a dial is ringing for you"), not a count. Sent on a change, at most once a second per campaign, to the campaign's available agents only; an agent entering available is told the value; `ready` carries it only on a predictive campaign, which is how a client knows the mode. Nothing is added to the answer path (AS21) | Default, pending Manas |
+| PR44 | **Answering-machine detection is synchronous, 4 s at most** (`MACHINE_DETECTION_MAX_SECONDS`): Plivo `machine_detection=true` with no callback URL, Twilio `MachineDetection=Enable` with no `AsyncAmd`. The carrier holds its answer until the verdict, so our answer, the pooled pick and the abandonment grace (AG2) all start after detection: a machine is never bound to an agent, and detection time never makes a person count as abandoned. The cost: a person may hear up to 4 s of silence after picking up (on Twilio usually about 1.2 s after a short greeting). Asynchronous detection is never used: it answers first and its verdict can come after an agent was joined | Default, pending Manas |
+| PR45 | **A machine is neither answered nor abandoned.** It has no `answered_at`, so it is out of every answered denominator (the 24-hour guardrail, the brake, the live estimates, connect figures) and not a customer who waited; it is a placed dial. Outcome `machine`, an automatic outcome (OD2 amended), retried by default 120 minutes apart, 3 calls in all, on the customer's ledger. Only paced dials ask (an agent's own dial and a wrap-up redial never do); a verdict nobody asked for or after the answer is ignored; `unknown` is a person, a fax a machine; the agent of a power dial is told "No answer." | Default, pending Manas |
+| PR46 | **Plivo's synchronous mode is taken from its older documents, not verified live**: that with no `machine_detection_url` Plivo holds `answer_url` until its verdict and sends `Machine` there. If Plivo answers first instead, the option is inert (people still reach agents). It is checked on staging before any campaign uses it (the pilot runbook keeps it off for the pilot's first week) | Default, pending Manas |
+| PR47 | **The no-agent clip is chosen and uploaded in the console** (a gap found in phase 3: no route listed or created a campaign's abandon clip, so a predictive campaign could never be saved from the console). A campaign's clips are the account's active audio announcements: `GET`, `POST` and the preview `GET …/:id/audio` under `/proxy/agency/abandon-clips`; list and preview at `agency.campaigns.read` (whoever reads the settings can hear the clip), upload at `agency.campaigns.write`; behind `agency_dialer_enabled`, not the inbound flag; no agent reaches them. `abandon_announcement_id` is typed on the campaign | Default, pending Manas |
+| PR48 | **One store of recordings.** An upload goes through the inbound recording pipeline (the same limits, decoder, codes and storage prefix), so an abandon clip also shows among the inbound route editor's recordings, which already refuses to delete a file an active announcement uses. A clip's name is free among all the account's recordings and active clips (else 409 `abandon_clip_name_taken`, nothing written) | Default, pending Manas |
+| PR49 | **An unknown, inactive or other account's clip** answers 404 `announcement_not_found`, as the campaign create and PATCH do | Default, pending Manas |
+| PR50 | **No delete, rename or deactivate of a clip yet**: clips accumulate; the list shows the newest 200. The upload shares the roster upload's known headerless-multipart hang (pinned `it.fails`, `docs/status.md`) | Default, pending Manas |

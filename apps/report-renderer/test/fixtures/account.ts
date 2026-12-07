@@ -222,7 +222,7 @@ export function accountFixture(
     definitions: [
       ...campaignDefinitions().filter((x) => !['best_hours', 'agents_online_peak', 'stalls', 'callbacks_on_time', 'callbacks_late', 'callbacks_missed', 'callbacks_pending', 'softphone_calls', 'outbound_connect_rate', 'inbound_calls', 'calls_by_type'].includes(x.key)),
       { key: 'totals', label: 'Account totals', text: 'Each figure summed over the covered campaigns; every rate of the totals is worked out again from the summed counts, never averaged across campaigns.' },
-      { key: 'agent_rates', label: 'Agent rates', text: 'Each agent\'s connect rate (people reached ÷ first dials), success rate (successes ÷ connected calls) and handle time ((talk + wrap-up) ÷ connected calls) over all the account\'s campaigns. Shown in words below 20 first dials.' },
+      { key: 'agent_rates', label: 'Agent rates', text: 'Each agent\'s connect rate (people reached ÷ first dials, over the dials placed for the agent; a dash for an agent who only took predictive calls), success rate (successes ÷ connected calls) and handle time ((talk + wrap-up) ÷ connected calls) over all the account\'s campaigns. Shown in words below 20 first dials.' },
       { key: 'occupancy', label: 'Occupancy (handling)', text: '(Talk time + wrap-up time) ÷ logged-in time, breaks included, from the recorded state changes.' },
       { key: 'floor_comparison', label: 'Floor comparison', text: 'The middle half (25th to 75th percentile) of the account\'s agents who dialled in the window, over agents with at least 20 first dials.' },
     ],

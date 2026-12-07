@@ -399,6 +399,11 @@ export class AgencyDialer implements PooledDialer {
    */
   private pooledCandidates: PooledCandidateSource | null = null;
   /**
+   * {@link registerPooledRinging}: told the campaign of each ring-first dial the carrier took (the
+   * team's dial activity, AS21, `predictive/team-dial-activity.ts`). Null: nobody listens.
+   */
+  private pooledRinging: ((campaignId: string) => void) | null = null;
+  /**
    * campaignId → pooled answers that found no agent since pacing last took the count
    * ({@link takeNoAgentAnswers}, the brake's waiting customers, PD8). Process memory, like the
    * dial-activity count: the answer and the brake are in one process (PD5). Taken (deleted) by
@@ -785,9 +790,9 @@ export class AgencyDialer implements PooledDialer {
    *    {@link settleRejectedDial} (the refusal's fate, the outcome-unknown hold, the carrier-account
    *    pause, the refusal breaker), exactly as a reserved dial's is.
    *
-   * No agent lease, no `reserved`, no `released`, no `dial_activity` (a team's dial activity is
-   * stage 7's): there is no agent. The caller ID is pacing's choice (the pool, never an owner's
-   * dedicated number). Resolves once the carrier has taken or refused the dial; throws only for a
+   * No agent lease, no `reserved`, no `released`, no `dial_activity`: there is no agent. The
+   * campaign's waiting agents are told as a team ({@link registerPooledRinging}, AS21). The
+   * caller ID is pacing's choice (the pool, never an owner's dedicated number). Resolves once the carrier has taken or refused the dial; throws only for a
    * clearance refusal, which settles nothing (the caller ends the attempt, as for a failed dispatch).
    */
   async dialPooled(pooled: ClearedPooledDialCommand, opts: DialOptions = {}): Promise<void> {
@@ -842,6 +847,16 @@ export class AgencyDialer implements PooledDialer {
     }
     live.placing = false;
     dialReturned(false);
+    // The team's dial activity (AS21): a ring-first dial is ringing for the campaign's waiting
+    // agents. Only once the carrier took it, as a reserved dial's `dial_activity`; the listener
+    // coalesces and checks the count itself, so a dial answered inside the call sends nothing.
+    if (dialWasSent(record) && this.pooledRinging) {
+      try {
+        this.pooledRinging(cmd.campaignId);
+      } catch (err) {
+        log.warn({ err, campaignId: cmd.campaignId }, 'Team dial activity listener threw');
+      }
+    }
     // The refusal streak is broken by a dial the carrier took (PL11), as for a reserved dial.
     if (cmd.campaign.telephony_credential_id && dialWasSent(record)) {
       void this.refusalBreaker.notePlaced(cmd.campaignId).catch((err) =>
@@ -853,6 +868,11 @@ export class AgencyDialer implements PooledDialer {
         { err, attemptId, webrtcCallId: record.id },
         'Could not attach the media leg to the pooled attempt — call is live but uncorrelated',
       ));
+  }
+
+  /** Be told the campaign of each ring-first dial the carrier took (AS21); null clears it. */
+  registerPooledRinging(listener: ((campaignId: string) => void) | null): void {
+    this.pooledRinging = listener;
   }
 
   /** {@link PooledDialer.registerPooledCandidates}: the answer's pick asks it, synchronously. */
@@ -1042,6 +1062,11 @@ export class AgencyDialer implements PooledDialer {
       // bind reads it back (`session.browserLegGraceMs`), so a socket that drops
       // after the answer gets the same window an early-bound one would.
       browserCloseGraceMs: DEFERRED_HANGUP_MS,
+      // Answering-machine detection (docs/predictive.md stage 8), on the campaign's paced dials
+      // only: a wrap-up redial and the agent's own dial have an agent listening, who hears a
+      // machine for themselves. The bridge asks only a carrier that declares it, and ends a
+      // machine's answer `machine` before any agent is joined or picked.
+      machineDetection: cmd.campaign.machine_detection === true && !cmd.redial && !cmd.agentDial,
     };
   }
 

@@ -83,6 +83,13 @@ export interface CarrierEventFacts {
   /** Whether the event itself says the far end answered. */
   wasAnswered: boolean;
   /**
+   * Whether the event carries the carrier's answering-machine verdict "a machine answered"
+   * (Plivo's `Machine=true`, Twilio's `AnsweredBy` of a machine or a fax). Absent: a person, no
+   * verdict, or a carrier without detection. The bridge acts on it only for a call that asked for
+   * detection (`WebRtcOutboundParams.machineDetection`), and only before the answer is anchored.
+   */
+  answeredByMachine?: boolean;
+  /**
    * Classify the event as a terminal. `answered` is the event's own answer folded with
    * the bridge's answer anchor: a carrier whose terminal event omits the answer (a
    * VoiceLink `call.ended` carries no `callStatus`) still settles a talked call as one.

@@ -42,6 +42,8 @@ import type {
   AgencyStationQueueFrame,
   AgencyStationDialActivityFrame,
   AgencyDialActivity,
+  AgencyStationTeamDialActivityFrame,
+  AgencyTeamDialActivity,
   AgencyStationInboundCallFrame,
   AgencyStationCustomerWaitingFrame,
   AgencyStationSupervisorMessageFrame,
@@ -75,6 +77,8 @@ export type {
   AgencyStationQueueFrame,
   AgencyStationDialActivityFrame,
   AgencyDialActivity,
+  AgencyStationTeamDialActivityFrame,
+  AgencyTeamDialActivity,
   AgencyQueueIdleReason,
   AgencyQueueState,
   AgencyActionErrorResponse,
@@ -423,6 +427,8 @@ export type AgencyStationServerFrame =
   | AgencyStationQueueFrame
   // A hidden dial ringing for this agent (late binding); re-exported from the dialer contract unchanged.
   | AgencyStationDialActivityFrame
+  // Ring first (AS21): the campaign's dials ringing for the team; re-exported from the dialer contract unchanged.
+  | AgencyStationTeamDialActivityFrame
   // Inbound calls (P2): the call offered to or connected with this agent, and a sticky caller
   // waiting; declared in `../../agency/inbound`, re-exported from `./inbound` unchanged.
   | AgencyStationInboundCallFrame

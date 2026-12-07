@@ -86,6 +86,7 @@ const SESSION = {
   tenant_id: 't1', account_id: 'a1', state: 'wrapup', left_at: null,
   // The attach read joins the campaign's mode (`readForStationAttach`).
   campaign_assignment_mode: 'pool',
+  campaign_dialling_mode: 'power',
 };
 
 const WRAPUP_STATE = {
@@ -164,6 +165,8 @@ async function harness(): Promise<Harness> {
       }),
     },
     floorAssist: { openHelp: vi.fn().mockResolvedValue(null) },
+    // Ring first (AS21): the value last sent to a predictive campaign's waiting agents.
+    teamDialActivity: { stateFor: vi.fn(() => ({ ringing: true })) },
     // The soft phone's runtime surface (docs/softphone.md): nothing live in these tests.
     softphone: { hasLiveCall: vi.fn(() => false), reattachStation: vi.fn(async () => null) },
     dialer: {
@@ -479,6 +482,35 @@ describe('a reconnect mid-ring is told a hidden dial is ringing (late binding)',
     h.activeAttempt.value = { attempt_id: 'att-1', bridged_at: null, state: 'ringing' };
     h.dialActivity.value = { ringing: true, unanswered_in_a_row: 2 };
     expect('dial_activity' in await ready(h)).toBe(false);
+  });
+});
+
+describe('a reconnect on a predictive campaign is told the team\'s dial activity (ring first, AS21)', () => {
+  // FALSIFIED: with `team_dial_activity` dropped from the frame the first case reds; with the mode
+  // check dropped (sent on every campaign) the second reds.
+  it('carries it on a predictive campaign, ringing or not: its presence says the calls ring for the team', async () => {
+    repos.session.findById.mockResolvedValue({ ...SESSION, state: 'available', campaign_dialling_mode: 'predictive' });
+    h.rehydrateAgent.mockResolvedValue('available');
+
+    const frame = await ready(h);
+
+    expect(frame.team_dial_activity).toEqual({ ringing: true });
+    expect('dial_activity' in frame).toBe(false);
+  });
+
+  it('omits it on a power campaign and on a soft-phone session', async () => {
+    repos.session.findById.mockResolvedValue({ ...SESSION, state: 'available', campaign_dialling_mode: 'power' });
+    h.rehydrateAgent.mockResolvedValue('available');
+    expect('team_dial_activity' in await ready(h)).toBe(false);
+
+    await h.app.close();
+    h = await harness();
+    repos.session.findById.mockResolvedValue({
+      ...SESSION, kind: 'softphone', campaign_id: null, state: 'break', break_reason: null,
+      campaign_assignment_mode: null, campaign_dialling_mode: null,
+    });
+    h.rehydrateAgent.mockResolvedValue('break');
+    expect('team_dial_activity' in await ready(h)).toBe(false);
   });
 });
 

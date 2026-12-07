@@ -31,6 +31,7 @@ import {
   PLIVO_TERMINAL_STATUSES,
   type PlivoCallbackKind,
 } from '../../../../src/telephony/plivo/plivo.webhook.js';
+import { plivoLifecycle } from '../../../../src/telephony/plivo/plivo.media.js';
 
 interface FixtureEntry {
   name: string;
@@ -79,6 +80,11 @@ describe('Plivo carrier fixture', () => {
     expect(entries.some((e) => e.kind === 'status' && e.event === null)).toBe(true);
   });
 
+  it('covers a machine verdict on the answer and on the hangup, and a person\'s (stage 8)', () => {
+    expect(entries.filter((e) => e.params['Machine'] === 'true').map((e) => e.kind).sort()).toEqual(['answer', 'status']);
+    expect(entries.some((e) => e.kind === 'answer' && e.params['Machine'] === 'false')).toBe(true);
+  });
+
   it('covers every callback kind', () => {
     expect(new Set(entries.map((e) => e.kind))).toEqual(new Set(['answer', 'status', 'recording']));
   });
@@ -112,6 +118,16 @@ describe('Plivo carrier fixture', () => {
         if (entry.event[key] === null) expect(ev!.metadata).not.toHaveProperty(key);
         else expect(ev!.metadata[key]).toBe(entry.event[key]);
       }
+    });
+
+    it('the lifecycle reads a machine verdict exactly when Plivo sent `Machine=true`', () => {
+      const ev = plivoCallEvent(normalizePlivoCallback(entry.kind, entry.params), 'call-1');
+      if (!ev) return;
+      const facts = plivoLifecycle.readEvent(ev);
+      expect(facts.answeredByMachine === true).toBe(entry.params['Machine'] === 'true');
+      // A machine's answer is still the answer event: the bridge, not the parser, decides what a
+      // verdict does (only on a call that asked for detection).
+      if (entry.kind === 'answer') expect(ev.eventType).toBe('answer');
     });
 
     it('classifyPlivoOutcome produces the recorded classification (terminal only)', () => {

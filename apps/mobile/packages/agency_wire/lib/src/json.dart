@@ -161,3 +161,13 @@ void putIfSet(Map<String, Object?> json, String key, Object? value) {
 }
 
 String isoUtc(DateTime t) => t.toUtc().toIso8601String();
+
+/// `calls_taken` as the console's `callsTaken` reads it: a non-negative whole
+/// count, and 0 when absent (an older server) or unreadable, so a cosmetic
+/// field can never cost the read it rides on.
+int callsTakenOf(Map<String, Object?> j) {
+  final v = j['calls_taken'];
+  if (v is int) return v > 0 ? v : 0;
+  if (v is double && v.isFinite && v == v.roundToDouble()) return v > 0 ? v.toInt() : 0;
+  return 0;
+}

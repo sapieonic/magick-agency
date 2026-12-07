@@ -142,6 +142,15 @@ export function settingsLink(campaignId: string): string {
   return `${campaignBase(campaignId)}/settings`;
 }
 
+/**
+ * Where the message for abandoned calls is chosen: Settings' How to dial (`#dialling-mode`), whose
+ * Predictive settings hold it ("When no agent is free", docs/campaign-setup.md CS28). Where the
+ * page does not show that section (`agency_predictive_enabled` off) the link opens Settings.
+ */
+export function abandonClipLink(campaignId: string): string {
+  return `${settingsLink(campaignId)}#dialling-mode`;
+}
+
 export function contactsUploadLink(campaignId: string): string {
   return `${campaignBase(campaignId)}/contacts/add`;
 }

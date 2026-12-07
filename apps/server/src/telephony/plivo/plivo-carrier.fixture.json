@@ -30,7 +30,84 @@
         "hangupCause": "",
         "hangupCauseCode": "",
         "hangupSource": "",
-        "wasAnswered": true
+        "wasAnswered": true,
+        "machine": false
+      },
+      "event": {
+        "eventType": "answer",
+        "providerCallId": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "dispositionStatus": null,
+        "dispositionCause": null
+      },
+      "classification": null
+    },
+    {
+      "name": "answer-machine",
+      "source": "Plivo's sync answering-machine detection (machine_detection=true, no machine_detection_url): the verdict as `Machine` on the answer callback, per Plivo's Call API reference and its older machine-detection guide; values illustrative until a live capture (docs/carriers.md, answering-machine detection)",
+      "kind": "answer",
+      "params": {
+        "CallUUID": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "RequestUUID": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "Direction": "outbound",
+        "From": "918035550100",
+        "To": "919812345678",
+        "ALegUUID": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "ALegRequestUUID": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "Event": "StartApp",
+        "CallStatus": "in-progress",
+        "CallerName": "",
+        "BillRate": "0.0085",
+        "SessionStart": "2026-11-07 10:00:05.123456",
+        "Machine": "true"
+      },
+      "normalized": {
+        "kind": "answer",
+        "callUuid": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "requestUuid": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "callStatus": "in-progress",
+        "hangupCause": "",
+        "hangupCauseCode": "",
+        "hangupSource": "",
+        "wasAnswered": true,
+        "machine": true
+      },
+      "event": {
+        "eventType": "answer",
+        "providerCallId": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "dispositionStatus": null,
+        "dispositionCause": null
+      },
+      "classification": null
+    },
+    {
+      "name": "answer-human",
+      "source": "Plivo's sync answering-machine detection (machine_detection=true, no machine_detection_url): the verdict as `Machine` on the answer callback, per Plivo's Call API reference and its older machine-detection guide; values illustrative until a live capture (docs/carriers.md, answering-machine detection)",
+      "kind": "answer",
+      "params": {
+        "CallUUID": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "RequestUUID": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "Direction": "outbound",
+        "From": "918035550100",
+        "To": "919812345678",
+        "ALegUUID": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "ALegRequestUUID": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "Event": "StartApp",
+        "CallStatus": "in-progress",
+        "CallerName": "",
+        "BillRate": "0.0085",
+        "SessionStart": "2026-11-07 10:00:05.123456",
+        "Machine": "false"
+      },
+      "normalized": {
+        "kind": "answer",
+        "callUuid": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "requestUuid": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "callStatus": "in-progress",
+        "hangupCause": "",
+        "hangupCauseCode": "",
+        "hangupSource": "",
+        "wasAnswered": true,
+        "machine": false
       },
       "event": {
         "eventType": "answer",
@@ -63,7 +140,8 @@
         "hangupCause": "",
         "hangupCauseCode": "",
         "hangupSource": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "ringing",
@@ -110,7 +188,61 @@
         "durationSec": 26,
         "answeredAt": "2026-11-07 10:00:05",
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": true
+        "wasAnswered": true,
+        "machine": false
+      },
+      "event": {
+        "eventType": "hangup",
+        "providerCallId": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "dispositionStatus": "completed",
+        "dispositionCause": "Normal Hangup"
+      },
+      "classification": {
+        "status": "completed",
+        "outcome": "remote_hangup",
+        "rawCause": "completed|normal hangup|4000|callee"
+      }
+    },
+    {
+      "name": "completed-machine",
+      "source": "Plivo's sync answering-machine detection (machine_detection=true, no machine_detection_url): the verdict as `Machine` on the hangup callback (Plivo's `hangup` mode, or a verdict after the answer), per Plivo's Call API reference and its older machine-detection guide; values illustrative until a live capture (docs/carriers.md, answering-machine detection)",
+      "kind": "status",
+      "params": {
+        "CallUUID": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "RequestUUID": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "Direction": "outbound",
+        "From": "918035550100",
+        "To": "919812345678",
+        "ALegUUID": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "ALegRequestUUID": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "Event": "Hangup",
+        "CallStatus": "completed",
+        "HangupCause": "NORMAL_CLEARING",
+        "HangupCauseName": "Normal Hangup",
+        "HangupCauseCode": "4000",
+        "HangupSource": "Callee",
+        "StartTime": "2026-11-07 09:59:58",
+        "EndTime": "2026-11-07 10:00:31",
+        "AnswerTime": "2026-11-07 10:00:05",
+        "Duration": "26",
+        "BillDuration": "60",
+        "BillRate": "0.0085",
+        "TotalCost": "0.00000",
+        "Machine": "true"
+      },
+      "normalized": {
+        "kind": "status",
+        "callUuid": "4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b",
+        "requestUuid": "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4",
+        "callStatus": "completed",
+        "hangupCause": "Normal Hangup",
+        "hangupCauseCode": "4000",
+        "hangupSource": "Callee",
+        "durationSec": 26,
+        "answeredAt": "2026-11-07 10:00:05",
+        "endedAt": "2026-11-07 10:00:31",
+        "wasAnswered": true,
+        "machine": true
       },
       "event": {
         "eventType": "hangup",
@@ -159,7 +291,8 @@
         "hangupSource": "Caller",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": true
+        "wasAnswered": true,
+        "machine": false
       },
       "event": {
         "eventType": "hangup",
@@ -209,7 +342,8 @@
         "hangupSource": "",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -259,7 +393,8 @@
         "hangupSource": "Callee",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -309,7 +444,8 @@
         "hangupSource": "Callee",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -359,7 +495,8 @@
         "hangupSource": "Plivo",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -409,7 +546,8 @@
         "hangupSource": "API Request",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -459,7 +597,8 @@
         "hangupSource": "Callee",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -509,7 +648,8 @@
         "hangupSource": "Carrier",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -559,7 +699,8 @@
         "hangupSource": "",
         "durationSec": 0,
         "endedAt": "2026-11-07 10:00:31",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "error",
@@ -597,7 +738,8 @@
         "recordingUrl": "https://media.plivo.com/v1/Account/MAABCDEFGHIJKLMNOPQR/Recording/2f3e4d5c-6b7a-4891-8a7b-6c5d4e3f2a1b.mp3",
         "recordingId": "2f3e4d5c-6b7a-4891-8a7b-6c5d4e3f2a1b",
         "recordingDurationSec": 25,
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": null,
       "classification": null
@@ -627,7 +769,8 @@
         "recordingUrl": "https://media.plivo.com/v1/Account/MAABCDEFGHIJKLMNOPQR/Recording/3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d.mp3",
         "recordingId": "3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d",
         "recordingDurationSec": 41,
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": null,
       "classification": null
@@ -654,7 +797,8 @@
         "hangupCause": "",
         "hangupCauseCode": "",
         "hangupSource": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": null,
       "classification": null

@@ -9,6 +9,7 @@ import {
   sectionsOfForm,
   templateFormErrors,
   templateScriptKeys,
+  templateSectionKeys,
   withSectionFrom,
 } from '../../utils/agency/campaignTemplates/templateForm';
 import { AGENCY_SCRIPT_PLACEHOLDERS } from '@magick-agency/contracts/agency';
@@ -195,6 +196,47 @@ describe('the words', () => {
     expect(noteSentence({ code: 'numbers_unavailable', section: 'numbers', numbers: ['+912200000001'] })).toContain('+912200000001');
     expect(noteSentence({ code: 'section_flag_off', section: 'assignment' })).toBe(
       'Contact assignment is not turned on for this account, so it starts with the built-in settings.',
+    );
+  });
+});
+
+describe('the dialling section (docs/predictive.md §3, CS35)', () => {
+  it('is shown only with agency_predictive_enabled on, after contact assignment', () => {
+    expect(templateSectionKeys('account', {}, false)).not.toContain('dialling');
+    const keys = templateSectionKeys('account', { assignment: true, dialling: true }, false);
+    expect(keys).toContain('dialling');
+    expect(keys.indexOf('dialling')).toBe(keys.indexOf('assignment') + 1);
+    expect(templateSectionKeys('organisation', { dialling: true }, false)).toContain('dialling');
+  });
+
+  it('is edited on the form as a campaign’s, taken whole by Use and Reset', () => {
+    const mine = formOfConfig(filledConfig('account', {}, null));
+    const theirs = formOfConfig(filledConfig('account', { dialling: { dialling_mode: 'predictive', predictive_min_agents: 4 } }, null));
+    expect(mine.config.dialling.mode).toBe('power');
+    const next = withSectionFrom(mine, theirs, 'dialling');
+    expect(next.config.dialling).toMatchObject({ mode: 'predictive', minAgents: 4, ceiling: 2 });
+    expect(next.config.window).toEqual(mine.config.window);
+    expect(campaignFieldsOfForm(next)).toMatchObject({ dialling_mode: 'predictive', predictive_min_agents: 4 });
+  });
+
+  it('checks its bounds where it is set, and Predictive with agents’ own lists in the same template', () => {
+    const form = formOfConfig(filledConfig('account', {
+      dialling: { dialling_mode: 'predictive', predictive_ceiling: 2 },
+      assignment: { assignment_mode: 'strict' },
+    }, null));
+    const bad = { ...form, config: { ...form.config, dialling: { ...form.config.dialling, ceiling: 5 } } };
+    expect(templateFormErrors(bad, ['dialling'])).toHaveProperty('predictive_ceiling');
+    expect(templateFormErrors(bad, ['hours'])).not.toHaveProperty('predictive_ceiling');
+    expect(templateFormErrors(form, ['dialling', 'assignment'])).toEqual({
+      dialling_mode: 'Predictive needs a shared list: any free agent may take any customer. Set contact assignment to the shared pool, or choose Power.',
+    });
+    // Assignment left to the chain: the create judges it (PR29).
+    expect(templateFormErrors(form, ['dialling'])).toEqual({});
+  });
+
+  it('says a template’s Predictive starts as Power where the account cannot use it', () => {
+    expect(noteSentence({ code: 'section_flag_off', section: 'dialling' })).toBe(
+      'Predictive dialling is not turned on for this account, so this campaign dials as Power.',
     );
   });
 });

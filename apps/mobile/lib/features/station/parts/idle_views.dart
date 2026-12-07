@@ -295,6 +295,11 @@ class ChoiceTile extends StatelessWidget {
 /// "Dialling a customer…" ahead of nothing due (a call may be moments away), and after unanswered
 /// dials, "No answer from the last 2 numbers." under the pulse. Its headline is a polite live region
 /// while dialling only.
+///
+/// Ring first ([StationView.teamCalls], AS21): on a predictive campaign a line under the headline
+/// says the calls ring for the whole team and the customer shows when they answer (in the card, not
+/// the band: at 200% text the band's clock leaves its subtitle a narrow column); while one rings the
+/// headline says "Calls are ringing for your team…", ahead of nothing due, as a hidden dial does.
 class WaitingView extends ConsumerStatefulWidget {
   const WaitingView({super.key});
 
@@ -311,9 +316,11 @@ class _WaitingViewState extends ConsumerState<WaitingView> {
     final busy = ref.watch(stationViewProvider.select((v) => v?.busy ?? StationBusy.none));
     final queue = ref.watch(stationViewProvider.select((v) => v?.queue));
     final dial = ref.watch(stationViewProvider.select((v) => v?.dialActivity));
+    final team = ref.watch(stationViewProvider.select((v) => v?.teamCalls));
     final now = ref.watch(stationClockProvider);
     final dialling = dial?.dialling ?? false;
-    final nothingDue = !dialling && dialing && queue != null && queue.nothingDue;
+    final teamRinging = dialing && team == TeamCalls.ringing;
+    final nothingDue = !dialling && !teamRinging && dialing && queue != null && queue.nothingDue;
     final quiet = !dialing || nothingDue;
     final unanswered = dialing && !nothingDue && dial != null ? StationCopy.unansweredLine(dial.unansweredInARow) : null;
 
@@ -388,7 +395,7 @@ class _WaitingViewState extends ConsumerState<WaitingView> {
         const RangWhileAwayNotice(),
         const RecentReleaseCard(),
         StationCard(
-          key: Key(dialling ? 'dialling-card' : 'waiting-card'),
+          key: Key(dialling ? 'dialling-card' : teamRinging ? 'team-ringing-card' : 'waiting-card'),
           child: _PulseAndWords(
             words: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -400,7 +407,11 @@ class _WaitingViewState extends ConsumerState<WaitingView> {
                       container: dialling,
                       liveRegion: dialling,
                       child: Text(
-                        dialling ? StationCopy.diallingHeadline : StationCopy.nextCallComing,
+                        dialling
+                            ? StationCopy.diallingHeadline
+                            : teamRinging
+                                ? StationCopy.teamRingingHeadline
+                                : StationCopy.nextCallComing,
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
@@ -416,6 +427,12 @@ class _WaitingViewState extends ConsumerState<WaitingView> {
                       ),
                     if (unanswered != null)
                       Text(unanswered, key: const Key('unanswered-line'), style: Theme.of(context).textTheme.bodyMedium),
+                    if (team != null && !dialling)
+                      Text(
+                        teamRinging ? StationCopy.teamRingingLine : StationCopy.teamQuietLine,
+                        key: const Key('team-line'),
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
                   ],
                 ),
           ),
@@ -486,7 +503,8 @@ class _Pulse extends StatelessWidget {
 
 /// My day: three number tiles from the agent's own numbers for today (design-spec §4: tiles on the
 /// phone). Calls today (connected; "/ 120" and a bar once the campaign has a target), Talk time, and
-/// Will pay once the server sends it, numbers dialled until then. Nothing while the first read is
+/// Will pay once the server sends it, numbers dialled until then (Calls taken instead on a
+/// predictive day, when nothing was dialled for the agent, CP19). Nothing while the first read is
 /// out or when it fails: no tile shows a number it does not have.
 class MyDayCard extends ConsumerWidget {
   const MyDayCard({super.key});
@@ -523,6 +541,8 @@ class MyDayCard extends ConsumerWidget {
                 ),
                 if (willPay != null)
                   NumberTile(key: const Key('my-day-will-pay'), label: StationCopy.willPay, value: '$willPay')
+                else if (day.showsCallsTaken)
+                  NumberTile(key: const Key('my-day-calls-taken'), label: StationCopy.callsTaken, value: '${day.callsTaken}')
                 else
                   NumberTile(key: const Key('my-day-dialled'), label: StationCopy.dialled, value: '${day.dialled}'),
               ],

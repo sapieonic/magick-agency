@@ -448,6 +448,17 @@ describe('the campaign Settings sections search links to', () => {
     expect(ids(agent)).not.toContain('roster-uploads');
   });
 
+  it('offer How to dial only with predictive dialling on, as the page shows it (CS36)', () => {
+    expect(ids(ALL_ON('account_admin'))).toContain('dialling-mode');
+    const off = ALL_ON('account_admin', { isFlagEnabled: (f) => f !== 'agency_predictive_enabled' });
+    expect(ids(off)).not.toContain('dialling-mode');
+    const keys = (query: string, gate: GateInput) => searchConsole({
+      query, gate, accountId: 'a-1', defaultCallingCode: '+91', campaigns: [{ id: 'c-1', name: 'Diwali renewals' }],
+    }).groups.flatMap((g) => g.results).map((r) => r.key);
+    expect(keys('diwali predictive', ALL_ON('account_admin'))).toContain('campaign-section:c-1:dialling-mode');
+    expect(keys('diwali predictive', off)).not.toContain('campaign-section:c-1:dialling-mode');
+  });
+
   it('finds the uploads by Excel as well as CSV (CS7)', () => {
     const keys = (query: string) => searchConsole({
       query, gate: ALL_ON('account_admin'), accountId: 'a-1', defaultCallingCode: '+91', campaigns: [{ id: 'c-1', name: 'Diwali renewals' }],

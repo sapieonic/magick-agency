@@ -39,6 +39,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY = [
   { value: 'agency_inbound_route', label: 'Inbound route' },
   { value: 'agency_inbound_call', label: 'Inbound call' },
   { value: 'agency_inbound_clip', label: 'Inbound recording' },
+  // A campaign's abandon clip (an announcement), docs/predictive.md PR16.
+  { value: 'agency_abandon_clip', label: 'Abandon clip' },
   { value: 'agency_push_device', label: 'Agent phone (inbound ringing)' },
   // One call, whatever its origin (dialler, soft phone, inbound): what a listen is filed under.
   { value: 'agency_call', label: 'Call' },

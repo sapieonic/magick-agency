@@ -11,6 +11,15 @@ import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
 import { predictiveFlagOn } from './flag.js';
 import { countsTowardMinimum, predictiveOneToOneReason } from './runtime-conditions.js';
 
+/** The agents of the floor's tally that count towards the campaign's minimum (PD9). */
+export function agentsOnCampaign(agentsByState: Partial<AgencyAgentsByState>): number {
+  let n = 0;
+  for (const [state, count] of Object.entries(agentsByState)) {
+    if (countsTowardMinimum(state as keyof AgencyAgentsByState)) n += count ?? 0;
+  }
+  return n;
+}
+
 export async function readPredictiveOneToOne(
   campaign: AgencyCampaignRecord,
   agentsByState: Partial<AgencyAgentsByState>,
@@ -18,9 +27,7 @@ export async function readPredictiveOneToOne(
 ): Promise<AgencyPredictiveOneToOneReason | null> {
   if (campaign.status !== 'running' || campaign.dialling_mode !== 'predictive') return null;
   const predictiveEnabled = await predictiveFlagOn({ tenantId: campaign.tenant_id, accountId: campaign.account_id });
-  let agentsOnCampaign = 0;
-  for (const [state, n] of Object.entries(agentsByState)) {
-    if (countsTowardMinimum(state as keyof AgencyAgentsByState)) agentsOnCampaign += n ?? 0;
-  }
-  return predictiveOneToOneReason({ campaign, predictiveEnabled, mediaWorkers, agentsOnCampaign });
+  return predictiveOneToOneReason({
+    campaign, predictiveEnabled, mediaWorkers, agentsOnCampaign: agentsOnCampaign(agentsByState),
+  });
 }

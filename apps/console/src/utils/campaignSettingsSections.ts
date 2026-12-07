@@ -15,7 +15,8 @@ import type { SetupStepId } from './campaignSetup/setupSteps';
  *
  * A section shows only when it has something on the page. Every campaign has Agents: its break
  * limits are every campaign's (LF27), beside contact assignment and inbound calls when those are
- * on. Lifecycle and uploads needs `agency.supervise`, the floor of its reads. The ids are stable;
+ * on. Lifecycle and uploads needs `agency.supervise`, the floor of its reads. How to dial needs
+ * `agency_predictive_enabled`. The ids are stable;
  * rename a label freely, never an id, since links carry them.
  */
 export interface CampaignSettingsSectionDef {
@@ -96,6 +97,19 @@ export const CAMPAIGN_SETTINGS_SECTIONS: CampaignSettingsSectionDef[] = [
     ],
   },
   {
+    // How it dials (docs/predictive.md §3, CS27–): Power or Predictive, and under the Predictive
+    // card its settings, the message for when no agent is free first. Only with
+    // `agency_predictive_enabled` on, as the page shows it.
+    id: 'dialling-mode',
+    label: 'How to dial',
+    tab: 'agents',
+    keywords: [
+      'dialling mode', 'how to dial', 'power', 'power dialling', 'predictive', 'predictive dialling', 'ratio',
+      'calls per agent', 'calls per free agent', 'target abandoned rate', 'fewest agents', 'minimum agents',
+      'no agent free', 'abandon message', 'abandon clip', 'recorded message', 'answering machine', 'machine detection',
+    ],
+  },
+  {
     // CS12–CS13: the full retry table and the abandonment limit, with its grace (AG2).
     id: 'dialling-retries',
     label: 'Dialling and retries',
@@ -117,12 +131,15 @@ export const CAMPAIGN_SETTINGS_SECTIONS: CampaignSettingsSectionDef[] = [
 export interface CampaignSettingsSectionContext {
   /** The reader holds `agency.supervise`, the floor of Lifecycle and uploads' reads. */
   canSupervise: boolean;
+  /** `agency_predictive_enabled` is on: How to dial is shown (docs/predictive.md §3). */
+  predictive?: boolean;
 }
 
 /** The sections a campaign's Settings page has for this reader, in page order. */
 export function campaignSettingsSectionsFor(ctx: CampaignSettingsSectionContext): typeof CAMPAIGN_SETTINGS_SECTIONS {
   return CAMPAIGN_SETTINGS_SECTIONS.filter((section) => {
     if (section.id === 'roster-uploads') return ctx.canSupervise;
+    if (section.id === 'dialling-mode') return ctx.predictive === true;
     return true;
   });
 }

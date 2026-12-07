@@ -168,6 +168,72 @@
     "buckets": [],
     "by_campaign": []
   },
+  "my_stats_calls_taken": {
+    "agent_user_id": "u-7b1e5c4a-2d3f-4e6a-9b8c-7d6e5f4a3b2c",
+    "bucket": "day",
+    "from": "2026-11-19T18:30:00.000Z",
+    "to": "2026-11-20T18:30:00.000Z",
+    "totals": {
+      "attempts": 0,
+      "connected": 28,
+      "connect_rate_pct": null,
+      "successes": 6,
+      "success_rate_pct": 21.4286,
+      "talk_seconds": 5040,
+      "wrapup_seconds": 840,
+      "aht_seconds": 210,
+      "campaigns": 1,
+      "calls_taken": 30,
+      "occupancy": {
+        "shift_seconds": 28800,
+        "by_state": {
+          "offline": 0,
+          "available": 18000,
+          "reserved": 0,
+          "on_call": 5040,
+          "wrapup": 840,
+          "break": 4920
+        }
+      }
+    },
+    "buckets": [
+      {
+        "bucket_start": "2026-11-20",
+        "attempts": 0,
+        "connected": 28,
+        "successes": 6,
+        "talk_seconds": 5040,
+        "wrapup_seconds": 840,
+        "calls_taken": 30,
+        "occupancy": {
+          "shift_seconds": 28800,
+          "by_state": {
+            "offline": 0,
+            "available": 18000,
+            "reserved": 0,
+            "on_call": 5040,
+            "wrapup": 840,
+            "break": 4920
+          }
+        }
+      }
+    ],
+    "by_campaign": [
+      {
+        "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
+        "attempts": 0,
+        "connected": 28,
+        "successes": 6,
+        "talk_seconds": 5040,
+        "wrapup_seconds": 840,
+        "human_connects": 0,
+        "first_dials": 0,
+        "calls_taken": 30,
+        "connect_rate_pct": null,
+        "rates_reportable": false
+      }
+    ]
+  },
   "my_attempts": {
     "rows": [
       {
@@ -418,6 +484,27 @@
       "left_today_goes_to": "pool"
     },
     "as_of": "2026-11-20T03:31:00.000Z"
+  },
+  "my_day_calls_taken": {
+    "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
+    "timezone": "Asia/Kolkata",
+    "day_start": "2026-11-19T18:30:00.000Z",
+    "day_end": "2026-11-20T18:30:00.000Z",
+    "calls": 28,
+    "dialed": 0,
+    "calls_taken": 30,
+    "talk_seconds": 6720,
+    "will_pay": null,
+    "successes": 6,
+    "target": null,
+    "call_later": {
+      "rows": [],
+      "today": 0,
+      "overdue": 0,
+      "comes_to_me": false,
+      "left_today_goes_to": "pool"
+    },
+    "as_of": "2026-11-20T06:02:11.418Z"
   },
   "my_calls": {
     "rows": [

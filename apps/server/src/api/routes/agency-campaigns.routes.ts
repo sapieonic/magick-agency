@@ -7,6 +7,7 @@ import { registerCampaignSpineRoutes } from './agency-campaigns/spine.js';
 import { registerCampaignRetryRoutes } from './agency-campaigns/retry.js';
 import { registerCampaignLifecycleRoutes } from './agency-campaigns/lifecycle.js';
 import { registerCampaignArchiveRoutes } from './agency-campaigns/archive.js';
+import { registerAbandonClipRoutes } from './agency-campaigns/abandon-clips.js';
 export { parseStatusFilter } from './agency-campaigns/crud.js';
 
 /**
@@ -65,6 +66,12 @@ export interface AgencyCampaignRouteDeps {
        */
       inboundCapabilityBySession(sessionIds: readonly string[]): Map<string, boolean>;
     };
+    /**
+     * The predictive brake of this process's pacing engine (`PredictivePacingState.ratioNow`): a
+     * campaign's calls per free agent now, null when this process does not lead it (PR18).
+     * Optional: without it (a test's stub, no runtime) the stats serve `predictive.ratio: null`.
+     */
+    predictive?: { ratioNow(campaignId: string): number | null };
   };
   callManager: {
     accountConcurrencyGuard: Pick<AccountConcurrencyGuard, 'getDistributedAccountCount'>;
@@ -91,4 +98,6 @@ export async function agencyCampaignRoutes(
   await registerCampaignRetryRoutes(app);
   await registerCampaignLifecycleRoutes(app);
   await registerCampaignArchiveRoutes(app);
+  // The account's abandon clips (docs/predictive.md PR16): the recordings a campaign may name.
+  await registerAbandonClipRoutes(app);
 }

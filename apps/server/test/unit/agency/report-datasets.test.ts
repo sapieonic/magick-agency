@@ -229,7 +229,7 @@ describe('the agent review\'s pure blocks', () => {
   it('a session row: logged in is the rounded sum, and the state parts add up to it', () => {
     const r: ReportSessionDetailRow = {
       id: 's', agent_user_id: 'a', joined_at: T('2026-11-03T09:00:00Z'), left_at: null, kind: 'campaign', client_kind: 'web',
-      campaign_name: 'Spring', available_s: 0.4, on_call_s: 0.4, wrapup_s: 0.4, break_s: 0, dials: '2', drops: null,
+      campaign_name: 'Spring', available_s: 0.4, on_call_s: 0.4, wrapup_s: 0.4, break_s: 0, dials: '2', calls_taken: '3', drops: null,
     };
     const cells = sessionCells(r, false);
     const key = (k: string) => sessionColumns().findIndex((c) => c.key === k);
@@ -237,7 +237,10 @@ describe('the agent review\'s pure blocks', () => {
     const parts = ['available_s', 'on_call_s', 'wrapup_s', 'break_s'].map((k) => cells[key(k)] as number);
     expect(parts.reduce((s, v) => s + v, 0)).toBe(1);
     expect(sessionCells({ ...r, available_s: 100.75, on_call_s: 50.75, wrapup_s: null, break_s: 9.75 }, true, 'Ann'))
-      .toEqual(['Ann', '2026-11-03T09:00:00.000Z', null, 'Spring', 'Campaign', 'Web', 161, 101, 51, 0, 9, 2, 0]);
+      .toEqual(['Ann', '2026-11-03T09:00:00.000Z', null, 'Spring', 'Campaign', 'Web', 161, 101, 51, 0, 9, 2, 3, 0]);
+    // RP17: a session's predictive calls taken, beside (not inside) its dials.
+    expect(cells[key('calls_taken')]).toBe(3);
+    expect(cells[key('dials')]).toBe(2);
   });
 
   it('the calls sheet: self masks the phone and has no recording or sentiment cells (RP5, RP7)', () => {

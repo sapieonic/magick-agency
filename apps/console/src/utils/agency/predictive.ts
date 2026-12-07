@@ -1,0 +1,219 @@
+import type { AgencyPredictiveStats, AgencyStall } from '../../types/agency-campaign';
+import type { AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
+import { formatCount, pct, plural } from '../format/number';
+
+/**
+ * A predictive campaign's engine in words (docs/predictive.md PD9, PD10; docs/insights.md
+ * "Predictive dialling"): the 1:1 line of the health strip, Live floor's campaign card and the
+ * Health tab's Predictive dialling panel. One place, so the three say the same thing.
+ */
+
+/** Why it dials 1:1, after "Dialling 1:1: " (PD10's example: "predictive is off on this server"). */
+export function oneToOneReasonText(
+  reason: AgencyPredictiveOneToOneReason,
+  agents?: { onCampaign?: number; minimum?: number },
+): string {
+  switch (reason) {
+    case 'flag_off':
+      return 'predictive is off for this account';
+    case 'media_workers':
+      return 'predictive is off on this server';
+    case 'carrier_not_capable':
+      return 'this campaign’s carrier cannot cancel ringing calls';
+    case 'agents_below_minimum': {
+      const on = agents?.onCampaign;
+      const min = agents?.minimum;
+      // Both numbers, or neither (an older server sends no evidence on the stall).
+      if (typeof on === 'number' && typeof min === 'number') {
+        return `${plural(on, 'agent')} on the campaign, predictive needs ${formatCount(min)}`;
+      }
+      return 'fewer agents are on the campaign than its minimum';
+    }
+    default:
+      return 'predictive dialling cannot run now';
+  }
+}
+
+/** "Dialling 1:1: …" for a 1:1 stall, with the agents it carries. */
+export function oneToOneHeadline(stall: Extract<AgencyStall, { code: 'predictive_one_to_one' }>): string {
+  return `Dialling 1:1: ${oneToOneReasonText(stall.reason, {
+    onCampaign: stall.agents_on_campaign,
+    minimum: stall.min_agents,
+  })}.`;
+}
+
+/**
+ * What to do about it. Only a campaign short of agents goes back to predictive on its own; the
+ * others wait on a change someone has to make.
+ */
+export const ONE_TO_ONE_ADVICE: Record<AgencyPredictiveOneToOneReason, string> = {
+  flag_off: 'Ask support to turn predictive dialling back on for this account.',
+  media_workers: 'Ask support: predictive dialling needs a change to this server’s set-up.',
+  carrier_not_capable: 'Pause it and choose a carrier that can cancel ringing calls, or move it to power dialling.',
+  agents_below_minimum: 'It goes back to predictive on its own once enough agents join.',
+};
+
+/**
+ * How the campaign's figures count a ring cancelled as surplus. Today a cancelled ring is a placed
+ * dial: in the campaign's dials and its connect rate's denominator (docs/predictive.md PR21). Manas
+ * may rule them out of both; then this one line changes, and every place that shows the figure
+ * says so.
+ */
+export const RINGS_CANCELLED_COUNTING = 'Counted in the campaign’s dials and connect rate.';
+
+/**
+ * How a "No agent free" abandon is counted. True whatever is ruled on whether it uses one of the
+ * customer's attempts (PR23, open): it is an abandoned call (PD7).
+ */
+export const NO_AGENT_COUNTING = 'Counted as abandoned calls.';
+
+/** A ratio as the brake keeps it (two decimals at most): "1.6", "2", "1.25". */
+export function ratioText(ratio: number): string {
+  return String(Number(ratio.toFixed(2)));
+}
+
+/** A wait in milliseconds: "850 ms" under a second, "1.2 s" from one. */
+export function waitText(ms: number): string {
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`;
+  return `${Number((ms / 1000).toFixed(1))} s`;
+}
+
+/**
+ * Live floor's line for a predictive campaign's card: the brake now, or why it dials 1:1. Null for
+ * a power campaign, and for the 1:1 reason when the card's stall line already says it.
+ */
+export function predictiveCardLine(
+  predictive: AgencyPredictiveStats | null | undefined,
+  stall: AgencyStall | null | undefined,
+): string | null {
+  if (!predictive) return null;
+  const reason = predictive.one_to_one_reason;
+  if (reason) {
+    if (stall?.code === 'predictive_one_to_one') return null;
+    return `Predictive, dialling 1:1: ${oneToOneReasonText(reason, {
+      onCampaign: predictive.agents_on_campaign,
+      minimum: predictive.min_agents,
+    })}`;
+  }
+  if (predictive.ratio === null) return 'Predictive';
+  return `Predictive · ${ratioText(predictive.ratio)} calls per free agent (most ${ratioText(predictive.ceiling)})`;
+}
+
+/** One figure of the panel. */
+export interface PredictiveFigure {
+  value: string;
+  sub: string;
+  withheld: boolean;
+}
+
+/** The Predictive dialling panel's figures, from the stats' `predictive` block and the guardrail's. */
+export interface PredictivePanelFigures {
+  ratio: PredictiveFigure;
+  /** Today's abandoned rate against the target; `ratePct` drawn on the meter when judged. */
+  abandoned: PredictiveFigure & { ratePct: number | undefined; targetPct: number };
+  /** The pause limit and its own window, the rolling 24 hours. */
+  pauseLimit: string;
+  noAgent: PredictiveFigure;
+  ringsCancelled: PredictiveFigure;
+  pooledDials: PredictiveFigure;
+  wait: PredictiveFigure;
+  /** "today from midnight (Asia/Kolkata)", or null when today's figures did not load. */
+  dayNote: string | null;
+}
+
+const NOT_LOADED: PredictiveFigure = { value: '—', sub: 'Could not load today’s figures. They refresh on their own.', withheld: true };
+
+export function predictivePanelFigures(
+  predictive: AgencyPredictiveStats,
+  guardrail: { ceilingPct: number; rate24hPct: number | null | undefined },
+  campaignStatus: string,
+): PredictivePanelFigures {
+  const today = predictive.today;
+  const ratio: PredictiveFigure = (() => {
+    if (campaignStatus !== 'running') {
+      return { value: '—', sub: `Not dialling now. Most ${ratioText(predictive.ceiling)} calls per free agent.`, withheld: true };
+    }
+    if (predictive.one_to_one_reason) {
+      return {
+        value: '1',
+        sub: `Dialling 1:1: ${oneToOneReasonText(predictive.one_to_one_reason, {
+          onCampaign: predictive.agents_on_campaign,
+          minimum: predictive.min_agents,
+        })}.`,
+        withheld: false,
+      };
+    }
+    if (predictive.ratio === null) {
+      return { value: '—', sub: 'Not known on this server just now. Refresh in a moment.', withheld: true };
+    }
+    return {
+      value: ratioText(predictive.ratio),
+      sub: `Most ${ratioText(predictive.ceiling)}. The brake moves it every 15 seconds.`,
+      withheld: false,
+    };
+  })();
+
+  const target = predictive.target_abandoned_pct;
+  const pauseLimit = guardrail.rate24hPct === null || guardrail.rate24hPct === undefined
+    ? `Pause limit ${pct(guardrail.ceilingPct, 2)}, judged over the last 24 hours, not today.`
+    : `Pause limit ${pct(guardrail.ceilingPct, 2)}, judged over the last 24 hours (now ${pct(guardrail.rate24hPct)}), not today.`;
+
+  if (!today) {
+    return {
+      ratio,
+      abandoned: { ...NOT_LOADED, ratePct: undefined, targetPct: target },
+      pauseLimit,
+      noAgent: NOT_LOADED,
+      ringsCancelled: NOT_LOADED,
+      pooledDials: NOT_LOADED,
+      wait: NOT_LOADED,
+      dayNote: null,
+    };
+  }
+
+  const judged = today.abandoned_pct !== null;
+  const abandoned = judged
+    ? {
+      value: pct(today.abandoned_pct!),
+      sub: `${formatCount(today.abandoned)} of ${formatCount(today.answered)} answered calls today.`,
+      withheld: false,
+      ratePct: today.abandoned_pct!,
+      targetPct: target,
+    }
+    : {
+      value: 'Not judged yet',
+      sub: `Not judged until ${formatCount(today.judged_from_answered)} answered calls: ${formatCount(today.answered)} so far, ${formatCount(today.abandoned)} abandoned.`,
+      withheld: true,
+      ratePct: undefined,
+      targetPct: target,
+    };
+
+  return {
+    ratio,
+    abandoned,
+    pauseLimit,
+    noAgent: {
+      value: formatCount(today.no_agent_abandoned),
+      sub: `Answered when no agent was free. ${NO_AGENT_COUNTING}`,
+      withheld: false,
+    },
+    ringsCancelled: {
+      value: formatCount(today.rings_cancelled),
+      sub: `Hung up while ringing: more rang than the free agents could take. ${RINGS_CANCELLED_COUNTING}`,
+      withheld: false,
+    },
+    pooledDials: {
+      value: formatCount(today.pooled_dials),
+      sub: 'Dials placed ring first: the agent is picked when the customer answers.',
+      withheld: false,
+    },
+    wait: today.answer_to_agent_ms
+      ? {
+        value: waitText(today.answer_to_agent_ms.p50),
+        sub: `The middle wait. 9 in 10 within ${waitText(today.answer_to_agent_ms.p90)}, over ${plural(today.pooled_bound, 'call')} joined to an agent today.`,
+        withheld: false,
+      }
+      : { value: '—', sub: 'No ring-first call has reached an agent today.', withheld: true },
+    dayNote: `today from midnight (${today.timezone})`,
+  };
+}

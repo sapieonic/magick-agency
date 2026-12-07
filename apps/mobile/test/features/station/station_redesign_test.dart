@@ -183,6 +183,7 @@ void main() {
       addTearDown(container.dispose);
       final day = await container.read(stationMyDayProvider('c1').future);
       expect(day, MyDayView(callsToday: 42, talkSeconds: 6720, dialled: 131, target: 120, willPay: 12, dayEnd: DateTime.utc(2026, 11, 20, 18, 30)));
+      expect(day!.callsTaken, 0);
       final later = await container.read(stationCallLaterProvider((campaignId: 'c1', offered: false)).future);
       expect(later.items.map((i) => (i.name, i.overdue)), [('Sunita Patil', true), ('', false), ('Imran Shaikh', false)]);
       expect([later.today, later.todayCount, later.comesToMe, later.leftGoesToPool], [2, 2, true, false]);

@@ -70,6 +70,7 @@ export const twilioLifecycle: CarrierLifecycle = {
     return {
       carrierCallId: n.callSid,
       wasAnswered: n.wasAnswered,
+      ...(n.machine ? { answeredByMachine: true } : {}),
       classify: (answered: boolean) => classifyTwilioOutcome({ ...n, wasAnswered: answered }),
     };
   },

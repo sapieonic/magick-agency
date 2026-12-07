@@ -89,7 +89,7 @@ export interface AgentReviewBreakOverruns {
 /**
  * One local day in `range.timezone`. Every day of the window is present, zeros included, so
  * `daily.length === range.days`. Columns sum to the window figures: `dials` to
- * `record.attempts`, `connected` and `conversations` to `record.connected`, `successes` to
+ * `record.attempts`, `calls_taken` to `record.calls_taken`, `connected` and `conversations` to `record.connected`, `successes` to
  * `record.successes`, `talk_s` to `record.talk_seconds`, the state seconds to `presence.by_state`.
  *
  * Seconds (`station_s`, the four state columns, `talk_s`) are WHOLE seconds: each column is
@@ -112,8 +112,17 @@ export interface AgentReviewDailyRow {
   wrapup_s: number;
   available_s: number;
   break_s: number;
-  /** Placed dials reserved to the agent, wrap-up redials included (the record's `attempts`). */
+  /**
+   * Placed dials reserved to the agent before the dial, wrap-up redials included (the record's
+   * `attempts`). A predictive call put through to them at the answer is not one (RP17).
+   */
   dials: number;
+  /**
+   * Predictive calls put through to the agent at the answer (the record's `calls_taken`, RP17):
+   * in `connected`, `conversations`, `successes` and `talk_s`, in neither `dials` nor the connect
+   * rate's counts. Absent from a dataset built before it, read as 0.
+   */
+  calls_taken?: number;
   /** Placed dials that were not wrap-up redials: the connect rate's denominator. */
   first_dials: number;
   /**

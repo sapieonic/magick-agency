@@ -214,6 +214,7 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_inbound_call.ring_accepted', label: 'Agent answered an inbound call ringing their phone', group: 'Calls', product: 'agency' },
   { value: 'agency_inbound_clip.uploaded', label: 'Inbound recording uploaded', group: 'Calls', product: 'agency' },
   { value: 'agency_inbound_clip.deleted', label: 'Inbound recording deleted', group: 'Calls', product: 'agency' },
+  { value: 'agency_abandon_clip.uploaded', label: 'Abandon clip uploaded', group: 'Campaign', product: 'agency' },
   { value: 'agency_push_device.ring_opt_in_changed', label: 'Agent turned inbound ringing on or off for a phone', group: 'Calls', product: 'agency' },
   { value: 'agency_push_device.revoked', label: 'Agent removed a phone from inbound ringing', group: 'Calls', product: 'agency' },
   // Live call listening (docs/listening.md): "listening" in both, so neither reads as the agent's act.

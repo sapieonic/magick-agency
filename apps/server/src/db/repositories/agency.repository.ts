@@ -131,6 +131,10 @@ export {
   brakeDayZone,
 } from './agency/predictive-brake.repository.js';
 export type { BrakeCounts, BrakePeriodCounts } from './agency/predictive-brake.repository.js';
+export {
+  AgencyPredictiveTodayRepository,
+  agencyPredictiveTodayRepository,
+} from './agency/predictive-today.repository.js';
 export { AgencyAgentStatsRepository, agencyAgentStatsRepository } from './agency/agent-stats.repository.js';
 export {
   AgencyInsightsPacingRepository,
@@ -369,6 +373,9 @@ export type { InboundCallSignalRow, InboundContactCandidateRow, InboundRouteSche
 // The account's recordings as the inbound route editor sees them (docs/inbound.md §8.4).
 export { AgencyInboundClipRepository, agencyInboundClipRepository } from './agency/inbound-clip.repository.js';
 export type { InboundClipUsage } from './agency/inbound-clip.repository.js';
+// The account's abandon clips: active audio announcements a campaign may name (docs/predictive.md PR16).
+export { AgencyAbandonClipRepository, agencyAbandonClipRepository } from './agency/abandon-clip.repository.js';
+export type { AbandonClipAudioRow, AbandonClipInput } from './agency/abandon-clip.repository.js';
 // The inbound summary's reads (docs/inbound.md §11).
 export {
   AgencyInboundReportRepository,

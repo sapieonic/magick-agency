@@ -229,7 +229,7 @@ describe('the board', () => {
     expect(Object.keys(board.campaigns[0]!.stats!).sort()).toEqual([
       'abandoned_24h', 'abandonment_ceiling_pct', 'agents_by_state', 'agents_live', 'answered_24h',
       'attempts_connected', 'attempts_live', 'attempts_total', 'concurrency', 'contacts_completed',
-      'contacts_exhausted', 'contacts_pending', 'contacts_suppressed', 'contacts_total', 'stall',
+      'contacts_exhausted', 'contacts_pending', 'contacts_suppressed', 'contacts_total', 'predictive', 'stall',
     ]);
   });
 

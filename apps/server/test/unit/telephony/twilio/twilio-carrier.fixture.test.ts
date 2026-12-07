@@ -100,6 +100,15 @@ describe('Twilio carrier fixture', () => {
       else expect(meta['dispositionStatus']).toBe(e.event.dispositionStatus);
     });
 
+    it('the lifecycle reads a machine verdict exactly when AnsweredBy names a machine or a fax', () => {
+      const event = twilioCallEvent(n, 'call-1');
+      if (!event) return;
+      const by = e.params['AnsweredBy'] ?? '';
+      expect(twilioLifecycle.readEvent(event).answeredByMachine === true).toBe(by.startsWith('machine_') || by === 'fax');
+      // Still the answer event: the bridge decides what a verdict does.
+      if (e.kind === 'answer') expect(event.eventType).toBe('answer');
+    });
+
     it('classifies as pinned (terminal statuses only), through the bridge lifecycle too', () => {
       if (e.classification === null) {
         expect(isTerminal(e)).toBe(false);
@@ -154,7 +163,7 @@ describe('normalizeTwilioCallback on malformed params', () => {
     });
     expect(n).toEqual({
       kind: 'status', callSid: '', accountSid: '', callStatus: 'busy', sipResponseCode: '',
-      recordingSid: '', recordingStatus: '', wasAnswered: false,
+      recordingSid: '', recordingStatus: '', wasAnswered: false, machine: false,
     });
     expect(normalizeTwilioCallback('recording', {}).recordingSid).toBe('');
   });

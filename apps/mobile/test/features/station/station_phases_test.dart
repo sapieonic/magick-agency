@@ -50,6 +50,34 @@ void main() {
       expect(find.textContaining('/ 120'), findsOneWidget);
     });
 
+    testWidgets('My day on a predictive day (CP19): Calls taken instead of "0 numbers dialled", fits at 200% text', (tester) async {
+      await pumpStation(
+        tester,
+        station(),
+        myDay: const MyDayView(callsToday: 28, talkSeconds: 5040, dialled: 0, callsTaken: 30),
+        size: const Size(360, 640),
+        textScale: 2,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('my-day-calls-taken')), findsOneWidget);
+      expect(find.text(StationCopy.callsTaken), findsOneWidget);
+      expect(find.text('30'), findsOneWidget);
+      expect(find.byKey(const Key('my-day-dialled')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('my-day-calls-taken')));
+      await tester.pump();
+      final r = tester.getRect(find.byKey(const Key('my-day-calls-taken')));
+      expect(r.left >= 0 && r.right <= 360 && r.top >= 0 && r.bottom <= 640, isTrue, reason: '$r');
+    });
+
+    testWidgets('My day with dials and calls taken keeps Numbers dialled; Will pay wins over both', (tester) async {
+      await pumpStation(tester, station(), myDay: const MyDayView(callsToday: 28, talkSeconds: 60, dialled: 12, callsTaken: 30));
+      expect(find.byKey(const Key('my-day-dialled')), findsOneWidget);
+      expect(find.byKey(const Key('my-day-calls-taken')), findsNothing);
+      await pumpStation(tester, station(), myDay: const MyDayView(callsToday: 28, talkSeconds: 60, dialled: 0, callsTaken: 30, willPay: 4));
+      expect(find.byKey(const Key('my-day-will-pay')), findsOneWidget);
+      expect(find.byKey(const Key('my-day-calls-taken')), findsNothing);
+    });
+
     testWidgets('no My day while the read has nothing: no tile shows a number it does not have', (tester) async {
       await pumpStation(tester, station());
       expect(find.byKey(const Key('my-day')), findsNothing);

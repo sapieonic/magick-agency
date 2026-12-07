@@ -7,8 +7,10 @@ export const plivoCapabilities: CarrierDescriptor = {
   name: 'plivo',
   // A ringing dial is cancelled by its request id (`DELETE /Request/{id}/`).
   cancelsRinging: true,
-  // Not until stage 8 wires Plivo's machine detection (docs/predictive.md PD6).
-  machineDetection: false,
+  // Synchronous answering-machine detection on the create-call (`machine_detection=true`, its
+  // verdict as `Machine` on the answer callback; `plivo.adapter.ts`, docs/carriers.md), pinned
+  // by the carrier conformance test (docs/predictive.md stage 8).
+  machineDetection: true,
   // Tenants' own accounts only (B18): the service has no Plivo account.
   accounts: { service: false, tenant: true },
   // The inbound Application on a tenant's account (docs/inbound.md).

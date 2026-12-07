@@ -182,6 +182,7 @@ describe('which outcomes may be mapped', () => {
       'Failed',
       'Invalid number',
       'Abandoned (nobody free)',
+      'Answering machine',
     ]);
   });
 });

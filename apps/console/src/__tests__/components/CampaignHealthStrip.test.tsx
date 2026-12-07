@@ -221,3 +221,24 @@ describe('the evidence facts are separated by real text', () => {
     expect(evidence).toContain('·');
   });
 });
+
+describe('a predictive campaign dialling 1:1', () => {
+  afterEach(cleanup);
+  it('names the reason in plain words, and the agents and the minimum when too few are on', () => {
+    render(
+      <MemoryRouter>
+        <CampaignHealthStrip
+          stats={stats({ stall: { code: 'predictive_one_to_one', reason: 'agents_below_minimum', agents_on_campaign: 6, min_agents: 10 } })}
+          campaignId="c-pred"
+          campaignStatus="running"
+          role="account_admin"
+        />
+      </MemoryRouter>,
+    );
+    const strip = screen.getByTestId('health-strip-diagnosis');
+    expect(strip.getAttribute('data-stall-code')).toBe('predictive_one_to_one');
+    expect(strip.textContent).toContain('Dialling 1:1: 6 agents on the campaign, predictive needs 10.');
+    expect(strip.textContent).toContain('It goes back to predictive on its own once enough agents join.');
+  });
+});
+

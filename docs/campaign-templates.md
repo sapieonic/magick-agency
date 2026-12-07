@@ -71,7 +71,7 @@ campaign fields belong to which section. Nothing else lists them.
 | `safety` | `abandonment_ceiling_pct`, `abandonment_grace_ms` | yes | yes | AC2's note above 3%; the grace beside the limit (AG4). A template saved before the grace that sets `safety` reads 3 s, the built-in |
 | `assignment` | `assignment_mode`, `on_unstaff`, `callback_owner_grace_minutes`, `callback_fallback`, `allow_agent_retry`, `agent_retry_rounds`, `agent_retry_cooldown_minutes` | yes | yes | Only where contact assignment is on |
 | `inbound` | `inbound_sticky_enabled` | yes | yes | Only where inbound is on |
-| `dialling` | `dialling_mode`, `predictive_ceiling`, `predictive_target_abandoned_pct`, `predictive_min_agents`, `no_agent_action`, `machine_detection` | yes | yes | Only where `agency_predictive_enabled` is on; checked as a campaign is for what a template holds (`predictive.md` §11, PR29). Carried hidden by the console until phase 3 |
+| `dialling` | `dialling_mode`, `predictive_ceiling`, `predictive_target_abandoned_pct`, `predictive_min_agents`, `no_agent_action`, `machine_detection` | yes | yes | Only where `agency_predictive_enabled` is on; checked as a campaign is for what a template holds (`predictive.md` §11, PR29). Edited on Agents & timing after `assignment` with How to dial's block (`campaign-setup.md` CS35) |
 | `numbers` | `caller_ids`, `telephony_provider`, `telephony_credential_id` | no | yes | CT15 |
 | `automations` | `automation_rules` | no | yes | MagickVoice automation rules ([`integrations.md`](integrations.md) MV34, MV35): account-only (a rule names the account's MagickVoice connection or automation); edited with the rule editor where `agency_automations_enabled` is on (CT24), hidden and kept on a save where it is off; a rule naming a code the filled-in outcomes lack is left out (note `automation_codes_missing`) |
 
@@ -347,7 +347,7 @@ key (`sectionSources`); the steps place them and know nothing of templates:
 | `recording` | Agents & timing, the record and call summary rows |
 | `agent_screen` | Agents & timing, the number display and daily target rows; and the Script card on Purpose & buttons |
 | `safety`, `breaks`, `assignment`, `inbound` | Agents & timing, their blocks under Advanced (the last two only where their flags are on) |
-| `dialling` | Agents & timing (phase 3, `predictive.md` §3); until then carried through the form unseen |
+| `dialling` | Agents & timing, How to dial's heading (`campaign-setup.md` CS27, CS35), where `agency_predictive_enabled` is on |
 
 A step card whose section changed carries no extra mark; the chip says it. A template's script
 shows on Purpose & buttons under the buttons, in a Script card as Settings shows it, read-only
@@ -371,7 +371,7 @@ stays at the bottom.
 |---|---|---|
 | Name & number | `numbers` | Account templates only (CT15): an organisation template has no such tab and opens on Purpose & buttons |
 | Purpose & buttons | `outcomes`, `automations`, `agent_screen` | The automations (account templates, with `agency_automations_enabled` on, CT24) after the outcomes they follow; the agent screen whole, with its script |
-| Agents & timing | `hours`, `retries`, `wrapup`, `recording`, `breaks`, `safety`, `assignment`, `inbound`, `dialling` | Assignment and inbound only where their flags are on (`useTemplateSectionKeys`); dialling not shown until phase 3 |
+| Agents & timing | `hours`, `retries`, `wrapup`, `recording`, `breaks`, `safety`, `assignment`, `inbound`, `dialling` | Assignment, dialling and inbound only where their flags are on (`useTemplateSectionKeys`) |
 
 A section is one Use/Set choice (CT2), so it lives whole on one tab. The agent screen holds the
 script, how the number is shown and the daily target; it is on Purpose & buttons because the script
@@ -396,6 +396,7 @@ section (`TemplateSectionEditors`):
 | `wrapup` | The wrap-up row (`WrapupRow`), then what agents do after it and redial from wrap-up |
 | `recording` | The record and call summary rows (`RecordingRows`); an organisation template has the record row only (CT5) |
 | `breaks`, `safety`, `assignment`, `inbound` | The blocks Agents & timing keeps under Advanced |
+| `dialling` | How to dial's cards and Predictive settings (`DiallingModeBlock`, `campaign-setup.md` CS35): no message, no team-size fact, Predictive with agents' own lists in the same template a finding on the section |
 
 The steps' blocks were extracted into `pages/campaigns/agency/setup/` and the steps use them too, so
 there is one implementation; the rules stay in `utils/campaignSetup/*`,

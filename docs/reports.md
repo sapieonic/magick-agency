@@ -48,6 +48,7 @@ console ──POST /proxy/agency/reports──► server (agency area, main proc
 | RP14 | A subscription produces one run per `(subscription_id, period_start)` (unique index); catch-up sends only the most recent missed period. Cadences: daily, weekly, monthly. | build |
 | RP15 | The renderer is its own workspace app, `apps/report-renderer` (release-please component `report-renderer`), depending only on `@magick-agency/contracts`; the server lists it as a devDependency (the `inline` renderer, for development and tests), so the production server image does not carry it; one PDF path (React → HTML → headless Chromium via `puppeteer-core`), Excel via exceljs' streaming writer. | build |
 | RP16 | Ad hoc runs email the requester only when the request sets `email_me`; the console shows readiness by polling. | build |
+| RP17 | **Predictive calls taken are not dials** (predictive phase 3, 2026-12-07; Compare's CP19). A predictive call put through to an agent at the answer (`pooled`, 0097) is a call they took. In the agent review, its dials, first dials, people reached and connect rate (the record, the roster row, the day rows, the per-campaign rows, the sessions sheet) count only the dials placed for the agent; the calls they took are **Calls taken** (`calls_taken` on the record, the rows and the day rows; a Calls taken column on the sessions sheet), and they stay in connected calls, conversations, successes, talk and handle time. An agent with calls taken and no connect rate to quote reads "— (predictive calls only)" with the reason ("predictive calls are rung for the whole team, not dialled for one agent"), never a near-100% figure, in the PDF and the workbook; the review's notes and definitions say what a call taken is. The campaign report's agents table (Insights' rows, IN15) and the account report's (the roster's rows) carry the same column and dash; the campaign's and account's own figures count every dial, whoever took it. In the PDF the Calls taken column and its note appear only where some agent took such a call, so a power-only report keeps its columns; the workbook always has the column. Rows before 0097 read as dials (no backfill, staging only) | Default (predictive phase 3, 2026-12-07), pending Manas |
 
 ## Contracts (`packages/contracts`)
 
@@ -211,6 +212,18 @@ the routes' own lookup, remembered per process); a zone Postgres does not know
 fails assembly with a clear message rather than the account's days being cut in UTC silently. RP1 is held by `test/integration/api/report-datasets-oracle.test.ts`,
 which checks every block a screen serves against that screen's response for the same window,
 fetched through `buildApp` + `inject`.
+
+**Predictive calls taken (RP17).** The agent review's attempt reads take the per-agent metrics
+(`AGENCY_AGENT_ATTEMPT_METRICS_SQL`: `agentAttemptDays`, and the record and roster through their
+repositories), so `dials` and the connect rate's counts are over the dials placed for the agent and
+`calls_taken` comes beside them; `agentOutcomes` keeps the conversation counts (a call taken is a
+conversation). The sessions statements (agent and campaign) split each session's attempts into
+`dials` (not pooled) and `calls_taken`. The renderer's `agentServedConnectRate` and
+`agentActivityConnectRate` (`src/format`, `src/rates.ts`) turn a rate that cannot be quoted for an
+agent with calls taken into `rung_for_team`, printed "— (predictive calls only)". Definitions:
+`calls_taken` on all three kinds (the agent's own; the agents table's on the campaign and account
+reports), `dials`, `connect_rate`, `success_rate` (its floor is on connected calls) and `agent_rates`
+reworded.
 
 **The window.** A run's `[range_from, range_to)` (local midnights of `range.timezone`). Every
 Insights read is served the range its route would serve for those two instants

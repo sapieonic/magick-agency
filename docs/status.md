@@ -295,7 +295,7 @@ record:
 | A same-code replay of an older attempt's disposition reopens a `completed` contact to `pending` | `integration/load/disposition-storm.test.ts` | Whether a superseded attempt may move the contact at all |
 | The lifecycle audit's `from` is the status the pre-check read, not the one the update moved from | `integration/load/campaign-mutation-races.test.ts` | `transitionStatus`'s SQL, pinned by text in several tests |
 | Two concurrent PATCHes can combine into an empty calling window (10:00–10:00) | `integration/load/campaign-mutation-races.test.ts` | Validate against the row the update writes |
-| A multipart part with no headers makes `request.file()` never settle; the request hangs | `integration/load/hostile-input-fuzz.test.ts` | A parse deadline that also tears down the socket |
+| A multipart part with no headers makes `request.file()` never settle; the request hangs (the roster upload, the abandon clip upload, and the inbound recording upload behind its flag) | `integration/load/hostile-input-fuzz.test.ts` | A parse deadline that also tears down the socket |
 
 **Observed, not pinned:** the per-IP rate-limit bucket (200/min default) is shared by a whole floor
 behind one office NAT, so `RATE_LIMIT_MAX` needs sizing for such a deployment (sized 2026-11-02); with the

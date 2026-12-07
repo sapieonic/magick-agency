@@ -839,6 +839,7 @@ final class MyDay {
     required this.dayEnd,
     required this.calls,
     required this.dialed,
+    this.callsTaken = 0,
     required this.talkSeconds,
     this.willPay,
     required this.successes,
@@ -856,6 +857,7 @@ final class MyDay {
       dayEnd: j.time('day_end'),
       calls: j.integer('calls'),
       dialed: j.integer('dialed'),
+      callsTaken: callsTakenOf(j),
       talkSeconds: j.integer('talk_seconds'),
       willPay: j.integerOrNull('will_pay'),
       successes: j.integer('successes'),
@@ -877,8 +879,14 @@ final class MyDay {
   /// Conversations: what the target bar counts.
   final int calls;
 
-  /// Every dial for this agent today; context only.
+  /// Every dial for this agent today; context only. A predictive call put
+  /// through to them is not one: it is in [callsTaken].
   final int dialed;
+
+  /// Predictive calls put through to this agent today when a customer
+  /// answered (rung for the team, not dialled for them; [calls] counts them
+  /// like any call they handled, CP19). 0 from a server older than the field.
+  final int callsTaken;
   final int talkSeconds;
 
   /// Outcomes today that recorded a pay date; null when the campaign has no
@@ -902,6 +910,7 @@ final class MyDay {
       other.dayEnd == dayEnd &&
       other.calls == calls &&
       other.dialed == dialed &&
+      other.callsTaken == callsTaken &&
       other.talkSeconds == talkSeconds &&
       other.willPay == willPay &&
       other.successes == successes &&
@@ -917,6 +926,7 @@ final class MyDay {
     dayEnd,
     calls,
     dialed,
+    callsTaken,
     talkSeconds,
     willPay,
     successes,

@@ -225,9 +225,9 @@ const RULES: Case[] = [
 
   // ── retry_policy ─────────────────────────────────────────────────────────
   {
-    name: "'machine' is refused — AMD is off, so the rule could never fire",
-    body: { retry_policy: { machine: { max_attempts: 2 } } },
-    rejectField: 'retry_policy.machine',
+    name: "'answering_machine' is refused — the outcome is 'machine'",
+    body: { retry_policy: { answering_machine: { max_attempts: 2 } } },
+    rejectField: 'retry_policy.answering_machine',
   },
   {
     name: "'voicemail' as a retry KEY is refused (it is a disposition, not an outcome)",

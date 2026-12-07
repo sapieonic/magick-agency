@@ -14,6 +14,10 @@ import { OutcomeDispositionMap } from '../OutcomeDispositionMap';
 import { AssignmentFields } from '../AssignmentFields';
 import { InboundStickyField } from '../InboundStickyField';
 import { AgentPicker } from './AgentPicker';
+import { DiallingModeBlock } from './DiallingModeBlock';
+import { ChoicePrompt } from '../../../../components/campaign-setup';
+import { DIALLING_CONFLICT_COPY, type PredictiveUnavailableReason } from '../../../../utils/agency/dialling';
+import type { AgencyAssignmentMode } from '@magick-agency/contracts/agency';
 import { CallingHoursBlock } from './CallingHoursBlock';
 import { UnansweredRuleBlock } from './UnansweredRuleBlock';
 import { AgentScreenRows, RecordingRows, WrapupRow, type RecordingControls } from './AgentScreenRows';
@@ -72,6 +76,23 @@ export interface AgentsTimingStepProps {
   breakLimits?: ReactNode;
   /** The `agency_contact_assignment_enabled` flag is on (as `CampaignBehaviourSection` takes it). */
   assignment?: { modeLocked: boolean };
+  /**
+   * How the campaign dials (docs/predictive.md §3): given only where `agency_predictive_enabled` is
+   * on; left out, no card is shown and nothing about it is checked. `unavailable`: why Predictive
+   * cannot be chosen; `machineDetection`: the carrier declares the answering-machine check;
+   * `lockedLine`: why the mode cannot change now (not a draft nor paused), else null; `clip`: the
+   * message picker, first in the predictive settings; `clipSet`: whether the campaign has a message
+   * (null when it cannot be told; left out, the form's `abandonClipId` says), a predictive campaign
+   * without one being a finding here.
+   */
+  dialling?: {
+    unavailable: PredictiveUnavailableReason | null;
+    machineDetection: boolean;
+    lockedLine: string | null;
+    clip?: (finding: string | null) => ReactNode;
+    clipSet?: boolean | null;
+    forceFoldOpen?: boolean;
+  };
   /** The `agency_inbound_enabled` flag is on: "Put callers through to their agent". */
   inbound?: boolean;
   /**
@@ -90,7 +111,7 @@ export interface AgentsTimingStepProps {
    * screen switches, and under Advanced the retry rules (the table and the abandonment limit) and
    * the agents' rules (contact assignment, inbound callers and the break limits).
    */
-  anchors?: { whenToCall?: string; agentScreen?: string; retries?: string; agentRules?: string };
+  anchors?: { whenToCall?: string; agentScreen?: string; retries?: string; agentRules?: string; dialling?: string };
   /** The viewer cannot write campaigns: every control is locked. */
   readOnly?: boolean;
   /**
@@ -117,6 +138,7 @@ export function AgentsTimingStep({
   agentScreen,
   breakLimits,
   assignment,
+  dialling,
   inbound = false,
   unansweredOutcomes = true,
   forceAdvancedOpen = false,
@@ -149,12 +171,15 @@ export function AgentsTimingStep({
     if (readOnly) return {};
     // The rules' findings are Purpose & buttons', but a campaign trigger's are this step's (MV145).
     const found = Object.fromEntries(
-      Object.entries(validateConfig(config, editorOn && automation ? automation.checks : {}))
+      Object.entries(validateConfig(config, {
+        ...(editorOn && automation ? automation.checks : {}),
+        ...(dialling ? { dialling: dialling.clipSet === undefined ? {} : { clip: dialling.clipSet } } : {}),
+      }))
         .filter(([field]) => !field.startsWith('automation_rules') || isCampaignRulePath(field, config.automationRules)),
     );
     const target = dailyTarget === undefined ? null : dailyTargetError(dailyTarget);
     return target ? { ...found, daily_target_calls: target } : found;
-  }, [readOnly, config, dailyTarget, editorOn, automation]);
+  }, [readOnly, config, dailyTarget, editorOn, automation, dialling]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
     () => new Set(Object.keys(live).filter((field) => !(field in fieldErrors))),
@@ -174,6 +199,23 @@ export function AgentsTimingStep({
   const hiddenCampaignRuleRefusals = editorOn ? [] : Object.entries(campaignRuleServer);
 
   const setRetry = (retryPolicy: CampaignConfigState['retryPolicy']) => onChange({ ...config, retryPolicy });
+
+  /*
+    PD4, the other way: an assignment to agents asked on a predictive campaign waits for the
+    supervisor's pick ("Switch to Power" or "Keep the shared list"); neither setting changes before.
+  */
+  const [assignmentConflict, setAssignmentConflict] = useState<AgencyAssignmentMode | null>(null);
+  const predictive = dialling !== undefined && config.dialling.mode === 'predictive';
+  useEffect(() => {
+    if (!predictive) setAssignmentConflict(null);
+  }, [predictive]);
+  const onAssignmentChange = (next: CampaignConfigState['assignment']) => {
+    if (predictive && next.mode !== 'pool' && next.mode !== config.assignment.mode) {
+      setAssignmentConflict(next.mode);
+      return;
+    }
+    onChange({ ...config, assignment: next });
+  };
 
   /* ── Advanced ───────────────────────────────────────────────────────────── */
   const [ownOpen, setOwnOpen] = useState(false);
@@ -269,6 +311,30 @@ export function AgentsTimingStep({
         </SetupCard>
       </SetupColumns>
 
+      {dialling ? (
+        <DiallingModeBlock
+          dialling={config.dialling}
+          onChange={(next) => onChange({ ...config, dialling: next })}
+          assignmentMode={config.assignment.mode}
+          onUseSharedList={() => onChange({
+            ...config,
+            assignment: { ...config.assignment, mode: 'pool' },
+            dialling: { ...config.dialling, mode: 'predictive' },
+          })}
+          pauseLimitPct={config.abandonmentCeilingPct}
+          ticked={staffing.selected.length}
+          unavailable={dialling.unavailable}
+          machineDetection={dialling.machineDetection}
+          lockedLine={dialling.lockedLine}
+          errors={errors}
+          clip={dialling.clip}
+          readOnly={readOnly}
+          badge={sources.dialling}
+          id={anchors?.dialling}
+          forceFoldOpen={dialling.forceFoldOpen}
+        />
+      ) : null}
+
       <div ref={foldRef}>
         <AdvancedFold
           summary={ADVANCED_SUMMARY}
@@ -317,12 +383,31 @@ export function AgentsTimingStep({
             {assignment || inbound || breakLimits ? (
               <div className={styles.advanced} id={anchors?.agentRules}>
                 {assignment ? sourced('assignment', (
-                  <AssignmentFields
-                    assignment={config.assignment}
-                    onChange={(next) => onChange({ ...config, assignment: next })}
-                    errors={errors}
-                    modeLocked={assignment.modeLocked}
-                  />
+                  <>
+                    <AssignmentFields
+                      assignment={config.assignment}
+                      onChange={onAssignmentChange}
+                      errors={errors}
+                      modeLocked={assignment.modeLocked}
+                    />
+                    {assignmentConflict !== null ? (
+                      <ChoicePrompt
+                        text={DIALLING_CONFLICT_COPY.shared_list_needed.text}
+                        acceptLabel={DIALLING_CONFLICT_COPY.shared_list_needed.accept}
+                        declineLabel={DIALLING_CONFLICT_COPY.shared_list_needed.decline}
+                        onAccept={() => {
+                          onChange({
+                            ...config,
+                            assignment: { ...config.assignment, mode: assignmentConflict },
+                            dialling: { ...config.dialling, mode: 'power' },
+                          });
+                          setAssignmentConflict(null);
+                        }}
+                        onDecline={() => setAssignmentConflict(null)}
+                        testId="assignment-conflict"
+                      />
+                    ) : null}
+                  </>
                 )) : null}
                 {inbound ? sourced('inbound', (
                   <InboundStickyField

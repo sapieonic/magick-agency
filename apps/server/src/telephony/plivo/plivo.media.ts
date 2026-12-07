@@ -68,6 +68,7 @@ export const plivoLifecycle: CarrierLifecycle = {
       carrierCallId: n.callUuid,
       ...(n.recordingUrl ? { recordingUrl: n.recordingUrl } : {}),
       wasAnswered: n.wasAnswered,
+      ...(n.machine ? { answeredByMachine: true } : {}),
       classify: (answered: boolean) => classifyPlivoOutcome({ ...n, wasAnswered: answered }),
     };
   },

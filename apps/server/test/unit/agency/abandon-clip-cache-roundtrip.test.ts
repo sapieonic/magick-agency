@@ -176,7 +176,7 @@ vi.mock('../../../src/feature-flags/index.js', () => ({
   },
 }));
 
-import { WebRtcBridgeManager } from '../../../src/core/webrtc-bridge-manager.js';
+import { WebRtcBridgeManager, CLIP_MEDIA_WAIT_MS } from '../../../src/core/webrtc-bridge-manager.js';
 import { AgencyDialer } from '../../../src/agency/agency-dialer.js';
 import { AgentStateMachine, AGENT_LEASE_MS } from '../../../src/agency/agent-state-machine.js';
 import { StationRegistry } from '../../../src/agency/station-registry.js';
@@ -391,6 +391,17 @@ async function loseAgentThenAnswer(world: ReturnType<typeof makeWorld>) {
   return { pstn, answeredAt };
 }
 
+/** A dial with its agent's station up, the carrier not yet answered: a live session with no carrier socket. */
+async function dialWithStation(world: ReturnType<typeof makeWorld>): Promise<void> {
+  const ws = new StationSocket();
+  await world.stations.attach({
+    sessionId: 's1', campaignId: 'camp-1', tenantId: 't1', accountId: 'a1',
+    agentUserId: 'user-1', ws: ws as any,
+  });
+  await world.agents.set('s1', 'reserved', { attemptId: 'att-1', leaseMs: AGENT_LEASE_MS.reserved_predial });
+  await world.dialer.executeDial(makeCmd());
+}
+
 function endedWith(): Record<string, unknown> | undefined {
   return repos.attempt.setState.mock.calls.find((c) => c[1] === 'ended')?.[2] as
     Record<string, unknown> | undefined;
@@ -538,6 +549,39 @@ describe('the resolved clip is what reaches the customer', () => {
     // 10 frames at 20ms ⇒ the last is scheduled 9 frames (180ms) after the first.
     // One frame of slack for scheduler jitter; a burst measures ~0.
     expect(last - first).toBeGreaterThanOrEqual(CLIP_MS - 2 * FRAME_MS);
+  });
+
+  it('a stream that opens after the clip is asked for (Plivo\'s order, a ring-first answer): waits for it, then plays the whole clip', async () => {
+    // On Plivo and Twilio the media stream opens only after our answer XML, and a ring-first call
+    // learns there is nobody free inside that answer callback: the clip is asked for while there
+    // is no carrier socket yet (docs/predictive.md PR35). It used to give up at once.
+    const world = makeWorld();
+    await dialWithStation(world);
+    const asked = world.bridge.playClipToCarrierThenHangUp('att-1', { clipHash: APOLOGY_HASH, outcome: 'abandoned' });
+    await new Promise((r) => setTimeout(r, 50));
+    const pstn = new PstnSocket();
+    answerCarrier(world, pstn);
+    expect(await asked).toBe(true);
+    expect(pstn.mediaFrames.length).toBe(EXPECTED_FRAMES);
+    expect(pstn.heardPcm.equals(pcmToAlaw(apologyPcm(), CLIP_SAMPLE_RATE))).toBe(true);
+  });
+
+  it('a stream that never opens: gives up after the wait, so the caller hangs up bare', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const world = makeWorld();
+      await dialWithStation(world);
+      const asked = world.bridge.playClipToCarrierThenHangUp('att-1', { clipHash: APOLOGY_HASH, outcome: 'abandoned' });
+      await vi.advanceTimersByTimeAsync(CLIP_MEDIA_WAIT_MS - 1);
+      let settled = false;
+      void asked.then(() => { settled = true; });
+      await flush();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await asked).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('starts the apology before the customer can notice silence — with a real disk read in the path', async () => {

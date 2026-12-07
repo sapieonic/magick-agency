@@ -34,6 +34,7 @@ export * from './compare';
 export * from './coaching';
 export * from './team-performance';
 export * from './inbound';
+export * from './abandon-clips';
 export * from './live-calls';
 export * from './listen-history';
 export * from './home';

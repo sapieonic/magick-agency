@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { AgencyAttemptOutcome } from '@magick-agency/contracts/agency';
 import {
   DEFAULT_OUR_FAULT_REDIAL_DELAY_MINUTES,
   DEFAULT_RETRY_POLICY,
@@ -29,7 +30,7 @@ const NOW = new Date('2026-08-11T14:00:00.000Z');
 const MIN = 60_000;
 
 describe('the built-in default policy', () => {
-  it('is the documented block, and models every outcome except `machine`', () => {
+  it('is the documented block, and models every outcome', () => {
     // Pinned as a whole object. These numbers are a product decision an operator
     // inherits silently when they configure nothing, so a drift in any of them is a
     // change to how often a real customer's phone rings — not an implementation
@@ -63,11 +64,11 @@ describe('the built-in default policy', () => {
       // to `no_policy_for_outcome` → `completed`, retiring a customer nobody
       // spoke to, which is exactly that defect.
       canceled: { delay_minutes: 0, max_attempts: 3 },
+      // A machine answered (answering-machine detection, docs/predictive.md stage 8): the
+      // customer's own ledger, as many tries as `no_answer`, two hours apart. Absent, a machine
+      // answer would fall to `no_policy_for_outcome` and retire the contact on its first voicemail.
+      machine: { delay_minutes: 120, max_attempts: 3 },
     });
-    // With AMD off the system can never classify an outcome as `machine`, so a
-    // key for it would be dead configuration that looks live. Voicemail retry is
-    // disposition-driven.
-    expect(DEFAULT_RETRY_POLICY).not.toHaveProperty('machine');
   });
 });
 
@@ -217,16 +218,22 @@ describe('degenerate policies never produce an unclaimable or hot-looping contac
     // guessing "retry" here would produce a dial loop; leaving it `in_flight` would
     // block the campaign from ever completing. `completed` is the only safe answer.
     //
-    // ⚠️ This case used `orphaned` until it was given a default — which is
-    // the point of the fix, not a weakening of this one. `machine` is the honest
-    // replacement and the ONLY remaining unmodelled key: it is declared in
-    // `AgencyAttemptOutcome` because it is a legal column value, but
-    // with AMD off nothing can ever produce it. So this still exercises a
-    // real declared outcome with no policy entry, rather than a fabricated one.
-    const decision = resolveRetryDecision(null, 'machine', NOW, 1);
+    // Every declared outcome has a default now (`machine` was the last, until
+    // answering-machine detection produced it), so this exercises a value outside the
+    // union, as a row written by an older or newer build could hold.
+    const decision = resolveRetryDecision(null, 'voicemail' as AgencyAttemptOutcome, NOW, 1);
     expect(decision.contactState).toBe('completed');
     expect(decision.reason).toBe('no_policy_for_outcome');
     expect(decision.nextAttemptAt).toBeNull();
+  });
+
+  it('retries a machine answer on the customer\'s ledger, two hours later, up to three calls', () => {
+    const first = resolveRetryDecision(null, 'machine', NOW, 1);
+    expect(first).toMatchObject({ contactState: 'pending', reason: 'retry_scheduled' });
+    expect(first.nextAttemptAt).toEqual(new Date(NOW.getTime() + 120 * 60_000));
+    expect(resolveRetryDecision(null, 'machine', NOW, 3)).toMatchObject({ contactState: 'exhausted', reason: 'max_attempts_reached' });
+    // A campaign's own rule wins over the default, as for every key.
+    expect(resolveRetryDecision({ machine: { delay_minutes: 30, max_attempts: 5 } }, 'machine', NOW, 3).contactState).toBe('pending');
   });
 
   it('sends a null outcome to a terminal state', () => {

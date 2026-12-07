@@ -28,8 +28,9 @@ const ALL_OUTCOMES: AgencyAttemptOutcome[] = [
 
 describe('isAutoDispositionOutcome — the five unanswered outcomes, nothing else (OD2)', () => {
   it('accepts exactly AGENCY_AUTO_DISPOSITION_OUTCOMES', () => {
-    expect(ALL_OUTCOMES.filter(isAutoDispositionOutcome)).toEqual(['no_answer', 'busy', 'failed', 'invalid', 'abandoned']);
-    expect([...AGENCY_AUTO_DISPOSITION_OUTCOMES]).toEqual(['no_answer', 'busy', 'failed', 'invalid', 'abandoned']);
+    // `machine` since answering-machine detection produces it (OD2 amended, stage 8; 0098).
+    expect(ALL_OUTCOMES.filter(isAutoDispositionOutcome)).toEqual(['no_answer', 'busy', 'failed', 'machine', 'invalid', 'abandoned']);
+    expect([...AGENCY_AUTO_DISPOSITION_OUTCOMES]).toEqual(['no_answer', 'busy', 'failed', 'invalid', 'abandoned', 'machine']);
   });
 });
 
@@ -91,12 +92,15 @@ describe('validateOutcomeDispositions — the internal handler (body over the st
   });
 
   it('refuses an outcome that cannot be mapped, saying why', () => {
-    const out = fields({ outcome_dispositions: { connected: 'retry_later', canceled: 'retry_later', machine: 'retry_later', ringing: 'x' } }, { disposition_catalog: CATALOG });
+    const out = fields({ outcome_dispositions: { connected: 'retry_later', canceled: 'retry_later', ringing: 'x' } }, { disposition_catalog: CATALOG });
     expect(out['outcome_dispositions.connected']).toMatch(/agent spoke to the customer/);
     expect(out['outcome_dispositions.canceled']).toMatch(/dial we stopped ourselves/);
-    expect(out['outcome_dispositions.machine']).toMatch(/answering-machine detection is off/);
     expect(out['outcome_dispositions.ringing']).toBe(
-      "'ringing' is not an unanswered-call outcome. Valid keys: no_answer, busy, failed, invalid, abandoned.");
+      "'ringing' is not an unanswered-call outcome. Valid keys: no_answer, busy, failed, invalid, abandoned, machine.");
+  });
+
+  it('maps `machine` like the other unanswered outcomes (OD2 amended)', () => {
+    expect(fields({ outcome_dispositions: { machine: 'retry_later' } }, { disposition_catalog: CATALOG })).toEqual({});
   });
 
   it('refuses a value that is not a code string', () => {
