@@ -26,7 +26,10 @@ import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.re
 import { CONFIG_CHANGE_HEADER, TEMPLATE_APPLY_HEADER } from '../../middleware/headers.js';
 import { campaignConfigChange, encodeConfigChange, withCarrierAccountLabels } from '../../../agency/campaign-config-audit.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
-import { CAMPAIGN_CONFIG_COLUMN_DEFAULTS } from '../../../agency/campaign-config.js';
+import {
+  CAMPAIGN_CONFIG_COLUMN_DEFAULTS, issuesToDetails, validatePredictiveSettings,
+} from '../../../agency/campaign-config.js';
+import { getFeatureFlagService, FLAGS } from '../../../feature-flags/index.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import { sendRefusal } from '../helpers/refusal.js';
 // How many ids one `GET /summaries` may name; the staffing `my-*` routes split
@@ -35,7 +38,7 @@ import { CAMPAIGN_SUMMARIES_MAX_IDS } from '../helpers/core-campaign.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, ownedCampaign, replyCarrierRefusal } from './guards.js';
 import { contextColumnsRejected, predictiveConditionsRejected } from './guards.js';
 import {
-  PREDICTIVE_CONDITION_FIELDS, predictiveConditionsRefusal, predictiveViewAfter, type PredictiveRefusal,
+  PREDICTIVE_CONDITION_FIELDS, makesPredictive, predictiveConditionsRefusal, predictiveViewAfter, type PredictiveRefusal,
 } from '../../../agency/predictive/conditions.js';
 import { normalizeAgentScript } from '../../../agency/agent-script.js';
 import { trimCallerIds } from '../../../agency/campaign-stored-values.js';
@@ -184,6 +187,7 @@ export async function writeCampaignPatch(
   | { refused: string[] }
   | { carrierRefused: CampaignCarrierRefusal }
   | { predictiveRefused: PredictiveRefusal }
+  | { predictiveInvalid: Record<string, string> }
 > {
   const recordAfter = applied
     ? await templateSourceApplied(campaign, applied)
@@ -192,19 +196,33 @@ export async function writeCampaignPatch(
   // the route judged them on the row it read, and two PATCHes at once (one clearing the clip, the
   // other making the campaign predictive; one asking `strict`, the other predictive) would each
   // pass on its own. Only for a PATCH that names a field the conditions read.
-  const predictiveRecheck = PREDICTIVE_CONDITION_FIELDS.some((f) => f in body);
+  // The target and the pause limit too: two PATCHes at once (one raising the target, one lowering
+  // the limit; one making the campaign predictive, one lowering the limit) would each pass on its
+  // own and meet the CHECK together (final review).
+  const predictiveRecheck = PREDICTIVE_CONDITION_FIELDS.some((f) => f in body)
+    || 'predictive_target_abandoned_pct' in body || 'abandonment_ceiling_pct' in body;
   if (!('caller_ids' in body) && !recordAfter && lockedCallerIds.length === 0 && !predictiveRecheck) {
     return { row: await agencyCampaignRepository.update(campaign.id, body) };
   }
   const next = 'caller_ids' in body ? body.caller_ids as string[] : null;
-  type Refused = { dedicated: string[] } | { carrier: CampaignCarrierRefusal } | { predictive: PredictiveRefusal };
+  type Refused =
+    | { dedicated: string[] } | { carrier: CampaignCarrierRefusal }
+    | { predictive: PredictiveRefusal } | { predictiveInvalid: Record<string, string> };
   const written = await agencyCampaignRepository.updateLocked<Refused>(campaign.id, body, async (row, client) => {
     if (predictiveRecheck) {
-      // The flag was judged by the route moments ago (and only when the PATCH makes the campaign
-      // predictive): not read again here, so the check under lock adds no round trip outside SQL.
-      const refusal = predictiveConditionsRefusal({
-        stored: row, body, after: predictiveViewAfter(row, body), flagEnabled: true,
-      });
+      // The target under the pause limit, on the row as locked.
+      const issues = validatePredictiveSettings(body, row);
+      if (issues.length > 0) return { predictiveInvalid: issuesToDetails(issues) };
+      const after = predictiveViewAfter(row, body);
+      // The flag: the route read it only when the PATCH made the campaign predictive on the row it
+      // read, and found it on. A PATCH that makes it predictive only on the row as locked (another
+      // PATCH switched it to power meanwhile) has its flag read here, the one case that costs a read.
+      const flagEnabled = makesPredictive(row, after) && !makesPredictive(campaign, predictiveViewAfter(campaign, body))
+        ? await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
+          tenantId: row.tenant_id, accountId: row.account_id,
+        })
+        : true;
+      const refusal = predictiveConditionsRefusal({ stored: row, body, after, flagEnabled });
       if (refusal) return { predictive: refusal };
     }
     // CR9 under the numbers' `FOR SHARE` (after the campaign row's lock, the order every
@@ -218,6 +236,7 @@ export async function writeCampaignPatch(
   }, ...(recordAfter ? [recordAfter] : []));
   if (!('refused' in written)) return written;
   if ('predictive' in written.refused) return { predictiveRefused: written.refused.predictive };
+  if ('predictiveInvalid' in written.refused) return { predictiveInvalid: written.refused.predictiveInvalid };
   return 'carrier' in written.refused ? { carrierRefused: written.refused.carrier } : { refused: written.refused.dedicated };
 }
 
@@ -523,6 +542,7 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // lock (`writeCampaignPatch`), so after every other refusal.
     const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds);
     if ('carrierRefused' in written) return replyCarrierRefusal(reply, written.carrierRefused);
+    if ('predictiveInvalid' in written) return replyValidationFailed(reply, written.predictiveInvalid);
     if ('predictiveRefused' in written) {
       const r = written.predictiveRefused;
       return sendRefusal(reply, r.status, r.code, r.message, { details: r.details });

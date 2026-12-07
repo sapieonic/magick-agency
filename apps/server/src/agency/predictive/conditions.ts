@@ -167,7 +167,9 @@ export function predictiveConditionsRefusal(input: {
   if (stored !== null && modeChanges && !DIALLING_MODE_EDITABLE.has(stored.status)) {
     return {
       status: 409, code: 'dialling_mode_locked',
-      message: `The dialling mode can be changed only while the campaign is a draft or paused; it is ${stored.status}. Pause it first.`,
+      message: stored.status === 'running'
+        ? 'The dialling mode can be changed only while the campaign is a draft or paused; it is running. Pause it first.'
+        : `The dialling mode can be changed only while the campaign is a draft or paused; it is ${stored.status}.`,
       details: { dialling_mode: after.dialling_mode, status: stored.status },
     };
   }

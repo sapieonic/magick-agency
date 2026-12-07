@@ -275,6 +275,48 @@ describe('PATCH', () => {
     }
   });
 
+  it('two PATCHes at once, one raising the target and one lowering the pause limit: one refused 400, never a 500', async () => {
+    for (let round = 0; round < 6; round++) {
+      const id = await campaignAt('paused');
+      const [a, b] = await Promise.all([
+        patch(id, { predictive_target_abandoned_pct: 2.5 }),
+        patch(id, { abandonment_ceiling_pct: 2.2 }),
+      ]);
+      expect([a.statusCode, b.statusCode].sort(), `${a.body} ${b.body}`).toEqual([200, 400]);
+    }
+  });
+
+  it('two PATCHes at once, one making a power campaign predictive and one lowering its pause limit: never a 500', async () => {
+    for (let round = 0; round < 6; round++) {
+      const id = await campaignAt('paused', { dialling_mode: 'power' });
+      const [a, b] = await Promise.all([
+        patch(id, { dialling_mode: 'predictive' }),
+        patch(id, { abandonment_ceiling_pct: 1.5 }),
+      ]);
+      expect([a.statusCode, b.statusCode].sort(), `${a.body} ${b.body}`).toEqual([200, 400]);
+    }
+  });
+
+  it('a PATCH that makes the campaign predictive only on the row as locked has the flag read there (PD1)', async () => {
+    await setFlag('agency_predictive_enabled', false);
+    try {
+      for (let round = 0; round < 8; round++) {
+        const id = await campaignAt('paused');
+        const [a, b] = await Promise.all([
+          patch(id, { dialling_mode: 'power' }),
+          patch(id, { dialling_mode: 'predictive' }),
+        ]);
+        const { rows: [row] } = await q('SELECT dialling_mode FROM agency_campaigns WHERE id = $1', [id]);
+        // Whichever order: never left predictive by a PATCH that made it so with the flag off.
+        if (row.dialling_mode === 'predictive') {
+          expect(a.statusCode === 200 && b.statusCode === 200, `${a.body} ${b.body}`).toBe(false);
+        }
+      }
+    } finally {
+      await setFlag('agency_predictive_enabled', true);
+    }
+  });
+
   it('changes a setting of a RUNNING predictive campaign, audited', async () => {
     const id = await campaignAt('running');
     const res = await patch(id, { predictive_min_agents: 4, predictive_target_abandoned_pct: 1 });
