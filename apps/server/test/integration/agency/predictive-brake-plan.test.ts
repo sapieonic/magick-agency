@@ -76,4 +76,16 @@ describe('the brake\'s counts plan', () => {
     expect(answered.length, JSON.stringify(scans)).toBeGreaterThan(0);
     for (const s of answered) expect(s.cond).toMatch(/answered_at/);
   });
+
+  it('reads the attempts once, never per campaign through its whole history', async () => {
+    const asked = campaigns.slice(0, 10);
+    const { rows } = await getTestPool().query<{ 'QUERY PLAN': unknown }>(
+      `EXPLAIN (FORMAT JSON) ${BRAKE_COUNTS_SQL}`, [asked, asked.map(() => 'UTC')]);
+    const plan = rows[0]!['QUERY PLAN'];
+    const scans = indexScans(plan);
+    // No index of the attempts table but the answered one: the keyset index is a campaign's
+    // whole history (review D: a nested loop walked it per campaign every minute).
+    const attempts = scans.filter((s) => s.index.startsWith('idx_agency_attempts') || s.index.startsWith('uq_agency_attempt'));
+    expect(attempts.map((s) => s.index), JSON.stringify(scans)).toEqual(['idx_agency_attempts_answered']);
+  });
 });

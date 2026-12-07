@@ -41,23 +41,30 @@ export function brakeDayZone(timezone: string | null | undefined): string {
  * The counts statement (exported for its plan test, `predictive-brake-plan.test.ts`): $1 the
  * campaigns, $2 their zones, one row per campaign.
  */
-export const BRAKE_COUNTS_SQL = `SELECT z.campaign_id::text AS campaign_id,
-        COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start)::int AS answered_today,
-        COUNT(a.id) FILTER (WHERE a.answered_at >= z.day_start AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_today,
-        COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute')::int AS answered_minute,
-        COUNT(a.id) FILTER (WHERE a.answered_at > now() - interval '1 minute' AND (${ABANDONED_ATTEMPT_PREDICATE_SQL}))::int AS abandoned_minute
+export const BRAKE_COUNTS_SQL = `WITH a AS MATERIALIZED (
+  -- The asked campaigns' answers of the last 26 hours, read ONCE by an index range on
+  -- \`idx_agency_attempts_answered\` and filtered to the campaigns asked. Joined directly instead,
+  -- the planner looped per campaign and walked each one's whole history on
+  -- \`idx_agency_attempts_keyset\` every minute (a million-call campaign: about 90 ms; review D).
+  -- Today's midnight in any zone is at most 26 hours ago (a fall-back day included), so the
+  -- bound drops nothing the period reads.
+  SELECT campaign_id, answered_at, (${ABANDONED_ATTEMPT_PREDICATE_SQL}) AS abandoned
+    FROM agency_call_attempts
+   WHERE answered_at IS NOT NULL
+     AND answered_at >= now() - interval '26 hours'
+     AND campaign_id = ANY($1::uuid[])
+)
+SELECT z.campaign_id::text AS campaign_id,
+        COUNT(a.campaign_id) FILTER (WHERE a.answered_at >= z.day_start)::int AS answered_today,
+        COUNT(a.campaign_id) FILTER (WHERE a.answered_at >= z.day_start AND a.abandoned)::int AS abandoned_today,
+        COUNT(a.campaign_id) FILTER (WHERE a.answered_at > now() - interval '1 minute')::int AS answered_minute,
+        COUNT(a.campaign_id) FILTER (WHERE a.answered_at > now() - interval '1 minute' AND a.abandoned)::int AS abandoned_minute
    FROM (SELECT c.id AS campaign_id,
                 date_trunc('day', now() AT TIME ZONE c.tz) AT TIME ZONE c.tz AS day_start
            FROM unnest($1::uuid[], $2::text[]) AS c(id, tz)) z
-   LEFT JOIN agency_call_attempts a
+   LEFT JOIN a
      ON a.campaign_id = z.campaign_id
-    AND a.answered_at IS NOT NULL
     AND a.answered_at >= LEAST(z.day_start, now() - interval '1 minute')
-    -- A constant bound the planner can use as the index range (\`idx_agency_attempts_answered\`):
-    -- the one above depends on \`z\`, so it is only a filter, and without this the statement
-    -- read every answered attempt in the database each minute. Today's midnight in any zone is
-    -- at most 24 hours ago (26 leaves slack), so it drops nothing the period reads (final review).
-    AND a.answered_at >= now() - interval '26 hours'
   GROUP BY z.campaign_id`;
 
 export class AgencyPredictiveBrakeRepository {
@@ -66,8 +73,8 @@ export class AgencyPredictiveBrakeRepository {
    * the `LEFT JOIN`). Throws when the statement fails; the caller reads that as counts it cannot
    * read (NaN), which `checkBrake` turns into no change.
    *
-   * The predicate's columns are unqualified (it is written for the attempts table alone); the
-   * only other relation here, `z`, has neither of its column names, so they resolve to `a`.
+   * The predicate's columns are unqualified (it is written for the attempts table alone): it is
+   * evaluated inside the CTE, where that table is the only relation.
    */
   async counts(campaigns: ReadonlyArray<{ id: string; timezone: string | null }>): Promise<Map<string, BrakeCounts>> {
     const out = new Map<string, BrakeCounts>();
