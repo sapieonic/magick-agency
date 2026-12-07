@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { E2E_ROOT } from '../src/env.js';
 import { normaliseNumber, personaFor, type Persona } from '../src/sim/voicelink.js';
+import { LONG_RING_MS, planFor, runSeed } from '../src/sim/personas.js';
 import { Mailbox } from '../src/sim/vendors.js';
 
 describe('personas', () => {
@@ -17,6 +18,36 @@ describe('personas', () => {
     expect(personaFor('9876500104', none).name).toBe('failed');
     expect(personaFor('9876500105', none).name).toBe('answer_then_hangup');
     expect(personaFor('9876500199', none).name).toBe('answer');
+  });
+
+  it('name the predictive personas 07 random, 08 long ring and 09 on cue', () => {
+    const none = new Map<string, Persona>();
+    expect(personaFor('9876500107', none).name).toBe('random');
+    expect(personaFor('9876500108', none).name).toBe('long_ring');
+    expect(personaFor('9876500109', none).name).toBe('on_cue');
+    expect(planFor({ name: 'long_ring' }, '9876500108', 1)).toMatchObject({ outcome: 'answer', ringMs: LONG_RING_MS });
+    expect(planFor({ name: 'on_cue' }, '9876500109', 1)).toMatchObject({ outcome: 'cue' });
+  });
+
+  it('draw a random customer from the seed and the number alone', () => {
+    const random: Persona = { name: 'random', answerProbability: 0.3, minRingMs: 500, ringMs: 4000 };
+    const numbers = Array.from({ length: 400 }, (_, i) => `98${String(i).padStart(6, '0')}07`);
+    const plans = numbers.map((n) => planFor(random, n, 42));
+    // The same seed and number: the same call, in any order and with a country code or not.
+    expect(numbers.map((n) => planFor(random, `+91${n}`, 42)).reverse()).toEqual([...plans].reverse());
+    // About the asked share answers, every ring inside the asked range.
+    const answered = plans.filter((p) => p.outcome === 'answer').length / plans.length;
+    expect(answered).toBeGreaterThan(0.22);
+    expect(answered).toBeLessThan(0.38);
+    expect(plans.every((p) => p.ringMs >= 500 && p.ringMs <= 4000)).toBe(true);
+    // Another seed: other draws.
+    expect(numbers.map((n) => planFor(random, n, 43))).not.toEqual(plans);
+  });
+
+  it('read E2E_SIM_SEED, or draw a seed', () => {
+    expect(runSeed('12345')).toBe(12345);
+    expect(Number.isSafeInteger(runSeed(undefined))).toBe(true);
+    expect(() => runSeed('abc')).toThrow(/E2E_SIM_SEED/);
   });
 
   it('let an override win for that number only', () => {

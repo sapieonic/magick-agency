@@ -3,7 +3,9 @@
  * the vendors received.
  */
 import { urls } from '../env.js';
-import type { PersonaName, SimCall } from '../sim/voicelink.js';
+import type { SimCall } from '../sim/voicelink.js';
+import type { Persona, PersonaName } from '../sim/personas.js';
+import type { SimPlivoAccount, SimPlivoRequest } from '../sim/plivo.js';
 import type { SentMail } from '../sim/vendors.js';
 import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimRunStart, SimSend } from '../sim/integrations.js';
 import type { SimAutomation, SimAutomationInput, SimAutomationRun, SimDelivery, SimEvent, SimRunStatus, SimTamper } from '../sim/integrations-events.js';
@@ -36,14 +38,30 @@ export const sim = {
     if (!idToken) throw new Error(`sim: no ID token for ${email}: ${error ?? 'unknown'}`);
     return idToken;
   },
-  calls: async (number?: string) =>
-    (await call<{ calls: SimCall[] }>('GET', `/_sim/calls${number ? `?number=${encodeURIComponent(number)}` : ''}`)).calls,
+  /** The run's seed (what `random` customers draw from) and the persona table. */
+  health: () => call<{ seed: number; personas: Record<string, PersonaName> }>('GET', '/_sim/health'),
+  /** The calls either carrier placed, to `number` only when given, placed at or after `since` (ms) when given. */
+  calls: async (number?: string, since?: number) => {
+    const q = new URLSearchParams();
+    if (number) q.set('number', number);
+    if (since) q.set('since', String(since));
+    const qs = q.toString();
+    return (await call<{ calls: SimCall[] }>('GET', `/_sim/calls${qs ? `?${qs}` : ''}`)).calls;
+  },
   /** The customer hangs up the live call to `number`. */
   hangup: async (number: string) => (await call<{ ok: boolean }>('POST', `/_sim/calls/${encodeURIComponent(number)}/hangup`)).ok,
+  /** An `on_cue` customer (suffix 09) still ringing answers now. False when no such call rings. */
+  answer: async (number: string) => (await call<{ ok: boolean }>('POST', `/_sim/calls/${encodeURIComponent(number)}/answer`)).ok,
   /** Every customer still on a call hangs up (the suite does this after each test). */
   hangupAll: async () => (await call<{ hungUp: number }>('POST', '/_sim/calls/hangup-all')).hungUp,
-  setPersona: (number: string, persona: PersonaName, opts: { ringMs?: number; talkMs?: number } = {}) =>
+  setPersona: (number: string, persona: PersonaName, opts: Omit<Persona, 'name'> = {}) =>
     call<{ ok: true }>('POST', '/_sim/personas', { number, persona, ...opts }),
+  /** A Plivo account of its own on the simulated Plivo, with `numbers` numbers (default 2). */
+  createPlivoAccount: async (numbers?: number) =>
+    (await call<{ account: SimPlivoAccount }>('POST', '/_sim/plivo/accounts', numbers === undefined ? {} : { numbers })).account,
+  /** Every request a Plivo account received (create-call, cancel, hangup, …), oldest first. */
+  plivoRequests: async (authId: string) =>
+    (await call<{ requests: SimPlivoRequest[] }>('GET', `/_sim/plivo/requests?authId=${encodeURIComponent(authId)}`)).requests,
   clearPersonas: () => call<{ ok: true }>('DELETE', '/_sim/personas'),
   mail: async (to: string) => (await call<{ messages: SentMail[] }>('GET', `/_sim/mail?to=${encodeURIComponent(to)}`)).messages,
   s3Keys: async (bucket = 'e2e-bucket') => (await call<{ keys: string[] }>('GET', `/_sim/s3?bucket=${bucket}`)).keys,

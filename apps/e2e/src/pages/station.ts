@@ -50,6 +50,13 @@ export class Station {
     await this.dismissNotices();
   }
 
+  /** From the waiting screen, take a break ("Take break", then the plain "Break"). */
+  async takeBreak(): Promise<void> {
+    await this.page.getByTestId('take-break').click();
+    await this.page.getByRole('button', { name: 'Break', exact: true }).click();
+    await expect(this.page.getByText('On break').first()).toBeVisible({ timeout: 15_000 });
+  }
+
   /** Wait for a call to be put through: the "On call" screen with the customer's card. */
   async expectOnCallWith(customerName: string, timeout = 60_000): Promise<void> {
     await expect(this.page.getByText('On call', { exact: true })).toBeVisible({ timeout });
