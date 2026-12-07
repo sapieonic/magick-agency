@@ -394,7 +394,7 @@ every account the caller belongs to (CH2) where every internal handler is single
   60 s from one statement, `predictive-brake.repository.ts`), and surplus ringing above
   `FLOOR(ratio × (free + 1))` for 2 s is cancelled on a carrier that can (PR21). The engine hands the
   dialer its candidate source for the answer's pick (the campaign's stations this process holds now,
-  less the inbound hold-back). On a fall back to 1:1 with pooled calls still ringing, one free agent
+  and the inbound hold-back, which the pick's script applies on the agents' state at the answer). On a fall back to 1:1 with pooled calls still ringing, one free agent
   is held back for each and the surplus at ratio 1 is cancelled where the carrier can (PR31).
 - **Predictive estimates** (`predictive-estimates-metrics.ts`, `db/repositories/agency/predictive-window.repository.ts`,
   `packages/domain/src/predictive/estimates.ts`; `docs/predictive.md` §8, PR12). Every 15 s, one

@@ -12,6 +12,7 @@ import { TEST_REDIS_URL } from '../../helpers/test-redis.js';
  */
 
 const { AgentStateMachine, AGENT_LEASE_MS } = await import('../../../src/agency/agent-state-machine.js');
+const { holdBackForInbound } = await import('../../../src/agency/pacing/inbound-hold-back.js');
 
 function makeClients(n: number): Redis[] {
   return Array.from({ length: n }, () => new Redis(TEST_REDIS_URL));
@@ -108,6 +109,102 @@ describe('pooled reservation at the answer (integration, real Lua)', () => {
     broken.disconnect();
     expect(await new AgentStateMachine(broken, '').reservePooled([randomUUID()], 'a'))
       .toEqual({ picked: null, reason: 'unavailable' });
+  });
+
+  describe('the inbound hold-back, on the state the script reads (IQ2)', () => {
+    /** Four agents, a longest idle; every station can take inbound calls unless `holdable` says. */
+    async function four(): Promise<string[]> {
+      const now = Date.now();
+      const ids = ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'dddddddd'].map((p) => `${p}-0000-4000-8000-000000000000`);
+      for (const [i, id] of ids.entries()) await availableSince(id, now - (4 - i) * 1_000);
+      return ids;
+    }
+
+    it('passes over the n longest idle available now, then picks: an agent who left available is not held in place of one free now', async () => {
+      const sm = new AgentStateMachine(getTestRedis(), '');
+      const [a, b, c, d] = await four();
+      // a was the longest idle when pacing last looked; it has since taken a call.
+      await sm.set(a!, 'on_call', { attemptId: 'other', leaseMs: 30_000 });
+      const all = [d!, b!, a!, c!]; // the registry's order: none in particular
+      expect(await sm.reservePooled(all, 'att-1', { n: 1, holdable: [true, true, true, true] })).toEqual({ picked: c });
+      // b, kept for the waiting caller, is still available.
+      expect((await sm.get(b!))?.state).toBe('available');
+      // With no hold-back, the same candidates go to b.
+      expect(await sm.reservePooled(all, 'att-2')).toEqual({ picked: b });
+    });
+
+    it('a station that cannot take inbound calls is never held nor counted toward n (IQ46)', async () => {
+      const sm = new AgentStateMachine(getTestRedis(), '');
+      const [a, b, c] = await four();
+      // a cannot take a caller: picked first; n = 1 falls on b.
+      expect(await sm.reservePooled([a!, b!, c!], 'att-1', { n: 1, holdable: [false, true, true] })).toEqual({ picked: a });
+      expect(await sm.reservePooled([a!, b!, c!], 'att-2', { n: 1, holdable: [false, true, true] })).toEqual({ picked: c });
+    });
+
+    it('n at or above the holdable agents free: none free, nobody moved', async () => {
+      const sm = new AgentStateMachine(getTestRedis(), '');
+      const ids = await four();
+      expect(await sm.reservePooled(ids, 'att-1', { n: 4, holdable: [true, true, true, true] }))
+        .toEqual({ picked: null, reason: 'none_free' });
+      for (const id of ids) expect((await sm.get(id))?.state).toBe('available');
+    });
+
+    it('n of 0 is no hold-back', async () => {
+      const sm = new AgentStateMachine(getTestRedis(), '');
+      const [a, b] = await four();
+      expect(await sm.reservePooled([b!, a!], 'att-1', { n: 0, holdable: [true, true] })).toEqual({ picked: a });
+    });
+
+    it('equals holdBackForInbound over the agents available now, longest idle first, then the first with no guard field', async () => {
+      const sm = new AgentStateMachine(getTestRedis(), '');
+      const redis = getTestRedis();
+      // A seeded generator, so a failure replays.
+      let seed = 20261207;
+      const rnd = (k: number): number => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed % k;
+      };
+      const STATES = ['available', 'available', 'available', 'break', 'on_call', 'reserved', 'wrapup', 'gone'] as const;
+      const now = Date.now();
+      for (let round = 0; round < 150; round++) {
+        await redis.flushdb();
+        const size = 1 + rnd(8);
+        const ids: string[] = Array.from({ length: size }, () => randomUUID());
+        const since = new Map<string, number>();
+        const state = new Map<string, string>();
+        const guarded = new Set<string>();
+        for (const id of ids) {
+          const st = STATES[rnd(STATES.length)]!;
+          // Few distinct clocks, so ties on since (broken on the session id) are common.
+          const at = now - (1 + rnd(4)) * 1_000;
+          state.set(id, st);
+          since.set(id, at);
+          if (st === 'gone') continue;
+          if (st === 'available') await availableSince(id, at);
+          else await sm.set(id, st as never, { attemptId: 'x', leaseMs: 30_000, breakReason: 'lunch', sinceMs: at } as never);
+          if (st === 'available' && rnd(5) === 0) {
+            await redis.hset(key(id), ['manual', 'softphone', 'inbound'][rnd(3)]!, rnd(2) === 0 ? '1' : 'held');
+            guarded.add(id);
+          }
+        }
+        const holdable = ids.map(() => rnd(4) !== 0);
+        const n = rnd(4);
+        const canTake = new Map(ids.map((id, i) => [id, holdable[i]!]));
+        // The tick's own rule: the agents `available` now, longest idle first (ties on the session
+        // id), less holdBackForInbound's hold; the pick is the first of the rest with no guard field.
+        const free = ids.filter((id) => state.get(id) === 'available')
+          .map((sessionId) => ({ sessionId, since: since.get(sessionId)! }))
+          .sort((x, y) => x.since - y.since || x.sessionId.localeCompare(y.sessionId));
+        const kept = holdBackForInbound(free, {
+          n, preferredSessionIds: new Set(), poolCampaignIds: null, expiresAt: Number.MAX_SAFE_INTEGER,
+        }, 'c', now, (id) => canTake.get(id)!);
+        const expected = kept.find((c) => !guarded.has(c.sessionId))?.sessionId ?? null;
+
+        const got = await sm.reservePooled(ids, `att-${round}`, n > 0 ? { n, holdable } : undefined);
+        expect(got.picked, `round ${round}: ${JSON.stringify({ n, ids, state: [...state], guarded: [...guarded], holdable })}`)
+          .toBe(expected);
+      }
+    }, 60_000);
   });
 
   it('64 concurrent answers racing for one free agent: exactly one gets them', async () => {

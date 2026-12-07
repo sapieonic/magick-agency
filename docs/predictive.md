@@ -433,11 +433,17 @@ answer its command carries no session (`UNBOUND_POOLED_SESSION`, `isPooledUnboun
 session-keyed path (the release, the frames, the lease, the station grace, the reconnect, inbound's
 supersede) passes it over. At the carrier's answer `onPooledAnswered` asks pacing's candidate source
 (the campaign's stations this process holds now, from the station registry, falling back to the
-last tick's sessions, less the inbound hold-back, IQ2) and runs ONE Lua script,
-`RESERVE_POOLED_SCRIPT` (`AgentStateMachine.reservePooled`): among the candidates whose hash is
-`available` with none of the `available` guard's fields (`manual`, `softphone`, `inbound`), the
-smallest `since` (ties on the session id), moved to `reserved` for this attempt in the same step,
-so two answers racing for one agent cannot both take them. Then, synchronously, `reserved` goes to
+last tick's sessions; less the sessions a waiting inbound caller is sticky to, and with the number
+of callers waiting, IQ2: `pooledPickCandidates` in `pacing/inbound-hold-back.ts`) and runs ONE Lua
+script, `RESERVE_POOLED_SCRIPT` (`AgentStateMachine.reservePooled`). With callers waiting, the script
+first passes over the `n` longest-idle candidates that are `available` as it reads them and whose
+station can take inbound calls (IQ46), the inbound hold-back applied on the agents' state at the
+answer, never on a tick's order (an agent who has left `available` since is not held in place of
+one free now); this is `holdBackForInbound`'s rule exactly, pinned against it on real Redis. Then,
+among the candidates left whose hash is `available` with none of the `available` guard's fields
+(`manual`, `softphone`, `inbound`), the smallest `since` (ties on the session id), moved to
+`reserved` for this attempt in the same step, so two answers racing for one agent cannot both take
+them. With nobody waiting it is the one pass it always was, with no sort. Then, synchronously, `reserved` goes to
 that agent's socket and `bindBorrowedBrowserLeg` binds it (late binding's order and re-entrancy);
 `reserved_agent_id` is written after the bind, off the grace's path (`bindPooledAgent`, only while
 NULL or already this agent, tried twice: every later action on the call finds it there); the answer

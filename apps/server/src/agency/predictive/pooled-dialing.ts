@@ -21,6 +21,7 @@
  */
 import type { DialCommand, DialOptions } from '../dial-dispatcher.js';
 import type { PreDialClearance } from '../pre-dial-gates.js';
+import type { PooledPickHold } from '../agent-state-machine.js';
 
 /**
  * A dial with no agent reserved. A {@link DialCommand} without its agent: the session, its owning
@@ -35,13 +36,24 @@ export type PooledDialCommand = Omit<DialCommand, 'sessionId' | 'ownerReplica' |
 export type ClearedPooledDialCommand = PooledDialCommand & { clearance: PreDialClearance };
 
 /**
- * The sessions the dialler may pick from at a pooled dial's answer, longest-waiting first being
- * the Lua script's own rule (Redis `since`, ties on session id, as `planTick` and inbound order).
- * Pacing's: the campaign's sessions whose stations this process holds, less those the inbound
- * hold-back keeps for waiting inbound callers (IQ2). Synchronous: it runs inside the answer's
- * grace and must not add a round trip.
+ * What the dialler may pick from at a pooled dial's answer: the sessions, longest-waiting first
+ * being the Lua script's own rule (Redis `since`, ties on session id, as `planTick` and inbound
+ * order), and the inbound hold-back (IQ2) the script applies on their state at the answer
+ * (`hold`: pass over the `n` longest-idle `available` ones that can take inbound calls; absent:
+ * none). The preferred sessions of a waiting caller are already out of `sessionIds`.
  */
-export type PooledCandidateSource = (campaignId: string) => readonly string[];
+export interface PooledCandidates {
+  readonly sessionIds: readonly string[];
+  readonly hold?: PooledPickHold;
+}
+
+/**
+ * Pacing's {@link PooledCandidates} for a campaign: its sessions whose stations this process holds,
+ * and the hold-back for waiting inbound callers (`pacing/inbound-hold-back.ts`,
+ * `pooledPickCandidates`). Synchronous: it runs inside the answer's grace and must not add a
+ * round trip.
+ */
+export type PooledCandidateSource = (campaignId: string) => PooledCandidates;
 
 /** What pacing needs of the dialler for predictive campaigns. Implemented by `AgencyDialer`. */
 export interface PooledDialer {

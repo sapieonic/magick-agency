@@ -24,7 +24,7 @@ import {
   buildPanel, isPooledUnbound, isUnannounced, UNBOUND_POOLED_SESSION, type LiveAttempt,
 } from './dialer/live-attempt.js';
 import { rejectClearance } from './pre-dial-gates.js';
-import type { ClearedPooledDialCommand, PooledCandidateSource, PooledDialer } from './predictive/pooled-dialing.js';
+import type { ClearedPooledDialCommand, PooledCandidates, PooledCandidateSource, PooledDialer } from './predictive/pooled-dialing.js';
 import { holdOutcomeUnknownContact, parkRedialContact, settleContact } from './dialer/contact-settlement.js';
 import { wrapupRedialRemaining } from './wrapup-redial-rules.js';
 import {
@@ -394,7 +394,7 @@ export class AgencyDialer implements PooledDialer {
   private awayRing: AwayRingReleaseHook | null = null;
   /**
    * {@link registerPooledCandidates}: the sessions a pooled dial's answer may pick from, by
-   * campaign (pacing's: the campaign's local stations less the inbound hold-back, IQ2). Null:
+   * campaign (pacing's: the campaign's local stations and the inbound hold-back, IQ2). Null:
    * none registered, so every pooled answer finds no agent.
    */
   private pooledCandidates: PooledCandidateSource | null = null;
@@ -1652,10 +1652,12 @@ export class AgencyDialer implements PooledDialer {
    * answer, as late binding's is: a connected call not joined to an agent within it is abandoned
    * (PD7). So the path is one Redis round trip and nothing else:
    *
-   *  1. the candidates, from pacing's {@link PooledCandidateSource}, synchronously;
-   *  2. ONE script ({@link AgentStateMachine.reservePooled}) picks the longest-waiting `available`
-   *     candidate and reserves them for this attempt, atomically: two answers racing for one free
-   *     agent cannot both take them;
+   *  1. the candidates and the inbound hold-back, from pacing's {@link PooledCandidateSource},
+   *     synchronously;
+   *  2. ONE script ({@link AgentStateMachine.reservePooled}) passes over the agents held for waiting
+   *     inbound callers on their state now (IQ2), picks the longest-waiting `available` candidate
+   *     of the rest and reserves them for this attempt, atomically: two answers racing for one
+   *     free agent cannot both take them;
    *  3. back in this turn, with no further await until the bind: the picked session goes into a
    *     fresh `cmd`, the lease renewer starts, `reserved` (the panel built at the dial) goes to
    *     that socket, and the socket is bound. The bind re-enters this handler on `bridged`
@@ -1703,9 +1705,9 @@ export class AgencyDialer implements PooledDialer {
     ));
 
     // ── 1–2. The pick: one round trip ─────────────────────────────────────
-    let candidates: readonly string[] = [];
+    let candidates: PooledCandidates = { sessionIds: [] };
     try {
-      candidates = this.pooledCandidates?.(campaignId) ?? [];
+      candidates = this.pooledCandidates?.(campaignId) ?? candidates;
     } catch (err) {
       log.error({ err, attemptId, campaignId }, 'Pooled candidate source threw — no agent for this answer');
     }
@@ -1714,7 +1716,7 @@ export class AgencyDialer implements PooledDialer {
     // takes the no-agent path at once (`error`), and an agent the late reply reserved after all
     // is handed straight back (PR32).
     const pick = await pickWithin(
-      this.agents.reservePooled(candidates, attemptId),
+      this.agents.reservePooled(candidates.sessionIds, attemptId, candidates.hold),
       pooledPickDeadlineMs(unbound.bridgeGraceMs),
       (late) => {
         log.warn({ attemptId, sessionId: late }, 'Pooled pick answered after its deadline — returning the agent');
@@ -1787,7 +1789,7 @@ export class AgencyDialer implements PooledDialer {
     } else {
       live.abandonReason = 'no_agent_available';
       log.warn(
-        { attemptId, campaignId, candidates: candidates.length, reason: noPick },
+        { attemptId, campaignId, candidates: candidates.sessionIds.length, heldForInbound: candidates.hold?.n ?? 0, reason: noPick },
         'Pooled call answered with no agent free — running the no-agent action',
       );
     }

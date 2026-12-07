@@ -70,7 +70,7 @@ import { PacingEngine, PREDICTIVE_FLAG_TTL_MS, type PacingEngineOptions, type Pa
 import { InProcessPacingInvalidationBus } from '../../../src/agency/pacing/invalidation-bus.js';
 import { invalidateDialableCallerIds } from '../../../src/agency/campaign-dialability.js';
 import { BRAKE_ADJUST_MS, BRAKE_CHECK_MS, SURPLUS_CANCEL_HOLD_MS } from '../../../src/agency/pacing/predictive-pacing-state.js';
-import type { PooledDialer } from '../../../src/agency/predictive/pooled-dialing.js';
+import type { PooledCandidates, PooledCandidateSource, PooledDialer } from '../../../src/agency/predictive/pooled-dialing.js';
 import type { BrakeCounts } from '../../../src/db/repositories/agency.repository.js';
 import { agencyPredictiveSurplusDialsTotal, agencyTickIdleTotal } from '@magick-agency/observability/metrics/agency';
 
@@ -100,7 +100,7 @@ function fakePooled() {
   const ringing = new Map<string, number>();
   const placing = new Map<string, number>();
   const waiting = new Map<string, number>();
-  let source: ((campaignId: string) => readonly string[]) | null = null;
+  let source: PooledCandidateSource | null = null;
   const pooled = {
     dialPooled: vi.fn(async () => undefined),
     ringingPooled: vi.fn((id: string) => ringing.get(id) ?? 0),
@@ -113,7 +113,7 @@ function fakePooled() {
     }),
     registerPooledCandidates: vi.fn((s: typeof source) => { source = s; }),
   } satisfies PooledDialer;
-  return { pooled, ringing, placing, waiting, candidates: (id: string) => source?.(id) ?? [] };
+  return { pooled, ringing, placing, waiting, candidates: (id: string): PooledCandidates => source?.(id) ?? { sessionIds: [] } };
 }
 
 /** One engine over `floor`: each campaign's agents, all available unless set otherwise. */
@@ -306,27 +306,58 @@ describe('ring first: a predictive campaign dials pooled at the brake\'s ratio',
     expect(repos.contact.unclaimMany).toHaveBeenCalledWith(['h1', 'h2'], expect.any(Date));
   });
 
-  it('registers its candidates: the campaign\'s sessions less the inbound hold-back', async () => {
+  it('registers its candidates: the campaign\'s sessions, and no hold-back with no caller waiting', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 4 }]);
     await r.e.tickOnce('camp-p');
     expect(r.pooled.registerPooledCandidates).toHaveBeenCalledTimes(1);
-    expect([...r.candidates('camp-p')].sort()).toEqual(['s1', 's2', 's3', 's4']);
-    expect(r.candidates('nobody')).toEqual([]);
+    expect([...r.candidates('camp-p').sessionIds].sort()).toEqual(['s1', 's2', 's3', 's4']);
+    expect(r.candidates('camp-p').hold).toBeUndefined();
+    expect(r.candidates('nobody')).toEqual({ sessionIds: [] });
   });
 
-  it('holds back the sessions waiting inbound callers are kept for (IQ2): the preferred one, then the n longest idle', async () => {
+  it('holds back the sessions waiting inbound callers are kept for (IQ2): the preferred one out, the n longest idle to the pick', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 4 }]);
     vi.mocked(r.stations.get).mockImplementation((sid: string) =>
-      (['s1', 's2', 's3', 's4'].includes(sid) ? { campaignId: 'camp-p', caps: new Set(['inbound']) } : undefined) as any);
+      (['s1', 's2', 's4'].includes(sid) ? { campaignId: 'camp-p', caps: new Set(['inbound']) } : sid === 's3'
+        ? { campaignId: 'camp-p', caps: new Set() } : undefined) as any);
     await r.e.tickOnce('camp-p');
     (r.e as any).onInvalidation({
       type: 'inbound_waiting', tenantId: 't1', accountId: 'a1', n: 1,
-      preferredSessionIds: ['s3'], poolCampaignIds: null, ttlMs: 60_000,
+      preferredSessionIds: ['s2', 's3'], poolCampaignIds: null, ttlMs: 60_000,
     });
-    // s3 preferred by a caller, and one more (the longest idle of the rest) kept for the queue.
-    const left = [...r.candidates('camp-p')];
-    expect(left).toHaveLength(2);
-    expect(left).not.toContain('s3');
+    // s2 preferred by a caller: out. s3 preferred too, but its station cannot take the caller (IQ46):
+    // kept, and never held. The one more for the queue is the pick's to pass over, on the agents'
+    // state at the answer.
+    const got = r.candidates('camp-p');
+    const at = (id: string) => got.sessionIds.indexOf(id);
+    expect([...got.sessionIds].sort()).toEqual(['s1', 's3', 's4']);
+    expect(got.hold?.n).toBe(1);
+    expect(got.hold?.holdable[at('s1')]).toBe(true);
+    expect(got.hold?.holdable[at('s3')]).toBe(false);
+    expect(got.hold?.holdable[at('s4')]).toBe(true);
+  });
+
+  it('never holds back by the last tick\'s order: an agent free then and on a call now is not held in place of one free now', async () => {
+    // The review case: s1 was the longest idle at the last tick, then took a call; the tick has not
+    // run since (a quiescent campaign). Holding back "the first n of the last tick's order" would
+    // hold s1, who frees nobody, and hand s2 (whom the waiting caller should get) to a pooled answer.
+    const r = rig([{ row: PREDICTIVE, agents: 4 }]);
+    vi.mocked(r.stations.get).mockImplementation((sid: string) =>
+      (['s1', 's2', 's3', 's4'].includes(sid) ? { campaignId: 'camp-p', caps: new Set(['inbound']) } : undefined) as any);
+    (r.stations as any).sessionIdsForCampaign = vi.fn((id: string) => (id === 'camp-p' ? ['s1', 's2', 's3', 's4'] : []));
+    await r.e.tickOnce('camp-p');
+    r.states['s1'] = 'on_call';
+    (r.e as any).onInvalidation({
+      type: 'inbound_waiting', tenantId: 't1', accountId: 'a1', n: 1,
+      preferredSessionIds: [], poolCampaignIds: null, ttlMs: 60_000,
+    });
+    // Nobody is dropped by an order: every session goes to the pick, with the hold for its script.
+    expect(r.candidates('camp-p')).toEqual({
+      sessionIds: ['s1', 's2', 's3', 's4'], hold: { n: 1, holdable: [true, true, true, true] },
+    });
+    // The hold lapses: back to the cheap path.
+    r.clock.t += 60_000;
+    expect(r.candidates('camp-p')).toEqual({ sessionIds: ['s1', 's2', 's3', 's4'] });
   });
 
   it('answers from the stations held now, so a campaign paused (and no longer led) still has its ringing calls taken', async () => {
@@ -337,7 +368,7 @@ describe('ring first: a predictive campaign dials pooled at the brake\'s ratio',
     await r.e.tickOnce('camp-p');
     await (r.e as any).relinquish('camp-p');
     // A station that attached since the last tick (s9) is a candidate too: the registry is read now.
-    expect([...r.candidates('camp-p')].sort()).toEqual(['s1', 's2', 's3', 's4', 's9']);
+    expect([...r.candidates('camp-p').sessionIds].sort()).toEqual(['s1', 's2', 's3', 's4', 's9']);
   });
 });
 

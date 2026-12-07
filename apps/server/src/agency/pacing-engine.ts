@@ -111,14 +111,14 @@ import {
   type ScopeRoom,
 } from './pacing/dial-scopes.js';
 import { AGENCY_CAMPAIGN_COLUMN_DEFAULTS } from '@magick-agency/contracts/agency';
-import { holdBackForInbound, type InboundHold } from './pacing/inbound-hold-back.js';
+import { holdBackForInbound, pooledPickCandidates, type InboundHold } from './pacing/inbound-hold-back.js';
 import { pacingStrategyFor, type PacingStrategyLookup } from './pacing/pacing-strategy.js';
 import { getFeatureFlagService, FLAGS } from '../feature-flags/index.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type AgentQueueReading } from './pacing/agent-queue.js';
 import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pacing';
 import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
-import type { PooledDialer } from './predictive/pooled-dialing.js';
+import type { PooledCandidates, PooledDialer } from './predictive/pooled-dialing.js';
 import { campaignCancelsRinging, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
 import { predictiveFlagOn } from './predictive/flag.js';
 import { BRAKE_ADJUST_MS, PredictivePacingState, surplusPlaced } from './pacing/predictive-pacing-state.js';
@@ -588,38 +588,29 @@ export class PacingEngine {
    */
   private readonly predictiveFlags: GenerationTtlCache<boolean>;
   /**
-   * Per ring-first campaign: what its last tick read of its sessions, for the answer's pick
-   * ({@link pooledCandidates}): every local session, and the available ones longest idle first.
+   * Per ring-first campaign: what its last tick read, for the answer's pick ({@link pooledCandidates})
+   * where the station registry cannot say: every local session, and the campaign's account (its
+   * inbound hold). Never an order of who is free: the pick reads that at the answer.
    */
-  private readonly pooledSessions = new Map<string, { local: readonly string[]; availableOrder: readonly string[]; accountKey: string }>();
+  private readonly pooledSessions = new Map<string, { local: readonly string[]; accountKey: string }>();
   /** Surplus cancels sent and not yet settled; `halt()` waits for them (bounded). */
   private readonly inFlightCancels = new InFlight();
 
   /**
-   * The sessions a pooled dial's answer may be joined to (`PooledCandidateSource`): the campaign's
-   * sessions this process holds NOW (the station registry, so a campaign paused, relinquished or
-   * not ticked since still has its ringing calls answered by its free agents; the last tick's list
-   * where the registry cannot say), less those the inbound hold-back keeps now for waiting inbound
-   * callers (IQ2, `pacing/inbound-hold-back.ts`: the preferred sessions, then the `n` longest idle,
-   * in the last tick's order of available agents, any others after it). Synchronous; the
-   * dialler's pick takes only an `available` one of them, longest waiting first.
+   * What a pooled dial's answer may be joined to (`PooledCandidateSource`): the campaign's sessions
+   * this process holds NOW (the station registry, so a campaign paused, relinquished or not ticked
+   * since still has its ringing calls answered by its free agents; the last tick's list where the
+   * registry cannot say), and the inbound hold-back for waiting inbound callers (IQ2,
+   * `pacing/inbound-hold-back.ts` `pooledPickCandidates`): the preferred sessions left out here, the
+   * `n` longest idle passed over by the pick's script among the agents `available` as it reads them,
+   * never by a tick's order. Synchronous; the dialler's pick takes only an `available` one.
    */
-  pooledCandidates(campaignId: string): readonly string[] {
+  pooledCandidates(campaignId: string): PooledCandidates {
     const known = this.pooledSessions.get(campaignId);
     const local = this.stations.sessionIdsForCampaign?.(campaignId) ?? known?.local ?? [];
-    if (local.length === 0) return local;
     const accountKey = known?.accountKey ?? this.pacingState.get(campaignId)?.accountKey ?? null;
     const hold = accountKey ? this.inboundHolds.get(accountKey) : undefined;
-    if (!hold) return local;
-    const present = new Set(local);
-    const ordered = (known?.availableOrder ?? []).filter((id) => present.has(id));
-    const seen = new Set(ordered);
-    for (const id of local) if (!seen.has(id)) ordered.push(id);
-    const kept = holdBackForInbound(ordered.map((sessionId) => ({ sessionId })), hold, campaignId, this.now(),
-      (id) => this.holdableForInbound(id));
-    if (kept.length === ordered.length) return local;
-    const keptIds = new Set(kept.map((c) => c.sessionId));
-    return local.filter((id) => keptIds.has(id));
+    return pooledPickCandidates(local, hold, campaignId, this.now(), (id) => this.holdableForInbound(id));
   }
 
   /**
@@ -2228,10 +2219,7 @@ export class PacingEngine {
     this.predictive.observe(campaign.id, { oneToOne, freeAgents: free, agents });
     // Kept on every path: pooled calls placed before a fall back to 1:1 still ring, and their
     // answers pick from these (`pooledCandidates`).
-    this.pooledSessions.set(campaign.id, {
-      local, availableOrder: candidates.map((c) => c.sessionId),
-      accountKey: accountKeyOf(campaign.tenant_id, campaign.account_id),
-    });
+    this.pooledSessions.set(campaign.id, { local, accountKey: accountKeyOf(campaign.tenant_id, campaign.account_id) });
     const ringing = this.pooled.ringingPooled(campaign.id);
     // 1:1 by the power path: pooled calls placed before the fall back may still ring, and what
     // rings above the free agents (with PR21's one agent of slack) is cancelled at ratio 1 where

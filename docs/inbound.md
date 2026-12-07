@@ -486,7 +486,10 @@ their caller the team's at once, IQ6). Only a station that can take inbound call
 (IQ46, `pacing/inbound-hold-back.ts`): the connector never names an older app build's station as a
 preferred session, and pacing keeps such a station, preferred or not, without counting it toward
 `n`, so it is dialled while an agent the caller can be put through to is held back in its place. A
-station the engine does not know (the media workers' directory, IB8) is never held back.
+station the engine does not know (the media workers' directory, IB8) is never held back. A
+predictive campaign's pooled call picks its agent at the carrier's answer, between ticks: there the
+same rule is applied by the pick's own script on the agents' state as it reads them
+(`pooledPickCandidates`, `RESERVE_POOLED_SCRIPT`; [`predictive.md`](predictive.md) §11).
 
 ### 5.3 Concurrency (IB5)
 

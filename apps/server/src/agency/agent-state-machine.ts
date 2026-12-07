@@ -249,7 +249,9 @@ return {1, st}
  * and an agent cannot leave `available` between being read and being taken.
  *
  * KEYS[i] = the candidates' agent hashes. ARGV[1] = attempt id, ARGV[2] = lease ms, ARGV[3] = now
- * (epoch ms), ARGV[3 + i] = the session id of KEYS[i].
+ * (epoch ms), ARGV[4] = the inbound hold-back's `n` ('0': none), ARGV[5] = with a hold-back, one
+ * character per candidate, '1' where its station can take inbound calls ('' without one),
+ * ARGV[5 + i] = the session id of KEYS[i].
  *
  * A candidate qualifies with `state = available` and none of the `available` guard's fields
  * (`manual`, `softphone`, `inbound`: {@link AVAILABLE_GUARD_LUA}, the guard every write of
@@ -257,6 +259,16 @@ return {1, st}
  * picked even if its `available` was written by something that did not know. Among those, the
  * smallest `since` (the last transition: "waited longest", the pacing tick's own order); a key
  * with no `since` reads as now, as the tick reads it; ties on the session id (byte order).
+ *
+ * **The inbound hold-back (IQ2), on the state read here.** With `n` above 0 the script first
+ * orders the candidates that are `available` now as the tick orders its candidates (`since`, then
+ * the session id), and passes over the first `n` whose station can take inbound calls, exactly as
+ * `holdBackForInbound` does over the tick's candidates; the pick is the first of the rest that
+ * qualifies. So the agents held are the ones the inbound search would offer the waiting callers
+ * now, never an order read on an earlier tick (a held agent who has since left `available` frees
+ * no one, and an agent who has since become free is held in their place). The preferred sessions
+ * are out of the candidates before the script (the caller's {@link PooledPickHold}). With no
+ * hold-back the one pass below, as before: no sort.
  *
  * The write is the CAS to `reserved`'s: `state = reserved`, `attempt`, a fresh `since`, `ring`,
  * `push` and `reason` cleared, the lease. Returns the picked session id, or nil (none qualified).
@@ -266,15 +278,40 @@ local best = nil
 local bestSince = nil
 local bestId = nil
 local now = tonumber(ARGV[3])
-for i = 1, #KEYS do
-  local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
-  if f[1] == 'available' and refuse_fields(f[3], f[4], f[5]) == 0 then
-    local since = tonumber(f[2]) or now
-    local id = ARGV[3 + i]
-    if best == nil or since < bestSince or (since == bestSince and id < bestId) then
-      best = i
-      bestSince = since
-      bestId = id
+local hold = tonumber(ARGV[4]) or 0
+if hold > 0 then
+  local holdable = ARGV[5]
+  local free = {}
+  for i = 1, #KEYS do
+    local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
+    if f[1] == 'available' then
+      free[#free + 1] = { i = i, since = tonumber(f[2]) or now, id = ARGV[5 + i], ok = refuse_fields(f[3], f[4], f[5]) == 0 }
+    end
+  end
+  table.sort(free, function(a, b)
+    if a.since ~= b.since then return a.since < b.since end
+    return a.id < b.id
+  end)
+  for _, c in ipairs(free) do
+    if hold > 0 and string.sub(holdable, c.i, c.i) == '1' then
+      hold = hold - 1
+    elseif c.ok then
+      best = c.i
+      bestId = c.id
+      break
+    end
+  end
+else
+  for i = 1, #KEYS do
+    local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
+    if f[1] == 'available' and refuse_fields(f[3], f[4], f[5]) == 0 then
+      local since = tonumber(f[2]) or now
+      local id = ARGV[5 + i]
+      if best == nil or since < bestSince or (since == bestSince and id < bestId) then
+        best = i
+        bestSince = since
+        bestId = id
+      end
     end
   end
 end
@@ -521,6 +558,20 @@ export const AGENT_LEASE_MS = {
 /** What the engine learns from attempting a reservation. */
 export type ReservationResult = 'reserved' | 'lost' | 'unavailable';
 
+/**
+ * The inbound hold-back (docs/inbound.md §5.2, IQ2) a pooled pick applies to its candidates on their
+ * state at the answer ({@link RESERVE_POOLED_SCRIPT}): pass over the first `n` of the candidates
+ * `available` now, longest waiting first, whose station can take inbound calls, then pick. The
+ * preferred sessions are not here: the caller leaves them out of the candidates
+ * (`pacing/inbound-hold-back.ts`, `pooledPickCandidates`).
+ */
+export interface PooledPickHold {
+  /** How many to pass over; above 0. */
+  readonly n: number;
+  /** By the candidates' index: whether that session's station can take inbound calls (IQ46). */
+  readonly holdable: readonly boolean[];
+}
+
 /** What {@link AgentStateMachine.reservePooled} did: the session reserved, or why none was. */
 export type PooledReservationResult =
   | { picked: string }
@@ -765,15 +816,22 @@ export class AgentStateMachine {
    * the reservation in one script. `picked` is the session now `reserved` for `attemptId` with
    * the `reserved_dialing` lease (the caller renews it); null with `none_free` when no candidate
    * qualified, or `unavailable` when Redis could not answer (fail closed: nobody is reserved).
-   * Never announces anything: no agent enters `available`.
+   * Never announces anything: no agent enters `available`. With `hold`, the inbound hold-back is
+   * applied in the same script, on the candidates' state now ({@link PooledPickHold}).
    */
-  async reservePooled(sessionIds: readonly string[], attemptId: string): Promise<PooledReservationResult> {
+  async reservePooled(
+    sessionIds: readonly string[],
+    attemptId: string,
+    hold?: PooledPickHold,
+  ): Promise<PooledReservationResult> {
     if (!this.redis) return { picked: null, reason: 'unavailable' };
     if (sessionIds.length === 0) return { picked: null, reason: 'none_free' };
+    const holdN = hold && hold.n > 0 ? hold.n : 0;
+    const holdable = holdN > 0 ? sessionIds.map((_, i) => (hold!.holdable[i] ? '1' : '0')).join('') : '';
     try {
       const res = await this.redis.eval(
         RESERVE_POOLED_SCRIPT, sessionIds.length, ...sessionIds.map((id) => this.key(id)),
-        attemptId, AGENT_LEASE_MS.reserved_dialing, Date.now().toString(), ...sessionIds,
+        attemptId, AGENT_LEASE_MS.reserved_dialing, Date.now().toString(), holdN.toString(), holdable, ...sessionIds,
       );
       return typeof res === 'string' && res !== '' ? { picked: res } : { picked: null, reason: 'none_free' };
     } catch (err) {

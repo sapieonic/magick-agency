@@ -30,6 +30,8 @@ vi.mock('../../../src/agency/abandon-clip.js', () => ({
 const { FakeStationSocket } = await import('./chaos/harness.js');
 const { AgencyRuntime } = await import('../../../src/agency/runtime.js');
 const { agencyAttemptRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { pooledPickCandidates } = await import('../../../src/agency/pacing/inbound-hold-back.js');
+import type { PooledCandidateSource } from '../../../src/agency/predictive/pooled-dialing.js';
 const metrics = await import('@magick-agency/observability/metrics/agency');
 
 type Listener = (ev: unknown) => void;
@@ -164,15 +166,15 @@ async function makeWorld(opts: { agents: number; contacts: number; campaign?: Re
     await rt.agents.set(agent.sessionId, 'available', { sinceMs: now - (opts.agents - i) * 1_000 });
     agents.push(agent);
   }
-  // Pacing's source: every local station on the campaign (the hold-back is pacing's; a test
-  // narrows it with `candidates`).
-  let candidates: (campaignId: string) => readonly string[] = (cid) => rt.stations.sessionIdsForCampaign(cid);
+  // Pacing's source: every local station on the campaign, no inbound hold-back (the hold-back is
+  // pacing's; a test sets it with `setCandidates`).
+  let candidates: PooledCandidateSource = (cid) => ({ sessionIds: rt.stations.sessionIdsForCampaign(cid) });
   rt.dialer.registerPooledCandidates((cid) => candidates(cid));
 
   let nextContact = 0;
   return {
     redis, rt, bridge, agents, campaignId, campaign,
-    setCandidates(fn: (campaignId: string) => readonly string[]) { candidates = fn; },
+    setCandidates(fn: PooledCandidateSource) { candidates = fn; },
     /** Claim the next contact, insert its pooled attempt as pacing does, and dial it. */
     async dial(): Promise<string> {
       const contact = contacts[nextContact++]!;
@@ -363,8 +365,8 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     const picks = vi.spyOn(metrics.agencyPooledReserveTotal, 'inc');
     const original = rt.agents.reservePooled.bind(rt.agents);
     let attemptId = '';
-    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, id) => {
-      const res = await original(ids, id);
+    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, id, hold) => {
+      const res = await original(ids, id, hold);
       bridge.end(attemptId, 'completed');
       return res;
     });
@@ -387,8 +389,8 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     const { rt, bridge, agents } = world;
     const agent = agents[0]!;
     const original = rt.agents.reservePooled.bind(rt.agents);
-    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, attemptId) => {
-      const res = await original(ids, attemptId);
+    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, attemptId, hold) => {
+      const res = await original(ids, attemptId, hold);
       // The socket dies with the pick in flight: closed, and its station detached.
       agent.socket.close();
       void rt.stations.detach(agent.sessionId);
@@ -481,12 +483,34 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     await redis.hset(key(agents[3]!.sessionId), 'inbound', 'inbound-call');
     // Agent 4 is available and clean, but held back for a waiting inbound caller (IQ2).
     const heldBack = agents[4]!.sessionId;
-    world.setCandidates((cid) => rt.stations.sessionIdsForCampaign(cid).filter((s) => s !== heldBack));
+    world.setCandidates((cid) => ({ sessionIds: rt.stations.sessionIdsForCampaign(cid).filter((s) => s !== heldBack) }));
     const attemptId = await world.dial();
     bridge.answer(attemptId);
     const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'bridged' && !!r['reserved_agent_id'], 'the bind');
     expect(row['reserved_agent_id']).toBe(agents[5]!.sessionId);
     for (const a of agents.slice(0, 5)) expect(a.socket.ofType('reserved')).toHaveLength(0);
+  });
+
+  it('holds back for a waiting inbound caller on the agents\' state at the answer, never an earlier order (IQ2)', async () => {
+    // The review case: agent 0 was the longest idle when pacing last looked, then took a call, and
+    // no tick has run since. One caller waits. The agent the caller should get is the longest idle
+    // free NOW (agent 1): the answer must pass over them and take agent 2, not hold agent 0 (who
+    // frees nobody) and take agent 1.
+    world = await makeWorld({ agents: 4, contacts: 1 });
+    const { rt, bridge, agents, campaignId } = world;
+    await rt.agents.set(agents[0]!.sessionId, 'on_call', { attemptId: 'another-call', leaseMs: 30_000 });
+    const hold = {
+      n: 1, preferredSessionIds: new Set<string>(), poolCampaignIds: null, expiresAt: Date.now() + 60_000,
+    };
+    // Pacing's own rule (`pooledPickCandidates`), every station able to take a caller.
+    world.setCandidates((cid) => pooledPickCandidates(rt.stations.sessionIdsForCampaign(cid), hold, campaignId, Date.now(), () => true));
+    const attemptId = await world.dial();
+    bridge.answer(attemptId);
+    const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'bridged' && !!r['reserved_agent_id'], 'the bind');
+    expect(row['reserved_agent_id']).toBe(agents[2]!.sessionId);
+    // The agent kept for the caller is still free for them, and was never shown the call.
+    expect((await rt.agents.get(agents[1]!.sessionId))?.state).toBe('available');
+    expect(agents[1]!.socket.ofType('reserved')).toHaveLength(0);
   });
 
   it('cancels ringing pooled dials newest first, settled canceled with the contact back uncharged; an answered dial is never cancelled', async () => {
@@ -591,9 +615,9 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     let releasePick!: () => void;
     const pickHeld = new Promise<void>((r) => { releasePick = r; });
     const original = rt.agents.reservePooled.bind(rt.agents);
-    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, id) => {
+    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, id, hold) => {
       await pickHeld;
-      return original(ids, id);
+      return original(ids, id, hold);
     });
     world.bridge.answer(attemptId);
     // The answer is written before the pick (final review), so the row reads `answered` while the

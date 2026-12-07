@@ -26,7 +26,17 @@
  * It is a hint, never an authority: the reservation CAS decides (an inbound offer and a pacing
  * reservation both CAS from `available`; one wins). So the hold lapses at `expiresAt` unless
  * republished (the connector republishes every 2 s while callers wait, and once with `n = 0`).
+ *
+ * **At a pooled call's answer** (ring first, docs/predictive.md §11) the same rule is applied on
+ * the agents' state at the answer, not on any tick's: {@link pooledPickCandidates} leaves the
+ * preferred sessions out here (whatever their state: one not `available` would not be picked
+ * anyway), and hands the `n` with each candidate's capability to the pick's script
+ * (`RESERVE_POOLED_SCRIPT`), which passes over the `n` longest-idle holdable agents among those
+ * `available` as it reads them, then picks. Pinned equal to {@link holdBackForInbound} by
+ * `agency-agent-pooled-reserve.test.ts`.
  */
+import type { PooledCandidates } from '../predictive/pooled-dialing.js';
+
 
 /** The latest `inbound_waiting` an engine heard for one account. */
 export interface InboundHold {
@@ -69,4 +79,30 @@ export function holdBackForInbound<T extends { sessionId: string }>(
     toHold--;
     return false;
   });
+}
+
+/**
+ * The candidates and hold-back of a pooled call's pick (see the header): `local` are the
+ * campaign's sessions this process holds, in any order. With no hold that applies, `local` itself
+ * and no hold (the answer's cheap path, unchanged); else the preferred sessions that can take
+ * inbound calls left out, and, when `n` is above 0 and any candidate can take inbound calls, the
+ * hold for the script. Pure.
+ */
+export function pooledPickCandidates(
+  local: readonly string[],
+  hold: InboundHold | undefined,
+  campaignId: string,
+  now: number,
+  canTakeInbound: (sessionId: string) => boolean,
+): PooledCandidates {
+  if (local.length === 0 || !inboundHoldApplies(hold, campaignId, now)) return { sessionIds: local };
+  const preferred = hold.preferredSessionIds;
+  const sessionIds = preferred.size === 0
+    ? local
+    : local.filter((id) => !(preferred.has(id) && canTakeInbound(id)));
+  const n = Math.max(0, hold.n);
+  if (n === 0 || sessionIds.length === 0) return { sessionIds };
+  const holdable = sessionIds.map(canTakeInbound);
+  if (!holdable.includes(true)) return { sessionIds };
+  return { sessionIds, hold: { n, holdable } };
 }
