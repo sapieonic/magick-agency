@@ -1463,16 +1463,6 @@ export class WebRtcBridgeManager {
     return session.carrier ? session.carrier.media.encodeClip(clip.pcm16, clip.sampleRate) : null;
   }
 
-  /**
-   * The pacer's sink for the carrier leg, framed exactly as the browser→carrier
-   * relay frames it. Kept identical on purpose: a clip that reached the customer in
-   * a different envelope than live audio would be a second format to keep working.
-   *
-   * `isOpen` is what stops a clip mid-word when the customer hangs up, and
-   * `bufferedAmount` is what stops us out-running a slow carrier — both read live
-   * off the socket rather than being captured, because the socket is replaced on
-   * neither path but *closed* on both.
-   */
   /** {@link WebRtcBridgeSession.whenCarrierMediaReady}, given up as false after `ms`. */
   private async waitForCarrierMedia(session: WebRtcBridgeSession, ms: number): Promise<boolean> {
     let timer: NodeJS.Timeout | undefined;
@@ -1484,6 +1474,16 @@ export class WebRtcBridgeManager {
     }
   }
 
+  /**
+   * The pacer's sink for the carrier leg, framed exactly as the browser→carrier
+   * relay frames it. Kept identical on purpose: a clip that reached the customer in
+   * a different envelope than live audio would be a second format to keep working.
+   *
+   * `isOpen` is what stops a clip mid-word when the customer hangs up, and
+   * `bufferedAmount` is what stops us out-running a slow carrier — both read live
+   * off the socket rather than being captured, because the socket is replaced on
+   * neither path but *closed* on both.
+   */
   private makeClipSink(session: WebRtcBridgeSession): PacedStreamSink {
     return {
       isOpen: () => session.pstnWs?.readyState === 1 && !session.isTearingDown,
