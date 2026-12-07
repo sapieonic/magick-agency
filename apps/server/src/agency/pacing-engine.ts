@@ -550,6 +550,7 @@ export class PacingEngine {
     this.credentialCapCache = new GenerationTtlCache(ttl, this.now);
     this.scopeSource = options.scopes ?? repositoryScopeSource;
     this.poolQueueCache = new GenerationTtlCache(ttl, this.now);
+    this.predictiveFlags = new GenerationTtlCache(PREDICTIVE_FLAG_TTL_MS, this.now);
     this.dedications = options.dedications ?? new DedicatedCallerIdCache(ttl, this.now);
     this.history = options.history ?? new PacingHistoryAccumulator();
     this.shareWaitMs = options.shareWaitMs ?? PACING_SHARE_WAIT_MS;
@@ -579,8 +580,12 @@ export class PacingEngine {
   readonly predictive: PredictivePacingState | null;
   /** The brake's cadence timer ({@link BRAKE_ADJUST_MS}), armed with the round timer. */
   private brakeTimer: NodeJS.Timeout | null = null;
-  /** Per predictive campaign: its `agency_predictive_enabled` reading and when (engine clock). */
-  private readonly predictiveFlags = new Map<string, { on: boolean; at: number }>();
+  /**
+   * Per predictive campaign: its `agency_predictive_enabled` reading, for {@link PREDICTIVE_FLAG_TTL_MS}
+   * (engine clock). Generation-guarded: a read in flight when the campaign is forgotten
+   * ({@link forgetPredictive}) is not stored.
+   */
+  private readonly predictiveFlags: GenerationTtlCache<boolean>;
   /**
    * Per ring-first campaign: what its last tick read of its sessions, for the answer's pick
    * ({@link pooledCandidates}): every local session, and the available ones longest idle first.
@@ -1081,11 +1086,7 @@ export class PacingEngine {
    * a campaign that stops dialing during a Redis outage resumes on the next pass,
    * whereas one that keeps dialing for a disabled tenant cannot be un-dialed.
    */
-  private async campaignEnabled(campaign: AgencyCampaignRecord): Promise<boolean> {
-    const enabled = await getFeatureFlagService().isEnabled(FLAGS.agency_dialer_enabled, {
-      tenantId: campaign.tenant_id,
-      accountId: campaign.account_id,
-    });
+  private campaignEnabled(campaign: AgencyCampaignRecord, enabled: boolean): boolean {
     if (enabled) {
       // Same recovery problem as `clearStuck`, same fix: we announced
       // `dialing: false` when the flag went off, the status never changed, so
@@ -1172,13 +1173,21 @@ export class PacingEngine {
           campaigns.push(campaign);
           continue;
         }
-        if (await this.campaignEnabled(campaign)) {
+        // A running predictive campaign's own flag (PD10) is read here too, so its ticks find it
+        // fresh: both flags from one snapshot of the tenant's overrides, one round trip.
+        const predictive = this.pooled !== null && campaign.status === 'running' && campaign.dialling_mode === 'predictive';
+        const generation = this.predictiveFlags.generation(campaign.id);
+        const flags = predictive
+          ? await getFeatureFlagService().snapshot({ tenantId: campaign.tenant_id, accountId: campaign.account_id })
+          : null;
+        if (this.campaignEnabled(campaign, flags
+          ? flags.isEnabled(FLAGS.agency_dialer_enabled)
+          : await getFeatureFlagService().isEnabled(FLAGS.agency_dialer_enabled, {
+            tenantId: campaign.tenant_id, accountId: campaign.account_id,
+          }))) {
           this.drainOnly.delete(campaign.id);
           campaigns.push(campaign);
-          // A predictive campaign's own flag (PD10), read here so its ticks find it fresh.
-          if (this.pooled && campaign.status === 'running' && campaign.dialling_mode === 'predictive') {
-            await this.readPredictiveFlag(campaign);
-          }
+          if (flags) this.predictiveFlags.setIf(campaign.id, generation, flags.isEnabled(FLAGS.agency_predictive_enabled));
         }
       } catch (err) {
         // Fail closed, consistent with the flag service's own default: an
@@ -1204,8 +1213,6 @@ export class PacingEngine {
     for (const id of this.fallbackSweptAt.keys()) if (!known.has(id)) this.fallbackSweptAt.delete(id);
     for (const id of this.dedicationReadFailing.keys()) if (!known.has(id)) this.dedicationReadFailing.delete(id);
     for (const id of this.scopeReadFailing.keys()) if (!known.has(id)) this.scopeReadFailing.delete(id);
-    // The flag readings this pass fills before any lease (review D, round 2).
-    for (const id of this.predictiveFlags.keys()) if (!known.has(id)) this.predictiveFlags.delete(id);
     // `revoked` too, which `beginLeading` alone used to clear — except under a tick
     // still in flight, whose dial sites are what the mark exists to stop. A campaign
     // absent from `findActive` is neither running nor stopping, so no later tick of
@@ -2261,25 +2268,19 @@ export class PacingEngine {
    * `agency_predictive_enabled` for the campaign's tenant and account (PD10), from the reading the
    * supervise pass keeps fresh; read here only when that is older than {@link PREDICTIVE_FLAG_TTL_MS}.
    */
-  private async predictiveEnabled(campaign: AgencyCampaignRecord): Promise<boolean> {
-    const known = this.predictiveFlags.get(campaign.id);
-    if (known && this.now() - known.at < PREDICTIVE_FLAG_TTL_MS) return known.on;
-    return this.readPredictiveFlag(campaign);
-  }
-
-  /** Read the flag into {@link predictiveFlags}. Fails closed (off: 1:1), as the flag service's own default. */
-  private async readPredictiveFlag(campaign: AgencyCampaignRecord): Promise<boolean> {
-    let on = false;
-    try {
-      on = await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
-        tenantId: campaign.tenant_id,
-        accountId: campaign.account_id,
-      }) === true;
-    } catch (err) {
-      log.warn({ err, campaignId: campaign.id }, 'Could not read the predictive flag — dialling 1:1 until it can');
-    }
-    this.predictiveFlags.set(campaign.id, { on, at: this.now() });
-    return on;
+  private predictiveEnabled(campaign: AgencyCampaignRecord): Promise<boolean> {
+    return this.predictiveFlags.getOrLoad(campaign.id, async () => {
+      // Fails closed (off: 1:1), as the flag service's own default.
+      try {
+        return await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
+          tenantId: campaign.tenant_id,
+          accountId: campaign.account_id,
+        }) === true;
+      } catch (err) {
+        log.warn({ err, campaignId: campaign.id }, 'Could not read the predictive flag — dialling 1:1 until it can');
+        return false;
+      }
+    });
   }
 
   /**
@@ -2289,7 +2290,7 @@ export class PacingEngine {
    */
   private forgetPredictive(campaignId: string): void {
     this.predictive?.forget(campaignId);
-    this.predictiveFlags.delete(campaignId);
+    this.predictiveFlags.invalidate(campaignId);
   }
 
   // ─── The pending-dial ledger ({@link pendingDials}) ──────────────────────

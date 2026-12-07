@@ -41,7 +41,7 @@ const { repos, settings, dedications, flags, phoneNumbers } = vi.hoisted(() => (
     session: { findLiveForCampaign: vi.fn(), setState: vi.fn().mockResolvedValue(null) },
   },
   settings: { getMaxConcurrentCalls: vi.fn().mockResolvedValue(100) },
-  flags: { isEnabled: vi.fn() },
+  flags: { isEnabled: vi.fn(), snapshot: vi.fn() },
   phoneNumbers: { findPinnedAmong: vi.fn() },
 }));
 vi.mock('../../../src/db/repositories/agency.repository.js', () => ({
@@ -465,18 +465,34 @@ describe('1:1 by the power path (PD9, PD10), and back', () => {
     await tick;
     expect((r.e as any).pooledSessions.has('camp-p')).toBe(false);
     expect((r.e as any).predictive.entries.has('camp-p')).toBe(false);
+    // Nor the flag reading that was in flight (the cache's generation, bumped by the forget).
+    expect((r.e as any).predictiveFlags.get('camp-p')).toBeUndefined();
     expect(r.pooled.dialPooled).not.toHaveBeenCalled();
   });
 
-  it('a flag reading for a campaign gone from the active list is pruned by the supervise pass', async () => {
+  it('the supervise pass reads a running predictive campaign\'s two flags from one snapshot, and keeps the predictive one for its ticks', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 4 }]);
-    await r.e.tickOnce('camp-p');
-    // Filled by the tick and never led here, so nothing but the prune can drop it.
-    expect((r.e as any).predictiveFlags.has('camp-p')).toBe(true);
-    expect((r.e as any).led.has('camp-p')).toBe(false);
-    repos.campaign.findActive.mockResolvedValueOnce([]);
+    const on = new Set(['agency_dialer_enabled', 'agency_predictive_enabled']);
+    flags.snapshot.mockImplementation(async () => ({ isEnabled: (f: { key: string }) => on.has(f.key) }));
+    flags.isEnabled.mockClear();
+    repos.campaign.findActive.mockResolvedValueOnce([PREDICTIVE]);
     await (r.e as any).superviseOnce();
-    expect((r.e as any).predictiveFlags.has('camp-p')).toBe(false);
+    expect(flags.snapshot).toHaveBeenCalledTimes(1);
+    expect(flags.snapshot).toHaveBeenCalledWith({ tenantId: 't1', accountId: 'a1' });
+    expect(flags.isEnabled).not.toHaveBeenCalled();
+    expect((r.e as any).predictiveFlags.get('camp-p')).toBe(true);
+    // The tick finds it fresh: no read of its own.
+    await r.e.tickOnce('camp-p');
+    expect(flags.isEnabled.mock.calls.filter((c: any[]) => c[0].key === 'agency_predictive_enabled')).toHaveLength(0);
+    expect(r.pooled.dialPooled).toHaveBeenCalled();
+    await (r.e as any).relinquish('camp-p');
+
+    // The dialer flag off: not led, and the predictive reading not kept.
+    on.delete('agency_dialer_enabled');
+    repos.campaign.findActive.mockResolvedValueOnce([PREDICTIVE]);
+    await (r.e as any).superviseOnce();
+    expect(r.e.leading()).not.toContain('camp-p');
+    expect((r.e as any).predictiveFlags.get('camp-p')).toBeUndefined();
   });
 
   it('the flag reading is cached: a tick within its TTL costs no flag read', async () => {
