@@ -1942,7 +1942,13 @@ export class PacingEngine {
     // fall back still ring (PD9, PD10): one free agent is left `available` for each, so their
     // answers find somebody (the pick takes `available` agents only) instead of power reserving
     // every free agent for new dials and leaving those customers to the no-agent action.
-    const heldForPooled = predictivePath?.heldForPooled ?? 0;
+    //
+    // The same holds whatever the campaign's mode NOW: one switched to power while paused, then
+    // resumed while the calls it rang first still ring, would otherwise reserve every free agent
+    // for new power dials and leave each of those answers to the no-agent action (final review,
+    // PR31). A campaign that never rang first has nothing ringing pooled: 0, and power as before.
+    const heldForPooled = predictivePath?.heldForPooled
+      ?? (this.pooled && campaign.dialling_mode !== 'predictive' ? this.pooled.ringingPooled(campaign.id) : 0);
     // The queue frames: forget those of sessions that left (before the early return below, so a
     // campaign whose agents all went away still drops them). Every mode sends them (BE-5).
     const mode = ownerModeOf(campaign);

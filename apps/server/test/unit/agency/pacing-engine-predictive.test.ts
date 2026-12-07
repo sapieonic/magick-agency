@@ -465,6 +465,24 @@ describe('1:1 by the power path (PD9, PD10), and back', () => {
     expect(ratioOf(r, 'camp-p')!.oneToOneReason).toBe('media_workers');
   });
 
+  it('switched to power while its pooled calls still ring: power holds a free agent for each until they have rung out (PR31)', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 4 }]);
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(4);
+    // Paused, made power, resumed: the four pooled calls still ring.
+    r.rows['camp-p'] = { ...PREDICTIVE, dialling_mode: 'power' };
+    r.ringing.set('camp-p', 3);
+    vi.mocked(r.pooled.dialPooled).mockClear();
+    r.dispatch.mockClear();
+    await r.e.tickOnce('camp-p');
+    // Four free, three held for the ringing calls: one power dial.
+    expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+    expect(r.dispatch).toHaveBeenCalledTimes(1);
+    r.ringing.set('camp-p', 0);
+    await r.e.tickOnce('camp-p');
+    expect(r.dispatch).toHaveBeenCalledTimes(4);
+  });
+
   it('a carrier that no longer cancels ringing calls: power from the next tick, and nothing ringing is cancelled', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 4 }]);
     await r.e.tickOnce('camp-p');
