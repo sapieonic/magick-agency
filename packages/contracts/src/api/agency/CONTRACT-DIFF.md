@@ -168,6 +168,9 @@ Shapes the public API layer owns outright: the campaign object (`AgencyCampaign`
 `inbound_sticky_enabled?` from P2 of inbound calls, `abandonment_grace_ms?` (the abandonment grace
 in ms, whole seconds 1000–5000, default 3000; decisions AG1–AG5; a template's `safety`
 section holds it beside `abandonment_ceiling_pct`, `campaign-template-sections.ts`), the
+abandon clip `abandon_announcement_id?` (an active audio announcement of the account, the row column
+always served; the clips a campaign may name are `GET /proxy/agency/abandon-clips`, whose shapes
+`AgencyAbandonClip*` in `abandon-clips.ts` the public layer also owns outright), the
 predictive settings `dialling_mode?`, `predictive_ceiling?`, `predictive_target_abandoned_pct?`,
 `predictive_min_agents?`, `no_agent_action?` and `machine_detection?` (0096; typed by the dialer
 contract's `AgencyDiallingMode` and `AgencyNoAgentAction`, `agency/predictive.ts`, not copied;

@@ -131,6 +131,9 @@ const CAMPAIGN_CLIENT_CALLS: ReadonlyArray<{ fn: string; method: 'GET' | 'POST';
   { fn: 'retryPreview', method: 'GET', url: `${PREFIX}/campaigns/camp-1/retry/preview` },
   { fn: 'createRetry', method: 'POST', url: `${PREFIX}/campaigns/camp-1/retry` },
   { fn: 'campaignLineage', method: 'GET', url: `${PREFIX}/campaigns/camp-1/lineage` },
+  // `src/api/abandonClips.ts`: a sibling collection of `/campaigns`, its preview a nested segment after a param.
+  { fn: 'listAbandonClips', method: 'GET', url: `${PREFIX}/abandon-clips` },
+  { fn: 'abandonClipAudioUrl', method: 'GET', url: `${PREFIX}/abandon-clips/00000000-0000-4000-8000-000000000001/audio` },
 ];
 
 /**
@@ -144,6 +147,9 @@ const CAMPAIGN_CLIENT_CALLS: ReadonlyArray<{ fn: string; method: 'GET' | 'POST';
  * reach and at which level, not just a routing detail.
  */
 const EXPECTED_CAMPAIGN_ROUTES = [
+  // The account's abandon clips (docs/predictive.md PR16): list and preview at viewer, upload at account admin.
+  'GET /proxy/agency/abandon-clips',
+  'GET /proxy/agency/abandon-clips/:id/audio',
   'GET /proxy/agency/campaigns',
   'GET /proxy/agency/campaigns/:id',
   'GET /proxy/agency/campaigns/:id/activity',
@@ -168,6 +174,7 @@ const EXPECTED_CAMPAIGN_ROUTES = [
   'GET /proxy/agency/ingest/jobs/:id/skipped.csv',
   'GET /proxy/agency/ingest/limits',
   'PATCH /proxy/agency/campaigns/:id',
+  'POST /proxy/agency/abandon-clips',
   'POST /proxy/agency/campaigns',
   'POST /proxy/agency/campaigns/:id/archive',
   'POST /proxy/agency/campaigns/:id/pause',

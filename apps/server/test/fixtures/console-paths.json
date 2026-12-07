@@ -2578,6 +2578,27 @@
     },
     {
       "method": "GET",
+      "path": "/proxy/agency/abandon-clips",
+      "source": "apps/console/src/api/abandonClips.ts",
+      "status": "served",
+      "reason": "the account's abandon clips for a campaign's picker, served by the public API layer at the console path (docs/predictive.md PR16, decision B16)"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/abandon-clips",
+      "source": "apps/console/src/api/abandonClips.ts",
+      "status": "served",
+      "reason": "an abandon clip upload from a campaign's settings, served by the public API layer at the console path (docs/predictive.md PR16, decision B16)"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/abandon-clips/:id/audio",
+      "source": "apps/console/src/api/abandonClips.ts",
+      "status": "served",
+      "reason": "an abandon clip's preview, streamed by the public API layer at the console path (docs/predictive.md PR16, decision B16)"
+    },
+    {
+      "method": "GET",
       "path": "/proxy/agency/inbound/missed",
       "source": "apps/console/src/api/inbound.ts",
       "status": "served",

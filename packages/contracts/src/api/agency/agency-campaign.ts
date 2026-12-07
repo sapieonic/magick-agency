@@ -705,6 +705,18 @@ export interface AgencyCampaign {
    */
   abandonment_grace_ms?: number;
   /**
+   * The abandon clip: the recording played to a customer when the campaign abandons their call
+   * (answered, and no agent joined within the grace), and the one the predictive `static_audio`
+   * no-agent action plays (`docs/predictive.md` PD2, PR5, PR16). An id from
+   * `GET /proxy/agency/abandon-clips` (`./abandon-clips`): an active audio announcement of the
+   * campaign's account. null (the column default) plays nothing: the call is ended. Settable on a
+   * create and by PATCH at any status; null clears it. Not an announcement of the account, or not
+   * active: 404 `announcement_not_found`; not a string: 400 (`details.abandon_announcement_id`). A
+   * predictive campaign with `static_audio` needs one (400 `predictive_needs_clip`, on the create,
+   * a PATCH that clears it, and a PATCH that makes the campaign predictive without one).
+   */
+  abandon_announcement_id?: string | null;
+  /**
    * Predictive dialling (`docs/predictive.md` PD1, §5; 0096). `power` (the default) or
    * `predictive`, offered only where `agency_predictive_enabled` is on. Changed only while the
    * campaign is a draft or paused (409 `dialling_mode_locked`). Making or keeping a campaign
