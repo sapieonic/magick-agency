@@ -80,8 +80,9 @@ describe('AgencyAttemptRepository.create — the duplicate-dial backstop', () =>
     // is the retry budget and must never double as a number generator again.
     expect(String(sql)).not.toContain('attempt_count');
     // A paced dial: not an agent's own dial, nothing spent, no note (the column defaults), and
-    // no reopen marker consumed unless the caller asks (`consumeAgentReopen`, the pacing tick).
-    expect(params).toEqual(['camp-1', 'c1', 't1', 'a1', '+1', 's1', false, [], null, false]);
+    // no reopen marker consumed unless the caller asks (`consumeAgentReopen`, the pacing tick),
+    // and not pooled: an agent was reserved for it (0097; `createPooled` passes true).
+    expect(params).toEqual(['camp-1', 'c1', 't1', 'a1', '+1', 's1', false, [], null, false, false]);
   });
 
   it('distinguishes an attempt-number collision from the live-attempt backstop', async () => {
