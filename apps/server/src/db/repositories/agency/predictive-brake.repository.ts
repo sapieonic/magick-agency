@@ -23,7 +23,7 @@
  * else UTC for that campaign alone.
  *
  * No round trip a minute for it: a zone Postgres knows is remembered for the process's life (by
- * `postgresZoneName`), one it does not know here for {@link UNKNOWN_ZONE_RETRY_MS}. Reading
+ * `postgresZoneName`), one it does not know here for {@link UNKNOWN_ZONE_RETRY_MS} (a `TtlCache`). Reading
  * `pg_timezone_names` inside the statement instead would add about 10 ms to every minute's
  * statement (the view reads every zone file; about 300 ms on a connection's first read; measured
  * on Postgres 16).
@@ -31,6 +31,7 @@
 import { getPool } from '@magick-agency/db';
 import { ABANDONED_ATTEMPT_PREDICATE_SQL } from '@magick-agency/domain/abandonment-predicate';
 import { isUsableTimezone } from '@magick-agency/domain/zone-clock';
+import { TtlCache } from '@magick-agency/db/utils/ttl-cache';
 import { postgresZoneName } from '../../../agency/zone.js';
 
 /** Answered and abandoned calls over one period. */
@@ -53,33 +54,31 @@ export function brakeDayZone(timezone: string | null | undefined): string {
 /** How long a zone Postgres did not know is cut in UTC before Postgres is asked again. */
 export const UNKNOWN_ZONE_RETRY_MS = 60 * 60_000;
 
-/** Zones Postgres did not know (lower-cased) → when it was asked. */
-const unknownZones = new Map<string, number>();
+/**
+ * Postgres's name for each zone asked (lower-cased key), or null for one it did not know, for
+ * {@link UNKNOWN_ZONE_RETRY_MS}; single-flight, so two overlapping reads ask once. A known zone
+ * found again after the hour costs no round trip (`postgresZoneName` keeps it for the process's life).
+ */
+const brakeZones = new TtlCache<string | null>({ ttlMs: UNKNOWN_ZONE_RETRY_MS, name: 'brake-day-zone' });
 
 /**
  * The zone the statement cuts "today" in for each campaign, in order: {@link brakeDayZone}'s, as
  * Postgres names it, else UTC. Throws when Postgres cannot be asked (the caller reads that as
  * counts it cannot read, as it does a failed statement).
  */
-export async function brakeDayZones(timezones: ReadonlyArray<string | null>, now = Date.now()): Promise<string[]> {
+export async function brakeDayZones(timezones: ReadonlyArray<string | null>): Promise<string[]> {
   const intl = timezones.map((tz) => brakeDayZone(tz));
   const resolved = new Map<string, string>();
   await Promise.all([...new Set(intl)].map(async (zone) => {
-    if (zone === 'UTC') { resolved.set(zone, zone); return; }
-    const key = zone.toLowerCase();
-    const missedAt = unknownZones.get(key);
-    if (missedAt !== undefined && now - missedAt < UNKNOWN_ZONE_RETRY_MS) { resolved.set(zone, 'UTC'); return; }
-    const name = await postgresZoneName(zone);
-    if (name === null) unknownZones.set(key, now);
-    else unknownZones.delete(key);
+    const name = zone === 'UTC' ? zone : await brakeZones.getOrLoad(zone.toLowerCase(), () => postgresZoneName(zone));
     resolved.set(zone, name ?? 'UTC');
   }));
   return intl.map((zone) => resolved.get(zone)!);
 }
 
-/** Forget the zones Postgres did not know (tests). */
+/** Forget every zone asked (tests). */
 export function resetBrakeUnknownZonesForTests(): void {
-  unknownZones.clear();
+  brakeZones.clear();
 }
 
 /**

@@ -87,15 +87,28 @@ describe('the brake\'s counts with a zone Intl accepts and Postgres does not kno
   it('asks Postgres once per zone, not every minute; an unknown zone again only after the retry interval', async () => {
     const asked = countingLookup();
     const t0 = Date.now();
-    expect(await brakeDayZones([FAKE_ZONE, 'Asia/Kolkata', ' Asia/Kolkata ', 'EST'], t0))
-      .toEqual(['UTC', 'Asia/Kolkata', 'Asia/Kolkata', 'UTC']);
-    // One question per distinct zone; an abbreviation is refused by Intl before Postgres is asked.
-    expect(asked.sort()).toEqual(['Asia/Kolkata', FAKE_ZONE].sort());
-    asked.length = 0;
-    await brakeDayZones([FAKE_ZONE, 'Asia/Kolkata'], t0 + 60_000);
-    expect(asked).toEqual([]);
-    await brakeDayZones([FAKE_ZONE, 'Asia/Kolkata'], t0 + UNKNOWN_ZONE_RETRY_MS);
-    expect(asked).toEqual([FAKE_ZONE]);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(t0);
+      expect(await brakeDayZones([FAKE_ZONE, 'Asia/Kolkata', ' Asia/Kolkata ', 'EST']))
+        .toEqual(['UTC', 'Asia/Kolkata', 'Asia/Kolkata', 'UTC']);
+      // One question per distinct zone; an abbreviation is refused by Intl before Postgres is asked.
+      expect(asked.sort()).toEqual(['Asia/Kolkata', FAKE_ZONE].sort());
+      asked.length = 0;
+      vi.setSystemTime(t0 + 60_000);
+      await brakeDayZones([FAKE_ZONE, 'Asia/Kolkata']);
+      expect(asked).toEqual([]);
+      vi.setSystemTime(t0 + UNKNOWN_ZONE_RETRY_MS);
+      await brakeDayZones([FAKE_ZONE, 'Asia/Kolkata']);
+      expect(asked).toEqual([FAKE_ZONE]);
+      // Two reads at once on a zone not asked yet: one question.
+      asked.length = 0;
+      resetBrakeUnknownZonesForTests();
+      await Promise.all([brakeDayZones([FAKE_ZONE]), brakeDayZones([FAKE_ZONE])]);
+      expect(asked).toEqual([FAKE_ZONE]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('cuts a legacy name Postgres lacks in its current name', async () => {
