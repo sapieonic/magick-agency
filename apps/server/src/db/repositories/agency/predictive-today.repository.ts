@@ -26,7 +26,7 @@
 import { getPool } from '@magick-agency/db';
 import { ABANDONED_ATTEMPT_PREDICATE_SQL, abandonmentRatePct } from '@magick-agency/domain/abandonment-predicate';
 import type { AgencyPredictiveToday } from '@magick-agency/contracts/agency';
-import { brakeDayZones } from './predictive-brake.repository.js';
+import { brakeDayZones } from './predictive-day-zones.js';
 
 /**
  * The statement (exported for its plan test): $1 the campaign, $2 the zone the day is cut in (a
