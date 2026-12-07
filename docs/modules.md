@@ -1730,7 +1730,7 @@ a WebSocket *client*, which a stub server cannot be.
 | `apps/server/test/integration/load/rate-limit-bursts.test.ts` | ~5 | Exact ceilings, 429 body and headers, per-client buckets, probes and webhooks unaffected |
 | `apps/server/test/integration/load/rate-limit-user-bucket.test.ts` | ~3 | A floor behind one NAT address: a per-user budget each, an exact per-user ceiling under a burst, the bearer IP bucket apart from the unauthenticated one |
 | `apps/server/test/integration/load/resource-exhaustion.test.ts` | ~4 | A tiny and a starved pg pool, Redis cut, and Redis stalled (TCP up, no replies), with the client built as `index.ts` builds it: probes correct, answers within 10 s, no 401 sign-outs, recovery |
-| `apps/server/test/integration/load/hostile-input-fuzz.test.ts` | ~5 | Seeded fuzz over every route from `onRoute`: 4xx per contract, never a 500 or a stack; 1 `it.fails` (headerless multipart part hangs) |
+| `apps/server/test/integration/load/hostile-input-fuzz.test.ts` | ~6 | Seeded fuzz over every route from `onRoute`: 4xx per contract, never a 500 or a stack; 2 `it.fails` (a headerless multipart part hangs the roster upload and the abandon clip upload) |
 
 Harnesses beside them: `integration/load/floor-harness.ts` and `floor-pool.ts` (multi-tenant world
 on one real `AgencyRuntime`; `scheduled: true`, or `FLOOR_SCHEDULED=1` for every floor suite, drives
