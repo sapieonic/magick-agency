@@ -83,6 +83,24 @@ describe('PredictivePacingState', () => {
     set.mockRestore();
   });
 
+  it('a campaign forgotten stops reporting at once, not at the next cadence', async () => {
+    const set = vi.spyOn(metrics, 'setAgencyPredictivePacing');
+    const s = new PredictivePacingState({ now: () => clock, counts: async () => new Map(), takeWaiting: () => 0 });
+    s.track(row);
+    s.track({ ...(row as object), id: 'c2' } as never);
+    clock = 15_000;
+    await s.cadence();
+    expect((set.mock.lastCall![0] as Array<{ campaign_id: string }>).map((x) => x.campaign_id).sort()).toEqual(['c1', 'c2']);
+    set.mockClear();
+    s.forget('c1');
+    expect(set).toHaveBeenCalledTimes(1);
+    expect((set.mock.lastCall![0] as Array<{ campaign_id: string }>).map((x) => x.campaign_id)).toEqual(['c2']);
+    // Forgetting one not tracked publishes nothing.
+    s.forget('c1');
+    expect(set).toHaveBeenCalledTimes(1);
+    set.mockRestore();
+  });
+
   it('does not adjust a campaign no tick observed since the last adjustment', async () => {
     const takeWaiting = vi.fn(() => 0);
     const s = new PredictivePacingState({ now: () => clock, counts: async () => new Map(), takeWaiting });
