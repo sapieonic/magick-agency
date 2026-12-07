@@ -527,6 +527,43 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(await rt.dialer.cancelRingingPooled(campaignId, 5)).toBe(0);
   });
 
+  it('a dial still being placed counts as ringing but not as cancellable, and a cancel never hangs it up (PR21)', async () => {
+    world = await makeWorld({ agents: 1, contacts: 2 });
+    const { rt, bridge, campaignId } = world;
+    const placedId = await world.dial();
+    // The next dial's create-call is held: it is being placed.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let attemptOf!: (id: string) => void;
+    const placing = new Promise<string>((r) => { attemptOf = r; });
+    const original = bridge.createUnboundBridgedCall.bind(bridge);
+    bridge.createUnboundBridgedCall = async (params: { correlation: { agencyAttemptId: string } }) => {
+      attemptOf(params.correlation.agencyAttemptId);
+      await held;
+      return original(params);
+    };
+    const dialing = world.dial();
+    const placingId = await placing;
+    expect(rt.dialer.ringingPooled(campaignId)).toBe(2);
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(1);
+
+    // Asked for both: only the placed one is hung up.
+    expect(await rt.dialer.cancelRingingPooled(campaignId, 2)).toBe(1);
+    expect(bridge.forcedEnds.map((e) => e.attemptId)).toEqual([placedId]);
+    expect(rt.dialer.ringingPooled(campaignId)).toBe(1);
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+
+    // Once placed it is cancellable, and the next cancel takes it.
+    release();
+    await dialing;
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(1);
+    expect(await rt.dialer.cancelRingingPooled(campaignId, 1)).toBe(1);
+    expect(bridge.forcedEnds.map((e) => e.attemptId)).toEqual([placedId, placingId]);
+    await waitFor(() => attemptRow(placingId), (r) => r['state'] === 'ended', 'the second cancel');
+    expect(rt.dialer.ringingPooled(campaignId)).toBe(0);
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+  });
+
   it('a cancel whose hangup throws leaves the call counted as ringing, and it ends as an ordinary ring-out', async () => {
     world = await makeWorld({ agents: 1, contacts: 1 });
     const { rt, bridge, campaignId } = world;

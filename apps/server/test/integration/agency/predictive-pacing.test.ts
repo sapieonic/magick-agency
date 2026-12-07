@@ -157,6 +157,7 @@ describe('MC4 across a predictive and a power campaign of one account', () => {
     const pooled = {
       dialPooled: vi.fn(async () => undefined),
       ringingPooled: () => 0,
+      cancellablePooled: () => 0,
       cancelRingingPooled: vi.fn(async () => 0),
       takeNoAgentAnswers: () => 0,
       registerPooledCandidates: vi.fn(),

@@ -16,7 +16,7 @@ import {
 import * as metrics from '@magick-agency/observability/metrics/agency';
 
 describe('surplusToCancel', () => {
-  const base = { ringing: 10, ratio: 2, freeAgents: 1, cancelsRinging: true, now: 1_000 };
+  const base = { ringing: 10, cancellable: 10, ratio: 2, freeAgents: 1, cancelsRinging: true, now: 1_000 };
 
   it('never cancels on a carrier that cannot cancel a ringing call', () => {
     expect(surplusToCancel({ ...base, excessSince: 0, now: 1_000_000 })).toEqual({ cancel: 4 + 2, excessSince: null });
@@ -35,6 +35,25 @@ describe('surplusToCancel', () => {
     expect(surplusToCancel({ ...base, ringing: 4, excessSince: 1 })).toEqual({ cancel: 0, excessSince: null });
     expect(surplusToCancel({ ...base, ringing: 3, ratio: 1.5, freeAgents: 1, excessSince: null })).toEqual({ cancel: 0, excessSince: null });
     expect(surplusToCancel({ ...base, ringing: 2, ratio: 1, freeAgents: 0, excessSince: null }).excessSince).toBe(1_000);
+  });
+
+  it('dials still being placed count towards the excess but are not cancelled; the clock runs on until the rest is placed (PR21)', () => {
+    // 3 being placed and 1 placed, allowed FLOOR(1 × (1 + 1)) = 2, excess 2.
+    const held = { ringing: 4, cancellable: 1, ratio: 1, freeAgents: 1, cancelsRinging: true };
+    const over = 1_000 + SURPLUS_CANCEL_HOLD_MS;
+    // Only the placed one can go; the excess has lasted the hold, so its clock is kept.
+    expect(surplusToCancel({ ...held, excessSince: 1_000, now: over })).toEqual({ cancel: 1, excessSince: 1_000 });
+    // Next tick: the cancelled one is no longer counted, the 3 are placed and 1 still over: it goes
+    // at once, not after another full hold, and the excess cancelled in full restarts the clock.
+    expect(surplusToCancel({ ...held, ringing: 3, cancellable: 3, excessSince: 1_000, now: over + 100 }))
+      .toEqual({ cancel: 1, excessSince: null });
+    // Nothing placed yet: nothing is cancelled, and the clock is kept.
+    expect(surplusToCancel({ ...held, cancellable: 0, excessSince: 1_000, now: over })).toEqual({ cancel: 0, excessSince: 1_000 });
+    // A fresh excess still waits the hold, however much of it is placed.
+    expect(surplusToCancel({ ...held, cancellable: 4, excessSince: null, now: over })).toEqual({ cancel: 0, excessSince: over });
+    // Back within the allowance before the rest is placed: the kept clock goes.
+    expect(surplusToCancel({ ...held, ringing: 2, cancellable: 0, excessSince: 1_000, now: over + 100 }))
+      .toEqual({ cancel: 0, excessSince: null });
   });
 });
 

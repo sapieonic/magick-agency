@@ -95,14 +95,16 @@ function contact(id: string, owner: string | null = null) {
   return { id, phone_e164: '+919876543210', context: {}, attempt_count: 0, assigned_user_id: owner } as any;
 }
 
-/** The fake ring-first dialler: `ringing` and `waiting` are the test's to set. */
+/** The fake ring-first dialler: `ringing`, `placing` (of `ringing`) and `waiting` are the test's to set. */
 function fakePooled() {
   const ringing = new Map<string, number>();
+  const placing = new Map<string, number>();
   const waiting = new Map<string, number>();
   let source: ((campaignId: string) => readonly string[]) | null = null;
   const pooled = {
     dialPooled: vi.fn(async () => undefined),
     ringingPooled: vi.fn((id: string) => ringing.get(id) ?? 0),
+    cancellablePooled: vi.fn((id: string) => Math.max(0, (ringing.get(id) ?? 0) - (placing.get(id) ?? 0))),
     cancelRingingPooled: vi.fn(async (_id: string, n: number) => n),
     takeNoAgentAnswers: vi.fn((id: string) => {
       const n = waiting.get(id) ?? 0;
@@ -111,7 +113,7 @@ function fakePooled() {
     }),
     registerPooledCandidates: vi.fn((s: typeof source) => { source = s; }),
   } satisfies PooledDialer;
-  return { pooled, ringing, waiting, candidates: (id: string) => source?.(id) ?? [] };
+  return { pooled, ringing, placing, waiting, candidates: (id: string) => source?.(id) ?? [] };
 }
 
 /** One engine over `floor`: each campaign's agents, all available unless set otherwise. */
@@ -621,6 +623,48 @@ describe('surplus ringing is cancelled when the brake allows fewer', () => {
     } finally {
       inc.mockRestore();
     }
+  });
+
+  it('dials still being placed are never hung up, and the rest of the excess goes once they are placed, not after another hold (PR21)', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 6 }]);
+    await climb(r, 'camp-p', 10); // ratio 2
+    r.ringing.set('camp-p', 12);
+    r.placing.set('camp-p', 6); // of the 12, 6 are still being placed
+    for (const id of ['s2', 's3', 's4', 's5', 's6']) r.states[id] = 'on_call';
+    vi.mocked(r.pooled.dialPooled).mockClear();
+    await r.e.tickOnce('camp-p');
+    r.clock.t += SURPLUS_CANCEL_HOLD_MS;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    // 1 free: allowed FLOOR(2 × 2) = 4, 8 over; only the 6 placed can be hung up.
+    expect(r.pooled.cancelRingingPooled).toHaveBeenCalledTimes(1);
+    expect(r.pooled.cancelRingingPooled).toHaveBeenLastCalledWith('camp-p', 6);
+    // The dialler no longer counts the 6 it is cancelling; the 6 being placed are now placed,
+    // still 2 over: they go on the next tick, with no second hold.
+    r.ringing.set('camp-p', 6);
+    r.placing.set('camp-p', 0);
+    r.clock.t += 100;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    expect(r.pooled.cancelRingingPooled).toHaveBeenCalledTimes(2);
+    expect(r.pooled.cancelRingingPooled).toHaveBeenLastCalledWith('camp-p', 2);
+    // Pacing counted the dials being placed as ringing throughout: none were dialled beside them.
+    expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+    // Within the allowance now; a fresh excess waits the full hold again.
+    r.ringing.set('camp-p', 4);
+    r.clock.t += 100;
+    await r.e.tickOnce('camp-p');
+    r.ringing.set('camp-p', 6);
+    r.clock.t += 100;
+    await r.e.tickOnce('camp-p');
+    r.clock.t += SURPLUS_CANCEL_HOLD_MS - 1;
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.cancelRingingPooled).toHaveBeenCalledTimes(2);
+    r.clock.t += 1;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    expect(r.pooled.cancelRingingPooled).toHaveBeenCalledTimes(3);
+    expect(r.pooled.cancelRingingPooled).toHaveBeenLastCalledWith('camp-p', 2);
   });
 
   it('a one-agent wobble cancels nothing', async () => {

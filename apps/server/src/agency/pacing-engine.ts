@@ -2238,8 +2238,11 @@ export class PacingEngine {
     // the carrier can (PR31). Nothing ringing resets the surplus clock, as on the ring-first path.
     const oneToOnePath = oneToOne !== null || ownerModeOf(campaign) !== null;
     const ratio = oneToOnePath ? 1 : this.predictive.ratio(campaign.id, agents);
+    // Dials still being placed count as ringing but cannot be hung up yet: the rule cancels at
+    // most the placed ones and keeps its clock for the rest (PR21).
     const cancel = this.predictive.surplus(campaign.id, {
-      ringing, ratio, freeAgents: free, cancelsRinging: campaignCancelsRinging(campaign),
+      ringing, cancellable: this.pooled.cancellablePooled(campaign.id), ratio, freeAgents: free,
+      cancelsRinging: campaignCancelsRinging(campaign),
     });
     if (cancel > 0) this.startSurplusCancel(campaign, cancel);
     return oneToOnePath ? null : { ratio, ringing, freeAgents: free };

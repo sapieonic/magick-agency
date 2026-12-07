@@ -50,8 +50,13 @@ export interface PooledDialer {
    * `executeDial` does; never rejects for a refusal it has settled itself.
    */
   dialPooled(cmd: ClearedPooledDialCommand, opts?: DialOptions): Promise<void>;
-  /** The campaign's pooled dials placed and still ringing (not answered, not ended). */
+  /** The campaign's pooled dials still ringing (not answered, not ended), those being placed included. */
   ringingPooled(campaignId: string): number;
+  /**
+   * Of `ringingPooled`, the dials placed: those `cancelRingingPooled` may hang up now. A dial still
+   * being placed counts as ringing for pacing's sum but cannot be hung up until it is placed.
+   */
+  cancellablePooled(campaignId: string): number;
   /**
    * Hang up up to `n` of the campaign's ringing pooled dials, the most recently placed first
    * (the least likely to be answered soon). Only for a campaign whose carrier declares

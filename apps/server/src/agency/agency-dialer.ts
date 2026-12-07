@@ -243,6 +243,14 @@ function isRingingPooled(live: LiveAttempt, campaignId: string): boolean {
 }
 
 /**
+ * A ringing pooled dial of `campaignId` that may be hung up now (`AgencyDialer.cancellablePooled`,
+ * `cancelRingingPooled`): placed, not still being placed (the carrier may not have it yet).
+ */
+function isCancellablePooled(live: LiveAttempt, campaignId: string): boolean {
+  return isRingingPooled(live, campaignId) && !live.placing;
+}
+
+/**
  * Await a write to the durable agent-session mirror without letting it fail the
  * caller: Redis is the authority on agent state, so a mirror that could not be
  * written is a stale dashboard column, logged and never a reason to stop.
@@ -864,6 +872,16 @@ export class AgencyDialer implements PooledDialer {
   }
 
   /**
+   * {@link PooledDialer.cancellablePooled}: of {@link ringingPooled}, the dials placed, those
+   * {@link cancelRingingPooled} may hang up now (one being placed it skips).
+   */
+  cancellablePooled(campaignId: string): number {
+    let n = 0;
+    for (const live of this.liveByAttempt.values()) if (isCancellablePooled(live, campaignId)) n++;
+    return n;
+  }
+
+  /**
    * {@link PooledDialer.cancelRingingPooled}: hang up to `n` of the campaign's ringing pooled dials,
    * the most recently placed first. Never a dial still being placed (the carrier may not have it
    * yet; an end racing the dial is the dial's own failure path's) and never one answered: the
@@ -876,7 +894,7 @@ export class AgencyDialer implements PooledDialer {
   async cancelRingingPooled(campaignId: string, n: number): Promise<number> {
     if (!(n > 0)) return 0;
     const ringing = [...this.liveByAttempt.values()]
-      .filter((live) => isRingingPooled(live, campaignId) && !live.placing)
+      .filter((live) => isCancellablePooled(live, campaignId))
       .sort((a, b) => b.dialedAt.getTime() - a.dialedAt.getTime())
       .slice(0, Math.floor(n));
     for (const live of ringing) live.surplusCancel = true;

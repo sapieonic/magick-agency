@@ -137,9 +137,17 @@ const UNREAD: AbandonCounts = Object.freeze({ answered: Number.NaN, abandoned: N
  * a cancel and a redial. Then everything over `allowed` is cancelled, the most recently placed
  * first (the dialler's order). Never on a carrier that cannot cancel a ringing call
  * (`cancelsRinging` false): there the calls ring out. Pure.
+ *
+ * `ringing` counts the dials still being placed (pacing's sum does, PR11), but those cannot be
+ * hung up yet (the carrier's call id is not known): at most `cancellable` (the ringing dials
+ * placed) go now. An excess that outlasted the hold and could not all be cancelled keeps its
+ * clock, so the rest goes at the first tick that finds it placed and still over `allowed`, not
+ * after another full hold (PR21). Only an excess cancelled in full, or one gone, restarts it.
  */
 export function surplusToCancel(input: {
   ringing: number;
+  /** Of `ringing`, the dials placed: those the dialler may hang up now. */
+  cancellable: number;
   ratio: number;
   freeAgents: number;
   cancelsRinging: boolean;
@@ -154,7 +162,8 @@ export function surplusToCancel(input: {
   if (input.now - input.excessSince < SURPLUS_CANCEL_HOLD_MS) {
     return { cancel: 0, excessSince: input.excessSince };
   }
-  return { cancel: excess, excessSince: null };
+  const cancel = Math.min(excess, Math.max(0, input.cancellable));
+  return { cancel, excessSince: cancel < excess ? input.excessSince : null };
 }
 
 /**
@@ -214,7 +223,10 @@ export class PredictivePacingState {
   }
 
   /** The surplus rule for this tick ({@link surplusToCancel}), remembering its clock. */
-  surplus(campaignId: string, input: { ringing: number; ratio: number; freeAgents: number; cancelsRinging: boolean }): number {
+  surplus(
+    campaignId: string,
+    input: { ringing: number; cancellable: number; ratio: number; freeAgents: number; cancelsRinging: boolean },
+  ): number {
     const entry = this.entries.get(campaignId);
     if (!entry) return 0;
     const decided = surplusToCancel({ ...input, excessSince: entry.excessSince, now: this.deps.now() });
