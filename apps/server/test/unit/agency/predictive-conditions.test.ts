@@ -78,10 +78,13 @@ describe('predictiveConditionsRefusal', () => {
   });
 
   it('2. "Pause it first." only to a running campaign: a stopped or completed one cannot be paused', () => {
-    const say = (status: PredictiveCampaignStored['status']) => predictiveConditionsRefusal({
-      stored: { ...POWER, status }, body: { dialling_mode: 'predictive' },
-      after: predictiveViewAfter({ ...POWER, status }, { dialling_mode: 'predictive' }), flagEnabled: true,
-    })?.message;
+    const say = (status: PredictiveCampaignStored['status']) => {
+      const stored: PredictiveCampaignStored = { ...POWER, status };
+      return predictiveConditionsRefusal({
+        stored, body: { dialling_mode: 'predictive' },
+        after: predictiveViewAfter(stored, { dialling_mode: 'predictive' }), flagEnabled: true,
+      })?.message;
+    };
     expect(say('running')).toMatch(/it is running\. Pause it first\.$/);
     for (const status of ['stopping', 'completed', 'stopped'] as const) {
       expect(say(status), status).toBe(`The dialling mode can be changed only while the campaign is a draft or paused; it is ${status}.`);
