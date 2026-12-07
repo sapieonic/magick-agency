@@ -218,6 +218,9 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // filed under the recording (`audio_files.id`). Account-wide.
   'agency_inbound_clip.uploaded',
   'agency_inbound_clip.deleted',
+  // An abandon clip uploaded for the account's campaigns (`details.size_bytes`, `duration_seconds`),
+  // filed under the clip (`announcements.id`). Account-wide (docs/predictive.md PR16).
+  'agency_abandon_clip.uploaded',
   // Mode B (IQ65): an agent turned ringing on or off for one of their phones (`details.ring_enabled`,
   // the device id), or removed the phone (`DELETE`, sign-out). Filed under the device row
   // (`agency_push_devices.id`). Never a push token.
@@ -314,6 +317,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'agency_inbound_call',
   // One recording (`audio_files.id`) uploaded for inbound routes.
   'agency_inbound_clip',
+  // One abandon clip (`announcements.id`) a campaign may play (docs/predictive.md PR16).
+  'agency_abandon_clip',
   // One of an agent's push devices (`agency_push_devices.id`; Mode B).
   'agency_push_device',
   // One call (`agency_calls.id`), whatever its origin: a supervisor listening to it.

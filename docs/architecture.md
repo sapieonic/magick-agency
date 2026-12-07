@@ -849,6 +849,20 @@ every account the caller belongs to (CH2) where every internal handler is single
     public URL, the form params and Twilio's one signature header), as Plivo's are.
 - **Audio** (`audio/decode.ts`, `core/paced-audio-streamer.ts`, `tts/tts-file-cache.ts`). Uploaded
   abandon clips are decoded to PCM and cached on disk; there is no TTS (launch decision 4).
+  A campaign's abandon clip (`abandon_announcement_id`, also what the predictive `static_audio`
+  action plays, [`predictive.md`](predictive.md) PR16) is one of the account's active audio
+  announcements. The console lists, uploads and previews them at `/proxy/agency/abandon-clips`
+  (`api/routes/proxy-agency-campaigns/abandon-clips.ts`, wire in the contract's
+  `api/agency/abandon-clips.ts`): `GET` (`{ clips: [{ id, name, duration_seconds, created_at }],
+  upload_available }`, `agency.campaigns.read`), `POST` (multipart `name` then `file`, →
+  201 `{ clip }`, `agency.campaigns.write`, audited `agency_abandon_clip.uploaded`) and
+  `GET /:id/audio` (the bytes, `private, no-store`, `agency.campaigns.read`); all behind
+  `agency_dialer_enabled`, none behind the inbound flag, none an agent reaches. The upload is the
+  inbound recording's pipeline (limits, decoder, the object under the account's
+  `inbound-audio/` key, deleted again when the record fails) and writes the audio file and the
+  announcement in one transaction (`409 abandon_clip_name_taken` when the account has a
+  recording or an active clip of that name). Another account's, an inactive or unknown id is
+  `404 announcement_not_found`, as the campaign create and PATCH answer it.
 - **Calls** are rows in `agency_calls` (`packages/db/src/repositories/agency-call.repository.ts`).
 
 ## Call analysis and transcripts

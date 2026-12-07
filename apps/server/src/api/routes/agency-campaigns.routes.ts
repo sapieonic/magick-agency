@@ -7,6 +7,7 @@ import { registerCampaignSpineRoutes } from './agency-campaigns/spine.js';
 import { registerCampaignRetryRoutes } from './agency-campaigns/retry.js';
 import { registerCampaignLifecycleRoutes } from './agency-campaigns/lifecycle.js';
 import { registerCampaignArchiveRoutes } from './agency-campaigns/archive.js';
+import { registerAbandonClipRoutes } from './agency-campaigns/abandon-clips.js';
 export { parseStatusFilter } from './agency-campaigns/crud.js';
 
 /**
@@ -97,4 +98,6 @@ export async function agencyCampaignRoutes(
   await registerCampaignRetryRoutes(app);
   await registerCampaignLifecycleRoutes(app);
   await registerCampaignArchiveRoutes(app);
+  // The account's abandon clips (docs/predictive.md PR16): the recordings a campaign may name.
+  await registerAbandonClipRoutes(app);
 }

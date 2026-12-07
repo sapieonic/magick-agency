@@ -1242,3 +1242,35 @@ export const AGENCY_COACHING_ERROR_STATUS = {
   coaching_call_not_found: 404,
   coaching_moment_invalid: 400,
 } as const satisfies Record<AgencyCoachingErrorCode, number>;
+
+// ─── 13. Abandon clip refusals ──────────────────────────────────────────────
+//
+// The account's abandon clips (`/proxy/agency/abandon-clips*`; shapes in
+// `./api/agency/abandon-clips`): its active audio announcements, one of which a campaign names in
+// `abandon_announcement_id`. Only the code no other family already says is declared here. The
+// routes answer beside it, each with the meaning it has where it is declared:
+// `announcement_not_found` (404, §3: no active announcement of the account has that id, as the
+// campaign create and PATCH answer it), `inbound_clip_invalid` (400, 413 for the size, with its
+// `upload_reason`, §6) and `inbound_clip_storage_unavailable` (503, §6). The dialer gate
+// (`agency_dialer_enabled` off) answers `403 feature_disabled`; no account context
+// `400 account_scope_required`.
+
+/** Why an abandon clip route refused, beyond the codes it shares (above). */
+export type AgencyAbandonClipErrorCode =
+  /**
+   * 409. Another active abandon clip of the account, or another recording of the account (an audio
+   * file, such as one uploaded for an inbound route), already has that name. Nothing was stored.
+   */
+  | 'abandon_clip_name_taken';
+
+export const AGENCY_ABANDON_CLIP_ERROR_CODES = [
+  'abandon_clip_name_taken',
+] as const satisfies readonly AgencyAbandonClipErrorCode[];
+
+const _allAbandonClipCodesListed: AllListed<AgencyAbandonClipErrorCode, typeof AGENCY_ABANDON_CLIP_ERROR_CODES> = true;
+void _allAbandonClipCodesListed;
+
+/** The HTTP status of each abandon clip refusal, for the server's replies and the route tests. */
+export const AGENCY_ABANDON_CLIP_ERROR_STATUS = {
+  abandon_clip_name_taken: 409,
+} as const satisfies Record<AgencyAbandonClipErrorCode, number>;

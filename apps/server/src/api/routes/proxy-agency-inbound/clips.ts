@@ -52,6 +52,7 @@ import { resolvedUserAuditActor } from '../../../audit/platform/audit-actor.js';
 import { deleteFile, getFileStream, isS3NotFound, isStorageConfigured, uploadFile } from '../../../storage/s3.js';
 import { UUID_RE } from '../../../utils/uuid.js';
 import { sendRefusal } from '../helpers/refusal.js';
+import { audioPreviewHeaders } from '../helpers/audio-preview.js';
 import {
   inboundRecordingKey,
   inboundRecordingRefusalMessage,
@@ -76,14 +77,8 @@ const log = createChildLogger({ component: 'proxy-agency-inbound' });
 
 const STANDARD_RECORDINGS: ReadonlySet<string> = new Set(AGENCY_INBOUND_STANDARD_RECORDINGS);
 
-/** The preview's headers: never kept by a browser or a proxy, never sniffed as anything but its type. */
-function previewHeaders(reply: FastifyReply, contentType: string, length: number | undefined): void {
-  // A recording is stored with an audio type of ours; anything else is served as bytes, never markup.
-  reply.header('Content-Type', /^audio\/[a-z0-9.+-]+$/i.test(contentType) ? contentType : 'application/octet-stream');
-  reply.header('Cache-Control', 'private, no-store');
-  reply.header('X-Content-Type-Options', 'nosniff');
-  if (length !== undefined) reply.header('Content-Length', String(length));
-}
+/** The preview's headers (`../helpers/audio-preview.ts`), shared with the abandon clips' preview. */
+const previewHeaders = audioPreviewHeaders;
 
 function clipNotFound(reply: FastifyReply): FastifyReply {
   const { status, body } = inboundRefusalBody({ code: 'inbound_clip_not_found' });
