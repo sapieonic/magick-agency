@@ -633,6 +633,30 @@ is never sent the frame and its screen is unchanged; the app does not know which
 The waiting hint no longer says the customer's details appear before they pick up, which is false
 under late binding.
 
+On a predictive campaign (ring first, `docs/agent-station.md` AS21) the dials ring with no agent
+and the agent who has waited longest is picked when the customer answers, so no agent gets a
+`dial_activity` for them. The server tells the campaign's waiting agents as a team instead: the
+`team_dial_activity` frame (`{ event, campaign_id, ringing }`, a yes or no; `TeamDialActivityFrame`
+in `packages/agency_wire/lib/src/station.dart`), sent on a change at most once a second per
+campaign, only to the campaign's agents who are `available`, and once to an agent entering
+`available`; and `ready.team_dial_activity`, present exactly when the campaign is predictive. Its
+presence on `ready` is how the app knows the campaign rings for the team (`StationState.teamDialActivity`,
+`StationView.teamCalls`); a frame is taken only once a `ready` said so, and only for the station's
+campaign. The waiting card then says "Calls are ringing for your team…" with "You will see the
+customer as soon as they answer." under it, or, with nothing ringing, "Next call is coming…" with
+"Calls ring for your whole team. You will see the customer as soon as they answer." (in the card,
+not the band: at 200% text the band's clock leaves its subtitle too narrow). Ringing outranks
+"Nothing due now", a paused campaign keeps its copy, a hidden dial of the agent's own is said
+first, and it names no customer. A power campaign's screen is unchanged.
+
+**What an older build does with it.** `StationFrame.decode` turns the unknown event into an
+`UnknownFrame` (`reason: unknown event`), never a throw; the controller's `UnknownFrame` arm logs it
+at `debug`, which a release build drops (`Log.minLevel` is `info` there), so nothing reaches
+telemetry (only `warn` and above become PostHog events) and nothing changes on screen.
+`ReadyFrame.fromJson` reads only the fields it knows, so the extra `team_dial_activity` costs the
+snapshot nothing. Checked by running the decoder as it was before this change on the new frames.
+No capability is asked for the frame (AS21): there is nothing in it an older build could misread.
+
 ## The soft phone
 
 The console's soft phone ([`softphone.md`](softphone.md)) on the phone: dial a typed number
