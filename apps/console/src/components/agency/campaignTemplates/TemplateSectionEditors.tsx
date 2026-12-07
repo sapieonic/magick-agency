@@ -19,6 +19,8 @@ import { CallingHoursBlock } from '../../../pages/campaigns/agency/setup/Calling
 import { UnansweredRuleBlock } from '../../../pages/campaigns/agency/setup/UnansweredRuleBlock';
 import { AgentScreenRows, RecordingRows, WrapupRow } from '../../../pages/campaigns/agency/setup/AgentScreenRows';
 import { CallerNumbersBlock } from '../../../pages/campaigns/agency/setup/CallerNumbersBlock';
+import { DiallingModeBlock } from '../../../pages/campaigns/agency/setup/DiallingModeBlock';
+import { machineDetectionOffered } from '../../../utils/agency/dialling';
 import { TemplateAutomationsSection } from '../automations/TemplateAutomationsSection';
 import stepStyles from '../../../pages/campaigns/agency/setup/AgentsTimingStep.module.css';
 import { useCallAnalysisProfiles } from '../../../hooks/useCallAnalysisProfiles';
@@ -62,6 +64,8 @@ export interface TemplateSectionEditorsProps {
  *  - wrapup, recording, agent_screen: Agents & timing's rows (`WrapupRow`, `RecordingRows`,
  *    `AgentScreenRows`), with wrap-up's other two settings and the script (CT22's keys) under them;
  *  - breaks, safety, assignment, inbound: the blocks Agents & timing keeps under Advanced;
+ *  - dialling: How to dial's cards and the Predictive settings (`DiallingModeBlock`), with no
+ *    message (no section holds it, PR29) and no team-size fact;
  *  - numbers: Name & number's carrier and numbers (`CallerNumbersBlock`);
  *  - automations: the rule editor, a WhatsApp message after each outcome (CT24, MV34).
  */
@@ -222,6 +226,28 @@ export function TemplateSectionEditors({
           onChange={(assignment) => setConfig({ ...config, assignment })}
           errors={errors}
           modeLocked={false}
+        />
+      );
+    case 'dialling':
+      return (
+        <DiallingModeBlock
+          framed={false}
+          dialling={config.dialling}
+          onChange={(dialling) => setConfig({ ...config, dialling })}
+          /*
+            Contact assignment is a section of its own here, set or followed, so the shared-list
+            choice is not asked: a template setting both as Predictive and agents' own lists is a
+            finding on this section (`templateFormErrors`, PR29's PD4).
+          */
+          assignmentMode="pool"
+          onUseSharedList={() => undefined}
+          pauseLimitPct={config.abandonmentCeilingPct}
+          // A template has no agents to count, nor a status or a message (the campaign made from it does).
+          ticked={null}
+          unavailable={null}
+          machineDetection={(carriers ?? []).some((c) => machineDetectionOffered(c))}
+          lockedLine={null}
+          errors={errors}
         />
       );
     case 'inbound':

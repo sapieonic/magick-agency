@@ -15,6 +15,10 @@ import { AUTOMATIONS_FLAG } from '../../../utils/integrations/automationsFlag';
 export function useTemplateSectionKeys(scope: AgencyCampaignTemplateScope): AgencyCampaignTemplateSectionKey[] {
   const assignment = useFeatureFlagEnabled(AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS.assignment);
   const inbound = useFeatureFlagEnabled(AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS.inbound);
+  const dialling = useFeatureFlagEnabled(AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS.dialling);
   const automations = useFeatureFlagEnabled(AUTOMATIONS_FLAG);
-  return useMemo(() => templateSectionKeys(scope, { assignment, inbound }, automations), [scope, assignment, inbound, automations]);
+  return useMemo(
+    () => templateSectionKeys(scope, { assignment, inbound, dialling }, automations),
+    [scope, assignment, inbound, dialling, automations],
+  );
 }
