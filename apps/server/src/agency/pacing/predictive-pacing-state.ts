@@ -125,6 +125,16 @@ function num(v: unknown): number | undefined {
 
 const UNREAD: AbandonCounts = Object.freeze({ answered: Number.NaN, abandoned: Number.NaN });
 
+/** What a tick tells the surplus rule ({@link surplusToCancel}, {@link PredictivePacingState.surplus}). */
+export interface SurplusInput {
+  ringing: number;
+  /** Of `ringing`, the dials placed: those the dialler may hang up now. */
+  cancellable: number;
+  ratio: number;
+  freeAgents: number;
+  cancelsRinging: boolean;
+}
+
 /**
  * The surplus rule (stage 5): how many ringing pooled calls to cancel now.
  *
@@ -144,13 +154,7 @@ const UNREAD: AbandonCounts = Object.freeze({ answered: Number.NaN, abandoned: N
  * clock, so the rest goes at the first tick that finds it placed and still over `allowed`, not
  * after another full hold (PR21). Only an excess cancelled in full, or one gone, restarts it.
  */
-export function surplusToCancel(input: {
-  ringing: number;
-  /** Of `ringing`, the dials placed: those the dialler may hang up now. */
-  cancellable: number;
-  ratio: number;
-  freeAgents: number;
-  cancelsRinging: boolean;
+export function surplusToCancel(input: SurplusInput & {
   excessSince: number | null;
   now: number;
 }): { cancel: number; excessSince: number | null } {
@@ -223,10 +227,7 @@ export class PredictivePacingState {
   }
 
   /** The surplus rule for this tick ({@link surplusToCancel}), remembering its clock. */
-  surplus(
-    campaignId: string,
-    input: { ringing: number; cancellable: number; ratio: number; freeAgents: number; cancelsRinging: boolean },
-  ): number {
+  surplus(campaignId: string, input: SurplusInput): number {
     const entry = this.entries.get(campaignId);
     if (!entry) return 0;
     const decided = surplusToCancel({ ...input, excessSince: entry.excessSince, now: this.deps.now() });

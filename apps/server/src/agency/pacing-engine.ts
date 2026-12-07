@@ -1943,7 +1943,7 @@ export class PacingEngine {
     // they return to `available`, the queue rotates on its own.
     //
     // Ties broken on session id, so the order is total and a tick is reproducible. Sorted before
-    // the predictive read below, which keeps this order for the answer's pick.
+    // the predictive read below, whose inbound hold-back reads this order.
     candidates.sort((a, b) =>
       a.availableSince - b.availableSince || a.sessionId.localeCompare(b.sessionId));
 
@@ -2213,13 +2213,14 @@ export class PacingEngine {
       agentsOnCampaign: agents,
     });
     // The free agents as the answer's pick sees them: longest idle first, less the inbound hold-back.
+    const accountKey = accountKeyOf(campaign.tenant_id, campaign.account_id);
     const free = holdBackForInbound(
-      candidates, this.inboundHolds.get(accountKeyOf(campaign.tenant_id, campaign.account_id)), campaign.id, this.now(),
+      candidates, this.inboundHolds.get(accountKey), campaign.id, this.now(),
       (sessionId) => this.holdableForInbound(sessionId)).length;
     this.predictive.observe(campaign.id, { oneToOne, freeAgents: free, agents });
     // Kept on every path: pooled calls placed before a fall back to 1:1 still ring, and their
     // answers pick from these (`pooledCandidates`).
-    this.pooledSessions.set(campaign.id, { local, accountKey: accountKeyOf(campaign.tenant_id, campaign.account_id) });
+    this.pooledSessions.set(campaign.id, { local, accountKey });
     const ringing = this.pooled.ringingPooled(campaign.id);
     // 1:1 by the power path: pooled calls placed before the fall back may still ring, and what
     // rings above the free agents (with PR21's one agent of slack) is cancelled at ratio 1 where
@@ -2227,9 +2228,10 @@ export class PacingEngine {
     const oneToOnePath = oneToOne !== null || ownerModeOf(campaign) !== null;
     const ratio = oneToOnePath ? 1 : this.predictive.ratio(campaign.id, agents);
     // Dials still being placed count as ringing but cannot be hung up yet: the rule cancels at
-    // most the placed ones and keeps its clock for the rest (PR21).
+    // most the placed ones and keeps its clock for the rest (PR21). Nothing ringing, nothing to
+    // count: the second scan of the live calls is skipped.
     const cancel = this.predictive.surplus(campaign.id, {
-      ringing, cancellable: this.pooled.cancellablePooled(campaign.id), ratio, freeAgents: free,
+      ringing, cancellable: ringing > 0 ? this.pooled.cancellablePooled(campaign.id) : 0, ratio, freeAgents: free,
       cancelsRinging: campaignCancelsRinging(campaign),
     });
     if (cancel > 0) this.startSurplusCancel(campaign, cancel);
