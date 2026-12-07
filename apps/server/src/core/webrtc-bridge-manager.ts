@@ -267,6 +267,18 @@ const CLIP_FRAME_MS = 20;
  */
 const CLIP_STREAM_GRACE_MS = 2000;
 /**
+ * How long the apology waits for the carrier's media to come up when the call is answered before
+ * its stream is.
+ *
+ * VoiceLink opens its media socket before it reports the answer, so an answer with nobody free
+ * finds the leg ready. Plivo (and Twilio) open their `<Stream>` only after our answer callback has
+ * returned its XML, and a ring-first (predictive) call picks its agent INSIDE that callback, so
+ * "nobody free" is known before the stream exists (docs/predictive.md PR35). Waiting is what lets
+ * that customer hear the clip at all; bounded so a stream that never comes still ends in a hangup
+ * rather than an open line. A stream normally opens within a second of the answer XML.
+ */
+export const CLIP_MEDIA_WAIT_MS = 5000;
+/**
  * Max duration of a bridged human call (30 min hard cap) when the account's
  * `account_settings.webrtc_max_duration_seconds` is NULL or cannot be read.
  */
@@ -1344,8 +1356,13 @@ export class WebRtcBridgeManager {
    * {@link CLIP_TAIL_GRACE_MS}, which covers the provider's own buffering, and it
    * is skipped when playback aborted because then there is nothing left to drain.
    *
+   * **It waits for the carrier's media** when the leg is not up yet, up to
+   * {@link CLIP_MEDIA_WAIT_MS}: on a carrier whose stream follows our answer XML
+   * (Plivo, Twilio) a ring-first call learns there is nobody free before the stream
+   * exists. The first frame then goes out as soon as the stream's `start` lands.
+   *
    * Returns false when there is nothing to play onto (no session, already
-   * ending, carrier leg gone, or the clip is not on this replica's disk). A
+   * ending, the carrier's media not up within the wait, or the clip is not on this replica's disk). A
    * `false` obliges the caller to hang up by its own route: the customer is live
    * either way, and the clip is the courtesy, not the mechanism. A clip that
    * started and then aborted — the carrier hung up mid-apology — returns **true**:
@@ -1358,7 +1375,12 @@ export class WebRtcBridgeManager {
   ): Promise<boolean> {
     const session = this.findByCorrelationId(correlationId);
     if (!session || session.isTearingDown) return false;
-    if (session.pstnWs?.readyState !== 1 /* OPEN */) return false;
+    if (session.pstnWs?.readyState !== 1 /* OPEN */ || !session.providerMediaReady) {
+      if (!await this.waitForCarrierMedia(session, CLIP_MEDIA_WAIT_MS) || session.isTearingDown) {
+        log.warn({ callId: session.callId, waitedMs: CLIP_MEDIA_WAIT_MS }, 'Carrier media not up for the abandon clip — cannot play');
+        return false;
+      }
+    }
 
     const clip = this.convertClipForCarrier(session, opts.clipHash);
     if (!clip) {
@@ -1426,6 +1448,17 @@ export class WebRtcBridgeManager {
    * off the socket rather than being captured, because the socket is replaced on
    * neither path but *closed* on both.
    */
+  /** {@link WebRtcBridgeSession.whenCarrierMediaReady}, given up as false after `ms`. */
+  private async waitForCarrierMedia(session: WebRtcBridgeSession, ms: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+    try {
+      return await Promise.race([session.whenCarrierMediaReady(), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private makeClipSink(session: WebRtcBridgeSession): PacedStreamSink {
     return {
       isOpen: () => session.pstnWs?.readyState === 1 && !session.isTearingDown,
