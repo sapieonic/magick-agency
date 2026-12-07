@@ -7,6 +7,7 @@ import { createChildLogger } from '@magick-agency/observability';
 import { downmixToMono } from '../utils/audio.js';
 import { runExclusive } from '../utils/decode-gate.js';
 import { STATIC_CALL_MAX_DURATION_SECONDS } from '@magick-agency/db/models/static-call.model';
+import { findFirstMp3Frame, readWavLayout, readXingFrameCount } from './audio-length.js';
 
 const log = createChildLogger({ component: 'audio-decode' });
 
@@ -101,11 +102,10 @@ export const DECODE_TMP_PREFIX = 'audio-decode-';
 // call. A silently-wrong result is worse than a failure, because a
 // failure is visible.
 //
-// Dialer analysis already solves this class
-// (`AUDIO_SHORTFALL_RATIO` in `src/core/dialer-analysis-runner.ts`): cross-check the
-// decoded/transcribed coverage against an INDEPENDENT expectation of the source's
-// duration and treat a large shortfall as truncation. Same name, same ratio, same
-// reasoning — one idiom, not two.
+// Dialer analysis solves the same class with the same ratio
+// (`FILE_MIN_COVERAGE_RATIO` in `src/core/dialer-analysis-runner.ts`): cross-check what
+// the audio covers against an INDEPENDENT expectation of its duration (there, the call's
+// length) and treat a large shortfall as truncation.
 
 /**
  * Reject when decoded coverage falls below this fraction of the independently
@@ -441,24 +441,8 @@ async function decodeUnderPermit(
 // best-effort: `null` means "no cheap estimate for these bytes", and the caller
 // falls back to MIN_PLAUSIBLE_CLIP_SECONDS alone.
 
-const MPEG_V1_L3_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
-const MPEG_V2_L3_BITRATES = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
-// Indexed by the header's version field (3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5; 1 is reserved).
-const MPEG_SAMPLE_RATES: Record<number, number[]> = {
-  3: [44100, 48000, 32000],
-  2: [22050, 24000, 16000],
-  0: [11025, 12000, 8000],
-};
-
-/** Length of a leading ID3v2 tag, so the frame scan starts at real audio. */
-function id3v2Length(buf: Buffer): number {
-  if (buf.length < 10 || buf.toString('ascii', 0, 3) !== 'ID3') return 0;
-  // Syncsafe integer: 7 bits per byte.
-  const size =
-    ((buf[6]! & 0x7f) << 21) | ((buf[7]! & 0x7f) << 14) | ((buf[8]! & 0x7f) << 7) | (buf[9]! & 0x7f);
-  // Bit 4 of the flags byte marks a footer, which is a further 10 bytes.
-  return 10 + size + ((buf[5]! & 0x10) !== 0 ? 10 : 0);
-}
+// The header readers are shared with `measureRecordingLength` (`audio-length.ts`), which
+// asks the other question: how much audio the bytes really hold.
 
 /**
  * Estimate an MP3's intended duration from its own headers.
@@ -480,55 +464,15 @@ function id3v2Length(buf: Buffer): number {
  * or a file the decoder will reject anyway).
  */
 export function estimateMp3DurationSeconds(buf: Buffer): number | null {
-  const start = id3v2Length(buf);
-  // Bound the scan: a valid MP3's first frame is near the front, and an unbounded
-  // byte-by-byte resync over 10 MB of garbage is pure waste.
-  const scanEnd = Math.min(buf.length - 4, start + 65_536);
+  const first = findFirstMp3Frame(buf);
+  if (!first) return null;
+  const { offset, header } = first;
 
-  for (let i = Math.max(0, start); i <= scanEnd; i++) {
-    if (buf[i] !== 0xff || (buf[i + 1]! & 0xe0) !== 0xe0) continue;
+  const frames = readXingFrameCount(buf, offset, header);
+  if (frames !== null) return (frames * header.samplesPerFrame) / header.sampleRate;
 
-    const b1 = buf[i + 1]!;
-    const b2 = buf[i + 2]!;
-    const b3 = buf[i + 3]!;
-    const version = (b1 >> 3) & 3;
-    const layer = (b1 >> 1) & 3;
-    const bitrateIndex = (b2 >> 4) & 0xf;
-    const rateIndex = (b2 >> 2) & 3;
-    const channelMode = (b3 >> 6) & 3;
-
-    // Layer III only (layer field 1), valid version, real bitrate/sample-rate indices.
-    if (layer !== 1 || version === 1 || rateIndex === 3) continue;
-    if (bitrateIndex === 0 || bitrateIndex === 15) continue;
-
-    const sampleRate = MPEG_SAMPLE_RATES[version]?.[rateIndex];
-    const bitrate = (version === 3 ? MPEG_V1_L3_BITRATES : MPEG_V2_L3_BITRATES)[bitrateIndex]! * 1000;
-    if (!sampleRate || !bitrate) continue;
-
-    const samplesPerFrame = version === 3 ? 1152 : 576;
-
-    // Xing/Info sits after the frame header + the side-information block, whose
-    // size depends on version and mono-vs-stereo.
-    const sideInfo =
-      version === 3 ? (channelMode === 3 ? 17 : 32) : channelMode === 3 ? 9 : 17;
-    const tagAt = i + 4 + sideInfo;
-    if (tagAt + 8 <= buf.length) {
-      const tag = buf.toString('ascii', tagAt, tagAt + 4);
-      if (tag === 'Xing' || tag === 'Info') {
-        const flags = buf.readUInt32BE(tagAt + 4);
-        // Bit 0 = frame count present, and it is the first optional field.
-        if ((flags & 1) !== 0 && tagAt + 12 <= buf.length) {
-          const frames = buf.readUInt32BE(tagAt + 8);
-          if (frames > 0) return (frames * samplesPerFrame) / sampleRate;
-        }
-      }
-    }
-
-    // No usable Xing — fall back to CBR arithmetic over the bytes we actually have.
-    return ((buf.length - i) * 8) / bitrate;
-  }
-
-  return null;
+  // No usable Xing — fall back to CBR arithmetic over the bytes we actually have.
+  return ((buf.length - offset) * 8) / header.bitrate;
 }
 
 /**
@@ -543,37 +487,11 @@ export function estimateMp3DurationSeconds(buf: Buffer): number | null {
  * within the buffer (nothing is missing, so there is nothing to cross-check).
  */
 export function estimateWavDurationSeconds(buf: Buffer): number | null {
-  if (buf.length < 12) return null;
-  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return null;
-
-  let sampleRate = 0;
-  let channels = 0;
-  let bitsPerSample = 0;
-
-  let offset = 12;
-  while (offset + 8 <= buf.length) {
-    const id = buf.toString('ascii', offset, offset + 4);
-    const declared = buf.readUInt32LE(offset + 4);
-    const body = offset + 8;
-
-    if (id === 'fmt ' && declared >= 16 && body + 16 <= buf.length) {
-      channels = buf.readUInt16LE(body + 2);
-      sampleRate = buf.readUInt32LE(body + 4);
-      bitsPerSample = buf.readUInt16LE(body + 14);
-    } else if (id === 'data') {
-      if (sampleRate < 1 || channels < 1 || bitsPerSample < 1) return null;
-      const bytesPerSecond = sampleRate * channels * (bitsPerSample / 8);
-      if (bytesPerSecond <= 0) return null;
-      return declared / bytesPerSecond;
-    }
-
-    // Advance by the DECLARED size: a truncated final chunk would otherwise loop.
-    const next = body + declared + (declared % 2);
-    if (next <= offset) return null;
-    offset = next;
-  }
-
-  return null;
+  const wav = readWavLayout(buf);
+  if (!wav || wav.sampleRate < 1 || wav.channels < 1 || wav.bitsPerSample < 1) return null;
+  const bytesPerSecond = wav.sampleRate * wav.channels * (wav.bitsPerSample / 8);
+  if (bytesPerSecond <= 0) return null;
+  return wav.declaredDataBytes / bytesPerSecond;
 }
 
 /**

@@ -36,6 +36,7 @@ import type { DialerAnalysisJobRecord } from '@magick-agency/db/models/dialer-an
 import { auditLogger } from '../audit/audit-logger.js';
 import { RECORDING_COPIES, isTranscriptOnly } from '../config/blocks/analysis.js';
 import { UNBUDGETED_LEASE, type RecordingLease } from './recording-byte-budget.js';
+import { measureRecordingLength, type RecordingLength } from '../audio/audio-length.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { Traced } from '@magick-agency/observability';
 import {
@@ -58,16 +59,38 @@ const log = createChildLogger({ component: 'dialer-analysis-runner' });
 /** The resolved (non-optional) dialer-analysis config block. */
 export type DialerAnalysisConfig = NonNullable<AppConfig['dialerAnalysis']>;
 
-/** Below this fraction of the DB-reported duration, a fetched recording is treated as truncated. */
-const AUDIO_SHORTFALL_RATIO = 0.8;
-/**
- * Transcriptions of the same bytes that must come back short before those bytes are no
- * longer transcribed (decision TR1). "Short" is judged from the transcript's own
- * timestamps, which a transcriber can get wrong on complete audio (an early stop,
- * squeezed timestamps), so identical audio gets one more transcription before it is
- * taken as truly truncated.
+/*
+ * Truncated recordings. A carrier can serve `recording_url` before it has finished writing
+ * the file, and a cut-short file analysed as the whole call is a silently wrong summary.
+ * The call's expected length is `recording_duration_seconds ?? talk_time_seconds`. The
+ * file's own length is read from its frames or header first (`measureRecordingLength`,
+ * MP3 and WAV); only when it cannot be (another format, bytes that do not walk) is the
+ * transcript's last timestamp the measure, as before (decisions TR1, TR2).
  */
-const SHORT_TRANSCRIPTIONS_BEFORE_SKIP = 2;
+/**
+ * A recording FILE holding less than this fraction of the call's expected length is
+ * truncated: it is not transcribed, and is fetched again. Speech ending before the end of
+ * the call (goodbyes, trailing silence) does not matter: the file is measured, not the speech.
+ */
+const FILE_MIN_COVERAGE_RATIO = 0.8;
+/**
+ * ...and never for a shortfall of this many seconds or less: talk time is whole seconds
+ * and a recording can start a moment after the answer, which on a 5 s call is already 20 %.
+ */
+const FILE_SHORTFALL_GRACE_SECONDS = 2;
+/**
+ * Fallback, for a file whose length cannot be read: a transcript whose last word ends
+ * before this fraction of the call's expected length is taken as a truncated fetch.
+ */
+const TRANSCRIPT_MIN_COVERAGE_RATIO = 0.8;
+/**
+ * Fallback only. Transcriptions of the same bytes that must come back short before those
+ * bytes are taken as truly truncated (decision TR1). "Short" is then judged from the
+ * transcript's own timestamps, which a transcriber can get wrong on complete audio (an
+ * early stop, squeezed timestamps), so identical audio gets one more transcription; the
+ * second short one fails the job at once (TR2).
+ */
+const SHORT_TRANSCRIPTIONS_BEFORE_FINAL = 2;
 /** Base backoff (s) for a retryable transcribe/analyze failure — doubled per attempt, capped. */
 const RETRY_BACKOFF_BASE_SECONDS = 30;
 const RETRY_BACKOFF_CAP_SECONDS = 1800;
@@ -486,28 +509,33 @@ export class DialerAnalysisRunner {
   }
 
   /**
-   * Fetch the recording and transcribe it, retrying in-attempt on a truncated
-   * fetch (the pre-finalization race).
+   * Fetch the recording and transcribe it, re-fetching in-attempt while it is truncated
+   * (the pre-finalization race).
    *
    * A carrier can hand us a `recording_url` a moment before the file is finalized;
    * fetching then returns SHORT audio, which would otherwise be transcribed and
    * analysed as if it were the whole call — a silently wrong summary. The settle
    * delay handles the common case, and these bounded retries handle the tail.
    *
-   * They deliberately do NOT consume a job attempt: a carrier finalizing a few
-   * seconds late is not a failure of the job, and burning the `maxAttempts` budget
-   * on it would push genuinely-retryable work into terminal `failed`. A retryable
-   * error that survives the loop is rethrown and handled normally.
+   * Truncated is judged from the FILE when its length can be read (MP3, WAV:
+   * `measureRecordingLength`): a file holding the call goes on to transcription and
+   * analysis however early the speech in it ends, and a file that is itself short is not
+   * transcribed at all (a transcription is paid for). Only a file whose length cannot be
+   * read is judged by its transcript's last timestamp, as before (TR1).
    *
-   * A transcription is paid for (decision TR1): bytes already found short twice, in this
-   * attempt or a previous `AUDIO_TOO_SHORT` one (`previouslyTruncated`), are not
-   * transcribed again and count as still truncated; identical audio found short once is
-   * transcribed once more, and different audio always is.
+   * The re-fetches deliberately do NOT consume a job attempt: a carrier finalizing a few
+   * seconds late is not a failure of the job. A re-fetch that returns the very bytes
+   * already found truncated, in this attempt or the job's previous one
+   * (`previouslyTruncated`), ends the job at once as a final `AUDIO_TOO_SHORT` (TR2): the
+   * carrier is not changing the file, so waiting and requeueing cannot help. By the
+   * transcript fallback identical bytes are found truncated once their second transcript
+   * comes back short (TR1 gives them that second transcription). A changed file still
+   * short when the re-fetches are spent is requeued as a retryable `AUDIO_TOO_SHORT`.
    *
-   * Every truncation is logged at WARN with the coverage ratio so a systematically
-   * late-finalizing carrier is identifiable in Loki (`grep dialer-analysis-runner`
-   * + `recordingTruncated`) rather than showing up as mysteriously short summaries;
-   * every transcription skipped is logged at INFO with `transcriptionSkipped`.
+   * Loki (`grep dialer-analysis-runner`): a file found short is logged at WARN
+   * (`recordingTruncated`, `lengthFrom: 'file'`), the end of the re-fetches at ERROR,
+   * retryable ("still truncated after in-attempt retries") or final ("unchanged since it
+   * was found truncated"), so a systematically late-finalizing carrier is identifiable.
    */
   private async fetchAndTranscribe(ctx: {
     callId: string;
@@ -518,25 +546,19 @@ export class DialerAnalysisRunner {
     recordingUrl: string;
     recordingDurationSeconds: number | null;
     languageHint: string | undefined;
-    /** The audio the job's previous attempt transcribed and found truncated, when it ended so. */
+    /** The audio the job's previous attempt found truncated, when it ended so. */
     previouslyTruncated: TruncatedAudio | null;
   }, lease: RecordingLease): Promise<{ result: TranscriptionResult; audio: AnalysisAudio }> {
-    const {
-      callId, jobId, generation, recordingUrl,
-      recordingDurationSeconds, languageHint, previouslyTruncated,
-    } = ctx;
+    const { callId, jobId, generation, recordingUrl, recordingDurationSeconds, previouslyTruncated } = ctx;
     // `?? 0` so a config object without the knob still fetches once (never zero times).
     const maxRetries = this.cfg.recordingFetchRetries ?? 0;
     const retryDelaySeconds = this.cfg.recordingFetchRetryDelaySeconds ?? 15;
     // No positive duration (`0`) finds nothing short, so nothing is ever found truncated.
     const expectedSeconds = recordingDurationSeconds ?? 0;
-    const isShort = (covered: number): boolean =>
-      expectedSeconds > 0 && covered < expectedSeconds * AUDIO_SHORTFALL_RATIO;
-    // The last audio transcribed and found truncated, with how many of its transcriptions
-    // came back short. The previous attempt's counts only while it would still be short
-    // against the call's duration as it reads now.
+    // The last audio found truncated. The previous attempt's counts only while it would
+    // still be short against the call's duration as it reads now.
     let lastTruncated: TruncatedAudio | null =
-      previouslyTruncated && isShort(previouslyTruncated.coveredSeconds) ? previouslyTruncated : null;
+      previouslyTruncated && isTruncated(previouslyTruncated, expectedSeconds) ? previouslyTruncated : null;
     let transcriptions = 0;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -546,9 +568,10 @@ export class DialerAnalysisRunner {
         log.warn({
           callId, jobId, attempt, maxRetries, delayMs,
           coveredSeconds: lastTruncated?.coveredSeconds,
-          expectedSeconds: lastTruncated ? recordingDurationSeconds : undefined,
+          expectedSeconds: lastTruncated ? expectedSeconds : undefined,
+          lengthFrom: lastTruncated?.lengthFrom,
           recordingTruncated: lastTruncated != null,
-          shortTranscriptions: lastTruncated?.shortCount,
+          shortTranscriptions: lastTruncated?.lengthFrom === 'transcript' ? lastTruncated.shortCount : undefined,
         }, 'Re-fetching dialer recording (previous fetch failed or was truncated)');
         await sleep(delayMs);
         // The last fetch shrank the lease to its size; a re-fetch can be longer (the
@@ -567,109 +590,155 @@ export class DialerAnalysisRunner {
 
       // These bytes are the audio last found truncated (a re-fetch the carrier did not change).
       const sameAsTruncated = sameTruncatedAudio(lastTruncated, fetched.bytes);
-      const skipped = skipsTranscription(sameAsTruncated);
-      if (skipped) {
+      const fileLength = measureRecordingLength(fetched.bytes, fetched.mimeType);
+      const succeeded = (done: { result: TranscriptionResult }, measured: Record<string, unknown>) => {
+        if (attempt === 0 && !lastTruncated) return;
         log.info({
+          callId, jobId, attempt, turns: done.result.entries.length, transcriptions,
+          recordingBytes: fetched.bytes.length,
+          ...measured,
+          // The same bytes as the audio found truncated: the earlier short transcript was the
+          // transcriber's miss, not a truncated file (TR1).
+          recordingUnchanged: sameAsTruncated != null,
+          // `lastTruncated` is replaced only by a truncated verdict, so before this attempt's
+          // first one it is still the one carried in from the previous attempt.
+          sincePreviousAttempt: lastTruncated != null && lastTruncated === previouslyTruncated,
+        }, 'Dialer recording re-fetch succeeded');
+      };
+
+      let truncated: TruncatedAudio;
+      if (fileLength) {
+        if (!fileIsShort(fileLength.seconds, expectedSeconds)) {
+          // The file holds the call: analysed, however early the speech in it ends.
+          transcriptions++;
+          const done = await this.transcribeFetched(ctx, fetched);
+          succeeded(done, { lengthFrom: 'file', fileSeconds: roundSeconds(fileLength.seconds), recordingFormat: fileLength.format });
+          return done;
+        }
+        // The file itself is short: a transcript of it would be paid for and not used.
+        truncated = foundTruncated(fetched.bytes, sameAsTruncated, fileLength.seconds, 'file');
+        log.warn({
           callId, jobId, attempt, maxRetries,
-          recordingBytes: sameAsTruncated.bytes,
-          recordingSha256: sameAsTruncated.sha256,
-          coveredSeconds: sameAsTruncated.coveredSeconds,
-          expectedSeconds: recordingDurationSeconds,
-          shortTranscriptions: sameAsTruncated.shortCount,
-          // Nothing transcribed yet: still the previous attempt's audio.
-          sincePreviousAttempt: transcriptions === 0,
-          recordingTruncated: true,
-          transcriptionSkipped: true,
-        }, 'Skipped transcribing a dialer recording identical to audio already found truncated');
-        lastTruncated = sameAsTruncated; // the same object: narrows it for the exit below
+          fileSeconds: roundSeconds(fileLength.seconds), expectedSeconds,
+          fileCoverageRatio: coverageRatio(fileLength.seconds, expectedSeconds),
+          recordingFormat: fileLength.format, recordingBytes: fetched.bytes.length,
+          recordingUnchanged: sameAsTruncated != null,
+          lengthFrom: 'file', recordingTruncated: true, transcriptionSkipped: true,
+        }, 'Dialer recording file is shorter than the call; not transcribed');
       } else {
-        const transcribeStart = Date.now();
+        // Fallback: no file length, so the transcript's last word is the measure (TR1).
+        if (sameAsTruncated && sameAsTruncated.shortCount >= SHORT_TRANSCRIPTIONS_BEFORE_FINAL) {
+          // Already found short often enough (a tag written before TR2): not paid for again.
+          throw this.unchangedTruncated(ctx, expectedSeconds, sameAsTruncated, fileLength, transcriptions);
+        }
         transcriptions++;
-        const result: TranscriptionResult = await this.transcriber.transcribe(
-          {
-            audio: fetched.bytes,
-            mimeType: fetched.mimeType,
-            languageHint,
-            // Mono carrier recording today; forward-looking — no channel map.
-            channelRoles: undefined,
-            expectedDurationSeconds: recordingDurationSeconds ?? undefined,
-          },
-          async () => {
-            await this.assertClaimActive(jobId, generation);
-          },
-        );
-        this.observeStage('transcribe', (Date.now() - transcribeStart) / 1000);
-
-        const audio: AnalysisAudio = { bytes: fetched.bytes, mimeType: fetched.mimeType };
-
+        const done = await this.transcribeFetched(ctx, fetched);
         // An empty transcript is a legitimate silent recording, not a truncation —
         // hand it back so the caller can `skip` it (retrying would never help).
-        if (result.entries.length === 0) return { result, audio };
-
-        // Duration cross-check: far less transcribed audio than the DB reports
-        // means we very likely fetched a pre-finalization (truncated) file.
-        const covered = coveredSeconds(result.entries, result.durationSeconds);
-        if (!isShort(covered)) {
-          if (attempt > 0 || lastTruncated) {
-            log.info({
-              callId, jobId, attempt, turns: result.entries.length, transcriptions,
-              recordingBytes: fetched.bytes.length,
-              // The same bytes as the audio found truncated: the earlier short transcript was the
-              // transcriber's miss, not a truncated file (TR1).
-              recordingUnchanged: sameAsTruncated != null,
-              // `lastTruncated` is replaced only by a short transcript, so before this attempt's
-              // second transcription it is still the one carried in from the previous attempt.
-              sincePreviousAttempt: lastTruncated != null && transcriptions === 1,
-            }, 'Dialer recording re-fetch succeeded');
-          }
-          return { result, audio };
+        if (done.result.entries.length === 0) return done;
+        const covered = coveredSeconds(done.result.entries, done.result.durationSeconds);
+        if (!transcriptIsShort(covered, expectedSeconds)) {
+          succeeded(done, { lengthFrom: 'transcript' });
+          return done;
         }
-        lastTruncated = shortTranscription(fetched.bytes, sameAsTruncated, covered);
+        truncated = foundTruncated(fetched.bytes, sameAsTruncated, covered, 'transcript');
       }
 
+      // The same bytes found truncated again: the carrier is not changing the file (TR2).
+      if (sameAsTruncated && (truncated.lengthFrom === 'file' || truncated.shortCount >= SHORT_TRANSCRIPTIONS_BEFORE_FINAL)) {
+        throw this.unchangedTruncated(ctx, expectedSeconds, truncated, fileLength, transcriptions);
+      }
+      lastTruncated = truncated;
       if (attempt < maxRetries) continue;
-      // Retries exhausted — surface it as retryable so the job backs off and
-      // tries again later (the carrier may still be finalizing).
-      throw this.stillTruncated(ctx, expectedSeconds, lastTruncated, {
-        maxRetries, transcriptions, unchanged: sameAsTruncated != null, skipped,
-      });
+      // Retries exhausted on a file that was still changing — surface it as retryable so
+      // the job backs off and tries again later (the carrier may still be finalizing).
+      throw this.stillTruncated(ctx, expectedSeconds, truncated, { maxRetries, transcriptions });
     }
 
     // Unreachable: the loop either returns or throws.
     throw new TranscriptionError('TRANSCRIPTION_FAILED', 'recording fetch retry loop exited unexpectedly', true);
   }
 
+  /** Transcribe fetched recording bytes, heartbeating the claim as the transcriber progresses. */
+  private async transcribeFetched(
+    ctx: { jobId: string; generation: number; recordingDurationSeconds: number | null; languageHint: string | undefined },
+    fetched: FetchedRecording,
+  ): Promise<{ result: TranscriptionResult; audio: AnalysisAudio }> {
+    const transcribeStart = Date.now();
+    const result: TranscriptionResult = await this.transcriber.transcribe(
+      {
+        audio: fetched.bytes,
+        mimeType: fetched.mimeType,
+        languageHint: ctx.languageHint,
+        // Mono carrier recording today; forward-looking — no channel map.
+        channelRoles: undefined,
+        expectedDurationSeconds: ctx.recordingDurationSeconds ?? undefined,
+      },
+      async () => {
+        await this.assertClaimActive(ctx.jobId, ctx.generation);
+      },
+    );
+    this.observeStage('transcribe', (Date.now() - transcribeStart) / 1000);
+    return { result, audio: { bytes: fetched.bytes, mimeType: fetched.mimeType } };
+  }
+
   /**
-   * The retryable `AUDIO_TOO_SHORT` an attempt ends with once its re-fetches are spent,
-   * logged at ERROR. Its message ends with the truncated audio's fingerprint and its
-   * count of short transcriptions ({@link formatTruncatedAudio}); the requeue keeps it in
-   * `error_message`, so the next attempt knows how often those bytes were found short.
+   * The retryable `AUDIO_TOO_SHORT` an attempt ends with once its re-fetches are spent and
+   * its last fetch was new audio, logged at ERROR. Its message ends with the truncated
+   * audio's fingerprint ({@link formatTruncatedAudio}); the requeue keeps it in
+   * `error_message`, so the next attempt knows those bytes were found truncated.
    */
   private stillTruncated(
     { callId, jobId }: { callId: string; jobId: string },
     expected: number,
     truncated: TruncatedAudio,
-    run: { maxRetries: number; transcriptions: number; unchanged: boolean; skipped: boolean },
+    run: { maxRetries: number; transcriptions: number },
   ): TranscriptionError {
     const covered = truncated.coveredSeconds;
     log.error({
       callId, jobId, coveredSeconds: covered, expectedSeconds: expected,
-      coverageRatio: Number((covered / expected).toFixed(2)),
+      coverageRatio: coverageRatio(covered, expected),
+      lengthFrom: truncated.lengthFrom,
       retriesUsed: run.maxRetries, recordingTruncated: true,
-      // Paid transcriptions this attempt made (0 when every fetch matched the previous attempt's audio).
+      // Paid transcriptions this attempt made (0 when every fetch was measured short by its file).
       transcriptions: run.transcriptions,
       recordingBytes: truncated.bytes,
       // Transcriptions of these same bytes found short, over this attempt and the ones before.
-      shortTranscriptions: truncated.shortCount,
-      // The last fetch returned the same bytes as audio already found truncated.
-      recordingUnchanged: run.unchanged,
-      // ...and was not transcribed, those bytes having been found short too often (TR1).
-      transcriptionSkipped: run.skipped,
+      shortTranscriptions: truncated.lengthFrom === 'transcript' ? truncated.shortCount : undefined,
+      recordingUnchanged: false,
     }, 'Dialer recording still truncated after in-attempt retries');
     return new TranscriptionError(
       'AUDIO_TOO_SHORT',
-      `transcribed ${covered.toFixed(0)}s of an expected ${expected}s recording after ${run.maxRetries} re-fetch(es) (likely a truncated fetch) ${formatTruncatedAudio(truncated)}`,
+      `${describeTruncation(truncated, expected)} after ${run.maxRetries} re-fetch(es) (likely a truncated fetch) ${formatTruncatedAudio(truncated)}`,
       true,
+    );
+  }
+
+  /**
+   * The FINAL `AUDIO_TOO_SHORT` of a re-fetch that returned the bytes already found
+   * truncated (TR2), logged at ERROR: not retryable, so the job fails now with no further
+   * re-fetch and no requeue. The message keeps the fingerprint for support.
+   */
+  private unchangedTruncated(
+    { callId, jobId }: { callId: string; jobId: string },
+    expected: number,
+    truncated: TruncatedAudio,
+    fileLength: RecordingLength | null,
+    transcriptions: number,
+  ): TranscriptionError {
+    log.error({
+      callId, jobId, coveredSeconds: truncated.coveredSeconds, expectedSeconds: expected,
+      coverageRatio: coverageRatio(truncated.coveredSeconds, expected),
+      lengthFrom: truncated.lengthFrom, recordingFormat: fileLength?.format,
+      recordingBytes: truncated.bytes, recordingSha256: truncated.sha256,
+      transcriptions,
+      shortTranscriptions: truncated.lengthFrom === 'transcript' ? truncated.shortCount : undefined,
+      recordingTruncated: true, recordingUnchanged: true, retryable: false,
+    }, 'Dialer recording unchanged since it was found truncated; failing without retry');
+    return new TranscriptionError(
+      'AUDIO_TOO_SHORT',
+      `recording unchanged since it was found truncated (${describeTruncation(truncated, expected)}); not retried ${formatTruncatedAudio(truncated)}`,
+      false,
     );
   }
 
@@ -772,15 +841,36 @@ function dialerRoleToAnalysisRole(role: DialerSpeakerRole): ConversationEntry['r
 }
 
 /**
- * Audio transcribed and found truncated: its fingerprint (length and SHA-256), how much
- * of the call its last transcript covered, and how many transcriptions of these bytes
- * came back short.
+ * Audio found truncated: its fingerprint (length and SHA-256), how much of the call it
+ * covered (the file's own length, or its last transcript's last word when the file's
+ * length could not be read: `lengthFrom`), and how many times these bytes were found
+ * short. A file's length reads the same every time, so the second finding of the same
+ * file is final; a transcript's gets one more transcription first (TR1).
  */
 interface TruncatedAudio {
   bytes: number;
   sha256: string;
   coveredSeconds: number;
   shortCount: number;
+  lengthFrom: 'file' | 'transcript';
+}
+
+/** A recording file holding less than the call's expected length allows ({@link FILE_MIN_COVERAGE_RATIO}). */
+export function fileIsShort(fileSeconds: number, expectedSeconds: number): boolean {
+  if (!(expectedSeconds > 0)) return false;
+  return fileSeconds < Math.min(expectedSeconds * FILE_MIN_COVERAGE_RATIO, expectedSeconds - FILE_SHORTFALL_GRACE_SECONDS);
+}
+
+/** The fallback: a transcript whose last word ends short of {@link TRANSCRIPT_MIN_COVERAGE_RATIO} of the call. */
+export function transcriptIsShort(coveredSeconds: number, expectedSeconds: number): boolean {
+  return expectedSeconds > 0 && coveredSeconds < expectedSeconds * TRANSCRIPT_MIN_COVERAGE_RATIO;
+}
+
+/** Whether audio found truncated still is, against the call's expected length as it reads now. */
+function isTruncated(t: TruncatedAudio, expectedSeconds: number): boolean {
+  return t.lengthFrom === 'file'
+    ? fileIsShort(t.coveredSeconds, expectedSeconds)
+    : transcriptIsShort(t.coveredSeconds, expectedSeconds);
 }
 
 function sha256Of(bytes: Buffer): string {
@@ -795,47 +885,61 @@ function sameTruncatedAudio(last: TruncatedAudio | null, bytes: Buffer): Truncat
   return last && last.bytes === bytes.length && last.sha256 === sha256Of(bytes) ? last : null;
 }
 
-/**
- * The same bytes as audio already found short on every transcription allowed: another
- * would pay for the same short transcript, so it is not transcribed (TR1).
- */
-function skipsTranscription(same: TruncatedAudio | null): same is TruncatedAudio {
-  return same != null && same.shortCount >= SHORT_TRANSCRIPTIONS_BEFORE_SKIP;
-}
-
-/** Audio whose transcript came back short: identical audio adds to its count, different audio starts one. */
-function shortTranscription(bytes: Buffer, same: TruncatedAudio | null, coveredSeconds: number): TruncatedAudio {
+/** Audio found truncated: identical audio adds to its count, different audio starts one. */
+function foundTruncated(
+  bytes: Buffer, same: TruncatedAudio | null, coveredSeconds: number, lengthFrom: TruncatedAudio['lengthFrom'],
+): TruncatedAudio {
   return same
-    ? { ...same, coveredSeconds, shortCount: same.shortCount + 1 }
-    : { bytes: bytes.length, sha256: sha256Of(bytes), coveredSeconds, shortCount: 1 };
+    ? { ...same, coveredSeconds, shortCount: same.shortCount + 1, lengthFrom }
+    : { bytes: bytes.length, sha256: sha256Of(bytes), coveredSeconds, shortCount: 1, lengthFrom };
+}
+
+function roundSeconds(seconds: number): number {
+  return Number(seconds.toFixed(1));
+}
+
+function coverageRatio(covered: number, expected: number): number | undefined {
+  return expected > 0 ? Number((covered / expected).toFixed(2)) : undefined;
+}
+
+/** What was found short, in the words of an `AUDIO_TOO_SHORT` message. */
+function describeTruncation(t: TruncatedAudio, expected: number): string {
+  return t.lengthFrom === 'file'
+    ? `the recording file holds ${t.coveredSeconds.toFixed(1)}s of an expected ${expected}s call`
+    : `transcribed ${t.coveredSeconds.toFixed(0)}s of an expected ${expected}s recording`;
 }
 
 /**
- * The truncated audio's fingerprint and count of short transcriptions, as the tail of an
+ * The truncated audio's fingerprint, coverage, count and measure, as the tail of an
  * `AUDIO_TOO_SHORT` message. The requeue keeps the message in the job's `error_message`
  * (a support field no client reads) and the next attempt reads it back with
  * {@link truncatedAudioOf}, so the fingerprint needs no column of its own.
  */
 export function formatTruncatedAudio(t: TruncatedAudio): string {
-  return `[recording sha256=${t.sha256} bytes=${t.bytes} covered=${Number(t.coveredSeconds.toFixed(1))}s shortCount=${t.shortCount}]`;
+  return `[recording sha256=${t.sha256} bytes=${t.bytes} covered=${Number(t.coveredSeconds.toFixed(1))}s shortCount=${t.shortCount} from=${t.lengthFrom}]`;
 }
 
-const TRUNCATED_AUDIO_TAG = /\[recording sha256=([0-9a-f]{64}) bytes=(\d+) covered=(\d+(?:\.\d+)?)s shortCount=(\d+)\]$/;
+/** `shortCount` (TR1) and `from` (TR2) are optional: tags written before them read as 1 and `transcript`. */
+const TRUNCATED_AUDIO_TAG = /\[recording sha256=([0-9a-f]{64}) bytes=(\d+) covered=(\d+(?:\.\d+)?)s(?: shortCount=(\d+))?(?: from=(file|transcript))?\]$/;
 
 /**
  * The audio the job's previous attempt found truncated, read from the job's last error
  * when that attempt ended `AUDIO_TOO_SHORT`; otherwise null. A rate-limited requeue and a
  * manual retry replace the error, and the fingerprint with it: the next attempt then
- * transcribes whatever it fetches.
+ * judges whatever it fetches afresh.
  */
 export function truncatedAudioOf(job: Pick<DialerAnalysisJobRecord, 'error_code' | 'error_message'>): TruncatedAudio | null {
   if (job.error_code !== 'AUDIO_TOO_SHORT' || !job.error_message) return null;
   const m = TRUNCATED_AUDIO_TAG.exec(job.error_message);
   if (!m) return null;
-  return { sha256: m[1]!, bytes: Number(m[2]), coveredSeconds: Number(m[3]), shortCount: Math.max(1, Number(m[4])) };
+  return {
+    sha256: m[1]!, bytes: Number(m[2]), coveredSeconds: Number(m[3]),
+    shortCount: Math.max(1, Number(m[4] ?? 1)),
+    lengthFrom: m[5] === 'file' ? 'file' : 'transcript',
+  };
 }
 
-/** The actual audio span covered by the transcript — a truncation signal. */
+/** The actual audio span covered by the transcript — the fallback truncation signal. */
 function coveredSeconds(entries: DialerTranscriptEntry[], fallback: number): number {
   let max = 0;
   for (const e of entries) {
