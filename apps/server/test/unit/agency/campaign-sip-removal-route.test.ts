@@ -135,8 +135,9 @@ describe('POST / no longer hands sip_connection_id to the repository', () => {
       'agent_retry_rounds', 'agent_script', 'allow_agent_retry', 'allow_wrapup_redial',
       'analysis_profile_id', 'assignment_mode', 'automation_rules', 'break_reasons', 'callback_fallback', 'callback_owner_grace_minutes',
       'caller_ids', 'calling_days', 'calling_window_end', 'calling_window_start', 'context_display',
-      'created_by', 'daily_target_calls', 'default_timezone', 'disposition_catalog', 'inbound_sticky_enabled', 'name', 'on_unstaff',
-      'outcome_dispositions', 'phone_display',
+      'created_by', 'daily_target_calls', 'default_timezone', 'dialling_mode', 'disposition_catalog', 'inbound_sticky_enabled',
+      'machine_detection', 'name', 'no_agent_action', 'on_unstaff',
+      'outcome_dispositions', 'phone_display', 'predictive_ceiling', 'predictive_min_agents', 'predictive_target_abandoned_pct',
       'record_calls', 'retry_policy',
       'telephony_credential_id', 'telephony_provider', 'template_source', 'tenant_id', 'wrapup_auto_return', 'wrapup_seconds',
     ]);

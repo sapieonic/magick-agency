@@ -53,12 +53,15 @@ const log = createChildLogger({ component: 'agency-agent-state' });
  * write scripts.
  */
 const AVAILABLE_GUARD_LUA = `
+local function refuse_fields(manual, softphone, inbound)
+  if manual and manual ~= '' then return -1 end
+  if softphone == '1' then return -2 end
+  if inbound and inbound ~= '' then return -3 end
+  return 0
+end
 local function refuse_available(key)
   local f = redis.call('HMGET', key, 'manual', 'softphone', 'inbound')
-  if f[1] and f[1] ~= '' then return -1 end
-  if f[2] == '1' then return -2 end
-  if f[3] and f[3] ~= '' then return -3 end
-  return 0
+  return refuse_fields(f[1], f[2], f[3])
 end
 `;
 
@@ -237,6 +240,83 @@ redis.call('HDEL', KEYS[1], 'ring', 'reason')
 if st == 'break' then redis.call('HSET', KEYS[1], 'push', '1') end
 redis.call('PEXPIRE', KEYS[1], ARGV[2])
 return {1, st}
+`;
+
+/**
+ * Reserve the longest-waiting `available` agent of a pooled dial's candidates, at the carrier's
+ * answer (ring first, pick at the answer: docs/predictive.md §6 stage 4). ONE script, so the pick
+ * and the reservation are one step: two answers racing for one free agent cannot both take them,
+ * and an agent cannot leave `available` between being read and being taken.
+ *
+ * KEYS[i] = the candidates' agent hashes. ARGV[1] = attempt id, ARGV[2] = lease ms, ARGV[3] = now
+ * (epoch ms), ARGV[4] = the inbound hold-back's `n` ('0': none), ARGV[5] = with a hold-back, one
+ * character per candidate, '1' where its station can take inbound calls ('' without one),
+ * ARGV[5 + i] = the session id of KEYS[i].
+ *
+ * A candidate qualifies with `state = available` and none of the `available` guard's fields
+ * (`manual`, `softphone`, `inbound`: {@link AVAILABLE_GUARD_LUA}, the guard every write of
+ * `available` and the CAS to `reserved` honour), so a session the guard would refuse is never
+ * picked even if its `available` was written by something that did not know. Among those, the
+ * smallest `since` (the last transition: "waited longest", the pacing tick's own order); a key
+ * with no `since` reads as now, as the tick reads it; ties on the session id (byte order).
+ *
+ * **The inbound hold-back (IQ2), on the state read here.** With `n` above 0 the script first
+ * orders the candidates that are `available` now as the tick orders its candidates (`since`, then
+ * the session id), and passes over the first `n` whose station can take inbound calls, exactly as
+ * `holdBackForInbound` does over the tick's candidates; the pick is the first of the rest that
+ * qualifies. So the agents held are the ones the inbound search would offer the waiting callers
+ * now, never an order read on an earlier tick (a held agent who has since left `available` frees
+ * no one, and an agent who has since become free is held in their place). The preferred sessions
+ * are out of the candidates before the script (the caller's {@link PooledPickHold}). One read
+ * pass either way; with no hold-back it keeps the longest-waiting qualifier as it reads, with no
+ * sort.
+ *
+ * The write is the CAS to `reserved`'s: `state = reserved`, `attempt`, a fresh `since`, `ring`,
+ * `push` and `reason` cleared, the lease. Returns the picked session id, or nil (none qualified).
+ */
+const RESERVE_POOLED_SCRIPT = `${AVAILABLE_GUARD_LUA}
+local best = nil
+local bestSince = nil
+local bestId = nil
+local now = tonumber(ARGV[3])
+local hold = tonumber(ARGV[4]) or 0
+local free = {}
+for i = 1, #KEYS do
+  local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
+  if f[1] == 'available' then
+    local since = tonumber(f[2]) or now
+    local id = ARGV[5 + i]
+    local ok = refuse_fields(f[3], f[4], f[5]) == 0
+    if hold > 0 then
+      free[#free + 1] = { i = i, since = since, id = id, ok = ok }
+    elseif ok and (best == nil or since < bestSince or (since == bestSince and id < bestId)) then
+      best = i
+      bestSince = since
+      bestId = id
+    end
+  end
+end
+if hold > 0 then
+  local holdable = ARGV[5]
+  table.sort(free, function(a, b)
+    if a.since ~= b.since then return a.since < b.since end
+    return a.id < b.id
+  end)
+  for _, c in ipairs(free) do
+    if hold > 0 and string.sub(holdable, c.i, c.i) == '1' then
+      hold = hold - 1
+    elseif c.ok then
+      best = c.i
+      bestId = c.id
+      break
+    end
+  end
+end
+if best == nil then return false end
+redis.call('HSET', KEYS[best], 'state', 'reserved', 'attempt', ARGV[1], 'since', ARGV[3])
+redis.call('HDEL', KEYS[best], 'ring', 'push', 'reason')
+redis.call('PEXPIRE', KEYS[best], ARGV[2])
+return bestId
 `;
 
 /** Clear `inbound`, but only if THIS call holds it. 1 released, 0 not held by it. */
@@ -476,6 +556,25 @@ export const AGENT_LEASE_MS = {
 export type ReservationResult = 'reserved' | 'lost' | 'unavailable';
 
 /**
+ * The inbound hold-back (docs/inbound.md §5.2, IQ2) a pooled pick applies to its candidates on their
+ * state at the answer ({@link RESERVE_POOLED_SCRIPT}): pass over the first `n` of the candidates
+ * `available` now, longest waiting first, whose station can take inbound calls, then pick. The
+ * preferred sessions are not here: the caller leaves them out of the candidates
+ * (`pacing/inbound-hold-back.ts`, `pooledPickCandidates`).
+ */
+export interface PooledPickHold {
+  /** How many to pass over; above 0. */
+  readonly n: number;
+  /** By the candidates' index: whether that session's station can take inbound calls (IQ46). */
+  readonly holdable: readonly boolean[];
+}
+
+/** What {@link AgentStateMachine.reservePooled} did: the session reserved, or why none was. */
+export type PooledReservationResult =
+  | { picked: string }
+  | { picked: null; reason: 'none_free' | 'unavailable' };
+
+/**
  * What {@link AgentStateMachine.set} did. Every caller that only writes non-`available`
  * states may ignore it; a caller writing `available` must not report the move
  * unless it is `ok`.
@@ -597,6 +696,24 @@ function parseLiveState(h: Record<string, string> | null | undefined): AgentLive
   };
 }
 
+/** The arrays {@link AgentStateMachine.getMany} answered for a read that failed as a whole. */
+const FAILED_BATCH_READS = new WeakSet<readonly unknown[]>();
+
+/**
+ * A whole-batch failure's answer: every entry `null` (unknown, as before), the array marked so
+ * {@link batchReadFailed} can tell it from agents that are all gone. Exported for tests' fakes.
+ */
+export function failedBatchRead(n: number): Array<AgentLiveState | null> {
+  const states: Array<AgentLiveState | null> = Array.from({ length: n }, () => null);
+  FAILED_BATCH_READS.add(states);
+  return states;
+}
+
+/** Whether `getMany` answered this array for a read that failed as a whole (no state was read). */
+export function batchReadFailed(states: ReadonlyArray<AgentLiveState | null>): boolean {
+  return FAILED_BATCH_READS.has(states);
+}
+
 /**
  * The agent state machine, in Redis.
  *
@@ -687,6 +804,37 @@ export class AgentStateMachine {
     } catch (err) {
       log.error({ err, sessionId }, 'Wrap-up redial reservation failed — treating as unavailable');
       return 'unavailable';
+    }
+  }
+
+  /**
+   * Reserve, for a pooled dial the carrier has just answered, the longest-waiting `available`
+   * agent among `sessionIds` (see {@link RESERVE_POOLED_SCRIPT}): one round trip, the pick and
+   * the reservation in one script. `picked` is the session now `reserved` for `attemptId` with
+   * the `reserved_dialing` lease (the caller renews it); null with `none_free` when no candidate
+   * qualified, or `unavailable` when Redis could not answer (fail closed: nobody is reserved).
+   * Never announces anything: no agent enters `available`. With `hold`, the inbound hold-back is
+   * applied in the same script, on the candidates' state now ({@link PooledPickHold}).
+   */
+  async reservePooled(
+    sessionIds: readonly string[],
+    attemptId: string,
+    hold?: PooledPickHold,
+  ): Promise<PooledReservationResult> {
+    if (!this.redis) return { picked: null, reason: 'unavailable' };
+    if (sessionIds.length === 0) return { picked: null, reason: 'none_free' };
+    const held = hold && hold.n > 0 ? hold : null;
+    const holdN = held?.n ?? 0;
+    const holdable = held ? sessionIds.map((_, i) => (held.holdable[i] ? '1' : '0')).join('') : '';
+    try {
+      const res = await this.redis.eval(
+        RESERVE_POOLED_SCRIPT, sessionIds.length, ...sessionIds.map((id) => this.key(id)),
+        attemptId, AGENT_LEASE_MS.reserved_dialing, Date.now().toString(), holdN.toString(), holdable, ...sessionIds,
+      );
+      return typeof res === 'string' && res !== '' ? { picked: res } : { picked: null, reason: 'none_free' };
+    } catch (err) {
+      log.error({ err, attemptId, candidates: sessionIds.length }, 'Pooled reservation failed — treating as none free');
+      return { picked: null, reason: 'unavailable' };
     }
   }
 
@@ -1077,24 +1225,39 @@ export class AgentStateMachine {
    * Same failure answer as `get`, per agent: a read that errors is `null` (the
    * agent is treated as gone, which fails closed for dialing), and so is every
    * entry when the pipeline itself cannot run.
+   *
+   * A read that failed AS A WHOLE (no Redis, the pipeline threw or answered nothing, or every
+   * command in it answered an error) is told
+   * apart by {@link batchReadFailed} on the array it returns: every entry is still `null`, so a
+   * caller that does not ask (the pacing tick: no agent, no dial) behaves exactly as before,
+   * while one that publishes a count (the predictive estimates: "0 busy" would be a reading)
+   * can publish nothing instead. An empty ask is never a failure.
    */
   async getMany(sessionIds: readonly string[]): Promise<Array<AgentLiveState | null>> {
-    if (!this.redis || sessionIds.length === 0) return sessionIds.map(() => null);
+    if (sessionIds.length === 0) return [];
+    if (!this.redis) return failedBatchRead(sessionIds.length);
     try {
       const pipeline = this.redis.pipeline();
       for (const sessionId of sessionIds) pipeline.hgetall(this.key(sessionId));
       const results = await pipeline.exec();
-      return sessionIds.map((sessionId, i) => {
-        const [err, h] = results?.[i] ?? [new Error('missing pipeline result'), null];
+      if (!results) return failedBatchRead(sessionIds.length);
+      let failed = 0;
+      const states = sessionIds.map((sessionId, i) => {
+        const [err, h] = results[i] ?? [new Error('missing pipeline result'), null];
         if (err) {
+          failed++;
           log.warn({ err, sessionId }, 'Agent state read failed');
           return null;
         }
         return parseLiveState(h as Record<string, string> | null);
       });
+      // Every command refused (a closed connection answers each one with an error rather than
+      // rejecting the pipeline): nothing was read, so the whole batch failed.
+      if (failed === sessionIds.length) return failedBatchRead(sessionIds.length);
+      return states;
     } catch (err) {
       log.warn({ err, count: sessionIds.length }, 'Agent state batch read failed');
-      return sessionIds.map(() => null);
+      return failedBatchRead(sessionIds.length);
     }
   }
 

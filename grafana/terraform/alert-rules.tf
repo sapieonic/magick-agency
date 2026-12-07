@@ -99,6 +99,30 @@ locals {
         summary       = "A running campaign has been withheld its account's slots for 10 minutes with no live call"
         description   = "agency_pacing_share_withheld_total has kept advancing for campaign_id={{ $labels.campaign_id }} on {{ $labels.service_name }} for 10m while agency_campaign_slots_in_use for it stayed at 0: the pacing round split its account's max_concurrent_calls between the account's running campaigns and gave this one nothing, although the account had headroom and the campaign had demand. The withheld counter alone only measures contention; withheld at 0 in use is starvation, because the fewest-live-calls-first rule (MC1, docs/decisions.md) serves a campaign with no live call first. Its ready agents wait while the account's other campaigns dial. Confirm on the dashboard's Pacing Share panels (this campaign's allocated never above its in use, another campaign's allocated rising). Then check whether the account runs more campaigns than it has lines (max_concurrent_calls; the console's campaign card then reads 'N campaigns share M lines'): campaigns tied at 0 live calls take turns, so one is always waiting, and this can fire with the share working as designed. If so, raise the account's limit or have the supervisors run no more campaigns at once than the account has lines. Otherwise read the pacing logs for this campaign_id: a tick that misses the 1 s wait but reports while its account's split is open still gets the leftover, but one that reports only after the split closed (at the latest the 5 s deadline, MC2) gets 0 and waits for the next split, so a tick whose reads are always that slow starves (a 'Pacing split open past its deadline' warning for the account points the same way; so does 'A pacing tick has held granted dials with no progress past the bound' for a dial hung in the carrier); file it with the campaign and account ids. Runbook: docs/operations.md, 'Alert runbooks'."
       },
+      {
+        uid  = "agy-predictive-abandoned-near-target"
+        name = "A predictive campaign's abandoned rate today is near its target"
+        # Predictive dialling (docs/predictive.md PD8): the brake holds a campaign's abandoned
+        # calls today over its answered calls under its target (2% by default), dropping it to 1:1
+        # once over; the 24-hour guardrail (abandonment_ceiling_pct, 3% by default) pauses it as
+        # the last line of defence. At 80% of the target the brake has not acted yet, and a
+        # supervisor can still look (agents short, a wrap-up running long) before the campaign
+        # drops to 1:1 or is paused. Both gauges are the pacing leader's, published only for
+        # predictive campaigns and refreshed every 15 s; one leader per campaign, but a failover
+        # can publish two for a minute, so max BY campaign (the metric file's note). The day's
+        # gauge is absent until 50 calls were answered today (no data, OK): the brake's own gate
+        # for its day rule (PD8), so the first few answers of a day (1 abandoned of 3 is 33%) never
+        # fire it. A ratio, not `a > 0.8 * b`: the threshold is then the 0.8, and the target is
+        # never 0 (the setting is above 0). Warns: the brake and the guardrail act on their own.
+        expr          = "max by (service_name, tenant_id, campaign_id) (agency_predictive_day_abandoned_pct{${local.agency}}) / max by (service_name, tenant_id, campaign_id) (agency_predictive_target_abandoned_pct{${local.agency}})"
+        op            = "gt"
+        threshold     = 0.8
+        for           = "10m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A predictive campaign's abandoned rate today has been above 80% of its target for 10 minutes"
+        description   = "agency_predictive_day_abandoned_pct for campaign_id={{ $labels.campaign_id }} (tenant_id={{ $labels.tenant_id }}) on {{ $labels.service_name }} has been above 80% of its agency_predictive_target_abandoned_pct for 10m: today's abandoned calls over answered calls are approaching the rate the brake aims for. Over the target the brake drops the campaign to 1:1 until the rate recovers (PD8), and at the campaign's pause limit (abandonment_ceiling_pct, 3% by default) the 24-hour guardrail pauses it. Open the dashboard's Predictive: engine row for this campaign: the ratio, the agent picks at the answer (none_free rising means customers answer with no agent free), the abandoned calls with no agent free and the answer-to-agent and bind latencies (a pick past its deadline inside the grace is counted no_agent_available; station_lost and bind_failed are a picked agent's station failing). Usual causes: fewer agents than the ratio was set for (agents on breaks or leaving), wrap-ups running long, or a target set too close to what the list's answer rate allows. A supervisor can lower the campaign's ceiling, or pause it and move it to power dialling (the mode changes only while paused); nothing needs doing for the brake or the guardrail, which act on their own. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
     ]
 
     # ── Insights: the rollup job and the pacing history ──────────────────

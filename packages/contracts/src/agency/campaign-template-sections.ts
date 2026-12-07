@@ -46,6 +46,17 @@ export const AGENCY_CAMPAIGN_TEMPLATE_SECTIONS = {
     'agent_retry_rounds',
     'agent_retry_cooldown_minutes',
   ],
+  // Only where predictive dialling is on (`agency_predictive_enabled`, docs/predictive.md §3): the
+  // mode and its settings (§5). Its clip is the campaign's `abandon_announcement_id`, which no
+  // section holds; a predictive template's create names it.
+  dialling: [
+    'dialling_mode',
+    'predictive_ceiling',
+    'predictive_target_abandoned_pct',
+    'predictive_min_agents',
+    'no_agent_action',
+    'machine_detection',
+  ],
   // Only where inbound is on.
   inbound: ['inbound_sticky_enabled'],
   // Account templates only (CT15).
@@ -68,6 +79,7 @@ export const AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS = [
   'agent_screen',
   'safety',
   'assignment',
+  'dialling',
   'inbound',
   'numbers',
   'automations',
@@ -100,6 +112,9 @@ export const AGENCY_CAMPAIGN_TEMPLATE_ORGANISATION_EXCLUDED_FIELDS = ['analysis_
  */
 export const AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS = {
   assignment: 'agency_contact_assignment_enabled',
+  // A template's Predictive is offered as Power where the account cannot use it, and says so
+  // (`section_flag_off`; docs/predictive.md §3).
+  dialling: 'agency_predictive_enabled',
   inbound: 'agency_inbound_enabled',
 } as const satisfies Partial<Record<AgencyCampaignTemplateSectionKey, AgencyFlagKey>>;
 
@@ -172,7 +187,7 @@ export type AgencyCampaignTemplateFilledSource = Exclude<AgencyCampaignTemplateS
  *  - `carrier_unavailable`: the template's carrier account is no longer active for the account,
  *    so the numbers section is built-in (the server's judgement).
  *  - `section_flag_off`: a template set a section whose feature is off for the account
- *    (`AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS`), so it is built-in.
+ *    (`AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS`), so it is built-in (for `dialling`: Power).
  *  - `outcome_overrides_off`: the template's outcomes carry agent overrides, which need contact
  *    assignment; it is off for the account, so the overrides were left out (the outcomes stay).
  *  - `automation_codes_missing`: some of the template's automation rules fire on outcome codes the

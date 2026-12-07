@@ -55,6 +55,7 @@ import {
   AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
   AGENCY_DEFAULT_DISPOSITION_CATALOG,
   AGENCY_PHONE_DISPLAY_DEFAULT,
+  AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
   type AgencyCampaignTemplateConfig,
   type AgencyCampaignTemplateField,
   type AgencyCampaignTemplateFilledSource,
@@ -82,11 +83,18 @@ export interface TemplateCapabilities {
   record: boolean;
   assignment: boolean;
   inbound: boolean;
+  /**
+   * Predictive dialling (`agency_predictive_enabled`, docs/predictive.md §3). Optional, and absent
+   * is off: a caller that does not read the flag (the soft phone, the console until phase 3) gets
+   * the dialling section built-in, Power.
+   */
+  predictive?: boolean;
 }
 
 /** The capability that gates each flag-gated section (`AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS`). */
 const GATED_BY: Record<keyof typeof AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS, keyof TemplateCapabilities> = {
   assignment: 'assignment',
+  dialling: 'predictive',
   inbound: 'inbound',
 };
 
@@ -173,6 +181,8 @@ const BUILTIN: CompleteTemplateSections = deepFreeze({
     abandonment_grace_ms: DEFAULT_ABANDONMENT_GRACE_MS,
   },
   assignment: { ...AGENCY_CONTACT_ASSIGNMENT_DEFAULTS },
+  // Power and the column defaults (0096): what a campaign create stores with none sent.
+  dialling: { ...AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS },
   inbound: { inbound_sticky_enabled: AGENCY_CAMPAIGN_COLUMN_DEFAULTS.inbound_sticky_enabled },
   numbers: {
     caller_ids: [],

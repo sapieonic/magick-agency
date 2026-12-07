@@ -26,6 +26,14 @@ import {
   type AgencyAutoDispositionOutcome,
   type AgencyReservedBreakReason,
   AGENCY_CAMPAIGN_COLUMN_DEFAULTS,
+  AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
+  AGENCY_DIALLING_MODES,
+  AGENCY_NO_AGENT_ACTIONS,
+  AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
+  AGENCY_PREDICTIVE_CEILING_MAX,
+  AGENCY_PREDICTIVE_CEILING_MIN,
+  AGENCY_PREDICTIVE_MIN_AGENTS_MAX,
+  AGENCY_PREDICTIVE_MIN_AGENTS_MIN,
 } from '@magick-agency/contracts/agency';
 import { ATTEMPT_OUTCOME_LABELS } from '@magick-agency/contracts/api/agency/agency-spine';
 import { AGENCY_DAILY_TARGET_CALLS_MAX, AGENCY_DAILY_TARGET_CALLS_MIN } from '@magick-agency/contracts/api/agency/agency-campaign';
@@ -266,6 +274,15 @@ export interface CampaignConfigBase {
    */
   context_display?: unknown;
   agent_script?: unknown;
+  /**
+   * Predictive dialling (0096, docs/predictive.md §5): the stored mode, pause limit and target (a
+   * PATCH's row, a retry's parent), so a body that changes one of the three is checked against the
+   * other two (the target stays under the pause limit on a predictive campaign). Absent on a
+   * create: `power`, the column defaults.
+   */
+  dialling_mode?: unknown;
+  abandonment_ceiling_pct?: unknown;
+  predictive_target_abandoned_pct?: unknown;
 }
 
 /** Normalise `HH:MM` and `HH:MM:SS` to a comparable `HH:MM:SS`. */
@@ -345,6 +362,13 @@ function validateBooleanSetting(record: Record<string, unknown>, field: string):
   return [{ field, message: `${field} must be a boolean.` }];
 }
 
+/** A field that, when present, must be one of `allowed` (an enum column's CHECK). */
+function validateOneOf(record: Record<string, unknown>, field: string, allowed: readonly string[]): CampaignConfigIssue[] {
+  const value = record[field];
+  if (value === undefined || (typeof value === 'string' && allowed.includes(value))) return [];
+  return [{ field, message: `${field} must be one of: ${allowed.join(', ')}.` }];
+}
+
 /**
  * The contact-assignment and agent-retry settings (0009), each refused unless it is a
  * value its column's CHECK accepts: an enum member, an integer within the contract's
@@ -357,11 +381,7 @@ function validateBooleanSetting(record: Record<string, unknown>, field: string):
 export function validateAssignmentSettings(record: Record<string, unknown>): CampaignConfigIssue[] {
   const issues: CampaignConfigIssue[] = [];
   const oneOf = (field: string, allowed: readonly string[]): void => {
-    const value = record[field];
-    if (value === undefined) return;
-    if (typeof value !== 'string' || !allowed.includes(value)) {
-      issues.push({ field, message: `${field} must be one of: ${allowed.join(', ')}.` });
-    }
+    issues.push(...validateOneOf(record, field, allowed));
   };
   const integer = (field: string, min: number, max: number): void => {
     const value = record[field];
@@ -858,6 +878,10 @@ export function validateAgencyCampaignConfig(
   issues.push(...agentScriptIssues(record, base));
   // Agent station (BE-13, AS9): the outcomes' and break reasons' icons, and `phone_display`.
   issues.push(...stationTileIssues(record));
+  // Predictive dialling (0096): the six settings' bounds, and the target under the pause limit on
+  // the campaign as it will be (`base`). The conditions a predictive campaign needs beyond its own
+  // fields (the flag, a shared list, the carrier, the clip) are `predictive/conditions.ts`'s.
+  issues.push(...validatePredictiveSettings(record, base));
   return issues;
 }
 
@@ -1096,6 +1120,83 @@ export function validateAbandonmentGrace(value: unknown): CampaignConfigIssue[] 
     field,
     message: `${field} must be a whole number of seconds from ${MIN_ABANDONMENT_GRACE_MS / 1000} to ${MAX_ABANDONMENT_GRACE_MS / 1000}, in milliseconds (${MIN_ABANDONMENT_GRACE_MS}, ${MIN_ABANDONMENT_GRACE_MS + 1000}, … ${MAX_ABANDONMENT_GRACE_MS}).`,
   }];
+}
+
+/**
+ * Predictive dialling's six settings (0096, docs/predictive.md §5), each refused unless its column
+ * accepts it: `dialling_mode` and `no_agent_action` members of the contract's lists, the ceiling a
+ * finite number from 1 to 3 (any decimals: the brake moves the ratio in tenths, PR6, and the column
+ * is `double precision`), the target a finite number above 0 and at most 100, the minimum a whole
+ * number from 1 to 1,000, `machine_detection` a JSON boolean. `null` is refused like any other wrong
+ * type: every column is `NOT NULL` with a default, so "unset it" means sending the default.
+ *
+ * The target and the pause limit: on a PREDICTIVE campaign the target must sit below the campaign's
+ * own pause limit (`abandonment_ceiling_pct`), so the brake acts before the 24-hour guardrail
+ * pauses (§5; `ck_agency_campaign_predictive_target_under_ceiling` is the last line). Judged on
+ * the campaign as it will be: each of the three from the body, else from `base` (the stored row,
+ * or the column defaults on a create), whenever the body names one of them. A power campaign is
+ * not held to it, as the CHECK does not hold it: its target is not read, and a pause limit under
+ * 2% stays valid on it. The refusal names the target when the body sends it or the mode, else the
+ * pause limit (the field the body changed). `base: null` (the public layer, which holds no stored
+ * campaign) judges the pair only when the body carries all three.
+ *
+ * Exported because the public API layer's validator (`agency-campaign-config.ts`) applies the same
+ * rules with the same messages.
+ */
+export function validatePredictiveSettings(
+  record: Record<string, unknown>,
+  base: CampaignConfigBase | null,
+): CampaignConfigIssue[] {
+  const issues: CampaignConfigIssue[] = [];
+  const has = (field: string): boolean => record[field] !== undefined;
+  const oneOf = (field: string, allowed: readonly string[]): void => {
+    issues.push(...validateOneOf(record, field, allowed));
+  };
+  const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+  oneOf('dialling_mode', AGENCY_DIALLING_MODES);
+  const ceiling = record['predictive_ceiling'];
+  if (ceiling !== undefined && !(finite(ceiling) && ceiling >= AGENCY_PREDICTIVE_CEILING_MIN && ceiling <= AGENCY_PREDICTIVE_CEILING_MAX)) {
+    issues.push({
+      field: 'predictive_ceiling',
+      message: `Most calls per free agent must be a number from ${AGENCY_PREDICTIVE_CEILING_MIN} to ${AGENCY_PREDICTIVE_CEILING_MAX}.`,
+    });
+  }
+  const target = record['predictive_target_abandoned_pct'];
+  const targetShapeOk = target === undefined || (finite(target) && target > 0 && target <= 100);
+  if (!targetShapeOk) {
+    issues.push({
+      field: 'predictive_target_abandoned_pct',
+      message: 'Target abandoned rate must be a number above 0 and at most 100.',
+    });
+  }
+  const minAgents = record['predictive_min_agents'];
+  if (minAgents !== undefined && !(typeof minAgents === 'number' && Number.isInteger(minAgents)
+    && minAgents >= AGENCY_PREDICTIVE_MIN_AGENTS_MIN && minAgents <= AGENCY_PREDICTIVE_MIN_AGENTS_MAX)) {
+    issues.push({
+      field: 'predictive_min_agents',
+      message: `Fewest agents must be a whole number from ${AGENCY_PREDICTIVE_MIN_AGENTS_MIN} to ${AGENCY_PREDICTIVE_MIN_AGENTS_MAX.toLocaleString('en-IN')}.`,
+    });
+  }
+  oneOf('no_agent_action', AGENCY_NO_AGENT_ACTIONS);
+  issues.push(...validateBooleanSetting(record, 'machine_detection'));
+
+  // The target under the pause limit, on a predictive result (doc comment above).
+  if (!has('dialling_mode') && !has('predictive_target_abandoned_pct') && !has('abandonment_ceiling_pct')) return issues;
+  const pick = (field: 'dialling_mode' | 'predictive_target_abandoned_pct' | 'abandonment_ceiling_pct', fallback: unknown): unknown =>
+    has(field) ? record[field] : base === null ? undefined : base[field] ?? fallback;
+  const mode = pick('dialling_mode', AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.dialling_mode);
+  const effectiveTarget = pick('predictive_target_abandoned_pct', AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.predictive_target_abandoned_pct);
+  const pauseLimit = pick('abandonment_ceiling_pct', AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT);
+  // A malformed value has its own message above; the pair is judged on numbers only.
+  if (mode !== 'predictive' || !finite(effectiveTarget) || !finite(pauseLimit) || !targetShapeOk) return issues;
+  if (effectiveTarget < pauseLimit) return issues;
+  const field = has('predictive_target_abandoned_pct') || has('dialling_mode') ? 'predictive_target_abandoned_pct' : 'abandonment_ceiling_pct';
+  issues.push({
+    field,
+    message: `Target abandoned rate (${effectiveTarget}%) must be below the pause limit (${pauseLimit}%), so the brake acts before the campaign is paused.`,
+  });
+  return issues;
 }
 
 /** `{ field: message }`, the shape the internal handler's routes already send as `details`. */

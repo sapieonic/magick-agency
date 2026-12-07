@@ -14,11 +14,11 @@
  * ({@link loneCampaignDials}), which for {@link powerPacing} is exactly the power law the engine
  * has always applied, `MAX(0, MIN(limit − occupied, idle))`.
  *
- * Two strategies are planned (PD1): `power` (today's, the only one any campaign uses in phase 1)
- * and `predictive` (`./predictive-pacing.ts`, not wired into live dialling until phase 2).
+ * Two strategies (PD1): `power` (every campaign that does not ring first, a predictive one dialling
+ * 1:1 included, PD9/PD10) and `predictive` (`./predictive-pacing.ts`, a ring-first campaign's).
  */
 
-/** A campaign's dialling mode (PD1). Every campaign is `power` until phase 2. */
+/** A campaign's dialling mode (PD1). `power` unless it is set to `predictive`. */
 export type DiallingMode = 'power' | 'predictive';
 
 /** What a strategy reads on one tick. Every count is a whole number, never negative. */

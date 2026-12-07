@@ -13,6 +13,9 @@
  *    (`configRejected`'s `validateAgencyCampaignConfig(body, CAMPAIGN_CONFIG_COLUMN_DEFAULTS)`).
  *    The details are keyed by the campaign's own field paths, with the create's messages, so an
  *    editor marks the field where campaign Settings does: `400 campaign_template_section_invalid`.
+ *    Predictive dialling's conditions as far as a template holds them (`predictiveTemplateIssues`:
+ *    a predictive dialling section beside a non-shared assignment section, or numbers on a carrier
+ *    that cannot cancel ringing) are refused the same way.
  *  - The account checks a campaign create reads the database for ({@link sectionAccountIssues}),
  *    on an account template: the call summary profile (`preflightAnalysisProfile`, as
  *    `analysisProfileRejected`) and the numbers (`callerIdsIssue`: a set numbers section names at
@@ -46,6 +49,7 @@ import { campaignCarrierRefusal } from '../../../agency/campaign-carrier.js';
 import { callerIdsIssue } from '../agency-campaigns/guards.js';
 import { storedSettingValues } from '../../../agency/campaign-stored-values.js';
 import { UUID_RE } from '../../../utils/uuid.js';
+import { predictiveTemplateIssues } from '../../../agency/predictive/conditions.js';
 
 const SECTION_KEYS: ReadonlySet<string> = new Set(AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS);
 
@@ -210,10 +214,17 @@ export function sectionConfigIssues(sections: AgencyCampaignTemplateSections, ke
     ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, disposition_catalog: undefined, kept_automation_rules: keptRules }
     : { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: keptRules };
   // The public layer's first (the console's wording), then the internal handler's; first per field wins.
-  return issuesOf(issuesToDetails([
+  // Then what of predictive dialling's conditions a template can be judged on (docs/predictive.md
+  // §3: PD4 between the dialling and assignment sections, the numbers' carrier;
+  // `predictiveTemplateIssues`), after the bounds, so a malformed value is named by its bound.
+  const details = issuesToDetails([
     ...validatePublicConfig(body),
     ...validateStoredConfig(body, base),
-  ]));
+  ]);
+  for (const [field, message] of Object.entries(predictiveTemplateIssues(body))) {
+    if (!(field in details)) details[field] = message;
+  }
+  return issuesOf(details);
 }
 
 /**

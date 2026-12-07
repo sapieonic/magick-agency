@@ -222,6 +222,13 @@ function accountAgentAttemptSql(tenantParam: string, accountParam: string, userP
               AND account_id = ${accountParam}::uuid))`;
 }
 
+/**
+ * How long before an agent's first session in the account a dial bound to them may have been
+ * created: a predictive dial is created with no agent and bound at the answer
+ * ({@link scopedAttemptConditions}).
+ */
+const LATE_BIND_SLACK_SQL = `interval '1 hour'`;
+
 /** When agent USER `userParam` first joined a session in the account; NULL (no row matches) when they never did. */
 function accountAgentFirstSessionSql(tenantParam: string, accountParam: string, userParam: string): string {
   return `(SELECT min(joined_at) FROM agency_agent_sessions
@@ -259,16 +266,24 @@ function scopedAttemptConditions(
     // who never dialled (a supervisor opening My calls) walks the account's whole range to find
     // nothing: measured 361 ms on 2 million attempts, against 0 with it.
     //
-    // Why the bound cannot drop a row of theirs: `reserved_agent_id` is written once, by the two
-    // INSERTs of this file (`create` and the redial), and no UPDATE sets it; it references
+    // Why the bound cannot drop a row of theirs. A power attempt's `reserved_agent_id` is
+    // written by the two INSERTs of this file (`create` and the redial); it references
     // `agency_agent_sessions(id)`, so the session row was committed before the attempt was
     // inserted. Neither INSERT sets `created_at` (DEFAULT now()), and a session's `joined_at`
     // is DEFAULT now() at its INSERT and never written again: a rejoin reuses the row through an
     // upsert that leaves `joined_at`, `account_id` and `agent_user_id` alone (`upsertLiveSession`, and
-    // `sql-fragments.ts` on the session events, which rests on the same fact). So an attempt's
-    // `created_at` is at or after its own session's `joined_at`, which is at or after the
-    // earliest of that agent's sessions in the account. Both clocks are the database's.
-    ...(user ? [`a.created_at >= ${accountAgentFirstSessionSql(tenant, account, user)}`] : []),
+    // `sql-fragments.ts` on the session events, which rests on the same fact). So a power
+    // attempt's `created_at` is at or after its own session's `joined_at`, which is at or after
+    // the earliest of that agent's sessions in the account. Both clocks are the database's.
+    //
+    // A predictive (pooled) dial breaks the first half: it is inserted with no agent and the
+    // agent is written at the answer (`predictive/pooled-dialing.ts`, PD1), so an agent whose
+    // FIRST session here joined while the dial rang is bound to an attempt created before it.
+    // The slack covers that: a dial rings for at most the carrier's timeout and is bound inside
+    // the abandonment grace (AG2) after the answer, seconds either way, and the reaper ends any
+    // attempt left live longer. An hour is far past both and costs an agent's list an hour more
+    // of the account's range; a person with no session here is still NULL, so still no rows.
+    ...(user ? [`a.created_at >= ${accountAgentFirstSessionSql(tenant, account, user)} - ${LATE_BIND_SLACK_SQL}`] : []),
     ...attemptFilterConditions(f, bind, () => (user ? accountAgentAttemptSql(tenant, account, user) : null)),
   ];
 }
@@ -558,7 +573,8 @@ export class AgencyAttemptRepository {
     tenantId: string;
     accountId: string;
     callerId: string;
-    reservedAgentId: string;
+    /** The agent reserved for the dial; null for a pooled dial, whose agent is picked at the answer ({@link createPooled}). */
+    reservedAgentId: string | null;
     /**
      * The agent's own dial of one of their contacts (`my-contact-call.ts`): `agent_manual`,
      * the overrides it spent and the calling-hours note. Absent on a paced dial (the column
@@ -905,16 +921,31 @@ export class AgencyAttemptRepository {
     talkSeconds: number | null;
   }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
     // No automation hook: `inbound_call` is a system code no rule can name, `canceled` no unanswered outcome (MV46).
+    return this.endCanceledUncharged(input);
+  }
+
+  /**
+   * The body {@link endSupersededByInbound} and {@link endCancelledRinging} share, in ONE
+   * transaction: the attempt `ended`, outcome `canceled`, only while it is still live (with
+   * `code`, its disposition too), and its contact back to `pending` now, UNCHARGED.
+   */
+  private async endCanceledUncharged(input: {
+    attemptId: string;
+    contactId: string;
+    talkSeconds: number | null;
+    code?: string;
+  }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
     const out = await withTransaction(async (client) => {
       const { rows } = await client.query<AgencyCallAttemptRecord>(
         `UPDATE agency_call_attempts
             SET state = 'ended', outcome = 'canceled', ended_at = now(),
                 talk_seconds = COALESCE($2::int, talk_seconds),
-                disposition_code = $3, dispositioned_at = now(),
+                disposition_code = COALESCE($3::text, disposition_code),
+                dispositioned_at = CASE WHEN $3::text IS NULL THEN dispositioned_at ELSE now() END,
                 updated_at = now()
           WHERE id = $1 AND state <> 'ended'
         RETURNING *`,
-        [input.attemptId, input.talkSeconds, input.code],
+        [input.attemptId, input.talkSeconds, input.code ?? null],
       );
       const attempt = rows[0];
       if (!attempt) return null;
@@ -2126,6 +2157,64 @@ export class AgencyAttemptRepository {
       ],
     );
     return rows[0] ?? null;
+  }
+
+  // ─── Ring first, pick the agent at the answer (docs/predictive.md §6, stage 4) ──────────────
+
+  /**
+   * Create the attempt row of a POOLED dial (`AgencyDialer.dialPooled`): a paced dial with no
+   * agent reserved, `reserved_agent_id` NULL until the answer's pick writes it
+   * ({@link bindPooledAgent}). Everything else is {@link create}'s, one statement, so the two
+   * cannot drift: `attempt_number` derived, `bridge_grace_ms` stamped from the campaign, the
+   * reopen marker consumed, the duplicate-dial backstop answering null.
+   */
+  async createPooled(input: {
+    campaignId: string;
+    contactId: string;
+    tenantId: string;
+    accountId: string;
+    callerId: string;
+    /** As {@link create}'s: consume the contact's pending reopen marker. */
+    consumeAgentReopen?: boolean;
+  }): Promise<AgencyCallAttemptRecord | null> {
+    return this.create({ ...input, reservedAgentId: null });
+  }
+
+  /**
+   * Write the agent a pooled dial's answer picked: `reserved_agent_id`, only while it is NULL or
+   * already this agent (a pick is written once; a row that names another agent is never
+   * re-pointed). Written after the bind, off the grace's path. True when the row names this agent
+   * afterwards: a retry after a write that landed but whose reply was lost reads as landed.
+   */
+  async bindPooledAgent(attemptId: string, sessionId: string): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_call_attempts
+          SET reserved_agent_id = $2::uuid, updated_at = now()
+        WHERE id = $1::uuid AND (reserved_agent_id IS NULL OR reserved_agent_id = $2::uuid)`,
+      [attemptId, sessionId],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * End a ringing pooled dial pacing cancelled as surplus (`AgencyDialer.cancelRingingPooled`), in
+   * ONE transaction, as {@link endSupersededByInbound} ends a superseded dial:
+   *
+   *  1. the attempt `ended`, outcome `canceled`, only while it is still live;
+   *  2. its contact back to `pending` now, UNCHARGED (`unclaimContactUncharged`): neither
+   *     `attempt_count` nor the our-fault ledger moves (nobody was reached and it was our
+   *     decision, not the number's), and a reopen marker the dial consumed is restored.
+   *
+   * No disposition code: nothing was said to anyone, and a `canceled` outcome owes no write-up.
+   * Returns the ended row and whether the contact was returned, or null when it was already ended.
+   */
+  async endCancelledRinging(input: {
+    attemptId: string;
+    contactId: string;
+    talkSeconds: number | null;
+  }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
+    // No automation hook: `canceled` is no unanswered outcome a rule names (MV46).
+    return this.endCanceledUncharged(input);
   }
 }
 

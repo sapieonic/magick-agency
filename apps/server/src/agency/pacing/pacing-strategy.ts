@@ -6,9 +6,10 @@
  * account's split (MC1–MC2). The strategies themselves are pure rules in
  * `@magick-agency/domain/predictive/pacing-strategy`.
  *
- * Phase 1: every campaign dials by {@link powerPacing}. There is no campaign setting yet.
- * Phase 2 reads the campaign's dialling mode here (PD1), and answers power for a predictive
- * campaign that cannot dial predictively (PD10: it dials 1:1).
+ * This lookup answers {@link powerPacing} for every campaign: the power path's demand. A predictive
+ * campaign that rings first is not asked here: `planTick` builds `PredictivePacing` at the brake's
+ * ratio from its ring-first context (`ringFirstContext`, docs/predictive.md §11), and one dialling
+ * 1:1 (PD9, PD10) takes the power path and so this lookup.
  */
 import { powerPacing, type PacingStrategy } from '@magick-agency/domain/predictive/pacing-strategy';
 import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
@@ -16,5 +17,5 @@ import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
 /** How the engine finds a campaign's strategy. The engine's default is {@link pacingStrategyFor}. */
 export type PacingStrategyLookup = (campaign: AgencyCampaignRecord) => PacingStrategy;
 
-/** The campaign's pacing strategy: {@link powerPacing} for every campaign in phase 1. */
+/** The power path's strategy: {@link powerPacing} for every campaign that takes it. */
 export const pacingStrategyFor: PacingStrategyLookup = (_campaign) => powerPacing;

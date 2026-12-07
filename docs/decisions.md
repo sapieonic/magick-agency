@@ -1215,8 +1215,22 @@ single process only for now (PD5); answering-machine detection a campaign option
 (PD6). Manas accepted the defaults PD7–PD12 (abandoned unchanged, the brake, 1:1 below 10 agents, 1:1
 where it cannot dial predictively, measure first, retry campaigns inherit) the same day. All in
 [`predictive.md`](predictive.md) §1–§2; the build runs in three phases (§6). Phase 1's rulings
-PR1–PR14 (2026-12-06; all default, pending Manas) are in §10: the flag's shape (PR1), Twilio offered
-predictive by its capabilities (PR2) on `cancelsRinging` alone (PR3), the strategy's demand clamp
+PR1–PR15 are in §10, all **decided** by Manas on 2026-12-06: the flag's shape (PR1), any carrier
+that declares `cancelsRinging` offered predictive, Twilio included (PR2, which amends PD3's "Plivo
+only"), on `cancelsRinging` alone (PR3), the strategy's demand clamp
 (PR4), `static_audio`'s needs (PR5), the brake's steps, its 50-answer gate, recovery, burst rule
 and PD9 on every tick (PR6–PR10), the predictive demand (PR11), the live estimates' window (PR12),
-figures from histograms (PR13) and a phase 1 predictive of the brake's ratio alone (PR14).
+figures from histograms (PR13), predictive dialling by the brake's ratio alone, the soon-free
+forecast measured but not dialled on (PR14), and `strategy_held` (PR15). On the same day Manas gave
+the go for phase 2 on the go/no-go's figures from staging's metrics (§9). Phase 2 (the engine,
+behind the flag) is built and reviewed (§11); its rulings PR16–PR34 (§12; all default, pending
+Manas) are: the static audio is the abandon clip (PR16); no waiting inside the grace, one pick, and
+a picked agent whose station fails abandoned `station_lost` or `bind_failed` (PR17); the brake in
+the leader's memory from 1:1 (PR18); "today" as the campaign's own day (PR19); a PD10 fallback
+holding the brake at 1 (PR20); the surplus cancel's slack, hold and order, a cancelled ring a placed
+dial of no agent (PR21); My calls' hour of slack (PR22); a no-agent abandon charged to the
+customer's allowance (PR23); the conditions check's order and scope (PR24, PR25); the target under
+the pause limit on a predictive campaign only (PR26); machine detection judged on any mode (PR27);
+a retry inheriting predictive with the flag off (PR28); the template section `dialling` (PR29); the
+ceiling's precision (PR30); a fall back to 1:1 holding agents for the calls still ringing, a paused campaign's
+ringing calls still answered (PR31); the pick's deadline (PR32); the conditions and the target judged again under the campaign row's lock (PR33); and the near-target alert's threshold (PR34).

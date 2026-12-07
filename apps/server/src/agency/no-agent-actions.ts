@@ -83,12 +83,17 @@ export function noAgentActionFor(kind: NoAgentActionKind): NoAgentActionRunner {
 }
 
 /**
- * The no-agent action this campaign has chosen. Every campaign runs `static_audio` today: there
- * is no campaign setting yet. Phase 2 (stage 6, docs/predictive.md §6) reads it from the
- * campaign row here, and nowhere else.
+ * The no-agent action this campaign has chosen: its `no_agent_action` (0096, PD2), read here and
+ * nowhere else. A kind this build has no runner for (a later kind such as `ai_agent` or
+ * `reserve_phone`, written by a newer build; or a record without the column) runs the default,
+ * `static_audio`: the customer always gets an action, never an open line. Power and predictive
+ * campaigns share it: whichever path finds no agent at the answer runs the same action.
  */
 export function noAgentActionKindOf(
-  _campaign: Pick<AgencyCampaignRecord, 'id'>,
+  campaign: Pick<AgencyCampaignRecord, 'id'> & Partial<Pick<AgencyCampaignRecord, 'no_agent_action'>>,
 ): NoAgentActionKind {
-  return DEFAULT_NO_AGENT_ACTION_KIND;
+  const chosen = campaign.no_agent_action;
+  return chosen !== undefined && Object.hasOwn(RUNNERS, chosen)
+    ? chosen as NoAgentActionKind
+    : DEFAULT_NO_AGENT_ACTION_KIND;
 }

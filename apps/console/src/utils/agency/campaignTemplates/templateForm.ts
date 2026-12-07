@@ -6,6 +6,7 @@ import {
   type AgencyCampaignTemplateScope,
   type AgencyCampaignTemplateSectionKey,
   type AgencyCampaignTemplateSections,
+  type AgencyCampaignTemplateSectionValues,
 } from '@magick-agency/contracts/api/agency/campaign-templates';
 import type { AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
 import {
@@ -14,6 +15,7 @@ import {
   resolveTemplateSections,
   sectionOfPath,
   sectionsFromCampaign,
+  withBuiltinFields,
 } from '@magick-agency/domain/campaign-templates';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
 import {
@@ -71,6 +73,11 @@ export interface TemplateForm {
   station: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; script: ScriptForm };
   callerIds: string[];
   carrier: CarrierChoice;
+  /**
+   * The dialling section (predictive, docs/predictive.md §3), carried as it is: no editor shows it
+   * until phase 3 (`templateSectionKeys` hides it), so a template or campaign that holds it keeps it.
+   */
+  dialling: Required<AgencyCampaignTemplateSectionValues<'dialling'>>;
 }
 
 /** What every section is named on screen, in `AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS` order. */
@@ -84,6 +91,7 @@ export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, s
   agent_screen: 'What agents see',
   safety: 'Abandonment limit',
   assignment: 'Contact assignment',
+  dialling: 'Dialling mode',
   inbound: 'Customers who ring in',
   numbers: 'Numbers to call from',
   automations: 'Automations',
@@ -97,12 +105,15 @@ export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, s
  */
 export function templateSectionKeys(
   scope: AgencyCampaignTemplateScope,
-  on: Readonly<Record<keyof typeof AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS, boolean>>,
+  on: Readonly<Partial<Record<keyof typeof AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS, boolean>>>,
   automations = false,
 ): AgencyCampaignTemplateSectionKey[] {
   const accountOnly: readonly AgencyCampaignTemplateSectionKey[] = AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS;
+  // A gated section shows only when its feature is said to be on: `dialling` (predictive, phase 3
+  // of docs/predictive.md) is not read by the console yet, so it is never shown.
   return AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS.filter(
-    (key) => !(scope === 'organisation' && accountOnly.includes(key)) && !(key in on && !on[key as keyof typeof on])
+    (key) => !(scope === 'organisation' && accountOnly.includes(key))
+      && !(key in AGENCY_CAMPAIGN_TEMPLATE_FLAG_GATED_SECTIONS && on[key as keyof typeof on] !== true)
       /*
         The automations (account-only, MV34) only with `agency_automations_enabled` on (CT24): the
         flag is not one of the contract's gated sections (MV40, the rules stay writable with it
@@ -215,6 +226,7 @@ export function formOfConfig(config: AgencyCampaignTemplateConfig | Partial<Agen
     station: { dailyTarget: station.dailyTarget, phoneDisplay: station.phoneDisplay, script: station.script },
     callerIds: [...(campaign.caller_ids ?? [])],
     carrier: carrierOfCampaign(campaign),
+    dialling: withBuiltinFields('dialling', campaign) as TemplateForm['dialling'],
   };
 }
 
@@ -232,7 +244,7 @@ export function filledConfig(
     chosen: { scope, sections },
     basedOn: inherited ? { sections: inherited } : null,
     builtin: builtinTemplateSections(),
-    can: { record: true, assignment: true, inbound: true },
+    can: { record: true, assignment: true, inbound: true, predictive: true },
   }).config;
 }
 
@@ -258,6 +270,7 @@ export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign
     caller_ids: [...form.callerIds],
     telephony_provider: form.carrier.telephony_provider,
     telephony_credential_id: form.carrier.telephony_credential_id,
+    ...form.dialling,
   };
 }
 
@@ -311,6 +324,8 @@ export function withSectionFrom(target: TemplateForm, source: TemplateForm, key:
       return { ...target, config: { ...target.config, assignment: { ...c.assignment } } };
     case 'inbound':
       return { ...target, config: { ...target.config, inboundSticky: c.inboundSticky } };
+    case 'dialling':
+      return { ...target, dialling: { ...source.dialling } };
     case 'breaks':
       return { ...target, breakReasons: source.breakReasons };
     case 'recording':

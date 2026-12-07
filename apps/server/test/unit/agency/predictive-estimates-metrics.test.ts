@@ -137,6 +137,21 @@ describe('predictive estimates refresher', () => {
     expect(await series('agency_predictive_next_free_seconds')).toEqual([]);
   });
 
+  it('a state read that failed as a whole publishes no busy or free-agent figures, never 0 busy', async () => {
+    const { failedBatchRead } = await import('../../../src/agency/agent-state-machine.js');
+    windows.mockResolvedValue([windowRow({ session_ids: ['s1', 's2'] })]);
+    await refreshPredictiveEstimates({ getMany: vi.fn().mockResolvedValue(failedBatchRead(2)) });
+    for (const name of [
+      'agency_predictive_busy_agents', 'agency_predictive_agents_free_within_15s', 'agency_predictive_next_free_seconds',
+    ]) expect(await series(name), name).toEqual([]);
+    // The window's own figures are still published.
+    expect(await series('agency_predictive_answer_probability')).toHaveLength(1);
+    expect(await series('agency_predictive_handled_calls')).toHaveLength(1);
+    // Agents all unknown (lapsed keys) is a reading: 0 busy, published.
+    await refreshPredictiveEstimates({ getMany: vi.fn().mockResolvedValue([null, null]) });
+    expect(await series('agency_predictive_busy_agents')).toEqual([{ value: 0, attrs: { tenant_id: 't1', campaign_id: 'c1' } }]);
+  });
+
   it('publishes only the campaigns the read returns, and a campaign that stops running leaves', async () => {
     windows.mockResolvedValue([windowRow(), windowRow({ tenant_id: 't2', campaign_id: 'c2' })]);
     await refreshPredictiveEstimates({ getMany: vi.fn().mockResolvedValue([]) });

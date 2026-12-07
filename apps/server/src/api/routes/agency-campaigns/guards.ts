@@ -22,6 +22,15 @@ import {
 } from '../../../agency/campaign-carrier.js';
 import { canonicalContextColumns, contextDisplayIssues, namesContextColumns } from '../../../agency/customer-facts.js';
 import { agencyIngestJobRepository } from '../../../agency/agency-ingest-job.repository.js';
+import {
+  makesPredictive,
+  predictiveConditionsRefusal,
+  type PredictiveCampaignStored,
+  type PredictiveCampaignView,
+  type PredictiveRefusal,
+} from '../../../agency/predictive/conditions.js';
+import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
+import { sendRefusal } from '../helpers/refusal.js';
 
 /**
  * Every route is behind the flag — **except the two that reduce activity**.
@@ -307,4 +316,36 @@ export async function contextColumnsRejected(
   }
   replyValidationFailed(reply, issuesToDetails(issues));
   return true;
+}
+
+/**
+ * Predictive dialling's conditions check (`agency/predictive/conditions.ts`, docs/predictive.md §3):
+ * refuse a create, PATCH or retry create that would make, keep or change a predictive campaign
+ * without what it needs, with the contract's code (`AgencyPredictiveRefusalCode`) in the shape of
+ * the other coded refusals here (`{ error, code, message, details }`). `stored` is the campaign
+ * before the request (null on a create; a retry's parent as a draft), `after` the campaign as it
+ * will be. The flag `agency_predictive_enabled` is read for the request's tenant and account (the
+ * campaign's: `requireOwned` holds them equal) only when the request makes the campaign
+ * predictive, so a power campaign's request reads nothing more. Returns false only when it has
+ * already replied.
+ */
+export async function predictiveConditionsRejected(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  stored: PredictiveCampaignStored | null,
+  body: Record<string, unknown>,
+  after: PredictiveCampaignView,
+): Promise<boolean> {
+  const flagEnabled = makesPredictive(stored, after)
+    ? await predictiveFlagOn({ tenantId: getTenantId(request), accountId: getAccountId(request) })
+    : true;
+  const refusal = predictiveConditionsRefusal({ stored, body, after, flagEnabled });
+  if (!refusal) return false;
+  replyPredictiveRefusal(reply, refusal);
+  return true;
+}
+
+/** A predictive conditions refusal, with its contract code (`AgencyPredictiveRefusalCode`). */
+export function replyPredictiveRefusal(reply: FastifyReply, refusal: PredictiveRefusal): FastifyReply {
+  return sendRefusal(reply, refusal.status, refusal.code, refusal.message, { details: refusal.details });
 }

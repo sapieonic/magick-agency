@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdBackForInbound, inboundHoldApplies, type InboundHold } from '../../../src/agency/pacing/inbound-hold-back.js';
+import { holdBackForInbound, inboundHoldApplies, pooledPickCandidates, type InboundHold } from '../../../src/agency/pacing/inbound-hold-back.js';
 
 /**
  * Pacing leaves room for waiting inbound callers (docs/inbound.md §5.2, IQ2): the preferred
@@ -63,5 +63,30 @@ describe('holdBackForInbound', () => {
     const out = holdBackForInbound(CANDIDATES, hold({ n: 0 }), 'c1', NOW, ALL_CAN);
     expect(out).toBe(CANDIDATES);
     expect(ids(out)).toEqual(['s1', 's2', 's3', 's4']);
+  });
+});
+
+describe('pooledPickCandidates (the hold-back at a pooled call\'s answer)', () => {
+  const LOCAL = ['s4', 's2', 's1', 's3']; // the station registry's order: none in particular
+
+  it('no hold, a lapsed one, one for other campaigns, or one of nothing: the sessions themselves, no hold for the script', () => {
+    for (const h of [undefined, hold({ expiresAt: NOW }), hold({ poolCampaignIds: new Set(['c2']) }), hold({ n: 0 })]) {
+      const got = pooledPickCandidates(LOCAL, h, 'c1', NOW, ALL_CAN);
+      expect(got.sessionIds).toBe(LOCAL);
+      expect(got.hold).toBeUndefined();
+    }
+  });
+  it('n waiting: every session to the pick, in its own order, with n and each station\'s capability', () => {
+    expect(pooledPickCandidates(LOCAL, hold({ n: 2 }), 'c1', NOW, allBut('s2')))
+      .toEqual({ sessionIds: LOCAL, hold: { n: 2, holdable: [true, false, true, true] } });
+  });
+  it('the preferred sessions out (whatever their state), only those that can take the caller (IQ46)', () => {
+    expect(pooledPickCandidates(LOCAL, hold({ n: 0, preferredSessionIds: new Set(['s1', 's3']) }), 'c1', NOW, allBut('s3')))
+      .toEqual({ sessionIds: ['s4', 's2', 's3'] });
+    expect(pooledPickCandidates(LOCAL, hold({ n: 1, preferredSessionIds: new Set(['s1']) }), 'c1', NOW, ALL_CAN))
+      .toEqual({ sessionIds: ['s4', 's2', 's3'], hold: { n: 1, holdable: [true, true, true] } });
+  });
+  it('no station left that can take a caller: no hold for the script (nothing to pass over)', () => {
+    expect(pooledPickCandidates(LOCAL, hold({ n: 3 }), 'c1', NOW, () => false)).toEqual({ sessionIds: LOCAL });
   });
 });

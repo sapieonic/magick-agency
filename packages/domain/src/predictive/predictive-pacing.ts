@@ -2,7 +2,7 @@
  * ─── PREDICTIVE PACING: DIALS FROM THE BRAKE'S RATIO ────────────────────────
  *
  * A LEAF module (docs/predictive.md §4, "Pacing strategy"): imports only its sibling's types and
- * the brake's bounds. Not wired into live dialling until phase 2 (stage 5).
+ * the brake's bounds. The pacing engine builds it on a ring-first tick at the brake's ratio.
  *
  * Predictive dialling rings first and picks the agent at the answer (stage 4): a ringing call
  * holds no agent. So the campaign's demand is the calls its ratio wants in flight for its free
