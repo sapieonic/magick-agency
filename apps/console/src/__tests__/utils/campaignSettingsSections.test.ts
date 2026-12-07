@@ -25,6 +25,7 @@ describe('CAMPAIGN_SETTINGS_SECTIONS', () => {
       'script',
       'calling-hours',
       'recording',
+      'dialling-mode',
       'dialling-retries',
       'agents',
     ]);
@@ -40,6 +41,7 @@ describe('CAMPAIGN_SETTINGS_SECTIONS', () => {
       ['script', 'purpose', false],
       ['calling-hours', 'agents', false],
       ['recording', 'agents', false],
+      ['dialling-mode', 'agents', false],
       ['dialling-retries', 'agents', true],
       ['agents', 'agents', true],
     ]);
@@ -95,8 +97,8 @@ describe('CAMPAIGN_SETTINGS_SECTIONS', () => {
 });
 
 describe('the sections a campaign’s page has', () => {
-  const all = { canSupervise: true };
-  const ids = (ctx: typeof all) => campaignSettingsSectionsFor(ctx).map((s) => s.id);
+  const all = { canSupervise: true, predictive: true };
+  const ids = (ctx: Parameters<typeof campaignSettingsSectionsFor>[0]) => campaignSettingsSectionsFor(ctx).map((s) => s.id);
 
   it('has Agents on every campaign: break limits are every campaign’s (LF27)', () => {
     expect(ids(all)).toContain('agents');
@@ -109,6 +111,15 @@ describe('the sections a campaign’s page has', () => {
   it('has Lifecycle and uploads only at agency.supervise, and everything else always, in page order', () => {
     expect(ids(all)).toEqual(CAMPAIGN_SETTINGS_SECTIONS.map((s) => s.id));
     expect(ids({ ...all, canSupervise: false })).not.toContain('roster-uploads');
+  });
+
+  it('has How to dial only with agency_predictive_enabled on, as the page shows it', () => {
+    expect(ids(all)).toContain('dialling-mode');
+    expect(ids({ ...all, predictive: false })).not.toContain('dialling-mode');
+    expect(ids({ canSupervise: true })).not.toContain('dialling-mode');
+    expect(CAMPAIGN_SETTINGS_SECTIONS.find((s) => s.id === 'dialling-mode')?.keywords).toEqual(
+      expect.arrayContaining(['predictive', 'power', 'answering machine', 'abandon message']),
+    );
   });
 
   it('is what the Settings page reads to show its sections and land links on them', () => {

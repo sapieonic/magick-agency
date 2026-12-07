@@ -36,6 +36,7 @@ import { useRosterIngest } from '../../../hooks/useRosterIngest';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import { useCampaignStaffing, staffingFailureMessage, type StaffingApplyResult } from '../../../hooks/useCampaignStaffing';
 import { INBOUND_FLAG } from '../../../utils/inbound/inboundFlag';
+import { PREDICTIVE_FLAG, machineDetectionOffered, predictiveUnavailable } from '../../../utils/agency/dialling';
 import { CONTACT_ASSIGNMENT_FLAG } from '../../../utils/agencyAssignmentCopy';
 import {
   trackAgencyCampaignBuilderStepViewed,
@@ -190,6 +191,8 @@ export default function CampaignBuilderPage() {
   // The builder's campaign is always a draft, so the mode is never locked here.
   const assignmentEnabled = useFeatureFlagEnabled(CONTACT_ASSIGNMENT_FLAG);
   const inboundEnabled = useFeatureFlagEnabled(INBOUND_FLAG);
+  // How it dials (docs/predictive.md §3): the cards, their checks and what a save sends, only with the flag on.
+  const predictiveEnabled = useFeatureFlagEnabled(PREDICTIVE_FLAG);
 
   const [step, setStep] = useState<SetupStepId>('basics');
   const [name, setName] = useState('');
@@ -203,12 +206,14 @@ export default function CampaignBuilderPage() {
    * campaign then takes the first listed that has a number available to this account
    * (`defaultBuilderCarrier`), or the service's own when the list cannot be read.
    */
-  const { carriers } = useAgencyCarriers();
+  const { carriers, mediaWorkers } = useAgencyCarriers();
   const { phoneNumbers } = usePhoneNumbers();
   const [chosenCarrier, setChosenCarrier] = useState<CarrierChoice | null>(null);
   const carrier: CarrierChoice = chosenCarrier ?? defaultBuilderCarrier(carriers, phoneNumbers);
   const carrierChoices = useMemo(() => carrierOptions(carriers ?? [], null), [carriers]);
-  const carrierLabel = carriers?.find((c) => sameCarrier(c, carrier))?.label ?? null;
+  /** The campaign's carrier account as `/carriers` lists it: its label and what it can do (§3). */
+  const chosenCarrierListing = carriers?.find((c) => sameCarrier(c, carrier)) ?? null;
+  const carrierLabel = chosenCarrierListing?.label ?? null;
   /**
    * Recording and the call summary (the analysis profile, whose custom dimensions each
    * connected call is summarised against), set on Agents & timing and saved with the config.
@@ -371,7 +376,16 @@ export default function CampaignBuilderPage() {
     account linked. Only then are the rules checked and sent, on the create and on Save (MV93).
   */
   const automationGate = useAutomationEditor();
-  const ruleChecks = automationGate.checks;
+  /*
+    What the form is checked with: the rules where their editor is shown (MV93), and how it dials
+    where the flag is on. A new campaign has no message for when no agent is free (the create sends
+    none), so a predictive one is held on step 4 until it has one (the server's 400
+    `predictive_needs_clip`).
+  */
+  const ruleChecks = useMemo(
+    () => (predictiveEnabled ? { ...automationGate.checks, dialling: { clip: false } } : automationGate.checks),
+    [automationGate.checks, predictiveEnabled],
+  );
   /** The rules listed (the flag on, linked or not): what a save and the create send (MV93). */
   const rulesListed = automationGate.listed;
   const template = useBuilderTemplate({
@@ -388,6 +402,7 @@ export default function CampaignBuilderPage() {
     recordingEnabled,
     analyticsEnabled,
     assignmentEnabled,
+    predictiveEnabled,
     apply: (next, how) => {
       if (next.config) setConfig(next.config);
       // The flag and the call summary profile together: the template's recording section (CT5).
@@ -607,7 +622,11 @@ export default function CampaignBuilderPage() {
         await updateAgencyCampaign(
           id,
           {
-            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', { automationRules: rulesListed }),
+            ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', {
+              automationRules: rulesListed,
+              // A draft: the mode may change (§3).
+              dialling: predictiveEnabled ? 'all' : 'none',
+            }),
             ...recordingFields,
             ...(sendName ? { name: trimmedName } : {}),
             ...(sendCallerIds ? { caller_ids: callerIds } : {}),
@@ -726,7 +745,7 @@ export default function CampaignBuilderPage() {
   }, [
     findings, config, recording, recordingEnabled, analyticsEnabled, assignmentEnabled, ensureCampaign, tenantId, accountId,
     goTo, setError, name, callerIds, carrier, chosenCarrier, goToFinding, agentScreen, savedAgentScreen, breakReasons,
-    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, ruleChecks, rulesListed,
+    savedForm.breakReasons, applyStaffing, selected, template.draft, template.scriptBlocked, ruleChecks, rulesListed, predictiveEnabled,
   ]);
 
   /**
@@ -1104,6 +1123,15 @@ export default function CampaignBuilderPage() {
                 />
               }
               assignment={assignmentEnabled ? { modeLocked: false } : undefined}
+              dialling={predictiveEnabled
+                ? {
+                  unavailable: predictiveUnavailable({ carrier: chosenCarrierListing, mediaWorkers }),
+                  machineDetection: machineDetectionOffered(chosenCarrierListing),
+                  // A new campaign is a draft: the mode may change.
+                  lockedLine: null,
+                  clipSet: false,
+                }
+                : undefined}
               inbound={inboundEnabled}
               // The automatic outcomes for unanswered calls are under step 3's Advanced.
               unansweredOutcomes={false}

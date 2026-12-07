@@ -242,7 +242,8 @@ describe('copy', () => {
   it('sends each Fix to the screen that fixes it', () => {
     expect(readinessFix('roster_uploaded', 'c1').to).toBe('/agency/campaigns/c1/contacts/add');
     expect(readinessFix('calling_hours_set', 'c1').to).toBe('/agency/campaigns/c1/settings');
-    expect(readinessFix('abandonment_clip', 'c1').to).toBe('/agency/campaigns/c1/settings');
+    // The message is chosen under How to dial's Predictive settings (CS28).
+    expect(readinessFix('abandonment_clip', 'c1').to).toBe('/agency/campaigns/c1/settings#dialling-mode');
     expect(readinessFix('agents_staffed', 'c1').to).toBe('/agency/campaigns/c1/agents');
     expect(readinessFix('contacts_allocated', 'c1').to).toBe('/agency/campaigns/c1/agents');
   });
