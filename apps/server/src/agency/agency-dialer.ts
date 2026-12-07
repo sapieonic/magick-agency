@@ -105,6 +105,14 @@ function withoutAwayRing<T extends { code: string }>(queued: T | null): T | { co
  */
 export type InboundReleaseHook = (sessionId: string) => Promise<boolean>;
 
+/**
+ * What armed a pre-bind grace (`AgencyDialer.unboundStationGrace`): the station socket closed
+ * (`closed`), or the silent-station sweep found it OPEN but silent: nothing answered inside its
+ * grace (`unanswered`), or a console's app stopped pinging while its pongs kept coming
+ * (`app_silent`). Only a silence is disarmed by a sign of life (`noteStationAlive`).
+ */
+export type PreBindGraceCause = 'closed' | 'unanswered' | 'app_silent';
+
 const log = createChildLogger({ component: 'agency-dialer' });
 
 /** What the `ended` arm decided (`AgencyDialer.settleEnded`), for the contact's settlement. */
@@ -302,8 +310,12 @@ export class AgencyDialer {
    * socket blips for a moment and reconnects still gets the call. This gives the
    * pre-bind window the same `DEFERRED_HANGUP_MS` the post-bind one already has,
    * which is what makes the two binding modes agree.
+   *
+   * `cause` is what armed it ({@link PreBindGraceCause}): a close is final, while a
+   * silence the sweep saw on a socket still OPEN is disarmed by the next sign of life
+   * on that socket ({@link noteStationAlive}).
    */
-  private readonly unboundStationGrace = new Map<string, NodeJS.Timeout>();
+  private readonly unboundStationGrace = new Map<string, { timer: NodeJS.Timeout; cause: PreBindGraceCause }>();
   /**
    * sessionId → hidden dials in a row that ended unanswered: the count on the `dial_activity`
    * frame (`AgencyDialActivity.unanswered_in_a_row`). An entry exists only while the count is
@@ -377,7 +389,7 @@ export class AgencyDialer {
     this.unsubscribeLifecycle = null;
     for (const timer of this.leaseRenewers.values()) clearInterval(timer);
     this.leaseRenewers.clear();
-    for (const timer of this.unboundStationGrace.values()) clearTimeout(timer);
+    for (const { timer } of this.unboundStationGrace.values()) clearTimeout(timer);
     this.unboundStationGrace.clear();
     this.missedReleases.clear();
     this.unansweredInARow.clear();
@@ -2443,15 +2455,65 @@ export class AgencyDialer {
    * A no-op in every other case — an announced attempt has a bound browser leg and
    * the bridge's own deferred hangup owns it, which is the arrangement
    * `releaseStationOnClose` is written against. See {@link unboundStationGrace}.
+   *
+   * A grace already armed for silence ({@link noteStationSilent}) becomes one for the
+   * close, on its original deadline: a sign of life can no longer disarm it, since the
+   * socket that was silent is gone (only a reattach, `reattachStation`, does).
    */
   noteStationClosed(sessionId: string): void {
+    this.armUnboundStationGrace(sessionId, 'closed');
+  }
+
+  /**
+   * The silent-station sweep found this session's socket still OPEN but silent past
+   * its grace (`unanswered`), or a console's app silent past its backstop
+   * (`app_silent`), while an unannounced dial rings: the pre-bind grace is armed as
+   * for a close. Unlike a close, a later sign of life on the same socket disarms it
+   * ({@link noteStationAlive}).
+   */
+  noteStationSilent(sessionId: string, silence: 'unanswered' | 'app_silent'): void {
+    this.armUnboundStationGrace(sessionId, silence);
+  }
+
+  /**
+   * ── A QUIET TAB IS NOT A LOST STATION ─────────────────────────────────────
+   *
+   * A sign of life on the session's current station socket (`StationRegistry.onAlive`):
+   * its app's `ping` or a protocol pong. A pre-bind grace the sweep armed for SILENCE
+   * on that socket is disarmed, so the dial goes on ringing. Before this, a console
+   * whose hidden tab had stalled its timers was given the grace by the sweep, and its
+   * next ping landed on a socket that was fine and changed nothing: 8 s later the dial
+   * was ended `agent_disconnected` under an agent who was still there.
+   *
+   * Which sign disarms which silence: an app `ping` disarms either (the console is
+   * alive, so its transport is); a pong disarms `unanswered` (the transport answers
+   * again) but not `app_silent`, which was armed BECAUSE the pongs kept coming while
+   * the console did not — letting them disarm it would re-arm and disarm it forever,
+   * and the dial would be bound at the answer to a page that cannot take it. A grace
+   * armed by a close is never disarmed here.
+   */
+  noteStationAlive(sessionId: string, sign: 'app' | 'transport'): void {
+    const armed = this.unboundStationGrace.get(sessionId);
+    if (!armed || armed.cause === 'closed') return;
+    if (armed.cause === 'app_silent' && sign !== 'app') return;
+    log.info({ sessionId, cause: armed.cause, sign },
+      'Station showed life again during an unbound dial — the pre-bind grace is disarmed');
+    this.clearUnboundStationGrace(sessionId);
+  }
+
+  private armUnboundStationGrace(sessionId: string, cause: PreBindGraceCause): void {
     if (!this.hasUnannouncedAttempt(sessionId)) return;
     // Idempotent by NOT re-arming, deliberately. Two callers observe the same
     // loss — the station socket's `close` handler and `sweepSilentStations`, which
-    // is the only thing that sees a socket that died without a close frame — and
+    // is the only thing that sees a socket which died without a close frame — and
     // re-arming on the second would slide the deadline forward, which is the one
-    // behaviour a window meant to BOUND the wait must not have.
-    if (this.unboundStationGrace.has(sessionId)) return;
+    // behaviour a window meant to BOUND the wait must not have. A close does take
+    // over a grace armed for silence, keeping its deadline (see `noteStationClosed`).
+    const armed = this.unboundStationGrace.get(sessionId);
+    if (armed) {
+      if (cause === 'closed') armed.cause = 'closed';
+      return;
+    }
     const timer = setTimeout(() => {
       this.unboundStationGrace.delete(sessionId);
       // Re-asked at fire time, not trusted from arm time: the agent may have
@@ -2477,7 +2539,7 @@ export class AgencyDialer {
         .catch((err) => log.error({ err, attemptId }, 'Could not end unannounced dial after station loss'));
     }, DEFERRED_HANGUP_MS);
     timer.unref?.();
-    this.unboundStationGrace.set(sessionId, timer);
+    this.unboundStationGrace.set(sessionId, { timer, cause });
   }
 
   /**
@@ -2545,9 +2607,9 @@ export class AgencyDialer {
 
   /** Disarm the pre-bind grace — the station came back, or the attempt settled. */
   private clearUnboundStationGrace(sessionId: string): void {
-    const timer = this.unboundStationGrace.get(sessionId);
-    if (timer === undefined) return;
-    clearTimeout(timer);
+    const armed = this.unboundStationGrace.get(sessionId);
+    if (armed === undefined) return;
+    clearTimeout(armed.timer);
     this.unboundStationGrace.delete(sessionId);
   }
 
