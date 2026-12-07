@@ -54,6 +54,11 @@ export function oneToOneReasonText(
   }
 }
 
+/** {@link oneToOneReasonText} with the agents the stats' `predictive` block carries. */
+function predictiveOneToOneText(reason: AgencyPredictiveOneToOneReason, predictive: AgencyPredictiveStats): string {
+  return oneToOneReasonText(reason, { onCampaign: predictive.agents_on_campaign, minimum: predictive.min_agents });
+}
+
 /** "Dialling 1:1: …" for a 1:1 stall, with the agents it carries. */
 export function oneToOneHeadline(stall: Extract<AgencyStall, { code: 'predictive_one_to_one' }>): string {
   return `Dialling 1:1: ${oneToOneReasonText(stall.reason, {
@@ -110,10 +115,7 @@ export function predictiveCardLine(
   const reason = predictive.one_to_one_reason;
   if (reason) {
     if (stall?.code === 'predictive_one_to_one') return null;
-    return `Predictive, dialling 1:1: ${oneToOneReasonText(reason, {
-      onCampaign: predictive.agents_on_campaign,
-      minimum: predictive.min_agents,
-    })}`;
+    return `Predictive, dialling 1:1: ${predictiveOneToOneText(reason, predictive)}`;
   }
   if (predictive.ratio === null) return 'Predictive';
   return `Predictive · ${ratioText(predictive.ratio)} calls per free agent (most ${ratioText(predictive.ceiling)})`;
@@ -156,10 +158,7 @@ export function predictivePanelFigures(
     if (predictive.one_to_one_reason) {
       return {
         value: '1',
-        sub: `Dialling 1:1: ${oneToOneReasonText(predictive.one_to_one_reason, {
-          onCampaign: predictive.agents_on_campaign,
-          minimum: predictive.min_agents,
-        })}.`,
+        sub: `Dialling 1:1: ${predictiveOneToOneText(predictive.one_to_one_reason, predictive)}.`,
         withheld: false,
       };
     }
