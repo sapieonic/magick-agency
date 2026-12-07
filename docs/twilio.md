@@ -58,7 +58,7 @@ Nothing else outside `telephony/twilio/` and Twilio's own routes branches on the
 |---|---|---|
 | `name` | `'twilio'` | `agency_calls.provider` and `telephony_provider` are `VARCHAR(20)`; `telephony_providers.name` seeded by migration `0094` |
 | `cancelsRinging` | `true` | A call has its id (`CA…`) from the create-call answer, and `POST …/Calls/{sid}.json` with `Status=completed` ends it ringing or live. SP3's warning is not shown |
-| `machineDetection` | `false` | No answering-machine detection on the dial yet (docs/predictive.md PD6, stage 8). With `cancelsRinging` true, `carrierSupportsPredictive` offers Twilio predictive dialling like Plivo (docs/predictive.md PR2, pending Manas); nothing reads it before phase 2 |
+| `machineDetection` | `true` | Synchronous answering-machine detection on a dial that asks (TW11, amended for docs/predictive.md stage 8): `MachineDetection=Enable`, the verdict as `AnsweredBy` on the answer callback. With `cancelsRinging` true, `carrierSupportsPredictive` offers Twilio predictive dialling like Plivo (docs/predictive.md PR2) |
 | `accounts` | `{ service: true, tenant: true }` | Manas asked for both |
 | `inbound` | `true` (TW-E is built) | Tenant accounts only (TW19, TW21) |
 | `recordingsArePublic` | `false` | Twilio asks for HTTP Basic on every media URL **(checked)**, so every recording goes through the recording proxy on both account modes (CR12, B21) |
@@ -174,8 +174,19 @@ counts from the call's start or from the update **(to confirm)**: the code assum
 `startRecording` and `limitCallDuration` are best effort (the caller logs a failure and goes on):
 a malformed id or callback URL is refused before any request, no answer is `unreachable`, and a
 non-2xx is read as `auth_rejected` (401, 403), `unreachable` (429, 5xx) or `refused` (any other).
-AMD is not used: the bridge always
-dials with `machineDetection: false`, and Plivo's adapter sends none either (TW11).
+Answering-machine detection (TW11, amended): on a dial that asks (a campaign with
+`machine_detection` on, its paced dials only), the create-call adds `MachineDetection=Enable` and
+`MachineDetectionTimeout=4` (Twilio takes 3–59, default 30) and leaves `AsyncAmd` out (false).
+Detection is then synchronous **(checked against Twilio's AMD reference)**: Twilio holds the call
+until its verdict and only then requests the answer `Url`, with `AnsweredBy` = `human`,
+`machine_start`, `fax` or `unknown` (`unknown` when the timeout is reached). `machine_*` and `fax`
+are read as a machine (`isTwilioMachineVerdict`); the bridge answers it with the hangup TwiML, hangs
+the call up by its SID, and ends it `completed`/`machine` before the answer is anchored, so no agent
+is joined or picked (docs/carriers.md, "Answering-machine detection"). `human` and `unknown` are a
+person, put through as any call. With `Enable` the verdict comes as soon as Twilio has one (a
+person is usually told after a short greeting and `MachineDetectionSpeechEndThreshold`, 1.2 s, of
+silence); `DetectMessageEnd` would wait for a greeting's end, longer for a verdict we only hang up
+on. Whether a live call's `AnsweredBy` arrives as documented is part of the staging check (TW30).
 
 ### 2.4 Media
 
@@ -510,7 +521,7 @@ As built (`api/routes/webhooks/twilio-inbound.ts`, `telephony/twilio/twilio-inbo
 | TW8 | `CarrierModule.streamTokenIn` is `'query'` (VoiceLink, Plivo: unchanged) or `'path'` (Twilio). For `'path'` the stream URL is `…/webrtc-call/:id/pstn-stream/<token>` with the media worker hint as one more segment (`…/<token>/<w>`). The token check, the hold of early frames and the handoff are the same code; only where the two values are read differs. The token segment is redacted wherever a URL is logged or put on a span (`utils/redact-url.ts`), and the route is in the media-leg rate-limit bucket and the frame-size table | default, pending Manas |
 | TW9 | A Twilio callback is accepted only with the purpose-bound token in its URL and a valid `X-Twilio-Signature` from the account the call was placed on (current token, or a previous one inside the rotation grace), over the URL the dial handed Twilio (PL9's rule). A status or recording callback is accepted once (the signature's hash is its replay key; a failed one, a call or credential that could not be read or a recording URL that could not be written included, is answered 503 and gives the key back; 403 only for a refusal), and every status and recording callback URL carries the connection overrides `#rc=2&rp=ct,5xx` so Twilio retries a 5xx (§2.7). The answer callback is not replay-keyed and carries no overrides: it is idempotent per leg | default, pending Manas |
 | TW10 | Hangup and ringing cancel are the same request (`Status=completed` by call id), never sent with an empty or malformed id. A 404, or a 400 with Twilio's 21220 (not in progress), is "already gone"; a 21220 is first followed by one `Status=canceled`, best effort, for a call Twilio may still hold queued or ringing (§2.3). SP3 does not apply: `can_cancel_ringing` is true. The ring deadline (PL8) applies with `TWILIO_RING_TIMEOUT_SECONDS` | default, pending Manas |
-| TW11 | No answering-machine detection: neither other carrier uses it and the bridge never asks | default, pending Manas |
+| TW11 | ~~No answering-machine detection: neither other carrier uses it and the bridge never asks.~~ **Amended (docs/predictive.md stage 8):** synchronous detection on a dial that asks (`MachineDetection=Enable`, `MachineDetectionTimeout=4`, no `AsyncAmd`); `AnsweredBy` of `machine_*` or `fax` is a machine, hung up before any agent is joined (outcome `machine`); `human` and `unknown` are a person. `machineDetection: true`, pinned by the conformance test (§2.3) | default, pending Manas |
 | TW12 | Errors map as §2.6. Only a 401 is a verdict on the credential (PL1, PL2). The calls-per-second gate is per Twilio owner account across every process, default 1 (PL7): a subaccount counts in its parent's window, learnt from the account's `owner_account_sid` at its first dial in each process, its own until then (§2.3). Whether Twilio's own rate is shared with the parent is on the staging check (TW30) | default, pending Manas |
 | TW13 | Recordings are never public (`recordingsArePublic: false`): both account modes go through the recording proxy with HTTP Basic. Mono MP3, started from the answer TwiML (outbound) or on demand at the bind (inbound) | default, pending Manas |
 | TW14 | `RecordingAccess` gains `urlAllowed?(url)`, applied to the first URL by every fetch (playback proxy and analysis). Twilio's entry allows only its own account's recording path on `api.twilio.com`. The stored URL is built from the validated recording id, never taken from the callback. An API host is allowed in an access entry only with such a path bound (amends PL6's wording, not its intent) | default, pending Manas |
