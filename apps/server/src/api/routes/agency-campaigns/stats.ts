@@ -16,8 +16,10 @@ import { parseCampaignSeriesQuery } from '../../../agency/campaign-series.js';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { campaignHealth, RECENT_FAILURE_WINDOW_MINUTES } from '../../../agency/campaign-health.js';
 import { carrierCapacityMissing, dialableCallerIds } from '../../../agency/campaign-dialability.js';
-import { readPredictiveOneToOne } from '../../../agency/predictive/one-to-one-read.js';
-import type { AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
+import { agentsOnCampaign, readPredictiveOneToOne } from '../../../agency/predictive/one-to-one-read.js';
+import { judgedFromAnswered, predictiveStats } from '../../../agency/predictive/predictive-stats.js';
+import { agencyPredictiveTodayRepository } from '../../../db/repositories/agency.repository.js';
+import type { AgencyPredictiveOneToOneReason, AgencyPredictiveToday } from '@magick-agency/contracts/agency';
 import { resolveCallingWindow, callingWindowState, nextWindowOpen } from '../../../agency/calling-hours.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import {
@@ -147,7 +149,8 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
     } catch (err) {
       log.warn({ err, dependency: 'agency.stations.inboundCapabilityBySession' }, 'Campaign stats dependency degraded — serving fallback');
     }
-    const [dncAppliedVersion, limitRead, concurrencyInUse, connected, accountCounts, dialable, capacityMissing, oneToOne] = await Promise.all([
+    const predictive = campaign.dialling_mode === 'predictive';
+    const [dncAppliedVersion, limitRead, concurrencyInUse, connected, accountCounts, dialable, capacityMissing, oneToOne, predictiveToday] = await Promise.all([
       bestEffort<number | null>(
         'agency.dnc.appliedVersion',
         () => deps.runtime.dnc.appliedVersion(tenantId),
@@ -223,7 +226,31 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
         () => readPredictiveOneToOne(campaign, stats.agents_by_state, config.processes.mediaWorkers),
         null,
       ),
+      // A predictive campaign's calls today, in the brake's day (PR19): one statement over one
+      // campaign's attempts by an index range (`predictive-today.repository.ts`). Not shared
+      // between requests like the SQL half above: it is cheap, and a figure the console compares
+      // with the brake's live ratio should not be up to the cache's age behind it. Null on failure.
+      bestEffort<AgencyPredictiveToday | null>(
+        'agency.predictive_today',
+        async () => (predictive
+          ? agencyPredictiveTodayRepository.today(
+            { id: campaign.id, timezone: campaign.default_timezone ?? null },
+            judgedFromAnswered(campaign),
+          )
+          : null),
+        null,
+      ),
     ]);
+    // The brake's ratio from this process's pacing engine: null when it does not lead the campaign
+    // (PR18). Synchronous and process-local; a failure is "not known" (null), as for a follower.
+    let predictiveRatio: number | null = null;
+    if (predictive) {
+      try {
+        predictiveRatio = deps.runtime.predictive?.ratioNow(campaign.id) ?? null;
+      } catch (err) {
+        log.warn({ err, dependency: 'agency.predictive.ratio' }, 'Campaign stats dependency degraded — serving fallback');
+      }
+    }
     const concurrencyLimit = limitRead ?? 0;
 
     const { outsideCallingHours, nextWindowOpensAt } = evaluateCallingHours(campaign, health.pendingByTimezone);
@@ -278,6 +305,14 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
         dialableCallerIds: dialable,
         carrierCapacityMissing: capacityMissing,
         predictiveOneToOne: oneToOne,
+        predictiveAgentsOnCampaign: agentsOnCampaign(stats.agents_by_state),
+      }),
+      predictive: predictiveStats({
+        campaign,
+        agentsByState: stats.agents_by_state,
+        oneToOne,
+        ratio: predictiveRatio,
+        today: predictiveToday,
       }),
     };
     return reply.send(payload);

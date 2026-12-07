@@ -72,6 +72,7 @@ export const SUPERVISOR_SOURCES = [
   'src/pages/agency/AgencyAnalyticsPage.tsx',
   'src/utils/agency/home.ts',
   'src/utils/agencyCampaignsHome.ts',
+  'src/pages/agency/campaign-detail/insights/PredictiveSection.tsx',
 ] as const;
 
 export type SupervisorSource = (typeof SUPERVISOR_SOURCES)[number];
@@ -98,6 +99,8 @@ const PERFORMANCE = 'src/utils/agencyCampaignPerformance.ts';
 const FLOOR = 'src/components/agency/AgentFloor.tsx';
 /** Home's rules (B28): the attention list and the floor. */
 const HOME = 'src/utils/agency/home.ts';
+/** The Health tab's Predictive dialling panel, over the page's own stats poll. */
+const PREDICTIVE = 'src/pages/agency/campaign-detail/insights/PredictiveSection.tsx';
 
 export const AGENCY_STATS_FIELD_CONSUMERS: Record<
   keyof AgencyCampaignStats,
@@ -177,11 +180,11 @@ export const AGENCY_STATS_FIELD_CONSUMERS: Record<
   // the guard needs only one: the live card on the campaigns home and the detail page's
   // header both render it through `concurrencyLine`.
   concurrency: { consumedIn: CARD },
-  abandonment_rate_24h_pct: {
-    unconsumed:
-      'Read only by the health strip\'s abandonment read-out, deleted with the Overview panel. The '
-      + 'Insights tab shows the rolling rate from its own reads (`health.abandonment.rolling_24h`).',
-  },
+  // The Predictive dialling panel's pause-limit line (the guardrail's window beside the brake's
+  // day). The Health tab's own abandonment KPI reads its range read (`health.abandonment.rolling_24h`).
+  abandonment_rate_24h_pct: { consumedIn: PREDICTIVE },
+  // A predictive campaign's engine: the Health tab's panel (and Live floor's card line, through Home's board).
+  predictive: { consumedIn: PREDICTIVE },
   // Read again by Home (B28): its abandonment rule and the floor's rate, over the guardrail's
   // 24 hours with IN5's sample floor. The strip's read-out that read them first is gone.
   abandonment_ceiling_pct: { consumedIn: HOME },

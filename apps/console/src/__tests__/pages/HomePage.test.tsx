@@ -407,6 +407,40 @@ describe('the campaign cards', () => {
     expect(within(card).getByRole('progressbar', { name: 'List done, Nov collections' }).getAttribute('aria-valuenow')).toBe('45');
   });
 
+  it('show a predictive campaign’s calls per free agent, or why it dials 1:1; nothing for power', async () => {
+    const engine = {
+      ratio: 1.6, ceiling: 2, target_abandoned_pct: 2, min_agents: 10, agents_on_campaign: 12,
+      one_to_one_reason: null, today: null,
+    } as const;
+    mocks.getAgencyHomeBoard.mockResolvedValue(board([
+      onBoard('c1', { stats: stats({ predictive: engine }) }),
+      // 1:1 behind a higher stall: the card's stall line names the other, so this line says why.
+      onBoard('c2', {
+        stats: stats({
+          predictive: { ...engine, ratio: 1, agents_on_campaign: 6, one_to_one_reason: 'agents_below_minimum' },
+          stall: { code: 'concurrency_saturated', limit: 10, in_use: 10 },
+          other_stalls: ['predictive_one_to_one'],
+        }),
+      }),
+      // 1:1 as the stall itself: said once, on the stall line.
+      onBoard('c3', {
+        stats: stats({
+          predictive: { ...engine, ratio: 1, one_to_one_reason: 'media_workers' },
+          stall: { code: 'predictive_one_to_one', reason: 'media_workers', agents_on_campaign: 12, min_agents: 10 },
+        }),
+      }),
+      onBoard('c4', { stats: stats({ predictive: null }) }),
+    ]));
+    renderHome();
+    expect((await screen.findByTestId('home-campaign-predictive-c1')).textContent)
+      .toBe('Predictive · 1.6 calls per free agent (most 2)');
+    expect(screen.getByTestId('home-campaign-predictive-c2').textContent)
+      .toBe('Predictive, dialling 1:1: 6 agents on the campaign, predictive needs 10');
+    expect(screen.queryByTestId('home-campaign-predictive-c3')).toBeNull();
+    expect(screen.getByTestId('home-campaign-c3').textContent).toContain('Dialling 1:1: predictive is off on this server.');
+    expect(screen.queryByTestId('home-campaign-predictive-c4')).toBeNull();
+  });
+
   it('pause a running campaign with the header’s call, and read the board again', async () => {
     mocks.getAgencyHomeBoard.mockResolvedValue(board([onBoard('c1', { name: 'Q4' })]));
     mocks.transitionAgencyCampaign.mockResolvedValue({ id: 'c1', status: 'paused' });

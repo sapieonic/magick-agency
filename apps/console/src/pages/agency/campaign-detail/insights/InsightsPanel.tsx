@@ -35,6 +35,8 @@ import { CallbacksSection, CallsSection, OverridesSection, type RangeSectionCont
 import { AgentsSection } from './AgentsSection';
 import { TrendsSection } from './TrendsSection';
 import { HealthSection, RecordingSection } from './HealthSection';
+import { PredictiveSection } from './PredictiveSection';
+import type { AgencyCampaignStats } from '../../../../types/agency-campaign';
 import { CampaignMeta } from './CampaignFacts';
 import { Panel, SectionBody } from './InsightsParts';
 import { ExportReportButton } from '../../../../components/agency/reports/ExportReportButton';
@@ -57,6 +59,11 @@ interface InsightsPanelProps {
    * after the route moves to another campaign the allocation is still the previous one's.
    */
   onCallbacksOverdue?: (count: number | null, campaignId: string | null) => void;
+  /**
+   * The page's own stats poll (`useAgencyCampaignDetail`, every 10 s), for the Health tab's
+   * Predictive dialling panel: "now" figures, never the range's. Null until read or when it failed.
+   */
+  liveStats?: AgencyCampaignStats | null;
 }
 
 /** The range reads each tab shows. */
@@ -99,7 +106,7 @@ function useStickyNeeds(view: CampaignPanelId, printing: boolean): InsightsRange
  * paint (`useAfterFirstPaint`) and only reload on a range change or Refresh.
  * See `useCampaignInsights` for the refresh rules and `range.ts` for the range.
  */
-export function InsightsPanel({ campaignId, canRetry, onRetry, refreshToken, shellStatus, view, onCallbacksOverdue }: InsightsPanelProps) {
+export function InsightsPanel({ campaignId, canRetry, onRetry, refreshToken, shellStatus, view, onCallbacksOverdue, liveStats = null }: InsightsPanelProps) {
   const { search } = useLocation();
   const { tenantId, accountId } = useTenant();
   // Soft-phone figures show while the soft phone is on, or when the range holds any (SR5).
@@ -453,6 +460,8 @@ export function InsightsPanel({ campaignId, canRetry, onRetry, refreshToken, she
 
       {section('health', () => (
         <>
+          {/* A predictive campaign's engine, now and today: nothing for a power campaign. */}
+          <PredictiveSection stats={liveStats} campaignStatus={shellStatus} />
           <RangePanel blocked={blocked} id="health" title="Health and compliance" resource={rangeData.health}>
             {(data) => <HealthSection ctx={ctx} health={data} timezone={zone} />}
           </RangePanel>

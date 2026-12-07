@@ -120,6 +120,22 @@ describe('PredictivePacingState', () => {
     set.mockRestore();
   });
 
+  it('ratioNow: the published ratio of a campaign it tracks (1 on a 1:1 path), null for one it does not (PR18)', async () => {
+    const s = new PredictivePacingState({ now: () => clock, counts: async () => new Map(), takeWaiting: () => 0 });
+    expect(s.ratioNow('c1')).toBeNull();
+    s.track(row);
+    expect(s.ratioNow('c1')).toBe(1);
+    s.observe('c1', { oneToOne: null, freeAgents: 2, agents: 5 });
+    clock = 15_000;
+    await s.cadence();
+    expect(s.ratioNow('c1')).toBe(1.1);
+    expect(s.ratioNow('c1')).toBe(s.samples()[0]!.ratio);
+    s.observe('c1', { oneToOne: 'media_workers', freeAgents: 2, agents: 5 });
+    expect(s.ratioNow('c1')).toBe(1);
+    s.forget('c1');
+    expect(s.ratioNow('c1')).toBeNull();
+  });
+
   it('does not adjust a campaign no tick observed since the last adjustment', async () => {
     const takeWaiting = vi.fn(() => 0);
     const s = new PredictivePacingState({ now: () => clock, counts: async () => new Map(), takeWaiting });

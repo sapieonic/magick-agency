@@ -3,6 +3,7 @@ import type { AgencyHomeCampaignStats } from '@magick-agency/contracts/api/agenc
 import { agencyCampaignControls, type AgencyCampaignAction } from '../agencyCampaignControls';
 import { campaignTabHref } from '../agencyCampaignTabs';
 import { stallCopy } from '../agencyHealthStrip';
+import { predictiveCardLine } from './predictive';
 import { dateFormatter, formatClockTime, formatDayMonth } from '../format/date';
 import { formatCount, plural } from '../format/number';
 import { badgeText } from '../badgeText';
@@ -394,6 +395,11 @@ export interface LiveFloorCampaignCard {
   list: ListDone;
   /** The health strip's headline for its top stall, or null. */
   stall: string | null;
+  /**
+   * A predictive campaign's brake now ("Predictive · 1.6 calls per free agent"), or why it dials 1:1
+   * when the stall line does not already say so ({@link predictiveCardLine}); null for power.
+   */
+  predictive: string | null;
   action: 'pause' | 'resume' | null;
   /** The campaign's own page. */
   to: string;
@@ -410,6 +416,7 @@ export function campaignCards(
     callsLive: callsLiveText(read.stats),
     list: listDone(read.stats),
     stall: read.stats?.stall ? stallCopy(read.stats.stall, formatInstant).headline : null,
+    predictive: predictiveCardLine(read.stats?.predictive, read.stats?.stall),
     action: floorLifecycleAction(read.campaign.status),
     to: `/agency/campaigns/${read.campaign.id}`,
     stale: read.stale,
