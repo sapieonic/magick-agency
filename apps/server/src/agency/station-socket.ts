@@ -322,12 +322,19 @@ export async function handleStationSocket(
    * gets slower, which excluding the deferred replay from sampling would not.
    */
   function handlePing(frame: AgencyStationPingFrame, receivedAt: number): void {
+    // A console's presence (ownership key, left-session check, lease) is renewed at most once per
+    // `WEB_STATION_PRESENCE_RENEW_MS`, by a ping or a pong, whichever comes first: a visible tab's
+    // ping and the probe's pong 8–10 s later would otherwise both renew it every 10 s. The ping is
+    // still answered and still counts as the app's sign of life (`lastSeen`, `lastAppPing`, the
+    // dialer's grace) either way. A phone's pongs renew nothing, so its ping always renews.
+    const now = Date.now();
+    const renew = upgrade.client !== 'web' || now - lastPresenceRenewalAt >= WEB_STATION_PRESENCE_RENEW_MS;
+    if (renew) lastPresenceRenewalAt = now;
     // Scoped to THIS socket: a superseded socket that is still pinging must not
     // renew its replacement's liveness, nor have its pong delivered to it.
-    lastPresenceRenewalAt = Date.now();
-    void runtime.stations.heartbeat(sessionId, socket).then(async (ok) => {
+    void runtime.stations.heartbeat(sessionId, socket, { renewOwnership: renew }).then(async (ok) => {
       if (!ok) return;
-      if (!(await renewPresence())) return;
+      if (renew && !(await renewPresence())) return;
       // Scoped to this socket, and not merely for tidiness: `heartbeat` proved we
       // were the incumbent, then we awaited a row read and up to two Redis calls.
       // A supersede inside that window would deliver this pong — echoing a `ts`
@@ -348,9 +355,9 @@ export async function handleStationSocket(
    * `available` lease would lapse between two pings, which the heartbeat never restores.
    * The agent would sit on a Ready screen that pacing no longer dials.
    *
-   * Throttled to one renewal per `WEB_STATION_PRESENCE_RENEW_MS` (8 s) counting the
-   * pings' own, so a visible tab costs about what it always did and a hidden one is
-   * renewed every probe (10 s). Before the station is live (`ready` sent) a pong
+   * Throttled to one renewal per `WEB_STATION_PRESENCE_RENEW_MS` (8 s), shared with the
+   * app pings (which skip theirs inside it too, `handlePing`), so a visible tab costs
+   * about what it always did and a hidden one is renewed every probe (10 s). Before the station is live (`ready` sent) a pong
    * renews nothing here; the attach has just written all of it.
    *
    * The web only: a phone's pongs (every 3 s) renew `lastSeen` and nothing else, as

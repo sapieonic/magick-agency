@@ -290,8 +290,9 @@ every account the caller belongs to (CH2) where every internal handler is single
   protocol pong, or ping from the client, renews `lastSeen`; the probe's timer and listeners go
   with the socket (detach, supersede or close). The app `ping` also renews the Redis ownership key
   and the agent's lease (after the left-session check). A phone's pongs renew nothing else, but a
-  console's do the same at most every 8 s (`WEB_STATION_PRESENCE_RENEW_MS`, the pings' own
-  renewals counted): Chrome runs a hidden tab's timers about once a minute, so a hidden console
+  console's do the same, and a console's ping and pong share one throttle: at most one renewal
+  per 8 s (`WEB_STATION_PRESENCE_RENEW_MS`; a ping inside it is still answered and still counts as
+  the app's sign of life): Chrome runs a hidden tab's timers about once a minute, so a hidden console
   pings once a minute, past its 30 s grace and its 45 s `available` lease, while the browser
   still answers pongs at once. A pong cannot show the page's script is alive, so a console also
   has an app-silence backstop: one whose app has not pinged for 3 minutes

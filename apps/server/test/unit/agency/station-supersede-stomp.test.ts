@@ -370,7 +370,7 @@ describe('a superseded station socket must not release the socket that replaced 
     leg.ws.send(JSON.stringify({ event: 'ping', ts: 3 }));
     await vi.waitFor(() => expect(leg.frames.some((f) => f.event === 'pong')).toBe(true));
 
-    expect(heartbeat).toHaveBeenCalledWith('sess-1', serverSocket);
+    expect(heartbeat).toHaveBeenCalledWith('sess-1', serverSocket, expect.anything());
   });
 
   it('a SOLE socket closing still takes the agent offline', async () => {
