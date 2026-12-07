@@ -235,7 +235,9 @@ void main() {
     await tapVisible(tester, find.text('Copy recent logs'));
     await tester.pumpAndSettle();
     expect(copied, contains('call to <tel …45> ended'));
-    expect(copied, isNot(contains('98400')));
+    // The number itself, not a fragment of it: a random hex request id can hold '98400'.
+    expect(copied, isNot(contains('98400 12345')));
+    expect(copied, isNot(contains('9840012345')));
     expect(find.textContaining('log lines'), findsOneWidget);
   });
 
