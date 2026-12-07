@@ -113,6 +113,10 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
         connectedBySession: (sessionIds: readonly string[]) => liveRuntime().stations.connectedBySession(sessionIds),
         inboundCapabilityBySession: (sessionIds: readonly string[]) => liveRuntime().stations.inboundCapabilityBySession(sessionIds),
       },
+      // The leader's brake, read per request: null where this process's pacing has no brake.
+      predictive: {
+        ratioNow: (campaignId: string) => getAgencyRuntime()?.pacing.predictive?.ratioNow(campaignId) ?? null,
+      },
     },
     // The voice engine's guard host owns `accountConcurrencyGuard`. Without a
     // context (route-table tests) the read degrades to `null`, as a Redis fault would.

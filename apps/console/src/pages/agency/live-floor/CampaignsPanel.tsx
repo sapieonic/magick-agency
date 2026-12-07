@@ -144,6 +144,9 @@ function CampaignCard({ card, onChanged, willPay }: {
         <span className={styles.campaignSub} data-testid={`home-campaign-status-${campaign.id}`}>{card.statusLine}</span>
       )}
       {subParts.length > 0 && <span className={styles.campaignSub}>{subParts.join(' · ')}</span>}
+      {card.predictive && (
+        <span className={styles.campaignSub} data-testid={`home-campaign-predictive-${campaign.id}`}>{card.predictive}</span>
+      )}
       {card.stall && (
         <p className={styles.campaignStall}>
           <TriangleAlert size={14} aria-hidden="true" />

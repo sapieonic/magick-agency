@@ -53,7 +53,8 @@ export type AgencyHomeActiveStatus = (typeof AGENCY_HOME_ACTIVE_STATUSES)[number
  * (the health strip's diagnosis), the guardrail's 24-hour abandonment pair and its ceiling, and
  * the floor; for the Campaigns page's Active cards also the calls in progress, the dials and who
  * was reached, the contact counts behind "Waiting to dial" and the list-worked bar, and the
- * campaign's place in the account's line limit (`concurrency`, decisions MC7). All of them are
+ * campaign's place in the account's line limit (`concurrency`, decisions MC7); and a predictive
+ * campaign's engine (`predictive`: the brake's ratio, its 1:1 reason, today's figures). All of them are
  * `/stats`' own, `agency.campaigns.read`: none is withheld below `agency.supervise`.
  */
 export const AGENCY_HOME_STATS_FIELDS = [
@@ -72,6 +73,8 @@ export const AGENCY_HOME_STATS_FIELDS = [
   'contacts_suppressed',
   'contacts_exhausted',
   'concurrency',
+  // A predictive campaign's brake now and its 1:1 reason (Live floor's card line), null for power.
+  'predictive',
 ] as const satisfies ReadonlyArray<keyof AgencyCampaignStats>;
 
 export type AgencyHomeCampaignStats = Pick<AgencyCampaignStats, (typeof AGENCY_HOME_STATS_FIELDS)[number]>;

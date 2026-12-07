@@ -105,6 +105,11 @@ export interface CampaignHealthInputs {
    * it rings first, when the campaign is power, or when the read failed. Optional: absent is null.
    */
   predictiveOneToOne?: AgencyPredictiveOneToOneReason | null;
+  /**
+   * The agents on the campaign that count towards its minimum (PD9, `agentsOnCampaign` of the
+   * floor's tally), carried on the stall so its copy can name them. Optional: absent is 0.
+   */
+  predictiveAgentsOnCampaign?: number;
 }
 
 /** Whether a stored pause reason is one the dialler made because the carrier account cannot dial. */
@@ -273,7 +278,12 @@ export function diagnoseAll(input: CampaignHealthInputs): AgencyStall[] {
   // 9 — a predictive campaign dialling 1:1 (PD9, PD10). It dials, so it ranks last: every other
   // diagnosis is more urgent. Running only: a paused campaign dials nothing either way.
   if (campaign.status === 'running' && campaign.dialling_mode === 'predictive' && input.predictiveOneToOne) {
-    found.set('predictive_one_to_one', { code: 'predictive_one_to_one', reason: input.predictiveOneToOne });
+    found.set('predictive_one_to_one', {
+      code: 'predictive_one_to_one',
+      reason: input.predictiveOneToOne,
+      agents_on_campaign: input.predictiveAgentsOnCampaign ?? 0,
+      min_agents: Number(campaign.predictive_min_agents),
+    });
   }
 
   // Ranked by the exported priority, never by insertion order — the branches above

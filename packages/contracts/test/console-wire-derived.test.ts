@@ -166,6 +166,8 @@ interface OldAgencyCampaignStats {
   concurrency_in_use: number | null;
   // Added deliberately (MC7): the campaign's place in the account's line limit.
   concurrency?: Api.AgencyCampaignConcurrency | null;
+  // Added deliberately (predictive phase 3): a predictive campaign's engine and today's figures.
+  predictive?: Api.AgencyPredictiveStats | null;
   abandonment_ceiling_pct: number;
   agents_by_state?: Api.AgencyAgentsByState;
   agents?: Api.AgencySupervisorAgent[];

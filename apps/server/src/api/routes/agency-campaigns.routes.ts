@@ -65,6 +65,12 @@ export interface AgencyCampaignRouteDeps {
        */
       inboundCapabilityBySession(sessionIds: readonly string[]): Map<string, boolean>;
     };
+    /**
+     * The predictive brake of this process's pacing engine (`PredictivePacingState.ratioNow`): a
+     * campaign's calls per free agent now, null when this process does not lead it (PR18).
+     * Optional: without it (a test's stub, no runtime) the stats serve `predictive.ratio: null`.
+     */
+    predictive?: { ratioNow(campaignId: string): number | null };
   };
   callManager: {
     accountConcurrencyGuard: Pick<AccountConcurrencyGuard, 'getDistributedAccountCount'>;

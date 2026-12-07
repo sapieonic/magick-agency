@@ -966,3 +966,8 @@
 .typeStackSwatch[data-type='inbound'] {
   background: var(--success, #2f9e44);
 }
+
+/* A line of its own under a KPI's figure (the Predictive dialling panel: the count, the pause limit). */
+.kpiLine {
+  display: block;
+}

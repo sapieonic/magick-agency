@@ -131,6 +131,10 @@ export {
   brakeDayZone,
 } from './agency/predictive-brake.repository.js';
 export type { BrakeCounts, BrakePeriodCounts } from './agency/predictive-brake.repository.js';
+export {
+  AgencyPredictiveTodayRepository,
+  agencyPredictiveTodayRepository,
+} from './agency/predictive-today.repository.js';
 export { AgencyAgentStatsRepository, agencyAgentStatsRepository } from './agency/agent-stats.repository.js';
 export {
   AgencyInsightsPacingRepository,

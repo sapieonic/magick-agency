@@ -134,14 +134,14 @@ describe('the health strip names a predictive campaign dialling 1:1 (integration
     await insertAgentSession(campaign.id, { state: 'available' });
     await insertAgentSession(campaign.id, { state: 'break' });
 
-    expect((await strip(campaign.id)).stall).toEqual({ code: 'predictive_one_to_one', reason: 'flag_off' });
+    expect((await strip(campaign.id)).stall).toMatchObject({ code: 'predictive_one_to_one', reason: 'flag_off' });
 
     flags.predictive = true;
     // One available and one on a break: under a minimum of 2 (a break does not count, PD9).
-    expect((await strip(campaign.id)).stall).toEqual({ code: 'predictive_one_to_one', reason: 'agents_below_minimum' });
+    expect((await strip(campaign.id)).stall).toMatchObject({ code: 'predictive_one_to_one', reason: 'agents_below_minimum' });
 
     await getTestPool().query(`UPDATE agency_campaigns SET telephony_provider = 'voicelink' WHERE id = $1`, [campaign.id]);
-    expect((await strip(campaign.id)).stall).toEqual({ code: 'predictive_one_to_one', reason: 'carrier_not_capable' });
+    expect((await strip(campaign.id)).stall).toMatchObject({ code: 'predictive_one_to_one', reason: 'carrier_not_capable' });
 
     await getTestPool().query(`UPDATE agency_campaigns SET telephony_provider = 'plivo' WHERE id = $1`, [campaign.id]);
     await insertAgentSession(campaign.id, { state: 'on_call' });

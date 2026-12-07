@@ -235,6 +235,17 @@ export class PredictivePacingState {
     return decided.cancel;
   }
 
+  /**
+   * The campaign's calls per free agent as published ({@link samples}: 1 on a 1:1 path), for the
+   * campaign stats' `predictive.ratio`; null when this process does not track it (not led here, not
+   * running, not predictive: PR18, the brake is the leader's alone).
+   */
+  ratioNow(campaignId: string): number | null {
+    const entry = this.entries.get(campaignId);
+    if (!entry) return null;
+    return this.sampleOf(entry).ratio;
+  }
+
   /** Tests and the diagnostics: a campaign's brake state. */
   brakeOf(campaignId: string): BrakeState | null {
     return this.entries.get(campaignId)?.brake ?? null;
@@ -307,17 +318,19 @@ export class PredictivePacingState {
 
   /** The snapshot as published (also what tests read). */
   samples(): AgencyPredictivePacingSample[] {
-    return [...this.entries.values()].map((entry) => {
-      const oneToOne = entry.observed?.oneToOne ?? null;
-      return {
-        tenant_id: entry.tenantId,
-        campaign_id: entry.campaignId,
-        ratio: oneToOne === null ? brakeRatio(entry.brake, entry.observed?.agents ?? 0, entry.settings) : 1,
-        oneToOneReason: oneToOne,
-        dayAbandonedPct: entry.dayPct,
-        targetAbandonedPct: entry.settings.targetAbandonedPct,
-      };
-    });
+    return [...this.entries.values()].map((entry) => this.sampleOf(entry));
+  }
+
+  private sampleOf(entry: Entry): AgencyPredictivePacingSample {
+    const oneToOne = entry.observed?.oneToOne ?? null;
+    return {
+      tenant_id: entry.tenantId,
+      campaign_id: entry.campaignId,
+      ratio: oneToOne === null ? brakeRatio(entry.brake, entry.observed?.agents ?? 0, entry.settings) : 1,
+      oneToOneReason: oneToOne,
+      dayAbandonedPct: entry.dayPct,
+      targetAbandonedPct: entry.settings.targetAbandonedPct,
+    };
   }
 
   private publish(): void {
