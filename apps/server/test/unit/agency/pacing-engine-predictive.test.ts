@@ -449,6 +449,25 @@ describe('1:1 by the power path (PD9, PD10), and back', () => {
     expect(ratioOf(r, 'camp-p')!.oneToOneReason).toBe('flag_off');
   });
 
+  it('a lead given up while a tick reads the flag: the tick brings back neither the brake nor the candidates', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 4 }]);
+    await r.e.tickOnce('camp-p');
+    r.clock.t += PREDICTIVE_FLAG_TTL_MS;
+    let release!: (on: boolean) => void;
+    flags.isEnabled.mockImplementation((flag: { key: string }) => (flag.key === 'agency_predictive_enabled'
+      ? new Promise<boolean>((res) => { release = res; })
+      : Promise.resolve(true)));
+    vi.mocked(r.pooled.dialPooled).mockClear();
+    const tick = r.e.tickOnce('camp-p');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await (r.e as any).relinquish('camp-p');
+    release(true);
+    await tick;
+    expect((r.e as any).pooledSessions.has('camp-p')).toBe(false);
+    expect((r.e as any).predictive.entries.has('camp-p')).toBe(false);
+    expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+  });
+
   it('the flag reading is cached: a tick within its TTL costs no flag read', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 4 }]);
     await r.e.tickOnce('camp-p');

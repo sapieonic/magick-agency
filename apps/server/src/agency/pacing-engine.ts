@@ -1205,6 +1205,8 @@ export class PacingEngine {
     for (const id of this.fallbackSweptAt.keys()) if (!known.has(id)) this.fallbackSweptAt.delete(id);
     for (const id of this.dedicationReadFailing.keys()) if (!known.has(id)) this.dedicationReadFailing.delete(id);
     for (const id of this.scopeReadFailing.keys()) if (!known.has(id)) this.scopeReadFailing.delete(id);
+    // The flag readings this pass fills before any lease (review D, round 2).
+    for (const id of this.predictiveFlags.keys()) if (!known.has(id)) this.predictiveFlags.delete(id);
     // `revoked` too, which `beginLeading` alone used to clear — except under a tick
     // still in flight, whose dial sites are what the mark exists to stop. A campaign
     // absent from `findActive` is neither running nor stopping, so no later tick of
@@ -2201,14 +2203,17 @@ export class PacingEngine {
     if (!this.pooled || !this.predictive || campaign.dialling_mode !== 'predictive') return null;
     if (campaign.status !== 'running' || this.drainOnly.has(campaign.id)) return null;
     if (batchReadFailed(states)) return null;
-    // A tick that started before the lead was given up (or a stop) must not bring the campaign's
-    // brake and candidates back after `relinquish` forgot them (final review).
+    // The flag read is this function's only await, and it comes before the guard: a tick that
+    // started before the lead was given up (or a stop) must not bring the campaign's brake and
+    // candidates back after `relinquish` forgot them, and nothing below the guard yields
+    // (final review; review A, round 2).
+    const predictiveEnabled = await this.predictiveEnabled(campaign);
     if (!this.mayDial(campaign.id)) return null;
     this.predictive.track(campaign);
     const agents = states.reduce((n, live) => n + (countsTowardMinimum(live?.state) ? 1 : 0), 0);
     const oneToOne = predictiveOneToOneReason({
       campaign,
-      predictiveEnabled: await this.predictiveEnabled(campaign),
+      predictiveEnabled,
       mediaWorkers: this.mediaWorkers,
       agentsOnCampaign: agents,
     });
