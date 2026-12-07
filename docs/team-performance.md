@@ -16,7 +16,7 @@ this file wins; where it reuses another area's read, that area's doc defines the
 
 ## 1. Rulings
 
-TP1–TP20 are the design's of 2026-11-27. Those marked "default accepted" were open questions whose
+TP1–TP20 are the design's of 2026-11-27; TP21 is predictive phase 3's (2026-12-07), a default pending Manas. Those marked "default accepted" were open questions whose
 proposed default Manas accepted the same day; the rest were the design's own recommendations, which
 Manas ratified the same day, TP14's wording (the tiles are the rows' sums) included. TP8's
 wording (the campaigns worked in the window decide, `mixed` and its note) and TP15's (no cap in
@@ -44,6 +44,7 @@ all) changed in review after that, on 2026-11-28; Manas is to confirm them.
 | TP18 | **Pick up to 3 rows and Compare picked** (CP1, `COMPARE_PAGE_MAX_AGENTS`): opens Compare agents with the campaign, the window and the picks. Shown only with `agency_compare_enabled` on; with All campaigns it is disabled and says why. Picks are not in the URL and clear when a filter changes | Decided (ratified by Manas 2026-11-27) |
 | TP19 | **Download Excel is the existing campaign or account report** (one campaign: the campaign report; All campaigns: the account report), opened with the page's dates and the workbook chosen. A team-performance report kind is a later phase. Hidden when `agency_reports_enabled` is off | Decided (default accepted, Manas, 2026-11-27) |
 | TP20 | **The read runs in the primary**, with Compare's guards (§4), and its cost is measured and recorded here before the tab is turned on for a tenant | Decided (default accepted, Manas, 2026-11-27) |
+| TP21 | **Predictive calls are calls handled, never dials** (predictive phase 3, 2026-12-07; Compare's CP19). The page counts no dials and shows no connect rate, so nothing on it moves: Calls handled is the roster's `connected`, which counts a predictive call put through to the agent at the answer like any call they handled (it was always so; the roster's `attempts` and the connect rate's counts, which leave such calls out since CP19, are on no tile or column). The cohort is who handled a dialler call in the window (TP5), so an agent who only took predictive calls has a row, with their calls handled, main outcome, average call, time to choose and break; Worth a look judges them on the main rate and the time to choose as anyone (TP15), and no finding is on a connect rate. On a scope mixing power and predictive campaigns the rule holds per call: each call is a call handled by whoever took it. The per-day chart and the outcome bars are the campaigns' (whole team), unchanged. A ring nobody took (unanswered, cancelled as surplus, answered with no agent free) has no agent and is in no row or tile, whichever way the two pending proposals on those go | Default (predictive phase 3, 2026-12-07), pending Manas |
 
 ## 2. The screen
 
@@ -140,7 +141,7 @@ client; "Compare" names the Compare metric whose number it is (`COMPARE_BUILTIN_
 | Element | Source | Notes |
 |---|---|---|
 | Filters | Local `from`/`to` and the browser's `timezone` (Compare's model, TP11); campaigns from `listAgencyCampaigns` | "Today, up to 2:15 PM" when `as_of` falls on a day of the window, in its zone (`answerRunsToNow`, TP11) |
-| Calls handled, "by N agents" | Σ roster `connected` (`CONVERSATION_ATTEMPT_SQL`; Compare's `calls_handled`); N = the rows | |
+| Calls handled, "by N agents" | Σ roster `connected` (`CONVERSATION_ATTEMPT_SQL`; Compare's `calls_handled`); N = the rows | A predictive call the agent took counts here like any (TP21) |
 | Main outcome and its line | Σ promises or Σ successes (TP8); the pooled rate Σ numerator ÷ Σ denominator over every row, a row whose own rate is withheld (`counts_disagree`) included: the tile is the rows' sums (TP14), where Compare's pooled figure leaves such a row out. "27% of calls handled" when `other_conversations` is 0; else the rate with "counts N soft-phone and inbound calls" | Promises: Compare's `promises_rate`, denominator roster `connected` + soft-phone connected (`SOFTPHONE_CONNECTED_SQL`) + inbound answered. Successes: Compare's `success_rate` |
 | Average call | Σ `talk_seconds` ÷ Σ `connected` | "min:sec of talking" |
 | Time to choose outcome | Σ `wrapup_seconds` ÷ Σ `measured_wrapups` (`MEASURED_WRAPUP_ATTEMPT_SQL`; Compare's `choose_time`). Allowed: the campaigns' `wrapup_seconds` (default 30) over those with calls: one value, its seconds; 0, no time limit; several, "differs by campaign" | |
@@ -384,3 +385,6 @@ performance row, `operations.md` "Team performance") is the case for bringing it
 - Mobile: the app does not read this route. The flag adds one key to the platform fixture's flag
   map (`fixtures/agent/platform.json`), which the app's `FeatureFlags.fromJson` reads whatever its
   keys (`agency_wire`'s `platform_test.dart`).
+- Predictive (TP21): `test/integration/agency/predictive-per-agent-figures.test.ts` holds the
+  roster's totals the read sums: an agent who only took predictive calls is in the cohort with
+  their calls handled, and the dials and the connect rate's counts (on no tile) leave them out.

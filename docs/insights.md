@@ -42,6 +42,33 @@ one list of the campaign's dialler, soft-phone and inbound calls with type chips
 Settings is split into anchored sections (`utils/campaignSettingsSections.ts`, `…/settings#<id>`),
 with Lifecycle and uploads the last.
 
+IN15 (predictive phase 3, 2026-12-07; a default pending Manas; Compare's CP19) is the Agents tab's
+rule for predictive calls. A predictive campaign rings first with no agent (`pooled`, 0097) and puts
+a free agent through at the answer; the rollup attributes such a call to that agent, so their row
+read every answered call as a dial and the connect rate near 100%. Each agent's row now counts as
+**Dials** the dials placed for them and shows a **Calls taken** column (only where some agent took
+such a call): the pooled calls put through to them, in their Connected, Successes, talk and handle
+time, and in neither the dials nor the connect rate. An agent with calls taken and no rate to quote
+reads "— rung for the team" (its tooltip: "No connect rate: predictive calls are rung for the whole
+team, not dialled for one agent."), never 100%; a note under the table says what a call taken is.
+The "No agent" row holds the dials nobody took (on a predictive campaign: rings unanswered, cancelled
+as surplus, or answered with no agent free); Σ (dials + calls taken) over the rows is the campaign's
+dials. The campaign's own figures (Calls, Overview, the health strip) count every dial, whoever took
+it. **How it is read, without a migration:** the rollup has no measure for a pooled call, so
+`computeActivity` takes the calls each agent took live (`insightsCallsTaken`,
+`repositories/agency/insights-calls-taken.ts`: the campaign's sessions overlapping the range, then
+each session's pooled attempts on `idx_agency_attempts_agent_dialed`, so it reads the answered calls
+and never the campaign's unanswered rings; its plan is held by a test) and moves them out of the
+rollup's dials and human connects (`withCallsTaken`, never below 0, since the live count can run a
+few seconds ahead of the rollup). It runs only where a pooled dial can be in the range
+(`campaignMayHavePooledDials`: the campaign dials predictively now, or the rollup holds dials with no
+agent in it); a power campaign's read is as before. Stated limits: a campaign switched back to power
+whose every pooled dial in the range was answered is not detected (its calls taken read as dials);
+rows before 0097 read as dials (no backfill, staging only). The exact, cheaper fix is a rollup
+measure (`pooled_dials`, `pooled_human_connects` on `agency_insights_rollup_agents`), a migration
+left for the lead. Allocation by agent is unchanged: a predictive campaign uses the shared list
+(PD4), and its dial counters attribute a call to the agent who took it.
+
 ## Shape
 
 ```
@@ -341,6 +368,7 @@ or four times its compute time.
 | `callbacks.booked` | the rollup (by the booking dial's time) |
 | `callbacks` timing classes, `by_owner` | `callbackTiming` (IN4), the callbacks whose booked time is in range |
 | `callbacks.open_due_today`, `open_overdue` | as of now: the allocation's totals, through the cache under the allocation's own key (the polled allocation and this read share one computation) |
+| `activity.agents[].calls_taken`, and their `dials` and `human_connects` less those calls | `insightsCallsTaken` (IN15), live, on a campaign that can hold pooled dials |
 | `activity.agents` state seconds, `never_joined` | `agentStateSeconds` (the occupancy intervals); never joined = staffed with neither state time nor a dial in range |
 | `dnc_marked` | agent DNC entries scoped to the campaign, created in range (`idx_dnc_entries_tenant_created`): Mark DNC presses on the station, the soft phone's and inbound's marks, and (since DS8) every station outcome that suppresses, which writes the same entry; an agent's tenant-wide escalation names no campaign and is not counted |
 | `trends.buckets`, `best_hours` | the rollup's `trends` read; `agents_online_peak` from `agentsOnlinePeak`, joined on the bucket label |
