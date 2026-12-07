@@ -15,8 +15,9 @@
  *  - truncated recordings (TR1, TR2): an MP3 or WAV is judged by the file's own length,
  *    so a file holding the call is analysed however early its speech ends and a short
  *    file is never transcribed; other bytes by the transcript (identical audio found short
- *    once is transcribed once more, rescuing a transcriber's miss). A re-fetch of the
- *    very bytes already found truncated fails the job at once: no wait, no requeue.
+ *    once is transcribed once more, rescuing a transcriber's miss). Identical bytes found
+ *    truncated again fail the job, no requeue: by the transcript at once (each verdict is
+ *    paid for); by the file only on the next attempt, so it is requeued at most once.
  *  - the runner NEVER throws.
  *
  * Mocking: vi.hoisted + vi.mock with ESM .js imports.
@@ -758,7 +759,8 @@ describe('DialerAnalysisRunner.run', () => {
   // ── truncation judged by the recording file's own length (TR2) ───────────
   // MP3 and WAV recordings are measured before they are transcribed: a file holding the
   // call is analysed however early its speech ends, a file itself short is never
-  // transcribed, and the same short file fetched again fails the job at once.
+  // transcribed, and the same short file is fetched again within the attempt (a download
+  // only), requeued once, and fails the job when the next attempt fetches it unchanged.
 
   describe("the recording file's own length decides truncation (TR2)", () => {
     type File = { bytes: Buffer; mimeType: string };
@@ -848,17 +850,50 @@ describe('DialerAnalysisRunner.run', () => {
       expect(mockJobRepo.completeWithAnalysis).toHaveBeenCalledOnce();
     });
 
-    it('a re-fetch returning the same short file fails the job at once: no further wait or re-fetch, no requeue, nothing transcribed', async () => {
+    it('the same short file on every in-attempt re-fetch is a download, not a verdict: all re-fetches made, then requeued retryable', async () => {
+      // A CDN can serve the same partial object for longer than one re-fetch delay.
       filesReturn(mp3(40));
       const transcribe = vi.fn().mockResolvedValue(FULL);
 
-      expect(await runner(transcribe, retries(3)).run(makeJob({ attempts: 1 }))).toBe('failed');
+      expect(await runner(transcribe, retries(3)).run(makeJob({ attempts: 1 }))).toBe('retry');
 
-      expect(mockFetchRecordingBytes).toHaveBeenCalledTimes(2); // the first fetch and one re-fetch, not 4
+      expect(mockFetchRecordingBytes).toHaveBeenCalledTimes(4); // the first fetch and all 3 re-fetches
       expect(transcribe).not.toHaveBeenCalled();
+      expect(mockJobRepo.markFailed).not.toHaveBeenCalled();
+      expect(mockJobRepo.requeueForRetry).toHaveBeenCalledWith('job-1', 5, expect.any(Number), 'AUDIO_TOO_SHORT',
+        expect.stringMatching(/^the recording file holds 40\.0s of an expected 100s call after 3 re-fetch\(es\)/));
+      expect(requeuedTag()).toMatchObject({ coveredSeconds: 40, lengthFrom: 'file' });
+    });
+
+    it('a re-fetch within the attempt that finds the file finished still completes, after identical short fetches', async () => {
+      filesReturn(mp3(40), mp3(40), mp3(100));
+      const transcribe = vi.fn().mockResolvedValue(spokenUntil(60));
+
+      expect(await runner(transcribe, retries(3)).run(makeJob({ attempts: 1 }))).toBe('completed');
+      expect(mockFetchRecordingBytes).toHaveBeenCalledTimes(3);
+      expect(transcribe).toHaveBeenCalledOnce();
+    });
+
+    it('an unchanged short file costs at most one requeue: the next attempt\'s first fetch of the same bytes fails the job', async () => {
+      filesReturn(mp3(40));
+      const transcribe = vi.fn().mockResolvedValue(FULL);
+      const outcomes: string[] = [];
+      let job = makeJob({ attempts: 1 });
+      // Drive the job as the worker would, each attempt with its in-attempt re-fetches, until it ends.
+      for (let attempt = 1; attempt <= CFG.maxAttempts; attempt++) {
+        vi.clearAllMocks();
+        const outcome = await runner(transcribe, retries(2)).run(job);
+        outcomes.push(outcome);
+        if (outcome !== 'retry') break;
+        job = makeJob({ attempts: attempt + 1, error_code: 'AUDIO_TOO_SHORT', error_message: mockJobRepo.requeueForRetry.mock.calls[0]![4] });
+      }
+
+      expect(outcomes).toEqual(['retry', 'failed']);
+      // The failing attempt made one fetch: no in-attempt wait once the bytes matched the previous attempt's.
+      expect(mockFetchRecordingBytes).toHaveBeenCalledOnce();
       expect(mockJobRepo.requeueForRetry).not.toHaveBeenCalled();
-      expect(mockJobRepo.markFailed).toHaveBeenCalledWith('job-1', 'call-1', 5, 'AUDIO_TOO_SHORT', expect.any(String));
-      expect(failedMessage()).toMatch(/^recording unchanged since it was found truncated \(the recording file holds 40\.0s of an expected 100s call\); not retried \[recording sha256=[0-9a-f]{64} bytes=\d+ covered=40s shortCount=2 from=file\]$/);
+      expect(transcribe).not.toHaveBeenCalled();
+      expect(failedMessage()).toMatch(/^recording unchanged since it was found truncated \(the recording file holds 40\.0s of an expected 100s call\); not retried \[recording sha256=[0-9a-f]{64} bytes=\d+ covered=40s shortCount=\d+ from=file\]$/);
       expect(dialerAnalysisTotal.inc).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }));
     });
 

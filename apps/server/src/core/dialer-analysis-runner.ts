@@ -525,13 +525,16 @@ export class DialerAnalysisRunner {
    * read is judged by its transcript's last timestamp, as before (TR1).
    *
    * The re-fetches deliberately do NOT consume a job attempt: a carrier finalizing a few
-   * seconds late is not a failure of the job. A re-fetch that returns the very bytes
-   * already found truncated, in this attempt or the job's previous one
-   * (`previouslyTruncated`), ends the job at once as a final `AUDIO_TOO_SHORT` (TR2): the
-   * carrier is not changing the file, so waiting and requeueing cannot help. By the
-   * transcript fallback identical bytes are found truncated once their second transcript
-   * comes back short (TR1 gives them that second transcription). A changed file still
-   * short when the re-fetches are spent is requeued as a retryable `AUDIO_TOO_SHORT`.
+   * seconds late is not a failure of the job. When the file's length is read, a re-fetch
+   * is only a download, so the same short file within the attempt is simply fetched again;
+   * once the re-fetches are spent the job is requeued as a retryable `AUDIO_TOO_SHORT`
+   * carrying the file's fingerprint, and the next attempt's fetch of the very same bytes,
+   * after the job's backoff, ends the job as a final `AUDIO_TOO_SHORT` (TR2: the carrier is
+   * not changing the file). So an unchanged short file is requeued at most once. By the
+   * transcript fallback each verdict is a paid transcription, so identical bytes are final
+   * within the attempt too, once their second transcript comes back short (TR1 gives them
+   * that second transcription). A changed file still short when the re-fetches are spent
+   * is requeued as before.
    *
    * Loki (`grep dialer-analysis-runner`): a file found short is logged at WARN
    * (`recordingTruncated`, `lengthFrom: 'file'`), the end of the re-fetches at ERROR,
@@ -558,8 +561,9 @@ export class DialerAnalysisRunner {
     const expectedSeconds = recordingDurationSeconds ?? 0;
     // The last audio found truncated. The previous attempt's counts only while it would
     // still be short against the call's duration as it reads now.
-    let lastTruncated: TruncatedAudio | null =
+    const carriedIn: TruncatedAudio | null =
       previouslyTruncated && isTruncated(previouslyTruncated, expectedSeconds) ? previouslyTruncated : null;
+    let lastTruncated = carriedIn;
     let transcriptions = 0;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -603,7 +607,7 @@ export class DialerAnalysisRunner {
           recordingUnchanged: sameAsTruncated != null,
           // `lastTruncated` is replaced only by a truncated verdict, so before this attempt's
           // first one it is still the one carried in from the previous attempt.
-          sincePreviousAttempt: lastTruncated != null && lastTruncated === previouslyTruncated,
+          sincePreviousAttempt: lastTruncated != null && lastTruncated === carriedIn,
         }, 'Dialer recording re-fetch succeeded');
       };
 
@@ -645,17 +649,20 @@ export class DialerAnalysisRunner {
         truncated = foundTruncated(fetched.bytes, sameAsTruncated, covered, 'transcript');
       }
 
-      // The same bytes found truncated again, by a file length that reads the same every
-      // time or by their second short transcript (TR1): the carrier is not changing the
-      // file, so no wait or requeue can help (TR2).
-      if (sameAsTruncated) {
+      // The same bytes found truncated again (TR2). By the transcript, that was their second
+      // short transcription (TR1): final at once, since another would be paid for. By the
+      // file, a re-fetch is only a download: final only when the bytes are the ones the
+      // previous attempt found short, after the job's backoff; a CDN serving the same partial
+      // object for a few more seconds within one attempt is fetched again, then requeued once.
+      if (sameAsTruncated && (truncated.lengthFrom === 'transcript' || sameAsTruncated === carriedIn)) {
         throw this.unchangedTruncated(ctx, expectedSeconds, truncated, fileLength, transcriptions);
       }
       lastTruncated = truncated;
       if (attempt < maxRetries) continue;
-      // Retries exhausted on a file that was still changing — surface it as retryable so
-      // the job backs off and tries again later (the carrier may still be finalizing).
-      throw this.stillTruncated(ctx, expectedSeconds, truncated, { maxRetries, transcriptions });
+      // Retries exhausted on a file that was still changing, or not yet unchanged across an
+      // attempt — surface it as retryable so the job backs off and tries again later (the
+      // carrier may still be finalizing).
+      throw this.stillTruncated(ctx, expectedSeconds, truncated, { maxRetries, transcriptions, unchanged: sameAsTruncated != null });
     }
 
     // Unreachable: the loop either returns or throws.
@@ -687,7 +694,8 @@ export class DialerAnalysisRunner {
 
   /**
    * The retryable `AUDIO_TOO_SHORT` an attempt ends with once its re-fetches are spent and
-   * its last fetch was new audio, logged at ERROR. Its message ends with the truncated
+   * its last fetch was not yet final (new audio, or a file unchanged only within this
+   * attempt), logged at ERROR. Its message ends with the truncated
    * audio's fingerprint ({@link formatTruncatedAudio}); the requeue keeps it in
    * `error_message`, so the next attempt knows those bytes were found truncated.
    */
@@ -695,7 +703,7 @@ export class DialerAnalysisRunner {
     { callId, jobId }: { callId: string; jobId: string },
     expected: number,
     truncated: TruncatedAudio,
-    run: { maxRetries: number; transcriptions: number },
+    run: { maxRetries: number; transcriptions: number; unchanged: boolean },
   ): TranscriptionError {
     const covered = truncated.coveredSeconds;
     log.error({
@@ -708,7 +716,8 @@ export class DialerAnalysisRunner {
       recordingBytes: truncated.bytes,
       // Transcriptions of these same bytes found short, over this attempt and the ones before.
       shortTranscriptions: truncated.lengthFrom === 'transcript' ? truncated.shortCount : undefined,
-      recordingUnchanged: false,
+      // The last re-fetch returned the bytes already found short in this attempt (file measure).
+      recordingUnchanged: run.unchanged,
     }, 'Dialer recording still truncated after in-attempt retries');
     return new TranscriptionError(
       'AUDIO_TOO_SHORT',
@@ -847,8 +856,9 @@ function dialerRoleToAnalysisRole(role: DialerSpeakerRole): ConversationEntry['r
  * Audio found truncated: its fingerprint (length and SHA-256), how much of the call it
  * covered (the file's own length, or its last transcript's last word when the file's
  * length could not be read: `lengthFrom`), and how many times these bytes were found
- * short. A file's length reads the same every time, so the second finding of the same
- * file is final; a transcript's gets one more transcription first (TR1).
+ * short. The same file found short again is final once it comes back unchanged on the
+ * job's next attempt (a re-fetch within the attempt is only a download); a transcript's
+ * second short finding is final at once, each one being a paid transcription (TR1, TR2).
  */
 interface TruncatedAudio {
   bytes: number;
