@@ -48,26 +48,30 @@ const nowIso = () => new Date().toISOString();
  * Waits out a ring: `'cue'` once the spec answers the call, `'stop'` once `stop()` is true (the
  * call ended at the carrier), `'timeout'` after `ms`.
  */
-export async function ringFor(ms: number, cue: Promise<void> | null, stop: () => boolean): Promise<'cue' | 'stop' | 'timeout'> {
-  let cued = false;
-  void cue?.then(() => { cued = true; });
+export async function ringFor(ms: number, cue: Promise<boolean> | null, stop: () => boolean): Promise<'cue' | 'stop' | 'timeout'> {
+  let cued: boolean | null = null;
+  void cue?.then((answered) => { cued = answered; });
   const deadline = Date.now() + ms;
   for (;;) {
-    if (cued) return 'cue';
+    if (cued === true) return 'cue';
+    if (cued === false) return 'timeout';
     if (stop()) return 'stop';
     if (Date.now() >= deadline) return 'timeout';
     await sleep(Math.min(50, Math.max(1, deadline - Date.now())));
   }
 }
 
-/** The spec's cues for `on_cue` customers still ringing, by national number, oldest call first. */
+/**
+ * The spec's cues for `on_cue` customers still ringing, by national number, oldest call first. A
+ * cue resolves true (the customer answers) or false (gives up: a no answer, after a test).
+ */
 export class Cues {
-  private readonly waiting = new Map<string, Array<{ id: string; resolve: () => void }>>();
+  private readonly waiting = new Map<string, Array<{ id: string; resolve: (answered: boolean) => void }>>();
 
   /** A promise the spec's answer resolves, for the ringing call `id` to `number`. */
-  wait(number: string, id: string): Promise<void> {
+  wait(number: string, id: string): Promise<boolean> {
     const key = normaliseNumber(number);
-    return new Promise<void>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       const list = this.waiting.get(key) ?? [];
       list.push({ id, resolve });
       this.waiting.set(key, list);
@@ -80,8 +84,16 @@ export class Cues {
     const next = this.waiting.get(key)?.shift();
     if (!next) return false;
     this.forget(number, next.id);
-    next.resolve();
+    next.resolve(true);
     return true;
+  }
+
+  /** Every `on_cue` customer still ringing gives up (each call ends as a no answer). */
+  giveUpAll(): number {
+    const all = [...this.waiting.values()].flat();
+    this.waiting.clear();
+    for (const w of all) w.resolve(false);
+    return all.length;
   }
 
   /** The call `id` no longer rings. */
@@ -93,7 +105,7 @@ export class Cues {
   }
 
   clear(): void {
-    this.waiting.clear();
+    this.giveUpAll();
   }
 }
 

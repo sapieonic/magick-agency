@@ -82,16 +82,19 @@ export class Simulator {
   }
 
   /**
-   * Every customer still on a call hangs up, and this waits (up to `timeoutMs`) until each call
-   * has ended at its carrier. Run after every test, so no call outlives the test that placed it.
-   * The number of calls that were live.
+   * Every customer still on a call hangs up, and every `on_cue` customer still ringing gives up
+   * (a no answer); this waits (up to `timeoutMs`) until each of those calls has ended at its
+   * carrier. Run after every test, so no call outlives the test that placed it. The number of
+   * calls that were answered and live.
    */
   async hangupAll(timeoutMs = 10_000): Promise<number> {
     const n = this.voicelink.liveCount + this.plivo.liveCount;
     this.voicelink.hangupEveryone();
     this.plivo.hangupEveryone();
+    this.cues.giveUpAll();
+    const cueRinging = () => this.calls().some((c) => c.state === 'ringing' && c.plan.outcome === 'cue');
     const deadline = Date.now() + timeoutMs;
-    while (this.voicelink.liveCount + this.plivo.liveCount > 0 && Date.now() < deadline) await sleep(100);
+    while ((this.voicelink.liveCount + this.plivo.liveCount > 0 || cueRinging()) && Date.now() < deadline) await sleep(100);
     return n;
   }
 
