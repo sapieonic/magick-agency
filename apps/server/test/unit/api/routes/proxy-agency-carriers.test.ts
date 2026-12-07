@@ -50,10 +50,9 @@ const cred = (o: Record<string, unknown>) => ({
 });
 
 // Each carrier's real declarations (the conformance test pins them): VoiceLink cannot cancel a
-// ringing call, Plivo can (PD3, PR2). Neither declares machine detection here: the doubles below
-// set it where a test needs it.
+// ringing call or detect machines; Plivo does both (PD3, PR2; stage 8, PR44).
 const VOICELINK_CAPS = { supports_predictive: false, supports_machine_detection: false };
-const PLIVO_CAPS = { supports_predictive: true, supports_machine_detection: false };
+const PLIVO_CAPS = { supports_predictive: true, supports_machine_detection: true };
 
 let app: FastifyInstance;
 
