@@ -9,8 +9,6 @@
  *  - `uploadAbandonClip`: the clip a customer hears when no agent is free (the `static_audio`
  *    no-agent action).
  */
-import pg from 'pg';
-import { databaseUrl } from '../env.js';
 import { recordingWav } from '../sim/vendors.js';
 import type { ConsoleApi, Contact } from './console-api.js';
 import { sim } from './sim-client.js';
@@ -54,30 +52,15 @@ export async function enablePredictive(world: World): Promise<void> {
 /**
  * An abandon clip on the world's account, for `abandon_announcement_id`; its id.
  *
- * TEMPORARY FALLBACK (until the abandon-clip routes land on predictive/phase-3): the server has no
- * route that makes an announcement yet. The audio is uploaded through the account's own
- * recordings route (`POST /proxy/agency/inbound/clips`: decoded, checked and stored in the
- * simulated S3 as any upload), and only the `announcements` row naming it is written here, in SQL.
- * Replace this with the clip route (or New campaign's upload) once it exists.
+ * Through the account's abandon clip route (`POST /proxy/agency/abandon-clips`, what New
+ * campaign's message picker calls): decoded, checked and stored in the simulated S3.
  */
 export async function uploadAbandonClip(api: ConsoleApi, world: World): Promise<string> {
   const form = new FormData();
   form.append('name', `Sorry ${world.tag}`);
   form.append('file', new Blob([recordingWav(4)], { type: 'audio/wav' }), 'sorry.wav');
-  const { clip } = await api.req<{ clip: { id: string } }>('POST', '/proxy/agency/inbound/clips', form);
-
-  const client = new pg.Client({ connectionString: databaseUrl() });
-  await client.connect();
-  try {
-    const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO announcements (tenant_id, account_id, name, type, audio_file_id)
-       VALUES ($1, $2, $3, 'audio', $4) RETURNING id`,
-      [world.tenantId, world.accountId, `Sorry ${world.tag}`, clip.id],
-    );
-    return rows[0]!.id;
-  } finally {
-    await client.end();
-  }
+  const { clip } = await api.req<{ clip: { id: string } }>('POST', '/proxy/agency/abandon-clips', form);
+  return clip.id;
 }
 
 export interface PredictiveSetup {
