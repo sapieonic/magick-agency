@@ -291,6 +291,12 @@ export class WebRtcBridgeSession {
    */
   recordEnabled: boolean = false;
   /**
+   * Whether the dial asked the carrier for answering-machine detection: the caller's
+   * `machineDetection` on a carrier that declares it. Only such a call's machine verdict ends it
+   * `machine` (`WebRtcBridgeManager`'s machine end). Set in `placeOutboundLeg`.
+   */
+  machineDetection: boolean = false;
+  /**
    * Agency back-references, mirrored from the `agency_calls` row so teardown can
    * hand them on (the analysis hooks' `campaignId`) without re-reading it.
    *

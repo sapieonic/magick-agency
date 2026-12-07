@@ -7,6 +7,12 @@
 //  - the `<Record callbackUrl>` when a session recording is ready (`RecordUrl`, …), or the
 //    Record API's `callback_url` (`record_url`, …) for a recording started on a live call.
 //
+// Answering-machine detection (docs/predictive.md stage 8, `docs/carriers.md` "Answering-machine
+// detection"): a dial that asked for it (`machine_detection=true`, no `machine_detection_url`,
+// so detection is synchronous) has Plivo's verdict as `Machine=true` on the answer callback (and,
+// per Plivo's older docs, on the hangup callback). It is read into `machine`; the bridge acts on
+// it only for a call that asked.
+//
 // The terminal vocabulary is VoiceLink's (`VoicelinkOutcome`), so the bridge settles both
 // carriers' terminals the same way.
 import type { CallEvent } from '../types.js';
@@ -46,6 +52,11 @@ export interface NormalizedPlivoCallback {
   recordingDurationSec?: number;
   /** True iff the callee answered. */
   wasAnswered: boolean;
+  /**
+   * True iff Plivo's answering-machine detection said a machine answered (`Machine=true`, any
+   * case). Absent or anything else (`false`) is a person, or no verdict: never a machine.
+   */
+  machine: boolean;
 }
 
 const str = (params: Record<string, string>, key: string): string => {
@@ -101,6 +112,7 @@ export function normalizePlivoCallback(kind: PlivoCallbackKind, params: Record<s
     ...(recordingId ? { recordingId } : {}),
     ...(recordingDurationSec !== undefined ? { recordingDurationSec } : {}),
     wasAnswered,
+    machine: str(params, 'Machine').toLowerCase() === 'true',
   };
 }
 
@@ -181,6 +193,7 @@ export function plivoCallEvent(n: NormalizedPlivoCallback, callId: string): Call
       durationSec: n.durationSec,
       recordingUrl: n.recordingUrl,
       wasAnswered: n.wasAnswered,
+      ...(n.machine ? { answeredByMachine: true } : {}),
       ...(disposition
         ? {
             dispositionStatus: disposition.status,
@@ -216,6 +229,7 @@ export function plivoCallbackFromEvent(event: CallEvent): NormalizedPlivoCallbac
     ...(text(m['endedAt']) ? { endedAt: text(m['endedAt']) } : {}),
     ...(text(m['recordingUrl']) ? { recordingUrl: text(m['recordingUrl']) } : {}),
     wasAnswered: m['wasAnswered'] === true,
+    machine: m['answeredByMachine'] === true,
   };
 }
 

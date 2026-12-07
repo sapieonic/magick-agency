@@ -9,6 +9,11 @@
 //  - the `<Recording recordingStatusCallback>` (or the Recordings API's
 //    `RecordingStatusCallback`) when a recording is ready.
 //
+// Answering-machine detection (docs/twilio.md TW11, amended): a dial that asked for it
+// synchronously has Twilio's verdict as `AnsweredBy` on the answer callback. `machine_*` and
+// `fax` are read as a machine (`machine`); `human`, `unknown` (the timeout reached) and none are
+// a person, so a doubtful call reaches an agent rather than being dropped.
+//
 // The terminal vocabulary is the bridge's one (`CarrierTerminalOutcome`). A recording's URL is
 // never read off the callback: the URL we store is built from its validated ids
 // (`twilioRecordingUrl`), and only for the account the call was placed on
@@ -46,6 +51,8 @@ export interface NormalizedTwilioCallback {
   recordingDurationSec?: number;
   /** True iff this callback says the callee answered: the answer callback, or `in-progress`. */
   wasAnswered: boolean;
+  /** True iff `AnsweredBy` names a machine (`machine_start`, `machine_end_*`) or a fax. */
+  machine: boolean;
 }
 
 const str = (params: Record<string, string>, key: string): string => {
@@ -88,7 +95,17 @@ export function normalizeTwilioCallback(kind: TwilioCallbackKind, params: Record
     ...(recordingDurationSec !== undefined ? { recordingDurationSec } : {}),
     wasAnswered: kind === 'answer' || callStatus === 'in-progress'
       || (callStatus === 'completed' && (callDurationSec ?? 0) > 0),
+    machine: isTwilioMachineVerdict(str(params, 'AnsweredBy')),
   };
+}
+
+/**
+ * Whether an `AnsweredBy` value names a machine: `machine_start`, the `machine_end_*` of
+ * `DetectMessageEnd`, or `fax` (not a customer either). `human`, `unknown` and anything else are not.
+ */
+export function isTwilioMachineVerdict(answeredBy: string): boolean {
+  const v = answeredBy.trim().toLowerCase();
+  return v.startsWith('machine_') || v === 'fax';
 }
 
 /**
@@ -169,6 +186,7 @@ export function twilioCallEvent(n: NormalizedTwilioCallback, callId: string): Ca
       callDurationSec: n.callDurationSec,
       sequenceNumber: n.sequenceNumber,
       wasAnswered: n.wasAnswered,
+      ...(n.machine ? { answeredByMachine: true } : {}),
       ...(disposition ? { dispositionStatus: disposition.status } : {}),
     },
   };
@@ -196,6 +214,7 @@ export function twilioCallbackFromEvent(event: CallEvent): NormalizedTwilioCallb
     recordingSid: '',
     recordingStatus: '',
     wasAnswered: m['wasAnswered'] === true,
+    machine: m['answeredByMachine'] === true,
   };
 }
 

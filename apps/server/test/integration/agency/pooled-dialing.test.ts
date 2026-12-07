@@ -31,6 +31,8 @@ const { FakeStationSocket } = await import('./chaos/harness.js');
 const { AgencyRuntime } = await import('../../../src/agency/runtime.js');
 const { agencyAttemptRepository } = await import('../../../src/db/repositories/agency.repository.js');
 const { pooledPickCandidates } = await import('../../../src/agency/pacing/inbound-hold-back.js');
+const { agencyPredictiveBrakeRepository } = await import('../../../src/db/repositories/agency/predictive-brake.repository.js');
+const { agencyAbandonmentRepository } = await import('../../../src/db/repositories/agency.repository.js');
 import type { PooledCandidateSource } from '../../../src/agency/predictive/pooled-dialing.js';
 const metrics = await import('@magick-agency/observability/metrics/agency');
 
@@ -50,6 +52,8 @@ class PooledBridge {
   readonly calls = new Map<string, FakeCall>();
   readonly clips: string[] = [];
   readonly forcedEnds: Array<{ attemptId: string; outcome: string }> = [];
+  /** What each dial asked the bridge for, as the dialer passed it. */
+  readonly dialParams: Array<Record<string, unknown>> = [];
   /** Attempts whose bind the bridge refuses (a socket it will not take). */
   readonly refuseBind = new Set<string>();
 
@@ -67,6 +71,7 @@ class PooledBridge {
   }
 
   async createUnboundBridgedCall(params: { correlation: { agencyAttemptId: string } }): Promise<{ id: string }> {
+    this.dialParams.push(params as unknown as Record<string, unknown>);
     const call: FakeCall = { attemptId: params.correlation.agencyAttemptId, callId: randomUUID(), answeredAt: null, bound: false, ended: false };
     this.calls.set(call.attemptId, call);
     return { id: call.callId };
@@ -311,6 +316,64 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(world.framesOf(agents[0]!, baseline)).toEqual([]);
     expect((await rt.agents.get(agents[0]!.sessionId))?.state).toBe('break');
     expect(rt.dialer.activeAttemptIds()).toEqual([]);
+  });
+
+  it('a machine answer (answering-machine detection): nobody picked or told, `machine`, never answered or abandoned (stage 8)', async () => {
+    world = await makeWorld({
+      agents: 2, contacts: 1,
+      campaign: {
+        machine_detection: true,
+        disposition_catalog: JSON.stringify([{ code: 'retry_later', label: 'Retry later' }]),
+        outcome_dispositions: JSON.stringify({ machine: 'retry_later' }),
+      },
+    });
+    const { rt, bridge, agents, campaignId } = world;
+    const answered = vi.spyOn(metrics.agencyAnsweredTotal, 'inc');
+    const picks = vi.spyOn(metrics.agencyPooledReserveTotal, 'inc');
+    const baselines = agents.map((a) => a.socket.sent.length);
+
+    const attemptId = await world.dial();
+    // The dial asked the bridge for detection (a paced dial on a campaign with it on).
+    expect(bridge.dialParams.at(-1)).toMatchObject({ machineDetection: true });
+
+    // The carrier's verdict, as the real bridge acts on it (`endMachineAnswer`): the call ends
+    // `completed`/`machine` with no `answered` before it, so the answer's pick never runs.
+    bridge.end(attemptId, 'completed', 'machine');
+    // The contact is settled (and the label stamped) after the row is ended: wait for both.
+    const row = await waitFor(() => attemptRow(attemptId),
+      (r) => r['state'] === 'ended' && r['contact_state'] !== 'in_flight' && r['auto_disposition_code'] !== null, 'the machine end');
+    expect(row).toMatchObject({
+      outcome: 'machine', answered_at: null, bridged_at: null, reserved_agent_id: null, abandon_reason: null,
+      // The customer's own ledger, the default retry (two hours, three calls), and the mapped label (OD2 amended).
+      contact_state: 'pending', attempt_count: 1, our_fault_attempts: 0, auto_disposition_code: 'retry_later',
+    });
+    const { rows: [contact] } = await getTestPool().query<{ wait_min: number }>(
+      `SELECT EXTRACT(EPOCH FROM (next_attempt_at - now())) / 60 AS wait_min FROM agency_contacts WHERE id = $1`, [row['contact_id']]);
+    expect(Number(contact!.wait_min)).toBeGreaterThan(115);
+    expect(Number(contact!.wait_min)).toBeLessThanOrEqual(120);
+
+    // Nobody was picked, reserved or told; every agent is still free.
+    expect(picks).not.toHaveBeenCalled();
+    expect(answered).not.toHaveBeenCalled();
+    for (const [i, a] of agents.entries()) {
+      expect(world.framesOf(a, baselines[i])).toEqual([]);
+      expect((await rt.agents.get(a.sessionId))?.state).toBe('available');
+    }
+    // Not a customer who waited: the brake hears nothing of it.
+    expect(rt.dialer.takeNoAgentAnswers(campaignId)).toBe(0);
+    expect(rt.dialer.activeAttemptIds()).toEqual([]);
+
+    // Out of every answered count and the abandonment predicate: the brake's day and minute, and
+    // the 24-hour guardrail's window, count it in neither.
+    const brake = await agencyPredictiveBrakeRepository.counts([{ id: campaignId, timezone: 'Asia/Kolkata' }]);
+    expect(brake.get(campaignId)).toEqual({ today: { answered: 0, abandoned: 0 }, lastMinute: { answered: 0, abandoned: 0 } });
+    expect((await agencyAbandonmentRepository.window24h()).filter((w) => w.campaign_id === campaignId)).toEqual([]);
+  });
+
+  it('a campaign without the machine check never asks for it', async () => {
+    world = await makeWorld({ agents: 1, contacts: 1 });
+    await world.dial();
+    expect(world.bridge.dialParams.at(-1)).toMatchObject({ machineDetection: false });
   });
 
   it('two answers racing for one free agent: exactly one gets them, the other gets the no-agent action', async () => {

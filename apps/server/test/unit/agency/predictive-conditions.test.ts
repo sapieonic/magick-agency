@@ -128,10 +128,17 @@ describe('predictiveConditionsRefusal', () => {
     })?.status).toBe(400);
   });
 
-  it('6. machine detection where the carrier does not declare it, whatever the mode', () => {
-    expect(judge(null, { ...OK_CREATE, machine_detection: true })).toBe('machine_detection_not_supported');
-    expect(judge(POWER, { machine_detection: true })).toBe('machine_detection_not_supported');
+  it('6. machine detection where the carrier does not declare it, whatever the mode (PR27)', () => {
+    // VoiceLink declares none: refused on a create, a PATCH, power or predictive.
+    expect(judge(null, { machine_detection: true }, true, 'voicelink')).toBe('machine_detection_not_supported');
+    expect(judge({ ...POWER, telephony_provider: 'voicelink' }, { machine_detection: true })).toBe('machine_detection_not_supported');
     expect(judge(null, { machine_detection: false }, true, 'voicelink')).toBeNull();
+    // Plivo and Twilio declare it (stage 8): allowed, power or predictive.
+    expect(judge(null, { ...OK_CREATE, machine_detection: true })).toBeNull();
+    expect(judge(POWER, { machine_detection: true })).toBeNull();
+    expect(judge(null, { machine_detection: true }, true, 'twilio')).toBeNull();
+    // A change of carrier to one without it, with the check on, is refused.
+    expect(judge({ ...POWER, machine_detection: true }, { telephony_provider: 'voicelink' })).toBe('machine_detection_not_supported');
   });
 
   it('answers in the documented order when several apply', () => {
@@ -142,7 +149,10 @@ describe('predictiveConditionsRefusal', () => {
     expect(judge(POWER, everything)).toBe('predictive_needs_shared_list');
     expect(judge(POWER, { ...everything, assignment_mode: 'pool' })).toBe('predictive_carrier_not_capable');
     expect(judge(POWER, { ...everything, assignment_mode: 'pool', telephony_provider: 'plivo' })).toBe('predictive_needs_clip');
-    expect(judge(POWER, { ...everything, assignment_mode: 'pool', telephony_provider: 'plivo', abandon_announcement_id: 'c' })).toBe('machine_detection_not_supported');
+    expect(judge(POWER, { ...everything, assignment_mode: 'pool', telephony_provider: 'plivo', abandon_announcement_id: 'c' })).toBeNull();
+    // Machine detection last: on a carrier that can cancel ringing but declares no detection.
+    // None today, so the order is shown on VoiceLink with the predictive refusals out of the way.
+    expect(judge(null, { machine_detection: true, abandon_announcement_id: null }, false, 'voicelink')).toBe('machine_detection_not_supported');
   });
 });
 
@@ -157,7 +167,8 @@ describe('predictiveTemplateIssues (CT4)', () => {
   it('the numbers\' carrier, when the template sets them', () => {
     expect(predictiveTemplateIssues({ dialling_mode: 'predictive', telephony_provider: 'voicelink' })).toHaveProperty('telephony_provider');
     expect(predictiveTemplateIssues({ dialling_mode: 'predictive', telephony_provider: 'plivo' })).toEqual({});
-    expect(predictiveTemplateIssues({ dialling_mode: 'power', telephony_provider: 'plivo', machine_detection: true })).toHaveProperty('machine_detection');
+    expect(predictiveTemplateIssues({ dialling_mode: 'power', telephony_provider: 'plivo', machine_detection: true })).toEqual({});
+    expect(predictiveTemplateIssues({ dialling_mode: 'power', telephony_provider: 'voicelink', machine_detection: true })).toHaveProperty('machine_detection');
   });
 });
 
@@ -169,11 +180,12 @@ describe('final review: what counts as a change, and a template no carrier could
     expect(judge(PREDICTIVE, { telephony_provider: 'voicelink' })).toBe('predictive_carrier_not_capable');
   });
 
-  it('a template asking for answering-machine detection is refused while no carrier declares it, numbers or not', () => {
-    expect(predictiveTemplateIssues({ machine_detection: true })).toEqual({
-      machine_detection: 'Answering-machine detection is not available on any carrier yet.',
-    });
-    expect(predictiveTemplateIssues({ machine_detection: true, telephony_provider: 'plivo' })).toEqual({
+  it('a template asking for answering-machine detection: judged on its own carrier when it holds one, accepted without one now some carrier declares it', () => {
+    // Plivo and Twilio declare it (stage 8): a template without `numbers` is accepted, and the
+    // create judges the campaign's own carrier.
+    expect(predictiveTemplateIssues({ machine_detection: true })).toEqual({});
+    expect(predictiveTemplateIssues({ machine_detection: true, telephony_provider: 'plivo' })).toEqual({});
+    expect(predictiveTemplateIssues({ machine_detection: true, telephony_provider: 'voicelink' })).toEqual({
       machine_detection: 'Answering-machine detection is not available on this carrier.',
     });
     expect(predictiveTemplateIssues({ machine_detection: false })).toEqual({});

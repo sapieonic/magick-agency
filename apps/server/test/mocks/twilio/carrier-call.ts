@@ -85,7 +85,12 @@ export type TwilioCallStep =
    * The callee answers: status `in-progress` (posted when `answered` was asked for), the answer
    * `Url` fetched (`CallStatus=in-progress`; `ringing` on an inbound call) and its TwiML followed.
    */
-  | { do: 'answer'; sign?: SignMode }
+  /**
+   * On a dial that asked for synchronous answering-machine detection (`MachineDetection`, no
+   * `AsyncAmd=true`), the answer callback carries `AnsweredBy`: `machine` names it (`machine_start`,
+   * `fax`, `human`, `unknown`), `human` when unset.
+   */
+  | { do: 'answer'; sign?: SignMode; machine?: 'machine_start' | 'fax' | 'human' | 'unknown' }
   /**
    * The far end ends the call: the customer hangs up (`completed`, the default once answered) or
    * the network ends it unanswered (`busy`, `no-answer` (the default before an answer), `failed`).
@@ -749,8 +754,13 @@ export class TwilioCall {
 
   // ── TwiML ─────────────────────────────────────────────────────────────────
 
-  private async fetchTwiml(sign?: SignMode): Promise<void> {
-    let res = await this.callback('answer', this.request.Url, this.defaultParams('answer'), sign);
+  /** Whether the dial asked for synchronous answering-machine detection. */
+  private asksMachineDetection(): boolean {
+    return typeof this.request.params['MachineDetection'] === 'string' && this.request.params['AsyncAmd'] !== 'true';
+  }
+
+  private async fetchTwiml(sign?: SignMode, extra: Record<string, string> = {}): Promise<void> {
+    let res = await this.callback('answer', this.request.Url, { ...this.defaultParams('answer'), ...extra }, sign);
     let ok = !res.error && res.status >= 200 && res.status < 300;
     if (!ok && this.fallbackUrl) {
       res = await this.callback('fallback', this.fallbackUrl, this.defaultParams('fallback'), sign);
@@ -848,7 +858,8 @@ export class TwilioCall {
         this.answered = true;
         this.answeredAt = Date.now();
         if (this.direction !== 'inbound' && this.wants('answered')) await this.postStatus('in-progress', step.sign);
-        await this.fetchTwiml(step.sign);
+        await this.fetchTwiml(step.sign, this.asksMachineDetection()
+          ? { AnsweredBy: step.machine ?? 'human', MachineDetectionDuration: '2300' } : {});
         return;
       case 'hangup':
         await this.finish(step.status ?? (this.answered ? 'completed' : 'no-answer'), {

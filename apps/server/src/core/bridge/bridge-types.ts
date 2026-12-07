@@ -74,6 +74,15 @@ export interface WebRtcOutboundParams {
   analysisProfileId?: string | null;
   analysisLanguage?: string | null;
   analysisConsent?: boolean | null;
+  /**
+   * Ask the carrier to tell a person from an answering machine before it answers the call
+   * (docs/predictive.md stage 8). Honoured only on a carrier that declares `machineDetection`
+   * (`carrierDetectsMachines`); ignored elsewhere. Detection is synchronous, so the carrier's
+   * answer callback carries its verdict: a machine's is ended at once with the outcome `machine`
+   * (status `completed`, never answer-anchored, so no `answered` and no `bridged` is emitted, and
+   * nobody is bound); a person's is answered as any call.
+   */
+  machineDetection?: boolean;
 }
 
 /**

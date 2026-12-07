@@ -10,6 +10,11 @@
 //  - On answer Plivo fetches `answer_url` and runs the XML we return: a session
 //    `<Record>` (when recording) and a bidirectional μ-law `<Stream>` to our bridge.
 //  - Callbacks are signed (V3, `plivo-signature.ts`) with the account's auth token.
+//  - Answering-machine detection, when the dial asks (`machine_detection=true` with
+//    `machine_detection_time`, and no `machine_detection_url`): synchronous, so Plivo runs no XML
+//    while it listens and fetches `answer_url` after its verdict, with `Machine=true` for a
+//    machine (`plivo.webhook.ts`). From Plivo's Call API reference and its older machine-detection
+//    guide; the sync hold is to be confirmed on the live check (`docs/carriers.md`).
 //
 // Every request goes to the fixed host `PLIVO_API_BASE`, never one from tenant data, with
 // redirects refused (so the Authorization header cannot be forwarded) and a timeout. The
@@ -17,19 +22,20 @@
 // the HMAC; it is never logged, nor is a URL carrying a token.
 import { createChildLogger } from '@magick-agency/observability';
 import { trackCarrierDialRefusal } from '@magick-agency/observability/metrics/voice';
-import type {
-  AnnouncementResponseParams,
+import {
+  MACHINE_DETECTION_MAX_SECONDS,
+  type AnnouncementResponseParams,
   AnswerResponseOptions,
-  CallEvent,
-  CarrierHttpRequest,
-  InitiateCallResult,
-  IvrStepRenderParams,
-  MediaStreamConfig,
-  OutboundCallRequest,
-  ProviderCallStatus,
-  ProviderCapabilities,
-  StartRecordingRequest,
-  TelephonyProvider,
+  type CallEvent,
+  type CarrierHttpRequest,
+  type InitiateCallResult,
+  type IvrStepRenderParams,
+  type MediaStreamConfig,
+  type OutboundCallRequest,
+  type ProviderCallStatus,
+  type ProviderCapabilities,
+  type StartRecordingRequest,
+  type TelephonyProvider,
 } from '../types.js';
 import type { AppConfig } from '../../config/index.js';
 import type { ResolvedCredential } from '../credentials/credential-service.js';
@@ -213,6 +219,18 @@ export function xmlEscape(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+/**
+ * The create-call parameters that ask Plivo for synchronous answering-machine detection: `true`
+ * (Plivo answers the call to us with its verdict; `hangup` would have Plivo hang a machine up
+ * itself and tell only the hangup callback, which leaves the verdict to one callback we cannot
+ * ask again), and the time it may listen, {@link MACHINE_DETECTION_MAX_SECONDS} in ms (Plivo takes
+ * 2000–10000, default 5000). No `machine_detection_url`: that would make it asynchronous, the call
+ * answered to us first and a machine's verdict arriving after an agent may have been joined.
+ */
+export function plivoMachineDetectionParams(): { machine_detection: 'true'; machine_detection_time: number } {
+  return { machine_detection: 'true', machine_detection_time: MACHINE_DETECTION_MAX_SECONDS * 1000 };
 }
 
 const positiveInt = (n: number | undefined): number | undefined =>
@@ -453,6 +471,9 @@ export class PlivoAdapter implements TelephonyProvider {
       ring_method: 'POST',
       time_limit: timeLimit,
       ring_timeout: this.settings.ringTimeoutSeconds,
+      // Synchronous detection: no `machine_detection_url`, so the verdict rides on the answer
+      // callback, which Plivo sends once it has one (`plivoMachineDetectionParams`).
+      ...(req.machineDetection ? plivoMachineDetectionParams() : {}),
     };
     log.info(
       {
@@ -462,6 +483,7 @@ export class PlivoAdapter implements TelephonyProvider {
         answerUrl: redactUrlTail(answerUrl),
         statusUrl: redactUrlTail(statusUrl),
         timeLimit,
+        machineDetection: req.machineDetection === true,
         rateWaitMs: gate.waitedMs,
       },
       'Initiating Plivo call',

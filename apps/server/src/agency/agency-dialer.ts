@@ -1042,6 +1042,11 @@ export class AgencyDialer implements PooledDialer {
       // bind reads it back (`session.browserLegGraceMs`), so a socket that drops
       // after the answer gets the same window an early-bound one would.
       browserCloseGraceMs: DEFERRED_HANGUP_MS,
+      // Answering-machine detection (docs/predictive.md stage 8), on the campaign's paced dials
+      // only: a wrap-up redial and the agent's own dial have an agent listening, who hears a
+      // machine for themselves. The bridge asks only a carrier that declares it, and ends a
+      // machine's answer `machine` before any agent is joined or picked.
+      machineDetection: cmd.campaign.machine_detection === true && !cmd.redial && !cmd.agentDial,
     };
   }
 
