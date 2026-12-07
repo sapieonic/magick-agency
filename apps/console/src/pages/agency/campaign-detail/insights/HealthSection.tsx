@@ -86,7 +86,7 @@ export function HealthSection({
     >
       <StatGrid>
         <Kpi
-          label={`Abandonment vs ${ceilingPctText(ceiling)} ceiling`}
+          label={`Abandonment vs ${ceilingPctText(ceiling)} pause limit`}
           value={rateText(abandonment)}
           withheld={abandonment.kind !== 'value'}
           // The builder's meter, read-only, on its scale (`abandonmentCeiling.ts`, "One scale").

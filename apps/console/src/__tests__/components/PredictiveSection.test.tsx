@@ -51,11 +51,18 @@ describe('PredictiveSection', () => {
     // The meter's line is the target, not the pause limit.
     expect(within(abandoned).getByTestId('abandonment-meter-value').textContent).toBe('2%');
     expect(within(abandoned).getByTestId('abandonment-meter-rate')).toBeTruthy();
+    // A target, not where it pauses: a neutral marker, no tint past it.
+    expect(within(abandoned).getByTestId('abandonment-meter').getAttribute('data-tone')).toBe('target');
+    expect(within(abandoned).queryByTestId('abandonment-meter-beyond')).toBeNull();
     expect(within(abandoned).getByTestId('predictive-pause-limit').textContent)
       .toBe('Pause limit 3%, judged over the last 24 hours (now 1.2%), not today.');
     expect(tile('kpi-predictive-no-agent').textContent).toContain('7');
     expect(tile('kpi-predictive-rings-cancelled').textContent).toMatch(/12.*Counted in the campaign’s dials and connect rate\./);
     expect(tile('kpi-predictive-pooled').textContent).toContain('3,800');
+    // Plain words for a supervisor: no "brake", no "ring first", the label not repeated by its line.
+    expect(tile('kpi-predictive-pooled').textContent).toContain('Calls rung for the team');
+    expect(panel.textContent).not.toMatch(/brake|ring first|ring-first/i);
+    expect(tile('kpi-predictive-ratio').textContent).toContain('It adjusts itself every 15 seconds.');
     expect(tile('kpi-predictive-wait').textContent).toContain('420 ms');
     expect(tile('kpi-predictive-wait').textContent).toContain('9 in 10 within 1.3 s');
   });

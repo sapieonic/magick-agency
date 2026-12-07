@@ -8,18 +8,38 @@ import { formatCount, pct, plural } from '../format/number';
  * Health tab's Predictive dialling panel. One place, so the three say the same thing.
  */
 
-/** Why it dials 1:1, after "Dialling 1:1: " (PD10's example: "predictive is off on this server"). */
+/** The reasons said in the same words on the setup screens and the campaign's health. */
+export type PredictiveReasonWithClause = 'flag_off' | 'media_workers' | 'carrier_not_capable';
+
+/**
+ * Why predictive dialling cannot run, one clause per reason, in the one wording every screen uses:
+ * the health strip, Live floor's card and Health's panel after "Dialling 1:1: ", and, as a sentence
+ * (`predictiveReasonSentence`), the disabled Predictive card and the setup's 1:1 line
+ * (`utils/agency/dialling.ts`). Plain words: no "machines" (answering machines are something else
+ * on the same screen) and no vendor.
+ */
+export const PREDICTIVE_REASON_CLAUSE: Readonly<Record<PredictiveReasonWithClause, string>> = {
+  flag_off: 'predictive dialling is not turned on for this account',
+  media_workers: 'this service cannot dial predictively yet',
+  carrier_not_capable: 'this campaign’s carrier account cannot stop a call while it rings',
+};
+
+/** A reason's clause as a sentence of its own: "This service cannot dial predictively yet." */
+export function predictiveReasonSentence(reason: PredictiveReasonWithClause): string {
+  const clause = PREDICTIVE_REASON_CLAUSE[reason];
+  return `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
+}
+
+/** Why it dials 1:1, after "Dialling 1:1: " (PD10). */
 export function oneToOneReasonText(
   reason: AgencyPredictiveOneToOneReason,
   agents?: { onCampaign?: number; minimum?: number },
 ): string {
   switch (reason) {
     case 'flag_off':
-      return 'predictive is off for this account';
     case 'media_workers':
-      return 'predictive is off on this server';
     case 'carrier_not_capable':
-      return 'this campaign’s carrier cannot cancel ringing calls';
+      return PREDICTIVE_REASON_CLAUSE[reason];
     case 'agents_below_minimum': {
       const on = agents?.onCampaign;
       const min = agents?.minimum;
@@ -48,8 +68,8 @@ export function oneToOneHeadline(stall: Extract<AgencyStall, { code: 'predictive
  */
 export const ONE_TO_ONE_ADVICE: Record<AgencyPredictiveOneToOneReason, string> = {
   flag_off: 'Ask support to turn predictive dialling back on for this account.',
-  media_workers: 'Ask support: predictive dialling needs a change to this server’s set-up.',
-  carrier_not_capable: 'Pause it and choose a carrier that can cancel ringing calls, or move it to power dialling.',
+  media_workers: 'Ask support: this service needs a change before it can dial predictively.',
+  carrier_not_capable: 'Pause it and choose another carrier account on Name & number, or switch it to Power.',
   agents_below_minimum: 'It goes back to predictive on its own once enough agents join.',
 };
 
@@ -148,7 +168,7 @@ export function predictivePanelFigures(
     }
     return {
       value: ratioText(predictive.ratio),
-      sub: `Most ${ratioText(predictive.ceiling)}. The brake moves it every 15 seconds.`,
+      sub: `Most ${ratioText(predictive.ceiling)}. It adjusts itself every 15 seconds.`,
       withheld: false,
     };
   })();
@@ -204,7 +224,7 @@ export function predictivePanelFigures(
     },
     pooledDials: {
       value: formatCount(today.pooled_dials),
-      sub: 'Dials placed ring first: the agent is picked when the customer answers.',
+      sub: 'Rung before an agent was chosen: the first free agent takes the customer who answers.',
       withheld: false,
     },
     wait: today.answer_to_agent_ms
@@ -213,7 +233,7 @@ export function predictivePanelFigures(
         sub: `The middle wait. 9 in 10 within ${waitText(today.answer_to_agent_ms.p90)}, over ${plural(today.pooled_bound, 'call')} joined to an agent today.`,
         withheld: false,
       }
-      : { value: '—', sub: 'No ring-first call has reached an agent today.', withheld: true },
+      : { value: '—', sub: 'No call rung for the team has reached an agent today.', withheld: true },
     dayNote: `today from midnight (${today.timezone})`,
   };
 }

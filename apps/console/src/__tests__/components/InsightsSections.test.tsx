@@ -767,7 +767,7 @@ describe('health and compliance', () => {
 
   it('names a two-decimal ceiling as stored, not rounded', () => {
     const kpi = showAbandonment(7.25, 21);
-    expect(kpi.textContent).toContain('Abandonment vs 7.25% ceiling');
+    expect(kpi.textContent).toContain('Abandonment vs 7.25% pause limit');
     expect(within(kpi).getByTestId('abandonment-meter-value').textContent).toBe('7.25%');
   });
 

@@ -36,9 +36,9 @@ const GUARDRAIL = { ceilingPct: 3, rate24hPct: 1.2 };
 
 describe('oneToOneReasonText', () => {
   it('names each reason in plain words, and the agents and minimum when too few are on (PD9, PD10)', () => {
-    expect(oneToOneReasonText('flag_off')).toBe('predictive is off for this account');
-    expect(oneToOneReasonText('media_workers')).toBe('predictive is off on this server');
-    expect(oneToOneReasonText('carrier_not_capable')).toBe('this campaign’s carrier cannot cancel ringing calls');
+    expect(oneToOneReasonText('flag_off')).toBe('predictive dialling is not turned on for this account');
+    expect(oneToOneReasonText('media_workers')).toBe('this service cannot dial predictively yet');
+    expect(oneToOneReasonText('carrier_not_capable')).toBe('this campaign’s carrier account cannot stop a call while it rings');
     expect(oneToOneReasonText('agents_below_minimum', { onCampaign: 6, minimum: 10 }))
       .toBe('6 agents on the campaign, predictive needs 10');
     expect(oneToOneReasonText('agents_below_minimum', { onCampaign: 0, minimum: 1 }))
@@ -84,7 +84,7 @@ describe('predictiveCardLine (Live floor)', () => {
 describe('predictivePanelFigures (Health)', () => {
   it('reads out a judged day: the rate against the target, the pause limit on its own window, every count', () => {
     const f = predictivePanelFigures(engine(), GUARDRAIL, 'running');
-    expect(f.ratio).toEqual({ value: '1.6', sub: 'Most 2. The brake moves it every 15 seconds.', withheld: false });
+    expect(f.ratio).toEqual({ value: '1.6', sub: 'Most 2. It adjusts itself every 15 seconds.', withheld: false });
     expect(f.abandoned).toMatchObject({ value: '1.4%', ratePct: 1.40625, targetPct: 2, withheld: false });
     expect(f.abandoned.sub).toBe('9 of 640 answered calls today.');
     // A different window, said so: never drawn against today's rate.
@@ -115,7 +115,7 @@ describe('predictivePanelFigures (Health)', () => {
 
   it('the ratio: 1 with the reason on a 1:1 path, a dash when not known or not running', () => {
     expect(predictivePanelFigures(engine({ ratio: 1, one_to_one_reason: 'media_workers' }), GUARDRAIL, 'running').ratio)
-      .toEqual({ value: '1', sub: 'Dialling 1:1: predictive is off on this server.', withheld: false });
+      .toEqual({ value: '1', sub: 'Dialling 1:1: this service cannot dial predictively yet.', withheld: false });
     expect(predictivePanelFigures(engine({ ratio: null }), GUARDRAIL, 'running').ratio)
       .toMatchObject({ value: '—', withheld: true, sub: 'Not known on this server just now. Refresh in a moment.' });
     expect(predictivePanelFigures(engine({ ratio: null }), GUARDRAIL, 'paused').ratio)

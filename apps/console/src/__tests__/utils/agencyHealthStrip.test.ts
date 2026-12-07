@@ -396,18 +396,18 @@ describe('predictive_one_to_one copy', () => {
     expect(stallCopy(stall('agents_below_minimum', 1, 2), fmt).headline)
       .toBe('Dialling 1:1: 1 agent on the campaign, predictive needs 2.');
     const off = stallCopy(stall('flag_off'), fmt);
-    expect(off.headline).toBe('Dialling 1:1: predictive is off for this account.');
+    expect(off.headline).toBe('Dialling 1:1: predictive dialling is not turned on for this account.');
     expect(off.advice).not.toMatch(/on its own/);
     expect(off.advice).toMatch(/support/);
     // PD10's own example. Neither a server setting nor a carrier changes by itself.
     const server = stallCopy(stall('media_workers'), fmt);
-    expect(server.headline).toBe('Dialling 1:1: predictive is off on this server.');
+    expect(server.headline).toBe('Dialling 1:1: this service cannot dial predictively yet.');
     expect(server.advice).not.toMatch(/on its own/);
     expect(server.advice).toMatch(/support/);
     const carrier = stallCopy(stall('carrier_not_capable'), fmt);
-    expect(carrier.headline).toBe('Dialling 1:1: this campaign’s carrier cannot cancel ringing calls.');
+    expect(carrier.headline).toBe('Dialling 1:1: this campaign’s carrier account cannot stop a call while it rings.');
     expect(carrier.advice).not.toMatch(/on its own/);
-    expect(carrier.advice).toMatch(/carrier that can cancel ringing calls/);
+    expect(carrier.advice).toMatch(/choose another carrier account on Name & Number, or switch it to Power\./i);
     // A reason this build does not know: no promise either way.
     const unknown = stallCopy(stall('something_new'), fmt);
     expect(unknown.headline).toBe('Dialling 1:1: predictive dialling cannot run now.');
