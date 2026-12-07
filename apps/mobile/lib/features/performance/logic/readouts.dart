@@ -63,12 +63,20 @@ class HeadlineFigure {
 /// Dials · connect rate · conversations, always all three, always in that
 /// order (`headlineTrio`), and Calls taken fourth only when the agent took a
 /// predictive call. Null [totals] is "did not load".
+/// The fewest dials of an agent's own over which a connect rate is quoted beside calls taken: the
+/// contract's `AGENCY_ROSTER_MIN_RATE_DENOMINATOR` (packages/contracts/src/agency/performance.ts).
+const int rosterMinRateDenominator = 20;
+
 List<HeadlineFigure> headlineTrio(AgentStatsTotals? totals) {
   final rate = totals?.connectRatePct;
   final taken = totals?.callsTaken ?? 0;
   // CP19: with nothing dialled for them, the connect rate is a dash with its reason, never "Not
   // measured yet" nor near 100%.
-  final rung = totals != null && connectRateRungForTeam(quotable: rate != null, callsTaken: taken);
+  // A rate is quoted beside calls taken only over enough dials of the agent's own (the roster's
+  // floor, `AGENCY_ROSTER_MIN_RATE_DENOMINATOR`), as the console's `headlineTrio` does: 2 own dials
+  // beside 40 calls taken would read 100% (CP19).
+  final quotable = rate != null && (taken == 0 || (totals?.attempts ?? 0) >= rosterMinRateDenominator);
+  final rung = totals != null && connectRateRungForTeam(quotable: quotable, callsTaken: taken);
   return [
     HeadlineFigure(
       key: 'attempts',

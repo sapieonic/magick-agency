@@ -91,6 +91,10 @@ void main() {
       final mixed = headlineTrio(totals(callsTaken: 5));
       expect(mixed.map((x) => x.value), ['142', '38%', '54', '5']);
       expect(mixed[1].why, isNull);
+      // A few dials of their own beside calls taken: no rate quoted, as the console (CP19).
+      final thin = headlineTrio(totals(attempts: 2, connected: 42, connectRate: 100, callsTaken: 40));
+      expect(thin[1].value, '—');
+      expect(thin[1].why, rungForTeamShort);
       // A power agent keeps three.
       expect(headlineTrio(totals()).map((x) => x.key), ['attempts', 'connect_rate', 'connected']);
     });
