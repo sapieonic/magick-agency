@@ -90,11 +90,11 @@ describe('PredictivePacingState', () => {
     s.track({ ...(row as object), id: 'c2' } as never);
     clock = 15_000;
     await s.cadence();
-    expect((set.mock.lastCall![0] as Array<{ campaign_id: string }>).map((x) => x.campaign_id).sort()).toEqual(['c1', 'c2']);
+    expect((set.mock.lastCall![0] as ReadonlyArray<{ campaign_id: string }>).map((x) => x.campaign_id).sort()).toEqual(['c1', 'c2']);
     set.mockClear();
     s.forget('c1');
     expect(set).toHaveBeenCalledTimes(1);
-    expect((set.mock.lastCall![0] as Array<{ campaign_id: string }>).map((x) => x.campaign_id)).toEqual(['c2']);
+    expect((set.mock.lastCall![0] as ReadonlyArray<{ campaign_id: string }>).map((x) => x.campaign_id)).toEqual(['c2']);
     // Forgetting one not tracked publishes nothing.
     s.forget('c1');
     expect(set).toHaveBeenCalledTimes(1);

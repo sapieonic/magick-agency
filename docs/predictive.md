@@ -488,8 +488,9 @@ per tick, the path of a predictive campaign, and the health read uses the same r
   all the process's predictive campaigns (`predictive-brake.repository.ts`, the guardrail's
   predicate; "today" is the campaign's own calendar day, PR19), a failed read changing nothing. The
   statement reads the asked campaigns' answers of the last 26 hours once, by an index range on
-  `answered_at`, before joining them to the campaigns: its cost follows the account's answered calls
-  of a day, never a campaign's history (`predictive-brake-plan.test.ts`). A
+  `answered_at`, before joining them to the campaigns: its cost follows all campaigns' answered
+  calls of the last 26 hours (the range is on `answered_at` alone, the campaigns a filter on it, as
+  the 24-hour guardrail's read is), never a campaign's history (`predictive-brake-plan.test.ts`). A
   PD10 fallback holds the ratio at 1 (PR20).
 - **Surplus cancel**: on a ring-first tick, what rings above `FLOOR(ratio × (free + 1))` for 2 s is
   hung up, newest first, only on a carrier that declares `cancelsRinging` (PR21). A cancelled dial

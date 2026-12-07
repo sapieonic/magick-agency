@@ -77,6 +77,17 @@ describe('predictiveConditionsRefusal', () => {
     expect(judge({ ...PREDICTIVE, status: 'paused' }, { dialling_mode: 'power' })).toBeNull();
   });
 
+  it('2. "Pause it first." only to a running campaign: a stopped or completed one cannot be paused', () => {
+    const say = (status: PredictiveCampaignStored['status']) => predictiveConditionsRefusal({
+      stored: { ...POWER, status }, body: { dialling_mode: 'predictive' },
+      after: predictiveViewAfter({ ...POWER, status }, { dialling_mode: 'predictive' }), flagEnabled: true,
+    })?.message;
+    expect(say('running')).toMatch(/it is running\. Pause it first\.$/);
+    for (const status of ['stopping', 'completed', 'stopped'] as const) {
+      expect(say(status), status).toBe(`The dialling mode can be changed only while the campaign is a draft or paused; it is ${status}.`);
+    }
+  });
+
   it('3. PD4 both ways, and together with pool (or with power) it is fine', () => {
     expect(judge({ ...POWER, assignment_mode: 'strict' }, { dialling_mode: 'predictive' })).toBe('predictive_needs_shared_list');
     expect(judge(null, { ...OK_CREATE, assignment_mode: 'preferred' })).toBe('predictive_needs_shared_list');

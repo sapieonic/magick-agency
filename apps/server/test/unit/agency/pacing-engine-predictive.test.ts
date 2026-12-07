@@ -468,6 +468,17 @@ describe('1:1 by the power path (PD9, PD10), and back', () => {
     expect(r.pooled.dialPooled).not.toHaveBeenCalled();
   });
 
+  it('a flag reading for a campaign gone from the active list is pruned by the supervise pass', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 4 }]);
+    await r.e.tickOnce('camp-p');
+    // Filled by the tick and never led here, so nothing but the prune can drop it.
+    expect((r.e as any).predictiveFlags.has('camp-p')).toBe(true);
+    expect((r.e as any).led.has('camp-p')).toBe(false);
+    repos.campaign.findActive.mockResolvedValueOnce([]);
+    await (r.e as any).superviseOnce();
+    expect((r.e as any).predictiveFlags.has('camp-p')).toBe(false);
+  });
+
   it('the flag reading is cached: a tick within its TTL costs no flag read', async () => {
     const r = rig([{ row: PREDICTIVE, agents: 4 }]);
     await r.e.tickOnce('camp-p');
