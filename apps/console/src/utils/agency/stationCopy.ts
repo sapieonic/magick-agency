@@ -476,8 +476,8 @@ export function missedReleaseLine(reason: string): string {
 
 /**
  * Finish work refused or failed: `POST /sessions/:id/leave`, keyed on the server's code. The work
- * is still open. A session already ended (`session_ended`, a 404) is not here: that is finished,
- * and the station goes.
+ * is still open. A session already ended (`session_ended`) is not here: that is finished, and
+ * the station goes. A 404 (no code) is here, as a failure: it does not say the session ended.
  */
 export function leaveRefusedLine(code: string | null): string {
   switch (code) {
