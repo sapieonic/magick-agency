@@ -254,6 +254,8 @@ Copy is exact. Sample data in the mock-ups: agent Sunita Yadav, work "Sahyadri F
 | Words for refusals and notices | The station's own, keyed on the server's code (AS15); never the server's sentence | The same |
 | Read aloud (AS13), as built | A speaker on What happened?'s tiles and on Call coming's opening line until the call connects; none on the call (What to say has no speakers), and whatever is being read stops when the screen changes: the device's speech can reach the customer through the agent's microphone | The same rule |
 | Stopping a call while it rings (AS11), as built | No button on Call coming; `E` then `E` stops it, and after the first `E` the footer says "Press E again to stop this call." | The app's own (not changed here) |
+| Save refused, as built | Keyed on the refusal's code, never on the status: a call the system closed (`attempt_auto_closed`: "This call was closed because what happened was not saved in time. You can take the next call.", and the next screen says the last call was closed until the next call comes), a call that never connected, and another outcome already saved (named) are each said as what they are. These and a call that is not the agent's are final: Save is disabled outright (not faded) until the next call, and Enter and Ctrl+Enter do nothing. The same outcome already saved (`already_dispositioned` naming the code the agent sent) is a save. No answer, a server error or a field to fix leaves Save as it was, for another press. A held Enter or Ctrl+Enter is one press | The app's own (not changed here) |
+| Finish work refused, as built | A live call (`agent_on_live_call`, `inbound_call_live`, `manual_call_live`): "Finish your call first. Leaving now would cut the customer off."; anything else, "Your work is still open. Try again." A session already ended (`session_ended`, or gone) is finished: the agent goes as when it succeeds | The app's `leaveRefusedCopy` (same words) |
 | A break that is refused, as built | Which break? stays open with the station's words for the refusal (by its code) and the list as the server re-read it. On Save & take break the outcome is saved only once the break is booked, so a refusal saves nothing and the agent picks again or cancels | The app's own (not changed here) |
 | No calls right now's reason, as built (02c) | Not dialling: "Your supervisor has stopped calls." only for a supervisor's pause or stop; the system's own pause (too many dropped calls) "Calls are paused for a short while."; a finished list "Every customer on this list has been called."; no reason yet (a list not started) "Calls have not started yet." One table (`NO_CALLS_STOPPED_WORDS`) for the app to mirror | The app mirrors the table |
 | 05d, as built | When the time runs out the server sends a wrap-up with no deadline held for an outcome: the ring stays, red, "Time is over 0:00" | The app's own (not changed here) |
@@ -371,7 +373,7 @@ Paths are relative to the repo root. "Bootstrap" is `AgencySessionBootstrap` (`p
 
 | Field | Where it comes from today | Status |
 |---|---|---|
-| Leave | `POST /sessions/:id/leave` (`useStationExit.ts`), refused during a call | Today |
+| Leave | `POST /sessions/:id/leave` (`useStationExit.ts`), refused during a call (said as such); `session_ended` counts as left | Today |
 | Day totals | As 5.2 | Today / **NEW** as there |
 | "1 call later is left for today" | As 5.2 (my callbacks) | **NEW** |
 

@@ -64,12 +64,17 @@ export type DispositionOutcome =
       dncRecorded?: boolean;
     }
   /**
-   * A **different** code is already recorded. Not an overwrite: the agent has to
-   * be told, because the record of a conversation is not silently rewritable.
+   * A **different** code is already recorded (`already_dispositioned`). Not an
+   * overwrite: the agent has to be told, because the record of a conversation is not
+   * silently rewritable. Always final: no retry can change it.
    */
-  | { kind: 'conflict'; recordedCode?: string }
-  /** The server refused it. `code` drives the pad's copy; `message` is the fallback. */
-  | { kind: 'rejected'; code: AgencyActionErrorCode | null; message: string; allowedCodes?: string[] }
+  | { kind: 'conflict'; code: 'already_dispositioned'; recordedCode?: string }
+  /**
+   * The server refused it. `code` drives the pad's copy; `message` is the fallback.
+   * `final`: no retry can change the answer ({@link FINAL_SAVE_REFUSALS}), so Save
+   * closes for this call. A network failure, a 5xx or a fixable field stays retryable.
+   */
+  | { kind: 'rejected'; code: AgencyActionErrorCode | null; message: string; allowedCodes?: string[]; final: boolean }
   /**
    * The response was for an attempt that is no longer on the station. Carries the
    * reason because a discard is never shown to the agent but must be **greppable**
@@ -77,6 +82,20 @@ export type DispositionOutcome =
    * is the answer to it.
    */
   | { kind: 'discarded'; reason: StaleDiscardReason };
+
+/**
+ * Save refusals that are the call's fact, not the request's: the system closed the call
+ * (`attempt_auto_closed`), it never connected (`attempt_not_dispositionable`), something
+ * else is saved on it (`already_dispositioned`), or it is not this agent's
+ * (`not_your_attempt`). Sending again answers the same, so Save closes for the call
+ * rather than inviting a press that can only fail.
+ */
+export const FINAL_SAVE_REFUSALS: readonly AgencyActionErrorCode[] = [
+  'attempt_auto_closed',
+  'attempt_not_dispositionable',
+  'already_dispositioned',
+  'not_your_attempt',
+];
 
 export interface RawSubmitResponse {
   status: number;
@@ -94,7 +113,15 @@ export interface RawSubmitResponse {
  *
  * Exported because the classification is worth unit-testing on its own.
  */
-export function classifySubmitOutcome(response: RawSubmitResponse): DispositionOutcome {
+export function classifySubmitOutcome(
+  response: RawSubmitResponse,
+  /**
+   * The code this request sent. An `already_dispositioned` naming this same code is the
+   * agent's own earlier save (a second tab, or a first send whose answer was lost), so it
+   * reads as saved: it is.
+   */
+  submittedCode?: string,
+): DispositionOutcome {
   const body = (response.body ?? {}) as Record<string, unknown>;
 
   if (response.status >= 200 && response.status < 300) {
@@ -120,17 +147,23 @@ export function classifySubmitOutcome(response: RawSubmitResponse): DispositionO
   const code = typeof body['code'] === 'string' ? (body['code'] as AgencyActionErrorCode) : null;
   const message = typeof body['message'] === 'string' ? body['message'] : 'That disposition could not be saved.';
 
-  if (response.status === 409 || code === 'already_dispositioned') {
-    return {
-      kind: 'conflict',
-      recordedCode: typeof body['disposition_code'] === 'string' ? body['disposition_code'] : undefined,
-    };
+  // Keyed on the code, never on the status alone: a 409 is also the server saying the call
+  // was closed (`attempt_auto_closed`) or never connected, and calling those "something
+  // else is saved" told the agent a fact that was not true.
+  if (code === 'already_dispositioned') {
+    const recordedCode = typeof body['disposition_code'] === 'string' ? body['disposition_code'] : undefined;
+    if (submittedCode !== undefined && recordedCode === submittedCode) {
+      // Nothing about when we call again is known from a refusal, so nothing is claimed.
+      return { kind: 'saved', nextAttemptAt: null };
+    }
+    return { kind: 'conflict', code, recordedCode };
   }
 
   return {
     kind: 'rejected',
     code,
     message,
+    final: code !== null && FINAL_SAVE_REFUSALS.includes(code),
     // Present on `unknown_disposition_code` and `unknown_break_reason`, and the
     // reason a console holding a stale catalog can recover in one round trip
     // rather than making the agent re-bootstrap mid-shift.
@@ -177,6 +210,8 @@ export function handleSubmitResponse(
   inFlight: InFlightDisposition,
   response: RawSubmitResponse,
   currentAttemptId: string | null,
+  /** The code the request sent: {@link classifySubmitOutcome}'s `submittedCode`. */
+  submittedCode?: string,
 ): DispositionOutcome {
   const ok = response.status >= 200 && response.status < 300;
 
@@ -190,7 +225,7 @@ export function handleSubmitResponse(
 
   if (decision.action === 'discard') return { kind: 'discarded', reason: decision.reason };
 
-  return classifySubmitOutcome(response);
+  return classifySubmitOutcome(response, submittedCode);
 }
 
 /**

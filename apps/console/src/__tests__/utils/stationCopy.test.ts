@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   DOING_WORDS,
   INBOUND_NOTICE_COPY,
+  LAST_CALL_AUTO_CLOSED,
   LAST_OUTCOME_LOST,
   dncDoneLine,
   dncFailedLine,
@@ -17,6 +18,7 @@ import {
   SOFTPHONE_CLOSE_COPY,
   helpAnsweredLine,
   joinRefusedLine,
+  leaveRefusedLine,
   switchFailedLine,
   helpRefusedLine,
   backToCallsRefusedLine,
@@ -74,7 +76,7 @@ const SERVER_CODES: (string | null)[] = [
   'session_ended', 'session_on_other_campaign', 'agent_on_live_call', 'no_station', 'attempt_not_live', 'campaign_not_running',
   'feature_disabled', 'not_staffed', 'state_changing', 'redial_not_allowed', 'redial_limit_reached', 'disposition_already_submitted',
   'redial_blocked_dnc', 'redial_blocked_calling_hours', 'redial_blocked', 'inbound_call_live', 'manual_call_live', 'dial_failed',
-  'unknown_attempt', null,
+  'unknown_attempt', 'attempt_auto_closed', null,
 ];
 
 /** What `POST /sessions` can refuse with, and the client's own `no_campaign`. */
@@ -89,6 +91,7 @@ const ALL = [
   ...everyString(DOING_WORDS),
   ...everyString(INBOUND_NOTICE_COPY),
   LAST_OUTCOME_LOST,
+  LAST_CALL_AUTO_CLOSED,
   dncDoneLine(true),
   dncDoneLine(false),
   ...SERVER_CODES.flatMap((code) => [
@@ -99,6 +102,7 @@ const ALL = [
     redialRefusedLine(code, null),
     saveRefusedLine(code),
     breakRefusedLine(code),
+    leaveRefusedLine(code),
   ]),
   ...JOIN_CODES.flatMap((code) => [403, 404, 409, 500, 503, null].flatMap((status) => [
     joinRefusedLine({ code, status }),
@@ -149,6 +153,26 @@ describe('the station’s own words (AS15, spec §6.6)', () => {
 
   it('spells the British way', () => {
     expect(ALL.filter((line) => /\b(canceled|color|dialed|redialed|organization|center)\b/i.test(line))).toEqual([]);
+  });
+});
+
+describe('a save refused, by what is true of the call', () => {
+  it('tells a closed call, a call that never connected and another outcome saved apart', () => {
+    const lines = ['attempt_auto_closed', 'attempt_not_dispositionable', 'already_dispositioned'].map(saveRefusedLine);
+    expect(new Set(lines).size).toBe(3);
+    // The closed call says why, and that the agent can go on.
+    expect(saveRefusedLine('attempt_auto_closed')).toMatch(/not saved in time/);
+    expect(saveRefusedLine('attempt_auto_closed')).toMatch(/next call/);
+  });
+});
+
+describe('Finish work refused (keyed on the code)', () => {
+  it('says to finish the call for every live-call refusal, and the plain line otherwise', () => {
+    for (const code of ['agent_on_live_call', 'inbound_call_live', 'manual_call_live']) {
+      expect(leaveRefusedLine(code)).toBe('Finish your call first. Leaving now would cut the customer off.');
+    }
+    expect(leaveRefusedLine(null)).toBe(STATION_COPY.finishFailed);
+    expect(leaveRefusedLine('state_changing')).toBe(STATION_COPY.finishFailed);
   });
 });
 
