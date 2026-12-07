@@ -14,6 +14,7 @@ import {
 } from '../db/repositories/agency.repository.js';
 import type { StationRegistry } from './station-registry.js';
 import { AgentStateMachine, AGENT_LEASE_MS, type AgentSetResult, type PooledReservationResult } from './agent-state-machine.js';
+import { withTimeoutOr } from '../utils/with-timeout.js';
 import type { DialCommand, DialOptions } from './dial-dispatcher.js';
 // The pure row → wire projection, imported from its leaf rather than the barrel: the
 // dialer's unit tests replace the barrel wholesale, and the panel's shape is not a mock's to make.
@@ -229,7 +230,7 @@ function phoneDigits(phone: string | null | undefined): string {
  */
 function isSupersedable(live: LiveAttempt): boolean {
   return !live.placing && live.answeredAt === null && live.bridgedAt === null && !live.abandoned
-    && !live.cmd.redial && !live.supersededByInbound && !live.pooled;
+    && !live.cmd.redial && !live.supersededByInbound && !isPooledUnbound(live.cmd);
 }
 
 /**
@@ -237,7 +238,7 @@ function isSupersedable(live: LiveAttempt): boolean {
  * bridged, not abandoned, not already being cancelled as surplus. A dial still being placed counts.
  */
 function isRingingPooled(live: LiveAttempt, campaignId: string): boolean {
-  return live.pooled === true && live.cmd.campaignId === campaignId && live.answeredAt === null
+  return isPooledUnbound(live.cmd) && live.cmd.campaignId === campaignId && live.answeredAt === null
     && live.bridgedAt === null && !live.abandoned && !live.surplusCancel;
 }
 
@@ -281,21 +282,13 @@ export async function pickWithin(
   deadlineMs: number,
   onLate: (sessionId: string) => void,
 ): Promise<PooledReservationResult> {
-  let timer: NodeJS.Timeout | undefined;
-  let timedOut = false;
-  const deadline = new Promise<PooledReservationResult>((resolve) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      resolve({ picked: null, reason: 'unavailable' });
-    }, deadlineMs);
-  });
-  void pick.then((res) => { if (timedOut && res.picked) onLate(res.picked); }, () => undefined);
-  try {
-    return await Promise.race([pick, deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await withTimeoutOr(pick, deadlineMs, PICK_TIMED_OUT);
+  if (res === PICK_TIMED_OUT) void pick.then((late) => { if (late.picked) onLate(late.picked); }, () => undefined);
+  return res;
 }
+
+/** {@link pickWithin}'s answer past its deadline (one object, so it is told from a real `unavailable`). */
+const PICK_TIMED_OUT: PooledReservationResult = Object.freeze({ picked: null, reason: 'unavailable' as const });
 
 export class AgencyDialer implements PooledDialer {
   /** attemptId → the renewer keeping its agent lease alive. */
@@ -552,28 +545,9 @@ export class AgencyDialer implements PooledDialer {
     // is here because a `null` would reach `WHERE root_contact_id =
     // $1` and match nothing (NULL is never equal to anything) — the fallback makes
     // that case degrade to "this contact's own history" instead of silently to
-    // "no history", which is the same class of answer the catch below produces.
+    // "no history", which is the same class of answer {@link panelFor}'s catch produces.
     // The import's column order (AS20) is read beside the history; it never throws.
-    const columnOrder = this.columnOrderOf(cmd.campaign);
-    let priors: AgencyPriorAttempt[] = [];
-    try {
-      const rows = await agencyAttemptRepository.findPriorForContactLineage(
-        cmd.contact.root_contact_id ?? cmd.contactId,
-        attemptId,
-      );
-      priors = rows.map(projectPriorAttempt);
-    } catch (err) {
-      // History is nice-to-have; its absence must not cost the call. The panel
-      // renders without it rather than the customer never being dialed.
-      //
-      // ⚠️ Do not "improve" this by letting the error propagate now that the read
-      // spans a lineage and two joins. A bigger read is a bigger thing to fail,
-      // which makes this guard more important, not less — the customer is dialled
-      // either way and the agent simply sees no prior attempts.
-      log.warn({ err, attemptId }, 'Could not load prior attempts — sending panel without history');
-    }
-
-    const attempt = buildPanel(cmd, priors, await columnOrder);
+    const { priors, panel: attempt } = await this.panelFor(cmd);
 
     // ── 2. Push the panel. SYNCHRONOUS, and before the dial. ────────────────
     //
@@ -824,15 +798,7 @@ export class AgencyDialer implements PooledDialer {
 
     // The panel, built before the dial for the reason `executeDial` gives (step 1): history is
     // nice to have, and a failed read costs it, never the call.
-    const columnOrder = this.columnOrderOf(cmd.campaign);
-    let priors: AgencyPriorAttempt[] = [];
-    try {
-      const rows = await agencyAttemptRepository.findPriorForContactLineage(cmd.contact.root_contact_id ?? cmd.contactId, attemptId);
-      priors = rows.map(projectPriorAttempt);
-    } catch (err) {
-      log.warn({ err, attemptId }, 'Could not load prior attempts — the pooled panel goes without history');
-    }
-    const panel = buildPanel(cmd, priors, await columnOrder);
+    const { priors, panel } = await this.panelFor(cmd);
 
     if (opts.stillAuthorised && !opts.stillAuthorised()) {
       log.warn(
@@ -852,7 +818,7 @@ export class AgencyDialer implements PooledDialer {
       // Late-bound by construction: the panel is held for the answer, and an attempt nobody was
       // shown is announced to nobody (`isUnannounced`) whatever becomes of it.
       lateBinding: true, panel, panelDelivered: false, dialedAt, dialActivityShown: false,
-      abandonReason: null, placing: false, outcomeUnknownEnd: false, pooled: true,
+      abandonReason: null, placing: false, outcomeUnknownEnd: false,
       dialSettled: new Promise<boolean>((resolve) => { dialReturned = resolve; }),
     };
     this.liveByAttempt.set(attemptId, live);
@@ -1059,6 +1025,33 @@ export class AgencyDialer implements PooledDialer {
       // after the answer gets the same window an early-bound one would.
       browserCloseGraceMs: DEFERRED_HANGUP_MS,
     };
+  }
+
+  /**
+   * The panel's history and the panel itself, for {@link executeDial} and {@link dialPooled}:
+   * the contact lineage's prior attempts (`?? cmd.contactId`, see `executeDial` step 1) and the
+   * import's column order (AS20), read side by side.
+   */
+  private async panelFor(cmd: DialCommand): Promise<{ priors: AgencyPriorAttempt[]; panel: ReturnType<typeof buildPanel> }> {
+    const columnOrder = this.columnOrderOf(cmd.campaign);
+    let priors: AgencyPriorAttempt[] = [];
+    try {
+      const rows = await agencyAttemptRepository.findPriorForContactLineage(
+        cmd.contact.root_contact_id ?? cmd.contactId,
+        cmd.attemptId,
+      );
+      priors = rows.map(projectPriorAttempt);
+    } catch (err) {
+      // History is nice-to-have; its absence must not cost the call. The panel
+      // renders without it rather than the customer never being dialed.
+      //
+      // ⚠️ Do not "improve" this by letting the error propagate now that the read
+      // spans a lineage and two joins. A bigger read is a bigger thing to fail,
+      // which makes this guard more important, not less — the customer is dialled
+      // either way and the agent simply sees no prior attempts.
+      log.warn({ err, attemptId: cmd.attemptId }, 'Could not load prior attempts — sending panel without history');
+    }
+    return { priors, panel: buildPanel(cmd, priors, await columnOrder) };
   }
 
   /**
@@ -1349,7 +1342,7 @@ export class AgencyDialer implements PooledDialer {
     // into teardown — ending a live call the instant the carrier answered it.
     if (ev.phase === 'answered') {
       // A pooled dial picks its agent here (ring first, docs/predictive.md §6 stage 4).
-      if (live.pooled && isPooledUnbound(live.cmd)) await this.onPooledAnswered(live, ev);
+      if (isPooledUnbound(live.cmd)) await this.onPooledAnswered(live, ev);
       else await this.onAnswered(live, ev);
       return;
     }
@@ -1762,15 +1755,14 @@ export class AgencyDialer implements PooledDialer {
         // Undone before any await, so the `ended` arm (the no-agent action's end) finds a call
         // with no agent: no second release, no `released` to the agent from there.
         const announced = live.panelDelivered;
+        const pickedCmd = live.cmd;
         live.cmd = unbound;
         live.panelDelivered = false;
         this.stopLeaseRenewal(attemptId);
         if (announced) {
           // The panel is on their screen: clear it, with the reason the ended arm would have given.
           const reason = releaseReasonFor('abandoned', { agentHungUp: false });
-          this.stations.send(picked, {
-            event: 'released', attempt_id: attemptId, reason, requires_disposition: false, message: releaseMessageFor(reason),
-          });
+          this.sendReleased(pickedCmd, reason, false, releaseMessageFor(reason));
         }
         returning = this.releaseAgent(picked);
       }
