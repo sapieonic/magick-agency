@@ -730,7 +730,7 @@ Files: `analysis.service.ts`, `bridge-analysis-hooks.ts`, `dimension-presets.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/integration/analysis/pipeline.test.ts` (with identical truncated audio rescued by its second transcription, and an unchanged truncated recording transcribed twice over every attempt, TR1) | ~13 |
+| `apps/server/test/integration/analysis/pipeline.test.ts` (with identical truncated audio rescued by its second transcription, an unchanged truncated recording transcribed twice and then failed with attempts left, TR1, TR2; an MP3 holding the call analysed though its speech ends early, an unchanged short MP3 never transcribed and failed on the next attempt's first fetch) | ~13 |
 | `apps/server/test/integration/analysis/worker-pool.test.ts` | ~2 |
 | `apps/server/test/unit/analysis/analysis.service.test.ts` (with the fallback provider: asked after a refusal or three failed requests, never after a failed heartbeat (also one that fails just before the fallback) or a rate limit; when both fail, the more retryable outcome naming both, a rate-limited fallback leaving the primary's outcome alone; a log line per billed request with its outcome; `_meta.fallback_used` and `primary`; mutation-checked) | 49 |
 | `apps/server/test/unit/analysis/bootstrap-analysis.test.ts` | 17 |
@@ -1005,12 +1005,13 @@ Files: `account.validator.ts`, `analytics-dimension.validator.ts`, `auth.validat
 
 ### `apps/server/src/audio/`
 
-Clip decoding to PCM (`decode.ts`, decoder toolchain and truncation guard), `ensurePcmClip`, telephony clip format.
+Clip decoding to PCM (`decode.ts`, decoder toolchain and truncation guard), `ensurePcmClip`, telephony clip format. `audio-length.ts`: audio headers read without a decoder (MP3 frame headers, Xing, WAV chunks; shared with `decode.ts`'s estimators) and `measureRecordingLength`, how much audio a recording file holds (MP3 frames walked, WAV `data` bytes present; null for other formats), which the dialer analysis runner judges truncation by (TR2).
 
-Files: `decode.ts`, `ensure-pcm-clip.ts`, `telephony-clip.ts`
+Files: `audio-length.ts`, `decode.ts`, `ensure-pcm-clip.ts`, `telephony-clip.ts`
 
 | Test file | Cases |
 |---|---|
+| `apps/server/test/unit/audio/audio-length.test.ts` (a cut-short MP3 or WAV reads short though its header declares the whole file; null, never a short length, for what it cannot read; mutation-checked) | — |
 | `apps/server/test/unit/audio/decode-missing-decoder.test.ts` | 3 |
 | `apps/server/test/unit/audio/decode.test.ts` | 63 |
 | `apps/server/test/unit/audio/decoder-toolchain-packaging.test.ts` | 6 |
@@ -1189,7 +1190,7 @@ Files: `account-concurrency-guard.ts`, `concurrency-guard.ts`, `credential-concu
 | `apps/server/test/unit/core/concurrency-extend-lock.test.ts` | 21 |
 | `apps/server/test/unit/core/concurrency-guard.test.ts` | 25 |
 | `apps/server/test/unit/core/dialer-analysis-race.test.ts` | 4 |
-| `apps/server/test/unit/core/dialer-analysis-runner.test.ts` (with RC3's `access_refused` and `access_error` counted on `surface="analysis"`, and identical audio found short transcribed once more, then never again once found short twice, the count carried across attempts in the `AUDIO_TOO_SHORT` tag, TR1; a call under the analysis talk-time threshold transcribed, then skipped `ANALYSIS_TOO_SHORT` with its audio seconds metered and its talking style place given back) | 72 |
+| `apps/server/test/unit/core/dialer-analysis-runner.test.ts` (with RC3's `access_refused` and `access_error` counted on `surface="analysis"`, and truncation judged by the file's own length (a file holding the call analysed however early its speech ends, a short file never transcribed, the same short file re-fetched failing the job at once with no requeue, the transcript measure as the fallback for a file it cannot read, identical audio found short transcribed once more and then final), the tag carried across attempts, TR1, TR2, mutation-checked; a call under the analysis talk-time threshold transcribed, then skipped `ANALYSIS_TOO_SHORT` with its audio seconds metered and its talking style place given back) | 72 |
 | `apps/server/test/unit/core/dialer-analysis-runner-fallback.test.ts` (the runner over the real analysis service with a fallback: what a job becomes when one or both providers fail, rate limits included: a rate-limited fallback never reaches the breaker and its job uses an attempt; a claim lost before the fallback abandons the run; mutation-checked) | 8 |
 | `apps/server/test/unit/core/dialer-analysis-worker-handle.test.ts` | 3 |
 | `apps/server/test/unit/core/dialer-analysis-worker.test.ts` | 26 |

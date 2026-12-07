@@ -3248,6 +3248,29 @@ account (built to its v1 through the fake and the simulator), in a real browser.
   recording link (MV66), 402 retried for an hour (MV76), and the assumptions MagickVoice has not
   stated (an events retention of at least 7 days, MV122; a redelivery window of days, MV114).
 
+### Complete recordings failed as truncated, 2026-12-07 (TR2, [`decisions.md`](decisions.md) "Truncated recordings (TR)")
+
+The staging run of 2026-12-05 failed 320 analysis jobs `AUDIO_TOO_SHORT` after 960 attempts,
+72 % of them calls under 30 s, though by file size every recording held at least 95 % of its
+call. A recording was judged by its transcript's last timestamp against the talk time
+(`recording_duration_seconds` is never written), so speech ending a few seconds before the
+hang-up read as a cut-short file; each re-fetch returned the same bytes and the job was still
+requeued. Changes:
+- **The file decides** (TR2): the runner reads the downloaded recording's own length before
+  transcribing it (`audio/audio-length.ts`, `measureRecordingLength`: MP3 frames walked, WAV
+  `data` bytes present; no decoder, so no `mpg123` or `sndfile-programs` needed). A file
+  holding the call is analysed however early its speech ends; a file under 80 % of the call and
+  more than 2 s short is not transcribed. Other formats keep the transcript measure (TR1).
+  `decode.ts`'s announcement estimators now read headers through the same helpers.
+- **No futile retries** (TR2): a re-fetch, in the attempt or on the next one, that returns the
+  bytes already found truncated fails the job at once (a non-retryable `AUDIO_TOO_SHORT`, Loki
+  "Dialer recording unchanged since it was found truncated; failing without retry"). A file
+  still changing is retried as before.
+Jobs already failed this way are not requeued by this change; a manual retry judges them afresh.
+Not verified: a real carrier recording measured (the frame walk is tested on synthetic
+MPEG-2.5 8 kHz 32 kbps frames, the carriers' shape in the staging logs, and the committed LAME
+fixture), Twilio's and Plivo's WAV and MP3 recordings in particular.
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon
@@ -3387,6 +3410,7 @@ The full list is [`decisions.md`](decisions.md), §5. In short, all with Manas:
 | Live floor (2026-11-18) | Decide LF2 (a currency for Will pay), LF3 (customer names on the agent cards) and LF8 (Join call, whisper); ratify LF1, LF9 and LF10, and Phase 3's defaults LF11–LF35, LF37 and LF38 (LF21: no late callbacks to an agent on a break; LF27: Agents on every campaign's Settings). LF4–LF7 (Phase 3) decided 2026-11-19 and built; LF36 decided 2026-11-26 and built; LF39 decided 2026-11-24 and built (`decisions.md`, "Live floor (LF)") |
 | Archived campaigns (2026-11-21) | Ratify AR1–AR7: a flag beside the status; draft and stopped only, not completed; archived campaigns out of every list, picker and search (a picker keeps one it holds); `agency.campaigns.write`; only Start refused on an archived campaign, the console offering no new work on it |
 | Staging reports (2026-11-19) | Ratify AD1–AD2 (a summary reads "delayed" server-wide while the AI vendor's newest answer is a refusal) and TR1 (identical audio transcribed at most twice across attempts that end short, at worst 2 per attempt); run `terraform apply` in `grafana/` so `agy-analysis-vendor-refusing` exists; decide P3 soft-phone pickup, and a note on the agent app's Phone tab meanwhile |
+| Staging run (2026-12-05) | Ratify TR2 (a recording judged truncated by its file's own length, not its speech; a short file not transcribed; a re-fetch of the same truncated bytes fails the job at once); decide whether to store the carrier's reported recording duration (`recording_duration_seconds` is never written, so the expected length is the talk time) |
 | Predictive dialling (2026-12-06) | PD1–PD12 decided ([`predictive.md`](predictive.md)). Phase 1 (foundations, no change for callers) built and reviewed (§8). Open for Manas: the go/no-go (§9; on staging's histograms +45–55% talk time at ≤0.1% abandoned, ratio-only predictive; the exact database run on staging is his to make) and rulings PR1–PR14 (§10), PR2 (Twilio offered predictive by its capabilities, against PD3's "Plivo only") needing a decision |
 
 ## Deployment invariants

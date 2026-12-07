@@ -852,32 +852,43 @@ every account the caller belongs to (CH2) where every internal handler is single
   the transcribed seconds recorded in `analysis_audio_seconds` so usage counts still meter them),
   no analysis request and no talking style reading (the enqueue does not run the style gate for it,
   so it takes no place from the daily cap; a job enqueued with a style rubric before the threshold
-  was set or raised gives its `queued` place back, best effort); not a failure, never retried. A transcript covering under 80 % of the call's
-  recorded duration is a truncated fetch (a carrier serving the file before it is finished): the
-  runner re-fetches it in the same attempt (`DIALER_ANALYSIS_RECORDING_FETCH_RETRIES`, default 2,
-  delay doubling from `DIALER_ANALYSIS_RECORDING_FETCH_RETRY_DELAY_SECONDS`), then requeues it
-  `AUDIO_TOO_SHORT`, an attempt used. A transcription is paid for, so the same audio is
-  transcribed at most twice across attempts that each end `AUDIO_TOO_SHORT` (decision TR1): a
-  fetch whose bytes (length and SHA-256) match audio already found truncated is transcribed once
-  more, since "short" is read from the
-  transcript's own timestamps and a transcriber can stop early on a complete file; once those
-  bytes have come back short twice, in this attempt or earlier ones, a fetch of them is not
-  transcribed and counts as still truncated. Different audio is always transcribed, and starts its
-  own count. The fingerprint and its count travel in the requeued job's `error_message`
-  (`[recording sha256=… bytes=… covered=…s shortCount=N]`; a tag without `shortCount`, written
-  before it existed, reads as 1), read back only under `error_code = AUDIO_TOO_SHORT` and only while
-  the call's current `recording_duration_seconds` still finds it short, so a rate-limited requeue
-  or a manual retry transcribes afresh, as does any other ending in between (a retryable
-  `TRANSCRIPTION_FAILED` from a vendor 5xx or timeout, a re-fetch that throws). The job keeps all
-  its attempts: an unchanged truncated file costs 2 transcriptions over a run of `AUDIO_TOO_SHORT`
-  attempts, later attempts a fetch each, at worst 2 per attempt when other endings come between,
-  and a carrier that finishes late is still caught. Loki (component `dialer-analysis-runner`):
-  "Skipped transcribing a dialer recording identical to audio already found truncated" (`transcriptionSkipped`,
-  `shortTranscriptions`, `sincePreviousAttempt`) per skip; "Dialer recording still truncated after
-  in-attempt retries" carries the attempt's `transcriptions`, `shortTranscriptions`,
-  `recordingUnchanged` (the last fetch matched the truncated audio) and `transcriptionSkipped`;
-  "Dialer recording re-fetch succeeded" carries `recordingUnchanged` (a second transcription of
-  the same bytes rescued a transcriber's miss).
+  was set or raised gives its `queued` place back, best effort); not a failure, never retried. Truncation (a carrier serving
+  the file before it is finished) is judged against the call's expected length,
+  `recording_duration_seconds ?? talk_time_seconds`, and by the downloaded FILE's own length
+  where it can be read, before anything is transcribed (decision TR2; `audio/audio-length.ts`,
+  `measureRecordingLength`, no decoder): an MP3 by walking its Layer III frames (exact for CBR
+  and VBR; a Xing header frame holds no audio and is not counted; the walk must reach the end
+  of the file, short of a cut-short last frame and an ID3v1 tag, or nothing is read), a WAV
+  (sniffed by its `RIFF…WAVE` magic) by the `data` bytes present (not the size its header
+  declares, which a cut-short file keeps). A file holding under 80 % of the call and more than
+  2 s short of it (`FILE_MIN_COVERAGE_RATIO`, `FILE_SHORTFALL_GRACE_SECONDS`) is truncated and
+  is not transcribed; any other file is transcribed and analysed however early the speech in
+  it ends (goodbyes, trailing silence). A file whose length cannot be read (OGG, FLAC, M4A,
+  unrecognised bytes, an MP3 the walk cannot follow) falls back to the transcript: its last
+  word ending before 80 % of the call (`TRANSCRIPT_MIN_COVERAGE_RATIO`) is truncated, and the
+  same bytes get one more transcription before that is believed (TR1). A truncated fetch is
+  re-fetched in the same attempt (`DIALER_ANALYSIS_RECORDING_FETCH_RETRIES`, default 2, delay
+  doubling from `DIALER_ANALYSIS_RECORDING_FETCH_RETRY_DELAY_SECONDS`). Each fetch is
+  fingerprinted (length and SHA-256): a re-fetch that returns the very bytes already found
+  truncated, in this attempt or the job's previous one, fails the job at once as a
+  non-retryable `AUDIO_TOO_SHORT`, with no further wait and no requeue, whatever attempts are
+  left (TR2: the carrier is not changing the file). By the transcript fallback that is the
+  second short transcript of the same bytes. A file still changing and still short when the
+  re-fetches are spent is requeued `AUDIO_TOO_SHORT`, an attempt used. The fingerprint travels
+  in the requeued job's `error_message` (`[recording sha256=… bytes=… covered=…s shortCount=N
+  from=file|transcript]`; a tag without `shortCount` or `from`, written before them, reads as
+  1 and `transcript`), read back only under `error_code = AUDIO_TOO_SHORT` and only while the
+  call's current expected length still finds it short, so a rate-limited requeue or a manual
+  retry judges afresh, as does any other ending in between. A tag from the transcript measure
+  on bytes the file measure can read is measured again: a complete file earlier failed by its
+  early speech is analysed. Loki (component `dialer-analysis-runner`): "Dialer recording file is
+  shorter than the call; not transcribed" (`fileSeconds`, `expectedSeconds`,
+  `fileCoverageRatio`, `recordingFormat`, `recordingUnchanged`) per short file; "Dialer
+  recording still truncated after in-attempt retries" (retryable) and "Dialer recording
+  unchanged since it was found truncated; failing without retry" (final) carry `lengthFrom`,
+  `coverageRatio`, `transcriptions` and, for the transcript measure, `shortTranscriptions`;
+  "Dialer recording re-fetch succeeded" carries `lengthFrom` and `recordingUnchanged` (a
+  second transcription of the same bytes rescued a transcriber's miss).
 - **AI client layer** (`ai/`): the one place AI requests go out. `createAiClient` builds an
   `AiClient` for `openai_compatible` (OpenAI or any Chat Completions endpoint), `azure_openai`,
   `gemini` (native SDK, Files API) or `anthropic` (Anthropic's SDK, text only: post-call analysis
