@@ -79,6 +79,16 @@ describe('AbandonClipPicker', () => {
     expect(select().selectedOptions[0]!.textContent).toBe('A message no longer listed');
   });
 
+  it('shows a chosen message as chosen when the list could not be read, never as "Choose a message"', () => {
+    renderPicker({ clips: null, loading: false, error: 'Could not load the messages.' }, 'clip-sorry');
+    expect(select().value).toBe('clip-sorry');
+    expect(select().selectedOptions[0]!.textContent).toBe('A message not listed');
+    cleanup();
+    // Nothing chosen: nothing made up.
+    renderPicker({ clips: null, loading: false, error: 'Could not load the messages.' });
+    expect(Array.from(select().options, (o) => o.textContent)).toEqual(['Choose a message']);
+  });
+
   it('says when the account has none yet', () => {
     renderPicker({ clips: [], onUpload: vi.fn() });
     expect(screen.getByTestId('abandon-clip-empty').textContent).toBe('This account has no recorded messages yet. Upload one.');
@@ -89,17 +99,39 @@ describe('AbandonClipPicker', () => {
     const onUpload = vi.fn(async () => uploaded);
     const seen = renderPicker({ onUpload });
     const file = new File(['RIFF'], 'sorry.wav', { type: 'audio/wav' });
+    fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [file] } });
+    // A name to give it first, prefilled from the file's, labelled.
+    const name = screen.getByLabelText('Name for this recording') as HTMLInputElement;
+    expect(name.value).toBe('sorry');
+    expect(onUpload).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [file] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
     });
-    expect(onUpload).toHaveBeenCalledWith(file);
+    expect(onUpload).toHaveBeenCalledWith(file, 'sorry');
     await waitFor(() => expect(seen.selected).toBe('clip-new'));
+    expect(screen.queryByTestId('abandon-clip-pending')).toBeNull();
+  });
+
+  it('asks for a name rather than uploading under none, and Cancel drops the file', async () => {
+    const onUpload = vi.fn(async () => CLIPS[0]!);
+    renderPicker({ onUpload });
+    fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [new File(['RIFF'], 'a.wav')] } });
+    fireEvent.change(screen.getByTestId('abandon-clip-name'), { target: { value: '   ' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    });
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(screen.getByText('Give the recording a name.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('abandon-clip-pending')).toBeNull();
+    expect((screen.getByTestId('abandon-clip-upload') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('says an upload that failed, in the server’s words', async () => {
     const seen = renderPicker({ onUpload: vi.fn(async () => { throw new Error('This file is not a recording we can play.'); }) });
+    fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [new File(['x'], 'x.txt')] } });
     await act(async () => {
-      fireEvent.change(screen.getByTestId('abandon-clip-file'), { target: { files: [new File(['x'], 'x.txt')] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
     });
     expect(await screen.findByText('This file is not a recording we can play.')).toBeTruthy();
     expect(seen.selected).toBeNull();

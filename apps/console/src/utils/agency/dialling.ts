@@ -14,6 +14,7 @@ import type { ClientExposedAgencyFlagKey } from '@magick-agency/contracts/flags'
 import type { AgencyCampaign, AgencyCarrier } from '../../types/agency-campaign';
 import { errorCode } from '../agencyErrors';
 import { formatCount } from '../format/number';
+import { predictiveReasonSentence } from './predictive';
 
 /*
   How a campaign dials (docs/predictive.md §3, §5; docs/campaign-setup.md CS27–): Power or
@@ -72,17 +73,52 @@ export function diallingFromCampaign(campaign: Partial<AgencyCampaign>): Diallin
  */
 export type DiallingPayloadScope = 'all' | 'settings_only' | 'none';
 
-/** The dialling fields of a save. */
+/**
+ * The dialling fields of a save. The three predictive numbers are shown (and checked) only under
+ * Predictive, so on a power campaign they are sent only when they are within the server's bounds
+ * (a template's values ride along); a box nobody can see never gets a save refused. The
+ * answering-machine check always, so turning it off on a power campaign is sent (it runs on any
+ * campaign's paced dials).
+ */
 export function diallingPayload(state: DiallingConfigState, scope: DiallingPayloadScope): Partial<AgencyCampaign> {
   if (scope === 'none') return {};
   return {
     ...(scope === 'all' ? { dialling_mode: state.mode } : {}),
-    predictive_ceiling: state.ceiling,
-    predictive_target_abandoned_pct: state.targetPct,
-    predictive_min_agents: state.minAgents,
+    ...(state.mode === 'predictive' || Object.keys(diallingFindings({ ...state, mode: 'predictive' }, Number.NaN)).length === 0
+      ? {
+        predictive_ceiling: state.ceiling,
+        predictive_target_abandoned_pct: state.targetPct,
+        predictive_min_agents: state.minAgents,
+      }
+      : {}),
     no_agent_action: state.noAgentAction,
     machine_detection: state.machineDetection,
   };
+}
+
+/**
+ * Power, from any state: the answering-machine check goes off with it, since it is offered with
+ * Predictive only (PR52, a question for Manas) and the server would run it on a power campaign's
+ * paced dials. The screen says so (`MACHINE_CHECK_OFF_LINE`); it is never turned off silently.
+ */
+export function toPower(state: DiallingConfigState): DiallingConfigState {
+  return { ...state, mode: 'power', machineDetection: false };
+}
+
+/** Said under How to dial when choosing Power turned the answering-machine check off. */
+export const MACHINE_CHECK_OFF_LINE = 'The answering-machine check was turned off: it is offered with Predictive only.';
+
+/** The answering-machine switch's hint, with its cost (PR44). */
+export const MACHINE_CHECK_HINT =
+  'A call answered by a machine is ended and tried again later. It is never put through to an agent. Customers may hear a few seconds of silence after they answer while it checks.';
+
+/**
+ * Whether the answering-machine switch is on screen: under Predictive where the carrier declares
+ * it, and wherever it is on, whatever the mode (a switch that is on is never hidden). On a power
+ * campaign it can only be turned off.
+ */
+export function machineSwitchShown(state: DiallingConfigState, offered: boolean): boolean {
+  return state.machineDetection || (state.mode === 'predictive' && offered);
 }
 
 /** The statuses in which the mode may change (§3, the server's `dialling_mode_locked`). */
@@ -111,11 +147,40 @@ export const DIALLING_MODE_CARDS: readonly { value: AgencyDiallingMode; title: s
 
 export type PredictiveUnavailableReason = 'carrier' | 'media_workers';
 
-/** Why Predictive cannot be chosen, in one line each (§3). Never names a vendor. */
+/**
+ * Why Predictive cannot be chosen, in one line each (§3): the same sentences as the campaign's
+ * health says after "Dialling 1:1: " (`PREDICTIVE_REASON_CLAUSE`). Never names a vendor.
+ */
 export const PREDICTIVE_UNAVAILABLE_COPY: Record<PredictiveUnavailableReason, string> = {
-  carrier: 'This campaign’s carrier account cannot stop a call while it rings, which predictive needs.',
-  media_workers: 'Not available on this service yet: calls here are shared across several machines.',
+  carrier: predictiveReasonSentence('carrier_not_capable'),
+  media_workers: predictiveReasonSentence('media_workers'),
 };
+
+/**
+ * The line under the cards on a predictive campaign that cannot dial predictively now (PD10).
+ * `carrierChanged`: the carrier account was chosen in this edit (always so in New campaign): the
+ * server refuses that save (409 `predictive_carrier_not_capable`), so the line says the save will be
+ * refused and what to do, not that the campaign dials 1:1. A stored campaign on its own carrier, and
+ * media workers, dial 1:1.
+ */
+export function predictiveUnavailableLine(reason: PredictiveUnavailableReason, carrierChanged: boolean): string {
+  if (reason === 'carrier' && carrierChanged) {
+    return `${PREDICTIVE_UNAVAILABLE_COPY.carrier} A save with Predictive will be refused: choose Power, or another carrier account on Name & number.`;
+  }
+  return `${PREDICTIVE_UNAVAILABLE_COPY[reason]} Until that changes, this campaign dials 1:1.`;
+}
+
+/**
+ * Where the campaign's message (its abandon clip) is chosen (CS39): first under Predictive while
+ * the campaign is predictive and the flag shows How to dial; otherwise in Advanced beside the
+ * abandonment limit, for every campaign, the flag on or off, since it also plays on a power
+ * campaign's abandoned calls.
+ */
+export type AbandonClipPlacement = 'predictive' | 'advanced';
+
+export function abandonClipPlacement(input: { predictiveEnabled: boolean; mode: AgencyDiallingMode }): AbandonClipPlacement {
+  return input.predictiveEnabled && input.mode === 'predictive' ? 'predictive' : 'advanced';
+}
 
 /**
  * Why Predictive cannot be chosen now, or null. `carrier` is the campaign's carrier account as
@@ -177,9 +242,9 @@ export function teamSizeNote(ticked: number, minAgents: number): string | null {
 export const CLIP_FINDING = 'Choose the message to play when no agent is free.';
 
 /**
- * The dialling settings' findings, keyed by body path as the server keys its `details`. The bounds
- * are judged whatever the mode (the server judges any value sent); the target under the pause
- * limit, and the clip, on a predictive campaign only (PR26, PR5). `clip`: whether the campaign has
+ * The dialling settings' findings, keyed by body path as the server keys its `details`. Only on a
+ * predictive campaign: the numbers are shown and sent only under Predictive (`diallingPayload`), so
+ * a hidden box never holds Save. The target under the pause limit and the clip likewise (PR26, PR5). `clip`: whether the campaign has
  * a message to play (`null` when it cannot be told: no finding).
  */
 export function diallingFindings(
@@ -188,20 +253,21 @@ export function diallingFindings(
   clip: boolean | null = null,
 ): Record<string, string> {
   const out: Record<string, string> = {};
+  if (state.mode !== 'predictive') return out;
   const finite = Number.isFinite;
   if (!(finite(state.ceiling) && state.ceiling >= AGENCY_PREDICTIVE_CEILING_MIN && state.ceiling <= AGENCY_PREDICTIVE_CEILING_MAX)) {
     out['predictive_ceiling'] = `Enter a number from ${AGENCY_PREDICTIVE_CEILING_MIN.toFixed(1)} to ${AGENCY_PREDICTIVE_CEILING_MAX.toFixed(1)}.`;
   }
   if (!(finite(state.targetPct) && state.targetPct > 0 && state.targetPct <= 100)) {
     out['predictive_target_abandoned_pct'] = 'Enter a rate above 0%.';
-  } else if (state.mode === 'predictive' && finite(pauseLimitPct) && state.targetPct >= pauseLimitPct) {
+  } else if (finite(pauseLimitPct) && state.targetPct >= pauseLimitPct) {
     out['predictive_target_abandoned_pct'] = `Keep it below the pause limit (${pauseLimitPct}%), so the brake acts before the campaign is paused.`;
   }
   if (!(Number.isInteger(state.minAgents) && state.minAgents >= AGENCY_PREDICTIVE_MIN_AGENTS_MIN
     && state.minAgents <= AGENCY_PREDICTIVE_MIN_AGENTS_MAX)) {
     out['predictive_min_agents'] = `Enter a whole number from ${AGENCY_PREDICTIVE_MIN_AGENTS_MIN} to ${AGENCY_PREDICTIVE_MIN_AGENTS_MAX.toLocaleString('en-IN')}.`;
   }
-  if (state.mode === 'predictive' && state.noAgentAction === 'static_audio' && clip === false) {
+  if (state.noAgentAction === 'static_audio' && clip === false) {
     out['abandon_announcement_id'] = CLIP_FINDING;
   }
   return out;

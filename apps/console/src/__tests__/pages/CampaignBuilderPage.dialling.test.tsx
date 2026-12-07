@@ -166,7 +166,20 @@ describe('with the flag on', () => {
     mocks.carriers = [{ ...OWN_A, supports_predictive: false }];
     await openAgents();
     expect(radio('Predictive').disabled).toBe(true);
-    expect(screen.getByText('This campaign’s carrier account cannot stop a call while it rings, which predictive needs.')).toBeTruthy();
+    expect(screen.getByText('This campaign’s carrier account cannot stop a call while it rings.')).toBeTruthy();
+  });
+
+  it('says a predictive save on such a carrier will be refused, never that it dials 1:1 (the carrier is chosen here)', async () => {
+    await openAgents();
+    fireEvent.click(radio('Predictive'));
+    // The carrier account turns out not to manage it (read again as the steps change).
+    mocks.carriers = [{ ...OWN_A, supports_predictive: false }];
+    goToStep('Name & number');
+    goToStep('Agents & timing');
+    const line = screen.getByTestId('dialling-mode-one-to-one').textContent;
+    expect(line).toBe(
+      'This campaign’s carrier account cannot stop a call while it rings. A save with Predictive will be refused: choose Power, or another carrier account on Name & number.',
+    );
   });
 
   it('says a refusal on its field and brings Agents & timing forward', async () => {

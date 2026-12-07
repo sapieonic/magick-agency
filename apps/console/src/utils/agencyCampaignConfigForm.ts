@@ -793,11 +793,12 @@ export function buildConfigPayload(
     */
     ...diallingPayload(state.dialling, opts.dialling ?? 'none'),
     /*
-      The abandon clip where its picker is shown (the flag on), and only when it changed: re-sending
-      a clip since retired would be refused (404 `announcement_not_found`) for a save about something
-      else. `null` clears it.
+      The abandon clip whenever it changed, the flag on or off: its picker is shown for every
+      campaign (CS39), and the server takes `abandon_announcement_id` on any campaign. Only when it
+      changed: re-sending a clip since retired would be refused (404 `announcement_not_found`) for a
+      save about something else. `null` clears it.
     */
-    ...((opts.dialling ?? 'none') !== 'none' && state.abandonClipId !== state.abandonClipStoredId
+    ...(state.abandonClipId !== state.abandonClipStoredId
       ? { abandon_announcement_id: state.abandonClipId }
       : {}),
     /*
