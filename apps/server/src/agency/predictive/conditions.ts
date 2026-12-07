@@ -70,7 +70,7 @@ export interface PredictiveCampaignView {
 export type PredictiveCampaignStored = PredictiveCampaignView & { status: AgencyCampaignStatus };
 
 /** The statuses in which the dialling mode may change (§3): those of `assignment_mode` (CA10). */
-export const DIALLING_MODE_EDITABLE: ReadonlySet<AgencyCampaignStatus> = new Set(['draft', 'paused']);
+const DIALLING_MODE_EDITABLE: ReadonlySet<AgencyCampaignStatus> = new Set(['draft', 'paused']);
 
 /** A refusal: its status, code, message (for a supervisor) and the fields it is about. */
 export interface PredictiveRefusal {
@@ -85,10 +85,6 @@ export interface PredictiveRefusal {
  * campaign row's lock (`writeCampaignPatch`, PR33).
  */
 export const PREDICTIVE_CONDITION_FIELDS = [
-  'dialling_mode', 'assignment_mode', 'telephony_provider', 'abandon_announcement_id', 'no_agent_action', 'machine_detection',
-] as const;
-
-const VIEW_FIELDS = [
   'dialling_mode', 'assignment_mode', 'telephony_provider', 'abandon_announcement_id', 'no_agent_action', 'machine_detection',
 ] as const satisfies readonly (keyof PredictiveCampaignView)[];
 
@@ -112,7 +108,7 @@ export function predictiveViewAfter(
     machine_detection: AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS.machine_detection,
   };
   const out = { ...base } as Record<string, unknown>;
-  for (const field of VIEW_FIELDS) {
+  for (const field of PREDICTIVE_CONDITION_FIELDS) {
     if (body[field] !== undefined) out[field] = body[field];
   }
   // `null` in the body clears the clip (`abandon_announcement_id: null`); the others are NOT NULL

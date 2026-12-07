@@ -1669,8 +1669,8 @@ export class AgencyDialer implements PooledDialer {
    * problem, the conflation that vocabulary exists to end. No second pick is tried: it would be
    * a second round trip inside the grace.
    *
-   * The `answered` row write and the compliance denominator land on every path, after the pick,
-   * through the same fence as {@link onAnswered}.
+   * The `answered` row write and the compliance denominator land on every path, issued before
+   * the pick, through the same fence as {@link onAnswered}.
    */
   private async onPooledAnswered(live: LiveAttempt, ev: WebRtcLifecycleEvent): Promise<void> {
     const unbound = live.cmd;

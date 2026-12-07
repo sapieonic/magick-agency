@@ -8,8 +8,9 @@
  *   with no agent reserved (a *pooled* dial), builds an agent-neutral panel at the dial, and at the
  *   carrier's answer reserves the longest-waiting `available` agent of the campaign atomically
  *   (one Lua script, one round trip), writes `reserved_agent_id` at the join and binds the agent's
- *   socket; with no agent free, or a bind that fails, it runs the campaign's no-agent action and
- *   the attempt ends abandoned with `no_agent_available` (PD7).
+ *   socket; with no agent free it runs the campaign's no-agent action and the attempt ends
+ *   abandoned with `no_agent_available` (PD7); a bind that fails runs it too, but the attempt ends
+ *   with the bind's own reason (`station_lost`, `bind_failed`; PR17).
  * - **Pacing** (`pacing-engine.ts`, stage 5) decides how many pooled dials to place (the brake's
  *   ratio, PR14), dispatches them through {@link PooledDialer.dialPooled}, reads what is ringing,
  *   cancels surplus ringing calls when the allowance drops, and registers the

@@ -420,7 +420,8 @@ export interface PacingEngineOptions {
   scopes?: PacingScopeSource;
   /**
    * Which strategy a campaign asks for its demand by (`pacing/pacing-strategy.ts`, docs/predictive.md
-   * §4). Default {@link pacingStrategyFor}: power for every campaign in phase 1.
+   * §4) on the power path. Default {@link pacingStrategyFor}: power. A ring-first campaign's
+   * demand is not asked here ({@link PacingEngine.ringFirstContext}).
    */
   strategyFor?: PacingStrategyLookup;
   /**
@@ -2082,7 +2083,7 @@ export class PacingEngine {
      */
     // ── The campaign's demand: its pacing strategy's (docs/predictive.md §4) ─────────
     // The strategy says how many dials the campaign would like; everything below bounds it
-    // exactly as before. Power (every campaign in phase 1, `pacing/pacing-strategy.ts`) asks one
+    // exactly as before. Power (every campaign not ringing first, `pacing/pacing-strategy.ts`) asks one
     // per pickable agent, so its demand is `pickable.length` as it always was. The demand is
     // also clamped to `pickable.length`: the dial reserves one of `pickable` per call, so it
     // could not place more. Ring-first dialling (predictive, phase 2) lifts that clamp, with

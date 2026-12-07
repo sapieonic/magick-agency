@@ -125,7 +125,8 @@ export function carrierDetectsMachines(provider: string | null | undefined): boo
  * Whether a campaign on this carrier may dial predictively (PD3, docs/predictive.md §4): it rings
  * more customers than there are free agents, so the surplus must be cancellable while it rings.
  * Read from the declaration, never from the carrier's name: a new carrier gets predictive by
- * declaring `cancelsRinging` and passing the conformance test. Nothing reads it before phase 2.
+ * declaring `cancelsRinging` and passing the conformance test. Read by the conditions check and by
+ * pacing's 1:1 fallback (`carrier_not_capable`).
  */
 export function carrierSupportsPredictive(provider: string | null | undefined): boolean {
   return carrierCancelsRinging(provider);

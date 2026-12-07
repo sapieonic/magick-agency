@@ -192,10 +192,6 @@ export class PredictivePacingState {
     });
   }
 
-  has(campaignId: string): boolean {
-    return this.entries.has(campaignId);
-  }
-
   forget(campaignId: string): void {
     // Published at once without it: a campaign paused, stopped or given up stops reporting now,
     // not when the snapshot's 90 s expiry or the next cadence comes round (final review).

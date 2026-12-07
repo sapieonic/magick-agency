@@ -28,8 +28,8 @@ const log = createChildLogger({ component: 'agency-predictive-estimates' });
  * estimators' (`@magick-agency/domain/predictive/estimates`); this module only reads and publishes.
  *
  * **Nothing reads these in process, and nothing may come to.** No dial, pause or pacing decision
- * depends on them in phase 1; the brake that will (phase 2) gets its own inputs from the pacing
- * tick, not from a metrics read that can fail on a timer.
+ * depends on them; the brake gets its own inputs from the pacing tick and its counts read
+ * (`pacing/predictive-pacing-state.ts`), not from a metrics read that can fail on a timer.
  *
  * The sibling of `live-concurrency-metrics.ts` and the same shape: a timer, one read, a whole
  * snapshot replaced, expiry at collection. Per interval it costs ONE statement for every running
