@@ -459,3 +459,53 @@ among several, 0.40 s at 216,000 state changes): the nested-loop plan B saw on u
 does not appear once statistics exist. The allocation counters' plan: the campaign's rollup agent
 rows, then per agent one bucket of `idx_agency_attempts_campaign_dialed` walked backwards
 (`insights-reads.test.ts` pins it).
+
+## Predictive dialling (the Health tab)
+
+A predictive campaign's engine, for its supervisor (`docs/predictive.md` §11's observability, read
+on screen). Not a range read and not the rollup: the figures are "now" and "today", from the
+campaign stats the page already polls every 10 s (`GET /proxy/agency/campaigns/:id/stats`, its
+`predictive` block, `AgencyPredictiveStats` in `packages/contracts/src/agency/campaign-stats.ts`).
+`null` for a power campaign, and then nothing new is shown anywhere.
+
+**The block** (`agency/predictive/predictive-stats.ts`, assembled by the internal stats route):
+- `ratio`: the brake's calls per free agent now (`PredictivePacingState.ratioNow`, 1 on a 1:1
+  path), from the pacing engine of the process that serves the request; `null` when that process
+  does not lead the campaign or it is not running (the brake lives in the leader's memory, PR18).
+  `ceiling`, `target_abandoned_pct`, `min_agents` are the campaign's settings as the brake reads
+  them; `agents_on_campaign` the floor's tally of PD9's states.
+- `one_to_one_reason`: why it dials 1:1 (PD9, PD10), the stall's own reading, served here too
+  because the strip shows only its top stall. The stall `predictive_one_to_one` itself now carries
+  `agents_on_campaign` and `min_agents`, so the strip says "Dialling 1:1: 6 agents on the campaign,
+  predictive needs 10."
+- `today`: one statement (`predictive-today.repository.ts`) over the campaign's attempts created
+  since an hour before the day began, an index range on `idx_agency_attempts_keyset`
+  (`predictive-today-plan.test.ts`). "Today" is the brake's day (PR19): midnight in the campaign's
+  zone as Postgres names it, UTC when unusable (`brakeDayZones`), and answered and abandoned are
+  the brake's counts (an integration test holds them equal to the brake's statement). Answered,
+  abandoned, `abandoned_pct` (`null` under the brake's 50 answered, PD8), `no_agent_abandoned`
+  (`abandon_reason = no_agent_available`), `rings_cancelled` (`surplus_cancelled`, by `dialed_at`),
+  `pooled_dials` (ring first, by `dialed_at`), `pooled_bound` and `answer_to_agent_ms` (p50 and p90
+  of `bridged_at − answered_at` over today's ring-first calls joined to an agent; `null` with none).
+  Measured on 336,000 attempts (10 campaigns, 30 days, about 4,300 of the campaign's rows in the
+  range): 11 ms warm, 21 ms cold. Read per request, not shared like the stats' SQL half.
+
+It only reports. The campaign's dials, connect rate and 24-hour guardrail count as before: a ring
+cancelled as surplus is a placed dial (PR21), a no-agent abandon an abandoned call (PD7). The
+surplus dials counter (`agency_predictive_surplus_dials_total{event="placed"}`) is not on screen:
+it lives in Prometheus, and the process's own count resets at a restart.
+
+**Where it shows** (`utils/agency/predictive.ts`, one set of words for all three):
+- The health strip: the 1:1 line in plain words ("Dialling 1:1: predictive is off on this
+  server.").
+- Live floor's campaign card: "Predictive · 1.6 calls per free agent (most 2)", or "Predictive,
+  dialling 1:1: …" when the card's stall line names another stall (Home's board carries `predictive`,
+  `AGENCY_HOME_STATS_FIELDS`).
+- The Health tab's **Predictive dialling** panel, above Health and compliance
+  (`insights/PredictiveSection.tsx`): calls per free agent (and the most), today's abandoned rate on
+  the abandonment meter with the TARGET as its line ("Not judged yet" and the counts so far under 50
+  answered, no meter), the pause limit as words with its own window ("judged over the last 24 hours
+  (now 1.2%), not today": a different window, never drawn on the same meter), "No agent free", "Rings
+  cancelled" with how the campaign's figures count them (`RINGS_CANCELLED_COUNTING`, one line to
+  change if PR21 is ruled otherwise), "Dials placed ring first" and "Answer to agent" (the median,
+  and 9 in 10 within the p90).
