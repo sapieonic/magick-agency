@@ -4,6 +4,7 @@ import {
   type AgencyStallCode,
   type AgencyCampaignStats,
   type CarrierAccountPauseReason,
+  type AgencyPredictiveOneToOneReason,
 } from '@magick-agency/contracts/agency';
 import type { AgencyCampaignRecord } from '../db/models/agency.model.js';
 import { usableCallerIds } from './pacing/caller-id-pool.js';
@@ -98,6 +99,12 @@ export interface CampaignHealthInputs {
    * the read failed.
    */
   carrierCapacityMissing: boolean | null;
+  /**
+   * Why a running predictive campaign dials 1:1 now (PD9, PD10), from the pacing tick's own rule
+   * (`predictive/runtime-conditions.ts`, read for the strip by `readPredictiveOneToOne`); null when
+   * it rings first, when the campaign is power, or when the read failed. Optional: absent is null.
+   */
+  predictiveOneToOne?: AgencyPredictiveOneToOneReason | null;
 }
 
 /** Whether a stored pause reason is one the dialler made because the carrier account cannot dial. */
@@ -261,6 +268,12 @@ export function diagnoseAll(input: CampaignHealthInputs): AgencyStall[] {
         window_minutes: windowMinutes,
       });
     }
+  }
+
+  // 9 — a predictive campaign dialling 1:1 (PD9, PD10). It dials, so it ranks last: every other
+  // diagnosis is more urgent. Running only: a paused campaign dials nothing either way.
+  if (campaign.status === 'running' && campaign.dialling_mode === 'predictive' && input.predictiveOneToOne) {
+    found.set('predictive_one_to_one', { code: 'predictive_one_to_one', reason: input.predictiveOneToOne });
   }
 
   // Ranked by the exported priority, never by insertion order — the branches above

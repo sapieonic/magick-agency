@@ -1229,17 +1229,41 @@ behind the flag and stays: a create's `break_reasons` is stored (it used to be d
 are never purged: each save keeps a copy of at most 256 KiB
 (`AGENCY_CAMPAIGN_TEMPLATE_SECTIONS_MAX_BYTES`).
 
-## Predictive dialling (phase 1: measure only)
+## Predictive dialling
 
-Nothing to turn on yet (`docs/predictive.md` §8). `agency_predictive_enabled` (off; tenant and
-account only, no envVar, never bulk, a reason to turn it on; not client-exposed) is registered and
-offers nothing: no campaign can be predictive. What runs on every server is the measurement: every
-15 s one statement over the running campaigns' last 10 minutes (26.5 ms on 336,000 attempts,
-no index added) and one Redis pipeline, published as the `agency_predictive_*` gauges, on the
-overview dashboard's "Predictive: measured" row.
+`docs/predictive.md` (§11 for what is built). Off unless turned on: `agency_predictive_enabled`
+(off; tenant and account only, no envVar, never bulk, a reason to turn it on; not client-exposed)
+is turned on per tenant or account in super-admin's flags, and only then may a campaign be made
+predictive (through the API until phase 3's screens): `PATCH /proxy/agency/campaigns/:id` (or the
+create) with `dialling_mode: "predictive"`. The campaign must be a draft or paused (else 409
+`dialling_mode_locked`), its contacts on a shared list (`assignment_mode: "pool"`, else 409
+`predictive_needs_shared_list`), on a carrier that declares `cancelsRinging` (else 409
+`predictive_carrier_not_capable`), with an abandon clip (`abandon_announcement_id`, else 400
+`predictive_needs_clip`), and its target (`predictive_target_abandoned_pct`, 2% by default) under
+its pause limit (`abandonment_ceiling_pct`, else 400). The other settings are
+`predictive_ceiling` (1–3, 2 by default) and `predictive_min_agents` (10 by default); with the flag
+off the request answers 409 `predictive_not_enabled` (`docs/predictive.md` §11, the order PR24).
+A predictive campaign rings first only when:
 
-The go/no-go (PD11) is a script, read-only, run by hand against a database with real campaigns,
-from `apps/server` (`docs/predictive.md` §9):
+- the server runs without media workers (`MEDIA_WORKERS=0`, PD5);
+- its carrier declares `cancelsRinging` (Plivo and Twilio today, not VoiceLink: PR2);
+- it has at least its minimum of agents on the campaign and not on a break (PD9, 10 by default).
+
+Otherwise it dials 1:1, like a power campaign, keeps its mode and is never paused for it; the
+campaign's health shows the stall `predictive_one_to_one` with the reason, and the gauge
+`agency_predictive_one_to_one` carries it. The brake lives in the pacing leader's memory: a restart,
+a deploy or a leader change starts each predictive campaign again at 1:1 (PR18), and it climbs from
+there. What to watch: the overview dashboard's **Predictive: engine** row (the ratio, the 1:1
+reason, today's abandoned rate against the target, surplus dials, the picks at the answer, the
+answer-to-agent wait and the pooled bind latency against its 150 ms criterion) and the alert
+`agy-predictive-abandoned-near-target` ("Alert runbooks" below). Turning the flag off makes every
+predictive campaign of that tenant or account dial 1:1 within about 10 s; its calls already
+ringing finish normally.
+
+The measurement runs on every server regardless (phase 1): every 15 s one statement over the running
+campaigns' last 10 minutes and one Redis pipeline, published as the `agency_predictive_*` estimate
+gauges on the dashboard's "Predictive: measured" row. The go/no-go (PD11) is a script, read-only,
+run by hand against a database with real campaigns, from `apps/server` (`docs/predictive.md` §9):
 
 ```bash
 DATABASE_URL=… pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --json go-no-go.json
@@ -1535,8 +1559,8 @@ and a longer one only delays the retry of a genuinely lost message.
 ## Alert runbooks
 
 Each rule in `grafana/terraform/alert-rules.tf` carries its own runbook in its `description`, which
-the alert shows. The entries below are for the insights rules and the pacing share rule, which all
-only warn, for the carrier credential rules, for the inbound rules, for the
+the alert shows. The entries below are for the insights rules, the pacing share rule and the
+predictive abandoned-rate rule, which all only warn, for the carrier credential rules, for the inbound rules, for the
 reports rules (warn only), for the live call listening rules (warn only), for the Live floor's
 Need help rule (warn only), and for the analysis rule (warn only, last). The insights rules first: a stale or holed Insights page costs no
 call. Their panels are near the bottom of the dashboard's *Agency dialer* row (*Insights Rollup*,
@@ -1660,6 +1684,34 @@ supervisors to run no more campaigns at once than the account has lines, pausing
 can wait; nothing is broken. Otherwise file it with the campaign and account ids and what the logs
 show. A burst of withheld slots with live calls on the campaign is the share rule working, not
 this alert.
+
+### `agy-predictive-abandoned-near-target`
+
+**Means:** for 10 minutes a predictive campaign's abandoned calls today over its answered calls
+today (`agency_predictive_day_abandoned_pct`, published only once 50 calls were answered today,
+as the brake gates its day rule) stayed above 80% of its target
+(`agency_predictive_target_abandoned_pct`, 2% by default; [`predictive.md`](predictive.md) §5).
+The brake drops the campaign to 1:1 once the day's rate passes the target (PD8) and the 24-hour
+guardrail pauses it at its pause limit (`abandonment_ceiling_pct`, 3% by default): this warns
+before either acts. Both gauges are the pacing leader's, published every 15 s for predictive
+campaigns only, and "today" is the campaign's own calendar day (PR19). On a list where 40–70% of
+calls are answered, the day's rate settles round the target as the brake works (PR8), so this
+can stay on for much of the day with nothing wrong: the ratio climbing and dropping back, the
+rate at or just over the target and well under the pause limit, is the brake's normal steady state
+(PR34, pending Manas).
+
+**Check:** the dashboard's *Predictive: engine* row for the campaign: the ratio; the agent picks at
+the answer (`none_free` rising means customers answer with nobody free); the abandoned calls with no
+agent free (`no_agent_available`; a pick past its deadline inside the grace, PR32, a slow or
+reconnecting Redis, lands here too and is counted `error` on the picks); the answer-to-agent wait
+and the pooled bind latency; abandons with `station_lost` or `bind_failed` (a picked agent's station
+gone or refusing the call at the bind: a workstation problem, not pacing). Then the floor: agents
+leaving or on breaks while the ratio was high, or wrap-ups running long.
+
+**Do:** nothing is needed for the brake or the guardrail, which act on their own. A supervisor may
+lower the campaign's most calls per free agent, add agents, or move it to power dialling (pause it
+first: the mode changes only while paused). If the bind latency is the cause, treat it as a server
+or carrier latency problem.
 
 ### `agy-carrier-api-refused`
 

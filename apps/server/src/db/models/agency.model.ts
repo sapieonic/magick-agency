@@ -5,6 +5,7 @@
 // State vocabularies are imported from the contract rather than re-declared, so
 // a DB state and a wire state can never drift apart.
 
+import type { AgencyDiallingMode, AgencyNoAgentAction } from '@magick-agency/contracts/agency';
 import type { AgencyCampaignTemplateSource } from '@magick-agency/contracts/api/agency/campaign-templates';
 import type {
   AgencyAbandonReason,
@@ -174,6 +175,22 @@ export interface AgencyCampaignRecord {
    * `bridge_grace_ms` (AG3); nothing else reads it to judge a call.
    */
   abandonment_grace_ms: number;
+  /**
+   * Predictive dialling (0096, `docs/predictive.md` §5): `power` (the default) or `predictive`.
+   * The five below are read only on a predictive campaign; the conditions check (stage 3) and
+   * the CHECKs hold their bounds.
+   */
+  dialling_mode: AgencyDiallingMode;
+  /** Most calls in flight per free agent, the brake's ceiling, 1–3 (`double precision`). */
+  predictive_ceiling: number;
+  /** The brake's target abandoned rate, percent, under `abandonment_ceiling_pct` on a predictive campaign. */
+  predictive_target_abandoned_pct: number;
+  /** Below this many agents on the campaign and not on a break, dial 1:1 (PD9). */
+  predictive_min_agents: number;
+  /** The no-agent action (PD2): `static_audio` plays `abandon_announcement_id`. */
+  no_agent_action: AgencyNoAgentAction;
+  /** Answering-machine detection (PD6): stored, off; read from stage 8. */
+  machine_detection: boolean;
   /**
    * Why the campaign is currently paused, or NULL when it is not paused.
    *
@@ -389,6 +406,13 @@ export type AgencyCampaignConfigColumns = Pick<
   | 'abandon_announcement_id'
   | 'abandonment_ceiling_pct'
   | 'abandonment_grace_ms'
+  // Predictive dialling (0096, PD12): the mode and its settings.
+  | 'dialling_mode'
+  | 'predictive_ceiling'
+  | 'predictive_target_abandoned_pct'
+  | 'predictive_min_agents'
+  | 'no_agent_action'
+  | 'machine_detection'
 >;
 
 export interface AgencyContactRecord {

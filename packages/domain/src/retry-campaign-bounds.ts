@@ -135,6 +135,11 @@ export const RETRY_INHERITED_CONFIG_KEYS = [
   // Automation rules (0079, MV33): they name codes of the catalog the child inherits beside
   // them, and fire for the child's calls as for the parent's.
   'automation_rules',
+  // Predictive dialling (0096, docs/predictive.md PD12): the mode and its settings, like every
+  // other way the parent dials. Overridable like the rest; the retry route checks the predictive
+  // conditions on the merged result.
+  'dialling_mode', 'predictive_ceiling', 'predictive_target_abandoned_pct', 'predictive_min_agents',
+  'no_agent_action', 'machine_detection',
 ] as const;
 
 /**

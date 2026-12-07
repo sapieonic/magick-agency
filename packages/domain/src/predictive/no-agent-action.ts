@@ -56,7 +56,7 @@ export const NO_AGENT_ACTION_SPECS: Readonly<Record<NoAgentActionKind, NoAgentAc
   }),
 });
 
-/** The kind every campaign runs until it can choose one (stage 6). */
+/** The kind a campaign runs when it names none, or names one this build cannot run. */
 export const DEFAULT_NO_AGENT_ACTION_KIND: NoAgentActionKind = 'static_audio';
 
 /** Is this value one of the kinds (a stored or posted value read at the edge)? */

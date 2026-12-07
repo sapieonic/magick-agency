@@ -9,6 +9,7 @@ import {
   AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
   AGENCY_DEFAULT_DISPOSITION_CATALOG,
   AGENCY_PHONE_DISPLAY_DEFAULT,
+  AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
   type AgencyCampaignTemplateSectionKey as Key,
   type AgencyCampaignTemplateSections,
   type AgencyAutomationRule,
@@ -39,7 +40,7 @@ import {
  */
 
 const BUILTIN = builtinTemplateSections();
-const ALL: TemplateCapabilities = { record: true, assignment: true, inbound: true };
+const ALL: TemplateCapabilities = { record: true, assignment: true, inbound: true, predictive: true };
 const KEYS = [...AGENCY_CAMPAIGN_TEMPLATE_SECTION_KEYS];
 /** The sections an organisation template never holds (CT5, CT15, MV34). */
 const ACCOUNT_ONLY: ReadonlySet<Key> = new Set(AGENCY_CAMPAIGN_TEMPLATE_ACCOUNT_ONLY_SECTIONS);
@@ -69,6 +70,11 @@ const ORG_VALUES: Required<AgencyCampaignTemplateSections> = {
     assignment_mode: 'strict', on_unstaff: 'keep', callback_owner_grace_minutes: 60, callback_fallback: 'wait',
     allow_agent_retry: true, agent_retry_rounds: 2, agent_retry_cooldown_minutes: 10,
   },
+  // `no_agent_action` has one value today (`static_audio`), so it is the built-in one here.
+  dialling: {
+    dialling_mode: 'predictive', predictive_ceiling: 2.5, predictive_target_abandoned_pct: 1.5,
+    predictive_min_agents: 5, no_agent_action: 'static_audio', machine_detection: true,
+  },
   inbound: { inbound_sticky_enabled: false },
   numbers: { caller_ids: ['+918000000001'], telephony_provider: 'plivo', telephony_credential_id: '22222222-2222-4222-8222-222222222222' },
   automations: { automation_rules: [rule('org_lapsed', ['no_disposition'])] },
@@ -90,6 +96,10 @@ const ACCOUNT_VALUES: Required<AgencyCampaignTemplateSections> = {
   assignment: {
     assignment_mode: 'preferred', on_unstaff: 'return_to_pool', callback_owner_grace_minutes: 15, callback_fallback: 'pool',
     allow_agent_retry: false, agent_retry_rounds: 3, agent_retry_cooldown_minutes: 5,
+  },
+  dialling: {
+    dialling_mode: 'predictive', predictive_ceiling: 1.5, predictive_target_abandoned_pct: 1,
+    predictive_min_agents: 20, no_agent_action: 'static_audio', machine_detection: false,
   },
   inbound: { inbound_sticky_enabled: false },
   numbers: { caller_ids: ['+918000000002', '+918000000003'], telephony_provider: 'voicelink', telephony_credential_id: null },
@@ -145,6 +155,7 @@ describe('builtinTemplateSections', () => {
       agent_screen: { agent_script: {}, phone_display: AGENCY_PHONE_DISPLAY_DEFAULT, daily_target_calls: null },
       safety: { abandonment_ceiling_pct: AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT, abandonment_grace_ms: 3000 },
       assignment: { ...AGENCY_CONTACT_ASSIGNMENT_DEFAULTS },
+      dialling: { ...AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS },
       inbound: { inbound_sticky_enabled: true },
       numbers: { caller_ids: [], telephony_provider: 'voicelink', telephony_credential_id: null },
       automations: { automation_rules: [] },
@@ -336,7 +347,7 @@ describe('resolveTemplateSections: the account\'s limits (CT5, CT15)', () => {
     const chosen = account({ ...ACCOUNT_VALUES, outcomes: OVERRIDE_OUTCOMES, recording: { record_calls: true } });
     const r = resolve(chosen, ORG_VALUES, { record: false, assignment: false, inbound: false });
     expect(r.notes.map((n) => `${n.code}:${n.section}`)).toEqual([
-      'section_flag_off:assignment', 'section_flag_off:inbound', 'outcome_overrides_off:outcomes', 'recording_not_allowed:recording',
+      'section_flag_off:assignment', 'section_flag_off:dialling', 'section_flag_off:inbound', 'outcome_overrides_off:outcomes', 'recording_not_allowed:recording',
     ]);
   });
 });

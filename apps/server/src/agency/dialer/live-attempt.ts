@@ -160,6 +160,13 @@ export interface LiveAttempt {
    * handover if the release did not take it. Absent on every other dial.
    */
   supersededByInbound?: { inboundCallId: string; settled: (cancelled: boolean) => void };
+  /**
+   * Set when pacing cancelled this ringing pooled dial as surplus (`cancelRingingPooled`), just
+   * before the hangup is sent, so the `ended` arm settles it `canceled` with its contact back at
+   * once, uncharged. Dropped when the carrier answered first: a customer on the line is a call,
+   * settled as any call is.
+   */
+  surplusCancel?: boolean;
 }
 
 /**
@@ -198,6 +205,25 @@ export interface LiveAttempt {
  */
 export function isUnannounced(live: LiveAttempt): boolean {
   return live.lateBinding && !live.panelDelivered;
+}
+
+/**
+ * The session a pooled dial's command carries until the answer picks its agent (ring first;
+ * docs/predictive.md §6 stage 4, `AgencyDialer.dialPooled`): the one mark of a pooled dial with
+ * no agent yet. The pick writes the picked session into a fresh `cmd`, and from there the call is
+ * a late-bound reserved one in every respect; a bind that fails puts this back. Empty, which no
+ * session id (a UUID) can be: a lookup by it finds no station, no lease and no live attempt. Read
+ * through {@link isPooledUnbound}, never compared directly.
+ */
+export const UNBOUND_POOLED_SESSION = '';
+
+/**
+ * Is this the command of a pooled dial with no agent yet (ringing, or answered and not bound)?
+ * Every path that would reach an agent through `cmd.sessionId` (the release, the frames, the
+ * lease, the session-keyed lookups) asks this first: there is nobody to release or tell.
+ */
+export function isPooledUnbound(cmd: Pick<DialCommand, 'sessionId'>): boolean {
+  return cmd.sessionId === UNBOUND_POOLED_SESSION;
 }
 
 /**

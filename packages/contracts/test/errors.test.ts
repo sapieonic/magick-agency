@@ -39,6 +39,7 @@ import {
 } from '../src/errors';
 import type * as Core from '../src/agency';
 import { AGENCY_AWAY_RING_REFUSAL_CODES, type AgencyAwayRingRefusalCode } from '../src/agency';
+import { AGENCY_PREDICTIVE_REFUSAL_CODES, type AgencyPredictiveRefusalCode } from '../src/agency';
 import { AgencyApi } from '../src/index';
 import type { Equals } from './type-equals';
 import {
@@ -776,5 +777,30 @@ describe('coaching codes', () => {
       ...AGENCY_INTEGRATION_ERROR_CODES,
     ]);
     for (const code of AGENCY_COACHING_ERROR_CODES) expect(others.has(code), code).toBe(false);
+  });
+});
+
+describe('predictive refusal codes (docs/predictive.md, stage 3)', () => {
+  it('are exactly these, the conditions check and the mode lock', () => {
+    const exact: Equals<(typeof AGENCY_PREDICTIVE_REFUSAL_CODES)[number], AgencyPredictiveRefusalCode> = true;
+    expect(exact).toBe(true);
+    expect([...AGENCY_PREDICTIVE_REFUSAL_CODES]).toEqual([
+      'predictive_not_enabled',
+      'predictive_needs_shared_list',
+      'shared_list_needed_by_predictive',
+      'predictive_carrier_not_capable',
+      'predictive_needs_clip',
+      'dialling_mode_locked',
+      'machine_detection_not_supported',
+    ]);
+    expect(new Set(AGENCY_PREDICTIVE_REFUSAL_CODES).size).toBe(AGENCY_PREDICTIVE_REFUSAL_CODES.length);
+  });
+
+  it('do not overlap the codes the campaign routes already answer: the create and PATCH answer them beside these', () => {
+    const others = new Set<string>([
+      ...AGENCY_ACTION_ERROR_CODES, ...AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES, ...AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES,
+      ...AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES, ...AGENCY_INBOUND_ERROR_CODES, ...AGENCY_AWAY_RING_REFUSAL_CODES,
+    ]);
+    for (const code of AGENCY_PREDICTIVE_REFUSAL_CODES) expect(others.has(code), code).toBe(false);
   });
 });

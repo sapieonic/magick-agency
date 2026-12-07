@@ -167,7 +167,11 @@ union stay declared in `api/agency/agency.ts`.
 Shapes the public API layer owns outright: the campaign object (`AgencyCampaign`, which carries
 `inbound_sticky_enabled?` from P2 of inbound calls, `abandonment_grace_ms?` (the abandonment grace
 in ms, whole seconds 1000–5000, default 3000; decisions AG1–AG5; a template's `safety`
-section holds it beside `abandonment_ceiling_pct`, `campaign-template-sections.ts`),
+section holds it beside `abandonment_ceiling_pct`, `campaign-template-sections.ts`), the
+predictive settings `dialling_mode?`, `predictive_ceiling?`, `predictive_target_abandoned_pct?`,
+`predictive_min_agents?`, `no_agent_action?` and `machine_detection?` (0096; typed by the dialer
+contract's `AgencyDiallingMode` and `AgencyNoAgentAction`, `agency/predictive.ts`, not copied;
+`docs/predictive.md` §5),
 `automation_rules?` (the campaign's automation rules, typed by the dialer contract's
 `AgencyAutomationRule`, `agency/automation-rules.ts`, not copied; `docs/integrations.md` §6, MV20–MV39;
 an account template's `automations` section holds it), and `pause_reason?`

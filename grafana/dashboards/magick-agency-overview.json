@@ -6155,6 +6155,526 @@
           "refId": "C"
         }
       ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 368
+      },
+      "id": 179,
+      "panels": [],
+      "title": "Predictive: engine",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Calls in flight per free agent the brake allows now, per predictive campaign. It moves up by 0.1 and down by 0.2 every 15 s (PR6), never above the campaign's ceiling and never below 1; 1 while the campaign dials 1:1 (the next panel says why). A drop straight to 1 is the brake acting on today's abandoned rate (PD8); a halving is the burst rule (PR9). Published only for predictive campaigns, by the pacing leader, refreshed every 15 s with the brake. Taken with `max` by campaign, never `sum`: one leader per campaign, but a failover can publish two for a minute.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 369
+      },
+      "id": 180,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Ratio (calls per free agent)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_ratio{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "{{campaign_id}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "A predictive campaign that dials 1:1, as power does, with the reason: `flag_off` (agency_predictive_enabled is off for the tenant), `media_workers` (the server runs media workers, PD5), `carrier_not_capable` (the campaign's carrier cannot cancel a ringing call, PR2) or `agents_below_minimum` (too few agents on the campaign). 1 while it holds, no line while predictive runs. Published only for predictive campaigns, by the pacing leader, refreshed every 15 s with the brake. Taken with `max` by campaign, never `sum`: one leader per campaign, but a failover can publish two for a minute.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 25,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 369
+      },
+      "id": 181,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Dialling 1:1, and Why",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id, reason) (agency_predictive_one_to_one{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "{{reason}} {{campaign_id}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Abandoned over answered calls today, per predictive campaign, beside its target (the setting the brake aims for, 2% by default). Over the target the brake drops the campaign to 1:1 until the rate recovers (PD8); the 24-hour guardrail pauses the campaign at its pause limit (3% by default), the last line of defence. The rule agy-predictive-abandoned-near-target warns at 80% of the target. Nothing is enforced before 50 answered calls in the day, so a line early in the day can jump. No line with nothing answered. Published only for predictive campaigns, by the pacing leader, refreshed every 15 s with the brake. Taken with `max` by campaign, never `sum`: one leader per campaign, but a failover can publish two for a minute.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 377
+      },
+      "id": 182,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Today's Abandoned Rate against Target",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "max by (campaign_id) (agency_predictive_day_abandoned_pct{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "today {{campaign_id}}",
+          "refId": "A"
+        },
+        {
+          "expr": "max by (campaign_id) (agency_predictive_target_abandoned_pct{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"})",
+          "interval": "1m",
+          "legendFormat": "target {{campaign_id}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Dials beyond the free agents, per minute: `placed` counts the excess when a tick dials more calls than it has free agents; `cancelled` counts ringing calls hung up because the brake's allowance dropped under what was ringing (only on a carrier that can cancel a ringing call). A cancelled dial ends `canceled` and the contact goes back at once. Every event is counted, the first of each series included: a series is born at its first increment, and again at each release, and plain `rate()` drops that first sample, so the query adds a series born inside the window at its whole value (grafana/README.md, \"Counting a sparse counter's first increment\").",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 25,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 377
+      },
+      "id": 183,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Surplus Dials Placed and Cancelled (per minute)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (event) ((rate(agency_predictive_surplus_dials_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) and agency_predictive_surplus_dials_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"} offset $__rate_interval) or ((max_over_time(agency_predictive_surplus_dials_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) unless agency_predictive_surplus_dials_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"} offset $__rate_interval) / ($__rate_interval_ms / 1000))) * 60",
+          "interval": "1m",
+          "legendFormat": "{{event}}/min",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "What happened when a customer answered a predictive dial, per minute: `reserved` (the longest-waiting free agent was taken), `none_free` (nobody was free: the no-agent action played and the call is abandoned, `no_agent_available`) or `error` (the pick could not be asked, treated as none free). `none_free` and `error` here are also counted as `no_agent_available` on the last panel of this row, which counts besides them a picked agent whose bind failed (the call is then abandoned the same way). Every event is counted, the first of each series included: a series is born at its first increment, and again at each release, and plain `rate()` drops that first sample, so the query adds a series born inside the window at its whole value (grafana/README.md, \"Counting a sparse counter's first increment\").",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 25,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 385
+      },
+      "id": 184,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Agent Picks at the Answer (per minute)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (result) ((rate(agency_pooled_reserve_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) and agency_pooled_reserve_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"} offset $__rate_interval) or ((max_over_time(agency_pooled_reserve_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) unless agency_pooled_reserve_total{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"} offset $__rate_interval) / ($__rate_interval_ms / 1000))) * 60",
+          "interval": "1m",
+          "legendFormat": "{{result}}/min",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Seconds from the carrier's answer to an agent reserved for a predictive call, median and 99th percentile. The pick is one Redis round trip; it is spent inside the campaign's abandonment grace (1–5 s, AG2) with the bind that follows it. By tenant, not campaign (the histograms' series-cost rule). A histogram loses each label set's first export after a release from its quantiles.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 385
+      },
+      "id": 185,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Answer to Agent Picked (p50 / p99)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(agency_predictive_answer_to_agent_seconds_bucket{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval])))",
+          "interval": "1m",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(agency_predictive_answer_to_agent_seconds_bucket{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval])))",
+          "interval": "1m",
+          "legendFormat": "p99",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Seconds from the carrier's answer to the picked agent's socket bound, for predictive calls, median and 99th percentile, against the late-binding criterion: p99 under 150 ms (the dashed line). On the ring-first path the bind waits for the agent's pick too, so this is the pick and the bind together. Power's bind is the Late Bind panel of the Agency dialer row. By tenant, not campaign.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.15
+              }
+            ]
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 393
+      },
+      "id": 186,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Bind Latency (p99 under 150 ms)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(agency_pooled_bind_latency_seconds_bucket{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval])))",
+          "interval": "1m",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(agency_pooled_bind_latency_seconds_bucket{deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval])))",
+          "interval": "1m",
+          "legendFormat": "p99",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Calls answered on a predictive campaign when no agent was free, per minute, by campaign: `agency_abandoned_reason_total` with `reason=\"no_agent_available\"` (PD7: the static audio plays and the call is abandoned). It is reachable only on predictive campaigns; on a power campaign it is a bug. These are in the campaign's abandoned rate and its 24-hour guardrail like every other abandoned call. Every event is counted, the first of each series included: a series is born at its first increment, and again at each release, and plain `rate()` drops that first sample, so the query adds a series born inside the window at its whole value (grafana/README.md, \"Counting a sparse counter's first increment\").",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 25,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 393
+      },
+      "id": 187,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "title": "Predictive — Abandoned with No Agent Free (per minute)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (campaign_id) ((rate(agency_abandoned_reason_total{reason=\"no_agent_available\", deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) and agency_abandoned_reason_total{reason=\"no_agent_available\", deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"} offset $__rate_interval) or ((max_over_time(agency_abandoned_reason_total{reason=\"no_agent_available\", deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"}[$__rate_interval]) unless agency_abandoned_reason_total{reason=\"no_agent_available\", deployment_environment=~\"$environment\", service_name=~\"$service_name\", tenant_id=~\"$tenant_id\"} offset $__rate_interval) / ($__rate_interval_ms / 1000))) * 60",
+          "interval": "1m",
+          "legendFormat": "{{campaign_id}}/min",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "templating": {

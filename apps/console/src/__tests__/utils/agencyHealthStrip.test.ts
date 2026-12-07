@@ -40,6 +40,7 @@ describe('stall priority', () => {
       'list_exhausted_retries_pending',
       // There is no `credits_low` stall code: agency has no credits.
       'elevated_failure_rate',
+      'predictive_one_to_one',
     ]);
   });
 
@@ -380,5 +381,28 @@ describe('the evidence run — facts, and the numbers inside them', () => {
       value: '09:21',
       after: '',
     });
+  });
+});
+
+describe('predictive_one_to_one copy', () => {
+  const fmt = (iso: string) => iso;
+  it('says why it dials 1:1, and only promises a return on its own where that is true', () => {
+    const below = stallCopy({ code: 'predictive_one_to_one', reason: 'agents_below_minimum' }, fmt);
+    expect(below.headline).toBe('Dialling 1:1: fewer agents are on the campaign than its minimum.');
+    expect(below.advice).toMatch(/on its own/);
+    const off = stallCopy({ code: 'predictive_one_to_one', reason: 'flag_off' }, fmt);
+    expect(off.headline).toBe('Dialling 1:1: predictive is off for this account.');
+    expect(off.advice).not.toMatch(/on its own/);
+    expect(off.advice).toMatch(/support/);
+    // Neither a server setting nor a carrier changes by itself.
+    const server = stallCopy({ code: 'predictive_one_to_one', reason: 'media_workers' }, fmt);
+    expect(server.advice).not.toMatch(/on its own/);
+    expect(server.advice).toMatch(/support/);
+    const carrier = stallCopy({ code: 'predictive_one_to_one', reason: 'carrier_not_capable' }, fmt);
+    expect(carrier.advice).not.toMatch(/on its own/);
+    expect(carrier.advice).toMatch(/carrier that can cancel ringing calls/);
+    // A reason this build does not know: no promise either way.
+    const unknown = stallCopy({ code: 'predictive_one_to_one', reason: 'something_new' as never }, fmt);
+    expect(unknown.advice).toBe('The campaign keeps dialling, one call for each free agent.');
   });
 });

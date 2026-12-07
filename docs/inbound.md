@@ -486,7 +486,10 @@ their caller the team's at once, IQ6). Only a station that can take inbound call
 (IQ46, `pacing/inbound-hold-back.ts`): the connector never names an older app build's station as a
 preferred session, and pacing keeps such a station, preferred or not, without counting it toward
 `n`, so it is dialled while an agent the caller can be put through to is held back in its place. A
-station the engine does not know (the media workers' directory, IB8) is never held back.
+station the engine does not know (the media workers' directory, IB8) is never held back. A
+predictive campaign's pooled call picks its agent at the carrier's answer, between ticks: there the
+same rule is applied by the pick's own script on the agents' state as it reads them
+(`pooledPickCandidates`, `RESERVE_POOLED_SCRIPT`; [`predictive.md`](predictive.md) §11).
 
 ### 5.3 Concurrency (IB5)
 
@@ -507,7 +510,8 @@ the panel, gets the inbound call.
 once the connector holds the call, the router asks the dialer for a paced dial on the call's
 account still ringing the caller's number (`findRingingAttemptTo`: digits compared as the busy
 probe compares them; placed, never answered or bridged, not abandoned, not a wrap-up redial, whose
-agent owes the conversation's outcome first). On a carrier that cannot cancel ringing (VoiceLink)
+agent owes the conversation's outcome first; never a predictive campaign's pooled dial, which has no
+agent to hand the caller to: that dial rings on and the caller queues normally, `predictive.md` §11). On a carrier that cannot cancel ringing (VoiceLink)
 nothing is cancelled and the caller queues normally (IQ7). Otherwise, with no await between: the
 connector promises the call to the dial's session (`expectHandover`; no other agent is offered it),
 and the dialer marks the dial and cancels it (`supersedeForInbound` → `forceEndWithOutcome(…,

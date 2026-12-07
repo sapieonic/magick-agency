@@ -125,6 +125,12 @@ export {
   agencyPredictiveWindowRepository,
 } from './agency/predictive-window.repository.js';
 export type { PredictiveWindowRow } from './agency/predictive-window.repository.js';
+export {
+  AgencyPredictiveBrakeRepository,
+  agencyPredictiveBrakeRepository,
+  brakeDayZone,
+} from './agency/predictive-brake.repository.js';
+export type { BrakeCounts, BrakePeriodCounts } from './agency/predictive-brake.repository.js';
 export { AgencyAgentStatsRepository, agencyAgentStatsRepository } from './agency/agent-stats.repository.js';
 export {
   AgencyInsightsPacingRepository,

@@ -281,7 +281,7 @@
   {
     "name": "agency_bind_total",
     "kind": "Counter",
-    "description": "Late-bind attempts by result: bound, or the AgencyAbandonReason that stopped it",
+    "description": "Binds of a picked agent (late binding, and a pooled call at its answer) by result: bound, or the AgencyAbandonReason that stopped it",
     "attributes": [
       "campaign_id",
       "result",
@@ -810,6 +810,40 @@
     ]
   },
   {
+    "name": "agency_pooled_bind_latency_seconds",
+    "kind": "Histogram",
+    "description": "Predictive: seconds from the carrier answer to the picked agent’s socket bound (criterion: p99 under 150 ms)",
+    "unit": "s",
+    "advice": {
+      "explicitBucketBoundaries": [
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.15,
+        0.25,
+        0.5,
+        0.75,
+        1,
+        2
+      ]
+    },
+    "attributes": [
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_pooled_reserve_total",
+    "kind": "Counter",
+    "description": "Agent picks at a predictive dial’s answer, by result (reserved, none_free, error)",
+    "attributes": [
+      "campaign_id",
+      "result",
+      "tenant_id"
+    ]
+  },
+  {
     "name": "agency_predial_gate_total",
     "kind": "Counter",
     "description": "Pre-dial gate decisions, by gate and what the tick did about it",
@@ -838,6 +872,30 @@
     ]
   },
   {
+    "name": "agency_predictive_answer_to_agent_seconds",
+    "kind": "Histogram",
+    "description": "Predictive: seconds from the carrier answer to an agent reserved for the call",
+    "unit": "s",
+    "advice": {
+      "explicitBucketBoundaries": [
+        0.001,
+        0.0025,
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.15,
+        0.25,
+        0.5,
+        1
+      ]
+    },
+    "attributes": [
+      "tenant_id"
+    ]
+  },
+  {
     "name": "agency_predictive_answered_dials",
     "kind": "ObservableGauge",
     "description": "Running campaign: answered dials in the last 10 minutes, the sample behind the time to answer",
@@ -850,6 +908,15 @@
     "name": "agency_predictive_busy_agents",
     "kind": "ObservableGauge",
     "description": "Running campaign: agents on a call or in wrap-up now",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_day_abandoned_pct",
+    "kind": "ObservableGauge",
+    "description": "Predictive campaign: abandoned over answered calls today, percent (absent under 50 answered today, as the brake gates it); the brake holds it under the target",
     "attributes": [
       "campaign_id",
       "tenant_id"
@@ -895,9 +962,47 @@
     ]
   },
   {
+    "name": "agency_predictive_one_to_one",
+    "kind": "ObservableGauge",
+    "description": "Predictive campaign dialling 1:1, 1 with the reason (flag_off, media_workers, carrier_not_capable, agents_below_minimum); absent while predictive runs",
+    "attributes": [
+      "campaign_id",
+      "reason",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_ratio",
+    "kind": "ObservableGauge",
+    "description": "Predictive campaign: calls in flight per free agent the brake allows now (1 while dialling 1:1)",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
     "name": "agency_predictive_resolved_dials",
     "kind": "ObservableGauge",
     "description": "Running campaign: dials in the last 10 minutes that resolved, the sample behind the answer probability",
+    "attributes": [
+      "campaign_id",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_surplus_dials_total",
+    "kind": "Counter",
+    "description": "Predictive dials beyond the free agents: placed (by the excess) and cancelled while ringing",
+    "attributes": [
+      "campaign_id",
+      "event",
+      "tenant_id"
+    ]
+  },
+  {
+    "name": "agency_predictive_target_abandoned_pct",
+    "kind": "ObservableGauge",
+    "description": "Predictive campaign: its target abandoned rate, percent (the setting the brake aims for)",
     "attributes": [
       "campaign_id",
       "tenant_id"

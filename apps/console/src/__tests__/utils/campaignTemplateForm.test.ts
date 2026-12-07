@@ -47,7 +47,7 @@ describe('the form round trip', () => {
       .toEqual([{ section: 'wrapup', change: 'changed', fields: ['wrapup_seconds'] }]);
   });
 
-  it('round-trips every one of the 12 sections set to values other than the built-in ones', () => {
+  it('round-trips every one of the 13 sections set to values other than the built-in ones', () => {
     const sections = {
       outcomes: {
         disposition_catalog: [
@@ -70,6 +70,11 @@ describe('the form round trip', () => {
       assignment: {
         assignment_mode: 'strict', on_unstaff: 'keep', callback_owner_grace_minutes: 120, callback_fallback: 'wait',
         allow_agent_retry: true, agent_retry_rounds: 3, agent_retry_cooldown_minutes: 15,
+      },
+      // Predictive (no editor until phase 3): carried through the form as it is.
+      dialling: {
+        dialling_mode: 'predictive', predictive_ceiling: 1.5, predictive_target_abandoned_pct: 1,
+        predictive_min_agents: 4, no_agent_action: 'static_audio', machine_detection: true,
       },
       inbound: { inbound_sticky_enabled: false },
       // Several numbers, in their order, on a carrier account of the tenant's own.

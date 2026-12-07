@@ -53,6 +53,13 @@ const { campaigns, announcementRepo } = vi.hoisted(() => ({
       const refused = await refuse({});
       return refused !== null ? { refused } : { row: await this.create(input) };
     },
+    // A PATCH that names a field predictive dialling's conditions read (the clip among them) is
+    // written in its locked transaction (`updateLocked`, PR33): the lock's answer on the stored
+    // row, then `update`.
+    async updateLocked(id: string, patch: unknown, refuse: (row: unknown, client: unknown) => Promise<unknown>) {
+      const refused = await refuse(await this.findById(id), {});
+      return refused !== null ? { refused } : { row: await this.update(id, patch) };
+    },
   },
   announcementRepo: { findActiveByIdScoped: vi.fn() },
 }));

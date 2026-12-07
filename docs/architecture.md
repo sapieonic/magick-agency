@@ -394,19 +394,30 @@ every account the caller belongs to (CH2) where every internal handler is single
   `test/integration/load/pacing-statements.test.ts`; `agency_pacing_ticks_total` and
   `agency_pacing_missed_wakeups_total` show the skip ratio and any wake-up the bus missed.
 - **Pacing strategy** (`pacing/pacing-strategy.ts`, `packages/domain/src/predictive/pacing-strategy.ts`;
-  `docs/predictive.md` §4, §8). `planTick` asks `pacingStrategyFor(campaign)` for the campaign's
-  demand (the dials it would like) where it used to take the pickable agents' count, and bounds it
-  as before (MC5, the dialable contacts, the dial scopes, the round's split, MC1–MC2). Every campaign
-  is `powerPacing` (one per free agent) until phase 2 reads a campaign's mode; the demand is clamped
-  to `[0, pickable]` (PR4). `PredictivePacing`, the brake (PD8, PD9) and the seeded simulator are in
-  `packages/domain/src/predictive/` and are not wired into dialling.
+  `docs/predictive.md` §4, §8, §11). `planTick` asks `pacingStrategyFor(campaign)` for the campaign's
+  demand and bounds it as before (MC5, the dialable contacts, the dial scopes, the round's split,
+  MC1–MC2). A power campaign is `powerPacing` (one per free agent), clamped to `[0, pickable]`
+  (PR4). A predictive campaign takes one of two paths each tick (`predictive/runtime-conditions.ts`,
+  shared with the health read): **1:1 by the power path** (an agent reserved before each dial) while
+  predictive cannot run (the flag off, media workers, a carrier without `cancelsRinging`: PD10) or
+  with fewer agents than its minimum (PD9), the reason served as the stall `predictive_one_to_one`;
+  otherwise **ring first**: `PredictivePacing` at the brake's ratio (PR14) with what is ringing, PR4's
+  upper clamp lifted, the contacts claimed inside the account's claim lock (MC4), each dial placed
+  through the dialer's `dialPooled` with no agent (`dialPooledUpTo`). The brake runs per led
+  predictive campaign in memory (`pacing/predictive-pacing-state.ts`: adjust every 15 s, check every
+  60 s from one statement, `predictive-brake.repository.ts`), and surplus ringing above
+  `FLOOR(ratio × (free + 1))` for 2 s is cancelled on a carrier that can (PR21). The engine hands the
+  dialer its candidate source for the answer's pick (the campaign's stations this process holds now,
+  and the inbound hold-back, which the pick's script applies on the agents' state at the answer). On a fall back to 1:1 with pooled calls still ringing, one free agent
+  is held back for each and the surplus at ratio 1 is cancelled where the carrier can (PR31).
 - **Predictive estimates** (`predictive-estimates-metrics.ts`, `db/repositories/agency/predictive-window.repository.ts`,
   `packages/domain/src/predictive/estimates.ts`; `docs/predictive.md` §8, PR12). Every 15 s, one
   statement over every running campaign's last 10 minutes of dials and freed agents, and one
   pipelined Redis read of their sessions' states, published as the `agency_predictive_*` gauges
   (answer probability, time to answer, handle time, busy agents and when they become free).
   Started and stopped by the agency runtime beside the live-concurrency refresh; nothing in the
-  server reads them yet.
+  server dials on them (PR14). A Redis read that fails as a whole publishes no busy figure for that
+  interval (`getMany`'s failed batch, `batchReadFailed`).
 - **Pacing history** (`pacing/pacing-history.ts`, `agency_campaign_pacing_minutes`, 0013; IN2,
   `docs/insights.md`). Why a campaign did or did not dial, kept per campaign per UTC minute for the
   insights page. The engine counts into an in-memory accumulator next to every
@@ -478,9 +489,19 @@ every account the caller belongs to (CH2) where every internal handler is single
   inbound or soft-phone call does not reset it). `ready` carries the same state at a reconnect,
   and says `available`, not `reserved`, while only a hidden dial holds the agent, as they were
   last told. Early binding and wrap-up redials never send it, so the clients need not know the flag.
+  **Ring first, pick the agent at the answer** (predictive, `docs/predictive.md` §11). A pooled dial
+  (`dialPooled`, the contract in `predictive/pooled-dialing.ts`) is placed unbound with no agent
+  reserved and an agent-neutral panel; its attempt has `reserved_agent_id` NULL and nobody is told
+  anything while it rings. At the answer one Lua script (`RESERVE_POOLED_SCRIPT`) picks the
+  longest-waiting `available` agent among pacing's candidates and reserves them in the same step;
+  then, in the same turn, `reserved` and the bind, as late binding does, and the agent is written on
+  the row after the bind. Nobody free: the no-agent action, `no_agent_available`. A picked agent
+  whose station fails at the bind is released and the customer gets the no-agent action
+  (`station_lost`, `bind_failed`). Surplus ringing dials pacing cancels end `canceled`, their
+  contacts back at once and uncharged (`endCancelledRinging`).
 - **Abandonment.** A call the customer answered and no agent reached. `abandonAnsweredCall` marks
   it abandoned and runs the campaign's no-agent action (`no-agent-actions.ts`, PD2; the kinds in
-  `packages/domain/src/predictive/no-agent-action.ts`), today `static_audio` for every campaign:
+  `packages/domain/src/predictive/no-agent-action.ts`), the campaign's `no_agent_action`, today always `static_audio`:
   `abandon-clip.ts` resolves the campaign's uploaded clip, played then hung up
   (`playClipToCarrierThenHangUp`), or a bare forced end; the attempt is settled only by the
   bridge's `ended` event; the predicate is a leaf

@@ -8,6 +8,7 @@
 
 import type { AgencyAgentState, AgencyCampaignStatus } from './enums';
 import type { AgencyClientKind } from './station';
+import type { AgencyPredictiveOneToOneReason } from './predictive';
 
 /**
  * The dials-placed floor under which the console withholds a CAMPAIGN rate
@@ -239,7 +240,12 @@ export type AgencyStallCode =
   // The remaining codes keep their relative order and the ordinals in these
   // comments.
   /** 8. An unusual share of recent dials failed — possibly a carrier problem. */
-  | 'elevated_failure_rate';
+  | 'elevated_failure_rate'
+  /**
+   * 9. A predictive campaign is dialling 1:1 (PD9, PD10): it keeps its mode and is never paused
+   * for it; `reason` says why. Last: it dials, so every other diagnosis is more urgent.
+   */
+  | 'predictive_one_to_one';
 
 /**
  * Priority order, first match wins. Exported because the console renders
@@ -258,6 +264,7 @@ export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
   'outside_calling_hours',
   'list_exhausted_retries_pending',
   'elevated_failure_rate',
+  'predictive_one_to_one',
 ] as const;
 
 /**
@@ -354,6 +361,10 @@ export type AgencyStall =
       failed_pct: number;
       attempts: number;
       window_minutes: number;
+    }
+  | {
+      code: 'predictive_one_to_one';
+      reason: AgencyPredictiveOneToOneReason;
     };
 
 /**

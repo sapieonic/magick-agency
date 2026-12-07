@@ -14,6 +14,8 @@ import type {
   AgencyPhoneDisplay,
   AgencyCallbackFallback,
   AgencyCampaignStatus,
+  AgencyDiallingMode,
+  AgencyNoAgentAction,
   AgencyOnUnstaff,
 } from '@magick-agency/contracts/agency';
 // The two `last_transition_by_*` columns folded into the one wire object. Every
@@ -24,14 +26,20 @@ import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.re
 import { CONFIG_CHANGE_HEADER, TEMPLATE_APPLY_HEADER } from '../../middleware/headers.js';
 import { campaignConfigChange, encodeConfigChange, withCarrierAccountLabels } from '../../../agency/campaign-config-audit.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
-import { CAMPAIGN_CONFIG_COLUMN_DEFAULTS } from '../../../agency/campaign-config.js';
+import {
+  CAMPAIGN_CONFIG_COLUMN_DEFAULTS, issuesToDetails, validatePredictiveSettings,
+} from '../../../agency/campaign-config.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import { sendRefusal } from '../helpers/refusal.js';
 // How many ids one `GET /summaries` may name; the staffing `my-*` routes split
 // longer lists into reads of at most this many.
 import { CAMPAIGN_SUMMARIES_MAX_IDS } from '../helpers/core-campaign.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, ownedCampaign, replyCarrierRefusal } from './guards.js';
-import { contextColumnsRejected } from './guards.js';
+import { contextColumnsRejected, predictiveConditionsRejected, replyPredictiveRefusal } from './guards.js';
+import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
+import {
+  PREDICTIVE_CONDITION_FIELDS, makesPredictive, predictiveConditionsRefusal, predictiveViewAfter, type PredictiveRefusal,
+} from '../../../agency/predictive/conditions.js';
 import { normalizeAgentScript } from '../../../agency/agent-script.js';
 import { trimCallerIds } from '../../../agency/campaign-stored-values.js';
 import {
@@ -174,16 +182,49 @@ export async function writeCampaignPatch(
   body: Record<string, unknown>,
   applied: TemplateSourceRefs | null = null,
   lockedCallerIds: readonly string[] = [],
-): Promise<{ row: AgencyCampaignRecord | null } | { refused: string[] } | { carrierRefused: CampaignCarrierRefusal }> {
+  /** `agency_predictive_enabled`, when the route read it (the PATCH makes the campaign predictive on the row it read). */
+  predictiveFlag: boolean | null = null,
+): Promise<
+  | { row: AgencyCampaignRecord | null }
+  | { refused: string[] }
+  | { carrierRefused: CampaignCarrierRefusal }
+  | { predictiveRefused: PredictiveRefusal }
+  | { predictiveInvalid: Record<string, string> }
+> {
   const recordAfter = applied
     ? await templateSourceApplied(campaign, applied)
     : patchNamesSectionField(body) ? await templateSourceRecompute(campaign) : null;
-  if (!('caller_ids' in body) && !recordAfter && lockedCallerIds.length === 0) {
+  // Predictive dialling's conditions, judged on the row as locked (docs/predictive.md PR33): judged
+  // on the row the route read, two PATCHes at once (one clearing the clip, the other making the
+  // campaign predictive; one asking `strict`, the other predictive) would each pass on its own.
+  // Only a PATCH that names a field the conditions read can be refused by them. The target and
+  // the pause limit too: two PATCHes at once (one raising the target, one lowering the limit; one
+  // making the campaign predictive, one lowering the limit) would each pass on its own and meet
+  // the CHECK together (final review).
+  const predictiveRecheck = PREDICTIVE_CONDITION_FIELDS.some((f) => f in body)
+    || 'predictive_target_abandoned_pct' in body || 'abandonment_ceiling_pct' in body;
+  if (!('caller_ids' in body) && !recordAfter && lockedCallerIds.length === 0 && !predictiveRecheck) {
     return { row: await agencyCampaignRepository.update(campaign.id, body) };
   }
   const next = 'caller_ids' in body ? body.caller_ids as string[] : null;
-  type Refused = { dedicated: string[] } | { carrier: CampaignCarrierRefusal };
+  type Refused =
+    | { dedicated: string[] } | { carrier: CampaignCarrierRefusal }
+    | { predictive: PredictiveRefusal } | { predictiveInvalid: Record<string, string> };
   const written = await agencyCampaignRepository.updateLocked<Refused>(campaign.id, body, async (row, client) => {
+    if (predictiveRecheck) {
+      // The target under the pause limit, on the row as locked.
+      const issues = validatePredictiveSettings(body, row);
+      if (issues.length > 0) return { predictiveInvalid: issuesToDetails(issues) };
+      const after = predictiveViewAfter(row, body);
+      // The flag, when the PATCH makes the campaign predictive on the row as locked: the route's
+      // reading, or (it made it predictive only here: another PATCH switched it to power
+      // meanwhile) read now, the one case that costs a read under the lock.
+      const flagEnabled = makesPredictive(row, after)
+        ? predictiveFlag ?? await predictiveFlagOn({ tenantId: row.tenant_id, accountId: row.account_id })
+        : true;
+      const refusal = predictiveConditionsRefusal({ stored: row, body, after, flagEnabled });
+      if (refusal) return { predictive: refusal };
+    }
     // CR9 under the numbers' `FOR SHARE` (after the campaign row's lock, the order every
     // campaign write takes them in): a move onto a tenant's account cannot commit beside it.
     const carrier = await servicePinnedRefusalLocked(client, lockedCallerIds);
@@ -194,6 +235,8 @@ export async function writeCampaignPatch(
     return dropped.length > 0 ? { dedicated: dropped } : null;
   }, ...(recordAfter ? [recordAfter] : []));
   if (!('refused' in written)) return written;
+  if ('predictive' in written.refused) return { predictiveRefused: written.refused.predictive };
+  if ('predictiveInvalid' in written.refused) return { predictiveInvalid: written.refused.predictiveInvalid };
   return 'carrier' in written.refused ? { carrierRefused: written.refused.carrier } : { refused: written.refused.dedicated };
 }
 
@@ -253,6 +296,13 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // one onto a tenant's account cannot commit beside the create (`servicePinnedRefusalLocked`).
     const lockedCallerIds = serviceCallerIdsJudged(carrierEffective, carrierFieldsChanged({ ...body, caller_ids: callerIds }));
 
+    // Predictive dialling (docs/predictive.md §3): a create in predictive needs the flag, a shared
+    // list, a carrier that cancels ringing and a clip (`predictive/conditions.ts`). A power create
+    // reads nothing more. After the carrier and the clip are judged, so each is known to be one
+    // this account may use.
+    if (await predictiveConditionsRejected(request, reply, null, body ?? {},
+      predictiveViewAfter(null, body ?? {}, telephonyProvider as string))) return reply;
+
     const input: Parameters<typeof agencyCampaignRepository.create>[0] = {
       tenant_id: getTenantId(request),
       account_id: getAccountId(request),
@@ -306,6 +356,14 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       // The abandonment grace (0075, AG2), checked by `configRejected` (whole seconds 1–5, in ms).
       // Omitted ⇒ `DEFAULT_ABANDONMENT_GRACE_MS`, the column's DEFAULT.
       abandonment_grace_ms: body?.abandonment_grace_ms as number | undefined,
+      // Predictive dialling (0096, docs/predictive.md §5): bounds checked by `configRejected`, the
+      // conditions above. Omitted ⇒ the column DEFAULTs (`AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS`): power.
+      dialling_mode: body?.dialling_mode as AgencyDiallingMode | undefined,
+      predictive_ceiling: body?.predictive_ceiling as number | undefined,
+      predictive_target_abandoned_pct: body?.predictive_target_abandoned_pct as number | undefined,
+      predictive_min_agents: body?.predictive_min_agents as number | undefined,
+      no_agent_action: body?.no_agent_action as AgencyNoAgentAction | undefined,
+      machine_detection: body?.machine_detection as boolean | undefined,
       // The originator: the signed-in creator's user id when the public layer
       // creates it (IN8), any other caller's label verbatim, NULL with none.
       created_by: getOriginator(request) ?? null,
@@ -474,10 +532,18 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // the profile must not 403 merely because `agency_call_analysis` is off.
     if ('analysis_profile_id' in body
       && await analysisProfileRejected(request, reply, body.analysis_profile_id)) return reply;
+    // Predictive dialling (docs/predictive.md §3) is judged at the write, on the row as locked
+    // (`writeCampaignPatch`, PR33), so after every refusal above. Its flag is read here, outside
+    // the lock, when the PATCH makes the campaign predictive on the row read (PD1).
+    const predictiveFlag = makesPredictive(campaign, predictiveViewAfter(campaign, body))
+      ? await predictiveFlagOn({ tenantId: campaign.tenant_id, accountId: campaign.account_id })
+      : null;
     // DN6: never drop a dedicated caller ID. Checked at the write, under the campaign row's
     // lock (`writeCampaignPatch`), so after every other refusal.
-    const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds);
+    const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds, predictiveFlag);
     if ('carrierRefused' in written) return replyCarrierRefusal(reply, written.carrierRefused);
+    if ('predictiveInvalid' in written) return replyValidationFailed(reply, written.predictiveInvalid);
+    if ('predictiveRefused' in written) return replyPredictiveRefusal(reply, written.predictiveRefused);
     if ('refused' in written) return replyCallerIdDedicated(reply, written.refused);
     const updated = written.row;
     // `update` can only return null if the row vanished between the ownership

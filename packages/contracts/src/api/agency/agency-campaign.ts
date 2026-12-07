@@ -17,6 +17,8 @@ import type {
   AgencyAssignmentMode,
   AgencyCallbackFallback,
   AgencyAutoDispositionOutcome,
+  AgencyDiallingMode,
+  AgencyNoAgentAction,
   AgencyOnUnstaff,
   AgencyOutcomeDispositions,
   AgencyPhoneDisplay,
@@ -702,6 +704,28 @@ export interface AgencyCampaign {
    * (`details.abandonment_grace_ms`).
    */
   abandonment_grace_ms?: number;
+  /**
+   * Predictive dialling (`docs/predictive.md` PD1, §5; 0096). `power` (the default) or
+   * `predictive`, offered only where `agency_predictive_enabled` is on. Changed only while the
+   * campaign is a draft or paused (409 `dialling_mode_locked`). Making or keeping a campaign
+   * predictive is refused unless the flag is on (409 `predictive_not_enabled`), the assignment mode
+   * is `pool` (409 `predictive_needs_shared_list`; the other direction, a non-`pool` mode asked on a
+   * predictive campaign, 409 `shared_list_needed_by_predictive`), the carrier declares
+   * `cancelsRinging` (409 `predictive_carrier_not_capable`) and there is an abandon clip for the
+   * `static_audio` action (400 `predictive_needs_clip`). Audited, inherited by a retry campaign
+   * (PD12) and held by a template's `dialling` section.
+   */
+  dialling_mode?: AgencyDiallingMode;
+  /** Predictive: most calls in flight per free agent, 1.0–3.0 (default 2.0). */
+  predictive_ceiling?: number;
+  /** Predictive: the abandoned rate the brake aims for, in percent, above 0 and below `abandonment_ceiling_pct` (default 2). */
+  predictive_target_abandoned_pct?: number;
+  /** Predictive: fewer agents on the campaign and not on a break than this dials 1:1 (PD9), 1–1000 (default 10). */
+  predictive_min_agents?: number;
+  /** Predictive: what a customer who answers with no agent free gets (PD2): `static_audio` plays the abandon clip. */
+  no_agent_action?: AgencyNoAgentAction;
+  /** Answering-machine detection (PD6): stored, off by default, refused where the carrier does not declare it; read from stage 8. */
+  machine_detection?: boolean;
   /** Contact assignment (0009): how pacing reads each contact's owner. Changed only while draft or paused. */
   assignment_mode?: AgencyAssignmentMode;
   /** When an agent is unstaffed: their open contacts return to the pool (default) or stay theirs. */

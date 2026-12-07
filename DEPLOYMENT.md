@@ -967,6 +967,13 @@ hours. Rolling back to an older commit does not undo a migration; check what a r
 previous image joins on, so going back past it needs no `migrate:down`; the one difference is that
 an agent live in another tenant is then refused with a 500 rather than the named 409 until they
 leave there (the database still holds them to one live session).
+`0096_predictive_campaign_settings.sql` (predictive dialling) adds six columns with defaults, so going back
+past it needs no `migrate:down` either: the older image ignores them and dials every campaign,
+a predictive one included, by power. Two of its CHECKs bind only predictive campaigns, which the
+older image cannot see: a PATCH of such a campaign's contact assignment to agents, or of its pause
+limit to at or under its target, answers a 500 instead of the 409 or 400 the release gives
+(nothing wrong is stored). Move those campaigns to power first, or leave them alone until the
+release is back. `migrate:down` of 0096 works, but drops every campaign's predictive settings.
 
 **Before deploying a release with an index on a large table.** A plain `CREATE INDEX` in a
 migration blocks writes to its table while it builds. `0039_retention_purge_indexes.sql` adds two

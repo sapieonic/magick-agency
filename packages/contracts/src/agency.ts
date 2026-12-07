@@ -103,6 +103,7 @@ export * from './agency/spine';
 export * from './agency/softphone';
 export * from './agency/breaks';
 export * from './agency/assignment';
+export * from './agency/predictive';
 export * from './agency/inbound';
 export * from './agency/push-devices';
 export * from './agency/promise';

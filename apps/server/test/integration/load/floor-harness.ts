@@ -162,6 +162,13 @@ interface FloorCall {
   browserGone: boolean;
   /** Parked by a scenario: the carrier does not advance it until released. */
   parked: boolean;
+  /**
+   * A POOLED dial (predictive, ring first: `createUnboundBridgedCall` with no `initiatedBy`). It
+   * has no agent until the dialer's pick at the answer binds one (`bindBorrowedBrowserLeg`), so
+   * `sessionId` stays '' until then, and its answer emits `answered` alone: `bridged` comes from
+   * inside the bind, as the real bridge's `emitBridgedIfLive` sends it.
+   */
+  pooled: boolean;
 }
 
 /** One dial as admission sees it: `credentialId` is the carrier account it is placed on (CR13). */
@@ -193,9 +200,11 @@ export class FloorCarrier {
   private readonly dialsByPhone = new Map<string, number>();
   /** Ends emitted since the last end barrier — including ones the dialer forced. */
   private pendingEnds: FloorCall[] = [];
+  /** attemptId → its entry in {@link dials}, so a pooled bind can name the agent there too. */
+  private readonly dialByAttempt = new Map<string, FloorCarrier['dials'][number]>();
 
   /** Every admitted dial, in arrival order. */
-  readonly dials: Array<{ attemptId: string; callId: string; phone: string; campaignId: string; sessionId: string; kind: OutcomeKind }> = [];
+  readonly dials: Array<{ attemptId: string; callId: string; phone: string; campaignId: string; sessionId: string; kind: OutcomeKind; pooled: boolean }> = [];
   /** createBridgedCall seen twice for one attempt id. Must stay empty. */
   readonly duplicateDials: string[] = [];
   /** Dials refused by admission, with the code the bridge would have thrown. */
@@ -206,6 +215,10 @@ export class FloorCarrier {
   readonly peakLiveByAccount = new Map<string, number>();
   /** Peak live calls the carrier held per tenant carrier account (credential), over the run. */
   readonly peakLiveByCredential = new Map<string, number>();
+  /** Clips the dialer played before a hangup (`playClipToCarrierThenHangUp`): the no-agent action. */
+  readonly clips: Array<{ attemptId: string; clipHash: string; outcome: string; answered: boolean }> = [];
+  /** Ends the dialer forced (`forceEndWithOutcome`), with whether the call had been answered. */
+  readonly forcedEnds: Array<{ attemptId: string; outcome: string; answered: boolean; pooled: boolean }> = [];
 
   admission: CarrierAdmission | null = null;
   /** Per-campaign outcome mix; campaigns absent here use {@link mix}. */
@@ -216,6 +229,20 @@ export class FloorCarrier {
   /** Reads the agents' Redis state for the end barrier. Set by the world. */
   agentAttempt: (sessionIds: string[]) => Promise<Array<{ state: string; attemptId: string | null } | null>> =
     async (ids) => ids.map(() => null);
+  /**
+   * The attempts some agent's Redis lease is still reserved or on a call for, among `attemptIds`:
+   * the end barrier's read for a pooled call, whose picked agent the row may never name (a pick
+   * whose station failed is released, not written). Set by the world.
+   */
+  agentsHolding: (attemptIds: readonly string[]) => Promise<Set<string>> = async () => new Set();
+  /**
+   * A scenario's hook, called synchronously right after a pooled call's `answered` goes out: the
+   * dialer's pick is then in its Redis round trip, so what the hook does lands between the answer
+   * and the bind (a station closing in that window, say).
+   */
+  afterPooledAnswer: ((attemptId: string) => void) | null = null;
+  /** Which agent a station socket belongs to (a pooled bind's agent). Set by the world. */
+  sessionOfSocket: (ws: unknown) => string = () => '';
 
   constructor(readonly seed: number, public mix: OutcomeMix = DEFAULT_MIX) {}
 
@@ -249,9 +276,9 @@ export class FloorCarrier {
     accountId: string;
     provider?: string;
     telephonyCredentialId?: string | null;
-    initiatedBy?: string;
+    initiatedBy?: string | null;
     browserCloseGraceMs?: number;
-  }): Promise<{ id: string }> {
+  }, pooled = false): Promise<{ id: string }> {
     const attemptId = params.correlation.agencyAttemptId;
     if (this.live.has(attemptId) || this.ended.has(attemptId)) this.duplicateDials.push(attemptId);
     const provider = params.provider ?? 'voicelink';
@@ -284,9 +311,12 @@ export class FloorCarrier {
       graceMs: params.browserCloseGraceMs ?? 0,
       browserGone: false,
       parked: false,
+      pooled,
     };
     this.live.set(attemptId, call);
-    this.dials.push({ attemptId, callId: call.callId, phone: call.phone, campaignId, sessionId: call.sessionId, kind: script.kind });
+    const dial = { attemptId, callId: call.callId, phone: call.phone, campaignId, sessionId: call.sessionId, kind: script.kind, pooled };
+    this.dials.push(dial);
+    this.dialByAttempt.set(attemptId, dial);
     const scope = `${params.tenantId}:${params.accountId}`;
     let n = 0;
     for (const c of this.live.values()) if (`${c.tenantId}:${c.accountId}` === scope) n++;
@@ -299,15 +329,32 @@ export class FloorCarrier {
     return { id: call.callId };
   }
 
-  /** Late binding's dial. Same carrier; the bind happens at the answer. */
+  /**
+   * Late binding's dial, and a pooled dial's (no `initiatedBy`: nobody initiated it but pacing).
+   * Same carrier; the bind happens at the answer.
+   */
   async createUnboundBridgedCall(params: Parameters<FloorCarrier['createBridgedCall']>[0]): Promise<{ id: string }> {
-    return this.createBridgedCall(params);
+    return this.createBridgedCall(params, params.initiatedBy === null);
   }
 
   bindBorrowedBrowserLeg(attemptId: string, ws: { readyState: number }): boolean {
     const call = this.live.get(attemptId);
     if (!call || ws.readyState !== 1) return false;
     call.browserGone = false;
+    if (call.pooled) {
+      // Bound once, and only an answered call waiting for its agent.
+      if (call.phase !== 'answered_unbridged' || call.sessionId !== '') return false;
+      call.sessionId = this.sessionOfSocket(ws);
+      const dial = this.dialByAttempt.get(attemptId);
+      if (dial) dial.sessionId = call.sessionId;
+      call.phase = 'talking';
+      call.rounds = 0;
+      // Synchronous, from inside the bind, as the real bridge emits it (`emitBridgedIfLive`).
+      this.emit({
+        callId: call.callId, correlationId: call.attemptId, phase: 'bridged',
+        status: 'in_progress', answered: true, answeredAt: call.answeredAt,
+      });
+    }
     return true;
   }
 
@@ -322,6 +369,7 @@ export class FloorCarrier {
   async forceEndWithOutcome(correlationId: string, outcome: string): Promise<boolean> {
     const call = this.live.get(correlationId);
     if (!call) return false;
+    this.forcedEnds.push({ attemptId: call.attemptId, outcome, answered: !!call.answeredAt, pooled: call.pooled });
     await this.end(call, { status: call.answeredAt ? 'completed' : 'canceled', outcome });
     return true;
   }
@@ -332,6 +380,7 @@ export class FloorCarrier {
   ): Promise<boolean> {
     const call = this.live.get(correlationId);
     if (!call) return false;
+    this.clips.push({ attemptId: call.attemptId, clipHash: opts.clipHash, outcome: opts.outcome, answered: !!call.answeredAt });
     await this.end(call, { status: opts.status ?? (call.answeredAt ? 'completed' : 'canceled'), outcome: opts.outcome });
     return true;
   }
@@ -383,10 +432,10 @@ export class FloorCarrier {
     return true;
   }
 
-  liveCalls(): Array<{ attemptId: string; sessionId: string; campaignId: string; phase: string; kind: OutcomeKind; parked: boolean; browserGone: boolean }> {
+  liveCalls(): Array<{ attemptId: string; sessionId: string; campaignId: string; phase: string; kind: OutcomeKind; parked: boolean; browserGone: boolean; pooled: boolean }> {
     return [...this.live.values()].map((c) => ({
       attemptId: c.attemptId, sessionId: c.sessionId, campaignId: c.campaignId, phase: c.phase,
-      kind: c.script.kind, parked: c.parked, browserGone: c.browserGone,
+      kind: c.script.kind, parked: c.parked, browserGone: c.browserGone, pooled: c.pooled,
     }));
   }
 
@@ -438,10 +487,22 @@ export class FloorCarrier {
     if (calls.length === 0) return;
     const bridgedIds: string[] = [];
     const unbridgedIds: string[] = [];
+    const pooledIds: string[] = [];
     for (const call of calls) {
       // One instant, carried on `answered` and re-sent on `bridged` — see the chaos
       // carrier's `PendingCall.answeredAt` for why it must be one value.
       call.answeredAt = new Date(Date.now() - SCRIPTED_ANSWER_LEAD_MS);
+      if (call.pooled) {
+        // A pooled answer: the dialer picks an agent and binds them (`bridged` then comes from
+        // inside the bind) or runs the no-agent action (the clip, then the end). Set before the
+        // emit, which may reach the bind synchronously.
+        call.phase = 'answered_unbridged';
+        call.rounds = 0;
+        pooledIds.push(call.attemptId);
+        this.emit({ callId: call.callId, correlationId: call.attemptId, phase: 'answered', answered: true, answeredAt: call.answeredAt });
+        this.afterPooledAnswer?.(call.attemptId);
+        continue;
+      }
       this.emit({ callId: call.callId, correlationId: call.attemptId, phase: 'answered', answered: true, answeredAt: call.answeredAt });
       if (call.browserGone) {
         // Media cannot reach a leg that is gone; the dialer's answered arm decides
@@ -467,6 +528,10 @@ export class FloorCarrier {
     // path passes THROUGH (the chaos carrier's `answerRinging` explains why it
     // cannot be an accepted state), so the barrier waits for the forced end.
     await this.rowBarrier(unbridgedIds, ['ended'], 'abandoned');
+    // A pooled answer has landed when the row is `ended` (the no-agent action's end) or
+    // `bridged` WITH its agent written (`bindPooledAgent` lands after the bind, off the grace's
+    // path, so `bridged` alone under-waits).
+    await this.rowBarrier(pooledIds, ['ended', 'bridged+agent'], 'pooled answer');
   }
 
   /**
@@ -541,15 +606,21 @@ export class FloorCarrier {
         [waiting.map((c) => c.attemptId)],
       );
       const byId = new Map(rows.map((r) => [r.id, r]));
-      const agents = await this.agentAttempt(rows.map((r) => r.reserved_agent_id));
-      const agentById = new Map(rows.map((r, i) => [r.id, agents[i]]));
+      // A pooled attempt's row names no agent until its bind lands: nothing to read for it there.
+      const named = rows.filter((r) => r.reserved_agent_id !== null);
+      const agents = await this.agentAttempt(named.map((r) => r.reserved_agent_id));
+      const agentById = new Map(named.map((r, i) => [r.id, agents[i]]));
+      // A pooled call's picked agent may never be named on the row (a pick whose station failed
+      // is released, not written): wait until NO agent's lease holds the attempt.
+      const pooledWaiting = waiting.filter((c) => c.pooled).map((c) => c.attemptId);
+      const held = pooledWaiting.length > 0 ? await this.agentsHolding(pooledWaiting) : new Set<string>();
       const still: Array<{ call: FloorCall; observed: string }> = [];
       for (const call of waiting) {
         const row = byId.get(call.attemptId);
         if (!row) continue;
         const agent = agentById.get(call.attemptId);
-        const agentBound = !!agent && agent.attemptId === call.attemptId
-          && (agent.state === 'reserved' || agent.state === 'on_call');
+        const agentBound = (!!agent && agent.attemptId === call.attemptId
+          && (agent.state === 'reserved' || agent.state === 'on_call')) || held.has(call.attemptId);
         if (row.state === 'ended' && row.contact_state !== 'in_flight' && !agentBound) continue;
         still.push({
           call,
@@ -579,9 +650,12 @@ export class FloorCarrier {
     let pendingIds = ids;
     for (;;) {
       const { rows } = await getTestPool().query<{ id: string; state: string }>(
-        'SELECT id, state FROM agency_call_attempts WHERE id = ANY($1::uuid[])', [pendingIds],
+        `SELECT id, CASE WHEN state = 'bridged' AND reserved_agent_id IS NOT NULL THEN 'bridged+agent' ELSE state END AS state
+           FROM agency_call_attempts WHERE id = ANY($1::uuid[])`, [pendingIds],
       );
-      pendingIds = rows.filter((r) => !accept.includes(r.state)).map((r) => r.id);
+      // 'bridged+agent' is a stricter `bridged`: a barrier accepting `bridged` accepts it too.
+      pendingIds = rows.filter((r) => !accept.includes(r.state) && !(r.state === 'bridged+agent' && accept.includes('bridged')))
+        .map((r) => r.id);
       if (pendingIds.length === 0) return;
       if (Date.now() > deadline) {
         for (const r of rows.filter((x) => pendingIds.includes(x.id))) {
@@ -692,6 +766,21 @@ export interface FloorWorldOptions {
   scheduled?: boolean;
 }
 
+/**
+ * The pacing engine's clock (`AgencyRuntimeOptions.pacingNow`): real time plus whatever a scenario
+ * has moved it on by. The predictive brake runs on it (the 15 s adjustment, the minute check, the
+ * surplus hold, the flag's re-read), so a scenario drives the brake's cadence deterministically
+ * ({@link FloorWorld.brakeCadence}) without waiting on wall-clock intervals. Never moved, it is
+ * `Date.now`, so a power floor runs exactly as before.
+ */
+export class FloorClock {
+  private offsetMs = 0;
+  readonly now = (): number => Date.now() + this.offsetMs;
+  advance(ms: number): void {
+    this.offsetMs += ms;
+  }
+}
+
 export const NO_DELAY_RETRY_POLICY = {
   no_answer: { delay_minutes: 0, max_attempts: 3 },
   busy: { delay_minutes: 0, max_attempts: 3 },
@@ -727,6 +816,7 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
   await redis.flushdb();
 
   const carrier = new FloorCarrier(seed, opts.mix ?? DEFAULT_MIX);
+  const clock = new FloorClock();
 
   // ── Tenancy, settings, campaigns, rosters ───────────────────────────────
   const tenants = new Map<string, string>();
@@ -806,7 +896,7 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
     };
   }
 
-  const rt: Runtime = new AgencyRuntime(carrier as never, redis, '');
+  const rt: Runtime = new AgencyRuntime(carrier as never, redis, '', { pacingNow: clock.now });
   rt.dialer.start();
   let fork: import('../../../src/agency/pacing-engine.js').PacingEngine | null = null;
   /** Dials the split-brain fork placed — proof the second leader genuinely competed. */
@@ -823,6 +913,16 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
   }
   carrier.agentAttempt = async (ids) => (await rt.agents.getMany(ids)).map((s) =>
     s ? { state: s.state, attemptId: s.attemptId ?? null } : null);
+  carrier.agentsHolding = async (attemptIds) => {
+    const wanted = new Set(attemptIds);
+    const states = await rt.agents.getMany(agents.map((a) => a.sessionId));
+    const out = new Set<string>();
+    for (const st of states) {
+      if (st && (st.state === 'reserved' || st.state === 'on_call') && st.attemptId && wanted.has(st.attemptId)) out.add(st.attemptId);
+    }
+    return out;
+  };
+  carrier.sessionOfSocket = (ws) => agents.find((a) => a.socket === ws)?.sessionId ?? '';
 
   // The pre-dial gate must clear for every tenant, or the floor dials nothing and
   // looks exactly like a pacing bug (the chaos harness's `makeTenantDncAuthoritative`).
@@ -868,6 +968,7 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
     seed,
     redis,
     carrier,
+    clock,
     campaigns,
     agents,
     rng,
@@ -884,6 +985,22 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
       return agents.filter((a) => a.campaignId === c.id);
     },
     bringOnline,
+
+    /**
+     * One run of the predictive brake's cadence, as the engine's 15 s timer runs it: the clock
+     * moved on by `ms` (one adjustment's worth by default, so every call is a due adjustment and,
+     * every fourth, the minute check), then `runPredictiveCadence`. The floor never starts that
+     * timer; scenarios call this between rounds.
+     */
+    async brakeCadence(ms = 15_000): Promise<void> {
+      clock.advance(ms);
+      await rt.pacing.runPredictiveCadence();
+    },
+
+    /** The brake's published snapshot for one campaign (what the gauges carry), or undefined. */
+    brakeSample(label: string) {
+      return rt.pacing.predictive?.samples().find((x) => x.campaign_id === world.campaign(label).id);
+    },
 
     /** POST /sessions/:id/break, as the route decides it (queued while busy). */
     async goBreak(agent: FloorAgent, code = 'lunch'): Promise<'applied' | 'queued'> {
@@ -1212,13 +1329,17 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
 
     // 3. Live attempts within the account cap and within the campaign's agent pool
     //    (strict power dialing: pacing ratio 1 × agents), and none left `queued`
-    //    once the tick that created it has returned.
-    const { rows: live } = await db.query<{ campaign_id: string; live: number; queued: number; lim: number; sessions: number }>(
+    //    once the tick that created it has returned. A predictive campaign also has
+    //    calls with no agent yet (ringing pooled dials): at most its ceiling × agents
+    //    of them, beside the calls its agents hold (one each, as power).
+    const { rows: live } = await db.query<{ campaign_id: string; live: number; unbound: number; queued: number; lim: number; sessions: number; per_agent: number }>(
       `SELECT cam.id AS campaign_id,
               count(a.id) FILTER (WHERE a.state <> 'ended')::int AS live,
+              count(a.id) FILTER (WHERE a.state <> 'ended' AND a.reserved_agent_id IS NULL)::int AS unbound,
               count(a.id) FILTER (WHERE a.state = 'queued')::int AS queued,
               COALESCE(max(s.max_concurrent_calls), 5) AS lim,
-              (SELECT count(*)::int FROM agency_agent_sessions x WHERE x.campaign_id = cam.id) AS sessions
+              (SELECT count(*)::int FROM agency_agent_sessions x WHERE x.campaign_id = cam.id) AS sessions,
+              CASE WHEN cam.dialling_mode = 'predictive' THEN cam.predictive_ceiling ELSE 0 END::float8 AS per_agent
          FROM agency_campaigns cam
          LEFT JOIN agency_call_attempts a ON a.campaign_id = cam.id
          LEFT JOIN account_settings s ON s.tenant_id = cam.tenant_id AND s.account_id = cam.account_id
@@ -1227,22 +1348,27 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
     for (const r of live) {
       const label = campaignById.get(r.campaign_id)?.spec.label;
       if (r.live > r.lim) v.push(`${tag(round)} campaign ${label}: ${r.live} live attempts > account cap ${r.lim}`);
-      if (r.live > r.sessions) v.push(`${tag(round)} campaign ${label}: ${r.live} live attempts > ${r.sessions} agents`);
+      if (r.live - r.unbound > r.sessions) v.push(`${tag(round)} campaign ${label}: ${r.live - r.unbound} live attempts with an agent > ${r.sessions} agents`);
+      if (r.unbound > Math.floor(r.sessions * r.per_agent + 1e-9)) {
+        v.push(`${tag(round)} campaign ${label}: ${r.unbound} live attempts with no agent > ${r.sessions} agents × ${r.per_agent}`);
+      }
       if (r.queued > 0) v.push(`${tag(round)} campaign ${label}: ${r.queued} attempts still queued after the tick`);
     }
 
     // 4. Isolation: an attempt, its contact, its campaign and its agent all agree on
-    //    tenant, account and campaign.
+    //    tenant, account and campaign. A predictive campaign's pooled attempt names no
+    //    agent until its answer's pick (and never, when nobody was free): its agent
+    //    columns are then simply absent, never another campaign's.
     const { rows: leaks } = await db.query<{ id: string }>(
       `SELECT a.id FROM agency_call_attempts a
          JOIN agency_contacts c ON c.id = a.contact_id
          JOIN agency_campaigns cam ON cam.id = a.campaign_id
          LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
         WHERE a.campaign_id = ANY($1::uuid[])
-          AND (s.id IS NULL
-               OR a.tenant_id <> c.tenant_id OR a.tenant_id <> cam.tenant_id OR a.tenant_id <> s.tenant_id
-               OR a.account_id <> c.account_id OR a.account_id <> cam.account_id OR a.account_id <> s.account_id
-               OR c.campaign_id <> a.campaign_id OR s.campaign_id <> a.campaign_id)`, [ids]);
+          AND ((s.id IS NULL AND NOT (a.reserved_agent_id IS NULL AND cam.dialling_mode = 'predictive'))
+               OR a.tenant_id <> c.tenant_id OR a.tenant_id <> cam.tenant_id
+               OR a.account_id <> c.account_id OR a.account_id <> cam.account_id OR c.campaign_id <> a.campaign_id
+               OR (s.id IS NOT NULL AND (a.tenant_id <> s.tenant_id OR a.account_id <> s.account_id OR s.campaign_id <> a.campaign_id)))`, [ids]);
     for (const r of leaks) v.push(`${tag(round)} attempt ${r.id} crosses a tenant/account/campaign boundary`);
 
     // 5. Claims and attempts agree: every `in_flight` contact has a live attempt
@@ -1260,13 +1386,26 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
     // 6. Redis and Postgres agree about who is on what: every live attempt's agent
     //    is reserved/on_call FOR THAT ATTEMPT, and every reserved/on_call agent is
     //    bound to a live attempt reserved for them (no orphaned reservation).
-    const { rows: liveRows } = await db.query<{ id: string; reserved_agent_id: string }>(
-      `SELECT id, reserved_agent_id FROM agency_call_attempts WHERE campaign_id = ANY($1::uuid[]) AND state <> 'ended'`, [ids]);
+    //    A live attempt with no agent is a pooled dial still RINGING on a predictive
+    //    campaign: once the round's barriers have landed, an answered pooled call is
+    //    either bound to its agent (row and Redis) or ended by the no-agent action.
+    const { rows: liveRows } = await db.query<{ id: string; reserved_agent_id: string | null; state: string; answered: boolean; predictive: boolean }>(
+      `SELECT a.id, a.reserved_agent_id, a.state, a.answered_at IS NOT NULL AS answered,
+              cam.dialling_mode = 'predictive' AS predictive
+         FROM agency_call_attempts a JOIN agency_campaigns cam ON cam.id = a.campaign_id
+        WHERE a.campaign_id = ANY($1::uuid[]) AND a.state <> 'ended'`, [ids]);
     const liveById = new Map(liveRows.map((r) => [r.id, r.reserved_agent_id]));
     const sessionIds = agents.map((a) => a.sessionId);
     const states = await rt.agents.getMany(sessionIds);
     const stateBySession = new Map(sessionIds.map((id, i) => [id, states[i]]));
     for (const r of liveRows) {
+      if (r.reserved_agent_id === null) {
+        if (!r.predictive || r.state !== 'dialing' || r.answered) {
+          v.push(`${tag(round)} live attempt ${r.id} has no agent but is ${r.state}${r.answered ? ', answered' : ''}`
+            + `${r.predictive ? '' : ' on a power campaign'}`);
+        }
+        continue;
+      }
       const s = stateBySession.get(r.reserved_agent_id);
       if (!s || (s.state !== 'reserved' && s.state !== 'on_call') || s.attemptId !== r.id) {
         v.push(`${tag(round)} live attempt ${r.id}: its agent reads ${s?.state ?? 'no lease'}/${s?.attemptId ?? ''} in Redis`);
@@ -1286,6 +1425,10 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
     for (const t of carrier.barrierTimeouts) v.push(`${tag(round)} absorption barrier: attempt ${t.attemptId} waiting for ${t.waitingFor}, saw ${t.observed}`);
     for (const c of carrier.liveCalls()) {
       if (!liveById.has(c.attemptId)) v.push(`${tag(round)} carrier holds call for attempt ${c.attemptId} with no live attempt row`);
+      // A pooled call the carrier bridged is bridged to the agent the row names.
+      else if (c.pooled && c.phase === 'talking' && liveById.get(c.attemptId) !== c.sessionId) {
+        v.push(`${tag(round)} pooled call ${c.attemptId} bridged to ${c.sessionId}, its row names ${liveById.get(c.attemptId) ?? 'no agent'}`);
+      }
     }
     return v;
   }
@@ -1318,11 +1461,17 @@ export async function createFloorWorld(opts: FloorWorldOptions) {
     // Counters agree with tables: each contact's charged attempts equal the attempts
     // whose call the carrier actually took (a call refused before the carrier — and
     // only that — charges nothing), and `last_outcome` is the last such attempt's.
+    // A ringing pooled dial pacing cancelled as surplus (predictive: `canceled`, no
+    // agent, never answered) is our decision, not the number's: it charges nothing
+    // and leaves `last_outcome` alone (`endCancelledRinging`).
+    const surplus = `(a.outcome = 'canceled' AND a.reserved_agent_id IS NULL AND a.answered_at IS NULL)`;
     const { rows: drift } = await db.query<{ id: string; charged: number; dialled: number; last_outcome: string | null; last_dialled: string | null }>(
       `SELECT c.id, c.attempt_count + c.our_fault_attempts AS charged,
-              (SELECT count(*)::int FROM agency_call_attempts a WHERE a.contact_id = c.id AND a.webrtc_call_id IS NOT NULL) AS dialled,
+              (SELECT count(*)::int FROM agency_call_attempts a WHERE a.contact_id = c.id AND a.webrtc_call_id IS NOT NULL
+                  AND NOT ${surplus}) AS dialled,
               c.last_outcome,
               (SELECT a.outcome FROM agency_call_attempts a WHERE a.contact_id = c.id AND a.webrtc_call_id IS NOT NULL
+                  AND NOT ${surplus}
                 ORDER BY a.attempt_number DESC LIMIT 1) AS last_dialled
          FROM agency_contacts c WHERE c.campaign_id = ANY($1::uuid[])`, [ids]);
     for (const r of drift) {
