@@ -527,6 +527,20 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(await rt.dialer.cancelRingingPooled(campaignId, 5)).toBe(0);
   });
 
+  it('a cancel whose hangup throws leaves the call counted as ringing, and it ends as an ordinary ring-out', async () => {
+    world = await makeWorld({ agents: 1, contacts: 1 });
+    const { rt, bridge, campaignId } = world;
+    const attemptId = await world.dial();
+    vi.spyOn(bridge, 'forceEndWithOutcome').mockRejectedValueOnce(new Error('carrier timeout'));
+    expect(await rt.dialer.cancelRingingPooled(campaignId, 1)).toBe(0);
+    // Still counted: pacing must not dial a replacement beside a call that may ring on.
+    expect(rt.dialer.ringingPooled(campaignId)).toBe(1);
+    bridge.end(attemptId, 'no-answer');
+    const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'ended', 'the ring-out');
+    expect(row['outcome']).not.toBe('canceled');
+    expect(rt.dialer.ringingPooled(campaignId)).toBe(0);
+  });
+
   it('a pooled attempt ringing or answered awaiting its pick is the dialer\'s own: the reaper\'s sweep leaves it, however old', async () => {
     world = await makeWorld({ agents: 1, contacts: 1 });
     const { rt } = world;
