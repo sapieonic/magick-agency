@@ -221,9 +221,21 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
   it('rings with no agent and no frame to anyone; at the answer the longest-waiting agent is reserved, bound and taken through wrap-up', async () => {
     world = await makeWorld({
       agents: 3, contacts: 2,
-      campaign: { wrapup_seconds: 30, disposition_catalog: JSON.stringify([{ code: 'sale', label: 'Sale', is_success: true }]) },
+      campaign: {
+        wrapup_seconds: 30,
+        disposition_catalog: JSON.stringify([
+          { code: 'sale', label: 'Sale', is_success: true },
+          { code: 'callback', label: 'Call back', requires_datetime: true },
+        ]),
+      },
     });
     const { rt, bridge, agents, campaignId } = world;
+    // Every contact is a call-later the agent who will be picked booked: a panel built for that
+    // agent would say `booked_by_me`; the pooled panel is built before anyone is picked, so never.
+    await getTestPool().query(
+      `UPDATE agency_contacts SET last_outcome = 'connected', last_disposition = 'callback',
+              callback_booked_by_user_id = $2, callback_booked_at = now(), next_attempt_at = now()
+        WHERE campaign_id = $1`, [campaignId, agents[0]!.agentUserId]);
     const baselines = agents.map((a) => a.socket.sent.length);
     const attemptId = await world.dial();
 
@@ -246,7 +258,7 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(world.framesOf(picked, baselines[0])).toEqual(['reserved', 'bridged']);
     const reserved = picked.socket.ofType('reserved')[0]!['attempt'] as Record<string, unknown>;
     expect(reserved['attempt_id']).toBe(attemptId);
-    expect((reserved['callback'] as { booked_by_me?: boolean } | undefined)?.booked_by_me ?? false).toBe(false);
+    expect(reserved['callback']).toMatchObject({ source: 'outcome', booked_by_me: false });
     await waitFor(() => rt.agents.get(picked.sessionId), (s) => s?.state === 'on_call', 'on_call');
     expect((await rt.agents.get(picked.sessionId))?.attemptId).toBe(attemptId);
     expect(rt.dialer.hasLiveAttempt(picked.sessionId)).toBe(true);
@@ -483,9 +495,12 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
       return original(ids, id);
     });
     world.bridge.answer(attemptId);
+    // The answer is written before the pick (final review), so the row reads `answered` while the
+    // pick is out; waited for, so the sweep below runs against that state every time.
+    await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'answered', 'the answer written before the pick');
     expect(rt.dialer.activeAttemptIds()).toContain(attemptId);
     await rt.reaper.sweepOnce();
-    expect((await attemptRow(attemptId))['state']).toBe('dialing');
+    expect((await attemptRow(attemptId))['state']).toBe('answered');
     releasePick();
     const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'bridged', 'the bind after the sweep');
     expect(row['reserved_agent_id']).toBe(world.agents[0]!.sessionId);
