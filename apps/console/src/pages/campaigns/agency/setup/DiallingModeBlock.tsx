@@ -296,7 +296,7 @@ export function DiallingModeBlock({
             {machineDetection ? (
               <SwitchRow
                 label="Check for answering machines"
-                hint="A call that reaches an answering machine is ended, not put through to an agent."
+                hint="A call answered by a machine is ended and tried again later. It is never put through to an agent."
                 checked={dialling.machineDetection}
                 onChange={(machineDetection) => set({ machineDetection })}
                 disabled={readOnly}
