@@ -2781,15 +2781,8 @@ export class PacingEngine {
     //       promise the dedication makes, and with nothing taken there is nothing to unwind. The
     //       tick records `dedications_unavailable` (not quiescent: the next tick reads again)
     //       and the throttled log ({@link noteDedicationReadFailed}) is written before return.
-    let dedicated: DedicatedCallerIds;
-    try {
-      dedicated = await this.dedications.read(campaign.id, { fresh });
-    } catch (err) {
-      this.recordIdle(campaign.id, campaign.tenant_id, 'dedications_unavailable');
-      this.noteDedicationReadFailed(campaign, err);
-      return 0;
-    }
-    this.noteDedicationReadOk(campaign);
+    const dedicated = await this.readDedicatedForTick(campaign, fresh);
+    if (!dedicated) return 0;
 
     // ── 1. Reserve agents first, strictly before the dial and now also
     //       strictly before the claim. The agent is committed before the carrier
@@ -3054,25 +3047,11 @@ export class PacingEngine {
   ): Promise<number> {
     const pooled = this.pooled;
     if (!pooled) return 0;
-    let dedicated: DedicatedCallerIds;
-    try {
-      dedicated = await this.dedications.read(campaign.id, { fresh });
-    } catch (err) {
-      this.recordIdle(campaign.id, campaign.tenant_id, 'dedications_unavailable');
-      this.noteDedicationReadFailed(campaign, err);
-      return 0;
-    }
-    this.noteDedicationReadOk(campaign);
+    const dedicated = await this.readDedicatedForTick(campaign, fresh);
+    if (!dedicated) return 0;
 
-    const claimed = await this.withAccountClaim(accountKeyOf(campaign.tenant_id, campaign.account_id),
-      () => agencyContactRepository.claimDialable(campaign.id, plan.toDial));
-    // A claim longer than asked would be a claim bug: its tail goes back undialled (as `claimPool`).
-    if (claimed.length > plan.toDial) {
-      log.error({ campaignId: campaign.id, asked: plan.toDial, claimed: claimed.length },
-        'Contact claim returned more rows than asked — returning the extra undialled');
-      await agencyContactRepository.unclaimMany(claimed.slice(plan.toDial).map((c) => c.id), new Date());
-    }
-    const contacts = claimed.slice(0, plan.toDial);
+    const contacts = await this.withAccountClaim(accountKeyOf(campaign.tenant_id, campaign.account_id),
+      () => this.claimExactly(campaign, plan.toDial));
     if (plan.contended) this.noteClaim(campaign.id, contacts.length, plan.toDial);
     if (contacts.length === 0) {
       this.recordIdle(campaign.id, campaign.tenant_id, 'no_contacts');
@@ -3080,8 +3059,7 @@ export class PacingEngine {
     }
 
     let dialed = 0;
-    const returnRest = (from: number): Promise<void> =>
-      agencyContactRepository.unclaimMany(contacts.slice(from).map((c) => c.id), new Date());
+    const returnRest = (from: number): Promise<void> => this.abortRemainder(contacts.slice(from), []);
     try {
       for (const [index, contact] of contacts.entries()) {
         this.trimDials(hold, contacts.length - index);
@@ -3213,14 +3191,40 @@ export class PacingEngine {
    * a claim bug, and its tail is handed back rather than dialled without an agent).
    */
   private async claimPool(campaign: AgencyCampaignRecord, reserved: readonly AgentCandidate[]): Promise<TickPair[]> {
-    const contacts = await agencyContactRepository.claimDialable(campaign.id, reserved.length);
-    if (contacts.length > reserved.length) {
-      const extra = contacts.slice(reserved.length);
-      log.error({ campaignId: campaign.id, asked: reserved.length, claimed: contacts.length },
-        'Contact claim returned more rows than agents reserved — returning the extra undialled');
-      await agencyContactRepository.unclaimMany(extra.map((c) => c.id), new Date());
+    const contacts = await this.claimExactly(campaign, reserved.length);
+    return contacts.map((contact, index) => ({ sessionId: reserved[index]!.sessionId, contact }));
+  }
+
+  /**
+   * Claim up to `n` dialable contacts of the shared list. A claim longer than asked would be a
+   * claim bug: its tail goes back undialled, logged.
+   */
+  private async claimExactly(campaign: AgencyCampaignRecord, n: number): Promise<AgencyContactRecord[]> {
+    const contacts = await agencyContactRepository.claimDialable(campaign.id, n);
+    if (contacts.length > n) {
+      log.error({ campaignId: campaign.id, asked: n, claimed: contacts.length },
+        'Contact claim returned more rows than asked — returning the extra undialled');
+      await agencyContactRepository.unclaimMany(contacts.slice(n).map((c) => c.id), new Date());
     }
-    return contacts.slice(0, reserved.length).map((contact, index) => ({ sessionId: reserved[index]!.sessionId, contact }));
+    return contacts.slice(0, n);
+  }
+
+  /**
+   * The campaign's dedicated caller IDs for one dialling batch (DN4; {@link dialUpTo} step 0), or
+   * null when the read failed: the tick records `dedications_unavailable`, logs (throttled) and
+   * dials nothing.
+   */
+  private async readDedicatedForTick(campaign: AgencyCampaignRecord, fresh: boolean): Promise<DedicatedCallerIds | null> {
+    let dedicated: DedicatedCallerIds;
+    try {
+      dedicated = await this.dedications.read(campaign.id, { fresh });
+    } catch (err) {
+      this.recordIdle(campaign.id, campaign.tenant_id, 'dedications_unavailable');
+      this.noteDedicationReadFailed(campaign, err);
+      return null;
+    }
+    this.noteDedicationReadOk(campaign);
+    return dedicated;
   }
 
   /**
