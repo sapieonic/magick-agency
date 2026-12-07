@@ -1625,7 +1625,11 @@ as the brake gates its day rule) stayed above 80% of its target
 The brake drops the campaign to 1:1 once the day's rate passes the target (PD8) and the 24-hour
 guardrail pauses it at its pause limit (`abandonment_ceiling_pct`, 3% by default): this warns
 before either acts. Both gauges are the pacing leader's, published every 15 s for predictive
-campaigns only, and "today" is the campaign's own calendar day (PR19).
+campaigns only, and "today" is the campaign's own calendar day (PR19). On a list where 40–70% of
+calls are answered, the day's rate settles round the target as the brake works (PR8), so this
+can stay on for much of the day with nothing wrong: the ratio climbing and dropping back, the
+rate at or just over the target and well under the pause limit, is the brake's normal steady state
+(PR34, pending Manas).
 
 **Check:** the dashboard's *Predictive: engine* row for the campaign: the ratio; the agent picks at
 the answer (`none_free` rising means customers answer with nobody free); the abandoned calls with no
