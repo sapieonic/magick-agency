@@ -1796,7 +1796,7 @@ export class AgencyDialer implements PooledDialer {
       for (let tryNo = 1; tryNo <= 2; tryNo++) {
         try {
           const landed = await agencyAttemptRepository.bindPooledAgent(attemptId, picked!);
-          if (!landed) log.warn({ attemptId, sessionId: picked }, 'Pooled attempt already named an agent — left as it is');
+          if (!landed) log.warn({ attemptId, sessionId: picked }, 'Pooled attempt already named another agent — left as it is');
           break;
         } catch (err) {
           log.error({ err, attemptId, sessionId: picked, tryNo },

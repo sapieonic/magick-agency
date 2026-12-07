@@ -2166,15 +2166,16 @@ export class AgencyAttemptRepository {
   }
 
   /**
-   * Write the agent a pooled dial's answer picked: `reserved_agent_id`, only while it is NULL (a
-   * pick is written once; a row that already names an agent is never re-pointed). Written after
-   * the bind, off the grace's path. True when it landed.
+   * Write the agent a pooled dial's answer picked: `reserved_agent_id`, only while it is NULL or
+   * already this agent (a pick is written once; a row that names another agent is never
+   * re-pointed). Written after the bind, off the grace's path. True when the row names this agent
+   * afterwards: a retry after a write that landed but whose reply was lost reads as landed.
    */
   async bindPooledAgent(attemptId: string, sessionId: string): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_call_attempts
           SET reserved_agent_id = $2::uuid, updated_at = now()
-        WHERE id = $1::uuid AND reserved_agent_id IS NULL`,
+        WHERE id = $1::uuid AND (reserved_agent_id IS NULL OR reserved_agent_id = $2::uuid)`,
       [attemptId, sessionId],
     );
     return (rowCount ?? 0) > 0;

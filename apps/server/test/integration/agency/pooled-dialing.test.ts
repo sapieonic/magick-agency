@@ -334,6 +334,54 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect((await rt.agents.get(agents[0]!.sessionId))?.attemptId).toBe(won['id']);
   });
 
+  it('bound: counted on late binding\'s series, and the row\'s agent written on a second try when the first fails', async () => {
+    world = await makeWorld({ agents: 1, contacts: 1 });
+    const { bridge, agents, campaignId } = world;
+    const binds = vi.spyOn(metrics.agencyBindTotal, 'inc');
+    const picks = vi.spyOn(metrics.agencyPooledReserveTotal, 'inc');
+    const original = agencyAttemptRepository.bindPooledAgent.bind(agencyAttemptRepository);
+    const write = vi.spyOn(agencyAttemptRepository, 'bindPooledAgent')
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockImplementation(original);
+    const attemptId = await world.dial();
+    bridge.answer(attemptId);
+    const row = await waitFor(() => attemptRow(attemptId), (r) => r['reserved_agent_id'] !== null, 'the agent written');
+    expect(row['reserved_agent_id']).toBe(agents[0]!.sessionId);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(binds).toHaveBeenCalledWith(expect.objectContaining({ campaign_id: campaignId, result: 'bound' }));
+    expect(picks).toHaveBeenCalledWith(expect.objectContaining({ result: 'reserved' }));
+    // A retry after a write that landed (its reply lost) reads as landed, not as another agent's.
+    expect(await agencyAttemptRepository.bindPooledAgent(attemptId, agents[0]!.sessionId)).toBe(true);
+    expect(await agencyAttemptRepository.bindPooledAgent(attemptId, randomUUID())).toBe(false);
+  });
+
+  it('the customer hangs up during the pick: nobody is bound or counted as picked, and the agent goes straight back', async () => {
+    world = await makeWorld({ agents: 1, contacts: 1 });
+    const { rt, bridge, agents } = world;
+    const agent = agents[0]!;
+    const binds = vi.spyOn(metrics.agencyBindTotal, 'inc');
+    const picks = vi.spyOn(metrics.agencyPooledReserveTotal, 'inc');
+    const original = rt.agents.reservePooled.bind(rt.agents);
+    let attemptId = '';
+    vi.spyOn(rt.agents, 'reservePooled').mockImplementation(async (ids, id) => {
+      const res = await original(ids, id);
+      bridge.end(attemptId, 'completed');
+      return res;
+    });
+    const baseline = agent.socket.sent.length;
+    attemptId = await world.dial();
+    bridge.answer(attemptId);
+    const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'ended', 'the end');
+    expect(row['reserved_agent_id']).toBeNull();
+    expect(row['answered_at']).not.toBeNull();
+    await waitFor(() => rt.agents.get(agent.sessionId), (s) => s?.state === 'available', 'back to available');
+    expect(picks).not.toHaveBeenCalled();
+    expect(binds).not.toHaveBeenCalled();
+    // Never shown the call: no panel and nothing to clear (only their state's own frame).
+    expect(world.framesOf(agent, baseline).filter((f) => f === 'reserved' || f === 'released')).toEqual([]);
+    expect(rt.dialer.activeAttemptIds()).toEqual([]);
+  });
+
   it('the picked agent\'s station goes between the pick and the bind: the agent is released, the customer gets the static audio', async () => {
     world = await makeWorld({ agents: 1, contacts: 1 });
     const { rt, bridge, agents } = world;
@@ -366,6 +414,7 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     const agent = agents[0]!;
     const attemptId = await world.dial();
     bridge.refuseBind.add(attemptId);
+    const binds = vi.spyOn(metrics.agencyBindTotal, 'inc');
     const baseline = agent.socket.sent.length;
     bridge.answer(attemptId);
     const row = await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'ended', 'the abandon');
@@ -378,6 +427,7 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(frames.filter((f) => f === 'reserved')).toHaveLength(1);
     expect(frames.filter((f) => f === 'released')).toHaveLength(1);
     expect(frames.indexOf('released')).toBeGreaterThan(frames.indexOf('reserved'));
+    expect(binds).toHaveBeenCalledWith(expect.objectContaining({ result: 'bind_failed' }));
     expect(agent.socket.ofType('released')[0]).toMatchObject({ attempt_id: attemptId, reason: 'abandoned', requires_disposition: false });
   });
 
