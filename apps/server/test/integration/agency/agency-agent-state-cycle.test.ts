@@ -238,6 +238,19 @@ async function liveAttemptIdFor(campaignId: string): Promise<string> {
  * state to *arrive*: polling until the value you want appears is how a test comes
  * to supply its own answer.
  */
+/** The attempt row once `ready` holds for it (or as it is when the budget runs out). */
+async function waitForRow(
+  attemptId: string, ready: (row: Record<string, unknown>) => boolean, budgetMs = 5_000,
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + budgetMs;
+  for (;;) {
+    const { rows: [row] } = await getTestPool().query<Record<string, unknown>>(
+      'SELECT * FROM agency_call_attempts WHERE id = $1', [attemptId]);
+    if ((row && ready(row)) || Date.now() > deadline) return row ?? {};
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 async function waitForExitFrom(sessionId: string, from: string, budgetMs = 5_000): Promise<string | null> {
   const deadline = Date.now() + budgetMs;
   for (;;) {
@@ -806,6 +819,10 @@ describe('the agent state machine, walked as one cycle (integration)', () => {
       await bridge.endHeld();
       expect(await waitForExitFrom(sessionId, 'on_call')).toBe('wrapup');
       expect(runtime.wrapup.stateFor(sessionId)?.held_reason).toBe('disposition_required');
+      // Redis reads `wrapup` before `enter` has stamped the row and read its outcome back:
+      // closed in between, the wrap-up never holds (its hand-off returns the agent), and the
+      // save below would test that path instead. Once the stamp is in, that read is done.
+      await waitForRow(attemptId, (r) => r['wrapup_started_at'] !== null);
       await getTestPool().query(
         `UPDATE agency_call_attempts SET disposition_code = 'no_disposition', dispositioned_at = now()
           WHERE id = $1`,
@@ -823,11 +840,11 @@ describe('the agent state machine, walked as one cycle (integration)', () => {
     expect(await waitForExitFrom(sessionId, 'wrapup')).toBe('available');
     // The refusal is total: the system's record stands, and the wrap-up is not counted
     // as the agent's own work.
-    const { rows: [firstRow] } = await getTestPool().query<{ disposition_code: string; wrapup_resolution: string | null }>(
-      'SELECT disposition_code, wrapup_resolution FROM agency_call_attempts WHERE id = $1', [first],
-    );
-    expect(firstRow!.disposition_code).toBe('no_disposition');
-    expect(firstRow!.wrapup_resolution).toBe('forced');
+    // The resolution's write does not hold the agent's return (`persistEnd` is not awaited),
+    // so it is waited for, not read once.
+    const firstRow = await waitForRow(first, (r) => r['wrapup_resolution'] !== null);
+    expect(firstRow['disposition_code']).toBe('no_disposition');
+    expect(firstRow['wrapup_resolution']).toBe('forced');
     // And it is final: a retry gets the same answer, never a different one.
     const again = await post(`/attempts/${first}/disposition`, { agent_user_id: AGENT_USER, disposition_code: 'sale' });
     expect([again.statusCode, again.json().code]).toEqual([409, 'attempt_auto_closed']);
