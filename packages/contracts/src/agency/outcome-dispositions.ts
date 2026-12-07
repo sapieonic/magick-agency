@@ -30,7 +30,7 @@
  *
  * `machine` is here since answering-machine detection produces it (docs/predictive.md stage 8;
  * OD2, amended): a machine answered and the call was hung up before any agent was joined, so
- * nobody spoke to the customer. Migration 0098 widened the attempts CHECK to match.
+ * nobody spoke to the customer. `0098_machine_auto_disposition.sql` widened the attempts CHECK to match.
  *
  * VoiceLink reports a switched-off handset as `busy` (`classifyVoicelinkOutcome`), so
  * "switched off" is mapped through `busy`. A declined call arrives as `busy` or as

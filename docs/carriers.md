@@ -131,7 +131,7 @@ a call already put through) is ignored too: the call is a conversation (`connect
 every answered denominator and the abandonment predicate (its `answered_at` is null). It is the
 customer's own ledger (`attempt_count`), retried by `retry_policy.machine` or the default (120
 minutes apart, 3 calls in all, `DEFAULT_RETRY_POLICY`), and it may carry an automatic outcome (OD2,
-amended; migration 0098). The agent who watched a power dial ring is told "No answer."
+amended; `0098_machine_auto_disposition.sql`). The agent who watched a power dial ring is told "No answer."
 (`releaseReasonFor`).
 
 ### 2.3 The heavier per-mode pieces
