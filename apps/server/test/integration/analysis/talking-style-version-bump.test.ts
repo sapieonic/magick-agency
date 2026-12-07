@@ -32,7 +32,7 @@ const HOST = 'recordings.voicelink.test';
 const URL_OK = `https://${HOST}/r/a.mp3`;
 const CFG = {
   enabled: true, transcriber: 'gemini', geminiModel: 'g', geminiApiKey: 'k',
-  transcribeTimeoutMs: 5000, transcribeWindowSeconds: 600, transcribeMaxOutputTokens: 16384, maxRecordingBytes: 1_000_000,
+  transcribeTimeoutMs: 5000, recordingFetchTimeoutMs: 5000, transcribeWindowSeconds: 600, transcribeMaxOutputTokens: 16384, maxRecordingBytes: 1_000_000,
   minTalkTimeSeconds: 10, recordingWaitMinutes: 30, maxAttempts: 3, maxAttemptsTotal: 8, concurrency: 2,
   pollIntervalMs: 60000, settleSeconds: 0, recordingFetchRetries: 0, recordingFetchRetryDelaySeconds: 1,
 } as unknown as Cfg;

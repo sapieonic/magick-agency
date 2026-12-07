@@ -52,6 +52,11 @@ export interface DialerAnalysisWorkerOptions {
   twilioRedirectHosts?: readonly string[];
   /** The most talking style moments stored per call (`config.talkingStyle.maxMoments`, see `DialerAnalysisRunnerDeps`). */
   styleMaxMoments?: number;
+  /**
+   * The analysis request's timeout (`config.postCallAnalysis.timeoutMs`): a job waiting on one
+   * must not look stale (`staleClaimThresholdMs`). Unset: only the transcription timeout counts.
+   */
+  analysisTimeoutMs?: number;
   /** Poll interval when armed. */
   pollIntervalMs?: number;
   /** Consecutive idle sweeps before disarming (default 2). */
@@ -104,6 +109,7 @@ export class DialerAnalysisWorker implements DialerAnalysisWorkerHandle {
   /** What a slot reserves before it claims: one worst-case recording. */
   private readonly reserveBytes: number;
   private readonly breaker: VendorRateLimitBreaker;
+  private readonly staleThresholdMs: number;
 
   private timer: NodeJS.Timeout | null = null;
   private emptySweeps = 0;
@@ -134,6 +140,7 @@ export class DialerAnalysisWorker implements DialerAnalysisWorkerHandle {
     this.pollIntervalMs = opts.pollIntervalMs ?? opts.config.pollIntervalMs;
     this.emptySweepsBeforeDormant = opts.emptySweepsBeforeDormant ?? DEFAULT_EMPTY_SWEEPS_BEFORE_DORMANT;
     this.slots = Math.max(1, opts.config.concurrency);
+    this.staleThresholdMs = staleClaimThresholdMs(opts.config.transcribeTimeoutMs, opts.analysisTimeoutMs);
     this.budget = new RecordingByteBudget(opts.config.memoryBudgetBytes ?? DEFAULT_DIALER_ANALYSIS_MEMORY_BUDGET_BYTES, {
       onReservedChange: (bytes) => setDialerAnalysisMemoryReserved(bytes),
       onWait: () => dialerAnalysisBudgetWaitsTotal.inc(),
@@ -488,11 +495,7 @@ export class DialerAnalysisWorker implements DialerAnalysisWorkerHandle {
   // ── Sweep steps ──────────────────────────────────────────────────────────
 
   private async recoverStale(): Promise<number> {
-    // A healthy job heartbeats every window; a genuinely dead one goes silent. The
-    // staleness threshold must comfortably exceed one window's timeout so a slow-but-
-    // -alive window isn't torn from under a live runner.
-    const staleThresholdMs = Math.max(this.cfg.transcribeTimeoutMs * 3, 5 * 60_000);
-    const staleBefore = new Date(Date.now() - staleThresholdMs);
+    const staleBefore = new Date(Date.now() - this.staleThresholdMs);
     const recovered = await dialerAnalysisJobRepository.recoverStale(staleBefore, this.cfg.maxAttemptsTotal);
     if (recovered.length > 0) {
       log.warn({ count: recovered.length }, 'Recovered stale in-flight dialer analysis jobs');
@@ -519,6 +522,18 @@ export class DialerAnalysisWorker implements DialerAnalysisWorkerHandle {
     }
     return backlog;
   }
+}
+
+/**
+ * How long an in-flight job may go without a heartbeat before it counts as abandoned. A healthy
+ * job heartbeats every transcription window and before every analysis request; a genuinely dead
+ * one goes silent. The threshold must comfortably exceed one window's timeout (3 ×), and one
+ * analysis request's timeout plus the wait before its in-place retry (a minute's margin), so a
+ * slow-but-alive request isn't torn from under a live runner; never under 5 min. With the
+ * defaults: 45 min on the flex tier, 9 min on standard.
+ */
+export function staleClaimThresholdMs(transcribeTimeoutMs: number, analysisTimeoutMs?: number): number {
+  return Math.max(transcribeTimeoutMs * 3, (analysisTimeoutMs ?? 0) + 60_000, 5 * 60_000);
 }
 
 /** Construct + register the worker so wake-on-demand callers reach it. */

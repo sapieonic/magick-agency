@@ -222,7 +222,7 @@ export class DialerAnalysisRunner {
     }
     return fetchRecordingBytes(recordingUrl, {
       maxBytes: this.cfg.maxRecordingBytes,
-      timeoutMs: this.cfg.transcribeTimeoutMs,
+      timeoutMs: this.cfg.recordingFetchTimeoutMs,
       allowedHosts: access.allowedHosts,
       ...(Object.keys(access.headers).length > 0 ? { headers: access.headers } : {}),
       ...(access.exactHosts ? { exactHosts: true } : {}),

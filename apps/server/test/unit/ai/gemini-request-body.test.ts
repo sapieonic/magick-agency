@@ -38,9 +38,24 @@ async function send(cfg: Partial<GeminiClientConfig>, purpose: AiJsonRequest['pu
 }
 
 describe('the Gemini request body', () => {
-  it('nothing configured: transcription gets MEDIUM thinking, analysis none, and no service tier', async () => {
-    const transcription = await send({}, 'transcription');
-    expect(transcription.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent');
+  it('nothing configured: LOW thinking for transcription and analysis, and no service tier', async () => {
+    for (const purpose of ['transcription', 'post_call_analysis'] as const) {
+      const { url, body } = await send({}, purpose);
+      expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent');
+      expect(body).toEqual({
+        contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseJsonSchema: SCHEMA.schema,
+          maxOutputTokens: 1024,
+          thinkingConfig: { thinkingLevel: 'LOW' },
+        },
+      });
+    }
+  });
+
+  it('the way back: medium, model_default and standard send exactly the bodies of before 2026-12', async () => {
+    const transcription = await send({ thinkingLevel: 'medium', serviceTier: 'standard' }, 'transcription');
     expect(transcription.body).toEqual({
       contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
       generationConfig: {
@@ -50,7 +65,7 @@ describe('the Gemini request body', () => {
         thinkingConfig: { thinkingLevel: 'MEDIUM' },
       },
     });
-    const analysis = await send({}, 'post_call_analysis');
+    const analysis = await send({ thinkingLevel: 'model_default', serviceTier: 'standard' }, 'post_call_analysis');
     expect(analysis.body).toEqual({
       contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
       generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA.schema, maxOutputTokens: 1024 },

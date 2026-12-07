@@ -1,6 +1,7 @@
 import { createChildLogger } from '@magick-agency/observability';
 import {
   AiError,
+  DEFAULT_GEMINI_THINKING_LEVEL,
   type AiClient,
   type AiClientConfig,
   type AiFile,
@@ -72,13 +73,14 @@ const BLOCKED_FINISH_REASONS = new Set(['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTE
  *
  * Model-family tuning lives here so callers never branch on Gemini versions:
  * - **Gemini 3.x**: no sampling overrides (Google's migration guidance), so any
- *   `temperature` is dropped. A `transcription` request gets the configured
- *   `thinkingLevel` (`MEDIUM` when none is), any other request the configured one or, with
- *   none, the model's default thinking.
+ *   `temperature` is dropped. Every request gets the configured `thinkingLevel`, `LOW`
+ *   when none is (`DEFAULT_GEMINI_THINKING_LEVEL`), or none with `model_default` (the
+ *   model's own default thinking).
  * - **Gemini 2.x**: `temperature` is sent as given. A `transcription` request turns
  *   thinking off (`thinkingBudget: 0`); any other purpose keeps the model's default
  *   thinking. There is no thinking level before 3.x, so a configured one is not sent.
- * - A configured `serviceTier` goes on every request, any model; none is sent otherwise.
+ * - A configured `serviceTier` goes on every request, any model, except `standard`, the API's
+ *   default, which is sent as none, as is no tier.
  */
 export class GeminiAiClient implements AiClient {
   readonly provider = 'gemini' as const;
@@ -204,7 +206,8 @@ export function warnIfThinkingLevelIgnored(
   setting: string,
   use: { purpose: AiPurpose; fallback?: boolean },
 ): void {
-  if (cfg.provider !== 'gemini' || !cfg.thinkingLevel || isGemini3Model(cfg.model)) return;
+  // Only a configured level can be ignored: the default and `model_default` ask for nothing.
+  if (cfg.provider !== 'gemini' || !cfg.thinkingLevel || cfg.thinkingLevel === 'model_default' || isGemini3Model(cfg.model)) return;
   const { model, thinkingLevel } = cfg;
   const instead = use.purpose === 'transcription' ? 'keeps thinking off' : 'keeps its default thinking';
   const message = `${setting} is a Gemini 3.x setting; this ${use.fallback ? 'fallback ' : ''}model ${instead}`;
@@ -229,14 +232,13 @@ function generationConfig(
 
   const gemini3 = isGemini3Model(model);
   if (!gemini3 && req.temperature !== undefined) config['temperature'] = req.temperature;
-  if (req.purpose === 'transcription') {
-    config['thinkingConfig'] = gemini3
-      ? { thinkingLevel: (cfg.thinkingLevel ?? 'medium').toUpperCase() }
-      : { thinkingBudget: 0 };
-  } else if (gemini3 && cfg.thinkingLevel !== undefined) {
-    config['thinkingConfig'] = { thinkingLevel: cfg.thinkingLevel.toUpperCase() };
+  const level = cfg.thinkingLevel ?? DEFAULT_GEMINI_THINKING_LEVEL;
+  if (gemini3) {
+    if (level !== 'model_default') config['thinkingConfig'] = { thinkingLevel: level.toUpperCase() };
+  } else if (req.purpose === 'transcription') {
+    config['thinkingConfig'] = { thinkingBudget: 0 };
   }
-  if (cfg.serviceTier !== undefined) config['serviceTier'] = cfg.serviceTier;
+  if (cfg.serviceTier !== undefined && cfg.serviceTier !== 'standard') config['serviceTier'] = cfg.serviceTier;
   return config;
 }
 

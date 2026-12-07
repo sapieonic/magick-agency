@@ -42,6 +42,7 @@ vi.mock('../../../src/config/index.js', () => ({
     twilioRecording: { redirectHosts: [] },
     telephony: { twilio: { accountSid: '', authToken: '' } },
     talkingStyle: { minTalkSeconds: 30, maxMoments: 16 },
+    postCallAnalysis: { timeoutMs: 30_000 },
   },
 }));
 vi.mock('../../../src/analytics/posthog.js', () => ({

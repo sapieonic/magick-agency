@@ -41,9 +41,11 @@ describe('dialerAnalysis configuration schema', () => {
     expect(dialerSchema.safeParse({ memoryBudgetBytes: 2 * 1024 * 1024 * 1024 }).success).toBe(true);
   });
 
-  it('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: unset by default; refused below the transcription floor, naming both, when enabled', () => {
-    expect(dialerSchema.parse({}).minAnalysisTalkTimeSeconds).toBeUndefined();
-    expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: '' }).minAnalysisTalkTimeSeconds).toBeUndefined();
+  it('DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: 30 by default, 0 for none; refused below the transcription floor, naming both, when enabled', () => {
+    expect(dialerSchema.parse({}).minAnalysisTalkTimeSeconds).toBe(30);
+    expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: '' }).minAnalysisTalkTimeSeconds).toBe(30);
+    // 0 analyses every transcribed call (as before 2026-12), and is not held to the floor.
+    expect(dialerSchema.parse({ enabled: 'true', minTalkTimeSeconds: 20, minAnalysisTalkTimeSeconds: '0' }).minAnalysisTalkTimeSeconds).toBe(0);
     expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: '30' }).minAnalysisTalkTimeSeconds).toBe(30);
     expect(dialerSchema.parse({ minAnalysisTalkTimeSeconds: 10 }).minAnalysisTalkTimeSeconds).toBe(10);
     const below = dialerSchema.safeParse({ enabled: 'true', minTalkTimeSeconds: 20, minAnalysisTalkTimeSeconds: 19 });

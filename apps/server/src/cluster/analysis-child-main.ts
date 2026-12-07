@@ -84,6 +84,7 @@ export async function runAnalysisChildProcess(opts: AnalysisChildProcessOptions)
     twilioService: twilioServiceRecordingAccount(config.telephony.twilio),
     twilioRedirectHosts: config.twilioRecording.redirectHosts,
     styleMaxMoments: config.talkingStyle.maxMoments,
+    analysisTimeoutMs: config.postCallAnalysis.timeoutMs,
   });
 
   let exiting = false;
