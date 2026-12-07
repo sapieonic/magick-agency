@@ -53,12 +53,15 @@ const log = createChildLogger({ component: 'agency-agent-state' });
  * write scripts.
  */
 const AVAILABLE_GUARD_LUA = `
+local function refuse_fields(manual, softphone, inbound)
+  if manual and manual ~= '' then return -1 end
+  if softphone == '1' then return -2 end
+  if inbound and inbound ~= '' then return -3 end
+  return 0
+end
 local function refuse_available(key)
   local f = redis.call('HMGET', key, 'manual', 'softphone', 'inbound')
-  if f[1] and f[1] ~= '' then return -1 end
-  if f[2] == '1' then return -2 end
-  if f[3] and f[3] ~= '' then return -3 end
-  return 0
+  return refuse_fields(f[1], f[2], f[3])
 end
 `;
 
@@ -264,8 +267,9 @@ local bestSince = nil
 local bestId = nil
 local now = tonumber(ARGV[3])
 for i = 1, #KEYS do
-  if redis.call('HGET', KEYS[i], 'state') == 'available' and refuse_available(KEYS[i]) == 0 then
-    local since = tonumber(redis.call('HGET', KEYS[i], 'since')) or now
+  local f = redis.call('HMGET', KEYS[i], 'state', 'since', 'manual', 'softphone', 'inbound')
+  if f[1] == 'available' and refuse_fields(f[3], f[4], f[5]) == 0 then
+    local since = tonumber(f[2]) or now
     local id = ARGV[3 + i]
     if best == nil or since < bestSince or (since == bestSince and id < bestId) then
       best = i
