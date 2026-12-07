@@ -63,6 +63,21 @@ const LEAK_THRESHOLD_MS = 5 * 60 * 1000;
 const WRAPUP_LAPSE_GRACE_MS = 120_000;
 
 /**
+ * How long an agent whose station dropped keeps a wrap-up they are still in, past its
+ * lapse (`findLapsedWrapups`' `stationGoneSeconds`).
+ *
+ * A required outcome holds the wrap-up with no time limit, and the sweep spares it while
+ * the agent's session reads `wrapup`: they are on the "What happened?" screen and the
+ * outcome is theirs to save. A station that drops is written `offline` at once, and a
+ * reconnect finds the wrap-up as it left it (`rehydrateAgent`), so a Wi-Fi blip, a phone
+ * changing networks or a lid closed for a moment must not cost the agent their write-up.
+ * Past this the agent is gone, and the wrap-up is closed as an abandoned one: the
+ * 5pm-laptop case. One who comes back after that is let go, not trapped
+ * (`attempt_auto_closed` on the disposition route, and `/available`).
+ */
+export const WRAPUP_HOLD_STATION_GONE_MS = 5 * 60 * 1000;
+
+/**
  * How long a contact must have sat `in_flight`, with no live attempt and no write
  * to it or its attempts, before the stranded-contact sweep requeues it.
  *
@@ -447,6 +462,13 @@ export class AgencyReaper {
    * disposition route is the only path out, so an un-dispositioned contact is
    * parked permanently and the campaign can never reach `completed`.
    *
+   * **Lapsed is not abandoned while the agent is still there.** A wrap-up held for a
+   * required outcome has no time limit, so its clock runs out with the agent still on
+   * the outcome screen; the query spares it while their session reads `wrapup` (or
+   * `offline` for less than {@link WRAPUP_HOLD_STATION_GONE_MS}) and has not left. Closed
+   * under them, every Save was refused and the agent could neither save, take the next
+   * call nor leave.
+   *
    * Two arms, and the distinction between them is the point:
    *
    * - **A disposition was owed and never came** ⇒ stamp `no_disposition`. It is an
@@ -478,7 +500,8 @@ export class AgencyReaper {
    * would auto-disposition every campaign including those that never wanted one.
    */
   async sweepLapsedWrapups(): Promise<number> {
-    const rows = await agencyAttemptRepository.findLapsedWrapups(WRAPUP_LAPSE_GRACE_MS / 1000);
+    const rows = await agencyAttemptRepository.findLapsedWrapups(
+      WRAPUP_LAPSE_GRACE_MS / 1000, undefined, WRAPUP_HOLD_STATION_GONE_MS / 1000);
     if (rows.length === 0) return 0;
     const now = new Date();
     let closed = 0;

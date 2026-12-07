@@ -1980,12 +1980,39 @@ export class AgencyAttemptRepository {
    *   window the campaign promised the agent, per row, because it is read off the
    *   attempt rather than off today's campaign config (an operator shortening it
    *   mid-shift must not retroactively expire wrap-ups that were owed longer).
+   * - **not a wrap-up its agent is still in, at their station.** A required outcome
+   *   holds the wrap-up with no time limit (`WrapupManager`: timerless, or held once
+   *   its countdown ran out), so the clock above says nothing about whether the agent
+   *   is gone. Closing such a row stamped `no_disposition` while the agent was still on
+   *   the "What happened?" screen, and every Save after it was refused. So a row is
+   *   spared while, read off the database's own records of the hold:
+   *     - its wrap-up opened and has not ended (`wrapup_started_at` set,
+   *       `wrapup_ended_at` NULL: `WrapupManager.enter` stamps the one, every end of the
+   *       wrap-up the other);
+   *     - its agent's session is live (`left_at` NULL: Finish work, the idle-session
+   *       sweep and a join elsewhere all set it) and its mirror reads `wrapup`, or
+   *       `offline` for less than `stationGoneSeconds` (a station that drops is written
+   *       `offline`; one back inside that grace finds its wrap-up as it left it);
+   *     - no later attempt was reserved to that session (a `wrapup_ended_at` whose
+   *       write failed cannot keep an old call while the agent writes up a new one).
+   *   A session left, offline past the grace, or written `offline` by a restart (which
+   *   drops every wrap-up the process held and leaves `state_since` as it was) is an
+   *   abandoned wrap-up, swept as before. An agent who comes back to one is let go by
+   *   the disposition route and `/available` (`attempt_auto_closed`).
    *
    * The campaign's `disposition_catalog` rides along because the caller must ask
    * `requiresDisposition` before stamping anything — a campaign that never owed a
    * disposition must not be given one.
    */
-  async findLapsedWrapups(graceSeconds: number, limit = 500): Promise<AgencyLapsedWrapupRow[]> {
+  async findLapsedWrapups(
+    graceSeconds: number,
+    limit = 500,
+    /**
+     * How long a held wrap-up's agent may be `offline` (their station dropped) and keep
+     * it. 0: only an agent whose session reads `wrapup` keeps it.
+     */
+    stationGoneSeconds = 0,
+  ): Promise<AgencyLapsedWrapupRow[]> {
     const { rows } = await getPool().query<AgencyLapsedWrapupRow>(
       `SELECT a.*,
               c.disposition_catalog AS campaign_disposition_catalog,
@@ -2009,9 +2036,23 @@ export class AgencyAttemptRepository {
           AND a.ended_at IS NOT NULL
           AND ct.state = 'connected'
           AND a.ended_at + make_interval(secs => COALESCE(a.wrapup_seconds, 0) + $1) < now()
+          -- Not a wrap-up its agent is still in, at their station (see above).
+          AND NOT (
+                a.wrapup_started_at IS NOT NULL
+            AND a.wrapup_ended_at IS NULL
+            AND EXISTS (
+                  SELECT 1 FROM agency_agent_sessions s
+                   WHERE s.id = a.reserved_agent_id
+                     AND s.left_at IS NULL
+                     AND (s.state = 'wrapup'
+                          OR (s.state = 'offline' AND s.state_since > now() - make_interval(secs => $3::int)))
+                     AND NOT EXISTS (
+                           SELECT 1 FROM agency_call_attempts n
+                            WHERE n.reserved_agent_id = s.id
+                              AND n.created_at > a.created_at)))
         ORDER BY a.ended_at
         LIMIT $2`,
-      [graceSeconds, limit],
+      [graceSeconds, limit, stationGoneSeconds],
     );
     return rows;
   }

@@ -1247,7 +1247,11 @@ export interface EventCatalog extends SetupEventProps, ExportEventProps {
     campaign_id: string;
     action: 'leave' | 'exit' | 'history_link';
     outcome: 'completed' | 'blocked' | 'failed';
-    blocked_reason: 'live_call' | 'in_pool' | 'leaving' | null;
+    /**
+     * Why it did not complete. The client's own reasons, or the server's code for a leave it
+     * refused (`outcome: 'blocked'`, e.g. `agent_on_live_call`) or one that failed with a code.
+     */
+    blocked_reason: 'live_call' | 'in_pool' | 'leaving' | AgencyActionErrorCode | null;
     agent_state: AgencyAgentState;
     destination: 'landing' | 'campaign' | 'performance' | 'attempts' | null;
   };

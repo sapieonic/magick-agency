@@ -765,6 +765,81 @@ describe('the agent state machine, walked as one cycle (integration)', () => {
     expect(ledger.filter((s) => s === 'wrapup').length).toBeGreaterThanOrEqual(2);
   });
 
+  it('releases an agent held on a call the system closed: their save is refused as attempt_auto_closed, and /available lets them go', async () => {
+    // The stuck "What happened?" screen. A required outcome holds the wrap-up with no
+    // time limit; if the `no_disposition` sweep closed the call meanwhile (the agent's
+    // station was gone long enough for it to count as abandoned, and they came back to
+    // it), nothing can be saved on it. Every Save and every Available used to 409 and the
+    // agent sat there for good. The close is staged as the sweep's own stamp on the row.
+    const campaign = await insertAgencyCampaign({
+      status: 'running', wrapup_seconds: 0, wrapup_auto_return: false,
+      break_reasons: JSON.stringify(BREAK_REASONS),
+      disposition_catalog: JSON.stringify([{ code: 'sale', label: 'Sale' }]),
+    });
+    await insertAgencyContacts(campaign.id, 2);
+    await getTestPool().query(
+      `INSERT INTO account_settings (tenant_id, account_id, max_concurrent_calls)
+       VALUES ($1, $2, 1)
+       ON CONFLICT (tenant_id, account_id) DO UPDATE SET max_concurrent_calls = 1`,
+      [TENANT, ACCOUNT],
+    );
+    await getTestPool().query(
+      `INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, account_id, value)
+       VALUES ('agency_dialer_enabled', 'account', $1, $2, 'true'::jsonb)`,
+      [TENANT, ACCOUNT],
+    );
+    const join = await post('/sessions', { campaign_id: campaign.id, agent_user_id: AGENT_USER, supervise: true });
+    expect(join.statusCode).toBe(201);
+    const sessionId = join.json().session_id as string;
+    await runtime.stations.attach({
+      sessionId, campaignId: campaign.id, tenantId: TENANT, accountId: ACCOUNT,
+      agentUserId: AGENT_USER, ws: new FakeStationSocket() as never,
+    });
+    expect((await post(`/sessions/${sessionId}/available`)).statusCode).toBe(200);
+    bridge.setDefaultScript({ answer: true, bridge: true, status: 'completed', talkTimeSeconds: 12, hold: true });
+
+    /** One call to a held wrap-up, then the sweep's close on its row. */
+    const heldThenClosed = async (): Promise<string> => {
+      await runtime.pacing.tickOnce(campaign.id);
+      const attemptId = await liveAttemptIdFor(campaign.id);
+      await bridge.flush();
+      await bridge.endHeld();
+      expect(await waitForExitFrom(sessionId, 'on_call')).toBe('wrapup');
+      expect(runtime.wrapup.stateFor(sessionId)?.held_reason).toBe('disposition_required');
+      await getTestPool().query(
+        `UPDATE agency_call_attempts SET disposition_code = 'no_disposition', dispositioned_at = now()
+          WHERE id = $1`,
+        [attemptId],
+      );
+      return attemptId;
+    };
+
+    // ── The save: refused distinctly, and the agent is let go ─────────────
+    const first = await heldThenClosed();
+    const save = await post(`/attempts/${first}/disposition`, { agent_user_id: AGENT_USER, disposition_code: 'sale' });
+    expect(save.statusCode).toBe(409);
+    expect(save.json().code).toBe('attempt_auto_closed');
+    expect(runtime.wrapup.stateFor(sessionId)).toBeNull();
+    expect(await waitForExitFrom(sessionId, 'wrapup')).toBe('available');
+    // The refusal is total: the system's record stands, and the wrap-up is not counted
+    // as the agent's own work.
+    const { rows: [firstRow] } = await getTestPool().query<{ disposition_code: string; wrapup_resolution: string | null }>(
+      'SELECT disposition_code, wrapup_resolution FROM agency_call_attempts WHERE id = $1', [first],
+    );
+    expect(firstRow!.disposition_code).toBe('no_disposition');
+    expect(firstRow!.wrapup_resolution).toBe('forced');
+    // And it is final: a retry gets the same answer, never a different one.
+    const again = await post(`/attempts/${first}/disposition`, { agent_user_id: AGENT_USER, disposition_code: 'sale' });
+    expect([again.statusCode, again.json().code]).toEqual([409, 'attempt_auto_closed']);
+
+    // ── Available: no longer refused for an outcome that cannot be saved ─
+    await heldThenClosed();
+    const available = await post(`/sessions/${sessionId}/available`);
+    expect(available.statusCode).toBe(200);
+    expect(runtime.wrapup.stateFor(sessionId)).toBeNull();
+    expect(await liveState(sessionId)).toBe('available');
+  });
+
   it('rehydrates a `wrapup` lease nothing in this process holds (a previous process left it) as `break`; a wrap-up it holds stays `wrapup`', async () => {
     // The heartbeat renews `wrapup` only while this process vouches for it, so a key a crashed
     // process left would lapse on its own; the reconnect must not adopt it as a live wrap-up

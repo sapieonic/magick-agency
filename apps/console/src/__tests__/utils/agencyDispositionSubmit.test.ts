@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  FINAL_SAVE_REFUSALS,
   classifySubmitOutcome,
   confirmationCopy,
   handleSubmitResponse,
@@ -48,7 +49,18 @@ describe('a DIFFERENT code is a conflict, because a record is not silently rewri
       status: 409,
       body: { error: 'Conflict', code: 'already_dispositioned', message: 'Already dispositioned', disposition_code: 'not_interested' },
     });
-    expect(outcome).toEqual({ kind: 'conflict', recordedCode: 'not_interested' });
+    expect(outcome).toEqual({ kind: 'conflict', code: 'already_dispositioned', recordedCode: 'not_interested' });
+  });
+
+  it('reads already_dispositioned naming the SAME code as this save as saved', () => {
+    // A second tab, or a first send whose answer was lost: the outcome the agent chose IS
+    // the one on record, so telling them "something else is saved" would be untrue.
+    const body = { error: 'Conflict', code: 'already_dispositioned', message: 'x', disposition_code: 'sale' };
+    expect(classifySubmitOutcome({ status: 409, body }, 'sale')).toEqual({ kind: 'saved', nextAttemptAt: null });
+    // A different recorded code, or none named, is still the conflict.
+    expect(classifySubmitOutcome({ status: 409, body }, 'callback').kind).toBe('conflict');
+    expect(classifySubmitOutcome({ status: 409, body: { code: 'already_dispositioned' } }, 'sale').kind).toBe('conflict');
+    expect(classifySubmitOutcome({ status: 409, body }).kind).toBe('conflict');
   });
 
   it('classifies already_dispositioned as a conflict whatever the status', () => {
@@ -60,7 +72,53 @@ describe('a DIFFERENT code is a conflict, because a record is not silently rewri
 
   it('does not pretend to know the recorded code when the body omits it', () => {
     const outcome = classifySubmitOutcome({ status: 409, body: { code: 'already_dispositioned', message: 'x' } });
-    expect(outcome).toEqual({ kind: 'conflict', recordedCode: undefined });
+    expect(outcome).toEqual({ kind: 'conflict', code: 'already_dispositioned', recordedCode: undefined });
+  });
+});
+
+describe('a 409 is read by its code, never as "something else is saved"', () => {
+  // Every 409 used to be a conflict, so a call the system closed told the agent another
+  // outcome was saved, and the pad stayed open for presses that could only fail.
+  it('keeps the server code of a closed call, and marks it final', () => {
+    expect(classifySubmitOutcome({
+      status: 409,
+      body: { error: 'Conflict', code: 'attempt_auto_closed', message: 'closed' },
+    })).toEqual({ kind: 'rejected', code: 'attempt_auto_closed', message: 'closed', allowedCodes: undefined, final: true });
+    expect(classifySubmitOutcome({ status: 409, body: { code: 'attempt_not_dispositionable', message: 'x' } }))
+      .toMatchObject({ kind: 'rejected', code: 'attempt_not_dispositionable', final: true });
+    expect(classifySubmitOutcome({ status: 403, body: { code: 'not_your_attempt', message: 'x' } }))
+      .toMatchObject({ kind: 'rejected', code: 'not_your_attempt', final: true });
+  });
+
+  it('keeps a network failure, a 5xx and a codeless 409 retryable', () => {
+    // The hook reads a request that never answered as status 400 with an empty body.
+    for (const response of [
+      { status: 400, body: {} },
+      { status: 500, body: { error: 'Internal Server Error', message: 'boom' } },
+      { status: 503, body: {} },
+      { status: 409, body: { message: 'x' } },
+    ]) {
+      expect(classifySubmitOutcome(response)).toMatchObject({ kind: 'rejected', code: null, final: false });
+    }
+  });
+
+  it('keeps a field the agent can fix retryable', () => {
+    for (const code of ['note_required', 'datetime_required', 'invalid_callback_at', 'unknown_disposition_code']) {
+      expect(classifySubmitOutcome({ status: 400, body: { code, message: 'x' } })).toMatchObject({ final: false });
+    }
+  });
+
+  it('names exactly the refusals no retry can change', () => {
+    expect([...FINAL_SAVE_REFUSALS].sort()).toEqual(
+      ['already_dispositioned', 'attempt_auto_closed', 'attempt_not_dispositionable', 'not_your_attempt'],
+    );
+  });
+
+  it('carries the submitted code through the stale-response door', () => {
+    const body = { code: 'already_dispositioned', disposition_code: 'sale' };
+    expect(handleSubmitResponse({ attemptId: A }, { status: 409, body }, A, 'sale').kind).toBe('saved');
+    // The stale guard still runs first: a same-code answer for a superseded call is discarded.
+    expect(handleSubmitResponse({ attemptId: A }, { status: 409, body }, B, 'sale').kind).toBe('discarded');
   });
 });
 
@@ -75,6 +133,7 @@ describe('validation rejections keep their code and allowed_codes', () => {
       code: 'note_required',
       message: 'This disposition needs a note.',
       allowedCodes: undefined,
+      final: false,
     });
   });
 

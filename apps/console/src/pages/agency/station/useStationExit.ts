@@ -5,8 +5,11 @@ import { clearLiveSession } from '../../../utils/agencyLiveSession';
 import { agentLandingPath } from '../../../utils/agencyStationExit';
 import { getRoleLevel } from '../../../utils/permissions';
 import { trackAgencyStationExit } from '../../../analytics/events';
+import { errorCode, errorStatus, isSessionGone } from '../../../utils/agencyErrors';
+import { leaveRefusedLine } from '../../../utils/agency/stationCopy';
 import type { Role } from '../../../types/auth';
-import type { AgencyAgentState, AgencySessionBootstrap } from '../../../types/agency';
+import { AGENCY_ACTION_ERROR_CODES } from '../../../types/agency';
+import type { AgencyActionErrorCode, AgencyAgentState, AgencySessionBootstrap } from '../../../types/agency';
 
 /**
  * The two ways off a working station: `Leave station` (ends the session, behind
@@ -26,6 +29,13 @@ export interface StationExit {
   confirmLeave: () => void;
   cancelLeave: () => void;
   exitStation: () => void;
+}
+
+/** `code` when the contract names it as an action code, else null (analytics sends no free text). */
+function actionCode(code: string | null): AgencyActionErrorCode | null {
+  return code !== null && (AGENCY_ACTION_ERROR_CODES as readonly string[]).includes(code)
+    ? (code as AgencyActionErrorCode)
+    : null;
 }
 
 export function useStationExit({
@@ -81,44 +91,59 @@ export function useStationExit({
    * button becomes the retry. Navigating away on a leave that did not land would
    * leave the agent believing they had stopped receiving calls while the API still
    * had them in the pool — the one outcome this control exists to prevent.
+   *
+   * The reason is the station's own words keyed on the server's code
+   * (`leaveRefusedLine`): "Finish your call first" for a live call, never a bare "Try
+   * again" that a retry cannot fix. A session that has already ended
+   * (`session_ended`, or gone: 404) is the leave done, not a failure: the work is
+   * finished, so the agent goes as on a success. Refusing it held them on a screen
+   * whose every retry answered the same.
    */
   const confirmLeave = useCallback(() => {
     const sessionId = bootstrap?.session_id;
     if (!sessionId) return;
     setLeaving(true);
     setLeaveFailure(null);
+    const done = () => {
+      if (tenantId) clearLiveSession(tenantId);
+      setLeaveConfirm(false);
+      /**
+       * An agent goes to their landing screen, carrying `?left=station`: their
+       * assignment is unchanged, so a plain `/app` would resolve it and send
+       * them straight back into the station they just left. A supervisor goes
+       * to the campaign they were watching.
+       */
+      navigate(
+        canExitToCampaign ? `/agency/campaigns/${stationCampaignId}` : agentLandingPath('station'),
+      );
+      trackAgencyStationExit({
+        campaign_id: stationCampaignId,
+        action: 'leave',
+        outcome: 'completed',
+        blocked_reason: null,
+        agent_state: agentState,
+        destination: canExitToCampaign ? 'campaign' : 'landing',
+      });
+    };
     leaveAgencySession(sessionId, tenantId ?? undefined, accountId ?? undefined)
-      .then(() => {
-        if (tenantId) clearLiveSession(tenantId);
-        setLeaveConfirm(false);
-        /**
-         * An agent goes to their landing screen, carrying `?left=station`: their
-         * assignment is unchanged, so a plain `/app` would resolve it and send
-         * them straight back into the station they just left. A supervisor goes
-         * to the campaign they were watching.
-         */
-        navigate(
-          canExitToCampaign ? `/agency/campaigns/${stationCampaignId}` : agentLandingPath('station'),
-        );
-        trackAgencyStationExit({
-          campaign_id: stationCampaignId,
-          action: 'leave',
-          outcome: 'completed',
-          blocked_reason: null,
-          agent_state: agentState,
-          destination: canExitToCampaign ? 'campaign' : 'landing',
-        });
-      })
+      .then(done)
       .catch((err: unknown) => {
+        if (isSessionGone(err)) {
+          done();
+          return;
+        }
         setLeaving(false);
-        setLeaveFailure(
-          err instanceof Error ? err.message : 'Your station is still open. Try again.',
-        );
+        const code = errorCode(err);
+        const status = errorStatus(err);
+        setLeaveFailure(leaveRefusedLine(code));
         trackAgencyStationExit({
           campaign_id: stationCampaignId,
           action: 'leave',
-          outcome: 'failed',
-          blocked_reason: null,
+          // The server answered with a reason (a 4xx with a code): it refused. Anything
+          // else (no answer, a 5xx) failed.
+          outcome: code !== null && status !== null && status < 500 ? 'blocked' : 'failed',
+          // Only a code the contract names is sent; other text never is.
+          blocked_reason: actionCode(code),
           agent_state: agentState,
           destination: null,
         });
@@ -152,11 +177,11 @@ export function useStationExit({
       destination: 'campaign',
     });
     /**
-     * `blocked_reason` is only ever `null` from this page: `StationMenu`'s
-     * click handlers return early on `leaveBlocked`/`exitBlocked` before
-     * calling `onLeave`/`onExit` at all (`aria-disabled` plus a handler guard,
-     * never `disabled`), so a blocked attempt is never observable from here.
-     * There is deliberately no `outcome: 'blocked'` variant wired up.
+     * `blocked_reason` is `null` on this exit: `StationMenu`'s click handlers
+     * return early on `leaveBlocked`/`exitBlocked` before calling
+     * `onLeave`/`onExit` at all (`aria-disabled` plus a handler guard, never
+     * `disabled`), so a blocked attempt is never observable from here. Only the
+     * leave above reports `blocked`, with the server's code.
      */
   }, [navigate, stationCampaignId, agentState]);
 
