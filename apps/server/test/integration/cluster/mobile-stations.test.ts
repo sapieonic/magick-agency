@@ -1,7 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import Redis from 'ioredis';
 import { closePool, initDbPool } from '@magick-agency/db';
-import { MOBILE_STATION_HEARTBEAT_GRACE_MS, MOBILE_STATION_PROBE_MS, STATION_HEARTBEAT_SWEEP_MS, DEFERRED_HANGUP_MS } from '@magick-agency/domain/timers';
+import {
+  MOBILE_STATION_HEARTBEAT_GRACE_MS, MOBILE_STATION_PROBE_MS, STATION_HEARTBEAT_SWEEP_MS, DEFERRED_HANGUP_MS,
+  STATION_HEARTBEAT_GRACE_MS, WEB_STATION_PROBE_MS,
+} from '@magick-agency/domain/timers';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import { insertAccount, insertMembership, insertTenant, insertUser } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
 import { TEST_REDIS_URL, flushTestRedis } from '../../helpers/test-redis.js';
@@ -12,7 +15,7 @@ import { startClusterServer, type ClusterServer } from '../../helpers/cluster-se
 import { FakeFirebaseEmulator, MobileAgent } from '../../helpers/cluster-mobile.js';
 import { slotFor } from '../../../src/cluster/roles.js';
 import { config } from '../../../src/config/index.js';
-import { AgentStateMachine } from '../../../src/agency/agent-state-machine.js';
+import { AGENT_LEASE_MS, AgentStateMachine } from '../../../src/agency/agent-state-machine.js';
 
 /*
  * The mobile app's station in multi-process mode (docs/mobile.md, docs/scaling.md §12): the
@@ -133,13 +136,13 @@ async function newAgent(): Promise<MobileAgent> {
   return agent;
 }
 
-/** An agent joined, whose session hashes to `slot`, with its station open (`ready`). */
-async function joinedOn(slot: number | null): Promise<MobileAgent> {
+/** An agent joined, whose session hashes to `slot`, with its station open (`ready`): the app's, or a console's. */
+async function joinedOn(slot: number | null, client: 'mobile' | 'web' = 'mobile'): Promise<MobileAgent> {
   for (let i = 0; i < 40; i++) {
     const agent = await newAgent();
     const url = await agent.join(rig.campaignId);
     if (slot === null || slotFor(agent.sessionId, 2) === slot) {
-      await agent.connect(url);
+      await agent.connect(url, client);
       return agent;
     }
     await agent.api('POST', `/sessions/${agent.sessionId}/leave`, {});
@@ -228,6 +231,45 @@ describe('mobile stations in multi-process mode: the real server as a primary an
     }
     await closePool();
     await closeTestPool();
+  }, 120_000);
+
+  it('a console whose tab is hidden (no app ping) is kept by the worker\'s 10 s probe past its 30 s grace and its 45 s lease, still dialable; one that stops answering is closed 4408 30–35 s after its last pong', async () => {
+    // The web half of the probe (docs/architecture.md, station liveness). A hidden Chrome tab
+    // runs its ping timer about once a minute, which the 30 s grace used to cut every minute or
+    // so; the browser still answers the server's protocol pings. Here: two consoles that answer
+    // pings and send nothing else, and one that answers its first ping then goes dark. The
+    // 3 minute app-silence backstop is longer than this file can wait; the unit suites pin it.
+    // FALSIFIED by a console's pong not renewing presence: its station ownership key (30 s, renewed
+    // by the app ping and now the pong) lapses, so `stationOwner` reads null below; and with no
+    // probe for the web at all, the quiet console is closed 4408 at ~30 s.
+    const quiet = await joinedOn(null, 'web');
+    const dark = await joinedOn(null, 'web');
+    expect((await sessionRow(quiet.sessionId)).client_kind).toBe('web');
+    await quiet.available();
+    await dark.available();
+    await until('both consoles available', 5_000, async () =>
+      (await rig.states.get(quiet.sessionId))?.state === 'available' && (await rig.states.get(dark.sessionId))?.state === 'available');
+    const availableAt = Date.now();
+    const quietLeg = quiet.legs[0]!;
+    const darkLeg = dark.legs[0]!;
+
+    await until('the dark console answered a probe ping', WEB_STATION_PROBE_MS + 2_000, () => darkLeg.lastSignOfLife > 0);
+    darkLeg.answerPings = false;
+    const lastSign = darkLeg.lastSignOfLife;
+    const closeBy = STATION_HEARTBEAT_GRACE_MS + STATION_HEARTBEAT_SWEEP_MS + 1_500;
+    await until('the dark console closed', closeBy + 2_000, () => darkLeg.closed !== null);
+    expect(darkLeg.closed!.code).toBe(4408);
+    expect(darkLeg.closed!.at - lastSign).toBeGreaterThanOrEqual(STATION_HEARTBEAT_GRACE_MS - 500);
+    expect(darkLeg.closed!.at - lastSign).toBeLessThanOrEqual(closeBy);
+
+    // Past the 45 s `available` lease with no app ping at all: still attached, and still available.
+    await sleep(Math.max(0, availableAt + AGENT_LEASE_MS.available + 5_000 - Date.now()));
+    expect(quietLeg.closed).toBeNull();
+    expect(quietLeg.ofEvent('pong')).toEqual([]);
+    expect(quietLeg.pingTimes.length).toBeGreaterThanOrEqual(4);
+    expect(await stationOwner(quiet.sessionId)).toMatch(new RegExp(`:mw${slotFor(quiet.sessionId, 2)}:`));
+    await until('the quiet console available (pacing hands it back between ticks)', 5_000,
+      async () => (await rig.states.get(quiet.sessionId))?.state === 'available');
   }, 120_000);
 
   it('the worker probes a handed-off phone: pongs alone keep it attached past the grace; a phone that stops answering is terminated and is not dialable until it is back', async () => {

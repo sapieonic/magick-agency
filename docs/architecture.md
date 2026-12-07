@@ -283,19 +283,32 @@ every account the caller belongs to (CH2) where every internal handler is single
   (0006), folded into the attach's own session read and only when it changes
   (`readForStationAttach`), so a session continued on another device follows it; the supervisor's
   floor marks mobile agents with it. Liveness is the registry entry's `lastSeen`, renewed by the
-  client's app-level `ping` (which alone renews the Redis ownership key and the lease), and held to
-  a **per-station grace** (`packages/domain/src/timers.ts`): 30 s for the web, 10 s
-  (`MOBILE_STATION_HEARTBEAT_GRACE_MS`) for the mobile app. A mobile station is also sent an RFC 6455
-  ping every 3 s (`MOBILE_STATION_PROBE_MS`), and every protocol pong, or ping from the app, renews
-  `lastSeen` in memory only, never Postgres or Redis; the probe's timer and listeners go with the
-  socket (detach, supersede or close). The silent-station sweep runs every 5 s, so a silent console
-  is closed 4408 30–35 s after its last sign of life, and a silent phone is dropped 10–15 s after
+  client's app-level `ping` and by the server's own probe, and held to a **per-station grace**
+  (`packages/domain/src/timers.ts`): 30 s for the web, 10 s (`MOBILE_STATION_HEARTBEAT_GRACE_MS`) for
+  the mobile app. Every station is sent an RFC 6455 ping by the registry's probe, every 3 s to a
+  phone (`MOBILE_STATION_PROBE_MS`) and every 10 s to a console (`WEB_STATION_PROBE_MS`), and every
+  protocol pong, or ping from the client, renews `lastSeen`; the probe's timer and listeners go
+  with the socket (detach, supersede or close). The app `ping` also renews the Redis ownership key
+  and the agent's lease (after the left-session check). A phone's pongs renew nothing else, but a
+  console's do the same at most every 8 s (`WEB_STATION_PRESENCE_RENEW_MS`, the pings' own
+  renewals counted): Chrome runs a hidden tab's timers about once a minute, so a hidden console
+  pings once a minute, past its 30 s grace and its 45 s `available` lease, while the browser
+  still answers pongs at once. A pong cannot show the page's script is alive, so a console also
+  has an app-silence backstop: one whose app has not pinged for 3 minutes
+  (`WEB_STATION_APP_SILENCE_MS`, `stationSilence`) is closed 4408 like a silent one. The
+  silent-station sweep runs every 5 s, so a silent console is closed 4408 30–35 s after its last
+  sign of life (pong or ping), and a silent phone is dropped 10–15 s after
   with `terminate`, never `close` (on a dead transport `close` waits out `ws`'s 30 s closing
   timeout, leaving the agent attached and dialable; the app treats any close as a reconnect). A
   console with a live attempt is never closed by the sweep (the bridge's deferred hangup owns the
   call). A phone silent on a call the agent can see is dropped the same way and the 8 s deferred
   hangup decides the call (M1); on either app an unbound dial is not closed but gets its pre-bind
-  grace armed. A live soft-phone call follows the same rule (M1 as amended): a console is never
+  grace armed for the silence it found (`AgencyDialer.noteStationSilent`), and any later sign of
+  life on the same socket disarms it (`noteStationAlive`: an app ping either silence, a pong only
+  an unanswered one, since a pong is what an app-silent console still sends). A close takes over a
+  silence-armed grace on its original deadline and is never disarmed. A station back after a drop
+  lands in `break` (a named break it was on is resumed), also inside the 45 s `offline` lease the
+  close wrote (`rehydrateAgent`). A live soft-phone call follows the same rule (M1 as amended): a console is never
   closed, a silent phone is dropped, and the bridge's rule for a manual leg decides (an immediate
   hangup before the answer, the 8 s deferred hangup after it). The join (`X-Client`, parsed by
   `utils/client-header.ts`) serves the mobile app `heartbeat_grace_ms` 10 000. The `media=` format

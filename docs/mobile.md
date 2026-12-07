@@ -206,7 +206,9 @@ assist") are sent on every connect, a re-minted one included.
   last sign of life (`MOBILE_STATION_HEARTBEAT_GRACE_MS` 10 s, swept every 5 s), on a call or
   not, with `terminate` rather than a close: a close handshake on a dead transport would hold
   the agent dialable for 30 s. The app sees an abnormal close (1006, not 4408) and reconnects
-  either way; a console gets 30 s. On a campaign call the agent can see (decision M1), the
+  either way; a console gets 30 s, is probed every 10 s and its pongs also renew its lease (a
+  hidden tab pings once a minute), which a phone's pongs never do: only its app ping renews its
+  lease, so a backgrounded phone still leaves the pool when its lease lapses (above). On a campaign call the agent can see (decision M1), the
   terminate starts the bridge's 8 s deferred hangup at once: back in time, the call resumes;
   otherwise it ends. On a live soft-phone call (M1 as amended) it meets the bridge's rule for a
   manual leg: before the answer the call is hung up at once, after it the same 8 s decide. A

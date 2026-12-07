@@ -1024,9 +1024,10 @@
   {
     "name": "agency_station_disconnects_total",
     "kind": "Counter",
-    "description": "Station sockets that closed while their agent was working (available, reserved, on_call, wrapup, or break on a live soft-phone call), by app and state; never a break, a supersede or a leave",
+    "description": "Station sockets that closed while their agent was working (available, reserved, on_call, wrapup, or break on a live soft-phone call), by app, state and outcome (returned: a station attached again within 20 s; lost: none did), counted when the outcome is known; never a break, a supersede or a leave",
     "attributes": [
       "client_kind",
+      "outcome",
       "state",
       "tenant_id"
     ]

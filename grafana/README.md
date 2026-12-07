@@ -187,7 +187,7 @@ Every expression selects `${local.agency}` and nothing else.
 | `agy-reports-callback-bad-signature` | `agency_reports_callbacks_total{result="bad_signature"}`, any in 15m, with the new-series guard: the renderer's and the server's `AGENCY_REPORTS_CALLBACK_SECRET` differ, or something else posts to the callback |
 | `agy-analysis-vendor-refusing` | `dialer_analysis_rate_limit_consecutive_pauses` above 7.5 (the worker's `PERSISTENT_RATE_LIMIT_PAUSES`, pinned by the validator), filtered to deployments whose `dialer_analysis_rate_limit_pauses_total` rose in 25m (each analysis process holds its own gauge until a job of its own completes): ~45 minutes of every analysis probe refused by the AI vendor, a quota or billing stop; warns |
 | `agy-help-unanswered` | `agency_help_requests_cleared_total{reason="expired"}`, any in 30m, with the new-series guard: an agent's Need help (raised from any state, BE-9) went 15 minutes with no supervisor answering; supervisors see it on every console page (`GET /proxy/agency/floor/alerts`, AS16) |
-| `agy-station-drops-burst` | `agency_station_disconnects_total` by `tenant_id`, 5+ in 5m, with the new-series guard: many working agents of one tenant lost their station at once (a network, ingress or deploy problem; BE-11). By tenant, the dialer's label convention: the account is in the floor's `disconnected` alerts |
+| `agy-station-drops-burst` | `agency_station_disconnects_total{outcome="lost"}` by `tenant_id`, 5+ in 5m, with the new-series guard: many working agents of one tenant lost their station at once and were not back 20 s later (a network, ingress or deploy problem; BE-11). A drop is counted 20 s after it; one back sooner is `outcome="returned"`, a blip, and never fires it. By tenant, the dialer's label convention: the account is in the floor's `disconnected` alerts |
 
 **Re-baseline `agy-error-log-volume` after the pilot.** It starts at 10+
 ERROR/FATAL lines in 15m because agency has no production history. Read
@@ -229,8 +229,8 @@ and `service_name=~"$service_name"`. The rows:
   waiting and offers by result, wait time p50 / p95 by how it ended, the open-hours share that
   reached nobody, and connect availability with the Applications' health.
 - **Agent station**: breaks over their limit by tenant (`agency_break_overruns_total`, BE-12),
-  stations dropped while their agent was working by app and state
-  (`agency_station_disconnects_total`, BE-11) and the time to reconnect, p50 / p95 by app
+  stations dropped while their agent was working by app, state and outcome (`lost`, or
+  `returned` within 20 s) (`agency_station_disconnects_total`, BE-11) and the time to reconnect, p50 / p95 by app
   (`agency_station_reconnect_seconds`).
 - **Reports**: runs finished by kind and status, pending runs by status and the
   oldest one's age, assembly and render duration p95 by kind, and render callbacks,

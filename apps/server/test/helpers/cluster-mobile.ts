@@ -236,9 +236,13 @@ export class MobileAgent {
     return (await this.ok('POST', `/sessions/${this.sessionId}/station-token`))['station_ws_url'] as string;
   }
 
-  /** Open a station leg on `stationUrl` (a path from the API) and wait for `ready`. */
-  async connect(stationUrl: string): Promise<PhoneLeg> {
-    const ws = `${this.origin.replace(/^http/, 'ws')}${stationUrl}&client=mobile&media=alaw8`;
+  /**
+   * Open a station leg on `stationUrl` (a path from the API) and wait for `ready`. `client: 'web'`
+   * opens it as the console does (`client=web`, the default media) instead of the app.
+   */
+  async connect(stationUrl: string, client: 'mobile' | 'web' = 'mobile'): Promise<PhoneLeg> {
+    const query = client === 'web' ? '&client=web' : '&client=mobile&media=alaw8';
+    const ws = `${this.origin.replace(/^http/, 'ws')}${stationUrl}${query}`;
     const leg = new PhoneLeg(ws);
     this.legs.push(leg);
     const deadline = Date.now() + 20_000;

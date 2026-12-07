@@ -761,6 +761,32 @@ describe('failure mode 6 — the process restarted', () => {
     expect((await runtime.agents.get('s1'))?.state).toBe('offline');
   });
 
+  it('a reconnect inside the 45 s `offline` lease its close wrote lands in break, not offline', async () => {
+    // The "comes back offline after reconnect" report. `releaseStationOnClose` writes `offline`
+    // with a 45 s lease, and a reconnect inside it found that key and answered `offline`, so an
+    // agent who was Ready came back to the start-of-day screen after a two-second blip; only one
+    // back after the lease lapsed got the `break` the rule promises.
+    // FALSIFIED by returning `current.state` for an `offline` key again.
+    const { runtime } = makeRuntime();
+    await runtime.agents.set('s1', 'available', { leaseMs: AGENT_LEASE_MS.available });
+    expect(await runtime.releaseStationOnClose('s1')).toBe(true);
+    expect((await runtime.agents.get('s1'))?.state).toBe('offline');
+
+    expect(await runtime.rehydrateAgent('s1'), 'a reconnect came back offline').toBe('break');
+    // Written, as for a lapsed lease: the pacing tick and the next reconnect read Redis.
+    expect((await runtime.agents.get('s1'))?.state).toBe('break');
+    expect(repos.session.setState).toHaveBeenCalledWith('s1', 'break', null, { stateSince: null });
+  });
+
+  it('an `offline` key keeps the break the caller\'s row names (a Lunch the station dropped out of)', async () => {
+    const { runtime } = makeRuntime();
+    await runtime.agents.set('s1', 'break', { leaseMs: AGENT_LEASE_MS.break });
+    expect(await runtime.releaseStationOnClose('s1')).toBe(true);
+    expect((await runtime.agents.get('s1'))?.state).toBe('offline');
+    expect(await runtime.rehydrateAgent('s1', { kind: 'campaign', break_reason: 'lunch' } as never)).toBe('break');
+    expect(repos.session.setState).toHaveBeenCalledWith('s1', 'break', 'lunch', { stateSince: null });
+  });
+
   it('reads nothing from the durable row at all', async () => {
     // Acceptance (d), asserted as an absence rather than an outcome. Any future
     // "fall back to the row when Redis is empty" would satisfy the two tests

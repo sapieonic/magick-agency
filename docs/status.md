@@ -3053,11 +3053,25 @@ pressed Resume 87 times, each paused again within a minute.
   increment (7 of 11 shown on 23 Nov); Throughput and Abandonment Causes now add it, and
   `pnpm test:grafana` holds them to it. Grafana Cloud's created-timestamp zero ingestion would fix it
   for every query; it is off on the stack and only their support can turn it on.
-- **Open:** station drops on a hidden Chrome tab (the 10 s heartbeat timer is throttled to once a
-  minute after 5 minutes hidden, the 30 s grace closes the socket every 2 minutes), and a ringing
-  dial ended as `agent_disconnected` on a tab that was still there (the pre-bind grace is not
-  cleared by a late ping). Researched, not built: clear the grace on any ping, then have the server
-  ask the console for its ping.
+- **Station drops on a hidden Chrome tab: built.** Chrome throttles a hidden tab's 10 s ping
+  timer to once a minute, and the 30 s grace closed the socket every minute or two. The server now
+  pings every console itself every 10 s; a pong renews its liveness and, at most every 8 s, its
+  ownership key and lease, so a quiet tab stays attached and dialable. A console whose app has
+  not pinged for 3 minutes is still closed 4408 (a dead page whose browser still answers pongs),
+  and one that stops answering is closed 30–35 s after its last pong, as before. Phones are
+  unchanged (their 3 s probe and 10 s grace). A ringing dial's pre-bind grace armed by the sweep
+  for silence is now disarmed by a ping or pong on the same socket, so a quiet tab no longer loses
+  its dial as `agent_disconnected`; a real close still ends it after 8 s.
+- **Reconnect no longer comes back offline.** A station back within the 45 s `offline` lease its
+  close wrote got `offline`, and the console showed the start-of-day screen; it now lands in
+  `break` (or the named break it was on), as one back after the lease lapsed always did. The agent
+  still clicks Ready: restoring `available` automatically is a product decision, not taken.
+- **`agy-station-drops-burst` counts lost stations only.** `agency_station_disconnects_total` is
+  counted 20 s after the drop with `outcome` `lost` (not back by then, the floor's own "gone") or
+  `returned` (a blip); the alert fires on 5 or more `lost` in 5m for a tenant. Most staging drops
+  were back within 2 s.
+- **Not verified:** the hidden-tab fix has not been watched in a real browser left in the
+  background for an hour; the new `outcome` label has no live data yet.
 
 **Not verified:** the warning has not been seen in a real browser; the new panel has no live data
 until the server is deployed.

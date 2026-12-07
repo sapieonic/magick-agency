@@ -10,9 +10,15 @@ import {
   type AgencyStationCapability,
   type AgencyStationServerFrame,
 } from '@magick-agency/contracts/agency';
-import { MOBILE_STATION_PROBE_MS, stationHeartbeatGraceMs } from '@magick-agency/domain/timers';
+import { AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS } from '@magick-agency/contracts/api/agency/floor';
+import { stationAppSilenceMs, stationHeartbeatGraceMs, stationProbeMs } from '@magick-agency/domain/timers';
 import { trackWebsocketSendBackpressure } from '@magick-agency/observability/metrics/voice';
-import { trackStationReconnect } from '@magick-agency/observability/metrics/agency';
+import {
+  trackStationDisconnect,
+  trackStationReconnect,
+  type StationDropOutcome,
+  type StationDropState,
+} from '@magick-agency/observability/metrics/agency';
 import { closeForSendBacklog, sendVerdict, STATION_PCM16_LIMITS } from '../utils/ws-backpressure.js';
 import { stationCaps } from './station-upgrade.js';
 import { StationDetachTimes, type StationDetachScope, type StationDisconnectsReader } from './station-detach-times.js';
@@ -36,8 +42,9 @@ interface StationEntry {
   ws: WebSocket;
   /**
    * Which app attached (`client=` on the upgrade). Picks the heartbeat grace the sweep
-   * holds this station to ({@link stationGraceFor}) and whether it is probed with
-   * protocol pings (`mobile`).
+   * holds this station to ({@link stationGraceFor}), how often it is probed with
+   * protocol pings (`stationProbeMs`) and whether it has an app-silence backstop
+   * (`stationAppSilenceMs`: the web).
    */
   clientKind: AgencyClientKind;
   /**
@@ -51,11 +58,29 @@ interface StationEntry {
    */
   caps: ReadonlySet<AgencyStationCapability>;
   /**
-   * Last sign of life: attach, every client `ping`, and — for a `mobile` station only —
-   * every protocol pong or ping. Liveness is derived from this.
+   * Last sign of life: attach, every client `ping`, and every protocol pong or ping
+   * (the probe, {@link StationRegistry.startProbe}). The grace is held against this.
    */
   lastSeen: number;
+  /**
+   * Last app-level sign of life: attach and every client `ping`, never a protocol frame.
+   * A web station is held to `stationAppSilenceMs` against this, so a page whose
+   * connection answers pongs but whose app has stopped pinging is still closed.
+   */
+  lastAppPing: number;
 }
+
+/**
+ * Why a station counts as silent ({@link stationSilence}):
+ *  - `unanswered`: nothing at all, not even a protocol pong, inside its grace — the
+ *    transport (or, on a phone, the app's process) is gone;
+ *  - `app_silent`: its pongs keep coming but its app has not pinged inside
+ *    `stationAppSilenceMs` (the web only) — the connection is alive, the console is not.
+ */
+export type StationSilence = 'unanswered' | 'app_silent';
+
+/** A sign of life on a station's socket: its app's `ping` (`app`) or a protocol frame (`transport`). */
+export type StationLifeSign = 'app' | 'transport';
 
 /** A station as `onAttached` tells it: which session, its campaign, and whose. */
 export type StationAttached = Readonly<Pick<StationEntry, 'sessionId' | 'campaignId' | 'tenantId' | 'accountId' | 'caps'>>;
@@ -68,7 +93,7 @@ export type StationDetached = Readonly<Pick<StationEntry, 'sessionId' | 'campaig
  * `stationCaps` of a station that declared nothing (a console has them all, a phone none; the
  * station socket passes its upgrade's own answer).
  */
-export type StationAttachInput = Omit<StationEntry, 'lastSeen' | 'clientKind' | 'caps'> & {
+export type StationAttachInput = Omit<StationEntry, 'lastSeen' | 'lastAppPing' | 'clientKind' | 'caps'> & {
   clientKind?: AgencyClientKind;
   caps?: ReadonlySet<AgencyStationCapability>;
 };
@@ -76,6 +101,36 @@ export type StationAttachInput = Omit<StationEntry, 'lastSeen' | 'clientKind' | 
 /** The heartbeat grace this station is held to: `heartbeat_grace_ms` for its client kind. */
 export function stationGraceFor(entry: Pick<StationEntry, 'clientKind'>): number {
   return stationHeartbeatGraceMs(entry.clientKind);
+}
+
+/**
+ * Whether, and why, this station is silent at `now`: `unanswered` past its grace (`graceMs`,
+ * against `lastSeen`, which every sign of life renews), else `app_silent` past its client kind's
+ * app-silence backstop (against `lastAppPing`; the web only), else null.
+ */
+export function stationSilence(
+  entry: Pick<StationEntry, 'clientKind' | 'lastSeen' | 'lastAppPing'>,
+  graceMs: number,
+  now: number,
+): StationSilence | null {
+  if (now - entry.lastSeen > graceMs) return 'unanswered';
+  const backstop = stationAppSilenceMs(entry.clientKind);
+  if (backstop !== null && now - entry.lastAppPing > backstop) return 'app_silent';
+  return null;
+}
+
+/**
+ * How long a working agent's dropped station has to come back before the drop is counted as
+ * `lost` ({@link StationRegistry.noteWorkingDrop}): the floor's own threshold for "gone", so the
+ * metric and the supervisors' `disconnected` alert agree on what a blip is.
+ */
+export const STATION_DROP_LOST_AFTER_MS = AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS;
+
+/** A working agent's station drop, as the close handler reports it ({@link StationRegistry.noteWorkingDrop}). */
+export interface StationWorkingDrop {
+  tenantId: string;
+  clientKind: AgencyClientKind;
+  state: StationDropState;
 }
 
 /**
@@ -102,8 +157,13 @@ export class StationRegistry implements StationDisconnectsReader {
    * `disconnected_since` and the supervisors' `disconnected` alert read it ({@link disconnectedSince}).
    */
   private readonly detachTimes = new StationDetachTimes();
-  /** A mobile station's protocol-ping probe, by session: its stop function. See {@link startProbe}. */
+  /** A station's protocol-ping probe, by session: its stop function. See {@link startProbe}. */
   private readonly probes = new Map<string, () => void>();
+  /**
+   * Working agents' station drops waiting to be called `returned` or `lost`, by session
+   * ({@link noteWorkingDrop}): the drop and its timer.
+   */
+  private readonly pendingDrops = new Map<string, { drop: StationWorkingDrop; timer: NodeJS.Timeout }>();
 
   constructor(
     private readonly redis: Redis | null,
@@ -144,7 +204,7 @@ export class StationRegistry implements StationDisconnectsReader {
   /** Register a newly-opened station socket and claim ownership of the agent. */
   async attach(input: StationAttachInput): Promise<void> {
     const clientKind = input.clientKind ?? 'web';
-    const entry: Omit<StationEntry, 'lastSeen'> = {
+    const entry: Omit<StationEntry, 'lastSeen' | 'lastAppPing'> = {
       // With no answer given, the upgrade's rule for a station that declared nothing.
       ...input, clientKind, caps: input.caps ?? stationCaps({ client: clientKind, caps: [] }),
     };
@@ -172,12 +232,15 @@ export class StationRegistry implements StationDisconnectsReader {
     // Whatever probed the prior entry stops with it: a probe belongs to one socket, and a
     // superseded socket's pongs must not keep its replacement alive.
     this.stopProbe(entry.sessionId);
-    this.stations.set(entry.sessionId, { ...entry, lastSeen: Date.now() });
+    const now = Date.now();
+    this.stations.set(entry.sessionId, { ...entry, lastSeen: now, lastAppPing: now });
     // BE-11: a station that went and came back here: how long it was away (the socket's process
     // observes it, so with media workers each reconnect is seen once, by the worker).
     const wentAt = this.detachTimes.attached(entry.sessionId);
-    if (wentAt !== undefined) trackStationReconnect(entry.clientKind, (Date.now() - wentAt) / 1000);
-    if (entry.clientKind === 'mobile') this.startProbe(entry.sessionId, entry.ws);
+    if (wentAt !== undefined) trackStationReconnect(entry.clientKind, (now - wentAt) / 1000);
+    // A working agent's drop still waiting for its verdict is a blip: they are back.
+    this.settleDrop(entry.sessionId, 'returned');
+    this.startProbe(entry.sessionId, entry.ws, entry.clientKind);
     await this.claimOwnership(entry.sessionId);
     log.info({ sessionId: entry.sessionId, campaignId: entry.campaignId, clientKind: entry.clientKind, canTakeInbound: entry.caps.has('inbound') },
       'Station socket attached');
@@ -193,20 +256,31 @@ export class StationRegistry implements StationDisconnectsReader {
   }
 
   /**
-   * ── THE MOBILE LIVENESS PROBE ──────────────────────────────────────────────
+   * ── THE LIVENESS PROBE ─────────────────────────────────────────────────────
    *
-   * A mobile station is sent an RFC 6455 ping every `MOBILE_STATION_PROBE_MS` (3s),
-   * and every protocol PONG renews its `lastSeen`, as does every protocol PING the app
-   * sends of its own (it pings at the same cadence). That is what lets the sweep hold
-   * a phone to `MOBILE_STATION_HEARTBEAT_GRACE_MS` (10s) without closing a healthy one:
-   * the app-level `ping` comes only every 10s, while a protocol frame is answered by
-   * the client's WebSocket stack, not its app code, so it stops exactly when the
-   * transport does or the OS suspends the app.
+   * Every station is sent an RFC 6455 ping every `stationProbeMs` of its client kind,
+   * and every protocol PONG renews its `lastSeen`, as does every protocol PING the
+   * client sends of its own. A protocol frame is answered by the client's WebSocket
+   * stack, not its app code, so it stops exactly when the transport does (or the OS
+   * suspends the app), and it does not stop when the app's own timers are throttled.
    *
-   * **In memory only.** A renewal writes `lastSeen` and nothing else: no Postgres, no
-   * Redis. The ownership key and the agent lease are still renewed by the app-level
-   * `ping` alone (`heartbeat`, every 10s), exactly as on the web; the probe makes a
-   * dead phone visible sooner, it never keeps a lease alive.
+   *  - **A phone** (`MOBILE_STATION_PROBE_MS`, 3s; the app pings at the same cadence):
+   *    what lets the sweep hold it to `MOBILE_STATION_HEARTBEAT_GRACE_MS` (10s) without
+   *    closing a healthy one, while the app-level `ping` comes only every 10s.
+   *  - **A console** (`WEB_STATION_PROBE_MS`, 10s): what keeps a hidden tab, whose
+   *    `ping` timer Chrome runs about once a minute, inside its 30s grace. The browser
+   *    answers pings off the page's main thread. Its app pings still count, and a page
+   *    that stops sending them is closed by the web's app-silence backstop
+   *    (`stationAppSilenceMs`, {@link stationSilence}).
+   *
+   * **In memory here.** A renewal writes `lastSeen` and nothing else: no Postgres, no
+   * Redis. A phone's ownership key and lease are renewed by its app-level `ping`
+   * alone, as before. A console's are also renewed from its pongs, throttled, by the
+   * station socket (`station-socket.ts`, {@link renewFromProbe}), since a throttled tab
+   * would otherwise lose its 45 s lease between two pings.
+   *
+   * Every renewal is a sign of life for {@link onAlive}'s listeners (the dialer's
+   * pre-bind grace armed for silence is disarmed by one).
    *
    * **Socket-scoped**, like `heartbeat` and `detach`: a renewal lands only while this
    * socket is still the session's entry, so a superseded socket's late pong cannot
@@ -215,17 +289,19 @@ export class StationRegistry implements StationDisconnectsReader {
    * prior probe), or the socket's own `close`. The timer is `unref`'d, so a probe can
    * never hold the process open.
    */
-  private startProbe(sessionId: string, ws: WebSocket): void {
+  private startProbe(sessionId: string, ws: WebSocket, clientKind: AgencyClientKind): void {
     // A socket already closing will emit no `close` for the stop below to hear.
     if (ws.readyState !== 1 /* OPEN */) return;
     const alive = (): void => {
       const entry = this.stations.get(sessionId);
-      if (entry && entry.ws === ws) entry.lastSeen = Date.now();
+      if (!entry || entry.ws !== ws) return;
+      entry.lastSeen = Date.now();
+      this.emitAlive(sessionId, 'transport');
     };
     const timer = setInterval(() => {
       if (ws.readyState !== 1 /* OPEN */) return;
       try { ws.ping(); } catch { /* closing under us; the close stops the probe */ }
-    }, MOBILE_STATION_PROBE_MS);
+    }, stationProbeMs(clientKind));
     timer.unref?.();
     const stop = (): void => {
       clearInterval(timer);
@@ -244,7 +320,7 @@ export class StationRegistry implements StationDisconnectsReader {
     this.probes.get(sessionId)?.();
   }
 
-  /** How many probes are armed: zero once every mobile station is gone (no timer leaks). */
+  /** How many probes are armed: zero once every station is gone (no timer leaks). */
   probeCount(): number {
     return this.probes.size;
   }
@@ -301,9 +377,89 @@ export class StationRegistry implements StationDisconnectsReader {
   async heartbeat(sessionId: string, ws?: WebSocket): Promise<boolean> {
     const entry = this.stations.get(sessionId);
     if (!entry || (ws && entry.ws !== ws)) return false;
-    entry.lastSeen = Date.now();
+    const now = Date.now();
+    entry.lastSeen = now;
+    entry.lastAppPing = now;
+    this.emitAlive(sessionId, 'app');
     await this.claimOwnership(sessionId);
     return true;
+  }
+
+  /**
+   * A web station's pongs renewing its ownership key (`station-socket.ts`, throttled to
+   * `WEB_STATION_PRESENCE_RENEW_MS`): what {@link heartbeat} renews in Redis, without
+   * counting as an app-level `ping` (`lastAppPing` is left alone, so the app-silence
+   * backstop still runs). The pong itself already renewed `lastSeen` (the probe).
+   * Socket-scoped like `heartbeat`: false when `ws` is not the session's station here.
+   */
+  async renewFromProbe(sessionId: string, ws: WebSocket): Promise<boolean> {
+    const entry = this.stations.get(sessionId);
+    if (!entry || entry.ws !== ws) return false;
+    await this.claimOwnership(sessionId);
+    return true;
+  }
+
+  private readonly aliveListeners = new Set<(sessionId: string, sign: StationLifeSign) => void>();
+
+  /**
+   * Be told of every sign of life on a session's CURRENT station socket: an app `ping`
+   * ({@link heartbeat}) or a protocol pong or ping (the probe). Synchronous and total (a
+   * throwing listener is logged); called often (every probe), so a listener must be cheap.
+   */
+  onAlive(listener: (sessionId: string, sign: StationLifeSign) => void): () => void {
+    this.aliveListeners.add(listener);
+    return () => { this.aliveListeners.delete(listener); };
+  }
+
+  private emitAlive(sessionId: string, sign: StationLifeSign): void {
+    for (const listener of this.aliveListeners) {
+      try { listener(sessionId, sign); } catch (err) { log.warn({ err, sessionId }, 'Station alive listener threw'); }
+    }
+  }
+
+  /**
+   * ── A WORKING AGENT'S DROP: A BLIP OR LOST ─────────────────────────────────
+   *
+   * The station's close handler reports a drop of a working agent's station here
+   * (`countStationDrop`, `station-socket.ts`), and it is counted in
+   * `agency_station_disconnects_total` once its verdict is in:
+   *  - `returned`: a station attached again to the same session here within
+   *    {@link STATION_DROP_LOST_AFTER_MS} (20 s, the floor's "gone"), counted at that attach;
+   *  - `lost`: none had, counted when the 20 s run out.
+   *
+   * So the burst alert reads only `lost`: a floor of consoles that each blip and come
+   * back in a second or two is not an outage, and the supervisors' `disconnected` alert
+   * says the same. A station already back by the time the close handler reports (its
+   * read of the agent's state is awaited) is `returned` at once. A session that ends
+   * (`sessionEnded`, the agent's own Leave) inside the window is not counted, as a
+   * Leave never was. Memory only, like the detach times: a drop whose 20 s straddle a
+   * restart is never counted (the restart has its own alerts). Each timer is `unref`'d.
+   */
+  noteWorkingDrop(sessionId: string, drop: StationWorkingDrop): void {
+    // A drop still pending for this session means it came back in between (the attach
+    // that would have settled it raced the report): that one was a blip.
+    this.settleDrop(sessionId, 'returned');
+    if (this.stations.has(sessionId)) {
+      trackStationDisconnect(drop.tenantId, drop.clientKind, drop.state, 'returned');
+      return;
+    }
+    const timer = setTimeout(() => this.settleDrop(sessionId, 'lost'), STATION_DROP_LOST_AFTER_MS);
+    timer.unref?.();
+    this.pendingDrops.set(sessionId, { drop, timer });
+  }
+
+  /** Count a pending drop with its verdict (`outcome`), or drop it uncounted (null). */
+  private settleDrop(sessionId: string, outcome: StationDropOutcome | null): void {
+    const pending = this.pendingDrops.get(sessionId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingDrops.delete(sessionId);
+    if (outcome) trackStationDisconnect(pending.drop.tenantId, pending.drop.clientKind, pending.drop.state, outcome);
+  }
+
+  /** How many drops await their verdict (tests: none is left behind). */
+  pendingDropCount(): number {
+    return this.pendingDrops.size;
   }
 
   private async claimOwnership(sessionId: string): Promise<void> {
@@ -418,6 +574,8 @@ export class StationRegistry implements StationDisconnectsReader {
    */
   sessionEnded(sessionId: string): void {
     this.detachTimes.ended(sessionId);
+    // The agent left: a drop waiting for its verdict was not a station lost (a Leave never counts).
+    this.settleDrop(sessionId, null);
     for (const listener of this.endedListeners) {
       try { listener(sessionId); } catch (err) { log.warn({ err, sessionId }, 'Session-ended listener threw'); }
     }
@@ -550,14 +708,18 @@ export class StationRegistry implements StationDisconnectsReader {
    *
    * `graceMs` is one grace for every entry, or a function of the entry: the sweep
    * passes {@link stationGraceFor}, so a web station keeps its 30s and a mobile one is
-   * held to 10s (renewed by its protocol pongs as well as its pings).
+   * held to 10s (both renewed by their protocol pongs as well as their pings). A web
+   * station is also silent past its app-silence backstop ({@link stationSilence}, which
+   * says which).
    *
-   * `lastSeen` is written at attach and on every heartbeat and, until that sweep
-   * landed, was read by nothing at all. Note what it does and does not measure: a
-   * station is silent from the moment its console stops *pinging*, which is not
-   * the same as its TCP connection being gone and is precisely the case worth
+   * `lastSeen` is written at attach, on every heartbeat and on every protocol pong.
+   * Note what the two measures do and do not say. `lastSeen` lapses when the
+   * transport stops answering. `lastAppPing` lapses when the console stops *pinging*,
+   * which is not the same as its TCP connection being gone and is still worth
    * detecting — a socket whose client-side heartbeat timer was orphaned looks
-   * perfectly healthy from here and holds the agent's ownership key hostage.
+   * perfectly healthy to the probe and would hold the agent's ownership key hostage —
+   * but on the web only after the backstop's 3 minutes, because a hidden tab's timers
+   * legitimately run once a minute.
    *
    * Media frames deliberately do not renew it: media is relayed by the bridge's
    * own borrowed-socket listener and never reaches `heartbeat`, so audio flowing is
@@ -571,7 +733,7 @@ export class StationRegistry implements StationDisconnectsReader {
     const out: StationEntry[] = [];
     for (const entry of this.stations.values()) {
       const grace = typeof graceMs === 'number' ? graceMs : graceMs(entry);
-      if (now - entry.lastSeen > grace) out.push(entry);
+      if (stationSilence(entry, grace, now) !== null) out.push(entry);
     }
     return out;
   }
