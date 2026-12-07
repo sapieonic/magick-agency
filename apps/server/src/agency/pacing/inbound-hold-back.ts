@@ -37,7 +37,6 @@
  */
 import type { PooledCandidates } from '../predictive/pooled-dialing.js';
 
-
 /** The latest `inbound_waiting` an engine heard for one account. */
 export interface InboundHold {
   n: number;
@@ -53,6 +52,15 @@ export function inboundHoldApplies(hold: InboundHold | undefined, campaignId: st
   if (!hold || now >= hold.expiresAt) return false;
   if (hold.n <= 0 && hold.preferredSessionIds.size === 0) return false;
   return hold.poolCampaignIds === null || hold.poolCampaignIds.has(campaignId);
+}
+
+/**
+ * Held for a waiting caller by name, whatever the order: a preferred (sticky) session whose station
+ * can take inbound calls. The first half of the rule; the second passes over the `n` longest-idle
+ * holdable sessions of the rest ({@link holdBackForInbound} here, the pick's script at an answer).
+ */
+function heldAsPreferred(sessionId: string, hold: InboundHold, canTakeInbound: (sessionId: string) => boolean): boolean {
+  return hold.preferredSessionIds.has(sessionId) && canTakeInbound(sessionId);
 }
 
 /**
@@ -74,7 +82,7 @@ export function holdBackForInbound<T extends { sessionId: string }>(
   let toHold = Math.max(0, hold.n);
   return candidates.filter((c) => {
     if (!canTakeInbound(c.sessionId)) return true;
-    if (hold.preferredSessionIds.has(c.sessionId)) return false;
+    if (heldAsPreferred(c.sessionId, hold, canTakeInbound)) return false;
     if (toHold === 0) return true;
     toHold--;
     return false;
@@ -96,13 +104,11 @@ export function pooledPickCandidates(
   canTakeInbound: (sessionId: string) => boolean,
 ): PooledCandidates {
   if (local.length === 0 || !inboundHoldApplies(hold, campaignId, now)) return { sessionIds: local };
-  const preferred = hold.preferredSessionIds;
-  const sessionIds = preferred.size === 0
+  const sessionIds = hold.preferredSessionIds.size === 0
     ? local
-    : local.filter((id) => !(preferred.has(id) && canTakeInbound(id)));
-  const n = Math.max(0, hold.n);
-  if (n === 0 || sessionIds.length === 0) return { sessionIds };
+    : local.filter((id) => !heldAsPreferred(id, hold, canTakeInbound));
+  if (hold.n <= 0 || sessionIds.length === 0) return { sessionIds };
   const holdable = sessionIds.map(canTakeInbound);
   if (!holdable.includes(true)) return { sessionIds };
-  return { sessionIds, hold: { n, holdable } };
+  return { sessionIds, hold: { n: hold.n, holdable } };
 }

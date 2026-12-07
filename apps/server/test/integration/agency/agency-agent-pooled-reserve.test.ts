@@ -12,7 +12,7 @@ import { TEST_REDIS_URL } from '../../helpers/test-redis.js';
  */
 
 const { AgentStateMachine, AGENT_LEASE_MS } = await import('../../../src/agency/agent-state-machine.js');
-const { holdBackForInbound } = await import('../../../src/agency/pacing/inbound-hold-back.js');
+const { holdBackForInbound, pooledPickCandidates } = await import('../../../src/agency/pacing/inbound-hold-back.js');
 
 function makeClients(n: number): Redis[] {
   return Array.from({ length: n }, () => new Redis(TEST_REDIS_URL));
@@ -156,7 +156,7 @@ describe('pooled reservation at the answer (integration, real Lua)', () => {
       expect(await sm.reservePooled([b!, a!], 'att-1', { n: 0, holdable: [true, true] })).toEqual({ picked: a });
     });
 
-    it('equals holdBackForInbound over the agents available now, longest idle first, then the first with no guard field', async () => {
+    it('pooledPickCandidates then the script equal holdBackForInbound over the agents available now (preferred and n), then the first with no guard field', async () => {
       const sm = new AgentStateMachine(getTestRedis(), '');
       const redis = getTestRedis();
       // A seeded generator (mulberry32), so a failure replays.
@@ -196,20 +196,25 @@ describe('pooled reservation at the answer (integration, real Lua)', () => {
         const holdable = ids.map(() => rnd(4) !== 0);
         const n = rnd(4);
         const canTake = new Map(ids.map((id, i) => [id, holdable[i]!]));
+        // Sticky callers' agents too, whatever their state, so both halves of the rule are compared.
+        const hold = {
+          n, preferredSessionIds: new Set(ids.filter(() => rnd(4) === 0)),
+          poolCampaignIds: null, expiresAt: Number.MAX_SAFE_INTEGER,
+        };
         // The tick's own rule: the agents `available` now, longest idle first (ties on the session
         // id), less holdBackForInbound's hold; the pick is the first of the rest with no guard field.
         const free = ids.filter((id) => state.get(id) === 'available')
           .map((sessionId) => ({ sessionId, since: since.get(sessionId)! }))
           .sort((x, y) => x.since - y.since || x.sessionId.localeCompare(y.sessionId));
-        const kept = holdBackForInbound(free, {
-          n, preferredSessionIds: new Set(), poolCampaignIds: null, expiresAt: Number.MAX_SAFE_INTEGER,
-        }, 'c', now, (id) => canTake.get(id)!);
+        const kept = holdBackForInbound(free, hold, 'c', now, (id) => canTake.get(id)!);
         const expected = kept.find((c) => !guarded.has(c.sessionId))?.sessionId ?? null;
         const withoutHold = free.find((c) => !guarded.has(c.sessionId))?.sessionId ?? null;
         if (expected !== withoutHold) holdMattered++;
 
-        const got = await sm.reservePooled(ids, `att-${round}`, n > 0 ? { n, holdable } : undefined);
-        expect(got.picked, `round ${round}: ${JSON.stringify({ n, ids, state: [...state], guarded: [...guarded], holdable })}`)
+        // The answer's path: the candidate source's rule, then the script.
+        const pick = pooledPickCandidates(ids, hold, 'c', now, (id) => canTake.get(id)!);
+        const got = await sm.reservePooled(pick.sessionIds, `att-${round}`, pick.hold);
+        expect(got.picked, `round ${round}: ${JSON.stringify({ n, ids, state: [...state], guarded: [...guarded], holdable, preferred: [...hold.preferredSessionIds] })}`)
           .toBe(expected);
       }
       expect(holdMattered).toBeGreaterThan(30);
