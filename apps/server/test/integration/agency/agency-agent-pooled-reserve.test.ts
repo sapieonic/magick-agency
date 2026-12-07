@@ -123,8 +123,9 @@ describe('pooled reservation at the answer (integration, real Lua)', () => {
     it('passes over the n longest idle available now, then picks: an agent who left available is not held in place of one free now', async () => {
       const sm = new AgentStateMachine(getTestRedis(), '');
       const [a, b, c, d] = await four();
-      // a was the longest idle when pacing last looked; it has since taken a call.
-      await sm.set(a!, 'on_call', { attemptId: 'other', leaseMs: 30_000 });
+      // a was the longest idle when pacing last looked; it has since taken a call. Its `since` is
+      // kept the oldest, so only its state (never its place in an order) keeps it out of the hold.
+      await sm.set(a!, 'on_call', { attemptId: 'other', leaseMs: 30_000, sinceMs: Date.now() - 60_000 });
       const all = [d!, b!, a!, c!]; // the registry's order: none in particular
       expect(await sm.reservePooled(all, 'att-1', { n: 1, holdable: [true, true, true, true] })).toEqual({ picked: c });
       // b, kept for the waiting caller, is still available.
@@ -158,12 +159,16 @@ describe('pooled reservation at the answer (integration, real Lua)', () => {
     it('equals holdBackForInbound over the agents available now, longest idle first, then the first with no guard field', async () => {
       const sm = new AgentStateMachine(getTestRedis(), '');
       const redis = getTestRedis();
-      // A seeded generator, so a failure replays.
+      // A seeded generator (mulberry32), so a failure replays.
       let seed = 20261207;
       const rnd = (k: number): number => {
-        seed = (seed * 1103515245 + 12345) % 2147483648;
-        return seed % k;
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * k);
       };
+      // Rounds where the hold-back changed who was picked: the property must have been exercised.
+      let holdMattered = 0;
       const STATES = ['available', 'available', 'available', 'break', 'on_call', 'reserved', 'wrapup', 'gone'] as const;
       const now = Date.now();
       for (let round = 0; round < 150; round++) {
@@ -183,7 +188,8 @@ describe('pooled reservation at the answer (integration, real Lua)', () => {
           if (st === 'available') await availableSince(id, at);
           else await sm.set(id, st as never, { attemptId: 'x', leaseMs: 30_000, breakReason: 'lunch', sinceMs: at } as never);
           if (st === 'available' && rnd(5) === 0) {
-            await redis.hset(key(id), ['manual', 'softphone', 'inbound'][rnd(3)]!, rnd(2) === 0 ? '1' : 'held');
+            const field = ['manual', 'softphone', 'inbound'][rnd(3)]!;
+            await redis.hset(key(id), field, field === 'softphone' ? '1' : `held-${round}`);
             guarded.add(id);
           }
         }
@@ -199,11 +205,14 @@ describe('pooled reservation at the answer (integration, real Lua)', () => {
           n, preferredSessionIds: new Set(), poolCampaignIds: null, expiresAt: Number.MAX_SAFE_INTEGER,
         }, 'c', now, (id) => canTake.get(id)!);
         const expected = kept.find((c) => !guarded.has(c.sessionId))?.sessionId ?? null;
+        const withoutHold = free.find((c) => !guarded.has(c.sessionId))?.sessionId ?? null;
+        if (expected !== withoutHold) holdMattered++;
 
         const got = await sm.reservePooled(ids, `att-${round}`, n > 0 ? { n, holdable } : undefined);
         expect(got.picked, `round ${round}: ${JSON.stringify({ n, ids, state: [...state], guarded: [...guarded], holdable })}`)
           .toBe(expected);
       }
+      expect(holdMattered).toBeGreaterThan(30);
     }, 60_000);
   });
 

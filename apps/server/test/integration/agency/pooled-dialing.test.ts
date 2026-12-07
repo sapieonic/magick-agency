@@ -498,7 +498,8 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     // frees nobody) and take agent 1.
     world = await makeWorld({ agents: 4, contacts: 1 });
     const { rt, bridge, agents, campaignId } = world;
-    await rt.agents.set(agents[0]!.sessionId, 'on_call', { attemptId: 'another-call', leaseMs: 30_000 });
+    // Its `since` kept the oldest: only its state, never an order, may keep it out of the hold.
+    await rt.agents.set(agents[0]!.sessionId, 'on_call', { attemptId: 'another-call', leaseMs: 30_000, sinceMs: Date.now() - 60_000 });
     const hold = {
       n: 1, preferredSessionIds: new Set<string>(), poolCampaignIds: null, expiresAt: Date.now() + 60_000,
     };
