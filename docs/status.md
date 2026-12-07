@@ -3058,10 +3058,13 @@ pressed Resume 87 times, each paused again within a minute.
   pings every console itself every 10 s; a pong renews its liveness and, at most every 8 s, its
   ownership key and lease, so a quiet tab stays attached and dialable. A console whose app has
   not pinged for 3 minutes is still closed 4408 (a dead page whose browser still answers pongs),
-  and one that stops answering is closed 30–35 s after its last pong, as before. Phones are
-  unchanged (their 3 s probe and 10 s grace). A ringing dial's pre-bind grace armed by the sweep
-  for silence is now disarmed by a ping or pong on the same socket, so a quiet tab no longer loses
-  its dial as `agent_disconnected`; a real close still ends it after 8 s.
+  and one that stops answering is closed 30–35 s after its last pong, as before. A phone keeps
+  its 3 s probe and 10 s grace, and its pongs still renew nothing in Redis. A ringing dial's
+  pre-bind grace armed by the sweep for silence is now disarmed by a ping or pong on the same
+  socket, so a quiet tab no longer loses its dial as `agent_disconnected`; a real close still
+  ends it after 8 s. That one changes phones too: a phone silent past its 10 s grace before the
+  bind had its grace armed as a close (never disarmed), and now its next pong disarms it, so a
+  phone whose connection stalls for a moment keeps its ringing dial.
 - **Reconnect no longer comes back offline.** A station back within the 45 s `offline` lease its
   close wrote got `offline`, and the console showed the start-of-day screen; it now lands in
   `break` (or the named break it was on), as one back after the lease lapsed always did. The agent

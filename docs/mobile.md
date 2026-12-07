@@ -212,7 +212,8 @@ assist") are sent on every connect, a re-minted one included.
   terminate starts the bridge's 8 s deferred hangup at once: back in time, the call resumes;
   otherwise it ends. On a live soft-phone call (M1 as amended) it meets the bridge's rule for a
   manual leg: before the answer the call is hung up at once, after it the same 8 s decide. A
-  campaign dial still ringing before the bind keeps its pre-bind grace, and a console with a live
+  campaign dial still ringing before the bind keeps its pre-bind grace (armed for the silence, so
+  the phone's next pong disarms it; a close is never disarmed), and a console with a live
   call of either kind is never closed.
 - **`media=alaw8`**: audio travels as binary frames of raw G.711 A-law, 8 kHz mono, 160 bytes per
   20 ms, both ways. Text frames stay JSON control. With VoiceLink, whose wire audio is already

@@ -376,6 +376,35 @@ describe('the sweep, per station (AgencyRuntime)', () => {
     expect(runtime.stations.isLocallyOwned('phone')).toBe(true);
   });
 
+  it('a phone\'s pre-bind grace armed for silence is disarmed by its next pong; one armed by a close is not', async () => {
+    // A change for phones, deliberately: the sweep used to arm this grace as a close
+    // (`noteStationClosed`), so a phone whose pongs stalled for 10 s (a lift, a weak cell) lost
+    // its ringing dial 8 s later even when its transport came back at once. It is now armed
+    // for the silence (`unanswered`), and the next pong (every 3 s) disarms it: the socket is
+    // still the agent's and the dial may bind. A phone that stays dark is unchanged: no pong,
+    // the grace runs out, `agent_disconnected`.
+    // FALSIFIED by arming it with `noteStationClosed` again, or by a pong not reaching the dialer.
+    const phone = new FakeWs();
+    phone.autoPong = false;
+    await runtime.stations.attach({ sessionId: 'phone', ws: phone as never, ...ENTRY, clientKind: 'mobile' });
+    vi.spyOn(runtime.dialer, 'hasLiveAttempt').mockReturnValue(true);
+    vi.spyOn(runtime.dialer, 'hasUnannouncedAttempt').mockReturnValue(true);
+    const graces = (runtime.dialer as unknown as { unboundStationGrace: Map<string, { cause: string }> }).unboundStationGrace;
+
+    expect(runtime.sweepSilentStations(undefined, Date.now() + MOBILE_STATION_HEARTBEAT_GRACE_MS + 1)).toBe(0);
+    expect(graces.get('phone')?.cause).toBe('unanswered');
+    phone.emit('pong');
+    expect(graces.has('phone')).toBe(false);
+
+    // Dark again, and this time the socket closes: a close is never disarmed by life.
+    expect(runtime.sweepSilentStations(undefined, Date.now() + MOBILE_STATION_HEARTBEAT_GRACE_MS + 1)).toBe(0);
+    expect(graces.get('phone')?.cause).toBe('unanswered');
+    runtime.dialer.noteStationClosed('phone');
+    expect(graces.get('phone')?.cause).toBe('closed');
+    phone.emit('pong');
+    expect(graces.get('phone')?.cause).toBe('closed');
+  });
+
   it('drops a phone silent past its 10s grace on a call the agent can see (M1), and only then', async () => {
     const phone = new FakeWs();
     phone.autoPong = false;
