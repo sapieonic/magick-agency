@@ -103,7 +103,7 @@ describe('FeatureFlagService against Postgres + Redis (integration)', () => {
       agency_inbound_enabled: false, agency_live_listen_enabled: false, agency_live_listen_unrecorded: true,
       agency_floor_assist_enabled: false, agency_compare_enabled: false, agency_team_performance_enabled: false,
       agency_campaign_templates_enabled: false, agency_automations_enabled: false,
-      agency_talking_style_enabled: false,
+      agency_talking_style_enabled: false, agency_predictive_enabled: false,
     });
     expect((await svc.resolveAllWithSource(ctx))['agency_call_analysis']).toEqual({ value: true, source: 'tenant' });
   });
