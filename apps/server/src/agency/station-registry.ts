@@ -374,14 +374,16 @@ export class StationRegistry implements StationDisconnectsReader {
    * optional for the same reason it is on `detach`: a caller that legitimately holds
    * only a session id keeps the old behaviour.
    */
-  async heartbeat(sessionId: string, ws?: WebSocket): Promise<boolean> {
+  async heartbeat(sessionId: string, ws?: WebSocket, opts: { renewOwnership?: boolean } = {}): Promise<boolean> {
     const entry = this.stations.get(sessionId);
     if (!entry || (ws && entry.ws !== ws)) return false;
     const now = Date.now();
     entry.lastSeen = now;
     entry.lastAppPing = now;
     this.emitAlive(sessionId, 'app');
-    await this.claimOwnership(sessionId);
+    // `renewOwnership: false`: a console's ping inside the presence throttle
+    // (`station-socket.ts`), whose key a pong or ping renewed under 8 s ago.
+    if (opts.renewOwnership !== false) await this.claimOwnership(sessionId);
     return true;
   }
 

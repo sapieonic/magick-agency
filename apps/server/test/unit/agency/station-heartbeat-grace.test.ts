@@ -865,7 +865,9 @@ describe('a console\'s pong renews its presence, throttled; a phone\'s does not'
     expect(owned).toHaveBeenCalledTimes(1);
     expect(renew).toHaveBeenCalledTimes(1);
 
-    // An app ping counts as a renewal for the throttle, so a visible tab costs what it did.
+    // An app ping past the throttle renews, and counts as a renewal for it: a visible tab's pong
+    // after its ping renews nothing more, so it costs what it did.
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS);
     ws.send(JSON.stringify({ event: 'ping', ts: 1 }));
     await until(() => expect(renew).toHaveBeenCalledTimes(2));
     vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS - 1);
@@ -877,6 +879,53 @@ describe('a console\'s pong renews its presence, throttled; a phone\'s does not'
     ws.pong();
     await until(() => expect(renew).toHaveBeenCalledTimes(3));
     expect(owned).toHaveBeenCalledTimes(2);
+  });
+
+  it('a console\'s ping inside the throttle is answered and is still the app\'s sign of life, but renews nothing in Redis or the database', async () => {
+    // FALSIFIED by the ping path renewing unthrottled (as it first did): a visible tab whose
+    // pong lands 8–10 s after its ping renewed its presence twice per 10 s.
+    const ws = await connect('web');
+    const frames: Array<Record<string, unknown>> = [];
+    ws.on('message', (raw) => { try { frames.push(JSON.parse(raw.toString())); } catch { /* media */ } });
+    const renew = vi.spyOn(runtime.agents, 'renew');
+    const claim = vi.spyOn(runtime.stations as never as { claimOwnership: (id: string) => Promise<void> }, 'claimOwnership');
+    const alive = vi.spyOn(runtime.dialer, 'noteStationAlive');
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS);
+    ws.pong();
+    await until(() => expect(renew).toHaveBeenCalledTimes(1));
+    expect(claim).toHaveBeenCalledTimes(1);
+    const reads = repos.session.findById.mock.calls.length;
+
+    vi.setSystemTime(Date.now() + WEB_STATION_PRESENCE_RENEW_MS - 1);
+    ws.send(JSON.stringify({ event: 'ping', ts: 2 }));
+    await until(() => expect(frames.some((f) => f['event'] === 'pong' && f['ts'] === 2)).toBe(true));
+    await settle();
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(repos.session.findById.mock.calls.length).toBe(reads);
+    // Everything else an app ping feeds: the sweep's two instants and the dialer's grace.
+    const entry = runtime.stations.get('sess-1')!;
+    expect(entry.lastAppPing).toBe(Date.now());
+    expect(entry.lastSeen).toBe(Date.now());
+    expect(alive).toHaveBeenCalledWith('sess-1', 'app');
+
+    // Past the throttle, the ping renews again.
+    vi.setSystemTime(Date.now() + 1);
+    ws.send(JSON.stringify({ event: 'ping', ts: 3 }));
+    await until(() => expect(renew).toHaveBeenCalledTimes(2));
+    expect(claim).toHaveBeenCalledTimes(2);
+    expect(repos.session.findById.mock.calls.length).toBe(reads + 1);
+    await until(() => expect(frames.some((f) => f['event'] === 'pong' && f['ts'] === 3)).toBe(true));
+  });
+
+  it('a phone\'s every ping renews, however close together (its pongs renew nothing, so nothing is throttled)', async () => {
+    const ws = await connect('mobile');
+    const renew = vi.spyOn(runtime.agents, 'renew');
+    ws.send(JSON.stringify({ event: 'ping', ts: 1 }));
+    await until(() => expect(renew).toHaveBeenCalledTimes(1));
+    vi.setSystemTime(Date.now() + 1_000);
+    ws.send(JSON.stringify({ event: 'ping', ts: 2 }));
+    await until(() => expect(renew).toHaveBeenCalledTimes(2));
   });
 
   it('closes 4404 when the session has left, as the app ping does', async () => {
