@@ -24,8 +24,9 @@ failed specs and the server log are uploaded as an artifact; the run's summary h
 A full run takes about 4 minutes (timed 2026-11-30 with specs 17 and 18: the specs about 3¼,
 of which about 45 s is `16-whatsapp-after-outcome` waiting for the status check's first look, §2;
 17 and 18 together about 30 s, since their runs move on signed events, not looks).
-`19-predictive` adds about 2 minutes (`pnpm e2e --skip-build --grep predictive`, timed
-2026-12-07: 2.1 minutes, of which its floor of random customers about 1). Ports:
+`19-predictive` adds about 2 to 3 minutes (timed 2026-12-07: 2.1 minutes alone with
+`--grep predictive`, of which its floor of random customers about 1; 3.3 minutes inside a whole
+run, which took 8.5 minutes with the UI builds on a machine shared with other work). Ports:
 server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
 `E2E_<NAME>_PORT`), on the project's Postgres (5436, database `magick_agency_e2e`) and Redis
 (6383, db 15). The dev stack (3021, 5175, 5176) can stay up beside it.
