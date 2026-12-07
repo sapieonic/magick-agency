@@ -46,6 +46,21 @@ export function campaignCancelsRinging(campaign: Pick<AgencyCampaignRecord, 'tel
   return carrierSupportsPredictive(campaign.telephony_provider ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider);
 }
 
+/**
+ * Whether pacing may hang up the campaign's ringing pooled dials as surplus (PR21, and PR31's fall
+ * back to 1:1): its carrier cancels a ringing call ({@link campaignCancelsRinging}) and the
+ * campaign does not detect answering machines. Synchronous detection (PR44) holds the carrier's
+ * answer callback up to 4 s after a person picks up, so a dial that reads as ringing here may
+ * already be answered: a cancel would hang up on that person, counted nowhere (not answered, not
+ * abandoned, unseen by the brake and the guardrail). On such a campaign nothing is cancelled: an
+ * over-dial answered gets the no-agent action and counts as abandoned, which the brake sees.
+ */
+export function campaignMaySurplusCancel(
+  campaign: Pick<AgencyCampaignRecord, 'telephony_provider' | 'machine_detection'>,
+): boolean {
+  return campaignCancelsRinging(campaign) && campaign.machine_detection !== true;
+}
+
 /** The agent states that count toward a campaign's minimum (PD9): on the campaign, not on a break. */
 const ON_CAMPAIGN: ReadonlySet<AgencyAgentState> = new Set<AgencyAgentState>(['available', 'reserved', 'on_call', 'wrapup']);
 

@@ -552,6 +552,23 @@ describe('a leg the carrier is still connecting for a call that has ended here i
     expect(plivoAdapter.endCall).not.toHaveBeenCalled();
   });
 
+  it('a call we cancelled whose terminal says it was answered is reported at WARN with its attempt; one rung out is not', async () => {
+    const said = (msg: string) => logSpy.warn.mock.calls.filter((c: any[]) => String(c[1]).includes(msg));
+    const MSG = 'Carrier says a call we cancelled before the answer was answered';
+    const mgr = await dial();
+    await mgr.forceEndWithOutcome('att-1', 'canceled');
+    mockRepo.findById.mockResolvedValue(endedRow({ outcome: 'canceled', answered_at: null, agency_attempt_id: 'att-1' }));
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', { CallStatus: 'no-answer', CallUUID: 'uuid-1', HangupCauseName: 'No Answer' }), 'plivo');
+    expect(said(MSG)).toEqual([]);
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', { CallStatus: 'completed', CallUUID: 'uuid-1', Duration: '3' }), 'plivo');
+    expect(said(MSG)).toHaveLength(1);
+    expect(said(MSG)[0]![0]).toMatchObject({ callId: CALL_ID, provider: 'plivo', agencyAttemptId: 'att-1' });
+    // Another outcome (an answered call ended by us) is not that.
+    mockRepo.findById.mockResolvedValue(endedRow({ outcome: 'ended_by_user', answered_at: new Date(), agency_attempt_id: 'att-1' }));
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', { CallStatus: 'completed', CallUUID: 'uuid-1', Duration: '3' }), 'plivo');
+    expect(said(MSG)).toHaveLength(1);
+  });
+
   it('a call whose credential cannot be resolved for call control: nothing is sent, said at ERROR', async () => {
     plivoAdapter.cancelDialRequest.mockResolvedValueOnce('not_found');
     const mgr = await dial();

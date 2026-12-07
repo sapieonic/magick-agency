@@ -680,6 +680,27 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
   });
 
+  it('a dial placed with machine detection is never cancellable: it may be answered while it reads as ringing (PR21 as amended for PR44)', async () => {
+    world = await makeWorld({ agents: 1, contacts: 3, campaign: { machine_detection: true } });
+    const { rt, bridge, campaignId } = world;
+    const first = await world.dial();
+    const second = await world.dial();
+    expect(bridge.dialParams.at(-1)).toMatchObject({ machineDetection: true });
+    expect(rt.dialer.ringingPooled(campaignId)).toBe(2);
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+    expect(await rt.dialer.cancelRingingPooled(campaignId, 2)).toBe(0);
+    expect(bridge.forcedEnds).toEqual([]);
+    // Both answered with one agent: one is taken, the over-dial gets the no-agent action and is
+    // counted abandoned, which the brake hears.
+    bridge.answer(first);
+    await waitFor(() => attemptRow(first), (r) => r['state'] === 'bridged', 'the bind');
+    bridge.answer(second);
+    const over = await waitFor(() => attemptRow(second), (r) => r['state'] === 'ended', 'the no-agent end');
+    expect(over['outcome']).toBe('abandoned');
+    expect(over['surplus_cancelled']).toBe(false);
+    expect(rt.dialer.takeNoAgentAnswers(campaignId)).toBe(1);
+  });
+
   it('a cancel whose hangup throws leaves the call counted as ringing, and it ends as an ordinary ring-out', async () => {
     world = await makeWorld({ agents: 1, contacts: 1 });
     const { rt, bridge, campaignId } = world;

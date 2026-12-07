@@ -119,7 +119,7 @@ import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type A
 import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pacing';
 import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
 import type { PooledCandidates, PooledDialer } from './predictive/pooled-dialing.js';
-import { campaignCancelsRinging, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
+import { campaignMaySurplusCancel, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
 import { predictiveFlagOn } from './predictive/flag.js';
 import { BRAKE_ADJUST_MS, PredictivePacingState, surplusPlaced } from './pacing/predictive-pacing-state.js';
 import {
@@ -2232,7 +2232,8 @@ export class PacingEngine {
     // count: the second scan of the live calls is skipped.
     const cancel = this.predictive.surplus(campaign.id, {
       ringing, cancellable: ringing > 0 ? this.pooled.cancellablePooled(campaign.id) : 0, ratio, freeAgents: free,
-      cancelsRinging: campaignCancelsRinging(campaign),
+      // Never on a campaign that detects machines: a dial it reads as ringing may be answered (PR21 as amended for PR44).
+      cancelsRinging: campaignMaySurplusCancel(campaign),
     });
     if (cancel > 0) this.startSurplusCancel(campaign, cancel);
     return oneToOnePath ? null : { ratio, ringing, freeAgents: free };
