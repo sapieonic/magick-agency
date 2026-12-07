@@ -327,6 +327,12 @@ export async function handleStationSocket(
     // ping and the probe's pong 8–10 s later would otherwise both renew it every 10 s. The ping is
     // still answered and still counts as the app's sign of life (`lastSeen`, `lastAppPing`, the
     // dialer's grace) either way. A phone's pongs renew nothing, so its ping always renews.
+    //
+    // This cannot starve a lease: every write of a state the heartbeat renews (`available`,
+    // `break`, a vouched `wrapup`) sets that state's whole lease (45 s, `AGENT_LEASE_MS`), and a live
+    // console renews again within the throttle plus one ping or probe period (8 + 10 s; ~10 s with
+    // both coming), inside that and the ownership key's 30 s. A lease shortened by something else
+    // is restored by that next renewal, not necessarily by the next ping.
     const now = Date.now();
     const renew = upgrade.client !== 'web' || now - lastPresenceRenewalAt >= WEB_STATION_PRESENCE_RENEW_MS;
     if (renew) lastPresenceRenewalAt = now;
