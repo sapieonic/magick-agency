@@ -33,7 +33,7 @@ import {
 } from '../analytics/posthog.js';
 import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from '../telephony/types.js';
 import { findCarrierModule } from '../telephony/carrier-modules.js';
-import { carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
+import { carrierDetectsMachines, carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
 import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import type { CarrierEventFacts } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
@@ -817,6 +817,9 @@ export class WebRtcBridgeManager {
     session.concurrencyKey = concurrencyKey;
     session.slotsHeld = true;
     session.recordEnabled = recordEnabled;
+    // Answering-machine detection only where the carrier declares it (stage 8): asked of any
+    // other carrier, it is not sent and no verdict is acted on.
+    session.machineDetection = params.machineDetection === true && carrierDetectsMachines(provider);
     session.correlationId = params.correlation.kind === 'attempt'
       ? params.correlation.agencyAttemptId
       : params.correlation.manualCallId;
@@ -992,7 +995,9 @@ export class WebRtcBridgeManager {
         // arrives on its terminal webhook. Plivo records from our answer XML (`<Record>`,
         // `answerCarrierCall`), its URL on the recording callback.
         enableRecording: recordEnabled,
-        machineDetection: false,
+        // Synchronous detection: the carrier holds its answer callback until its verdict, which
+        // that callback carries (`answerCarrierCall`, `endMachineAnswer`).
+        machineDetection: session.machineDetection,
       });
       session.providerCallId = result.providerCallId || null;
       session.providerRequestId = result.providerRequestId || null;
@@ -2786,6 +2791,13 @@ export class WebRtcBridgeManager {
           await this.finalizeEnding(callId, facts);
           return;
         }
+        // A machine's verdict on the terminal itself (a carrier that hung the machine up and
+        // told only its hangup callback), before any answer here: the machine end, as at the
+        // answer. After an answer the call is a conversation, whatever the verdict says.
+        if (facts.answeredByMachine && session.machineDetection && session.answeredAt == null) {
+          await this.endMachineAnswer(session, facts, false);
+          return;
+        }
         // Otherwise classify the remote outcome precisely (no_answer/busy/…).
         // A real VoiceLink `call.ended` payload carries NO `callStatus` (only
         // `status`, `hangupCause`, `answeredAt`), so `facts.wasAnswered` is false even
@@ -3257,6 +3269,14 @@ export class WebRtcBridgeManager {
       log.error({ callId, provider }, 'Answer callback for a call with no stream URL — answering with a hangup');
       return null;
     }
+    // The carrier's answering-machine verdict, on a call that asked for it: ended before the
+    // answer is anchored, so nobody is picked or bound and nothing reads it as answered. The
+    // route answers with a hangup as well.
+    const facts = findCarrierModule(provider)?.lifecycle?.readEvent(event);
+    if (facts?.answeredByMachine && session.machineDetection) {
+      await this.endMachineAnswer(session, facts, true);
+      return null;
+    }
     await this.handleCarrierStatus(callId, event, provider);
     // The answer may have been the last straw (a teardown that ran meanwhile).
     if (session.isTearingDown || this.sessions.get(callId) !== session) return null;
@@ -3266,6 +3286,27 @@ export class WebRtcBridgeManager {
       ...(session.recordEnabled && session.recordingCallbackUrl ? { recordingCallbackUrl: session.recordingCallbackUrl } : {}),
       ...(session.maxDurationSeconds ? { maxDurationSeconds: session.maxDurationSeconds } : {}),
     };
+  }
+
+  /**
+   * End a call the carrier's answering-machine detection said a machine answered (docs/predictive.md
+   * stage 8): status `completed` (the carrier did pick up), outcome `machine`, never
+   * answer-anchored. So no `answered` or `bridged` is emitted: a pooled dial picks nobody, a
+   * reserved agent is released by the `ended`, and the attempt has no `answered_at`, which keeps
+   * it out of every answered count and the abandonment predicate. `hangupProvider`: at the answer
+   * callback the carrier still holds the line (the route's hangup answer is the other lever); on a
+   * terminal it has already gone.
+   */
+  private async endMachineAnswer(session: WebRtcBridgeSession, facts: CarrierEventFacts, hangupProvider: boolean): Promise<void> {
+    if (facts.carrierCallId && facts.carrierCallId !== session.carrierCallId) {
+      session.carrierCallId = facts.carrierCallId;
+      await this.persistCarrierCallId(session.callId, facts.carrierCallId);
+    }
+    log.info(
+      { callId: session.callId, provider: session.provider, carrierCallId: session.carrierCallId },
+      'Carrier answering-machine detection: a machine answered — ending the call before any agent is joined',
+    );
+    await this.endCall(session.callId, { status: 'completed', outcome: 'machine', hangupProvider });
   }
 
   // ─── Termination ─────────────────────────────────────────────────────────

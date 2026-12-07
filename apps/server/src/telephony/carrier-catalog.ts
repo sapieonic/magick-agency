@@ -24,9 +24,11 @@ export interface CarrierDescriptor {
   readonly cancelsRinging: boolean;
   /**
    * Whether this server can ask the carrier to tell a person from an answering machine on an
-   * answered outbound call (docs/predictive.md PD6, §4). Declared false by every carrier until the
-   * detection is wired (stage 8): a capability is declared only once the code behind it exists, so
-   * the campaign option is never offered on a carrier that would ignore it.
+   * answered outbound call (docs/predictive.md PD6, §4): its adapter sends synchronous detection
+   * on a dial that asks (`OutboundCallRequest.machineDetection`) and its lifecycle reads the
+   * verdict (`CarrierEventFacts.answeredByMachine`). Declared only once the code behind it exists
+   * and the conformance test drives it (stage 8: Plivo and Twilio; VoiceLink has none), so the
+   * campaign option is never offered on a carrier that would ignore it.
    */
   readonly machineDetection: boolean;
   /**

@@ -47,7 +47,7 @@ import type {
 export type { CarrierAccountPauseReason };
 
 /**
- * Retry policy keyed by outcome. No `machine` key — AMD is out.
+ * Retry policy keyed by outcome (`machine` included: answering-machine detection, stage 8).
  *
  * ── READ THIS BEFORE CHANGING HOW REAPED ATTEMPTS ARE RETRIED ────────────────
  *
@@ -189,7 +189,7 @@ export interface AgencyCampaignRecord {
   predictive_min_agents: number;
   /** The no-agent action (PD2): `static_audio` plays `abandon_announcement_id`. */
   no_agent_action: AgencyNoAgentAction;
-  /** Answering-machine detection (PD6): stored, off; read from stage 8. */
+  /** Answering-machine detection (PD6), off by default: the dialler asks the carrier for it on each dial (stage 8). */
   machine_detection: boolean;
   /**
    * Why the campaign is currently paused, or NULL when it is not paused.

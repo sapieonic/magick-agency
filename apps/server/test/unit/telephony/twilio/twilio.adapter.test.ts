@@ -183,6 +183,22 @@ describe('TwilioAdapter.initiateCall', () => {
     ]);
   });
 
+  it('asks for synchronous answering-machine detection only on a dial that asks (TW11 amended)', async () => {
+    const f = fakeFetch([created, created]);
+    const a = adapter(f.impl);
+    await a.initiateCall(dial({ machineDetection: true }));
+    await a.initiateCall(dial({ machineDetection: false }));
+    const asked = formOf(f.sent[0]!);
+    // `Enable` (a verdict at once), four seconds at most; `AsyncAmd` left out (false), so Twilio
+    // holds the answer callback until its verdict.
+    expect(asked.get('MachineDetection')).toBe('Enable');
+    expect(asked.get('MachineDetectionTimeout')).toBe('4');
+    expect(asked.has('AsyncAmd')).toBe(false);
+    expect(asked.has('AsyncAmdStatusCallback')).toBe(false);
+    const plain = formOf(f.sent[1]!);
+    expect([...plain.keys()].filter((k) => k.startsWith('MachineDetection') || k.startsWith('AsyncAmd'))).toEqual([]);
+  });
+
   describe('refused before anything is sent (counted not_sent)', () => {
     it.each([
       ['a bad To', { to: 'sip:x@y' }, 'destination'],

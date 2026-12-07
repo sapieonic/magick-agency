@@ -44,6 +44,13 @@ export interface DialCommand {
    * it with the contact's recorded booker; absent, it is false. Nothing else reads it.
    */
   agentUserId?: string;
+  /**
+   * The agent's own dial of one of their contacts (`my-contact-call.ts`, CA7/CA8), not pacing's.
+   * Such a dial never asks for answering-machine detection (docs/predictive.md stage 8): the agent
+   * chose to call and is listening, so a machine is theirs to hear (and leave a message on), not
+   * hung up after seconds of silence. Absent on a paced dial.
+   */
+  agentDial?: boolean;
 }
 
 /**

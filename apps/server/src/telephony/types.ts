@@ -15,6 +15,14 @@ export interface OutboundCallRequest {
    */
   mediaStreamUrl?: string;
   maxDuration: number;
+  /**
+   * Ask the carrier to tell a person from an answering machine before it answers the call to us
+   * (docs/predictive.md stage 8, `docs/carriers.md` "Answering-machine detection"). Synchronous
+   * on every carrier that declares it: the carrier holds the answer callback until its verdict
+   * (at most {@link MACHINE_DETECTION_MAX_SECONDS}), and the callback carries it. Sent only by an
+   * adapter whose carrier declares `machineDetection`; ignored by the others (the bridge asks
+   * only on such a carrier).
+   */
   machineDetection?: boolean;
   enableRecording?: boolean;
   headers?: Record<string, string>;
@@ -70,6 +78,16 @@ export interface AnswerResponseOptions {
    */
   maxDurationSeconds?: number;
 }
+
+/**
+ * The longest a carrier's answering-machine detection may hold a call before it answers it to us,
+ * in seconds (Plivo's `machine_detection_time` in ms, Twilio's `MachineDetectionTimeout`). The
+ * customer hears silence for this long at most after picking up, before our answer, the agent's
+ * pick and the abandonment grace (docs/predictive.md stage 8): a person's verdict usually comes
+ * sooner. Four seconds: long enough for a greeting to be told from a "Hello?", short enough that
+ * a person is still there.
+ */
+export const MACHINE_DETECTION_MAX_SECONDS = 4;
 
 /** A carrier's own HTTP request to us, as needed to verify its signature. */
 export interface CarrierHttpRequest {

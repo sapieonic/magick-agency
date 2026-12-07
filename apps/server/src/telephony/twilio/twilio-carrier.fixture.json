@@ -28,7 +28,148 @@
         "sipResponseCode": "",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": true
+        "wasAnswered": true,
+        "machine": false
+      },
+      "event": {
+        "eventType": "answer",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": null
+      },
+      "classification": null
+    },
+    {
+      "name": "answer, AnsweredBy=machine_start",
+      "source": "Twilio's answering-machine detection reference (MachineDetection=Enable, synchronous): the verdict as `AnsweredBy` on the answer callback; values illustrative until a live capture (docs/twilio.md TW11, TW30)",
+      "kind": "answer",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "in-progress",
+        "AnsweredBy": "machine_start",
+        "MachineDetectionDuration": "2300"
+      },
+      "normalized": {
+        "kind": "answer",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "in-progress",
+        "sipResponseCode": "",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": true,
+        "machine": true
+      },
+      "event": {
+        "eventType": "answer",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": null
+      },
+      "classification": null
+    },
+    {
+      "name": "answer, AnsweredBy=fax",
+      "source": "Twilio's answering-machine detection reference (MachineDetection=Enable, synchronous): the verdict as `AnsweredBy` on the answer callback; values illustrative until a live capture (docs/twilio.md TW11, TW30)",
+      "kind": "answer",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "in-progress",
+        "AnsweredBy": "fax",
+        "MachineDetectionDuration": "2300"
+      },
+      "normalized": {
+        "kind": "answer",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "in-progress",
+        "sipResponseCode": "",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": true,
+        "machine": true
+      },
+      "event": {
+        "eventType": "answer",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": null
+      },
+      "classification": null
+    },
+    {
+      "name": "answer, AnsweredBy=human",
+      "source": "Twilio's answering-machine detection reference (MachineDetection=Enable, synchronous): the verdict as `AnsweredBy` on the answer callback; values illustrative until a live capture (docs/twilio.md TW11, TW30)",
+      "kind": "answer",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "in-progress",
+        "AnsweredBy": "human",
+        "MachineDetectionDuration": "2300"
+      },
+      "normalized": {
+        "kind": "answer",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "in-progress",
+        "sipResponseCode": "",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": true,
+        "machine": false
+      },
+      "event": {
+        "eventType": "answer",
+        "providerCallId": "$CALL_SID",
+        "dispositionStatus": null
+      },
+      "classification": null
+    },
+    {
+      "name": "answer, AnsweredBy=unknown",
+      "source": "Twilio's answering-machine detection reference (MachineDetection=Enable, synchronous): the verdict as `AnsweredBy` on the answer callback; values illustrative until a live capture (docs/twilio.md TW11, TW30)",
+      "kind": "answer",
+      "params": {
+        "AccountSid": "$ACCOUNT_SID",
+        "ApiVersion": "2010-04-01",
+        "CallSid": "$CALL_SID",
+        "Called": "+919812345678",
+        "Caller": "+14155550100",
+        "Direction": "outbound-api",
+        "From": "+14155550100",
+        "To": "+919812345678",
+        "CallStatus": "in-progress",
+        "AnsweredBy": "unknown",
+        "MachineDetectionDuration": "2300"
+      },
+      "normalized": {
+        "kind": "answer",
+        "callSid": "$CALL_SID",
+        "accountSid": "$ACCOUNT_SID",
+        "callStatus": "in-progress",
+        "sipResponseCode": "",
+        "recordingSid": "",
+        "recordingStatus": "",
+        "wasAnswered": true,
+        "machine": false
       },
       "event": {
         "eventType": "answer",
@@ -64,7 +205,8 @@
         "sequenceNumber": "0",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "ringing",
@@ -100,7 +242,8 @@
         "sequenceNumber": "0",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": null,
       "classification": null
@@ -132,7 +275,8 @@
         "sequenceNumber": "0",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": null,
       "classification": null
@@ -164,7 +308,8 @@
         "sequenceNumber": "1",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": true
+        "wasAnswered": true,
+        "machine": false
       },
       "event": null,
       "classification": null
@@ -200,7 +345,8 @@
         "sequenceNumber": "2",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": true
+        "wasAnswered": true,
+        "machine": false
       },
       "event": {
         "eventType": "hangup",
@@ -243,7 +389,8 @@
         "sequenceNumber": "2",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "hangup",
@@ -286,7 +433,8 @@
         "sequenceNumber": "1",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "hangup",
@@ -329,7 +477,8 @@
         "sequenceNumber": "1",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "hangup",
@@ -371,7 +520,8 @@
         "sequenceNumber": "1",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "hangup",
@@ -414,7 +564,8 @@
         "sequenceNumber": "1",
         "recordingSid": "",
         "recordingStatus": "",
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": {
         "eventType": "hangup",
@@ -453,7 +604,8 @@
         "recordingSid": "$RECORDING_SID",
         "recordingStatus": "completed",
         "recordingDurationSec": 41,
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": null,
       "classification": null,
@@ -480,7 +632,8 @@
         "recordingSid": "$RECORDING_SID",
         "recordingStatus": "absent",
         "recordingDurationSec": 0,
-        "wasAnswered": false
+        "wasAnswered": false,
+        "machine": false
       },
       "event": null,
       "classification": null,

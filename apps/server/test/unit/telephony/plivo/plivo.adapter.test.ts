@@ -137,6 +137,23 @@ describe('PlivoAdapter.initiateCall', () => {
     });
   });
 
+  it('asks for synchronous answering-machine detection only on a dial that asks (stage 8)', async () => {
+    const f = fakeFetch([created, created, created]);
+    const a = adapter(f.impl);
+    await a.initiateCall(dial({ machineDetection: true }));
+    await a.initiateCall(dial({ machineDetection: false }));
+    await a.initiateCall(dial());
+    const bodies = f.sent.map((s) => JSON.parse(String(s.init.body)) as Record<string, unknown>);
+    // `true`, not `hangup`: the verdict comes to our answer callback. Four seconds at most. No
+    // `machine_detection_url`, which would make it asynchronous (answered to us first).
+    expect(bodies[0]).toMatchObject({ machine_detection: 'true', machine_detection_time: 4000 });
+    expect(bodies[0]).not.toHaveProperty('machine_detection_url');
+    expect(bodies[0]).not.toHaveProperty('machine_detection_method');
+    for (const body of bodies.slice(1)) {
+      expect(Object.keys(body).filter((k) => k.startsWith('machine_detection'))).toEqual([]);
+    }
+  });
+
   it('sends time_limit on every dial, whole seconds', async () => {
     const f = fakeFetch([created, created]);
     const a = adapter(f.impl);

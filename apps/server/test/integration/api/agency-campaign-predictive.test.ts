@@ -180,7 +180,6 @@ describe('create', () => {
     ['contacts assigned to agents (preferred)', { assignment_mode: 'preferred' }, async () => {}, 409, 'predictive_needs_shared_list'],
     ['a carrier that cannot cancel ringing (VoiceLink)', { telephony_provider: 'voicelink', telephony_credential_id: null, caller_ids: ['+919000000001'] }, async () => {}, 409, 'predictive_carrier_not_capable'],
     ['no clip', { abandon_announcement_id: undefined }, async () => {}, 400, 'predictive_needs_clip'],
-    ['machine detection', { machine_detection: true }, async () => {}, 409, 'machine_detection_not_supported'],
   ])('is refused with %s, and nothing is created', async (_label, over, arrange, status, code) => {
     await arrange();
     const res = await create(predictiveBody(over));
@@ -190,10 +189,19 @@ describe('create', () => {
     expect(await campaignCount()).toBe(0);
   });
 
-  it('machine detection is refused on a power campaign too (the carrier\'s option, PD6)', async () => {
+  it('machine detection is refused where the carrier does not declare it, on a power campaign too (VoiceLink; PD6, PR27)', async () => {
     const res = await create({ name: 'Plain', caller_ids: ['+919000000001'], machine_detection: true });
     expect(res.statusCode, res.body).toBe(409);
     expect(res.json()).toMatchObject({ code: 'machine_detection_not_supported' });
+  });
+
+  it('machine detection is taken where the carrier declares it (Plivo, stage 8), predictive or power', async () => {
+    const predictive = await create(predictiveBody({ machine_detection: true }));
+    expect(predictive.statusCode, predictive.body).toBe(201);
+    expect(await stored(predictive.json().id as string)).toMatchObject({ machine_detection: true });
+    const power = await create(predictiveBody({ name: 'Plain on Plivo', dialling_mode: 'power', machine_detection: true }));
+    expect(power.statusCode, power.body).toBe(201);
+    expect(await stored(power.json().id as string)).toMatchObject({ dialling_mode: 'power', machine_detection: true });
   });
 });
 
@@ -351,7 +359,8 @@ describe('PATCH', () => {
       async () => {}, 409, 'predictive_carrier_not_capable'],
     ['to predictive with no clip', 'paused', { dialling_mode: 'power', abandon_announcement_id: null }, { dialling_mode: 'predictive' }, async () => {}, 400, 'predictive_needs_clip'],
     ['clearing the clip of a predictive campaign', 'running', {}, { abandon_announcement_id: null }, async () => {}, 400, 'predictive_needs_clip'],
-    ['machine detection', 'paused', {}, { machine_detection: true }, async () => {}, 409, 'machine_detection_not_supported'],
+    ['machine detection on VoiceLink', 'paused', { dialling_mode: 'power', telephony_provider: 'voicelink', telephony_credential_id: null, caller_ids: ['+919000000001'] },
+      { machine_detection: true }, async () => {}, 409, 'machine_detection_not_supported'],
   ])('refuses %s, and writes nothing', async (_label, status, row, body, arrange, code, refusal) => {
     const id = await campaignAt(status, row);
     const before = await stored(id);
