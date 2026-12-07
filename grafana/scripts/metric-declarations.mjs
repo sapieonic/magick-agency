@@ -283,6 +283,7 @@ export const RETIRED_SERIES = [
 const CLOSED_LABEL_LISTS = {
   agency_style_calls_total: { status: 'STYLE_CALLS_STATUSES' },
   agency_style_cap_reached_total: { reason: 'STYLE_CAP_REASONS' },
+  agency_station_disconnects_total: { outcome: 'STATION_DROP_OUTCOMES' },
 };
 
 /** {@link CLOSED_LABEL_LISTS} read from the metric files: metric → label → Set of values. Throws on a list it cannot find. */
