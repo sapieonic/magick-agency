@@ -273,9 +273,8 @@ export function diallingFindings(
   return out;
 }
 
-/** The fields this block shows a finding on (`setupStepOfField` puts each on Agents & timing). */
-export const DIALLING_FIELDS = [
-  'dialling_mode',
+/** The fields the predictive fold shows a finding on, so a finding on one opens it. */
+export const PREDICTIVE_FOLD_FIELDS = [
   'predictive_ceiling',
   'predictive_target_abandoned_pct',
   'predictive_min_agents',
@@ -283,11 +282,6 @@ export const DIALLING_FIELDS = [
   'abandon_announcement_id',
   'machine_detection',
 ] as const;
-
-/** Whether `field` is one the predictive fold shows (so a finding there opens it). */
-export function isPredictiveFoldField(field: string): boolean {
-  return field !== 'dialling_mode' && (DIALLING_FIELDS as readonly string[]).includes(field);
-}
 
 /* ── The server's refusals ─────────────────────────────────────────────── */
 
