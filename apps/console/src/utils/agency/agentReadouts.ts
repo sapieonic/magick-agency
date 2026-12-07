@@ -113,10 +113,9 @@ export function headlineTrio(totals: AgencyAgentStatsTotals | undefined): Headli
     (`rates_reportable`: AGENCY_ROSTER_MIN_RATE_DENOMINATOR placed): below that it is a dash with
     its reason, as the roster shows it, never 100% on 2 dials beside 40 calls taken.
   */
-  const quotable = typeof rate === 'number'
-    && (callsTaken(totals) === 0 || (totals?.attempts ?? 0) >= AGENCY_ROSTER_MIN_RATE_DENOMINATOR);
-  const rung = totals !== undefined && connectRateRungForTeam(quotable, totals);
   const taken = callsTaken(totals);
+  const quotable = typeof rate === 'number' && (taken === 0 || (totals?.attempts ?? 0) >= AGENCY_ROSTER_MIN_RATE_DENOMINATOR);
+  const rung = totals !== undefined && connectRateRungForTeam(quotable, totals);
   const trio: HeadlineFigure[] = [
     {
       key: 'attempts',
