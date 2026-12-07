@@ -921,16 +921,31 @@ export class AgencyAttemptRepository {
     talkSeconds: number | null;
   }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
     // No automation hook: `inbound_call` is a system code no rule can name, `canceled` no unanswered outcome (MV46).
+    return this.endCanceledUncharged(input);
+  }
+
+  /**
+   * The body {@link endSupersededByInbound} and {@link endCancelledRinging} share, in ONE
+   * transaction: the attempt `ended`, outcome `canceled`, only while it is still live (with
+   * `code`, its disposition too), and its contact back to `pending` now, UNCHARGED.
+   */
+  private async endCanceledUncharged(input: {
+    attemptId: string;
+    contactId: string;
+    talkSeconds: number | null;
+    code?: string;
+  }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
     const out = await withTransaction(async (client) => {
       const { rows } = await client.query<AgencyCallAttemptRecord>(
         `UPDATE agency_call_attempts
             SET state = 'ended', outcome = 'canceled', ended_at = now(),
                 talk_seconds = COALESCE($2::int, talk_seconds),
-                disposition_code = $3, dispositioned_at = now(),
+                disposition_code = COALESCE($3::text, disposition_code),
+                dispositioned_at = CASE WHEN $3::text IS NULL THEN dispositioned_at ELSE now() END,
                 updated_at = now()
           WHERE id = $1 AND state <> 'ended'
         RETURNING *`,
-        [input.attemptId, input.talkSeconds, input.code],
+        [input.attemptId, input.talkSeconds, input.code ?? null],
       );
       const attempt = rows[0];
       if (!attempt) return null;
@@ -2199,23 +2214,7 @@ export class AgencyAttemptRepository {
     talkSeconds: number | null;
   }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
     // No automation hook: `canceled` is no unanswered outcome a rule names (MV46).
-    const out = await withTransaction(async (client) => {
-      const { rows } = await client.query<AgencyCallAttemptRecord>(
-        `UPDATE agency_call_attempts
-            SET state = 'ended', outcome = 'canceled', ended_at = now(),
-                talk_seconds = COALESCE($2::int, talk_seconds),
-                updated_at = now()
-          WHERE id = $1 AND state <> 'ended'
-        RETURNING *`,
-        [input.attemptId, input.talkSeconds],
-      );
-      const attempt = rows[0];
-      if (!attempt) return null;
-      const returned = await unclaimContactUncharged(client, input.contactId, attempt.agent_reopened === true);
-      return { attempt, contactReturned: returned !== null };
-    }, { pool: getPool() });
-    if (out) announceCapacityFreed([out.attempt]);
-    return out;
+    return this.endCanceledUncharged(input);
   }
 }
 
