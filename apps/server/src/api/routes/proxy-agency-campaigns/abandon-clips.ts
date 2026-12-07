@@ -10,7 +10,8 @@
  * may read a campaign's settings may see the name of the clip it plays and hear it. The upload is
  * `agency.campaigns.write` (account admin), as the create and the PATCH that name a clip are. An
  * agent (below viewer) reaches none of them. Behind `agency_dialer_enabled` (the internal handler's
- * `gate`, `403 feature_disabled`), not behind the inbound flag. One account's work: no
+ * `gate`, `403 feature_disabled`; the upload checks it here too, before its body is read, so a
+ * flag-off account has nothing decoded or stored), not behind the inbound flag. One account's work: no
  * `X-Account-Id` is `400 account_scope_required`, before anything is read or stored.
  *
  * ── Upload: the inbound recording's pipeline ──────────────────────────────────────
@@ -48,6 +49,7 @@ import {
 import { callCore } from '../../core-dispatch.js';
 import { sendRefusal } from '../helpers/refusal.js';
 import { accountOrRefuse } from '../helpers/account-scope.js';
+import { dialerEnabled } from '../helpers/dialer-gate.js';
 import { audioPreviewHeaders } from '../helpers/audio-preview.js';
 import { inboundRefusalBody } from '../agency/inbound-answer.js';
 import { sendClipNotFound, type AbandonClipAudioLocation } from '../agency-campaigns/abandon-clips.js';
@@ -122,6 +124,9 @@ async function uploadClip(request: FastifyRequest, reply: FastifyReply): Promise
   // The object's key names the account: none, nothing is read or stored.
   const accountId = accountOrRefuse(request.accountId, reply, ACCOUNT_MESSAGE);
   if (!accountId) return reply;
+  // The dialer flag before the body is read: an account without it has nothing decoded or stored
+  // (the internal handler's `gate` would refuse only after both). The same 403 `feature_disabled`.
+  if (!(await dialerEnabled(request, reply))) return reply;
   if (!isStorageConfigured()) {
     // A reviewed, fixed-shape 503 of ours: the error mask passes it, so the console reads its code.
     request.preserveReviewedUpstreamError = true;

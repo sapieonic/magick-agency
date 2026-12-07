@@ -35,18 +35,31 @@ const mocks = vi.hoisted(() => ({ verifyIdToken: vi.fn() }));
 vi.mock('../../../src/auth/firebase.js', () => ({ initFirebase: vi.fn(), verifyIdToken: mocks.verifyIdToken }));
 
 /** The app's bucket, in memory. */
-const bucket = vi.hoisted(() => ({ files: new Map<string, { body: Buffer; contentType: string }>(), configured: true }));
+const bucket = vi.hoisted(() => ({ files: new Map<string, { body: Buffer; contentType: string }>(), configured: true, writes: 0 }));
 vi.mock('../../../src/storage/s3.js', async (orig) => {
   const actual = await orig<typeof import('../../../src/storage/s3.js')>();
   return {
     ...actual,
     isStorageConfigured: () => bucket.configured,
-    uploadFile: async (key: string, body: Buffer, contentType: string) => { bucket.files.set(key, { body, contentType }); },
+    uploadFile: async (key: string, body: Buffer, contentType: string) => { bucket.writes++; bucket.files.set(key, { body, contentType }); },
     deleteFile: async (key: string) => { bucket.files.delete(key); },
     getFileStream: async (key: string) => {
       const f = bucket.files.get(key);
       if (!f) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
       return { body: Readable.from([f.body]), contentLength: f.body.length, contentType: f.contentType };
+    },
+  };
+});
+
+/** The real decoder, counted: a refused upload must not reach it. */
+const decodes = vi.hoisted(() => ({ n: 0 }));
+vi.mock('../../../src/agency/inbound/inbound-recordings.js', async (orig) => {
+  const actual = await orig<typeof import('../../../src/agency/inbound/inbound-recordings.js')>();
+  return {
+    ...actual,
+    prepareInboundRecording: (...args: Parameters<typeof actual.prepareInboundRecording>) => {
+      decodes.n++;
+      return actual.prepareInboundRecording(...args);
     },
   };
 });
@@ -147,6 +160,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   bucket.files.clear();
   bucket.configured = true;
+  bucket.writes = 0;
+  decodes.n = 0;
   await truncateAll();
   await q(`INSERT INTO telephony_providers (name, display_name, status)
            VALUES ('voicelink', 'VoiceLink', 'active'), ('plivo', 'Plivo', 'active')
@@ -351,6 +366,16 @@ describe('access', () => {
     }
     expect(await counts()).toEqual({ files: 1, announcements: 1 });
     expect(bucket.files.size).toBe(1);
+  });
+
+  it('the dialer off: the upload is refused before its body is read, nothing decoded or written', async () => {
+    await setFlag('agency_dialer_enabled', false);
+    const res = await upload('Later');
+    expect(res.statusCode, res.body).toBe(403);
+    expect(res.json().code).toBe('feature_disabled');
+    expect(decodes.n).toBe(0);
+    expect(bucket.writes).toBe(0);
+    expect(await counts()).toEqual({ files: 0, announcements: 0 });
   });
 
   it('no account named: 400 account_scope_required', async () => {
