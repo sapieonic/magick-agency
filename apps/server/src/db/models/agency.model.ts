@@ -685,6 +685,10 @@ export interface AgencyCallAttemptRecord {
    * ratified definition and deliberately catches attempts nobody labelled.
    */
   abandon_reason: AgencyAbandonReason | null;
+  /** Placed ring first with no agent reserved (predictive, 0097); the agent, if any, was picked at the answer. */
+  pooled: boolean;
+  /** Hung up by pacing while ringing, as surplus to the free agents (PR21, 0097). */
+  surplus_cancelled: boolean;
   /**
    * The abandonment grace this attempt is judged by, in ms (0075, AG3): its campaign's
    * `abandonment_grace_ms` when the row was created, stamped by the INSERT itself and never

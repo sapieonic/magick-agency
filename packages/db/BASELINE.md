@@ -2335,6 +2335,18 @@ the small campaigns table. **Down** drops the constraints and columns. **Tests**
 `test/integration/db/predictive-settings-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0097 — `migrations/0097_pooled_attempt_markers.sql`
+
+Two markers on `agency_call_attempts` (docs/predictive.md §13, phase 3): `pooled`, a dial placed
+ring first with no agent reserved (its agent, if any, picked at the answer), and
+`surplus_cancelled`, a ringing dial pacing hung up as surplus to the free agents (outcome
+`canceled`, PR21). Both `NOT NULL DEFAULT false`, a catalogue change with no rewrite under
+`lock_timeout` 10 s; existing rows are not backfilled. Per-agent figures leave pooled calls out of
+an agent's dials, and campaign figures show surplus cancels apart as "Rings cancelled". **Down**
+drops both. **Tests**: `test/integration/db/pooled-attempt-markers-migration.test.ts`, the down → up
+suite in `baseline-down-up.test.ts`, and the server's `pooled-dialing.test.ts` (written by
+`createPooled` and `endCancelledRinging`).
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

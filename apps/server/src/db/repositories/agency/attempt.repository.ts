@@ -575,6 +575,8 @@ export class AgencyAttemptRepository {
     callerId: string;
     /** The agent reserved for the dial; null for a pooled dial, whose agent is picked at the answer ({@link createPooled}). */
     reservedAgentId: string | null;
+    /** Placed ring first with no agent ({@link createPooled}): the row's `pooled` marker (0097). */
+    pooled?: boolean;
     /**
      * The agent's own dial of one of their contacts (`my-contact-call.ts`): `agent_manual`,
      * the overrides it spent and the calling-hours note. Absent on a paced dial (the column
@@ -605,13 +607,14 @@ export class AgencyAttemptRepository {
          )
          INSERT INTO agency_call_attempts
            (campaign_id, contact_id, tenant_id, account_id, attempt_number, caller_id, reserved_agent_id, state,
-            agent_manual, override_applied, override_note, agent_reopened, bridge_grace_ms)
+            agent_manual, override_applied, override_note, agent_reopened, bridge_grace_ms, pooled)
          SELECT $1::uuid, $2, $3, $4,
                 COALESCE(MAX(attempt_number), 0) + 1,
                 $5, $6, 'queued',
                 $7::boolean, $8::text[], $9::text,
                 EXISTS (SELECT 1 FROM reopen),
-                (SELECT c.abandonment_grace_ms FROM agency_campaigns c WHERE c.id = $1::uuid)
+                (SELECT c.abandonment_grace_ms FROM agency_campaigns c WHERE c.id = $1::uuid),
+                $11::boolean
            FROM agency_call_attempts
           WHERE contact_id = $2
          RETURNING *`,
@@ -621,6 +624,7 @@ export class AgencyAttemptRepository {
           input.agentManual !== undefined, [...(input.agentManual?.overrideApplied ?? [])],
           input.agentManual?.overrideNote ?? null,
           input.consumeAgentReopen === true && input.agentManual === undefined,
+          input.pooled === true,
         ],
       );
       return rows[0] ?? null;
@@ -934,6 +938,8 @@ export class AgencyAttemptRepository {
     contactId: string;
     talkSeconds: number | null;
     code?: string;
+    /** Pacing cancelled it as surplus ({@link endCancelledRinging}): the row's `surplus_cancelled` (0097). */
+    surplus?: boolean;
   }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
     const out = await withTransaction(async (client) => {
       const { rows } = await client.query<AgencyCallAttemptRecord>(
@@ -942,10 +948,11 @@ export class AgencyAttemptRepository {
                 talk_seconds = COALESCE($2::int, talk_seconds),
                 disposition_code = COALESCE($3::text, disposition_code),
                 dispositioned_at = CASE WHEN $3::text IS NULL THEN dispositioned_at ELSE now() END,
+                surplus_cancelled = surplus_cancelled OR $4::boolean,
                 updated_at = now()
           WHERE id = $1 AND state <> 'ended'
         RETURNING *`,
-        [input.attemptId, input.talkSeconds, input.code ?? null],
+        [input.attemptId, input.talkSeconds, input.code ?? null, input.surplus === true],
       );
       const attempt = rows[0];
       if (!attempt) return null;
@@ -2177,7 +2184,7 @@ export class AgencyAttemptRepository {
     /** As {@link create}'s: consume the contact's pending reopen marker. */
     consumeAgentReopen?: boolean;
   }): Promise<AgencyCallAttemptRecord | null> {
-    return this.create({ ...input, reservedAgentId: null });
+    return this.create({ ...input, reservedAgentId: null, pooled: true });
   }
 
   /**
@@ -2214,7 +2221,7 @@ export class AgencyAttemptRepository {
     talkSeconds: number | null;
   }): Promise<{ attempt: AgencyCallAttemptRecord; contactReturned: boolean } | null> {
     // No automation hook: `canceled` is no unanswered outcome a rule names (MV46).
-    return this.endCanceledUncharged(input);
+    return this.endCanceledUncharged({ ...input, surplus: true });
   }
 }
 

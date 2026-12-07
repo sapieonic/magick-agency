@@ -571,6 +571,8 @@ describe('the matched contact', () => {
     const attempt = await insertAgencyAttempt(campaign.id as string, contact.id as string, { state: 'ringing', agent_reopened: true, dialed_at: new Date() });
     const out = await attempts.endSupersededByInbound({ attemptId: attempt.id as string, contactId: contact.id as string, code: 'inbound_call', talkSeconds: null });
     expect(out).toMatchObject({ contactReturned: true, attempt: { state: 'ended', outcome: 'canceled', disposition_code: 'inbound_call', dispositioned_by_user_id: null } });
+    // Not pacing's surplus cancel (0097): "Rings cancelled" never counts a superseded dial.
+    expect(out!.attempt).toMatchObject({ pooled: false, surplus_cancelled: false });
     expect(out!.attempt.ended_at).not.toBeNull();
     expect(out!.attempt.dispositioned_at).not.toBeNull();
     expect(await row(contact.id as string)).toMatchObject({ state: 'pending', attempt_count: 2, our_fault_attempts: 1, agent_reopen_pending: true });

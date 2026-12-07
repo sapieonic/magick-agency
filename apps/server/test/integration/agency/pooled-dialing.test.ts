@@ -548,6 +548,9 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
       const row = await waitFor(() => attemptRow(id), (r) => r['state'] === 'ended' && r['contact_state'] !== 'in_flight', 'the cancel');
       expect(row['outcome']).toBe('canceled');
       expect(row['abandon_reason']).toBeNull();
+      // 0097: a ring first dial, hung up as surplus.
+      expect(row['pooled']).toBe(true);
+      expect(row['surplus_cancelled']).toBe(true);
       expect(row['contact_state']).toBe('pending');
       expect(row['attempt_count']).toBe(0);
       expect(row['our_fault_attempts']).toBe(0);
@@ -558,7 +561,10 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     // Asked for more than ring: only the ringing one goes; the answered call is untouched.
     expect(await rt.dialer.cancelRingingPooled(campaignId, 5)).toBe(1);
     await waitFor(() => attemptRow(ringing[0]!), (r) => r['state'] === 'ended', 'the last cancel');
-    expect((await attemptRow(answeredId))['state']).toBe('bridged');
+    const answeredRow = await attemptRow(answeredId);
+    expect(answeredRow['state']).toBe('bridged');
+    expect(answeredRow['pooled']).toBe(true);
+    expect(answeredRow['surplus_cancelled']).toBe(false);
     expect(rt.dialer.ringingPooled(campaignId)).toBe(0);
     expect(await rt.dialer.cancelRingingPooled(campaignId, 5)).toBe(0);
   });
