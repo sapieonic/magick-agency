@@ -27,7 +27,9 @@ import {
   predictiveConditionsRefusal,
   type PredictiveCampaignStored,
   type PredictiveCampaignView,
+  type PredictiveRefusal,
 } from '../../../agency/predictive/conditions.js';
+import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
 import { sendRefusal } from '../helpers/refusal.js';
 
 /**
@@ -335,12 +337,15 @@ export async function predictiveConditionsRejected(
   after: PredictiveCampaignView,
 ): Promise<boolean> {
   const flagEnabled = makesPredictive(stored, after)
-    ? await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
-      tenantId: getTenantId(request), accountId: getAccountId(request),
-    })
+    ? await predictiveFlagOn({ tenantId: getTenantId(request), accountId: getAccountId(request) })
     : true;
   const refusal = predictiveConditionsRefusal({ stored, body, after, flagEnabled });
   if (!refusal) return false;
-  sendRefusal(reply, refusal.status, refusal.code, refusal.message, { details: refusal.details });
+  replyPredictiveRefusal(reply, refusal);
   return true;
+}
+
+/** A predictive conditions refusal, with its contract code (`AgencyPredictiveRefusalCode`). */
+export function replyPredictiveRefusal(reply: FastifyReply, refusal: PredictiveRefusal): FastifyReply {
+  return sendRefusal(reply, refusal.status, refusal.code, refusal.message, { details: refusal.details });
 }

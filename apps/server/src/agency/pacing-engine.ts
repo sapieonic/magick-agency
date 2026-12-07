@@ -120,6 +120,7 @@ import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pa
 import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
 import type { PooledDialer } from './predictive/pooled-dialing.js';
 import { campaignCancelsRinging, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
+import { predictiveFlagOn } from './predictive/flag.js';
 import { BRAKE_ADJUST_MS, PredictivePacingState, surplusPlaced } from './pacing/predictive-pacing-state.js';
 import {
   CALLBACK_FALLBACK_SWEEP_MS,
@@ -2272,10 +2273,7 @@ export class PacingEngine {
     return this.predictiveFlags.getOrLoad(campaign.id, async () => {
       // Fails closed (off: 1:1), as the flag service's own default.
       try {
-        return await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
-          tenantId: campaign.tenant_id,
-          accountId: campaign.account_id,
-        }) === true;
+        return await predictiveFlagOn({ tenantId: campaign.tenant_id, accountId: campaign.account_id });
       } catch (err) {
         log.warn({ err, campaignId: campaign.id }, 'Could not read the predictive flag — dialling 1:1 until it can');
         return false;

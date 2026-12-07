@@ -362,6 +362,13 @@ function validateBooleanSetting(record: Record<string, unknown>, field: string):
   return [{ field, message: `${field} must be a boolean.` }];
 }
 
+/** A field that, when present, must be one of `allowed` (an enum column's CHECK). */
+function validateOneOf(record: Record<string, unknown>, field: string, allowed: readonly string[]): CampaignConfigIssue[] {
+  const value = record[field];
+  if (value === undefined || (typeof value === 'string' && allowed.includes(value))) return [];
+  return [{ field, message: `${field} must be one of: ${allowed.join(', ')}.` }];
+}
+
 /**
  * The contact-assignment and agent-retry settings (0009), each refused unless it is a
  * value its column's CHECK accepts: an enum member, an integer within the contract's
@@ -374,11 +381,7 @@ function validateBooleanSetting(record: Record<string, unknown>, field: string):
 export function validateAssignmentSettings(record: Record<string, unknown>): CampaignConfigIssue[] {
   const issues: CampaignConfigIssue[] = [];
   const oneOf = (field: string, allowed: readonly string[]): void => {
-    const value = record[field];
-    if (value === undefined) return;
-    if (typeof value !== 'string' || !allowed.includes(value)) {
-      issues.push({ field, message: `${field} must be one of: ${allowed.join(', ')}.` });
-    }
+    issues.push(...validateOneOf(record, field, allowed));
   };
   const integer = (field: string, min: number, max: number): void => {
     const value = record[field];
@@ -1147,11 +1150,7 @@ export function validatePredictiveSettings(
   const issues: CampaignConfigIssue[] = [];
   const has = (field: string): boolean => record[field] !== undefined;
   const oneOf = (field: string, allowed: readonly string[]): void => {
-    const value = record[field];
-    if (value === undefined) return;
-    if (typeof value !== 'string' || !allowed.includes(value)) {
-      issues.push({ field, message: `${field} must be one of: ${allowed.join(', ')}.` });
-    }
+    issues.push(...validateOneOf(record, field, allowed));
   };
   const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 

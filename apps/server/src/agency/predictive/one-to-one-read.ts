@@ -8,7 +8,7 @@
  */
 import type { AgencyAgentsByState, AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
 import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
-import { getFeatureFlagService, FLAGS } from '../../feature-flags/index.js';
+import { predictiveFlagOn } from './flag.js';
 import { countsTowardMinimum, predictiveOneToOneReason } from './runtime-conditions.js';
 
 export async function readPredictiveOneToOne(
@@ -17,10 +17,7 @@ export async function readPredictiveOneToOne(
   mediaWorkers: number,
 ): Promise<AgencyPredictiveOneToOneReason | null> {
   if (campaign.status !== 'running' || campaign.dialling_mode !== 'predictive') return null;
-  const predictiveEnabled = await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
-    tenantId: campaign.tenant_id,
-    accountId: campaign.account_id,
-  }) === true;
+  const predictiveEnabled = await predictiveFlagOn({ tenantId: campaign.tenant_id, accountId: campaign.account_id });
   let agentsOnCampaign = 0;
   for (const [state, n] of Object.entries(agentsByState)) {
     if (countsTowardMinimum(state as keyof AgencyAgentsByState)) agentsOnCampaign += n ?? 0;

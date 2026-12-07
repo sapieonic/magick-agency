@@ -29,14 +29,14 @@ import { telephonyCredentialRepository } from '@magick-agency/db/repositories/te
 import {
   CAMPAIGN_CONFIG_COLUMN_DEFAULTS, issuesToDetails, validatePredictiveSettings,
 } from '../../../agency/campaign-config.js';
-import { getFeatureFlagService, FLAGS } from '../../../feature-flags/index.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import { sendRefusal } from '../helpers/refusal.js';
 // How many ids one `GET /summaries` may name; the staffing `my-*` routes split
 // longer lists into reads of at most this many.
 import { CAMPAIGN_SUMMARIES_MAX_IDS } from '../helpers/core-campaign.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, ownedCampaign, replyCarrierRefusal } from './guards.js';
-import { contextColumnsRejected, predictiveConditionsRejected } from './guards.js';
+import { contextColumnsRejected, predictiveConditionsRejected, replyPredictiveRefusal } from './guards.js';
+import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
 import {
   PREDICTIVE_CONDITION_FIELDS, makesPredictive, predictiveConditionsRefusal, predictiveViewAfter, type PredictiveRefusal,
 } from '../../../agency/predictive/conditions.js';
@@ -182,6 +182,8 @@ export async function writeCampaignPatch(
   body: Record<string, unknown>,
   applied: TemplateSourceRefs | null = null,
   lockedCallerIds: readonly string[] = [],
+  /** `agency_predictive_enabled`, when the route read it (the PATCH makes the campaign predictive on the row it read). */
+  predictiveFlag: boolean | null = null,
 ): Promise<
   | { row: AgencyCampaignRecord | null }
   | { refused: string[] }
@@ -192,13 +194,13 @@ export async function writeCampaignPatch(
   const recordAfter = applied
     ? await templateSourceApplied(campaign, applied)
     : patchNamesSectionField(body) ? await templateSourceRecompute(campaign) : null;
-  // Predictive dialling's conditions, judged again on the row as locked (docs/predictive.md PR33):
-  // the route judged them on the row it read, and two PATCHes at once (one clearing the clip, the
-  // other making the campaign predictive; one asking `strict`, the other predictive) would each
-  // pass on its own. Only for a PATCH that names a field the conditions read.
-  // The target and the pause limit too: two PATCHes at once (one raising the target, one lowering
-  // the limit; one making the campaign predictive, one lowering the limit) would each pass on its
-  // own and meet the CHECK together (final review).
+  // Predictive dialling's conditions, judged on the row as locked (docs/predictive.md PR33): judged
+  // on the row the route read, two PATCHes at once (one clearing the clip, the other making the
+  // campaign predictive; one asking `strict`, the other predictive) would each pass on its own.
+  // Only a PATCH that names a field the conditions read can be refused by them. The target and
+  // the pause limit too: two PATCHes at once (one raising the target, one lowering the limit; one
+  // making the campaign predictive, one lowering the limit) would each pass on its own and meet
+  // the CHECK together (final review).
   const predictiveRecheck = PREDICTIVE_CONDITION_FIELDS.some((f) => f in body)
     || 'predictive_target_abandoned_pct' in body || 'abandonment_ceiling_pct' in body;
   if (!('caller_ids' in body) && !recordAfter && lockedCallerIds.length === 0 && !predictiveRecheck) {
@@ -214,13 +216,11 @@ export async function writeCampaignPatch(
       const issues = validatePredictiveSettings(body, row);
       if (issues.length > 0) return { predictiveInvalid: issuesToDetails(issues) };
       const after = predictiveViewAfter(row, body);
-      // The flag: the route read it only when the PATCH made the campaign predictive on the row it
-      // read, and found it on. A PATCH that makes it predictive only on the row as locked (another
-      // PATCH switched it to power meanwhile) has its flag read here, the one case that costs a read.
-      const flagEnabled = makesPredictive(row, after) && !makesPredictive(campaign, predictiveViewAfter(campaign, body))
-        ? await getFeatureFlagService().isEnabled(FLAGS.agency_predictive_enabled, {
-          tenantId: row.tenant_id, accountId: row.account_id,
-        })
+      // The flag, when the PATCH makes the campaign predictive on the row as locked: the route's
+      // reading, or (it made it predictive only here: another PATCH switched it to power
+      // meanwhile) read now, the one case that costs a read under the lock.
+      const flagEnabled = makesPredictive(row, after)
+        ? predictiveFlag ?? await predictiveFlagOn({ tenantId: row.tenant_id, accountId: row.account_id })
         : true;
       const refusal = predictiveConditionsRefusal({ stored: row, body, after, flagEnabled });
       if (refusal) return { predictive: refusal };
@@ -532,21 +532,18 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // the profile must not 403 merely because `agency_call_analysis` is off.
     if ('analysis_profile_id' in body
       && await analysisProfileRejected(request, reply, body.analysis_profile_id)) return reply;
-    // Predictive dialling (docs/predictive.md §3): judged on the campaign as it will be, whenever it
-    // will be predictive or its mode changes (`predictive/conditions.ts`, the order there). A PATCH
-    // of a power campaign that stays power is not judged; one of a predictive campaign is judged
-    // only on what it changes, never on the flag turned off since (PD10).
-    if (await predictiveConditionsRejected(request, reply, campaign, body,
-      predictiveViewAfter(campaign, body))) return reply;
+    // Predictive dialling (docs/predictive.md §3) is judged at the write, on the row as locked
+    // (`writeCampaignPatch`, PR33), so after every refusal above. Its flag is read here, outside
+    // the lock, when the PATCH makes the campaign predictive on the row read (PD1).
+    const predictiveFlag = makesPredictive(campaign, predictiveViewAfter(campaign, body))
+      ? await predictiveFlagOn({ tenantId: campaign.tenant_id, accountId: campaign.account_id })
+      : null;
     // DN6: never drop a dedicated caller ID. Checked at the write, under the campaign row's
     // lock (`writeCampaignPatch`), so after every other refusal.
-    const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds);
+    const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds, predictiveFlag);
     if ('carrierRefused' in written) return replyCarrierRefusal(reply, written.carrierRefused);
     if ('predictiveInvalid' in written) return replyValidationFailed(reply, written.predictiveInvalid);
-    if ('predictiveRefused' in written) {
-      const r = written.predictiveRefused;
-      return sendRefusal(reply, r.status, r.code, r.message, { details: r.details });
-    }
+    if ('predictiveRefused' in written) return replyPredictiveRefusal(reply, written.predictiveRefused);
     if ('refused' in written) return replyCallerIdDedicated(reply, written.refused);
     const updated = written.row;
     // `update` can only return null if the row vanished between the ownership
