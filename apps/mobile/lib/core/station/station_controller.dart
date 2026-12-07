@@ -2967,7 +2967,9 @@ class StationController extends Notifier<StationView?>
         }
         final body = errorBodyOf(e);
         final allowed = body?.allowedCodes;
-        if (e is ApiHttpError && (e.status == 409 || body?.code == AgencyErrorCode.alreadyDispositioned)) {
+        // Keyed on the code, never the status: other 409s (`attempt_auto_closed`, `session_ended`,
+        // `attempt_not_dispositionable`) are not "already recorded" and say so below.
+        if (e is ApiHttpError && body?.code == AgencyErrorCode.alreadyDispositioned) {
           final recorded = body?.raw['disposition_code'];
           _actionError = alreadyRecordedCopy(
             recorded is String ? (findDisposition(_catalog, recorded)?.label ?? humaniseCode(recorded)) : null,

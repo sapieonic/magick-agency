@@ -1120,6 +1120,35 @@ void main() {
           app.dispose();
         });
       });
+
+      test('a call closed as not saved says so, not "already recorded"', () {
+        fakeAsync((async) {
+          final app = App(async)..start();
+          app.inWrapup('att-1');
+          app.routes['POST /proxy/agency/attempts/att-1/disposition'] =
+              (_) => json(409, {'code': 'attempt_auto_closed', 'message': 'x', 'disposition_code': 'no_disposition'});
+          app.run(app.controller.submitDisposition('interested'));
+          expect(
+            app.view!.actionError,
+            'This call was closed because what happened was not saved in time. You can take the next call.',
+          );
+          expect(app.view!.dispositionSaved, isNull);
+          app.dispose();
+        });
+      });
+
+      test('another 409 is keyed on its code, never taken as already recorded', () {
+        fakeAsync((async) {
+          final app = App(async)..start();
+          app.inWrapup('att-1');
+          app.routes['POST /proxy/agency/attempts/att-1/disposition'] =
+              (_) => json(409, {'code': 'session_ended', 'message': 'x'});
+          app.run(app.controller.submitDisposition('interested'));
+          expect(app.view!.actionError, saveRefusedCopy('session_ended'));
+          expect(app.view!.dispositionSaved, isNull);
+          app.dispose();
+        });
+      });
     });
 
     group('notes autosave', () {
