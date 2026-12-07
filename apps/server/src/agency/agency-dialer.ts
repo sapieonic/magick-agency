@@ -1923,7 +1923,8 @@ export class AgencyDialer implements PooledDialer {
     // abandonment predicate vacuous — a defect that reads as a 0% rate. What
     // actually keeps that from happening is that this caller passes
     // `ev.answeredAt` (the bridge's own anchor, undefined when there is nothing to
-    // say) and nothing else. Any second caller of this write must do the same;
+    // say) and nothing else. Any second caller of this write must do the same
+    // (`recordEndedAttempt` does: it passes `live.answeredAt`, this same anchor);
     // the SQL will not stop it.
     //
     // `ev.answeredAt` is still passed rather than omitted so a MISSED `answered`
