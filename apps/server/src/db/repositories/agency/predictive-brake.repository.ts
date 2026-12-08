@@ -30,6 +30,9 @@
  */
 import { getPool } from '@magick-agency/db';
 import { ABANDONED_ATTEMPT_PREDICATE_SQL } from '@magick-agency/domain/abandonment-predicate';
+import { brakeDayZones } from './predictive-day-zones.js';
+
+export { brakeDayZone, brakeDayZones, resetBrakeUnknownZonesForTests, UNKNOWN_ZONE_RETRY_MS } from './predictive-day-zones.js';
 
 /** Answered and abandoned calls over one period. */
 export interface BrakePeriodCounts {
@@ -42,10 +45,6 @@ export interface BrakeCounts {
   readonly today: BrakePeriodCounts;
   readonly lastMinute: BrakePeriodCounts;
 }
-
-export { brakeDayZone, brakeDayZones, resetBrakeUnknownZonesForTests, UNKNOWN_ZONE_RETRY_MS } from './predictive-day-zones.js';
-import { brakeDayZones } from './predictive-day-zones.js';
-
 
 /**
  * The counts statement (exported for its plan test, `predictive-brake-plan.test.ts`): $1 the

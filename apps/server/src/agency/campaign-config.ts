@@ -183,8 +183,8 @@ export const RETRY_POLICY_OUTCOMES = [
  * Keys refused because an EARLIER-CHECKED branch makes them unreachable, rather
  * than because they are not real outcomes. Separated from
  * {@link SILENTLY_INERT_OUTCOMES} because the reason — and so the message an
- * operator needs — is completely different: `voicemail` is not an outcome at all, whereas
- * `invalid` happens constantly and is simply never retried.
+ * operator needs — is completely different: those keys name no outcome at all, whereas
+ * `invalid` is a real outcome that happens constantly and is simply never retried.
  */
 const SUPPRESSED_BEFORE_POLICY_OUTCOMES = new Set(['invalid']);
 
