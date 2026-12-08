@@ -90,6 +90,31 @@ void main() {
       });
     });
 
+    test('AS22: on the call, the view still says predictive and carries the bridge (the greet line reads both)', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        _readyTeam(app, ringing: true);
+        app.reserved('a1');
+        app.bridged('a1');
+        expect(app.view!.phase, AgentPhase.onCall);
+        expect(app.view!.teamCalls, isNotNull);
+        expect(app.view!.call!.bridgedAt, isNotNull);
+        app.dispose();
+      });
+    });
+
+    test('AS22: a power campaign\'s call carries no team value, so no greet line', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        app.readyFrame('available');
+        app.reserved('a1');
+        app.bridged('a1');
+        expect(app.view!.phase, AgentPhase.onCall);
+        expect(app.view!.teamCalls, isNull);
+        app.dispose();
+      });
+    });
+
     test('a frame for another campaign is dropped', () {
       fakeAsync((async) {
         final app = App(async)..start();
