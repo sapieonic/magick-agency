@@ -670,6 +670,20 @@ The same for `campaign_state.dialling_mode`: `CampaignStateFrame.fromJson` befor
 own fields, checked by decoding the `campaign_state_resumed_power` fixture with that decoder.
 No capability is asked for the frame (AS21): there is nothing in it an older build could misread.
 
+**The call screen on a predictive campaign (AS22).** The customer answered before the agent was
+picked, so they are already waiting when the call is put through. While the station holds a team
+value (above), `OnCallView` shows one card at its top for the call's first 6 seconds from the
+bridge (`CallView.bridgedAt`, `greetLineDuration`): "The customer is already on the line. Greet
+them now." (`StationCopy.greetNow`, the console's words), then it goes by one timer. Never on a
+power campaign, nor after a reconnect past the first seconds. Fits a 360×640 phone at 200% text
+(`station_greet_now_test.dart`).
+
+**Calls taken and a few dials of one's own (CP19).** My performance's connect rate with calls
+taken and no dial of the agent's own reads "—" with "Rung for the team"; with a few dials of their
+own under the roster's floor it reads "—" with "Not enough of your own dials" (the console says
+"their" on its supervisor screens), and the campaign row "— (not enough of your own dials)"
+(`logic/readouts.dart`).
+
 ## The soft phone
 
 The console's soft phone ([`softphone.md`](softphone.md)) on the phone: dial a typed number
