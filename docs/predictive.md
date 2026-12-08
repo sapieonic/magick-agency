@@ -321,6 +321,42 @@ five dials per answer at about 25 s of ringing each, then 50 s of talk and 27 s 
 | B | 30 | 2.0 | +55.2% | 0.0% | 0.0% | 2.00 |
 | B | 10 | 3.0 | +91.4% | 0.1% | 0.2% | 2.98 |
 
+### Rerun with the live behaviour (phase 3)
+
+Phase 3's review found that the simulator let an answered customer wait up to the 3 s grace for an
+agent, where the live system abandons at once (PR17). The simulator now picks at the answer by
+default (`answerWaitMs`, 0; a wait is a what-if), its brake counting each customer abandoned at once
+as one who waited (as the live brake's `takeNoAgentAnswers` does), and the script says which it
+simulated (`--answer-wait-ms`, and `--machine-detection-ms` for the answering-machine check's
+silence). The same histograms, seeds and settings (from `apps/server`):
+
+```bash
+pnpm tsx scripts/predictive-go-no-go.ts --histograms ../../docs/predictive/staging-histograms-2026-12-06.json --seeds 20 --hours 8 --ceiling 2   # and --ceiling 3
+pnpm tsx scripts/predictive-go-no-go.ts … --answer-wait-ms 3000           # the table above, reproduced exactly
+pnpm tsx scripts/predictive-go-no-go.ts … --machine-detection-ms 4000     # with 4 s of detection silence on every answer
+```
+
+Abandoned to two decimals (pooled, then the worst day); the talk gain is unchanged from the table
+above in every row (with 4 s of detection silence it rises by under a point, as power's reserved agent
+waits through the longer ring):
+
+| Tenant | Agents | Ceiling | With the 3 s wait (above) | Live (PR17) | Live, 4 s detection silence |
+|---|---|---|---|---|---|
+| A | 10 | 2.0 | 0.06% / 0.14% | 0.10% / 0.19% | 0.12% / 0.25% |
+| A | 24 (measured) | 2.0 | 0.00% / 0.00% | 0.00% / 0.00% | 0.00% / 0.00% |
+| A | 50 | 2.0 | 0.00% / 0.00% | 0.00% / 0.00% | 0.00% / 0.00% |
+| A | 10 | 3.0 | 0.60% / 1.12% | 0.80% / 1.23% | 1.12% / 1.54% |
+| A | 24 (measured) | 3.0 | 0.01% / 0.05% | 0.01% / 0.05% | 0.02% / 0.05% |
+| B | 3 (measured) | 2.0 | 0.00% / 0.00% (1:1, PD9) | 0.00% / 0.00% | 0.00% / 0.00% |
+| B | 10 | 2.0 | 0.01% / 0.06% | 0.01% / 0.06% | 0.01% / 0.13% |
+| B | 30 | 2.0 | 0.00% / 0.00% | 0.00% / 0.00% | 0.00% / 0.00% |
+| B | 10 | 3.0 | 0.10% / 0.21% | 0.12% / 0.26% | 0.21% / 0.42% |
+
+The wait made the abandoned figures look up to a third better, and only where it matters at all: 10
+agents, most at ceiling 3.0. Every row stays far under the 2% target and the 3% pause limit, so the
+recommendation below stands. Detection was modelled at its worst (every answer 4 s later); a person
+hanging up in the silence, and machines no longer counting as answers, are not modelled.
+
 ### Seeded database (the exact path)
 
 The database path was run on a seeded database (two campaigns, dials drawn per call, not real data)
@@ -344,7 +380,7 @@ the ratio held near 1.9 by the brake; at 10 agents, 1.6% (worst day 1.9%).
   review). The simulator lets an answered customer wait up to the 3 s grace for an agent to free
   up before abandoning; the live system (PR17) picks at once and plays the message at once when
   nobody is free. Every abandoned figure above assumes that wait, so it reads optimistic; the
-  rerun with the live behaviour is below ("Rerun with the live behaviour").
+  rerun with the live behaviour is below ("Rerun with the live behaviour (phase 3)").
 - **What the simulator leaves out**, each of which makes the real figure worse than the simulated
   one: the media set-up after an answer (abandoned calls today come from it, `bridge_late`, and
   those would count the same under predictive); agents' breaks and arrivals (the team is fixed);
