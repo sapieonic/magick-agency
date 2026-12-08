@@ -104,7 +104,10 @@ let app: FastifyInstance;
 
 const headers = { 'x-mgkvc-tenant': TENANT, 'x-mgkvc-account': ACCOUNT };
 
-async function strip(campaignId: string): Promise<{ stall: { code: string; reason?: string } | null; other_stalls: string[] }> {
+async function strip(campaignId: string): Promise<{
+  stall: { code: string; reason?: string; agents_on_campaign?: number; min_agents?: number } | null;
+  other_stalls: string[];
+}> {
   const res = await app.inject({ method: 'GET', url: `/api/v1/agency-campaigns/${campaignId}/stats`, headers });
   expect(res.statusCode).toBe(200);
   return res.json();
@@ -134,14 +137,20 @@ describe('the health strip names a predictive campaign dialling 1:1 (integration
     await insertAgentSession(campaign.id, { state: 'available' });
     await insertAgentSession(campaign.id, { state: 'break' });
 
-    expect((await strip(campaign.id)).stall).toMatchObject({ code: 'predictive_one_to_one', reason: 'flag_off' });
+    expect((await strip(campaign.id)).stall).toEqual({
+      code: 'predictive_one_to_one', reason: 'flag_off', agents_on_campaign: 1, min_agents: 2,
+    });
 
     flags.predictive = true;
     // One available and one on a break: under a minimum of 2 (a break does not count, PD9).
-    expect((await strip(campaign.id)).stall).toMatchObject({ code: 'predictive_one_to_one', reason: 'agents_below_minimum' });
+    expect((await strip(campaign.id)).stall).toEqual({
+      code: 'predictive_one_to_one', reason: 'agents_below_minimum', agents_on_campaign: 1, min_agents: 2,
+    });
 
     await getTestPool().query(`UPDATE agency_campaigns SET telephony_provider = 'voicelink' WHERE id = $1`, [campaign.id]);
-    expect((await strip(campaign.id)).stall).toMatchObject({ code: 'predictive_one_to_one', reason: 'carrier_not_capable' });
+    expect((await strip(campaign.id)).stall).toEqual({
+      code: 'predictive_one_to_one', reason: 'carrier_not_capable', agents_on_campaign: 1, min_agents: 2,
+    });
 
     await getTestPool().query(`UPDATE agency_campaigns SET telephony_provider = 'plivo' WHERE id = $1`, [campaign.id]);
     await insertAgentSession(campaign.id, { state: 'on_call' });
