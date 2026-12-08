@@ -7,6 +7,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../core/station/station_view.dart';
 import '../../../ui/primitives.dart';
 import '../station_copy.dart';
+import '../station_providers.dart';
 import '../widgets/action_buttons.dart';
 import 'banners.dart';
 import 'call_band.dart';
@@ -17,7 +18,6 @@ import 'notes_field.dart';
 import 'ringing_view.dart' show CustomerCard, LastCallsCard;
 import 'script_cards.dart' show ScriptStepsCard;
 import 'sheets.dart';
-import '../station_providers.dart';
 
 /// On call (04, AS2: no AI anywhere): the customer card, then the script when the campaign has one,
 /// else (04c) Last calls; the note,
