@@ -122,6 +122,12 @@ describe('useAgencyStation — dial_activity', () => {
     expect(view.result.current.dialActivity).toBeNull();
   });
 
+  it('takes a frame naming no campaign as this station’s, as it did before ring first (AS21)', async () => {
+    const view = await mounted();
+    act(() => latest().emit({ event: 'dial_activity', ringing: true, unanswered_in_a_row: 2 }));
+    expect(view.result.current.dialActivity).toEqual({ ringing: true, unanswered_in_a_row: 2 });
+  });
+
   it('drops a malformed frame without dropping the socket', async () => {
     const view = await mounted();
     act(() => latest().emit({ event: 'dial_activity', campaign_id: 'camp-1', ringing: 'yes' }));
@@ -163,5 +169,42 @@ describe('useAgencyStation — dial_activity', () => {
 
     act(() => latest().emit({ event: 'ready', session_id: 'sess-1', state: 'available' }));
     expect(view.result.current.dialActivity).toBeNull();
+  });
+});
+
+describe('useAgencyStation — team_dial_activity (AS21)', () => {
+  beforeEach(() => {
+    FakeSocket.instances = [];
+    mocks.mintStationToken.mockReset();
+    vi.stubGlobal('WebSocket', FakeSocket as unknown as typeof WebSocket);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A predictive campaign's station: `ready` carries `team_dial_activity`. */
+  async function predictive() {
+    const view = renderHook(() => useAgencyStation(BOOTSTRAP));
+    await waitFor(() => expect(FakeSocket.instances.length).toBe(1));
+    act(() => latest().open());
+    await waitFor(() => expect(view.result.current.connection).toBe('open'));
+    act(() => latest().emit({ event: 'ready', session_id: 'sess-1', state: 'available', team_dial_activity: { ringing: false } }));
+    return view;
+  }
+
+  it('takes a frame for the station’s campaign', async () => {
+    const view = await predictive();
+    act(() => latest().emit({ event: 'team_dial_activity', campaign_id: 'camp-1', ringing: true }));
+    expect(view.result.current.teamDialActivity).toEqual({ ringing: true });
+  });
+
+  it('drops a frame naming another campaign, and one naming none', async () => {
+    const view = await predictive();
+    act(() => latest().emit({ event: 'team_dial_activity', campaign_id: 'camp-other', ringing: true }));
+    expect(view.result.current.teamDialActivity).toEqual({ ringing: false });
+    act(() => latest().emit({ event: 'team_dial_activity', ringing: true }));
+    expect(view.result.current.teamDialActivity).toEqual({ ringing: false });
+    expect(view.result.current.connection).toBe('open');
   });
 });

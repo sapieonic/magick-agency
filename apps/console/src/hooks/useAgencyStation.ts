@@ -1062,7 +1062,9 @@ export function useAgencyStation(
             return;
           }
           const stationCampaign = bootstrapRef.current?.campaign_id ?? null;
-          if (stationCampaign && frame.campaign_id !== stationCampaign) {
+          // A frame naming another campaign is dropped; one naming none is this station's, as on
+          // main (the dial is the agent's own, so the campaign adds nothing).
+          if (stationCampaign && typeof frame.campaign_id === 'string' && frame.campaign_id !== stationCampaign) {
             logDiagnostic('dial_activity_other_campaign', frame.campaign_id);
             return;
           }
@@ -1085,7 +1087,8 @@ export function useAgencyStation(
             return;
           }
           const stationCampaign = bootstrapRef.current?.campaign_id ?? null;
-          if (stationCampaign && typeof frame.campaign_id === 'string' && frame.campaign_id !== stationCampaign) {
+          // A frame naming another campaign is dropped (the campaign id is a string from here on).
+          if (stationCampaign && frame.campaign_id !== stationCampaign) {
             logDiagnostic('team_dial_activity_other_campaign', frame.campaign_id);
             return;
           }
