@@ -69,7 +69,8 @@ export function diallingFromCampaign(campaign: Partial<AgencyCampaign>): Diallin
  *  - `settings_only`: the five settings, not the mode (the campaign is neither a draft nor paused,
  *    so the mode cannot change: the cards are read-only);
  *  - `power_only`: `agency_predictive_enabled` is off on a campaign stored as predictive, whose
- *    mode may change: `dialling_mode: 'power'` once Power is chosen, nothing else (CS45). The server
+ *    mode may change: `dialling_mode: 'power'` once Power is chosen, with the answering-machine
+ *    check off (CS40), nothing else (CS45). The server
  *    checks the flag only to make a campaign predictive, so a switch back to Power is allowed;
  *    nothing here can send Predictive;
  *  - `none`: `agency_predictive_enabled` is off: nothing predictive is sent, so the campaign keeps
@@ -86,7 +87,8 @@ export type DiallingPayloadScope = 'all' | 'settings_only' | 'power_only' | 'non
  */
 export function diallingPayload(state: DiallingConfigState, scope: DiallingPayloadScope): Partial<AgencyCampaign> {
   if (scope === 'none') return {};
-  if (scope === 'power_only') return state.mode === 'power' ? { dialling_mode: 'power' } : {};
+  // The answering-machine check goes with it (CS40): a power campaign never runs it unseen.
+  if (scope === 'power_only') return state.mode === 'power' ? { dialling_mode: 'power', machine_detection: false } : {};
   return {
     ...(scope === 'all' ? { dialling_mode: state.mode } : {}),
     ...(state.mode === 'predictive' || Object.keys(diallingFindings({ ...state, mode: 'predictive' }, Number.NaN)).length === 0
@@ -106,9 +108,9 @@ export function diallingPayload(state: DiallingConfigState, scope: DiallingPaylo
  * Predictive only (PR52, a question for Manas) and the server would run it on a power campaign's
  * paced dials. The screen says so (`MACHINE_CHECK_OFF_LINE`); it is never turned off silently.
  */
-export function toPower(state: DiallingConfigState, opts: { flagOff?: boolean } = {}): DiallingConfigState {
-  // With the flag off only the mode is sent (`power_only`): the check is left as stored, never said turned off.
-  if (opts.flagOff) return { ...state, mode: 'power' };
+export function toPower(state: DiallingConfigState): DiallingConfigState {
+  // With the flag off too (`power_only`, CS45): a campaign switched back to Power never keeps the
+  // check running unseen, and the screen says it was turned off.
   return { ...state, mode: 'power', machineDetection: false };
 }
 

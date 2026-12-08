@@ -189,18 +189,30 @@ describe('with the flag off', () => {
       expect(sentPredictiveKeys()).toEqual([]);
     });
 
-    it('switches it to Power: a save sends `dialling_mode: power` and only that', async () => {
+    it('switches it to Power: a save sends `dialling_mode: power` with the machine check off, and nothing else', async () => {
       renderPage();
       await screen.findByLabelText(/campaign name/i);
       openTab('agents');
       fireEvent.click(radio('Power'));
       expect(radio('Power').checked).toBe(true);
-      // Nothing is said turned off: with the flag off the check is not sent.
+      // The stored check was on: it goes off with Power, and the screen says so (CS40).
+      expect(screen.getByTestId('machine-detection-turned-off').textContent).toContain('The answering-machine check was turned off');
+      saveSettings();
+      await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+      expect(sentPredictiveKeys().sort()).toEqual(['dialling_mode', 'machine_detection']);
+      expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power', machine_detection: false });
+    });
+
+    it('switched to Power with the machine check already off: nothing is said turned off', async () => {
+      mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'predictive', machine_detection: false }));
+      renderPage();
+      await screen.findByLabelText(/campaign name/i);
+      openTab('agents');
+      fireEvent.click(radio('Power'));
       expect(screen.queryByTestId('machine-detection-turned-off')).toBeNull();
       saveSettings();
       await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
-      expect(sentPredictiveKeys()).toEqual(['dialling_mode']);
-      expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power' });
+      expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power', machine_detection: false });
     });
 
     it('reaches "switch to Power first" from contact assignment, and sends both', async () => {
@@ -214,8 +226,8 @@ describe('with the flag off', () => {
       fireEvent.click(within(prompt).getByRole('button', { name: 'Switch to Power' }));
       saveSettings();
       await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
-      expect(sentPredictiveKeys()).toEqual(['dialling_mode']);
-      expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power', assignment_mode: 'strict' });
+      expect(sentPredictiveKeys().sort()).toEqual(['dialling_mode', 'machine_detection']);
+      expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power', assignment_mode: 'strict', machine_detection: false });
     });
 
     it('is read-only on a running campaign, with the lock line, and sends nothing predictive', async () => {

@@ -244,8 +244,8 @@ export function DiallingModeBlock({
     }
     // Power: the answering-machine check goes off with it, and the screen says so (PR52); with the
     // flag off only the mode is sent, so the check is left as it is.
-    setMachineOff(!flagOff && dialling.machineDetection);
-    onChange(toPower(dialling, { flagOff }));
+    setMachineOff(dialling.machineDetection);
+    onChange(toPower(dialling));
   }
 
   const options = DIALLING_MODE_CARDS.map((card) => ({

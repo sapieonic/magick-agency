@@ -445,11 +445,11 @@ export function AgentsTimingStep({
                         declineLabel={DIALLING_CONFLICT_COPY.shared_list_needed.decline}
                         onAccept={() => {
                           // Power: the answering-machine check goes off with it, said under How to dial.
-                          if (config.dialling.machineDetection && !diallingFlagOff) setMachineOffSignal((n) => n + 1);
+                          if (config.dialling.machineDetection) setMachineOffSignal((n) => n + 1);
                           onChange({
                             ...config,
                             assignment: { ...config.assignment, mode: assignmentConflict },
-                            dialling: toPower(config.dialling, { flagOff: diallingFlagOff }),
+                            dialling: toPower(config.dialling),
                           });
                           setAssignmentConflict(null);
                           focusAssignment();
