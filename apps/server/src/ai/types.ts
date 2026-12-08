@@ -62,10 +62,29 @@ export interface AzureOpenAiClientConfig {
 /** Gemini 3.x thinking levels (sent upper-cased). */
 export const GEMINI_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
 export type GeminiThinkingLevel = (typeof GEMINI_THINKING_LEVELS)[number];
+/**
+ * What a Gemini thinking-level setting takes: a level, or `model_default`, which sends no
+ * `thinkingConfig` (the model's own default thinking).
+ */
+export const GEMINI_THINKING_SETTINGS = [...GEMINI_THINKING_LEVELS, 'model_default'] as const;
+export type GeminiThinkingSetting = (typeof GEMINI_THINKING_SETTINGS)[number];
+/**
+ * The thinking level of a Gemini 3.x request when none is configured, transcription and
+ * analysis alike: `low`, the cheaper default (thinking is billed as output). Each setting that
+ * picks one says how to go back: `medium` was transcription's, `model_default` analysis's.
+ */
+export const DEFAULT_GEMINI_THINKING_LEVEL: GeminiThinkingLevel = 'low';
 
 /** Gemini API service tiers (`@google/genai` `ServiceTier`), sent as given. */
 export const GEMINI_SERVICE_TIERS = ['flex', 'standard', 'priority'] as const;
 export type GeminiServiceTier = (typeof GEMINI_SERVICE_TIERS)[number];
+/**
+ * The service tier of Gemini transcription and analysis when none is configured: `flex`, half
+ * the price of standard but slower (Google targets 1-15 minutes a request) and refused while
+ * Google is short of capacity. The config blocks apply it, with the longer timeouts it needs
+ * (`config/blocks/analysis.ts`); `standard` goes back to the API's default tier.
+ */
+export const DEFAULT_GEMINI_SERVICE_TIER: GeminiServiceTier = 'flex';
 
 export interface GeminiClientConfig {
   provider: 'gemini';
@@ -73,17 +92,19 @@ export interface GeminiClientConfig {
   model: string;
   apiKey: string;
   /**
-   * Gemini 3.x `thinkingLevel` for every request of this client (sent upper-cased). Unset: a
-   * `transcription` request gets `medium`, any other purpose the model's own default (no
-   * `thinkingConfig`). Earlier models have no thinking level: there a `transcription` request
-   * keeps thinking off (`thinkingBudget: 0`) and any other the model's default, whatever this
-   * says. Not every model takes every level (some refuse `minimal`).
+   * Gemini 3.x `thinkingLevel` for every request of this client (sent upper-cased). Unset:
+   * {@link DEFAULT_GEMINI_THINKING_LEVEL} (`low`), whatever the purpose. `model_default` sends
+   * no `thinkingConfig`: the model's own default thinking. Earlier models have no thinking
+   * level: there a `transcription` request keeps thinking off (`thinkingBudget: 0`) and any
+   * other the model's default, whatever this says. Not every model takes every level (some
+   * refuse `minimal`).
    */
-  thinkingLevel?: GeminiThinkingLevel;
+  thinkingLevel?: GeminiThinkingSetting;
   /**
    * The request's `serviceTier` (`@google/genai` `ServiceTier`; the SDK sends it at the top of
-   * the request body): `flex` is cheaper, lower priority and slower. Unset: none is sent (the
-   * API's default, standard).
+   * the request body): `flex` is cheaper, lower priority and slower. Unset or `standard`: none is
+   * sent (the API's default, standard), so `standard` is the request made before the setting.
+   * The client applies no default: the config blocks do ({@link DEFAULT_GEMINI_SERVICE_TIER}).
    */
   serviceTier?: GeminiServiceTier;
   /** Default per-request timeout, and the deadline for an uploaded file to become usable. */

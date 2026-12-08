@@ -27,6 +27,7 @@ export const RUNNER_CONFIG: DialerAnalysisConfig = {
   geminiModel: 'gemini-2.5-flash',
   geminiApiKey: 'k',
   transcribeTimeoutMs: 180000,
+  recordingFetchTimeoutMs: 120000,
   transcribeWindowSeconds: 600,
   maxRecordingBytes: 50 * 1024 * 1024,
   minTalkTimeSeconds: 10,

@@ -66,10 +66,10 @@ import {
 /**
  * SNAPSHOT — written out by hand, deliberately not derived from the list under test.
  *
- * 33 members: 16 before `session_on_other_campaign` and `agent_on_live_call`, 18 before
+ * 34 members: 16 before `session_on_other_campaign` and `agent_on_live_call`, 18 before
  * `not_staffed`, 19 before `state_changing`, 20 before the six wrap-up redial codes, 26 before
  * `station_on_other_device` and `session_in_other_tenant`, 28 before `agent_away_ring`, 29
- * before the four promise-to-pay codes.
+ * before the four promise-to-pay codes, 33 before `attempt_auto_closed`.
  */
 const CORE_FIXTURE_ACTION_ERROR_CODES = [
   'missing_actor',
@@ -105,6 +105,7 @@ const CORE_FIXTURE_ACTION_ERROR_CODES = [
   'invalid_promise_date',
   'invalid_promise_amount',
   'promise_not_expected',
+  'attempt_auto_closed',
 ];
 
 // ── Type-level: the lists are exactly their unions (the runtime twin of the
@@ -138,8 +139,8 @@ describe('action error codes', () => {
     expect([...AGENCY_ACTION_ERROR_CODES]).toEqual(CORE_FIXTURE_ACTION_ERROR_CODES);
   });
 
-  it('has 33 members, all distinct', () => {
-    expect(AGENCY_ACTION_ERROR_CODES).toHaveLength(33);
+  it('has 34 members, all distinct', () => {
+    expect(AGENCY_ACTION_ERROR_CODES).toHaveLength(34);
     expectUnique(AGENCY_ACTION_ERROR_CODES);
   });
 

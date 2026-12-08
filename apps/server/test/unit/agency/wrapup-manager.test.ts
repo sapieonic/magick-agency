@@ -295,6 +295,22 @@ describe('WrapupManager acceptance', () => {
     expect(w.active()).toBe(0);
   });
 
+  it('a call the system closed as the wrap-up opened returns the agent as `forced`, not as their save', async () => {
+    // The reaper's `no_disposition` read off the row `enter` stamps: nothing can be saved on
+    // it, so the agent goes, but it is not write-up work they did (it was recorded
+    // `disposition_submitted`, one of the three averaged resolutions).
+    repos.attempt.setState.mockResolvedValueOnce({ id: 'att-1', disposition_code: 'no_disposition' });
+    const onReturn = vi.fn(async () => {});
+    const w = new WrapupManager(fakeStations() as any, fakeAgents() as any, onReturn);
+
+    await w.enter(enterParams({ wrapupSeconds: 0, autoReturn: false, requiresDisposition: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(onReturn).toHaveBeenCalledWith('s1', 'forced');
+    expect(w.active()).toBe(0);
+    expect(repos.attempt.setState.mock.calls.at(-1)?.[2].wrapup_resolution).toBe('forced');
+  });
+
   it('does not hold an agent at expiry for a disposition already on the row', async () => {
     // The symptom as the operator saw it. Without the fix this reaches `onExpiry`
     // with `dispositionSubmitted` false and holds `disposition_required` forever.
@@ -652,6 +668,37 @@ describe('wrap-up end is recorded, and how it ended', () => {
     const patch = repos.attempt.setState.mock.calls[0]?.[2];
     expect(patch.wrapup_resolution).toBe('auto_return');
     expect(patch.wrapup_ended_at).toBeInstanceOf(Date);
+  });
+
+  it('a call the system closed releases its own wrap-up, recorded as `forced`', async () => {
+    // The reaper closed the attempt as `no_disposition` while the agent was still on the
+    // pad. Nothing is owed on it now, so the save that comes back refused must end the
+    // wrap-up and return the agent, or they sit on a screen that can never be saved.
+    const onReturn = vi.fn(async () => {});
+    const w = new WrapupManager(fakeStations() as any, fakeAgents() as any, onReturn);
+    await w.enter(enterParams({ attemptId: 'att-1', wrapupSeconds: 0, autoReturn: false, requiresDisposition: true }));
+    repos.attempt.setState.mockClear();
+
+    expect(await w.releaseClosed('s1', 'att-1')).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(w.active()).toBe(0);
+    expect(onReturn).toHaveBeenCalledWith('s1', 'forced');
+    // Not evidence of how long write-up work takes, so not one of the averaged three.
+    expect(repos.attempt.setState.mock.calls[0]?.[2].wrapup_resolution).toBe('forced');
+  });
+
+  it('a refusal on an OLD call never ends the wrap-up of a newer one', async () => {
+    const onReturn = vi.fn(async () => {});
+    const w = new WrapupManager(fakeStations() as any, fakeAgents() as any, onReturn);
+    await w.enter(enterParams({ attemptId: 'att-2', wrapupSeconds: 0, autoReturn: false, requiresDisposition: true }));
+
+    expect(await w.releaseClosed('s1', 'att-1')).toBe(false);
+    expect(await w.releaseClosed('s-other', 'att-2')).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(w.active()).toBe(1);
+    expect(onReturn).not.toHaveBeenCalled();
   });
 
   it('a failed write never strands the agent out of the pool', async () => {

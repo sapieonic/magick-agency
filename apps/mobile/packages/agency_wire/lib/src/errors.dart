@@ -115,6 +115,11 @@ enum AgencyErrorCode implements WireEnum {
 
   /// A promise sent with an outcome that does not ask for one.
   promiseNotExpected('promise_not_expected'),
+
+  /// 409 on the outcome: the system closed this call (`no_disposition`, its
+  /// wrap-up lapsed with the agent gone). Final; the agent's wrap-up for it is
+  /// ended, so they can take the next call.
+  attemptAutoClosed('attempt_auto_closed'),
   unknown('');
 
   const AgencyErrorCode(this.wire);

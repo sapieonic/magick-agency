@@ -511,6 +511,48 @@ function projectCallLogRow(row: AgencyCallAttemptRecord & {
   return projectSoftphoneLogRow(row as unknown as SoftphoneLogRaw);
 }
 
+/**
+ * A wrap-up its agent is still in, at their station, over the attempt aliased `a`: true
+ * when the lapsed-wrap-up sweep must leave the row alone. `stationGoneParam` is the bind
+ * (e.g. `$3`) holding how long, in seconds, an `offline` (dropped) station keeps it.
+ *
+ * One fragment for the two statements that need it, `findLapsedWrapups` (the read) and
+ * `closeLapsedWrapup` (the write, re-checked so an agent who came back between the two is
+ * not closed under), so the read and the write cannot disagree about what is held.
+ *
+ * The "no later attempt on the session" test reads only attempts that are live or were
+ * dialled, which is what the partial indexes on `reserved_agent_id` cover
+ * (`idx_agency_attempts_agent`: `state <> 'ended'`; `idx_agency_attempts_agent_dialed`:
+ * `dialed_at IS NOT NULL`). Unbounded, it was a sequential scan of the attempt table for
+ * every spared row on every sweep. Left out: a later attempt that ended without being
+ * dialled (a pre-dial refusal). It never held the agent past its reservation, and a
+ * reservation is taken from `available`, so it puts the agent in no wrap-up: their row
+ * then reads `available` (not held), or `offline` for at most the station grace. A dial
+ * stamps `dialed_at` before the carrier is asked, so a later call that reached a customer,
+ * and every later wrap-up, is seen.
+ */
+export function heldWrapupSql(stationGoneParam: string): string {
+  return `(a.wrapup_started_at IS NOT NULL
+      AND a.wrapup_ended_at IS NULL
+      AND EXISTS (
+            SELECT 1 FROM agency_agent_sessions s
+             WHERE s.id = a.reserved_agent_id
+               AND s.left_at IS NULL
+               AND (s.state = 'wrapup'
+                    OR (s.state = 'offline' AND s.state_since > now() - make_interval(secs => ${stationGoneParam}::int)))
+               AND NOT EXISTS (
+                     SELECT 1 FROM agency_call_attempts n
+                      WHERE n.reserved_agent_id = s.id
+                        AND n.state <> 'ended'
+                        AND n.created_at > a.created_at)
+               AND NOT EXISTS (
+                     SELECT 1 FROM agency_call_attempts n
+                      WHERE n.reserved_agent_id = s.id
+                        AND n.dialed_at IS NOT NULL
+                        AND n.dialed_at > a.created_at
+                        AND n.created_at > a.created_at)))`;
+}
+
 /** One lapsed wrap-up's close (`closeLapsedWrapup`): what is stamped on the attempt and its contact. */
 export interface LapsedWrapupClose {
   attemptId: string;
@@ -521,6 +563,11 @@ export interface LapsedWrapupClose {
   lastOutcome: string | null;
   nextAttemptAt: Date | null;
   suppressedReason: string | null;
+  /**
+   * The station grace `findLapsedWrapups` was given (`stationGoneSeconds`): the close
+   * re-checks that the wrap-up is not held ({@link heldWrapupSql}) with the same value.
+   */
+  stationGoneSeconds: number;
 }
 
 export class AgencyAttemptRepository {
@@ -2018,12 +2065,41 @@ export class AgencyAttemptRepository {
    *   window the campaign promised the agent, per row, because it is read off the
    *   attempt rather than off today's campaign config (an operator shortening it
    *   mid-shift must not retroactively expire wrap-ups that were owed longer).
+   * - **not a wrap-up its agent is still in, at their station.** A required outcome
+   *   holds the wrap-up with no time limit (`WrapupManager`: timerless, or held once
+   *   its countdown ran out), so the clock above says nothing about whether the agent
+   *   is gone. Closing such a row stamped `no_disposition` while the agent was still on
+   *   the "What happened?" screen, and every Save after it was refused. So a row is
+   *   spared while, read off the database's own records of the hold:
+   *     - its wrap-up opened and has not ended (`wrapup_started_at` set,
+   *       `wrapup_ended_at` NULL: `WrapupManager.enter` stamps the one, every end of the
+   *       wrap-up the other);
+   *     - its agent's session is live (`left_at` NULL: Finish work, the idle-session
+   *       sweep and a join elsewhere all set it) and its mirror reads `wrapup`, or
+   *       `offline` for less than `stationGoneSeconds` (a station that drops is written
+   *       `offline`; one back inside that grace finds its wrap-up as it left it);
+   *     - no later attempt was reserved to that session that is live or was dialled (a
+   *       `wrapup_ended_at` whose write failed cannot keep an old call while the agent
+   *       writes up a new one; {@link heldWrapupSql} says why an undialled one is left out).
+   *   The close re-checks the same condition at write time.
+   *   A session left, offline past the grace, or written `offline` by a restart (which
+   *   drops every wrap-up the process held and leaves `state_since` as it was) is an
+   *   abandoned wrap-up, swept as before. An agent who comes back to one is let go by
+   *   the disposition route and `/available` (`attempt_auto_closed`).
    *
    * The campaign's `disposition_catalog` rides along because the caller must ask
    * `requiresDisposition` before stamping anything — a campaign that never owed a
    * disposition must not be given one.
    */
-  async findLapsedWrapups(graceSeconds: number, limit = 500): Promise<AgencyLapsedWrapupRow[]> {
+  async findLapsedWrapups(
+    graceSeconds: number,
+    limit = 500,
+    /**
+     * How long a held wrap-up's agent may be `offline` (their station dropped) and keep
+     * it. 0: only an agent whose session reads `wrapup` keeps it.
+     */
+    stationGoneSeconds = 0,
+  ): Promise<AgencyLapsedWrapupRow[]> {
     const { rows } = await getPool().query<AgencyLapsedWrapupRow>(
       `SELECT a.*,
               c.disposition_catalog AS campaign_disposition_catalog,
@@ -2047,9 +2123,11 @@ export class AgencyAttemptRepository {
           AND a.ended_at IS NOT NULL
           AND ct.state = 'connected'
           AND a.ended_at + make_interval(secs => COALESCE(a.wrapup_seconds, 0) + $1) < now()
+          -- Not a wrap-up its agent is still in, at their station (see above).
+          AND NOT ${heldWrapupSql('$3')}
         ORDER BY a.ended_at
         LIMIT $2`,
-      [graceSeconds, limit],
+      [graceSeconds, limit, stationGoneSeconds],
     );
     return rows;
   }
@@ -2132,6 +2210,8 @@ export class AgencyAttemptRepository {
             AND NOT EXISTS (
                   SELECT 1 FROM agency_manual_calls m
                    WHERE m.contact_id = ct.id AND m.settled_at IS NULL AND m.contact_claimed)
+            -- Still not held: an agent back at their station since the read keeps the call.
+            AND NOT ${heldWrapupSql('$8')}
             FOR UPDATE OF a, ct
        ), stamped AS (
          UPDATE agency_call_attempts a
@@ -2161,6 +2241,7 @@ export class AgencyAttemptRepository {
         opts.lastOutcome,
         opts.nextAttemptAt,
         opts.suppressedReason,
+        opts.stationGoneSeconds,
       ],
     );
     return rows[0] ?? null;

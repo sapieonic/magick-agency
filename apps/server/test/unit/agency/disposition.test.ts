@@ -162,9 +162,10 @@ describe('dispositionRefusal', () => {
 
   it('refuses an auto-closed attempt DISTINCTLY from an already-dispositioned one', () => {
     // Different facts, and only one of them is the agent's doing — the console
-    // says "this call was auto-closed" rather than "you already did this".
+    // says "this call was auto-closed" rather than "you already did this". It is
+    // distinct from the never-connected refusal too: this one ends the agent's wrap-up.
     expect(dispositionRefusal(attempt({ disposition_code: AUTO_DISPOSITION_CODE })))
-      .toBe('attempt_not_dispositionable');
+      .toBe('attempt_auto_closed');
     // An ordinary incumbent code is NOT refused here: same-code is an idempotent
     // success and different-code is the write's 409, both decided at the write.
     expect(dispositionRefusal(attempt({ disposition_code: 'sale' }))).toBeNull();

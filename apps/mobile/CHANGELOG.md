@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/sapieonic/magick-agency/compare/mobile-v0.22.0...mobile-v0.22.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* unstick wrap-ups, keep hidden consoles connected, judge recordings by file length ([#153](https://github.com/sapieonic/magick-agency/issues/153)) ([a37547a](https://github.com/sapieonic/magick-agency/commit/a37547a2273d33ca2b9020024d74187b0289f1b3))
+
 ## [0.22.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.21.0...mobile-v0.22.0) (2026-11-27)
 
 

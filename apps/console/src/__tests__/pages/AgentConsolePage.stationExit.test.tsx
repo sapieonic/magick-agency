@@ -30,11 +30,13 @@ const mocks = vi.hoisted(() => ({
   leaveAgencySession: vi.fn(),
   useTenant: vi.fn(),
   trackAgencyStationJoinFailed: vi.fn(),
+  trackAgencyStationExit: vi.fn(),
 }));
 vi.mock('../../api/agency', () => mocks);
 vi.mock('../../analytics/events', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../analytics/events')>()),
   trackAgencyStationJoinFailed: mocks.trackAgencyStationJoinFailed,
+  trackAgencyStationExit: mocks.trackAgencyStationExit,
 }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('../../contexts/AuthContext', () => ({
@@ -400,6 +402,76 @@ describe('AgentConsolePage — Finish work for today (one control for Leave and 
     // they had stopped receiving calls while the API still had them in the pool.
     expect((await screen.findByTestId('finish-failure')).textContent).toBe('Your work is still open. Try again.');
     expect(screen.queryByTestId('where')).toBeNull();
+  });
+
+  it('a session that has already ended is finished: the agent goes, as on a success', async () => {
+    // Left on another device, or ended after hours offline. Every retry answered the same
+    // `session_ended`, and "Try again" held the agent on a screen with no way out.
+    mocks.leaveAgencySession.mockRejectedValue(
+      new ApiError(409, { error: 'Session Ended', code: 'session_ended', message: 'x' }),
+    );
+    await mounted();
+    await inState('available');
+
+    finishWork();
+
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/dialer?left=station'));
+    expect(readLiveSession('tenant-1')).toBeNull();
+    expect(mocks.trackAgencyStationExit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'leave', outcome: 'completed' }),
+    );
+  });
+
+  it('a 404 is not taken as finished: it does not say the session ended', async () => {
+    // The server's 404 carries no code, and answers a session it cannot match to this agent
+    // (another tenant or account, another agent) as well as one that is gone; a proxy or a
+    // missing route answers 404 too. Only `session_ended` says the work is over: going on
+    // anything else could leave the agent in the pool while believing they had left.
+    mocks.leaveAgencySession.mockRejectedValue(
+      new ApiError(404, { error: 'Not Found', message: 'Session not found' }),
+    );
+    await mounted();
+    await inState('available');
+
+    finishWork();
+
+    expect((await screen.findByTestId('finish-failure')).textContent).toBe('Your work is still open. Try again.');
+    expect(screen.queryByTestId('where')).toBeNull();
+    expect(readLiveSession('tenant-1')).not.toBeNull();
+    expect(mocks.trackAgencyStationExit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'leave', outcome: 'failed', blocked_reason: null }),
+    );
+  });
+
+  it('a live call refuses it in plain words, and the server’s reason is reported', async () => {
+    mocks.leaveAgencySession.mockRejectedValue(
+      new ApiError(409, { error: 'Conflict', code: 'agent_on_live_call', message: 'Hang up first.' }),
+    );
+    await mounted();
+    await inState('available');
+
+    finishWork();
+
+    expect((await screen.findByTestId('finish-failure')).textContent).toBe(
+      'Finish your call first. Leaving now would cut the customer off.',
+    );
+    expect(screen.queryByTestId('where')).toBeNull();
+    expect(mocks.trackAgencyStationExit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'leave', outcome: 'blocked', blocked_reason: 'agent_on_live_call' }),
+    );
+  });
+
+  it('a server failure stays a retryable failure, with no reason to report', async () => {
+    mocks.leaveAgencySession.mockRejectedValue(new ApiError(503, { error: 'Service Unavailable', message: 'x' }));
+    await mounted();
+    await inState('available');
+
+    finishWork();
+
+    expect((await screen.findByTestId('finish-failure')).textContent).toBe('Your work is still open. Try again.');
+    expect(mocks.trackAgencyStationExit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'leave', outcome: 'failed', blocked_reason: null }),
+    );
   });
 
   /**

@@ -44,6 +44,8 @@ export interface AnalysisChildDeps {
   twilioRedirectHosts?: readonly string[];
   /** The most talking style moments stored per call (`talkingStyle.maxMoments`). */
   styleMaxMoments?: number;
+  /** The analysis request's timeout (`postCallAnalysis.timeoutMs`), for the stale-claim threshold. */
+  analysisTimeoutMs?: number;
   /** Tests only: the breaker, so its clock can be driven. */
   breaker?: VendorRateLimitBreaker;
 }
@@ -74,6 +76,7 @@ export function startAnalysisChild(deps: AnalysisChildDeps): AnalysisChild {
     ...(deps.twilioService ? { twilioService: deps.twilioService } : {}),
     ...(deps.twilioRedirectHosts ? { twilioRedirectHosts: deps.twilioRedirectHosts } : {}),
     ...(deps.styleMaxMoments !== undefined ? { styleMaxMoments: deps.styleMaxMoments } : {}),
+    ...(deps.analysisTimeoutMs !== undefined ? { analysisTimeoutMs: deps.analysisTimeoutMs } : {}),
     breaker,
   });
 

@@ -142,8 +142,9 @@ describe('analysis config block', () => {
     expect(parseConfig({ ...base, POST_CALL_ANALYSIS_TEMPERATURE: '3' }).ok).toBe(false);
   });
 
-  it('audio input: gemini only, with a 180 s default timeout that an explicit value overrides', () => {
-    const audio = parse({ POST_CALL_ANALYSIS_PROVIDER: 'gemini', POST_CALL_ANALYSIS_INPUT: 'audio' }).postCallAnalysis;
+  it('audio input: gemini only, with a 180 s default timeout on standard that an explicit value overrides', () => {
+    const standard = { POST_CALL_ANALYSIS_SERVICE_TIER: 'standard' };
+    const audio = parse({ ...standard, POST_CALL_ANALYSIS_PROVIDER: 'gemini', POST_CALL_ANALYSIS_INPUT: 'audio' }).postCallAnalysis;
     expect(audio).toMatchObject({ input: 'audio', timeoutMs: 180000 });
     expect(parse({
       POST_CALL_ANALYSIS_PROVIDER: 'gemini', POST_CALL_ANALYSIS_INPUT: 'audio', POST_CALL_ANALYSIS_TIMEOUT_MS: '60000',
@@ -160,12 +161,14 @@ describe('analysis config block', () => {
     expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', POST_CALL_ANALYSIS_INPUT: 'audio' }).ok).toBe(true);
   });
 
-  it('POST_CALL_ANALYSIS_THINKING_LEVEL: unset by default; gemini only, refused at boot with another provider', () => {
+  it('POST_CALL_ANALYSIS_THINKING_LEVEL: unset by default (the client\'s low); model_default; gemini only, refused at boot with another provider', () => {
     expect(parse().postCallAnalysis.thinkingLevel).toBeUndefined();
     const gemini = { POST_CALL_ANALYSIS_PROVIDER: 'gemini' };
     expect(parse(gemini).postCallAnalysis.thinkingLevel).toBeUndefined();
     expect(parse({ ...gemini, POST_CALL_ANALYSIS_THINKING_LEVEL: '' }).postCallAnalysis.thinkingLevel).toBeUndefined();
     expect(parse({ ...gemini, POST_CALL_ANALYSIS_THINKING_LEVEL: 'High' }).postCallAnalysis.thinkingLevel).toBe('high');
+    // The way back to the model's own default thinking (no thinkingConfig), as before 2026-12.
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_THINKING_LEVEL: 'MODEL_DEFAULT' }).postCallAnalysis.thinkingLevel).toBe('model_default');
     expect(parseConfig({ ...base, ...gemini, POST_CALL_ANALYSIS_THINKING_LEVEL: 'max' }).ok).toBe(false);
 
     for (const provider of ['openai_compatible', 'azure_openai']) {
@@ -177,10 +180,21 @@ describe('analysis config block', () => {
     expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', POST_CALL_ANALYSIS_THINKING_LEVEL: 'low' }).ok).toBe(true);
   });
 
-  it('POST_CALL_ANALYSIS_SERVICE_TIER: unset by default; flex, standard or priority with gemini; refused with another provider', () => {
-    expect(parse().postCallAnalysis.serviceTier).toBeUndefined();
+  it('POST_CALL_ANALYSIS_SERVICE_TIER: flex by default with gemini, with a 15 min timeout; a tier; refused with another provider', () => {
+    // No gemini client: no tier, and the standard timeouts.
+    expect(parse().postCallAnalysis).toMatchObject({ serviceTier: undefined, timeoutMs: 30000 });
     const gemini = { POST_CALL_ANALYSIS_PROVIDER: 'gemini' };
-    expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: '' }).postCallAnalysis.serviceTier).toBeUndefined();
+    expect(parse(gemini).postCallAnalysis).toMatchObject({ serviceTier: 'flex', timeoutMs: 15 * 60_000 });
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: '' }).postCallAnalysis.serviceTier).toBe('flex');
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_INPUT: 'audio' }).postCallAnalysis.timeoutMs).toBe(15 * 60_000);
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_TIMEOUT_MS: '60000' }).postCallAnalysis.timeoutMs).toBe(60000);
+    // standard (the way back) keeps the standard timeouts.
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: 'standard' }).postCallAnalysis.timeoutMs).toBe(30000);
+    expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: 'priority' }).postCallAnalysis.timeoutMs).toBe(30000);
+    // A gemini fallback behind another primary is on flex too, and so the block's timeout.
+    expect(parse({
+      OPENAI_API_KEY: 'o', POST_CALL_ANALYSIS_FALLBACK_PROVIDER: 'gemini', POST_CALL_ANALYSIS_FALLBACK_API_KEY: 'g',
+    }).postCallAnalysis).toMatchObject({ serviceTier: 'flex', timeoutMs: 15 * 60_000 });
     for (const tier of ['flex', 'standard', 'priority']) {
       expect(parse({ ...gemini, POST_CALL_ANALYSIS_SERVICE_TIER: tier }).postCallAnalysis.serviceTier).toBe(tier);
     }
@@ -192,14 +206,28 @@ describe('analysis config block', () => {
     expect(parseConfig({ ...base, POST_CALL_ANALYSIS_ENABLED: 'false', POST_CALL_ANALYSIS_SERVICE_TIER: 'flex' }).ok).toBe(true);
   });
 
-  it('DIALER_TRANSCRIBE_SERVICE_TIER: unset by default; a tier; the Gemini transcription settings are refused with sarvam', () => {
+  it('DIALER_TRANSCRIBE_SERVICE_TIER: flex by default, with a 15 min window timeout but the 180 s recording fetch; a tier; refused with sarvam', () => {
     const on = { DIALER_ANALYSIS_ENABLED: 'true' };
-    expect(parse(on).dialerAnalysis?.transcribeServiceTier).toBeUndefined();
-    expect(parse({ ...on, DIALER_TRANSCRIBE_SERVICE_TIER: 'flex' }).dialerAnalysis?.transcribeServiceTier).toBe('flex');
+    expect(parse(on).dialerAnalysis).toMatchObject({
+      transcribeServiceTier: 'flex', transcribeTimeoutMs: 15 * 60_000, recordingFetchTimeoutMs: 180_000,
+    });
+    // standard (the way back): the timeouts of before.
+    expect(parse({ ...on, DIALER_TRANSCRIBE_SERVICE_TIER: 'standard' }).dialerAnalysis).toMatchObject({
+      transcribeServiceTier: 'standard', transcribeTimeoutMs: 180_000, recordingFetchTimeoutMs: 180_000,
+    });
+    // An explicit timeout is both, whatever the tier, as before.
+    expect(parse({ ...on, DIALER_TRANSCRIBE_TIMEOUT_MS: '240000' }).dialerAnalysis).toMatchObject({
+      transcribeServiceTier: 'flex', transcribeTimeoutMs: 240_000, recordingFetchTimeoutMs: 240_000,
+    });
     expect(parseConfig({ ...base, ...on, DIALER_TRANSCRIBE_SERVICE_TIER: 'cheap' }).ok).toBe(false);
+    // The thinking level is the client's default (low) unless set; model_default is accepted.
+    expect(parse(on).dialerAnalysis?.transcribeThinkingLevel).toBeUndefined();
+    expect(parse({ ...on, DIALER_TRANSCRIBE_THINKING_LEVEL: 'model_default' }).dialerAnalysis?.transcribeThinkingLevel).toBe('model_default');
 
     const sarvam = { ...on, DIALER_TRANSCRIBER: 'sarvam' };
     expect(parseConfig({ ...base, ...sarvam }).ok).toBe(true);
+    // Sarvam has no tier, and keeps the standard timeout.
+    expect(parse(sarvam).dialerAnalysis).toMatchObject({ transcribeServiceTier: undefined, transcribeTimeoutMs: 180_000 });
     for (const env of ['DIALER_TRANSCRIBE_SERVICE_TIER', 'DIALER_TRANSCRIBE_THINKING_LEVEL']) {
       const refused = parseConfig({ ...base, ...sarvam, [env]: env.endsWith('TIER') ? 'flex' : 'low' });
       expect(refused.ok, env).toBe(false);
@@ -436,11 +464,14 @@ describe('analysis config block', () => {
     }
   });
 
-  it('reads DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS; unset by default', () => {
+  it('reads DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS; 30 by default, 0 analyses every transcribed call', () => {
     const on = { DIALER_ANALYSIS_ENABLED: 'true' };
-    expect(parse(on).dialerAnalysis?.minAnalysisTalkTimeSeconds).toBeUndefined();
+    expect(parse(on).dialerAnalysis?.minAnalysisTalkTimeSeconds).toBe(30);
     expect(parse({ ...on, DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '45' }).dialerAnalysis?.minAnalysisTalkTimeSeconds).toBe(45);
+    expect(parse({ ...on, DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '0' }).dialerAnalysis?.minAnalysisTalkTimeSeconds).toBe(0);
     expect(parseConfig({ ...base, ...on, DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '5' }).ok).toBe(false);
+    // The default is not held to a raised transcription floor: calls under that are never transcribed.
+    expect(parse({ ...on, DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS: '40' }).dialerAnalysis?.minAnalysisTalkTimeSeconds).toBe(30);
   });
 
   it('reads the retention windows and refuses a row window below the floor', () => {

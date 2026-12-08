@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.41.0](https://github.com/sapieonic/magick-agency/compare/console-v0.40.2...console-v0.41.0) (2026-12-07)
+
+
+### Features
+
+* **server,console,contracts,domain,db,observability:** predictive dialling phase 2: ring first, pick the agent at the answer, the brake live, behind agency_predictive_enabled ([#152](https://github.com/sapieonic/magick-agency/issues/152)) ([8838158](https://github.com/sapieonic/magick-agency/commit/8838158628646f3b242fe204591fb1f480f92706))
+
+
+### Bug Fixes
+
+* unstick wrap-ups, keep hidden consoles connected, judge recordings by file length ([#153](https://github.com/sapieonic/magick-agency/issues/153)) ([a37547a](https://github.com/sapieonic/magick-agency/commit/a37547a2273d33ca2b9020024d74187b0289f1b3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.38.0
+    * @magick-agency/domain bumped to 0.21.0
+
 ## [0.40.2](https://github.com/sapieonic/magick-agency/compare/console-v0.40.1...console-v0.40.2) (2026-12-06)
 
 

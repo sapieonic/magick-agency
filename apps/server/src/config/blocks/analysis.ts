@@ -3,8 +3,10 @@ import { STYLE_MIN_TALK_SECONDS, STYLE_MOMENTS_MAX } from '@magick-agency/contra
 import {
   ANTHROPIC_EFFORTS,
   ANTHROPIC_THINKING_MODES,
+  DEFAULT_GEMINI_SERVICE_TIER,
   GEMINI_SERVICE_TIERS,
-  GEMINI_THINKING_LEVELS,
+  GEMINI_THINKING_SETTINGS,
+  type GeminiServiceTier,
 } from '../../ai/types.js';
 import { blankAsUnset, envBoolean, type Env } from '../env.js';
 
@@ -117,6 +119,28 @@ function lowerCasedOrUnset(v: unknown): unknown {
 }
 
 /**
+ * The default timeout of a Gemini request on the flex tier, transcription window and analysis
+ * alike: 15 min. Google targets 1-15 minutes for a flex request and uses 15 min in its own
+ * examples; the 180 s and 30 s of the standard tier would fail queued requests by the dozen.
+ */
+export const FLEX_REQUEST_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * Default `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS`: a call with under 30 s of talk is
+ * transcribed and not analysed (a short call's summary says little, and costs as much to ask for).
+ */
+export const DEFAULT_MIN_ANALYSIS_TALK_TIME_SECONDS = 30;
+
+/**
+ * The service tier of a block's Gemini requests: the one configured or, unset,
+ * {@link DEFAULT_GEMINI_SERVICE_TIER}. None when the block has no Gemini client (`onGemini`
+ * false), where a configured tier is refused at boot instead.
+ */
+function geminiServiceTier(onGemini: boolean, configured: GeminiServiceTier | undefined): GeminiServiceTier | undefined {
+  return onGemini ? configured ?? DEFAULT_GEMINI_SERVICE_TIER : undefined;
+}
+
+/**
  * Refuses each of `settings` (a key and its env var) that is set while `need.provider` is not
  * used, rather than ignoring it: `need.selector` is the variable that picks the provider and
  * `need.actual` what it picked; `need.orFallback`, the analysis fallback could be it too.
@@ -209,21 +233,24 @@ const postCallAnalysisSchema = z.object({
   input: z.preprocess(blankAsUnset, z.enum(['transcript', 'audio']).default('transcript')),
   /**
    * gemini only: the Gemini 3.x thinking level of every analysis request
-   * (`POST_CALL_ANALYSIS_THINKING_LEVEL`). Unset sends no `thinkingConfig`: the model's own
-   * default, as before. Set with another provider, boot is refused (below) rather than the
-   * value ignored. On a pre-3 Gemini model it is not sent (no such setting there) and the
-   * factory warns at boot. Some models refuse `minimal`.
+   * (`POST_CALL_ANALYSIS_THINKING_LEVEL`). Unset: `low`, the Gemini client's default
+   * (`DEFAULT_GEMINI_THINKING_LEVEL`). `model_default` sends no `thinkingConfig`, the model's own
+   * default thinking, as before 2026-12. Set with another provider, boot is refused (below)
+   * rather than the value ignored. On a pre-3 Gemini model it is not sent (no such setting there)
+   * and the factory warns at boot. Some models refuse `minimal`.
    */
-  thinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_LEVELS).optional()),
+  thinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_SETTINGS).optional()),
   /**
    * gemini only: the `serviceTier` of every analysis request (`POST_CALL_ANALYSIS_SERVICE_TIER`).
-   * Unset sends none (standard), as before. `flex` is cheaper but slower and can be refused when
-   * capacity is short: raise `timeoutMs` with it (docs/operations.md "Gemini service tier").
-   * Refused at boot with another provider.
+   * Unset: `flex` (`DEFAULT_GEMINI_SERVICE_TIER`) whenever the primary or the fallback is gemini,
+   * with the longer default timeout below. `standard` sends none, the request as before 2026-12.
+   * `flex` is half the price but slower and can be refused when capacity is short
+   * (docs/operations.md "Gemini service tier"). Set with another provider, boot is refused.
    */
   serviceTier: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_SERVICE_TIERS).optional()),
   /**
-   * Unset = 30 s for `transcript`, 180 s for `audio` (upload, processing and a longer request).
+   * Unset = {@link FLEX_REQUEST_TIMEOUT_MS} (15 min) when a gemini client of the block is on
+   * `flex`, otherwise 30 s for `transcript`, 180 s for `audio` (upload, processing and a longer request).
    * With dialer analysis on, it plus the 4 s retry backoff should stay under the worker's
    * stale-claim threshold (`dialer-analysis-worker.ts` `recoverStale`). Not checked here: any
    * value was accepted before, and refusing one now could stop a running deployment's boot
@@ -288,14 +315,18 @@ const postCallAnalysisSchema = z.object({
     }
     if (fb.provider === 'anthropic') checkAnthropic(fb, 'POST_CALL_ANALYSIS_FALLBACK_', (_key, message) => issue('fallback', message));
   }
-}).transform((data) => ({
-  ...withProviderDefaults(data),
-  timeoutMs: data.timeoutMs ?? (data.input === 'audio' ? 180_000 : 30_000),
-  maxOutputTokens: data.maxOutputTokens ?? 16000,
-  anthropicThinking: data.anthropicThinking ?? 'off',
-  anthropicEffort: data.anthropicEffort ?? 'low',
-  fallback: data.fallback && withProviderDefaults(data.fallback),
-}));
+}).transform((data) => {
+  const serviceTier = geminiServiceTier(data.provider === 'gemini' || data.fallback?.provider === 'gemini', data.serviceTier);
+  return {
+    ...withProviderDefaults(data),
+    serviceTier,
+    timeoutMs: data.timeoutMs ?? (serviceTier === 'flex' ? FLEX_REQUEST_TIMEOUT_MS : data.input === 'audio' ? 180_000 : 30_000),
+    maxOutputTokens: data.maxOutputTokens ?? 16000,
+    anthropicThinking: data.anthropicThinking ?? 'off',
+    anthropicEffort: data.anthropicEffort ?? 'low',
+    fallback: data.fallback && withProviderDefaults(data.fallback),
+  };
+});
 
 /**
  * Copies of a recording an analysis slot can hold at its peak: the fetcher's chunks
@@ -331,25 +362,30 @@ const dialerAnalysisSchema = z.object({
   geminiApiKey: z.string().optional(),
   /** Sarvam batch STT key (Indian languages only). Falls back to SARVAM_API_KEY. */
   sarvamApiKey: z.string().optional(),
-  /** Per-window transcription request timeout (ms). */
-  transcribeTimeoutMs: z.coerce.number().int().min(5000).default(180000),
+  /**
+   * Per-window transcription request timeout (ms), `DIALER_TRANSCRIBE_TIMEOUT_MS`. Unset:
+   * {@link FLEX_REQUEST_TIMEOUT_MS} (15 min) on the flex tier, otherwise 180 s. The worker's
+   * stale-claim threshold is 3 × this (`dialer-analysis-worker.ts` `recoverStale`).
+   */
+  transcribeTimeoutMs: z.coerce.number().int().min(5000).optional(),
   /** Time-window size for long-call chunking; each window heartbeats (M9). */
   transcribeWindowSeconds: z.coerce.number().int().min(60).default(600),
   /** Explicit per-window output ceiling. MAX_TOKENS windows are split adaptively. */
   transcribeMaxOutputTokens: z.coerce.number().int().min(1024).max(65536).default(16384),
   /**
    * Gemini 3.x thinking level for transcription requests (`DIALER_TRANSCRIBE_THINKING_LEVEL`).
-   * Unset = `medium`, applied by the client (`ai/gemini.client.ts`), so the request is the one
-   * made before this setting existed. Earlier models keep thinking off (`thinkingBudget: 0`)
-   * whatever it says. Some models refuse `minimal`: the request then fails, so try a level on
-   * staging first. Thinking tokens are billed as output.
+   * Unset = `low`, applied by the client (`ai/gemini.client.ts`, `DEFAULT_GEMINI_THINKING_LEVEL`);
+   * `medium` is the request made before 2026-12, `model_default` sends none. Earlier models keep
+   * thinking off (`thinkingBudget: 0`) whatever it says. Some models refuse `minimal`: the
+   * request then fails, so try a level on staging first. Thinking tokens are billed as output.
    */
-  transcribeThinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_LEVELS).optional()),
+  transcribeThinkingLevel: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_THINKING_SETTINGS).optional()),
   /**
    * The `serviceTier` of every Gemini transcription request (`DIALER_TRANSCRIBE_SERVICE_TIER`).
-   * Unset sends none (standard), as before. `flex` is cheaper but slower and can be refused when
-   * capacity is short; a window that outlasts `transcribeTimeoutMs` fails the attempt
-   * (docs/operations.md "Gemini service tier").
+   * Unset: `flex` (`DEFAULT_GEMINI_SERVICE_TIER`) with the Gemini transcriber, with the longer
+   * default `transcribeTimeoutMs`. `standard` sends none, the request as before 2026-12. `flex`
+   * is half the price but slower and can be refused when capacity is short; a window that
+   * outlasts `transcribeTimeoutMs` fails the attempt (docs/operations.md "Gemini service tier").
    */
   transcribeServiceTier: z.preprocess(lowerCasedOrUnset, z.enum(GEMINI_SERVICE_TIERS).optional()),
   /** Hard cap on recording bytes buffered — never buffer unbounded audio (C4). */
@@ -359,8 +395,10 @@ const dialerAnalysisSchema = z.object({
   /**
    * Below this talk time a call is transcribed but not analysed (no summary, no talking style
    * reading): the job ends `skipped` with `ANALYSIS_TOO_SHORT`, the transcript kept
-   * (`DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS`). Unset: every transcribed call is analysed,
-   * as before. At least `minTalkTimeSeconds` (checked below), under which nothing is transcribed.
+   * (`DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS`). Unset:
+   * {@link DEFAULT_MIN_ANALYSIS_TALK_TIME_SECONDS} (30). `0` analyses every transcribed call, as
+   * before 2026-12. Any other value is at least `minTalkTimeSeconds` (checked below), under which
+   * nothing is transcribed.
    */
   minAnalysisTalkTimeSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(0).optional()),
   /** Give the carrier this long to POST the recording URL before `expired`. */
@@ -414,13 +452,15 @@ const dialerAnalysisSchema = z.object({
       ['transcribeServiceTier', 'DIALER_TRANSCRIBE_SERVICE_TIER'],
     ], { provider: 'gemini', selector: 'DIALER_TRANSCRIBER', actual: data.transcriber });
   }
-  if (data.enabled && data.minAnalysisTalkTimeSeconds !== undefined && data.minAnalysisTalkTimeSeconds < data.minTalkTimeSeconds) {
+  if (data.enabled && data.minAnalysisTalkTimeSeconds !== undefined && data.minAnalysisTalkTimeSeconds !== 0
+    && data.minAnalysisTalkTimeSeconds < data.minTalkTimeSeconds) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['minAnalysisTalkTimeSeconds'],
       message:
         `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS (${data.minAnalysisTalkTimeSeconds}) must be >= `
-        + `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS (${data.minTalkTimeSeconds}): calls under that are not transcribed at all`,
+        + `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS (${data.minTalkTimeSeconds}): calls under that are not transcribed at all `
+        + '(0 analyses every transcribed call)',
     });
   }
   // A budget below one worst-case recording would let that recording exceed it.
@@ -434,12 +474,25 @@ const dialerAnalysisSchema = z.object({
         + `${RECORDING_COPIES} × DIALER_MAX_RECORDING_BYTES (${worstCase})`,
     });
   }
+}).transform((data) => {
+  const transcribeServiceTier = geminiServiceTier(data.transcriber === 'gemini', data.transcribeServiceTier);
+  return {
+    ...data,
+    transcribeServiceTier,
+    transcribeTimeoutMs: data.transcribeTimeoutMs ?? (transcribeServiceTier === 'flex' ? FLEX_REQUEST_TIMEOUT_MS : 180_000),
+    /**
+     * The recording download's timeout: `DIALER_TRANSCRIBE_TIMEOUT_MS` when set, 180 s otherwise.
+     * Not stretched for the flex tier with the transcription request: the carrier is no slower.
+     */
+    recordingFetchTimeoutMs: data.transcribeTimeoutMs ?? 180_000,
+    minAnalysisTalkTimeSeconds: data.minAnalysisTalkTimeSeconds ?? DEFAULT_MIN_ANALYSIS_TALK_TIME_SECONDS,
+  };
 });
 
 /**
  * Is a call of this talk time transcribed but not analysed (`minAnalysisTalkTimeSeconds`)? The
- * enqueue then takes no talking style place for it, and the runner skips its analysis. Unset
- * threshold or unknown talk time: no.
+ * enqueue then takes no talking style place for it, and the runner skips its analysis. A
+ * threshold of 0 (or none) or an unknown talk time: no.
  */
 export function isTranscriptOnly(
   cfg: { minAnalysisTalkTimeSeconds?: number | undefined },

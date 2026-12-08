@@ -80,7 +80,10 @@ export interface AgencyHangupResponse extends AgencyCampaignScoped {
  * to a customer. So: same `disposition_code` ⇒ success, with `notes` and
  * `callback_at` taking last-write-wins (which also makes an honest correction
  * work). A **different** `disposition_code` ⇒ 409 `already_dispositioned`, because
- * silently rewriting the record of a customer conversation is not a retry.
+ * silently rewriting the record of a customer conversation is not a retry. Its body
+ * names the recorded code (`disposition_code`). A call the system closed (`no_disposition`:
+ * its wrap-up lapsed with the agent gone) ⇒ 409 `attempt_auto_closed`, final, and the
+ * agent's wrap-up for it is ended so they can take the next call.
  *
  * A replay is deliberately **not** flagged in the response: it is a success from
  * the agent's side, and a client that renders it differently is telling them about
@@ -627,4 +630,12 @@ export interface AgencyActionErrorResponse {
    * a doc comment. Recorded here instead.
    */
   allowed_codes?: string[];
+  /**
+   * Set only with `already_dispositioned` (read against its code, like
+   * `allowed_codes`): the outcome already saved on the call. A client whose request
+   * carried that same code reads its save as done, because it is. A same code is
+   * answered 200 in the first place; this covers a client that cannot tell which of
+   * its own sends landed. Absent on every other refusal.
+   */
+  disposition_code?: string;
 }

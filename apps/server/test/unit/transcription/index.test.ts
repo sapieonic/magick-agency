@@ -167,10 +167,12 @@ describe('createTranscriber', () => {
       ]);
     });
 
-    it('says nothing on a Gemini 3.x model, with no level, or with Sarvam', () => {
+    it('says nothing on a Gemini 3.x model, with no level, with model_default, or with Sarvam', () => {
       // A model and level no other case uses, so the once-per-process memo cannot hide a warning.
       createTranscriber({ dialerAnalysis: { ...base, geminiModel: 'gemini-3-pro-preview', transcribeThinkingLevel: 'minimal' } } as any);
       createTranscriber({ dialerAnalysis: { ...base, geminiModel: 'gemini-2.0-flash' } } as any);
+      // model_default asks for no level, so there is nothing for a pre-3 model to ignore.
+      createTranscriber({ dialerAnalysis: { ...base, geminiModel: 'gemini-2.0-flash-lite', transcribeThinkingLevel: 'model_default' } } as any);
       createTranscriber({ dialerAnalysis: { ...base, transcriber: 'sarvam', geminiModel: 'gemini-1.5-pro', transcribeThinkingLevel: 'low' } } as any);
       expect(ignoredWarnings()).toEqual([]);
     });

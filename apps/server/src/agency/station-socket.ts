@@ -22,8 +22,9 @@ import {
 import { ownerModeOf, readAgentQueueState } from './pacing/agent-queue.js';
 import { publishPacingInvalidation } from './pacing/invalidation-bus.js';
 import { withTimeoutOr } from '../utils/with-timeout.js';
-import { trackStationDisconnect } from '@magick-agency/observability/metrics/agency';
+import { WEB_STATION_PRESENCE_RENEW_MS } from '@magick-agency/domain/timers';
 import { workingState } from './working-state.js';
+import type { StationRegistry } from './station-registry.js';
 
 /**
  * The agent's station WebSocket: {@link handleStationSocket}, in this runtime-owned
@@ -125,20 +126,27 @@ function readDrop(runtime: AgencyRuntime, sessionId: string): { state: Promise<A
 }
 
 /**
- * Agent station (BE-11): count a station that went while its agent was working
- * (`agency_station_disconnects_total`, by tenant, app and state; `workingState` decides, the
- * supervisors' `disconnected` alert's rule). A break other than a live soft-phone call, an agent
- * already `offline` (the leave clears the lease before it closes the station) and an unread state
- * are not counted. Total.
+ * Agent station (BE-11): report a station that went while its agent was working
+ * (`workingState` decides, the supervisors' `disconnected` alert's rule) to the registry, which
+ * counts it in `agency_station_disconnects_total` (by tenant, app, state and outcome) once it knows
+ * whether the station came back within 20 s (`StationRegistry.noteWorkingDrop`). A break other than
+ * a live soft-phone call, an agent already `offline` (the leave clears the lease before it closes
+ * the station) and an unread state are not reported. Returns whether it was. Total.
  */
 export function countStationDrop(
+  stations: Pick<StationRegistry, 'noteWorkingDrop'>,
+  sessionId: string,
   station: { tenantId: string; clientKind: 'web' | 'mobile' },
   state: AgencyAgentState | null,
   softPhoneCallLive: boolean,
 ): boolean {
   const working = workingState(state, softPhoneCallLive);
   if (!working) return false;
-  trackStationDisconnect(station.tenantId, station.clientKind, working);
+  try {
+    stations.noteWorkingDrop(sessionId, { tenantId: station.tenantId, clientKind: station.clientKind, state: working });
+  } catch {
+    return false; // a metric never fails a close
+  }
   return true;
 }
 
@@ -314,56 +322,25 @@ export async function handleStationSocket(
    * gets slower, which excluding the deferred replay from sampling would not.
    */
   function handlePing(frame: AgencyStationPingFrame, receivedAt: number): void {
+    // A console's presence (ownership key, left-session check, lease) is renewed at most once per
+    // `WEB_STATION_PRESENCE_RENEW_MS`, by a ping or a pong, whichever comes first: a visible tab's
+    // ping and the probe's pong 8–10 s later would otherwise both renew it every 10 s. The ping is
+    // still answered and still counts as the app's sign of life (`lastSeen`, `lastAppPing`, the
+    // dialer's grace) either way. A phone's pongs renew nothing, so its ping always renews.
+    //
+    // This cannot starve a lease: every write of a state the heartbeat renews (`available`,
+    // `break`, a vouched `wrapup`) sets that state's whole lease (45 s, `AGENT_LEASE_MS`), and a live
+    // console renews again within the throttle plus one ping or probe period (8 + 10 s; ~10 s with
+    // both coming), inside that and the ownership key's 30 s. A lease shortened by something else
+    // is restored by that next renewal, not necessarily by the next ping.
+    const now = Date.now();
+    const renew = upgrade.client !== 'web' || now - lastPresenceRenewalAt >= WEB_STATION_PRESENCE_RENEW_MS;
+    if (renew) lastPresenceRenewalAt = now;
     // Scoped to THIS socket: a superseded socket that is still pinging must not
     // renew its replacement's liveness, nor have its pong delivered to it.
-    void runtime.stations.heartbeat(sessionId, socket).then(async (ok) => {
+    void runtime.stations.heartbeat(sessionId, socket, { renewOwnership: renew }).then(async (ok) => {
       if (!ok) return;
-
-      // ── A LEFT SESSION MUST STOP RENEWING ────────────────────────────────
-      //
-      // `left_at` is checked at upgrade, and without this recheck a session that
-      // left while its console tab stayed open would go on renewing both the
-      // station ownership key and the agent lease forever, because neither
-      // renewal consults the row. Two things break
-      // downstream, both silently:
-      //
-      //  * `AgencyReaper.isAgentHeldSomewhere` reads that ownership key and
-      //    skips any attempt pointing at the session — so attempts on a closed
-      //    session are never reaped and their contacts sit `in_flight` past the
-      //    leak threshold, which is the exact harm the reaper exists to fix;
-      //  * the agent is dialable-looking and undialable: the lease says
-      //    `available`, while `findLiveForCampaign` — what the pacing tick reads
-      //    — excludes left rows. A ready console that never rings.
-      //
-      // Not rare: besides a deliberate leave with the tab open, the session dedupe
-      // closes sessions out from under whoever is holding them. So the recheck goes
-      // on the ping: it is the one
-      // event that both proves the tab is still there and is about to do the
-      // renewing. One primary-key read per agent per 10s buys the invariant.
-      //
-      // 4404 is the console's existing "dead session, do not retry" close code,
-      // the same one the upgrade path uses for a session that had already left.
-      const current = await agencyAgentSessionRepository.findById(sessionId)
-        .catch((err) => {
-          // A failed read must not evict a live agent — presence is the
-          // heartbeat, and a database blip is not an absence.
-          log.warn({ err, sessionId }, 'Could not confirm session liveness on ping — keeping the station');
-          return undefined;
-        });
-      if (current === null || current?.left_at) {
-        log.info({ sessionId }, 'Station socket ping on a session that has left — closing');
-        try { socket.close(AGENCY_STATION_CLOSE.SESSION_GONE, 'session_not_found'); } catch { /* ignore */ }
-        return;
-      }
-
-      // The heartbeat is what renews a present agent's lease — it IS presence: an idle agent's,
-      // and a wrap-up this process vouches for (`heartbeatLeaseMs`). `renew` is state-matched,
-      // so a move between this read and the write is never extended.
-      const live = await runtime.agents.get(sessionId);
-      const leaseMs = heartbeatLeaseMs(live, runtime.wrapup.stateFor(sessionId) !== null);
-      if (live && leaseMs !== null) {
-        await runtime.agents.renew(sessionId, live.state, leaseMs);
-      }
+      if (renew && !(await renewPresence())) return;
       // Scoped to this socket, and not merely for tidiness: `heartbeat` proved we
       // were the incumbent, then we awaited a row read and up to two Redis calls.
       // A supersede inside that window would deliver this pong — echoing a `ts`
@@ -371,6 +348,93 @@ export async function handleStationSocket(
       // proof its own round trip succeeded. See `send`'s `expectedWs`.
       runtime.stations.send(sessionId, { event: 'pong', ts: frame.ts, server_ts: receivedAt }, socket);
     });
+  }
+
+  /**
+   * ── A CONSOLE'S PONGS RENEW ITS PRESENCE TOO ──────────────────────────────
+   *
+   * The registry's probe pings every station (`StationRegistry.startProbe`), and a pong
+   * renews the station's `lastSeen`, which is all the sweep reads. On a console it must
+   * also renew what the app `ping` renews (the ownership key, the agent's lease, after
+   * the left-session check): Chrome runs a tab's timers about once a minute after it
+   * has been hidden for 5 minutes, so a hidden console pings once a minute, and its 45 s
+   * `available` lease would lapse between two pings, which the heartbeat never restores.
+   * The agent would sit on a Ready screen that pacing no longer dials.
+   *
+   * Throttled to one renewal per `WEB_STATION_PRESENCE_RENEW_MS` (8 s), shared with the
+   * app pings (which skip theirs inside it too, `handlePing`), so a visible tab costs
+   * about what it always did and a hidden one is renewed every probe (10 s). Before the station is live (`ready` sent) a pong
+   * renews nothing here; the attach has just written all of it.
+   *
+   * The web only: a phone's pongs (every 3 s) renew `lastSeen` and nothing else, as
+   * before (`MOBILE_STATION_HEARTBEAT_GRACE_MS`); its app `ping` renews its lease.
+   */
+  let lastPresenceRenewalAt = 0;
+  if (upgrade.client === 'web') {
+    socket.on('pong', () => {
+      if (!stationLive) return;
+      const now = Date.now();
+      if (now - lastPresenceRenewalAt < WEB_STATION_PRESENCE_RENEW_MS) return;
+      lastPresenceRenewalAt = now;
+      void runtime.stations.renewFromProbe(sessionId, socket)
+        .then((ok) => (ok ? renewPresence() : false))
+        .catch((err: unknown) => log.warn({ err, sessionId }, 'Could not renew a station\'s presence from its pong'));
+    });
+  }
+
+  /**
+   * What a sign of life from the console renews beyond the registry's own: the lease of an
+   * agent who is present, after checking the session has not left (which closes the socket
+   * instead). Resolves false when it closed the socket. Called by every app `ping` and, on a
+   * console, by a pong at most every `WEB_STATION_PRESENCE_RENEW_MS`.
+   */
+  async function renewPresence(): Promise<boolean> {
+    // ── A LEFT SESSION MUST STOP RENEWING ────────────────────────────────
+    //
+    // `left_at` is checked at upgrade, and without this recheck a session that
+    // left while its console tab stayed open would go on renewing both the
+    // station ownership key and the agent lease forever, because neither
+    // renewal consults the row. Two things break
+    // downstream, both silently:
+    //
+    //  * `AgencyReaper.isAgentHeldSomewhere` reads that ownership key and
+    //    skips any attempt pointing at the session — so attempts on a closed
+    //    session are never reaped and their contacts sit `in_flight` past the
+    //    leak threshold, which is the exact harm the reaper exists to fix;
+    //  * the agent is dialable-looking and undialable: the lease says
+    //    `available`, while `findLiveForCampaign` — what the pacing tick reads
+    //    — excludes left rows. A ready console that never rings.
+    //
+    // Not rare: besides a deliberate leave with the tab open, the session dedupe
+    // closes sessions out from under whoever is holding them. So the recheck goes
+    // with the renewal (an app ping, or a console's throttled pong): it is the one
+    // event that both proves the tab is still there and is about to do the
+    // renewing. One primary-key read per agent per 10s buys the invariant.
+    //
+    // 4404 is the console's existing "dead session, do not retry" close code,
+    // the same one the upgrade path uses for a session that had already left.
+    const current = await agencyAgentSessionRepository.findById(sessionId)
+      .catch((err) => {
+        // A failed read must not evict a live agent — presence is the
+        // heartbeat, and a database blip is not an absence.
+        log.warn({ err, sessionId }, 'Could not confirm session liveness on ping — keeping the station');
+        return undefined;
+      });
+    if (current === null || current?.left_at) {
+      log.info({ sessionId }, 'Station socket ping on a session that has left — closing');
+      try { socket.close(AGENCY_STATION_CLOSE.SESSION_GONE, 'session_not_found'); } catch { /* ignore */ }
+      return false;
+    }
+
+    // The heartbeat is what renews a present agent's lease — it IS presence: an idle agent's,
+    // and a wrap-up this process vouches for (`heartbeatLeaseMs`). `renew` is state-matched,
+    // so a move between this read and the write is never extended.
+    const live = await runtime.agents.get(sessionId);
+    const leaseMs = heartbeatLeaseMs(live, runtime.wrapup.stateFor(sessionId) !== null);
+    if (live && leaseMs !== null) {
+      await runtime.agents.renew(sessionId, live.state, leaseMs);
+    }
+    return true;
   }
 
   socket.on('message', (data: Buffer | string, isBinary?: boolean) => {
@@ -520,7 +584,9 @@ export async function handleStationSocket(
         ? false
         : await runtime.releaseStationOnClose(sessionId, socket);
       if (drop && dropped) {
-        void drop.state.then((live) => countStationDrop(dropped, live?.state ?? null, drop.softPhoneCallLive)).catch(() => undefined);
+        void drop.state
+          .then((live) => countStationDrop(runtime.stations, sessionId, dropped, live?.state ?? null, drop.softPhoneCallLive))
+          .catch(() => undefined);
       }
       log.info({ sessionId, superseded, wentOffline, mediaFormat, ignoredMediaFrames }, 'Station socket closed');
     })();

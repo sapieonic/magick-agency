@@ -124,6 +124,7 @@ export async function startAnalysis(ctx: AppContext, opts: StartAnalysisOptions 
           twilioService: twilioServiceRecordingAccount(config.telephony.twilio),
           twilioRedirectHosts: config.twilioRecording.redirectHosts,
           styleMaxMoments: config.talkingStyle.maxMoments,
+          analysisTimeoutMs: config.postCallAnalysis.timeoutMs,
         })
       : null;
 

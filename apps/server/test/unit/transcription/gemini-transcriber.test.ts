@@ -100,7 +100,7 @@ describe('GeminiTranscriber', () => {
     const config = mocks.generateContent.mock.calls[0]![0].config;
     expect(config).toMatchObject({
       maxOutputTokens: 16384,
-      thinkingConfig: { thinkingLevel: 'MEDIUM' },
+      thinkingConfig: { thinkingLevel: 'LOW' },
       responseMimeType: 'application/json',
     });
     expect(config).not.toHaveProperty('temperature');

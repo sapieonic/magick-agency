@@ -44,6 +44,7 @@ function ctx(over: Record<string, unknown> = {}): AppContext {
       twilioRecording: { redirectHosts: ['files.twilio.test'] },
       telephony: { twilio: { accountSid: 'sid', authToken: 'token' } },
       talkingStyle: { minTalkSeconds: 30, maxMoments: 12 },
+      postCallAnalysis: { timeoutMs: 900_000 },
       retention: { purgeIntervalMs: 1000 },
       ...over,
     },
@@ -91,6 +92,7 @@ describe('startAnalysis', () => {
       twilioService: { accountSid: 'sid', authToken: 'token' },
       twilioRedirectHosts: ['files.twilio.test'],
       styleMaxMoments: 12,
+      analysisTimeoutMs: 900_000,
       config: expect.objectContaining({ enabled: true }),
     }));
     expect(mocks.worker.wake).toHaveBeenCalledOnce();

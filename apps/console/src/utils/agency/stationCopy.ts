@@ -483,6 +483,22 @@ export function missedReleaseLine(reason: string): string {
   station does not know gets a plain "it did not go through" with what to do next.
 */
 
+/**
+ * Finish work refused or failed: `POST /sessions/:id/leave`, keyed on the server's code. The work
+ * is still open. A session already ended (`session_ended`) is not here: that is finished, and
+ * the station goes. A 404 (no code) is here, as a failure: it does not say the session ended.
+ */
+export function leaveRefusedLine(code: string | null): string {
+  switch (code) {
+    case 'agent_on_live_call':
+    case 'inbound_call_live':
+    case 'manual_call_live':
+      return 'Finish your call first. Leaving now would cut the customer off.';
+    default:
+      return STATION_COPY.finishFailed;
+  }
+}
+
 /** Start calls (or Back to calls) refused: `POST /sessions/:id/available`. */
 export function presenceRefusedLine(code: string | null): string {
   switch (code) {
@@ -734,7 +750,9 @@ export function saveRefusedLine(code: string | null): string {
     case 'invalid_callback_at':
       return 'That time has passed. Choose when to call again.';
     case 'attempt_not_dispositionable':
-      return 'This call was closed, so it cannot be saved now.';
+      return 'This call did not connect, so there is nothing to save for it.';
+    case 'attempt_auto_closed':
+      return 'This call was closed because what happened was not saved in time. You can take the next call.';
     case 'already_dispositioned':
       return 'What happened is already saved for this call.';
     case 'not_your_attempt':
@@ -748,6 +766,9 @@ export function saveRefusedLine(code: string | null): string {
 
 /** The last call's outcome was not saved (its answer came back for a call no longer on screen). */
 export const LAST_OUTCOME_LOST = 'What happened on your last call was not saved.';
+
+/** The last call was closed by the system (`attempt_auto_closed`): said on the next screen too. */
+export const LAST_CALL_AUTO_CLOSED = 'Your last call was closed because what happened was not saved in time.';
 
 /** Why an inbound call left the screen without the agent's outcome. */
 export const INBOUND_NOTICE_COPY = {

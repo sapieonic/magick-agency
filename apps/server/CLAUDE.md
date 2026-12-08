@@ -104,6 +104,9 @@ INTEGRATION_LANE=rest pnpm test:integration        # skip the ~2 min wall-clock 
   run beside it.
 - `INTEGRATION_LANE=wall-clock|rest` splits off the files that wait on real timers (Redis
   TTLs, the mobile liveness grace; listed in `vitest.config.integration.ts`); unset runs everything.
+  `pnpm test:integration` runs the wall-clock lane in two parts (`scripts/test-integration.mjs`):
+  its files in parallel, then the ones that measure the process itself (the listen load check)
+  alone, as CI does; a file named on the command line runs as given.
 - **Chaos suites:** `test/integration/agency/chaos/`, run with integration.
 - **Load, soak and scenario suites:** `test/{unit,integration}/load/` and `test/unit/scenarios/`.
   `LOAD_SCALE` multiplies their sizes for a deliberate soak; `LOAD_SEED` reproduces a red run

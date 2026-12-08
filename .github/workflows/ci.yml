@@ -173,7 +173,8 @@ jobs:
   # sections cannot truncate each other. The wall-clock lane is the files that wait on
   # real timers (apps/server/vitest.config.integration.ts). Inside a job the files run in
   # parallel, one database and Redis db per worker, as many workers as the runner has
-  # cores up to 4 (tooling/test-env.ts).
+  # cores up to 4 (tooling/test-env.ts); the wall-clock lane then runs its load check alone
+  # (apps/server/scripts/test-integration.mjs).
   #
   # Three named jobs, not a matrix: a lane out of scope is skipped and starts no runner, and a
   # skipped matrix would report one check under its unexpanded name, leaving a required

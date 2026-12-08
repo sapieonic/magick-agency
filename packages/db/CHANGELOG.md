@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.34.0](https://github.com/sapieonic/magick-agency/compare/db-v0.33.0...db-v0.34.0) (2026-12-07)
+
+
+### Features
+
+* **server,console,contracts,domain,db,observability:** predictive dialling phase 2: ring first, pick the agent at the answer, the brake live, behind agency_predictive_enabled ([#152](https://github.com/sapieonic/magick-agency/issues/152)) ([8838158](https://github.com/sapieonic/magick-agency/commit/8838158628646f3b242fe204591fb1f480f92706))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.38.0
+    * @magick-agency/domain bumped to 0.21.0
+    * @magick-agency/observability bumped to 0.25.0
+
 ## [0.33.0](https://github.com/sapieonic/magick-agency/compare/db-v0.32.1...db-v0.33.0) (2026-12-06)
 
 

@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ---------------------------------------------------------------------------
 // Agent presence and replica ownership.
@@ -14,13 +15,15 @@ vi.mock('@magick-agency/observability', () => ({
   createChildLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const metrics = vi.hoisted(() => ({ trackStationReconnect: vi.fn() }));
+const metrics = vi.hoisted(() => ({ trackStationReconnect: vi.fn(), trackStationDisconnect: vi.fn() }));
 vi.mock('@magick-agency/observability/metrics/agency', async (orig) => ({
   ...(await orig<typeof import('@magick-agency/observability/metrics/agency')>()),
   trackStationReconnect: metrics.trackStationReconnect,
+  trackStationDisconnect: metrics.trackStationDisconnect,
 }));
 
-import { StationRegistry } from '../../../src/agency/station-registry.js';
+import { StationRegistry, STATION_DROP_LOST_AFTER_MS } from '../../../src/agency/station-registry.js';
+import { AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS } from '@magick-agency/contracts/api/agency/floor';
 
 function fakeRedis() {
   const store = new Map<string, string>();
@@ -33,21 +36,24 @@ function fakeRedis() {
   };
 }
 
+/** A station socket double: an emitter (the registry's probe listens for `pong` / `close`). */
 function fakeWs() {
-  return {
+  return Object.assign(new EventEmitter(), {
     readyState: 1,
     OPEN: 1,
     sent: [] as any[],
     closed: false,
+    pings: 0,
     /** What the registry asked to be sent on the wire, not just that it closed. */
     closeArgs: [] as [number | undefined, string | undefined][],
     send(s: string) { this.sent.push(JSON.parse(s)); },
+    ping() { this.pings++; },
     close(code?: number, reason?: string) {
       this.closed = true;
       this.readyState = 3;
       this.closeArgs.push([code, reason]);
     },
-  };
+  });
 }
 
 const ENTRY = { campaignId: 'camp-1', tenantId: 't1', accountId: 'a1', agentUserId: 'u1' };
@@ -330,7 +336,7 @@ describe('StationRegistry frame delivery', () => {
 
   it('survives a socket that throws on send', async () => {
     const reg = new StationRegistry(null, '', 'r1');
-    const ws = { ...fakeWs(), send() { throw new Error('EPIPE'); } };
+    const ws = Object.assign(fakeWs(), { send() { throw new Error('EPIPE'); } });
     await reg.attach({ sessionId: 's1', ws: ws as any, ...ENTRY });
     expect(reg.send('s1', { event: 'pong', server_ts: 1 })).toBe(false);
   });
@@ -619,5 +625,125 @@ describe('StationRegistry.stationPresence', () => {
     redis.store.set('agency:station:s1', 'not even json');
 
     expect(await reg.stationPresence('s1')).toBe('connected');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A working agent's station drop: a blip or lost (agency_station_disconnects_total's `outcome`).
+//
+// Counted once its verdict is in: `returned` when a station attached again to the same
+// session within 20 s (the floor's own "gone", so the burst alert and the supervisors'
+// `disconnected` alert agree), `lost` when none had. On the 5 Dec staging run 87% of the
+// heartbeat cuts were back within 2 s and still fired the burst alert, once for 84 minutes.
+// ---------------------------------------------------------------------------
+describe('StationRegistry.noteWorkingDrop: a blip (`returned`) or `lost`, at the floor\'s 20 s', () => {
+  const DROP = { tenantId: 't1', clientKind: 'web' as const, state: 'available' as const };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-05T10:00:00.000Z') });
+    metrics.trackStationDisconnect.mockClear();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('the window is the floor\'s own threshold for "gone"', () => {
+    expect(STATION_DROP_LOST_AFTER_MS).toBe(AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS);
+    expect(STATION_DROP_LOST_AFTER_MS).toBe(20_000);
+  });
+
+  it('a station back within 20 s is counted `returned` at its attach, never `lost`', async () => {
+    // FALSIFIED: with the attach not settling the drop, it is counted `lost` at 20 s.
+    const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
+    const first = fakeWs();
+    await reg.attach({ sessionId: 's1', ws: first as any, ...ENTRY });
+    await reg.detach('s1', first as any);
+    reg.noteWorkingDrop('s1', DROP);
+    expect(metrics.trackStationDisconnect).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS - 1);
+    await reg.attach({ sessionId: 's1', ws: fakeWs() as any, ...ENTRY });
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledWith('t1', 'web', 'available', 'returned');
+
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS * 2);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+    expect(reg.pendingDropCount()).toBe(0);
+  });
+
+  it('a station not back within 20 s is counted `lost`, once, when the 20 s run out; a later return counts nothing more', async () => {
+    // FALSIFIED: counting at the drop (as before) counts it before the verdict, and with no outcome.
+    const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
+    const first = fakeWs();
+    await reg.attach({ sessionId: 's1', ws: first as any, ...ENTRY, clientKind: 'mobile' });
+    await reg.detach('s1', first as any);
+    reg.noteWorkingDrop('s1', { ...DROP, clientKind: 'mobile', state: 'on_call' });
+
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS - 1);
+    expect(metrics.trackStationDisconnect).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledWith('t1', 'mobile', 'on_call', 'lost');
+
+    await reg.attach({ sessionId: 's1', ws: fakeWs() as any, ...ENTRY, clientKind: 'mobile' });
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+    expect(reg.pendingDropCount()).toBe(0);
+  });
+
+  it('a station already back when the drop is reported (the close handler\'s state read is awaited) is `returned` at once', async () => {
+    const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
+    const first = fakeWs();
+    await reg.attach({ sessionId: 's1', ws: first as any, ...ENTRY });
+    await reg.detach('s1', first as any);
+    await reg.attach({ sessionId: 's1', ws: fakeWs() as any, ...ENTRY });
+    reg.noteWorkingDrop('s1', DROP);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledWith('t1', 'web', 'available', 'returned');
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS * 2);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('a session that ends inside the window (the agent\'s own Leave) is not counted at all', async () => {
+    const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
+    const first = fakeWs();
+    await reg.attach({ sessionId: 's1', ws: first as any, ...ENTRY });
+    await reg.detach('s1', first as any);
+    reg.noteWorkingDrop('s1', DROP);
+    reg.sessionEnded('s1');
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS * 2);
+    expect(metrics.trackStationDisconnect).not.toHaveBeenCalled();
+    expect(reg.pendingDropCount()).toBe(0);
+  });
+
+  it('two drops reported back to back (the first report\'s state read outlived a reattach and a second drop): the first is `returned`, the second gets its own full 20 s', async () => {
+    // FALSIFIED by `noteWorkingDrop` not settling a drop still pending: the first is overwritten,
+    // never counted, and its timer counts the second `lost` early.
+    const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
+    const first = fakeWs();
+    await reg.attach({ sessionId: 's1', ws: first as any, ...ENTRY });
+    await reg.detach('s1', first as any);
+    reg.noteWorkingDrop('s1', DROP);
+    vi.advanceTimersByTime(5_000);
+    reg.noteWorkingDrop('s1', { ...DROP, state: 'wrapup' });
+    expect(metrics.trackStationDisconnect.mock.calls).toEqual([['t1', 'web', 'available', 'returned']]);
+
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS - 1);
+    expect(metrics.trackStationDisconnect).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(metrics.trackStationDisconnect.mock.calls).toEqual([
+      ['t1', 'web', 'available', 'returned'],
+      ['t1', 'web', 'wrapup', 'lost'],
+    ]);
+    expect(reg.pendingDropCount()).toBe(0);
+  });
+
+  it('each session has its own verdict', async () => {
+    const reg = new StationRegistry(fakeRedis() as any, '', 'r1');
+    for (const id of ['a', 'b']) {
+      const ws = fakeWs();
+      await reg.attach({ sessionId: id, ws: ws as any, ...ENTRY });
+      await reg.detach(id, ws as any);
+      reg.noteWorkingDrop(id, DROP);
+    }
+    await reg.attach({ sessionId: 'a', ws: fakeWs() as any, ...ENTRY });
+    vi.advanceTimersByTime(STATION_DROP_LOST_AFTER_MS);
+    expect(metrics.trackStationDisconnect.mock.calls.map((c) => c[3])).toEqual(['returned', 'lost']);
   });
 });

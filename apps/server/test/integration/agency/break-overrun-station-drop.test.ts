@@ -113,6 +113,34 @@ describe('a Lunch split by a station drop', () => {
     expect(metric.overrun).toHaveBeenCalledWith(DEFAULTS.tenantId);
   });
 
+  it('the station back inside the 45 s its close wrote `offline` for (the key still there): Lunch resumes the same way, not the start-of-day screen', async () => {
+    // The "comes back offline after reconnect" report: the rehydrate answered the `offline` key
+    // it found, so a blip inside its 45 s lease put a working agent on the start screen.
+    // FALSIFIED by returning `current.state` for an `offline` key again (rehydrate says `offline`).
+    const rt = runtime();
+    const s = await onLunch(rt, 10);
+    expect(await rt.releaseStationOnClose(s.id)).toBe(true);
+    expect(await rt.agents.get(s.id)).toMatchObject({ state: 'offline' });
+    expect(await getTestRedis().pttl(key(s.id))).toBeGreaterThan(0);
+
+    expect(await rt.rehydrateAgent(s.id, (await sessions.readForStationAttach(s.id, 'web'))!)).toBe('break');
+    expect(await rt.agents.get(s.id)).toMatchObject({ state: 'break', breakReason: 'lunch', since: s.start.getTime() });
+    expect(await row(s.id)).toMatchObject({ state: 'break', break_reason: 'lunch', state_since: s.start, suspended_break_since: null });
+  });
+
+  it('an agent who was Ready, back inside those 45 s, lands in break (Ready is theirs to choose), never `offline`', async () => {
+    const rt = runtime();
+    const campaign = await insertAgencyCampaign({ status: 'running' });
+    const s = await insertAgentSession(campaign.id as string, { state: 'available' }) as unknown as { id: string };
+    await rt.agents.set(s.id, 'available', { leaseMs: AGENT_LEASE_MS.available });
+    expect(await rt.releaseStationOnClose(s.id)).toBe(true);
+    expect(await rt.agents.get(s.id)).toMatchObject({ state: 'offline' });
+
+    expect(await rt.rehydrateAgent(s.id, (await sessions.readForStationAttach(s.id, 'web'))!)).toBe('break');
+    expect(await rt.agents.get(s.id)).toMatchObject({ state: 'break' });
+    expect(await row(s.id)).toMatchObject({ state: 'break', break_reason: null });
+  });
+
   it('25 + 25 minutes, the agent joining again (the upsert promotes the row): the same, one overrun', async () => {
     const rt = runtime();
     const s = await onLunch(rt, 25);

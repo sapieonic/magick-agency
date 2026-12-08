@@ -1180,7 +1180,7 @@ function StationScreen({
     case 'finish':
       bodyClass = stationStyles.bodyCenter;
       body = (
-        <FinishCard myDay={myDay} callLaters={callLaters} now={clock.now} failure={exit.leaveFailure ? STATION_COPY.finishFailed : null} />
+        <FinishCard myDay={myDay} callLaters={callLaters} now={clock.now} failure={exit.leaveFailure} />
       );
       break;
     case 'other_device':
@@ -1388,7 +1388,8 @@ function LateByClock({ overAt }: { overAt: number }) {
  * repaints for that itself, only while a time-bound outcome is picked; the root does not.
  *
  * AS1's one exception: it stays in place, faded, until it can save (spec §6.1); pressing it then
- * shakes the tiles and says what is missing.
+ * shakes the tiles and says what is missing. After a final refusal it is disabled outright: the
+ * pad's line says why, and nothing the agent does here can save the call.
  */
 function SaveNextButton({
   cons,
@@ -1413,6 +1414,10 @@ function SaveNextButton({
       type="button"
       className={`${stationStyles.btn} ${stationStyles.btnBig} ${stationStyles.btnGo}`}
       onClick={onSave}
+      // Really disabled once the server's refusal is final (the call was closed, or saved as
+      // something else): no press can save it, so it neither takes focus nor a press. Every
+      // other hold stays `aria-disabled`, in place and pressable, so a press can say why.
+      disabled={cons.saveClosed || undefined}
       aria-disabled={block !== null || !cons.padEnabled || cons.submitting || saved || undefined}
       aria-describedby={blockLine ? 'save-block' : undefined}
       aria-keyshortcuts="Enter Control+Enter"

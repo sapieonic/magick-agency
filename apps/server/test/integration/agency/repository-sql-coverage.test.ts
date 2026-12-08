@@ -122,7 +122,7 @@ describe('agency repository — the methods no other real-Postgres suite reaches
     // the auto-close never overwrites a human's
     expect(await a.closeLapsedWrapup({
       attemptId: attempt.id, contactId: contact.id, dispositionCode: 'auto_wrapup', contactState: 'completed',
-      lastOutcome: 'connected', nextAttemptAt: null, suppressedReason: null,
+      lastOutcome: 'connected', nextAttemptAt: null, suppressedReason: null, stationGoneSeconds: 0,
     })).toBeNull();
     expect((await a.findById(attempt.id))!.disposition_code).toBe('sale');
   });
