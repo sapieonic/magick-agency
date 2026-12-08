@@ -25,7 +25,13 @@
  * and 50), --seeds 10, --hours 8 (a simulated calling day, at most 8), --ceiling 2 (most calls per
  * free agent, 1 to 3), --target 2 (target abandoned %), --min-answered 200 (campaigns with fewer
  * answered calls are skipped; 0 skips only those with nothing to draw from), --json <file> (write
- * every result). The database read: --days 30, --campaign <uuid> (repeatable),
+ * every result), --answer-wait-ms 0 (how long an answered customer with no free agent may wait for
+ * one to free up, 0 to the 3000 ms grace; 0, the default, is the live system: the pick is made at
+ * the answer and the no-agent action runs at once when nobody is free, PR17; above 0 is a what-if
+ * the live system does not give), --machine-detection-ms 0 (silence synchronous answering-machine
+ * detection adds to every answered dial before our answer, 0 to 4000, PR44: the worst case is
+ * 4000; it lengthens ringing in both modes, and a person who hangs up in the silence is not
+ * modelled). Both are printed with the results. The database read: --days 30, --campaign <uuid> (repeatable),
  * --max-dials-per-campaign 200000 (a campaign with more dials in the period is read from its most
  * recent ones), --statement-timeout-ms 60000 (each statement's limit).
  */
@@ -36,7 +42,9 @@ import { buildCampaignFigures, quantile, type AttemptTiming } from '@magick-agen
 import { figuresFromHistograms, type CumulativeHistogram } from '@magick-agency/domain/predictive/histogram-figures';
 import { MAX_BRAKE_CEILING, MIN_BRAKE_CEILING } from '@magick-agency/domain/predictive/brake';
 import { compare, MAX_SIMULATION_AGENTS, MAX_SIMULATION_SEC, type ModeComparison } from '@magick-agency/domain/predictive/simulator';
+import { DEFAULT_ABANDONMENT_GRACE_MS } from '@magick-agency/domain/abandonment-predicate';
 import { PACED_ATTEMPT_SQL } from '../src/db/repositories/agency/sql-fragments.js';
+import { MACHINE_DETECTION_MAX_SECONDS } from '../src/telephony/types.js';
 
 export interface Options {
   source: 'database' | 'histograms';
@@ -51,6 +59,10 @@ export interface Options {
   minAnswered: number;
   maxDialsPerCampaign: number;
   statementTimeoutMs: number;
+  /** How long an answered customer with no free agent may wait, ms (0: the live system, PR17). */
+  answerWaitMs: number;
+  /** Silence answering-machine detection adds before each answer, ms (0: no detection, PR44). */
+  machineDetectionMs: number;
   json?: string;
 }
 
@@ -63,11 +75,20 @@ function whole(option: string, raw: string, min: number): number {
   return n;
 }
 
+/** A whole number from `min` to `max`, or a clear error naming the option. */
+function wholeWithin(option: string, raw: string, min: number, max: number): number {
+  const n = Number(raw);
+  if (raw.trim() === '' || !Number.isInteger(n) || n < min || n > max) {
+    throw new Error(`${option} takes a whole number from ${min} to ${max}, got "${raw}"`);
+  }
+  return n;
+}
+
 /** The command line as options, every value checked. Exported for its test. */
 export function parseArgs(argv: readonly string[]): Options {
   const o: Options = {
     source: 'database', campaigns: [], days: 30, seeds: 10, hours: 8, ceiling: 2, target: 2, minAnswered: 200,
-    maxDialsPerCampaign: 200_000, statementTimeoutMs: 60_000,
+    maxDialsPerCampaign: 200_000, statementTimeoutMs: 60_000, answerWaitMs: 0, machineDetectionMs: 0,
   };
   let chosen = false;
   for (let i = 0; i < argv.length; i += 1) {
@@ -94,6 +115,9 @@ export function parseArgs(argv: readonly string[]): Options {
     else if (a === '--min-answered') o.minAnswered = whole(a, v(), 0);
     else if (a === '--max-dials-per-campaign') o.maxDialsPerCampaign = whole(a, v(), 1);
     else if (a === '--statement-timeout-ms') o.statementTimeoutMs = whole(a, v(), 1);
+    // The wait is at most the grace: a customer not joined within it is abandoned (AG1).
+    else if (a === '--answer-wait-ms') o.answerWaitMs = wholeWithin(a, v(), 0, DEFAULT_ABANDONMENT_GRACE_MS);
+    else if (a === '--machine-detection-ms') o.machineDetectionMs = wholeWithin(a, v(), 0, MACHINE_DETECTION_MAX_SECONDS * 1000);
     else if (a === '--json') o.json = v();
     else throw new Error(`unknown option ${a}`);
   }
@@ -389,6 +413,28 @@ function fromHistograms(o: Options): Subject[] {
 
 // ─── The runs ────────────────────────────────────────────────────────────────
 
+/**
+ * The figures as they would be with synchronous answering-machine detection (PR44): the carrier
+ * holds its answer until the verdict, so every answered dial answers `detectionMs` later (the
+ * person hears that much silence). Unanswered dials and handle times are unchanged; machines are
+ * still answers (the figures cannot tell them apart). Exported for its test.
+ */
+export function withMachineDetection(figures: CampaignFigures, detectionMs: number): CampaignFigures {
+  if (detectionMs <= 0) return figures;
+  return { ...figures, timeToAnswerSec: figures.timeToAnswerSec.map((s) => s + detectionMs / 1000) };
+}
+
+/** What was simulated, in words, printed above the results. Exported for its test. */
+export function simulatedLine(o: Options): string {
+  const wait = o.answerWaitMs === 0
+    ? 'answer wait 0 ms (the live system: the pick at the answer, the no-agent action at once when nobody is free, PR17)'
+    : `answer wait ${o.answerWaitMs} ms (a what-if: the live system does not let a customer wait, PR17)`;
+  const detection = o.machineDetectionMs === 0
+    ? 'no answering-machine detection'
+    : `answering-machine detection: ${o.machineDetectionMs} ms of silence before every answer (PR44)`;
+  return `Simulated: ${wait}; ${detection}; ceiling ${o.ceiling}, target ${o.target}%, ${o.hours} h a day, ${o.seeds} seeds`;
+}
+
 interface GridRow {
   subject: string;
   agents: number;
@@ -441,16 +487,19 @@ async function main(): Promise<void> {
   const o = parseArgs(process.argv.slice(2));
   const subjects = o.source === 'database' ? await fromDatabase(o) : fromHistograms(o);
   const rows: GridRow[] = [];
+  console.log(simulatedLine(o));
   for (const s of subjects) {
     console.log(describe(s));
+    const figures = withMachineDetection(s.figures, o.machineDetectionMs);
     const grid = o.agents ?? [...new Set([Math.min(s.measuredAgents, MAX_SIMULATION_AGENTS), 10, 20, 30, 50])]
       .sort((a, b) => a - b);
     for (const agents of grid) {
       const runs: ModeComparison[] = [];
       for (let seed = 1; seed <= o.seeds; seed += 1) {
-        runs.push(compare(s.figures, {
+        runs.push(compare(figures, {
           agents,
           durationSec: o.hours * 3600,
+          answerWaitMs: o.answerWaitMs,
           brake: { ceiling: o.ceiling, targetAbandonedPct: o.target },
         }, seed));
       }
@@ -465,7 +514,7 @@ async function main(): Promise<void> {
   if (rows.some((r) => r.truncatedRuns > 0)) {
     console.warn('Some runs hit the event cap and stopped early: read those rows with care (fewer hours or seeds).');
   }
-  if (o.json) writeFileSync(o.json, JSON.stringify({ options: o, subjects: subjects.map(describe), rows }, null, 2));
+  if (o.json) writeFileSync(o.json, JSON.stringify({ options: o, simulated: simulatedLine(o), subjects: subjects.map(describe), rows }, null, 2));
 }
 
 // Run only as a script, so the tests can import its helpers.
