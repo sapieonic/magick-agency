@@ -59,8 +59,14 @@ it. **How it is read, without a migration:** the rollup has no measure for a poo
 `repositories/agency/insights-calls-taken.ts`: the campaign's sessions overlapping the range, then
 each session's pooled attempts on `idx_agency_attempts_agent_dialed`, so it reads the answered calls
 and never the campaign's unanswered rings; its plan is held by a test) and moves them out of the
-rollup's dials and human connects (`withCallsTaken`, never below 0, since the live count can run a
-few seconds ahead of the rollup). It runs only where a pooled dial can be in the range
+rollup's dials and human connects (`withCallsTaken`, never below 0). **Amended (2026-12-08,
+review):** the read runs inside the rollup read's own `REPEATABLE READ` snapshot and skips any
+attempt whose 15-minute bucket is marked pending (`agency_insights_rollup_dirty`), so it counts only
+the calls the rollup has folded in. It used to read `[from, to)` live beside the snapshot: while the
+rollup lagged, a pooled call not yet rolled up was taken out of the agent's own rolled-up dials.
+While a bucket is pending its pooled calls are in neither the agent's dials nor their calls taken;
+a bucket already built and marked again by a later write keeps its old pooled calls in the dials
+until it is rebuilt (seconds; shown as dials, never a dial of theirs taken away). It runs only where a pooled dial can be in the range
 (`campaignMayHavePooledDials`: the campaign dials predictively now, or the rollup holds dials with no
 agent in it); a power campaign's read is as before. Stated limits: a campaign switched back to power
 whose every pooled dial in the range was answered is not detected (its calls taken read as dials);
@@ -368,7 +374,7 @@ or four times its compute time.
 | `callbacks.booked` | the rollup (by the booking dial's time) |
 | `callbacks` timing classes, `by_owner` | `callbackTiming` (IN4), the callbacks whose booked time is in range |
 | `callbacks.open_due_today`, `open_overdue` | as of now: the allocation's totals, through the cache under the allocation's own key (the polled allocation and this read share one computation) |
-| `activity.agents[].calls_taken`, and their `dials` and `human_connects` less those calls | `insightsCallsTaken` (IN15), live, on a campaign that can hold pooled dials |
+| `activity.agents[].calls_taken`, and their `dials` and `human_connects` less those calls | `insightsCallsTaken` (IN15), in the rollup read's snapshot over the buckets it holds, on a campaign that can hold pooled dials |
 | `activity.agents` state seconds, `never_joined` | `agentStateSeconds` (the occupancy intervals); never joined = staffed with neither state time nor a dial in range |
 | `dnc_marked` | agent DNC entries scoped to the campaign, created in range (`idx_dnc_entries_tenant_created`): Mark DNC presses on the station, the soft phone's and inbound's marks, and (since DS8) every station outcome that suppresses, which writes the same entry; an agent's tenant-wide escalation names no campaign and is not counted |
 | `trends.buckets`, `best_hours` | the rollup's `trends` read; `agents_online_peak` from `agentsOnlinePeak`, joined on the bucket label |
@@ -506,6 +512,14 @@ campaign stats the page already polls every 10 s (`GET /proxy/agency/campaigns/:
   because the strip shows only its top stall. The stall `predictive_one_to_one` itself now carries
   `agents_on_campaign` and `min_agents`, so the strip says "Dialling 1:1: 6 agents on the campaign,
   predictive needs 10."
+- `hold_reason` (optional; added 2026-12-08, review): why the brake ITSELF holds the ratio back now
+  (`PredictivePacingState.holdReasonNow`, the leader's brake state): `day_over_target` while
+  today's abandoned rate is over the target (held at 1:1 until it is back under, PD8), `burst` from
+  a minute check that halved the ratio (more than half of the last minute's answers abandoned,
+  shown until the next check judges the minute again; an unreadable check leaves it standing);
+  `null` when nothing holds it, the campaign is not running, or the process does not lead it. Before
+  it, a supervisor saw a ratio of 1 with no reason and could not tell the brake's hold from a
+  slow climb.
 - `today`: one statement (`predictive-today.repository.ts`) over the campaign's attempts created
   since an hour before the day began, an index range on `idx_agency_attempts_keyset`
   (`predictive-today-plan.test.ts`). "Today" is the brake's day (PR19): midnight in the campaign's
@@ -529,17 +543,24 @@ it lives in Prometheus, and the process's own count resets at a restart.
   disabled Predictive card says the same sentence (`docs/campaign-setup.md` CS43).
 - Live floor's campaign card: "Predictive · 1.6 calls per free agent (most 2)", or "Predictive,
   dialling 1:1: …" when the card's stall line names another stall (Home's board carries `predictive`,
-  `AGENCY_HOME_STATS_FIELDS`).
+  `AGENCY_HOME_STATS_FIELDS`); with the brake's hold after the ratio ("… (most 2). Holding back: …").
+- **The brake's hold** (`holdReasonText`), under the ratio on the panel and after it on the card,
+  only while running and only when no 1:1 reason outside the brake is said (that one explains the
+  1:1 first): "Holding at 1:1: today’s abandoned rate is above the 2% target. It climbs again once
+  the rate is back under." or "Holding back: more than half of the last minute’s answers found
+  nobody free." Not on the health strip: the strip shows stalls, and a brake doing its job is not a
+  stall.
 - The Health tab's **Predictive dialling** panel, above Health and compliance
   (`insights/PredictiveSection.tsx`): calls per free agent (and the most; "It adjusts itself every 15
   seconds."), today's abandoned rate on the abandonment meter with the TARGET as its line, drawn in
   the meter's `target` tone: a neutral marker with no red tint past it, since a rate over the target
-  is not about to pause the campaign ("Not judged yet" and the counts so far under 50 answered, no
+  is not about to pause the campaign; a rate over the target is filled amber (`--warning`, the
+  brake's warning: it is holding the campaign at 1:1), never the pause limit's red ("Not judged yet" and the counts so far under 50 answered, no
   meter), the pause limit as words with its own window ("Pause limit 3%, judged over the last 24
   hours (now 1.2%), not today": a different window, never drawn on the same meter; Health and
   compliance's own meter is named the same way, "Abandonment vs 3% pause limit", and so is the
   Trends chart's line), "No agent free", "Rings
   cancelled" with how the campaign's figures count them (`RINGS_CANCELLED_COUNTING`, one line to
   change if PR21 is ruled otherwise), "Calls rung for the team" ("Rung before an agent was chosen:
-  the first free agent takes the customer who answers.") and "Answer to agent" (the median, and 9 in
-  10 within the p90). The panel's words avoid the engine's own terms ("the brake", "ring first").
+  the first free agent takes the customer who answers.") and "Answer to agent" ("Usually 420 ms; 9 in
+  10 within 1.3 s.": the median and the p90). The panel's words avoid the engine's own terms ("the brake", "ring first").

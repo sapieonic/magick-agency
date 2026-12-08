@@ -1,5 +1,5 @@
 import type { AgencyPredictiveStats, AgencyStall } from '../../types/agency-campaign';
-import type { AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
+import type { AgencyPredictiveHoldReason, AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
 import { formatCount, pct, plural } from '../format/number';
 
 /**
@@ -23,6 +23,14 @@ export const PREDICTIVE_REASON_CLAUSE: Readonly<Record<PredictiveReasonWithClaus
   media_workers: 'this service cannot dial predictively yet',
   carrier_not_capable: 'this campaign’s carrier account cannot stop a call while it rings',
 };
+
+/**
+ * What to do about a carrier account that cannot ring first, said after the carrier's sentence
+ * where the campaign is set up (the disabled Predictive card and the setup's 1:1 line, CS29, CS43):
+ * "This campaign’s carrier account cannot stop a call while it rings. Choose another carrier
+ * account on Name & number."
+ */
+export const PREDICTIVE_CARRIER_ACTION = 'Choose another carrier account on Name & number.';
 
 /** A reason's clause as a sentence of its own: "This service cannot dial predictively yet." */
 export function predictiveReasonSentence(reason: PredictiveReasonWithClause): string {
@@ -72,11 +80,37 @@ export function oneToOneHeadline(stall: Extract<AgencyStall, { code: 'predictive
  * others wait on a change someone has to make.
  */
 export const ONE_TO_ONE_ADVICE: Record<AgencyPredictiveOneToOneReason, string> = {
-  flag_off: 'Ask support to turn predictive dialling back on for this account.',
+  flag_off: 'Ask support to turn predictive dialling back on for this account, or switch it to Power.',
   media_workers: 'Ask support: this service needs a change before it can dial predictively.',
   carrier_not_capable: 'Pause it and choose another carrier account on Name & number, or switch it to Power.',
   agents_below_minimum: 'It goes back to predictive on its own once enough agents join.',
 };
+
+/**
+ * Why the brake itself holds the campaign back (PD8), as a line of its own under the ratio: the
+ * day's rule holds it at 1:1 until today's abandoned rate is back under the target; the burst rule
+ * halved it for the minute. Said only while no 1:1 reason outside the brake is (that one explains
+ * the 1:1 first). Null when nothing holds it.
+ */
+export function holdReasonText(
+  reason: AgencyPredictiveHoldReason | null | undefined,
+  targetPct: number,
+): string | null {
+  switch (reason) {
+    case 'day_over_target':
+      return `Holding at 1:1: today’s abandoned rate is above the ${pct(targetPct, 2)} target. It climbs again once the rate is back under.`;
+    case 'burst':
+      return 'Holding back: more than half of the last minute’s answers found nobody free.';
+    default:
+      return null;
+  }
+}
+
+/** {@link holdReasonText} for a stats block, unless a 1:1 reason outside the brake is said first. */
+export function predictiveHoldText(predictive: AgencyPredictiveStats): string | null {
+  if (predictive.one_to_one_reason) return null;
+  return holdReasonText(predictive.hold_reason, predictive.target_abandoned_pct);
+}
 
 /**
  * How the campaign's figures count a ring cancelled as surplus. Today a cancelled ring is a placed
@@ -118,7 +152,9 @@ export function predictiveCardLine(
     return `Predictive, dialling 1:1: ${predictiveOneToOneText(reason, predictive)}`;
   }
   if (predictive.ratio === null) return 'Predictive';
-  return `Predictive · ${ratioText(predictive.ratio)} calls per free agent (most ${ratioText(predictive.ceiling)})`;
+  const line = `Predictive · ${ratioText(predictive.ratio)} calls per free agent (most ${ratioText(predictive.ceiling)})`;
+  const hold = predictiveHoldText(predictive);
+  return hold ? `${line}. ${hold}` : line;
 }
 
 /** One figure of the panel. */
@@ -131,7 +167,15 @@ export interface PredictiveFigure {
 /** The Predictive dialling panel's figures, from the stats' `predictive` block and the guardrail's. */
 export interface PredictivePanelFigures {
   ratio: PredictiveFigure;
-  /** Today's abandoned rate against the target; `ratePct` drawn on the meter when judged. */
+  /**
+   * Why the brake itself holds the ratio back now (`holdReasonText`), said under the ratio; null
+   * when nothing holds it or a 1:1 reason outside the brake is said instead.
+   */
+  hold: string | null;
+  /**
+   * Today's abandoned rate against the target; `ratePct` drawn on the meter when judged (amber
+   * over the target, the meter's `target` tone, never the pause limit's red).
+   */
   abandoned: PredictiveFigure & { ratePct: number | undefined; targetPct: number };
   /** The pause limit and its own window, the rolling 24 hours. */
   pauseLimit: string;
@@ -173,6 +217,7 @@ export function predictivePanelFigures(
   })();
 
   const target = predictive.target_abandoned_pct;
+  const hold = campaignStatus === 'running' ? predictiveHoldText(predictive) : null;
   const pauseLimit = guardrail.rate24hPct === null || guardrail.rate24hPct === undefined
     ? `Pause limit ${pct(guardrail.ceilingPct, 2)}, judged over the last 24 hours, not today.`
     : `Pause limit ${pct(guardrail.ceilingPct, 2)}, judged over the last 24 hours (now ${pct(guardrail.rate24hPct)}), not today.`;
@@ -180,6 +225,7 @@ export function predictivePanelFigures(
   if (!today) {
     return {
       ratio,
+      hold,
       abandoned: { ...NOT_LOADED, ratePct: undefined, targetPct: target },
       pauseLimit,
       noAgent: NOT_LOADED,
@@ -209,6 +255,7 @@ export function predictivePanelFigures(
 
   return {
     ratio,
+    hold,
     abandoned,
     pauseLimit,
     noAgent: {
@@ -229,7 +276,7 @@ export function predictivePanelFigures(
     wait: today.answer_to_agent_ms
       ? {
         value: waitText(today.answer_to_agent_ms.p50),
-        sub: `The middle wait. 9 in 10 within ${waitText(today.answer_to_agent_ms.p90)}, over ${plural(today.pooled_bound, 'call')} joined to an agent today.`,
+        sub: `Usually ${waitText(today.answer_to_agent_ms.p50)}; 9 in 10 within ${waitText(today.answer_to_agent_ms.p90)}. Over ${plural(today.pooled_bound, 'call')} joined to an agent today.`,
         withheld: false,
       }
       : { value: '—', sub: 'No call rung for the team has reached an agent today.', withheld: true },

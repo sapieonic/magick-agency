@@ -20,7 +20,19 @@
  * A session binds a pooled call while it is live, and the call was placed at most a ring and a
  * grace before the bind: the session overlaps `[from − 0, to + 1 hour)`, the hour My calls allows
  * for the same reason (PR22).
+ *
+ * ── Only what the rollup holds ──────────────────────────────────────────────────
+ * The counts are taken back out of the rollup's dials, so they cover only the attempts the rollup
+ * has folded in: an attempt whose 15-minute bucket is marked dirty (`agency_insights_rollup_dirty`,
+ * written by every attempt write in its own transaction) is skipped, as the rollup has not counted
+ * it yet. Read in the rollup read's own `REPEATABLE READ` snapshot (`insightsActivity`), so a
+ * batch the job commits between the two cannot make them disagree. While the rollup lags, a pooled
+ * call in a pending bucket is in neither the agent's dials nor their calls taken; once its bucket
+ * is rebuilt it is in both, and moved from one to the other here. (A bucket the rollup had already
+ * built and that a later write marked again keeps its old pooled calls in the agent's dials until
+ * it is rebuilt: a few seconds of lag shown as dials, never a dial of theirs taken away.)
  */
+import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
 import { HUMAN_CONNECT_ATTEMPT_SQL, POOLED_ATTEMPT_SQL } from './sql-fragments.js';
 
@@ -49,6 +61,12 @@ export const INSIGHTS_CALLS_TAKEN_SQL = `
          AND a.dialed_at >= $3::timestamptz
          AND a.dialed_at < $4::timestamptz
          AND ${POOLED_ATTEMPT_SQL}
+         -- Only buckets the rollup has folded in (no pending mark), so the counts are taken back
+         -- out of dials the rollup holds, never out of an agent's own rolled-up dials.
+         AND NOT EXISTS (
+           SELECT 1 FROM agency_insights_rollup_dirty d
+            WHERE d.campaign_id = $1::uuid AND d.bucket_start = agency_insights_bucket(a.dialed_at)
+         )
       -- OFFSET 0 keeps the subquery per session: pulled up, the planner can range every
       -- campaign's attempts on the billing index and join the sessions after.
       OFFSET 0
@@ -77,10 +95,11 @@ export function campaignMayHavePooledDials(
   return campaign.dialling_mode === 'predictive' || noAgentDials > 0;
 }
 
+/** `db` joins a caller's transaction: the rollup read's snapshot (`insightsActivity`). */
 export async function insightsCallsTaken(q: {
   campaignId: string; tenantId: string; from: Date; to: Date;
-}): Promise<InsightsCallsTakenRow[]> {
-  const { rows } = await getPool().query<InsightsCallsTakenRow>(
+}, db: Pick<PoolClient, 'query'> = getPool()): Promise<InsightsCallsTakenRow[]> {
+  const { rows } = await db.query<InsightsCallsTakenRow>(
     INSIGHTS_CALLS_TAKEN_SQL,
     [q.campaignId, q.tenantId, q.from, q.to],
   );

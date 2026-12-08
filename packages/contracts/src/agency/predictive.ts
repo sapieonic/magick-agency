@@ -105,3 +105,15 @@ export const AGENCY_PREDICTIVE_ONE_TO_ONE_REASONS = [
   'agents_below_minimum',
 ] as const;
 export type AgencyPredictiveOneToOneReason = (typeof AGENCY_PREDICTIVE_ONE_TO_ONE_REASONS)[number];
+
+/**
+ * Why the brake itself holds a ringing-first campaign back (PD8), as opposed to a 1:1 path for a
+ * reason outside the brake (PD9, PD10): the leader's brake state, read per request.
+ */
+export const AGENCY_PREDICTIVE_HOLD_REASONS = [
+  /** Today's abandoned rate is over the campaign's target: held at 1:1 until it is back under. */
+  'day_over_target',
+  /** The last minute check halved the ratio: more than half of the last minute's answers abandoned. */
+  'burst',
+] as const;
+export type AgencyPredictiveHoldReason = (typeof AGENCY_PREDICTIVE_HOLD_REASONS)[number];

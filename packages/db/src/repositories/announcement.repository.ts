@@ -1,13 +1,14 @@
 // `create` inserts no `tts_text`, `tts_voice` or `tts_language` (nor any TTS voice
 // fallback): the baseline has no such columns (uploaded clip only). Placeholders
 // are $1..$5.
+import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import type { AnnouncementRecord, CreateAnnouncementInput, UpdateAnnouncementInput } from '../models/announcement.model.js';
 
 export class AnnouncementRepository {
-  async create(input: CreateAnnouncementInput): Promise<AnnouncementRecord> {
-    const pool = getPool();
-    const result = await pool.query<AnnouncementRecord>(
+  /** Insert one announcement; `db` joins a caller's transaction (default: the pool). */
+  async create(input: CreateAnnouncementInput, db: Pick<PoolClient, 'query'> = getPool()): Promise<AnnouncementRecord> {
+    const result = await db.query<AnnouncementRecord>(
       `INSERT INTO announcements (
         tenant_id, account_id, name, type, audio_file_id
       ) VALUES ($1, $2, $3, $4, $5)

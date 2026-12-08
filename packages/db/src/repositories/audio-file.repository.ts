@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import type { AudioFileRecord, CreateAudioFileInput } from '../models/audio-file.model.js';
 
@@ -18,9 +19,9 @@ function mapRow(row: AudioFileRecord): AudioFileRecord {
 }
 
 export class AudioFileRepository {
-  async create(input: CreateAudioFileInput): Promise<AudioFileRecord> {
-    const pool = getPool();
-    const result = await pool.query<AudioFileRecord>(
+  /** Insert one file row; `db` joins a caller's transaction (default: the pool). */
+  async create(input: CreateAudioFileInput, db: Pick<PoolClient, 'query'> = getPool()): Promise<AudioFileRecord> {
+    const result = await db.query<AudioFileRecord>(
       `INSERT INTO audio_files (
         tenant_id, account_id, name, slug, original_filename, content_type, size_bytes, s3_key,
         duration_seconds, pcm_audio_hash, pcm_sample_rate, pcm_channels

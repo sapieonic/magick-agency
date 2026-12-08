@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { authMiddleware } from '../middleware/auth.middleware.js';
 import type { AccountConcurrencyGuard } from '../../core/account-concurrency-guard.js';
+import type { AgencyPredictiveHoldReason } from '@magick-agency/contracts/agency';
 import { registerCampaignCrudRoutes } from './agency-campaigns/crud.js';
 import { registerCampaignStatsRoutes } from './agency-campaigns/stats.js';
 import { registerCampaignSpineRoutes } from './agency-campaigns/spine.js';
@@ -70,8 +71,13 @@ export interface AgencyCampaignRouteDeps {
      * The predictive brake of this process's pacing engine (`PredictivePacingState.ratioNow`): a
      * campaign's calls per free agent now, null when this process does not lead it (PR18).
      * Optional: without it (a test's stub, no runtime) the stats serve `predictive.ratio: null`.
+     * `holdReasonNow` (`PredictivePacingState.holdReasonNow`): why the brake itself holds the
+     * campaign back now, null when it does not or this process does not lead it.
      */
-    predictive?: { ratioNow(campaignId: string): number | null };
+    predictive?: {
+      ratioNow(campaignId: string): number | null;
+      holdReasonNow?(campaignId: string): AgencyPredictiveHoldReason | null;
+    };
   };
   callManager: {
     accountConcurrencyGuard: Pick<AccountConcurrencyGuard, 'getDistributedAccountCount'>;

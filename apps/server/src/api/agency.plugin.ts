@@ -116,6 +116,7 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
       // The leader's brake, read per request: null where this process's pacing has no brake.
       predictive: {
         ratioNow: (campaignId: string) => getAgencyRuntime()?.pacing.predictive?.ratioNow(campaignId) ?? null,
+        holdReasonNow: (campaignId: string) => getAgencyRuntime()?.pacing.predictive?.holdReasonNow(campaignId) ?? null,
       },
     },
     // The voice engine's guard host owns `accountConcurrencyGuard`. Without a

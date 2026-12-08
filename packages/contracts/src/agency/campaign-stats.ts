@@ -8,7 +8,7 @@
 
 import type { AgencyAgentState, AgencyCampaignStatus } from './enums';
 import type { AgencyClientKind } from './station';
-import type { AgencyPredictiveOneToOneReason } from './predictive';
+import type { AgencyPredictiveHoldReason, AgencyPredictiveOneToOneReason } from './predictive';
 
 /**
  * The dials-placed floor under which the console withholds a CAMPAIGN rate
@@ -458,6 +458,14 @@ export interface AgencyPredictiveStats {
    * `predictive_one_to_one`, served here as well because the strip shows only its top stall.
    */
   one_to_one_reason: AgencyPredictiveOneToOneReason | null;
+  /**
+   * Why the brake itself holds the ratio back now (PD8), from the leading process's brake state:
+   * `day_over_target` (today's abandoned rate over the target, held at 1:1 until it is back
+   * under), `burst` (the last minute check halved the ratio). `null` when the brake holds nothing
+   * back, and when this process does not lead the campaign or it is not running. Optional: an
+   * older server sends none.
+   */
+  hold_reason?: AgencyPredictiveHoldReason | null;
   /** Today's figures, or `null` when their read failed (the stats are best-effort). */
   today: AgencyPredictiveToday | null;
 }

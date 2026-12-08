@@ -14,7 +14,7 @@ import type { ClientExposedAgencyFlagKey } from '@magick-agency/contracts/flags'
 import type { AgencyCampaign, AgencyCarrier } from '../../types/agency-campaign';
 import { errorCode } from '../agencyErrors';
 import { formatCount } from '../format/number';
-import { predictiveReasonSentence } from './predictive';
+import { PREDICTIVE_CARRIER_ACTION, predictiveReasonSentence } from './predictive';
 
 /*
   How a campaign dials (docs/predictive.md §3, §5; docs/campaign-setup.md CS27–): Power or
@@ -170,11 +170,8 @@ export const PREDICTIVE_UNAVAILABLE_COPY: Record<PredictiveUnavailableReason, st
   flag_off: predictiveReasonSentence('flag_off'),
 };
 
-/**
- * What a supervisor can do about the carrier: said after its reason on the disabled Predictive card.
- * Pending the same sentence in `utils/agency/predictive.ts` (one place for the reasons, CS43).
- */
-export const PREDICTIVE_CARRIER_ACTION = 'Choose another carrier account on Name & number.';
+/** What a supervisor can do about the carrier, said after its reason on the disabled Predictive card (one place, CS43). */
+export { PREDICTIVE_CARRIER_ACTION };
 
 /** The disabled Predictive card's line: the reason, and for the carrier what to do about it (CS46). */
 export function predictiveCardReason(reason: PredictiveUnavailableReason): string {

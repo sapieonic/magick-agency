@@ -49,7 +49,7 @@ const ACCOUNT = DEFAULTS.accountId;
 const headers = { 'x-mgkvc-tenant': TENANT, 'x-mgkvc-account': ACCOUNT };
 
 /** The brake the route reads (`deps.runtime.predictive`); each test sets what it leads. */
-let brake: { ratioNow(campaignId: string): number | null } | undefined;
+let brake: { ratioNow(campaignId: string): number | null; holdReasonNow?(campaignId: string): 'day_over_target' | 'burst' | null } | undefined;
 
 function statsDeps(): AgencyCampaignRouteDeps {
   return {
@@ -60,7 +60,10 @@ function statsDeps(): AgencyCampaignRouteDeps {
         inboundCapabilityBySession: (ids: readonly string[]) => new Map(ids.map((id) => [id, true])),
       },
       // Read per request, so a test can swap the brake after the app is built.
-      predictive: { ratioNow: (id: string) => (brake ? brake.ratioNow(id) : null) },
+      predictive: {
+        ratioNow: (id: string) => (brake ? brake.ratioNow(id) : null),
+        holdReasonNow: (id: string) => brake?.holdReasonNow?.(id) ?? null,
+      },
     },
     callManager: { accountConcurrencyGuard: { getDistributedAccountCount: async () => ({ status: 'available', count: 1 }) } },
     statsCacheMs: 0,
@@ -309,6 +312,26 @@ describe('the campaign stats\' predictive block (integration)', () => {
     // Paused: no ratio, and no 1:1 reason, whatever a stale brake says.
     await getTestPool().query(`UPDATE agency_campaigns SET status = 'paused' WHERE id = $1`, [id]);
     expect(await predictive(id)).toMatchObject({ ratio: null, one_to_one_reason: null });
+  });
+
+  it('says when the brake itself holds the campaign back: the day over its target; null when not led or not running', async () => {
+    const campaign = await insertAgencyCampaign({ ...PREDICTIVE });
+    const id = campaign.id as string;
+    for (let k = 0; k < 3; k++) await insertAgentSession(id, { state: 'available' });
+    const state = new PredictivePacingState({
+      now: () => 0,
+      counts: async () => new Map([[id, { today: { answered: 100, abandoned: 5 }, lastMinute: { answered: 1, abandoned: 0 } }]]),
+      takeWaiting: () => 0,
+    });
+    brake = state;
+    expect((await predictive(id)).hold_reason).toBeNull();
+    const { rows: [row] } = await getTestPool().query('SELECT * FROM agency_campaigns WHERE id = $1', [id]);
+    state.track(row);
+    state.observe(id, { oneToOne: null, freeAgents: 3, agents: 3 });
+    await state.cadence();
+    expect(await predictive(id)).toMatchObject({ ratio: 1, one_to_one_reason: null, hold_reason: 'day_over_target' });
+    await getTestPool().query(`UPDATE agency_campaigns SET status = 'paused' WHERE id = $1`, [id]);
+    expect((await predictive(id)).hold_reason).toBeNull();
   });
 
   it('carries the agents and the minimum on the stall, so the strip can name them', async () => {

@@ -31,10 +31,12 @@
  *  - `agents`: the rollup's per-agent rows (the null "no agent" row included, so they sum to the
  *    totals) joined to `agentStateSeconds` (the shared occupancy intervals), with names. An agent
  *    who was online but placed nothing gets a row of zero dials.
- *    A predictive call an agent took (`pooled`, 0097) is in their rollup row as a dial; the live
- *    read of the calls each agent took (`insightsCallsTaken`, IN15) moves it out of their dials and
- *    their connect rate's numerator into `calls_taken` (CP19), run only where the campaign can hold
- *    pooled dials (`campaignMayHavePooledDials`).
+ *    A predictive call an agent took (`pooled`, 0097) is in their rollup row as a dial; the read
+ *    of the calls each agent took (`insightsCallsTaken`, IN15) moves it out of their dials and
+ *    their connect rate's numerator into `calls_taken` (CP19). It runs in the rollup read's own
+ *    snapshot over the buckets the rollup holds (none marked pending), so a lagging rollup never
+ *    has an agent's own dials taken away; only where the campaign can hold pooled dials
+ *    (`campaignMayHavePooledDials`).
  *  - `never_joined`: staffed agents with neither state time nor a dial in range.
  *  - `dnc_marked`: the campaign-scoped agent marks written in range.
  *  - `pending_buckets`: the rollup's `asOf`.
@@ -54,12 +56,8 @@ import {
   agencyInsightsPacingRepository,
   agencyInsightsReadRepository,
   agencyInsightsRollupRepository,
-} from '../../db/repositories/agency.repository.js';
-import {
-  campaignMayHavePooledDials,
-  insightsCallsTaken,
   type InsightsCallsTakenRow,
-} from '../../db/repositories/agency/insights-calls-taken.js';
+} from '../../db/repositories/agency.repository.js';
 import { agentNamesOrNone } from '../agency-agent-identity.js';
 import { cachedAllocation } from './allocation.js';
 import { campaignZone, rangeWire, type ServedInsightsRange } from './range.js';
@@ -105,8 +103,9 @@ export function outcomesByType(
 /**
  * An agent's rollup dial columns with the predictive calls they took moved out of their dials
  * and their connect rate's numerator (CP19, IN15). The rollup attributes a pooled call to the
- * agent it was put through to; the live count can run a few seconds ahead of the rollup, so each
- * subtraction stops at 0 rather than serve a negative count.
+ * agent it was put through to; the count covers the same buckets in the same snapshot, so it
+ * never exceeds what the rollup holds, and each subtraction still stops at 0 as a guard rather
+ * than serve a negative count.
  */
 export function withCallsTaken<T extends { dials: number; human_connects: number }>(
   dials: T,
@@ -133,7 +132,9 @@ export async function computeActivity(
   const q = { campaignId: campaign.id, tenantId: campaign.tenant_id, from: range.from, to: range.to };
   const catalog = campaign.disposition_catalog;
   const [rollup, freshness, callbacks, states, pacing, softphone, inbound, otherOutcomes, dnc, staffing, allocation] = await Promise.all([
-    agencyInsightsRollupRepository.activity({ ...q, successCodes: successCodes(catalog), overrideCodes: overrideCodes(catalog) }),
+    agencyInsightsRollupRepository.activity({
+      ...q, successCodes: successCodes(catalog), overrideCodes: overrideCodes(catalog), callsTakenFor: campaign,
+    }),
     agencyInsightsRollupRepository.asOf(q),
     agencyInsightsRollupRepository.callbackTiming({ ...q, now }),
     agencyInsightsRollupRepository.agentStateSeconds(q),
@@ -146,8 +147,7 @@ export async function computeActivity(
     cachedAllocation(campaign),
   ]);
   if (!rollup || !freshness || !callbacks) throw new InsightsCampaignGone();
-  const noAgentDials = rollup.agents.find((a) => a.agent_user_id === null)?.dials ?? 0;
-  const taken = campaignMayHavePooledDials(campaign, noAgentDials) ? await insightsCallsTaken(q) : [];
+  const taken = rollup.calls_taken;
 
   const labels = new Map((Array.isArray(catalog) ? catalog : []).filter((d) => d && typeof d.code === 'string').map((d) => [d.code, d.label ?? null]));
   const success = new Set(successCodes(catalog));

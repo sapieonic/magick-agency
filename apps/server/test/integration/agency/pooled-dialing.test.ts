@@ -842,6 +842,20 @@ describe('the team\'s dial activity on ring first (AS21, integration)', () => {
     expect(rt.teamDialActivity.stateFor(power.id as string)).toEqual({ ringing: false });
   });
 
+  it('a campaign that detects answering machines still rings for the team, though none of its dials may be cancelled (PR55)', async () => {
+    world = await makeWorld({ agents: 2, contacts: 1, teamDialActivityIntervalMs: 150, campaign: { machine_detection: true } });
+    const { rt, bridge, agents, campaignId } = world;
+    const got = agents.map(recordTeamFrames);
+    const attemptId = await world.dial();
+    await until(() => got[0]!.length === 1 && got[1]!.length === 1, 'ringing to the waiting agents');
+    expect(got[0]![0]!.frame).toEqual({ event: 'team_dial_activity', campaign_id: campaignId, ringing: true });
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+    expect(rt.dialer.placedRingingPooled(campaignId)).toBe(1);
+    bridge.end(attemptId, 'no_answer');
+    await until(() => got[0]!.length === 2, 'not ringing');
+    expect(got[0]![1]!.frame).toEqual({ event: 'team_dial_activity', campaign_id: campaignId, ringing: false });
+  });
+
   it('coalesced: one frame a change, at most one check an interval; a dial that ends unanswered turns it off', async () => {
     const interval = 300;
     world = await makeWorld({ agents: 2, contacts: 4, teamDialActivityIntervalMs: interval });

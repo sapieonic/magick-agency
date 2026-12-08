@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { AgencyPredictiveStats, AgencyPredictiveToday } from '../../types/agency-campaign';
 import {
   NO_AGENT_COUNTING,
+  ONE_TO_ONE_ADVICE,
+  PREDICTIVE_CARRIER_ACTION,
   RINGS_CANCELLED_COUNTING,
+  holdReasonText,
   oneToOneReasonText,
   predictiveCardLine,
   predictivePanelFigures,
@@ -45,6 +48,38 @@ describe('oneToOneReasonText', () => {
       .toBe('0 agents on the campaign, predictive needs 1');
     expect(oneToOneReasonText('agents_below_minimum')).toBe('fewer agents are on the campaign than its minimum');
     expect(oneToOneReasonText('new_reason' as never)).toBe('predictive dialling cannot run now');
+  });
+});
+
+describe('the advice and the setup card\'s carrier action', () => {
+  it('offers Power beside asking support, and names where to choose another carrier account', () => {
+    expect(ONE_TO_ONE_ADVICE.flag_off).toBe('Ask support to turn predictive dialling back on for this account, or switch it to Power.');
+    expect(PREDICTIVE_CARRIER_ACTION).toBe('Choose another carrier account on Name & number.');
+  });
+});
+
+describe('the brake\'s own hold (PD8)', () => {
+  it('says the day over its target and the burst in plain words; nothing otherwise', () => {
+    expect(holdReasonText('day_over_target', 2))
+      .toBe('Holding at 1:1: today’s abandoned rate is above the 2% target. It climbs again once the rate is back under.');
+    expect(holdReasonText('day_over_target', 1.5)).toContain('above the 1.5% target');
+    expect(holdReasonText('burst', 2)).toBe('Holding back: more than half of the last minute’s answers found nobody free.');
+    expect(holdReasonText(null, 2)).toBeNull();
+    expect(holdReasonText(undefined, 2)).toBeNull();
+  });
+
+  it('the panel says it under the ratio while running, not beside a 1:1 reason, not while paused', () => {
+    const held = engine({ ratio: 1, hold_reason: 'day_over_target' });
+    expect(predictivePanelFigures(held, GUARDRAIL, 'running').hold).toBe(holdReasonText('day_over_target', 2));
+    expect(predictivePanelFigures(held, GUARDRAIL, 'running').ratio.value).toBe('1');
+    expect(predictivePanelFigures(engine({ ratio: 1, hold_reason: 'day_over_target', one_to_one_reason: 'flag_off' }), GUARDRAIL, 'running').hold)
+      .toBeNull();
+    expect(predictivePanelFigures(held, GUARDRAIL, 'paused').hold).toBeNull();
+  });
+
+  it('Live floor\'s card adds it after the ratio', () => {
+    expect(predictiveCardLine(engine({ ratio: 0.8 + 0.4, hold_reason: 'burst' }), null))
+      .toBe('Predictive · 1.2 calls per free agent (most 2). Holding back: more than half of the last minute’s answers found nobody free.');
   });
 });
 
@@ -93,7 +128,8 @@ describe('predictivePanelFigures (Health)', () => {
     expect(f.ringsCancelled.value).toBe('12');
     expect(f.ringsCancelled.sub).toContain(RINGS_CANCELLED_COUNTING);
     expect(f.pooledDials.value).toBe('3,800');
-    expect(f.wait).toEqual({ value: '420 ms', sub: 'The middle wait. 9 in 10 within 1.3 s, over 620 calls joined to an agent today.', withheld: false });
+    expect(f.wait).toEqual({ value: '420 ms', sub: 'Usually 420 ms; 9 in 10 within 1.3 s. Over 620 calls joined to an agent today.', withheld: false });
+    expect(f.hold).toBeNull();
     expect(f.dayNote).toBe('today from midnight (Asia/Kolkata)');
   });
 

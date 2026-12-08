@@ -30,8 +30,14 @@
  * per campaign, in practice far fewer: on a busy campaign something is nearly always ringing and the
  * value seldom changes. Plus one frame per agent entering `available`.
  *
- * Memory: one small entry per campaign that has placed a ring-first dial in this process (kept
- * while the process runs, so an agent becoming available can be told the last value).
+ * Memory: one small entry per campaign that has placed a ring-first dial in this process, kept
+ * while pacing leads it predictively (so an agent becoming available can be told the last value)
+ * and forgotten ({@link forget}) when a tick finds it made power or pacing stops leading it (a
+ * stop, a completion, a deletion, a lost lease).
+ *
+ * **What counts as ringing.** Ring-first dials the carrier has taken that are not answered, ended
+ * or being cancelled (`AgencyDialer.placedRingingPooled`), whether or not pacing may cancel them: a
+ * campaign that detects answering machines rings for the team too (PR55 only stops the cancel).
  */
 import type { AgencyStationTeamDialActivityFrame, AgencyTeamDialActivity } from '@magick-agency/contracts/agency';
 import { createChildLogger } from '@magick-agency/observability';
@@ -45,7 +51,10 @@ const log = createChildLogger({ component: 'team-dial-activity' });
 export const TEAM_DIAL_ACTIVITY_INTERVAL_MS = 1_000;
 
 export interface TeamDialActivityDeps {
-  /** The campaign's ring-first dials ringing now: placed, not answered, ended or being cancelled. */
+  /**
+   * The campaign's ring-first dials ringing now: taken by the carrier (not being placed), not
+   * answered, ended or being cancelled; cancellable or not.
+   */
   ringing(campaignId: string): number;
   stations: Pick<StationRegistry, 'sessionIdsForCampaign' | 'send' | 'get'>;
   agents: Pick<AgentStateMachine, 'getMany'>;
@@ -106,10 +115,11 @@ export class TeamDialActivity {
   }
 
   /**
-   * `campaignId` is no longer predictive (a switch to power while paused, seen by the pacing tick):
-   * its value goes, its check is cancelled, and nothing more is sent to its agents, not even the
-   * closing `false` (the resume's `campaign_state` carries the mode, and a client clears its team
-   * words on it). A ring-first dial placed later (never, on a power campaign) would start afresh.
+   * `campaignId` is no longer dialled predictively here (a switch to power while paused, seen by
+   * the pacing tick, or pacing stopped leading it: stopped, completed, deleted, lease lost): its
+   * value goes, its check is cancelled, and nothing more is sent to its agents, not even the
+   * closing `false` (the `campaign_state` that told them carries the status and the mode, and a
+   * client clears its team words on it). A ring-first dial placed later would start afresh.
    */
   forget(campaignId: string): void {
     const entry = this.campaigns.get(campaignId);

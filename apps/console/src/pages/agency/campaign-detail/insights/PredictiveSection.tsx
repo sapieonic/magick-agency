@@ -14,7 +14,8 @@ import styles from './Insights.module.css';
  * stats have loaded.
  *
  * Today's abandoned rate is drawn against the brake's TARGET, on Health's meter in its `target`
- * tone (a neutral marker, no red past it: over the target is not about to pause); the pause limit
+ * tone (a neutral marker, no red past it: over the target is not about to pause; the rate's fill
+ * turns amber over the target, when the brake holds the campaign at 1:1); the pause limit
  * is a line of words, named as Health's own meter names it, because it is judged over the rolling
  * 24 hours, a different window, and one meter with both lines would compare unlike numbers silently.
  */
@@ -45,7 +46,13 @@ export function PredictiveSection({
           hint="How many customers the dialler rings for each free agent. It rises while agents wait and falls when customers answer with nobody free."
           value={figures.ratio.value}
           withheld={figures.ratio.withheld}
-          sub={figures.ratio.sub}
+          sub={figures.hold ? (
+            <>
+              <span className={styles.kpiLine}>{figures.ratio.sub}</span>
+              {/* The brake's own hold (PD8): why the ratio is held back now. */}
+              <span className={styles.kpiLine} data-testid="predictive-hold">{figures.hold}</span>
+            </>
+          ) : figures.ratio.sub}
           testId="kpi-predictive-ratio"
         />
         <Kpi
@@ -59,7 +66,8 @@ export function PredictiveSection({
                   ceilingPct={abandoned.targetPct}
                   ratePct={abandoned.ratePct}
                   scaleMaxPct={insightsScaleMaxPct(abandoned.targetPct, abandoned.ratePct)}
-                  // A goal, not where it pauses: a neutral marker, no red past it.
+                  // A goal, not where it pauses: a neutral marker, no red past it; amber when today's
+                  // rate is over it (the brake holds), never the pause limit's red.
                   tone="target"
                 />
               ) : null}

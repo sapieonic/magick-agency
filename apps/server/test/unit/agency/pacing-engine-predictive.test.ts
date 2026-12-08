@@ -651,6 +651,19 @@ describe('a switch of mode while paused reaches the agents (AS21)', () => {
     expect(frames.at(-1)).toMatchObject({ event: 'campaign_state', status: 'running', reason: 'resumed', dialling_mode: 'power' });
     expect(frames.at(-2)).toMatchObject({ event: 'campaign_state', status: 'paused', dialling_mode: 'predictive' });
   });
+
+  it('a predictive campaign that stops is forgotten too: its team entry does not outlive it', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 2 }]);
+    const forgot: string[] = [];
+    r.e.registerNotPredictive((id) => forgot.push(id));
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual([]);
+    // Stop pressed and nothing left live: the tick finalises it and gives up the lead.
+    r.rows['camp-p'] = { ...PREDICTIVE, status: 'stopping' };
+    repos.campaign.transitionStatus.mockResolvedValueOnce({ ...PREDICTIVE, status: 'stopped' });
+    await r.e.tickOnce('camp-p');
+    expect(forgot).toEqual(['camp-p']);
+  });
 });
 
 describe('surplus ringing is cancelled when the brake allows fewer', () => {

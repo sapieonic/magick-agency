@@ -76,6 +76,32 @@ describe('PredictiveSection', () => {
     expect(within(abandoned).queryByTestId('abandonment-meter')).toBeNull();
   });
 
+  it('held by the day over its target: the hold line under the ratio, the rate amber on the meter (not red)', () => {
+    const e = engine();
+    render(<PredictiveSection stats={stats(engine({
+      ratio: 1, hold_reason: 'day_over_target', today: { ...e.today!, abandoned: 16, abandoned_pct: 2.5 },
+    }))} campaignStatus="running" />);
+    expect(within(tile('kpi-predictive-ratio')).getByTestId('predictive-hold').textContent)
+      .toBe('Holding at 1:1: today’s abandoned rate is above the 2% target. It climbs again once the rate is back under.');
+    const meter = within(tile('kpi-predictive-abandoned')).getByTestId('abandonment-meter');
+    expect(meter.getAttribute('data-tone')).toBe('target');
+    expect(within(meter).getByTestId('abandonment-meter-rate').getAttribute('data-over')).toBe('true');
+    // Still a target: nothing tinted past it, as the pause limit's meter would be.
+    expect(within(meter).queryByTestId('abandonment-meter-beyond')).toBeNull();
+  });
+
+  it('a burst: the hold line says so; under the target the meter is not over', () => {
+    render(<PredictiveSection stats={stats(engine({ ratio: 0.9 + 0.1, hold_reason: 'burst' }))} campaignStatus="running" />);
+    expect(within(tile('kpi-predictive-ratio')).getByTestId('predictive-hold').textContent)
+      .toBe('Holding back: more than half of the last minute’s answers found nobody free.');
+    expect(within(tile('kpi-predictive-abandoned')).getByTestId('abandonment-meter-rate').getAttribute('data-over')).toBe('false');
+  });
+
+  it('nothing held: no hold line', () => {
+    render(<PredictiveSection stats={stats(engine({ hold_reason: null }))} campaignStatus="running" />);
+    expect(screen.queryByTestId('predictive-hold')).toBeNull();
+  });
+
   it('dialling 1:1: the ratio is 1 with the reason in plain words', () => {
     render(<PredictiveSection stats={stats(engine({ ratio: 1, agents_on_campaign: 6, one_to_one_reason: 'agents_below_minimum' }))} campaignStatus="running" />);
     expect(tile('kpi-predictive-ratio').textContent).toContain('Dialling 1:1: 6 agents on the campaign, predictive needs 10.');

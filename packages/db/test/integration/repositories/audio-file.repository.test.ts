@@ -13,6 +13,7 @@ vi.mock('../../../src/connection.js', () => ({
 
 // Must import AFTER vi.mock
 const { audioFileRepository } = await import('../../../src/repositories/audio-file.repository.js');
+const { announcementRepository } = await import('../../../src/repositories/announcement.repository.js');
 
 describe('audioFileRepository (integration)', () => {
   beforeEach(async () => {
@@ -21,6 +22,41 @@ describe('audioFileRepository (integration)', () => {
 
   afterAll(async () => {
     await closeTestPool();
+  });
+
+  describe('create in a caller\'s transaction', () => {
+    async function writeBoth(client: Parameters<typeof audioFileRepository.create>[1]) {
+      const id = randomUUID();
+      const file = await audioFileRepository.create({
+        tenant_id: uuidFor('tenant-1'), account_id: uuidFor('account-1'), name: `Clip ${id}`, slug: `clip-${id}`,
+        original_filename: 'clip.wav', content_type: 'audio/wav', size_bytes: 100, s3_key: `t/${id}/clip.wav`,
+        duration_seconds: 2, pcm_channels: 1,
+      }, client);
+      const announcement = await announcementRepository.create({
+        tenant_id: uuidFor('tenant-1'), account_id: uuidFor('account-1'), name: `Clip ${id}`, type: 'audio', audio_file_id: file.id,
+      }, client);
+      return { file, announcement };
+    }
+
+    it('rolled back, neither the file nor the announcement stands; committed, both do', async () => {
+      const client = await getTestPool().connect();
+      try {
+        await client.query('BEGIN');
+        const gone = await writeBoth(client);
+        expect(gone.file.pcm_channels).toBe(1);
+        await client.query('ROLLBACK');
+        expect(await audioFileRepository.findById(gone.file.id)).toBeNull();
+        expect(await announcementRepository.findById(gone.announcement.id)).toBeNull();
+
+        await client.query('BEGIN');
+        const kept = await writeBoth(client);
+        await client.query('COMMIT');
+        expect((await audioFileRepository.findById(kept.file.id))?.id).toBe(kept.file.id);
+        expect((await announcementRepository.findById(kept.announcement.id))?.audio_file_id).toBe(kept.file.id);
+      } finally {
+        client.release();
+      }
+    });
   });
 
   describe('create', () => {

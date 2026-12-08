@@ -171,6 +171,40 @@ describe('PredictivePacingState: short fallbacks and a new campaign\'s first che
     expect(s.ratio('c1', 5)).toBe(1);
   });
 
+  it('holdReasonNow: the day over its target, then a burst until the next check, then nothing; null untracked', async () => {
+    let clock = 0;
+    let minute = { today: { answered: 100, abandoned: 5 }, lastMinute: { answered: 2, abandoned: 0 } };
+    const s = new PredictivePacingState({ now: () => clock, counts: async () => new Map([['c1', minute]]), takeWaiting: () => 0 });
+    expect(s.holdReasonNow('c1')).toBeNull();
+    s.track(row('c1'));
+    expect(s.holdReasonNow('c1')).toBeNull();
+    s.observe('c1', { oneToOne: null, freeAgents: 2, agents: 5 });
+    await s.cadence();
+    // 5% of 100 answered today, over the 2% target: held at 1:1 by the day's rule.
+    expect(s.holdReasonNow('c1')).toBe('day_over_target');
+    // Back under the target, and more than half of 30 answers in the last minute abandoned.
+    minute = { today: { answered: 1000, abandoned: 16 }, lastMinute: { answered: 30, abandoned: 16 } };
+    clock = 60_000;
+    await s.cadence();
+    expect(s.holdReasonNow('c1')).toBe('burst');
+    // The 15 s rule runs in between: still the burst until the minute is judged again.
+    s.observe('c1', { oneToOne: null, freeAgents: 2, agents: 5 });
+    clock = 75_000;
+    await s.cadence();
+    expect(s.holdReasonNow('c1')).toBe('burst');
+    // Counts unreadable judge nothing: the reading stands.
+    minute = { today: { answered: Number.NaN, abandoned: 0 }, lastMinute: { answered: 0, abandoned: 0 } };
+    clock = 120_000;
+    await s.cadence();
+    expect(s.holdReasonNow('c1')).toBe('burst');
+    minute = { today: { answered: 1000, abandoned: 16 }, lastMinute: { answered: 30, abandoned: 1 } };
+    clock = 180_000;
+    await s.cadence();
+    expect(s.holdReasonNow('c1')).toBeNull();
+    s.forget('c1');
+    expect(s.holdReasonNow('c1')).toBeNull();
+  });
+
   it('judges a campaign tracked since the last check at its first cadence, not a minute later', async () => {
     let clock = 0;
     const counts = vi.fn(async (asked: ReadonlyArray<{ id: string }>) => new Map(asked.map((c) => [c.id, {

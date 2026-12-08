@@ -584,6 +584,28 @@ describe('the resolved clip is what reaches the customer', () => {
     }
   });
 
+  it('a carrier socket that was open and has closed: false at once, no wait (no clip can play there)', async () => {
+    // A power call on VoiceLink whose media socket dropped: the stream will not come back for
+    // this call, so waiting would only add silence before the caller's own hangup.
+    const world = makeWorld();
+    await dialWithStation(world);
+    const pstn = new PstnSocket();
+    answerCarrier(world, pstn);
+    // Closed on the wire; its `close` not yet handled, so the session still holds it.
+    pstn.readyState = 3;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const asked = world.bridge.playClipToCarrierThenHangUp('att-1', { clipHash: APOLOGY_HASH, outcome: 'abandoned' });
+      let settled: boolean | null = null;
+      void asked.then((v) => { settled = v; });
+      await flush();
+      expect(settled).toBe(false);
+      expect(pstn.mediaFrames).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('starts the apology before the customer can notice silence — with a real disk read in the path', async () => {
     const world = makeWorld();
     const { pstn, answeredAt } = await loseAgentThenAnswer(world);

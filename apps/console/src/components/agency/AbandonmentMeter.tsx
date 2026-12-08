@@ -77,7 +77,8 @@ interface AbandonmentMeterProps {
   /**
    * `limit` (default): the line is where the campaign pauses, red, with the stretch past it tinted.
    * `target` (read-only): a goal the dialler steers to, drawn as a neutral marker with no tint, so
-   * a rate over it does not read as about to pause.
+   * a rate over it does not read as about to pause; a rate over it is filled amber (`data-over`),
+   * the brake's warning, never the limit's red.
    */
   tone?: 'limit' | 'target';
 }
