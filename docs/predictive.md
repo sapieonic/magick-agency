@@ -737,6 +737,7 @@ Status: built (2026-12-07), reviewed; the pilot not started.
 | PR54 | **Hidden predictive numbers neither hold nor fail a save**: the ceiling, the target and the fewest agents are judged only while Predictive is chosen; under Power they are sent only within the server's bounds (CS41) | Default, pending Manas |
 | PR55 | **No surplus cancel on a campaign that detects answering machines.** With `machine_detection` on, pacing never surplus-cancels its ring-first dials, on the ring-first path (PR21) or the 1:1 fall back (PR31), and a dial placed with detection is never cancellable even after detection is turned off. Synchronous detection (PR44) holds the carrier's answer up to 4 s after a person picks up, so a dial that reads as ringing may already be a person: a cancel would hang up on them, counted nowhere (not answered, not abandoned, unseen by the brake and the guardrail). An over-dial answered with no agent free gets the no-agent action and counts as abandoned, which the brake sees. If a carrier's final callback says a call we cancelled was answered, it is logged at warn with its attempt id (`persistLateCarrierTerminal`). Amends PR21, PR31 and PR44 | Default, pending Manas |
 | PR56 | **The team words are cleared on a switch to power.** The station's `campaign_state` frame carries `dialling_mode`; the resume's frame is the first word of a switch made while paused. `power` clears the clients' team words, and they take no `team_dial_activity` until a `ready` says predictive; `predictive` starts them, not ringing. The server forgets the campaign's team value at the first pacing tick that finds it not predictive and sends its agents no more team frames (no closing `false` for ring-first calls still ringing, PR31; none on entering available); before that tick an agent entering available can be sent the old value once, which the resume's frame then clears. The team words sit in the waiting card, out of the band's live region, on both clients (AS21). Amends PR43 | Default, pending Manas |
+| PR57 | **The simulator picks at the answer, as the live system does** (PR17): an answered customer with nobody free is abandoned at once, and the brake counts them as customers who waited (`takeNoAgentAnswers`). A wait inside the grace is a what-if (`answerWaitMs`, the script's `--answer-wait-ms`), and the answering-machine check's silence another (`--machine-detection-ms`); the script prints which it simulated | Default, pending Manas |
 
 ## 15. Decisions for Manas: a brief
 
@@ -747,7 +748,7 @@ are decided before day 1.
 
 ### Accept as defaults (one decision)
 
-PR16–PR20, PR22, PR24–PR33 (phase 2's engine as built); PR35–PR51, PR53–PR56 (phase 3 as built);
+PR16–PR20, PR22, PR24–PR33 (phase 2's engine as built); PR35–PR51, PR53–PR57 (phase 3 as built);
 CS27–CS44 (choosing the mode in the console), AS21, CP19, TP21, RP17, IN15, MV159, OD2 as amended,
 PL17. Each says what it does and why; none changes behaviour beyond what this file and the linked
 docs describe.
@@ -767,5 +768,6 @@ docs describe.
 
 ### Before the pilot, not a ruling
 
-The staging database go/no-go run (§9) and a rerun of §9's figures with the live behaviour
-(no waiting inside the grace, PR17), which the simulator gained for this purpose.
+The staging database go/no-go run (§9), with the live behaviour (the script's default since phase
+3). §9's histogram figures were rerun with it ("Rerun with the live behaviour (phase 3)"): the
+abandoned figures rise a little at 10 agents and stay far under the target.
