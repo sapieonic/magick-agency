@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { FieldError } from '../../../../components/common/FieldError';
+import { ABANDON_CLIP_ACCEPT } from '../../../../api/abandonClips';
 import styles from './DiallingModeBlock.module.css';
 
 /** One of the account's recorded messages, as the picker lists it. */
@@ -44,6 +45,9 @@ export const CLIP_HINT_PREDICTIVE = 'Customers hear this, then the call ends. It
 
 /** The picker's line in Advanced, beside the abandonment limit (CS39). */
 export const CLIP_HINT_ADVANCED = 'Customers who answer when no agent is free hear this, then the call ends.';
+
+/** What makes a good message, said under its line in either place (CS47). */
+export const CLIP_GUIDANCE = 'Say who is calling and that you will call back. Keep it under 10 seconds.';
 
 /** A file's name without its extension: the name a new message is given unless the supervisor changes it. */
 export function clipNameOfFile(file: File): string {
@@ -153,12 +157,14 @@ export function AbandonClipPicker({
     }
   }
 
-  const describedBy = [hintId, finding ? findingId : null].filter(Boolean).join(' ');
+  const guidanceId = `${uid}-guidance`;
+  const describedBy = [hintId, guidanceId, finding ? findingId : null].filter(Boolean).join(' ');
 
   return (
     <div className={styles.clip} data-testid="abandon-clip">
       <label className={styles.fieldLabel} htmlFor={selectId}>Message</label>
       <p className={styles.hint} id={hintId}>{hint}</p>
+      <p className={styles.hint} id={guidanceId} data-testid="abandon-clip-guidance">{CLIP_GUIDANCE}</p>
       {error && clips === null ? (
         <p className={styles.hint} role="status" data-testid="abandon-clip-error">
           {`${error} `}
@@ -197,7 +203,8 @@ export function AbandonClipPicker({
             <input
               ref={fileRef}
               type="file"
-              accept="audio/*,.wav,.mp3"
+              // The contract's extensions (.wav, .mp3, .ogg): what the server takes, nothing it refuses.
+              accept={ABANDON_CLIP_ACCEPT}
               className="sr-only"
               tabIndex={-1}
               aria-hidden="true"

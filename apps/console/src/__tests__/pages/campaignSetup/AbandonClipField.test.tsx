@@ -21,7 +21,10 @@ vi.mock('../../../hooks/useAbandonClips', () => ({
     uploadAvailable: mocks.uploadAvailable, loading: false, error: null, uploading: false, reload: mocks.reload, upload: mocks.upload,
   }),
 }));
-vi.mock('../../../api/abandonClips', () => ({ fetchAbandonClipBlobUrl: mocks.fetchAbandonClipBlobUrl }));
+vi.mock('../../../api/abandonClips', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/abandonClips')>()),
+  fetchAbandonClipBlobUrl: mocks.fetchAbandonClipBlobUrl,
+}));
 
 import { AbandonClipField } from '../../../pages/campaigns/agency/setup/AbandonClipField';
 

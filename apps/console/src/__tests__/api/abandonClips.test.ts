@@ -17,6 +17,7 @@ import {
   ABANDON_CLIP_FAILED_COPY,
   ABANDON_CLIP_GONE_COPY,
   ABANDON_CLIP_REFUSAL_COPY,
+  ABANDON_CLIP_UNKNOWN_REFUSAL_COPY,
   ABANDON_CLIP_UPLOAD_REFUSAL_COPY,
   abandonClipAudioUrl,
   fetchAbandonClipBlobUrl,
@@ -120,6 +121,17 @@ describe('uploadAbandonClip', () => {
     mocks.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
     result = await uploadAbandonClip(new File(['x'], 'a.wav'), '', 't-1', 'a-1');
     expect(!result.ok && result.refusal).toEqual({ code: 'unknown', status: null, uploadReason: null, message: NETWORK_ERROR_MESSAGE });
+  });
+});
+
+describe('a refusal the console does not know', () => {
+  it('says the console’s own words, never the server’s sentence (AS15)', async () => {
+    mocks.fetch.mockResolvedValue(respond(500, { error: 'Internal Server Error', code: 'something_new', message: 'server words' }));
+    const result = await uploadAbandonClip(new File(['x'], 'a.wav'), '', 't-1', 'a-1');
+    expect(!result.ok && result.refusal).toEqual({
+      code: 'unknown', status: 500, uploadReason: null, message: 'The clip couldn’t be uploaded. Try again in a moment.',
+    });
+    expect(!result.ok && result.refusal.message).toBe(ABANDON_CLIP_UNKNOWN_REFUSAL_COPY);
   });
 });
 
