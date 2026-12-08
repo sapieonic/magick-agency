@@ -226,3 +226,40 @@ describe('a power campaign keeps its words', () => {
     expect(teamLine()).toBeNull();
   });
 });
+
+describe('the call screen on a predictive campaign says the customer is waiting (AS22)', () => {
+  const bridged = (msAgo: number) => ({ event: 'bridged', attempt_id: 'att-1', bridged_at: new Date(Date.now() - msAgo).toISOString() });
+  const campaignState = (status: string, reason: string, dialling_mode?: string) => ({
+    event: 'campaign_state', campaign_id: 'camp-1', status, reason, dialing: status === 'running', message: '',
+    ...(dialling_mode ? { dialling_mode } : {}),
+  });
+
+  it('one line for the call’s first seconds: greet them now', async () => {
+    await available({ team_dial_activity: { ringing: true } });
+    await emit({ event: 'reserved', attempt: ATTEMPT }, bridged(0));
+    expect(screen.getByTestId('greet-now-body').textContent).toBe('The customer is already on the line. Greet them now.');
+    expect(STATION_COPY.greetNow).toBe('The customer is already on the line. Greet them now.');
+  });
+
+  it('not once the first seconds have passed (a reconnect mid-call)', async () => {
+    await available({ team_dial_activity: { ringing: true } });
+    await emit({ event: 'reserved', attempt: ATTEMPT }, bridged(30_000));
+    expect(screen.getByTestId('talk-timer')).toBeTruthy();
+    expect(screen.queryByTestId('greet-now')).toBeNull();
+  });
+
+  it('never on a power campaign', async () => {
+    await available();
+    await emit({ event: 'reserved', attempt: ATTEMPT }, bridged(0));
+    expect(screen.getByTestId('talk-timer')).toBeTruthy();
+    expect(screen.queryByTestId('greet-now')).toBeNull();
+  });
+
+  it('never after a switch to power (campaign_state names the mode)', async () => {
+    await available({ team_dial_activity: { ringing: false } });
+    await emit(campaignState('paused', 'paused_by_supervisor'), campaignState('running', 'resumed', 'power'));
+    await emit({ event: 'reserved', attempt: ATTEMPT }, bridged(0));
+    expect(screen.getByTestId('talk-timer')).toBeTruthy();
+    expect(screen.queryByTestId('greet-now')).toBeNull();
+  });
+});

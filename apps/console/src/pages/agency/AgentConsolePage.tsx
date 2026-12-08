@@ -48,6 +48,7 @@ import {
   CallLaterCard,
   FinishCard,
   DeviceCheckTiles,
+  GreetNowLine,
   ListenNoticeLine,
   MyDayCard,
   NoInternetCard,
@@ -729,6 +730,10 @@ function StationScreen({
 
   // The supervisor line (spec 02b): a message, else what became of a help request, or its refusal.
   const supervisorBanner = <SupervisorBanner station={station} help={help} />;
+  // AS22: a predictive campaign's customer is already waiting when the call is put through.
+  const greetNow = screen === 'on_call' && teamCalls !== null && live?.bridgedAt
+    ? <GreetNowLine key={live.attempt.attempt_id} bridgedAt={live.bridgedAt} clock={clock} />
+    : null;
 
   // ── The band's right side ───────────────────────────────────────────────────
   let bandSide: ReactNode = null;
@@ -1303,7 +1308,7 @@ function StationScreen({
         menu={menu}
         bandSide={bandSideWithFlash}
         bandSubtitle={bandSubtitle}
-        banners={<>{micBannerNode}{stateBanner}{supervisorBanner}<StationListenFirstNotice /></>}
+        banners={<>{micBannerNode}{stateBanner}{supervisorBanner}<StationListenFirstNotice />{greetNow}</>}
         bodyClassName={bodyClass}
         bodyRef={bodyRef}
         connectFlash={cons.connectFlashAttemptId !== null}
