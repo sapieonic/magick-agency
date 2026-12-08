@@ -68,10 +68,14 @@ export function diallingFromCampaign(campaign: Partial<AgencyCampaign>): Diallin
  *  - `all`: the mode and the five settings;
  *  - `settings_only`: the five settings, not the mode (the campaign is neither a draft nor paused,
  *    so the mode cannot change: the cards are read-only);
+ *  - `power_only`: `agency_predictive_enabled` is off on a campaign stored as predictive, whose
+ *    mode may change: `dialling_mode: 'power'` once Power is chosen, nothing else (CS45). The server
+ *    checks the flag only to make a campaign predictive, so a switch back to Power is allowed;
+ *    nothing here can send Predictive;
  *  - `none`: `agency_predictive_enabled` is off: nothing predictive is sent, so the campaign keeps
  *    what it stores (PD10: a predictive campaign keeps its mode and dials 1:1).
  */
-export type DiallingPayloadScope = 'all' | 'settings_only' | 'none';
+export type DiallingPayloadScope = 'all' | 'settings_only' | 'power_only' | 'none';
 
 /**
  * The dialling fields of a save. The three predictive numbers are shown (and checked) only under
@@ -82,6 +86,7 @@ export type DiallingPayloadScope = 'all' | 'settings_only' | 'none';
  */
 export function diallingPayload(state: DiallingConfigState, scope: DiallingPayloadScope): Partial<AgencyCampaign> {
   if (scope === 'none') return {};
+  if (scope === 'power_only') return state.mode === 'power' ? { dialling_mode: 'power' } : {};
   return {
     ...(scope === 'all' ? { dialling_mode: state.mode } : {}),
     ...(state.mode === 'predictive' || Object.keys(diallingFindings({ ...state, mode: 'predictive' }, Number.NaN)).length === 0
@@ -101,7 +106,9 @@ export function diallingPayload(state: DiallingConfigState, scope: DiallingPaylo
  * Predictive only (PR52, a question for Manas) and the server would run it on a power campaign's
  * paced dials. The screen says so (`MACHINE_CHECK_OFF_LINE`); it is never turned off silently.
  */
-export function toPower(state: DiallingConfigState): DiallingConfigState {
+export function toPower(state: DiallingConfigState, opts: { flagOff?: boolean } = {}): DiallingConfigState {
+  // With the flag off only the mode is sent (`power_only`): the check is left as stored, never said turned off.
+  if (opts.flagOff) return { ...state, mode: 'power' };
   return { ...state, mode: 'power', machineDetection: false };
 }
 
@@ -145,7 +152,11 @@ export const DIALLING_MODE_CARDS: readonly { value: AgencyDiallingMode; title: s
   },
 ];
 
-export type PredictiveUnavailableReason = 'carrier' | 'media_workers';
+/**
+ * `flag_off`: `agency_predictive_enabled` is off on a campaign stored as predictive (CS45): How to
+ * dial is shown only so it can be switched to Power.
+ */
+export type PredictiveUnavailableReason = 'carrier' | 'media_workers' | 'flag_off';
 
 /**
  * Why Predictive cannot be chosen, in one line each (§3): the same sentences as the campaign's
@@ -154,7 +165,21 @@ export type PredictiveUnavailableReason = 'carrier' | 'media_workers';
 export const PREDICTIVE_UNAVAILABLE_COPY: Record<PredictiveUnavailableReason, string> = {
   carrier: predictiveReasonSentence('carrier_not_capable'),
   media_workers: predictiveReasonSentence('media_workers'),
+  flag_off: predictiveReasonSentence('flag_off'),
 };
+
+/**
+ * What a supervisor can do about the carrier: said after its reason on the disabled Predictive card.
+ * Pending the same sentence in `utils/agency/predictive.ts` (one place for the reasons, CS43).
+ */
+export const PREDICTIVE_CARRIER_ACTION = 'Choose another carrier account on Name & number.';
+
+/** The disabled Predictive card's line: the reason, and for the carrier what to do about it (CS46). */
+export function predictiveCardReason(reason: PredictiveUnavailableReason): string {
+  return reason === 'carrier'
+    ? `${PREDICTIVE_UNAVAILABLE_COPY.carrier} ${PREDICTIVE_CARRIER_ACTION}`
+    : PREDICTIVE_UNAVAILABLE_COPY[reason];
+}
 
 /**
  * The line under the cards on a predictive campaign that cannot dial predictively now (PD10).
@@ -167,7 +192,21 @@ export function predictiveUnavailableLine(reason: PredictiveUnavailableReason, c
   if (reason === 'carrier' && carrierChanged) {
     return `${PREDICTIVE_UNAVAILABLE_COPY.carrier} A save with Predictive will be refused: choose Power, or another carrier account on Name & number.`;
   }
+  if (reason === 'flag_off') {
+    return `${PREDICTIVE_UNAVAILABLE_COPY.flag_off} Until that changes, this campaign dials 1:1. You can switch it to Power.`;
+  }
   return `${PREDICTIVE_UNAVAILABLE_COPY[reason]} Until that changes, this campaign dials 1:1.`;
+}
+
+/**
+ * The retry dialog's line for a predictive parent (CS37, amended by CS45): a retry inherits the
+ * mode (PD12), and the mode changes while the retry is a draft or paused. With the flag off it
+ * dials 1:1 (PD10) and can still be switched to Power there.
+ */
+export function retryPredictiveLine(parentName: string, flagOn: boolean): string {
+  return flagOn
+    ? `The retry dials predictively, as ${parentName} does. You can change that in its settings while it is a draft or paused.`
+    : `The retry is predictive, as ${parentName} is. ${PREDICTIVE_UNAVAILABLE_COPY.flag_off.replace(/\.$/, '')}, so it dials 1:1. You can switch it to Power in its settings while it is a draft or paused.`;
 }
 
 /**
@@ -234,7 +273,7 @@ export const DIALLING_CONFLICT_COPY = {
 /** The fact under the cards with fewer agents ticked than the minimum, or null. */
 export function teamSizeNote(ticked: number, minAgents: number): string | null {
   if (!Number.isInteger(minAgents) || minAgents < 1 || ticked >= minAgents) return null;
-  return `With fewer than ${formatCount(minAgents)} agents this campaign will dial 1:1 until more join.`;
+  return `With fewer than ${formatCount(minAgents)} agents working (on a break doesn’t count), this campaign will dial 1:1 until more join.`;
 }
 
 /* ── The settings' bounds (the server's, `validatePredictiveSettings`) ─── */

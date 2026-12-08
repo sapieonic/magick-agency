@@ -76,7 +76,7 @@ vi.mock('../../api/agencyInsights', () => ({
 
 import SettingsPage from '../../pages/agency/AgencyCampaignSettingsPage';
 import * as insightsSamples from '../helpers/insights';
-import { currentTab, openTab, saveSettings } from '../helpers/settingsForm';
+import { currentTab, openAgentsAdvanced, openTab, saveSettings } from '../helpers/settingsForm';
 import { resetCampaignTabBadgesForTests } from '../../hooks/useCampaignTabBadges';
 
 const PLIVO_OWN: AgencyCarrier = {
@@ -146,9 +146,8 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('with the flag off', () => {
-  it('shows no cards and sends nothing predictive', async () => {
+  it('shows no cards on a power campaign and sends nothing predictive', async () => {
     mocks.flags = new Set();
-    mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'predictive' }));
     renderPage();
     await screen.findByLabelText(/campaign name/i);
     expect(screen.queryByTestId('dialling-mode')).toBeNull();
@@ -156,6 +155,80 @@ describe('with the flag off', () => {
     saveSettings();
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
     expect(sentPredictiveKeys()).toEqual([]);
+  });
+
+  describe('a campaign stored as predictive (CS45)', () => {
+    beforeEach(() => {
+      mocks.flags = new Set();
+      mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'predictive', machine_detection: true }));
+    });
+
+    it('shows Predictive chosen but disabled with the flag-off reason, and nothing else of the block', async () => {
+      renderPage();
+      await screen.findByLabelText(/campaign name/i);
+      openTab('agents');
+      expect(radio('Predictive').checked).toBe(true);
+      expect(radio('Predictive').disabled).toBe(true);
+      expect(radio('Power').disabled).toBe(false);
+      expect(within(screen.getByTestId('dialling-mode-cards')).getByText('Predictive dialling is not turned on for this account.')).toBeTruthy();
+      expect(screen.getByTestId('dialling-mode-one-to-one').textContent).toBe(
+        'Predictive dialling is not turned on for this account. Until that changes, this campaign dials 1:1. You can switch it to Power.',
+      );
+      expect(screen.queryByTestId('predictive-settings')).toBeNull();
+      expect(screen.queryByTestId('machine-detection')).toBeNull();
+      expect(screen.queryByTestId('dialling-team-size')).toBeNull();
+      // The message stays in Advanced (CS39): How to dial holds nothing but the cards.
+      expect(screen.getByTestId('abandon-clip-advanced')).toBeTruthy();
+    });
+
+    it('sends nothing predictive when Power is not chosen', async () => {
+      renderPage();
+      await screen.findByLabelText(/campaign name/i);
+      saveSettings();
+      await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+      expect(sentPredictiveKeys()).toEqual([]);
+    });
+
+    it('switches it to Power: a save sends `dialling_mode: power` and only that', async () => {
+      renderPage();
+      await screen.findByLabelText(/campaign name/i);
+      openTab('agents');
+      fireEvent.click(radio('Power'));
+      expect(radio('Power').checked).toBe(true);
+      // Nothing is said turned off: with the flag off the check is not sent.
+      expect(screen.queryByTestId('machine-detection-turned-off')).toBeNull();
+      saveSettings();
+      await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+      expect(sentPredictiveKeys()).toEqual(['dialling_mode']);
+      expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power' });
+    });
+
+    it('reaches "switch to Power first" from contact assignment, and sends both', async () => {
+      mocks.flags = new Set(['agency_contact_assignment_enabled']);
+      renderPage();
+      await screen.findByLabelText(/campaign name/i);
+      openAgentsAdvanced();
+      fireEvent.click(within(screen.getByTestId('assignment-mode')).getByRole('radio', { name: /Own contacts only/ }));
+      const prompt = screen.getByTestId('assignment-conflict');
+      expect(within(prompt).getByText('Predictive needs a shared list. To assign customers to agents, switch to Power first.')).toBeTruthy();
+      fireEvent.click(within(prompt).getByRole('button', { name: 'Switch to Power' }));
+      saveSettings();
+      await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+      expect(sentPredictiveKeys()).toEqual(['dialling_mode']);
+      expect(mocks.updateAgencyCampaign.mock.calls[0]![1]).toMatchObject({ dialling_mode: 'power', assignment_mode: 'strict' });
+    });
+
+    it('is read-only on a running campaign, with the lock line, and sends nothing predictive', async () => {
+      mocks.getAgencyCampaign.mockResolvedValue(campaign({ dialling_mode: 'predictive', status: 'running' }));
+      renderPage();
+      await screen.findByLabelText(/campaign name/i);
+      openTab('agents');
+      expect((screen.getByTestId('dialling-mode-cards') as HTMLFieldSetElement).disabled).toBe(true);
+      expect(screen.getByTestId('dialling-mode-locked').textContent).toBe('Pause the campaign to change how it dials.');
+      saveSettings();
+      await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+      expect(sentPredictiveKeys()).toEqual([]);
+    });
   });
 });
 
@@ -215,7 +288,7 @@ describe('a paused campaign', () => {
 
   it.each([
     ['carrier', { carriers: [{ ...PLIVO_OWN, supports_predictive: false }], mediaWorkers: false },
-      'This campaign’s carrier account cannot stop a call while it rings.'],
+      'This campaign’s carrier account cannot stop a call while it rings. Choose another carrier account on Name & number.'],
     ['media workers', { carriers: [PLIVO_OWN], mediaWorkers: true },
       'This service cannot dial predictively yet.'],
   ] as const)('shows Predictive disabled for the %s, with the reason', async (_name, setup, line) => {

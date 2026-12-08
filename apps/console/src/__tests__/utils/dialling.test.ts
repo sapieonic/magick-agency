@@ -149,9 +149,9 @@ describe('why Predictive cannot be chosen', () => {
 
 describe('the team-size fact', () => {
   it('only below the minimum, with the number as set', () => {
-    expect(teamSizeNote(3, 10)).toBe('With fewer than 10 agents this campaign will dial 1:1 until more join.');
+    expect(teamSizeNote(3, 10)).toBe('With fewer than 10 agents working (on a break doesn’t count), this campaign will dial 1:1 until more join.');
     expect(teamSizeNote(10, 10)).toBeNull();
-    expect(teamSizeNote(0, 1500)).toBe('With fewer than 1,500 agents this campaign will dial 1:1 until more join.');
+    expect(teamSizeNote(0, 1500)).toBe('With fewer than 1,500 agents working (on a break doesn’t count), this campaign will dial 1:1 until more join.');
     expect(teamSizeNote(1, Number.NaN)).toBeNull();
   });
 });
