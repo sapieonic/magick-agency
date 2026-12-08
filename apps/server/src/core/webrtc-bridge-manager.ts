@@ -1368,10 +1368,12 @@ export class WebRtcBridgeManager {
    * clip cache (`tts/tts-file-cache.ts`), so the caller resolves it however it
    * likes.
    *
-   * **The first frame goes out before the first await**, because the whole
-   * requirement is that the customer hears nothing longer than the clip's own
-   * latency; {@link PacedAudioStreamer} sends frame 0 at the top of its loop and
-   * only then sleeps to the schedule.
+   * **The first frame goes out as soon as there is media to play into**, because
+   * the whole requirement is that the customer hears nothing longer than the clip's
+   * own latency: with the carrier's media up it goes before the first await
+   * ({@link PacedAudioStreamer} sends frame 0 at the top of its loop and only then
+   * sleeps to the schedule); with the stream not open yet, as soon as its `start`
+   * lands (the wait below, logged as `waitedMs` on the "Playing clip" line).
    *
    * **Playback is paced at real time, not blasted.** The clip is streamed in 20ms
    * frames against a monotonic schedule: a carrier's jitter buffer discards audio pushed faster than it plays, so a
@@ -1381,10 +1383,13 @@ export class WebRtcBridgeManager {
    * {@link CLIP_TAIL_GRACE_MS}, which covers the provider's own buffering, and it
    * is skipped when playback aborted because then there is nothing left to drain.
    *
-   * **It waits for the carrier's media** when the leg is not up yet, up to
+   * **It waits for the carrier's media** when the stream has not opened yet, up to
    * {@link CLIP_MEDIA_WAIT_MS}: on a carrier whose stream follows our answer XML
    * (Plivo, Twilio) a ring-first call learns there is nobody free before the stream
-   * exists. The first frame then goes out as soon as the stream's `start` lands.
+   * exists. The first frame then goes out as soon as the stream's `start` lands. It
+   * never waits on a carrier socket that was open and has closed (a dropped
+   * VoiceLink socket, say): no clip can play there, so it returns false at once
+   * rather than hold the customer in silence.
    *
    * Returns false when there is nothing to play onto (no session, already
    * ending, the carrier's media not up within the wait, or the clip is not on this replica's disk). A
@@ -1400,12 +1405,19 @@ export class WebRtcBridgeManager {
   ): Promise<boolean> {
     const session = this.findByCorrelationId(correlationId);
     if (!session || session.isTearingDown) return false;
+    const waitFrom = Date.now();
     if (session.pstnWs?.readyState !== 1 /* OPEN */ || !session.providerMediaReady) {
+      // A socket that was open and is gone will not come back for this call: nothing to wait for.
+      if (session.pstnWs && session.pstnWs.readyState !== 1 /* OPEN */) {
+        log.warn({ callId: session.callId }, 'Carrier media socket closed — cannot play the abandon clip');
+        return false;
+      }
       if (!await this.waitForCarrierMedia(session, CLIP_MEDIA_WAIT_MS) || session.isTearingDown) {
-        log.warn({ callId: session.callId, waitedMs: CLIP_MEDIA_WAIT_MS }, 'Carrier media not up for the abandon clip — cannot play');
+        log.warn({ callId: session.callId, waitedMs: Date.now() - waitFrom }, 'Carrier media not up for the abandon clip — cannot play');
         return false;
       }
     }
+    const waitedMs = Date.now() - waitFrom;
 
     const clip = this.convertClipForCarrier(session, opts.clipHash);
     if (!clip) {
@@ -1415,7 +1427,8 @@ export class WebRtcBridgeManager {
 
     const clipMs = Math.ceil((clip.buffer.length / clip.byteRate) * 1000);
     log.info(
-      { callId: session.callId, outcome: opts.outcome, clipMs },
+      // `waitedMs`: the silence before the clip while the carrier's stream opened (0 when it was up).
+      { callId: session.callId, outcome: opts.outcome, clipMs, waitedMs },
       'Playing clip to carrier leg before hangup',
     );
 
@@ -1463,7 +1476,11 @@ export class WebRtcBridgeManager {
     return session.carrier ? session.carrier.media.encodeClip(clip.pcm16, clip.sampleRate) : null;
   }
 
-  /** {@link WebRtcBridgeSession.whenCarrierMediaReady}, given up as false after `ms`. */
+  /**
+   * {@link WebRtcBridgeSession.whenCarrierMediaReady}, given up as false after `ms`. A waiter the
+   * timeout gave up on stays in the session's `mediaReadyWaiters` until the stream starts or the
+   * session's teardown releases it (`destroy` settles every waiter), so it never outlives the call.
+   */
   private async waitForCarrierMedia(session: WebRtcBridgeSession, ms: number): Promise<boolean> {
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
