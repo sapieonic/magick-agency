@@ -1338,6 +1338,36 @@ turned on:
    alert `agy-predictive-abandoned-near-target` routes to whoever watches the pilot, and that
    person is named for each pilot day.
 
+8. **Success, set before day 1.** Written down and agreed with Manas before the flag goes on, so
+   the pilot is judged against a bar, not explained afterwards. A starting proposal: agents' talk
+   time at least 25% above the baseline below; the pilot's abandoned rate (all pilot days pooled)
+   at or under the target (2%), and no closed day over the pause limit (3%); no customer complaint
+   tied to the pilot; pooled bind latency p99 under 150 ms.
+9. **A baseline.** At least 5 power days of the same campaign (or the same list type) and team,
+   collected before the switch: agents, answer rate, talk time per agent hour, abandoned rate. The
+   pilot's days are compared with these, not with days nobody kept.
+10. **Duration and checkpoints.** Two weeks, with a go/stop review at day 3 and day 7, each with a
+    named decider (Manas, or who he names) and the watcher's figures.
+11. **Lines.** The account's line limit (`max_concurrent_calls`) at least the ceiling × the agents
+    (20 lines for 10 agents at 2.0); under it the gain is capped silently by the account's split.
+12. **Customers who call back.** Every ring cancelled as surplus leaves a missed call, and a
+    customer who heard the message will often ring back. Before day 1: an inbound route on the
+    pilot campaign's caller IDs (`docs/inbound.md`), sticky to the agent who last spoke to the
+    caller where there is one, else to the campaign's agents; and enough caller IDs for the
+    dials: at ceiling 2.0 the campaign places about twice the dials an hour of a power campaign,
+    and a number that rings too often is more likely to be marked as spam by caller-ID apps.
+13. **The message.** Recorded for the pilot and listened to: it says who is calling and that the
+    customer will be called back, in under 10 seconds; for collections it never mentions the debt
+    (someone else may have answered).
+14. **The agents' briefing.** Calls now ring for the team and the customer's card arrives as they
+    answer, so the customer is already on the line: speak first ("Hello, this is <name> from
+    <company>"). With the answering-machine check on, the customer may have waited a few seconds
+    in silence.
+15. **The answering-machine check.** Its staging verification (PR46) has an owner and a date before
+    any pilot campaign turns it on; until then it stays off.
+16. **Out of hours.** Who may switch the campaign back to power (or turn the flag off) in the
+    evening and at weekends, and how they are reached.
+
 **Turning it on.** In super-admin's flags, `agency_predictive_enabled` on the pilot **account**
 (not the tenant), with the reason ("Predictive pilot, <campaign>, approved by Manas on <date>").
 Then, in the console, only that account's New campaign and Settings show the dialling mode cards.
@@ -1361,13 +1391,17 @@ start or resume it.
 **When to switch the campaign back to power** (pause it, Settings › Agents & timing › Power,
 resume; the mode changes only while paused):
 
-- the 24-hour guardrail paused it (`auto_paused_abandonment`), or its day rate passed the target on
-  two pilot days;
+- the 24-hour guardrail paused it (`auto_paused_abandonment`), or a closed day's rate ended more
+  than 0.5 points over the target, or the pilot's pooled rate (all pilot days) is over the target
+  (a day's rate that sits round the target while the brake works is its normal state on a list
+  with high answer rates, PR8);
 - the pooled bind latency's p99 stays over 150 ms, or `station_lost` / `bind_failed` abandons
   appear more than once an hour (a customer answered and reached nobody because of our side);
 - surplus cancels fail (`agency_predictive_surplus_dials_total{event="cancelled"}` flat while the
   ratio is above 1 and agents are full, or carrier errors on hangups);
-- a complaint from a customer about a silent or dropped call that the call log ties to the pilot;
+- a complaint from a customer about a silent or dropped call that the call log ties to the pilot
+  (the call log names a no-agent abandon "No agent was free" and a machine "Answering machine"; a
+  ring cancelled as surplus is a cancelled call the campaign's predictive panel counts);
 - the supervisor asks.
 
 **Rolling back.**

@@ -340,6 +340,11 @@ the ratio held near 1.9 by the brake; at 10 agents, 1.6% (worst day 1.9%).
   half: it leaves out the extra dials (and the extra gain, and the extra risk of an abandoned
   call) the forecast would add.
 - **A team under 10 gets nothing (PD9).** B's median of 3 dialling agents would dial 1:1.
+- **The simulated customer waits for an agent; the live one does not** (found in phase 3's
+  review). The simulator lets an answered customer wait up to the 3 s grace for an agent to free
+  up before abandoning; the live system (PR17) picks at once and plays the message at once when
+  nobody is free. Every abandoned figure above assumes that wait, so it reads optimistic; the
+  rerun with the live behaviour is below ("Rerun with the live behaviour").
 - **What the simulator leaves out**, each of which makes the real figure worse than the simulated
   one: the media set-up after an answer (abandoned calls today come from it, `bridge_late`, and
   those would count the same under predictive); agents' breaks and arrivals (the team is fixed);
@@ -696,3 +701,35 @@ Status: built (2026-12-07), reviewed; the pilot not started.
 | PR54 | **Hidden predictive numbers neither hold nor fail a save**: the ceiling, the target and the fewest agents are judged only while Predictive is chosen; under Power they are sent only within the server's bounds (CS41) | Default, pending Manas |
 | PR55 | **No surplus cancel on a campaign that detects answering machines.** With `machine_detection` on, pacing never surplus-cancels its ring-first dials, on the ring-first path (PR21) or the 1:1 fall back (PR31), and a dial placed with detection is never cancellable even after detection is turned off. Synchronous detection (PR44) holds the carrier's answer up to 4 s after a person picks up, so a dial that reads as ringing may already be a person: a cancel would hang up on them, counted nowhere (not answered, not abandoned, unseen by the brake and the guardrail). An over-dial answered with no agent free gets the no-agent action and counts as abandoned, which the brake sees. If a carrier's final callback says a call we cancelled was answered, it is logged at warn with its attempt id (`persistLateCarrierTerminal`). Amends PR21, PR31 and PR44 | Default, pending Manas |
 | PR56 | **The team words are cleared on a switch to power.** The station's `campaign_state` frame carries `dialling_mode`; the resume's frame is the first word of a switch made while paused. `power` clears the clients' team words, and they take no `team_dial_activity` until a `ready` says predictive; `predictive` starts them, not ringing. The server forgets the campaign's team value at the first pacing tick that finds it not predictive and sends its agents no more team frames (no closing `false` for ring-first calls still ringing, PR31; none on entering available); before that tick an agent entering available can be sent the old value once, which the resume's frame then clears. The team words sit in the waiting card, out of the band's live region, on both clients (AS21). Amends PR43 | Default, pending Manas |
+
+## 15. Decisions for Manas: a brief
+
+About seventy rulings across phases 2 and 3 are "default, pending Manas". Most are mechanical (how a
+figure is read, where a line sits) and can be accepted as a list. A few are real choices, with
+options, their effect and a recommendation. The pilot's checklist (`docs/operations.md`) asks that all
+are decided before day 1.
+
+### Accept as defaults (one decision)
+
+PR16–PR20, PR22, PR24–PR33 (phase 2's engine as built); PR35–PR51, PR53–PR56 (phase 3 as built);
+CS27–CS44 (choosing the mode in the console), AS21, CP19, TP21, RP17, IN15, MV159, OD2 as amended,
+PL17. Each says what it does and why; none changes behaviour beyond what this file and the linked
+docs describe.
+
+### Real choices
+
+| # | Question | Options and effect | Recommendation |
+|---|---|---|---|
+| 1 | **A "no agent free" abandon and the customer's attempts** (PR23 / PR23-alt, §13) | Keep (PR23): charged like any abandoned call, so a customer abandoned twice may be retired after fewer real conversations. Change (PR23-alt): settled as our fault and redialled later | **Change, with a guard**: the redial of a no-agent abandon reserves an agent before the dial (the power path), so the same customer is never abandoned twice by predictive, and a customer hears the message at most once a day |
+| 2 | **Rings cancelled as surplus in the figures** (PR21 / PR21-alt, §13) | Keep (PR21): counted as dials, so the campaign's connect rate falls as the ratio rises. Change (PR21-alt): shown apart, out of dials and the connect rate | **Change**: a cancelled ring reached nobody and was pacing's choice; counting it pushes down a figure supervisors judge lists by |
+| 3 | **The answering-machine check on power campaigns** (PR52) | Predictive only (as built), or offered to every campaign on a carrier that declares it | **Offer to power only after the staging check of PR46** shows Plivo holds its answer for the verdict |
+| 4 | **The brake's recovery margin and the near-target alert** (PR8, PR34) | As built: recovery at the target, and the warning can stay on through a normal day at high answer rates. Or recover at the target less 0.25 points, which also keeps days under the target | **Build the margin** (a small change in `checkBrake` with its simulation), so the alert means something |
+| 5 | **Waiting inside the grace for an agent to free up** (PR17) | As built: nobody free means the no-agent action at once. Or let the customer wait up to the grace for an agent finishing a call | **Keep as built** for the pilot (no new silence); revisit with the pilot's no-agent figures |
+| 6 | **A cap on the predictive target** (new) | Today the target need only sit under the campaign's pause limit, which may be set up to 100%. Or cap the target (say 5%) and warn when a predictive campaign's pause limit is over 5% | **Cap at 5%**: the defaults are safe, the bounds are not |
+| 7 | **A fax treated as a machine** (new, PR45) | As built: `machine`, retried 3 times 120 minutes apart. Or settle a fax as `invalid` (no retry) | **Settle a fax as `invalid`**: a fax number never becomes a person |
+| 8 | **Other hangups of a ringing call on a machine-detecting campaign** (new, PR55) | Pacing's surplus cancel is off there; an agent dismissing a ringing power dial, or an inbound call superseding one, can still hang up during the detection window (a customer who is answering us is rarely calling us at the same time) | **Accept for the pilot** (the check is off for its first week); a warn log names any such call (`persistLateCarrierTerminal`) |
+
+### Before the pilot, not a ruling
+
+The staging database go/no-go run (§9) and a rerun of §9's figures with the live behaviour
+(no waiting inside the grace, PR17), which the simulator gained for this purpose.
