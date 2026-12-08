@@ -65,6 +65,11 @@ export interface RangeSectionContext {
    * on, or when the range holds an inbound call filed under the campaign (SR5's rule).
    */
   inboundEnabled?: boolean;
+  /**
+   * The campaign dials predictively now (its live stats carry a `predictive` block): the Agents
+   * tab's no-agent row is the team's ring-first dials, named "Rung for the team" (CP19).
+   */
+  predictive?: boolean;
 }
 
 /** Outcome order on the page: the connected first, then by how often they happen in a dialler. */

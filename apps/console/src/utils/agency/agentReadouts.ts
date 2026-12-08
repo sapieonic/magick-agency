@@ -2,7 +2,15 @@ import { durationWords, statClock } from '../format/duration';
 import { formatCount, pct as formatPct } from '../format/number';
 import { AGENCY_ROSTER_MIN_RATE_DENOMINATOR, type AgencyAgentStatsTotals } from '../../types/agency-stats';
 import type { PerformanceReadout } from '../agencyCampaignPerformance';
-import { CALLS_TAKEN_LABEL, callsTaken, connectRateRungForTeam, RUNG_FOR_TEAM_WORDS } from './callsTaken';
+import {
+  CALLS_TAKEN_LABEL,
+  callsTaken,
+  connectRateFewOwnDials,
+  connectRateRungForTeam,
+  FEW_OWN_DIALS_SHORT,
+  FEW_OWN_DIALS_WORDS,
+  RUNG_FOR_TEAM_WORDS,
+} from './callsTaken';
 
 /*
   The per-agent surface's figures and readouts: the shared percentage, duration
@@ -115,7 +123,9 @@ export function headlineTrio(totals: AgencyAgentStatsTotals | undefined): Headli
   */
   const taken = callsTaken(totals);
   const quotable = typeof rate === 'number' && (taken === 0 || (totals?.attempts ?? 0) >= AGENCY_ROSTER_MIN_RATE_DENOMINATOR);
-  const rung = totals !== undefined && connectRateRungForTeam(quotable, totals);
+  const rung = totals !== undefined && connectRateRungForTeam(quotable, totals, totals.attempts);
+  // A few dials of their own beside calls taken: said as such, not "rung for the team".
+  const fewOwn = totals !== undefined && connectRateFewOwnDials(quotable, totals, totals.attempts);
   const trio: HeadlineFigure[] = [
     {
       key: 'attempts',
@@ -137,9 +147,9 @@ export function headlineTrio(totals: AgencyAgentStatsTotals | undefined): Headli
       hint: 'How often a dial reached a person.',
       // `null` is "nobody has been dialled yet", which is not a 0% connect rate:
       // a dial that never happened has not failed to reach anybody.
-      value: rate === undefined || rung ? '—' : rate === null ? 'Not measured yet' : agentPct(rate),
+      value: rate === undefined || rung ? '—' : fewOwn ? FEW_OWN_DIALS_SHORT : rate === null ? 'Not measured yet' : agentPct(rate),
       known: typeof rate === 'number',
-      ...(rung ? { why: RUNG_FOR_TEAM_WORDS } : {}),
+      ...(rung ? { why: RUNG_FOR_TEAM_WORDS } : fewOwn ? { why: FEW_OWN_DIALS_WORDS } : {}),
     },
     {
       key: 'connected',

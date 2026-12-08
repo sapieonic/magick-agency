@@ -380,7 +380,7 @@ class _Tile extends StatelessWidget {
     final why = figure.why;
     return Semantics(
       container: true,
-      label: why == null ? '${figure.label}: ${figure.value}' : '${figure.label}: ${figure.value}. $rungForTeamWords',
+      label: why == null ? '${figure.label}: ${figure.value}' : '${figure.label}: ${figure.value}. ${whyWords(why)}',
       excludeSemantics: true,
       child: AppCard(
         key: Key('tile-${figure.key}'),

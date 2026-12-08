@@ -592,6 +592,33 @@ describe('agents', () => {
     expect(screen.getByTestId('never-joined').textContent).toContain('Meera Iyer');
   });
 
+  describe('the no-agent row (CP19)', () => {
+    const withNoAgent = () => {
+      const data = activity();
+      const base = data.agents[0]!;
+      return {
+        ...data,
+        agents: [...data.agents, { ...base, agent_user_id: null, agent_name: null, dials: 30, human_connects: 0, connected: 0, conversations: 0, successes: 0, calls_taken: 0 }],
+      };
+    };
+
+    it('reads as missing sessions on a power campaign', () => {
+      show(<AgentsSection ctx={ctx} activity={withNoAgent()} />);
+      expect(within(screen.getByTestId('agents-table')).getByText('No agent (dials with no agent session)')).toBeTruthy();
+      expect(screen.queryByTestId('agents-no-agent-rung')).toBeNull();
+    });
+
+    it('is the team’s on a predictive campaign: "Rung for the team", with what it holds as its hint', () => {
+      show(<AgentsSection ctx={{ ...ctx, predictive: true }} activity={withNoAgent()} />);
+      const cell = screen.getByTestId('agents-no-agent-rung');
+      expect(cell.textContent).toBe('Rung for the team');
+      expect(cell.getAttribute('title')).toBe(
+        'Predictive dials rung for the whole team that no agent took: the customer did not answer, or nobody was free.',
+      );
+      expect(screen.queryByText('No agent (dials with no agent session)')).toBeNull();
+    });
+  });
+
   it('ranks by successes when the leaderboard is on', () => {
     show(<AgentsSection ctx={ctx} activity={activity()} />);
     const names = () => within(screen.getByTestId('agents-table')).getAllByRole('rowheader').map((c) => c.textContent);

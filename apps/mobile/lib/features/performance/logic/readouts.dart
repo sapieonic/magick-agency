@@ -28,9 +28,25 @@ const rungForTeamShort = 'Rung for the team';
 /// The full reason, for a screen reader.
 const rungForTeamWords = 'No connect rate: predictive calls are rung for the whole team, not dialled for one agent.';
 
+/// The short reason where the agent has a few dials of their own beside calls taken (the console's
+/// `FEW_OWN_DIALS_SHORT`, said to the agent: this app is only ever their own figures).
+const fewOwnDialsShort = 'Not enough of your own dials';
+
+/// The full reason, for a screen reader.
+const fewOwnDialsWords =
+    'Too few dials of your own to rate. Predictive calls you took are rung for the whole team, so they are not counted.';
+
+/// The screen reader's words for a figure's short reason.
+String whyWords(String why) => why == fewOwnDialsShort ? fewOwnDialsWords : rungForTeamWords;
+
 /// Whether a connect rate that cannot be quoted is missing because the agent's calls were
-/// predictive calls they took (`connectRateRungForTeam`).
-bool connectRateRungForTeam({required bool quotable, required int callsTaken}) => !quotable && callsTaken > 0;
+/// predictive calls they took and none was dialled for them (`connectRateRungForTeam`).
+bool connectRateRungForTeam({required bool quotable, required int callsTaken, required int ownDials}) =>
+    !quotable && callsTaken > 0 && ownDials <= 0;
+
+/// Whether it is withheld for a few dials of their own beside calls taken (`connectRateFewOwnDials`).
+bool connectRateFewOwnDials({required bool quotable, required int callsTaken, required int ownDials}) =>
+    !quotable && callsTaken > 0 && ownDials > 0;
 
 /// One headline figure (`HeadlineFigure`).
 @immutable
@@ -76,7 +92,9 @@ List<HeadlineFigure> headlineTrio(AgentStatsTotals? totals) {
   // floor, `AGENCY_ROSTER_MIN_RATE_DENOMINATOR`), as the console's `headlineTrio` does: 2 own dials
   // beside 40 calls taken would read 100% (CP19).
   final quotable = rate != null && (taken == 0 || (totals?.attempts ?? 0) >= rosterMinRateDenominator);
-  final rung = totals != null && connectRateRungForTeam(quotable: quotable, callsTaken: taken);
+  final own = totals?.attempts ?? 0;
+  final rung = totals != null && connectRateRungForTeam(quotable: quotable, callsTaken: taken, ownDials: own);
+  final fewOwn = totals != null && connectRateFewOwnDials(quotable: quotable, callsTaken: taken, ownDials: own);
   return [
     HeadlineFigure(
       key: 'attempts',
@@ -90,9 +108,9 @@ List<HeadlineFigure> headlineTrio(AgentStatsTotals? totals) {
       label: 'Connect rate',
       hint: 'How often a dial reached a person.',
       // Null is "nobody has been dialled yet", which is not a 0% connect rate.
-      value: totals == null || rung ? '—' : (rate == null ? 'Not measured yet' : EnIn.pct(rate)),
+      value: totals == null || rung || fewOwn ? '—' : (rate == null ? 'Not measured yet' : EnIn.pct(rate)),
       known: rate != null,
-      why: rung ? rungForTeamShort : null,
+      why: rung ? rungForTeamShort : (fewOwn ? fewOwnDialsShort : null),
     ),
     HeadlineFigure(
       key: 'connected',
@@ -198,8 +216,12 @@ Readout wrapupReadout(AgentStatsTotals? totals) => _served(
 String rowConnectRate(AgentCampaignRow row) {
   final rate = row.connectRatePct;
   // CP19: predictive calls the agent took are in neither count; with no rate to quote, say why.
-  if (connectRateRungForTeam(quotable: rate != null && row.ratesReportable == true, callsTaken: row.callsTaken)) {
+  final quotable = rate != null && row.ratesReportable == true;
+  if (connectRateRungForTeam(quotable: quotable, callsTaken: row.callsTaken, ownDials: row.attempts)) {
     return '— (${rungForTeamShort.toLowerCase()})';
+  }
+  if (connectRateFewOwnDials(quotable: quotable, callsTaken: row.callsTaken, ownDials: row.attempts)) {
+    return '— (${fewOwnDialsShort.toLowerCase()})';
   }
   if (rate == null) return '—';
   if (row.ratesReportable != true) return 'Not enough calls';
