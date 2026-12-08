@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildCampaignFigures } from '@magick-agency/domain/predictive/estimates';
-import { parseArgs, subjectsFromHistograms, timingOf, type AttemptRow } from '../../../scripts/predictive-go-no-go.js';
+import {
+  parseArgs, simulatedLine, subjectsFromHistograms, timingOf, withMachineDetection, type AttemptRow,
+} from '../../../scripts/predictive-go-no-go.js';
 
 const T0 = 1_765_000_000_000;
 const row = (over: Partial<AttemptRow>): AttemptRow => ({
@@ -43,14 +45,15 @@ describe('the go/no-go: the command line is checked before anything runs', () =>
   it('takes the defaults and every option', () => {
     expect(parseArgs(['--database'])).toMatchObject({
       source: 'database', days: 30, seeds: 10, hours: 8, ceiling: 2, target: 2, minAnswered: 200,
-      maxDialsPerCampaign: 200_000, statementTimeoutMs: 60_000, campaigns: [],
+      maxDialsPerCampaign: 200_000, statementTimeoutMs: 60_000, campaigns: [], answerWaitMs: 0, machineDetectionMs: 0,
     });
     expect(parseArgs([
       '--database', '--campaign', ID, '--days', '14', '--seeds', '20', '--hours', '4', '--ceiling', '3', '--target', '1.5',
       '--min-answered', '0', '--max-dials-per-campaign', '5000', '--statement-timeout-ms', '30000', '--agents', '10,20',
+      '--answer-wait-ms', '3000', '--machine-detection-ms', '4000',
     ])).toMatchObject({
       campaigns: [ID], days: 14, seeds: 20, hours: 4, ceiling: 3, target: 1.5, minAnswered: 0,
-      maxDialsPerCampaign: 5000, statementTimeoutMs: 30_000, agents: [10, 20],
+      maxDialsPerCampaign: 5000, statementTimeoutMs: 30_000, agents: [10, 20], answerWaitMs: 3000, machineDetectionMs: 4000,
     });
   });
 
@@ -61,6 +64,33 @@ describe('the go/no-go: the command line is checked before anything runs', () =>
     ['--max-dials-per-campaign', '0'], ['--statement-timeout-ms', '0'], ['--statement-timeout-ms', '1e-3'],
   ])('refuses %s %j: a whole number of at least its floor', (option, value) => {
     expect(() => parseArgs(['--database', option, value])).toThrow(`${option} takes a whole number of at least`);
+  });
+
+  it.each([
+    ['--answer-wait-ms', '-1', 3000], ['--answer-wait-ms', '3001', 3000], ['--answer-wait-ms', '1.5', 3000],
+    ['--answer-wait-ms', 'x', 3000], ['--answer-wait-ms', '', 3000],
+    ['--machine-detection-ms', '-1', 4000], ['--machine-detection-ms', '4001', 4000], ['--machine-detection-ms', '2.5', 4000],
+    ['--machine-detection-ms', 'abc', 4000],
+  ])('refuses %s %j: a whole number from 0 to %i', (option, value, max) => {
+    expect(() => parseArgs(['--database', option, value])).toThrow(`${option} takes a whole number from 0 to ${max}, got "${value}"`);
+  });
+
+  it('allows the bounds of --answer-wait-ms and --machine-detection-ms', () => {
+    expect(parseArgs(['--database', '--answer-wait-ms', '0', '--machine-detection-ms', '0']))
+      .toMatchObject({ answerWaitMs: 0, machineDetectionMs: 0 });
+    expect(parseArgs(['--database', '--answer-wait-ms', '3000', '--machine-detection-ms', '4000']))
+      .toMatchObject({ answerWaitMs: 3000, machineDetectionMs: 4000 });
+  });
+
+  it('says what was simulated: the live pick by default, a wait as a what-if, the detection silence', () => {
+    expect(simulatedLine(parseArgs(['--database']))).toBe(
+      'Simulated: answer wait 0 ms (the live system: the pick at the answer, the no-agent action at once when nobody is free, PR17); '
+      + 'no answering-machine detection; ceiling 2, target 2%, 8 h a day, 10 seeds',
+    );
+    const what = simulatedLine(parseArgs(['--database', '--answer-wait-ms', '3000', '--machine-detection-ms', '4000', '--ceiling', '3']));
+    expect(what).toContain('answer wait 3000 ms (a what-if: the live system does not let a customer wait, PR17)');
+    expect(what).toContain('answering-machine detection: 4000 ms of silence before every answer (PR44)');
+    expect(what).toContain('ceiling 3');
   });
 
   it('allows --min-answered 0 (no floor beyond something to draw from)', () => {
@@ -81,6 +111,21 @@ describe('the go/no-go: the command line is checked before anything runs', () =>
     expect(() => parseArgs([])).toThrow('--database or --histograms');
     expect(() => parseArgs(['--database', '--days'])).toThrow('--days needs a value');
     expect(() => parseArgs(['--database', '--nope'])).toThrow('unknown option --nope');
+  });
+});
+
+describe('the go/no-go: answering-machine detection as silence before each answer (PR44)', () => {
+  const figures = {
+    dials: 3, answerProbability: 2 / 3, timeToAnswerSec: [10, 14.5], noAnswerSec: [30],
+    connected: [{ talkSec: 60, wrapupSec: 20 }], agents: 10, periodSec: 1, talkSec: 60,
+  };
+
+  it('adds the silence to every answered dial, and nothing else', () => {
+    expect(withMachineDetection(figures, 4000)).toEqual({ ...figures, timeToAnswerSec: [14, 18.5] });
+  });
+
+  it('leaves the figures as they are with no detection', () => {
+    expect(withMachineDetection(figures, 0)).toBe(figures);
   });
 });
 
