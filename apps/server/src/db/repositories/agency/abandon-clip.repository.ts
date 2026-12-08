@@ -5,7 +5,8 @@
  * A clip is an ACTIVE audio announcement of the account (`announcements`, type `audio`) over one of
  * the account's `audio_files` rows, the shape the campaign guard (`abandonAnnouncementRejected`)
  * and the dial-time resolver (`agency/abandon-clip.ts`) read. The tables are `packages/db`'s
- * (`announcementRepository`, `audioFileRepository`); what is the agency's is the pair written as
+ * (`announcementRepository`, `audioFileRepository`, whose `create`s write them in the caller's
+ * transaction); what is the agency's is the pair written as
  * one, and the list and the preview read with the file's length and location.
  *
  * ── The write ───────────────────────────────────────────────────────────────────
@@ -22,10 +23,10 @@
  */
 import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
+import { announcementRepository } from '@magick-agency/db/repositories/announcement.repository';
+import { audioFileRepository } from '@magick-agency/db/repositories/audio-file.repository';
 import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import type { AgencyAbandonClip } from '@magick-agency/contracts/api/agency/abandon-clips';
-
-type Db = Pick<PoolClient, 'query'>;
 
 /** The unique names a new clip may collide with. */
 const NAME_CONSTRAINTS = ['audio_files_tenant_account_name_key', 'idx_announcements_tenant_name_active'] as const;
@@ -96,38 +97,21 @@ export class AgencyAbandonClipRepository {
    */
   async create(client: PoolClient, input: AbandonClipInput): Promise<{ result: 'created'; clip: AgencyAbandonClip } | { result: 'name_taken' }> {
     try {
-      const file = await client.query<{ id: string }>(
-        `INSERT INTO audio_files (
-           tenant_id, account_id, name, slug, original_filename, content_type, size_bytes, s3_key,
-           duration_seconds, pcm_audio_hash, pcm_sample_rate, pcm_channels
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1)
-         RETURNING id`,
-        [
-          input.tenant_id, input.account_id, input.name, input.slug, input.original_filename, input.content_type,
-          input.size_bytes, input.s3_key, input.duration_seconds, input.pcm_audio_hash, input.pcm_sample_rate,
-        ],
-      );
-      const { rows } = await client.query<ClipRow>(
-        `INSERT INTO announcements (tenant_id, account_id, name, type, audio_file_id)
-         VALUES ($1, $2, $3, 'audio', $4)
-         RETURNING id, name, created_at, $5::numeric AS duration_seconds`,
-        [input.tenant_id, input.account_id, input.name, file.rows[0]!.id, input.duration_seconds],
-      );
-      return { result: 'created', clip: toClip(rows[0]!) };
+      // The shared repositories' writes, joined to the caller's transaction: one shape of each row.
+      const file = await audioFileRepository.create({ ...input, pcm_channels: 1 }, client);
+      const announcement = await announcementRepository.create({
+        tenant_id: input.tenant_id, account_id: input.account_id, name: input.name, type: 'audio', audio_file_id: file.id,
+      }, client);
+      return {
+        result: 'created',
+        clip: toClip({
+          id: announcement.id, name: announcement.name, created_at: announcement.created_at, duration_seconds: input.duration_seconds,
+        }),
+      };
     } catch (err) {
       if (NAME_CONSTRAINTS.some((c) => isUniqueViolation(err, c))) return { result: 'name_taken' };
       throw err;
     }
-  }
-
-  /** One of the account's active clips as the list shows it, or null. */
-  async findClip(tenantId: string, accountId: string, id: string, db: Db = getPool()): Promise<AgencyAbandonClip | null> {
-    const { rows } = await db.query<ClipRow>(
-      `SELECT ${CLIP_COLUMNS} ${CLIP_FROM}
-        WHERE a.id = $3::uuid AND a.tenant_id = $1::uuid AND a.account_id = $2::uuid AND a.is_active AND a.type = 'audio'`,
-      [tenantId, accountId, id],
-    );
-    return rows[0] ? toClip(rows[0]) : null;
   }
 
   /** Where one of the account's active clips is stored, or null. */
