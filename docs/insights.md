@@ -59,8 +59,14 @@ it. **How it is read, without a migration:** the rollup has no measure for a poo
 `repositories/agency/insights-calls-taken.ts`: the campaign's sessions overlapping the range, then
 each session's pooled attempts on `idx_agency_attempts_agent_dialed`, so it reads the answered calls
 and never the campaign's unanswered rings; its plan is held by a test) and moves them out of the
-rollup's dials and human connects (`withCallsTaken`, never below 0, since the live count can run a
-few seconds ahead of the rollup). It runs only where a pooled dial can be in the range
+rollup's dials and human connects (`withCallsTaken`, never below 0). **Amended (2026-12-08,
+review):** the read runs inside the rollup read's own `REPEATABLE READ` snapshot and skips any
+attempt whose 15-minute bucket is marked pending (`agency_insights_rollup_dirty`), so it counts only
+the calls the rollup has folded in. It used to read `[from, to)` live beside the snapshot: while the
+rollup lagged, a pooled call not yet rolled up was taken out of the agent's own rolled-up dials.
+While a bucket is pending its pooled calls are in neither the agent's dials nor their calls taken;
+a bucket already built and marked again by a later write keeps its old pooled calls in the dials
+until it is rebuilt (seconds; shown as dials, never a dial of theirs taken away). It runs only where a pooled dial can be in the range
 (`campaignMayHavePooledDials`: the campaign dials predictively now, or the rollup holds dials with no
 agent in it); a power campaign's read is as before. Stated limits: a campaign switched back to power
 whose every pooled dial in the range was answered is not detected (its calls taken read as dials);
@@ -368,7 +374,7 @@ or four times its compute time.
 | `callbacks.booked` | the rollup (by the booking dial's time) |
 | `callbacks` timing classes, `by_owner` | `callbackTiming` (IN4), the callbacks whose booked time is in range |
 | `callbacks.open_due_today`, `open_overdue` | as of now: the allocation's totals, through the cache under the allocation's own key (the polled allocation and this read share one computation) |
-| `activity.agents[].calls_taken`, and their `dials` and `human_connects` less those calls | `insightsCallsTaken` (IN15), live, on a campaign that can hold pooled dials |
+| `activity.agents[].calls_taken`, and their `dials` and `human_connects` less those calls | `insightsCallsTaken` (IN15), in the rollup read's snapshot over the buckets it holds, on a campaign that can hold pooled dials |
 | `activity.agents` state seconds, `never_joined` | `agentStateSeconds` (the occupancy intervals); never joined = staffed with neither state time nor a dial in range |
 | `dnc_marked` | agent DNC entries scoped to the campaign, created in range (`idx_dnc_entries_tenant_created`): Mark DNC presses on the station, the soft phone's and inbound's marks, and (since DS8) every station outcome that suppresses, which writes the same entry; an agent's tenant-wide escalation names no campaign and is not counted |
 | `trends.buckets`, `best_hours` | the rollup's `trends` read; `agents_online_peak` from `agentsOnlinePeak`, joined on the bucket label |

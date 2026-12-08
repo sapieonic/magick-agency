@@ -231,6 +231,8 @@ export {
 } from './agency/insights-rollup.repository.js';
 export type { InsightsRollupBatchResult } from './agency/insights-rollup.repository.js';
 export { INSIGHTS_BUCKET_MINUTES } from './agency/insights-rollup-sql.js';
+export { campaignMayHavePooledDials, insightsCallsTaken } from './agency/insights-calls-taken.js';
+export type { InsightsCallsTakenRow } from './agency/insights-calls-taken.js';
 export type {
   InsightsActivityAgentRow,
   InsightsActivityRollup,

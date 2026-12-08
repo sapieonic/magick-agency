@@ -213,7 +213,10 @@ describe('the agent report', () => {
 });
 
 describe('the campaign Agents tab (Insights activity)', () => {
-  it('the live read of calls taken, per agent, with the people they reached', async () => {
+  it('the read of calls taken, per agent, with the people they reached (over the buckets the rollup holds)', async () => {
+    // Pending buckets are skipped: nothing is counted before the rollup has folded the calls in.
+    expect(await insightsCallsTaken({ campaignId: predictive.id, tenantId: T, from: FROM, to: TO })).toEqual([]);
+    while ((await agencyInsightsRollupRepository.recomputeBatch(1000)).claimed > 0) { /* drain */ }
     const rows = await insightsCallsTaken({ campaignId: predictive.id, tenantId: T, from: FROM, to: TO });
     expect(Object.fromEntries(rows.map((r) => [r.agent_user_id, [r.calls_taken, r.human_connects]])))
       .toEqual({ [asha]: [3, 2], [meera]: [1, 1] });
@@ -231,6 +234,32 @@ describe('the campaign Agents tab (Insights activity)', () => {
     expect(by['null']).toMatchObject({ dials: 3, calls_taken: 0 });
     expect(activity.agents.reduce((n, r) => n + r.dials + (r.calls_taken ?? 0), 0)).toBe(activity.calls.dials);
     expect(activity.reconciliation.filter((r) => !r.ok)).toEqual([]);
+  });
+
+  it('a lagging rollup: pooled calls in a pending bucket leave the agent\'s rolled-up dials unchanged', async () => {
+    // Kiran's two own dials (a 1:1 fall back) are rolled up; then two predictive calls he took land
+    // in buckets the rollup has not rebuilt yet: one beside his dials (that bucket marked again),
+    // one in a bucket never rolled up.
+    const kiran = (await insertUser() as Id).id;
+    const lagging = await insertAgencyCampaign({
+      status: 'running', name: 'Predictive lagging', dialling_mode: 'predictive', assignment_mode: 'pool',
+      disposition_catalog: JSON.stringify(CATALOG),
+    }) as Id;
+    const session = (await insertAgentSession(lagging.id, { agent_user_id: kiran, joined_at: at(0), left_at: at(200), state: 'offline' }) as Id).id;
+    await call(lagging.id, session, 100, { outcome: 'no_answer' });
+    await call(lagging.id, session, 101, { outcome: 'no_answer' });
+    while ((await agencyInsightsRollupRepository.recomputeBatch(1000)).claimed > 0) { /* drain */ }
+    await call(lagging.id, session, 102, { pooled: true, ...spoken(102, 'sale') });
+    await call(lagging.id, session, 150, { pooled: true, ...spoken(150, 'sale') });
+    const campaign = (await agencyCampaignRepository.findById(lagging.id))!;
+    const range = { from: FROM, to: TO, lifetime: false, clamped: false, bucket: null } as const;
+    const before = await computeActivity(campaign, range);
+    expect(before.agents.find((r) => r.agent_user_id === kiran)).toMatchObject({ dials: 2, calls_taken: 0, human_connects: 0 });
+    // Rebuilt: both calls taken are in his row as calls taken, his own dials unchanged.
+    while ((await agencyInsightsRollupRepository.recomputeBatch(1000)).claimed > 0) { /* drain */ }
+    const after = await computeActivity(campaign, range);
+    expect(after.agents.find((r) => r.agent_user_id === kiran)).toMatchObject({ dials: 2, calls_taken: 2, human_connects: 0, conversations: 2 });
+    expect(after.calls.dials).toBe(4);
   });
 
   it('a power campaign never runs the read, and its rows are as before', async () => {

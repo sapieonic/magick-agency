@@ -38,6 +38,7 @@ import type { AgencyInsightsBucket, AgencyInsightsReconciliation } from '@magick
 import { ATTEMPT_OUTCOMES } from '../../../agency/spine-filters.js';
 import { AUTO_DISPOSITION_CODE } from '../../../agency/disposition.js';
 import { INSIGHTS_BUCKET_SQL_INTERVAL, INSIGHTS_MEASURE_COLUMNS } from './insights-rollup-sql.js';
+import { campaignMayHavePooledDials, insightsCallsTaken, type InsightsCallsTakenRow } from './insights-calls-taken.js';
 
 /** A campaign, its tenant, and a half-open range of bucket starts. */
 export interface InsightsRangeQuery {
@@ -127,6 +128,12 @@ export interface InsightsActivityRollup {
   /** Sums checked against their totals, from the same statement's numbers. */
   reconciliation: AgencyInsightsReconciliation[];
   as_of: string | null;
+  /**
+   * The predictive calls each agent took in the buckets this read holds (`insightsCallsTaken`),
+   * read in the same snapshot; asked for with `callsTakenFor`, else empty. Empty too when the
+   * campaign cannot hold pooled dials in the range (`campaignMayHavePooledDials`).
+   */
+  calls_taken: InsightsCallsTakenRow[];
 }
 
 export interface InsightsTrendRow {
@@ -196,7 +203,12 @@ function reconcile(check: string, expected: number, actual: number): AgencyInsig
  * 1M-attempt seed the single statement read the two largest tables serially, ~2x slower).
  */
 export async function insightsActivity(
-  q: InsightsRangeQuery & { successCodes: readonly string[]; overrideCodes: readonly string[] },
+  q: InsightsRangeQuery & {
+    successCodes: readonly string[];
+    overrideCodes: readonly string[];
+    /** The campaign's dialling mode: read the calls each agent took, in this snapshot (IN15). */
+    callsTakenFor?: { dialling_mode?: string | null };
+  },
 ): Promise<InsightsActivityRollup | null> {
   const p = [q.campaignId, q.from, q.to];
   const BY_CAMPAIGN = 'r.campaign_id = $1::uuid AND r.bucket_start >= $2::timestamptz AND r.bucket_start < $3::timestamptz';
@@ -229,7 +241,13 @@ export async function insightsActivity(
         WHERE r.campaign_id = $1::uuid AND r.facet IN ('outcome', 'no_outcome', 'override')
           AND r.bucket_start >= $2::timestamptz AND r.bucket_start < $3::timestamptz
         GROUP BY r.facet, r.key, r.agent_user_id`, p);
-    return { ...head.rows[0], agents: agents.rows, codes: codes.rows, facets: facets.rows };
+    // The calls each agent took, over the buckets this snapshot's rollup holds (IN15): only where
+    // a pooled dial can be in the range, judged from the rollup's no-agent dials just read.
+    const noAgentDials = num(agents.rows.find((a) => a['agent_user_id'] === null)?.['dials']);
+    const callsTaken = q.callsTakenFor && campaignMayHavePooledDials(q.callsTakenFor, noAgentDials)
+      ? await insightsCallsTaken(q, c)
+      : [];
+    return { ...head.rows[0], agents: agents.rows, codes: codes.rows, facets: facets.rows, callsTaken };
   }, { pool: getPool(), isolation: 'REPEATABLE READ', readOnly: true });
   if (!read) return null;
   const row = read;
@@ -366,6 +384,7 @@ export async function insightsActivity(
     agents,
     reconciliation,
     as_of: iso(row.as_of),
+    calls_taken: row.callsTaken ?? [],
   };
 }
 
