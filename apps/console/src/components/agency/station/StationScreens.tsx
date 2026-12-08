@@ -23,6 +23,7 @@ import {
   Check,
   X,
   TriangleAlert,
+  Hand,
 } from 'lucide-react';
 import { useDialogA11y } from '../../../hooks/useDialogA11y';
 import { useRepaintTick } from '../../../hooks/useRepaintTick';
@@ -35,6 +36,7 @@ import { breakIcon } from '../../../utils/agency/stationTiles';
 import type { DeviceChecks } from '../../../utils/agency/stationView';
 import type { MyCallLaters, MyDay } from '../../../pages/agency/station/useMyDay';
 import { StationTileIcon } from './stationIcons';
+import { StationBanner } from './StationFrame';
 import styles from './Station.module.css';
 
 /* ───────────────────────────── 01 / 01b Start of day ───────────────────────────── */
@@ -593,5 +595,27 @@ export function OtherDeviceCard({ title, hint }: { title: string; hint: string }
         <p>{hint}</p>
       </div>
     </section>
+  );
+}
+
+/** How long the greet line stays on a predictive call (AS22): the first seconds, then it goes. */
+export const GREET_LINE_MS = 6_000;
+
+/**
+ * AS22: on a predictive campaign the customer answered before this agent was picked, so they are
+ * already waiting when the call is put through. One line for the call's first seconds, from the
+ * call's bridge (`bridgedAt`, the server's time); nothing once they have passed. Not a live region:
+ * the call's assertive region already says it connected. Only the page decides it is predictive
+ * (`ready.team_dial_activity`, `campaign_state.dialling_mode`), so a power call never shows it.
+ */
+export function GreetNowLine({ bridgedAt, clock }: { bridgedAt: string | null; clock: ServerClock }) {
+  const since = bridgedAt === null ? null : clock.since(bridgedAt);
+  const shown = since !== null && since < GREET_LINE_MS;
+  useRenderAt(shown ? Date.now() + (GREET_LINE_MS - since) + 1 : null);
+  if (!shown) return null;
+  return (
+    <StationBanner tone="quiet" icon={<Hand size={22} />} testId="greet-now">
+      {STATION_COPY.greetNow}
+    </StationBanner>
   );
 }

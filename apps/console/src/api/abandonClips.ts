@@ -55,6 +55,9 @@ export const ABANDON_CLIP_REFUSAL_COPY: Readonly<Record<AgencyAbandonClipRefusal
 const CODES: ReadonlySet<string> = new Set(Object.keys(ABANDON_CLIP_REFUSAL_COPY));
 const UPLOAD_REASONS: ReadonlySet<string> = new Set(Object.keys(ABANDON_CLIP_UPLOAD_REFUSAL_COPY));
 
+/** Said for a refusal whose code the console does not know. */
+export const ABANDON_CLIP_UNKNOWN_REFUSAL_COPY = 'The clip couldn’t be uploaded. Try again in a moment.';
+
 /** An upload refused: what the server said, and the words to show for it. */
 export interface AbandonClipRefusal {
   /** A contract code, `feature_disabled` (the dialler is off for the account), or `unknown`. */
@@ -96,8 +99,8 @@ export function abandonClipRefusal(err: unknown): AbandonClipRefusal {
   if (status === 403) {
     return { code: 'unknown', status, uploadReason: null, message: 'You don’t have permission to add clips. Ask an account admin.' };
   }
-  const fallback = err instanceof Error && err.message ? err.message : 'The clip couldn’t be uploaded. Try again in a moment.';
-  return { code: 'unknown', status, uploadReason: null, message: fallback };
+  // A code we do not know: our own words, never the server's sentence (AS15).
+  return { code: 'unknown', status, uploadReason: null, message: ABANDON_CLIP_UNKNOWN_REFUSAL_COPY };
 }
 
 /** The account's active abandon clips, newest first, and whether a clip can be uploaded here. Throws `ApiError`. */

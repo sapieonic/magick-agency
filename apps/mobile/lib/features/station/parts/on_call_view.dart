@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../core/station/station_view.dart';
 import '../../../ui/primitives.dart';
 import '../station_copy.dart';
+import '../station_providers.dart';
 import '../widgets/action_buttons.dart';
 import 'banners.dart';
 import 'call_band.dart';
@@ -39,6 +42,8 @@ class OnCallView extends ConsumerWidget {
         if (lineDown) const CallProblemSteps(),
         if (interrupted != AudioInterruption.none) ...[_InterruptionCard(kind: interrupted), const SizedBox(height: Space.md)],
         if (muted && interrupted == AudioInterruption.none) const _MutedBanner(),
+        // AS22: a predictive campaign's customer is already waiting; said for the call's first seconds.
+        const GreetNowLine(),
         if (call != null) CustomerCard(call: call),
         const SizedBox(height: Space.md),
         // AS2: the script (BE-8) when the campaign has one; else 04c's Last calls and the note. No
@@ -373,6 +378,69 @@ class QueuedBreakChip extends ConsumerWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// How long the greet line stays on a predictive call (AS22): the first seconds, then it goes.
+const greetLineDuration = Duration(seconds: 6);
+
+/// AS22: "The customer is already on the line. Greet them now." On a predictive campaign
+/// ([StationView.teamCalls] non-null: `ready.team_dial_activity`, cleared by a `campaign_state` naming
+/// power) the customer answered before this agent was picked, so they are waiting when the call is
+/// put through. Shown from the bridge for [greetLineDuration], then gone by one timer; never on a
+/// power campaign. The console shows the same line.
+class GreetNowLine extends ConsumerStatefulWidget {
+  const GreetNowLine({super.key});
+
+  @override
+  ConsumerState<GreetNowLine> createState() => _GreetNowLineState();
+}
+
+class _GreetNowLineState extends ConsumerState<GreetNowLine> {
+  Timer? _timer;
+  DateTime? _scheduledFor;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _expireAt(DateTime bridgedAt, Duration left) {
+    if (_scheduledFor == bridgedAt) return;
+    _scheduledFor = bridgedAt;
+    _timer?.cancel();
+    _timer = Timer(left, () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final predictive = ref.watch(stationViewProvider.select((v) => v?.teamCalls != null));
+    final bridgedAt = ref.watch(stationViewProvider.select((v) => v?.call?.bridgedAt));
+    final now = ref.watch(stationClockProvider);
+    if (!predictive || bridgedAt == null) return const SizedBox.shrink();
+    final left = greetLineDuration - now().difference(bridgedAt);
+    if (left <= Duration.zero) return const SizedBox.shrink();
+    _expireAt(bridgedAt, left);
+    final t = context.tokens;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.md),
+      child: AppCard(
+        key: const Key('greet-now'),
+        color: t.accentSubtle,
+        borderColor: t.accent.withValues(alpha: 0.35),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.waving_hand_outlined, color: t.accentHover),
+            const SizedBox(width: Space.sm),
+            Expanded(child: Text(StationCopy.greetNow, style: Theme.of(context).textTheme.titleSmall)),
+          ],
         ),
       ),
     );

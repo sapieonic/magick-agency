@@ -7,7 +7,7 @@ import {
 } from './agencyAgentPerformance';
 import { agentDisplayName } from './agencyAgentFloor';
 import { unmeasuredCell, withheldRateCell, type RosterCell } from './agencyAgentRoster';
-import { connectRateRungForTeam, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from './agency/callsTaken';
+import { connectRateFewOwnDials, connectRateRungForTeam, FEW_OWN_DIALS_SHORT, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from './agency/callsTaken';
 import type {
   AgencyGroupDimension,
   AgencyGroupPage,
@@ -351,8 +351,13 @@ export function contributionSuccessRateReportable(row: AgencyGroupRow): boolean 
  */
 export function contributionConnectRateCell(row: AgencyGroupRow): RosterCell {
   // CP19: a cell of predictive calls the agent took, with no rate to quote, says why.
-  if (connectRateRungForTeam(row.connect_rate_pct !== null && contributionRatesReportable(row), row)) {
+  const quotable = row.connect_rate_pct !== null && contributionRatesReportable(row);
+  if (connectRateRungForTeam(quotable, row, row.attempts)) {
     return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
+  }
+  // A few dials of their own beside calls taken: too few of THEIR dials, not "not enough calls".
+  if (connectRateFewOwnDials(quotable, row, row.attempts)) {
+    return { ...withheldRateCell(row.attempts, 'dials'), text: FEW_OWN_DIALS_SHORT };
   }
   if (row.connect_rate_pct === null) return unmeasuredCell();
   // A connect rate's denominator is DIALS. The roster's words and the roster's

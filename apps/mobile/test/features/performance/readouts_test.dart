@@ -91,10 +91,12 @@ void main() {
       final mixed = headlineTrio(totals(callsTaken: 5));
       expect(mixed.map((x) => x.value), ['142', '38%', '54', '5']);
       expect(mixed[1].why, isNull);
-      // A few dials of their own beside calls taken: no rate quoted, as the console (CP19).
+      // A few dials of their own beside calls taken: no rate quoted, said as too few of their own
+      // dials rather than "rung for the team", as the console (CP19).
       final thin = headlineTrio(totals(attempts: 2, connected: 42, connectRate: 100, callsTaken: 40));
       expect(thin[1].value, '—');
-      expect(thin[1].why, rungForTeamShort);
+      expect(thin[1].why, 'Not enough of your own dials');
+      expect(whyWords(thin[1].why!), fewOwnDialsWords);
       // A power agent keeps three.
       expect(headlineTrio(totals()).map((x) => x.key), ['attempts', 'connect_rate', 'connected']);
     });
@@ -110,7 +112,8 @@ void main() {
   group('rowConnectRate with calls taken (CP19)', () {
     test('no rate to quote and calls taken: the dash says why', () {
       expect(rowConnectRate(row(callsTaken: 30, reportable: false)), '— (rung for the team)');
-      expect(rowConnectRate(row(attempts: 5, rate: 40, reportable: false, callsTaken: 3)), '— (rung for the team)');
+      expect(rowConnectRate(row(attempts: 5, rate: 40, reportable: false, callsTaken: 3)), '— (not enough of your own dials)');
+      expect(rowConnectRate(row(attempts: 0, reportable: false, callsTaken: 3)), '— (rung for the team)');
       expect(rowConnectRate(row(attempts: 40, rate: 40, reportable: true, callsTaken: 3)), '40%');
       expect(rowConnectRate(row(attempts: 5, rate: 40, reportable: false)), 'Not enough calls');
       expect(rowConnectRate(row()), '—');

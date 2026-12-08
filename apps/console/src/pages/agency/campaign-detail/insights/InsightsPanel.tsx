@@ -232,6 +232,7 @@ export function InsightsPanel({ campaignId, canRetry, onRetry, refreshToken, she
     agentName,
     softphoneEnabled,
     inboundEnabled,
+    predictive: liveStats?.predictive != null,
   };
   const staffedAgents = allocation ? allocation.agents.filter((a) => a.staffed).length : null;
   const zone = range?.timezone ?? summary.settings.timezone;

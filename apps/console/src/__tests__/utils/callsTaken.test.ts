@@ -3,7 +3,10 @@ import {
   CALLS_TAKEN_LABEL,
   callsTaken,
   callsTakenLine,
+  connectRateFewOwnDials,
   connectRateRungForTeam,
+  FEW_OWN_DIALS_SHORT,
+  FEW_OWN_DIALS_WORDS,
   RUNG_FOR_TEAM_SHORT,
   RUNG_FOR_TEAM_WORDS,
 } from '../../utils/agency/callsTaken';
@@ -13,6 +16,7 @@ import { headlineTrio } from '../../utils/agency/agentReadouts';
 import { rowConnectRate } from '../../utils/agencyAgentPerformance';
 import { withheldShort, withheldWords } from '../../utils/agency/compare/compareMetrics';
 import { agentConnectRateCell } from '../../pages/agency/campaign-detail/insights/AgentsSection';
+import { withheldRateCell } from '../../utils/agencyAgentRoster';
 import type { AgencyAgentStatsTotals } from '../../types/agency-stats';
 import type { AgencyInsightsAgentActivityRow } from '../../types/agency-insights';
 import { rosterBenchmark, rosterRow } from '../helpers/roster';
@@ -30,10 +34,19 @@ describe('the helpers', () => {
     expect(callsTaken({ calls_taken: -1 })).toBe(0);
   });
 
-  it('the rate is "rung for the team" only when it cannot be quoted and calls were taken', () => {
-    expect(connectRateRungForTeam(false, { calls_taken: 3 })).toBe(true);
-    expect(connectRateRungForTeam(true, { calls_taken: 3 })).toBe(false);
-    expect(connectRateRungForTeam(false, { calls_taken: 0 })).toBe(false);
+  it('the rate is "rung for the team" only when it cannot be quoted, calls were taken and none dialled for them', () => {
+    expect(connectRateRungForTeam(false, { calls_taken: 3 }, 0)).toBe(true);
+    expect(connectRateRungForTeam(false, { calls_taken: 3 }, undefined)).toBe(true);
+    expect(connectRateRungForTeam(true, { calls_taken: 3 }, 0)).toBe(false);
+    expect(connectRateRungForTeam(false, { calls_taken: 0 }, 0)).toBe(false);
+    expect(connectRateRungForTeam(false, { calls_taken: 3 }, 2)).toBe(false);
+  });
+
+  it('a few dials of their own beside calls taken is "not enough of their own dials"', () => {
+    expect(connectRateFewOwnDials(false, { calls_taken: 3 }, 2)).toBe(true);
+    expect(connectRateFewOwnDials(false, { calls_taken: 3 }, 0)).toBe(false);
+    expect(connectRateFewOwnDials(true, { calls_taken: 3 }, 2)).toBe(false);
+    expect(connectRateFewOwnDials(false, { calls_taken: 0 }, 2)).toBe(false);
   });
 
   it('the line under a dials count', () => {
@@ -52,9 +65,11 @@ describe('the roster (Analytics by agent)', () => {
 
   it('the connect rate is a dash with the reason, not "Not enough calls" over 0 dials', () => {
     expect(connectRateCell(asha)).toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS });
-    // Ten dials of her own under the floor, beside calls taken: still the reason, not a 40% figure.
+    // Ten dials of her own under the floor, beside calls taken: too few of HER dials, not a 40% figure
+    // and not "rung for the team", which would hide that she dialled.
     expect(connectRateCell(rosterRow({ attempts: 10, calls_taken: 200, connect_rate_pct: 40, rates_reportable: false })))
-      .toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS });
+      .toEqual({ ...withheldRateCell(10, 'dials'), text: FEW_OWN_DIALS_SHORT });
+    expect(FEW_OWN_DIALS_SHORT).toBe('Not enough of their own dials');
   });
 
   it('a power row is unchanged', () => {
@@ -75,6 +90,10 @@ describe('the roster (Analytics by agent)', () => {
       key: { agent_user_id: 'a' }, attempts: 0, calls_taken: 40, connected: 40, successes: 4, talk_seconds: 0, wrapup_seconds: 0,
       connect_rate_pct: null, success_rate_pct: 10, aht_seconds: 60, rates_reportable: false, success_rate_reportable: true,
     })).toEqual({ kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS });
+    expect(contributionConnectRateCell({
+      key: { agent_user_id: 'a' }, attempts: 3, calls_taken: 40, connected: 41, successes: 4, talk_seconds: 0, wrapup_seconds: 0,
+      connect_rate_pct: 33.3, success_rate_pct: 10, aht_seconds: 60, rates_reportable: false, success_rate_reportable: true,
+    })).toEqual({ ...withheldRateCell(3, 'dials'), text: FEW_OWN_DIALS_SHORT });
   });
 });
 
@@ -92,9 +111,9 @@ describe('the agent record (scorecard, My performance)', () => {
     expect(figures[3]).toMatchObject({ label: CALLS_TAKEN_LABEL, value: '30' });
   });
 
-  it('agrees with the roster: 2 dials of their own at 100% beside 40 calls taken is a dash, not 100%', () => {
+  it('agrees with the roster: 2 dials of their own at 100% beside 40 calls taken is not 100%', () => {
     const thin = headlineTrio(totals({ attempts: 2, connect_rate_pct: 100, calls_taken: 40 }));
-    expect(thin[1]).toMatchObject({ value: '—', why: RUNG_FOR_TEAM_WORDS });
+    expect(thin[1]).toMatchObject({ value: FEW_OWN_DIALS_SHORT, why: FEW_OWN_DIALS_WORDS });
     // The roster's floor (20 dials of their own) reached: the rate is quoted.
     const enough = headlineTrio(totals({ attempts: 20, connect_rate_pct: 45, calls_taken: 40 }));
     expect(enough[1]!.value).toBe('45%');
@@ -109,6 +128,7 @@ describe('the agent record (scorecard, My performance)', () => {
 
   it('the by-campaign row', () => {
     expect(rowConnectRate({ connect_rate_pct: null, rates_reportable: false, calls_taken: 4 })).toBe('— (rung for the team)');
+    expect(rowConnectRate({ connect_rate_pct: 50, rates_reportable: false, calls_taken: 4, attempts: 2 })).toBe('— (not enough of their own dials)');
     expect(rowConnectRate({ connect_rate_pct: null, rates_reportable: false })).toBe('—');
     expect(rowConnectRate({ connect_rate_pct: 12, rates_reportable: false })).toBe('Not enough calls');
   });
@@ -123,6 +143,11 @@ describe('the campaign Agents tab', () => {
 
   it('a dash with the reason for an agent who only took predictive calls, never 100%', () => {
     expect(agentConnectRateCell(row({ calls_taken: 120, connected: 120, conversations: 120 }))).toEqual({ text: '—', note: 'Rung for the team', why: RUNG_FOR_TEAM_WORDS });
+  });
+
+  it('a few dials of their own beside calls taken: not enough of their own dials', () => {
+    expect(agentConnectRateCell(row({ dials: 3, human_connects: 3, calls_taken: 40, connected: 43, conversations: 43 })))
+      .toEqual({ text: '—', note: 'Not enough of their own dials', why: FEW_OWN_DIALS_WORDS });
   });
 
   it('the no-agent row has no agent\'s rate to quote; a power agent is as before', () => {

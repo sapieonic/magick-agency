@@ -166,7 +166,7 @@ describe('with the flag on', () => {
     mocks.carriers = [{ ...OWN_A, supports_predictive: false }];
     await openAgents();
     expect(radio('Predictive').disabled).toBe(true);
-    expect(screen.getByText('This campaign’s carrier account cannot stop a call while it rings.')).toBeTruthy();
+    expect(screen.getByText('This campaign’s carrier account cannot stop a call while it rings. Choose another carrier account on Name & number.')).toBeTruthy();
   });
 
   it('says a predictive save on such a carrier will be refused, never that it dials 1:1 (the carrier is chosen here)', async () => {

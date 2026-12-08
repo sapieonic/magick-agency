@@ -7,6 +7,7 @@ import { errorCode } from '../../utils/agencyErrors';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { useFeatureFlagEnabled } from '../../hooks/useFeatureFlagEnabled';
 import { CONTACT_ASSIGNMENT_FLAG } from '../../utils/agencyAssignmentCopy';
+import { PREDICTIVE_FLAG, retryPredictiveLine } from '../../utils/agency/dialling';
 import { CallerIdPicker } from '../../pages/agency/CallerIdPicker';
 import { carrierActive, carrierOfCampaign, sameCarrier } from '../../utils/agencyCarriers';
 import { useAgencyCarriers } from '../../hooks/useAgencyCarriers';
@@ -163,6 +164,7 @@ export function AgencyRetryDialog({
    * the `agency_contact_assignment_enabled` flag is on.
    */
   const assignmentEnabled = useFeatureFlagEnabled(CONTACT_ASSIGNMENT_FLAG);
+  const predictiveEnabled = useFeatureFlagEnabled(PREDICTIVE_FLAG);
   const [keepAssignments, setKeepAssignments] = useState(true);
   /**
    * Re-arms the hold button after a refusal.
@@ -537,11 +539,12 @@ export function AgencyRetryDialog({
 
           {/*
             PD12: a retry inherits how its parent dials, the flag on or off (PR28). Said, so a
-            predictive parent's retry is not taken for a power one; changed in its own Settings.
+            predictive parent's retry is not taken for a power one; changed in its own Settings while
+            a draft or paused, and with the flag off only to Power (CS45).
           */}
           {campaign.dialling_mode === 'predictive' && (
             <p className={styles.parentRunningNote} data-testid="retry-predictive">
-              The retry dials predictively, as {campaign.name} does. You can change that in its settings while it is a draft.
+              {retryPredictiveLine(campaign.name, predictiveEnabled)}
             </p>
           )}
 

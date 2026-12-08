@@ -972,7 +972,7 @@ describe('the editor’s step tabs (CS21)', () => {
     expect(sectionsOn('agents')).toEqual(['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'dialling']);
     openTab('Agents & timing');
     const dialling = screen.getByTestId('template-section-dialling');
-    expect(within(dialling).getByText('Dialling mode')).toBeTruthy();
+    expect(within(dialling).getByText('How to dial')).toBeTruthy();
     fireEvent.click(within(dialling).getByRole('radio', { name: 'Set in this template' }));
     // The same cards as the steps; a template holds no message, nor agents to count.
     fireEvent.click(within(dialling).getByRole('radio', { name: 'Predictive' }));

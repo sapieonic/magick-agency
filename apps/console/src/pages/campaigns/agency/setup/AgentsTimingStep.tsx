@@ -83,8 +83,10 @@ export interface AgentsTimingStepProps {
   /** The `agency_contact_assignment_enabled` flag is on (as `CampaignBehaviourSection` takes it). */
   assignment?: { modeLocked: boolean };
   /**
-   * How the campaign dials (docs/predictive.md §3): given only where `agency_predictive_enabled` is
-   * on; left out, no card is shown and nothing about it is checked. `unavailable`: why Predictive
+   * How the campaign dials (docs/predictive.md §3): given where `agency_predictive_enabled` is on,
+   * and with it off on a campaign stored as predictive with `unavailable: 'flag_off'` (CS45: the cards
+   * only, to switch to Power; nothing about it is checked and the message stays in Advanced); left
+   * out, no card is shown and nothing about it is checked. `unavailable`: why Predictive
    * cannot be chosen; `machineDetection`: the carrier declares the answering-machine check;
    * `lockedLine`: why the mode cannot change now (not a draft nor paused), else null;
    * `carrierChanged`: the carrier account was chosen in this edit (New campaign: always), so a
@@ -177,6 +179,10 @@ export function AgentsTimingStep({
     ) : block);
 
   /* ── Findings ───────────────────────────────────────────────────────────── */
+  /** The flag off on a campaign stored as predictive (CS45): How to dial only to switch to Power. */
+  const diallingFlagOff = dialling?.unavailable === 'flag_off';
+  /** How it dials is checked only where the flag is on: with it off nothing predictive is sent. */
+  const diallingChecked = dialling !== undefined && !diallingFlagOff;
   const automation = useAutomationEditorContext();
   /** The rule editor is on screen: the campaign's own rules are checked as typed (MV93, MV145). */
   const editorOn = !readOnly && automationEditorShown(automation);
@@ -188,13 +194,13 @@ export function AgentsTimingStep({
     const found = Object.fromEntries(
       Object.entries(validateConfig(config, {
         ...(editorOn && automation ? automation.checks : {}),
-        ...(dialling ? { dialling: dialling.clipSet === undefined ? {} : { clip: dialling.clipSet } } : {}),
+        ...(diallingChecked && dialling ? { dialling: dialling.clipSet === undefined ? {} : { clip: dialling.clipSet } } : {}),
       }))
         .filter(([field]) => !field.startsWith('automation_rules') || isCampaignRulePath(field, config.automationRules)),
     );
     const target = dailyTarget === undefined ? null : dailyTargetError(dailyTarget);
     return target ? { ...found, daily_target_calls: target } : found;
-  }, [readOnly, config, dailyTarget, editorOn, automation, dialling]);
+  }, [readOnly, config, dailyTarget, editorOn, automation, dialling, diallingChecked]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
     () => new Set(Object.keys(live).filter((field) => !(field in fieldErrors))),
@@ -231,7 +237,7 @@ export function AgentsTimingStep({
     });
   };
   /* Where the message is chosen (CS39): under Predictive while it is chosen there, else in Advanced. */
-  const clipPlacement = abandonClipPlacement({ predictiveEnabled: dialling !== undefined, mode: config.dialling.mode });
+  const clipPlacement = abandonClipPlacement({ predictiveEnabled: diallingChecked, mode: config.dialling.mode });
   useEffect(() => {
     if (!predictive) setAssignmentConflict(null);
   }, [predictive]);
@@ -439,11 +445,11 @@ export function AgentsTimingStep({
                         declineLabel={DIALLING_CONFLICT_COPY.shared_list_needed.decline}
                         onAccept={() => {
                           // Power: the answering-machine check goes off with it, said under How to dial.
-                          if (config.dialling.machineDetection) setMachineOffSignal((n) => n + 1);
+                          if (config.dialling.machineDetection && !diallingFlagOff) setMachineOffSignal((n) => n + 1);
                           onChange({
                             ...config,
                             assignment: { ...config.assignment, mode: assignmentConflict },
-                            dialling: toPower(config.dialling),
+                            dialling: toPower(config.dialling, { flagOff: diallingFlagOff }),
                           });
                           setAssignmentConflict(null);
                           focusAssignment();

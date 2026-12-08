@@ -2,7 +2,7 @@ import { agentDurationLong, agentPct, agentSeconds } from '../../agencyAgentPerf
 import { AGENCY_ROSTER_MIN_RATE_DENOMINATOR } from '../../../types/agency-stats';
 import type { AgencyRosterAgentRowWithName } from '../../../types/agency-stats';
 import { formatCount } from '../../format/number';
-import { connectRateRungForTeam, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../callsTaken';
+import { connectRateFewOwnDials, connectRateRungForTeam, FEW_OWN_DIALS_SHORT, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../callsTaken';
 
 /*
   The roster's per-row cells: each metric as measured / withheld / unmeasured,
@@ -186,8 +186,13 @@ export function successRateReportable(row: AgencyRosterAgentRowWithName): boolea
 export function connectRateCell(row: AgencyRosterAgentRowWithName): RosterCell {
   // CP19: an agent who took predictive calls and has no rate to quote (none or too few dials
   // placed for them) reads "—" with the reason, never "Not enough calls" over their 0 dials.
-  if (connectRateRungForTeam(row.connect_rate_pct !== null && row.rates_reportable, row)) {
+  const quotable = row.connect_rate_pct !== null && row.rates_reportable;
+  if (connectRateRungForTeam(quotable, row, row.attempts)) {
     return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
+  }
+  // A few dials of their own beside calls taken: too few of THEIR dials, not "not enough calls".
+  if (connectRateFewOwnDials(quotable, row, row.attempts)) {
+    return { ...withheldRateCell(row.attempts, 'dials'), text: FEW_OWN_DIALS_SHORT };
   }
   if (row.connect_rate_pct === null) return unmeasuredCell();
   // The denominator of a CONNECT rate is dials. Rates and their denominators

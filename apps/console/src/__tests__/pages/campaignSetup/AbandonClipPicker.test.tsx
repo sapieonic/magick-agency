@@ -156,6 +156,14 @@ describe('AbandonClipPicker', () => {
     expect(screen.queryByRole('button', { name: 'Upload a recording' })).toBeNull();
   });
 
+  it('says what a good message is, and offers only the types the server takes', () => {
+    renderPicker({ onUpload: vi.fn() });
+    const guidance = screen.getByTestId('abandon-clip-guidance');
+    expect(guidance.textContent).toBe('Say who is calling and that you will call back. Keep it under 10 seconds.');
+    expect(select().getAttribute('aria-describedby')).toContain(guidance.id);
+    expect(screen.getByTestId('abandon-clip-file').getAttribute('accept')).toBe('.wav,.mp3,.ogg');
+  });
+
   it('shows a finding on the message, named by the select', () => {
     renderPicker({ finding: 'Choose the message to play when no agent is free.' });
     const finding = screen.getByText('Choose the message to play when no agent is free.');

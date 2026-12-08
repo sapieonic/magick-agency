@@ -111,6 +111,9 @@ export const STATION_COPY = {
   teamRinging: 'Calls are ringing for your team…',
   teamRingingLine: 'You will see the customer as soon as they answer.',
   teamQuietLine: 'Calls ring for your whole team. You will see the customer as soon as they answer.',
+  // AS22: on a predictive campaign the customer answered before the agent was picked, so they are
+  // waiting when the call reaches the agent. One line, the first seconds of the call; the app says the same.
+  greetNow: 'The customer is already on the line. Greet them now.',
   takeBreak: 'Take break',
 
   // 02b banners

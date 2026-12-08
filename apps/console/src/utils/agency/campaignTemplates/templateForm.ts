@@ -91,7 +91,7 @@ export const SECTION_LABELS: Readonly<Record<AgencyCampaignTemplateSectionKey, s
   agent_screen: 'What agents see',
   safety: 'Abandonment limit',
   assignment: 'Contact assignment',
-  dialling: 'Dialling mode',
+  dialling: 'How to dial',
   inbound: 'Customers who ring in',
   numbers: 'Numbers to call from',
   automations: 'Automations',

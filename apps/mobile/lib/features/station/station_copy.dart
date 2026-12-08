@@ -299,6 +299,10 @@ abstract final class StationCopy {
   static const teamRingingLine = 'You will see the customer as soon as they answer.';
   static const teamQuietLine = 'Calls ring for your whole team. You will see the customer as soon as they answer.';
 
+  /// AS22: on a predictive campaign the customer answered before the agent was picked, so they
+  /// are waiting when the call is put through. The call screen's first seconds; the console says the same.
+  static const greetNow = 'The customer is already on the line. Greet them now.';
+
   /// The line under the headline after hidden dials went unanswered; null for none.
   static String? unansweredLine(int unansweredInARow) => unansweredInARow <= 0
       ? null

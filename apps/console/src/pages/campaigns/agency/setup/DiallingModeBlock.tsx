@@ -13,9 +13,9 @@ import {
   MACHINE_CHECK_HINT,
   MACHINE_CHECK_OFF_LINE,
   PREDICTIVE_FOLD_FIELDS,
-  PREDICTIVE_UNAVAILABLE_COPY,
   assignsToAgents,
   machineSwitchShown,
+  predictiveCardReason,
   predictiveUnavailableLine,
   teamSizeNote,
   toPower,
@@ -36,7 +36,11 @@ export interface DiallingModeBlockProps {
   pauseLimitPct: number;
   /** Agents ticked to call: the team-size fact (PD9). `null` where there are none to count (a template). */
   ticked: number | null;
-  /** Why Predictive cannot be chosen, or null. */
+  /**
+   * Why Predictive cannot be chosen, or null. `flag_off`: the flag is off on a campaign stored as
+   * predictive (CS45): the block is the cards and their line only, so it can be switched to Power;
+   * nothing else is sent with the flag off.
+   */
   unavailable: PredictiveUnavailableReason | null;
   /**
    * The carrier account was chosen in this edit (always in New campaign): a predictive save on a
@@ -145,8 +149,8 @@ function NumberBox({
  * sentence each; Predictive disabled with its reason in one line where it cannot be chosen; the
  * shared-list conflict (PD4) asked where it happens, nothing changed until a pick; the team-size
  * fact (PD9); and, under the Predictive card, its settings (§5), the message for when no agent is
- * free first. Controlled: the step owns the config. Shown only where `agency_predictive_enabled`
- * is on (the step leaves it out otherwise).
+ * free first. Controlled: the step owns the config. Shown where `agency_predictive_enabled` is on,
+ * and with it off on a campaign stored as predictive, to switch it to Power (CS45).
  */
 export function DiallingModeBlock({
   dialling,
@@ -184,6 +188,8 @@ export function DiallingModeBlock({
   const [powerSwitchSeen, setPowerSwitchSeen] = useState(false);
   const cardsRef = useRef<HTMLDivElement>(null);
   const predictive = dialling.mode === 'predictive';
+  /* The flag off on a campaign stored as predictive (CS45): the cards, to switch it to Power, and nothing else. */
+  const flagOff = unavailable === 'flag_off';
   const locked = lockedLine !== null;
   const set = (patch: Partial<DiallingConfigState>) => onChange({ ...dialling, ...patch });
 
@@ -236,9 +242,10 @@ export function DiallingModeBlock({
       set({ mode });
       return;
     }
-    // Power: the answering-machine check goes off with it, and the screen says so (PR52).
-    setMachineOff(dialling.machineDetection);
-    onChange(toPower(dialling));
+    // Power: the answering-machine check goes off with it, and the screen says so (PR52); with the
+    // flag off only the mode is sent, so the check is left as it is.
+    setMachineOff(!flagOff && dialling.machineDetection);
+    onChange(toPower(dialling, { flagOff }));
   }
 
   const options = DIALLING_MODE_CARDS.map((card) => ({
@@ -246,14 +253,14 @@ export function DiallingModeBlock({
     title: card.title,
     description: card.description,
     ...(card.value === 'predictive' && unavailable !== null
-      ? { disabled: true, disabledReason: PREDICTIVE_UNAVAILABLE_COPY[unavailable] }
+      ? { disabled: true, disabledReason: predictiveCardReason(unavailable) }
       : {}),
   }));
-  const team = predictive && ticked !== null ? teamSizeNote(ticked, dialling.minAgents) : null;
+  const team = predictive && !flagOff && ticked !== null ? teamSizeNote(ticked, dialling.minAgents) : null;
   const copy = DIALLING_CONFLICT_COPY.needs_shared_list;
   const unavailableLine = predictive && unavailable !== null ? predictiveUnavailableLine(unavailable, carrierChanged) : null;
   const switchShown = machineSwitchShown(dialling, machineDetection);
-  const machineSwitch = switchShown || (!predictive && powerSwitchSeen) ? (
+  const machineSwitch = !flagOff && (switchShown || (!predictive && powerSwitchSeen)) ? (
     <SwitchRow
       label="Check for answering machines"
       hint={MACHINE_CHECK_HINT}
@@ -322,7 +329,7 @@ export function DiallingModeBlock({
       {team ? <p className={styles.fact} data-testid="dialling-team-size">{team}</p> : null}
       {/* A power campaign with the check on shows it here, under How to dial: a switch that is on is never hidden. */}
       {!predictive ? machineSwitch : null}
-      {predictive ? (
+      {predictive && !flagOff ? (
         <AdvancedFold summary="Predictive settings" open={foldOpen} onToggle={setOwnOpen} testId="predictive-settings">
           <div className={styles.fold}>
             <SetupSection title="When no agent is free" headingLevel={4} testId="no-agent-action">
@@ -396,7 +403,7 @@ export function DiallingModeBlock({
             {errors.render('machine_detection')}
           </div>
         </AdvancedFold>
-      ) : (
+      ) : flagOff ? null : (
         errors.render('machine_detection')
       )}
     </div>

@@ -19,7 +19,11 @@ import {
   CALLS_TAKEN_HINT,
   CALLS_TAKEN_LABEL,
   callsTaken,
+  connectRateFewOwnDials,
   connectRateRungForTeam,
+  FEW_OWN_DIALS_SHORT,
+  FEW_OWN_DIALS_WORDS,
+  RUNG_FOR_TEAM_ROW_HINT,
   RUNG_FOR_TEAM_SHORT,
   RUNG_FOR_TEAM_WORDS,
 } from '../../../../utils/agency/callsTaken';
@@ -44,6 +48,12 @@ function breakTitle(row: Row): string | undefined {
 export const NO_AGENT_LABEL = 'No agent (dials with no agent session)';
 
 /**
+ * The same row on a predictive campaign: its dials are the team's ring-first dials nobody took,
+ * not missing sessions, so it is named as the team's (CP19), with what it holds as its hint.
+ */
+export const NO_AGENT_LABEL_PREDICTIVE = RUNG_FOR_TEAM_SHORT;
+
+/**
  * An agent row's connect rate as text (IN15, CP19): "—" with "Rung for the team" for an agent
  * whose calls were predictive calls they took and who has no rate to quote.
  */
@@ -52,14 +62,18 @@ export function agentConnectRateCell(row: Row): { text: string; why?: string; no
   // an agent's to quote, as the campaign report prints it.
   if (row.agent_user_id === null) return { text: '—' };
   const rate = agentConnectRate(row);
-  if (connectRateRungForTeam(rate.kind === 'value', row)) {
+  if (connectRateRungForTeam(rate.kind === 'value', row, row.dials)) {
     return { text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
+  }
+  // A few dials of their own beside calls taken: too few of THEIR dials, not rung for the team.
+  if (connectRateFewOwnDials(rate.kind === 'value', row, row.dials)) {
+    return { text: '—', note: FEW_OWN_DIALS_SHORT, why: FEW_OWN_DIALS_WORDS };
   }
   return { text: rateText(rate) };
 }
 
 function agentLabel(row: Row, ctx: RangeSectionContext): string {
-  if (row.agent_user_id === null) return NO_AGENT_LABEL;
+  if (row.agent_user_id === null) return ctx.predictive ? NO_AGENT_LABEL_PREDICTIVE : NO_AGENT_LABEL;
   return row.agent_name ?? ctx.agentName(row.agent_user_id);
 }
 
@@ -100,7 +114,9 @@ export function AgentsSection({ ctx, activity }: { ctx: RangeSectionContext; act
         <>
           {ranked ? <span className={styles.muted}>{`${rank.get(row.agent_user_id)}. `}</span> : null}
           {/* Plain text: this table is on the Agents tab, so a link to that tab would only drop the range (IN13). */}
-          {agentLabel(row, ctx)}
+          {row.agent_user_id === null && ctx.predictive
+            ? <span title={RUNG_FOR_TEAM_ROW_HINT} data-testid="agents-no-agent-rung">{agentLabel(row, ctx)}</span>
+            : agentLabel(row, ctx)}
         </>
       ),
       csv: (row) => agentLabel(row, ctx),

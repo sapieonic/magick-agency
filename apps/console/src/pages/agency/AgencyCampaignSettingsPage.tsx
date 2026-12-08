@@ -478,9 +478,11 @@ export function AgencyCampaignSettingsPage() {
   */
   /* The message is under Predictive on a campaign stored as predictive (flag on), else in Advanced (CS39). */
   const storedMode = campaign?.dialling_mode ?? 'power';
+  /* How to dial is shown with the flag off too on a campaign stored as predictive, to switch it to Power (CS45). */
+  const diallingShown = predictiveEnabled || storedMode === 'predictive';
   const sections = useMemo(
-    () => campaignSettingsSectionsFor({ canSupervise, predictive: predictiveEnabled, clipPlacement: abandonClipPlacement({ predictiveEnabled, mode: storedMode }) }),
-    [canSupervise, predictiveEnabled, storedMode],
+    () => campaignSettingsSectionsFor({ canSupervise, predictive: diallingShown, clipPlacement: abandonClipPlacement({ predictiveEnabled, mode: storedMode }) }),
+    [canSupervise, diallingShown, predictiveEnabled, storedMode],
   );
   const historyVisible = sections.some((section) => section.id === 'roster-uploads');
 
@@ -627,9 +629,11 @@ export function AgencyCampaignSettingsPage() {
     const assignmentScope: AssignmentPayloadScope = !assignmentEnabled && !assignmentResetPending
       ? 'none'
       : modeLocked ? 'settings_only' : 'all';
-    // How it dials: nothing with the flag off (PD10); the mode only while it may change (§3).
+    // How it dials: nothing with the flag off (PD10), but Power on a campaign stored as predictive
+    // (CS45: the server needs the flag only to make one predictive); the mode only while it may
+    // change (§3).
     const diallingScope: DiallingPayloadScope = !predictiveEnabled
-      ? 'none'
+      ? (campaign?.dialling_mode === 'predictive' && !diallingModeLocked(campaign?.status) ? 'power_only' : 'none')
       : diallingModeLocked(campaign?.status) ? 'settings_only' : 'all';
     /*
       The carrier account is sent only when it moves, or when the stored record names
@@ -1250,7 +1254,15 @@ export function AgencyCampaignSettingsPage() {
                     lockedLine: diallingModeLocked(campaign.status) ? diallingModeLockedLine(campaign.status) : null,
                     forceFoldOpen: diallingPulse,
                   }
-                  : undefined}
+                  : storedMode === 'predictive'
+                    ? {
+                      // The flag off on a predictive campaign (CS45): Predictive shown chosen but
+                      // disabled with its reason, Power selectable; a save sends only `dialling_mode: 'power'`.
+                      unavailable: 'flag_off',
+                      machineDetection: false,
+                      lockedLine: diallingModeLocked(campaign.status) ? diallingModeLockedLine(campaign.status) : null,
+                    }
+                    : undefined}
                 // The message, for every campaign (CS39): under Predictive, or in Advanced.
                 abandonClip={(finding, placement) => (
                   <AbandonClipField

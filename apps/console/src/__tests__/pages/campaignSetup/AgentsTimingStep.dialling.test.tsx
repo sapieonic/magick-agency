@@ -116,7 +116,7 @@ describe('the two cards', () => {
 
 describe('Predictive disabled, with its reason in one line', () => {
   it.each([
-    ['carrier', 'This campaign’s carrier account cannot stop a call while it rings.'],
+    ['carrier', 'This campaign’s carrier account cannot stop a call while it rings. Choose another carrier account on Name & number.'],
     ['media_workers', 'This service cannot dial predictively yet.'],
   ] as const)('%s', (reason, line) => {
     const seen = renderStep({ dialling: { ...OPEN, unavailable: reason } });
@@ -275,12 +275,12 @@ describe('the team-size fact (PD9)', () => {
   it('says so with fewer agents ticked than the fewest, the number being the setting', () => {
     const seen = renderStep({ config: predictiveConfig() });
     expect(screen.getByTestId('dialling-team-size').textContent).toBe(
-      'With fewer than 10 agents this campaign will dial 1:1 until more join.',
+      'With fewer than 10 agents working (on a break doesn’t count), this campaign will dial 1:1 until more join.',
     );
     fireEvent.change(screen.getByTestId('predictive-min-agents'), { target: { value: '3' } });
     expect(seen.config.dialling.minAgents).toBe(3);
     expect(screen.getByTestId('dialling-team-size').textContent).toBe(
-      'With fewer than 3 agents this campaign will dial 1:1 until more join.',
+      'With fewer than 3 agents working (on a break doesn’t count), this campaign will dial 1:1 until more join.',
     );
     fireEvent.change(screen.getByTestId('predictive-min-agents'), { target: { value: '2' } });
     // Two ticked, two needed: nothing to say. A fact, never a block: nothing holds the save.

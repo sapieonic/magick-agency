@@ -28,6 +28,10 @@ const mocks = vi.hoisted(() => ({
   createRetry: vi.fn(),
   useTenant: vi.fn(),
   usePhoneNumbers: vi.fn(),
+  flags: new Set<string>(),
+}));
+vi.mock('../../contexts/FeatureFlagsContext', () => ({
+  useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flags.has(flag) }),
 }));
 
 vi.mock('../../api/agencyCampaigns', () => ({
@@ -176,6 +180,7 @@ async function confirmCreate() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.flags = new Set();
   mocks.useTenant.mockReturnValue({
     tenantId: 'tenant-1',
     accountId: 'account-1',
@@ -291,11 +296,20 @@ describe('a parent that is still running', () => {
 });
 
 describe('a predictive parent (PD12)', () => {
-  it('says the retry dials as the parent does, and sends nothing about it', async () => {
+  it('says the retry dials as the parent does, changed while a draft or paused', async () => {
+    mocks.flags = new Set(['agency_predictive_enabled']);
     renderDialog({ campaign: { dialling_mode: 'predictive' } });
     const note = await screen.findByTestId('retry-predictive');
     expect(note.textContent).toBe(
-      `The retry dials predictively, as ${PARENT.name} does. You can change that in its settings while it is a draft.`,
+      `The retry dials predictively, as ${PARENT.name} does. You can change that in its settings while it is a draft or paused.`,
+    );
+  });
+
+  it('with the flag off, says it dials 1:1 and can be switched to Power (CS45)', async () => {
+    renderDialog({ campaign: { dialling_mode: 'predictive' } });
+    const note = await screen.findByTestId('retry-predictive');
+    expect(note.textContent).toBe(
+      `The retry is predictive, as ${PARENT.name} is. Predictive dialling is not turned on for this account, so it dials 1:1. You can switch it to Power in its settings while it is a draft or paused.`,
     );
   });
 

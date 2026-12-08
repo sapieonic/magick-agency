@@ -315,28 +315,44 @@ test.describe('predictive dialling on Plivo', () => {
     const stations = [new Station(page), new Station(await newUserPage(world.agents[1]))];
     await Promise.all(stations.map((s) => s.startWork()));
 
-    // Each agent works the floor: any customer put through is talked to briefly, ended and filed.
+    // Each agent works the floor on its own: any customer put through is ended and filed. A call
+    // is caught by the screen it leaves behind, not by sampling "On call": every call put through
+    // ends on "What happened?" (held for the campaign's 120 s wrap-up), whoever hung up, so a call
+    // the customer ends at once is still seen, with its customer's card, and filed.
     const handled: Array<{ agent: number; name: string }> = [];
     const done = async () => {
       const calls = (await sim.calls(undefined, testStart)).filter((c) => phones.includes(c.number));
       const dialled = new Set(calls.map((c) => c.number));
       return dialled.size === phones.length && calls.every((c) => c.state === 'ended');
     };
-    const deadline = Date.now() + 180_000;
-    while (!(await done())) {
-      expect(Date.now(), `the floor did not finish: ${JSON.stringify(await sim.calls(undefined, testStart))}`).toBeLessThan(deadline);
-      for (const [i, s] of stations.entries()) {
-        if (!(await s.page.getByText('On call', { exact: true }).isVisible())) continue;
+    let finished = false;
+    const work = async (i: number, s: Station) => {
+      const onCall = s.page.getByText('On call', { exact: true });
+      const wrapUp = s.page.getByText('What happened?');
+      while (!finished) {
+        // Waits on the screen itself; the bounded timeout only lets the worker see the floor finish.
+        const arrived = await onCall.or(wrapUp).first().waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false);
+        if (!arrived) continue;
         const shown = [];
         for (const n of names) if (await s.page.getByText(n).first().isVisible().catch(() => false)) shown.push(n);
         expect(shown, 'one customer on the card').toHaveLength(1);
         handled.push({ agent: i, name: shown[0]! });
-        await s.endCall();
+        if (await onCall.isVisible()) await s.endCall();
         await s.expectWrapUp();
         await s.fileOutcome('Voicemail', 'next');
       }
-      await page.waitForTimeout(250);
-    }
+    };
+    // A worker that fails stops the floor at once; the floor finishing stops the workers.
+    const workers = stations.map((s, i) => work(i, s).catch((err: unknown) => {
+      finished = true;
+      throw err;
+    }));
+    const floor = expect.poll(done, { message: 'the floor did not finish', timeout: 180_000 }).toBe(true)
+      .catch(async (err: unknown) => {
+        throw new Error(`${String(err)}\n${JSON.stringify(await sim.calls(undefined, testStart))}`);
+      })
+      .finally(() => { finished = true; });
+    await Promise.all([floor, ...workers]);
 
     // Every customer who answered reached exactly one agent once, or was ended by the server with
     // nobody free (the no-agent action; whether the clip is heard is the pinned test above); a
