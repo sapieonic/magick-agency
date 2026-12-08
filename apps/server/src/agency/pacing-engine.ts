@@ -819,8 +819,10 @@ export class PacingEngine {
   }
 
   /**
-   * Told of each campaign a tick finds not predictive (AS21): the team's dial activity forgets it,
-   * so a campaign switched to power (only while paused) sends its agents no more team frames.
+   * Told of each campaign this engine no longer dials predictively (AS21): one a tick finds not
+   * predictive (switched to power, only while paused), and one it stops leading (stopped,
+   * completed, deleted, the lease lost or the flag gate). The team's dial activity forgets it, so
+   * its agents are sent no more team frames and its entry does not outlive the campaign.
    */
   private notPredictive: ((campaignId: string) => void) | null = null;
 
@@ -1369,6 +1371,8 @@ export class PacingEngine {
     this.windowClosedAt.delete(campaignId);
     // A new leader starts the brake again at 1:1 (`pacing/predictive-pacing-state.ts`).
     this.forgetPredictive(campaignId);
+    // Nor its team's dial activity: no more team frames, and no entry kept for the process's life.
+    this.notPredictive?.(campaignId);
     this.pooledSessions.delete(campaignId);
     // What this campaign counted goes out now rather than at the next interval (a stop, a
     // completion, a lost lease). Off the path: never awaited, never rejects.

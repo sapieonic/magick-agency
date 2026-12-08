@@ -352,7 +352,7 @@ export class AgencyRuntime {
     // Ring first (AS21): the waiting agents of a predictive campaign are told, as a team, whether
     // its dials ring; one entering `available` is told the campaign's last value.
     this.teamDialActivity = new TeamDialActivity({
-      ringing: (campaignId) => this.dialer.cancellablePooled(campaignId),
+      ringing: (campaignId) => this.dialer.placedRingingPooled(campaignId),
       stations: this.stations,
       agents: this.agents,
       ...(options.teamDialActivityIntervalMs ? { intervalMs: options.teamDialActivityIntervalMs } : {}),

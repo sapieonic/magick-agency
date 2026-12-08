@@ -259,7 +259,16 @@ function isRingingPooled(live: LiveAttempt, campaignId: string): boolean {
  * after a person picks up, so such a dial may be answered while it reads as ringing here (PR44).
  */
 function isCancellablePooled(live: LiveAttempt, campaignId: string): boolean {
-  return isRingingPooled(live, campaignId) && !live.placing && live.cmd.campaign.machine_detection !== true;
+  return isPlacedRingingPooled(live, campaignId) && live.cmd.campaign.machine_detection !== true;
+}
+
+/**
+ * A ringing pooled dial of `campaignId` the carrier has taken (`AgencyDialer.placedRingingPooled`,
+ * the team's waiting words, AS21): not still being placed, whatever the cancel rule says. A dial
+ * placed with answering-machine detection rings for the team even though pacing may never cancel it.
+ */
+function isPlacedRingingPooled(live: LiveAttempt, campaignId: string): boolean {
+  return isRingingPooled(live, campaignId) && !live.placing;
 }
 
 /**
@@ -914,6 +923,17 @@ export class AgencyDialer implements PooledDialer {
   cancellablePooled(campaignId: string): number {
     let n = 0;
     for (const live of this.liveByAttempt.values()) if (isCancellablePooled(live, campaignId)) n++;
+    return n;
+  }
+
+  /**
+   * The campaign's ring-first dials the carrier has taken and that still ring: of
+   * {@link ringingPooled}, those not being placed, cancellable or not (a dial placed with
+   * answering-machine detection included, PR55). What the team's waiting words count (AS21).
+   */
+  placedRingingPooled(campaignId: string): number {
+    let n = 0;
+    for (const live of this.liveByAttempt.values()) if (isPlacedRingingPooled(live, campaignId)) n++;
     return n;
   }
 
