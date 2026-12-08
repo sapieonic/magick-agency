@@ -156,9 +156,13 @@
   color: var(--text-secondary);
 }
 
-.meter[data-tone='target'] .fill,
-.meter[data-tone='target'] .fill[data-over='true'] {
+.meter[data-tone='target'] .fill {
   background: var(--accent);
+}
+
+/* Over the target: amber, a warning that the brake is holding, not the pause limit's red. */
+.meter[data-tone='target'] .fill[data-over='true'] {
+  background: var(--warning);
 }
 
 /* ── The scale ──────────────────────────────────────────────────────────── */

@@ -19,7 +19,11 @@ import { carrierCapacityMissing, dialableCallerIds } from '../../../agency/campa
 import { agentsOnCampaign, readPredictiveOneToOne } from '../../../agency/predictive/one-to-one-read.js';
 import { judgedFromAnswered, predictiveStats } from '../../../agency/predictive/predictive-stats.js';
 import { agencyPredictiveTodayRepository } from '../../../db/repositories/agency.repository.js';
-import type { AgencyPredictiveOneToOneReason, AgencyPredictiveToday } from '@magick-agency/contracts/agency';
+import type {
+  AgencyPredictiveHoldReason,
+  AgencyPredictiveOneToOneReason,
+  AgencyPredictiveToday,
+} from '@magick-agency/contracts/agency';
 import { resolveCallingWindow, callingWindowState, nextWindowOpen } from '../../../agency/calling-hours.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import {
@@ -244,9 +248,12 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
     // The brake's ratio from this process's pacing engine: null when it does not lead the campaign
     // (PR18). Synchronous and process-local; a failure is "not known" (null), as for a follower.
     let predictiveRatio: number | null = null;
+    let predictiveHold: AgencyPredictiveHoldReason | null = null;
     if (predictive) {
       try {
         predictiveRatio = deps.runtime.predictive?.ratioNow(campaign.id) ?? null;
+        // Why the brake itself holds it back (PD8), from the same leader's state.
+        predictiveHold = deps.runtime.predictive?.holdReasonNow?.(campaign.id) ?? null;
       } catch (err) {
         log.warn({ err, dependency: 'agency.predictive.ratio' }, 'Campaign stats dependency degraded — serving fallback');
       }
@@ -312,6 +319,7 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
         agentsByState: stats.agents_by_state,
         oneToOne,
         ratio: predictiveRatio,
+        holdReason: predictiveHold,
         today: predictiveToday,
       }),
     };

@@ -112,7 +112,8 @@ package root.
   `AgencyAgentsByState`, `AgencyStallCode` / `AgencyStall`, `AgencyRetryPreview`,
   `AgencyCampaignActor` (`name: string | null`; the console renders the id when it is null),
   `AgencyCampaignConcurrency` (the `concurrency` block on the campaign stats, decisions MC7),
-  `AgencyPredictiveStats` / `AgencyPredictiveToday` (its `predictive` block); the
+  `AgencyPredictiveStats` / `AgencyPredictiveToday` (its `predictive` block, the optional
+  `hold_reason` included); the
   campaign config defaults (`AGENCY_DEFAULT_DISPOSITION_CATALOG` and its neighbours from
   `../../agency/campaign-defaults.ts`) and, for New campaign (AS4), the "Collections" starter set
   `AGENCY_COLLECTIONS_STARTER_CATALOG`, the same frozen objects.
