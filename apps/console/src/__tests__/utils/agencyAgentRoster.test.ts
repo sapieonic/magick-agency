@@ -63,13 +63,13 @@ describe('the three absences', () => {
     });
   });
 
-  it('says nothing bespoke about a null connect rate, because that row cannot exist', () => {
+  it('says nothing bespoke about a null connect rate with no calls taken', () => {
     /**
-     * `connect_rate_pct` is never null on a served row: The API groups over attempts
-     * already filtered on `dialed_at IS NOT NULL`, so `attempts >= 1` and the
-     * divisor is never zero. This used to render "No dials in this window" and a
-     * test used to construct `attempts: 0` to prove it — a passing assertion over a
-     * payload the server cannot send, which is the impossible-payload pattern.
+     * The API groups over attempts already filtered on `dialed_at IS NOT NULL`, so a
+     * served row stands for at least one dial or predictive call taken (`attempts +
+     * calls_taken >= 1`). With no calls taken it has a dial of its own and a rate; a
+     * row with `attempts: 0` took only predictive calls and reads "Rung for the team"
+     * (CP19, the callsTaken tests). This used to render "No dials in this window".
      *
      * What is left is inert: it renders rather than throwing if the shape ever
      * changes, and it makes no claim about a state nobody can explain. The three

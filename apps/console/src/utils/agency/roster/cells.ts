@@ -163,22 +163,23 @@ export function successRateReportable(row: AgencyRosterAgentRowWithName): boolea
 /**
  * The connect rate for one row.
  *
- * ── There is no "no dials" copy here, and its absence is deliberate ────────
- * An earlier revision rendered *"No dials in this window"* for
- * `connect_rate_pct === null`, and had a test constructing `attempts: 0` to prove
- * it. **That row cannot exist.** The server builds the roster from
- * `rosterAttemptTotals`, which is a `COUNT(*) … GROUP BY s.agent_user_id` over
- * rows already filtered on `dialed_at IS NOT NULL` — a group only exists because
- * at least one dial fell in it, so `attempts >= 1` on every served row and
- * `ratePct(connected, attempts)` therefore never divides by zero. An agent who
- * was logged in and never handed a call has no line at all; the repository's own
- * header states that ("the row set is ATTEMPTS-driven").
+ * ── Which rows exist, and why there is no "no dials" copy ───────────────────
+ * The server builds the roster from `rosterAttemptTotals`, a `COUNT(*) … GROUP BY
+ * s.agent_user_id` over attempts already filtered on `dialed_at IS NOT NULL`: a row
+ * exists for any attempt reserved to the agent in the window, whether a dial placed
+ * for them or a predictive call they took (`pooled`, CP19). So `attempts +
+ * calls_taken >= 1` on every served row, but `attempts` alone (dials placed for the
+ * agent, AGENCY_AGENT_ATTEMPT_METRICS_SQL) is 0 for an agent who only took
+ * predictive calls, and their `connect_rate_pct` is null. That case is the two
+ * calls-taken branches below ("Rung for the team", "Not enough of their own
+ * dials"), which run before the null arm. An agent who was logged in and handed no
+ * call at all still has no line (the repository's header: the row set is
+ * attempts-driven).
  *
- * A sentence for an impossible payload is worse than no sentence: it reads as a
- * state the product handles, and a test asserting it passes over data the server
- * cannot send — a pattern that passes tests without proving anything. So the null arm
- * is now the module's generic inert fallback: it still renders rather than
- * throwing if the shape ever changes, and it makes no claim about why.
+ * An earlier revision rendered *"No dials in this window"* for a null rate. With no
+ * calls taken a row has at least one dial of its own, so the null arm is left as the
+ * module's generic inert fallback: it renders rather than throwing if the shape ever
+ * changes, and it makes no claim about why.
  *
  * (Surfacing "logged in but never dialled" needs a field this payload does not
  * carry and is deferred to phase 02. It is not derivable here.)

@@ -75,11 +75,13 @@ export * from './agency/roster/columns';
  * saying so would start exactly the coaching conversation the `rates_reportable`
  * flag exists to prevent.
  *
- * ── There is no `no_dials` kind, and there cannot be ───────────────────────
- * It was removed rather than left unused. The server groups over rows filtered on
- * `dialed_at IS NOT NULL`, so every served row has `attempts >= 1` and a chip for
- * `attempts === 0` was unreachable UI with a passing test over it — see
- * {@link connectRateCell} for the same deletion and the same reasoning.
+ * ── There is no `no_dials` kind ────────────────────────────────────────────
+ * It was removed rather than left unused. The server groups over attempts filtered
+ * on `dialed_at IS NOT NULL`, so a served row stands for at least one attempt
+ * reserved to the agent, a dial or a predictive call they took (`attempts +
+ * calls_taken >= 1`). `attempts === 0` is an agent who only took predictive calls
+ * (CP19): their connect rate reads "Rung for the team" in its cell, not a chip —
+ * see {@link connectRateCell}.
  */
 export type RosterFlagKind = 'thin' | 'below_band' | 'above_band';
 

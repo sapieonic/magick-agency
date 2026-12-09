@@ -216,10 +216,11 @@ describe('RosterTable — a null rate is never 0%', () => {
      * ordinary answers a supervisor needs read back to them.
      *
      * What used to be here was a `attempts: 0` row asserting "No dials in this
-     * window" in three places. **That row cannot exist** — the server groups over rows
-     * filtered on `dialed_at IS NOT NULL`, so `attempts >= 1` always and
-     * `connect_rate_pct` is never null. The copy and the tests over it are gone; see
-     * `connectRateCell`.
+     * window" in three places. The server groups over attempts filtered on
+     * `dialed_at IS NOT NULL`, so a row stands for at least one dial or predictive call
+     * taken (`attempts + calls_taken >= 1`); a row with `attempts: 0` took only
+     * predictive calls and reads "Rung for the team" (CP19), never "No dials". The copy
+     * and the tests over it are gone; see `connectRateCell`.
      */
     renderTable(
       rosterPage({

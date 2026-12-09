@@ -343,11 +343,13 @@ export function contributionSuccessRateReportable(row: AgencyGroupRow): boolean 
  * than "not enough calls", which would imply a number is being held back when
  * there is none.
  *
- * `null` is unreachable on an attempts-driven read — `COUNT(*)` over an
- * inner-joined `GROUP BY` filtered on `dialed_at IS NOT NULL` cannot emit a zero,
- * so `attempts >= 1` on every served row — so the null arm is the module-level
- * inert fallback rather than a sentence about a state nobody can explain. Same
- * derivation and same deletion as the roster's `connectRateCell`.
+ * A served row stands for at least one attempt reserved to the agent (`COUNT(*)`
+ * over an inner-joined `GROUP BY` filtered on `dialed_at IS NOT NULL`), a dial or a
+ * predictive call they took: `attempts + calls_taken >= 1`. `attempts` is 0 on a
+ * cell of nothing but calls taken (CP19), whose null rate the calls-taken branches
+ * below word first. The null arm after them is the module-level inert fallback
+ * rather than a sentence about a state nobody can explain, as the roster's
+ * `connectRateCell` keeps its own.
  */
 export function contributionConnectRateCell(row: AgencyGroupRow): RosterCell {
   // CP19: a cell of predictive calls the agent took, with no rate to quote, says why.

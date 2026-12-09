@@ -50,7 +50,11 @@ const log = createChildLogger({ component: 'agency-repository' });
  */
 export type RosterQueryable = Pick<ReturnType<typeof getPool>, 'query'>;
 
-/** One {@link rosterAttemptTotals} row: an agent who dialled in the window. */
+/**
+ * One {@link rosterAttemptTotals} row: an agent with any attempt reserved to them in the window,
+ * a dial placed for them or a predictive call they took. So `attempts + calls_taken >= 1`, and
+ * `attempts` is 0 for an agent who only took predictive calls (CP19).
+ */
 export interface RosterAttemptTotalsRow {
   agent_user_id: string;
   attempts: number; connected: number; successes: number;
@@ -121,8 +125,9 @@ export interface RosterAttemptTotalsRow {
  *
  * ── The row set is ATTEMPTS-driven, which is a correctness property ────────
  *
- * One row per agent who DIALLED in the window — the cohort
- * `AgencyRosterBenchmark` defines. An agent with occupancy and no dials gets no
+ * One row per agent who HANDLED a dialler call in the window — a dial placed for
+ * them or a predictive call they took (CP19; `attempts` is 0 for the latter only) —
+ * the cohort `AgencyRosterBenchmark` defines. An agent with occupancy and no dials gets no
  * line, unlike the per-agent record which deliberately emits their empty bucket.
  * Beyond matching the frozen cohort definition, this is what makes the degrade
  * above safe: if occupancy could ADD rows, a failed events-table read would
