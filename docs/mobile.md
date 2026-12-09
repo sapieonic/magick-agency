@@ -656,9 +656,13 @@ first, and it names no customer. A power campaign's screen is unchanged.
 agents stay connected through a pause, so the resume's `campaign_state` frame says it: it carries
 the campaign's `dialling_mode` (optional, `CampaignStateFrame.diallingMode`, the `DiallingMode`
 enum, literals `dialling_modes`). `power` clears the team value (the team words go, and later team
-frames are not taken until a `ready` says predictive again); `predictive` starts it, not ringing.
-Absent (an older server), not a string, or a mode this build does not know leaves what `ready`
-said. The server also stops sending team frames to a campaign made power (AS21).
+frames are not taken until a `ready` says predictive again); `predictive` sets it to not ringing
+outright, a held "ringing" included, until a team frame says otherwise (amended 2026-12-09: pacing
+lets a paused campaign go while a call may still ring, so a "ringing" held from before the pause
+stayed on the waiting card after the resume). Absent (an older server), not a string, or a mode
+this build does not know leaves what `ready` said. The server stops sending team frames to a
+campaign pacing lets go or finds made power, after one closing "not ringing" to every station of
+the campaign when the last value it sent was "ringing" (AS21).
 
 **What an older build does with it.** `StationFrame.decode` turns the unknown event into an
 `UnknownFrame` (`reason: unknown event`), never a throw; the controller's `UnknownFrame` arm logs it

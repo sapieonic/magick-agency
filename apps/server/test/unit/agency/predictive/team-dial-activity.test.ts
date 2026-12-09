@@ -163,24 +163,60 @@ describe('team dial activity (AS21)', () => {
     expect(w.sent.map((s) => s.sessionId)).toEqual(['s1', 's2', 's3']);
   });
 
-  it('a campaign forgotten (made power) is sent nothing more: no closing frame, nothing to an agent entering available', async () => {
+  it('a campaign forgotten while said to be ringing (paused, made power) is sent one closing `false`, to every station, then nothing more', async () => {
     w.ringing.set('c1', 1);
     w.activity.noteRinging('c1');
     w.activity.noteRinging('c2');
     await tick(0);
     w.sent.length = 0;
+    // Pacing gives the campaign up (a pause) while its pooled dial still rings.
     w.activity.forget('c1');
-    // Its poll is gone: the end of its ringing sends no `false`.
+    // At once, with no state read: the agent on a call holds the `true` too.
+    expect(w.sent).toEqual(['s1', 's2', 's3'].map((sessionId) => (
+      { sessionId, frame: { event: 'team_dial_activity', campaign_id: 'c1', ringing: false } }
+    )));
+    w.sent.length = 0;
+    // Its poll is gone: the end of its ringing sends nothing more.
     w.ringing.set('c1', 0);
     await tick(TEAM_DIAL_ACTIVITY_INTERVAL_MS * 3);
     expect(w.sent.filter((s) => s.frame['campaign_id'] === 'c1')).toEqual([]);
     w.activity.onAgentAvailable('s1');
     expect(w.sent.filter((s) => s.frame['campaign_id'] === 'c1')).toEqual([]);
     expect(w.activity.stateFor('c1')).toEqual({ ringing: false });
-    // Another campaign is untouched.
+    // Forgotten twice (pause, then a switch to power): nothing the second time.
+    w.activity.forget('c1');
+    expect(w.sent).toEqual([]);
+    // Another campaign is untouched; one never said to be ringing is forgotten in silence.
     w.activity.onAgentAvailable('other');
     expect(w.sent.at(-1)).toEqual({ sessionId: 'other', frame: { event: 'team_dial_activity', campaign_id: 'c2', ringing: false } });
+    w.sent.length = 0;
+    w.activity.forget('c2');
     w.activity.forget('never-seen');
+    expect(w.sent).toEqual([]);
+  });
+
+  it('a send of `true` still reading the states when the campaign is forgotten does not land after the closing `false`', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const real = w.activity;
+    real.stop();
+    w.activity = new TeamDialActivity({
+      ringing: (c) => w.ringing.get(c) ?? 0,
+      stations: {
+        sessionIdsForCampaign: (c) => [...w.stations].filter(([, cid]) => cid === c).map(([id]) => id),
+        get: () => undefined,
+        send: (sessionId, frame) => { w.sent.push({ sessionId, frame: frame as never }); return true; },
+      },
+      agents: { getMany: async (ids) => { await gate; return ids.map(() => ({ state: 'available' }) as never); } },
+    });
+    w.ringing.set('c1', 1);
+    w.activity.noteRinging('c1');
+    await tick(0);
+    expect(w.sent).toEqual([]);
+    w.activity.forget('c1');
+    release();
+    await tick(0);
+    expect(w.sent.map((s) => s.frame['ringing'])).toEqual([false, false, false]);
   });
 
   it('stop clears its timers and sends nothing after', async () => {

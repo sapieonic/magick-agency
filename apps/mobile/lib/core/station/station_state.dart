@@ -770,10 +770,15 @@ StationState _reduce(StationState state, StationAction action) {
       final why = dialing ? null : reason;
       // The mode changes only while paused and agents stay connected through a
       // pause: the resume's frame says it (AS21). Power: the team's words go and
-      // later team frames are not taken. Predictive: they start, not ringing.
+      // later team frames are not taken. Predictive: not ringing, outright, until
+      // a team frame says otherwise. A held `ringing: true` goes too: the server
+      // forgets a paused campaign's value, and a ring held from before the pause
+      // would otherwise stay on screen after the resume (amended 2026-12-09).
       final team = switch (diallingMode) {
         DiallingMode.power => null,
-        DiallingMode.predictive => state.teamDialActivity ?? const TeamDialActivity(ringing: false),
+        DiallingMode.predictive => state.teamDialActivity?.ringing == false
+            ? state.teamDialActivity
+            : const TeamDialActivity(ringing: false),
         _ => state.teamDialActivity,
       };
       return dialing == state.dialing &&

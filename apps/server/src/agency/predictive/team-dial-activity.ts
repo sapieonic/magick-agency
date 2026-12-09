@@ -33,7 +33,8 @@
  * Memory: one small entry per campaign that has placed a ring-first dial in this process, kept
  * while pacing leads it predictively (so an agent becoming available can be told the last value)
  * and forgotten ({@link forget}) when a tick finds it made power or pacing stops leading it (a
- * stop, a completion, a deletion, a lost lease).
+ * pause, a stop, a completion, a deletion, a lost lease); forgetting a campaign last said to be
+ * ringing sends its stations a closing `false` (at most N socket writes, once).
  *
  * **What counts as ringing.** Ring-first dials the carrier has taken that are not answered, ended
  * or being cancelled (`AgencyDialer.placedRingingPooled`), whether or not pacing may cancel them: a
@@ -116,15 +117,28 @@ export class TeamDialActivity {
 
   /**
    * `campaignId` is no longer dialled predictively here (a switch to power while paused, seen by
-   * the pacing tick, or pacing stopped leading it: stopped, completed, deleted, lease lost): its
-   * value goes, its check is cancelled, and nothing more is sent to its agents, not even the
-   * closing `false` (the `campaign_state` that told them carries the status and the mode, and a
-   * client clears its team words on it). A ring-first dial placed later would start afresh.
+   * the pacing tick, or pacing stopped leading it: paused, stopped, completed, deleted, lease
+   * lost): its value goes and its check is cancelled. When the last value sent was `true`, a
+   * closing `false` goes first to **every** station of the campaign here, whatever its agent's
+   * state and with no state read: an agent busy now holds the `true` too, and with the entry gone
+   * nothing would tell them on entering `available` (a client shows the value only while its agent
+   * waits, so a frame to a busy screen costs nothing). Without it a campaign paused while a call
+   * rang kept "Calls are ringing for your team…" on its waiting screens after the resume (AS21,
+   * amended 2026-12-09). Nothing more is sent after: a ring-first call still ringing sends no
+   * `true`, and a ring-first dial placed later starts afresh. A send of `true` still reading the
+   * agents' states finds the entry gone and sends nothing, so it cannot land after this `false`.
    */
   forget(campaignId: string): void {
     const entry = this.campaigns.get(campaignId);
-    if (entry?.timer) clearTimeout(entry.timer);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
     this.campaigns.delete(campaignId);
+    if (entry.sent && !this.stopped) {
+      const frame = frameOf(campaignId, false);
+      for (const sessionId of this.deps.stations.sessionIdsForCampaign(campaignId)) {
+        this.deps.stations.send(sessionId, frame);
+      }
+    }
   }
 
   /** Clear every timer; nothing is sent after. */

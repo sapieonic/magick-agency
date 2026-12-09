@@ -207,6 +207,20 @@ describe('a switch of mode while paused, said by the resume\'s campaign_state (A
     expect(headline()).toBe(STATION_COPY.teamRinging);
   });
 
+  it('paused while a call rang, then resumed as predictive: not ringing, though no `false` came between', async () => {
+    await available({ team_dial_activity: { ringing: false } });
+    await emit(team(true));
+    expect(headline()).toBe(STATION_COPY.teamRinging);
+    // Paused while it rings: pacing lets the campaign go and sends no closing `false` (an older server).
+    await emit(state('paused', 'paused_by_supervisor', 'predictive'));
+    await emit(state('running', 'resumed', 'predictive'));
+    expect(headline()).toBe(STATION_COPY.nextCallComing);
+    expect(teamLine()).toBe(STATION_COPY.teamQuietLine);
+    // A ring after the resume is said as ever.
+    await emit(team(true));
+    expect(headline()).toBe(STATION_COPY.teamRinging);
+  });
+
   it('a frame with no mode (an older server) keeps what ready said', async () => {
     await available({ team_dial_activity: { ringing: true } });
     await emit(state('running', 'resumed'));

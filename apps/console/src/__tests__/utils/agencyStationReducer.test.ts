@@ -387,6 +387,18 @@ describe('the station screen\'s two client-side facts (spec 02c, 09)', () => {
     expect(stationReducer(paused, { type: 'campaign_state', dialing: true }).campaignReason).toBeNull();
   });
 
+  it('a campaign_state naming predictive sets the team value to not ringing outright; power clears it; none keeps it (AS21)', () => {
+    const ringing = { ...INITIAL_STATION_STATE, teamDialActivity: { ringing: true } };
+    const resumed = stationReducer(ringing, { type: 'campaign_state', dialing: true, diallingMode: 'predictive' });
+    expect(resumed.teamDialActivity).toEqual({ ringing: false });
+    const quiet = stationReducer(resumed, { type: 'campaign_state', dialing: true, diallingMode: 'predictive' });
+    expect(quiet.teamDialActivity).toBe(resumed.teamDialActivity);
+    expect(stationReducer(INITIAL_STATION_STATE, { type: 'campaign_state', dialing: true, diallingMode: 'predictive' }).teamDialActivity)
+      .toEqual({ ringing: false });
+    expect(stationReducer(ringing, { type: 'campaign_state', dialing: true, diallingMode: 'power' }).teamDialActivity).toBeNull();
+    expect(stationReducer(ringing, { type: 'campaign_state', dialing: true }).teamDialActivity).toEqual({ ringing: true });
+  });
+
   it('holds the next retry while reconnecting, and drops it on any other connection state', () => {
     const reconnecting = stationReducer(INITIAL_STATION_STATE, { type: 'connection', connection: 'reconnecting' });
     const scheduled = stationReducer(reconnecting, { type: 'retry_scheduled', at: 12_345 });

@@ -141,7 +141,8 @@ void main() {
         final app = App(async)..start();
         _readyTeam(app, ringing: true);
         app.frame({'event': 'campaign_state', 'campaign_id': 'camp-1', 'status': 'paused', 'reason': 'paused_by_supervisor', 'dialing': false, 'message': 'Paused.', 'dialling_mode': 'predictive'});
-        expect(app.view!.teamCalls, TeamCalls.ringing);
+        // The pause's frame names predictive (the mode changes only while paused): the words stay, quiet.
+        expect(app.view!.teamCalls, TeamCalls.quiet);
         app.frame(stationFrame('campaign_state_resumed_power'));
         expect(app.view!.teamCalls, isNull);
         _team(app, ringing: true);
@@ -157,6 +158,23 @@ void main() {
         expect(app.view!.teamCalls, isNull);
         app.frame({'event': 'campaign_state', 'campaign_id': 'camp-1', 'status': 'running', 'reason': 'resumed', 'dialing': true, 'message': '', 'dialling_mode': 'predictive'});
         expect(app.view!.teamCalls, TeamCalls.quiet);
+        _team(app, ringing: true);
+        expect(app.view!.teamCalls, TeamCalls.ringing);
+        app.dispose();
+      });
+    });
+
+    test('paused while a call rang, resumed as predictive: not ringing, though no `false` came between', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        _readyTeam(app, ringing: false);
+        _team(app, ringing: true);
+        expect(app.view!.teamCalls, TeamCalls.ringing);
+        // Pacing lets the paused campaign go while its call still rings: no closing `false` (an older server).
+        app.frame({'event': 'campaign_state', 'campaign_id': 'camp-1', 'status': 'paused', 'reason': 'paused_by_supervisor', 'dialing': false, 'message': 'Paused.', 'dialling_mode': 'predictive'});
+        app.frame({'event': 'campaign_state', 'campaign_id': 'camp-1', 'status': 'running', 'reason': 'resumed', 'dialing': true, 'message': '', 'dialling_mode': 'predictive'});
+        expect(app.view!.teamCalls, TeamCalls.quiet);
+        // A ring after the resume is said as ever.
         _team(app, ringing: true);
         expect(app.view!.teamCalls, TeamCalls.ringing);
         app.dispose();

@@ -502,10 +502,14 @@ export function stationReducer(state: StationState, action: StationAction): Stat
     case 'campaign_state': {
       // The mode changes only while paused, and agents stay connected through a pause: the resume's
       // frame says it (AS21). Power: the team's words go and later team frames are not taken.
-      // Predictive: they start, not ringing, until a frame says otherwise.
+      // Predictive: not ringing, outright, until a team frame says otherwise. A held `ringing: true`
+      // goes too: the server forgets a paused campaign's value, and a ring held from before the
+      // pause would otherwise stay on screen after the resume (amended 2026-12-09).
       let teamDialActivity = state.teamDialActivity;
       if (action.diallingMode === 'power') teamDialActivity = null;
-      else if (action.diallingMode === 'predictive') teamDialActivity = teamDialActivity ?? { ringing: false };
+      else if (action.diallingMode === 'predictive') {
+        teamDialActivity = teamDialActivity?.ringing === false ? teamDialActivity : { ringing: false };
+      }
       return patch(state, { dialing: action.dialing, campaignReason: action.reason ?? null, teamDialActivity });
     }
 
