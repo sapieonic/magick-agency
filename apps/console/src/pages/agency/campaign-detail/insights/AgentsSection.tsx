@@ -85,13 +85,14 @@ function handleSeconds(row: Row): number | null {
 
 /**
  * The leaderboard order: most successes, then the better connect rate, then
- * the most dials. A rate that is withheld ranks below any measured one.
+ * the most calls (dials placed for the agent and predictive calls they took,
+ * IN15). A rate that is withheld ranks below any measured one.
  */
 export function leaderboard(rows: Row[]): Row[] {
   return rows.slice().sort((a, b) =>
     b.successes - a.successes
     || (rateValue(agentConnectRate(b)) ?? -1) - (rateValue(agentConnectRate(a)) ?? -1)
-    || b.dials - a.dials,
+    || (b.dials + callsTaken(b)) - (a.dials + callsTaken(a)),
   );
 }
 

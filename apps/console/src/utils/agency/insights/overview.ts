@@ -23,6 +23,7 @@ import { describeIsoDays, hhmm } from '../../format/weekdays';
 import { abandonmentTone, ceilingPctText } from '../abandonmentCeiling';
 import { abandonmentRate, insightsRate, rateText } from './rates';
 import { IDLE_REASON_LABELS } from './copy';
+import { callsTaken } from '../callsTaken';
 
 /**
  * The Overview tab's words and rules (decision IN13): the "Needs your attention"
@@ -301,21 +302,41 @@ export function callsTeaser(activity: AgencyInsightsActivity): TabTeaser {
   return { line1, line2 };
 }
 
-/** Agents: who is on the floor now, and who carried the range. */
+/**
+ * The calls an agent row stands for: the dials placed for them and the predictive calls they took
+ * (CP19, IN15). On a predictive campaign an agent's `dials` is 0 and their work is in `calls_taken`.
+ */
+function agentCalls(row: AgencyInsightsActivity['agents'][number]): number {
+  return row.dials + callsTaken(row);
+}
+
+/** "made the most dials (40)", "took the most calls (40)", or with both "had the most calls (42: 12 dialled, 30 taken)". */
+function busiestWords(row: AgencyInsightsActivity['agents'][number]): string {
+  const taken = callsTaken(row);
+  if (taken === 0) return `made the most dials (${formatCount(row.dials)})`;
+  if (row.dials === 0) return `took the most calls (${formatCount(taken)})`;
+  return `had the most calls (${formatCount(row.dials + taken)}: ${formatCount(row.dials)} dialled, ${formatCount(taken)} taken)`;
+}
+
+/**
+ * Agents: who is on the floor now, and who carried the range. An agent is counted for the dials
+ * placed for them and the predictive calls they took (`calls_taken`, IN15), so a predictive
+ * campaign's agents, whose `dials` are 0, are not read as idle.
+ */
 export function agentsTeaser(activity: AgencyInsightsActivity | null, allocation: AgencyInsightsAllocation | null): TabTeaser {
   let line1 = 'Who is on the floor, and how each agent is doing.';
   if (allocation) {
     const { staffed, online } = attentionStaffing(allocation.agents);
     line1 = staffed === 0 ? 'Nobody is assigned yet.' : `${formatCount(online)} of ${plural(staffed, 'assigned agent')} online now.`;
   }
-  const rows = (activity?.agents ?? []).filter((row) => row.agent_user_id !== null && row.dials > 0);
-  if (rows.length === 0) return { line1, line2: activity ? 'No agent dials in this range.' : null };
-  const busiest = rows.slice().sort((a, b) => b.dials - a.dials)[0]!;
+  const rows = (activity?.agents ?? []).filter((row) => row.agent_user_id !== null && agentCalls(row) > 0);
+  if (rows.length === 0) return { line1, line2: activity ? 'No agent calls in this range.' : null };
+  const busiest = rows.slice().sort((a, b) => agentCalls(b) - agentCalls(a))[0]!;
   const withSuccess = rows.filter((row) => row.successes > 0).length;
   const name = busiest.agent_name ?? 'An agent';
   return {
     line1,
-    line2: `${name} made the most dials (${formatCount(busiest.dials)}); ${withSuccess === 0 ? 'no agent has a success yet' : `${plural(withSuccess, 'agent')} with a success`}.`,
+    line2: `${name} ${busiestWords(busiest)}; ${withSuccess === 0 ? 'no agent has a success yet' : `${plural(withSuccess, 'agent')} with a success`}.`,
   };
 }
 

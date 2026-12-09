@@ -15,7 +15,7 @@ import { contributionConnectRateCell } from '../../utils/agencyCampaignContribut
 import { headlineTrio } from '../../utils/agency/agentReadouts';
 import { rowConnectRate } from '../../utils/agencyAgentPerformance';
 import { withheldShort, withheldWords } from '../../utils/agency/compare/compareMetrics';
-import { agentConnectRateCell } from '../../pages/agency/campaign-detail/insights/AgentsSection';
+import { agentConnectRateCell, leaderboard } from '../../pages/agency/campaign-detail/insights/AgentsSection';
 import { withheldRateCell } from '../../utils/agencyAgentRoster';
 import type { AgencyAgentStatsTotals } from '../../types/agency-stats';
 import type { AgencyInsightsAgentActivityRow } from '../../types/agency-insights';
@@ -154,6 +154,10 @@ describe('the campaign Agents tab', () => {
     expect(agentConnectRateCell(row({ agent_user_id: null, dials: 30 }))).toEqual({ text: '—' });
     expect(agentConnectRateCell(row({ dials: 40, human_connects: 10 })).text).toBe('25%');
   });
+  it('the leaderboard\'s last tie-break counts calls taken with dials', () => {
+    const rows = [row({ agent_user_id: 'x', dials: 10 }), row({ agent_user_id: 'y', calls_taken: 40 }), row({ agent_user_id: 'z', dials: 5, calls_taken: 20 })];
+    expect(leaderboard(rows).map((r) => r.agent_user_id)).toEqual(['y', 'z', 'x']);
+  });
 });
 
 describe('Compare agents', () => {
@@ -161,5 +165,13 @@ describe('Compare agents', () => {
     const info = { ref: { kind: 'builtin', key: 'connect_rate' } } as never;
     expect(withheldWords(info, { value: null, denominator: 0, withheld: 'rung_for_team' })).toBe(RUNG_FOR_TEAM_WORDS);
     expect(withheldShort(info, { value: null, denominator: 0, withheld: 'rung_for_team' })).toBe(RUNG_FOR_TEAM_SHORT);
+  });
+
+  it('a few dials of their own beside calls taken: the server sends too_few, read with the dials they had, never rung for the team', () => {
+    const info = { ref: { kind: 'builtin', key: 'connect_rate' }, definition: { unit: 'rate', min_denominator: 20 } } as never;
+    const value = { value: 5 / 12, denominator: 12, withheld: 'too_few' } as const;
+    expect(withheldShort(info, value)).toBe('Too few (12 of 20)');
+    expect(withheldShort(info, value)).not.toBe(RUNG_FOR_TEAM_SHORT);
+    expect(withheldWords(info, value)).not.toBe(RUNG_FOR_TEAM_WORDS);
   });
 });

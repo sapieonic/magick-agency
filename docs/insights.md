@@ -48,9 +48,19 @@ a free agent through at the answer; the rollup attributes such a call to that ag
 read every answered call as a dial and the connect rate near 100%. Each agent's row now counts as
 **Dials** the dials placed for them and shows a **Calls taken** column (only where some agent took
 such a call): the pooled calls put through to them, in their Connected, Successes, talk and handle
-time, and in neither the dials nor the connect rate. An agent with calls taken and no rate to quote
-reads "— rung for the team" (its tooltip: "No connect rate: predictive calls are rung for the whole
-team, not dialled for one agent."), never 100%; a note under the table says what a call taken is.
+time, and in neither the dials nor the connect rate. An agent with calls taken, no dial of their own
+and so no rate to quote reads "— rung for the team" (its tooltip: "No connect rate: predictive calls
+are rung for the whole team, not dialled for one agent."), never 100%; one with a few dials of their
+own under the floor beside calls taken reads "Not enough of their own dials" (CP19, amended
+2026-12-08), and the campaign report's agents table "Not enough calls to rate" (RP17, amended
+2026-12-09); a note under the table says what a call taken is. **Amended 2026-12-09 (review):** an
+agent's work is their dials and their calls taken together wherever the tab or the Overview weighs
+it. The Overview's Agents card counts an agent who took calls and placed no dial (it used to keep
+only rows with `dials > 0`, so a predictive campaign's card said "No agent dials in this range."
+however many calls its agents took) and names the busiest by dials + calls taken, in words true to
+their work: "made the most dials (40)" on power, "took the most calls (40)" with calls taken only,
+"had the most calls (42: 12 dialled, 30 taken)" with both; with neither, "No agent calls in this
+range." (`agentsTeaser`). The leaderboard's last tie-break is the same sum (`leaderboard`).
 The "No agent" row holds the dials nobody took (on a predictive campaign: rings unanswered, cancelled
 as surplus, or answered with no agent free); Σ (dials + calls taken) over the rows is the campaign's
 dials. The campaign's own figures (Calls, Overview, the health strip) count every dial, whoever took
