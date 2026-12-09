@@ -526,12 +526,13 @@ describe('agencyCampaignContribution — a null rate is never 0%', () => {
     if (cell.kind !== 'measured') expect(cell.note).toBe('No call has finished');
   });
 
-  it('makes no claim at all for a connect rate this read cannot produce', () => {
+  it('makes no claim at all for a null connect rate with no calls taken', () => {
     /**
-     * `attempts >= 1` on every served row — `COUNT(*)` over an inner-joined
-     * `GROUP BY` filtered on `dialed_at IS NOT NULL` cannot emit a zero — so a null
-     * connect rate is a shape violation rather than a state to explain. It renders
-     * rather than throwing, and invents no finding about a row nobody can explain.
+     * A served row stands for at least one dial or predictive call taken
+     * (`attempts + calls_taken >= 1`); with no calls taken a null connect rate is a
+     * shape violation rather than a state to explain (a cell of only calls taken is
+     * worded by the calls-taken branches, CP19). It renders rather than throwing, and
+     * invents no finding about a row nobody can explain.
      */
     const cell = contributionConnectRateCell(contributionRow({ connect_rate_pct: null }));
     expect(cell).toEqual({ kind: 'unmeasured', text: '—', note: 'Not measured' });

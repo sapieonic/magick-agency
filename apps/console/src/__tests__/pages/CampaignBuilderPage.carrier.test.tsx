@@ -76,8 +76,8 @@ vi.mock('../../api/agencyCampaigns', () => ({
   updateAgencyCampaign: mocks.updateAgencyCampaign,
 }));
 
-const SERVICE: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' };
-const OWN_A: AgencyCarrier = { telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active' };
+const SERVICE: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false };
+const OWN_A: AgencyCarrier = { telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false };
 
 const carrierSelect = () => screen.queryByLabelText(/^Carrier/) as HTMLSelectElement | null;
 /** A number's card, matched on its digits whatever the grouping it is shown in. */
@@ -249,8 +249,8 @@ describe('the builder’s carrier choice', () => {
  */
 describe('the builder’s carrier choice with one carrier on both account modes (CR10, TW18)', () => {
   const CRED_TW = '55555555-5555-4555-8555-555555555555';
-  const TW_SERVICE: AgencyCarrier = { telephony_provider: 'twilio', telephony_credential_id: null, label: null, status: 'active' };
-  const TW_OWN: AgencyCarrier = { telephony_provider: 'twilio', telephony_credential_id: CRED_TW, label: 'Acme US line', status: 'active' };
+  const TW_SERVICE: AgencyCarrier = { telephony_provider: 'twilio', telephony_credential_id: null, label: null, status: 'active', supports_predictive: true, supports_machine_detection: false };
+  const TW_OWN: AgencyCarrier = { telephony_provider: 'twilio', telephony_credential_id: CRED_TW, label: 'Acme US line', status: 'active', supports_predictive: true, supports_machine_detection: false };
   const TW_NUMBERS = [
     { phone_number_id: 'pn-tw-1', phone_number: '+14155550201', provider_name: 'twilio', provider_display_name: 'Twilio', telephony_credential_id: null, label: 'Service US', is_default: false },
     { phone_number_id: 'pn-tw-2', phone_number: '+14155550202', provider_name: 'twilio', provider_display_name: 'Twilio', telephony_credential_id: CRED_TW, label: 'Own US', is_default: false },

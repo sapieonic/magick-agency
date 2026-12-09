@@ -25,7 +25,9 @@ describe('CAMPAIGN_SETTINGS_SECTIONS', () => {
       'script',
       'calling-hours',
       'recording',
+      'dialling-mode',
       'dialling-retries',
+      'abandon-message',
       'agents',
     ]);
   });
@@ -40,7 +42,9 @@ describe('CAMPAIGN_SETTINGS_SECTIONS', () => {
       ['script', 'purpose', false],
       ['calling-hours', 'agents', false],
       ['recording', 'agents', false],
+      ['dialling-mode', 'agents', false],
       ['dialling-retries', 'agents', true],
+      ['abandon-message', 'agents', true],
       ['agents', 'agents', true],
     ]);
     const order = CAMPAIGN_SETTINGS_SECTIONS.map((s) => SETUP_STEP_IDS.indexOf(s.tab));
@@ -95,8 +99,8 @@ describe('CAMPAIGN_SETTINGS_SECTIONS', () => {
 });
 
 describe('the sections a campaign’s page has', () => {
-  const all = { canSupervise: true };
-  const ids = (ctx: typeof all) => campaignSettingsSectionsFor(ctx).map((s) => s.id);
+  const all = { canSupervise: true, predictive: true };
+  const ids = (ctx: Parameters<typeof campaignSettingsSectionsFor>[0]) => campaignSettingsSectionsFor(ctx).map((s) => s.id);
 
   it('has Agents on every campaign: break limits are every campaign’s (LF27)', () => {
     expect(ids(all)).toContain('agents');
@@ -111,9 +115,28 @@ describe('the sections a campaign’s page has', () => {
     expect(ids({ ...all, canSupervise: false })).not.toContain('roster-uploads');
   });
 
+  it('has How to dial only with agency_predictive_enabled on, as the page shows it', () => {
+    expect(ids(all)).toContain('dialling-mode');
+    expect(ids({ ...all, predictive: false })).not.toContain('dialling-mode');
+    expect(ids({ canSupervise: true })).not.toContain('dialling-mode');
+    expect(CAMPAIGN_SETTINGS_SECTIONS.find((s) => s.id === 'dialling-mode')?.keywords).toEqual(
+      expect.arrayContaining(['predictive', 'power', 'answering machine']),
+    );
+  });
+
+  it('has the message for abandoned calls always, in Advanced unless this campaign shows it under Predictive (CS39)', () => {
+    const clip = (ctx: Parameters<typeof campaignSettingsSectionsFor>[0]) =>
+      campaignSettingsSectionsFor(ctx).find((s) => s.id === 'abandon-message');
+    expect(clip({ canSupervise: false })?.advanced).toBe(true);
+    expect(clip({ ...all, predictive: false })?.advanced).toBe(true);
+    expect(clip({ ...all, clipPlacement: 'advanced' })?.advanced).toBe(true);
+    expect(clip({ ...all, clipPlacement: 'predictive' })?.advanced).toBeUndefined();
+    expect(clip({ canSupervise: true })?.keywords).toEqual(expect.arrayContaining(['abandon message', 'abandon clip', 'no agent free']));
+  });
+
   it('is what the Settings page reads to show its sections and land links on them', () => {
     const page = readFileSync(resolve(__dirname, '../../pages/agency/AgencyCampaignSettingsPage.tsx'), 'utf-8');
-    expect(page).toMatch(/const sections = useMemo\(\(\) => campaignSettingsSectionsFor\(/);
+    expect(page).toMatch(/const sections = useMemo\(\s*\(\) => campaignSettingsSectionsFor\(/);
     expect(page).toMatch(/const historyVisible = sections\.some\(/);
   });
 });

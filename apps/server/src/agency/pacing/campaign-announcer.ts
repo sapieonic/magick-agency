@@ -99,6 +99,9 @@ export class CampaignAnnouncer {
       reason,
       dialing: claimed && !blockedBy,
       message: campaignMessageFor(reason),
+      // The mode, so a client that stayed connected through a pause learns of a switch on the
+      // resume (AS21: a switch to power clears the team's words).
+      dialling_mode: campaign.dialling_mode,
     });
     log.info({ campaignId: campaign.id, status: campaign.status, reason, agents: sent }, 'Announced agency campaign state');
   }

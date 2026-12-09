@@ -126,11 +126,11 @@ describe('will_pay (AS7): only where the outcomes can record a pay date', () => 
       context_display: {}, daily_target_calls: null,
     };
     const window = myDayWindow('UTC', new Date('2026-11-20T10:00:00Z'));
-    const counts = { dialed: 9, calls: 4, talk_seconds: 600.4, successes: 2, promises: 3 };
+    const counts = { dialed: 9, calls_taken: 5, calls: 4, talk_seconds: 600.4, successes: 2, promises: 3 };
     const read = { rows: [], today: 0, overdue: 0 };
     const now = new Date('2026-11-20T10:00:00Z');
     const withPromise = buildMyDay({ ...base, disposition_catalog: [{ code: 'ptp', label: 'Will pay', requires_promise: true }] }, window, counts, read, now);
-    expect(withPromise).toMatchObject({ will_pay: 3, calls: 4, dialed: 9, talk_seconds: 600, successes: 2, target: null });
+    expect(withPromise).toMatchObject({ will_pay: 3, calls: 4, dialed: 9, calls_taken: 5, talk_seconds: 600, successes: 2, target: null });
     const without = buildMyDay({ ...base, disposition_catalog: [{ code: 'sale', label: 'Sale' }] }, window, counts, read, now);
     expect(without.will_pay).toBeNull();
     expect(without).toMatchObject({
@@ -195,7 +195,7 @@ describe('callLaterCustomerName: the name, never the number', () => {
     const day = buildMyDay(
       { id: CAMPAIGN, assignment_mode: 'strict', callback_fallback: 'wait', context_display: {}, disposition_catalog: [], daily_target_calls: 50 },
       myDayWindow('UTC', now),
-      { dialed: 0, calls: 0, talk_seconds: 0, successes: 0, promises: 0 },
+      { dialed: 0, calls_taken: 0, calls: 0, talk_seconds: 0, successes: 0, promises: 0 },
       {
         rows: [
           { contact_id: 'a', context: { name: 'Asha' }, due_at: new Date('2026-11-20T09:00:00Z') },

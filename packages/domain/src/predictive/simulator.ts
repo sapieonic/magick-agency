@@ -21,11 +21,16 @@
  *   an answer joins at once, so power never abandons (the media set-up that abandons a power call
  *   in life is not modelled).
  * - **predictive**: ring first. A ringing call holds no agent; at the answer the longest-waiting
- *   free agent takes the customer. With none free the customer waits; one not joined within the
- *   grace (AG1, default 3 s) is abandoned (it gets the static audio, PD7) and counted. An agent
- *   who comes free takes the longest-waiting customer first. The brake (`./brake.ts`) adjusts
- *   every 15 s on the time-weighted means of free agents and waiting customers since the last
- *   adjustment, and checks every minute with the run's counts as "today".
+ *   free agent takes the customer. With none free, what happens is `answerWaitMs`:
+ *   - **0, the default, the live system (PR17):** the customer is abandoned at once (they get the
+ *     no-agent action, PD7) and counted; nobody is queued.
+ *   - **above 0 (a what-if):** the customer waits, and one not joined within the wait is
+ *     abandoned; an agent who comes free takes the longest-waiting customer first. The wait is at
+ *     most the grace (AG1, default 3 s): the most the earlier simulator allowed.
+ *   The brake (`./brake.ts`) adjusts every 15 s on the time-weighted means of free agents and
+ *   waiting customers since the last adjustment, the waiting count plus the customers abandoned
+ *   at once since then (the live brake's reading, PR17: an answer that found nobody is a customer
+ *   who waited), and checks every minute with the run's counts as "today".
  *
  * Bounded: `durationSec` at most {@link MAX_SIMULATION_SEC}, `agents` at most
  * {@link MAX_SIMULATION_AGENTS}, and at most `maxEvents` events (the run stops early and says
@@ -60,8 +65,14 @@ export interface SimulationSettings {
   readonly agents: number;
   /** Simulated seconds (default one hour, at most eight). */
   readonly durationSec?: number;
-  /** The abandonment grace, ms (default 3000, AG1). */
+  /** The abandonment grace, ms (default 3000, AG1): the most an answered customer may wait. */
   readonly graceMs?: number;
+  /**
+   * How long an answered customer with no free agent may wait for one to free up, ms, at most
+   * `graceMs`. Default 0: the live system picks at the answer and runs the no-agent action at once
+   * when nobody is free (PR17). A wait is a what-if the live system does not give.
+   */
+  readonly answerWaitMs?: number;
   /** The pacing tick, ms (default 1000, the engine's safety tick). */
   readonly tickMs?: number;
   /** The brake's settings; defaults (§5) for what is left out. Predictive only. */
@@ -92,7 +103,7 @@ export interface SimulationResult {
   readonly answered: number;
   /** Answered calls that reached an agent. */
   readonly connected: number;
-  /** Answered calls not joined within the grace. Always 0 in power. */
+  /** Answered calls no agent took (at once, or within `answerWaitMs`). Always 0 in power. */
   readonly abandoned: number;
   /** abandoned ÷ answered, 0..1 (0 with nothing answered). */
   readonly abandonedRate: number;
@@ -114,7 +125,7 @@ type Event =
   | { readonly kind: 'check' }
   | { readonly kind: 'answer'; readonly call: number }
   | { readonly kind: 'no_answer'; readonly call: number }
-  | { readonly kind: 'grace_end'; readonly call: number }
+  | { readonly kind: 'wait_end'; readonly call: number }
   | { readonly kind: 'talk_end'; readonly agent: number }
   | { readonly kind: 'wrapup_end'; readonly agent: number };
 
@@ -216,6 +227,7 @@ export function simulate(
   const durationMs =
     Math.min(MAX_SIMULATION_SEC, Math.max(0, finiteOr(settings.durationSec, DEFAULT_SIMULATION_SEC))) * 1000;
   const graceMs = Math.max(0, finiteOr(settings.graceMs, DEFAULT_ABANDONMENT_GRACE_MS));
+  const answerWaitMs = Math.min(graceMs, Math.max(0, finiteOr(settings.answerWaitMs, 0)));
   const tickMs = Math.max(1, finiteOr(settings.tickMs, DEFAULT_SIMULATION_TICK_MS));
   const maxEvents = Math.max(1, finiteOr(settings.maxEvents, DEFAULT_MAX_EVENTS));
   const lineLimit = finiteOr(settings.lineLimit, Number.POSITIVE_INFINITY);
@@ -270,6 +282,8 @@ export function simulate(
   let waitingIntegral = 0;
   let lastIntegralAt = 0;
   let lastAdjustAt = 0;
+  /** Customers abandoned at once (no wait) since the last adjustment: the live brake's "waited". */
+  let abandonedAtOnce = 0;
   const integrate = (now: number): void => {
     const dt = now - lastIntegralAt;
     if (dt > 0) {
@@ -372,13 +386,18 @@ export function simulate(
         } else if (freeAgents.length > 0) {
           const agent = freeAgents.shift()!;
           startTalk(agent, event.call, now);
-        } else {
+        } else if (answerWaitMs > 0) {
           waitingCalls.push(event.call);
-          queue.push(now + graceMs, { kind: 'grace_end', call: event.call });
+          queue.push(now + answerWaitMs, { kind: 'wait_end', call: event.call });
+        } else {
+          // Nobody free: the no-agent action at once (PR17).
+          abandoned++;
+          minuteAbandoned++;
+          abandonedAtOnce++;
         }
         break;
       }
-      case 'grace_end': {
+      case 'wait_end': {
         const i = waitingCalls.indexOf(event.call);
         if (i >= 0) {
           waitingCalls.splice(i, 1);
@@ -409,13 +428,14 @@ export function simulate(
           {
             atMs: now,
             freeAgents: interval > 0 ? freeIntegral / interval : freeAgents.length,
-            waiting: interval > 0 ? waitingIntegral / interval : waitingCalls.length,
+            waiting: (interval > 0 ? waitingIntegral / interval : waitingCalls.length) + abandonedAtOnce,
             agents,
           },
           brakeConfig,
         );
         freeIntegral = 0;
         waitingIntegral = 0;
+        abandonedAtOnce = 0;
         lastAdjustAt = now;
         queue.push(now + brakeConfig.adjustIntervalMs, { kind: 'adjust' });
         break;

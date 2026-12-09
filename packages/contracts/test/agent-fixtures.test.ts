@@ -166,6 +166,7 @@ const STATION = {
   agent_state_break: fits<Core.AgencyStationAgentStateFrame>()(station.agent_state_break),
   agent_state_break_queued: fits<Core.AgencyStationAgentStateFrame>()(station.agent_state_break_queued),
   campaign_state_exhausted: fits<Core.AgencyStationCampaignStateFrame>()(station.campaign_state_exhausted),
+  campaign_state_resumed_power: fits<Core.AgencyStationCampaignStateFrame>()(station.campaign_state_resumed_power),
   pong: fits<Core.AgencyStationPongFrame>()(station.pong),
   pong_without_ts: fits<Core.AgencyStationPongFrame>()(station.pong_without_ts),
   error: fits<Core.AgencyStationErrorFrame>()(station.error),
@@ -183,6 +184,9 @@ const STATION = {
   dial_activity_ringing: fits<Core.AgencyStationDialActivityFrame>()(station.dial_activity_ringing),
   dial_activity_unanswered: fits<Core.AgencyStationDialActivityFrame>()(station.dial_activity_unanswered),
   ready_dial_activity: fits<Core.AgencyStationReadyFrame>()(station.ready_dial_activity),
+  team_dial_activity_ringing: fits<Core.AgencyStationTeamDialActivityFrame>()(station.team_dial_activity_ringing),
+  team_dial_activity_quiet: fits<Core.AgencyStationTeamDialActivityFrame>()(station.team_dial_activity_quiet),
+  ready_team_dial_activity: fits<Core.AgencyStationReadyFrame>()(station.ready_team_dial_activity),
   // Inbound calls (docs/inbound.md §6): one call through its states, a withheld caller, the wait notice.
   inbound_call_offered: fits<Core.AgencyStationInboundCallFrame>()(station.inbound_call_offered),
   inbound_call_connected: fits<Core.AgencyStationInboundCallFrame>()(station.inbound_call_connected),
@@ -381,6 +385,7 @@ const READS = {
   my_campaigns: fits<AgencyApi.AgencyStaffingHistory>()(reads.my_campaigns),
   my_stats: fits<AgencyApi.AgencyAgentStats>()(reads.my_stats),
   my_stats_unmeasured: fits<AgencyApi.AgencyAgentStats>()(reads.my_stats_unmeasured),
+  my_stats_calls_taken: fits<AgencyApi.AgencyAgentStats>()(reads.my_stats_calls_taken),
   my_attempts: fits<AgencyApi.AgencyKeysetPage<AgencyApi.AgencyAttempt>>()(reads.my_attempts),
   my_attempts_last_page: fits<AgencyApi.AgencyKeysetPage<AgencyApi.AgencyAttempt>>()(reads.my_attempts_last_page),
   my_contacts_summary: fits<AgencyApi.AgencyMyContactsSummary>()(reads.my_contacts_summary),
@@ -389,6 +394,7 @@ const READS = {
   // Agent station (BE-1 to BE-3): My day with a target and call-laters, and a pool campaign's empty day.
   my_day: fits<AgencyApi.AgencyMyDay>()(reads.my_day),
   my_day_pool_no_target: fits<AgencyApi.AgencyMyDay>()(reads.my_day_pool_no_target),
+  my_day_calls_taken: fits<AgencyApi.AgencyMyDay>()(reads.my_day_calls_taken),
   // My calls (docs/call-log.md §7): every type on one page, To follow up with its callbacks, a last page.
   my_calls: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls),
   my_calls_to_follow_up: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls_to_follow_up),
@@ -455,6 +461,9 @@ const LITERAL_FIELDS: Array<[file: string, sample: string, path: string, vocabul
   ['station', 'agent_state_break_queued', 'pending_state', 'agent_states'],
   ['station', 'campaign_state_exhausted', 'status', 'campaign_statuses'],
   ['station', 'campaign_state_exhausted', 'reason', 'campaign_change_reasons'],
+  ['station', 'campaign_state_resumed_power', 'status', 'campaign_statuses'],
+  ['station', 'campaign_state_resumed_power', 'reason', 'campaign_change_reasons'],
+  ['station', 'campaign_state_resumed_power', 'dialling_mode', 'dialling_modes'],
   ['station', 'error', 'code', 'station_error_codes'],
   ['station', 'bridge_status', 'status', 'bridge_statuses'],
   ['station', 'manual_call', 'call.state', 'attempt_states'],
@@ -701,7 +710,7 @@ const INBOUND_LITERAL_FIELDS: InboundField[] = [
   ...['Amount Due', 'Due Date', 'Tenure (months)', 'Alt Phone', 'Auto Debit'].map(
     (c): InboundField => ['session', 'bootstrap_facts_chosen', `context_display.types.${c}`, 'context_field_types'],
   ),
-  ...['my_day', 'my_day_pool_no_target'].map((s): InboundField => ['reads', s, 'call_later.left_today_goes_to', 'my_call_later_left_goes_to']),
+  ...['my_day', 'my_day_pool_no_target', 'my_day_calls_taken'].map((s): InboundField => ['reads', s, 'call_later.left_today_goes_to', 'my_call_later_left_goes_to']),
   ['reads', 'my_day', 'target.metric', 'my_day_target_metrics'],
 ];
 

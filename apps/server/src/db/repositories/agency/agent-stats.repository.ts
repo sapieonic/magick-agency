@@ -26,7 +26,8 @@ import {
   type AgencyAgentCampaignRow,
 } from '@magick-agency/contracts/agency';
 import {
-  AGENCY_ATTEMPT_METRICS_SQL,
+  AGENCY_AGENT_ATTEMPT_METRICS_SQL,
+  readCallsTaken,
   readConnectCounts,
   AGENCY_RESOLVED_ZONE_JOIN_SQL,
   AGENCY_RESOLVED_ZONE_SQL,
@@ -133,11 +134,11 @@ export class AgencyAgentStatsRepository {
     /** One accumulator per bucket label, built from BOTH reads. */
     interface BucketAcc {
       attempts: number; connected: number; successes: number;
-      talk: number; wrapup: number;
+      talk: number; wrapup: number; calls_taken: number;
       occupancy: { state: string; seconds: number }[];
     }
     const emptyBucket = (): BucketAcc =>
-      ({ attempts: 0, connected: 0, successes: 0, talk: 0, wrapup: 0, occupancy: [] });
+      ({ attempts: 0, connected: 0, successes: 0, talk: 0, wrapup: 0, calls_taken: 0, occupancy: [] });
     const buckets = new Map<string, BucketAcc>();
     const bucketFor = (label: string): BucketAcc => {
       const existing = buckets.get(label);
@@ -148,7 +149,7 @@ export class AgencyAgentStatsRepository {
     };
 
     // The served row less its two derived fields, which are set once the counts are final.
-    const campaigns = new Map<string, Omit<AgencyAgentCampaignRow, 'connect_rate_pct' | 'rates_reportable'>>();
+    const campaigns = new Map<string, Omit<AgencyAgentCampaignRow, 'connect_rate_pct' | 'rates_reportable' | 'calls_taken'> & { calls_taken: number }>();
 
     for (const row of attemptRows) {
       const bucket = bucketFor(row.bucket_start);
@@ -157,11 +158,12 @@ export class AgencyAgentStatsRepository {
       bucket.successes += row.successes;
       bucket.talk += row.talk_seconds;
       bucket.wrapup += row.wrapup_seconds;
+      bucket.calls_taken += row.calls_taken;
 
       const campaign = campaigns.get(row.campaign_id) ?? {
         campaign_id: row.campaign_id,
         attempts: 0, connected: 0, successes: 0, talk_seconds: 0, wrapup_seconds: 0,
-        human_connects: 0, first_dials: 0,
+        human_connects: 0, first_dials: 0, calls_taken: 0,
       };
       campaign.attempts += row.attempts;
       campaign.connected += row.connected;
@@ -170,6 +172,7 @@ export class AgencyAgentStatsRepository {
       campaign.wrapup_seconds += row.wrapup_seconds;
       campaign.human_connects += row.human_connects;
       campaign.first_dials += row.first_dials;
+      campaign.calls_taken += row.calls_taken;
       campaigns.set(row.campaign_id, campaign);
     }
 
@@ -195,6 +198,7 @@ export class AgencyAgentStatsRepository {
         successes: acc.successes,
         talk_seconds: acc.talk,
         wrapup_seconds: acc.wrapup,
+        calls_taken: acc.calls_taken,
         occupancy: foldOccupancy(acc.occupancy),
       };
     });
@@ -223,9 +227,10 @@ export class AgencyAgentStatsRepository {
         acc.successes += bucket.successes;
         acc.talk += bucket.talk_seconds;
         acc.wrapup += bucket.wrapup_seconds;
+        acc.calls_taken += bucket.calls_taken ?? 0;
         return acc;
       },
-      { attempts: 0, connected: 0, successes: 0, talk: 0, wrapup: 0 },
+      { attempts: 0, connected: 0, successes: 0, talk: 0, wrapup: 0, calls_taken: 0 },
     );
     // Folded from every occupancy row in one pass rather than by adding the
     // buckets' `shift_seconds` together — same rows, same answer, and it keeps the
@@ -256,6 +261,7 @@ export class AgencyAgentStatsRepository {
         // payload so the number is always reproducible by the reader.
         aht_seconds: ratio(totals.talk + totals.wrapup, totals.connected),
         campaigns: campaigns.size,
+        calls_taken: totals.calls_taken,
         occupancy,
       },
       buckets: wireBuckets,
@@ -311,7 +317,7 @@ export class AgencyAgentStatsRepository {
     p: AgentStatsParams,
   ): Promise<{
     bucket_start: string; campaign_id: string;
-    human_connects: number; first_dials: number;
+    human_connects: number; first_dials: number; calls_taken: number;
     attempts: number; connected: number; successes: number;
     talk_seconds: number; wrapup_seconds: number;
   }[]> {
@@ -326,11 +332,11 @@ export class AgencyAgentStatsRepository {
       bucket_start: string; campaign_id: string;
       attempts: string; connected: string; successes: string;
       talk_seconds: string; wrapup_seconds: string;
-      human_connects: string; first_dials: string;
+      human_connects: string; first_dials: string; calls_taken: string;
     }>(
       `SELECT ${bucketStartSql(p.bucket, 'a.dialed_at', zone)} AS bucket_start,
               a.campaign_id,
-              ${AGENCY_ATTEMPT_METRICS_SQL}
+              ${AGENCY_AGENT_ATTEMPT_METRICS_SQL}
          FROM agency_call_attempts a
          JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
          JOIN agency_campaigns c ON c.id = a.campaign_id
@@ -351,6 +357,7 @@ export class AgencyAgentStatsRepository {
       campaign_id: r.campaign_id,
       ...readAttemptMetrics(r),
       ...readConnectCounts(r),
+      ...readCallsTaken(r),
     }));
   }
 

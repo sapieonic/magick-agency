@@ -74,6 +74,13 @@ interface AbandonmentMeterProps {
   scaleMaxPct?: number;
   /** Present: the line is a slider. Absent: a picture. */
   editable?: AbandonmentMeterEditable;
+  /**
+   * `limit` (default): the line is where the campaign pauses, red, with the stretch past it tinted.
+   * `target` (read-only): a goal the dialler steers to, drawn as a neutral marker with no tint, so
+   * a rate over it does not read as about to pause; a rate over it is filled amber (`data-over`),
+   * the brake's warning, never the limit's red.
+   */
+  tone?: 'limit' | 'target';
 }
 
 export function AbandonmentMeter({
@@ -81,7 +88,9 @@ export function AbandonmentMeter({
   ratePct,
   scaleMaxPct = ABANDONMENT_SCALE_MAX_PCT,
   editable,
+  tone = 'limit',
 }: AbandonmentMeterProps) {
+  const target = tone === 'target' && !editable;
   const trackRef = useRef<HTMLSpanElement>(null);
   const sliderRef = useRef<HTMLSpanElement>(null);
   // The pointer that owns the drag, or `null`. The ref is what the handlers read
@@ -191,6 +200,7 @@ export function AbandonmentMeter({
       className={styles.meter}
       data-editable={editable ? 'true' : undefined}
       data-dragging={dragging ? 'true' : undefined}
+      data-tone={target ? 'target' : undefined}
       aria-hidden={editable ? undefined : 'true'}
       data-testid="abandonment-meter"
     >
@@ -208,7 +218,7 @@ export function AbandonmentMeter({
       </span>
       <span className={styles.hit} {...handlers}>
         <span ref={trackRef} className={styles.track}>
-          {set ? <span className={styles.beyond} style={{ left: `${position}%` }} aria-hidden="true" /> : null}
+          {set && !target ? <span className={styles.beyond} style={{ left: `${position}%` }} aria-hidden="true" data-testid="abandonment-meter-beyond" /> : null}
           {ratePosition !== null ? (
             <span
               className={styles.fill}

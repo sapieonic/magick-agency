@@ -15,6 +15,18 @@ import { insightsCsvFilename } from '../../../../utils/agency/insights/csv';
 import { CountLink, CsvButton, InsightsTable, Panel, tableCsv, type InsightsColumn } from './InsightsParts';
 import type { RangeSectionContext } from './ActivitySections';
 import styles from './Insights.module.css';
+import {
+  CALLS_TAKEN_HINT,
+  CALLS_TAKEN_LABEL,
+  callsTaken,
+  connectRateFewOwnDials,
+  connectRateRungForTeam,
+  FEW_OWN_DIALS_SHORT,
+  FEW_OWN_DIALS_WORDS,
+  RUNG_FOR_TEAM_ROW_HINT,
+  RUNG_FOR_TEAM_SHORT,
+  RUNG_FOR_TEAM_WORDS,
+} from '../../../../utils/agency/callsTaken';
 
 type Row = AgencyInsightsAgentActivityRow;
 
@@ -29,11 +41,39 @@ function breakTitle(row: Row): string | undefined {
   return parts.length ? parts.join(', ') : undefined;
 }
 
-/** The "no agent" row (dials placed with no reserved agent session) is named, never linked. */
+/**
+ * The "no agent" row (dials no agent took: on a predictive campaign, the rings nobody answered or
+ * nobody was free for) is named, never linked.
+ */
 export const NO_AGENT_LABEL = 'No agent (dials with no agent session)';
 
+/**
+ * The same row on a predictive campaign: its dials are the team's ring-first dials nobody took,
+ * not missing sessions, so it is named as the team's (CP19), with what it holds as its hint.
+ */
+export const NO_AGENT_LABEL_PREDICTIVE = RUNG_FOR_TEAM_SHORT;
+
+/**
+ * An agent row's connect rate as text (IN15, CP19): "—" with "Rung for the team" for an agent
+ * whose calls were predictive calls they took and who has no rate to quote.
+ */
+export function agentConnectRateCell(row: Row): { text: string; why?: string; note?: string } {
+  // The "no agent" row's dials reached nobody of ours (rings no agent took): no connect rate of
+  // an agent's to quote, as the campaign report prints it.
+  if (row.agent_user_id === null) return { text: '—' };
+  const rate = agentConnectRate(row);
+  if (connectRateRungForTeam(rate.kind === 'value', row, row.dials)) {
+    return { text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
+  }
+  // A few dials of their own beside calls taken: too few of THEIR dials, not rung for the team.
+  if (connectRateFewOwnDials(rate.kind === 'value', row, row.dials)) {
+    return { text: '—', note: FEW_OWN_DIALS_SHORT, why: FEW_OWN_DIALS_WORDS };
+  }
+  return { text: rateText(rate) };
+}
+
 function agentLabel(row: Row, ctx: RangeSectionContext): string {
-  if (row.agent_user_id === null) return NO_AGENT_LABEL;
+  if (row.agent_user_id === null) return ctx.predictive ? NO_AGENT_LABEL_PREDICTIVE : NO_AGENT_LABEL;
   return row.agent_name ?? ctx.agentName(row.agent_user_id);
 }
 
@@ -45,13 +85,14 @@ function handleSeconds(row: Row): number | null {
 
 /**
  * The leaderboard order: most successes, then the better connect rate, then
- * the most dials. A rate that is withheld ranks below any measured one.
+ * the most calls (dials placed for the agent and predictive calls they took,
+ * IN15). A rate that is withheld ranks below any measured one.
  */
 export function leaderboard(rows: Row[]): Row[] {
   return rows.slice().sort((a, b) =>
     b.successes - a.successes
     || (rateValue(agentConnectRate(b)) ?? -1) - (rateValue(agentConnectRate(a)) ?? -1)
-    || b.dials - a.dials,
+    || (b.dials + callsTaken(b)) - (a.dials + callsTaken(a)),
   );
 }
 
@@ -60,6 +101,7 @@ export function AgentsSection({ ctx, activity }: { ctx: RangeSectionContext; act
   const rows = ranked ? leaderboard(activity.agents) : activity.agents;
   const rank = new Map(leaderboard(activity.agents).map((row, index) => [row.agent_user_id, index + 1]));
   const { campaignId, range } = ctx;
+  const anyTaken = activity.agents.some((row) => callsTaken(row) > 0);
   /** An agent's count, linked to their dials; the no-agent row has no list to open (no filter selects it). */
   const agentCount = (row: Row, filter: InsightsAttemptsFilter, value: number, label: string) => (row.agent_user_id === null
     ? formatCount(value)
@@ -73,7 +115,9 @@ export function AgentsSection({ ctx, activity }: { ctx: RangeSectionContext; act
         <>
           {ranked ? <span className={styles.muted}>{`${rank.get(row.agent_user_id)}. `}</span> : null}
           {/* Plain text: this table is on the Agents tab, so a link to that tab would only drop the range (IN13). */}
-          {agentLabel(row, ctx)}
+          {row.agent_user_id === null && ctx.predictive
+            ? <span title={RUNG_FOR_TEAM_ROW_HINT} data-testid="agents-no-agent-rung">{agentLabel(row, ctx)}</span>
+            : agentLabel(row, ctx)}
         </>
       ),
       csv: (row) => agentLabel(row, ctx),
@@ -106,6 +150,15 @@ export function AgentsSection({ ctx, activity }: { ctx: RangeSectionContext; act
       render: (r) => agentCount(r, { ...range }, r.dials, 'dials'),
       csv: (r) => r.dials,
     },
+    // CP19, IN15: predictive calls put through to the agent, apart from their dials; only on a
+    // campaign where some were taken, so a power campaign's table keeps its columns.
+    ...(anyTaken ? [{
+      key: 'calls_taken',
+      header: CALLS_TAKEN_LABEL,
+      numeric: true,
+      render: (r: Row) => <span title={CALLS_TAKEN_HINT}>{formatCount(callsTaken(r))}</span>,
+      csv: (r: Row) => callsTaken(r),
+    }] : []),
     {
       key: 'connected',
       header: 'Connected',
@@ -113,7 +166,22 @@ export function AgentsSection({ ctx, activity }: { ctx: RangeSectionContext; act
       render: (r) => agentCount(r, { ...range, outcome: 'connected', redial: false }, r.connected, 'connected calls'),
       csv: (r) => r.connected,
     },
-    { key: 'connect_rate', header: 'Connect rate', numeric: true, render: (r) => rateText(agentConnectRate(r)), csv: (r) => rateValue(agentConnectRate(r)) },
+    {
+      key: 'connect_rate',
+      header: 'Connect rate',
+      numeric: true,
+      render: (r) => {
+        const cell = agentConnectRateCell(r);
+        return cell.note ? (
+          <span title={cell.why} data-testid="connect-rate-rung">
+            {cell.text}
+            <br />
+            <span className={styles.muted}>{cell.note}</span>
+          </span>
+        ) : cell.text;
+      },
+      csv: (r) => rateValue(agentConnectRate(r)),
+    },
     { key: 'successes', header: 'Successes', numeric: true, render: (r) => formatCount(r.successes), csv: (r) => r.successes },
     {
       key: 'success_rate',
@@ -179,6 +247,11 @@ export function AgentsSection({ ctx, activity }: { ctx: RangeSectionContext; act
           testId="agents-table"
         />
       )}
+      {anyTaken ? (
+        <p className={styles.muted} data-testid="calls-taken-note">
+          Calls taken are predictive calls put through to an agent when a customer answered. They were rung for the whole team, so they are not that agent’s dials or in their connect rate.
+        </p>
+      ) : null}
       {activity.never_joined.length > 0 ? (
         <p className={styles.muted} data-testid="never-joined">
           {`Staffed but never joined in this range: ${activity.never_joined.map((id) => ctx.agentName(id)).join(', ')}`}

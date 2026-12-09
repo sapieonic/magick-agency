@@ -288,7 +288,7 @@ describe('the station’s own words, keyed on codes (AS15)', () => {
 describe('My day and the call-later list (BE-1 to BE-3)', () => {
   it('reads my-day into the station’s shapes', () => {
     const { myDay, callLaters } = fromMyDay(agentReadsFixture().my_day);
-    expect(myDay).toEqual({ calls: 42, target: 120, talkSeconds: 6720, willPay: 12, dialled: 131 });
+    expect(myDay).toEqual({ calls: 42, target: 120, talkSeconds: 6720, willPay: 12, dialled: 131, callsTaken: 0 });
     expect(callLaters?.rows.map((r) => [r.name, r.overdue])).toEqual([
       ['Sunita Patil', true],
       [null, false],

@@ -30,6 +30,8 @@ import type {
   AgencyCampaignActor,
   AgencyCampaignConcurrency,
   AgencyCampaignStatus,
+  AgencyPredictiveStats,
+  AgencyPredictiveToday,
   AgencyRetryPreview,
   AgencyStall,
   AgencyStallCode,
@@ -41,6 +43,8 @@ export type {
   AgencyCampaignActor,
   AgencyCampaignConcurrency,
   AgencyCampaignStatus,
+  AgencyPredictiveStats,
+  AgencyPredictiveToday,
   AgencyRetryPreview,
   AgencyStall,
   AgencyStallCode,
@@ -454,6 +458,11 @@ export type AgencyRetryRule = NonNullable<AgencyDisposition['retry']>;
  * `agent_disconnected`'s pre-bridge half — which is what makes a rule keyed here
  * read (`resolveOurFaultRedial` takes the configured cap and delay) and why the
  * form treats it as an our-fault row.
+ *
+ * `machine` is the customer's own row, like `no_answer`: answering-machine detection settles a
+ * dial a machine answered as `machine` (docs/predictive.md stage 8), charged to `attempt_count`
+ * and routed by this key or the server's default (`DEFAULT_RETRY_POLICY.machine`). On a campaign
+ * with detection off nothing produces it, so its rule is read only once detection is on.
  */
 export type AgencyRetryOutcome =
   | 'no_answer'
@@ -464,7 +473,8 @@ export type AgencyRetryOutcome =
   | 'connected'
   | 'agent_disconnected'
   | 'orphaned'
-  | 'canceled';
+  | 'canceled'
+  | 'machine';
 
 export type AgencyRetryPolicy = Partial<Record<AgencyRetryOutcome, AgencyRetryRule>>;
 
@@ -705,6 +715,18 @@ export interface AgencyCampaign {
    */
   abandonment_grace_ms?: number;
   /**
+   * The abandon clip: the recording played to a customer when the campaign abandons their call
+   * (answered, and no agent joined within the grace), and the one the predictive `static_audio`
+   * no-agent action plays (`docs/predictive.md` PD2, PR5, PR16). An id from
+   * `GET /proxy/agency/abandon-clips` (`./abandon-clips`): an active audio announcement of the
+   * campaign's account. null (the column default) plays nothing: the call is ended. Settable on a
+   * create and by PATCH at any status; null clears it. Not an announcement of the account, or not
+   * active: 404 `announcement_not_found`; not a string: 400 (`details.abandon_announcement_id`). A
+   * predictive campaign with `static_audio` needs one (400 `predictive_needs_clip`, on the create,
+   * a PATCH that clears it, and a PATCH that makes the campaign predictive without one).
+   */
+  abandon_announcement_id?: string | null;
+  /**
    * Predictive dialling (`docs/predictive.md` PD1, §5; 0096). `power` (the default) or
    * `predictive`, offered only where `agency_predictive_enabled` is on. Changed only while the
    * campaign is a draft or paused (409 `dialling_mode_locked`). Making or keeping a campaign
@@ -724,7 +746,7 @@ export interface AgencyCampaign {
   predictive_min_agents?: number;
   /** Predictive: what a customer who answers with no agent free gets (PD2): `static_audio` plays the abandon clip. */
   no_agent_action?: AgencyNoAgentAction;
-  /** Answering-machine detection (PD6): stored, off by default, refused where the carrier does not declare it; read from stage 8. */
+  /** Answering-machine detection (PD6): off by default, refused where the carrier does not declare it; a dial a machine answers is hung up before any agent is joined and settles `machine` (stage 8). */
   machine_detection?: boolean;
   /** Contact assignment (0009): how pacing reads each contact's owner. Changed only while draft or paused. */
   assignment_mode?: AgencyAssignmentMode;
@@ -984,11 +1006,30 @@ export interface AgencyCarrier {
   label: string | null;
   /** Always `active` today: an inactive carrier or credential is not listed. */
   status: 'active';
+  /**
+   * A campaign on this carrier may dial predictively (`docs/predictive.md` PD3, PR2): the carrier
+   * declares that a hang-up stops a ringing call (`cancelsRinging`). Read from the carrier's
+   * declaration, never its name. New campaign and Settings show Predictive disabled, with the
+   * reason, where it is false (§3); the server refuses it (409 `predictive_carrier_not_capable`).
+   */
+  supports_predictive: boolean;
+  /**
+   * The carrier declares answering-machine detection (`machineDetection`, PD6). The console offers
+   * the campaign's answering-machine option only where it is true; the server refuses it
+   * elsewhere (409 `machine_detection_not_supported`).
+   */
+  supports_machine_detection: boolean;
 }
 
 /** `GET /proxy/agency/carriers` (`agency.campaigns.read`): the service's carriers first, then the tenant's accounts by label. */
 export interface AgencyCarriersResponse {
   carriers: AgencyCarrier[];
+  /**
+   * The server runs media workers (`MEDIA_WORKERS > 0`), so a predictive campaign dials 1:1 on it
+   * (PD5, PD10). New campaign and Settings show Predictive disabled, with this reason (§3). A
+   * server-wide fact, the same for every tenant.
+   */
+  media_workers: boolean;
 }
 
 // ── Retry campaigns — the three routes' wire shapes ───────────

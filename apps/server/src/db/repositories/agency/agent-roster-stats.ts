@@ -31,10 +31,11 @@ import {
   type AgentRosterParams,
 } from '../../../agency/agent-record.js';
 import {
-  AGENCY_ATTEMPT_METRICS_SQL,
+  AGENCY_AGENT_ATTEMPT_METRICS_SQL,
   MEASURED_WRAPUP_ATTEMPT_SQL,
   occupancyIntervalsCtes,
   readAttemptMetrics,
+  readCallsTaken,
   readConnectCounts,
 } from './sql-fragments.js';
 import { params } from './query-builders.js';
@@ -49,12 +50,21 @@ const log = createChildLogger({ component: 'agency-repository' });
  */
 export type RosterQueryable = Pick<ReturnType<typeof getPool>, 'query'>;
 
-/** One {@link rosterAttemptTotals} row: an agent who dialled in the window. */
+/**
+ * One {@link rosterAttemptTotals} row: an agent with any attempt reserved to them in the window,
+ * a dial placed for them or a predictive call they took. So `attempts + calls_taken >= 1`, and
+ * `attempts` is 0 for an agent who only took predictive calls (CP19).
+ */
 export interface RosterAttemptTotalsRow {
   agent_user_id: string;
   attempts: number; connected: number; successes: number;
   talk_seconds: number; wrapup_seconds: number;
   human_connects: number; first_dials: number;
+  /**
+   * Predictive calls put through to the agent at the answer (`pooled`, 0097): calls they took,
+   * in none of `attempts`, `first_dials` or `human_connects` (AGENCY_AGENT_ATTEMPT_METRICS_SQL, CP19).
+   */
+  calls_taken: number;
   /**
    * The attempts `wrapup_seconds` is summed over (`MEASURED_WRAPUP_ATTEMPT_SQL`, the same filter):
    * the denominator of an average wrap-up. Not on the roster's wire row; Compare agents'
@@ -115,8 +125,9 @@ export interface RosterAttemptTotalsRow {
  *
  * ── The row set is ATTEMPTS-driven, which is a correctness property ────────
  *
- * One row per agent who DIALLED in the window — the cohort
- * `AgencyRosterBenchmark` defines. An agent with occupancy and no dials gets no
+ * One row per agent who HANDLED a dialler call in the window — a dial placed for
+ * them or a predictive call they took (CP19; `attempts` is 0 for the latter only) —
+ * the cohort `AgencyRosterBenchmark` defines. An agent with occupancy and no dials gets no
  * line, unlike the per-agent record which deliberately emits their empty bucket.
  * Beyond matching the frozen cohort definition, this is what makes the degrade
  * above safe: if occupancy could ADD rows, a failed events-table read would
@@ -207,6 +218,7 @@ export async function agentRoster(
       successes: row.successes,
       talk_seconds: row.talk_seconds,
       wrapup_seconds: row.wrapup_seconds,
+      calls_taken: row.calls_taken,
       // The product's one connect rate: human connects over placed first dials
       // (`HUMAN_CONNECT_ATTEMPT_SQL`, `/stats`' own). `null`, never `0`, on a zero
       // denominator — the imported rule. Nothing dialled is not a 0% connect rate.
@@ -329,12 +341,12 @@ export async function rosterAttemptTotals(
     agent_user_id: string;
     attempts: string; connected: string; successes: string;
     talk_seconds: string; wrapup_seconds: string;
-    human_connects: string; first_dials: string;
+    human_connects: string; first_dials: string; calls_taken: string;
     measured_wrapups: string;
     campaigns: string; last_dialed_at: string | null;
   }>(
     `SELECT s.agent_user_id,
-              ${AGENCY_ATTEMPT_METRICS_SQL},
+              ${AGENCY_AGENT_ATTEMPT_METRICS_SQL},
               -- The count behind wrapup_seconds: the same MEASURED filter, so their
               -- quotient is an average over exactly the wrap-ups summed.
               COUNT(*) FILTER (WHERE ${MEASURED_WRAPUP_ATTEMPT_SQL})::text AS measured_wrapups,
@@ -365,6 +377,7 @@ export async function rosterAttemptTotals(
     agent_user_id: r.agent_user_id,
     ...readAttemptMetrics(r),
     ...readConnectCounts(r),
+    ...readCallsTaken(r),
     measured_wrapups: Number(r.measured_wrapups),
     campaigns: Number(r.campaigns),
     last_dialed_at: r.last_dialed_at,
@@ -475,26 +488,23 @@ export async function rosterOccupancyTotals(
  *
  * ── Which rows enter each percentile pool ─────────────────────────────────────
  *
- * `rates_reportable` is the row-level gate and a row that fails it enters NONE of
- * the three pools — that is what makes the flag mean what its contract comment
- * promises. On top of it:
+ * Each pool on its own denominator's floor (since predictive, CP19; the pool helper says why):
  *
- *   * `success_rate` additionally requires `connected >=` the threshold, because
- *     that rate's own denominator is `connected`. 400 dials with three connects is
- *     a reportable row whose 33% conversion is three calls of evidence. That extra
- *     floor is `hasRateDenominator`, the same predicate the row's own
- *     `success_rate_reportable` is set from, so the flag on the wire and the pool
- *     admission cannot disagree. Note it makes the `rated` prefilter REDUNDANT for
- *     this pool and for `aht`: `connected <= attempts` always, so `connected >= 20`
- *     already implies `attempts >= 20`. The prefilter is kept anyway — it costs
- *     nothing and it states the rule that governs all three pools — but a reader
- *     hunting for the case where the two floors disagree will not find one.
- *   * `occupancy_pct` takes every reportable row with a non-null value. Its
+ *   * `connect_rate` takes `rates_reportable` rows: placed first dials (for the agent) >= the
+ *     threshold, the rate's own denominator.
+ *   * `success_rate` and `aht` take `hasRateDenominator` rows (`connected >=` the threshold),
+ *     the same predicate the row's own `success_rate_reportable` is set from, so the flag on the
+ *     wire and the pool admission cannot disagree. 400 dials with three connects is out of
+ *     these pools though it is in the connect-rate one; an agent who only took predictive calls
+ *     is in these and out of that one.
+ *   * `occupancy_pct` takes a row that clears either floor, with a non-null value. Its
  *     denominator is a DURATION and the threshold counts CALLS, so the same
  *     integer cannot gate it; the exclusion that matters there is the `null` a zero
  *     `shift_seconds` already produces — which is also what a degraded occupancy
  *     read produces, so a failed events-table read empties this pool rather than
  *     filling it with zeros.
+ *
+ * `agents_rated` stays the `rates_reportable` count.
  *
  * A `null` rate is never passed through in any pool. `cohortPercentiles` ranks
  * numbers, and JavaScript sorts `null` as 0 — one agent who connected nobody would
@@ -506,6 +516,7 @@ function rosterBenchmark(rows: readonly AgencyRosterAgentRow[], connect: { human
   const pooled = rows.reduce(
     (acc, row) => {
       acc.attempts += row.attempts;
+      acc.calls_taken += row.calls_taken ?? 0;
       acc.connected += row.connected;
       acc.successes += row.successes;
       acc.talk += row.talk_seconds;
@@ -518,15 +529,26 @@ function rosterBenchmark(rows: readonly AgencyRosterAgentRow[], connect: { human
       acc.break_ += row.break_seconds;
       return acc;
     },
-    { attempts: 0, connected: 0, successes: 0, talk: 0, wrapup: 0, shift: 0, break_: 0 },
+    { attempts: 0, calls_taken: 0, connected: 0, successes: 0, talk: 0, wrapup: 0, shift: 0, break_: 0 },
   );
 
   const rated = rows.filter((row) => row.rates_reportable);
-  /** Non-null values of one metric, over the rows that qualified for its pool. */
+  /**
+   * Non-null values of one metric, over the rows that qualified for its pool.
+   *
+   * ── Each pool on its OWN floor, since predictive (CP19) ──────────────────────
+   * `rates_reportable` floors the dials placed for the agent, the connect rate's denominator.
+   * An agent who only took predictive calls has none, yet may have handled hundreds of calls:
+   * read through `rated`, they would drop out of the success-rate, handle-time and occupancy
+   * pools too. So the connect-rate pool keeps `rates_reportable`; the success-rate and handle
+   * pools take `hasRateDenominator` (connected >= the floor) alone; occupancy takes a row that
+   * clears either. For a power-only row nothing moves: `connected` within a window is at most
+   * its first dials but at the window's edge, so `hasRateDenominator` implied `rates_reportable`.
+   */
   const pool = (
     qualifies: (row: AgencyRosterAgentRow) => boolean,
     read: (row: AgencyRosterAgentRow) => number | null,
-  ): number[] => rated
+  ): number[] => rows
     .filter(qualifies)
     .map(read)
     .filter((value): value is number => value !== null);
@@ -535,6 +557,7 @@ function rosterBenchmark(rows: readonly AgencyRosterAgentRow[], connect: { human
     agents: rows.length,
     agents_rated: rated.length,
     attempts: pooled.attempts,
+    calls_taken: pooled.calls_taken,
     connected: pooled.connected,
     successes: pooled.successes,
     talk_seconds: pooled.talk,
@@ -544,7 +567,7 @@ function rosterBenchmark(rows: readonly AgencyRosterAgentRow[], connect: { human
     aht_seconds: ratio(pooled.talk + pooled.wrapup, pooled.connected),
     // `rates_reportable` IS `first_dials >= threshold`, so the pool needs no further
     // predicate: connect_rate's denominator is exactly the one the flag gates.
-    connect_rate: cohortPercentiles(pool(() => true, (row) => row.connect_rate_pct)),
+    connect_rate: cohortPercentiles(pool((row) => row.rates_reportable, (row) => row.connect_rate_pct)),
     // `hasRateDenominator`, the SAME function object both of these are handed and
     // the same one that sets the row's `success_rate_reportable` — not two copies
     // of one comparison that happen to agree today. `aht_seconds` divides by
@@ -552,7 +575,7 @@ function rosterBenchmark(rows: readonly AgencyRosterAgentRow[], connect: { human
     // same floor, and passing the predicate rather than restating it is what makes
     // them unable to drift when the threshold is next argued about.
     success_rate: cohortPercentiles(pool(hasRateDenominator, (row) => row.success_rate_pct)),
-    occupancy_pct: cohortPercentiles(pool(() => true, (row) => row.occupancy_pct)),
+    occupancy_pct: cohortPercentiles(pool((row) => row.rates_reportable || hasRateDenominator(row), (row) => row.occupancy_pct)),
     shift_seconds: pooled.shift,
     break_seconds: pooled.break_,
     aht: cohortPercentiles(pool(hasRateDenominator, (row) => row.aht_seconds)),

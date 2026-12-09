@@ -225,11 +225,20 @@ export interface AgencyAgentStatsBucket {
    * already pins); for `month`, the 1st.
    */
   bucket_start: string;
+  /** Dials placed for the agent (see {@link AgencyAgentStatsTotals.attempts}). */
   attempts: number;
   connected: number;
   successes: number;
   talk_seconds: number;
   wrapup_seconds: number;
+  /**
+   * Predictive calls put through to the agent when a customer answered (`pooled` attempts bound
+   * to them at the answer, 0097): calls they TOOK, never dials placed for them, so they are in
+   * none of `attempts`, `first_dials` or `human_connects`, and in `connected`, `successes`, talk and
+   * wrap-up like any call they handled (docs/compare-agents.md CP19). Always sent by this server;
+   * absent from an older one, read as 0.
+   */
+  calls_taken?: number;
   occupancy: AgencyAgentOccupancy;
 }
 
@@ -246,8 +255,19 @@ export interface AgencyAgentCampaignRow {
    * `no_disposition` (the totals' own definition).
    */
   human_connects: number;
-  /** The connect rate's denominator on this campaign: placed dials that are not wrap-up redials. */
+  /**
+   * The connect rate's denominator on this campaign: placed dials that are not wrap-up redials,
+   * placed for the agent (a predictive call they took is not one; {@link calls_taken}).
+   */
   first_dials: number;
+  /**
+   * Predictive calls put through to the agent when a customer answered (`pooled` attempts bound
+   * to them at the answer, 0097): calls they TOOK, never dials placed for them, so they are in
+   * none of `attempts`, `first_dials` or `human_connects`, and in `connected`, `successes`, talk and
+   * wrap-up like any call they handled (docs/compare-agents.md CP19). Always sent by this server;
+   * absent from an older one, read as 0.
+   */
+  calls_taken?: number;
   /**
    * `human_connects / first_dials` (percent): the product's one connect rate, the same as
    * {@link AgencyAgentStatsTotals.connect_rate_pct} over this campaign's rows. `null` when no
@@ -266,7 +286,9 @@ export interface AgencyAgentCampaignRow {
 /** The window totals. Every counter here is the exact sum of the buckets. */
 export interface AgencyAgentStatsTotals {
   /**
-   * Every attempt the agent was reserved for, dialled inside the window.
+   * Every dial placed for the agent (reserved to them before it was placed), dialled inside the
+   * window, wrap-up redials included. A predictive call put through to them at the answer is not
+   * one: it is in {@link calls_taken} (a pooled call is a call the agent took, CP19).
    *
    * Reported beside {@link connected} rather than instead of it — that is a
    * product decision, not a redundancy. An agent's dial count and their connect
@@ -281,7 +303,8 @@ export interface AgencyAgentStatsTotals {
   /**
    * The product's one connect rate: human connects (conversations coded neither voicemail
    * nor `no_disposition`) over placed first dials (not wrap-up redials), or `null` when no
-   * first dial was placed. Not `connected / attempts`.
+   * first dial was placed. Not `connected / attempts`. Over the dials placed for the agent
+   * only: an agent who only took predictive calls has `null`, never 100% (CP19).
    */
   connect_rate_pct: number | null;
   /** Connected attempts whose disposition maps to an `is_success` catalog entry. */
@@ -334,6 +357,19 @@ export interface AgencyAgentStatsTotals {
   aht_seconds: number | null;
   /** Distinct campaigns the agent was reserved on inside the window. */
   campaigns: number;
+  /**
+   * Predictive calls put through to the agent when a customer answered (`pooled` attempts bound
+   * to them at the answer, 0097): calls they TOOK, never dials placed for them, so they are in
+   * none of `attempts`, `first_dials` or `human_connects`, and in `connected`, `successes`, talk and
+   * wrap-up like any call they handled (docs/compare-agents.md CP19). Always sent by this server;
+   * absent from an older one, read as 0.
+   *
+   * Never above {@link connected}: the agent is written on a pooled attempt only after its bind
+   * (`bindPooledAgent`), so every call taken was put through and is a conversation (a taken call
+   * redialled in wrap-up is counted once, by its redial). Only a write lost to a fault (the agent
+   * written, the bridge's stamp not) could make it exceed `connected`.
+   */
+  calls_taken?: number;
   occupancy: AgencyAgentOccupancy;
 }
 
@@ -470,15 +506,25 @@ export type AgencyRosterSort =
 export interface AgencyRosterAgentRow {
   /** the public API layer's user id, opaque to the dialer runtime. The dialer runtime has no user table and can only ever serve a UUID; the public API layer adds the name. */
   agent_user_id: string;
+  /** Dials placed for the agent (as {@link AgencyAgentStatsTotals.attempts}: pooled calls taken are not). */
   attempts: number;
   connected: number;
   successes: number;
   talk_seconds: number;
   wrapup_seconds: number;
+  /**
+   * Predictive calls put through to the agent when a customer answered (`pooled` attempts bound
+   * to them at the answer, 0097): calls they TOOK, never dials placed for them, so they are in
+   * none of `attempts`, `first_dials` or `human_connects`, and in `connected`, `successes`, talk and
+   * wrap-up like any call they handled (docs/compare-agents.md CP19). Always sent by this server;
+   * absent from an older one, read as 0.
+   */
+  calls_taken?: number;
 
   /**
    * Human connects over placed first dials (the product's one connect rate). null on a
-   * zero denominator — nothing dialled is NOT a 0% connect rate.
+   * zero denominator — nothing dialled is NOT a 0% connect rate. Over dials placed for the
+   * agent only: null for an agent who only took predictive calls (CP19).
    */
   connect_rate_pct: number | null;
   /** Denominator is `connected`, not `attempts`. */
@@ -627,9 +673,13 @@ export interface AgencyRosterPercentiles {
  * the page, which is a far worse failure than serving their occupancy as zero.
  *
  * ── Percentiles exclude thin rows ─────────────────────────────────────────
- * Only rows with `rates_reportable: true` contribute. A new joiner's 11-call
- * rate is noise and would drag the median. `agents_rated` is that count;
- * `agents` is the total. When `agents_rated` is 0 every percentile is null.
+ * Each pool takes the rows over its own metric's floor: `connect_rate` the
+ * `rates_reportable` rows, `success_rate` and `aht` the `success_rate_reportable`
+ * rows, `occupancy_pct` a row that clears either (since predictive, CP19: an agent
+ * who only took predictive calls has no dial placed for them, yet a success rate
+ * worth ranking). A new joiner's 11-call rate is noise and would drag the median.
+ * `agents_rated` is the `rates_reportable` count; `agents` is the total. When no
+ * row clears a pool's floor, that pool's percentiles are null.
  *
  * ── Pooled rates are NOT the median ───────────────────────────────────────
  * `connect_rate_pct` here is the cohort's total human connects over its total placed
@@ -647,7 +697,10 @@ export interface AgencyRosterPercentiles {
 export interface AgencyRosterBenchmark {
   agents: number;
   agents_rated: number;
+  /** Σ the rows' dials placed for them (pooled calls taken are not dials, CP19). */
   attempts: number;
+  /** Σ the rows' predictive calls taken (`AgencyRosterAgentRow.calls_taken`); absent from an older server. */
+  calls_taken?: number;
   connected: number;
   successes: number;
   talk_seconds: number;
@@ -863,18 +916,21 @@ export interface AgencyGroupKey {
  * read that breaks it is how a supervisor comes to read "0% conversion" off a group
  * that connected nobody.
  *
- * ⚠️ `attempts` is ALWAYS >= 1 on a served row: `COUNT(*)` over a `GROUP BY` whose
- * joins are all INNER and whose WHERE requires `dialed_at IS NOT NULL`, with no
- * `HAVING`, no `ROLLUP`/`GROUPING SETS` and no outer join that could manufacture a
- * null-extended row — so a group exists only because at least one attempt satisfied
- * the predicate. `connect_rate_pct` divides by the placed FIRST dials, though, and a
+ * ⚠️ A served row stands for at least one attempt: a `GROUP BY` whose joins are all
+ * INNER and whose WHERE requires `dialed_at IS NOT NULL`, with no `HAVING`, no
+ * `ROLLUP`/`GROUPING SETS` and no outer join that could manufacture a null-extended row.
+ * So `attempts + calls_taken >= 1`; `attempts` alone (dials placed for the agent, CP19)
+ * is 0 on a cell of nothing but predictive calls the agent took. `connect_rate_pct` divides by the placed FIRST dials, though, and a
  * group of nothing but wrap-up redials (an hour cell a redial fell into) has none, so
  * it CAN be `null`. `success_rate_pct` and `aht_seconds` reach `null` whenever the
  * group connected nobody.
  */
 export interface AgencyGroupRow {
   key: AgencyGroupKey;
+  /** Dials placed for the agent (pooled calls taken are not, CP19). */
   attempts: number;
+  /** Predictive calls the agent took in this cell (as `AgencyRosterAgentRow.calls_taken`); absent from an older server. */
+  calls_taken?: number;
   connected: number;
   successes: number;
   talk_seconds: number;

@@ -881,8 +881,8 @@ class StationController extends Notifier<StationView?>
         if (!isKnownReleaseReason(frame.reason)) _log.warn('unknown release reason', {'reason': frame.reasonRaw});
         _calls.campaignReleased(frame);
         _dispatch(ReleasedAction(frame, at: _now(), retain: _station.live?.attempt));
-      case CampaignStateFrame(:final dialing, :final message, :final reason):
-        _dispatch(CampaignStateAction(dialing: dialing, message: message, reason: reason));
+      case CampaignStateFrame(:final dialing, :final message, :final reason, :final diallingMode):
+        _dispatch(CampaignStateAction(dialing: dialing, message: message, reason: reason, diallingMode: diallingMode));
       case StationErrorFrame():
         _log.warn('station error frame', {'code': frame.codeRaw});
         _dispatch(ErrorAction(frame));
@@ -912,6 +912,13 @@ class StationController extends Notifier<StationView?>
         // "Waiting". The next dial ringing ends it in the dispatch ([_dropDialGapHoldIfOver]).
         if (!activity.ringing && (_station.dialActivity?.ringing ?? false)) _startDialGapHold();
         _dispatch(DialActivityAction(activity));
+      case TeamDialActivityFrame(:final campaignId, :final activity):
+        // Ring first (AS21): the campaign's calls ringing for the team. This station's campaign only.
+        if (campaignId != _s?.hosted.campaignId) {
+          _log.debug('team_dial_activity frame for another campaign', {'campaign_id': campaignId});
+          break;
+        }
+        _dispatch(TeamDialActivityAction(activity));
       case PongFrame():
         // The socket hands pongs to [_onPong] itself; none arrive here.
         break;

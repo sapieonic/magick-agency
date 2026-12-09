@@ -21,6 +21,7 @@ import {
   type CompareMetricGroup,
   type CompareMetricUnit,
 } from '@magick-agency/contracts/api/agency/compare';
+import { RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../callsTaken';
 import { isCountableRef, resolveCompareMetric } from '@magick-agency/domain/agent-compare/metrics';
 import { COMPARE_LENS_LAYOUT, compareLensDefaults } from '@magick-agency/domain/agent-compare/lens';
 import { durationWords } from '../../format/duration';
@@ -209,6 +210,8 @@ const WITHHELD_COPY: Readonly<Record<WithheldKind, WithheldCopy>> = {
   none_due: { words: () => NONE_DUE_WORDS, short: () => NONE_DUE_WORDS, spoken: 'none due yet' },
   counts_disagree: { words: () => COUNTS_DISAGREE_WORDS, short: () => COUNTS_DISAGREE_SHORT, spoken: 'not shown, its counts don’t agree' },
   no_logged_in_time: { words: () => NO_LOGGED_IN_WORDS, short: () => NO_LOGGED_IN_WORDS, spoken: 'no logged-in time' },
+  // CP19: a connect rate with nothing to quote for an agent whose calls were predictive calls they took.
+  rung_for_team: { words: () => RUNG_FOR_TEAM_WORDS, short: () => RUNG_FOR_TEAM_SHORT, spoken: 'no connect rate, predictive calls are rung for the whole team' },
 };
 
 type WithheldValue = Pick<AgencyCompareValue, 'value' | 'denominator' | 'withheld'>;

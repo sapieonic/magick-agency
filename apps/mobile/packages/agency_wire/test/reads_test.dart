@@ -56,6 +56,33 @@ void main() {
       expect(s.isEmpty, isTrue);
     });
 
+    test('a predictive-only agent: calls taken, no dials, no connect rate (CP19)', () {
+      final s = AgentStats.fromJson(fixture('reads.json', 'my_stats_calls_taken'));
+      expect(s.totals.attempts, 0);
+      expect(s.totals.callsTaken, 28);
+      expect(s.totals.connected, 28);
+      expect(s.totals.connectRatePct, isNull);
+      expect(s.buckets.single.callsTaken, 28);
+      expect(s.byCampaign.single.callsTaken, 28);
+      expect(s.byCampaign.single.firstDials, 0);
+      expect(s.byCampaign.single.ratesReportable, isFalse);
+      // An older server sends none: read as 0, on every level.
+      final old = AgentStats.fromJson(fixture('reads.json', 'my_stats'));
+      expect(old.totals.callsTaken, 0);
+      expect(old.buckets.first.callsTaken, 0);
+      expect(old.byCampaign.first.callsTaken, 0);
+    });
+
+    test('an unreadable calls_taken is 0, never a lost read', () {
+      final json = fixture('reads.json', 'my_stats_calls_taken');
+      for (final bad in <Object?>['30', -3, 1.5, null, true]) {
+        final totals = Map.of(json['totals']! as Map<String, Object?>)..['calls_taken'] = bad;
+        expect(AgentStats.fromJson({...json, 'totals': totals}).totals.callsTaken, 0, reason: '$bad');
+      }
+      final whole = Map.of(json['totals']! as Map<String, Object?>)..['calls_taken'] = 12.0;
+      expect(AgentStats.fromJson({...json, 'totals': whole}).totals.callsTaken, 12);
+    });
+
     test('a campaign row may lack the connect counts (a server older than them)', () {
       final json = fixture('reads.json', 'my_stats');
       final rows = [

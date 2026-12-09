@@ -36,6 +36,8 @@ import { CALLBACK_BOOKING_COLUMNS_SQL, callbackClassSql } from './insights-range
 import { INSIGHTS_MEASURES } from './insights-rollup-sql.js';
 import { SOFTPHONE_PLACED_SQL } from './softphone-campaign-sql.js';
 import {
+  AGENCY_AGENT_ATTEMPT_METRICS_SQL,
+  POOLED_ATTEMPT_SQL,
   AGENCY_ATTEMPT_METRICS_SQL,
   AGENT_LEG_TALK_ATTEMPT_SQL,
   CONVERSATION_ATTEMPT_SQL,
@@ -74,7 +76,10 @@ export interface ReportStateIntervalRow {
 /** One local day's attempt counters for the agent. */
 export interface ReportAgentAttemptDayRow {
   date: string;
+  /** Dials placed for the agent (RP17). */
   attempts: number;
+  /** Predictive calls put through to the agent (RP17). */
+  calls_taken: number;
   connected: number;
   successes: number;
   talk_seconds: number;
@@ -215,13 +220,14 @@ export class AgencyReportDatasetRepository {
 
   /**
    * The agent's placed attempts by local day of `dialed_at` in `timezone`: the agent record's
-   * counters (`AGENCY_ATTEMPT_METRICS_SQL`, the same join and predicate as its attempt buckets,
-   * so the days sum to its totals), the rollup's follow-through measures, and the drops.
+   * counters (`AGENCY_AGENT_ATTEMPT_METRICS_SQL`, the same join and predicate as its attempt
+   * buckets, so the days sum to its totals; a predictive call put through to the agent is a call
+   * taken, not a dial, RP17), the rollup's follow-through measures, and the drops.
    */
   async agentAttemptDays(q: ReportAgentScope & { timezone: string }): Promise<ReportAgentAttemptDayRow[]> {
     const { rows } = await getPool().query<Record<string, string>>(
       `SELECT to_char(a.dialed_at AT TIME ZONE $6::text, 'YYYY-MM-DD') AS date,
-              ${AGENCY_ATTEMPT_METRICS_SQL},
+              ${AGENCY_AGENT_ATTEMPT_METRICS_SQL},
               (${measure('redials_placed')})::text AS redials_placed,
               (${measure('redials_connected')})::text AS redials_connected,
               (${measure('reopened_dials')})::text AS reopened_dials,
@@ -237,6 +243,7 @@ export class AgencyReportDatasetRepository {
     return rows.map((r) => ({
       date: String(r['date']),
       attempts: n(r['attempts']),
+      calls_taken: n(r['calls_taken']),
       connected: n(r['connected']),
       successes: n(r['successes']),
       talk_seconds: n(r['talk_seconds']),
@@ -452,6 +459,8 @@ export interface ReportSessionDetailRow {
   wrapup_s: number | null;
   break_s: number | null;
   dials: string | null;
+  /** Predictive calls put through to the session's agent (RP17). */
+  calls_taken: string | null;
   drops: string | null;
 }
 
@@ -470,7 +479,10 @@ const SESSION_DETAIL_TAIL = `       , per_session AS (
           GROUP BY i.session_id
        ), per_session_dials AS (
          SELECT a.reserved_agent_id AS session_id,
-                COUNT(*) AS dials,
+                -- Dials placed for the session's agent; a predictive call put through to them is
+                -- a call taken (RP17), counted apart.
+                COUNT(*) FILTER (WHERE NOT ${POOLED_ATTEMPT_SQL}) AS dials,
+                COUNT(*) FILTER (WHERE ${POOLED_ATTEMPT_SQL}) AS calls_taken,
                 COUNT(*) FILTER (WHERE a.outcome = 'agent_disconnected') AS drops
            FROM agency_call_attempts a
            JOIN sess ON sess.id = a.reserved_agent_id
@@ -478,7 +490,7 @@ const SESSION_DETAIL_TAIL = `       , per_session AS (
           GROUP BY a.reserved_agent_id
        )
        SELECT ss.id, ss.agent_user_id, ss.joined_at, ss.left_at, ss.kind, ss.client_kind, cc.name AS campaign_name,
-              p.available_s, p.on_call_s, p.wrapup_s, p.break_s, d.dials, d.drops
+              p.available_s, p.on_call_s, p.wrapup_s, p.break_s, d.dials, d.calls_taken, d.drops
          FROM sess
          JOIN agency_agent_sessions ss ON ss.id = sess.id
          LEFT JOIN agency_campaigns cc ON cc.id = ss.campaign_id

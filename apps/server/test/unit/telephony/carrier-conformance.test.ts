@@ -37,7 +37,11 @@ import type { ResolvedCredential } from '../../../src/telephony/credentials/cred
 import type { InboundCarrierApi } from '../../../src/telephony/inbound/inbound-carrier-api.js';
 import { findInboundCarrier, inboundCarrierNames } from '../../../src/telephony/inbound/inbound-carriers.js';
 import { Secret } from '../../../src/telephony/credentials/secret.js';
-import { recordsOnDemand, type TelephonyProvider } from '../../../src/telephony/types.js';
+import { recordsOnDemand, type CallEvent, type OutboundCallRequest, type TelephonyProvider } from '../../../src/telephony/types.js';
+import { setPlivoTransportForTests, type PlivoFetch } from '../../../src/telephony/plivo/plivo.adapter.js';
+import { normalizePlivoCallback, plivoCallEvent } from '../../../src/telephony/plivo/plivo.webhook.js';
+import { setTwilioTransportForTests, type TwilioFetch } from '../../../src/telephony/twilio/twilio.adapter.js';
+import { normalizeTwilioCallback, twilioCallEvent } from '../../../src/telephony/twilio/twilio.webhook.js';
 
 const sorted = (names: Iterable<string>) => [...new Set(names)].sort();
 
@@ -287,6 +291,109 @@ describe('carrier conformance: every list equals the catalogue', () => {
   });
 });
 
+/**
+ * How to drive one carrier's answering-machine detection (docs/predictive.md stage 8): where its
+ * create-call goes in a test, how it reads, which of its fields are the detection, and a
+ * machine's and a person's answer callback as its own route parses them. A carrier declaring
+ * `machineDetection` must have an entry, and an entry is only for such a carrier.
+ */
+interface MachineDetectionProbe {
+  /** Route the carrier's adapters' REST requests through `fetch` (null restores it). */
+  transport(fetch: ((url: string, init: RequestInit) => Promise<{ status: number; text: () => Promise<string> }>) | null): void;
+  /** The create-call's answer for `url`, or a 404 for any other request it makes. */
+  answer(url: string): { status: number; body: string };
+  /** Whether `url` is the create-call. */
+  isCreateCall(url: string): boolean;
+  /** The detection fields a create-call body sent. */
+  detectionFields(init: RequestInit): Record<string, string>;
+  /** The answer callback with the carrier's verdict, parsed as its route parses it. */
+  answerEvent(machine: boolean): CallEvent;
+}
+
+const TWILIO_TEST_CALL_SID = `CA${'3b'.repeat(16)}`;
+const MACHINE_DETECTION_PROBES: Record<string, MachineDetectionProbe> = {
+  plivo: {
+    transport: (f) => setPlivoTransportForTests(f as PlivoFetch | null),
+    answer: (url) => (url.endsWith('/Call/')
+      ? { status: 201, body: JSON.stringify({ request_uuid: '9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4' }) }
+      : { status: 404, body: '' }),
+    isCreateCall: (url) => url.endsWith('/Call/'),
+    detectionFields: (init) => Object.fromEntries(Object.entries(JSON.parse(String(init.body)) as Record<string, unknown>)
+      .filter(([k]) => k.startsWith('machine_detection')).map(([k, v]) => [k, String(v)])),
+    answerEvent: (machine) => plivoCallEvent(normalizePlivoCallback('answer', {
+      CallUUID: '4f6a2c1e-8b3d-4e5f-9a1b-2c3d4e5f6a7b', CallStatus: 'in-progress', Machine: machine ? 'true' : 'false',
+    }), 'call-1')!,
+  },
+  twilio: {
+    transport: (f) => setTwilioTransportForTests(f as TwilioFetch | null),
+    answer: (url) => (url.endsWith('/Calls.json')
+      ? { status: 201, body: JSON.stringify({ sid: TWILIO_TEST_CALL_SID, status: 'queued' }) }
+      : { status: 404, body: '' }),
+    isCreateCall: (url) => url.endsWith('/Calls.json'),
+    detectionFields: (init) => Object.fromEntries([...new URLSearchParams(String(init.body)).entries()]
+      .filter(([k]) => k.startsWith('MachineDetection') || k.startsWith('AsyncAmd'))),
+    answerEvent: (machine) => twilioCallEvent(normalizeTwilioCallback('answer', {
+      CallSid: TWILIO_TEST_CALL_SID, CallStatus: 'in-progress', AnsweredBy: machine ? 'machine_start' : 'human',
+    }), 'call-1')!,
+  },
+};
+
+describe('carrier conformance: answering-machine detection (docs/predictive.md stage 8)', () => {
+  it('a probe exactly for the carriers declaring machineDetection', () => {
+    expect(sorted(Object.keys(MACHINE_DETECTION_PROBES)))
+      .toEqual(sorted(carrierNames().filter((n) => findCarrier(n)!.machineDetection)));
+  });
+
+  const dialFor = (name: string, machineDetection: boolean): OutboundCallRequest => ({
+    callId: 'c0ffee00-0000-4000-8000-000000000001',
+    to: '+919812345678',
+    from: '+918035550100',
+    webhookUrl: `${baseFor(name)}/webrtc-answer/c0ffee00-0000-4000-8000-000000000001/answer-tok`,
+    statusCallbackUrl: `${baseFor(name)}/webrtc-status/c0ffee00-0000-4000-8000-000000000001/status-tok`,
+    maxDuration: 600,
+    machineDetection,
+  });
+
+  it.each(Object.keys(MACHINE_DETECTION_PROBES))('%s sends detection on a dial that asks, and none on one that does not', async (name) => {
+    const probe = MACHINE_DETECTION_PROBES[name]!;
+    const sent: RequestInit[] = [];
+    probe.transport(async (url, init) => {
+      if (probe.isCreateCall(url)) sent.push(init);
+      const { status, body } = probe.answer(url);
+      return { status, text: async () => body };
+    });
+    try {
+      const adapter = findTenantAdapterFactory(name)!(credentialFor(name), CONFIG);
+      await adapter.initiateCall(dialFor(name, true));
+      await adapter.initiateCall(dialFor(name, false));
+    } finally {
+      probe.transport(null);
+    }
+    expect(sent).toHaveLength(2);
+    expect(Object.keys(probe.detectionFields(sent[0]!)).length, name).toBeGreaterThan(0);
+    expect(probe.detectionFields(sent[1]!), name).toEqual({});
+  });
+
+  it.each(Object.keys(MACHINE_DETECTION_PROBES))('%s: its lifecycle reads a machine\'s answer as one, and a person\'s as none', (name) => {
+    const probe = MACHINE_DETECTION_PROBES[name]!;
+    const lifecycle = findCarrierModule(name)!.lifecycle!;
+    const machine = probe.answerEvent(true);
+    const person = probe.answerEvent(false);
+    // Both are the carrier's answer: the bridge, which knows whether the call asked, decides.
+    expect(machine.eventType).toBe('answer');
+    expect(person.eventType).toBe('answer');
+    expect(lifecycle.readEvent(machine).answeredByMachine).toBe(true);
+    expect(lifecycle.readEvent(person).answeredByMachine ?? false).toBe(false);
+  });
+
+  it('a carrier that does not declare it is not probed, and carrierDetectsMachines is false for it', () => {
+    for (const name of carrierNames().filter((n) => !findCarrier(n)!.machineDetection)) {
+      expect(MACHINE_DETECTION_PROBES[name], name).toBeUndefined();
+      expect(carrierDetectsMachines(name), name).toBe(false);
+    }
+  });
+});
+
 describe('carrier conformance: the modes today', () => {
   it('VoiceLink is the service’s account and tenants’ own (CR1), not inbound (CR11), its recordings public', () => {
     expect(findCarrier('voicelink')).toMatchObject({
@@ -300,14 +407,16 @@ describe('carrier conformance: the modes today', () => {
   it('Plivo is tenant accounts only, inbound, never a public recording', () => {
     expect(findCarrier('plivo')).toMatchObject({
       accounts: { service: false, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
-      machineDetection: false,
+      // Synchronous detection on its create-call, the verdict on the answer callback (stage 8).
+      machineDetection: true,
     });
   });
 
   it('Twilio is the service’s account and tenants’ own (TW1), inbound on tenant accounts (TW19), never a public recording (TW13)', () => {
     expect(findCarrier('twilio')).toMatchObject({
       accounts: { service: true, tenant: true }, inbound: true, recordingsArePublic: false, cancelsRinging: true,
-      machineDetection: false,
+      // Synchronous detection on its create-call, the verdict as `AnsweredBy` (TW11 amended, stage 8).
+      machineDetection: true,
     });
     // Its service account is optional (TW3): judged from env, ready only with both halves.
     const ready = findCarrier('twilio')!.serviceAccountReady!;
@@ -321,18 +430,18 @@ describe('carrier conformance: the modes today', () => {
 
 describe('carrier catalogue: the mode helpers', () => {
   it.each([
-    ['voicelink', { service: true, tenant: true, inbound: false, predictive: false }],
-    ['plivo', { service: false, tenant: true, inbound: true, predictive: true }],
+    ['voicelink', { service: true, tenant: true, inbound: false, predictive: false, machines: false }],
+    ['plivo', { service: false, tenant: true, inbound: true, predictive: true, machines: true }],
     // Twilio can cancel a ringing call (TW10), so the capability rule offers it predictive too (PR2).
-    ['twilio', { service: true, tenant: true, inbound: true, predictive: true }],
+    ['twilio', { service: true, tenant: true, inbound: true, predictive: true, machines: true }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);
     expect(carrierSupportsInbound(name)).toBe(want.inbound);
     // Predictive wherever a ringing call can be cancelled: Plivo and Twilio (PD3, PR2, PR3); machine
-    // detection on no carrier until stage 8 (PD6).
+    // detection where it is wired (stage 8): Plivo and Twilio, not VoiceLink (PD6).
     expect(carrierSupportsPredictive(name)).toBe(want.predictive);
-    expect(carrierDetectsMachines(name)).toBe(false);
+    expect(carrierDetectsMachines(name)).toBe(want.machines);
   });
 
   it('a row’s account mode: a null credential needs a service account, a set one tenant accounts', () => {

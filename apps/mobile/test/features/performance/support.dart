@@ -29,6 +29,7 @@ AgentStatsTotals totals({
   double wrapup = 1296,
   double? aht = 216.4,
   int campaigns = 2,
+  int callsTaken = 0,
 }) =>
     AgentStatsTotals(
       attempts: attempts,
@@ -40,6 +41,7 @@ AgentStatsTotals totals({
       wrapupSeconds: wrapup,
       ahtSeconds: aht,
       campaigns: campaigns,
+      callsTaken: callsTaken,
     );
 
 AgentStatsBucket bucket(String day, int attempts, int connected) => AgentStatsBucket(

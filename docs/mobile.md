@@ -636,6 +636,58 @@ is never sent the frame and its screen is unchanged; the app does not know which
 The waiting hint no longer says the customer's details appear before they pick up, which is false
 under late binding.
 
+On a predictive campaign (ring first, `docs/agent-station.md` AS21) the dials ring with no agent
+and the agent who has waited longest is picked when the customer answers, so no agent gets a
+`dial_activity` for them. The server tells the campaign's waiting agents as a team instead: the
+`team_dial_activity` frame (`{ event, campaign_id, ringing }`, a yes or no; `TeamDialActivityFrame`
+in `packages/agency_wire/lib/src/station.dart`), sent on a change at most once a second per
+campaign, only to the campaign's agents who are `available`, and once to an agent entering
+`available`; and `ready.team_dial_activity`, present exactly when the campaign is predictive. Its
+presence on `ready` is how the app knows the campaign rings for the team (`StationState.teamDialActivity`,
+`StationView.teamCalls`); a frame is taken only once a `ready` said so, and only for the station's
+campaign. The waiting card then says "Calls are ringing for your team…" with "You will see the
+customer as soon as they answer." under it, or, with nothing ringing, "Next call is coming…" with
+"Calls ring for your whole team. You will see the customer as soon as they answer." (in the card,
+not the band: at 200% text the band's clock leaves its subtitle too narrow). Ringing outranks
+"Nothing due now", a paused campaign keeps its copy, a hidden dial of the agent's own is said
+first, and it names no customer. A power campaign's screen is unchanged.
+
+**A switch of mode while connected.** The mode changes only while the campaign is paused, and the
+agents stay connected through a pause, so the resume's `campaign_state` frame says it: it carries
+the campaign's `dialling_mode` (optional, `CampaignStateFrame.diallingMode`, the `DiallingMode`
+enum, literals `dialling_modes`). `power` clears the team value (the team words go, and later team
+frames are not taken until a `ready` says predictive again); `predictive` sets it to not ringing
+outright, a held "ringing" included, until a team frame says otherwise (amended 2026-12-09: pacing
+lets a paused campaign go while a call may still ring, so a "ringing" held from before the pause
+stayed on the waiting card after the resume). Absent (an older server), not a string, or a mode
+this build does not know leaves what `ready` said. The server stops sending team frames to a
+campaign pacing lets go or finds made power, after one closing "not ringing" to every station of
+the campaign when the last value it sent was "ringing" (AS21).
+
+**What an older build does with it.** `StationFrame.decode` turns the unknown event into an
+`UnknownFrame` (`reason: unknown event`), never a throw; the controller's `UnknownFrame` arm logs it
+at `debug`, which a release build drops (`Log.minLevel` is `info` there), so nothing reaches
+telemetry (only `warn` and above become PostHog events) and nothing changes on screen.
+`ReadyFrame.fromJson` reads only the fields it knows, so the extra `team_dial_activity` costs the
+snapshot nothing. Checked by running the decoder as it was before this change on the new frames.
+The same for `campaign_state.dialling_mode`: `CampaignStateFrame.fromJson` before it read only its
+own fields, checked by decoding the `campaign_state_resumed_power` fixture with that decoder.
+No capability is asked for the frame (AS21): there is nothing in it an older build could misread.
+
+**The call screen on a predictive campaign (AS22).** The customer answered before the agent was
+picked, so they are already waiting when the call is put through. While the station holds a team
+value (above), `OnCallView` shows one card at its top for the call's first 6 seconds from the
+bridge (`CallView.bridgedAt`, `greetLineDuration`): "The customer is already on the line. Greet
+them now." (`StationCopy.greetNow`, the console's words), then it goes by one timer. Never on a
+power campaign, nor after a reconnect past the first seconds. Fits a 360×640 phone at 200% text
+(`station_greet_now_test.dart`).
+
+**Calls taken and a few dials of one's own (CP19).** My performance's connect rate with calls
+taken and no dial of the agent's own reads "—" with "Rung for the team"; with a few dials of their
+own under the roster's floor it reads "—" with "Not enough of your own dials" (the console says
+"their" on its supervisor screens), and the campaign row "— (not enough of your own dials)"
+(`logic/readouts.dart`).
+
 ## The soft phone
 
 The console's soft phone ([`softphone.md`](softphone.md)) on the phone: dial a typed number

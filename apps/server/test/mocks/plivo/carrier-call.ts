@@ -40,6 +40,10 @@ export interface PlivoDialRequest {
   ring_method?: string;
   time_limit?: number;
   ring_timeout?: number;
+  /** Answering-machine detection: `true` or `hangup` (docs/predictive.md stage 8). */
+  machine_detection?: string;
+  machine_detection_time?: number;
+  machine_detection_url?: string;
 }
 
 /**
@@ -60,8 +64,13 @@ export type PlivoCallStep =
    * next callback) can hang it up.
    */
   | { do: 'dequeue' }
-  /** `answer_url`: `CallStatus=in-progress`; the reply is kept and its `<Stream>` / `<Record>` parsed. */
-  | { do: 'answer'; sign?: SignMode }
+  /**
+   * `answer_url`: `CallStatus=in-progress`; the reply is kept and its `<Stream>` / `<Record>` parsed.
+   * On a dial that asked for answering-machine detection (synchronously: no `machine_detection_url`),
+   * the answer carries the verdict, `Machine=true` when `machine`, else `Machine=false`. `machine`
+   * set sends that verdict whatever the dial asked.
+   */
+  | { do: 'answer'; sign?: SignMode; machine?: boolean }
   /** `hangup_url`: a terminal `CallStatus` (default `completed`). */
   | { do: 'hangup'; status?: PlivoTerminalStatus; cause?: string; source?: string; sign?: SignMode }
   /** The `<Record callbackUrl>` from the answer XML. */
@@ -461,6 +470,9 @@ export class PlivoCall {
           CallStatus: this.direction === 'inbound' ? 'ringing' : 'in-progress',
           Event: 'StartApp',
           ...(this.direction === 'inbound' ? {} : { AnswerTime: now }),
+          // `machine` set: that verdict, asked for or not (a test of a verdict nobody asked for).
+          ...(step.machine !== undefined ? { Machine: step.machine ? 'true' : 'false' }
+            : this.request.machine_detection && !this.request.machine_detection_url ? { Machine: 'false' } : {}),
         }, step.sign);
         this.answerXml = res.body;
         const stream = /<Stream\b[^>]*>([^<]*)<\/Stream>/.exec(res.body);

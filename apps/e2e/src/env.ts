@@ -152,6 +152,9 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     TELEPHONY_CREDENTIAL_KEYS: 'e2e1:ZTJlLW1hc3Rlci1rZXktMzItYnl0ZXMtZm9yLXRlc3Q=',
     TELEPHONY_CREDENTIAL_ACTIVE_KEY: 'e2e1',
     PLIVO_WEBHOOK_BASE_URL: `https://${PUBLIC_HOST}/api/v1/webhooks/plivo`,
+    // A predictive campaign rings a batch at once (ratio × free agents): Plivo's default of 2 new
+    // calls a second per account would hold part of a batch back a second or two.
+    PLIVO_CALLS_PER_SECOND: '20',
 
     // Mail: the preload redirects api.mailjet.com to the simulator's mailbox.
     MAILJET_API_KEY: 'e2e-mailjet-key',

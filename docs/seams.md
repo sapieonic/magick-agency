@@ -291,6 +291,12 @@ would not send the dial: no webhook base, a malformed number or caller ID, the c
 unreachable; `CarrierDialNotSentError`). `telephony_init_failed` is the carrier refusing a
 dial: it ends the call first, with an `ended`.
 
+`machineDetection` asks the carrier for answering-machine detection (docs/predictive.md stage 8),
+honoured only where the carrier declares `machineDetection` (`carrierDetectsMachines`). Detection
+is synchronous: the carrier's answer callback carries its verdict. A machine's is ended at once,
+status `completed` and outcome `machine`, never answer-anchored, so the call emits no `answered`
+and no `bridged`, only its `ended` (`answered: false`); a person's is answered as any call.
+
 `correlation` says what a leg belongs to: a campaign attempt (the dialer) or a soft-phone call
 (`agency_manual_calls`, `docs/softphone.md` §4.3). The `agency_calls` insert writes `campaign_id` +
 `agency_attempt_id` with `origin = 'campaign'` for an attempt, and `origin = 'manual'` +

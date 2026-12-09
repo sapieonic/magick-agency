@@ -63,7 +63,7 @@ code can read it cheaply (the reason `carrier-ringing.ts` existed). Each entry h
 interface CarrierDescriptor {
   name: string;                                  // agency_calls.provider, telephony_providers.name
   cancelsRinging: boolean;                       // SP3 (was carrier-ringing.ts)
-  machineDetection: boolean;                     // answering-machine detection wired (PD6); false for all until stage 8
+  machineDetection: boolean;                     // answering-machine detection wired (PD6): Plivo and Twilio since stage 8
   accounts: { service: boolean; tenant: boolean };
   inbound: boolean;                              // tenant-account inbound (docs/inbound.md); Plivo and Twilio
   recordingsArePublic: boolean;                  // recording URLs need no auth (CR12)
@@ -88,7 +88,51 @@ These derive from the descriptor plus the credential spec, never from a name:
 - **Inbound** controls: shown only when `inbound` is true (CR11).
 - **Predictive dialling** (`carrierSupportsPredictive`, docs/predictive.md PD3): offered where
   `cancelsRinging` is true (Plivo, Twilio; PR2, PR3); the answering-machine option
-  (`carrierDetectsMachines`) where `machineDetection` is. Nothing reads either before phase 2.
+  (`carrierDetectsMachines`) where `machineDetection` is (Plivo, Twilio; not VoiceLink), on a power
+  or a predictive campaign alike (PR27).
+
+### 2.2a Answering-machine detection (docs/predictive.md stage 8)
+
+A campaign with `machine_detection` on asks its carrier, on each **paced** dial (power or
+pooled; never a wrap-up redial or the agent's own dial, where an agent is listening), to tell a
+person from a machine before it answers the call to us. The adapter sends it
+(`OutboundCallRequest.machineDetection`) only when the bridge asks, and the bridge asks only a
+carrier that declares `machineDetection` (`WebRtcOutboundParams.machineDetection`, docs/seams.md).
+
+| Carrier | Asked with | The verdict | Verified |
+|---|---|---|---|
+| Plivo | `machine_detection=true`, `machine_detection_time=4000`, no `machine_detection_url` | `Machine=true` on the answer callback (and read on the hangup callback too) | The parameter names, values and ranges against Plivo's Call API reference. That the synchronous mode holds `answer_url` until the verdict and sends `Machine` there is from Plivo's older machine-detection guide (its current page documents the asynchronous `machine_detection_url` only): **to confirm on the live check** |
+| Twilio | `MachineDetection=Enable`, `MachineDetectionTimeout=4`, no `AsyncAmd` | `AnsweredBy` on the answer callback: `machine_*` and `fax` a machine; `human`, `unknown` a person | Against Twilio's AMD reference (twilio.md TW11) |
+| VoiceLink | (none) | (none) | No detection on its `add_lead` |
+
+**Synchronous on both, never asynchronous.** The carrier holds the answer until its verdict, so a
+machine is known before anything on our side starts: the bridge ends it `completed` with the
+outcome `machine` (`WebRtcBridgeManager.endMachineAnswer`) and answers the callback with a hangup,
+never anchoring the answer. No `answered` and no `bridged` are emitted: a pooled dial's pick never
+runs, a reserved agent (power) is released by the `ended` with nothing to write up, and the
+attempt has no `answered_at`, so the 24-hour guardrail, the brake's day and minute counts, the
+live estimates' answer rate and every answered or connected figure leave it out. Asynchronous
+detection (Plivo's `machine_detection_url`, Twilio's `AsyncAmd`) answers the call first and sends
+the verdict later, after an agent may have been joined; it is not used.
+
+**The delay.** A person hears silence from picking up until the verdict: at most
+`MACHINE_DETECTION_MAX_SECONDS` (4 s; `telephony/types.ts`), usually less on Twilio (`Enable`
+answers once it can tell; a short "Hello?" then 1.2 s of silence is a person). Plivo's sync mode is
+taken to hold for up to its `machine_detection_time` (to confirm live). The abandonment grace (1–5
+s, AG2) and the pooled pick start at our answer, after the verdict, so detection time never makes
+a person abandoned. The cost is the dead air before the answer, on every answered call of a
+campaign with the check on; that is why it is a campaign option, off by default (PD6).
+
+**What a verdict cannot do.** A verdict on a call that did not ask is ignored (the bridge's
+`session.machineDetection`), and one after the answer was anchored (a terminal that says machine on
+a call already put through) is ignored too: the call is a conversation (`connected`).
+
+**Not answered, not abandoned.** A machine is not a customer: the outcome `machine` is outside
+every answered denominator and the abandonment predicate (its `answered_at` is null). It is the
+customer's own ledger (`attempt_count`), retried by `retry_policy.machine` or the default (120
+minutes apart, 3 calls in all, `DEFAULT_RETRY_POLICY`), and it may carry an automatic outcome (OD2,
+amended; `0098_machine_auto_disposition.sql`). The agent who watched a power dial ring is told "No answer."
+(`releaseReasonFor`).
 
 ### 2.3 The heavier per-mode pieces
 
@@ -171,7 +215,11 @@ Two optional `CarrierModule` flags came with the reviews of Twilio's build (Twil
   empty env (TW3);
 - a carrier with both modes does not reserve its service account's ref (CR3, TW6);
 - a carrier module declares `limitsInboundCallDuration` but its adapters do not implement
-  `limitCallDuration`, or the other way round.
+  `limitCallDuration`, or the other way round;
+- a carrier declares `machineDetection` with no answering-machine probe in the test, or has one
+  without declaring it; a declared carrier's tenant adapter does not send its detection fields on a
+  dial that asks, or sends them on one that does not, or its lifecycle does not read its own
+  machine verdict as `answeredByMachine` (and a person's as none) (§2.2a).
 
 `provider-capabilities.test.ts` and `carrier-modules.test.ts` keep their own checks and read the
 catalogue rather than separate name lists.

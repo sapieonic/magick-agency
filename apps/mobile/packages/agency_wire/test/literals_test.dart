@@ -114,6 +114,8 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'script_fixed_placeholders': scriptFixedPlaceholders,
   'my_day_target_metrics': MyDayTargetMetric.values,
   'my_call_later_left_goes_to': CallLaterLeftGoesTo.values,
+  // A campaign's mode on the station's `campaign_state` (AS21).
+  'dialling_modes': DiallingMode.values,
 };
 
 /// The vocabularies whose Dart enum is NOT a one-to-one mirror, so the

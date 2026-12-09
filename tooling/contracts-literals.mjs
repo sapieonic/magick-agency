@@ -487,6 +487,8 @@ const VOCABULARIES = {
     'api/agency/my-day.ts#AGENCY_MY_CALL_LATER_LEFT_GOES_TO',
     () => constList('api/agency/my-day.ts', 'AGENCY_MY_CALL_LATER_LEFT_GOES_TO'),
   ],
+  // A campaign's dialling mode, on the station's `campaign_state` frame (AS21).
+  dialling_modes: ['agency/predictive.ts#AGENCY_DIALLING_MODES', () => constList('agency/predictive.ts', 'AGENCY_DIALLING_MODES')],
 };
 
 /** Each label map the app shows as it is: where it is declared, and how to read it. */

@@ -40,7 +40,7 @@ import {
   type BrakeState,
 } from '@magick-agency/domain/predictive/brake';
 import { abandonmentRatePct } from '@magick-agency/domain/abandonment-predicate';
-import type { AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
+import type { AgencyPredictiveHoldReason, AgencyPredictiveOneToOneReason } from '@magick-agency/contracts/agency';
 import {
   setAgencyPredictivePacing,
   type AgencyPredictivePacingSample,
@@ -96,6 +96,11 @@ interface Entry {
   fellBack: boolean;
   /** Whether a minute check has judged this campaign yet: a new one is checked at its first cadence. */
   checked: boolean;
+  /**
+   * The last minute check halved the ratio by the burst rule (PD8): held until the next check
+   * judges the minute again (the 15 s rule overwrites the brake's own `reason` in between).
+   */
+  burst: boolean;
 }
 
 /** What the state reads from outside: the clock, the counts statement, the waiting customers. */
@@ -200,7 +205,7 @@ export class PredictivePacingState {
     this.entries.set(campaign.id, {
       tenantId: campaign.tenant_id, campaignId: campaign.id, timezone: campaign.default_timezone ?? null,
       settings, brake: initialBrakeState(), observed: null, fresh: false, dayPct: null, excessSince: null,
-      fellBack: false, checked: false,
+      fellBack: false, checked: false, burst: false,
     });
   }
 
@@ -233,6 +238,31 @@ export class PredictivePacingState {
     const decided = surplusToCancel({ ...input, excessSince: entry.excessSince, now: this.deps.now() });
     entry.excessSince = decided.excessSince;
     return decided.cancel;
+  }
+
+  /**
+   * The campaign's calls per free agent as published ({@link samples}: 1 on a 1:1 path), for the
+   * campaign stats' `predictive.ratio`; null when this process does not track it (not led here, not
+   * running, not predictive: PR18, the brake is the leader's alone).
+   */
+  ratioNow(campaignId: string): number | null {
+    const entry = this.entries.get(campaignId);
+    if (!entry) return null;
+    return this.sampleOf(entry).ratio;
+  }
+
+  /**
+   * Why the brake itself holds the campaign back now, for the campaign stats'
+   * `predictive.hold_reason`: `day_over_target` while today's abandoned rate is over the target
+   * (held at 1:1 until it is back under, PD8), else `burst` when the last minute check halved the
+   * ratio (more than half of the last minute's answers abandoned), else null. Null too where this
+   * process does not track the campaign (PR18).
+   */
+  holdReasonNow(campaignId: string): AgencyPredictiveHoldReason | null {
+    const entry = this.entries.get(campaignId);
+    if (!entry) return null;
+    if (entry.brake.heldAtOne) return 'day_over_target';
+    return entry.burst ? 'burst' : null;
   }
 
   /** Tests and the diagnostics: a campaign's brake state. */
@@ -299,6 +329,8 @@ export class PredictivePacingState {
       const today = own?.today ?? UNREAD;
       const lastMinute = own?.lastMinute ?? UNREAD;
       entry.brake = checkBrake(entry.brake, today, lastMinute, entry.settings);
+      // Counts not read judge nothing: the last burst reading stands until a check can read them.
+      if (entry.brake.reason !== 'counts_unreadable') entry.burst = entry.brake.reason === 'burst_halved';
       // Published only from the brake's own gate (50 answered today, PD8): a rate over a handful of
       // answers (1 abandoned of 3) is noise the brake ignores, and the near-target alert must too.
       entry.dayPct = own && own.today.answered >= entry.settings.enforceFromAnswered ? abandonmentRatePct(own.today) : null;
@@ -307,17 +339,19 @@ export class PredictivePacingState {
 
   /** The snapshot as published (also what tests read). */
   samples(): AgencyPredictivePacingSample[] {
-    return [...this.entries.values()].map((entry) => {
-      const oneToOne = entry.observed?.oneToOne ?? null;
-      return {
-        tenant_id: entry.tenantId,
-        campaign_id: entry.campaignId,
-        ratio: oneToOne === null ? brakeRatio(entry.brake, entry.observed?.agents ?? 0, entry.settings) : 1,
-        oneToOneReason: oneToOne,
-        dayAbandonedPct: entry.dayPct,
-        targetAbandonedPct: entry.settings.targetAbandonedPct,
-      };
-    });
+    return [...this.entries.values()].map((entry) => this.sampleOf(entry));
+  }
+
+  private sampleOf(entry: Entry): AgencyPredictivePacingSample {
+    const oneToOne = entry.observed?.oneToOne ?? null;
+    return {
+      tenant_id: entry.tenantId,
+      campaign_id: entry.campaignId,
+      ratio: oneToOne === null ? brakeRatio(entry.brake, entry.observed?.agents ?? 0, entry.settings) : 1,
+      oneToOneReason: oneToOne,
+      dayAbandonedPct: entry.dayPct,
+      targetAbandonedPct: entry.settings.targetAbandonedPct,
+    };
   }
 
   private publish(): void {

@@ -86,6 +86,8 @@ interface CoreOutboundParams {
   analysisProfileId?: string | null;
   analysisLanguage?: string | null;
   analysisConsent?: boolean | null;
+  /** Ask the carrier for answering-machine detection (docs/predictive.md stage 8); where it declares it. */
+  machineDetection?: boolean;
 }
 /** What a leg belongs to: a campaign attempt, or a soft-phone call (docs/softphone.md §4.3). */
 type CoreCallCorrelation =

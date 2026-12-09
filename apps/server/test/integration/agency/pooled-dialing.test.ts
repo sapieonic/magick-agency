@@ -31,6 +31,8 @@ const { FakeStationSocket } = await import('./chaos/harness.js');
 const { AgencyRuntime } = await import('../../../src/agency/runtime.js');
 const { agencyAttemptRepository } = await import('../../../src/db/repositories/agency.repository.js');
 const { pooledPickCandidates } = await import('../../../src/agency/pacing/inbound-hold-back.js');
+const { agencyPredictiveBrakeRepository } = await import('../../../src/db/repositories/agency/predictive-brake.repository.js');
+const { agencyAbandonmentRepository } = await import('../../../src/db/repositories/agency.repository.js');
 import type { PooledCandidateSource } from '../../../src/agency/predictive/pooled-dialing.js';
 const metrics = await import('@magick-agency/observability/metrics/agency');
 
@@ -50,6 +52,8 @@ class PooledBridge {
   readonly calls = new Map<string, FakeCall>();
   readonly clips: string[] = [];
   readonly forcedEnds: Array<{ attemptId: string; outcome: string }> = [];
+  /** What each dial asked the bridge for, as the dialer passed it. */
+  readonly dialParams: Array<Record<string, unknown>> = [];
   /** Attempts whose bind the bridge refuses (a socket it will not take). */
   readonly refuseBind = new Set<string>();
 
@@ -67,9 +71,11 @@ class PooledBridge {
   }
 
   async createUnboundBridgedCall(params: { correlation: { agencyAttemptId: string } }): Promise<{ id: string }> {
+    this.dialParams.push(params as unknown as Record<string, unknown>);
     const call: FakeCall = { attemptId: params.correlation.agencyAttemptId, callId: randomUUID(), answeredAt: null, bound: false, ended: false };
     this.calls.set(call.attemptId, call);
-    return { id: call.callId };
+    // The carrier's handle: the dial was sent (`dialWasSent`), as a real carrier's create answers.
+    return { id: call.callId, provider_call_id: `carrier-${call.callId}` } as { id: string };
   }
 
   /** The carrier answers: `answered`, then the dialer picks and binds (or not). */
@@ -140,7 +146,9 @@ async function attemptRow(id: string) {
   return rows[0] as Record<string, unknown>;
 }
 
-async function makeWorld(opts: { agents: number; contacts: number; campaign?: Record<string, unknown> }) {
+async function makeWorld(opts: {
+  agents: number; contacts: number; campaign?: Record<string, unknown>; teamDialActivityIntervalMs?: number;
+}) {
   const redis = new Redis(TEST_REDIS_URL, { maxRetriesPerRequest: 3 });
   await redis.flushdb();
   const campaign = await insertAgencyCampaign({
@@ -149,7 +157,9 @@ async function makeWorld(opts: { agents: number; contacts: number; campaign?: Re
   const campaignId = campaign.id as string;
   const contacts = await insertAgencyContacts(campaignId, opts.contacts);
   const bridge = new PooledBridge();
-  const rt = new AgencyRuntime(bridge as never, redis, '');
+  const rt = new AgencyRuntime(bridge as never, redis, '', {
+    ...(opts.teamDialActivityIntervalMs ? { teamDialActivityIntervalMs: opts.teamDialActivityIntervalMs } : {}),
+  });
   rt.dialer.start();
 
   const agents: Agent[] = [];
@@ -195,10 +205,16 @@ async function makeWorld(opts: { agents: number; contacts: number; campaign?: Re
       });
       return attempt!.id;
     },
+    /**
+     * The frames an agent was sent, less the team's dial activity (AS21), which every available
+     * agent of a predictive campaign is sent while its dials ring: these suites pin what is said
+     * to ONE agent; the team's frames are pinned in their own group below.
+     */
     framesOf(agent: Agent, from = 0): string[] {
-      return agent.socket.sent.slice(from).map((f) => f['event'] as string);
+      return agent.socket.sent.slice(from).map((f) => f['event'] as string).filter((e) => e !== 'team_dial_activity');
     },
     async teardown() {
+      rt.teamDialActivity.stop();
       rt.dialer.stop();
       rt.wrapup.stop();
       rt.reaper.stop();
@@ -311,6 +327,64 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(world.framesOf(agents[0]!, baseline)).toEqual([]);
     expect((await rt.agents.get(agents[0]!.sessionId))?.state).toBe('break');
     expect(rt.dialer.activeAttemptIds()).toEqual([]);
+  });
+
+  it('a machine answer (answering-machine detection): nobody picked or told, `machine`, never answered or abandoned (stage 8)', async () => {
+    world = await makeWorld({
+      agents: 2, contacts: 1,
+      campaign: {
+        machine_detection: true,
+        disposition_catalog: JSON.stringify([{ code: 'retry_later', label: 'Retry later' }]),
+        outcome_dispositions: JSON.stringify({ machine: 'retry_later' }),
+      },
+    });
+    const { rt, bridge, agents, campaignId } = world;
+    const answered = vi.spyOn(metrics.agencyAnsweredTotal, 'inc');
+    const picks = vi.spyOn(metrics.agencyPooledReserveTotal, 'inc');
+    const baselines = agents.map((a) => a.socket.sent.length);
+
+    const attemptId = await world.dial();
+    // The dial asked the bridge for detection (a paced dial on a campaign with it on).
+    expect(bridge.dialParams.at(-1)).toMatchObject({ machineDetection: true });
+
+    // The carrier's verdict, as the real bridge acts on it (`endMachineAnswer`): the call ends
+    // `completed`/`machine` with no `answered` before it, so the answer's pick never runs.
+    bridge.end(attemptId, 'completed', 'machine');
+    // The contact is settled (and the label stamped) after the row is ended: wait for both.
+    const row = await waitFor(() => attemptRow(attemptId),
+      (r) => r['state'] === 'ended' && r['contact_state'] !== 'in_flight' && r['auto_disposition_code'] !== null, 'the machine end');
+    expect(row).toMatchObject({
+      outcome: 'machine', answered_at: null, bridged_at: null, reserved_agent_id: null, abandon_reason: null,
+      // The customer's own ledger, the default retry (two hours, three calls), and the mapped label (OD2 amended).
+      contact_state: 'pending', attempt_count: 1, our_fault_attempts: 0, auto_disposition_code: 'retry_later',
+    });
+    const { rows: [contact] } = await getTestPool().query<{ wait_min: number }>(
+      `SELECT EXTRACT(EPOCH FROM (next_attempt_at - now())) / 60 AS wait_min FROM agency_contacts WHERE id = $1`, [row['contact_id']]);
+    expect(Number(contact!.wait_min)).toBeGreaterThan(115);
+    expect(Number(contact!.wait_min)).toBeLessThanOrEqual(120);
+
+    // Nobody was picked, reserved or told; every agent is still free.
+    expect(picks).not.toHaveBeenCalled();
+    expect(answered).not.toHaveBeenCalled();
+    for (const [i, a] of agents.entries()) {
+      expect(world.framesOf(a, baselines[i])).toEqual([]);
+      expect((await rt.agents.get(a.sessionId))?.state).toBe('available');
+    }
+    // Not a customer who waited: the brake hears nothing of it.
+    expect(rt.dialer.takeNoAgentAnswers(campaignId)).toBe(0);
+    expect(rt.dialer.activeAttemptIds()).toEqual([]);
+
+    // Out of every answered count and the abandonment predicate: the brake's day and minute, and
+    // the 24-hour guardrail's window, count it in neither.
+    const brake = await agencyPredictiveBrakeRepository.counts([{ id: campaignId, timezone: 'Asia/Kolkata' }]);
+    expect(brake.get(campaignId)).toEqual({ today: { answered: 0, abandoned: 0 }, lastMinute: { answered: 0, abandoned: 0 } });
+    expect((await agencyAbandonmentRepository.window24h()).filter((w) => w.campaign_id === campaignId)).toEqual([]);
+  });
+
+  it('a campaign without the machine check never asks for it', async () => {
+    world = await makeWorld({ agents: 1, contacts: 1 });
+    await world.dial();
+    expect(world.bridge.dialParams.at(-1)).toMatchObject({ machineDetection: false });
   });
 
   it('two answers racing for one free agent: exactly one gets them, the other gets the no-agent action', async () => {
@@ -548,6 +622,9 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
       const row = await waitFor(() => attemptRow(id), (r) => r['state'] === 'ended' && r['contact_state'] !== 'in_flight', 'the cancel');
       expect(row['outcome']).toBe('canceled');
       expect(row['abandon_reason']).toBeNull();
+      // 0097: a ring first dial, hung up as surplus.
+      expect(row['pooled']).toBe(true);
+      expect(row['surplus_cancelled']).toBe(true);
       expect(row['contact_state']).toBe('pending');
       expect(row['attempt_count']).toBe(0);
       expect(row['our_fault_attempts']).toBe(0);
@@ -558,7 +635,10 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     // Asked for more than ring: only the ringing one goes; the answered call is untouched.
     expect(await rt.dialer.cancelRingingPooled(campaignId, 5)).toBe(1);
     await waitFor(() => attemptRow(ringing[0]!), (r) => r['state'] === 'ended', 'the last cancel');
-    expect((await attemptRow(answeredId))['state']).toBe('bridged');
+    const answeredRow = await attemptRow(answeredId);
+    expect(answeredRow['state']).toBe('bridged');
+    expect(answeredRow['pooled']).toBe(true);
+    expect(answeredRow['surplus_cancelled']).toBe(false);
     expect(rt.dialer.ringingPooled(campaignId)).toBe(0);
     expect(await rt.dialer.cancelRingingPooled(campaignId, 5)).toBe(0);
   });
@@ -598,6 +678,27 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     await waitFor(() => attemptRow(placingId), (r) => r['state'] === 'ended', 'the second cancel');
     expect(rt.dialer.ringingPooled(campaignId)).toBe(0);
     expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+  });
+
+  it('a dial placed with machine detection is never cancellable: it may be answered while it reads as ringing (PR21 as amended for PR44)', async () => {
+    world = await makeWorld({ agents: 1, contacts: 3, campaign: { machine_detection: true } });
+    const { rt, bridge, campaignId } = world;
+    const first = await world.dial();
+    const second = await world.dial();
+    expect(bridge.dialParams.at(-1)).toMatchObject({ machineDetection: true });
+    expect(rt.dialer.ringingPooled(campaignId)).toBe(2);
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+    expect(await rt.dialer.cancelRingingPooled(campaignId, 2)).toBe(0);
+    expect(bridge.forcedEnds).toEqual([]);
+    // Both answered with one agent: one is taken, the over-dial gets the no-agent action and is
+    // counted abandoned, which the brake hears.
+    bridge.answer(first);
+    await waitFor(() => attemptRow(first), (r) => r['state'] === 'bridged', 'the bind');
+    bridge.answer(second);
+    const over = await waitFor(() => attemptRow(second), (r) => r['state'] === 'ended', 'the no-agent end');
+    expect(over['outcome']).toBe('abandoned');
+    expect(over['surplus_cancelled']).toBe(false);
+    expect(rt.dialer.takeNoAgentAnswers(campaignId)).toBe(1);
   });
 
   it('a cancel whose hangup throws leaves the call counted as ringing, and it ends as an ordinary ring-out', async () => {
@@ -673,4 +774,177 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     expect(observed).toHaveLength(agentsN * (rounds - 1));
     expect(p99).toBeLessThan(150);
   }, 60_000);
+});
+
+describe('the team\'s dial activity on ring first (AS21, integration)', () => {
+  let world: World | undefined;
+  beforeEach(truncateAll);
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await world?.teardown();
+    world = undefined;
+  });
+
+  /** Each team frame an agent got, with when it arrived (ms). */
+  function recordTeamFrames(agent: Agent): Array<{ at: number; frame: Record<string, unknown> }> {
+    const got: Array<{ at: number; frame: Record<string, unknown> }> = [];
+    const send = agent.socket.send.bind(agent.socket);
+    agent.socket.send = (raw: string) => {
+      send(raw);
+      const frame = JSON.parse(raw) as Record<string, unknown>;
+      if (frame['event'] === 'team_dial_activity') got.push({ at: Date.now(), frame });
+    };
+    return got;
+  }
+
+  const until = (ok: () => boolean, what: string, ms = 5_000) => waitFor(async () => ok(), (v) => v, what, ms);
+
+  it('ring start and end reach the campaign\'s available agents, never one on a call or on a break, nor a power campaign\'s', async () => {
+    world = await makeWorld({ agents: 3, contacts: 2, teamDialActivityIntervalMs: 200 });
+    const { rt, bridge, agents, campaignId, campaign } = world;
+    // A power campaign on the same account, with an available agent whose station is held here.
+    const power = await insertAgencyCampaign({
+      status: 'running', dialling_mode: 'power', assignment_mode: 'pool', wrapup_seconds: 0,
+      tenant_id: campaign.tenant_id, account_id: campaign.account_id,
+    });
+    const powerUser = randomUUID();
+    const powerSession = await insertAgentSession(power.id as string, { agent_user_id: powerUser, state: 'available' });
+    const powerAgent: Agent = { sessionId: powerSession.id as string, agentUserId: powerUser, socket: new FakeStationSocket() };
+    await rt.stations.attach({
+      sessionId: powerAgent.sessionId, campaignId: power.id as string, tenantId: campaign.tenant_id as string,
+      accountId: campaign.account_id as string, agentUserId: powerUser, ws: powerAgent.socket as never,
+    });
+    await rt.agents.set(powerAgent.sessionId, 'available');
+    // Agent 2 is on a break: not waiting, not told.
+    await rt.agents.set(agents[2]!.sessionId, 'break', { breakReason: 'lunch' });
+    const got = agents.map(recordTeamFrames);
+    const gotPower = recordTeamFrames(powerAgent);
+    expect(rt.teamDialActivity.stateFor(campaignId)).toEqual({ ringing: false });
+
+    const attemptId = await world.dial();
+    await until(() => got[0]!.length === 1 && got[1]!.length === 1, 'ringing to the waiting agents');
+    for (const g of [got[0]!, got[1]!]) {
+      // No contact, number or attempt id: the event, the campaign and the yes or no.
+      expect(g[0]!.frame).toEqual({ event: 'team_dial_activity', campaign_id: campaignId, ringing: true });
+    }
+    expect(rt.teamDialActivity.stateFor(campaignId)).toEqual({ ringing: true });
+
+    // Answered: agent 0 (longest waiting) is picked and goes on the call; the others are told it
+    // stopped ringing at the next check, the agent on the call is not.
+    bridge.answer(attemptId);
+    await waitFor(() => attemptRow(attemptId), (r) => r['state'] === 'bridged', 'the bind');
+    await until(() => got[1]!.length === 2, 'not ringing to the agent still waiting');
+    expect(got[1]![1]!.frame).toEqual({ event: 'team_dial_activity', campaign_id: campaignId, ringing: false });
+    expect(got[0]!).toHaveLength(1);
+    expect(got[2]!).toEqual([]);
+    expect(gotPower).toEqual([]);
+    expect(rt.teamDialActivity.stateFor(campaignId)).toEqual({ ringing: false });
+    expect(rt.teamDialActivity.stateFor(power.id as string)).toEqual({ ringing: false });
+  });
+
+  it('a campaign that detects answering machines still rings for the team, though none of its dials may be cancelled (PR55)', async () => {
+    world = await makeWorld({ agents: 2, contacts: 1, teamDialActivityIntervalMs: 150, campaign: { machine_detection: true } });
+    const { rt, bridge, agents, campaignId } = world;
+    const got = agents.map(recordTeamFrames);
+    const attemptId = await world.dial();
+    await until(() => got[0]!.length === 1 && got[1]!.length === 1, 'ringing to the waiting agents');
+    expect(got[0]![0]!.frame).toEqual({ event: 'team_dial_activity', campaign_id: campaignId, ringing: true });
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+    expect(rt.dialer.placedRingingPooled(campaignId)).toBe(1);
+    bridge.end(attemptId, 'no_answer');
+    await until(() => got[0]!.length === 2, 'not ringing');
+    expect(got[0]![1]!.frame).toEqual({ event: 'team_dial_activity', campaign_id: campaignId, ringing: false });
+  });
+
+  it('coalesced: one frame a change, at most one check an interval; a dial that ends unanswered turns it off', async () => {
+    const interval = 300;
+    world = await makeWorld({ agents: 2, contacts: 4, teamDialActivityIntervalMs: interval });
+    const { rt, bridge, agents, campaignId } = world;
+    const got = recordTeamFrames(agents[0]!);
+
+    const first = await world.dial();
+    await until(() => got.length === 1, 'the first ringing');
+    // Three more dials ring beside it: still ringing, nothing more to say.
+    const more = [await world.dial(), await world.dial(), await world.dial()];
+    await new Promise((r) => setTimeout(r, interval * 3));
+    expect(got.map((g) => g.frame['ringing'])).toEqual([true]);
+    // All four ring out unanswered: one `false`, no sooner than an interval after the `true`.
+    for (const id of [first, ...more]) bridge.end(id, 'no_answer');
+    await until(() => got.length === 2, 'not ringing');
+    expect(got[1]!.frame['ringing']).toBe(false);
+    expect(got[1]!.at - got[0]!.at).toBeGreaterThanOrEqual(interval - 5);
+    expect(rt.dialer.cancellablePooled(campaignId)).toBe(0);
+    // Nothing rings: nothing more is sent.
+    await new Promise((r) => setTimeout(r, interval * 3));
+    expect(got).toHaveLength(2);
+  });
+
+  it('a campaign switched to power while paused is forgotten at its next tick: one closing `false` to every station, then nothing more', async () => {
+    world = await makeWorld({ agents: 2, contacts: 1, teamDialActivityIntervalMs: 150 });
+    const { rt, bridge, agents, campaignId } = world;
+    const got = agents.map(recordTeamFrames);
+    const attemptId = await world.dial();
+    await until(() => got[1]!.length === 1, 'ringing');
+    await rt.agents.set(agents[1]!.sessionId, 'break', { breakReason: 'lunch' });
+    // Paused and made power (PR31: the ring-first call still rings); the tick reads the row.
+    await getTestPool().query(`UPDATE agency_campaigns SET status = 'paused', dialling_mode = 'power' WHERE id = $1`, [campaignId]);
+    await rt.pacing.tickOnce(campaignId);
+    // The closing `false` at once, to the agent on a break too (AS21, amended 2026-12-09).
+    expect(got[0]!.map((g) => g.frame['ringing'])).toEqual([true, false]);
+    expect(got[1]!.map((g) => g.frame['ringing'])).toEqual([true, false]);
+    bridge.end(attemptId, 'no_answer');
+    await new Promise((r) => setTimeout(r, 600));
+    // Nothing more, and nothing to an agent entering available.
+    await rt.agents.set(agents[1]!.sessionId, 'available');
+    expect(got[0]!.map((g) => g.frame['ringing'])).toEqual([true, false]);
+    expect(got[1]!.map((g) => g.frame['ringing'])).toEqual([true, false]);
+  });
+
+  it('a predictive campaign paused while a call rings: pacing lets it go and its agents are told it stopped ringing, so the resume starts quiet', async () => {
+    world = await makeWorld({ agents: 2, contacts: 2, teamDialActivityIntervalMs: 150 });
+    const { rt, bridge, agents, campaignId } = world;
+    const got = agents.map(recordTeamFrames);
+    const attemptId = await world.dial();
+    await until(() => got[0]!.length === 1 && got[1]!.length === 1, 'ringing');
+    await rt.agents.set(agents[1]!.sessionId, 'break', { breakReason: 'lunch' });
+    // Paused, still predictive: the supervise pass finds it gone from `findActive` and gives it up
+    // while the ring-first call still rings (the relinquish it runs, called as it calls it).
+    await getTestPool().query(`UPDATE agency_campaigns SET status = 'paused' WHERE id = $1`, [campaignId]);
+    expect(rt.dialer.placedRingingPooled(campaignId)).toBe(1);
+    await (rt.pacing as unknown as { relinquish(id: string): Promise<void> }).relinquish(campaignId);
+    expect(got[0]!.map((g) => g.frame['ringing'])).toEqual([true, false]);
+    expect(got[1]!.map((g) => g.frame['ringing'])).toEqual([true, false]);
+    expect(rt.teamDialActivity.stateFor(campaignId)).toEqual({ ringing: false });
+    bridge.end(attemptId, 'no_answer');
+    await new Promise((r) => setTimeout(r, 450));
+    expect(got[0]!).toHaveLength(2);
+    // Resumed: a new ring-first dial starts afresh, `true` then `false` as ever.
+    await getTestPool().query(`UPDATE agency_campaigns SET status = 'running' WHERE id = $1`, [campaignId]);
+    const next = await world.dial();
+    await until(() => got[0]!.length === 3, 'ringing again');
+    expect(got[0]![2]!.frame).toEqual({ event: 'team_dial_activity', campaign_id: campaignId, ringing: true });
+    bridge.end(next, 'no_answer');
+    await until(() => got[0]!.length === 4, 'not ringing again');
+    expect(got[0]![3]!.frame['ringing']).toBe(false);
+  });
+
+  it('an agent who comes back to `available` is told the campaign\'s value they missed while busy', async () => {
+    world = await makeWorld({ agents: 2, contacts: 1, teamDialActivityIntervalMs: 150 });
+    const { rt, bridge, agents, campaignId } = world;
+    const got = agents.map(recordTeamFrames);
+
+    const attemptId = await world.dial();
+    await until(() => got[0]!.length === 1 && got[1]!.length === 1, 'ringing to both');
+    // Agent 1 takes a break while it rings, and it stops ringing meanwhile.
+    await rt.agents.set(agents[1]!.sessionId, 'break', { breakReason: 'lunch' });
+    bridge.end(attemptId, 'no_answer');
+    await until(() => got[0]!.length === 2, 'not ringing to the waiting agent');
+    expect(got[1]!).toHaveLength(1);
+    // Back from the break: told at once, without waiting for a change.
+    await rt.agents.set(agents[1]!.sessionId, 'available');
+    expect(got[1]!.map((g) => g.frame)).toEqual([
+      { event: 'team_dial_activity', campaign_id: campaignId, ringing: true },
+      { event: 'team_dial_activity', campaign_id: campaignId, ringing: false },
+    ]);
+  });
 });

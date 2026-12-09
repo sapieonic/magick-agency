@@ -27,6 +27,7 @@ export {
   type StatusChipTone,
 } from './StatusChip';
 export { AdvancedFold, type AdvancedFoldProps } from './AdvancedFold';
+export { ChoicePrompt, type ChoicePromptProps } from './ChoicePrompt';
 export {
   SetupCard,
   SetupSection,

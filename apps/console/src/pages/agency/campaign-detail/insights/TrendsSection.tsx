@@ -161,8 +161,8 @@ export function TrendsSection({
                 points={abandonPoints}
                 barLabel="Abandoned"
                 lineLabel="Abandonment rate"
-                reference={{ value: ceilingPct, label: `${ceilingPctText(ceilingPct)} ceiling` }}
-                description={`Abandoned calls and abandonment rate by bucket, against the ${ceilingPctText(ceilingPct)} ceiling`}
+                reference={{ value: ceilingPct, label: `${ceilingPctText(ceilingPct)} pause limit` }}
+                description={`Abandoned calls and abandonment rate by bucket, against the ${ceilingPctText(ceilingPct)} pause limit`}
                 testId="trend-abandonment"
               />
             </div>

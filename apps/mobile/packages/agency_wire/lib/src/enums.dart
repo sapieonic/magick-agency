@@ -155,6 +155,25 @@ enum ReleaseReason implements WireEnum {
   static ReleaseReason fromWire(String? raw) => _byWire[raw] ?? unknown;
 }
 
+/// A campaign's dialling mode, on the station's `campaign_state` frame (AS21).
+///
+/// Contract: `AGENCY_DIALLING_MODES` (`agency/predictive.ts`).
+enum DiallingMode implements WireEnum {
+  /// One call per free agent, the agent reserved before the dial.
+  power('power'),
+
+  /// Ring first: calls ring for the team and the agent is picked at the answer.
+  predictive('predictive'),
+  unknown('');
+
+  const DiallingMode(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static DiallingMode fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
 /// Contract: `AgencyCampaignChangeReason` (`agency/station.ts`).
 enum CampaignChangeReason implements WireEnum {
   listExhausted('list_exhausted'),

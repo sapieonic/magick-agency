@@ -552,6 +552,23 @@ describe('a leg the carrier is still connecting for a call that has ended here i
     expect(plivoAdapter.endCall).not.toHaveBeenCalled();
   });
 
+  it('a call we cancelled whose terminal says it was answered is reported at WARN with its attempt; one rung out is not', async () => {
+    const said = (msg: string) => logSpy.warn.mock.calls.filter((c: any[]) => String(c[1]).includes(msg));
+    const MSG = 'Carrier says a call we cancelled before the answer was answered';
+    const mgr = await dial();
+    await mgr.forceEndWithOutcome('att-1', 'canceled');
+    mockRepo.findById.mockResolvedValue(endedRow({ outcome: 'canceled', answered_at: null, agency_attempt_id: 'att-1' }));
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', { CallStatus: 'no-answer', CallUUID: 'uuid-1', HangupCauseName: 'No Answer' }), 'plivo');
+    expect(said(MSG)).toEqual([]);
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', { CallStatus: 'completed', CallUUID: 'uuid-1', Duration: '3' }), 'plivo');
+    expect(said(MSG)).toHaveLength(1);
+    expect(said(MSG)[0]![0]).toMatchObject({ callId: CALL_ID, provider: 'plivo', agencyAttemptId: 'att-1' });
+    // Another outcome (an answered call ended by us) is not that.
+    mockRepo.findById.mockResolvedValue(endedRow({ outcome: 'ended_by_user', answered_at: new Date(), agency_attempt_id: 'att-1' }));
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', { CallStatus: 'completed', CallUUID: 'uuid-1', Duration: '3' }), 'plivo');
+    expect(said(MSG)).toHaveLength(1);
+  });
+
   it('a call whose credential cannot be resolved for call control: nothing is sent, said at ERROR', async () => {
     plivoAdapter.cancelDialRequest.mockResolvedValueOnce('not_found');
     const mgr = await dial();
@@ -981,5 +998,62 @@ describe('the carrier account\'s own concurrency cap (CR13)', () => {
     expect(plivoAdapter.initiateCall).not.toHaveBeenCalled();
     expect(lifecycle).toHaveLength(0);
     expect(mgr.heldLeases()).toEqual([]);
+  });
+});
+
+describe('Plivo answering-machine detection (docs/predictive.md stage 8, PR44, PR45)', () => {
+  async function dialAsking(machineDetection: boolean) {
+    const mgr = new WebRtcBridgeManager(makeGuardHost() as any, null);
+    mgr.onLifecycle((e) => lifecycle.push(e));
+    await mgr.createBridgedCall({ ...PLIVO, machineDetection, browserSocket: fakeWs() as any });
+    return mgr;
+  }
+  const machineAnswer = () => plivoEvent('answer', { CallStatus: 'in-progress', CallUUID: 'uuid-1', RequestUUID: 'req-1', Machine: 'true' });
+
+  it('a machine verdict at the answer of a call that asked: a hangup answer, outcome `machine`, never answered', async () => {
+    const mgr = await dialAsking(true);
+    expect(await mgr.answerCarrierCall(CALL_ID, machineAnswer(), 'plivo')).toBeNull();
+    expect(lifecycle.filter((e) => e.phase === 'answered')).toEqual([]);
+    const ended = lifecycle.filter((e) => e.phase === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', outcome: 'machine', answered: false });
+    // The carrier still holds the line at the answer: it is hung up by our side too (never
+    // answered here, so by the dial's request id, as before any answer).
+    expect(plivoAdapter.cancelDialRequest).toHaveBeenCalledWith('req-1');
+    expect(mgr.getSession(CALL_ID)).toBeUndefined();
+  });
+
+  it('a machine verdict on a call that did not ask is ignored: an ordinary answer', async () => {
+    const mgr = await dialAsking(false);
+    const plan = await mgr.answerCarrierCall(CALL_ID, machineAnswer(), 'plivo');
+    expect(plan).not.toBeNull();
+    expect(lifecycle.filter((e) => e.phase === 'answered')).toHaveLength(1);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toEqual([]);
+    expect(mgr.getSession(CALL_ID)!.answeredAt).not.toBeNull();
+  });
+
+  it('a machine verdict on the terminal before any answer: the machine end, the carrier not hung up again', async () => {
+    const mgr = await dialAsking(true);
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', {
+      CallStatus: 'completed', CallUUID: 'uuid-1', Duration: '0', HangupCauseName: 'Normal Hangup', Machine: 'true',
+    }), 'plivo');
+    const ended = lifecycle.filter((e) => e.phase === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', outcome: 'machine', answered: false });
+    expect(lifecycle.filter((e) => e.phase === 'answered')).toEqual([]);
+    expect(plivoAdapter.endCall).not.toHaveBeenCalled();
+    expect(plivoAdapter.cancelDialRequest).not.toHaveBeenCalled();
+    expect(mgr.getSession(CALL_ID)).toBeUndefined();
+  });
+
+  it('a machine verdict on the terminal after the answer: still a conversation', async () => {
+    const mgr = await dialAsking(true);
+    expect(await mgr.answerCarrierCall(CALL_ID, plivoEvent('answer', { CallStatus: 'in-progress', CallUUID: 'uuid-1' }), 'plivo')).not.toBeNull();
+    await mgr.handleCarrierStatus(CALL_ID, plivoEvent('status', {
+      CallStatus: 'completed', CallUUID: 'uuid-1', Duration: '42', HangupCauseName: 'Normal Hangup', Machine: 'true',
+    }), 'plivo');
+    const ended = lifecycle.filter((e) => e.phase === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', outcome: 'remote_hangup', answered: true });
   });
 });

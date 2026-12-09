@@ -322,6 +322,8 @@ export async function startMyContactCall(
       clearance: gate.clearance,
       // The agent dialling their own contact: the panel's call-later tag compares its booker (BE-4).
       agentUserId: actorUserId,
+      // Never with answering-machine detection: the agent is listening (stage 8).
+      agentDial: true,
     });
   } catch (err) {
     // As the tick's dispatch failure: the attempt ends `failed`, then the agent and the

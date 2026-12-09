@@ -8,7 +8,7 @@
 
 import type { AgencyAgentState, AgencyCampaignStatus } from './enums';
 import type { AgencyClientKind } from './station';
-import type { AgencyPredictiveOneToOneReason } from './predictive';
+import type { AgencyPredictiveHoldReason, AgencyPredictiveOneToOneReason } from './predictive';
 
 /**
  * The dials-placed floor under which the console withholds a CAMPAIGN rate
@@ -365,6 +365,13 @@ export type AgencyStall =
   | {
       code: 'predictive_one_to_one';
       reason: AgencyPredictiveOneToOneReason;
+      /**
+       * Agents on the campaign now that count towards its minimum (PD9), and that minimum, so
+       * `agents_below_minimum` can say "6 agents on the campaign, predictive needs 10". Sent with
+       * every reason.
+       */
+      agents_on_campaign: number;
+      min_agents: number;
     };
 
 /**
@@ -409,6 +416,109 @@ export interface AgencyCampaignConcurrency {
   account_live: number;
   /** Campaigns in status `running` on the account, this one included when it runs. */
   running_campaigns: number;
+}
+
+/**
+ * A predictive campaign's engine, read for its health screens (docs/predictive.md phase 3,
+ * `docs/insights.md` "Predictive dialling"): the brake now and today's figures behind it. Sent on
+ * {@link AgencyCampaignStats.predictive} for a predictive campaign in any status; `null` for a
+ * power campaign.
+ *
+ * It only REPORTS. Nothing here feeds the campaign's own figures: the dials, the connect rate and
+ * the 24-hour guardrail above count as they always have (a ring pacing cancelled as surplus is a
+ * placed dial there, PR21; a no-agent abandon is an abandoned call, PD7), and these figures are
+ * those calls told apart, so a reader can see what predictive did whatever is later ruled on
+ * either.
+ */
+export interface AgencyPredictiveStats {
+  /**
+   * The brake's calls per free agent now (`pacing/predictive-pacing-state.ts`), 1 while the
+   * campaign dials 1:1 (PD9, PD10, the brake's own hold). `null` when this process does not lead
+   * the campaign or the campaign is not running: the brake lives in the leader's memory (PR18), so
+   * a process that does not lead it has no ratio to report, and a paused campaign has none.
+   */
+  ratio: number | null;
+  /** The ceiling the brake never goes above: the campaign's `predictive_ceiling` (§5). */
+  ceiling: number;
+  /** The abandoned rate the brake aims for, percent: `predictive_target_abandoned_pct` (§5). */
+  target_abandoned_pct: number;
+  /**
+   * The fewest agents on the campaign (not on a break) for predictive dialling, PD9:
+   * `predictive_min_agents`.
+   */
+  min_agents: number;
+  /**
+   * Agents on the campaign now that count towards {@link min_agents} (`available`, `reserved`,
+   * `on_call`, `wrapup`), from the floor's tally (`agents_by_state`), as the strip reads PD9.
+   */
+  agents_on_campaign: number;
+  /**
+   * Why a running predictive campaign dials 1:1 now (PD9, PD10), by the pacing tick's own rule;
+   * `null` while it rings first, and while it is not running. The same reading as the stall
+   * `predictive_one_to_one`, served here as well because the strip shows only its top stall.
+   */
+  one_to_one_reason: AgencyPredictiveOneToOneReason | null;
+  /**
+   * Why the brake itself holds the ratio back now (PD8), from the leading process's brake state:
+   * `day_over_target` (today's abandoned rate over the target, held at 1:1 until it is back
+   * under), `burst` (the last minute check halved the ratio). `null` when the brake holds nothing
+   * back, and when this process does not lead the campaign or it is not running. Optional: an
+   * older server sends none.
+   */
+  hold_reason?: AgencyPredictiveHoldReason | null;
+  /** Today's figures, or `null` when their read failed (the stats are best-effort). */
+  today: AgencyPredictiveToday | null;
+}
+
+/**
+ * One predictive campaign's calls TODAY, "today" being the brake's own day (PR19): from midnight
+ * in the campaign's `default_timezone`, cut as the brake cuts it (its zone, as Postgres names it;
+ * UTC when the zone is unusable), so the rate here is the rate the brake judges.
+ *
+ * Answered and abandoned are the brake's: answered is every attempt with `answered_at` today (a
+ * call still in conversation included); abandoned is the guardrail's predicate (an ended call,
+ * PD7) over those. Dials are by when they were placed (`dialed_at`). Counts are `0` when there is
+ * nothing to count; a figure that cannot be measured yet is `null`, never `0`.
+ */
+export interface AgencyPredictiveToday {
+  /** ISO-8601: the start of the day these figures count from. */
+  day_started_at: string;
+  /** The zone the day is cut in (Postgres's name for it), `UTC` when the campaign's is unusable. */
+  timezone: string;
+  /** Calls answered today, power or ring first. */
+  answered: number;
+  /** Of them, the abandoned ones (the guardrail's predicate, PD7). */
+  abandoned: number;
+  /**
+   * `abandoned / answered` as a percentage, or `null` under {@link judged_from_answered} answered
+   * calls: the brake judges nothing before then (PD8), so a rate over a handful of answers is
+   * withheld, as the brake's gauge is.
+   */
+  abandoned_pct: number | null;
+  /** The answered calls the brake needs before it judges the day's rate (PD8: 50). */
+  judged_from_answered: number;
+  /**
+   * Of {@link abandoned}, the calls answered when no agent was free (`abandon_reason`
+   * `no_agent_available`): the customer got the no-agent action. Not the station faults at a
+   * picked agent's bind (`station_lost`, `bind_failed`, PR17), which the brake also counts.
+   */
+  no_agent_abandoned: number;
+  /**
+   * Dials pacing hung up while they rang, as surplus to the free agents (`surplus_cancelled`,
+   * PR21), placed today. Uncharged to the customer; still counted in the campaign's dials and its
+   * connect rate's denominator today (PR21): the console says so beside the figure.
+   */
+  rings_cancelled: number;
+  /** Dials placed ring first, with no agent reserved (`pooled`), today. */
+  pooled_dials: number;
+  /** Of today's answered ring-first calls, those joined to an agent (`bridged_at` set). */
+  pooled_bound: number;
+  /**
+   * The wait from the customer's answer to the agent's join (`bridged_at − answered_at`) over
+   * {@link pooled_bound}, in milliseconds: the median and the 90th percentile (continuous).
+   * `null` when no ring-first call was joined to an agent today.
+   */
+  answer_to_agent_ms: { p50: number; p90: number } | null;
 }
 
 /**
@@ -766,6 +876,14 @@ export interface AgencyCampaignStats {
    */
   concurrency?: AgencyCampaignConcurrency | null;
 
+  /**
+   * A predictive campaign's engine and today's figures behind it ({@link AgencyPredictiveStats});
+   * `null` for a power campaign. Composed by the route (the brake lives in the pacing engine's
+   * memory). Optional on the wire like {@link concurrency}: the server always sends the key, and
+   * absent means "not reported", never "power".
+   */
+  predictive?: AgencyPredictiveStats | null;
+
   // The per-tile hour-over-hour delta is NOT here, and this is the second
   // deliberate omission rather than an oversight.
   //
@@ -831,6 +949,8 @@ export const AGENCY_STATS_ROUTE_FIELDS = [
   // MC7: account-wide reads (the live-call count, the running campaigns) that a
   // per-campaign repository query does not make.
   'concurrency',
+  // The brake's ratio is the pacing engine's (in memory), and today's figures a read of its own.
+  'predictive',
 ] as const satisfies readonly (keyof AgencyCampaignStats)[];
 
 export const AGENCY_CAMPAIGN_STATS_FIELDS: Record<keyof AgencyCampaignStats, true> = {
@@ -842,6 +962,7 @@ export const AGENCY_CAMPAIGN_STATS_FIELDS: Record<keyof AgencyCampaignStats, tru
   concurrency_limit: true,
   concurrency_in_use: true,
   concurrency: true,
+  predictive: true,
   contacts_total: true,
   contacts_pending: true,
   contacts_in_flight: true,

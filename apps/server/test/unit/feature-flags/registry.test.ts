@@ -243,13 +243,14 @@ describe('feature-flag registry', () => {
       expect(f.policy).toBeUndefined();
     });
 
-    it('agency_predictive_enabled is boolean, default OFF, tenant and account only, server-only, never bulk', () => {
+    it('agency_predictive_enabled is boolean, default OFF, tenant and account only, client-exposed, never bulk', () => {
       const f = getFlag('agency_predictive_enabled')!;
       expect(f.type).toBe('boolean');
-      // Off, offering nothing yet (docs/predictive.md, PD1, phase 1).
+      // Off by default (docs/predictive.md, PD1).
       expect(f.default).toBe(false);
       expect(f.scopes).toEqual(['tenant', 'account']);
-      expect(f.clientExposed).toBeFalsy();
+      // New campaign shows the mode cards only where it is on (phase 3, PR1: sent once the console reads it).
+      expect(f.clientExposed).toBe(true);
       expect(f.envVar).toBeUndefined();
       expect(f.policy).toMatchObject({ bulk_allowed: false, reason_required_to_enable: true });
     });

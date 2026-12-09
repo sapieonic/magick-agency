@@ -407,3 +407,112 @@ describe('account report', () => {
     expect(text(block(html, 'data-block', 'notes'))).toContain('stops at 5,000 rows');
   });
 });
+
+describe('predictive calls taken (RP17): never a near-100% connect rate', () => {
+  it('agent review: an agent who only took predictive calls reads a dash with its reason, and the calls taken', () => {
+    const { dataset: base } = agentFixture();
+    const taken = base.record.connected;
+    const d = {
+      ...base,
+      record: { ...base.record, attempts: 0, calls_taken: taken, connect_rate_pct: null },
+      roster_row: base.roster_row ? { ...base.roster_row, attempts: 0, calls_taken: taken, connect_rate_pct: null, rates_reportable: false } : null,
+      daily: base.daily.map((r) => ({ ...r, calls_taken: r.connected, dials: 0, first_dials: 0, human_connects: 0 })),
+      per_campaign: base.per_campaign.map((r) => ({ ...r, attempts: 0, first_dials: 0, human_connects: 0, calls_taken: r.connected, connect_rate_pct: null, rates_reportable: false })),
+    };
+    const html = renderReportHtml(d, NO_FONTS);
+    const kpi = text(block(html, 'data-kpi', 'connect_rate'));
+    expect(kpi).toContain('— (predictive calls only)');
+    expect(kpi).toContain('rung for the whole team');
+    expect(kpi).not.toMatch(/100(\.0)?%/);
+    expect(text(block(html, 'data-kpi', 'connected'))).toContain(`of 0 dials and ${count(taken)} predictive calls taken`);
+    const page = text(block(html, 'data-page', 'campaigns'));
+    expect(page).toContain('Calls taken');
+    expect(page).toContain('— (predictive calls only)');
+  });
+
+  it('agent review: a few dials of their own (12, floor 20) beside 30 calls taken read as too few, never rung for the team', () => {
+    const { dataset: base } = agentFixture();
+    const [day, ...rest] = base.daily;
+    const [camp, ...others] = base.per_campaign;
+    const d = {
+      ...base,
+      record: { ...base.record, attempts: 12, calls_taken: 30, connect_rate_pct: 41.7 },
+      roster_row: base.roster_row ? { ...base.roster_row, attempts: 12, calls_taken: 30, connect_rate_pct: 41.7, rates_reportable: false } : null,
+      daily: [
+        { ...day!, dials: 12, first_dials: 12, human_connects: 5, calls_taken: 30 },
+        ...rest.map((r) => ({ ...r, dials: 0, first_dials: 0, human_connects: 0, calls_taken: 0 })),
+      ],
+      per_campaign: [
+        { ...camp!, attempts: 12, first_dials: 12, human_connects: 5, calls_taken: 30, connect_rate_pct: 41.7, rates_reportable: false },
+        ...others.map((r) => ({ ...r, attempts: 0, first_dials: 0, human_connects: 0, calls_taken: 0, connect_rate_pct: null, rates_reportable: false })),
+      ],
+    };
+    const html = renderReportHtml(d, NO_FONTS);
+    const kpi = text(block(html, 'data-kpi', 'connect_rate'));
+    expect(kpi).toContain('Not enough calls to rate');
+    expect(kpi).toContain('12 first dials, floor 20');
+    expect(kpi).not.toContain('predictive calls only');
+    expect(kpi).not.toContain('rung for the whole team');
+    const page = text(block(html, 'data-page', 'campaigns'));
+    expect(page).toContain('Calls taken');
+    expect(page).toContain('Not enough calls to rate');
+    expect(page).not.toContain('— (predictive calls only)');
+  });
+
+  it('agent review: a power-only review keeps its columns', () => {
+    const { dataset: d } = agentFixture();
+    // The definitions page names every figure; the tables keep their columns.
+    const html = renderReportHtml(d, NO_FONTS);
+    expect(text(block(html, 'data-page', 'campaigns'))).not.toContain('Calls taken');
+    expect(text(block(html, 'data-page', 'presence'))).not.toContain('Calls taken');
+  });
+
+  it('campaign report: the agents table shows calls taken and a dash for an agent with no dials of their own', () => {
+    const { dataset: base } = campaignFixture();
+    const first = base.activity.agents.find((a) => a.agent_user_id !== null)!;
+    const d = {
+      ...base,
+      activity: {
+        ...base.activity,
+        agents: base.activity.agents.map((a) => (a === first ? { ...a, calls_taken: a.dials, dials: 0, redials: 0, human_connects: 0 } : a)),
+      },
+    };
+    const agents = text(block(renderReportHtml(d, NO_FONTS), 'data-block', 'agents'));
+    expect(agents).toContain('Calls taken');
+    expect(agents).toContain('— (predictive calls only)');
+    expect(agents).toContain('rung for the whole team');
+  });
+
+  it('campaign report: an agent with 12 dials of their own and 30 calls taken reads as too few, not rung for the team', () => {
+    const { dataset: base } = campaignFixture();
+    const agents0 = base.activity.agents.filter((a) => a.agent_user_id !== null);
+    const d = {
+      ...base,
+      activity: {
+        ...base.activity,
+        // Only this agent: every other row would print its own reading beside it.
+        agents: [{ ...agents0[0]!, calls_taken: 30, dials: 12, redials: 0, human_connects: 5 }],
+      },
+    };
+    const agents = text(block(renderReportHtml(d, NO_FONTS), 'data-block', 'agents'));
+    expect(agents).toContain('Calls taken');
+    expect(agents).toContain('Not enough calls to rate');
+    expect(agents).not.toContain('— (predictive calls only)');
+  });
+
+  it('account report: an agent with 12 dials of their own and 30 calls taken reads as too few', () => {
+    const { dataset: base } = accountFixture();
+    const d = { ...base, agents: base.agents.slice(0, 1).map((a) => ({ ...a, attempts: 12, calls_taken: 30, connect_rate_pct: 41.7, rates_reportable: false })) };
+    const agents = text(block(renderReportHtml(d, NO_FONTS), 'data-block', 'agents'));
+    expect(agents).toContain('Not enough calls to rate');
+    expect(agents).not.toContain('— (predictive calls only)');
+  });
+
+  it('account report: an agent row with calls taken and no rate reads the dash', () => {
+    const { dataset: base } = accountFixture();
+    const d = { ...base, agents: base.agents.map((a, i) => (i === 0 ? { ...a, attempts: 0, calls_taken: a.connected, connect_rate_pct: null, rates_reportable: false } : a)) };
+    const agents = text(block(renderReportHtml(d, NO_FONTS), 'data-block', 'agents'));
+    expect(agents).toContain('Calls taken');
+    expect(agents).toContain('— (predictive calls only)');
+  });
+});

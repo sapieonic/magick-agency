@@ -1,5 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
+  AGENCY_ABANDON_CLIP_ERROR_CODES,
+  AGENCY_ABANDON_CLIP_ERROR_STATUS,
+  type AgencyAbandonClipErrorCode,
   AGENCY_ACTION_ERROR_CODES,
   AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES,
   AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES,
@@ -802,5 +805,43 @@ describe('predictive refusal codes (docs/predictive.md, stage 3)', () => {
       ...AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES, ...AGENCY_INBOUND_ERROR_CODES, ...AGENCY_AWAY_RING_REFUSAL_CODES,
     ]);
     for (const code of AGENCY_PREDICTIVE_REFUSAL_CODES) expect(others.has(code), code).toBe(false);
+  });
+});
+
+// ── Abandon clips (src/errors.ts §13, re-exported by src/api/agency/abandon-clips.ts).
+const _abandonClipExact: Equals<(typeof AGENCY_ABANDON_CLIP_ERROR_CODES)[number], AgencyAbandonClipErrorCode> = true;
+const _consoleAbandonClipAgrees: Equals<AgencyApi.AgencyAbandonClipErrorCode, AgencyAbandonClipErrorCode> = true;
+const _abandonClipStatusKeys: Equals<keyof typeof AGENCY_ABANDON_CLIP_ERROR_STATUS, AgencyAbandonClipErrorCode> = true;
+void [_abandonClipExact, _consoleAbandonClipAgrees, _abandonClipStatusKeys];
+
+describe('abandon clip codes', () => {
+  it('equal the snapshot, in order, distinct (SNAPSHOT, written out by hand)', () => {
+    expect([...AGENCY_ABANDON_CLIP_ERROR_CODES]).toEqual(['abandon_clip_name_taken']);
+  });
+
+  it('answer these statuses (SNAPSHOT, written out by hand)', () => {
+    expect(AGENCY_ABANDON_CLIP_ERROR_STATUS).toEqual({ abandon_clip_name_taken: 409 });
+  });
+
+  it('is the one list the console layer re-exports, not a copy of it', () => {
+    expect(AgencyApi.AGENCY_ABANDON_CLIP_ERROR_CODES).toBe(AGENCY_ABANDON_CLIP_ERROR_CODES);
+    expect(AgencyApi.AGENCY_ABANDON_CLIP_ERROR_STATUS).toBe(AGENCY_ABANDON_CLIP_ERROR_STATUS);
+  });
+
+  it('the codes it shares are declared where their meaning is, and its own overlaps no other union', () => {
+    expect(AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES).toContain('announcement_not_found');
+    expect(AGENCY_INBOUND_ERROR_CODES).toEqual(expect.arrayContaining(['inbound_clip_invalid', 'inbound_clip_storage_unavailable']));
+    const others = new Set<string>([
+      ...AGENCY_ACTION_ERROR_CODES, ...AGENCY_SOFTPHONE_ERROR_CODES, ...AGENCY_REPORT_ERROR_CODES, ...AGENCY_INBOUND_ERROR_CODES,
+      ...AGENCY_LISTEN_ERROR_CODES, ...AGENCY_FLOOR_ASSIST_ERROR_CODES, ...AGENCY_COMPARE_ERROR_CODES,
+      ...AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES, ...AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES, ...AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES,
+      ...AGENCY_ROSTER_REFUSAL_CODES, ...AGENCY_LIVE_CALL_NUMBER_ERROR_CODES, ...AGENCY_TEAM_PERFORMANCE_ERROR_CODES,
+      ...AGENCY_INTEGRATION_ERROR_CODES, ...AGENCY_COACHING_ERROR_CODES, ...AGENCY_PREDICTIVE_REFUSAL_CODES,
+    ]);
+    for (const code of AGENCY_ABANDON_CLIP_ERROR_CODES) expect(others.has(code), code).toBe(false);
+  });
+
+  it('the upload limits are the inbound recording’s, the same object', () => {
+    expect(AgencyApi.AGENCY_ABANDON_CLIP_UPLOAD_LIMITS).toBe(AgencyApi.AGENCY_INBOUND_CLIP_UPLOAD_LIMITS);
   });
 });

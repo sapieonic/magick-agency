@@ -123,7 +123,8 @@
     "agency_team_performance_enabled": false,
     "agency_campaign_templates_enabled": false,
     "agency_automations_enabled": false,
-    "agency_talking_style_enabled": false
+    "agency_talking_style_enabled": false,
+    "agency_predictive_enabled": false
   },
   "notification_preferences": {
     "events": [

@@ -386,23 +386,36 @@ describe('the evidence run — facts, and the numbers inside them', () => {
 
 describe('predictive_one_to_one copy', () => {
   const fmt = (iso: string) => iso;
+  const stall = (reason: string, agents_on_campaign = 6, min_agents = 10) =>
+    ({ code: 'predictive_one_to_one', reason, agents_on_campaign, min_agents }) as AgencyStall;
   it('says why it dials 1:1, and only promises a return on its own where that is true', () => {
-    const below = stallCopy({ code: 'predictive_one_to_one', reason: 'agents_below_minimum' }, fmt);
-    expect(below.headline).toBe('Dialling 1:1: fewer agents are on the campaign than its minimum.');
+    const below = stallCopy(stall('agents_below_minimum'), fmt);
+    // PD9: the agents on and the minimum, named.
+    expect(below.headline).toBe('Dialling 1:1: 6 agents on the campaign, predictive needs 10.');
     expect(below.advice).toMatch(/on its own/);
-    const off = stallCopy({ code: 'predictive_one_to_one', reason: 'flag_off' }, fmt);
-    expect(off.headline).toBe('Dialling 1:1: predictive is off for this account.');
+    expect(stallCopy(stall('agents_below_minimum', 1, 2), fmt).headline)
+      .toBe('Dialling 1:1: 1 agent on the campaign, predictive needs 2.');
+    const off = stallCopy(stall('flag_off'), fmt);
+    expect(off.headline).toBe('Dialling 1:1: predictive dialling is not turned on for this account.');
     expect(off.advice).not.toMatch(/on its own/);
     expect(off.advice).toMatch(/support/);
-    // Neither a server setting nor a carrier changes by itself.
-    const server = stallCopy({ code: 'predictive_one_to_one', reason: 'media_workers' }, fmt);
+    // PD10's own example. Neither a server setting nor a carrier changes by itself.
+    const server = stallCopy(stall('media_workers'), fmt);
+    expect(server.headline).toBe('Dialling 1:1: this service cannot dial predictively yet.');
     expect(server.advice).not.toMatch(/on its own/);
     expect(server.advice).toMatch(/support/);
-    const carrier = stallCopy({ code: 'predictive_one_to_one', reason: 'carrier_not_capable' }, fmt);
+    const carrier = stallCopy(stall('carrier_not_capable'), fmt);
+    expect(carrier.headline).toBe('Dialling 1:1: this campaign’s carrier account cannot stop a call while it rings.');
     expect(carrier.advice).not.toMatch(/on its own/);
-    expect(carrier.advice).toMatch(/carrier that can cancel ringing calls/);
+    expect(carrier.advice).toMatch(/choose another carrier account on Name & Number, or switch it to Power\./i);
     // A reason this build does not know: no promise either way.
-    const unknown = stallCopy({ code: 'predictive_one_to_one', reason: 'something_new' as never }, fmt);
+    const unknown = stallCopy(stall('something_new'), fmt);
+    expect(unknown.headline).toBe('Dialling 1:1: predictive dialling cannot run now.');
     expect(unknown.advice).toBe('The campaign keeps dialling, one call for each free agent.');
+  });
+
+  it('an older server\'s stall with no agents: the minimum is stated without numbers', () => {
+    const old = { code: 'predictive_one_to_one', reason: 'agents_below_minimum' } as unknown as AgencyStall;
+    expect(stallCopy(old, fmt).headline).toBe('Dialling 1:1: fewer agents are on the campaign than its minimum.');
   });
 });

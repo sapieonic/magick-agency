@@ -4,7 +4,7 @@
  * enough for the station to poll every 30 to 60 s and after each saved outcome.
  *
  *  - {@link MY_DAY_COUNTS_SQL}: the agent's own numbers on one campaign over the day, from the
- *    agent record's own frozen metrics ({@link AGENCY_ATTEMPT_METRICS_SQL}, `my-stats`'s
+ *    agent record's own per-agent metrics ({@link AGENCY_AGENT_ATTEMPT_METRICS_SQL}, `my-stats`'s
  *    statement: attempts dialled by the agent's sessions, `dialed_at` in the window), so My day,
  *    the agent's scorecard and the floor's `calls_today` count the same conversations. Plus the
  *    promises to pay (AS7) written in the window on the agent's calls of the campaign, every kind
@@ -40,7 +40,7 @@
  * `test/integration/api/agent-station-my-day.test.ts` pins the counts, the halves and the plans.
  */
 import { getPool } from '@magick-agency/db';
-import { AGENCY_ATTEMPT_METRICS_SQL, readAttemptMetrics } from './sql-fragments.js';
+import { AGENCY_AGENT_ATTEMPT_METRICS_SQL, readAttemptMetrics, readCallsTaken } from './sql-fragments.js';
 import { isCallbackSql } from './assignment-sql.js';
 
 /**
@@ -65,7 +65,7 @@ export const MY_DAY_COUNTS_SQL = `
        AND s.joined_at < $6::timestamptz
        AND (s.left_at IS NULL OR s.left_at >= $5::timestamptz)
   )
-  SELECT ${AGENCY_ATTEMPT_METRICS_SQL},
+  SELECT ${AGENCY_AGENT_ATTEMPT_METRICS_SQL},
          ((SELECT COUNT(*)
              FROM my_sessions mp
              JOIN agency_call_attempts p ON p.reserved_agent_id = mp.id
@@ -171,17 +171,19 @@ export function myCallLaterStatement(input: MyCallLatersInput): { text: string; 
 export class AgencyMyDayRepository {
   /** The agent's own numbers on the campaign in `[from, to)`. */
   async counts(input: MyDayCountsInput): Promise<{
-    dialed: number; calls: number; talk_seconds: number; successes: number; promises: number;
+    dialed: number; calls_taken: number; calls: number; talk_seconds: number; successes: number; promises: number;
   }> {
     const { rows } = await getPool().query<{
       attempts: string; connected: string; successes: string; talk_seconds: string; wrapup_seconds: string;
-      promises: string;
+      calls_taken: string; promises: string;
     }>(MY_DAY_COUNTS_SQL, [input.agentUserId, input.tenantId, input.accountId, input.campaignId, input.from, input.to]);
     const row = rows[0];
-    if (!row) return { dialed: 0, calls: 0, talk_seconds: 0, successes: 0, promises: 0 };
+    if (!row) return { dialed: 0, calls_taken: 0, calls: 0, talk_seconds: 0, successes: 0, promises: 0 };
     const m = readAttemptMetrics(row);
     return {
+      // Dials placed for the agent; a predictive call put through to them is a call taken (CP19).
       dialed: m.attempts,
+      calls_taken: readCallsTaken(row).calls_taken,
       calls: m.connected,
       talk_seconds: m.talk_seconds,
       successes: m.successes,

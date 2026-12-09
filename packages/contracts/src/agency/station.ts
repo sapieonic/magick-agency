@@ -18,6 +18,7 @@ import type {
   AgencyStationSupervisorMessageFrame,
 } from './floor-assist';
 import type { AllListed } from '../primitives';
+import type { AgencyDiallingMode } from './predictive';
 
 // ─── Which client is on the other end ───────────────────────────────────────
 
@@ -239,6 +240,8 @@ export type AgencyStationServerFrame =
   | AgencyStationQueueFrame
   // A dial ringing for this agent that they are not shown until it is answered (late binding).
   | AgencyStationDialActivityFrame
+  // Ring first (predictive): the campaign's dials ringing for the whole team, no agent's yet (AS21).
+  | AgencyStationTeamDialActivityFrame
   // Inbound calls (P2, docs/inbound.md §6): the call offered to or connected with this agent,
   // and a sticky caller waiting for them (`./inbound.ts`). Only to a station that can take inbound
   // calls (`AGENCY_STATION_INBOUND_EVENTS`).
@@ -322,6 +325,13 @@ export interface AgencyStationReadyFrame {
    * present beside `active_attempt`.
    */
   dial_activity?: AgencyDialActivity;
+  /**
+   * Ring first (AS21, {@link AgencyTeamDialActivity}): present exactly when the session's campaign
+   * is predictive (`dialling_mode: 'predictive'`), whether or not anything rings, and absent on a
+   * power campaign and on a soft-phone session. A client reads its presence as "this campaign rings
+   * for the team" and words its waiting screen so; it never reads the campaign's mode from a flag.
+   */
+  team_dial_activity?: AgencyTeamDialActivity;
   /**
    * **P2.** Set when the reconnecting socket is in `wrapup` — the console needs the
    * absolute deadline to resume the countdown, and a wrap-up that survived a
@@ -698,6 +708,17 @@ export interface AgencyStationCampaignStateFrame {
   dialing: boolean;
   /** Fallback copy for a reason the console does not recognise. */
   message: string;
+  /**
+   * The campaign's dialling mode now (docs/agent-station.md AS21). The mode changes only while the
+   * campaign is paused, and the agents stay connected through a pause, so a resume's frame is the
+   * first word of a switch: `power` clears a client's team words and it takes no
+   * `team_dial_activity` until a `ready` says the campaign is predictive again; `predictive` sets
+   * them to not ringing outright, a held `ringing: true` included (the server forgets a paused
+   * campaign's team value, so a ring held from before the pause must not outlive it), until a
+   * `team_dial_activity` says otherwise. Absent from an older server: the client keeps what its
+   * `ready` said.
+   */
+  dialling_mode?: AgencyDiallingMode;
 }
 
 /**
@@ -780,6 +801,41 @@ export interface AgencyDialActivity {
  */
 export interface AgencyStationDialActivityFrame extends AgencyDialActivity {
   event: 'dial_activity';
+  campaign_id: string;
+}
+
+/**
+ * Ring first (predictive dialling, docs/predictive.md §11; AS21): what the dialer is doing for the
+ * whole team of a predictive campaign. Its dials ring with no agent: the agent is picked when the
+ * customer answers (the longest-waiting free one gets the `reserved` frame), so no agent is ever
+ * sent a per-agent `dial_activity` for them. Without this an available agent on such a campaign
+ * sees a bare "Waiting for a call" while the team's calls ring.
+ *
+ * A yes or no, not a count: an agent cannot act on how many ring, and a figure that changes every
+ * second would pull the eye from a screen whose only job is to say "stay here". It carries no
+ * contact, number or attempt id, as {@link AgencyDialActivity} does not.
+ */
+export interface AgencyTeamDialActivity {
+  /**
+   * At least one of the campaign's ring-first dials is ringing now (the carrier has taken it, and
+   * it has not been answered, ended or sent its surplus hangup). Held in the dialer's memory.
+   */
+  ringing: boolean;
+}
+
+/**
+ * The campaign's team dial activity changed ({@link AgencyTeamDialActivity}). Sent by the dialer of
+ * the process that holds the campaign's ring-first dials (PD5: one process), only on a change of
+ * `ringing`, at most once a second per campaign (a change and its reversal between two checks send
+ * nothing; while a call rings the campaign is checked each second, which is how an answer or an
+ * end turns it off), and only to the campaign's stations whose agent is `available` then; an agent entering
+ * `available` is sent the campaign's current value once. Never sent for a power campaign. The
+ * `ready` frame's `team_dial_activity` carries the value at (re)connect. A new event, not a new
+ * meaning of `dial_activity`: an app build from before it decodes it as unknown and ignores it,
+ * where it would read a `dial_activity` as "a dial is ringing for you".
+ */
+export interface AgencyStationTeamDialActivityFrame extends AgencyTeamDialActivity {
+  event: 'team_dial_activity';
   campaign_id: string;
 }
 

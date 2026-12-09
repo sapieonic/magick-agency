@@ -233,6 +233,7 @@ final class AgentStatsTotals {
     this.ahtSeconds,
     required this.campaigns,
     this.occupancy,
+    this.callsTaken = 0,
   });
 
   factory AgentStatsTotals.fromJson(Map<String, Object?> j) {
@@ -248,6 +249,7 @@ final class AgentStatsTotals {
       ahtSeconds: j.numberOrNull('aht_seconds'),
       campaigns: j.integer('campaigns'),
       occupancy: occupancy == null ? null : Occupancy.fromJson(occupancy),
+      callsTaken: callsTakenOf(j),
     );
   }
 
@@ -274,6 +276,13 @@ final class AgentStatsTotals {
   final int campaigns;
   final Occupancy? occupancy;
 
+  /// Predictive calls put through to this agent when a customer answered:
+  /// calls they TOOK (rung for the whole team), never dials placed for them,
+  /// so in none of the dial counts and in the conversations, talk and
+  /// wrap-up like any call they handled (CP19). 0 from a server older than
+  /// the field.
+  final int callsTaken;
+
   @override
   bool operator ==(Object other) =>
       other is AgentStatsTotals &&
@@ -286,7 +295,8 @@ final class AgentStatsTotals {
       other.wrapupSeconds == wrapupSeconds &&
       other.ahtSeconds == ahtSeconds &&
       other.campaigns == campaigns &&
-      other.occupancy == occupancy;
+      other.occupancy == occupancy &&
+      other.callsTaken == callsTaken;
 
   @override
   int get hashCode => Object.hash(
@@ -300,6 +310,7 @@ final class AgentStatsTotals {
     ahtSeconds,
     campaigns,
     occupancy,
+    callsTaken,
   );
 }
 
@@ -317,6 +328,7 @@ final class AgentStatsBucket {
     required this.talkSeconds,
     required this.wrapupSeconds,
     this.occupancy,
+    this.callsTaken = 0,
   });
 
   factory AgentStatsBucket.fromJson(Map<String, Object?> j) {
@@ -329,6 +341,7 @@ final class AgentStatsBucket {
       talkSeconds: j.number('talk_seconds'),
       wrapupSeconds: j.number('wrapup_seconds'),
       occupancy: occupancy == null ? null : Occupancy.fromJson(occupancy),
+      callsTaken: callsTakenOf(j),
     );
   }
 
@@ -341,6 +354,13 @@ final class AgentStatsBucket {
   final double wrapupSeconds;
   final Occupancy? occupancy;
 
+  /// Predictive calls put through to this agent when a customer answered:
+  /// calls they TOOK (rung for the whole team), never dials placed for them,
+  /// so in none of the dial counts and in the conversations, talk and
+  /// wrap-up like any call they handled (CP19). 0 from a server older than
+  /// the field.
+  final int callsTaken;
+
   @override
   bool operator ==(Object other) =>
       other is AgentStatsBucket &&
@@ -350,10 +370,12 @@ final class AgentStatsBucket {
       other.successes == successes &&
       other.talkSeconds == talkSeconds &&
       other.wrapupSeconds == wrapupSeconds &&
-      other.occupancy == occupancy;
+      other.occupancy == occupancy &&
+      other.callsTaken == callsTaken;
 
   @override
-  int get hashCode => Object.hash(bucketStart, attempts, connected, successes, talkSeconds, wrapupSeconds, occupancy);
+  int get hashCode =>
+      Object.hash(bucketStart, attempts, connected, successes, talkSeconds, wrapupSeconds, occupancy, callsTaken);
 }
 
 /// The agent's work on one campaign over the window (ids only; resolve names
@@ -373,6 +395,7 @@ final class AgentCampaignRow {
     this.firstDials,
     this.connectRatePct,
     this.ratesReportable,
+    this.callsTaken = 0,
   });
 
   factory AgentCampaignRow.fromJson(Map<String, Object?> j) => AgentCampaignRow(
@@ -386,6 +409,7 @@ final class AgentCampaignRow {
     firstDials: j.integerOrNull('first_dials'),
     connectRatePct: j.numberOrNull('connect_rate_pct'),
     ratesReportable: j.boolOrNull('rates_reportable'),
+    callsTaken: callsTakenOf(j),
   );
 
   final String campaignId;
@@ -414,6 +438,13 @@ final class AgentCampaignRow {
   /// gate, decided by the server). Null from an older server.
   final bool? ratesReportable;
 
+  /// Predictive calls put through to this agent when a customer answered:
+  /// calls they TOOK (rung for the whole team), never dials placed for them,
+  /// so in none of the dial counts and in the conversations, talk and
+  /// wrap-up like any call they handled (CP19). 0 from a server older than
+  /// the field.
+  final int callsTaken;
+
   @override
   bool operator ==(Object other) =>
       other is AgentCampaignRow &&
@@ -426,7 +457,8 @@ final class AgentCampaignRow {
       other.humanConnects == humanConnects &&
       other.firstDials == firstDials &&
       other.connectRatePct == connectRatePct &&
-      other.ratesReportable == ratesReportable;
+      other.ratesReportable == ratesReportable &&
+      other.callsTaken == callsTaken;
 
   @override
   int get hashCode => Object.hash(
@@ -440,8 +472,10 @@ final class AgentCampaignRow {
     firstDials,
     connectRatePct,
     ratesReportable,
+    callsTaken,
   );
 }
+
 
 /// The query of `GET /proxy/agency/my-stats`. The server takes only these
 /// keys and answers 400 for any other.

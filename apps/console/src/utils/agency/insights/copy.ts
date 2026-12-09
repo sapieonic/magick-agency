@@ -11,7 +11,7 @@ import type {
 import { DISPLAY_LOCALE, formatCount, plural } from '../../format/number';
 import { durationWords } from '../../format/duration';
 import { zoneFormatter } from '../../format/zone';
-import { agentsLink, contactsLink, contactsUploadLink, settingsLink } from './links';
+import { abandonClipLink, agentsLink, contactsLink, contactsUploadLink, settingsLink } from './links';
 
 /**
  * The Insights tab's words. Pure, so each sentence is tested where it is made
@@ -186,8 +186,9 @@ export function readinessFix(code: AgencyReadinessCheckCode, campaignId: string)
     case 'outcomes_configured':
     case 'caller_ids_present':
     case 'calling_hours_set':
-    case 'abandonment_clip':
       return { to: settingsLink(campaignId), label: 'Fix' };
+    case 'abandonment_clip':
+      return { to: abandonClipLink(campaignId), label: 'Fix' };
   }
 }
 

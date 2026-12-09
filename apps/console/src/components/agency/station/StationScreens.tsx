@@ -23,6 +23,7 @@ import {
   Check,
   X,
   TriangleAlert,
+  Hand,
 } from 'lucide-react';
 import { useDialogA11y } from '../../../hooks/useDialogA11y';
 import { useRepaintTick } from '../../../hooks/useRepaintTick';
@@ -35,6 +36,7 @@ import { breakIcon } from '../../../utils/agency/stationTiles';
 import type { DeviceChecks } from '../../../utils/agency/stationView';
 import type { MyCallLaters, MyDay } from '../../../pages/agency/station/useMyDay';
 import { StationTileIcon } from './stationIcons';
+import { StationBanner } from './StationFrame';
 import styles from './Station.module.css';
 
 /* ───────────────────────────── 01 / 01b Start of day ───────────────────────────── */
@@ -222,6 +224,7 @@ export function WaitingCard({
   headline,
   waiting,
   line,
+  teamLine = null,
 }: {
   /** 02c: the pause sign and "Calls will start again". */
   quiet: boolean;
@@ -229,6 +232,8 @@ export function WaitingCard({
   waiting: ReactNode;
   /** "No answer from the last 2 numbers." (late binding), plain text under the pulse. */
   line: string | null;
+  /** Ring first (AS21): how the team's calls come, outside the band's live region. */
+  teamLine?: string | null;
 }) {
   return (
     <section className={styles.card} data-testid={quiet ? 'no-calls' : 'waiting'}>
@@ -241,6 +246,7 @@ export function WaitingCard({
         <h2 data-testid="waiting-headline">{headline}</h2>
         {quiet ? <p>{STATION_COPY.noCallsHint}</p> : <p>{waiting}</p>}
         {line ? <p data-testid="dial-activity">{line}</p> : null}
+        {teamLine ? <p data-testid="team-line">{teamLine}</p> : null}
       </div>
     </section>
   );
@@ -278,6 +284,16 @@ export function MyDayCard({ day }: { day: MyDay }) {
         <span className={styles.statIcon} aria-hidden="true"><IndianRupee size={22} /></span>
         <span className={styles.statLabel}>{STATION_COPY.willPay}</span>
         <span className={styles.num}>{day.willPay}</span>
+      </div>,
+    );
+  } else if (day.callsTaken > 0 && (day.dialled ?? 0) === 0) {
+    // CP19: on a predictive day nothing is dialled for the agent; their calls were put through
+    // to them. "0 numbers dialled" beside 30 calls would read as a fault.
+    rows.push(
+      <div key="taken" className={styles.stat} data-tone="coming" data-testid="my-day-calls-taken">
+        <span className={styles.statIcon} aria-hidden="true"><PhoneOutgoing size={22} /></span>
+        <span className={styles.statLabel}>{STATION_COPY.callsTaken}</span>
+        <span className={styles.num}>{day.callsTaken}</span>
       </div>,
     );
   } else if (day.dialled !== null) {
@@ -579,5 +595,27 @@ export function OtherDeviceCard({ title, hint }: { title: string; hint: string }
         <p>{hint}</p>
       </div>
     </section>
+  );
+}
+
+/** How long the greet line stays on a predictive call (AS22): the first seconds, then it goes. */
+export const GREET_LINE_MS = 6_000;
+
+/**
+ * AS22: on a predictive campaign the customer answered before this agent was picked, so they are
+ * already waiting when the call is put through. One line for the call's first seconds, from the
+ * call's bridge (`bridgedAt`, the server's time); nothing once they have passed. Not a live region:
+ * the call's assertive region already says it connected. Only the page decides it is predictive
+ * (`ready.team_dial_activity`, `campaign_state.dialling_mode`), so a power call never shows it.
+ */
+export function GreetNowLine({ bridgedAt, clock }: { bridgedAt: string | null; clock: ServerClock }) {
+  const since = bridgedAt === null ? null : clock.since(bridgedAt);
+  const shown = since !== null && since < GREET_LINE_MS;
+  useRenderAt(shown ? Date.now() + (GREET_LINE_MS - since) + 1 : null);
+  if (!shown) return null;
+  return (
+    <StationBanner tone="quiet" icon={<Hand size={22} />} testId="greet-now">
+      {STATION_COPY.greetNow}
+    </StationBanner>
   );
 }

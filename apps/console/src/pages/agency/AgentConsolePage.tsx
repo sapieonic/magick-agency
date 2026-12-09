@@ -48,6 +48,7 @@ import {
   CallLaterCard,
   FinishCard,
   DeviceCheckTiles,
+  GreetNowLine,
   ListenNoticeLine,
   MyDayCard,
   NoInternetCard,
@@ -287,6 +288,8 @@ function StationScreen({
     agentState === 'available' && dialing && connection === 'open' && panelAttempt === null && !inboundActive,
   );
   const diallingCustomer = dialActivity?.dialling === true;
+  // Ring first (AS21): a predictive campaign's calls ring for the team. `null` elsewhere.
+  const teamCalls = station.teamDialActivity === null ? null : station.teamDialActivity.ringing ? 'ringing' : 'quiet';
 
   // ── Start of day ────────────────────────────────────────────────────────────
   const notWorkingYet = agentState === 'offline' && live === null;
@@ -373,6 +376,7 @@ function StationScreen({
     campaignReason: station.campaignReason,
     queue,
     diallingCustomer,
+    teamCalls,
     breakReasonLabel: cons.breakReasonLabel,
     breakLimitMinutes: cons.breakLimitMinutes,
     breakElapsedMs,
@@ -726,6 +730,10 @@ function StationScreen({
 
   // The supervisor line (spec 02b): a message, else what became of a help request, or its refusal.
   const supervisorBanner = <SupervisorBanner station={station} help={help} />;
+  // AS22: a predictive campaign's customer is already waiting when the call is put through.
+  const greetNow = screen === 'on_call' && teamCalls !== null && live?.bridgedAt
+    ? <GreetNowLine key={live.attempt.attempt_id} bridgedAt={live.bridgedAt} clock={clock} />
+    : null;
 
   // ── The band's right side ───────────────────────────────────────────────────
   let bandSide: ReactNode = null;
@@ -1037,9 +1045,25 @@ function StationScreen({
         <>
           <WaitingCard
             quiet={quiet}
-            headline={quiet ? STATION_COPY.noCallsBody : diallingCustomer ? STATION_COPY.dialling : STATION_COPY.nextCallComing}
+            headline={
+              quiet
+                ? STATION_COPY.noCallsBody
+                : diallingCustomer
+                  ? STATION_COPY.dialling
+                  : teamCalls === 'ringing'
+                    ? STATION_COPY.teamRinging
+                    : STATION_COPY.nextCallComing
+            }
             waiting={station.agentStateSince ? <>{STATION_COPY.waiting}: <b><SinceClock anchor={station.agentStateSince} clock={clock} /></b></> : null}
             line={unanswered > 0 ? STATION_COPY.noAnswerFromLast(unanswered) : null}
+            // Ring first (AS21): in the card, as the app has it, never in the band's live region.
+            teamLine={
+              teamCalls === null || diallingCustomer
+                ? null
+                : teamCalls === 'ringing' && !quiet
+                  ? STATION_COPY.teamRingingLine
+                  : STATION_COPY.teamQuietLine
+            }
           />
           {showDay || showLater ? (
             <div className={stationStyles.col}>
@@ -1284,7 +1308,7 @@ function StationScreen({
         menu={menu}
         bandSide={bandSideWithFlash}
         bandSubtitle={bandSubtitle}
-        banners={<>{micBannerNode}{stateBanner}{supervisorBanner}<StationListenFirstNotice /></>}
+        banners={<>{micBannerNode}{stateBanner}{supervisorBanner}<StationListenFirstNotice />{greetNow}</>}
         bodyClassName={bodyClass}
         bodyRef={bodyRef}
         connectFlash={cons.connectFlashAttemptId !== null}

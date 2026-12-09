@@ -474,7 +474,13 @@ describe('predictive_one_to_one (PD9, PD10)', () => {
 
   it('names a running predictive campaign dialling 1:1, with the reason, last in priority', () => {
     expect(campaignHealth(healthy({ campaign: predictive, predictiveOneToOne: 'carrier_not_capable' })).stall)
-      .toEqual({ code: 'predictive_one_to_one', reason: 'carrier_not_capable' });
+      .toEqual({ code: 'predictive_one_to_one', reason: 'carrier_not_capable', agents_on_campaign: 0, min_agents: predictive.predictive_min_agents });
+    // The evidence the strip names: the agents counted towards the minimum, and the minimum.
+    expect(campaignHealth(healthy({
+      campaign: campaign({ dialling_mode: 'predictive', predictive_min_agents: 10 }),
+      predictiveOneToOne: 'agents_below_minimum',
+      predictiveAgentsOnCampaign: 6,
+    })).stall).toEqual({ code: 'predictive_one_to_one', reason: 'agents_below_minimum', agents_on_campaign: 6, min_agents: 10 });
     const both = campaignHealth(healthy({
       campaign: predictive, predictiveOneToOne: 'flag_off', concurrencyInUse: 10, concurrencyLimit: 10,
     }));

@@ -41,7 +41,7 @@
  *     `static_audio` does, PR5) and the campaign has no `abandon_announcement_id`, on making it
  *     predictive, on a change of action, or on clearing the clip of a predictive campaign.
  *  6. `machine_detection_not_supported` (409): `machine_detection` on, on a carrier that does not
- *     declare `machineDetection` (PD6; every carrier today), when the request sets it or changes
+ *     declare `machineDetection` (PD6; Plivo and Twilio do since stage 8, VoiceLink does not), when the request sets it or changes
  *     the carrier. Judged on power campaigns too: the option is the carrier's, not the mode's.
  *
  * The first that applies is the answer, in that order, so a request is answered the same way
@@ -247,8 +247,9 @@ export function predictiveTemplateIssues(body: Readonly<Record<string, unknown>>
     }
   }
   // Judged on the template's own carrier when it holds one (`numbers`); otherwise on every carrier
-  // there is: while none declares it (every carrier until stage 8), a template asking for it could
-  // only make every campaign created from it refused (final review).
+  // there is: while none declared it (every carrier until stage 8), a template asking for it could
+  // only make every campaign created from it refused (final review). Plivo and Twilio declare it
+  // now, so such a template is accepted and the create judges the campaign's own carrier.
   if (body['machine_detection'] === true
     && (numbersSet ? !carrierDetectsMachines(provider) : !carrierNames().some((c) => carrierDetectsMachines(c)))) {
     details['machine_detection'] = numbersSet

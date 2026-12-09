@@ -10,6 +10,7 @@ import {
 import { hhmm } from './format/weekdays';
 import { AGENCY_NEW_CAMPAIGN_TIMEZONE, type AgencyAutomationRule, type AgencyDispositionOverride } from '@magick-agency/contracts/agency';
 import { ASSIGNMENT_MODE_COPY } from './agencyAssignmentCopy';
+import { DEFAULT_DIALLING_CONFIG, diallingFromCampaign, diallingPayload, type DiallingPayloadScope } from './agency/dialling';
 import { DEFAULT_ABANDONMENT_CEILING_PCT } from './agency/abandonmentCeiling';
 import { DEFAULT_ABANDONMENT_GRACE_MS } from './agency/abandonmentGrace';
 import { dispositionLabel } from './agencySpineCopy';
@@ -212,6 +213,9 @@ export const EMPTY_CAMPAIGN_CONFIG: CampaignConfigState = {
   assignment: { ...DEFAULT_ASSIGNMENT_CONFIG },
   outcomeDispositions: {},
   automationRules: [],
+  dialling: { ...DEFAULT_DIALLING_CONFIG },
+  abandonClipId: null,
+  abandonClipStoredId: null,
 };
 
 /**
@@ -401,6 +405,7 @@ export function emptyCampaignConfig(): CampaignConfigState {
     assignment: { ...EMPTY_CAMPAIGN_CONFIG.assignment },
     outcomeDispositions: { ...EMPTY_CAMPAIGN_CONFIG.outcomeDispositions },
     automationRules: [],
+    dialling: { ...EMPTY_CAMPAIGN_CONFIG.dialling },
   };
 }
 
@@ -441,6 +446,10 @@ export function configFromCampaign(campaign: AgencyCampaign): CampaignConfigStat
     outcomeDispositions: { ...(campaign.outcome_dispositions ?? {}) },
     // Kept whole, as stored (MV86): a rule the editor does not edit goes back exactly as it came.
     automationRules: copyRules(campaign.automation_rules ?? []),
+    // Absent on a campaign read from a server that predates predictive dialling: Power, the defaults.
+    dialling: diallingFromCampaign(campaign),
+    abandonClipId: campaign.abandon_announcement_id ?? null,
+    abandonClipStoredId: campaign.abandon_announcement_id ?? null,
   };
 }
 
@@ -733,7 +742,7 @@ function assignmentPayload(
 export function buildConfigPayload(
   state: CampaignConfigState,
   scope: AssignmentPayloadScope = 'all',
-  opts: { automationRules?: boolean } = {},
+  opts: { automationRules?: boolean; dialling?: DiallingPayloadScope } = {},
 ): Partial<AgencyCampaign> {
   const retryPolicy = { ...state.retryPolicy };
   for (const key of NEVER_SENT_RETRY_OUTCOMES) delete retryPolicy[key];
@@ -777,5 +786,30 @@ export function buildConfigPayload(
       (the flag off, the account not linked), they are not sent, so the stored rules stand.
     */
     ...(opts.automationRules ? { automation_rules: copyRules(state.automationRules) } : {}),
+    /*
+      How it dials only where `agency_predictive_enabled` is on (docs/predictive.md §3): with it off
+      nothing predictive is sent, so a campaign keeps what it stores (PD10). The mode not while it
+      cannot change (`settings_only`, `dialling_mode_locked`).
+    */
+    ...diallingPayload(state.dialling, opts.dialling ?? 'none'),
+    /*
+      The abandon clip whenever it changed, the flag on or off: its picker is shown for every
+      campaign (CS39), and the server takes `abandon_announcement_id` on any campaign. Only when it
+      changed: re-sending a clip since retired would be refused (404 `announcement_not_found`) for a
+      save about something else. `null` clears it.
+    */
+    ...(state.abandonClipId !== state.abandonClipStoredId
+      ? { abandon_announcement_id: state.abandonClipId }
+      : {}),
+    /*
+      Predictive needs the shared list (PD4). With contact assignment off its control is hidden and
+      the mode is not sent (`none`), so a campaign stored on another mode could never be made
+      predictive; "Use a shared list" puts the form on `pool`, which is sent then (the server's
+      assignment gate lets the default through with the flag off).
+    */
+    ...(scope === 'none' && (opts.dialling ?? 'none') === 'all' && state.dialling.mode === 'predictive'
+      && state.assignment.mode === 'pool'
+      ? { assignment_mode: state.assignment.mode }
+      : {}),
   };
 }

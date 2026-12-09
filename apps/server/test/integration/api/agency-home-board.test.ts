@@ -217,7 +217,10 @@ describe('the numbers are the per-campaign routes’ own', () => {
         contacts_suppressed: stats['contacts_suppressed'],
         contacts_exhausted: stats['contacts_exhausted'],
         concurrency: stats['concurrency'],
+        // Null for these power campaigns: the stats' predictive block, as served.
+        predictive: stats['predictive'],
       });
+      expect(onBoard.stats!.predictive).toBeNull();
     }
     // Campaign 13's four contacts (three overdue callbacks, one due later) are on its card.
     expect(board.campaigns.find((c) => c.id === C(13))!.stats).toMatchObject({ contacts_total: 4, contacts_pending: 4 });

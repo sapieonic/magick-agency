@@ -198,7 +198,7 @@ export function withCampaignConfigDefaults(body: unknown): unknown {
  * fewer redial".
  *
  * NOT in {@link SILENTLY_INERT_OUTCOMES} and NOT in
- * {@link SUPPRESSED_BEFORE_POLICY_OUTCOMES}: unlike `machine` it genuinely
+ * {@link SUPPRESSED_BEFORE_POLICY_OUTCOMES}: it genuinely
  * happens (26 of them in the 2026-09-08 pilot window), and unlike `invalid`
  * nothing short-circuits ahead of the policy read. A rule keyed here fires.
  */
@@ -211,19 +211,20 @@ export const RETRY_POLICY_OUTCOMES = [
   'agent_disconnected',
   'orphaned',
   'canceled',
+  'machine',
 ] as const;
 
 /**
- * `machine` is called out separately from "any unknown key" because it is the one
- * an operator will reach for, and the failure is silent.
+ * `voicemail` and `answering_machine` are called out separately from "any unknown key"
+ * because they are what an operator will reach for, and neither is an outcome.
  *
- * With AMD off the system can never classify an outcome as `machine` — a
- * call answered by voicemail is `connected`, because the carrier cannot tell us
- * otherwise. So a `machine` policy is not a typo that gets ignored; it is a
- * configured retry rule that will never once fire, and voicemail retry is
- * disposition-driven instead. Naming it in the error is the whole value.
+ * `machine` IS one, and accepted ({@link RETRY_POLICY_OUTCOMES}): answering-machine
+ * detection settles a dial a machine answered as `machine` (docs/predictive.md stage 8;
+ * it was refused here while nothing could produce it). With the check off, a call
+ * answered by voicemail is `connected` and its retry is disposition-driven. Naming
+ * both in the error is the whole value.
  */
-const SILENTLY_INERT_OUTCOMES = new Set(['machine', 'voicemail', 'answering_machine']);
+const SILENTLY_INERT_OUTCOMES = new Set(['voicemail', 'answering_machine']);
 
 /**
  * Refused because an EARLIER-CHECKED branch in the retry engine makes them
@@ -233,10 +234,10 @@ const SILENTLY_INERT_OUTCOMES = new Set(['machine', 'voicemail', 'answering_mach
  * BEFORE the line that reads `policy?.[outcome]`, so neither a campaign's rule
  * nor `DEFAULT_RETRY_POLICY.invalid` can ever be read for that outcome. Accepting
  * the key would let an operator configure a retry, see it stored, and never have
- * it fire — the same silent no-op the `machine` rule above exists to prevent.
+ * it fire — a silent no-op.
  *
  * Kept separate from {@link SILENTLY_INERT_OUTCOMES} because the operator needs a
- * different explanation: `machine` NEVER HAPPENS, whereas `invalid` happens
+ * different explanation: `voicemail` is not an outcome, whereas `invalid` happens
  * constantly and is simply never retried. Reusing the answering-machine wording
  * would be actively wrong.
  *
@@ -259,8 +260,8 @@ const SUPPRESSED_BEFORE_POLICY_OUTCOMES = new Set(['invalid']);
  * a valid-keys list they then have to diff by eye to spot that the answer is one
  * letter away.
  *
- * Kept OUT of {@link SILENTLY_INERT_OUTCOMES}: that copy explains that a rule can
- * never fire because AMD is off, which is not true of `cancelled` and would send
+ * Kept OUT of {@link SILENTLY_INERT_OUTCOMES}: that copy explains voicemail and the
+ * answering-machine check, which is not true of `cancelled` and would send
  * the operator to the disposition screen for no reason. This is a typo with a
  * known fix, and the only useful message names the fix. Same class of miss as
  * `answering_machine`, different remedy.
@@ -525,7 +526,7 @@ function validateRetryPolicy(policy: unknown): ConfigIssue[] {
         message: SPELLING_ALIAS_OUTCOMES.has(key)
           ? `'${key}' is not a call outcome — did you mean '${SPELLING_ALIAS_OUTCOMES.get(key)}'? The outcome is spelled with one L, matching the call status. Rename the key and the rule is kept as written.`
           : SILENTLY_INERT_OUTCOMES.has(key)
-            ? `'${key}' is never a call outcome — with answering-machine detection off, a call answered by voicemail is classified 'connected'. A rule here would never fire. Configure voicemail retry on the 'voicemail' disposition instead, where it is applied.`
+            ? `'${key}' is never a call outcome, so a rule here would never fire. A call the answering-machine check hangs up is 'machine' (set its retry there); with the check off, a call answered by voicemail is 'connected'. Configure voicemail retry on the 'voicemail' disposition instead, where it is applied.`
             : SUPPRESSED_BEFORE_POLICY_OUTCOMES.has(key)
               ? `'${key}' is a real outcome, but a retry rule on it can never fire: an unreachable number is suppressed the moment it is classified, before any retry policy is consulted, because a bad number does not become good on a redial. Remove the key — suppression already handles it. To stop calling a contact for any other reason, use the 'do_not_call' disposition.`
               : `'${key}' is not a call outcome. Valid keys: ${RETRY_POLICY_OUTCOMES.join(', ')}.`,

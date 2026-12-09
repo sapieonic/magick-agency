@@ -35,7 +35,7 @@ import {
   withDeadline,
 } from '../utils/agencyStationLiveness';
 import { INITIAL_STATION_STATE, stationReducer, type StationHelpPressAction } from '../utils/agencyStationReducer';
-import { parseDialActivity } from '../utils/agencyStationIdle';
+import { parseDialActivity, parseTeamDialActivity } from '../utils/agencyStationIdle';
 import { toAbsoluteWsUrl } from '../utils/agencyStationWsUrl';
 import { useStationUnloadGuard } from './useStationUnloadGuard';
 import type {
@@ -216,6 +216,7 @@ export function useAgencyStation(
     inboundCall,
     customerWaiting,
     dialActivity,
+    teamDialActivity,
     help,
     helpNotice,
     helpFrames,
@@ -948,7 +949,11 @@ export function useAgencyStation(
         case 'campaign_state': {
           // `dialing` and not `status`: deriving the predicate from `status`
           // forces every client to re-derive it, and they will disagree.
-          dispatch({ type: 'campaign_state', dialing: frame.dialing, reason: frame.reason });
+          // `dialling_mode` (AS21): a switch to power clears the team's words, one to predictive
+          // starts them. Anything else (an older server) leaves what `ready` said.
+          const diallingMode = frame.dialling_mode === 'power' || frame.dialling_mode === 'predictive'
+            ? frame.dialling_mode : undefined;
+          dispatch({ type: 'campaign_state', dialing: frame.dialing, reason: frame.reason, ...(diallingMode ? { diallingMode } : {}) });
           logDiagnostic('campaign_state', `${frame.status} (${frame.reason})`);
           return;
         }
@@ -1057,6 +1062,8 @@ export function useAgencyStation(
             return;
           }
           const stationCampaign = bootstrapRef.current?.campaign_id ?? null;
+          // A frame naming another campaign is dropped; one naming none is this station's, as on
+          // main (the dial is the agent's own, so the campaign adds nothing).
           if (stationCampaign && typeof frame.campaign_id === 'string' && frame.campaign_id !== stationCampaign) {
             logDiagnostic('dial_activity_other_campaign', frame.campaign_id);
             return;
@@ -1064,6 +1071,28 @@ export function useAgencyStation(
           // Not logged, as `queue` is not: two per dial would push everything else out of the
           // diagnostic ring within a shift. Only the dropped frames above are logged.
           dispatch({ type: 'dial_activity', activity });
+          return;
+        }
+
+        case 'team_dial_activity': {
+          /**
+           * Ring first (AS21): whether the campaign's dials ring for the team, sent on a change to
+           * the campaign's waiting agents. It moves the waiting screen's copy and nothing else: no
+           * agent state, no panel, no cue. Guarded like `dial_activity`.
+           */
+          const activity = parseTeamDialActivity(frame);
+          // A frame naming no campaign is dropped, as the app's decoder drops it.
+          if (!activity || typeof frame.campaign_id !== 'string') {
+            logDiagnostic('team_dial_activity_malformed', JSON.stringify(frame).slice(0, 200));
+            return;
+          }
+          const stationCampaign = bootstrapRef.current?.campaign_id ?? null;
+          // A frame naming another campaign is dropped (the campaign id is a string from here on).
+          if (stationCampaign && frame.campaign_id !== stationCampaign) {
+            logDiagnostic('team_dial_activity_other_campaign', frame.campaign_id);
+            return;
+          }
+          dispatch({ type: 'team_dial_activity', activity });
           return;
         }
 
@@ -1761,6 +1790,7 @@ export function useAgencyStation(
     inboundCall,
     customerWaiting,
     dialActivity,
+    teamDialActivity,
     help,
     helpNotice,
     helpFrames,

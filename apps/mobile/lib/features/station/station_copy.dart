@@ -64,6 +64,9 @@ abstract final class StationCopy {
   static const talkTime = 'Talk time';
   static const willPay = 'Will pay';
   static const dialled = 'Numbers dialled';
+
+  /// CP19: predictive calls put through to the agent, on a day nothing was dialled for them.
+  static const callsTaken = 'Calls taken';
   static const myCallLaterList = 'My call-later list';
   static const callLaterComesToYou = 'These calls will come to you on time.';
   static const callLaterPool = 'We will call them on time. Another agent may get the call.';
@@ -288,6 +291,17 @@ abstract final class StationCopy {
   // A dial ringing for this agent that they are shown only if it is answered. Never the
   // number, the name or anything else about the contact.
   static const diallingHeadline = 'Dialling a customer…';
+
+  // ── Ring first (AS21): a predictive campaign's calls ring for the whole team ──
+  // The customer goes to the agent who has waited longest when they answer; until then nobody
+  // is shown anything about them.
+  static const teamRingingHeadline = 'Calls are ringing for your team…';
+  static const teamRingingLine = 'You will see the customer as soon as they answer.';
+  static const teamQuietLine = 'Calls ring for your whole team. You will see the customer as soon as they answer.';
+
+  /// AS22: on a predictive campaign the customer answered before the agent was picked, so they
+  /// are waiting when the call is put through. The call screen's first seconds; the console says the same.
+  static const greetNow = 'The customer is already on the line. Greet them now.';
 
   /// The line under the headline after hidden dials went unanswered; null for none.
   static String? unansweredLine(int unansweredInARow) => unansweredInARow <= 0

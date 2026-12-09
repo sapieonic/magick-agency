@@ -960,6 +960,34 @@ describe('the editor’s step tabs (CS21)', () => {
     expect(sections.hours.calling_days).toEqual([1, 2, 3, 4, 5, 6, 7]);
     for (const outcome of ['no_answer', 'busy', 'failed']) expect(sections.retries.retry_policy[outcome].max_attempts).toBe(5);
   });
+
+  it('shows How to dial after contact assignment only with predictive dialling on, and saves it (CS35)', async () => {
+    mocks.flags = { agency_campaign_templates_enabled: true, agency_contact_assignment_enabled: true };
+    await renderAt('/settings/campaign-templates/acc-1');
+    expect(sectionsOn('agents')).toEqual(['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment']);
+    cleanup();
+
+    mocks.flags = { agency_campaign_templates_enabled: true, agency_contact_assignment_enabled: true, agency_predictive_enabled: true };
+    await renderAt('/settings/campaign-templates/acc-1');
+    expect(sectionsOn('agents')).toEqual(['hours', 'retries', 'wrapup', 'recording', 'breaks', 'safety', 'assignment', 'dialling']);
+    openTab('Agents & timing');
+    const dialling = screen.getByTestId('template-section-dialling');
+    expect(within(dialling).getByText('How to dial')).toBeTruthy();
+    fireEvent.click(within(dialling).getByRole('radio', { name: 'Set in this template' }));
+    // The same cards as the steps; a template holds no message, nor agents to count.
+    fireEvent.click(within(dialling).getByRole('radio', { name: 'Predictive' }));
+    expect(within(dialling).queryByTestId('dialling-conflict')).toBeNull();
+    expect(within(dialling).queryByTestId('abandon-clip')).toBeNull();
+    expect(within(dialling).queryByTestId('dialling-team-size')).toBeNull();
+    // No carrier listed here declares the answering-machine check.
+    expect(within(dialling).queryByTestId('machine-detection')).toBeNull();
+    fireEvent.change(within(dialling).getByTestId('predictive-ceiling'), { target: { value: '1.5' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save template' }));
+    await act(async () => {});
+    const { sections } = mocks.replaceCampaignTemplate.mock.calls[0]![2];
+    expect(sections.dialling).toMatchObject({ dialling_mode: 'predictive', predictive_ceiling: 1.5 });
+  });
 });
 
 describe('apply to draft campaigns (CTC7)', () => {

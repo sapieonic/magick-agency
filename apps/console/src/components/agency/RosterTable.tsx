@@ -40,6 +40,7 @@ import type {
   AgencyRosterSort,
 } from '../../types/agency-stats';
 import { formatCount } from '../../utils/format/number';
+import { CALLS_TAKEN_HINT, callsTakenLine } from '../../utils/agency/callsTaken';
 import styles from './RosterTable.module.css';
 
 /**
@@ -408,6 +409,7 @@ function RosterRow({
   const connect = connectRateCell(row);
   const bullet = comparable ? connectBullet(row, page.benchmark, axis) : null;
   const basis = utilisationBasis(row);
+  const taken = callsTakenLine(row);
 
   return (
     <tr data-testid={`roster-row-${row.agent_user_id}`}>
@@ -434,7 +436,15 @@ function RosterRow({
         </button>
       </th>
 
-      <td data-numeric="true">{dialsText(row)}</td>
+      <td data-numeric="true">
+        {dialsText(row)}
+        {/* CP19: predictive calls put through to the agent are not their dials; said beside them. */}
+        {taken && (
+          <span className={styles.subline} title={CALLS_TAKEN_HINT} data-testid={`roster-taken-${row.agent_user_id}`}>
+            {taken}
+          </span>
+        )}
+      </td>
       <td data-numeric="true">{connectsText(row)}</td>
 
       <td>
@@ -554,7 +564,7 @@ function MetricCell({ cell }: { cell: RosterCell }) {
   return (
     <span
       className={cell.kind === 'withheld' ? styles.withheld : styles.unmeasured}
-      title={cell.kind === 'withheld' ? withheldRateTitle(cell) : undefined}
+      title={cell.kind === 'withheld' ? withheldRateTitle(cell) : cell.why}
     >
       <span className={styles.absentText}>{cell.text}</span>
       <span className={styles.subline}>{cell.note}</span>

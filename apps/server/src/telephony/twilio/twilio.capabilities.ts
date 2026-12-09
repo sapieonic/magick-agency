@@ -8,8 +8,10 @@ export const twilioCapabilities: CarrierDescriptor = {
   // The create-call answers with the call's id (`CA…`), and `POST …/Calls/{sid}.json` with
   // `Status=completed` ends it ringing or live (TW10).
   cancelsRinging: true,
-  // Not wired: no answering-machine detection on its dial request yet (docs/predictive.md PD6).
-  machineDetection: false,
+  // Synchronous answering-machine detection on the create-call (`MachineDetection=Enable`, its
+  // verdict as `AnsweredBy` on the answer callback; TW11 amended), pinned by the carrier
+  // conformance test (docs/predictive.md stage 8).
+  machineDetection: true,
   // The service's own Twilio account (optional, TW3) and tenants' own accounts (TW4).
   accounts: { service: true, tenant: true },
   // Inbound on tenant accounts (TW19, TW20): a TwiML App per credential (`../inbound/inbound-carriers.ts`).

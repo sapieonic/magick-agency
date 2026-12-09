@@ -32,8 +32,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
  * super-admin `:id` route (now the backstop's 400 too); `POST /auth/session` let a
  * Firebase-refused token throw (500, now 401); `callCore`'s `JSON.stringify` of a deeply
  * nested forwarded body overflowed the stack (500 on `POST /proxy/agency/campaigns`, now a
- * fixed 400); a cut-off multipart upload answered 500 (now 400, case 4). Case 5 is the one
- * left failing.
+ * fixed 400); a cut-off multipart upload answered 500 (now 400, case 4). Cases 5 and 6 (the
+ * same headerless-part hang on the roster upload and the abandon clip upload) are left failing.
  */
 
 const mocks = vi.hoisted(() => {
@@ -44,6 +44,11 @@ vi.mock('../../../src/auth/firebase.js', () => ({ initFirebase: vi.fn(), verifyI
 // No S3 in the suites: mocked at its module boundary, so an upload that parses is stored and a
 // 5xx can only be the route's own.
 vi.mock('../../../src/storage/s3.js', () => ({
+  // Storage is there: the routes that check for it first (the abandon clips' list, upload and
+  // preview) go on to their own refusals.
+  isStorageConfigured: () => true,
+  isS3NotFound: () => false,
+  deleteFile: async () => undefined,
   uploadFile: async () => undefined,
   getFile: async () => Buffer.from('Name,Mobile\nA,9876543210\n'),
   headFile: async () => ({ contentLength: 24 }),
@@ -148,9 +153,9 @@ function variantsFor(route: Route): Variant[] {
       out.push({ label: 'proto keys', params, body: rng.pick(['{"__proto__":{"isAdmin":true}}', '{"constructor":{"prototype":{"x":1}}}']), contentType: 'application/json' });
       out.push({ label: 'deep json', params, body: deep(5_000), contentType: 'application/json' });
       const contentType = rng.pick(['application/xml', 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x']);
-      // The upload route's headerless-part hang is pinned by case 5 (`it.fails`); kept out of
-      // the sweep so the sweep keeps reporting everything else.
-      const body = route.url === UPLOAD && contentType.startsWith('multipart/') ? '<a/>' : rng.pick(['<a/>', 'a=1&b=2', HEADERLESS_PART]);
+      // The multipart uploads' headerless-part hang is pinned by cases 5 and 6 (`it.fails`); kept
+      // out of the sweep so the sweep keeps reporting everything else.
+      const body = MULTIPART_UPLOADS.has(route.url) && contentType.startsWith('multipart/') ? '<a/>' : rng.pick(['<a/>', 'a=1&b=2', HEADERLESS_PART]);
       out.push({ label: 'wrong content type', params, body, contentType });
     }
     out.push({ label: 'malformed tenant header', params, tenant: rng.pick(['not-a-uuid', '', ' ', 'a'.repeat(300), '%00']) });
@@ -159,6 +164,10 @@ function variantsFor(route: Route): Variant[] {
 }
 
 const UPLOAD = '/proxy/agency/ingest/upload';
+/** The abandon clip upload (docs/predictive.md PR16): the same multipart parser, the same hang (case 6). */
+const ABANDON_CLIP_UPLOAD = '/proxy/agency/abandon-clips';
+/** The routes whose multipart parse the headerless part stalls. */
+const MULTIPART_UPLOADS: ReadonlySet<string> = new Set([UPLOAD, ABANDON_CLIP_UPLOAD]);
 /** One multipart part with NO headers, then a closing boundary not preceded by CRLF. */
 const HEADERLESS_PART = '--x\r\n\r\n--x--';
 /** A per-request bound: a request that never answers is a named failure, not a suite timeout. */
@@ -293,6 +302,24 @@ describe('hostile input at volume, every route from onRoute (integration, load)'
    */
   it.fails('5. a headerless multipart part is answered, not left hanging', async () => {
     const res = await Promise.race([upload(HEADERLESS_PART), new Promise<'HUNG'>((r) => setTimeout(() => r('HUNG'), 5_000))]);
+    expect(res).not.toBe('HUNG');
+  });
+
+  /**
+   * ── DEFECT: the same hang on the abandon clip upload ─────────────────────────────
+   * `POST /proxy/agency/abandon-clips` reads its file with the same `request.file()` (as the
+   * inbound recording upload does, which the sweep does not reach with the inbound flag off), so
+   * the same 15-byte body parks it: `agency.campaigns.write` is needed to send it. Left failing
+   * with case 5, for the same reason; the fix there fixes this.
+   */
+  it.fails('6. a headerless multipart part on the abandon clip upload is answered, not left hanging', async () => {
+    const res = await Promise.race([
+      app().inject({
+        method: 'POST', url: ABANDON_CLIP_UPLOAD,
+        headers: { ...headersFor(floor.supervisors[0]!, floor), 'content-type': 'multipart/form-data; boundary=x' }, payload: HEADERLESS_PART,
+      }),
+      new Promise<'HUNG'>((r) => setTimeout(() => r('HUNG'), 5_000)),
+    ]);
     expect(res).not.toBe('HUNG');
   });
 });

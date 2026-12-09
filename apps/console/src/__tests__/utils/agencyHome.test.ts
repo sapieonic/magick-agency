@@ -67,7 +67,7 @@ const STALLS: Record<AgencyStallCode, AgencyStall> = {
   outside_calling_hours: { code: 'outside_calling_hours', contacts_waiting: 40, next_window_opens_at: null },
   list_exhausted_retries_pending: { code: 'list_exhausted_retries_pending', retries_pending: 3, next_retry_at: null },
   elevated_failure_rate: { code: 'elevated_failure_rate', failed_pct: 40, attempts: 50, window_minutes: 15 },
-  predictive_one_to_one: { code: 'predictive_one_to_one', reason: 'media_workers' },
+  predictive_one_to_one: { code: 'predictive_one_to_one', reason: 'media_workers', agents_on_campaign: 12, min_agents: 10 },
 };
 
 const EXPECTED: Record<AgencyStallCode, { tone: string; to: string }> = {

@@ -9,6 +9,7 @@ import { plural } from './format/number';
 import { initialsFor } from './initials';
 import { benchmarkUsable, cohortComparable } from './agency/roster/benchmark';
 import { successRateReportable } from './agency/roster/cells';
+import { callsTaken } from './agency/callsTaken';
 // The cells, the benchmark, the page notes and the columns live in
 // `./agency/roster/`, re-exported so every import of this module keeps working.
 export * from './agency/roster/cells';
@@ -74,11 +75,13 @@ export * from './agency/roster/columns';
  * saying so would start exactly the coaching conversation the `rates_reportable`
  * flag exists to prevent.
  *
- * ── There is no `no_dials` kind, and there cannot be ───────────────────────
- * It was removed rather than left unused. The server groups over rows filtered on
- * `dialed_at IS NOT NULL`, so every served row has `attempts >= 1` and a chip for
- * `attempts === 0` was unreachable UI with a passing test over it — see
- * {@link connectRateCell} for the same deletion and the same reasoning.
+ * ── There is no `no_dials` kind ────────────────────────────────────────────
+ * It was removed rather than left unused. The server groups over attempts filtered
+ * on `dialed_at IS NOT NULL`, so a served row stands for at least one attempt
+ * reserved to the agent, a dial or a predictive call they took (`attempts +
+ * calls_taken >= 1`). `attempts === 0` is an agent who only took predictive calls
+ * (CP19): their connect rate reads "Rung for the team" in its cell, not a chip —
+ * see {@link connectRateCell}.
  */
 export type RosterFlagKind = 'thin' | 'below_band' | 'above_band';
 
@@ -139,7 +142,10 @@ export function rosterFlag(
   benchmark: AgencyRosterBenchmark,
   comparable: boolean,
 ): RosterFlag | null {
-  if (!row.rates_reportable) {
+  // CP19: an agent who only took predictive calls has too few dials for a connect rate, yet
+  // enough connects for the conversion band. "Too few to rate" would call 300 calls thin.
+  const takenEnough = !row.rates_reportable && callsTaken(row) > 0 && successRateReportable(row);
+  if (!row.rates_reportable && !takenEnough) {
     return {
       kind: 'thin',
       label: 'Too few to rate',
@@ -150,7 +156,7 @@ export function rosterFlag(
           name their own denominators (see `withheldRateTitle`), so a chip still
           saying "calls" would be the third vocabulary in one row for two quantities.
         */
-        `Fewer than ${AGENCY_ROSTER_MIN_RATE_DENOMINATOR} dials, so their rates are not ` +
+        `Fewer than ${AGENCY_ROSTER_MIN_RATE_DENOMINATOR} ${callsTaken(row) > 0 ? 'calls' : 'dials'}, so their rates are not ` +
         'comparable and did not count towards the team’s median.',
     };
   }

@@ -329,6 +329,15 @@ void main() {
       expect(d.callLater.leftTodayGoesTo, CallLaterLeftGoesTo.pool);
     });
 
+    test('a predictive day: nothing dialled, the calls taken (CP19); an older server reads 0', () {
+      final d = MyDay.fromJson(fixture('reads.json', 'my_day_calls_taken'));
+      expect(d.dialed, 0);
+      expect(d.callsTaken, 28);
+      expect(d.calls, 28);
+      expect(MyDay.fromJson(fixture('reads.json', 'my_day')).callsTaken, 0);
+      expect(d, isNot(MyDay.fromJson({...fixture('reads.json', 'my_day_calls_taken'), 'calls_taken': 29})));
+    });
+
     test('the query names the campaign only', () {
       expect(const MyDayQuery(campaignId: 'c-1').toQuery(), {'campaign_id': 'c-1'});
     });

@@ -523,6 +523,9 @@ export const AGENCY_FLAGS = Object.freeze({
     default: false,
     // No envVar, deliberately: no environment turns predictive on for every tenant.
     scopes: ['tenant', 'account'],
+    // Client-exposed since phase 3 (PR1): New campaign, Settings and the template editor show the
+    // dialling mode cards only where it is on (docs/predictive.md §3). The server still decides.
+    clientExposed: true,
     owner: 'voice',
     description: 'Agency predictive dialling: a campaign may ring more customers than there are free agents, '
       + 'held under an abandoned-call target (gates making a campaign predictive)',

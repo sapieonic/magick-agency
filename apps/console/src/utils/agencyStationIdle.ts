@@ -1,4 +1,4 @@
-import type { AgencyDialActivity, AgencyQueueIdleReason, AgencyQueueState } from '../types/agency';
+import type { AgencyDialActivity, AgencyQueueIdleReason, AgencyQueueState, AgencyTeamDialActivity } from '../types/agency';
 
 /**
  * The station's idle helpers: the dial activity the socket states, the agent's name on the top
@@ -19,6 +19,17 @@ export function parseDialActivity(value: unknown): AgencyDialActivity | null {
   if (typeof ringing !== 'boolean') return null;
   if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) return null;
   return { ringing, unanswered_in_a_row: count };
+}
+
+/**
+ * The one check for the team's dial activity on ring first (AS21), from the `team_dial_activity`
+ * frame and from `ready.team_dial_activity` alike: `ringing` a boolean, or `null` (treated as
+ * absent). A fresh object holding only that field.
+ */
+export function parseTeamDialActivity(value: unknown): AgencyTeamDialActivity | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { ringing } = value as Record<string, unknown>;
+  return typeof ringing === 'boolean' ? { ringing } : null;
 }
 
 /**

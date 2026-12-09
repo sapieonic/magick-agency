@@ -8,6 +8,7 @@ import type {
   AgencyStaffingHistoryEntry,
 } from '../types/agency-stats';
 import { agentPct, agentSeconds } from './agency/agentReadouts';
+import { connectRateFewOwnDials, connectRateRungForTeam, FEW_OWN_DIALS_CLAUSE, RUNG_FOR_TEAM_CLAUSE } from './agency/callsTaken';
 // The windows, the day series and the readouts live in `./agency/`, re-exported
 // so every import of this module keeps working.
 export * from './agency/agentWindows';
@@ -343,7 +344,7 @@ export function rowSeconds(value: number | undefined): string {
 }
 
 /** A campaign row's connect rate, as served (`by_campaign[].connect_rate_pct`). */
-export function rowConnectRate(row: { connect_rate_pct: number | null; rates_reportable: boolean }): string {
+export function rowConnectRate(row: { connect_rate_pct: number | null; rates_reportable: boolean; calls_taken?: number; attempts?: number }): string {
   /*
     The server's rate and the server's floor, never derived here: the rate is the totals'
     definition (human connects over placed first dials) per campaign, and `connected /
@@ -353,6 +354,10 @@ export function rowConnectRate(row: { connect_rate_pct: number | null; rates_rep
     No rate (none placed, or a server from before it was served) is "not measured yet": an
     em dash, never `0%` for a campaign nobody has dialled.
   */
+  // CP19: predictive calls the agent took are in neither count; with no rate to quote, say why.
+  const quotable = typeof row.connect_rate_pct === 'number' && row.rates_reportable === true;
+  if (connectRateRungForTeam(quotable, row, row.attempts)) return `— (${RUNG_FOR_TEAM_CLAUSE})`;
+  if (connectRateFewOwnDials(quotable, row, row.attempts)) return `— (${FEW_OWN_DIALS_CLAUSE})`;
   if (typeof row.connect_rate_pct !== 'number') return '—';
   if (row.rates_reportable !== true) return 'Not enough calls';
   return agentPct(row.connect_rate_pct);

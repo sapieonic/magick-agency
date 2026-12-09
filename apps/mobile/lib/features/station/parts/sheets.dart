@@ -631,6 +631,8 @@ class _FinishWorkSheet extends ConsumerWidget {
                 NumberTile(label: StationCopy.talkTime, value: formatHoursMinutes(Duration(seconds: day.talkSeconds))),
                 if (day.willPay != null)
                   NumberTile(label: StationCopy.willPay, value: '${day.willPay}')
+                else if (day.showsCallsTaken)
+                  NumberTile(label: StationCopy.callsTaken, value: '${day.callsTaken}')
                 else
                   NumberTile(label: StationCopy.dialled, value: '${day.dialled}'),
               ],

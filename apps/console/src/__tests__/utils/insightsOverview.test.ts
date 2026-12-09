@@ -150,6 +150,33 @@ describe('the cards that open the other tabs', () => {
     expect(teaser.line2).toMatch(/made the most dials \(\d[\d,]*\); \d+ agents? with a success\.$/);
   });
 
+  describe('Agents on predictive work (calls taken, IN15)', () => {
+    const base = activity();
+    const template = base.agents.find((r) => r.agent_user_id !== null)!;
+    const agent = (i: number, o: Partial<typeof template>) => ({ ...template, agent_user_id: `usr_${i}`, agent_name: `Agent ${i}`, ...o });
+
+    it('5 agents who each took 40 calls and placed no dial: counted, never "no agent dials"', () => {
+      const rows = [1, 2, 3, 4, 5].map((i) => agent(i, { dials: 0, redials: 0, human_connects: 0, calls_taken: 40 + (i === 3 ? 2 : 0), successes: i === 1 ? 4 : 0 }));
+      const teaser = agentsTeaser({ ...base, agents: rows }, null);
+      expect(teaser.line2).toBe('Agent 3 took the most calls (42); 1 agent with a success.');
+      expect(teaser.line2).not.toMatch(/dial/);
+    });
+
+    it('a mix: the busiest by dials and calls taken together, both named', () => {
+      const rows = [
+        agent(1, { dials: 30, calls_taken: 0, successes: 0 }),
+        agent(2, { dials: 12, calls_taken: 30, successes: 2 }),
+        agent(3, { dials: 0, calls_taken: 35, successes: 0 }),
+      ];
+      expect(agentsTeaser({ ...base, agents: rows }, null).line2).toBe('Agent 2 had the most calls (42: 12 dialled, 30 taken); 1 agent with a success.');
+    });
+
+    it('no agent dialled or took a call: says so', () => {
+      const rows = [agent(1, { dials: 0, calls_taken: 0 })];
+      expect(agentsTeaser({ ...base, agents: rows }, null).line2).toBe('No agent calls in this range.');
+    });
+  });
+
   it('Health: the guardrail’s rate, and how long the dialler sat idle and why', () => {
     expect(healthTeaser(health())).toEqual({
       line1: 'Abandonment 2.1% over 24 hours, ceiling 3%.',

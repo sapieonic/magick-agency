@@ -144,6 +144,27 @@
   opacity: 0.6;
 }
 
+/* ── A target, not a limit (`tone="target"`) ────────────────────────────── */
+
+/* The brake's target on Health's Predictive dialling panel: a neutral marker, no tint past it and
+   no red, since a rate over the target is not about to pause the campaign (the pause limit is). */
+.meter[data-tone='target'] .line {
+  background: var(--text-secondary);
+}
+
+.meter[data-tone='target'] .value {
+  color: var(--text-secondary);
+}
+
+.meter[data-tone='target'] .fill {
+  background: var(--accent);
+}
+
+/* Over the target: amber, a warning that the brake is holding, not the pause limit's red. */
+.meter[data-tone='target'] .fill[data-over='true'] {
+  background: var(--warning);
+}
+
 /* ── The scale ──────────────────────────────────────────────────────────── */
 
 .scale {

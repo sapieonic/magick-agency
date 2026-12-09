@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from 'react';
 import type { AccountReportCampaignRow, AccountReportDataset, AccountReportFigures } from '@magick-agency/contracts/reports';
-import { count, dateTime, dayLabel, duration, pct, plural, rangeLabel, rateText, servedRate, shortDate, type Rate } from '../../format';
+import { agentServedConnectRate, count, dateTime, dayLabel, duration, pct, plural, rangeLabel, rateText, servedRate, shortDate, type Rate } from '../../format';
 import { accountFigures, recordingShare, rosterSuccessReportable } from '../../rates';
 import { StackedColumns, tickEvery } from '../charts';
 import { DefinitionsPage, Kpis, Legend, NameOrId, Notes, PageHeader, RateCell, Section, STATUS_WORDS, rateKpi } from '../components';
@@ -121,6 +121,8 @@ function AgentsPage({ d, header }: { d: AccountReportDataset; header: ReactNode 
   const totalHuman = d.daily.reduce((s, r) => s + r.human_connects, 0);
   const peaksMeasured = peaksMeasuredIn(d);
   const c = d.benchmark.cohort;
+  // RP17: the Calls taken column only where an agent took a predictive call.
+  const anyTaken = d.agents.some((a) => (a.calls_taken ?? 0) > 0);
   const flag = (value: number | null, band: { p25: number | null; p75: number | null }, lowerIsBetter = false) => {
     if (value === null || band.p25 === null || band.p75 === null) return '';
     if (value > band.p75) return lowerIsBetter ? ' ↑ slower' : ' ↑';
@@ -163,6 +165,7 @@ function AgentsPage({ d, header }: { d: AccountReportDataset; header: ReactNode 
               <th>Agent</th>
               <th className="num">Campaigns</th>
               <th className="num">Dials</th>
+              {anyTaken ? <th className="num">Calls taken</th> : null}
               <th className="num">Connected</th>
               <th className="num">Connect rate</th>
               <th className="num">Success rate</th>
@@ -173,7 +176,7 @@ function AgentsPage({ d, header }: { d: AccountReportDataset; header: ReactNode 
           </thead>
           <tbody>
             <tr className="floor">
-              <td colSpan={4}>Floor: 25th percentile · median · 75th percentile</td>
+              <td colSpan={anyTaken ? 5 : 4}>Floor: 25th percentile · median · 75th percentile</td>
               <td className="num">{bandCell(c.connect_rate, (v) => pct(v))}</td>
               <td className="num">{bandCell(c.success_rate, (v) => pct(v))}</td>
               <td className="num">{c.aht ? bandCell(c.aht, (v) => duration(v)) : <span className="words">No band</span>}</td>
@@ -182,7 +185,7 @@ function AgentsPage({ d, header }: { d: AccountReportDataset; header: ReactNode 
             </tr>
             {d.agents.map((a) => {
               const succOk = rosterSuccessReportable(a);
-              const connect: Rate = servedRate(a.connect_rate_pct, a.rates_reportable);
+              const connect: Rate = agentServedConnectRate(a.connect_rate_pct, a.rates_reportable, a);
               const success: Rate = servedRate(a.success_rate_pct, succOk);
               return (
                 <tr key={a.agent_user_id}>
@@ -191,6 +194,7 @@ function AgentsPage({ d, header }: { d: AccountReportDataset; header: ReactNode 
                   </td>
                   <td className="num">{count(a.campaigns)}</td>
                   <td className="num">{count(a.attempts)}</td>
+                  {anyTaken ? <td className="num">{count(a.calls_taken ?? 0)}</td> : null}
                   <td className="num">{count(a.connected)}</td>
                   <td className="num">
                     {connect.kind === 'value' ? `${rateText(connect)}${flag(connect.pct, c.connect_rate)}` : <span className="words">{rateText(connect)}</span>}
@@ -209,6 +213,7 @@ function AgentsPage({ d, header }: { d: AccountReportDataset; header: ReactNode 
         <p className="small muted" style={{ marginTop: 5 }}>
           ↑ above the floor’s middle half, ↓ below it (for handle time, ↑ is slower). The floor’s pooled connect rate is {c.connect_rate_pct === null ? 'not measured' : pct(c.connect_rate_pct)}
           {d.benchmark.pool_size === 0 ? '; no agent had enough calls for bands' : ''}.
+          {anyTaken ? ' Calls taken are predictive calls put through to an agent when a customer answered: rung for the whole team, they are not the agent’s dials and are not in their connect rate.' : ''}
         </p>
       </Section>
     </div>

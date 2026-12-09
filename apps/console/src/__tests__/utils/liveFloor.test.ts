@@ -257,6 +257,25 @@ describe('the campaign cards', () => {
     );
     expect(card).toMatchObject({ action: 'resume', stale: true, to: '/agency/campaigns/c1' });
     expect(card!.stall).toMatch(/Paused automatically/);
+    expect(card!.predictive).toBeNull();
+  });
+
+  it('a predictive campaign\'s card carries its brake now, or why it dials 1:1 when the stall line does not say it', () => {
+    const predictive = {
+      ratio: 1.4, ceiling: 2.5, target_abandoned_pct: 2, min_agents: 10, agents_on_campaign: 12, one_to_one_reason: null, today: null,
+    };
+    const [ringing, flagOff] = campaignCards([
+      read('c1', { stats: stats({ predictive }) }),
+      read('c2', {
+        stats: stats({
+          predictive: { ...predictive, ratio: 1, one_to_one_reason: 'flag_off' },
+          stall: { code: 'predictive_one_to_one', reason: 'flag_off', agents_on_campaign: 12, min_agents: 10 },
+        }),
+      }),
+    ], fmt);
+    expect(ringing!.predictive).toBe('Predictive · 1.4 calls per free agent (most 2.5)');
+    expect(flagOff!.predictive).toBeNull();
+    expect(flagOff!.stall).toBe('Dialling 1:1: predictive dialling is not turned on for this account.');
   });
 });
 

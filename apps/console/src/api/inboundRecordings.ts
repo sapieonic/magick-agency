@@ -1,8 +1,6 @@
 import { API_BASE } from '../config';
-import { ApiError, apiFetch } from './client';
-import { buildAuthHeaders } from './authHeaders';
-import { captureApiError } from './error-analytics';
-import { fetchAudioBlobUrl, type BlobAudio } from './blobAudio';
+import { apiFetch } from './client';
+import { fetchAudioBlobUrl, postNamedAudioFile, type BlobAudio } from './blobAudio';
 import { parseInboundRefusal, type InboundRefusal } from './inbound';
 import type {
   AgencyInboundStandardRecording,
@@ -61,34 +59,15 @@ function recordingRefusal(err: unknown): RecordingRefusal {
   };
 }
 
-/**
- * Upload one recording. Multipart, so it uses `fetch` with the shared auth headers (`apiFetch`
- * would set a JSON content type and break the boundary). The name goes before the file: the
- * server reads the fields that precede it.
- */
+/** Upload one recording (`postNamedAudioFile`). */
 export async function uploadInboundRecording(
   file: File,
   name: string,
   tenantId?: string,
   accountId?: string,
 ): Promise<RecordingResult<AgencyInboundClipOption>> {
-  const form = new FormData();
-  if (name.trim()) form.append('name', name.trim());
-  form.append('file', file);
   try {
-    const headers = await buildAuthHeaders(tenantId, accountId);
-    const res = await fetch(CLIPS, { method: 'POST', headers, body: form });
-    if (!res.ok) {
-      let details: unknown;
-      try {
-        details = await res.json();
-      } catch {
-        details = undefined;
-      }
-      captureApiError(CLIPS, res);
-      throw new ApiError(res.status, details, res.headers.get('x-request-id') ?? undefined);
-    }
-    const body = (await res.json()) as AgencyInboundClipResponse;
+    const body = await postNamedAudioFile<AgencyInboundClipResponse>(CLIPS, file, name, tenantId, accountId);
     return { ok: true, value: body.clip };
   } catch (err) {
     return { ok: false, refusal: recordingRefusal(err) };

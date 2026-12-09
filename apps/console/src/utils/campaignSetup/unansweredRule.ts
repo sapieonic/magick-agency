@@ -19,7 +19,9 @@ import { delayLabel, optionsOf, type RuleOption } from './ruleOptions';
      the carrier did not call an invalid number.
   Not included: `abandoned` (the customer answered and no agent was free: ours), `invalid` and
   `connected` (fixed at zero), `agent_disconnected` and `canceled` (our fault, with their own
-  bound).
+  bound), and `machine` (an answering machine, only where the campaign's answering-machine check
+  is on, PD6: its own row in the table, so the sentence never speaks of a check most campaigns do
+  not have; CS38).
 
   ── What `max_attempts` counts ───────────────────────────────────────────────
   The contact's calls in all, this one included: the server charges the attempt and then retries

@@ -150,3 +150,12 @@ describe('the selects', () => {
     expect(delayLabel(121)).toBe('2 hours 1 minute');
   });
 });
+
+describe('an answering machine (`machine`, PD6, CS38)', () => {
+  it('is not one of the results the sentence writes or reads, and its own row is kept', () => {
+    const policy: AgencyRetryPolicy = { machine: { delay_minutes: 240, max_attempts: 2 } };
+    const next = withUnansweredRule(policy, { maxAttempts: 4, delayMinutes: 60 });
+    expect(next.machine).toEqual({ delay_minutes: 240, max_attempts: 2 });
+    expect(unansweredRuleOf(next)).toMatchObject({ kind: 'same', maxAttempts: 4, delayMinutes: 60 });
+  });
+});

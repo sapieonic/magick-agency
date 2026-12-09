@@ -347,8 +347,12 @@ describe('the counters are the SHARED metric expressions, not a re-derivation', 
     // whitespace only: the constant is interpolated at a fixed column and its
     // continuation lines carry their own indentation, so leading space is the one
     // thing that may legitimately differ between call sites.
+    // Since predictive (CP19) the agent read counts its DIALS without the pooled calls the agent
+    // took (`AGENCY_AGENT_ATTEMPT_METRICS_SQL`), so the two statements share every expression
+    // after `attempts`: the conversations, successes, talk and wrap-up. `attempts` differs on
+    // purpose, and that is asserted below rather than left out.
     const metrics = (sql: string): string => {
-      const start = sql.indexOf('COUNT(*)::text AS attempts');
+      const start = sql.indexOf('AS attempts,') + 'AS attempts,'.length;
       const end = sql.indexOf('AS wrapup_seconds');
       expect(start, 'the metric block is not in this statement').toBeGreaterThan(-1);
       expect(end).toBeGreaterThan(start);
@@ -356,6 +360,8 @@ describe('the counters are the SHARED metric expressions, not a re-derivation', 
     };
 
     expect(metrics(seriesSql)).toBe(metrics(agentSql));
+    expect(seriesSql).toContain('COUNT(*)::text AS attempts');
+    expect(agentSql).toContain('COUNT(*) FILTER (WHERE NOT a.pooled)::text AS attempts');
     // And it is not vacuous — the block carries all five counters.
     expect(metrics(seriesSql)).toContain('AS connected');
     expect(metrics(seriesSql)).toContain('AS successes');

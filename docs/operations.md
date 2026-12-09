@@ -1257,9 +1257,10 @@ are never purged: each save keeps a copy of at most 256 KiB
 ## Predictive dialling
 
 `docs/predictive.md` (§11 for what is built). Off unless turned on: `agency_predictive_enabled`
-(off; tenant and account only, no envVar, never bulk, a reason to turn it on; not client-exposed)
-is turned on per tenant or account in super-admin's flags, and only then may a campaign be made
-predictive (through the API until phase 3's screens): `PATCH /proxy/agency/campaigns/:id` (or the
+(off; tenant and account only, no envVar, never bulk, a reason to turn it on; client-exposed
+since phase 3, so the console shows the mode cards only where it is on) is turned on per tenant or
+account in super-admin's flags, and only then may a campaign be made predictive: in New campaign or
+Settings › Agents & timing, or through the API, `PATCH /proxy/agency/campaigns/:id` (or the
 create) with `dialling_mode: "predictive"`. The campaign must be a draft or paused (else 409
 `dialling_mode_locked`), its contacts on a shared list (`assignment_mode: "pool"`, else 409
 `predictive_needs_shared_list`), on a carrier that declares `cancelsRinging` (else 409
@@ -1293,6 +1294,130 @@ run by hand against a database with real campaigns, from `apps/server` (`docs/pr
 ```bash
 DATABASE_URL=… pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --json go-no-go.json
 ```
+
+### Predictive: the pilot runbook
+
+The first use of predictive dialling on real customers is a pilot: one account of one tenant, one
+campaign at a time, watched. Nothing here is done on any real environment until Manas says so.
+
+**Before the pilot (the go/no-go checklist).** Every item ticked, in writing, before the flag is
+turned on:
+
+1. **Manas's rulings.** Each ruling still "pending Manas" in `docs/predictive.md` is decided:
+   phase 2's PR16–PR34 (§12), phase 3's rulings (§14), and the two proposals of §13: whether a
+   "no agent free" abandon spends the customer's attempt (PR23's alternative), and whether rings
+   cancelled as surplus count as dials and in the connect rate. Also CS27 onwards in
+   `docs/campaign-setup.md` and OD2 as amended for the `machine` outcome (`docs/decisions.md`).
+2. **The staging database go/no-go (PD11, `docs/predictive.md` §9), not done yet.** Run from
+   `apps/server` with staging's read-only `DATABASE_URL`, off-peak:
+
+   ```bash
+   pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --json go-no-go.json
+   pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --ceiling 3
+   pnpm tsx scripts/predictive-go-no-go.ts --database --days 30 --seeds 20 --hours 8 --campaign <pilot campaign's uuid> --agents 10,15,20
+   ```
+
+   The figures go into §9 beside the histogram figures, and Manas gives the go on them. The pilot
+   campaign's own answer rate should be under about 40% (§9's recommendation).
+3. **The release.** The release carrying phase 3 is on staging and production; its migrations ran
+   (0097, and 0098 for the `machine` outcome); the golden end-to-end suite's predictive spec passed
+   on the release candidate (`pnpm e2e --grep predictive`, `docs/e2e.md`).
+4. **The server.** The pilot's deployment runs `MEDIA_WORKERS=0` (PD5): with media workers every
+   predictive campaign dials 1:1 and New campaign shows Predictive disabled with that reason.
+5. **The carrier.** The account dials on a carrier that declares `cancelsRinging` (Plivo or
+   Twilio, PR2; never VoiceLink); for the pilot, the tenant's own Plivo account already proven on
+   power campaigns. Answering-machine detection stays off for the pilot's first week unless it
+   was tried on staging on that carrier (stage 8, `docs/carriers.md`).
+6. **The campaign.** A team of at least the minimum (10 agents ticked and on shift; under it the
+   campaign dials 1:1, PD9), a shared list, the no-agent message chosen and listened to, target 2%
+   and pause limit 3% (the defaults), most calls per free agent 2.0 (the default; a cautious
+   first day may start at 1.5). The supervisors and agents were told what changes for them: calls
+   ring for the team, the customer's card arrives as they answer, and a few customers may hear the
+   recorded message when nobody is free.
+7. **Watching.** The overview dashboard's *Predictive: engine* row shows the pilot campaign, the
+   alert `agy-predictive-abandoned-near-target` routes to whoever watches the pilot, and that
+   person is named for each pilot day.
+
+8. **Success, set before day 1.** Written down and agreed with Manas before the flag goes on, so
+   the pilot is judged against a bar, not explained afterwards. A starting proposal: agents' talk
+   time at least 25% above the baseline below; the pilot's abandoned rate (all pilot days pooled)
+   at or under the target (2%), and no closed day over the pause limit (3%); no customer complaint
+   tied to the pilot; pooled bind latency p99 under 150 ms.
+9. **A baseline.** At least 5 power days of the same campaign (or the same list type) and team,
+   collected before the switch: agents, answer rate, talk time per agent hour, abandoned rate. The
+   pilot's days are compared with these, not with days nobody kept.
+10. **Duration and checkpoints.** Two weeks, with a go/stop review at day 3 and day 7, each with a
+    named decider (Manas, or who he names) and the watcher's figures.
+11. **Lines.** The account's line limit (`max_concurrent_calls`) at least the ceiling × the agents
+    (20 lines for 10 agents at 2.0); under it the gain is capped silently by the account's split.
+12. **Customers who call back.** Every ring cancelled as surplus leaves a missed call, and a
+    customer who heard the message will often ring back. Before day 1: an inbound route on the
+    pilot campaign's caller IDs (`docs/inbound.md`), sticky to the agent who last spoke to the
+    caller where there is one, else to the campaign's agents; and enough caller IDs for the
+    dials: at ceiling 2.0 the campaign places about twice the dials an hour of a power campaign,
+    and a number that rings too often is more likely to be marked as spam by caller-ID apps.
+13. **The message.** Recorded for the pilot and listened to: it says who is calling and that the
+    customer will be called back, in under 10 seconds; for collections it never mentions the debt
+    (someone else may have answered).
+14. **The agents' briefing.** Calls now ring for the team and the customer's card arrives as they
+    answer, so the customer is already on the line: speak first ("Hello, this is <name> from
+    <company>"). With the answering-machine check on, the customer may have waited a few seconds
+    in silence.
+15. **The answering-machine check.** Its staging verification (PR46) has an owner and a date before
+    any pilot campaign turns it on; until then it stays off.
+16. **Out of hours.** Who may switch the campaign back to power (or turn the flag off) in the
+    evening and at weekends, and how they are reached.
+
+**Turning it on.** In super-admin's flags, `agency_predictive_enabled` on the pilot **account**
+(not the tenant), with the reason ("Predictive pilot, <campaign>, approved by Manas on <date>").
+Then, in the console, only that account's New campaign and Settings show the dialling mode cards.
+Make the pilot campaign predictive while it is a draft or paused (Settings › Agents & timing), and
+start or resume it.
+
+**What to watch, every pilot day.**
+
+- The campaign's health strip: "Dialling 1:1: …" with a reason means it is not dialling
+  predictively (the flag, media workers, the carrier, or too few agents); expected only while
+  agents log in or leave.
+- The campaign's predictive panel (Insights) and the dashboard's *Predictive: engine* row: the
+  ratio (climbs from 1:1 after each restart, PR18); today's abandoned rate against the target and
+  the pause limit (judged from 50 answered calls); the abandons with no agent free; the rings
+  cancelled; the answer-to-agent wait; the pooled bind latency (p99 under 150 ms); abandons with
+  `station_lost` or `bind_failed` (a workstation problem, not pacing).
+- The alert `agy-predictive-abandoned-near-target` ("Alert runbooks" below; PR34 explains why it
+  can stay on while the brake works normally on a list with high answer rates).
+- The agents: cards arriving late or empty, calls with silence at the start, the waiting screen.
+
+**When to switch the campaign back to power** (pause it, Settings › Agents & timing › Power,
+resume; the mode changes only while paused):
+
+- the 24-hour guardrail paused it (`auto_paused_abandonment`), or a closed day's rate ended more
+  than 0.5 points over the target, or the pilot's pooled rate (all pilot days) is over the target
+  (a day's rate that sits round the target while the brake works is its normal state on a list
+  with high answer rates, PR8);
+- the pooled bind latency's p99 stays over 150 ms, or `station_lost` / `bind_failed` abandons
+  appear more than once an hour (a customer answered and reached nobody because of our side);
+- surplus cancels fail (`agency_predictive_surplus_dials_total{event="cancelled"}` flat while the
+  ratio is above 1 and agents are full, or carrier errors on hangups);
+- a complaint from a customer about a silent or dropped call that the call log ties to the pilot
+  (the call log names a no-agent abandon "No agent was free" and a machine "Answering machine"; a
+  ring cancelled as surplus is a cancelled call the campaign's predictive panel counts);
+- the supervisor asks.
+
+**Rolling back.**
+
+- *One campaign:* switch it to power as above.
+- *The account:* turn `agency_predictive_enabled` off for it. Every predictive campaign of the
+  account then dials 1:1 within about 10 s, keeps its mode and is never paused (PD10); calls
+  already ringing finish normally; New campaign stops offering Predictive. Switch the campaigns to
+  power afterwards so their settings say what they do.
+- *The release:* phase 3's migrations only add columns (0097, 0098), so an earlier image runs on
+  them; roll the image back as for any release ("Deployment invariants"). Turn the flag off first.
+
+**After the pilot.** Write up, in `docs/predictive.md`, the pilot's days: agents, answer rate, the
+talk-time gain against the same campaign's power days, the abandoned rate (pooled and worst day),
+the ratio's spread, the 1:1 spells and their reasons, bind latency, and what the agents and
+supervisors said. Manas decides whether to offer predictive to more accounts.
 
 ## Recordings
 

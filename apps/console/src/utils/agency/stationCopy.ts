@@ -94,6 +94,8 @@ export const STATION_COPY = {
   talkTime: 'Talk time',
   willPay: 'Will pay',
   numbersDialled: 'Numbers dialled',
+  /** CP19: predictive calls put through to the agent, in place of numbers dialled for them. */
+  callsTaken: 'Calls taken',
   customer: 'Customer',
   late: 'Late',
   myCallLaterList: 'My call-later list',
@@ -102,6 +104,16 @@ export const STATION_COPY = {
   callLaterSoon: (minutes: number) => (minutes <= 0 ? 'now' : `in ${minutes} min`),
   noAnswerFromLast: (n: number) => (n === 1 ? 'No answer from the last number.' : `No answer from the last ${n} numbers.`),
   diallingSubtitle: 'We are calling a customer for you. Stay on this screen.',
+  // Ring first (AS21): a predictive campaign's calls ring for the whole team, and the customer
+  // goes to the agent who has waited longest when they answer.
+  // The two lines sit in the waiting card under its headline, as in the agent app, never in the
+  // band: the band is the screen's polite live region, and the team's value is not announced.
+  teamRinging: 'Calls are ringing for your team…',
+  teamRingingLine: 'You will see the customer as soon as they answer.',
+  teamQuietLine: 'Calls ring for your whole team. You will see the customer as soon as they answer.',
+  // AS22: on a predictive campaign the customer answered before the agent was picked, so they are
+  // waiting when the call reaches the agent. One line, the first seconds of the call; the app says the same.
+  greetNow: 'The customer is already on the line. Greet them now.',
   takeBreak: 'Take break',
 
   // 02b banners

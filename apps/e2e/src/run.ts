@@ -24,6 +24,7 @@ import {
 } from './env.js';
 import { ensureInfra, freshDatabase, portOpen, takeRunLock, type Infra, type RunLock } from './infra.js';
 import { Simulator } from './sim/index.js';
+import { runSeed } from './sim/personas.js';
 import { superAdminLogin } from './fixtures/world.js';
 
 const log = (m: string) => console.log(`[e2e] ${m}`);
@@ -158,9 +159,10 @@ async function main(): Promise<number> {
     if (!skipBuild || !existsSync(join(UI_OUT.console, 'index.html')) || !existsSync(join(UI_OUT.superAdmin, 'index.html'))) buildUis();
     createSuperAdmin();
 
-    sim = new Simulator({ port: ports.sim, projectId: FIREBASE_PROJECT_ID, voicelink: VOICELINK, serverOrigin: urls.server });
+    const seed = runSeed(process.env['E2E_SIM_SEED']);
+    sim = new Simulator({ port: ports.sim, projectId: FIREBASE_PROJECT_ID, voicelink: VOICELINK, serverOrigin: urls.server, seed });
     await sim.start();
-    log(`sim: ${sim.origin} (VoiceLink ${sim.voicelink.baseUrl})`);
+    log(`sim: ${sim.origin} (VoiceLink ${sim.voicelink.baseUrl}), seed ${seed} (E2E_SIM_SEED=${seed} replays it)`);
 
     server = startServer(sim.voicelink.baseUrl);
     await waitReady(server);

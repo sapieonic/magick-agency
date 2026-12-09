@@ -25,6 +25,8 @@ function randomRun(seed: number): { figures: CampaignFigures; settings: Simulati
       agents: figures.agents,
       durationSec: intIn(random, 300, 1200),
       graceMs: intIn(random, 1, 5) * 1000,
+      // Half the runs give the earlier what-if wait, half the live pick at once (PR17).
+      answerWaitMs: random() < 0.5 ? 0 : intIn(random, 1, 5) * 1000,
       brake: {
         ceiling: 1 + Math.round(random() * 20) / 10,
         targetAbandonedPct: 1 + random() * 4,
@@ -66,7 +68,7 @@ describe('simulate: worked cases', () => {
     expect(predictive.ratio.max).toBe(1);
   });
 
-  it('predictive over the ratio abandons a customer not joined within the grace', () => {
+  it('predictive over the ratio abandons a customer no agent takes', () => {
     // 10 agents, minimum 1, ceiling 3: the brake climbs, every dial answers, so customers outnumber agents.
     const r = simulate(ALWAYS, { agents: 10, durationSec: 600, brake: { ceiling: 3, minimumAgents: 1 } }, 'predictive', 1);
     expect(r.ratio.max).toBeGreaterThan(1);
@@ -94,8 +96,10 @@ describe('simulate: worked cases', () => {
 
   describe('reads a non-finite setting as its default, as brakeSettings does', () => {
     const NON_FINITE = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
-    // Predictive over the ratio: the grace, the tick and the line limit all change the run.
+    // Predictive over the ratio: the wait, the tick and the line limit all change the run.
     const base: SimulationSettings = { agents: 10, durationSec: 600, brake: { ceiling: 3, minimumAgents: 1 } };
+    // The grace bounds the wait, so it changes a run only when customers may wait.
+    const waiting: SimulationSettings = { ...base, answerWaitMs: 3000 };
 
     it('a non-finite duration runs the default hour, not to the event cap', () => {
       const asDefault = simulate(ALWAYS, { agents: 1 }, 'predictive', 1);
@@ -105,7 +109,7 @@ describe('simulate: worked cases', () => {
       }
     });
 
-    for (const key of ['tickMs', 'graceMs', 'maxEvents', 'lineLimit'] as const) {
+    for (const key of ['tickMs', 'answerWaitMs', 'maxEvents', 'lineLimit'] as const) {
       it(`a non-finite ${key} runs as if it were left out`, () => {
         const asDefault = simulate(ALWAYS, base, 'predictive', 1);
         expect(asDefault.truncated).toBe(false);
@@ -116,10 +120,18 @@ describe('simulate: worked cases', () => {
       });
     }
 
+    it('a non-finite graceMs runs as if it were left out, when customers may wait', () => {
+      const asDefault = simulate(ALWAYS, waiting, 'predictive', 1);
+      for (const v of NON_FINITE) {
+        expect(simulate(ALWAYS, { ...waiting, graceMs: v }, 'predictive', 1), `graceMs: ${v}`).toEqual(asDefault);
+      }
+    });
+
     it('the settings above are not vacuous: a finite value of each changes the run', () => {
       const asDefault = simulate(ALWAYS, base, 'predictive', 1);
       expect(simulate(ALWAYS, { ...base, tickMs: 5000 }, 'predictive', 1)).not.toEqual(asDefault);
-      expect(simulate(ALWAYS, { ...base, graceMs: 0 }, 'predictive', 1)).not.toEqual(asDefault);
+      expect(simulate(ALWAYS, waiting, 'predictive', 1)).not.toEqual(asDefault);
+      expect(simulate(ALWAYS, { ...waiting, graceMs: 0 }, 'predictive', 1)).not.toEqual(simulate(ALWAYS, waiting, 'predictive', 1));
       expect(simulate(ALWAYS, { ...base, maxEvents: 100 }, 'predictive', 1)).not.toEqual(asDefault);
       expect(simulate(ALWAYS, { ...base, lineLimit: 2 }, 'predictive', 1)).not.toEqual(asDefault);
     });
@@ -227,25 +239,81 @@ describe('abandonment, counted call by call (the number the go/no-go reports)', 
   // Every dial answered 5 s after it is placed; 100 s of talk, no wrap-up; 10 agents, the brake
   // allowed to jump straight to its 2.0 ceiling. The first 10 dials (ratio 1) are answered at
   // about 6 s and hold every agent until about 106 s; then 20 dials go out (ratio 2), answered at
-  // about 111 s: 10 reach an agent and 10 wait. The grace is 3 s, so those 10 are abandoned at
-  // about 114 s, not before.
+  // about 111 s: 10 reach an agent and 10 find nobody free.
   const figures = {
     dials: 1, answerProbability: 1, timeToAnswerSec: [5], noAnswerSec: [30],
     connected: [{ talkSec: 100, wrapupSec: 0 }], agents: 10, periodSec: 1, talkSec: 0,
   };
-  const run = (durationSec: number) =>
-    simulate(figures, { agents: 10, durationSec, brake: { stepUp: 1, ceiling: 2 } }, 'predictive', 1);
+  const run = (durationSec: number, answerWaitMs?: number) =>
+    simulate(figures, { agents: 10, durationSec, answerWaitMs, brake: { stepUp: 1, ceiling: 2 } }, 'predictive', 1);
 
-  it('abandons exactly the customers no agent reached within the grace, and only once it has passed', () => {
-    expect(run(113)).toMatchObject({ dials: 30, answered: 30, connected: 20, abandoned: 0 });
-    expect(run(116)).toMatchObject({ dials: 30, answered: 30, connected: 20, abandoned: 10 });
+  it('by default (the live system, PR17) abandons the customers who find nobody free at the answer, at once', () => {
+    expect(run(111)).toMatchObject({ dials: 30, answered: 10, connected: 10, abandoned: 0 });
+    expect(run(112)).toMatchObject({ dials: 30, answered: 30, connected: 20, abandoned: 10 });
     const done = run(130);
     expect(done).toMatchObject({ answered: 30, connected: 20, abandoned: 10 });
     expect(done.abandonedRate).toBeCloseTo(10 / 30, 12);
   });
 
+  it('with a 3 s wait, abandons them only once the wait has passed', () => {
+    expect(run(113, 3000)).toMatchObject({ dials: 30, answered: 30, connected: 20, abandoned: 0 });
+    expect(run(116, 3000)).toMatchObject({ dials: 30, answered: 30, connected: 20, abandoned: 10 });
+    expect(run(130, 3000)).toMatchObject({ answered: 30, connected: 20, abandoned: 10 });
+  });
+
+  it('a wait is never longer than the grace', () => {
+    expect(run(130, 60_000)).toEqual(run(130, 3000));
+    expect(simulate(figures, { agents: 10, durationSec: 130, graceMs: 0, answerWaitMs: 3000, brake: { stepUp: 1, ceiling: 2 } }, 'predictive', 1))
+      .toEqual(run(130));
+  });
+
   it('power on the same figures never abandons', () => {
     expect(simulate(figures, { agents: 10, durationSec: 130 }, 'power', 1).abandoned).toBe(0);
+  });
+});
+
+describe('the answer wait: the live pick at once (PR17) against a wait for an agent to free up', () => {
+  // Every dial answered 5 s after it is placed; 2 s of talk, no wrap-up; 10 agents, the brake
+  // allowed to jump to 2.0. At about 22 s a wave of 20 customers answers together: 10 reach an
+  // agent, 10 find nobody free; those 10 agents are free again 2 s later.
+  const figures = {
+    dials: 1, answerProbability: 1, timeToAnswerSec: [5], noAnswerSec: [30],
+    connected: [{ talkSec: 2, wrapupSec: 0 }], agents: 10, periodSec: 1, talkSec: 0,
+  };
+  const run = (durationSec: number, answerWaitMs?: number) =>
+    simulate(figures, { agents: 10, durationSec, answerWaitMs, brake: { stepUp: 1, ceiling: 2 } }, 'predictive', 1);
+
+  it('with no wait, the 10 with nobody free are abandoned at the answer, though agents free up 2 s later', () => {
+    expect(run(22)).toMatchObject({ answered: 40, connected: 30, abandoned: 10 });
+    expect(run(24)).toMatchObject({ answered: 40, connected: 30, abandoned: 10 });
+  });
+
+  it('with a 3 s wait, the agents who free up take them', () => {
+    expect(run(22, 3000)).toMatchObject({ answered: 40, connected: 30, abandoned: 0 });
+    expect(run(24, 3000)).toMatchObject({ answered: 40, connected: 40, abandoned: 0 });
+  });
+
+  it('a wait shorter than the time to free up abandons them, once it has passed', () => {
+    expect(run(24, 1000)).toMatchObject({ answered: 40, connected: 30, abandoned: 10 });
+  });
+
+  it('the brake sees a customer abandoned at once as one who waited: it steps down', () => {
+    // The ticks of the first 59 s, before the first minute check: 1:1 to 15 s (0–14), then 2.0;
+    // the wave at about 22 s is read by the adjustment at 30 s (2.0 → 1.8) and still in the
+    // minute's samples at 45 s (→ 1.6, PR6). Mean (15 × 1 + 15 × 2 + 15 × 1.8 + 14 × 1.6) ÷ 59
+    // = 1.6; uncounted, the ratio would stay at 2.0 (mean about 1.75).
+    const r = run(59);
+    expect(r.abandoned).toBeGreaterThan(0);
+    expect(r.ratio.max).toBe(2);
+    expect(r.ratio.mean).toBeCloseTo(1.6, 9);
+  });
+
+  it('power is unchanged by the wait (it reserves an agent before each dial)', () => {
+    for (const seed of [1, 2, 3]) {
+      const f = busyFigures(seed);
+      const at = (answerWaitMs: number) => simulate(f, { agents: 20, durationSec: 900, answerWaitMs }, 'power', seed);
+      expect(at(3000), `seed ${seed}`).toEqual(at(0));
+    }
   });
 });
 

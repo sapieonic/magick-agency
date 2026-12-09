@@ -17,6 +17,11 @@
 //    calls-per-second gate in front of the create-call keeps us under it (TW12). The gate counts
 //    a subaccount's dials in its owner's window (`twilio-account-owner.ts`), read from the
 //    account's `owner_account_sid` (`GET /2010-04-01/Accounts/{sid}.json`).
+//  - Answering-machine detection, when the dial asks (`MachineDetection=Enable` with
+//    `MachineDetectionTimeout`, `AsyncAmd` left false): synchronous, so Twilio holds the call until
+//    its verdict and then fetches the answer `Url` with `AnsweredBy` (`human`, `machine_start`,
+//    `fax`, `unknown`; `unknown` when the timeout is reached). Twilio's AMD reference
+//    (docs/twilio.md TW11, amended).
 //
 // Every request goes to the fixed host `TWILIO_API_BASE` (TW5), never one from tenant data or
 // env, with redirects refused (so the Authorization header cannot be forwarded) and a timeout.
@@ -24,19 +29,20 @@
 // HMAC: it is never logged, put in an error, or on a span; nor is a URL carrying a token.
 import { createChildLogger } from '@magick-agency/observability';
 import { trackCarrierDialRefusal } from '@magick-agency/observability/metrics/voice';
-import type {
-  AnnouncementResponseParams,
-  AnswerResponseOptions,
-  CallEvent,
-  CarrierHttpRequest,
-  InitiateCallResult,
-  IvrStepRenderParams,
-  MediaStreamConfig,
-  OutboundCallRequest,
-  ProviderCallStatus,
-  ProviderCapabilities,
-  StartRecordingRequest,
-  TelephonyProvider,
+import {
+  MACHINE_DETECTION_MAX_SECONDS,
+  type AnnouncementResponseParams,
+  type AnswerResponseOptions,
+  type CallEvent,
+  type CarrierHttpRequest,
+  type InitiateCallResult,
+  type IvrStepRenderParams,
+  type MediaStreamConfig,
+  type OutboundCallRequest,
+  type ProviderCallStatus,
+  type ProviderCapabilities,
+  type StartRecordingRequest,
+  type TelephonyProvider,
 } from '../types.js';
 import type { AppConfig } from '../../config/index.js';
 import type { ResolvedCredential } from '../credentials/credential-service.js';
@@ -283,6 +289,20 @@ export interface TwilioAdapterOptions extends TwilioSettings {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/**
+ * The create-call parameters that ask Twilio for synchronous answering-machine detection:
+ * `MachineDetection=Enable` (a verdict as soon as Twilio has one: `human`, `machine_start`, `fax`
+ * or `unknown`; `DetectMessageEnd` would wait for the greeting to end, holding a person longer
+ * for a verdict we only hang up on) and `MachineDetectionTimeout`, the longest it listens before
+ * answering `unknown`, {@link MACHINE_DETECTION_MAX_SECONDS} (Twilio takes 3–59, default 30).
+ * `AsyncAmd` is left false (its default): asynchronous detection answers the call to us first and
+ * sends a machine's verdict after an agent may have been joined.
+ */
+export function appendTwilioMachineDetection(form: URLSearchParams): void {
+  form.append('MachineDetection', 'Enable');
+  form.append('MachineDetectionTimeout', String(MACHINE_DETECTION_MAX_SECONDS));
+}
+
 export class TwilioAdapter implements TelephonyProvider {
   readonly name = PROVIDER;
   /**
@@ -471,6 +491,7 @@ export class TwilioAdapter implements TelephonyProvider {
     form.append('StatusCallbackEvent', 'completed');
     form.append('Timeout', String(this.settings.ringTimeoutSeconds));
     form.append('TimeLimit', String(timeLimit));
+    if (req.machineDetection) appendTwilioMachineDetection(form);
     log.info(
       {
         callId: req.callId,
@@ -480,6 +501,7 @@ export class TwilioAdapter implements TelephonyProvider {
         answerUrl: redactUrlTail(answerUrl),
         statusUrl: redactUrlTail(statusUrl),
         timeLimit,
+        machineDetection: req.machineDetection === true,
         rateWaitMs: gate.waitedMs,
       },
       'Initiating Twilio call',

@@ -123,19 +123,19 @@ export interface CampaignConfigIssue {
  *    `OUR_FAULT_REDIAL_BOUND`, which is deliberately **not** reachable from this
  *    validator — a regulated repeat-dial limit config can raise is not a limit.
  *
- *  - **`machine` is refused**. With AMD off nothing
- *    can ever classify an outcome as `machine` — a call answered by voicemail is
- *    `connected` — so a rule here is not a typo that gets ignored, it is a
- *    configured retry that will never once fire. Voicemail retry is
- *    disposition-driven instead.
+ *  - **`machine` is ACCEPTED** (it was refused while nothing could produce it).
+ *    Answering-machine detection settles a dial a machine answered as `machine`
+ *    (docs/predictive.md stage 8), the customer's own ledger like `no_answer`, with a
+ *    default in `DEFAULT_RETRY_POLICY`. On a campaign with detection off the rule is
+ *    stored and read once detection is turned on; voicemail an agent heard stays
+ *    `connected` and disposition-driven.
  *
- *  - **`invalid` is REFUSED**. It is a real outcome, unlike `machine`,
+ *  - **`invalid` is REFUSED**. It is a real outcome,
  *    but `resolveRetryDecision` returns `suppressed` for it **before** the line
  *    that reads `policy?.[outcome]` (the contact state machine routes `invalid` straight to
  *    `suppressed`, not to `exhausted`). So neither `policy.invalid` nor
  *    `DEFAULT_RETRY_POLICY.invalid` can ever be read for that outcome — the key
- *    is structurally unreachable, which is exactly the silent no-op the `machine`
- *    rule exists to prevent.
+ *    is structurally unreachable: a silent no-op, which this validator exists to prevent.
  *
  *    ⚠️ The fix is to refuse the KEY, **not** to make `resolveRetryDecision`
  *    consult it. "A bad number does not become good" is the settled rule and
@@ -157,8 +157,8 @@ export interface CampaignConfigIssue {
  *
  *    Accepted rather than refused because that asymmetry is exactly the one this
  *    validator is *for*: a key an operator can only use to be MORE cautious than
- *    the platform is a real lever, unlike `machine` (never fires) or `invalid`
- *    (short-circuited before the policy is read). Refusing it would take away the
+ *    the platform is a real lever, unlike `invalid` (short-circuited before the
+ *    policy is read). Refusing it would take away the
  *    only way to say "do not keep re-dialling a number my agents keep cancelling
  *    on", which on a compliance-sensitive product is a request an operator is
  *    entitled to make.
@@ -176,14 +176,15 @@ export const RETRY_POLICY_OUTCOMES = [
   'agent_disconnected',
   'orphaned',
   'canceled',
+  'machine',
 ] as const;
 
 /**
  * Keys refused because an EARLIER-CHECKED branch makes them unreachable, rather
  * than because they are not real outcomes. Separated from
  * {@link SILENTLY_INERT_OUTCOMES} because the reason — and so the message an
- * operator needs — is completely different: `machine` never happens, whereas
- * `invalid` happens constantly and is simply never retried.
+ * operator needs — is completely different: those keys name no outcome at all, whereas
+ * `invalid` is a real outcome that happens constantly and is simply never retried.
  */
 const SUPPRESSED_BEFORE_POLICY_OUTCOMES = new Set(['invalid']);
 
@@ -192,7 +193,7 @@ const SUPPRESSED_BEFORE_POLICY_OUTCOMES = new Set(['invalid']);
  * the generic "not a call outcome" message would not tell an operator why the
  * rule they carefully configured never fired.
  */
-const SILENTLY_INERT_OUTCOMES = new Set(['machine', 'voicemail', 'answering_machine']);
+const SILENTLY_INERT_OUTCOMES = new Set(['voicemail', 'answering_machine']);
 
 /** `HH:MM` or `HH:MM:SS` — Postgres renders a `TIME` column as the latter. */
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
@@ -684,7 +685,7 @@ function validateRetryPolicy(policy: unknown): CampaignConfigIssue[] {
       issues.push({
         field: `retry_policy.${key}`,
         message: SILENTLY_INERT_OUTCOMES.has(key)
-          ? `'${key}' is never a call outcome — with answering-machine detection off, a call answered by voicemail is classified 'connected'. A rule here would never fire. Configure voicemail retry on the 'voicemail' disposition instead, where it is applied.`
+          ? `'${key}' is never a call outcome, so a rule here would never fire. A call the answering-machine check hangs up is 'machine' (set its retry there); with the check off, a call answered by voicemail is 'connected'. Configure voicemail retry on the 'voicemail' disposition instead, where it is applied.`
           : SUPPRESSED_BEFORE_POLICY_OUTCOMES.has(key)
             ? `'${key}' is a real outcome, but a retry rule on it can never fire: an unreachable number is suppressed the moment it is classified, before any retry policy is consulted, because a bad number does not become good on a redial. Remove the key — suppression already handles it. To stop calling a contact for any other reason, use the 'do_not_call' disposition.`
             : `'${key}' is not a call outcome. Valid keys: ${RETRY_POLICY_OUTCOMES.join(', ')}.`,
@@ -895,7 +896,6 @@ const UNMAPPABLE_OUTCOME_REASON: Readonly<Record<Exclude<AgencyAttemptOutcome, A
   agent_disconnected: 'it is our own fault, not something the customer did',
   orphaned: 'it is our own fault, not something the customer did',
   canceled: 'it is a dial we stopped ourselves, not something the customer did',
-  machine: 'it never happens: answering-machine detection is off, so a voicemail is a connected call',
 };
 
 /** The tail of both "this entry claims a consequence" refusals (OD3). */

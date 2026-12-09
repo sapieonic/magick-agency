@@ -7,6 +7,7 @@ import {
 } from './agencyAgentPerformance';
 import { agentDisplayName } from './agencyAgentFloor';
 import { unmeasuredCell, withheldRateCell, type RosterCell } from './agencyAgentRoster';
+import { connectRateFewOwnDials, connectRateRungForTeam, FEW_OWN_DIALS_SHORT, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from './agency/callsTaken';
 import type {
   AgencyGroupDimension,
   AgencyGroupPage,
@@ -342,13 +343,24 @@ export function contributionSuccessRateReportable(row: AgencyGroupRow): boolean 
  * than "not enough calls", which would imply a number is being held back when
  * there is none.
  *
- * `null` is unreachable on an attempts-driven read — `COUNT(*)` over an
- * inner-joined `GROUP BY` filtered on `dialed_at IS NOT NULL` cannot emit a zero,
- * so `attempts >= 1` on every served row — so the null arm is the module-level
- * inert fallback rather than a sentence about a state nobody can explain. Same
- * derivation and same deletion as the roster's `connectRateCell`.
+ * A served row stands for at least one attempt reserved to the agent (`COUNT(*)`
+ * over an inner-joined `GROUP BY` filtered on `dialed_at IS NOT NULL`), a dial or a
+ * predictive call they took: `attempts + calls_taken >= 1`. `attempts` is 0 on a
+ * cell of nothing but calls taken (CP19), whose null rate the calls-taken branches
+ * below word first. The null arm after them is the module-level inert fallback
+ * rather than a sentence about a state nobody can explain, as the roster's
+ * `connectRateCell` keeps its own.
  */
 export function contributionConnectRateCell(row: AgencyGroupRow): RosterCell {
+  // CP19: a cell of predictive calls the agent took, with no rate to quote, says why.
+  const quotable = row.connect_rate_pct !== null && contributionRatesReportable(row);
+  if (connectRateRungForTeam(quotable, row, row.attempts)) {
+    return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
+  }
+  // A few dials of their own beside calls taken: too few of THEIR dials, not "not enough calls".
+  if (connectRateFewOwnDials(quotable, row, row.attempts)) {
+    return { ...withheldRateCell(row.attempts, 'dials'), text: FEW_OWN_DIALS_SHORT };
+  }
   if (row.connect_rate_pct === null) return unmeasuredCell();
   // A connect rate's denominator is DIALS. The roster's words and the roster's
   // helper, so the two tables cannot come to say this differently.

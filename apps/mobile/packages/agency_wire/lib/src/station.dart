@@ -48,6 +48,10 @@ enum StationEvent implements WireEnum {
   /// answered started or ended unanswered. See [DialActivityFrame].
   dialActivity('dial_activity'),
 
+  /// Ring first (AS21): a predictive campaign's dials ringing for the whole
+  /// team, no agent's yet. See [TeamDialActivityFrame].
+  teamDialActivity('team_dial_activity'),
+
   /// Inbound calls: sent only to a station that declared [StationCapability.inbound]
   /// on its upgrade (`caps=inbound`). See [InboundCallFrame].
   inboundCall('inbound_call'),
@@ -123,6 +127,7 @@ sealed class StationFrame {
         'manual_call' => ManualCallFrame.fromJson(decoded),
         'queue' => QueueFrame.fromJson(decoded),
         'dial_activity' => DialActivityFrame.fromJson(decoded),
+        'team_dial_activity' => TeamDialActivityFrame.fromJson(decoded),
         'inbound_call' => InboundCallFrame.fromJson(decoded),
         'customer_waiting' => CustomerWaitingFrame.fromJson(decoded),
         'supervisor_message' => SupervisorMessageFrame.fromJson(decoded),
@@ -209,6 +214,7 @@ final class ReadyFrame extends StationFrame {
     this.pendingBreakReason,
     this.queue,
     this.dialActivity,
+    this.teamDialActivity,
     this.help,
   }) : stateRaw = stateRaw ?? state.wire,
        pendingStateRaw = pendingStateRaw ?? pendingState?.wire;
@@ -233,6 +239,7 @@ final class ReadyFrame extends StationFrame {
       pendingBreakReason: j.strOrNull('pending_break_reason'),
       queue: queue == null ? null : QueueState.fromJson(queue),
       dialActivity: DialActivity.tryFromJson(j['dial_activity']),
+      teamDialActivity: TeamDialActivity.tryFromJson(j['team_dial_activity']),
       help: SessionHelp.tryFromJson(j['help']),
     );
   }
@@ -250,6 +257,13 @@ final class ReadyFrame extends StationFrame {
   /// count 0. Never set beside [activeAttempt]. Read leniently: a malformed
   /// one is null here, never the whole snapshot lost to an [UnknownFrame].
   final DialActivity? dialActivity;
+
+  /// Ring first (AS21): present exactly when the session's campaign is
+  /// predictive, ringing or not; null on a power campaign, a soft-phone
+  /// session, and from a server older than the field. Its presence is how the
+  /// station knows the campaign's calls ring for the team. Read leniently, as
+  /// [dialActivity].
+  final TeamDialActivity? teamDialActivity;
 
   /// The break's code when [state] is `break` (e.g. `device_away`: the app was
   /// paused for leaving the foreground). Null when not on break, on a break
@@ -288,6 +302,7 @@ final class ReadyFrame extends StationFrame {
       other.pendingBreakReason == pendingBreakReason &&
       other.queue == queue &&
       other.dialActivity == dialActivity &&
+      other.teamDialActivity == teamDialActivity &&
       other.help == help;
 
   @override
@@ -302,6 +317,7 @@ final class ReadyFrame extends StationFrame {
     pendingBreakReason,
     queue,
     dialActivity,
+    teamDialActivity,
     help,
   );
 
@@ -542,12 +558,16 @@ final class CampaignStateFrame extends StationFrame {
     String? reasonRaw,
     required this.dialing,
     required this.message,
+    this.diallingMode,
   }) : statusRaw = statusRaw ?? status.wire,
        reasonRaw = reasonRaw ?? reason.wire;
 
   factory CampaignStateFrame.fromJson(Map<String, Object?> j) {
     final status = j.str('status');
     final reason = j.str('reason');
+    // Optional and never fatal: absent (an older server) or not a string is null, and the frame's
+    // other fields still apply.
+    final mode = j['dialling_mode'];
     return CampaignStateFrame(
       campaignId: j.str('campaign_id'),
       status: CampaignStatus.fromWire(status),
@@ -556,6 +576,7 @@ final class CampaignStateFrame extends StationFrame {
       reasonRaw: reason,
       dialing: j.boolean('dialing'),
       message: j.str('message'),
+      diallingMode: mode is String ? DiallingMode.fromWire(mode) : null,
     );
   }
 
@@ -571,6 +592,11 @@ final class CampaignStateFrame extends StationFrame {
   /// Fallback copy for a reason this build does not recognise.
   final String message;
 
+  /// The campaign's mode now (AS21), null from an older server. A switch
+  /// (only while paused) is first said by the resume's frame: `power` clears
+  /// the team's words, `predictive` starts them.
+  final DiallingMode? diallingMode;
+
   @override
   StationEvent get event => StationEvent.campaignState;
 
@@ -581,10 +607,11 @@ final class CampaignStateFrame extends StationFrame {
       other.statusRaw == statusRaw &&
       other.reasonRaw == reasonRaw &&
       other.dialing == dialing &&
-      other.message == message;
+      other.message == message &&
+      other.diallingMode == diallingMode;
 
   @override
-  int get hashCode => Object.hash(campaignId, statusRaw, reasonRaw, dialing, message);
+  int get hashCode => Object.hash(campaignId, statusRaw, reasonRaw, dialing, message, diallingMode);
 
   @override
   String toString() => 'CampaignStateFrame($campaignId, $statusRaw, $reasonRaw, dialing: $dialing)';
@@ -857,6 +884,39 @@ final class DialActivityFrame extends StationFrame {
 
   @override
   String toString() => 'DialActivityFrame($campaignId, $activity)';
+}
+
+/// Ring first (AS21): whether a predictive campaign's dials ring for the team
+/// changed. Sent on a change, at most once a second, only to the campaign's
+/// agents who are `available`; one entering `available` is sent the value
+/// once. The `ready` frame's [ReadyFrame.teamDialActivity] carries it at
+/// reconnect. Carries no contact, number or attempt id.
+///
+/// A new event rather than a new meaning of `dial_activity`: a build from
+/// before it decodes it as an [UnknownFrame] and ignores it.
+///
+/// Contract: `AgencyStationTeamDialActivityFrame` (`agency/station.ts`).
+final class TeamDialActivityFrame extends StationFrame {
+  const TeamDialActivityFrame({required this.campaignId, required this.activity});
+
+  factory TeamDialActivityFrame.fromJson(Map<String, Object?> j) =>
+      TeamDialActivityFrame(campaignId: j.str('campaign_id'), activity: TeamDialActivity.fromJson(j));
+
+  final String campaignId;
+  final TeamDialActivity activity;
+
+  @override
+  StationEvent get event => StationEvent.teamDialActivity;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TeamDialActivityFrame && other.campaignId == campaignId && other.activity == activity;
+
+  @override
+  int get hashCode => Object.hash(campaignId, activity);
+
+  @override
+  String toString() => 'TeamDialActivityFrame($campaignId, $activity)';
 }
 
 /// An inbound call offered to or connected with this station changed: the
@@ -1183,6 +1243,43 @@ final class DialActivity {
 
   @override
   String toString() => 'DialActivity(ringing: $ringing, unanswered: $unansweredInARow)';
+}
+
+/// Ring first (AS21): whether any of a predictive campaign's dials, which ring
+/// with no agent until the customer answers, is ringing now. A yes or no, not
+/// a count.
+///
+/// Contract: `AgencyTeamDialActivity` (`agency/station.ts`).
+@immutable
+final class TeamDialActivity {
+  const TeamDialActivity({required this.ringing});
+
+  factory TeamDialActivity.fromJson(Map<String, Object?> j) => TeamDialActivity(ringing: j.boolean('ringing'));
+
+  /// [value] as team dial activity, or null when absent or unreadable (the
+  /// optional `ready.team_dial_activity`; the frame itself stays strict).
+  static TeamDialActivity? tryFromJson(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    try {
+      return TeamDialActivity.fromJson(value);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// At least one of the campaign's ring-first dials is ringing now.
+  final bool ringing;
+
+  Map<String, Object?> toJson() => <String, Object?>{'ringing': ringing};
+
+  @override
+  bool operator ==(Object other) => other is TeamDialActivity && other.ringing == ringing;
+
+  @override
+  int get hashCode => ringing.hashCode;
+
+  @override
+  String toString() => 'TeamDialActivity(ringing: $ringing)';
 }
 
 /// The contact handed to the agent at reservation.

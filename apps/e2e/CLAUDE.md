@@ -17,9 +17,10 @@ pnpm lint
   is its whole environment; `apps/server/.env` is never loaded) or by `src/server-preload.mjs`
   for hosts fixed in code. If a feature needs a vendor the simulator lacks, add it to `src/sim/`
   and point the server at it the same way; a seam change in the server is the last resort.
-- **Customer behaviour comes from the number's last two digits** (`src/sim/voicelink.ts`,
-  `PERSONA_BY_SUFFIX`; `phoneWithPersona()` in the fixtures). Keep the table in `docs/e2e.md` §2
-  in step.
+- **Customer behaviour comes from the number's last two digits** (`src/sim/personas.ts`,
+  `PERSONA_BY_SUFFIX`, the same on both carriers; `phoneWithPersona()` in the fixtures). Keep the
+  table in `docs/e2e.md` §2 in step. `random` (07) draws from the run's seed and the number:
+  `E2E_SIM_SEED` replays a run; a failed test prints the seed.
 - **Seed through APIs, never SQL**; drive in the UI only what the spec is about. Every test gets
   its own tenant (`world`); specs must not depend on each other or on order.
 - **No fixed sleeps** to wait for something to happen: wait on the UI or on `sim.*`. A sleep is
@@ -29,7 +30,8 @@ pnpm lint
   them.
 - After each test every simulated call still live is hung up (`endLiveCalls` in
   `fixtures/test.ts`); still, end and file the calls a spec starts, as an agent would.
-- The carrier is the server's test mock (`apps/server/test/mocks/voicelink`), imported, so a
+- The carriers are the server's test mocks (`apps/server/test/mocks/voicelink`, and
+  `apps/server/test/mocks/plivo` behind `/plivo`, one account per tenant credential), imported, so a
   change there reaches this package's lint (CI runs it with the server's scope).
 - Ports 3031 / 5185 / 5186 / 3041, database `magick_agency_e2e`, Redis db 15; `assertSafeTargets`
   refuses anything else, and a run holds a lock on its database (a second one refuses to start).

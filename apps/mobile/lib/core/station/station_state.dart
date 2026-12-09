@@ -37,6 +37,11 @@ import '../softphone/call_state.dart' show newerCall;
 ///   `dial_activity` frame and the `ready` snapshot. A `reserved` clears it
 ///   (the server resets its count there and sends no frame to say so). The
 ///   gap held between one dial and the next is the controller's, not this.
+/// * `teamDialActivity` (ring first, AS21): on a predictive campaign, whether
+///   its dials ring for the team, from the `ready` snapshot (present exactly
+///   on a predictive campaign, so its presence says the calls ring for the
+///   team) and the `team_dial_activity` frame, which moves it only once a
+///   `ready` has stated it. Nothing else moves it, and it moves nothing else.
 /// * `callShownSinceStated`: whether a call was on the station since
 ///   [agentStateSince] was last stated. Each hidden dial that rings out ends
 ///   with `agent_state: available` and a fresh `since`, though the agent never
@@ -198,6 +203,7 @@ final class StationState {
     this.manualCall,
     this.queue,
     this.dialActivity,
+    this.teamDialActivity,
     this.inboundCall,
     this.customerWaiting,
     this.retiredInbound = const [],
@@ -254,6 +260,10 @@ final class StationState {
   /// in a row ended unanswered. Null reads as neither (and is all an
   /// early-binding account ever has).
   final DialActivity? dialActivity;
+
+  /// Ring first (AS21): whether a predictive campaign's dials ring for the
+  /// team now. Null on every other campaign.
+  final TeamDialActivity? teamDialActivity;
 
   /// The station's inbound call: the newest copy seen, from an `inbound_call`
   /// frame or an adopted HTTP answer (`newerInboundCall`, the frame winning a
@@ -352,6 +362,7 @@ final class StationState {
     Object? manualCall = _keep,
     Object? queue = _keep,
     Object? dialActivity = _keep,
+    Object? teamDialActivity = _keep,
     Object? inboundCall = _keep,
     Object? customerWaiting = _keep,
     List<InboundCall>? retiredInbound,
@@ -379,6 +390,8 @@ final class StationState {
         manualCall: identical(manualCall, _keep) ? this.manualCall : manualCall as ManualCall?,
         queue: identical(queue, _keep) ? this.queue : queue as QueueState?,
         dialActivity: identical(dialActivity, _keep) ? this.dialActivity : dialActivity as DialActivity?,
+        teamDialActivity:
+            identical(teamDialActivity, _keep) ? this.teamDialActivity : teamDialActivity as TeamDialActivity?,
         inboundCall: identical(inboundCall, _keep) ? this.inboundCall : inboundCall as InboundCall?,
         customerWaiting:
             identical(customerWaiting, _keep) ? this.customerWaiting : customerWaiting as CustomerWaitingFrame?,
@@ -400,7 +413,7 @@ final class StationState {
   String toString() => 'StationState($connection, $agentState, live: ${live?.attemptId}, '
       'retained: ${retainedAttempt?.attemptId}, wrapup: ${wrapup?.attemptId}, release: ${release?.reasonRaw}, '
       'pendingBreak: $pendingBreakCode, missedPings: $missedPings, manual: $manualCall, queue: $queue, '
-      'dial: $dialActivity, inbound: $inboundCall, waiting: ${customerWaiting?.inboundCallId})';
+      'dial: $dialActivity, team: $teamDialActivity, inbound: $inboundCall, waiting: ${customerWaiting?.inboundCallId})';
 }
 
 // ─── Actions ────────────────────────────────────────────────────────────────
@@ -463,10 +476,14 @@ final class ReleasedAction extends StationAction {
 }
 
 final class CampaignStateAction extends StationAction {
-  const CampaignStateAction({required this.dialing, this.message, this.reason});
+  const CampaignStateAction({required this.dialing, this.message, this.reason, this.diallingMode});
   final bool dialing;
   final String? message;
   final CampaignChangeReason? reason;
+
+  /// The campaign's mode as the frame says (AS21); null from an older server,
+  /// and [DiallingMode.unknown] from a newer one, both leaving the team value.
+  final DiallingMode? diallingMode;
 }
 
 /// [offsetMs]: the estimator's new offset, or null when the pong carried no sample.
@@ -526,6 +543,12 @@ final class QueueAction extends StationAction {
 final class DialActivityAction extends StationAction {
   const DialActivityAction(this.activity);
   final DialActivity activity;
+}
+
+/// A `team_dial_activity` frame for this station's campaign (ring first, AS21).
+final class TeamDialActivityAction extends StationAction {
+  const TeamDialActivityAction(this.activity);
+  final TeamDialActivity activity;
 }
 
 /// An `inbound_call` frame's call (a frame whose call did not read is never
@@ -640,6 +663,8 @@ StationState _reduce(StationState state, StationAction action) {
         // Absent means not ringing, count 0. Never beside a live attempt: the
         // call it would describe is the one on screen.
         dialActivity: active == null ? frame.dialActivity : null,
+        // Present exactly on a predictive campaign (AS21); absent clears it.
+        teamDialActivity: frame.teamDialActivity,
         // Re-sent after `ready` while the caller still waits.
         customerWaiting: null,
       );
@@ -740,12 +765,28 @@ StationState _reduce(StationState state, StationAction action) {
       }
       return next;
 
-    case CampaignStateAction(:final dialing, :final message, :final reason):
+    case CampaignStateAction(:final dialing, :final message, :final reason, :final diallingMode):
       final shown = dialing ? null : message;
       final why = dialing ? null : reason;
-      return dialing == state.dialing && shown == state.campaignMessage && why == state.campaignReason
+      // The mode changes only while paused and agents stay connected through a
+      // pause: the resume's frame says it (AS21). Power: the team's words go and
+      // later team frames are not taken. Predictive: not ringing, outright, until
+      // a team frame says otherwise. A held `ringing: true` goes too: the server
+      // forgets a paused campaign's value, and a ring held from before the pause
+      // would otherwise stay on screen after the resume (amended 2026-12-09).
+      final team = switch (diallingMode) {
+        DiallingMode.power => null,
+        DiallingMode.predictive => state.teamDialActivity?.ringing == false
+            ? state.teamDialActivity
+            : const TeamDialActivity(ringing: false),
+        _ => state.teamDialActivity,
+      };
+      return dialing == state.dialing &&
+              shown == state.campaignMessage &&
+              why == state.campaignReason &&
+              team == state.teamDialActivity
           ? state
-          : state._with(dialing: dialing, campaignMessage: shown, campaignReason: why);
+          : state._with(dialing: dialing, campaignMessage: shown, campaignReason: why, teamDialActivity: team);
 
     case PongAction(:final offsetMs):
       final offset = offsetMs ?? state.clockOffsetMs;
@@ -799,6 +840,11 @@ StationState _reduce(StationState state, StationAction action) {
 
     case DialActivityAction(:final activity):
       return activity == state.dialActivity ? state : state._with(dialActivity: activity);
+
+    case TeamDialActivityAction(:final activity):
+      // Only on a campaign `ready` said rings for the team.
+      final held = state.teamDialActivity;
+      return held == null || held == activity ? state : state._with(teamDialActivity: activity);
 
     case SessionStateAction(:final response):
       if (response.state != state.agentState || state.agentStateSince != null) return state;

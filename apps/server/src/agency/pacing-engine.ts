@@ -119,7 +119,7 @@ import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type A
 import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pacing';
 import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
 import type { PooledCandidates, PooledDialer } from './predictive/pooled-dialing.js';
-import { campaignCancelsRinging, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
+import { campaignMaySurplusCancel, countsTowardMinimum, predictiveOneToOneReason } from './predictive/runtime-conditions.js';
 import { predictiveFlagOn } from './predictive/flag.js';
 import { BRAKE_ADJUST_MS, PredictivePacingState, surplusPlaced } from './pacing/predictive-pacing-state.js';
 import {
@@ -818,6 +818,18 @@ export class PacingEngine {
     this.reservedReturn = r;
   }
 
+  /**
+   * Told of each campaign this engine no longer dials predictively (AS21): one a tick finds not
+   * predictive (switched to power, only while paused), and one it stops leading (stopped,
+   * completed, deleted, the lease lost or the flag gate). The team's dial activity forgets it, so
+   * its agents are sent no more team frames and its entry does not outlive the campaign.
+   */
+  private notPredictive: ((campaignId: string) => void) | null = null;
+
+  registerNotPredictive(listener: ((campaignId: string) => void) | null): void {
+    this.notPredictive = listener;
+  }
+
   private async returnReserved(sessionId: string): Promise<void> {
     if (this.reservedReturn) {
       await this.reservedReturn.returnReserved(sessionId);
@@ -1359,6 +1371,8 @@ export class PacingEngine {
     this.windowClosedAt.delete(campaignId);
     // A new leader starts the brake again at 1:1 (`pacing/predictive-pacing-state.ts`).
     this.forgetPredictive(campaignId);
+    // Nor its team's dial activity: no more team frames, and no entry kept for the process's life.
+    this.notPredictive?.(campaignId);
     this.pooledSessions.delete(campaignId);
     // What this campaign counted goes out now rather than at the next interval (a stop, a
     // completion, a lost lease). Off the path: never awaited, never rejects.
@@ -1714,6 +1728,8 @@ export class PacingEngine {
       if (campaign.status !== 'running' || campaign.dialling_mode !== 'predictive' || this.drainOnly.has(campaignId)) {
         this.forgetPredictive(campaignId);
       }
+      // A campaign made power: no more team frames to its agents (a map lookup when nothing is held).
+      if (campaign.dialling_mode !== 'predictive') this.notPredictive?.(campaignId);
 
       // ── Refuse BEFORE reserving anything, not after. ────────────────────────
       //
@@ -2232,7 +2248,8 @@ export class PacingEngine {
     // count: the second scan of the live calls is skipped.
     const cancel = this.predictive.surplus(campaign.id, {
       ringing, cancellable: ringing > 0 ? this.pooled.cancellablePooled(campaign.id) : 0, ratio, freeAgents: free,
-      cancelsRinging: campaignCancelsRinging(campaign),
+      // Never on a campaign that detects machines: a dial it reads as ringing may be answered (PR21 as amended for PR44).
+      cancelsRinging: campaignMaySurplusCancel(campaign),
     });
     if (cancel > 0) this.startSurplusCancel(campaign, cancel);
     return oneToOnePath ? null : { ratio, ringing, freeAgents: free };

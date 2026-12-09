@@ -37,7 +37,7 @@ const b = (key: string) => ({ kind: 'builtin', key }) as AgencyCompareMetricRef;
 function agent(id: string, o: Partial<Omit<CompareAgentSources, 'roster'>> & { roster?: Partial<CompareAgentSources['roster']> } = {}): CompareAgentSources {
   return {
     agent_user_id: id,
-    roster: { connected: 40, successes: 16, talk_seconds: 2400, wrapup_seconds: 800, measured_wrapups: 40, human_connects: 36, first_dials: 60, ...o.roster },
+    roster: { attempts: 70, connected: 40, successes: 16, talk_seconds: 2400, wrapup_seconds: 800, measured_wrapups: 40, human_connects: 36, first_dials: 60, ...o.roster },
     occupancy: o.occupancy ?? { shift_seconds: 28_800, by_state: { available: 20_000, reserved: 800.4, on_call: 4000, wrapup: 1000.3, break: 2999.3, offline: 500 } },
     rollup: o.rollup ?? new Map<string | null, number>([['interested', 16], ['will_pay', 8], ['refused', 10], [null, 3], ['no_disposition', 1], ['voicemail', 2]]),
     promises: o.promises ?? { promises: 9, amount: 12_345.5, other_conversations: 2 },
@@ -208,5 +208,54 @@ describe('assembleCompareResponse', () => {
     expect(() => assembleCompareResponse({
       campaignId: 'c', from: 'x', to: 'y', timezone: 'UTC', asOf: new Date(0), metrics, trendMetric: null, picked: ['zz'], cohort, names: new Map(), trend: null,
     })).toThrow(/not in the cohort/);
+  });
+});
+
+describe('predictive calls taken (CP19): the connect rate over dials placed for the agent', () => {
+  // Six agents on power work; Asha, who only took predictive calls (300 conversations, no dial
+  // placed for her); Meera, with 10 dials of her own and 200 calls taken; Ravi, with 12 power
+  // dials of his own (floor 20) and 30 predictive calls taken; Kiran, 30 taken and no dial.
+  const team = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => agent(x));
+  const asha = agent('asha', { roster: { attempts: 0, connected: 300, successes: 60, human_connects: 0, first_dials: 0, calls_taken: 300 } });
+  const meera = agent('meera', { roster: { attempts: 10, connected: 205, human_connects: 4, first_dials: 10, calls_taken: 200 } });
+  const ravi = agent('ravi', { roster: { attempts: 12, connected: 35, human_connects: 5, first_dials: 12, calls_taken: 30 } });
+  const kiran = agent('kiran', { roster: { attempts: 0, connected: 30, human_connects: 0, first_dials: 0, calls_taken: 30 } });
+  const m = resolve([b('connect_rate'), b('success_rate'), b('calls_handled')]);
+  const res = assembleCompareResponse({
+    campaignId: 'camp', from: 'x', to: 'y', timezone: 'UTC', asOf: new Date(0),
+    metrics: m.metrics, trendMetric: null, picked: ['asha', 'meera', 'a', 'ravi', 'kiran'], cohort: [...team, asha, meera, ravi, kiran], names: new Map(), trend: null,
+  });
+  const values = (id: string) => res.agents.find((x) => x.agent_user_id === id)!.values;
+
+  it('an agent who only took predictive calls: no connect rate, withheld as rung for the team (never 100%)', () => {
+    expect(values('asha')['connect_rate']).toMatchObject({ value: null, numerator: 0, denominator: 0, reportable: false, withheld: 'rung_for_team' });
+    // Their calls handled and success rate are calls they handled.
+    expect(values('asha')['calls_handled']).toMatchObject({ value: 300, reportable: true });
+    expect(values('asha')['success_rate']).toMatchObject({ value: 60 / 300, reportable: true });
+  });
+
+  it('dials of her own under the floor beside calls taken: too few, with the dials she had, never rung for the team', () => {
+    expect(values('meera')['connect_rate']).toMatchObject({ value: 0.4, denominator: 10, reportable: false, withheld: 'too_few' });
+  });
+
+  it('12 dials of his own (floor 20) and 30 calls taken: too few, not rung for the team', () => {
+    expect(values('ravi')['connect_rate']).toMatchObject({ numerator: 5, denominator: 12, reportable: false, withheld: 'too_few' });
+  });
+
+  it('no dial of their own and 30 calls taken: rung for the team', () => {
+    expect(values('kiran')['connect_rate']).toMatchObject({ value: null, denominator: 0, reportable: false, withheld: 'rung_for_team' });
+  });
+
+  it('a power agent is unchanged', () => {
+    expect(values('a')['connect_rate']).toMatchObject({ value: 36 / 60, reportable: true, withheld: null });
+  });
+
+  it('no finding is ever made on the connect rate (neutral, CP10), predictive or not', () => {
+    expect([...res.findings, ...res.not_clear].filter((f) => f.metric === 'connect_rate')).toEqual([]);
+  });
+
+  it('the band leaves out the rates it cannot quote; the pooled rate is over dials placed for agents', () => {
+    expect(res.cohort.per_metric['connect_rate']!.agents_rated).toBe(6);
+    expect(res.cohort.per_metric['connect_rate']!.pooled).toBeCloseTo((6 * 36 + 4 + 5) / (6 * 60 + 10 + 12), 9);
   });
 });

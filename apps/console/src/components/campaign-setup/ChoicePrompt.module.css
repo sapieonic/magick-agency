@@ -1,0 +1,28 @@
+/* Two settings that cannot be combined, asked where it happens (ChoicePrompt). */
+
+.prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-lg);
+  background: var(--warning-subtle);
+  /* Room above the top bar and below the sticky save bar when it is scrolled into view. */
+  scroll-margin-top: 72px;
+  scroll-margin-bottom: 112px;
+}
+
+.text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

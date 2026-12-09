@@ -2,6 +2,7 @@ import { agentDurationLong, agentPct, agentSeconds } from '../../agencyAgentPerf
 import { AGENCY_ROSTER_MIN_RATE_DENOMINATOR } from '../../../types/agency-stats';
 import type { AgencyRosterAgentRowWithName } from '../../../types/agency-stats';
 import { formatCount } from '../../format/number';
+import { connectRateFewOwnDials, connectRateRungForTeam, FEW_OWN_DIALS_SHORT, RUNG_FOR_TEAM_SHORT, RUNG_FOR_TEAM_WORDS } from '../callsTaken';
 
 /*
   The roster's per-row cells: each metric as measured / withheld / unmeasured,
@@ -24,6 +25,8 @@ export type RosterCell =
       /** An em dash. The explanation is {@link note}, never a `0`. */
       text: string;
       note: string;
+      /** The full reason for a tooltip, where the note is a short form of one (CP19's "Rung for the team"). */
+      why?: string;
     }
   | {
       kind: 'withheld';
@@ -160,27 +163,38 @@ export function successRateReportable(row: AgencyRosterAgentRowWithName): boolea
 /**
  * The connect rate for one row.
  *
- * ── There is no "no dials" copy here, and its absence is deliberate ────────
- * An earlier revision rendered *"No dials in this window"* for
- * `connect_rate_pct === null`, and had a test constructing `attempts: 0` to prove
- * it. **That row cannot exist.** The server builds the roster from
- * `rosterAttemptTotals`, which is a `COUNT(*) … GROUP BY s.agent_user_id` over
- * rows already filtered on `dialed_at IS NOT NULL` — a group only exists because
- * at least one dial fell in it, so `attempts >= 1` on every served row and
- * `ratePct(connected, attempts)` therefore never divides by zero. An agent who
- * was logged in and never handed a call has no line at all; the repository's own
- * header states that ("the row set is ATTEMPTS-driven").
+ * ── Which rows exist, and why there is no "no dials" copy ───────────────────
+ * The server builds the roster from `rosterAttemptTotals`, a `COUNT(*) … GROUP BY
+ * s.agent_user_id` over attempts already filtered on `dialed_at IS NOT NULL`: a row
+ * exists for any attempt reserved to the agent in the window, whether a dial placed
+ * for them or a predictive call they took (`pooled`, CP19). So `attempts +
+ * calls_taken >= 1` on every served row, but `attempts` alone (dials placed for the
+ * agent, AGENCY_AGENT_ATTEMPT_METRICS_SQL) is 0 for an agent who only took
+ * predictive calls, and their `connect_rate_pct` is null. That case is the two
+ * calls-taken branches below ("Rung for the team", "Not enough of their own
+ * dials"), which run before the null arm. An agent who was logged in and handed no
+ * call at all still has no line (the repository's header: the row set is
+ * attempts-driven).
  *
- * A sentence for an impossible payload is worse than no sentence: it reads as a
- * state the product handles, and a test asserting it passes over data the server
- * cannot send — a pattern that passes tests without proving anything. So the null arm
- * is now the module's generic inert fallback: it still renders rather than
- * throwing if the shape ever changes, and it makes no claim about why.
+ * An earlier revision rendered *"No dials in this window"* for a null rate. With no
+ * calls taken a row has at least one dial of its own, so the null arm is left as the
+ * module's generic inert fallback: it renders rather than throwing if the shape ever
+ * changes, and it makes no claim about why.
  *
  * (Surfacing "logged in but never dialled" needs a field this payload does not
  * carry and is deferred to phase 02. It is not derivable here.)
  */
 export function connectRateCell(row: AgencyRosterAgentRowWithName): RosterCell {
+  // CP19: an agent who took predictive calls and has no rate to quote (none or too few dials
+  // placed for them) reads "—" with the reason, never "Not enough calls" over their 0 dials.
+  const quotable = row.connect_rate_pct !== null && row.rates_reportable;
+  if (connectRateRungForTeam(quotable, row, row.attempts)) {
+    return { kind: 'unmeasured', text: '—', note: RUNG_FOR_TEAM_SHORT, why: RUNG_FOR_TEAM_WORDS };
+  }
+  // A few dials of their own beside calls taken: too few of THEIR dials, not "not enough calls".
+  if (connectRateFewOwnDials(quotable, row, row.attempts)) {
+    return { ...withheldRateCell(row.attempts, 'dials'), text: FEW_OWN_DIALS_SHORT };
+  }
   if (row.connect_rate_pct === null) return unmeasuredCell();
   // The denominator of a CONNECT rate is dials. Rates and their denominators
   // travel together — the contract's rule, and the reason the two withheld cells

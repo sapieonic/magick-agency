@@ -8,6 +8,15 @@ import { useCallAnalysisProfiles } from '../../hooks/useCallAnalysisProfiles';
 import { CampaignTemplateSource } from '../../components/agency/campaignTemplates/CampaignTemplateSource';
 import { useFeatureFlagEnabled } from '../../hooks/useFeatureFlagEnabled';
 import { INBOUND_FLAG } from '../../utils/inbound/inboundFlag';
+import {
+  PREDICTIVE_FLAG,
+  abandonClipPlacement,
+  diallingModeLocked,
+  diallingModeLockedLine,
+  machineDetectionOffered,
+  predictiveUnavailable,
+  type DiallingPayloadScope,
+} from '../../utils/agency/dialling';
 import { errorCode } from '../../utils/agencyErrors';
 import {
   ASSIGNMENT_REFUSAL_COPY,
@@ -107,10 +116,12 @@ import {
   useAutomationEditor,
 } from '../../components/agency/automations/AutomationEditorContext';
 import { AgentsTimingStep } from '../campaigns/agency/setup/AgentsTimingStep';
+import { AbandonClipField } from '../campaigns/agency/setup/AbandonClipField';
 import { staffingFailureMessage, useCampaignStaffing } from '../../hooks/useCampaignStaffing';
 import { SETUP_STEPS, setupStepOfField, type SetupStepId } from '../../utils/campaignSetup/setupSteps';
 import { isPurposePresetId, withPreset } from '../../utils/campaignSetup/purposePresets';
 import {
+  ABANDON_CLIP_SECTION_ID,
   campaignSettingsSectionsFor,
   sectionIdOfHash,
   settingsTabOfChange,
@@ -247,9 +258,11 @@ export function AgencyCampaignSettingsPage() {
   // the flag is on (the server refuses a non-default value with it off).
   const assignmentEnabled = useFeatureFlagEnabled(CONTACT_ASSIGNMENT_FLAG);
   const inboundEnabled = useFeatureFlagEnabled(INBOUND_FLAG);
+  // How it dials (docs/predictive.md §3): shown, checked and sent only with the flag on.
+  const predictiveEnabled = useFeatureFlagEnabled(PREDICTIVE_FLAG);
   // Read by every viewer (`agency.campaigns.read`): an editor chooses from it, and a
   // read-only viewer is told which carrier account the campaign dials on.
-  const { carriers } = useAgencyCarriers();
+  const { carriers, mediaWorkers } = useAgencyCarriers();
 
   /*
     Who calls (CS10). The reads floor at `agency.supervise`, so a role below it reads none. The
@@ -432,7 +445,15 @@ export function AgencyCampaignSettingsPage() {
     "Other automation rules" without a link stays removed.
   */
   const automationEditor = useAutomationEditor({ enabled: canEdit, columns: imported.ready ? imported.columns : null });
-  const ruleChecks = automationEditor.checks;
+  /*
+    What the form is checked with: the rules where their editor is shown (MV93), and how it dials
+    where the flag is on, a predictive campaign without its message for when no agent is free a
+    finding (the form's `abandonClipId`; the server's 400 `predictive_needs_clip`).
+  */
+  const ruleChecks = useMemo(
+    () => (predictiveEnabled ? { ...automationEditor.checks, dialling: {} } : automationEditor.checks),
+    [automationEditor.checks, predictiveEnabled],
+  );
   const rulesListed = automationEditor.listed;
 
   /*
@@ -455,7 +476,14 @@ export function AgencyCampaignSettingsPage() {
     The sections this campaign's page has, in page order, each with its tab, by the rule search
     reads too (`campaignSettingsSectionsFor`).
   */
-  const sections = useMemo(() => campaignSettingsSectionsFor({ canSupervise }), [canSupervise]);
+  /* The message is under Predictive on a campaign stored as predictive (flag on), else in Advanced (CS39). */
+  const storedMode = campaign?.dialling_mode ?? 'power';
+  /* How to dial is shown with the flag off too on a campaign stored as predictive, to switch it to Power (CS45). */
+  const diallingShown = predictiveEnabled || storedMode === 'predictive';
+  const sections = useMemo(
+    () => campaignSettingsSectionsFor({ canSupervise, predictive: diallingShown, clipPlacement: abandonClipPlacement({ predictiveEnabled, mode: storedMode }) }),
+    [canSupervise, diallingShown, predictiveEnabled, storedMode],
+  );
   const historyVisible = sections.some((section) => section.id === 'roster-uploads');
 
   /* ── Tabs, links into them, and going to a finding ────────────────────── */
@@ -477,6 +505,8 @@ export function AgencyCampaignSettingsPage() {
   const [scrollTarget, setScrollTarget] = useState<{ id: string } | null>(null);
   /** Opens Agents & timing's Advanced for one render (the step keeps it open): a link landed inside it. */
   const [advancedPulse, setAdvancedPulse] = useState(false);
+  /** Opens How to dial's Predictive settings for one render: a link landed on How to dial (the message is there). */
+  const [diallingPulse, setDiallingPulse] = useState(false);
   /** The navigation (its location) last opened at its section, or found to name none. */
   const handledLocation = useRef<typeof location | null>(null);
   /*
@@ -498,6 +528,8 @@ export function AgencyCampaignSettingsPage() {
     if (!section) return;
     setTab(section.tab);
     if (section.advanced) setAdvancedPulse(true);
+    // How to dial, or the message where it is under Predictive: its fold opens.
+    if (section.id === 'dialling-mode' || (section.id === ABANDON_CLIP_SECTION_ID && !section.advanced)) setDiallingPulse(true);
     setScrollTarget({ id: section.id });
   }, [ready, location, sections]);
 
@@ -508,6 +540,10 @@ export function AgencyCampaignSettingsPage() {
   useEffect(() => {
     if (advancedPulse) setAdvancedPulse(false);
   }, [advancedPulse]);
+
+  useEffect(() => {
+    if (diallingPulse) setDiallingPulse(false);
+  }, [diallingPulse]);
 
   /** A tab whose first field with a finding takes focus, once it is on screen. */
   const [focusRequest, setFocusRequest] = useState<{ tab: SetupStepId } | null>(null);
@@ -593,6 +629,12 @@ export function AgencyCampaignSettingsPage() {
     const assignmentScope: AssignmentPayloadScope = !assignmentEnabled && !assignmentResetPending
       ? 'none'
       : modeLocked ? 'settings_only' : 'all';
+    // How it dials: nothing with the flag off (PD10), but Power on a campaign stored as predictive
+    // (CS45: the server needs the flag only to make one predictive); the mode only while it may
+    // change (§3).
+    const diallingScope: DiallingPayloadScope = !predictiveEnabled
+      ? (campaign?.dialling_mode === 'predictive' && !diallingModeLocked(campaign?.status) ? 'power_only' : 'none')
+      : diallingModeLocked(campaign?.status) ? 'settings_only' : 'all';
     /*
       The carrier account is sent only when it moves, or when the stored record names
       none (an older campaign, pinned to the service's own account as before). Naming it
@@ -646,7 +688,7 @@ export function AgencyCampaignSettingsPage() {
       const updated = await updateAgencyCampaign(
         id,
         {
-          ...buildConfigPayload(config, assignmentScope, { automationRules: rulesListed }),
+          ...buildConfigPayload(config, assignmentScope, { automationRules: rulesListed, dialling: diallingScope }),
           ...recordingFields,
           ...(sendName ? { name: trimmedName } : {}),
           ...(sendBreakReasons ? { break_reasons: breakReasonsPayload(breakReasons) } : {}),
@@ -778,7 +820,7 @@ export function AgencyCampaignSettingsPage() {
     id, config, name, callerIds, carrier, recording, recordingEnabled, analyticsEnabled,
     tenantId, accountId, showToast, assignmentEnabled, campaign, saved, assignmentResetPending, seedForm, commitCampaign,
     breakReasons, station, factsContext, selectColumns, imported.latest, staffing, staffingChanged, staffingTicks, goToFinding,
-    ruleChecks, rulesListed,
+    ruleChecks, rulesListed, predictiveEnabled,
   ]);
 
   /** Put back what is saved: every field and tick, and no error left from the edits. */
@@ -942,7 +984,9 @@ export function AgencyCampaignSettingsPage() {
   // it (disabled or revoked): shown as it is rather than silently swapped on save.
   // Offered only when there is a choice to make.
   const carrierChoices = carriers ? carrierOptions(carriers, carrierOfCampaign(campaign)) : [];
-  const carrierLabel = carriers?.find((c) => sameCarrier(c, carrier))?.label ?? null;
+  /** The form's carrier account as `/carriers` lists it: its label and what it can do (§3). */
+  const carrierListing = carriers?.find((c) => sameCarrier(c, carrier)) ?? null;
+  const carrierLabel = carrierListing?.label ?? null;
   // Add contacts as the header offers it: not on an archived campaign (AR7), nor on an ended one.
   const canAddContacts = canEdit && !isArchivedCampaign(campaign) && campaignEnding(campaign.status) === null;
 
@@ -1201,12 +1245,40 @@ export function AgencyCampaignSettingsPage() {
                   />
                 ) : undefined}
                 assignment={assignmentEnabled ? { modeLocked: assignmentModeLocked(campaign.status) } : undefined}
+                dialling={predictiveEnabled
+                  ? {
+                    unavailable: predictiveUnavailable({ carrier: carrierListing, mediaWorkers }),
+                    // Moved in this edit: a predictive save on a carrier that cannot is refused (409).
+                    carrierChanged: saved !== null && !sameCarrier(carrier, saved.carrier),
+                    machineDetection: machineDetectionOffered(carrierListing),
+                    lockedLine: diallingModeLocked(campaign.status) ? diallingModeLockedLine(campaign.status) : null,
+                    forceFoldOpen: diallingPulse,
+                  }
+                  : storedMode === 'predictive'
+                    ? {
+                      // The flag off on a predictive campaign (CS45): Predictive shown chosen but
+                      // disabled with its reason, Power selectable; a save sends only `dialling_mode: 'power'`.
+                      unavailable: 'flag_off',
+                      machineDetection: false,
+                      lockedLine: diallingModeLocked(campaign.status) ? diallingModeLockedLine(campaign.status) : null,
+                    }
+                    : undefined}
+                // The message, for every campaign (CS39): under Predictive, or in Advanced.
+                abandonClip={(finding, placement) => (
+                  <AbandonClipField
+                    value={config.abandonClipId}
+                    onChange={(abandonClipId) => setConfig((current) => (current ? { ...current, abandonClipId } : current))}
+                    finding={finding}
+                    placement={placement}
+                    readOnly={!canEdit}
+                  />
+                )}
                 inbound={inboundEnabled}
                 // Purpose & buttons shows them, in its Advanced.
                 unansweredOutcomes={false}
                 // A break limit's finding is held open; a link to a setting inside opens it once.
                 forceAdvancedOpen={breakLimitsInvalid || advancedPulse}
-                anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents' }}
+                anchors={{ whenToCall: 'calling-hours', agentScreen: 'recording', retries: 'dialling-retries', agentRules: 'agents', dialling: 'dialling-mode', abandonClip: ABANDON_CLIP_SECTION_ID }}
                 readOnly={!canEdit}
               />
             </AutomationEditorContext.Provider>

@@ -38,6 +38,8 @@ describe('which screen is on (spec §2)', () => {
     ['02c calls stopped', { agentState: 'available', dialing: false }, 'no_calls'],
     ['02c nothing due', { agentState: 'available', queue: { due: false, reason: 'queue_empty', next_due_at: null } }, 'no_calls'],
     ['02 a hidden dial ringing outranks nothing due', { agentState: 'available', diallingCustomer: true, queue: { due: false, reason: 'queue_empty', next_due_at: null } }, 'ready'],
+    ['02 calls ringing for the team outrank nothing due (AS21)', { agentState: 'available', teamCalls: 'ringing', queue: { due: false, reason: 'queue_empty', next_due_at: null } }, 'ready'],
+    ['02c nothing ringing for the team and nothing due (AS21)', { agentState: 'available', teamCalls: 'quiet', queue: { due: false, reason: 'queue_empty', next_due_at: null } }, 'no_calls'],
     ['03 call coming', { agentState: 'reserved', call: 'ringing' }, 'coming'],
     ['03 reserved with no attempt yet', { agentState: 'reserved' }, 'coming'],
     ['04 on call', { agentState: 'on_call', call: 'connected' }, 'on_call'],
@@ -88,6 +90,14 @@ describe('the band says where the agent is (spec §3)', () => {
     [{ agentState: 'available', queue: { due: false, reason: 'queue_empty', next_due_at: null } }, 'No customers are waiting. Stay on this screen.'],
   ])('02c says why calls stopped, in its own words', (patch, subtitle) => {
     expect(v(patch).subtitle).toBe(subtitle);
+  });
+
+  it('02 the band never carries the team\'s words (AS21): its live region does not move with the team value', () => {
+    expect(v({ agentState: 'available', teamCalls: 'ringing' }).subtitle).toBe('Next call is coming. Stay on this screen.');
+    expect(v({ agentState: 'available', teamCalls: 'quiet' }).subtitle).toBe('Next call is coming. Stay on this screen.');
+    expect(v({ agentState: 'available', teamCalls: null }).subtitle).toBe('Next call is coming. Stay on this screen.');
+    expect(v({ agentState: 'available', teamCalls: 'ringing' }).title).toBe(v({ agentState: 'available', teamCalls: 'quiet' }).title);
+    expect(v({ agentState: 'available' }).subtitle).toBe('Next call is coming. Stay on this screen.');
   });
 
   it('02c names the next time when there is one', () => {

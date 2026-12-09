@@ -22,12 +22,16 @@ import type { AgencyRetrySelector } from '../../types/agency-spine';
  *    never call one customer at the same time.
  */
 
-const carrierMocks = vi.hoisted(() => ({ listAgencyCarriers: vi.fn(async () => [] as unknown[]) }));
+const carrierMocks = vi.hoisted(() => ({ listAgencyCarriers: vi.fn(async () => ({ carriers: [] as unknown[], media_workers: false })) }));
 const mocks = vi.hoisted(() => ({
   retryPreview: vi.fn(),
   createRetry: vi.fn(),
   useTenant: vi.fn(),
   usePhoneNumbers: vi.fn(),
+  flags: new Set<string>(),
+}));
+vi.mock('../../contexts/FeatureFlagsContext', () => ({
+  useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flags.has(flag) }),
 }));
 
 vi.mock('../../api/agencyCampaigns', () => ({
@@ -176,6 +180,7 @@ async function confirmCreate() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.flags = new Set();
   mocks.useTenant.mockReturnValue({
     tenantId: 'tenant-1',
     accountId: 'account-1',
@@ -287,6 +292,31 @@ describe('a parent that is still running', () => {
     renderDialog();
     await screen.findByTestId('retry-matched');
     expect(screen.queryByTestId('retry-parent-running')).toBeNull();
+  });
+});
+
+describe('a predictive parent (PD12)', () => {
+  it('says the retry dials as the parent does, changed while a draft or paused', async () => {
+    mocks.flags = new Set(['agency_predictive_enabled']);
+    renderDialog({ campaign: { dialling_mode: 'predictive' } });
+    const note = await screen.findByTestId('retry-predictive');
+    expect(note.textContent).toBe(
+      `The retry dials predictively, as ${PARENT.name} does. You can change that in its settings while it is a draft or paused.`,
+    );
+  });
+
+  it('with the flag off, says it dials 1:1 and can be switched to Power (CS45)', async () => {
+    renderDialog({ campaign: { dialling_mode: 'predictive' } });
+    const note = await screen.findByTestId('retry-predictive');
+    expect(note.textContent).toBe(
+      `The retry is predictive, as ${PARENT.name} is. Predictive dialling is not turned on for this account, so it dials 1:1. You can switch it to Power in its settings while it is a draft or paused.`,
+    );
+  });
+
+  it('says nothing for a power parent', async () => {
+    renderDialog();
+    await screen.findByTestId('retry-matched');
+    expect(screen.queryByTestId('retry-predictive')).toBeNull();
   });
 });
 
@@ -652,17 +682,23 @@ describe('the parent’s carrier account in the caller-ID picker', () => {
   const pinned = { telephony_provider: 'plivo', telephony_credential_id: CRED };
 
   it('is named by its label from the carriers list', async () => {
-    carrierMocks.listAgencyCarriers.mockResolvedValueOnce([
-      { telephony_provider: 'plivo', telephony_credential_id: CRED, label: 'Acme main', status: 'active' },
-    ]);
+    carrierMocks.listAgencyCarriers.mockResolvedValueOnce({
+      carriers: [
+        { telephony_provider: 'plivo', telephony_credential_id: CRED, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false },
+      ],
+      media_workers: false,
+    });
     renderDialog({ campaign: pinned });
     expect(await screen.findByText('No numbers on Pravah (Acme main) are assigned to this account.')).toBeTruthy();
   });
 
   it('says the account is not active when the list no longer offers it', async () => {
-    carrierMocks.listAgencyCarriers.mockResolvedValueOnce([
-      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
-    ]);
+    carrierMocks.listAgencyCarriers.mockResolvedValueOnce({
+      carriers: [
+        { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false },
+      ],
+      media_workers: false,
+    });
     renderDialog({ campaign: pinned });
     expect(await screen.findByText('This campaign’s Pravah carrier account is not active.')).toBeTruthy();
   });

@@ -51,7 +51,7 @@ const EXPECTED = {
   },
   // Predictive dialling (PD1): tenant and account only, no env default; gates making a campaign predictive.
   agency_predictive_enabled: {
-    default: false, envVar: undefined, clientExposed: undefined, scopes: ['tenant', 'account'],
+    default: false, envVar: undefined, clientExposed: true, scopes: ['tenant', 'account'],
   },
 } as const;
 
@@ -92,6 +92,7 @@ describe('agency flags', () => {
       agency_campaign_templates_enabled: false,
       agency_automations_enabled: false,
       agency_talking_style_enabled: false,
+      agency_predictive_enabled: false,
     };
     expect(Object.keys(map)).not.toContain('agency_late_binding');
     expect(Object.keys(map)).not.toContain('agency_talking_style_daily_cap');
@@ -159,10 +160,10 @@ describe('agency_talking_style_enabled: per tenant only', () => {
 
 /*
  * Predictive dialling's governance gate (PD1): off, and never on for every tenant at once. These fail
- * if anyone gives it a global scope, an env default, a bulk rollout, or lets it reach a browser before
- * the console offers anything for it (phase 3).
+ * if anyone gives it a global scope, an env default or a bulk rollout. It reaches the browser since
+ * phase 3, where New campaign and Settings offer the mode only where it is on (PR1).
  */
-describe('agency_predictive_enabled: a governance gate, off, offering nothing yet', () => {
+describe('agency_predictive_enabled: a governance gate, off by default, read by the console', () => {
   const def = AGENCY_FLAGS.agency_predictive_enabled;
 
   it('is a boolean, off by default, on tenants and accounts only', () => {
@@ -172,9 +173,9 @@ describe('agency_predictive_enabled: a governance gate, off, offering nothing ye
     expect(def.scopes).not.toContain('global');
   });
 
-  it('has no envVar and is not client-exposed', () => {
+  it('has no envVar, and is client-exposed for New campaign\'s mode cards (PR1, phase 3)', () => {
     expect('envVar' in def).toBe(false);
-    expect('clientExposed' in def).toBe(false);
+    expect(def.clientExposed).toBe(true);
   });
 
   it('is never bulk and needs a reason to turn on', () => {

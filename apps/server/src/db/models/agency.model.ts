@@ -47,7 +47,7 @@ import type {
 export type { CarrierAccountPauseReason };
 
 /**
- * Retry policy keyed by outcome. No `machine` key — AMD is out.
+ * Retry policy keyed by outcome (`machine` included: answering-machine detection, stage 8).
  *
  * ── READ THIS BEFORE CHANGING HOW REAPED ATTEMPTS ARE RETRIED ────────────────
  *
@@ -189,7 +189,7 @@ export interface AgencyCampaignRecord {
   predictive_min_agents: number;
   /** The no-agent action (PD2): `static_audio` plays `abandon_announcement_id`. */
   no_agent_action: AgencyNoAgentAction;
-  /** Answering-machine detection (PD6): stored, off; read from stage 8. */
+  /** Answering-machine detection (PD6), off by default: the dialler asks the carrier for it on each dial (stage 8). */
   machine_detection: boolean;
   /**
    * Why the campaign is currently paused, or NULL when it is not paused.
@@ -608,10 +608,13 @@ export interface AgencyAgentSessionRecord {
 /**
  * The station attach's session read (`readForStationAttach`): the session row, plus its
  * campaign's `assignment_mode` (null for a soft-phone session, which has no campaign), so the
- * attach reads the campaign row only when the mode needs it (contact assignment, CA3).
+ * attach reads the campaign row only when the mode needs it (contact assignment, CA3), and its
+ * `dialling_mode`.
  */
 export type AgencyStationAttachRecord = AgencyAgentSessionRecord & {
   campaign_assignment_mode: AgencyAssignmentMode | null;
+  /** The campaign's `dialling_mode` (null for a soft-phone session): a predictive one's `ready` says so (AS21). */
+  campaign_dialling_mode: AgencyDiallingMode | null;
 };
 
 /** A session on a campaign: the kind every campaign-scoped path works with. */
@@ -685,6 +688,10 @@ export interface AgencyCallAttemptRecord {
    * ratified definition and deliberately catches attempts nobody labelled.
    */
   abandon_reason: AgencyAbandonReason | null;
+  /** Placed ring first with no agent reserved (predictive, 0097); the agent, if any, was picked at the answer. */
+  pooled: boolean;
+  /** Hung up by pacing while ringing, as surplus to the free agents (PR21, 0097). */
+  surplus_cancelled: boolean;
   /**
    * The abandonment grace this attempt is judged by, in ms (0075, AG3): its campaign's
    * `abandonment_grace_ms` when the row was created, stamped by the INSERT itself and never

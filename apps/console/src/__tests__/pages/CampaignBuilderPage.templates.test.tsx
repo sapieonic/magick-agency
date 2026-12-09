@@ -124,7 +124,7 @@ function effective(
     chosen: template ? { scope: template.scope, sections: chosen } : null,
     basedOn: basedOn ? { sections: basedOn } : null,
     builtin: builtinTemplateSections(),
-    can: { record: true, assignment: true, inbound: true },
+    can: { record: true, assignment: true, inbound: true, predictive: true },
   });
   return { template, based_on: null, config: resolved.config, sources: resolved.sources, notes };
 }
@@ -374,6 +374,30 @@ describe('New campaign starts from a template (CS17)', () => {
     expect(body.record_calls).toBe(false);
     expect(body.phone_display).toBe('full');
     expect(body.daily_target_calls).toBeNull();
+  });
+
+  it('fills How to dial from the template, its chip at the block, and sends it on the create with the flag on (CS35)', async () => {
+    mocks.flags = { agency_campaign_templates_enabled: true, agency_predictive_enabled: true };
+    const template = { id: 'acc-1', name: 'Pune collections', version: 4, scope: 'account' } as const;
+    mocks.getEffectiveCampaignTemplate.mockResolvedValue(effective(template, {
+      ...ACCOUNT_SECTIONS, dialling: { dialling_mode: 'predictive', predictive_min_agents: 6 },
+    }, ORG_SECTIONS));
+    await renderPage();
+    typeName();
+    goToStep('Agents & timing');
+    const card = screen.getByTestId('dialling-mode');
+    expect((within(card).getByRole('radio', { name: 'Predictive' }) as HTMLInputElement).checked).toBe(true);
+    expect(within(card).getByTestId('section-source-chip').textContent).toBe('Account template');
+    expect((within(card).getByTestId('predictive-min-agents') as HTMLInputElement).value).toBe('6');
+    cleanup();
+
+    mocks.getEffectiveCampaignTemplate.mockResolvedValue(effective(template, {
+      ...ACCOUNT_SECTIONS, dialling: { dialling_mode: 'power', predictive_min_agents: 6 },
+    }, ORG_SECTIONS));
+    await renderPage();
+    typeName();
+    await save();
+    expect(createBody()).toMatchObject({ template_id: 'acc-1', dialling_mode: 'power', predictive_min_agents: 6 });
   });
 
   it('sends the agent screen and the break limits as changed on Agents & timing, and marks the sections changed', async () => {

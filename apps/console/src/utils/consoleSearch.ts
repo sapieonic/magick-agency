@@ -18,6 +18,7 @@ import {
 } from './consoleNav';
 import { CAMPAIGN_TABS, canOpenCampaignScreen, type CampaignTabId } from './agencyCampaignTabs';
 import { campaignSettingsSectionsFor } from './campaignSettingsSections';
+import { PREDICTIVE_FLAG } from './agency/dialling';
 import { hasPermission } from './permissions';
 
 /**
@@ -646,11 +647,13 @@ export interface SearchAnswer {
 
 /**
  * The campaign Settings sections search may link to: the ones every campaign's page has for
- * this reader (`campaignSettingsSectionsFor`). Agents is every campaign's (its break limits).
+ * this reader (`campaignSettingsSectionsFor`). Agents is every campaign's (its break limits); How
+ * to dial only with `agency_predictive_enabled` on.
  */
 export function searchableCampaignSections(gate: GateInput): CampaignSettingsSection[] {
   return campaignSettingsSectionsFor({
     canSupervise: hasPermission(gate.role, 'agency.supervise'),
+    predictive: gate.isFlagEnabled(PREDICTIVE_FLAG),
   });
 }
 

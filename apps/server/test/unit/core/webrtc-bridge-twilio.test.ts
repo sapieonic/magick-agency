@@ -889,3 +889,54 @@ describe('the missing-recording sweep (TW31)', () => {
     expect(await queueOf(mgr).due(DUE)).toHaveLength(4);
   });
 });
+
+describe('Twilio answering-machine detection (docs/predictive.md stage 8, PR44, PR45)', () => {
+  const dialAsking = (machineDetection: boolean) =>
+    dial(new WebRtcBridgeManager(makeGuardHost() as any, null), { ...TWILIO, machineDetection } as typeof TWILIO);
+  const machineAnswer = () => twilioEvent('answer', { CallSid: CALL_SID, CallStatus: 'in-progress', AnsweredBy: 'machine_start' });
+
+  it('a machine verdict at the answer of a call that asked: a hangup answer, outcome `machine`, never answered', async () => {
+    const mgr = await dialAsking(true);
+    expect(await mgr.answerCarrierCall(CALL_ID, machineAnswer(), 'twilio')).toBeNull();
+    expect(lifecycle.filter((e) => e.phase === 'answered')).toEqual([]);
+    const ended = lifecycle.filter((e) => e.phase === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', outcome: 'machine', answered: false });
+    // The carrier still holds the line at the answer: it is hung up by its Call SID too.
+    expect(twilioAdapter.endCall).toHaveBeenCalledWith(CALL_SID);
+    expect(mgr.getSession(CALL_ID)).toBeUndefined();
+  });
+
+  it('a machine verdict on a call that did not ask is ignored: an ordinary answer', async () => {
+    const mgr = await dialAsking(false);
+    expect(await mgr.answerCarrierCall(CALL_ID, machineAnswer(), 'twilio')).not.toBeNull();
+    expect(lifecycle.filter((e) => e.phase === 'answered')).toHaveLength(1);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toEqual([]);
+    expect(mgr.getSession(CALL_ID)!.answeredAt).not.toBeNull();
+  });
+
+  it('a machine verdict on the terminal before any answer: the machine end, the carrier not hung up again', async () => {
+    const mgr = await dialAsking(true);
+    await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', {
+      CallSid: CALL_SID, CallStatus: 'completed', CallDuration: '0', AnsweredBy: 'machine_end_beep',
+    }), 'twilio');
+    const ended = lifecycle.filter((e) => e.phase === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', outcome: 'machine', answered: false });
+    expect(lifecycle.filter((e) => e.phase === 'answered')).toEqual([]);
+    expect(twilioAdapter.endCall).not.toHaveBeenCalled();
+    expect(mgr.getSession(CALL_ID)).toBeUndefined();
+  });
+
+  it('a machine verdict on the terminal after the answer: still a conversation', async () => {
+    const mgr = await dialAsking(true);
+    expect(await mgr.answerCarrierCall(CALL_ID, ANSWER(), 'twilio')).not.toBeNull();
+    await mgr.handleCarrierStatus(CALL_ID, twilioEvent('status', {
+      CallSid: CALL_SID, CallStatus: 'completed', CallDuration: '42', AnsweredBy: 'machine_start',
+    }), 'twilio');
+    const ended = lifecycle.filter((e) => e.phase === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', answered: true });
+    expect(ended[0]!.outcome).not.toBe('machine');
+  });
+});

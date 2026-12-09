@@ -72,7 +72,7 @@ vi.mock('../../hooks/usePhoneNumbers', () => ({
 // cases are in `AgencyCampaignSettingsPage.carrier.test.tsx`.
 vi.mock('../../hooks/useAgencyCarriers', () => ({
   useAgencyCarriers: () => ({
-    carriers: [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' }],
+    carriers: [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false }],
     error: null,
   }),
 }));
@@ -1455,6 +1455,8 @@ describe('the tabs and the sections links land on', () => {
   });
 
   it('has every section on the page, in its own tab, in page order', async () => {
+    // How to dial is a section only with predictive dialling on (docs/predictive.md §3).
+    mocks.flags = new Set(['agency_predictive_enabled']);
     renderPage();
     await screen.findByLabelText(/campaign name/i);
     const anchors = CAMPAIGN_SETTINGS_SECTIONS.map((section) => {
@@ -1510,6 +1512,7 @@ describe('the tabs and the sections links land on', () => {
   it.each(CAMPAIGN_SETTINGS_SECTIONS.map((section) => [section.id, section.tab, section.advanced === true] as const))(
     'a link to #%s opens the %s tab and lands on it (Advanced open: %s)',
     async (sectionId, tab, advanced) => {
+      mocks.flags = new Set(['agency_predictive_enabled']);
       renderPage(`/agency/campaigns/camp-1/settings#${sectionId}`);
       await screen.findByLabelText(/campaign name/i);
       await waitFor(() => expect(scrolled).toEqual([sectionId]));

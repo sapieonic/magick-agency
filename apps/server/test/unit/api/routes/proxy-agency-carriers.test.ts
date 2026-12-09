@@ -5,6 +5,7 @@
 // VoiceLink service-only unless a test makes it take both modes. The RBAC floor
 // (`agency.campaigns.read`) is pinned by `proxy-agency-campaigns.routes.test.ts`.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { CarrierOverride } from '../../../helpers/carrier-catalog-double.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +13,12 @@ const mocks = vi.hoisted(() => ({
   credentials: vi.fn(),
   dialReady: vi.fn((_provider: string, _account: 'service' | 'tenant') => true),
   serviceReady: vi.fn((_provider: string) => true),
+  mediaWorkers: 0,
+}));
+
+// Whether this server runs media workers (PD5): predictive dials 1:1 on it (docs/predictive.md §3).
+vi.mock('../../../../src/config/index.js', () => ({
+  config: { processes: { get mediaWorkers() { return mocks.mediaWorkers; } } },
 }));
 
 // Whether a carrier can dial from this server (PL12) is its own module's question
@@ -20,7 +27,7 @@ vi.mock('../../../../src/telephony/carrier-dial-readiness.js', () => ({
   carrierDialReady: mocks.dialReady, serviceAccountDialReady: mocks.serviceReady,
 }));
 
-const carriers = vi.hoisted(() => ({} as Record<string, { accounts: { service: boolean; tenant: boolean } } | undefined>));
+const carriers = vi.hoisted(() => ({} as Record<string, CarrierOverride | undefined>));
 vi.mock('../../../../src/telephony/carrier-catalog.js', async (importOriginal) =>
   (await import('../../../helpers/carrier-catalog-double.js')).catalogDouble(await importOriginal(), carriers));
 
@@ -42,10 +49,16 @@ const cred = (o: Record<string, unknown>) => ({
   public_config: { auth_id: 'MAXXXXXXXXXXXXXXXXXX' }, secret_hint: '6789', ...o,
 });
 
+// Each carrier's real declarations (the conformance test pins them): VoiceLink cannot cancel a
+// ringing call or detect machines; Plivo does both (PD3, PR2; stage 8, PR44).
+const VOICELINK_CAPS = { supports_predictive: false, supports_machine_detection: false };
+const PLIVO_CAPS = { supports_predictive: true, supports_machine_detection: true };
+
 let app: FastifyInstance;
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  mocks.mediaWorkers = 0;
   carriers['voicelink'] = { accounts: { service: true, tenant: false } };
   mocks.dialReady.mockImplementation(() => true);
   mocks.serviceReady.mockImplementation(() => true);
@@ -68,10 +81,11 @@ describe('GET /proxy/agency/carriers', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       carriers: [
-        { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
-        { telephony_provider: 'plivo', telephony_credential_id: 'cred-1', label: 'Main', status: 'active' },
-        { telephony_provider: 'plivo', telephony_credential_id: 'cred-4', label: 'Second', status: 'active' },
+        { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', ...VOICELINK_CAPS },
+        { telephony_provider: 'plivo', telephony_credential_id: 'cred-1', label: 'Main', status: 'active', ...PLIVO_CAPS },
+        { telephony_provider: 'plivo', telephony_credential_id: 'cred-4', label: 'Second', status: 'active', ...PLIVO_CAPS },
       ],
+      media_workers: false,
     });
     expect(mocks.providers).toHaveBeenCalledWith('active');
     // The tenant's own credentials only (the repository filters by tenant; revoked are excluded there).
@@ -84,7 +98,7 @@ describe('GET /proxy/agency/carriers', () => {
     mocks.providers.mockResolvedValue([{ name: 'voicelink', status: 'active' }]);
     const res = await app.inject({ method: 'GET', url: '/proxy/agency/carriers' });
     expect(res.json().carriers).toEqual([
-      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
+      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', ...VOICELINK_CAPS },
     ]);
   });
 
@@ -92,7 +106,7 @@ describe('GET /proxy/agency/carriers', () => {
     mocks.dialReady.mockImplementation((provider: string) => provider !== 'plivo');
     const res = await app.inject({ method: 'GET', url: '/proxy/agency/carriers' });
     expect(res.json().carriers).toEqual([
-      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
+      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', ...VOICELINK_CAPS },
     ]);
     expect(mocks.dialReady).toHaveBeenCalledWith('plivo', 'tenant');
   });
@@ -103,7 +117,7 @@ describe('GET /proxy/agency/carriers', () => {
     mocks.credentials.mockResolvedValue([cred({ id: 'vl-1', provider: 'voicelink', label: 'Own line' })]);
     const res = await app.inject({ method: 'GET', url: '/proxy/agency/carriers' });
     expect(res.json().carriers).toEqual([
-      { telephony_provider: 'voicelink', telephony_credential_id: 'vl-1', label: 'Own line', status: 'active' },
+      { telephony_provider: 'voicelink', telephony_credential_id: 'vl-1', label: 'Own line', status: 'active', ...VOICELINK_CAPS },
     ]);
     expect(mocks.serviceReady).toHaveBeenCalledWith('voicelink');
     // A carrier with no service account is never asked.
@@ -126,9 +140,9 @@ describe('GET /proxy/agency/carriers', () => {
     const res = await app.inject({ method: 'GET', url: '/proxy/agency/carriers' });
     expect(res.json().carriers).toEqual([
       // The service's account carries no label: the console names it by the carrier's alias alone.
-      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
-      { telephony_provider: 'plivo', telephony_credential_id: 'cred-1', label: 'Main', status: 'active' },
-      { telephony_provider: 'voicelink', telephony_credential_id: 'vl-1', label: 'Own line', status: 'active' },
+      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', ...VOICELINK_CAPS },
+      { telephony_provider: 'plivo', telephony_credential_id: 'cred-1', label: 'Main', status: 'active', ...PLIVO_CAPS },
+      { telephony_provider: 'voicelink', telephony_credential_id: 'vl-1', label: 'Own line', status: 'active', ...VOICELINK_CAPS },
     ]);
     expect(mocks.dialReady).toHaveBeenCalledWith('voicelink', 'tenant');
   });
@@ -137,7 +151,23 @@ describe('GET /proxy/agency/carriers', () => {
     mocks.credentials.mockResolvedValue([cred({ id: 'vl-1', provider: 'voicelink', label: 'Own line' })]);
     const res = await app.inject({ method: 'GET', url: '/proxy/agency/carriers' });
     expect(res.json().carriers).toEqual([
-      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active' },
+      { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', ...VOICELINK_CAPS },
     ]);
+  });
+
+  it('says what each carrier can do from its declaration, never its name (docs/predictive.md §3)', async () => {
+    carriers['voicelink'] = { accounts: { service: true, tenant: false }, cancelsRinging: true, machineDetection: true };
+    carriers['plivo'] = { accounts: { service: false, tenant: true }, cancelsRinging: false, machineDetection: false };
+    const body = (await app.inject({ method: 'GET', url: '/proxy/agency/carriers' })).json();
+    expect(body.carriers.map((c: Record<string, unknown>) => [c['telephony_provider'], c['supports_predictive'], c['supports_machine_detection']]))
+      .toEqual([['voicelink', true, true], ['plivo', false, false], ['plivo', false, false]]);
+    delete carriers['plivo'];
+  });
+
+  it('says whether this server runs media workers (PD5): predictive dials 1:1 on it', async () => {
+    mocks.mediaWorkers = 2;
+    expect((await app.inject({ method: 'GET', url: '/proxy/agency/carriers' })).json().media_workers).toBe(true);
+    mocks.mediaWorkers = 0;
+    expect((await app.inject({ method: 'GET', url: '/proxy/agency/carriers' })).json().media_workers).toBe(false);
   });
 });

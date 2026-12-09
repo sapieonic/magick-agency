@@ -472,10 +472,27 @@ export interface AgencyInsightsAgentActivityRow {
   online_seconds: number;
   /** Seconds per state; `break` split by reason, soft phone under `soft_phone`. */
   state_seconds: { available: number; on_call: number; wrapup: number; break_by_reason: Record<string, number> };
+  /**
+   * Dials placed for the agent (reserved to them before the dial). A predictive call put through
+   * to them when a customer answered is not one (CP19, IN15): it is in {@link calls_taken}. On the
+   * null "no agent" row, every dial no agent took (a predictive ring nobody answered or nobody was
+   * free for). Σ (`dials` + `calls_taken`) over the rows is `calls.dials`, up to the seconds the
+   * rollup runs behind the live count of calls taken.
+   */
   dials: number;
+  /**
+   * Predictive calls put through to the agent when a customer answered (`pooled` attempts bound
+   * to them, IN15). In `connected`, `conversations`, `successes`, talk and wrap-up like any call
+   * they handled; in neither `dials` nor the connect rate. 0 on the "no agent" row. Always sent
+   * by this server; absent from an older one, read as 0.
+   */
+  calls_taken?: number;
   connected: number;
   conversations: number;
-  /** The connect rate's numerator: connect rate = human_connects / (dials − redials). */
+  /**
+   * The connect rate's numerator: connect rate = human_connects / (dials − redials), over the
+   * dials placed for the agent (a predictive call they took is in neither count, CP19).
+   */
   human_connects: number;
   successes: number;
   talk_seconds: number;

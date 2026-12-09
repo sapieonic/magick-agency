@@ -7,6 +7,7 @@
 import type { ReactNode } from 'react';
 import type { AgentReviewDataset } from '@magick-agency/contracts/reports';
 import {
+  agentServedConnectRate,
   average,
   clockTime,
   count,
@@ -21,6 +22,7 @@ import {
   rate,
   rateText,
   rateValue,
+  rungForTeamRate,
   servedRate,
   share,
   shortDate,
@@ -60,6 +62,7 @@ function PresencePage({ d, meta, self }: { d: AgentReviewDataset; meta: string[]
   const firstDials = d.daily.reduce((s, r) => s + r.first_dials, 0);
   const humans = d.daily.reduce((s, r) => s + r.human_connects, 0);
   const connectRate = agentConnectRate(d);
+  const taken = d.record.calls_taken ?? 0;
   const talkAvg = average(d.record.talk_seconds, d.record.connected);
   const wrapAvg = average(d.record.wrapup_seconds, d.record.connected);
   const talkShare = share(d.record.talk_seconds, station);
@@ -77,8 +80,18 @@ function PresencePage({ d, meta, self }: { d: AgentReviewDataset; meta: string[]
     handling === null
       ? { id: 'occupancy', label: 'Occupancy (talk + wrap-up ÷ station)', value: 'Not measured in this window', words: true }
       : { id: 'occupancy', label: 'Occupancy (talk + wrap-up ÷ station)', value: pct(handling), detail: 'the roster’s figure' },
-    { id: 'connected', label: 'Calls connected', value: count(d.record.connected), detail: `of ${plural(d.record.attempts, 'dial')}` },
-    rateKpi('Connect rate', connectRate, connectRate.kind === 'value' ? `${count(humans)} people / ${count(firstDials)} first dials` : `${plural(firstDials, 'first dial')}, floor ${d.floors.agent_rate_min_first_dials}`, 'connect_rate'),
+    {
+      id: 'connected',
+      label: 'Calls connected',
+      value: count(d.record.connected),
+      // RP17: predictive calls put through to the agent are calls taken, not dials.
+      detail: taken > 0 ? `of ${plural(d.record.attempts, 'dial')} and ${count(taken)} predictive ${taken === 1 ? 'call' : 'calls'} taken` : `of ${plural(d.record.attempts, 'dial')}`,
+    },
+    rateKpi('Connect rate', connectRate, connectRate.kind === 'value'
+      ? `${count(humans)} people / ${count(firstDials)} first dials`
+      : connectRate.kind === 'rung_for_team'
+        ? 'predictive calls are rung for the whole team, not dialled for one agent'
+        : `${plural(firstDials, 'first dial')}, floor ${d.floors.agent_rate_min_first_dials}`, 'connect_rate'),
     d.record.aht_seconds === null
       ? { id: 'aht', label: 'Average handle time', value: 'No connected calls', words: true }
       : {
@@ -96,6 +109,9 @@ function PresencePage({ d, meta, self }: { d: AgentReviewDataset; meta: string[]
       : `on a call ${pct(d.occupancy.on_call_pct)} of station time${d.occupancy.on_call_pct_excl_break === null ? '' : `, ${pct(d.occupancy.on_call_pct_excl_break)} excluding breaks`}`;
 
   const worked = d.daily.filter((r) => r.station_s > 0);
+  // RP17: the Calls taken column only where the agent took a predictive call, so a power-only
+  // review keeps its columns.
+  const anyTaken = taken > 0;
   const weekend = (date: string) => {
     const wd = new Date(`${date}T12:00:00Z`).getUTCDay();
     return wd === 0 || wd === 6;
@@ -167,6 +183,7 @@ function PresencePage({ d, meta, self }: { d: AgentReviewDataset; meta: string[]
                 <th className="num">Talk</th>
                 <th className="num">Breaks</th>
                 <th className="num">Dials</th>
+                {anyTaken ? <th className="num">Calls taken</th> : null}
                 <th className="num">Drops</th>
               </tr>
             </thead>
@@ -181,6 +198,7 @@ function PresencePage({ d, meta, self }: { d: AgentReviewDataset; meta: string[]
                   <td className="num">{duration(r.talk_s)}</td>
                   <td className="num">{duration(r.break_s)}</td>
                   <td className="num">{count(r.dials)}</td>
+                  {anyTaken ? <td className="num">{count(r.calls_taken ?? 0)}</td> : null}
                   <td className="num">{count(r.drops)}</td>
                 </tr>
               ))}
@@ -383,6 +401,8 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
   const zoneOf = (id: string) => d.campaigns.find((c) => c.id === id)?.timezone ?? '';
   const totalFirst = rows.reduce((s, r) => s + r.first_dials, 0);
   const totalHuman = rows.reduce((s, r) => s + r.human_connects, 0);
+  // RP17: predictive calls the agent took, shown apart from their dials only where there are any.
+  const anyTaken = (d.record.calls_taken ?? 0) > 0;
   return (
     <div className="page" data-page="campaigns">
       {header}
@@ -393,6 +413,7 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
               <th>Campaign</th>
               <th>Zone</th>
               <th className="num">Dials</th>
+              {anyTaken ? <th className="num">Calls taken</th> : null}
               <th className="num">Connected</th>
               <th className="num">First dials</th>
               <th className="num">People reached</th>
@@ -410,10 +431,11 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
                   <td>{r.campaign_name}</td>
                   <td className="small muted">{zoneOf(r.campaign_id)}</td>
                   <td className="num">{count(r.attempts)}</td>
+                  {anyTaken ? <td className="num">{count(r.calls_taken ?? 0)}</td> : null}
                   <td className="num">{count(r.connected)}</td>
                   <td className="num">{count(r.first_dials)}</td>
                   <td className="num">{count(r.human_connects)}</td>
-                  <RateCell rate={servedRate(r.connect_rate_pct, r.rates_reportable)} />
+                  <RateCell rate={agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r)} />
                   <td className="num">{count(r.successes)}</td>
                   <td className="num">{duration(r.talk_seconds)}</td>
                   <td className="num">{handle === null ? '—' : duration(handle)}</td>
@@ -424,7 +446,7 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
               <tr key={c.id}>
                 <td>{c.name}</td>
                 <td className="small muted">{c.timezone}</td>
-                <td className="num" colSpan={8}>
+                <td className="num" colSpan={anyTaken ? 9 : 8}>
                   <span className="words">Logged in without dialling</span>
                 </td>
               </tr>
@@ -432,6 +454,7 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
             <tr className="total">
               <td colSpan={2}>All campaigns</td>
               <td className="num">{count(d.record.attempts)}</td>
+              {anyTaken ? <td className="num">{count(d.record.calls_taken ?? 0)}</td> : null}
               <td className="num">{count(d.record.connected)}</td>
               <td className="num">{count(totalFirst)}</td>
               <td className="num">{count(totalHuman)}</td>
@@ -444,6 +467,7 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
         </table>
         <p className="small muted" style={{ marginTop: 5 }}>
           A campaign’s connect rate is quoted from {count(d.floors.agent_rate_min_first_dials)} first dials. Handle time is talk plus measured wrap-up per connected call.
+          {anyTaken ? ' Calls taken are predictive calls put through to the agent when a customer answered: rung for the whole team, they are not dials and are not in the connect rate.' : ''}
         </p>
       </Section>
       <Section title="Day by day" aside="the report’s days, in its zone" flow id="day-by-day">
@@ -452,6 +476,7 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
             <tr>
               <th>Day</th>
               <th className="num">Dials</th>
+              {anyTaken ? <th className="num">Calls taken</th> : null}
               <th className="num">First dials</th>
               <th className="num">Connected</th>
               <th className="num">Conversations</th>
@@ -462,17 +487,18 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
           </thead>
           <tbody>
             {d.daily
-              .filter((r) => r.dials > 0)
+              .filter((r) => r.dials > 0 || (r.calls_taken ?? 0) > 0)
               .map((r) => (
                 <tr key={r.date}>
                   <td>{dayLabel(r.date)}</td>
                   <td className="num">{count(r.dials)}</td>
+                  {anyTaken ? <td className="num">{count(r.calls_taken ?? 0)}</td> : null}
                   <td className="num">{count(r.first_dials)}</td>
                   <td className="num">{count(r.connected)}</td>
                   <td className="num">{count(r.conversations)}</td>
                   <td className="num">{count(r.human_connects)}</td>
                   <td className="num">{count(r.successes)}</td>
-                  <RateCell rate={rate(r.human_connects, r.first_dials, d.floors.agent_rate_min_first_dials)} />
+                  <RateCell rate={rungForTeamRate(rate(r.human_connects, r.first_dials, d.floors.agent_rate_min_first_dials), r.calls_taken, r.dials)} />
                 </tr>
               ))}
           </tbody>

@@ -6,7 +6,7 @@ import 'package:magick_agency_agent/features/performance/logic/readouts.dart';
 import 'support.dart';
 
 /// A campaign row with the served connect rate and the server's floor.
-AgentCampaignRow row({int attempts = 0, int connected = 0, double? rate, bool? reportable}) => AgentCampaignRow(
+AgentCampaignRow row({int attempts = 0, int connected = 0, double? rate, bool? reportable, int callsTaken = 0}) => AgentCampaignRow(
       campaignId: 'c1',
       attempts: attempts,
       connected: connected,
@@ -15,6 +15,7 @@ AgentCampaignRow row({int attempts = 0, int connected = 0, double? rate, bool? r
       wrapupSeconds: 0,
       connectRatePct: rate,
       ratesReportable: reportable,
+      callsTaken: callsTaken,
     );
 
 void main() {
@@ -79,11 +80,43 @@ void main() {
       expect(f[0].known, isTrue);
     });
 
+    test('a predictive-only agent (CP19): no dials, the connect rate a dash with its reason, Calls taken fourth', () {
+      final f = headlineTrio(totals(attempts: 0, connected: 28, connectRate: null, callsTaken: 30));
+      expect(f.map((x) => x.label), ['Dials', 'Connect rate', 'Conversations', 'Calls taken']);
+      expect(f.map((x) => x.value), ['0', '—', '28', '30']);
+      expect(f[1].why, rungForTeamShort);
+      expect(f[1].known, isFalse);
+      expect(f[3].hint, 'Predictive calls put through to you when a customer answered. They count as conversations, not as dials.');
+      // Dials for them too: a rate is quoted, and Calls taken still shown.
+      final mixed = headlineTrio(totals(callsTaken: 5));
+      expect(mixed.map((x) => x.value), ['142', '38%', '54', '5']);
+      expect(mixed[1].why, isNull);
+      // A few dials of their own beside calls taken: no rate quoted, said as too few of their own
+      // dials rather than "rung for the team", as the console (CP19).
+      final thin = headlineTrio(totals(attempts: 2, connected: 42, connectRate: 100, callsTaken: 40));
+      expect(thin[1].value, '—');
+      expect(thin[1].why, 'Not enough of your own dials');
+      expect(whyWords(thin[1].why!), fewOwnDialsWords);
+      // A power agent keeps three.
+      expect(headlineTrio(totals()).map((x) => x.key), ['attempts', 'connect_rate', 'connected']);
+    });
+
     test('a payload that did not load is three em dashes', () {
       final f = headlineTrio(null);
       expect(f.map((x) => x.value), ['—', '—', '—']);
       expect(f.any((x) => x.known), isFalse);
       expect(f.first.hint, 'Calls the dialer placed and handed to you, whether or not anyone picked up.');
+    });
+  });
+
+  group('rowConnectRate with calls taken (CP19)', () {
+    test('no rate to quote and calls taken: the dash says why', () {
+      expect(rowConnectRate(row(callsTaken: 30, reportable: false)), '— (rung for the team)');
+      expect(rowConnectRate(row(attempts: 5, rate: 40, reportable: false, callsTaken: 3)), '— (not enough of your own dials)');
+      expect(rowConnectRate(row(attempts: 0, reportable: false, callsTaken: 3)), '— (rung for the team)');
+      expect(rowConnectRate(row(attempts: 40, rate: 40, reportable: true, callsTaken: 3)), '40%');
+      expect(rowConnectRate(row(attempts: 5, rate: 40, reportable: false)), 'Not enough calls');
+      expect(rowConnectRate(row()), '—');
     });
   });
 

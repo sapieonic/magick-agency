@@ -47,8 +47,10 @@ describe('AgencyAgentSessionRepository.readForStationAttach', () => {
     const before = await row(session.id);
 
     const read = await repo.readForStationAttach(session.id, 'mobile');
-    // `findById`'s row, plus the campaign's mode (the factory's default, `pool`).
-    expect(read).toEqual({ ...(await repo.findById(session.id)), campaign_assignment_mode: 'pool' });
+    // `findById`'s row, plus the campaign's modes (the factory's defaults, `pool` and `power`).
+    expect(read).toEqual({
+      ...(await repo.findById(session.id)), campaign_assignment_mode: 'pool', campaign_dialling_mode: 'power',
+    });
     const after = await row(session.id);
     // xmin moves on any UPDATE, even one to the same value.
     expect(after.xmin).toBe(before.xmin);
@@ -73,6 +75,13 @@ describe('AgencyAgentSessionRepository.readForStationAttach', () => {
     expect((await repo.readForStationAttach(session.id, 'mobile'))?.campaign_assignment_mode).toBe('strict');
   });
 
+  it("carries the campaign's dialling mode, so a predictive campaign's `ready` says so (AS21)", async () => {
+    const campaign = await insertAgencyCampaign({ dialling_mode: 'predictive', assignment_mode: 'pool' });
+    const session = await insertAgentSession(campaign.id);
+    expect((await repo.readForStationAttach(session.id, 'mobile'))?.campaign_dialling_mode).toBe('predictive');
+    expect((await repo.readForStationAttach(session.id, 'mobile'))?.campaign_dialling_mode).toBe('predictive');
+  });
+
   it('answers null for no such session', async () => {
     expect(await repo.readForStationAttach(randomUUID(), 'mobile')).toBeNull();
   });
@@ -85,6 +94,7 @@ describe('AgencyAgentSessionRepository.readForStationAttach', () => {
     expect(read?.client_kind).toBe('mobile');
     // No campaign, so no mode.
     expect(read?.campaign_assignment_mode).toBeNull();
+    expect(read?.campaign_dialling_mode).toBeNull();
     // Leave nothing behind for 0005's Down (the db suite's down → up).
     await getTestPool().query('DELETE FROM agency_agent_sessions WHERE id = $1', [session.id]);
   });

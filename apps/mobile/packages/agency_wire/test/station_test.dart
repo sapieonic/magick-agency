@@ -206,6 +206,22 @@ void main() {
       expect(f.status, CampaignStatus.completed);
       expect(f.reason, CampaignChangeReason.listExhausted);
       expect(f.dialing, isFalse);
+      // No mode from an older server.
+      expect(f.diallingMode, isNull);
+    });
+
+    test('campaign_state carries the mode on a resume (AS21); a wrong type is no mode, never a bad frame', () {
+      final f = sample<CampaignStateFrame>('campaign_state_resumed_power');
+      expect(f.reason, CampaignChangeReason.resumed);
+      expect(f.diallingMode, DiallingMode.power);
+      final odd = decodeAs<CampaignStateFrame>(
+        '{"event":"campaign_state","campaign_id":"c","status":"running","reason":"resumed","dialing":true,"message":"","dialling_mode":3}',
+      );
+      expect(odd.diallingMode, isNull);
+      final later = decodeAs<CampaignStateFrame>(
+        '{"event":"campaign_state","campaign_id":"c","status":"running","reason":"resumed","dialing":true,"message":"","dialling_mode":"blended"}',
+      );
+      expect(later.diallingMode, DiallingMode.unknown);
     });
 
     test('pong with and without the echoed ts', () {
@@ -433,6 +449,68 @@ void main() {
           expect(f, without, reason: '$bad');
         }
       });
+    });
+  });
+
+  group('team_dial_activity (ring first, AS21)', () {
+    test('calls ringing for the team: the campaign and a yes or no, nothing about any customer', () {
+      final f = sample<TeamDialActivityFrame>('team_dial_activity_ringing');
+      expect(f.event, StationEvent.teamDialActivity);
+      expect(f.campaignId, '8c0f5b1e-3f7a-4d2b-9c61-2a4e5f6b7c8d');
+      expect(f.activity, const TeamDialActivity(ringing: true));
+      final quiet = sample<TeamDialActivityFrame>('team_dial_activity_quiet');
+      expect(quiet.activity.ringing, isFalse);
+      expect(quiet, isNot(f));
+      expect(quiet, sample<TeamDialActivityFrame>('team_dial_activity_quiet'));
+      expect(quiet.hashCode, sample<TeamDialActivityFrame>('team_dial_activity_quiet').hashCode);
+      expect(quiet.toString(), 'TeamDialActivityFrame(8c0f5b1e-3f7a-4d2b-9c61-2a4e5f6b7c8d, TeamDialActivity(ringing: false))');
+      expect(TeamDialActivity.fromJson(f.activity.toJson()), f.activity);
+    });
+
+    test('a frame missing `ringing` or the campaign is an UnknownFrame, never a throw', () {
+      for (final text in [
+        '{"event":"team_dial_activity","campaign_id":"c"}',
+        '{"event":"team_dial_activity","campaign_id":"c","ringing":1}',
+        '{"event":"team_dial_activity","ringing":true}',
+      ]) {
+        final f = StationFrame.decode(text);
+        expect(f, isA<UnknownFrame>(), reason: text);
+        expect(f.event, StationEvent.teamDialActivity);
+      }
+    });
+
+    test('ready carries it on a predictive campaign; absent on any other; malformed is dropped, the rest kept', () {
+      final f = sample<ReadyFrame>('ready_team_dial_activity');
+      expect(f.state, AgentState.available);
+      expect(f.teamDialActivity, const TeamDialActivity(ringing: true));
+      expect(f.dialActivity, isNull);
+      expect(sample<ReadyFrame>('ready_first_join').teamDialActivity, isNull);
+      final base = fixture('station.json', 'ready_team_dial_activity');
+      final without = decodeAs<ReadyFrame>(jsonEncode({...base}..remove('team_dial_activity')));
+      expect(without.teamDialActivity, isNull);
+      expect(without, isNot(f));
+      for (final bad in <Object?>[<String, Object?>{}, {'ringing': 'yes'}, true, 'ringing']) {
+        final r = StationFrame.decode(jsonEncode({...base, 'team_dial_activity': bad}));
+        expect(r, isA<ReadyFrame>(), reason: '$bad');
+        expect((r as ReadyFrame).teamDialActivity, isNull, reason: '$bad');
+        expect(r, without, reason: '$bad');
+      }
+    });
+
+    test('what a build from before it does: an event it does not know is an UnknownFrame, and a ready field it does not know is skipped', () {
+      // A build before AS21 had no `team_dial_activity` case: the decoder's fallback took it. The
+      // same fallback, on an event this build does not know either.
+      final unknown = StationFrame.decode('{"event":"team_dial_activity_next","campaign_id":"c","ringing":true}');
+      expect(unknown, isA<UnknownFrame>());
+      unknown as UnknownFrame;
+      expect(unknown.reason, 'unknown event');
+      expect(unknown.eventRaw, 'team_dial_activity_next');
+      expect(unknown.event, StationEvent.unknown);
+      // And `ready` reads only the fields it knows: one it does not know costs nothing.
+      final ready = decodeAs<ReadyFrame>(
+        jsonEncode({...fixture('station.json', 'ready_dial_activity'), 'team_dial_activity_next': {'ringing': true}}),
+      );
+      expect(ready, sample<ReadyFrame>('ready_dial_activity'));
     });
   });
 

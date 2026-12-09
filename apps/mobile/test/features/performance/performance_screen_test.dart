@@ -1,3 +1,4 @@
+import 'package:agency_wire/agency_wire.dart' show AgentCampaignRow;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -144,6 +145,44 @@ void main() {
     await flush(tester);
     expect(find.text('No calls reached you today.'), findsOneWidget);
     expect(find.bySemanticsLabel('Connect rate: Not measured yet'), findsOneWidget);
+  });
+
+  testWidgets('a predictive-only agent (CP19): Calls taken, the connect rate a dash with its reason, fits at 200% text', (tester) async {
+    await setPhoneSize(tester);
+    await tester.pumpWidget(harness(const PerformanceScreen(), perfOverrides(api), textScale: 2));
+    await tester.pump();
+    api.answer(0, stats(
+      from: todayStats.from,
+      to: fixedNow,
+      t: totals(attempts: 0, connected: 28, connectRate: null, successes: 6, successRate: 21.4, talk: 5040, aht: 210, campaigns: 1, callsTaken: 30),
+      buckets: [bucket('2026-10-14', 0, 28)],
+      byCampaign: [
+        const AgentCampaignRow(
+          campaignId: 'c1', attempts: 0, connected: 28, successes: 6, talkSeconds: 5040, wrapupSeconds: 840,
+          humanConnects: 0, firstDials: 0, connectRatePct: null, ratesReportable: false, callsTaken: 30,
+        ),
+      ],
+    ));
+    await flush(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.bySemanticsLabel('Dials: 0'), findsOneWidget);
+    expect(find.bySemanticsLabel(
+      'Connect rate: —. No connect rate: predictive calls are rung for the whole team, not dialled for one agent.',
+    ), findsOneWidget);
+    expect(find.bySemanticsLabel('Calls taken: 30'), findsOneWidget);
+    expect(find.bySemanticsLabel('Connect rate: Not measured yet'), findsNothing);
+    final why = find.byKey(const Key('tile-connect_rate-why'));
+    expect(why, findsOneWidget);
+    final r = tester.getRect(why);
+    expect(r.left >= 0 && r.right <= 360, isTrue, reason: '$r');
+    final list = find.byKey(const Key('performance-list'));
+    for (var i = 0; i < 12 && find.byKey(const Key('campaign-row-c1')).evaluate().isEmpty; i++) {
+      await tester.drag(list, const Offset(0, -300));
+      await tester.pump();
+    }
+    expect(find.textContaining('Calls taken 30'), findsOneWidget);
+    expect(find.textContaining('Connect rate — (rung for the team)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('at 200% text nothing overflows', (tester) async {
