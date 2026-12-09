@@ -44,6 +44,8 @@ export interface CompareAgentSources {
   agent_user_id: string;
   /** The roster row's counts (`rosterAttemptTotals`). */
   roster: {
+    /** Dials placed for the agent (`pooled = false`, CP19): calls they took are not among them. */
+    attempts: number;
     connected: number;
     successes: number;
     talk_seconds: number;
@@ -209,9 +211,12 @@ export function impossibleFigure(metric: Pick<AgencyCompareMetricInfo, 'ref' | '
 }
 
 /**
- * A connect rate under its floor for an agent who took predictive calls (CP19): those calls were
- * rung for the whole team, not dialled for the agent, so they are in neither of the rate's counts
- * and the figure is withheld as `rung_for_team`, never shown near 100%. Connect rate is neutral
+ * A connect rate that cannot be quoted for an agent who took predictive calls and placed no dial
+ * of their own (CP19): those calls were rung for the whole team, not dialled for the agent, so
+ * they are in neither of the rate's counts and the figure is withheld as `rung_for_team`, never
+ * shown near 100%. An agent with dials of their own under the floor beside calls taken keeps the
+ * ordinary reason (`too_few`, with the dials they had): "rung for the team" would hide the numbers
+ * they did dial (the console's `connectRateRungForTeam`, the same rule). Connect rate is neutral
  * (CP10), so no finding is ever made on it either way; this only says why the bar is missing.
  */
 export function rungForTeam(
@@ -220,7 +225,7 @@ export function rungForTeam(
   value: Pick<AgencyCompareValue, 'reportable'>,
 ): boolean {
   return metric.ref.kind === 'builtin' && metric.ref.key === 'connect_rate'
-    && !value.reportable && (a.roster.calls_taken ?? 0) > 0;
+    && !value.reportable && (a.roster.calls_taken ?? 0) > 0 && a.roster.attempts === 0;
 }
 
 /** Everything {@link assembleCompareResponse} needs. */

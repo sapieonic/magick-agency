@@ -524,9 +524,11 @@ export interface AgencyCompareQuery {
  * - `counts_disagree`: the counts cannot both be right, so the value is withheld though they clear
  *   the floor (the roster's `occupancy_pct` rule; see `value`);
  * - `no_logged_in_time`: `calls_per_hour` with no logged-in time to divide by;
- * - `rung_for_team`: `connect_rate` under its floor for an agent who took predictive calls
- *   (`calls_taken > 0`): those calls were rung for the whole team and are not dials placed for the
- *   agent, so they are not in the rate (CP19). The console shows "—" with the reason, never 100%.
+ * - `rung_for_team`: `connect_rate` with nothing to quote for an agent who took predictive calls
+ *   (`calls_taken > 0`) and placed no dial of their own (`attempts` 0): those calls were rung for
+ *   the whole team and are not dials placed for the agent, so they are not in the rate (CP19). The
+ *   console shows "—" with the reason, never 100%. An agent with a few dials of their own under
+ *   the floor beside calls taken is `too_few`, with those dials as the denominator.
  */
 export type AgencyCompareWithheld = 'too_few' | 'none_due' | 'counts_disagree' | 'no_logged_in_time' | 'rung_for_team';
 export const AGENCY_COMPARE_WITHHELD = ['too_few', 'none_due', 'counts_disagree', 'no_logged_in_time', 'rung_for_team'] as const satisfies readonly AgencyCompareWithheld[];

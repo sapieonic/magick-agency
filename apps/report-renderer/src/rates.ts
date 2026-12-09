@@ -9,7 +9,7 @@ import {
   type AgentReviewDataset,
   type CampaignReportDataset,
 } from '@magick-agency/contracts/reports';
-import { agentServedConnectRate, average, rate, servedRate, type Rate } from './format';
+import { agentServedConnectRate, average, rate, rungForTeamRate, servedRate, type Rate } from './format';
 
 /** A roster row's gates (the agent review's `roster_row`, the account report's `agents[]`). */
 type RosterGates = Pick<NonNullable<AgentReviewDataset['roster_row']>, 'rates_reportable' | 'success_rate_reportable'>;
@@ -26,7 +26,7 @@ export function rosterSuccessReportable(row: RosterGates): boolean {
 export function agentConnectRate(d: AgentReviewDataset): Rate {
   const firstDials = d.daily.reduce((s, r) => s + r.first_dials, 0);
   const reportable = d.roster_row ? d.roster_row.rates_reportable : firstDials >= d.floors.agent_rate_min_first_dials;
-  return agentServedConnectRate(d.record.connect_rate_pct, reportable, d.record.calls_taken, firstDials);
+  return agentServedConnectRate(d.record.connect_rate_pct, reportable, d.record, firstDials);
 }
 
 /** The record's success rate (successes ÷ connected), quoted only past the floor on connected calls. */
@@ -38,14 +38,14 @@ export function agentSuccessRate(d: AgentReviewDataset): Rate {
 /**
  * An Insights agent row's connect rate (the campaign report's agents table): human connects over
  * the dials placed for the agent less their redials, under the Insights floor; for an agent who
- * took predictive calls and has no rate to quote, `rung_for_team` (RP17).
+ * took predictive calls, placed no dial of their own and so has no rate to quote, `rung_for_team`
+ * (RP17, {@link rungForTeamRate}).
  */
 export function agentActivityConnectRate(
   a: Pick<CampaignReportDataset['activity']['agents'][number], 'human_connects' | 'dials' | 'redials' | 'calls_taken'>,
   floor: number,
 ): Rate {
-  const r = rate(a.human_connects, a.dials - a.redials, floor);
-  return r.kind !== 'value' && (a.calls_taken ?? 0) > 0 ? { kind: 'rung_for_team' } : r;
+  return rungForTeamRate(rate(a.human_connects, a.dials - a.redials, floor), a.calls_taken, a.dials);
 }
 
 /** The figures a campaign's or the account's call counts give, each rate under the Insights floor. */

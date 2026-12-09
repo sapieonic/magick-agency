@@ -28,7 +28,7 @@ const coverage = (agent: string, scored: number, capped: number, tooShort: numbe
 });
 const sources = (agent: string, promises: number, conversations: number) => ({
   agent_user_id: agent,
-  roster: { connected: conversations, successes: 0, talk_seconds: 0, wrapup_seconds: 0, measured_wrapups: 0, human_connects: conversations, first_dials: conversations },
+  roster: { attempts: conversations, connected: conversations, successes: 0, talk_seconds: 0, wrapup_seconds: 0, measured_wrapups: 0, human_connects: conversations, first_dials: conversations },
   occupancy: null, rollup: null, promises: { promises, amount: 0, other_conversations: 0 }, callbacks: null, break_overruns: null,
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bucketDate, clockTime, count, dateTime, dayHours, dayLabel, duration, hoursIntoDay, localDayStart, wallClockInto, pct, rangeLabel, rate, rateText, servedRate } from '../src/format';
+import { agentServedConnectRate, bucketDate, clockTime, count, dateTime, dayHours, dayLabel, duration, hoursIntoDay, localDayStart, wallClockInto, pct, rangeLabel, rate, rateText, rungForTeamRate, servedRate } from '../src/format';
+import { agentActivityConnectRate } from '../src/rates';
 import { excelValue, localExcelDate } from '../src/xlsx/sheet';
 
 describe('format', () => {
@@ -29,6 +30,25 @@ describe('format', () => {
     expect(rateText(rate(10, 25, 25))).toBe('40%');
     expect(rateText(servedRate(36.4, false))).toBe('Not enough calls to rate');
     expect(rateText(servedRate(null, true))).toBe('No calls to rate');
+  });
+});
+
+describe('an agent connect rate beside predictive calls taken (RP17)', () => {
+  it('no dial of their own and calls taken: rung for the team', () => {
+    expect(rungForTeamRate(rate(0, 0, 20), 30, 0)).toEqual({ kind: 'rung_for_team' });
+    expect(agentServedConnectRate(null, false, { attempts: 0, calls_taken: 30 })).toEqual({ kind: 'rung_for_team' });
+    expect(agentActivityConnectRate({ human_connects: 0, dials: 0, redials: 0, calls_taken: 30 }, 20)).toEqual({ kind: 'rung_for_team' });
+    expect(rateText({ kind: 'rung_for_team' })).toBe('— (predictive calls only)');
+  });
+
+  it('12 dials of their own (floor 20) and 30 calls taken: the ordinary too-few reading, never rung for the team', () => {
+    expect(rungForTeamRate(rate(5, 12, 20), 30, 12)).toEqual({ kind: 'withheld', denominator: 12, floor: 20 });
+    expect(rateText(agentServedConnectRate(41.7, false, { attempts: 12, calls_taken: 30 }, 12))).toBe('Not enough calls to rate');
+    expect(rateText(agentActivityConnectRate({ human_connects: 5, dials: 12, redials: 0, calls_taken: 30 }, 20))).toBe('Not enough calls to rate');
+  });
+
+  it('a rate that can be quoted is quoted, calls taken or not', () => {
+    expect(rateText(agentServedConnectRate(40, true, { attempts: 25, calls_taken: 30 }, 25))).toBe('40%');
   });
 });
 

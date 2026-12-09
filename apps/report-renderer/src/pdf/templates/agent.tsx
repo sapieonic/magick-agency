@@ -22,6 +22,7 @@ import {
   rate,
   rateText,
   rateValue,
+  rungForTeamRate,
   servedRate,
   share,
   shortDate,
@@ -402,7 +403,6 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
   const totalHuman = rows.reduce((s, r) => s + r.human_connects, 0);
   // RP17: predictive calls the agent took, shown apart from their dials only where there are any.
   const anyTaken = (d.record.calls_taken ?? 0) > 0;
-  const rungRate = (r: Rate, taken: number | undefined): Rate => (r.kind !== 'value' && (taken ?? 0) > 0 ? { kind: 'rung_for_team' } : r);
   return (
     <div className="page" data-page="campaigns">
       {header}
@@ -435,7 +435,7 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
                   <td className="num">{count(r.connected)}</td>
                   <td className="num">{count(r.first_dials)}</td>
                   <td className="num">{count(r.human_connects)}</td>
-                  <RateCell rate={agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r.calls_taken)} />
+                  <RateCell rate={agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r)} />
                   <td className="num">{count(r.successes)}</td>
                   <td className="num">{duration(r.talk_seconds)}</td>
                   <td className="num">{handle === null ? '—' : duration(handle)}</td>
@@ -498,7 +498,7 @@ function CampaignsPage({ d, header }: { d: AgentReviewDataset; header: ReactNode
                   <td className="num">{count(r.conversations)}</td>
                   <td className="num">{count(r.human_connects)}</td>
                   <td className="num">{count(r.successes)}</td>
-                  <RateCell rate={rungRate(rate(r.human_connects, r.first_dials, d.floors.agent_rate_min_first_dials), r.calls_taken)} />
+                  <RateCell rate={rungForTeamRate(rate(r.human_connects, r.first_dials, d.floors.agent_rate_min_first_dials), r.calls_taken, r.dials)} />
                 </tr>
               ))}
           </tbody>

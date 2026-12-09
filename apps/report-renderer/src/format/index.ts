@@ -68,13 +68,28 @@ export const NOT_ENOUGH_CALLS = 'Not enough calls to rate';
 export const RUNG_FOR_TEAM = '— (predictive calls only)';
 
 /**
- * An agent's served connect rate (the roster row's or the record's) with the predictive calls
- * they took (RP17): a rate that cannot be quoted from an agent who took such calls is
- * `rung_for_team`, since those calls were rung for the whole team and are in neither count.
+ * An agent's connect rate that cannot be quoted, read with the predictive calls they took (RP17):
+ * `rung_for_team` only when they took such calls and placed no dial of their own, since those
+ * calls were rung for the whole team and are in neither count. An agent with dials of their own
+ * under the floor beside calls taken keeps the ordinary reading (`withheld` or `none`): "rung for
+ * the team" would hide the numbers they did dial. `ownDials`: the dials placed for the agent
+ * (`attempts`, or a day's or an Insights row's `dials`), calls taken not among them.
  */
-export function agentServedConnectRate(value: number | null | undefined, reportable: boolean, callsTaken: number | undefined, denominator = 0): Rate {
-  const served = servedRate(value, reportable, denominator);
-  return served.kind !== 'value' && (callsTaken ?? 0) > 0 ? { kind: 'rung_for_team' } : served;
+export function rungForTeamRate(r: Rate, callsTaken: number | undefined, ownDials: number): Rate {
+  return r.kind !== 'value' && (callsTaken ?? 0) > 0 && !(ownDials > 0) ? { kind: 'rung_for_team' } : r;
+}
+
+/**
+ * An agent's served connect rate (the roster row's or the record's) with the predictive calls
+ * they took (RP17): see {@link rungForTeamRate}. `row.attempts` is the dials placed for the agent.
+ */
+export function agentServedConnectRate(
+  value: number | null | undefined,
+  reportable: boolean,
+  row: { calls_taken?: number; attempts: number },
+  denominator = 0,
+): Rate {
+  return rungForTeamRate(servedRate(value, reportable, denominator), row.calls_taken, row.attempts);
 }
 
 /** `numerator / denominator × 100` under the floor: none on 0, withheld below `floor`. */

@@ -327,7 +327,7 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
       r.connected,
       r.first_dials,
       r.human_connects,
-      rateCell(agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r.calls_taken)),
+      rateCell(agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r)),
       r.successes,
       r.talk_seconds,
       r.wrapup_seconds,
@@ -341,7 +341,7 @@ async function agentWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: AgentRev
     const r = d.roster_row;
     const succOk = r ? rosterSuccessReportable(r) : false;
     const rows: Row[] = [
-      ['Connect rate', '%', r ? rateCell(agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r.calls_taken)) : 'No dials', c.connect_rate.p25, c.connect_rate.median, c.connect_rate.p75, d.benchmark.pool_size],
+      ['Connect rate', '%', r ? rateCell(agentServedConnectRate(r.connect_rate_pct, r.rates_reportable, r)) : 'No dials', c.connect_rate.p25, c.connect_rate.median, c.connect_rate.p75, d.benchmark.pool_size],
       ['Occupancy', '%', d.occupancy.handling_pct ?? 'Not measured', c.occupancy_pct.p25, c.occupancy_pct.median, c.occupancy_pct.p75, d.benchmark.pool_size],
       ['Success rate', '%', r ? rateCell(servedRate(r.success_rate_pct, succOk)) : 'No dials', c.success_rate.p25, c.success_rate.median, c.success_rate.p75, null],
     ];
@@ -712,7 +712,7 @@ async function accountWorkbook(wb: ExcelJS.stream.xlsx.WorkbookWriter, d: Accoun
           a.calls_taken ?? 0,
           a.connected,
           a.successes,
-          rateCell(agentServedConnectRate(a.connect_rate_pct, a.rates_reportable, a.calls_taken)),
+          rateCell(agentServedConnectRate(a.connect_rate_pct, a.rates_reportable, a)),
           rateCell(servedRate(a.success_rate_pct, succOk)),
           a.aht_seconds === null ? null : succOk ? a.aht_seconds : 'Not enough calls to rate',
           a.occupancy_pct ?? 'Not measured',

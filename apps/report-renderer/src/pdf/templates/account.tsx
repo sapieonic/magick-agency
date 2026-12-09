@@ -185,7 +185,7 @@ function AgentsPage({ d, header }: { d: AccountReportDataset; header: ReactNode 
             </tr>
             {d.agents.map((a) => {
               const succOk = rosterSuccessReportable(a);
-              const connect: Rate = agentServedConnectRate(a.connect_rate_pct, a.rates_reportable, a.calls_taken);
+              const connect: Rate = agentServedConnectRate(a.connect_rate_pct, a.rates_reportable, a);
               const success: Rate = servedRate(a.success_rate_pct, succOk);
               return (
                 <tr key={a.agent_user_id}>
