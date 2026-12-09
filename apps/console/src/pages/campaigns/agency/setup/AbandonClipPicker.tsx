@@ -152,8 +152,9 @@ export function AbandonClipPicker({
     setPreviewError(null);
     try {
       setPlaying({ id: selectedId, url: await previewUrl(selectedId) });
-    } catch {
-      setPreviewError('Could not play this message.');
+    } catch (err: unknown) {
+      // The field's own words when it has them (a clip since removed, a load that failed).
+      setPreviewError(err instanceof Error && err.message ? err.message : 'Could not play this message.');
     }
   }
 

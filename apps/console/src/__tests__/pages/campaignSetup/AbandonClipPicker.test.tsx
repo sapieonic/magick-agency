@@ -7,6 +7,7 @@ import {
   type AbandonClipOption,
   type AbandonClipPickerProps,
 } from '../../../pages/campaigns/agency/setup/AbandonClipPicker';
+import { ABANDON_CLIP_GONE_COPY } from '../../../api/abandonClips';
 
 /**
  * The message for when no agent is free (PD2's static audio, the abandon clip): a controlled
@@ -145,6 +146,29 @@ describe('AbandonClipPicker', () => {
     });
     expect(previewUrl).toHaveBeenCalledWith('clip-sorry');
     expect((screen.getByTestId('abandon-clip-audio') as HTMLAudioElement).getAttribute('src')).toBe('blob:clip-sorry');
+  });
+
+  it('says why a message could not be played, in the field’s words (a clip since removed)', async () => {
+    const previewUrl = vi.fn(async () => {
+      throw new Error(ABANDON_CLIP_GONE_COPY);
+    });
+    renderPicker({ previewUrl }, 'clip-sorry');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    });
+    expect(screen.getByText(ABANDON_CLIP_GONE_COPY)).toBeTruthy();
+    expect(screen.queryByText('Could not play this message.')).toBeNull();
+  });
+
+  it('a failed play with no words of its own says it could not play', async () => {
+    const previewUrl = vi.fn(async () => {
+      throw new Error('');
+    });
+    renderPicker({ previewUrl }, 'clip-sorry');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    });
+    expect(screen.getByText('Could not play this message.')).toBeTruthy();
   });
 
   it('offers no Play without a message, nor upload or choice when read-only', () => {
