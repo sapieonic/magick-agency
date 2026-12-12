@@ -54,9 +54,11 @@ import {
   type AgencyAnalysisRetryResponse,
 } from '@magick-agency/contracts/api/agency/analysis-retry';
 import { createChildLogger } from '@magick-agency/observability';
-import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { analysisFlagFor, webrtcCallRepository } from '@magick-agency/db/repositories/agency-call.repository';
-import { dialerAnalysisJobRepository } from '@magick-agency/db/repositories/dialer-analysis-job.repository';
+import {
+  dialerAnalysisJobRepository,
+  type DialerAnalysisRetryScope,
+} from '@magick-agency/db/repositories/dialer-analysis-job.repository';
 import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
@@ -66,9 +68,9 @@ import { config } from '../../config/index.js';
 import { getDialerAnalysisWorker } from '../../core/dialer-analysis-worker-handle.js';
 import { agencyCampaignRepository } from '../../db/repositories/agency.repository.js';
 import { getFeatureFlagService } from '../../feature-flags/index.js';
-import { DEFAULT_ANALYZE_CALLS } from '../../settings/agency-account-settings.js';
 import { createTranscriber } from '../../transcription/index.js';
 import { UUID_RE } from '../../utils/uuid.js';
+import { readAccountMediaGrants } from './helpers/account-media-grants.js';
 import { accountCampaignOrRefuse, accountOrRefuse } from './helpers/account-scope.js';
 import { dialerEnabled } from './helpers/dialer-gate.js';
 import { noStoreHook } from './helpers/no-store.js';
@@ -77,12 +79,8 @@ import { sendRefusal } from './helpers/refusal.js';
 
 const log = createChildLogger({ component: 'proxy-agency-analysis-retry' });
 
-/** The days `since` reaches back, as a date. */
-const retryWindowStart = (now: Date = new Date()): Date =>
-  new Date(now.getTime() - AGENCY_ANALYSIS_RETRY_DAYS * 24 * 3_600_000);
-
-const campaignQuerySchema = z.object({ campaign_id: z.string().optional() }).strip();
-const bulkBodySchema = z.object({ campaign_id: z.string().nullable().optional() }).strip();
+/** The bulk routes' one input, the query's or the body's: a campaign, or none for the whole account. */
+const bulkScopeSchema = z.object({ campaign_id: z.string().nullish() }).strip();
 
 /**
  * Gates 3 to 5 (the module note): the account's flag, its "Analyse calls" setting and this
@@ -100,14 +98,10 @@ async function analysisRetryAllowed(
     void sendRefusal(reply, 403, 'analysis_not_enabled', 'Call analysis is not switched on for this account.');
     return false;
   }
-  let analyzeCalls = false;
-  try {
-    const row = await accountSettingsRepository.findByTenantAndAccount(tenantId, accountId);
-    analyzeCalls = (row?.analyze_calls ?? DEFAULT_ANALYZE_CALLS) === true;
-  } catch (err) {
+  const grants = await readAccountMediaGrants(tenantId, accountId, (err) => {
     log.error({ err, tenantId, accountId }, 'account settings read failed; refusing the analysis retry');
-  }
-  if (!analyzeCalls) {
+  });
+  if (!grants.analytics) {
     void reply.code(403).send({
       error: 'capability_disabled',
       code: 'capability_disabled',
@@ -125,9 +119,39 @@ async function analysisRetryAllowed(
   return true;
 }
 
-/** Wake the worker: in this process, or each analysis child over IPC; none registered, its poll finds the job. */
-function wakeWorker(): void {
-  getDialerAnalysisWorker()?.wake();
+/**
+ * Gates 1 to 5 of a bulk route, in order, over its input (the query or the body): the account,
+ * the dialler, the input, the campaign and the analysis. Answers the scope the repository reads,
+ * or null once it has replied.
+ */
+async function bulkScopeOrRefuse(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  input: unknown,
+): Promise<DialerAnalysisRetryScope | null> {
+  const accountId = accountOrRefuse(request.accountId, reply, 'Failed summaries are counted and retried per account. Send X-Account-Id.');
+  if (!accountId) return null;
+  if (!(await dialerEnabled(request, reply))) return null;
+  const parsed = parseOr400(bulkScopeSchema, input ?? {}, reply, 'agency');
+  if (!parsed) return null;
+  const tenantId = request.tenantId!;
+  const campaignId = await campaignOrRefuse(reply, parsed.data.campaign_id ?? null, tenantId, accountId);
+  if (campaignId === undefined) return null;
+  if (!(await analysisRetryAllowed(request, reply, tenantId, accountId))) return null;
+  return {
+    tenantId,
+    accountId,
+    campaignId,
+    since: new Date(Date.now() - AGENCY_ANALYSIS_RETRY_DAYS * 24 * 3_600_000),
+    attemptsTotalCeiling: config.dialerAnalysis!.maxAttemptsTotal,
+  };
+}
+
+/** 409 `analysis_not_retryable`, with where the call's summary stands now. */
+function notRetryable(reply: FastifyReply, analysisStatus: string | null): FastifyReply {
+  return sendRefusal(reply, 409, 'analysis_not_retryable', 'This call has no failed summary to retry.', {
+    details: { analysis_status: analysisStatus },
+  });
 }
 
 export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Promise<void> {
@@ -159,9 +183,7 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
       const job = await dialerAnalysisJobRepository.findByCallId(callId);
       const status = call.analysis_status ?? null;
       if (!job || status === 'deleted' || (job.status !== 'failed' && job.status !== 'expired')) {
-        return sendRefusal(reply, 409, 'analysis_not_retryable', 'This call has no failed summary to retry.', {
-          details: { analysis_status: status },
-        });
+        return notRetryable(reply, status);
       }
       if (job.status === 'expired' && !call.recording_url) {
         return sendRefusal(reply, 409, 'analysis_no_recording', 'This call has no recording, so it cannot be summarised.');
@@ -178,11 +200,10 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
       if (!requeued) {
         // Another retry or the worker moved it in between: say what it is now.
         const now = await webrtcCallRepository.findById(callId);
-        return sendRefusal(reply, 409, 'analysis_not_retryable', 'This call has no failed summary to retry.', {
-          details: { analysis_status: now?.analysis_status ?? null },
-        });
+        return notRetryable(reply, now?.analysis_status ?? null);
       }
-      wakeWorker();
+      // In this process, or each analysis child over IPC; none registered, its poll finds the job.
+      getDialerAnalysisWorker()?.wake();
       platformAuditLogger.log({
         tenant_id: tenantId,
         account_id: accountId,
@@ -203,20 +224,10 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
     '/calls/analysis-failures',
     { preHandler: [requirePermission('agency.supervise')] },
     async (request, reply) => {
-      const accountId = accountOrRefuse(request.accountId, reply, 'Failed summaries are counted and retried per account. Send X-Account-Id.');
-      if (!accountId) return reply;
-      if (!(await dialerEnabled(request, reply))) return reply;
-      const parsed = parseOr400(campaignQuerySchema, request.query, reply, 'agency');
-      if (!parsed) return reply;
-      const tenantId = request.tenantId!;
-      const campaignId = await campaignOrRefuse(reply, parsed.data.campaign_id ?? null, tenantId, accountId);
-      if (campaignId === undefined) return reply;
-      if (!(await analysisRetryAllowed(request, reply, tenantId, accountId))) return reply;
-
-      const retryable = await dialerAnalysisJobRepository.countRetryableFailed({
-        tenantId, accountId, campaignId, since: retryWindowStart(), attemptsTotalCeiling: config.dialerAnalysis!.maxAttemptsTotal,
-      });
-      const body: AgencyAnalysisFailuresResponse = { campaign_id: campaignId, retryable, days: AGENCY_ANALYSIS_RETRY_DAYS };
+      const scope = await bulkScopeOrRefuse(request, reply, request.query);
+      if (!scope) return reply;
+      const retryable = await dialerAnalysisJobRepository.countRetryableFailed(scope);
+      const body: AgencyAnalysisFailuresResponse = { campaign_id: scope.campaignId ?? null, retryable, days: AGENCY_ANALYSIS_RETRY_DAYS };
       return reply.send(body);
     },
   );
@@ -226,29 +237,19 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
     '/calls/analysis-failures/retry',
     { preHandler: [requirePermission('agency.supervise')] },
     async (request, reply) => {
-      const accountId = accountOrRefuse(request.accountId, reply, 'Failed summaries are counted and retried per account. Send X-Account-Id.');
-      if (!accountId) return reply;
-      if (!(await dialerEnabled(request, reply))) return reply;
-      const parsed = parseOr400(bulkBodySchema, request.body ?? {}, reply, 'agency');
-      if (!parsed) return reply;
-      const tenantId = request.tenantId!;
-      const campaignId = await campaignOrRefuse(reply, parsed.data.campaign_id ?? null, tenantId, accountId);
-      if (campaignId === undefined) return reply;
-      if (!(await analysisRetryAllowed(request, reply, tenantId, accountId))) return reply;
-
-      const cfg = config.dialerAnalysis!;
-      const scope = { tenantId, accountId, campaignId, since: retryWindowStart(), attemptsTotalCeiling: cfg.maxAttemptsTotal };
+      const scope = await bulkScopeOrRefuse(request, reply, request.body);
+      if (!scope) return reply;
+      const campaignId = scope.campaignId ?? null;
       const requeued = await dialerAnalysisJobRepository.requeueFailedForRetry(scope, {
-        extraAttempts: cfg.maxAttempts,
-        settleSeconds: 0,
+        extraAttempts: config.dialerAnalysis!.maxAttempts,
         limit: AGENCY_ANALYSIS_RETRY_BULK_MAX,
       });
       const remaining = await dialerAnalysisJobRepository.countRetryableFailed(scope);
       if (requeued.length > 0) {
-        wakeWorker();
+        getDialerAnalysisWorker()?.wake();
         platformAuditLogger.log({
-          tenant_id: tenantId,
-          account_id: accountId,
+          tenant_id: scope.tenantId,
+          account_id: scope.accountId,
           ...requestAuditActor(request),
           action: 'agency_call.analysis_retried_bulk',
           resource_type: 'agency_call',

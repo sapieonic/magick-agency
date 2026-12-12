@@ -85,8 +85,9 @@ export interface DialerAnalysisRetryScope {
  * ceiling; never an erased call. Both sides are scoped to the tenant and account, the job's own
  * copy and the call's, so a mismatch between the two can never reach another account's call.
  * `j` is the job, `c` its `agency_calls` row. The `status IN` is the predicate of
- * `idx_dialer_analysis_jobs_retryable` (0100), spelled as the index spells it, with the
- * account and `updated_at` its keys. Exported for the plan test.
+ * `idx_dialer_analysis_jobs_retryable` (0100), spelled out so the plan does not rest on the
+ * planner proving it from the OR below; the account and `updated_at` are its keys. Exported
+ * for the plan test.
  */
 export function failedRetryWhere(scope: DialerAnalysisRetryScope): { where: string; params: unknown[] } {
   return {
