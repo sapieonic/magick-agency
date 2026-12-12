@@ -30,15 +30,19 @@ const REFUSAL_COPY: Record<AgencyAnalysisRetryErrorCode, string> = {
   analysis_not_enabled: 'Call summaries are not switched on for this account.',
   capability_disabled: 'Call summaries are switched off in this account’s settings.',
   analysis_unavailable: 'Call summaries are not running right now. Try again later.',
-  analysis_not_retryable: 'This summary is no longer failed. Reload the page to see it.',
+  analysis_not_retryable: 'This call has no failed summary to retry. Reload the page to see where it stands.',
   analysis_no_recording: 'This call has no recording, so it cannot be summarised.',
   analysis_retry_limit_reached: 'This summary has been tried as many times as it can be.',
 };
+
+/** The dialler flag's refusal (`feature_disabled`), the routes' first gate after the account. */
+const DIALER_OFF_COPY = 'The dialler is switched off for this account.';
 
 /** The sentence for a failed retry: the refusal's own, a permission refusal's, or a general one. */
 export function analysisRetryErrorMessage(err: unknown): string {
   const code = errorCode(err);
   if (code && code in REFUSAL_COPY) return REFUSAL_COPY[code as AgencyAnalysisRetryErrorCode];
+  if (code === 'feature_disabled') return DIALER_OFF_COPY;
   if (errorStatus(err) === 403) return 'Only a supervisor can retry a summary.';
   return 'The summary could not be retried. Try again in a moment.';
 }
@@ -47,6 +51,7 @@ export function analysisRetryErrorMessage(err: unknown): string {
 export function bulkRetryErrorMessage(err: unknown): string {
   const code = errorCode(err);
   if (code === 'campaign_not_found') return 'This campaign could not be found.';
+  if (code === 'feature_disabled') return DIALER_OFF_COPY;
   if (code === 'analysis_not_enabled' || code === 'capability_disabled' || code === 'analysis_unavailable') {
     return REFUSAL_COPY[code];
   }

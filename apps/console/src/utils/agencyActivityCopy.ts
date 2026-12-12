@@ -343,6 +343,22 @@ export function activityDetailSummary(row: ActivityRow): string | null {
     return listenSummary(row.action, detail);
   }
 
+  // A supervisor's summary retry (docs/call-log.md §11): one call, or a list's at once.
+  if (row.action === 'agency_call.analysis_retried') {
+    return detail['from_status'] === 'expired'
+      ? 'Asked for the call’s summary again (it had expired before the recording arrived).'
+      : 'Asked for the call’s summary again.';
+  }
+  if (row.action === 'agency_call.analysis_retried_bulk') {
+    const requeued = num(detail['requeued']);
+    if (requeued === null) return null;
+    const remaining = num(detail['remaining']) ?? 0;
+    const phrase = `${requeued.toLocaleString('en-IN')} call ${requeued === 1 ? 'summary' : 'summaries'}`;
+    return remaining > 0
+      ? `Asked again for ${phrase} that could not be created; ${remaining.toLocaleString('en-IN')} more were left.`
+      : `Asked again for ${phrase} that could not be created.`;
+  }
+
   if (row.action === 'agency_campaign.roster_upload_started') {
     const file = str(detail['file_name']);
     if (!file) return null;

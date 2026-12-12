@@ -434,12 +434,13 @@ describe('permissions', () => {
   });
 
   it('offers a supervisor the campaign’s failed summaries to try again, and reads the list again after', async () => {
+    mocks.flags.add('agency_call_analysis');
     mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: 'camp-1', retryable: 4, days: 30 });
     mocks.retryFailedAnalyses.mockResolvedValue({ campaign_id: 'camp-1', requeued: 4, remaining: 0 });
     renderPage();
     const notice = await screen.findByTestId('failed-summaries-notice');
     expect(mocks.getAnalysisFailures).toHaveBeenCalledWith('camp-1', 'tenant-1', 'account-1');
-    expect(notice.textContent).toContain('4 call summaries failed in the last 30 days in this campaign.');
+    expect(notice.textContent).toContain('4 call summaries could not be created in the last 30 days in this campaign.');
     const reads = mocks.getCampaignCallLog.mock.calls.length;
 
     fireEvent.click(screen.getByTestId('failed-summaries-retry'));
@@ -449,6 +450,7 @@ describe('permissions', () => {
   });
 
   it('offers an operator no retry of failed summaries', async () => {
+    mocks.flags.add('agency_call_analysis');
     mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'operator' });
     mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: 'camp-1', retryable: 4, days: 30 });
     renderPage();

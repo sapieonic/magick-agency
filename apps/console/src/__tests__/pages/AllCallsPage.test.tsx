@@ -225,11 +225,12 @@ describe('All calls', () => {
 
 describe('the account’s failed summaries (docs/call-log.md §11)', () => {
   it('are offered to try again across the whole account', async () => {
+    mocks.flags.add('agency_call_analysis');
     mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: null, retryable: 31, days: 30 });
     mocks.retryFailedAnalyses.mockResolvedValue({ campaign_id: null, requeued: 31, remaining: 0 });
     await renderAt();
     expect(mocks.getAnalysisFailures).toHaveBeenCalledWith(null, 't-1', 'a-1');
-    expect(screen.getByTestId('failed-summaries-notice').textContent).toContain('31 call summaries failed in the last 30 days.');
+    expect(screen.getByTestId('failed-summaries-notice').textContent).toContain('31 call summaries could not be created in the last 30 days.');
     const reads = mocks.getAccountCalls.mock.calls.length;
 
     fireEvent.click(screen.getByTestId('failed-summaries-retry'));
