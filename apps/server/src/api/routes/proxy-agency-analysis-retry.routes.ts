@@ -8,8 +8,10 @@
  *    `requeueForManualRetry`, the repository's one manual retry.
  *  - `GET /calls/analysis-failures`: how many of the account's (or one campaign's) analyses
  *    "Retry failed summaries" would requeue.
- *  - `POST /calls/analysis-failures/retry`: requeue them, newest failure first, at most
- *    `AGENCY_ANALYSIS_RETRY_BULK_MAX` at a time.
+ *  - `POST /calls/analysis-failures/retry`: requeue them, the least-tried and then the newest
+ *    failure first, at most `AGENCY_ANALYSIS_RETRY_BULK_MAX` at a time. The worker takes them
+ *    only after every other due job (`bulk_retry_at`, CL56), so a press never holds back new
+ *    calls' summaries, this tenant's or anyone's.
  *
  * ── Who may ──────────────────────────────────────────────────────────────────
  * `agency.supervise` on every route: a supervisor (`account_admin`) or above, in their own
@@ -19,7 +21,9 @@
  * to two thousand calls' worth, which is a supervisory act in its own right.
  *
  * ── The gates, in order ──────────────────────────────────────────────────────
- *  1. The permission (403), then the account scope (`400 account_scope_required`).
+ *  1. The permission (403), then the account scope (`400 account_scope_required`), then the
+ *     dialler flag (`403 feature_disabled`, `helpers/dialer-gate.ts`), as on the call lists and
+ *     the call pages: an account without the dialler has no calls to retry here.
  *  2. Per call: the call is the caller's tenant's and account's (`404 call_not_found`, an unknown
  *     id and another account's alike). Bulk: the campaign, when named, likewise
  *     (`404 campaign_not_found`).
@@ -36,8 +40,8 @@
  *
  * A retry gives the job a fresh `DIALER_ANALYSIS_MAX_ATTEMPTS` and never resets its lifetime
  * count. A job whose transcript was kept repeats only the summary (the runner resumes from it).
- * The worker is woken when it runs in this process; an analysis child picks the job up at its
- * next poll. Each retry is audited (`agency_call.analysis_retried`, `_bulk`), with the call's or
+ * The worker is woken: in this process directly, or each analysis child process over IPC
+ * (`analysis.wake`, `bootstrap/analysis.ts`). Each retry is audited (`agency_call.analysis_retried`, `_bulk`), with the call's or
  * the asked campaign so it is on the campaign's History too.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -66,6 +70,7 @@ import { DEFAULT_ANALYZE_CALLS } from '../../settings/agency-account-settings.js
 import { createTranscriber } from '../../transcription/index.js';
 import { UUID_RE } from '../../utils/uuid.js';
 import { accountCampaignOrRefuse, accountOrRefuse } from './helpers/account-scope.js';
+import { dialerEnabled } from './helpers/dialer-gate.js';
 import { noStoreHook } from './helpers/no-store.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { sendRefusal } from './helpers/refusal.js';
@@ -120,7 +125,7 @@ async function analysisRetryAllowed(
   return true;
 }
 
-/** Wake the worker when it runs in this process; an analysis child polls for the job itself. */
+/** Wake the worker: in this process, or each analysis child over IPC; none registered, its poll finds the job. */
 function wakeWorker(): void {
   getDialerAnalysisWorker()?.wake();
 }
@@ -137,6 +142,7 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
     async (request, reply) => {
       const accountId = accountOrRefuse(request.accountId, reply, 'A call belongs to one account. Send X-Account-Id.');
       if (!accountId) return reply;
+      if (!(await dialerEnabled(request, reply))) return reply;
       const tenantId = request.tenantId!;
       const callId = request.params.id.toLowerCase();
 
@@ -153,7 +159,7 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
       const job = await dialerAnalysisJobRepository.findByCallId(callId);
       const status = call.analysis_status ?? null;
       if (!job || status === 'deleted' || (job.status !== 'failed' && job.status !== 'expired')) {
-        return sendRefusal(reply, 409, 'analysis_not_retryable', 'This call’s summary did not fail, so there is nothing to retry.', {
+        return sendRefusal(reply, 409, 'analysis_not_retryable', 'This call has no failed summary to retry.', {
           details: { analysis_status: status },
         });
       }
@@ -172,7 +178,7 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
       if (!requeued) {
         // Another retry or the worker moved it in between: say what it is now.
         const now = await webrtcCallRepository.findById(callId);
-        return sendRefusal(reply, 409, 'analysis_not_retryable', 'This call’s summary did not fail, so there is nothing to retry.', {
+        return sendRefusal(reply, 409, 'analysis_not_retryable', 'This call has no failed summary to retry.', {
           details: { analysis_status: now?.analysis_status ?? null },
         });
       }
@@ -197,8 +203,9 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
     '/calls/analysis-failures',
     { preHandler: [requirePermission('agency.supervise')] },
     async (request, reply) => {
-      const accountId = accountOrRefuse(request.accountId, reply);
+      const accountId = accountOrRefuse(request.accountId, reply, 'Failed summaries are counted and retried per account. Send X-Account-Id.');
       if (!accountId) return reply;
+      if (!(await dialerEnabled(request, reply))) return reply;
       const parsed = parseOr400(campaignQuerySchema, request.query, reply, 'agency');
       if (!parsed) return reply;
       const tenantId = request.tenantId!;
@@ -219,8 +226,9 @@ export async function proxyAgencyAnalysisRetryRoutes(app: FastifyInstance): Prom
     '/calls/analysis-failures/retry',
     { preHandler: [requirePermission('agency.supervise')] },
     async (request, reply) => {
-      const accountId = accountOrRefuse(request.accountId, reply);
+      const accountId = accountOrRefuse(request.accountId, reply, 'Failed summaries are counted and retried per account. Send X-Account-Id.');
       if (!accountId) return reply;
+      if (!(await dialerEnabled(request, reply))) return reply;
       const parsed = parseOr400(bulkBodySchema, request.body ?? {}, reply, 'agency');
       if (!parsed) return reply;
       const tenantId = request.tenantId!;

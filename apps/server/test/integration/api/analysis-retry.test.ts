@@ -82,10 +82,10 @@ const count = (actor: Actor = sup(), campaignId?: string) =>
   request('GET', `/calls/analysis-failures${campaignId ? `?campaign_id=${campaignId}` : ''}`, actor);
 const retryAll = (actor: Actor = sup(), body: unknown = {}) => request('POST', '/calls/analysis-failures/retry', actor, { body });
 
-async function setFlag(f: TenantFloor, on: boolean): Promise<void> {
-  await q(`DELETE FROM feature_flag_overrides WHERE flag_key = 'agency_call_analysis' AND tenant_id = $1`, [f.tenant]);
+async function setFlag(f: TenantFloor, on: boolean, flag = 'agency_call_analysis'): Promise<void> {
+  await q(`DELETE FROM feature_flag_overrides WHERE flag_key = $2 AND tenant_id = $1`, [f.tenant, flag]);
   if (on) {
-    await q(`INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, account_id, value) VALUES ('agency_call_analysis', 'tenant', $1, NULL, 'true'::jsonb)`, [f.tenant]);
+    await q(`INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, account_id, value) VALUES ($2, 'tenant', $1, NULL, 'true'::jsonb)`, [f.tenant, flag]);
   }
   await getFeatureFlagService().invalidate({ tenantId: f.tenant });
 }
@@ -264,6 +264,21 @@ describe('POST /calls/:id/retry-analysis', () => {
     expect(res.json()).toMatchObject({ code: 'account_scope_required' });
   });
 
+  it('lost a race (the job moved between the read and the requeue): 409 with what it is now, nothing audited', async () => {
+    const { callId } = await callWithJob('failed');
+    const spy = vi.spyOn(jobs, 'requeueForManualRetry').mockResolvedValueOnce(null);
+    try {
+      await q(`UPDATE agency_calls SET analysis_status = 'pending' WHERE id = $1`, [callId]);
+      // The pre-checks read the job (still failed); the requeue finds it gone.
+      const res = await retryOne(callId);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'analysis_not_retryable', details: { analysis_status: 'pending' } });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await audits('agency_call.analysis_retried')).toEqual([]);
+  });
+
   it('refuses with the flag off (403), "Analyse calls" off (403), or no analysis on the server (503, not masked)', async () => {
     const { callId, jobId } = await callWithJob('failed');
 
@@ -353,5 +368,45 @@ describe('the bulk count and retry', () => {
   it('refuses a body that is not the request (400)', async () => {
     const res = await retryAll(sup(), { campaign_id: 42 });
     expect(res.statusCode).toBe(400);
+  });
+
+  it('needs the account scope on the count and the retry (400 account_scope_required)', async () => {
+    for (const [method, url] of [['GET', '/calls/analysis-failures'], ['POST', '/calls/analysis-failures/retry']] as const) {
+      const res = await loaded.app.inject({
+        method, url: `/proxy/agency${url}`,
+        headers: {
+          authorization: `Bearer ${roles.tenant_admin.tok}`, 'x-tenant-id': floor.tenant, 'x-forwarded-for': roles.tenant_admin.ip,
+          ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(method === 'POST' ? { payload: '{}' } : {}),
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'account_scope_required' });
+    }
+  });
+
+  it('a bulk retry is claimed after a live call’s job that became due later (CL56)', async () => {
+    const bulk = await callWithJob('failed');
+    expect((await retryAll()).json()).toMatchObject({ requeued: 1 });
+    const live = await callWithJob('queued');
+    await q(`UPDATE dialer_analysis_jobs SET attempts = 0, attempts_total = 0, error_code = NULL, next_attempt_at = now() WHERE id = $1`, [live.jobId]);
+    expect((await jobs.claimRunnable(1)).map((j) => j.id)).toEqual([live.jobId]);
+    expect((await jobs.claimRunnable(1)).map((j) => j.id)).toEqual([bulk.jobId]);
+  });
+});
+
+describe('the dialler flag (agency_dialer_enabled)', () => {
+  it('off: every route refuses 403 feature_disabled and nothing is read or requeued', async () => {
+    const { callId, jobId } = await callWithJob('failed');
+    await setFlag(floor, false, 'agency_dialer_enabled');
+    try {
+      for (const res of [await retryOne(callId), await count(), await retryAll()]) {
+        expect(res.statusCode).toBe(403);
+        expect(res.json()).toMatchObject({ code: 'feature_disabled' });
+      }
+    } finally {
+      await setFlag(floor, true, 'agency_dialer_enabled');
+    }
+    expect((await jobRow(jobId)).status).toBe('failed');
   });
 });
