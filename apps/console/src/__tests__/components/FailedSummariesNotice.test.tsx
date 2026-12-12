@@ -81,6 +81,16 @@ describe('FailedSummariesNotice', () => {
     await waitFor(() => expect(screen.queryByTestId('failed-summaries-notice')).toBeNull());
   });
 
+  it('closes a confirmation left open when the page moves to another campaign', async () => {
+    const view = await renderNotice();
+    fireEvent.click(screen.getByTestId('failed-summaries-retry'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    view.rerender(<FailedSummariesNotice campaignId="camp-2" onRetried={view} />);
+    await act(async () => {});
+    expect(screen.getByTestId('failed-summaries-notice')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('asks about the whole account on All calls', async () => {
     mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: null, retryable: 1, days: 30 });
     await renderNotice(null);

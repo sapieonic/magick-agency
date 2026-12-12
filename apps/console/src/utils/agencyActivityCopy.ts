@@ -8,6 +8,7 @@ import { AUDIT_RESOURCE_TYPE_LABELS } from '@magick-agency/contracts/api/platfor
 import { AGENCY_LISTEN_END_REASON_LABELS } from '../types/listen-history';
 import { AGENCY_CALL_ORIGINS, type AgencyCallOrigin, type AgencyListenEndReason } from '../types/live-calls';
 import { durationWords } from './format/duration';
+import { formatCount, plural } from './format/number';
 import { shortName } from './listen/listenCopy';
 import { PHONE_DISPLAY_LABELS } from './agency/stationSettings';
 import { graceSecondsText } from './agency/abandonmentGrace';
@@ -353,9 +354,9 @@ export function activityDetailSummary(row: ActivityRow): string | null {
     const requeued = num(detail['requeued']);
     if (requeued === null) return null;
     const remaining = num(detail['remaining']) ?? 0;
-    const phrase = `${requeued.toLocaleString('en-IN')} call ${requeued === 1 ? 'summary' : 'summaries'}`;
+    const phrase = plural(requeued, 'call summary', 'call summaries');
     return remaining > 0
-      ? `Asked again for ${phrase} that could not be created; ${remaining.toLocaleString('en-IN')} more were left.`
+      ? `Asked again for ${phrase} that could not be created; ${formatCount(remaining)} more were left.`
       : `Asked again for ${phrase} that could not be created.`;
   }
 

@@ -2,18 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
+import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useGovernance } from '../../../contexts/GovernanceContext';
 import { usePermission } from '../../../hooks/usePermission';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import { AGENCY_ANALYTICS_CAPABILITY } from '../../../utils/agencyCampaignRecording';
 import { CALL_ANALYSIS_FLAG } from '../../../utils/consoleNav';
+import { formatCount, plural } from '../../../utils/format/number';
+import { AGENCY_ANALYSIS_RETRY_DAYS } from '../../../types/analysis-retry';
 import { bulkRetryErrorMessage, getAnalysisFailures, retryFailedAnalyses } from '../../../api/analysisRetry';
 import styles from './FailedSummariesNotice.module.css';
 
 /** "1 call summary" / "12 call summaries", with Indian digit grouping. */
 export function summariesPhrase(n: number): string {
-  return `${n.toLocaleString('en-IN')} call ${n === 1 ? 'summary' : 'summaries'}`;
+  return plural(n, 'call summary', 'call summaries');
 }
 
 /**
@@ -24,9 +27,9 @@ export function summariesPhrase(n: number): string {
  *
  * Shown only to supervisors and above (`agency.supervise`, the routes' floor), only while the
  * tenant's call analysis flag and the account's analytics are on (nothing is asked otherwise),
- * and only when there is something to retry. A count that cannot be read shows nothing: this is
- * an offer, not a figure anyone checks. An answer for a campaign or account the page has since
- * left is dropped.
+ * and only when there is something to retry. Nothing shows while the count loads or when it
+ * cannot be read: this is an offer, not a figure anyone checks. A count or a retry's answer for a
+ * campaign the page has since left is dropped.
  */
 export function FailedSummariesNotice({
   campaignId,
@@ -42,73 +45,53 @@ export function FailedSummariesNotice({
   const flagOn = useFeatureFlagEnabled(CALL_ANALYSIS_FLAG);
   const analyticsOn = isEnabled(AGENCY_ANALYTICS_CAPABILITY);
   const { showToast } = useToast();
-  const [retryable, setRetryable] = useState(0);
-  const [days, setDays] = useState(30);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const allowed = supervise && flagOn && analyticsOn && Boolean(tenantId && accountId);
-  /** The scope the page is on now; an answer read for another is dropped. */
-  const scopeKey = `${tenantId}|${accountId}|${campaignId ?? ''}`;
-  const currentScope = useRef(scopeKey);
-  currentScope.current = scopeKey;
 
-  const count = useCallback(async () => {
-    if (!allowed) {
-      setRetryable(0);
-      return;
-    }
-    const askedFor = scopeKey;
-    try {
-      const answer = await getAnalysisFailures(campaignId, tenantId ?? undefined, accountId ?? undefined);
-      if (currentScope.current !== askedFor) return;
-      setRetryable(answer.retryable);
-      setDays(answer.days);
-    } catch {
-      if (currentScope.current === askedFor) setRetryable(0);
-    }
-  }, [allowed, scopeKey, campaignId, tenantId, accountId]);
+  // A new campaign is a new fetcher: the hook drops the old campaign's answer when it lands.
+  const fetchCount = useCallback(
+    async () => (await getAnalysisFailures(campaignId, tenantId ?? undefined, accountId ?? undefined)).retryable,
+    [campaignId, tenantId, accountId],
+  );
+  const { data: retryable, loading, error, reload } = useAsyncResource(fetchCount, { initialData: 0, enabled: allowed });
 
-  useEffect(() => {
-    // A move to another campaign or account drops the previous count at once.
-    setRetryable(0);
-    setConfirming(false);
-    void count();
-  }, [count]);
+  /** The campaign the page is on now: a retry that ends after a move says nothing on the new one. */
+  const currentCampaign = useRef(campaignId);
+  currentCampaign.current = campaignId;
+  // A confirmation open on one campaign is not carried to the next.
+  useEffect(() => setConfirming(false), [campaignId]);
 
   const retry = useCallback(async () => {
     setConfirming(false);
     setBusy(true);
-    const askedFor = scopeKey;
+    const askedFor = campaignId;
     try {
       const answer = await retryFailedAnalyses(campaignId, tenantId ?? undefined, accountId ?? undefined);
-      // The page moved on while it ran: the retry happened, but this list is no longer its list.
-      if (currentScope.current !== askedFor) return;
+      if (currentCampaign.current !== askedFor) return;
       if (answer.requeued === 0) {
         showToast('No call summaries are left to try again.', 'success');
-      } else if (answer.remaining > 0) {
-        showToast(
-          `${summariesPhrase(answer.requeued)} will be tried again, after new calls’ summaries. `
-            + `${answer.remaining.toLocaleString('en-IN')} more are left: try them once these have run.`,
-          'success',
-        );
       } else {
-        showToast(`${summariesPhrase(answer.requeued)} will be tried again, after new calls’ summaries.`, 'success');
+        const left = answer.remaining > 0
+          ? ` ${formatCount(answer.remaining)} more are left: try them once these have run.`
+          : '';
+        showToast(`${summariesPhrase(answer.requeued)} will be tried again, after new calls’ summaries.${left}`, 'success');
       }
       onRetried();
-      await count();
+      await reload();
     } catch (err: unknown) {
-      if (currentScope.current === askedFor) showToast(bulkRetryErrorMessage(err), 'error');
+      if (currentCampaign.current === askedFor) showToast(bulkRetryErrorMessage(err), 'error');
     } finally {
       setBusy(false);
     }
-  }, [scopeKey, campaignId, tenantId, accountId, showToast, onRetried, count]);
+  }, [campaignId, tenantId, accountId, showToast, onRetried, reload]);
 
-  if (!allowed || retryable <= 0) return null;
+  if (!allowed || loading || error || retryable <= 0) return null;
   return (
     <>
       <div className={styles.notice} role="status" data-testid="failed-summaries-notice">
         <p className={styles.text}>
-          {summariesPhrase(retryable)} could not be created in the last {days} days
+          {summariesPhrase(retryable)} could not be created in the last {AGENCY_ANALYSIS_RETRY_DAYS} days
           {campaignId ? ' in this campaign' : ''}.
         </p>
         <button

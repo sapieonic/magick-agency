@@ -35,28 +35,38 @@ const REFUSAL_COPY: Record<AgencyAnalysisRetryErrorCode, string> = {
   analysis_retry_limit_reached: 'This summary has been tried as many times as it can be.',
 };
 
-/** The dialler flag's refusal (`feature_disabled`), the routes' first gate after the account. */
-const DIALER_OFF_COPY = 'The dialler is switched off for this account.';
+/** The dialler flag's refusal, the routes' first gate after the account. */
+const FEATURE_DISABLED = { feature_disabled: 'The dialler is switched off for this account.' };
 
-/** The sentence for a failed retry: the refusal's own, a permission refusal's, or a general one. */
-export function analysisRetryErrorMessage(err: unknown): string {
+/** One call's refusals. */
+const ONE_CALL_COPY: Record<string, string> = { ...REFUSAL_COPY, ...FEATURE_DISABLED };
+
+/** The bulk routes' refusals: the account's gates and the campaign. */
+const BULK_COPY: Record<string, string> = {
+  ...FEATURE_DISABLED,
+  campaign_not_found: 'This campaign could not be found.',
+  analysis_not_enabled: REFUSAL_COPY.analysis_not_enabled,
+  capability_disabled: REFUSAL_COPY.capability_disabled,
+  analysis_unavailable: REFUSAL_COPY.analysis_unavailable,
+};
+
+/** The refusal's own sentence from `copy`, else a permission refusal's, else a general one. */
+function refusalMessage(err: unknown, copy: Record<string, string>, forbidden: string, otherwise: string): string {
   const code = errorCode(err);
-  if (code && code in REFUSAL_COPY) return REFUSAL_COPY[code as AgencyAnalysisRetryErrorCode];
-  if (code === 'feature_disabled') return DIALER_OFF_COPY;
-  if (errorStatus(err) === 403) return 'Only a supervisor can retry a summary.';
-  return 'The summary could not be retried. Try again in a moment.';
+  if (code && Object.hasOwn(copy, code)) return copy[code]!;
+  return errorStatus(err) === 403 ? forbidden : otherwise;
+}
+
+/** The sentence for a failed retry of one call. */
+export function analysisRetryErrorMessage(err: unknown): string {
+  return refusalMessage(err, ONE_CALL_COPY, 'Only a supervisor can retry a summary.',
+    'The summary could not be retried. Try again in a moment.');
 }
 
 /** The sentence for a failed "Try them again" (the bulk retry). */
 export function bulkRetryErrorMessage(err: unknown): string {
-  const code = errorCode(err);
-  if (code === 'campaign_not_found') return 'This campaign could not be found.';
-  if (code === 'feature_disabled') return DIALER_OFF_COPY;
-  if (code === 'analysis_not_enabled' || code === 'capability_disabled' || code === 'analysis_unavailable') {
-    return REFUSAL_COPY[code];
-  }
-  if (errorStatus(err) === 403) return 'Only a supervisor can retry summaries.';
-  return 'The summaries could not be retried. Try again in a moment.';
+  return refusalMessage(err, BULK_COPY, 'Only a supervisor can retry summaries.',
+    'The summaries could not be retried. Try again in a moment.');
 }
 
 /** One call's "Try again". Throws an `Error` whose message is the page's sentence. */

@@ -9,8 +9,8 @@
  *  - `GET /calls/analysis-failures?campaign_id=` → {@link AgencyAnalysisFailuresResponse}: how
  *    many of the account's analyses (or one campaign's) a bulk retry would requeue.
  *  - `POST /calls/analysis-failures/retry` {@link AgencyAnalysisBulkRetryRequest} → `202`
- *    {@link AgencyAnalysisBulkRetryResponse}: requeue them, newest failure first, at most
- *    {@link AGENCY_ANALYSIS_RETRY_BULK_MAX} at a time.
+ *    {@link AgencyAnalysisBulkRetryResponse}: requeue them, at most
+ *    {@link AGENCY_ANALYSIS_RETRY_BULK_MAX} at a time (which first: docs/call-log.md §11).
  *
  * Each also needs the account's `agency_call_analysis` flag and its "Analyse calls" setting
  * (`analyze_calls`), and the server's analysis worker. A retry gives the job a fresh set of
