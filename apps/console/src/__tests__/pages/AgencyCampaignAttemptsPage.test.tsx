@@ -45,6 +45,8 @@ const mocks = vi.hoisted(() => ({
   // catches it).
   isEnabled: vi.fn((_capability: string) => true),
   flags: new Set<string>(),
+  getAnalysisFailures: vi.fn(),
+  retryFailedAnalyses: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -79,6 +81,12 @@ vi.mock('../../api/agencySpine', () => ({
   getCampaignCallLog: mocks.getCampaignCallLog,
   downloadSpineCsv: mocks.downloadSpineCsv,
   getCallExportFields: mocks.getCallExportFields,
+}));
+
+vi.mock('../../api/analysisRetry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/analysisRetry')>()),
+  getAnalysisFailures: mocks.getAnalysisFailures,
+  retryFailedAnalyses: mocks.retryFailedAnalyses,
 }));
 
 import AttemptsPage from '../../pages/agency/AgencyCampaignAttemptsPage';
@@ -175,6 +183,7 @@ beforeEach(() => {
   mocks.campaignLineage.mockResolvedValue(noLineage());
   mocks.getCampaignCallLog.mockResolvedValue(page([BRIDGED, ABANDONED, ORPHANED, CANCELED]));
   mocks.listCampaignAgents.mockResolvedValue({ agents: [] });
+  mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: 'camp-1', retryable: 0, days: 30 });
 });
 
 afterEach(cleanup);
@@ -422,6 +431,30 @@ describe('permissions', () => {
     renderPage();
     await screen.findByTestId(`attempt-row-${BRIDGED.id}`);
     expect(screen.queryByText('Export CSV')).toBeNull();
+  });
+
+  it('offers a supervisor the campaign’s failed summaries to try again, and reads the list again after', async () => {
+    mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: 'camp-1', retryable: 4, days: 30 });
+    mocks.retryFailedAnalyses.mockResolvedValue({ campaign_id: 'camp-1', requeued: 4, remaining: 0 });
+    renderPage();
+    const notice = await screen.findByTestId('failed-summaries-notice');
+    expect(mocks.getAnalysisFailures).toHaveBeenCalledWith('camp-1', 'tenant-1', 'account-1');
+    expect(notice.textContent).toContain('4 call summaries failed in the last 30 days in this campaign.');
+    const reads = mocks.getCampaignCallLog.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId('failed-summaries-retry'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Try them again' }));
+    await waitFor(() => expect(mocks.retryFailedAnalyses).toHaveBeenCalledWith('camp-1', 'tenant-1', 'account-1'));
+    await waitFor(() => expect(mocks.getCampaignCallLog.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it('offers an operator no retry of failed summaries', async () => {
+    mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'operator' });
+    mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: 'camp-1', retryable: 4, days: 30 });
+    renderPage();
+    await screen.findByTestId(`attempt-row-${BRIDGED.id}`);
+    expect(screen.queryByTestId('failed-summaries-notice')).toBeNull();
+    expect(mocks.getAnalysisFailures).not.toHaveBeenCalled();
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { WithPageCrumbs, suppliedCrumbs } from '../helpers/pageCrumbs';
 import type { AgencyAttempt } from '../../types/agency-spine';
@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   getAgencyCampaign: vi.fn(),
   fetchAgencyAttemptRecordingBlobUrl: vi.fn(),
   retryAnalysis: vi.fn(),
+  retryCallAnalysis: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -55,6 +56,7 @@ vi.mock('../../api/calls', () => ({
   retryAnalysis: mocks.retryAnalysis,
   fetchRecordingBlobUrl: vi.fn(),
 }));
+vi.mock('../../api/analysisRetry', () => ({ retryCallAnalysis: mocks.retryCallAnalysis }));
 vi.mock('../../components/audio/AudioWaveform', () => ({
   AudioWaveform: () => <div data-testid="waveform" />,
 }));
@@ -127,6 +129,7 @@ beforeEach(() => {
     status: 'ready', url: 'blob:x', mimeType: 'audio/mpeg',
   });
   mocks.retryAnalysis.mockResolvedValue(undefined);
+  mocks.retryCallAnalysis.mockResolvedValue({ call_id: 'call-9', analysis_status: 'pending' });
 });
 
 afterEach(() => {
@@ -222,21 +225,52 @@ describe('a summary waiting on the AI service says so', () => {
   });
 });
 
-describe('the affordances that cannot work are not offered', () => {
-  it('offers no retry on a failed summary, and never calls the AI endpoint', async () => {
-    mocks.getAgencyAttemptCall.mockResolvedValue(detail({
-      call: { ...CALL, analysis_status: 'failed', call_analysis: null, conversation_log: null },
-    }));
+describe('a failed summary: Try again, for supervisors only (docs/call-log.md §11)', () => {
+  const FAILED = { ...CALL, analysis_status: 'failed' as const, call_analysis: null, conversation_log: null };
+
+  it('a supervisor retries through the agency route, and the page reads the call again', async () => {
+    mocks.getAgencyAttemptCall.mockResolvedValue(detail({ call: FAILED }));
+    renderPage();
+
+    expect(await screen.findByText("We couldn't create a summary for this call.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => expect(mocks.retryCallAnalysis).toHaveBeenCalledWith('call-9', 'tenant-1', 'account-1'));
+    await waitFor(() => expect(mocks.getAgencyAttemptCall).toHaveBeenCalledTimes(2));
+    // Never the other product's `/proxy/calls/:id/retry-analysis`, which reads the wrong table.
+    expect(mocks.retryAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('says why a retry was refused', async () => {
+    mocks.getAgencyAttemptCall.mockResolvedValue(detail({ call: FAILED }));
+    mocks.retryCallAnalysis.mockRejectedValue(new Error('This summary has been tried as many times as it can be.'));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('This summary has been tried as many times as it can be.')).toBeTruthy();
+    expect(mocks.getAgencyAttemptCall).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['operator', 'viewer', 'agent'] as const)('offers a %s no retry, and calls nothing', async (role) => {
+    mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role });
+    mocks.getAgencyAttemptCall.mockResolvedValue(detail({ call: FAILED }));
     renderPage();
 
     // The truthful half is still said.
     expect(await screen.findByText("We couldn't create a summary for this call.")).toBeTruthy();
-    // There is no agency retry route, so there is no button — and no cross-product
-    // call, which is what the omitted handler used to produce.
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    await waitFor(() => expect(mocks.retryAnalysis).not.toHaveBeenCalled());
+    expect(mocks.retryCallAnalysis).not.toHaveBeenCalled();
+    expect(mocks.retryAnalysis).not.toHaveBeenCalled();
   });
 
+  it('offers no retry on a summary that did not fail', async () => {
+    renderPage();
+    expect(await screen.findByText('Customer asked for a callback after six.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+});
+
+describe('the affordances that cannot work are not offered', () => {
   it('does not promise a recording is coming when the account may not play them', async () => {
     // Exactly the shape the server sends: `recording_url` nulled on the capability,
     // `recording_requested` left true.

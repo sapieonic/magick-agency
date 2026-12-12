@@ -6,6 +6,8 @@ import { useTenant } from '../../contexts/TenantContext';
 import { CallAutomationRuns } from '../../components/agency/automations/CallAutomationRuns';
 import { useCampaignCrumbs } from '../../hooks/useCampaignCrumbs';
 import { useGovernance } from '../../contexts/GovernanceContext';
+import { usePermission } from '../../hooks/usePermission';
+import { retryCallAnalysis } from '../../api/analysisRetry';
 import { getAgencyCampaign } from '../../api/agencyCampaigns';
 import {
   fetchAgencyAttemptRecordingBlobUrl,
@@ -335,6 +337,8 @@ export default function AgencyAttemptCallPage() {
   const { id: campaignId, attemptId } = useParams<{ id: string; attemptId: string }>();
   const { tenantId, accountId, role } = useTenant();
   const { isEnabled } = useGovernance();
+  /** Retrying a failed summary is a supervisor's action (`docs/call-log.md` §11). */
+  const canRetryAnalysis = usePermission('agency.supervise');
 
   const [detail, setDetail] = useState<AgencyAttemptCallDetail | null>(null);
   const [campaign, setCampaign] = useState<AgencyCampaign | null>(null);
@@ -589,14 +593,18 @@ export default function AgencyAttemptCallPage() {
         // back soon" for one that is never coming.
         recordingEnabled={isEnabled(AGENCY_RECORDING_CAPABILITY)}
         fetchRecording={fetchRecording}
-        // No retry affordance, and passing `undefined` is what withholds it:
-        // re-running a summary is a primary-app action on the `calls` table and
-        // there is no agency equivalent to call. The shared view ANDs its
-        // `canRetry` with the presence of this handler for exactly that reason —
-        // omitting the prop used to leave a primary "Try again" wired to
-        // `POST /proxy/calls/:id/retry-analysis`, the wrong table, which failed
-        // every time it was pressed.
-        onRetryAnalysis={undefined}
+        // "Try again" re-runs a failed summary through the agency's own route
+        // (`POST /proxy/agency/calls/:id/retry-analysis`, `docs/call-log.md` §11).
+        // Supervisors and above only: below `agency.supervise` the handler is
+        // `undefined`, which is what withholds the button (the shared view ANDs
+        // its `canRetry` with the handler's presence).
+        onRetryAnalysis={
+          canRetryAnalysis
+            ? async () => {
+                await retryCallAnalysis(call.id, tenantId ?? undefined, accountId ?? undefined);
+              }
+            : undefined
+        }
         onReload={() => void load()}
         talkingStyle={talkingStyle}
       />

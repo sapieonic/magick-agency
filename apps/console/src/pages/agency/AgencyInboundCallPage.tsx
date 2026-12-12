@@ -13,6 +13,7 @@ import { getAgencyCampaign } from '../../api/agencyCampaigns';
 import { fetchInboundCallRecordingBlobUrl, getInboundCallLogDetail } from '../../api/agencySpine';
 import { errorCode, errorStatus } from '../../utils/agencyErrors';
 import { hasPermission } from '../../utils/permissions';
+import { retryCallAnalysis } from '../../api/analysisRetry';
 import { formatDate } from '@magick-agency/web-ui/format';
 import { upperDayPeriod } from '../../utils/format/date';
 import { AGENCY_ANALYTICS_CAPABILITY, AGENCY_RECORDING_CAPABILITY } from '../../utils/agencyCampaignRecording';
@@ -249,7 +250,15 @@ export default function AgencyInboundCallPage() {
         retryLabel="Try again"
         recordingEnabled={isEnabled(AGENCY_RECORDING_CAPABILITY)}
         fetchRecording={fetchRecording}
-        onRetryAnalysis={undefined}
+        // Supervisors and above re-run a failed summary (`docs/call-log.md` §11);
+        // `undefined` withholds the button from everyone else.
+        onRetryAnalysis={
+          hasPermission(role, 'agency.supervise')
+            ? async () => {
+                await retryCallAnalysis(call.id, tenantId ?? undefined, accountId ?? undefined);
+              }
+            : undefined
+        }
         onReload={() => void load()}
         formatTimestamp={callCardTimestamp}
       />

@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   markMissedInboundCallHandled: vi.fn(),
   refreshMissedCallsCount: vi.fn(),
   flags: new Set<string>(),
+  getAnalysisFailures: vi.fn(),
+  retryFailedAnalyses: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -49,6 +51,12 @@ vi.mock('../../api/agencySpine', () => ({
 }));
 // The campaign's workspace is not on this page; the module is imported by the shared list's file.
 vi.mock('../../pages/agency/campaign-detail/CampaignWorkspace', () => ({ CampaignWorkspace: () => null }));
+
+vi.mock('../../api/analysisRetry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/analysisRetry')>()),
+  getAnalysisFailures: mocks.getAnalysisFailures,
+  retryFailedAnalyses: mocks.retryFailedAnalyses,
+}));
 
 import AllCallsPage, { SoftphoneCallsRedirect } from '../../pages/agency/AllCallsPage';
 
@@ -113,6 +121,7 @@ beforeEach(() => {
     { id: 'c-1', name: 'Diwali EMI Collections', disposition_catalog: [{ code: 'will_pay', label: 'Will pay' }] },
     { id: 'c-2', name: 'Gold Loan Renewals', disposition_catalog: [] },
   ]);
+  mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: null, retryable: 0, days: 30 });
 });
 afterEach(cleanup);
 
@@ -211,6 +220,22 @@ describe('All calls', () => {
     await renderAt();
     expect(screen.getByText(/Only supervisors can see every call in the account/)).toBeTruthy();
     expect(mocks.getAccountCalls).not.toHaveBeenCalled();
+  });
+});
+
+describe('the account’s failed summaries (docs/call-log.md §11)', () => {
+  it('are offered to try again across the whole account', async () => {
+    mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: null, retryable: 31, days: 30 });
+    mocks.retryFailedAnalyses.mockResolvedValue({ campaign_id: null, requeued: 31, remaining: 0 });
+    await renderAt();
+    expect(mocks.getAnalysisFailures).toHaveBeenCalledWith(null, 't-1', 'a-1');
+    expect(screen.getByTestId('failed-summaries-notice').textContent).toContain('31 call summaries failed in the last 30 days.');
+    const reads = mocks.getAccountCalls.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId('failed-summaries-retry'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Try them again' }));
+    await waitFor(() => expect(mocks.retryFailedAnalyses).toHaveBeenCalledWith(null, 't-1', 'a-1'));
+    await waitFor(() => expect(mocks.getAccountCalls.mock.calls.length).toBeGreaterThan(reads));
   });
 });
 

@@ -10,6 +10,8 @@ import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner'
 import { getErrorMessage } from '@magick-agency/web-ui/errors';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useGovernance } from '../../../contexts/GovernanceContext';
+import { usePermission } from '../../../hooks/usePermission';
+import { retryCallAnalysis } from '../../../api/analysisRetry';
 import { fetchManualCallRecordingBlobUrl, getManualCall, getSoftphoneBootstrap } from '../../../api/softphone';
 import { ListenedToBy } from '../../../components/listen/ListenedToBy';
 import { errorCode, errorStatus } from '../../../utils/agencyErrors';
@@ -213,6 +215,8 @@ const NO_MEDIA_COPY: Record<AgencyManualCallDetail['call_availability'], { icon:
 export default function SoftphoneCallDetailPage() {
   const { callId } = useParams<{ callId: string }>();
   const { tenantId, accountId } = useTenant();
+  /** An agent sees their own soft-phone calls here; retrying a summary is a supervisor's action (`docs/call-log.md` §11). */
+  const canRetryAnalysis = usePermission('agency.supervise');
   const { isEnabled } = useGovernance();
   // `listen_sessions`: who listened in live (LS13), when the server sends it.
   const [detail, setDetail] = useState<AgencyManualCallDetail | null>(null);
@@ -347,7 +351,14 @@ export default function SoftphoneCallDetailPage() {
       retryLabel="Try again"
       recordingEnabled={isEnabled(AGENCY_RECORDING_CAPABILITY)}
       fetchRecording={fetchRecording}
-      onRetryAnalysis={undefined}
+      // `undefined` below `agency.supervise` withholds the button.
+      onRetryAnalysis={
+        canRetryAnalysis
+          ? async () => {
+              await retryCallAnalysis(media.id, tenantId ?? undefined, accountId ?? undefined);
+            }
+          : undefined
+      }
       onReload={() => void load()}
       talkingStyle={talkingStyle}
     />

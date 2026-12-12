@@ -43,6 +43,17 @@ export function analysisRetryErrorMessage(err: unknown): string {
   return 'The summary could not be retried. Try again in a moment.';
 }
 
+/** The sentence for a failed "Try them again" (the bulk retry). */
+export function bulkRetryErrorMessage(err: unknown): string {
+  const code = errorCode(err);
+  if (code === 'campaign_not_found') return 'This campaign could not be found.';
+  if (code === 'analysis_not_enabled' || code === 'capability_disabled' || code === 'analysis_unavailable') {
+    return REFUSAL_COPY[code];
+  }
+  if (errorStatus(err) === 403) return 'Only a supervisor can retry summaries.';
+  return 'The summaries could not be retried. Try again in a moment.';
+}
+
 /** One call's "Try again". Throws an `Error` whose message is the page's sentence. */
 export async function retryCallAnalysis(
   callId: string,
@@ -71,7 +82,7 @@ export function getAnalysisFailures(
   return apiFetch<AgencyAnalysisFailuresResponse>(`${CALLS}/analysis-failures${query}`, {}, tenantId, accountId);
 }
 
-/** Requeue them. Throws on a refusal: read it with {@link analysisRetryErrorMessage}. */
+/** Requeue them. Throws on a refusal: read it with {@link bulkRetryErrorMessage}. */
 export function retryFailedAnalyses(
   campaignId: string | null,
   tenantId?: string,
