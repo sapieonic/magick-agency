@@ -1689,7 +1689,7 @@ When the AI vendor last refused an analysis job and when a job last completed (d
 call's summary reads "delayed" while the vendor's newest answer is a refusal).
 **`dialer_analysis_jobs.vendor_refused_at`** `TIMESTAMPTZ` (new, nullable, no default): written only
 by `requeueRateLimited` (`now()`, beside `error_code = 'RATE_LIMITED'`), cleared by
-`completeWithAnalysis` and `requeueForManualRetry`, left as it was by `gracefulRequeue` and
+`completeWithAnalysis`, `requeueForManualRetry` and `requeueFailedForRetry`, left as it was by `gracefulRequeue` and
 `recoverStale` (so a deploy does not make an old refusal new). **`completed_at`** `TIMESTAMPTZ`
 (new, nullable, no default): written only by `completeWithAnalysis`. `analysisDelaySql` compares
 the newest refusal of a queued job with the newest completion; a rule on queued `RATE_LIMITED`
@@ -2357,6 +2357,33 @@ settles a dial a machine answered as `machine` (Plivo and Twilio, `docs/carriers
 `lock_timeout` 10 s. **Down** puts 0022's five back, NOT VALID. **Tests**:
 `test/integration/db/machine-auto-disposition-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
+
+### 0099 — `migrations/0099_analysis_bulk_retry.sql`
+
+A supervisor's bulk summary retry runs on the capacity live calls leave (docs/call-log.md §11,
+CL56). **`dialer_analysis_jobs.bulk_retry_at`** `TIMESTAMPTZ` (new, nullable, no default, a
+comment): stamped `now()` by `requeueFailedForRetry`, cleared by `requeueForManualRetry` (one call
+a supervisor asks for runs at the ordinary priority). `claimRunnable` orders
+`(bulk_retry_at IS NOT NULL), next_attempt_at NULLS FIRST, created_at`, so a bulk-retried job is
+claimed after every other due job. No index: the claim reaches the queued rows through
+`idx_dialer_analysis_jobs_runnable` and sorts the due ones. Catalog-only ADD COLUMN under
+`lock_timeout` 10 s. **Down** drops the column. **Tests**:
+`test/integration/db/analysis-bulk-retry-migration.test.ts`, the claim order in
+`test/integration/repositories/dialer-analysis-bulk-retry.test.ts`, and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0100 — `migrations/0100_analysis_retry_index.sql`
+
+The index a supervisor's summary retry reads (docs/call-log.md §11), built out of 0099's ACCESS
+EXCLUSIVE as 0055 is out of 0054's: **`idx_dialer_analysis_jobs_retryable`**
+`(account_id, updated_at) WHERE status IN ('failed', 'expired')`, with a comment. `failedRetryWhere`
+spells the same `status IN`, so the count the Call log and All calls show a supervisor and the
+bulk press's pick read an account's failed and expired jobs of the window, not every job it ever
+had. Plain `CREATE INDEX IF NOT EXISTS` under `lock_timeout` 10 s (SHARE until commit: writes
+wait); the Up refuses an invalid index a failed `CONCURRENTLY` build left under the name
+(db-hygiene.md §2). **Down** drops it. **Tests**:
+`test/integration/db/analysis-bulk-retry-migration.test.ts` (the definition, the count's plan on a
+seeded history, the invalid-index refusal, down then up) and `baseline-down-up.test.ts`.
 
 ## Tests
 

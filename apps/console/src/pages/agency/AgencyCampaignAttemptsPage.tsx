@@ -20,6 +20,7 @@ import { useMarkMissedHandled } from '../../hooks/useMarkMissedHandled';
 import { softphonePrefillState } from '../../utils/softphone/prefill';
 import { useCampaignCrumbs } from '../../hooks/useCampaignCrumbs';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
+import { FailedSummariesNotice } from '../../components/agency/callLog/FailedSummariesNotice';
 import { listCampaignAgents } from '../../api/agency';
 import { downloadSpineCsv, getAccountCalls, getCampaignCallLog, type CallLogListOptions } from '../../api/agencySpine';
 import { listAgencyCampaigns } from '../../api/agencyCampaigns';
@@ -1005,6 +1006,9 @@ export function CallLogList({ scope }: { scope: CallLogListScope }) {
         onRemove={removeChip}
         testIdPrefix="attempts"
       />
+
+      {/* Supervisors: this list's failed summaries, and "Try them again" (`docs/call-log.md` §11). */}
+      <FailedSummariesNotice campaignId={id} onRetried={reloadCounted} />
 
       {error && <ErrorAlert message={error} onRetry={filterRefused ? undefined : () => void load(filters, type, status, true)} />}
 

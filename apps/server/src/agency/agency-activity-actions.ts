@@ -237,6 +237,8 @@ export const CAMPAIGN_ACTIVITY_ACTIONS = [
   // (the rows carry the call's campaign as `campaign_id`; a call with none is not on this trail).
   { value: 'agency_call.listen_started', label: 'Supervisor started listening', group: 'Calls' },
   { value: 'agency_call.listen_ended', label: 'Supervisor stopped listening', group: 'Calls' },
+  { value: 'agency_call.analysis_retried', label: 'Call summary retried', group: 'Calls' },
+  { value: 'agency_call.analysis_retried_bulk', label: 'Failed call summaries retried', group: 'Calls' },
   { value: 'agency_contacts.callback_fallback', label: 'Overdue callbacks returned to the pool', group: 'Staffing' },
   { value: 'agency_campaign_agent.assigned', label: 'Agent assigned', group: 'Staffing' },
   { value: 'agency_campaign_agent.unassigned', label: 'Agent unassigned', group: 'Staffing' },

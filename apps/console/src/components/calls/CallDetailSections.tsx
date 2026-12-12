@@ -441,9 +441,9 @@ interface AnalysisStatusCardProps {
   /** Retry button text. */
   retryLabel?: string;
   /**
-   * Whether to offer Retry. Defaults to `failed` only — the dialer also allows it
-   * from `expired`, but ONLY when a recording actually exists (the API 400s with
-   * ANALYSIS_NO_RECORDING otherwise), which the caller alone can determine.
+   * Whether to offer Retry. Defaults to `failed` only — a retry is also allowed
+   * from `expired`, but ONLY when a recording actually exists (the agency route
+   * refuses 409 `analysis_no_recording` otherwise), which the caller alone can determine.
    */
   canRetry?: boolean;
   /**

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { WithPageCrumbs, suppliedCrumbs } from '../helpers/pageCrumbs';
 import type { AgencyCallLogInboundRow, AgencyInboundCallLogDetail } from '../../types/agency-call-log';
@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   getInboundCallLogDetail: vi.fn(),
   fetchInboundCallRecordingBlobUrl: vi.fn(),
   getAgencyCampaign: vi.fn(),
+  retryCallAnalysis: vi.fn(),
+  retryAnalysis: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -37,7 +39,8 @@ vi.mock('../../api/agencySpine', () => ({
   fetchInboundCallRecordingBlobUrl: mocks.fetchInboundCallRecordingBlobUrl,
 }));
 vi.mock('../../api/agencyCampaigns', () => ({ getAgencyCampaign: mocks.getAgencyCampaign }));
-vi.mock('../../api/calls', () => ({ retryAnalysis: vi.fn(), fetchRecordingBlobUrl: vi.fn() }));
+vi.mock('../../api/calls', () => ({ retryAnalysis: mocks.retryAnalysis, fetchRecordingBlobUrl: vi.fn() }));
+vi.mock('../../api/analysisRetry', () => ({ retryCallAnalysis: mocks.retryCallAnalysis }));
 vi.mock('../../components/audio/AudioWaveform', () => ({
   AudioWaveform: () => <div data-testid="waveform" />,
 }));
@@ -274,5 +277,30 @@ describe('a call the page cannot show', () => {
     expect(await screen.findByText('We can’t show this call')).toBeTruthy();
     expect(screen.getByText('Back to the call log').closest('a')!.getAttribute('href')).toBe('/agency/campaigns/camp-1/attempts?type=inbound');
     expect(screen.queryByText('Retry')).toBeNull();
+  });
+});
+
+describe('a failed summary: Try again, for supervisors only (docs/call-log.md §11)', () => {
+  const FAILED = { ...CALL, analysis_status: 'failed' as const, call_analysis: null, conversation_log: null };
+
+  it('a supervisor retries the call’s summary through the agency route, and the page reads the call again', async () => {
+    mocks.retryCallAnalysis.mockResolvedValue({ call_id: 'call-9', analysis_status: 'pending' });
+    mocks.getInboundCallLogDetail.mockResolvedValue(detail({ call: FAILED }));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(mocks.retryCallAnalysis).toHaveBeenCalledWith('call-9', 'tenant-1', 'account-1'));
+    await waitFor(() => expect(mocks.getInboundCallLogDetail).toHaveBeenCalledTimes(2));
+    expect(mocks.retryAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('offers an operator no retry', async () => {
+    mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'operator' });
+    mocks.getInboundCallLogDetail.mockResolvedValue(detail({ call: FAILED }));
+    renderPage();
+
+    expect(await screen.findByText("We couldn't create a summary for this call.")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(mocks.retryCallAnalysis).not.toHaveBeenCalled();
   });
 });

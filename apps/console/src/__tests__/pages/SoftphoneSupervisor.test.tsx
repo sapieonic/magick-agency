@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   fetchManualCallRecordingBlobUrl: vi.fn(),
   listTenantMembers: vi.fn(),
   isEnabled: vi.fn((_c: string) => true),
+  retryCallAnalysis: vi.fn(),
+  retryAnalysis: vi.fn(),
 }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('../../contexts/GovernanceContext', () => ({
@@ -29,7 +31,8 @@ vi.mock('../../api/tenants', () => ({ listTenantMembers: mocks.listTenantMembers
 vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
   useToast: () => ({ showToast: vi.fn(), showErrorToast: vi.fn() }),
 }));
-vi.mock('../../api/calls', () => ({ retryAnalysis: vi.fn(), fetchRecordingBlobUrl: vi.fn() }));
+vi.mock('../../api/calls', () => ({ retryAnalysis: mocks.retryAnalysis, fetchRecordingBlobUrl: vi.fn() }));
+vi.mock('../../api/analysisRetry', () => ({ retryCallAnalysis: mocks.retryCallAnalysis }));
 vi.mock('../../components/audio/AudioWaveform', () => ({ AudioWaveform: () => <div data-testid="waveform" /> }));
 
 import SoftphoneCallDetailPage, { savedByLine } from '../../pages/agency/softphone/SoftphoneCallDetailPage';
@@ -221,5 +224,38 @@ describe('a soft-phone call’s detail', () => {
     // Back is All calls with the Soft phone chip on: the Soft-phone calls page is gone (CL35).
     const back = screen.getByRole('link', { name: 'Back to All calls' });
     expect(back.getAttribute('href')).toBe('/agency/calls?type=soft_phone');
+  });
+});
+
+describe('a soft-phone call’s failed summary: Try again, for supervisors only (docs/call-log.md §11)', () => {
+  const FAILED = { ...MEDIA, analysis_status: 'failed' as const, call_analysis: null, conversation_log: null };
+  const answer = {
+    call: TAGGED,
+    overrides: { dnc_note: null, dnc_entry_id: null, dnc_entry: null, hours_note: null },
+    media: FAILED,
+    call_availability: 'available' as const,
+  };
+
+  it('retries the media leg’s summary, by the call’s id, and reads the call again', async () => {
+    mocks.retryCallAnalysis.mockResolvedValue({ call_id: 'call-9', analysis_status: 'pending' });
+    mocks.getManualCall.mockResolvedValue(answer);
+    await renderDetail();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    expect(mocks.retryCallAnalysis).toHaveBeenCalledWith('call-9', 't-1', 'a-1');
+    expect(mocks.getManualCall).toHaveBeenCalledTimes(2);
+    expect(mocks.retryAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('offers an operator no retry', async () => {
+    mocks.useTenant.mockReturnValue({ tenantId: 't-1', accountId: 'a-1', role: 'operator' });
+    mocks.getManualCall.mockResolvedValue(answer);
+    await renderDetail();
+
+    expect(document.body.textContent).toContain(ANALYSIS_STATUS_MESSAGES.failed);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(mocks.retryCallAnalysis).not.toHaveBeenCalled();
   });
 });

@@ -6,6 +6,7 @@ import { useTenant } from '../../contexts/TenantContext';
 import { CallAutomationRuns } from '../../components/agency/automations/CallAutomationRuns';
 import { useCampaignCrumbs } from '../../hooks/useCampaignCrumbs';
 import { useGovernance } from '../../contexts/GovernanceContext';
+import { useRetryCallAnalysis } from '../../hooks/useRetryCallAnalysis';
 import { getAgencyCampaign } from '../../api/agencyCampaigns';
 import {
   fetchAgencyAttemptRecordingBlobUrl,
@@ -335,6 +336,7 @@ export default function AgencyAttemptCallPage() {
   const { id: campaignId, attemptId } = useParams<{ id: string; attemptId: string }>();
   const { tenantId, accountId, role } = useTenant();
   const { isEnabled } = useGovernance();
+  const retryAnalysisFor = useRetryCallAnalysis();
 
   const [detail, setDetail] = useState<AgencyAttemptCallDetail | null>(null);
   const [campaign, setCampaign] = useState<AgencyCampaign | null>(null);
@@ -589,14 +591,7 @@ export default function AgencyAttemptCallPage() {
         // back soon" for one that is never coming.
         recordingEnabled={isEnabled(AGENCY_RECORDING_CAPABILITY)}
         fetchRecording={fetchRecording}
-        // No retry affordance, and passing `undefined` is what withholds it:
-        // re-running a summary is a primary-app action on the `calls` table and
-        // there is no agency equivalent to call. The shared view ANDs its
-        // `canRetry` with the presence of this handler for exactly that reason —
-        // omitting the prop used to leave a primary "Try again" wired to
-        // `POST /proxy/calls/:id/retry-analysis`, the wrong table, which failed
-        // every time it was pressed.
-        onRetryAnalysis={undefined}
+        onRetryAnalysis={retryAnalysisFor?.(call.id)}
         onReload={() => void load()}
         talkingStyle={talkingStyle}
       />

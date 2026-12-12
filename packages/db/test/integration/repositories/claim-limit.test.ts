@@ -164,4 +164,26 @@ describe('batch claims take at most `limit` rows (integration)', () => {
     expect(expired).toHaveLength(1);
     expect(await jobStates()).toEqual({ awaiting_recording: 4, expired: 1 });
   });
+
+  it('requeueFailedForRetry requeues at most `limit` failed jobs', async () => {
+    const made = await callsWithJobs(5, true);
+    await getTestPool().query(`UPDATE dialer_analysis_jobs SET status = 'failed', attempts = 3, attempts_total = 3`);
+    const tenant = made[0]!.call.tenant_id as string;
+    const account = made[0]!.call.account_id as string;
+    const requeued = await pinnedRun(
+      {
+        table: 'dialer_analysis_jobs',
+        sql: `UPDATE dialer_analysis_jobs SET status = 'queued' WHERE id IN (
+          SELECT id FROM dialer_analysis_jobs WHERE status = 'failed' AND tenant_id = $1
+           ORDER BY updated_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED)`,
+        params: [tenant],
+      },
+      () => jobs.requeueFailedForRetry(
+        { tenantId: tenant, accountId: account, since: ago(3_600), attemptsTotalCeiling: 8 },
+        { extraAttempts: 3, limit: 1 },
+      ),
+    );
+    expect(requeued).toHaveLength(1);
+    expect(await jobStates()).toEqual({ failed: 4, queued: 1 });
+  });
 });

@@ -8,6 +8,7 @@ import { AUDIT_RESOURCE_TYPE_LABELS } from '@magick-agency/contracts/api/platfor
 import { AGENCY_LISTEN_END_REASON_LABELS } from '../types/listen-history';
 import { AGENCY_CALL_ORIGINS, type AgencyCallOrigin, type AgencyListenEndReason } from '../types/live-calls';
 import { durationWords } from './format/duration';
+import { formatCount, plural } from './format/number';
 import { shortName } from './listen/listenCopy';
 import { PHONE_DISPLAY_LABELS } from './agency/stationSettings';
 import { graceSecondsText } from './agency/abandonmentGrace';
@@ -341,6 +342,22 @@ export function activityDetailSummary(row: ActivityRow): string | null {
 
   if (row.action === 'agency_call.listen_started' || row.action === 'agency_call.listen_ended') {
     return listenSummary(row.action, detail);
+  }
+
+  // A supervisor's summary retry (docs/call-log.md §11): one call, or a list's at once.
+  if (row.action === 'agency_call.analysis_retried') {
+    return detail['from_status'] === 'expired'
+      ? 'Asked for the call’s summary again (it had expired before the recording arrived).'
+      : 'Asked for the call’s summary again.';
+  }
+  if (row.action === 'agency_call.analysis_retried_bulk') {
+    const requeued = num(detail['requeued']);
+    if (requeued === null) return null;
+    const remaining = num(detail['remaining']) ?? 0;
+    const phrase = plural(requeued, 'call summary', 'call summaries');
+    return remaining > 0
+      ? `Asked again for ${phrase} that could not be created; ${formatCount(remaining)} more were left.`
+      : `Asked again for ${phrase} that could not be created.`;
   }
 
   if (row.action === 'agency_campaign.roster_upload_started') {

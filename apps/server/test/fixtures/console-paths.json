@@ -2724,6 +2724,27 @@
       "reason": "the account’s call settings (“Every call must belong to a campaign”), served by the public API layer at the console path (docs/call-log.md §5, decision B16)"
     },
     {
+      "method": "POST",
+      "path": "/proxy/agency/calls/:id/retry-analysis",
+      "source": "apps/console/src/api/analysisRetry.ts",
+      "status": "served",
+      "reason": "retrying a call’s AI analysis (one call’s “Try again”, the account’s or a campaign’s failed summaries), agency.supervise, served by the public API layer at the console path (docs/call-log.md §11, decision B16)"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/calls/analysis-failures",
+      "source": "apps/console/src/api/analysisRetry.ts",
+      "status": "served",
+      "reason": "retrying a call’s AI analysis (one call’s “Try again”, the account’s or a campaign’s failed summaries), agency.supervise, served by the public API layer at the console path (docs/call-log.md §11, decision B16)"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/calls/analysis-failures/retry",
+      "source": "apps/console/src/api/analysisRetry.ts",
+      "status": "served",
+      "reason": "retrying a call’s AI analysis (one call’s “Try again”, the account’s or a campaign’s failed summaries), agency.supervise, served by the public API layer at the console path (docs/call-log.md §11, decision B16)"
+    },
+    {
       "method": "GET",
       "path": "/proxy/agency/integrations/magickvoice",
       "source": "apps/console/src/api/integrations.ts",

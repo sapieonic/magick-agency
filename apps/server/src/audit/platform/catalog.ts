@@ -240,6 +240,14 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // A supervisor's "Right" or "Not right?" on a call's cited moment (TS24), filed under the call
   // (`agency_calls.id`); `details` the facet, the turn and the verdict. Ids and codes only.
   'agency_call.style_feedback_given',
+  // ── Retrying a call's analysis (docs/call-log.md §11) ─────────────────────────────────────
+  // A supervisor's "Try again" on one call's failed summary, filed under the call
+  // (`agency_calls.id`), with the call's campaign when it has one; `details` the status it
+  // retried from and the job's lifetime attempts. `_bulk`: "Retry failed summaries" over the
+  // account (no `resource_id`) or one campaign (`campaign_id`); `details` how many were requeued
+  // and how many are left. Ids and counts only.
+  'agency_call.analysis_retried',
+  'agency_call.analysis_retried_bulk',
   // A coaching plan created, reviewed (kept going, or its focus changed), completed or cancelled
   // (TS28), filed under the plan (`agency_coaching_plans.id`); `details` the campaign, the agent's
   // user id, the focus facets, the review date, the decision. Never the note. None of these carries

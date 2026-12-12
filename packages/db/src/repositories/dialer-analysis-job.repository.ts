@@ -67,6 +67,68 @@ export function analysisDelaySql(job: string): string {
   return `CASE WHEN ${job}.status = 'queued' AND ${VENDOR_REFUSING_SQL} THEN 'vendor_unavailable' END`;
 }
 
+/** Which of an account's analyses a supervisor's bulk retry reaches. */
+export interface DialerAnalysisRetryScope {
+  tenantId: string;
+  accountId: string;
+  /** One campaign's calls only; null or absent: every call of the account. */
+  campaignId?: string | null;
+  /** Only jobs that ended at or after this (`updated_at`, kept by the job's trigger). */
+  since: Date;
+  /** The lifetime ceiling (`DIALER_ANALYSIS_MAX_ATTEMPTS_TOTAL`): a job at it is not retried. */
+  attemptsTotalCeiling: number;
+}
+
+/**
+ * A job a retry can help, the per-call rule (the call page's "Try again") as SQL: `failed`, or
+ * `expired` on a call that has a recording after all (RC1, `hasRecordingSql`); under the lifetime
+ * ceiling; never an erased call. Both sides are scoped to the tenant and account, the job's own
+ * copy and the call's, so a mismatch between the two can never reach another account's call.
+ * `j` is the job, `c` its `agency_calls` row. The `status IN` is the predicate of
+ * `idx_dialer_analysis_jobs_retryable` (0100), spelled out so the plan does not rest on the
+ * planner proving it from the OR below; the account and `updated_at` are its keys. Exported
+ * for the plan test.
+ */
+export function failedRetryWhere(scope: DialerAnalysisRetryScope): { where: string; params: unknown[] } {
+  return {
+    where: `j.tenant_id = $1::uuid AND j.account_id = $2::uuid
+        AND c.tenant_id = $1::uuid AND c.account_id = $2::uuid
+        AND ($3::uuid IS NULL OR c.campaign_id = $3::uuid)
+        AND j.status IN ('failed', 'expired')
+        AND j.updated_at >= $4::timestamptz
+        AND j.attempts_total < $5::int
+        AND c.analysis_status IS DISTINCT FROM 'deleted'
+        AND (j.status = 'failed' OR (j.status = 'expired' AND ${hasRecordingSql('c')}))`,
+    params: [scope.tenantId, scope.accountId, scope.campaignId ?? null, scope.since, scope.attemptsTotalCeiling],
+  };
+}
+
+/**
+ * What a retry resets on the job aliased `j`, one call's or a bulk press's (docs/call-log.md §11):
+ * queued again with `$extra` attempts of headroom (raising `attempts`, so the claim's increment
+ * does not exhaust it at once; `attempts_total` is never reset, M5), the vendor's refusal and the
+ * error cleared. `bulkRetryAt` is `now()` for a bulk press, which the claim takes after every
+ * other due job (CL56), and `NULL` for one call, which runs at the ordinary priority.
+ */
+function retryRequeueSet(extra: string, nextAttemptAt: string, bulkRetryAt: 'now()' | 'NULL'): string {
+  return `SET status = 'queued',
+             attempts = GREATEST(j.attempts - ${extra}, 0),
+             next_attempt_at = ${nextAttemptAt},
+             vendor_refused_at = NULL,
+             bulk_retry_at = ${bulkRetryAt},
+             error_code = NULL,
+             error_message = NULL`;
+}
+
+/** The CTE that mirrors a requeue (the CTE `requeued`, returning `call_id`) onto the call: `pending`, unless erased. */
+const MIRROR_REQUEUED_SQL = `mirrored AS (
+         UPDATE agency_calls AS c
+         SET analysis_status = 'pending'
+         FROM requeued
+         WHERE c.id = requeued.call_id
+           AND c.analysis_status IS DISTINCT FROM 'deleted'
+       )`;
+
 /**
  * Durable DB primitives for the dialer-analysis job. The runner/worker built on
  * top stay thin: every state transition, claim, heartbeat and fence
@@ -335,6 +397,11 @@ export class DialerAnalysisJobRepository {
    * `transcribing`, stamp claim/heartbeat, bump `claim_generation` (the fence),
    * `attempts`, and `attempts_total`. `FOR UPDATE SKIP LOCKED` makes it
    * multi-replica-safe with no extra coordination. Returns the claimed rows.
+   *
+   * A job a supervisor's bulk retry requeued (`bulk_retry_at`, 0099, CL56) is taken only after
+   * every other due job: a press can requeue 2,000 failed summaries across one account, and
+   * they must not hold back every tenant's new calls for hours. They run on the capacity live
+   * calls leave.
    */
   async claimRunnable(limit: number): Promise<DialerAnalysisJobRecord[]> {
     const pool = getPool();
@@ -343,7 +410,7 @@ export class DialerAnalysisJobRepository {
          SELECT id FROM dialer_analysis_jobs
          WHERE status = 'queued'
            AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-         ORDER BY next_attempt_at NULLS FIRST, created_at
+         ORDER BY (bulk_retry_at IS NOT NULL), next_attempt_at NULLS FIRST, created_at
          LIMIT $1
          FOR UPDATE SKIP LOCKED
        )
@@ -608,9 +675,9 @@ export class DialerAnalysisJobRepository {
   /**
    * Terminal failure (attempts exhausted or non-retryable), fenced.
    * Mirrors `analysis_status='failed'` onto the call row in the SAME transaction (M8)
-   * so the retry route — which gates on `record.analysis_status ∈ {failed,expired}` —
-   * is actually reachable and a transcribed-then-failed call doesn't sit at 'pending'
-   * forever. The call-row write is guarded `IS DISTINCT FROM 'deleted'` so a DSAR
+   * so the call's pages and lists show it failed and a supervisor's retry
+   * (docs/call-log.md §11, which gates on the job's own status) is offered, and a
+   * transcribed-then-failed call doesn't sit at 'pending' forever. The call-row write is guarded `IS DISTINCT FROM 'deleted'` so a DSAR
    * erasure is never resurrected (FIX 4). Returns false when the fence rejects it.
    */
   async markFailed(
@@ -801,13 +868,10 @@ export class DialerAnalysisJobRepository {
   // ── Async retry (route) ───────────────────────────────────────────────────
 
   /**
-   * User-initiated retry (async / 202). Only `failed` or `expired` jobs are
-   * eligible; grants `+extraAttempts` headroom (raises `attempts` so the claim's
-   * increment doesn't immediately re-exhaust it) but NEVER resets `attempts_total`
-   * (M5), and refuses once `attempts_total` hits the lifetime ceiling. Sets
-   * `queued` + settle delay so the worker picks it up. Returns the updated row, or
-   * null when the job isn't retry-eligible or has hit its lifetime ceiling — the
-   * caller distinguishes the two by reading the current row.
+   * User-initiated retry (async / 202) of one call ({@link retryRequeueSet}, at the ordinary
+   * priority). Only `failed` or `expired` jobs under the lifetime ceiling are eligible; queued
+   * after `settleSeconds`. Returns the updated row, or null when the job isn't retry-eligible or
+   * has hit its lifetime ceiling — the caller distinguishes the two by reading the current row.
    */
   async requeueForManualRetry(
     callId: string,
@@ -816,29 +880,74 @@ export class DialerAnalysisJobRepository {
     const pool = getPool();
     const result = await pool.query<DialerAnalysisJobRecord>(
       `WITH requeued AS (
-         UPDATE dialer_analysis_jobs
-         SET status = 'queued',
-             attempts = GREATEST(attempts - $2, 0),
-             next_attempt_at = now() + ($4::int * INTERVAL '1 second'),
-             vendor_refused_at = NULL,
-             error_code = NULL,
-             error_message = NULL
-         WHERE call_id = $1
-           AND status IN ('failed','expired')
-           AND attempts_total < $3
-         RETURNING *
-       ), mirrored AS (
-         UPDATE agency_calls AS c
-         SET analysis_status = 'pending'
-         FROM requeued
-         WHERE c.id = requeued.call_id
-           AND c.analysis_status IS DISTINCT FROM 'deleted'
-         RETURNING c.id
-       )
+         UPDATE dialer_analysis_jobs j
+         ${retryRequeueSet('$2', "now() + ($4::int * INTERVAL '1 second')", 'NULL')}
+         WHERE j.call_id = $1
+           AND j.status IN ('failed','expired')
+           AND j.attempts_total < $3
+         RETURNING j.*
+       ), ${MIRROR_REQUEUED_SQL}
        SELECT * FROM requeued`,
       [callId, opts.extraAttempts, opts.attemptsTotalCeiling, opts.settleSeconds],
     );
     return result.rows[0] ?? null;
+  }
+
+  /**
+   * How many of an account's analyses a supervisor's bulk retry would requeue
+   * ({@link requeueFailedForRetry}, same WHERE): see {@link failedRetryWhere}.
+   */
+  async countRetryableFailed(scope: DialerAnalysisRetryScope): Promise<number> {
+    const pool = getPool();
+    const { where, params } = failedRetryWhere(scope);
+    const result = await pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n
+         FROM dialer_analysis_jobs j
+         JOIN agency_calls c ON c.id = j.call_id
+        WHERE ${where}`,
+      params,
+    );
+    return Number(result.rows[0]?.n ?? 0);
+  }
+
+  /**
+   * A supervisor's bulk retry: requeues up to `limit` of the account's retryable analyses
+   * ({@link failedRetryWhere}), due now, as {@link requeueForManualRetry} requeues one but
+   * stamped `bulk_retry_at` ({@link retryRequeueSet}), so the claim takes them after every
+   * other due job (CL56).
+   *
+   * Order: the least-tried first, then the newest failure. Newest alone would take back, on the
+   * next press, the jobs the last press retried and the vendor failed again (a failure renews
+   * `updated_at`), paying for them again before the older backlog is reached.
+   * Rows another transaction holds are skipped, not waited on. Returns the call ids requeued.
+   */
+  async requeueFailedForRetry(
+    scope: DialerAnalysisRetryScope,
+    opts: { extraAttempts: number; limit: number },
+  ): Promise<string[]> {
+    const pool = getPool();
+    const { where, params } = failedRetryWhere(scope);
+    const n = params.length;
+    const result = await pool.query<{ call_id: string }>(
+      `WITH picked AS MATERIALIZED (
+         SELECT j.id
+           FROM dialer_analysis_jobs j
+           JOIN agency_calls c ON c.id = j.call_id
+          WHERE ${where}
+          ORDER BY j.attempts_total, j.updated_at DESC, j.id
+          LIMIT $${n + 1}
+          FOR UPDATE OF j SKIP LOCKED
+       ), requeued AS (
+         UPDATE dialer_analysis_jobs j
+         ${retryRequeueSet(`$${n + 2}`, 'now()', 'now()')}
+         FROM picked
+         WHERE j.id = picked.id
+         RETURNING j.call_id
+       ), ${MIRROR_REQUEUED_SQL}
+       SELECT call_id FROM requeued`,
+      [...params, opts.limit, opts.extraAttempts],
+    );
+    return result.rows.map((r) => r.call_id);
   }
 
   // ── Observability ─────────────────────────────────────────────────────────

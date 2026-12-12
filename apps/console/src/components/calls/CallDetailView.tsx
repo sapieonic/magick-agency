@@ -509,8 +509,11 @@ export function CallDetailView({
           // No handler ⇒ no button. Omitting one does NOT fall through to
           // `/proxy/calls/:id/retry-analysis` from here — see the header. Beyond that:
           // retryable from failed always, and from expired only when a recording
-          // actually landed later, because the API 400s ANALYSIS_NO_RECORDING
-          // otherwise and offering the button without one is a guaranteed dead end.
+          // actually landed later, because the agency route refuses 409
+          // `analysis_no_recording` otherwise and offering the button without one is a
+          // guaranteed dead end. (An account that may not play recordings gets
+          // `recording_url` nulled, so its expired calls offer no button here; All calls
+          // and the Call log's "Try them again" still reach them, docs/call-log.md §11.)
           canRetry={
             onRetryAnalysis !== undefined
             && (

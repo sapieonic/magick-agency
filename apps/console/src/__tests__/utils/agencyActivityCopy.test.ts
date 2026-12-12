@@ -565,6 +565,17 @@ describe('a supervisor listening to a call (LS19 e)', () => {
       .toBe('Listened to Priya’s call');
   });
 
+  it('reads a supervisor’s summary retry, one call or a list’s (docs/call-log.md §11)', () => {
+    const one = row({ action: 'agency_call.analysis_retried', target: { type: 'agency_call', id: 'call-1' }, detail: { from_status: 'failed', attempts_total: 3 } });
+    expect(activityDetailSummary(one)).toBe('Asked for the call’s summary again.');
+    expect(activityDetailSummary({ ...one, detail: { from_status: 'expired', attempts_total: 0 } }))
+      .toBe('Asked for the call’s summary again (it had expired before the recording arrived).');
+    const many = row({ action: 'agency_call.analysis_retried_bulk', target: { type: 'agency_call', id: null }, detail: { requeued: 2000, remaining: 125000, days: 30 } });
+    expect(activityDetailSummary(many)).toBe('Asked again for 2,000 call summaries that could not be created; 1,25,000 more were left.');
+    expect(activityDetailSummary({ ...many, detail: { requeued: 1, remaining: 0, days: 30 } })).toBe('Asked again for 1 call summary that could not be created.');
+    expect(activityDetailSummary({ ...many, detail: {} })).toBeNull();
+  });
+
   it('reads a started listen as whose call it was', () => {
     const started = row({
       action: 'agency_call.listen_started',

@@ -30,6 +30,7 @@ import { proxyAgencyInsightsRoutes } from './routes/proxy-agency-insights.routes
 import { proxyAgencyCustomersRoutes } from './routes/proxy-agency-customers.routes.js';
 import { proxyAgencyPerformanceRoutes } from './routes/proxy-agency-performance.routes.js';
 import { proxyAgencyCallsRoutes } from './routes/proxy-agency-calls.routes.js';
+import { proxyAgencyAnalysisRetryRoutes } from './routes/proxy-agency-analysis-retry.routes.js';
 import { proxyAgencySoftphoneRoutes } from './routes/proxy-agency-softphone.routes.js';
 import { proxyAgencyReportsRoutes } from './routes/proxy-agency-reports.routes.js';
 import { proxyAgencyCompareRoutes } from './routes/proxy-agency-compare.routes.js';
@@ -210,6 +211,12 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
   // ── The agency call read (`requireUuidPathParams`, 400) ─────────────────────────────
   await app.register(async (scope) => {
     await scope.register(proxyAgencyCallsRoutes, { prefix: P.proxyAgency });
+  });
+
+  // ── Retrying a call's analysis (`proxy-agency-analysis-retry.routes.ts`, docs/call-log.md §11;
+  //    its own 404 for a malformed call id, `call_not_found`) ──────────────────────────────────
+  await app.register(async (scope) => {
+    await scope.register(proxyAgencyAnalysisRetryRoutes, { prefix: P.proxyAgency });
   });
 
   // ── The soft phone (`proxy-agency-softphone.routes.ts`) ─────────────────────────────

@@ -13,6 +13,7 @@ import { getAgencyCampaign } from '../../api/agencyCampaigns';
 import { fetchInboundCallRecordingBlobUrl, getInboundCallLogDetail } from '../../api/agencySpine';
 import { errorCode, errorStatus } from '../../utils/agencyErrors';
 import { hasPermission } from '../../utils/permissions';
+import { useRetryCallAnalysis } from '../../hooks/useRetryCallAnalysis';
 import { formatDate } from '@magick-agency/web-ui/format';
 import { upperDayPeriod } from '../../utils/format/date';
 import { AGENCY_ANALYTICS_CAPABILITY, AGENCY_RECORDING_CAPABILITY } from '../../utils/agencyCampaignRecording';
@@ -67,6 +68,7 @@ export default function AgencyInboundCallPage() {
   const { isEnabled } = useGovernance();
   const navigate = useNavigate();
   const softphoneOn = useFeatureFlagEnabled(SOFTPHONE_FLAG);
+  const retryAnalysisFor = useRetryCallAnalysis();
 
   const [detail, setDetail] = useState<AgencyInboundCallLogDetail | null>(null);
   const [campaign, setCampaign] = useState<AgencyCampaign | null>(null);
@@ -249,7 +251,7 @@ export default function AgencyInboundCallPage() {
         retryLabel="Try again"
         recordingEnabled={isEnabled(AGENCY_RECORDING_CAPABILITY)}
         fetchRecording={fetchRecording}
-        onRetryAnalysis={undefined}
+        onRetryAnalysis={retryAnalysisFor?.(call.id)}
         onReload={() => void load()}
         formatTimestamp={callCardTimestamp}
       />

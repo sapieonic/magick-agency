@@ -15,6 +15,7 @@ export * from './agency-spine';
 export * from './call-log';
 export * from './call-export-fields';
 export * from './call-settings';
+export * from './analysis-retry';
 export * from './integrations';
 export * from './automation-runs';
 export * from './agency-stats';
