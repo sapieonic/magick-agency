@@ -160,6 +160,18 @@ export function CustomersStep({
   const importedDone = finished && job !== null && !job.dry_run && job.status === 'completed';
   const canChangeColumns = finished && job !== null && !importedDone && !importing && analysis !== null;
   const changeColumns = () => setPhase('mapping');
+  /*
+    CS49: the duplicates chip's Change opens the same mapping, at "Check duplicates on". The flag
+    lives only while the mapping is open, so Change columns later opens it at the top as before.
+  */
+  const [focusDedupe, setFocusDedupe] = useState(false);
+  useEffect(() => {
+    if (phase !== 'mapping') setFocusDedupe(false);
+  }, [phase]);
+  const changeDuplicates = () => {
+    setFocusDedupe(true);
+    setPhase('mapping');
+  };
   const changeColumnsButton = canChangeColumns ? (
     <button type="button" className="btn-secondary" onClick={changeColumns} data-testid="change-columns">
       Change columns
@@ -261,6 +273,7 @@ export function CustomersStep({
             onChange={setMapping}
             fileName={upload?.file_name ?? ''}
             cardChoice={cardChoice}
+            focusDedupe={focusDedupe}
           />
           <div className={styles.actions}>
             <button
@@ -307,6 +320,7 @@ export function CustomersStep({
             blockReason={blockReason}
             changeColumnsButton={changeColumnsButton}
             onChangeColumns={canChangeColumns ? changeColumns : undefined}
+            onChangeDuplicates={canChangeColumns ? changeDuplicates : undefined}
             cardChoice={cardChoice}
           />
         ) : (
@@ -354,6 +368,7 @@ function CompletedJob({
   blockReason,
   changeColumnsButton,
   onChangeColumns,
+  onChangeDuplicates,
   cardChoice,
 }: {
   ingest: CustomersIngest;
@@ -361,6 +376,8 @@ function CompletedJob({
   blockReason: string | null;
   changeColumnsButton: ReactNode;
   onChangeColumns: (() => void) | undefined;
+  /** Open the mapping at "Check duplicates on" (CS49); left out once it cannot change. */
+  onChangeDuplicates: (() => void) | undefined;
   cardChoice: boolean;
 }) {
   const { job, checkJob, reviewing, downloading, downloadError, onDownloadRejected, onDownloadSkipped } = ingest;
@@ -370,9 +387,8 @@ function CompletedJob({
   const comparison = !job.dry_run && checkJob ? checkComparison(checkJob, job) : null;
 
   const chipAction = (chip: IngestChip) => {
-    if (chip.download === null) return undefined;
     const rejected = chip.download === 'rejected';
-    return (
+    const download = chip.download === null ? null : (
       <button
         type="button"
         onClick={() => void (rejected ? onDownloadRejected() : onDownloadSkipped())}
@@ -381,6 +397,24 @@ function CompletedJob({
       >
         {downloading ? 'Preparing…' : 'Download'}
       </button>
+    );
+    const change = chip.changesDedupe && onChangeDuplicates ? (
+      <button
+        type="button"
+        onClick={onChangeDuplicates}
+        disabled={downloading}
+        aria-label="Change what counts as a duplicate"
+        data-testid="change-duplicates"
+      >
+        Change
+      </button>
+    ) : null;
+    if (download === null && change === null) return undefined;
+    return (
+      <>
+        {download}
+        {change}
+      </>
     );
   };
 

@@ -33,6 +33,29 @@ function renderMapper(state: MappingState = initialMapping(ANALYSIS)) {
 
 afterEach(cleanup);
 
+describe('ColumnMapper: opened from the duplicates chip (CS49)', () => {
+  it('scrolls to the duplicate check and focuses its select', () => {
+    const scrolled: Array<{ element: Element; options: unknown }> = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: Element, options?: boolean | ScrollIntoViewOptions) {
+      scrolled.push({ element: this, options });
+    };
+    try {
+      render(<ColumnMapper analysis={ANALYSIS} state={initialMapping(ANALYSIS)} onChange={vi.fn()} fileName="loans.csv" focusDedupe />);
+      const select = screen.getByLabelText('Check duplicates on');
+      expect(document.activeElement).toBe(select);
+      expect(scrolled).toEqual([{ element: select, options: { block: 'center' } }]);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('otherwise opens without moving the focus', () => {
+    render(<ColumnMapper analysis={ANALYSIS} state={initialMapping(ANALYSIS)} onChange={vi.fn()} fileName="loans.csv" />);
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Check duplicates on'));
+  });
+});
+
 describe('ColumnMapper: Check duplicates on', () => {
   it('defaults to the phone number, offers the other columns and none, and shows how unique the phone is', () => {
     const { select } = renderMapper();

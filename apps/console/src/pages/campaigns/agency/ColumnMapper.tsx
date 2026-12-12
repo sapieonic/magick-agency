@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   MAPPING_BLOCK_COPY,
   MAX_HERO_FIELDS,
@@ -88,6 +88,11 @@ export interface ColumnMapperProps {
    * (New campaign); a list added to a campaign leaves the card to its Settings.
    */
   cardChoice?: boolean;
+  /**
+   * Open at "Check duplicates on": scrolled to and focused (CS49), when the supervisor came from
+   * the duplicates chip's Change rather than Change columns.
+   */
+  focusDedupe?: boolean;
 }
 
 export function ColumnMapper({
@@ -97,6 +102,7 @@ export function ColumnMapper({
   fileName,
   disabled = false,
   cardChoice = false,
+  focusDedupe = false,
 }: ColumnMapperProps) {
   const phone = phoneColumn(state);
   const block = mappingBlockReason(state);
@@ -115,6 +121,13 @@ export function ColumnMapper({
     </option>
   ));
   const firstSelect = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (!focusDedupe) return;
+    // The select in the middle of the screen, its note below it; the select itself, so a tall group
+    // (three keys and a long note on a phone) cannot push it out of view.
+    firstSelect.current?.scrollIntoView?.({ block: 'center' });
+    firstSelect.current?.focus({ preventScroll: true });
+  }, [focusDedupe]);
   // A removed key's select leaves the page; focus moves to the first select
   // rather than dropping to the document.
   const removeKey = (index: number) => {

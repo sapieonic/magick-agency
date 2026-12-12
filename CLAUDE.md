@@ -33,7 +33,7 @@ their docs or their paths.
 | `docs/inbound.md` | you work on inbound calls (Plivo and Twilio callbacks to agency numbers, sticky agent, queue, follow-ups); §12 is the build plan and status |
 | `docs/listening.md` | you work on live call listening (the live calls list, the listener tap and socket, listen sessions) |
 | `docs/agent-station.md` | you work on the agent station (console or app) or its data: the redesign's rulings AS1–AS22 (AS19: the card's chosen facts, with its review rulings R1–R13 and S1–S16; AS20: More details, the row's other columns under the card), the build plan and status; spec, backend plan and mock-ups in `docs/agent-station/` |
-| `docs/campaign-setup.md` | you work on New campaign or a campaign's Settings (the four setup steps, their shared parts, How to dial, rulings CS1–CS48) |
+| `docs/campaign-setup.md` | you work on New campaign or a campaign's Settings (the four setup steps, their shared parts, How to dial, rulings CS1–CS49) |
 | `docs/reports.md` | you work on report exports (agent, campaign, account PDFs and workbooks, subscriptions, the renderer) |
 | `REPORTS_SETUP.md` | you set reports up for the first time, on a dev machine or in a deployment (the renderer, the Lambda, the flag) |
 | `db-hygiene.md` | you touch the pg pool's session settings, write a migration on a large table, or run database maintenance (backups, statistics, timeouts) |

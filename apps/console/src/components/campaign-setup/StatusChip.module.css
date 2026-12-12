@@ -72,6 +72,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
+  gap: 12px;
   padding-left: 8px;
   border-left: 1px solid var(--border-strong);
   font-weight: 600;
@@ -92,4 +93,14 @@
 .action :is(a, button):hover {
   color: var(--accent-hover);
   text-decoration: underline;
+}
+
+/* On a phone or a touch screen the global 44px floor stays: a target a finger can hit (CS44). */
+@media (max-width: 768px), (pointer: coarse) {
+  .action :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 4px;
+  }
 }

@@ -106,6 +106,44 @@ describe('ingestChips (CS6)', () => {
     expect(chips.find((c) => c.key === 'other')?.text).toBe('5 rows have another problem. They will be left out');
   });
 
+  it('says what the duplicates repeated: the phone number, or the chosen columns (CS49)', () => {
+    const dupes = (over: Parameters<typeof ingestJob>[0]) =>
+      ingestChips(ingestJob({ rows_read: 100, accepted: 85, skipped: 0, rejected: 15, ...over })).find((c) => c.key === 'duplicates')?.text;
+    expect(dupes({ rejected_by_reason: { duplicate_phone: 15 } })).toBe(
+      '15 rows repeat the phone number of an earlier row. They will be left out',
+    );
+    expect(dupes({ rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: ['Loan No'] })).toBe(
+      '15 rows repeat the Loan No of an earlier row. They will be left out',
+    );
+    expect(dupes({ rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: ['Loan No', 'Branch', 'Product'] })).toBe(
+      '15 rows repeat the Loan No, Branch and Product of an earlier row. They will be left out',
+    );
+    expect(dupes({ rejected: 1, accepted: 99, rejected_by_reason: { duplicate_phone: 1 } })).toBe(
+      '1 row repeats the phone number of an earlier row. It will be left out',
+    );
+    expect(dupes({ dry_run: false, rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: ['Loan No'] })).toBe(
+      '15 rows repeat the Loan No of an earlier row. They were left out',
+    );
+    // The phone column alone, sent as the key, is the phone check: the server reports duplicate_phone.
+    expect(dupes({ rejected_by_reason: { duplicate_phone: 15 }, dedupe_columns: ['Mobile'] })).toBe(
+      '15 rows repeat the phone number of an earlier row. They will be left out',
+    );
+    // A combination with the phone column names that column, as the job does.
+    expect(dupes({ rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: ['Mobile', 'Loan No'] })).toBe(
+      '15 rows repeat the Mobile and Loan No of an earlier row. They will be left out',
+    );
+    // A key the job does not name says only "an earlier row" (a mix of the two is in the test above).
+    expect(dupes({ rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: [] })).toBe(
+      '15 rows repeat an earlier row. They will be left out',
+    );
+  });
+
+  it('offers to change what counts as a duplicate on the duplicates chip of a check only (CS49)', () => {
+    const job = { rows_read: 100, accepted: 80, skipped: 0, rejected: 20, rejected_by_reason: { duplicate_phone: 15, invalid_phone: 5 } };
+    expect(ingestChips(ingestJob(job)).filter((c) => c.changesDedupe).map((c) => c.key)).toEqual(['duplicates']);
+    expect(ingestChips(ingestJob({ ...job, dry_run: false })).some((c) => c.changesDedupe)).toBe(false);
+  });
+
   it('says it in the past after an import, and agrees in number', () => {
     const chips = ingestChips(ingestJob({
       dry_run: false, rows_read: 3, accepted: 1, skipped: 0, rejected: 2,
