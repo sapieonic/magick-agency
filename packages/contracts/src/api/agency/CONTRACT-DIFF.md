@@ -234,6 +234,10 @@ and on the inbound call, the inbound call's `campaign` and `campaign_changeable`
 outcome route answers too; `default_campaign_required`, `inbound_campaign_fixed` and
 `inbound_campaign_not_allowed` are inbound codes (`errors.ts` §4, §6).
 
+Retrying a call's summary (`analysis-retry.ts`, docs/call-log.md §11) is console-side only: the
+public API layer serves it from its own SQL (no internal handler hop), so its responses and its
+refusal codes (`AGENCY_ANALYSIS_RETRY_ERROR_CODES`) have no dialer counterpart.
+
 Customer history (`customer-history.ts`, docs/customer-history.md) is console-side only: the
 public API layer reads it directly (no internal handler hop), so every type there
 (`CustomerSearchRequest`, `CustomerSearchResponse`, `CustomerTimelineEntry`, …) has no dialer

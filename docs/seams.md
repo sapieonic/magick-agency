@@ -63,6 +63,14 @@ served by the public layer from SQL (no `callCore`), its query validated with it
 `Cache-Control: no-store`, behind the dialer's flag, served from SQL (the call log read at the
 account's and an agent's scope); each validates its query with its own 400. No seam, config key
 or bootstrap is added.
+`api/routes/proxy-agency-analysis-retry.routes.ts` (docs/call-log.md §11) is the same kind:
+`POST /proxy/agency/calls/:id/retry-analysis`, `GET /proxy/agency/calls/analysis-failures` and
+`POST /proxy/agency/calls/analysis-failures/retry` (`agency.supervise`), its hooks the session,
+the tenant context and `Cache-Control: no-store`, behind the dialer's flag and the call analysis
+flag, served from SQL (the analysis job repository; no `callCore`); its path id and its campaign
+are checked by the route (404). It reaches the analysis worker only through the existing handle
+(`getDialerAnalysisWorker()?.wake()`), which wakes analysis child processes over IPC too. No seam,
+config key or bootstrap is added.
 `api/routes/proxy-agency-call-settings.routes.ts` (docs/call-log.md §5) is the same kind:
 `GET` / `PUT /proxy/agency/call-settings` (`agency.calls.manage`) and
 `GET /proxy/agency/campaigns/:id/inbound-default-routes` (`agency.supervise`), its hooks the

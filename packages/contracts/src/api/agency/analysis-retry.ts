@@ -59,7 +59,10 @@ export interface AgencyAnalysisRetryResponse {
 export interface AgencyAnalysisFailuresResponse {
   /** The campaign asked about; NULL: the whole account. */
   campaign_id: string | null;
-  /** Analyses a bulk retry would requeue now: failed in the last {@link days}, not erased, under the ceiling. */
+  /**
+   * Analyses a bulk retry would requeue now: failed, or expired on a call that has its recording,
+   * last changed within {@link days}, not erased, under the lifetime ceiling.
+   */
   retryable: number;
   /** {@link AGENCY_ANALYSIS_RETRY_DAYS}. */
   days: number;

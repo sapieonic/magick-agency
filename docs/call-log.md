@@ -1672,9 +1672,9 @@ agency's own retry, one call or many. The rulings are CL53–CL60 in
 [`decisions.md`](decisions.md) (CL53 is Manas's; the rest are defaults, pending Manas).
 
 A supervisor sees **Try again** under a failed summary on a call's page (dialler, inbound and
-soft phone). Above the campaign Call log and All calls, a notice says how many summaries failed
-in the last 30 days and offers **Try them again**, after a confirmation that each one is charged
-like a new summary.
+soft phone). Above the campaign Call log and All calls, a notice says how many summaries could
+not be created in the last 30 days and offers **Try them again**, after a confirmation that they
+run after new calls' summaries and that each one is charged like a new summary.
 
 ### Who (CL53, Manas)
 
@@ -1691,14 +1691,21 @@ never analysed, one still queued or running, one completed or skipped, or one er
 (`analysis_status = 'deleted'`). Not past the job's lifetime ceiling: `attempts_total` below
 `DIALER_ANALYSIS_MAX_ATTEMPTS_TOTAL` (8). A retry gives the job `DIALER_ANALYSIS_MAX_ATTEMPTS` (3)
 fresh attempts inside that ceiling, runs it at once (no settle delay), clears its error and its
-vendor refusal mark, sets the call's `analysis_status` to `pending`, and wakes the worker when it
-runs in this process (an analysis child process polls).
+vendor refusal mark, sets the call's `analysis_status` to `pending`, and wakes the worker (in this
+process, or each analysis child process over IPC).
+
+On a call's page the button shows for `failed`, and for `expired` only when the page has the
+call's `recording_url`. An account that may not play recordings is sent no `recording_url`, so its
+expired calls offer no button there; the list's "Try them again" still reaches them, because the
+bulk read decides by the stored recording (RC1's `hasRecordingSql`), not by what the page may
+play. Such a call can be in the list's count with no button on its own page.
 
 ### The gates (CL55)
 
-In order, after the role: the account scope (400 `account_scope_required`), the call or the
-campaign (404 `call_not_found` / `campaign_not_found`, another account's as unknown as none), the
-tenant's `agency_call_analysis` flag (403 `analysis_not_enabled`), the account's `analyze_calls`
+In order, after the role: the account scope (400 `account_scope_required`), the dialler flag
+(`agency_dialer_enabled`, 403 `feature_disabled`, as on the call lists and the call pages), the
+call or the campaign (404 `call_not_found` / `campaign_not_found`, another account's as unknown as
+none), the tenant's `agency_call_analysis` flag (403 `analysis_not_enabled`), the account's `analyze_calls`
 setting (403 `capability_disabled`, `capability: 'agency.analytics'`; a settings read that fails
 refuses), and the server's analysis (503 `analysis_unavailable` when `DIALER_ANALYSIS_ENABLED` is
 off or there is no transcriber; let past the 5xx mask so the page can say why). Then, for one
@@ -1709,26 +1716,40 @@ call, 409 `analysis_not_retryable` (with `details.analysis_status`), `analysis_n
 
 The bulk retry takes the account's (or one campaign's) jobs that pass CL54 and whose last change
 (`updated_at`) is within `AGENCY_ANALYSIS_RETRY_DAYS` (30). One press requeues at most
-`AGENCY_ANALYSIS_RETRY_BULK_MAX` (2,000), newest first, and answers with `remaining`, what is still
-due after it; the console says how many are left. The pick is the claim rule's
+`AGENCY_ANALYSIS_RETRY_BULK_MAX` (2,000) and answers with `remaining`, what is still due after it;
+the console says how many are left. It takes the least-tried first (`attempts_total`), then the
+newest: newest alone would, on a second press, take back the jobs the first press retried and the
+vendor failed again (a failure renews `updated_at`), paying for them again before the older
+backlog. The pick is the claim rule's
 `WITH picked AS MATERIALIZED (… LIMIT n FOR UPDATE OF j SKIP LOCKED)`, so a job another press or
 the worker holds is passed over, never waited on, and never taken twice. All calls retries the
 whole account, whatever its Campaign filter; a campaign's Call log its campaign.
+
+**A bulk retry runs after live calls' summaries.** The analysis queue is the server's, shared by
+every tenant. Each bulk-retried job is stamped `bulk_retry_at` (0099), and the worker's claim takes
+jobs without it first, so a press never holds back new calls' summaries, this tenant's or anyone's;
+the retried ones run on the capacity left. On a busy server 2,000 of them can take hours. A
+one-call retry clears the stamp and runs at the ordinary priority.
 
 ### Audit (CL58)
 
 `agency_call.analysis_retried` per call (the call, its campaign, the status it left and its
 lifetime attempts) and `agency_call.analysis_retried_bulk` per press that requeued anything
-(`requeued`, `remaining`, `days`; the campaign when one was named). Both are in the Audit Log
-("Call summary retried", "Failed call summaries retried") and on the campaign's activity trail.
+(`requeued`, `remaining`, `days`; the campaign when one was named). The campaign's activity trail
+lists them as "Call summary retried" and "Failed call summaries retried", each with what it asked
+for ("Asked for the call's summary again.", "Asked again for 2,000 call summaries that could not
+be created; 340 more were left."). An account-wide press names no campaign, so it is on no
+campaign's trail. The super-admin Audit Log shows both actions with their details as they are.
 
 ### What it does not do (CL59, CL60)
 
 It does not fix why a summary failed. While the AI vendor still refuses, a retried job fails
 again and spends its new attempts; wait until the vendor answers (the Grafana analysis panels, or
-a completed summary). The notice is an offer, not a figure: a count that cannot be read shows
-nothing. Skipped summaries (`ANALYSIS_TOO_SHORT`, under the analysis talk-time threshold) are not
-failures and are not offered.
+a completed summary). The notice is an offer, not a figure: it asks only where the tenant's call
+analysis flag and the account's analytics are on, a count that cannot be read shows nothing, and
+a count read for a campaign the page has since left is dropped. Skipped summaries
+(`ANALYSIS_TOO_SHORT`, under the analysis talk-time threshold) are not failures and are not
+offered.
 
 ### The routes
 
@@ -1742,19 +1763,25 @@ failures and are not offered.
 
 Contract: `packages/contracts/src/api/agency/analysis-retry.ts`. Repository:
 `dialer-analysis-job.repository.ts`'s `requeueForManualRetry` (one call, now used),
-`countRetryableFailed` and `requeueFailedForRetry`. Server:
+`countRetryableFailed` and `requeueFailedForRetry`, and `claimRunnable`'s order; migration
+`0099_analysis_bulk_retry.sql` (`bulk_retry_at`). Server:
 `apps/server/src/api/routes/proxy-agency-analysis-retry.routes.ts`, registered in
 `agency.plugin.ts`; the two audit actions in `audit/platform/catalog.ts`, `vocabulary.ts` and
 `agency/agency-activity-actions.ts`. Console: `api/analysisRetry.ts`,
-`components/agency/callLog/FailedSummariesNotice.tsx`, and the three call pages'
-`onRetryAnalysis`.
+`components/agency/callLog/FailedSummariesNotice.tsx`, the three call pages'
+`onRetryAnalysis`, and the trail's words in `utils/agencyActivityCopy.ts`.
 
-Tests: `packages/db/test/integration/repositories/dialer-analysis-bulk-retry.test.ts` and a case in
-`claim-limit.test.ts` (the re-running plan); `apps/server/test/integration/api/analysis-retry.test.ts`
-(every role, every gate and refusal, the requeued row, the audit rows, the campaign filter,
-another tenant's campaign); console `__tests__/components/FailedSummariesNotice.test.tsx` and cases
-in the attempt, inbound, soft-phone, Call log and All calls page tests. The repository's scope,
-recording, ceiling and erased-call terms, the claim's form, the server's role floor and the
-console's four gates were each mutation-checked.
+Tests: `packages/db/test/integration/repositories/dialer-analysis-bulk-retry.test.ts` (with the
+claim taking a live job before a bulk-retried one), `test/integration/db/analysis-bulk-retry-migration.test.ts`
+and a case in `claim-limit.test.ts` (the re-running plan);
+`apps/server/test/integration/api/analysis-retry.test.ts` (every role, every gate and refusal,
+the dialler flag, a lost race, the requeued row, the audit rows, the campaign filter, another
+tenant's campaign, the bulk routes' account scope); console
+`__tests__/components/FailedSummariesNotice.test.tsx`, `__tests__/api/analysisRetry.test.ts` and
+cases in the activity copy's and the attempt, inbound, soft-phone, Call log and All calls page
+tests. Mutation-checked: the repository's scope, recording, ceiling and erased-call terms, the
+claim's form, the claim's order, the bulk order, the one-call retry's clearing of the mark, the
+server's role floor and dialler flag, the console's four role gates, its flag gate and its stale
+count guard.
 
 Nothing here has been used against a real server in a browser, or on real failed summaries.

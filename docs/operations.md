@@ -312,6 +312,17 @@ worst-case recordings at once, or hundreds of ordinary ones (a 3-minute mono MP3
 next to everything else in a 4 GB heap. The server refuses to start with a budget below
 2 × `DIALER_MAX_RECORDING_BYTES`.
 
+**A supervisor's retry.** A failed summary can be asked for again from its call page, or the
+Call log's and All calls' failed ones at once, up to 2,000 a press (docs/call-log.md §11). A
+one-call retry is claimed like any due job. A bulk retry is claimed only after every other due
+job (`bulk_retry_at`, 0099), so it never holds back new calls' summaries, but on a busy server
+it can take hours to run through: each job uses a slot like any other, and the queue depth
+panels show it. A retry does not fix the cause: while the vendor still refuses (a 503
+"high demand" on Gemini's `flex` tier counts as a failure, not a rate limit), a retried job fails
+again and spends its new attempts. Fix the cause first, then retry: on Gemini, move both
+requests off `flex` (`POST_CALL_ANALYSIS_SERVICE_TIER=standard` for the summary and
+`DIALER_TRANSCRIBE_SERVICE_TIER=standard` for the transcript, "Gemini service tier" below).
+
 **Rate limits.** A vendor rate limit (HTTP 429 / `RESOURCE_EXHAUSTED`) requeues the job without
 using an attempt and pauses all new claims in this process for 30 s, doubling with each
 consecutive pause up to 15 min. After a pause one probe job runs; slots fill again only when it
