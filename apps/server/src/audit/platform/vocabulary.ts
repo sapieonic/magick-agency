@@ -221,6 +221,8 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_call.listen_started', label: 'Supervisor started listening to a call', group: 'Calls', product: 'agency' },
   { value: 'agency_call.listen_ended', label: 'Supervisor stopped listening to a call', group: 'Calls', product: 'agency' },
   { value: 'agency_call.style_feedback_given', label: 'Talking style reading marked right or not right', group: 'Calls', product: 'agency' },
+  { value: 'agency_call.analysis_retried', label: 'Call summary retried', group: 'Calls', product: 'agency' },
+  { value: 'agency_call.analysis_retried_bulk', label: 'Failed call summaries retried', group: 'Calls', product: 'agency' },
   { value: 'agency_coaching_plan.created', label: 'Coaching plan started', group: 'Team', product: 'agency' },
   { value: 'agency_coaching_plan.reviewed', label: 'Coaching plan reviewed', group: 'Team', product: 'agency' },
   { value: 'agency_coaching_plan.completed', label: 'Coaching plan completed', group: 'Team', product: 'agency' },
