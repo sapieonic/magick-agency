@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   MAPPING_BLOCK_COPY,
   MAX_HERO_FIELDS,
@@ -88,6 +88,11 @@ export interface ColumnMapperProps {
    * (New campaign); a list added to a campaign leaves the card to its Settings.
    */
   cardChoice?: boolean;
+  /**
+   * Open at "Check duplicates on": scrolled to and focused (CS49), when the supervisor came from
+   * the duplicates chip's Change rather than Change columns.
+   */
+  focusDedupe?: boolean;
 }
 
 export function ColumnMapper({
@@ -97,6 +102,7 @@ export function ColumnMapper({
   fileName,
   disabled = false,
   cardChoice = false,
+  focusDedupe = false,
 }: ColumnMapperProps) {
   const phone = phoneColumn(state);
   const block = mappingBlockReason(state);
@@ -115,6 +121,13 @@ export function ColumnMapper({
     </option>
   ));
   const firstSelect = useRef<HTMLSelectElement>(null);
+  const dedupeGroup = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusDedupe) return;
+    // The whole group in view (the note under the select says what each choice keeps), then the select.
+    dedupeGroup.current?.scrollIntoView?.({ block: 'center' });
+    firstSelect.current?.focus({ preventScroll: true });
+  }, [focusDedupe]);
   // A removed key's select leaves the page; focus moves to the first select
   // rather than dropping to the document.
   const removeKey = (index: number) => {
@@ -270,7 +283,7 @@ export function ColumnMapper({
         with two loans is two rows on one number, and both loans must be called.
         Up to three columns combine when no one column is unique on its own.
       */}
-      <div className={`form-group ${styles.dedupe}`}>
+      <div ref={dedupeGroup} className={`form-group ${styles.dedupe}`} data-testid="dedupe-group">
         <label htmlFor="ingest-dedupe">Check duplicates on</label>
         <div className={styles.dedupeKey}>
         <select

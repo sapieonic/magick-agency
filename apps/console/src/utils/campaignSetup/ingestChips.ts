@@ -9,6 +9,7 @@ import type { UploadPhase } from '../../hooks/useRosterIngest';
 import { mappingBlockReason, type MappingState } from '../agencyColumnMapping';
 import { HIGH_REJECTION_RATIO, checkStillImportable } from '../agencyIngestSummary';
 import { formatCount } from '../format/number';
+import { joinAnd } from '../agencyCampaignConfigForm';
 
 /**
  * Step 2 of the campaign setup, "Customers", as pure rules (docs/campaign-setup.md CS6, CS8):
@@ -72,6 +73,11 @@ export interface IngestChip {
   text: string;
   /** The download the chip offers: the rejected rows, or the skipped ones. */
   download: 'rejected' | 'skipped' | null;
+  /**
+   * The duplicates chip on a check: it offers to change what counts as a duplicate (CS49), which
+   * the step shows only while the mapping can still change. Never on an import.
+   */
+  changesDedupe: boolean;
 }
 
 /** Rejection codes counted as a bad phone number: an empty cell or one that is not a number. */
@@ -81,6 +87,22 @@ const DUPLICATE_CODES: readonly AgencyIngestReasonCode[] = ['duplicate_phone', '
 
 function sumOf(byReason: AgencyIngestJob['rejected_by_reason'], codes: readonly string[]): number {
   return codes.reduce((total, code) => total + ((byReason as Record<string, number | undefined>)[code] ?? 0), 0);
+}
+
+/**
+ * What the duplicates repeated (CS49): the phone number, or the chosen column or columns
+ * (`dedupe_columns`, in the supervisor's order). A breakdown that mixes the two, or a key the job
+ * does not name, says only "an earlier row".
+ */
+function duplicateWords(job: AgencyIngestJob, count: number): string {
+  const byReason = job.rejected_by_reason ?? {};
+  const onPhone = byReason.duplicate_phone ?? 0;
+  const onKey = byReason.duplicate_key ?? 0;
+  const columns = job.dedupe_columns ?? [];
+  const verb = count === 1 ? 'row repeats' : 'rows repeat';
+  if (onPhone > 0 && onKey === 0) return `${verb} the phone number of an earlier row`;
+  if (onKey > 0 && onPhone === 0 && columns.length > 0) return `${verb} the ${joinAnd(columns)} of an earlier row`;
+  return `${verb} an earlier row`;
 }
 
 function leftOut(count: number, check: boolean): string {
@@ -129,6 +151,7 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
         ? check ? 'No new customers to add' : 'No customers were added'
         : `${formatCount(accepted)} ${accepted === 1 ? 'customer' : 'customers'} ${check ? 'ready' : 'added'}`,
     download: null,
+    changesDedupe: false,
   });
   if (badPhone > 0) {
     chips.push({
@@ -137,6 +160,7 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
       count: badPhone,
       text: `${formatCount(badPhone)} ${badPhone === 1 ? 'row has' : 'rows have'} a bad phone number. ${leftOut(badPhone, check)}`,
       download: null,
+      changesDedupe: false,
     });
   }
   if (duplicates > 0) {
@@ -144,8 +168,9 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
       key: 'duplicates',
       tone: 'warning',
       count: duplicates,
-      text: `${formatCount(duplicates)} ${duplicates === 1 ? 'row repeats' : 'rows repeat'} an earlier row. ${leftOut(duplicates, check)}`,
+      text: `${formatCount(duplicates)} ${duplicateWords(job, duplicates)}. ${leftOut(duplicates, check)}`,
       download: null,
+      changesDedupe: check,
     });
   }
   if (other > 0) {
@@ -155,6 +180,7 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
       count: other,
       text: `${formatCount(other)} ${other === 1 ? 'row has' : 'rows have'} another problem. ${leftOut(other, check)}`,
       download: null,
+      changesDedupe: false,
     });
   }
   if (dnc > 0) {
@@ -164,6 +190,7 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
       count: dnc,
       text: `${formatCount(dnc)} on the Do Not Call list. ${leftOut(dnc, check)}`,
       download: null,
+      changesDedupe: false,
     });
   }
   if (skipped > 0) {
@@ -173,6 +200,7 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
       count: skipped,
       text: `${formatCount(skipped)} already in this campaign`,
       download: job.has_skipped_export ? 'skipped' : null,
+      changesDedupe: false,
     });
   }
   if (job.has_rejected_export) {
