@@ -178,9 +178,15 @@ describe('the check that starts by itself, and Add N customers (CS8, IM2)', () =
     expect(mocks.startRosterIngest).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(currentStep()).toBe('purpose'));
 
-    // Back on Customers, the import is what is shown, and Continue moves on.
+    // Back on Customers, the import is what is shown, and Continue moves on. Its columns are
+    // fixed now: no Change columns or Replace file, and a line says why (CS8).
     goToStep('Customers');
     expect(screen.getByTestId('chip-ready').textContent).toBe('3 customers added');
+    expect(screen.queryByTestId('change-columns')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Replace file' })).toBeNull();
+    expect(screen.getByTestId('imported-note').textContent).toBe(
+      'These customers are in the campaign now, so you cannot change which column is which.',
+    );
     expect(footerButton('Continue')).toBeTruthy();
   });
 

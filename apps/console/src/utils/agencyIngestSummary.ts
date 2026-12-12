@@ -231,7 +231,10 @@ export function buildIngestSummary(job: AgencyIngestJob): IngestSummaryModel {
     rejectionRatio,
     highRejectionWarning:
       rowsRead > 0 && rejectionRatio >= HIGH_REJECTION_RATIO
-        ? `${Math.round(rejectionRatio * 100)}% of your rows were rejected. That usually means the wrong column is mapped as the phone number — check the mapping before you start this campaign.`
+        ? job.dry_run
+          ? `${Math.round(rejectionRatio * 100)}% of your rows were rejected. That usually means the wrong column is mapped as the phone number — check the mapping before you start this campaign.`
+          : // An import's rows are in the campaign: its mapping can no longer be checked or changed.
+            `${Math.round(rejectionRatio * 100)}% of your rows were rejected. That usually means the wrong column was mapped as the phone number.`
         : null,
   };
 }

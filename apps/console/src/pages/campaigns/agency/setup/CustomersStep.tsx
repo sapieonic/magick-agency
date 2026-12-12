@@ -85,6 +85,9 @@ export interface CustomersStepProps {
 
 const UPLOAD_PHASES: readonly UploadPhase[] = ['idle', 'uploading', 'analyzing'];
 
+/** Said under a completed import that added customers: the mapping is fixed from then on (CS8). */
+const IMPORTED_NOTE = 'These customers are in the campaign now, so you cannot change which column is which.';
+
 /**
  * Step 2 of the campaign setup, "Customers" (CS6–CS9): upload an Excel or CSV file (CS7), which
  * is checked straight away when the phone column is sure (CS8; otherwise the column mapper asks),
@@ -408,6 +411,11 @@ function CompletedJob({
           {reviewing && job.accepted > 0
             ? 'Nothing is added yet: this was a check. Continue adds the ready customers.'
             : 'Nothing was added. This was a check of the file.'}
+        </p>
+      ) : job.accepted > 0 ? (
+        // A completed import (CS8): say why Change columns and Replace file have gone.
+        <p className={styles.note} data-testid="imported-note">
+          {IMPORTED_NOTE}
         </p>
       ) : null}
       {reviewing && job.accepted > 0 && !basicsReady && blockReason ? (
