@@ -228,6 +228,7 @@ describe('a checked file (CS6)', () => {
     expect(within(details).getByTestId('dnc-notice')).toBeTruthy();
     expect(screen.getByTestId('dry-run-note').textContent).toMatch(/Nothing is added yet/);
     expect(screen.getByTestId('check-expires')).toBeTruthy();
+    expect(screen.queryByTestId('imported-note')).toBeNull();
   });
 
   it('says why the file cannot be added yet', () => {
@@ -346,6 +347,10 @@ describe('running, failed and imported', () => {
     expect(screen.queryByRole('button', { name: 'Replace file' })).toBeNull();
     expect(screen.queryByTestId('change-columns')).toBeNull();
     expect(screen.queryByTestId('dry-run-note')).toBeNull();
+    // Back on the step after Continue added them: it says why Change columns has gone.
+    expect(screen.getByTestId('imported-note').textContent).toBe(
+      'These customers are added to the campaign, so their columns cannot be changed now.',
+    );
     expect((screen.getByRole('switch', { name: 'Put Amount Due on the card' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('card-locked')).toBeTruthy();
   });

@@ -85,6 +85,9 @@ export interface CustomersStepProps {
 
 const UPLOAD_PHASES: readonly UploadPhase[] = ['idle', 'uploading', 'analyzing'];
 
+/** Shown once the file's customers are added: the columns are fixed from then on (CS8). */
+const IMPORTED_NOTE = 'These customers are added to the campaign, so their columns cannot be changed now.';
+
 /**
  * Step 2 of the campaign setup, "Customers" (CS6–CS9): upload an Excel or CSV file (CS7), which
  * is checked straight away when the phone column is sure (CS8; otherwise the column mapper asks),
@@ -409,7 +412,12 @@ function CompletedJob({
             ? 'Nothing is added yet: this was a check. Continue adds the ready customers.'
             : 'Nothing was added. This was a check of the file.'}
         </p>
-      ) : null}
+      ) : (
+        // Back on this step after Continue added them (CS8): say why Change columns has gone.
+        <p className={styles.note} data-testid="imported-note">
+          {IMPORTED_NOTE}
+        </p>
+      )}
       {reviewing && job.accepted > 0 && !basicsReady && blockReason ? (
         <p className={styles.blockReason} data-testid="customers-block">
           {blockReason}
