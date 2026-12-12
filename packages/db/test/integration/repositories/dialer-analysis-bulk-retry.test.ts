@@ -17,7 +17,7 @@ const { dialerAnalysisJobRepository: repo } = await import('../../../src/reposit
 
 const OTHER_CAMPAIGN = '66666666-6666-4666-8666-666666666666';
 const SCOPE = { tenantId: DEFAULTS.tenantId, accountId: DEFAULTS.accountId, attemptsTotalCeiling: 8 };
-const OPTS = { extraAttempts: 3, settleSeconds: 0, limit: 100 };
+const OPTS = { extraAttempts: 3, limit: 100 };
 
 /** A call with its job set to `status`, `attempts` and an `updated_at` `ageHours` ago. */
 async function jobIn(
@@ -97,7 +97,7 @@ describe('dialerAnalysisJobRepository bulk retry (integration)', () => {
     });
     expect((await row(job.id)).bulk_retry_at).toBeInstanceOf(Date);
     expect(await callStatus(call.id)).toBe('pending');
-    // The worker can claim it at once (settleSeconds 0).
+    // The worker can claim it at once.
     const [claimed] = await repo.claimRunnable(5);
     expect(claimed!.id).toBe(job.id);
   });

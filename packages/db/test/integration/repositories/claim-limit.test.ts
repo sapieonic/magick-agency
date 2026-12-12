@@ -180,7 +180,7 @@ describe('batch claims take at most `limit` rows (integration)', () => {
       },
       () => jobs.requeueFailedForRetry(
         { tenantId: tenant, accountId: account, since: ago(3_600), attemptsTotalCeiling: 8 },
-        { extraAttempts: 3, settleSeconds: 0, limit: 1 },
+        { extraAttempts: 3, limit: 1 },
       ),
     );
     expect(requeued).toHaveLength(1);

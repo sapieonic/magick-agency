@@ -2372,6 +2372,19 @@ claimed after every other due job. No index: the claim reaches the queued rows t
 `test/integration/repositories/dialer-analysis-bulk-retry.test.ts`, and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0100 — `migrations/0100_analysis_retry_index.sql`
+
+The index a supervisor's summary retry reads (docs/call-log.md §11), built out of 0099's ACCESS
+EXCLUSIVE as 0055 is out of 0054's: **`idx_dialer_analysis_jobs_retryable`**
+`(account_id, updated_at) WHERE status IN ('failed', 'expired')`, with a comment. `failedRetryWhere`
+spells the same `status IN`, so the count the Call log and All calls show a supervisor and the
+bulk press's pick read an account's failed and expired jobs of the window, not every job it ever
+had. Plain `CREATE INDEX IF NOT EXISTS` under `lock_timeout` 10 s (SHARE until commit: writes
+wait); the Up refuses an invalid index a failed `CONCURRENTLY` build left under the name
+(db-hygiene.md §2). **Down** drops it. **Tests**:
+`test/integration/db/analysis-bulk-retry-migration.test.ts` (the definition, the count's plan on a
+seeded history, the invalid-index refusal, down then up) and `baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
