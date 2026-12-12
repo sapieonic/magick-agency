@@ -35,14 +35,16 @@ afterEach(cleanup);
 
 describe('ColumnMapper: opened from the duplicates chip (CS49)', () => {
   it('scrolls to the duplicate check and focuses its select', () => {
-    const scrolled = vi.fn();
+    const scrolled: Array<{ element: Element; options: unknown }> = [];
     const original = HTMLElement.prototype.scrollIntoView;
-    HTMLElement.prototype.scrollIntoView = scrolled;
+    HTMLElement.prototype.scrollIntoView = function (this: Element, options?: boolean | ScrollIntoViewOptions) {
+      scrolled.push({ element: this, options });
+    };
     try {
       render(<ColumnMapper analysis={ANALYSIS} state={initialMapping(ANALYSIS)} onChange={vi.fn()} fileName="loans.csv" focusDedupe />);
-      expect(document.activeElement).toBe(screen.getByLabelText('Check duplicates on'));
-      expect(scrolled).toHaveBeenCalledTimes(1);
-      expect(scrolled.mock.contexts[0]).toBe(screen.getByTestId('dedupe-group'));
+      const select = screen.getByLabelText('Check duplicates on');
+      expect(document.activeElement).toBe(select);
+      expect(scrolled).toEqual([{ element: select, options: { block: 'center' } }]);
     } finally {
       HTMLElement.prototype.scrollIntoView = original;
     }

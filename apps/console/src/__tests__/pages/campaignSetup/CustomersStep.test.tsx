@@ -400,6 +400,18 @@ describe('running, failed and imported', () => {
     expect(document.activeElement).not.toBe(screen.getByLabelText('Check duplicates on'));
   });
 
+  it('no Change while the checked file is being added, and none while a download is prepared', () => {
+    const job = ingestJob({ rows_read: 100, accepted: 85, skipped: 0, rejected: 15, rejected_by_reason: { duplicate_phone: 15 } });
+    renderStep({ ingest: reviewingIngest({ job, importing: true }) });
+    // The job is still the check while the import starts: its chips stay, without the ways back.
+    expect(screen.getByTestId('chip-duplicates')).toBeTruthy();
+    expect(screen.queryByTestId('change-duplicates')).toBeNull();
+    expect(screen.queryByTestId('change-columns')).toBeNull();
+    cleanup();
+    renderStep({ ingest: reviewingIngest({ job, downloading: true }) });
+    expect((screen.getByTestId('change-duplicates') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('after an import the duplicates chip offers no change: the mapping is fixed', () => {
     renderStep({
       ingest: reviewingIngest({

@@ -124,6 +124,14 @@ describe('ingestChips (CS6)', () => {
     expect(dupes({ dry_run: false, rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: ['Loan No'] })).toBe(
       '15 rows repeat the Loan No of an earlier row. They were left out',
     );
+    // The phone column alone, sent as the key, is the phone check: the server reports duplicate_phone.
+    expect(dupes({ rejected_by_reason: { duplicate_phone: 15 }, dedupe_columns: ['Mobile'] })).toBe(
+      '15 rows repeat the phone number of an earlier row. They will be left out',
+    );
+    // A combination with the phone column names that column, as the job does.
+    expect(dupes({ rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: ['Mobile', 'Loan No'] })).toBe(
+      '15 rows repeat the Mobile and Loan No of an earlier row. They will be left out',
+    );
     // A key the job does not name says only "an earlier row" (a mix of the two is in the test above).
     expect(dupes({ rejected_by_reason: { duplicate_key: 15 }, dedupe_columns: [] })).toBe(
       '15 rows repeat an earlier row. They will be left out',

@@ -121,11 +121,11 @@ export function ColumnMapper({
     </option>
   ));
   const firstSelect = useRef<HTMLSelectElement>(null);
-  const dedupeGroup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusDedupe) return;
-    // The whole group in view (the note under the select says what each choice keeps), then the select.
-    dedupeGroup.current?.scrollIntoView?.({ block: 'center' });
+    // The select in the middle of the screen, its note below it; the select itself, so a tall group
+    // (three keys and a long note on a phone) cannot push it out of view.
+    firstSelect.current?.scrollIntoView?.({ block: 'center' });
     firstSelect.current?.focus({ preventScroll: true });
   }, [focusDedupe]);
   // A removed key's select leaves the page; focus moves to the first select
@@ -283,7 +283,7 @@ export function ColumnMapper({
         with two loans is two rows on one number, and both loans must be called.
         Up to three columns combine when no one column is unique on its own.
       */}
-      <div ref={dedupeGroup} className={`form-group ${styles.dedupe}`} data-testid="dedupe-group">
+      <div className={`form-group ${styles.dedupe}`}>
         <label htmlFor="ingest-dedupe">Check duplicates on</label>
         <div className={styles.dedupeKey}>
         <select

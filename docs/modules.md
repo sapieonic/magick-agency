@@ -2764,7 +2764,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.findings.test.tsx` (a setting that holds the save: on its field live, on its step card, beside Save with Show me or Go to, held back while Name & number is incomplete; a server refusal sent to the step with its field) | — |
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.flow.test.tsx` (the header and Cancel, the four step cards and the Name & number gate, the footer from step to step and on a phone, focus and the step analytics, the double-drop lock, the leave guard) | — |
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.test.tsx` (Customers and the draft: the check that starts itself, Add N customers and the draft it creates, a failed check or import and the retry, the card’s columns saved before the import, the mapper and the summary as composed, the draft notes and the leave dialog; staffing on save, the Ready line, and Start: its order, its refusals and a staffing failure) | 51 |
-| `apps/console/src/__tests__/pages/ColumnMapper.dedupe.test.tsx` | 15 |
+| `apps/console/src/__tests__/pages/ColumnMapper.dedupe.test.tsx` (Check duplicates on; opened from the duplicates chip, CS49) | 18 |
 | `apps/console/src/__tests__/pages/ColumnMapper.card.test.tsx` (AS19: "On the card" on New campaign only, its picks as the first facts) | 3 |
 | `apps/console/src/__tests__/pages/DncPage.test.tsx` (the add's stated scope, the scope filter, what a removal un-blocks and what still blocks it where; DS1–DS7) | 42 |
 | `apps/console/src/__tests__/pages/InsightsPanel.test.tsx` | 20 |

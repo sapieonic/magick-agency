@@ -402,6 +402,7 @@ function CompletedJob({
       <button
         type="button"
         onClick={onChangeDuplicates}
+        disabled={downloading}
         aria-label="Change what counts as a duplicate"
         data-testid="change-duplicates"
       >

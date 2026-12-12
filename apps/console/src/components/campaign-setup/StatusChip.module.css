@@ -94,3 +94,13 @@
   color: var(--accent-hover);
   text-decoration: underline;
 }
+
+/* On a phone or a touch screen the global 44px floor stays: a target a finger can hit (CS44). */
+@media (max-width: 768px), (pointer: coarse) {
+  .action :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 4px;
+  }
+}
