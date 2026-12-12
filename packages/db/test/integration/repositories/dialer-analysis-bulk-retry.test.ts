@@ -7,9 +7,10 @@ import { DEFAULTS, OTHER_ACCOUNT, OTHER_TENANT, insertWebrtcCall } from '../setu
  * (`countRetryableFailed`, `requeueFailedForRetry`): which jobs it reaches (failed; expired
  * only on a call that has a recording it asked for, RC1; under the lifetime ceiling; ended
  * since the window's start; never an erased call; the tenant and account on both the job and
- * the call; one campaign when asked), that the count and the requeue agree, newest failure
- * first under the limit, and what a requeued row looks like (queued, headroom, the call
- * mirrored to pending, `attempts_total` kept).
+ * the call; one campaign when asked), that the count and the requeue agree, the least-tried
+ * then the newest failure first under the limit, what a requeued row looks like (queued,
+ * headroom, the call mirrored to pending, `attempts_total` kept, `bulk_retry_at` stamped), and
+ * that the worker's claim takes a bulk-retried job only after every other due job (CL56).
  */
 vi.mock('../../../src/connection.js', () => ({ getPool: () => getTestPool() }));
 const { dialerAnalysisJobRepository: repo } = await import('../../../src/repositories/dialer-analysis-job.repository.js');
@@ -94,6 +95,7 @@ describe('dialerAnalysisJobRepository bulk retry (integration)', () => {
     expect(await row(job.id)).toMatchObject({
       status: 'queued', attempts: 0, attempts_total: 5, error_code: null, error_message: null, vendor_refused_at: null,
     });
+    expect((await row(job.id)).bulk_retry_at).toBeInstanceOf(Date);
     expect(await callStatus(call.id)).toBe('pending');
     // The worker can claim it at once (settleSeconds 0).
     const [claimed] = await repo.claimRunnable(5);
@@ -118,6 +120,36 @@ describe('dialerAnalysisJobRepository bulk retry (integration)', () => {
     expect(await repo.requeueFailedForRetry(scope, { ...OPTS, limit: 2 })).toEqual([newest.call.id, middle.call.id]);
     expect((await row(oldest.job.id)).status).toBe('failed');
     expect(await repo.countRetryableFailed(scope)).toBe(1);
+  });
+
+  it('takes the least-tried first, so a second press reaches the older backlog before re-paying for the last one', async () => {
+    // The last press's jobs, failed again: the newest, with more lifetime attempts.
+    const retriedAgain = await jobIn('failed', { ageHours: 1, attemptsTotal: 6 });
+    const backlog = await jobIn('failed', { ageHours: 5, attemptsTotal: 3 });
+    expect(await repo.requeueFailedForRetry({ ...SCOPE, since: since(24) }, { ...OPTS, limit: 1 })).toEqual([backlog.call.id]);
+    expect((await row(retriedAgain.job.id)).status).toBe('failed');
+  });
+
+  it('the claim takes a live job first, even one due after the bulk retry; a one-call retry is not held back', async () => {
+    const bulk = await jobIn('failed');
+    expect(await repo.requeueFailedForRetry({ ...SCOPE, since: since(24) }, OPTS)).toEqual([bulk.call.id]);
+    // A live call's job, promoted after the press: its next_attempt_at is later than the bulk job's.
+    const live = await jobIn('queued');
+    await getTestPool().query(`UPDATE dialer_analysis_jobs SET attempts = 0, attempts_total = 0, next_attempt_at = now() WHERE id = $1`, [live.job.id]);
+    expect((await repo.claimRunnable(1)).map((j) => j.id)).toEqual([live.job.id]);
+    expect((await repo.claimRunnable(1)).map((j) => j.id)).toEqual([bulk.job.id]);
+
+    // One call a supervisor retries by hand runs at the ordinary priority, its bulk mark cleared:
+    // it is claimed ahead of a live job that became due after it. Were the mark kept, the live
+    // job would go first.
+    const again = await jobIn('failed');
+    await getTestPool().query(`UPDATE dialer_analysis_jobs SET bulk_retry_at = now() - interval '1 hour' WHERE id = $1`, [again.job.id]);
+    const manual = await repo.requeueForManualRetry(again.call.id, { extraAttempts: 3, attemptsTotalCeiling: 8, settleSeconds: 0 });
+    expect(manual!.bulk_retry_at).toBeNull();
+    const later = await jobIn('queued');
+    await getTestPool().query(`UPDATE dialer_analysis_jobs SET next_attempt_at = now() WHERE id = $1`, [later.job.id]);
+    expect((await repo.claimRunnable(1)).map((j) => j.id)).toEqual([again.job.id]);
+    expect((await repo.claimRunnable(1)).map((j) => j.id)).toEqual([later.job.id]);
   });
 
   it('skips a job another transaction holds rather than waiting on it', async () => {

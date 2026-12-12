@@ -14,7 +14,7 @@ export function makeJobRecord(over: Partial<DialerAnalysisJobRecord> = {}): Dial
     status: 'queued', attempts: 0, attempts_total: 0, claim_generation: 0,
     claimed_at: null, heartbeat_at: null, next_attempt_at: null,
     analysis_audio_seconds: null,
-    error_code: null, error_message: null, vendor_refused_at: null, completed_at: null,
+    error_code: null, error_message: null, vendor_refused_at: null, completed_at: null, bulk_retry_at: null,
     created_at: new Date(), updated_at: new Date(),
     ...over,
   };

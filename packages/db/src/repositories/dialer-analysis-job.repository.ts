@@ -367,6 +367,11 @@ export class DialerAnalysisJobRepository {
    * `transcribing`, stamp claim/heartbeat, bump `claim_generation` (the fence),
    * `attempts`, and `attempts_total`. `FOR UPDATE SKIP LOCKED` makes it
    * multi-replica-safe with no extra coordination. Returns the claimed rows.
+   *
+   * A job a supervisor's bulk retry requeued (`bulk_retry_at`, 0099, CL56) is taken only after
+   * every other due job: a press can requeue 2,000 failed summaries across one account, and
+   * they must not hold back every tenant's new calls for hours. They run on the capacity live
+   * calls leave.
    */
   async claimRunnable(limit: number): Promise<DialerAnalysisJobRecord[]> {
     const pool = getPool();
@@ -375,7 +380,7 @@ export class DialerAnalysisJobRepository {
          SELECT id FROM dialer_analysis_jobs
          WHERE status = 'queued'
            AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-         ORDER BY next_attempt_at NULLS FIRST, created_at
+         ORDER BY (bulk_retry_at IS NOT NULL), next_attempt_at NULLS FIRST, created_at
          LIMIT $1
          FOR UPDATE SKIP LOCKED
        )
@@ -640,9 +645,9 @@ export class DialerAnalysisJobRepository {
   /**
    * Terminal failure (attempts exhausted or non-retryable), fenced.
    * Mirrors `analysis_status='failed'` onto the call row in the SAME transaction (M8)
-   * so the retry route — which gates on `record.analysis_status ∈ {failed,expired}` —
-   * is actually reachable and a transcribed-then-failed call doesn't sit at 'pending'
-   * forever. The call-row write is guarded `IS DISTINCT FROM 'deleted'` so a DSAR
+   * so the call's pages and lists show it failed and a supervisor's retry
+   * (docs/call-log.md §11, which gates on the job's own status) is offered, and a
+   * transcribed-then-failed call doesn't sit at 'pending' forever. The call-row write is guarded `IS DISTINCT FROM 'deleted'` so a DSAR
    * erasure is never resurrected (FIX 4). Returns false when the fence rejects it.
    */
   async markFailed(
@@ -837,9 +842,10 @@ export class DialerAnalysisJobRepository {
    * eligible; grants `+extraAttempts` headroom (raises `attempts` so the claim's
    * increment doesn't immediately re-exhaust it) but NEVER resets `attempts_total`
    * (M5), and refuses once `attempts_total` hits the lifetime ceiling. Sets
-   * `queued` + settle delay so the worker picks it up. Returns the updated row, or
-   * null when the job isn't retry-eligible or has hit its lifetime ceiling — the
-   * caller distinguishes the two by reading the current row.
+   * `queued` + settle delay so the worker picks it up, at the ordinary priority: it
+   * clears `bulk_retry_at`, so one call a supervisor asks for again is not left behind a
+   * bulk retry. Returns the updated row, or null when the job isn't retry-eligible or has
+   * hit its lifetime ceiling — the caller distinguishes the two by reading the current row.
    */
   async requeueForManualRetry(
     callId: string,
@@ -853,6 +859,7 @@ export class DialerAnalysisJobRepository {
              attempts = GREATEST(attempts - $2, 0),
              next_attempt_at = now() + ($4::int * INTERVAL '1 second'),
              vendor_refused_at = NULL,
+             bulk_retry_at = NULL,
              error_code = NULL,
              error_message = NULL
          WHERE call_id = $1
@@ -892,10 +899,14 @@ export class DialerAnalysisJobRepository {
 
   /**
    * A supervisor's bulk retry: requeues up to `limit` of the account's retryable analyses
-   * ({@link failedRetryWhere}), newest failure first, exactly as {@link requeueForManualRetry}
-   * requeues one (`+extraAttempts` headroom, `attempts_total` never reset, the call mirrored to
-   * `pending`). Rows another transaction holds are skipped, not waited on. Returns the call ids
-   * requeued.
+   * ({@link failedRetryWhere}) as {@link requeueForManualRetry} requeues one (`+extraAttempts`
+   * headroom, `attempts_total` never reset, the call mirrored to `pending`), but stamped
+   * `bulk_retry_at`, so the claim takes them after every other due job (CL56).
+   *
+   * Order: the least-tried first, then the newest failure. Newest alone would take back, on the
+   * next press, the jobs the last press retried and the vendor failed again (a failure renews
+   * `updated_at`), paying for them again before the older backlog is reached.
+   * Rows another transaction holds are skipped, not waited on. Returns the call ids requeued.
    */
   async requeueFailedForRetry(
     scope: DialerAnalysisRetryScope,
@@ -910,7 +921,7 @@ export class DialerAnalysisJobRepository {
            FROM dialer_analysis_jobs j
            JOIN agency_calls c ON c.id = j.call_id
           WHERE ${where}
-          ORDER BY j.updated_at DESC
+          ORDER BY j.attempts_total, j.updated_at DESC, j.id
           LIMIT $${n + 1}
           FOR UPDATE OF j SKIP LOCKED
        ), requeued AS (
@@ -919,6 +930,7 @@ export class DialerAnalysisJobRepository {
              attempts = GREATEST(j.attempts - $${n + 2}, 0),
              next_attempt_at = now() + ($${n + 3}::int * INTERVAL '1 second'),
              vendor_refused_at = NULL,
+             bulk_retry_at = now(),
              error_code = NULL,
              error_message = NULL
          FROM picked
