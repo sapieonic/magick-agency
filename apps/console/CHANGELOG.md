@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.43.0](https://github.com/sapieonic/magick-agency/compare/console-v0.42.0...console-v0.43.0) (2026-12-12)
+
+
+### Features
+
+* **console:** the duplicates chip names what was checked and leads to Check duplicates on ([#159](https://github.com/sapieonic/magick-agency/issues/159)) ([47c2544](https://github.com/sapieonic/magick-agency/commit/47c2544e18db59274e81f7cb42dcbdfd46772fcf))
+* **server,console,contracts,db:** retry a call's failed summary, one call or a list's, for supervisors ([#161](https://github.com/sapieonic/magick-agency/issues/161)) ([4e83eaa](https://github.com/sapieonic/magick-agency/commit/4e83eaa7c9876794099e95b0ee74c63e8cd88758))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.40.0
+    * @magick-agency/domain bumped to 0.22.1
+
 ## [0.42.0](https://github.com/sapieonic/magick-agency/compare/console-v0.41.0...console-v0.42.0) (2026-12-12)
 
 
