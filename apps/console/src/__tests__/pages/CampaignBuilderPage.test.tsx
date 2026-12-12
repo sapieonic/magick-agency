@@ -210,6 +210,18 @@ describe('the check that starts by itself, and Add N customers (CS8, IM2)', () =
     expect(screen.getByRole('button', { name: 'Check the file' })).toBeTruthy();
   });
 
+  it('the duplicates chip names the rule, and its Change opens the mapping at Check duplicates on (CS49)', async () => {
+    await reachCheck(check({ rows_read: 20, accepted: 18, rejected: 2, rejected_by_reason: { duplicate_phone: 2 } }));
+    const chip = await screen.findByTestId('chip-duplicates', undefined, { timeout: 4000 });
+    expect(chip.textContent).toContain('2 rows repeat the phone number of an earlier row. They will be left out');
+
+    fireEvent.click(within(chip).getByRole('button', { name: 'Change what counts as a duplicate' }));
+    // As Change columns does, the check is set aside: the file is checked again from the mapping.
+    expect(screen.queryByTestId('chip-duplicates')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Check the file' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText('Check duplicates on'));
+  });
+
   it('an import of the checked file that failed offers Add customers again, while the check is valid, and stays on the step', async () => {
     serveJobs(check(), imported({
       status: 'failed', rows_read: 0, accepted: 0, rejected: 0,
