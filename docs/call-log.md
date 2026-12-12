@@ -10,7 +10,8 @@ what was left out are in one place: §9.
 The decisions are CL1–CL42 in [`decisions.md`](decisions.md) ("One call log per campaign (CL)"),
 all **default, pending Manas**: he accepted CL1–CL12 with the proposal as a whole, not one by one,
 CL13–CL16 are P2's build rulings, CL17–CL24 are P3's, CL25–CL30 are P4's, CL31–CL38 are P5's and
-CL39–CL42 are P6's. Export with fields, added on 2026-11-27, is §10 (CL43–CL52).
+CL39–CL42 are P6's. Export with fields, added on 2026-11-27, is §10 (CL43–CL52). Retrying a
+call's summary, added on 2026-12-12, is §11 (CL53–CL60).
 
 ## 1. The model
 
@@ -1658,3 +1659,102 @@ tests. Contract: `test/call-export-fields.test.ts`.
 
 The dialog was rendered in a browser only against a mocked API. Nothing here has been used with a
 real server in a browser, or on a campaign with real analysed calls.
+
+## 11. Retrying a call's summary (built)
+
+Manas asked for this on 2026-12-12 ("Go ahead and build this end to end, and only supervisors+
+should be able to do this"). It came out of a summary outage: Gemini's `flex` tier was answering
+`503 UNAVAILABLE` ("high demand"), the worker counted each 503 as an ordinary failure, and every
+affected job spent its three attempts and ended `failed`, with nothing in the agency to run it
+again. The console's old "Try again" posted to `/proxy/calls/:id/retry-analysis`, which this
+server does not serve, so the three agency call pages passed no retry at all. This adds the
+agency's own retry, one call or many. The rulings are CL53–CL60 in
+[`decisions.md`](decisions.md) (CL53 is Manas's; the rest are defaults, pending Manas).
+
+A supervisor sees **Try again** under a failed summary on a call's page (dialler, inbound and
+soft phone). Above the campaign Call log and All calls, a notice says how many summaries failed
+in the last 30 days and offers **Try them again**, after a confirmation that each one is charged
+like a new summary.
+
+### Who (CL53, Manas)
+
+`agency.supervise`, which floors at `account_admin`: account admins, tenant admins and tenant
+owners. An agent, viewer or operator gets 403 from every route, and the console offers them
+nothing and asks for nothing (no count is read). An agent opening their own soft-phone call sees
+no button.
+
+### What can be retried (CL54)
+
+A call of the caller's tenant and account whose analysis job is `failed`, or `expired` while the
+call holds a recording (RC1: `recording_requested` and a `recording_url`). Not a call that was
+never analysed, one still queued or running, one completed or skipped, or one erased
+(`analysis_status = 'deleted'`). Not past the job's lifetime ceiling: `attempts_total` below
+`DIALER_ANALYSIS_MAX_ATTEMPTS_TOTAL` (8). A retry gives the job `DIALER_ANALYSIS_MAX_ATTEMPTS` (3)
+fresh attempts inside that ceiling, runs it at once (no settle delay), clears its error and its
+vendor refusal mark, sets the call's `analysis_status` to `pending`, and wakes the worker when it
+runs in this process (an analysis child process polls).
+
+### The gates (CL55)
+
+In order, after the role: the account scope (400 `account_scope_required`), the call or the
+campaign (404 `call_not_found` / `campaign_not_found`, another account's as unknown as none), the
+tenant's `agency_call_analysis` flag (403 `analysis_not_enabled`), the account's `analyze_calls`
+setting (403 `capability_disabled`, `capability: 'agency.analytics'`; a settings read that fails
+refuses), and the server's analysis (503 `analysis_unavailable` when `DIALER_ANALYSIS_ENABLED` is
+off or there is no transcriber; let past the 5xx mask so the page can say why). Then, for one
+call, 409 `analysis_not_retryable` (with `details.analysis_status`), `analysis_no_recording` or
+`analysis_retry_limit_reached`. The codes are `AGENCY_ANALYSIS_RETRY_ERROR_CODES`.
+
+### Many at once (CL56, CL57)
+
+The bulk retry takes the account's (or one campaign's) jobs that pass CL54 and whose last change
+(`updated_at`) is within `AGENCY_ANALYSIS_RETRY_DAYS` (30). One press requeues at most
+`AGENCY_ANALYSIS_RETRY_BULK_MAX` (2,000), newest first, and answers with `remaining`, what is still
+due after it; the console says how many are left. The pick is the claim rule's
+`WITH picked AS MATERIALIZED (… LIMIT n FOR UPDATE OF j SKIP LOCKED)`, so a job another press or
+the worker holds is passed over, never waited on, and never taken twice. All calls retries the
+whole account, whatever its Campaign filter; a campaign's Call log its campaign.
+
+### Audit (CL58)
+
+`agency_call.analysis_retried` per call (the call, its campaign, the status it left and its
+lifetime attempts) and `agency_call.analysis_retried_bulk` per press that requeued anything
+(`requeued`, `remaining`, `days`; the campaign when one was named). Both are in the Audit Log
+("Call summary retried", "Failed call summaries retried") and on the campaign's activity trail.
+
+### What it does not do (CL59, CL60)
+
+It does not fix why a summary failed. While the AI vendor still refuses, a retried job fails
+again and spends its new attempts; wait until the vendor answers (the Grafana analysis panels, or
+a completed summary). The notice is an offer, not a figure: a count that cannot be read shows
+nothing. Skipped summaries (`ANALYSIS_TOO_SHORT`, under the analysis talk-time threshold) are not
+failures and are not offered.
+
+### The routes
+
+| Route | Floor | What |
+|---|---|---|
+| `POST /proxy/agency/calls/:id/retry-analysis` | `agency.supervise` | 202 `AgencyAnalysisRetryResponse` (`analysis_status: 'pending'`) |
+| `GET /proxy/agency/calls/analysis-failures?campaign_id=` | `agency.supervise` | `AgencyAnalysisFailuresResponse`: `retryable`, `days`, the campaign or null |
+| `POST /proxy/agency/calls/analysis-failures/retry` | `agency.supervise` | body `{ campaign_id? }`; 202 `AgencyAnalysisBulkRetryResponse`: `requeued`, `remaining` |
+
+### Files and tests
+
+Contract: `packages/contracts/src/api/agency/analysis-retry.ts`. Repository:
+`dialer-analysis-job.repository.ts`'s `requeueForManualRetry` (one call, now used),
+`countRetryableFailed` and `requeueFailedForRetry`. Server:
+`apps/server/src/api/routes/proxy-agency-analysis-retry.routes.ts`, registered in
+`agency.plugin.ts`; the two audit actions in `audit/platform/catalog.ts`, `vocabulary.ts` and
+`agency/agency-activity-actions.ts`. Console: `api/analysisRetry.ts`,
+`components/agency/callLog/FailedSummariesNotice.tsx`, and the three call pages'
+`onRetryAnalysis`.
+
+Tests: `packages/db/test/integration/repositories/dialer-analysis-bulk-retry.test.ts` and a case in
+`claim-limit.test.ts` (the re-running plan); `apps/server/test/integration/api/analysis-retry.test.ts`
+(every role, every gate and refusal, the requeued row, the audit rows, the campaign filter,
+another tenant's campaign); console `__tests__/components/FailedSummariesNotice.test.tsx` and cases
+in the attempt, inbound, soft-phone, Call log and All calls page tests. The repository's scope,
+recording, ceiling and erased-call terms, the claim's form, the server's role floor and the
+console's four gates were each mutation-checked.
+
+Nothing here has been used against a real server in a browser, or on real failed summaries.
