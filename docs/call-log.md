@@ -1763,13 +1763,15 @@ offered.
 
 Contract: `packages/contracts/src/api/agency/analysis-retry.ts`. Repository:
 `dialer-analysis-job.repository.ts`'s `requeueForManualRetry` (one call, now used),
-`countRetryableFailed` and `requeueFailedForRetry`, and `claimRunnable`'s order; migration
-`0099_analysis_bulk_retry.sql` (`bulk_retry_at`). Server:
+`countRetryableFailed` and `requeueFailedForRetry` (one requeue, `retryRequeueSet`, for both
+retries), and `claimRunnable`'s order; migrations `0099_analysis_bulk_retry.sql`
+(`bulk_retry_at`) and `0100_analysis_retry_index.sql` (the index of an account's failed and
+expired jobs the count and the pick read). Server:
 `apps/server/src/api/routes/proxy-agency-analysis-retry.routes.ts`, registered in
 `agency.plugin.ts`; the two audit actions in `audit/platform/catalog.ts`, `vocabulary.ts` and
 `agency/agency-activity-actions.ts`. Console: `api/analysisRetry.ts`,
 `components/agency/callLog/FailedSummariesNotice.tsx`, the three call pages'
-`onRetryAnalysis`, and the trail's words in `utils/agencyActivityCopy.ts`.
+`onRetryAnalysis` (from `hooks/useRetryCallAnalysis.ts`), and the trail's words in `utils/agencyActivityCopy.ts`.
 
 Tests: `packages/db/test/integration/repositories/dialer-analysis-bulk-retry.test.ts` (with the
 claim taking a live job before a bulk-retried one), `test/integration/db/analysis-bulk-retry-migration.test.ts`
