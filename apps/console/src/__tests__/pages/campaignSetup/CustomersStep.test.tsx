@@ -384,6 +384,22 @@ describe('running, failed and imported', () => {
     expect(document.activeElement).not.toBe(screen.getByLabelText('Check duplicates on'));
   });
 
+  it('a later Change columns opens at the top again, after one that came from the duplicates chip', () => {
+    const job = ingestJob({ rows_read: 100, accepted: 85, skipped: 0, rejected: 15, rejected_by_reason: { duplicate_phone: 15 } });
+    const ingest = reviewingIngest({ job });
+    const props: CustomersStepProps = { ingest, basicsReady: true, blockReason: null, onPickFile: vi.fn(async () => {}) };
+    const mapping = { ...ingest, phase: 'mapping' as const, finished: false, reviewing: false };
+    const { rerender } = render(<CustomersStep {...props} />);
+    fireEvent.click(screen.getByTestId('change-duplicates'));
+    rerender(<CustomersStep {...props} ingest={mapping} />);
+    expect(document.activeElement).toBe(screen.getByLabelText('Check duplicates on'));
+    // The file is checked again, and the step is back on the chips.
+    rerender(<CustomersStep {...props} />);
+    fireEvent.click(screen.getByTestId('change-columns'));
+    rerender(<CustomersStep {...props} ingest={mapping} />);
+    expect(document.activeElement).not.toBe(screen.getByLabelText('Check duplicates on'));
+  });
+
   it('after an import the duplicates chip offers no change: the mapping is fixed', () => {
     renderStep({
       ingest: reviewingIngest({
