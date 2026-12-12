@@ -347,12 +347,34 @@ describe('running, failed and imported', () => {
     expect(screen.queryByRole('button', { name: 'Replace file' })).toBeNull();
     expect(screen.queryByTestId('change-columns')).toBeNull();
     expect(screen.queryByTestId('dry-run-note')).toBeNull();
-    // Back on the step after Continue added them: it says why Change columns has gone.
+    // A completed import: it says why Change columns and Replace file have gone.
     expect(screen.getByTestId('imported-note').textContent).toBe(
-      'These customers are added to the campaign, so their columns cannot be changed now.',
+      'These customers are in the campaign now, so you cannot change which column is which.',
     );
     expect((screen.getByRole('switch', { name: 'Put Amount Due on the card' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('card-locked')).toBeTruthy();
+  });
+
+  it('an import that added nobody does not say that customers are in the campaign', () => {
+    renderStep({
+      ingest: reviewingIngest({
+        reviewing: false,
+        checkJob: ingestJob(),
+        job: ingestJob({
+          job_id: 'import-1',
+          dry_run: false,
+          campaign_id: 'camp-1',
+          check_job_id: 'check-1',
+          check_expires_at: null,
+          rows_read: 1266,
+          accepted: 0,
+          skipped: 1246,
+          rejected: 20,
+        }),
+      }),
+    });
+    expect(screen.getByTestId('chip-ready').textContent).toBe('No customers were added');
+    expect(screen.queryByTestId('imported-note')).toBeNull();
   });
 
   it('asks for the phone column when the analysis is not sure, and only checks (CS8)', () => {

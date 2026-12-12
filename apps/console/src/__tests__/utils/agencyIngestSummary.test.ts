@@ -245,6 +245,16 @@ describe('the high-rejection warning', () => {
     expect(summary.highRejectionWarning).toContain('phone number');
   });
 
+  it('asks for the mapping to be checked on a check, and does not on an import, whose mapping is fixed', () => {
+    const counts = { rows_read: 100, accepted: 40, rejected: 60 };
+    expect(buildIngestSummary(job({ ...counts, dry_run: true })).highRejectionWarning).toBe(
+      '60% of your rows were rejected. That usually means the wrong column is mapped as the phone number — check the mapping before you start this campaign.',
+    );
+    expect(buildIngestSummary(job({ ...counts, dry_run: false })).highRejectionWarning).toBe(
+      '60% of your rows were rejected. That usually means the wrong column was mapped as the phone number.',
+    );
+  });
+
   it('stays quiet one row below the threshold', () => {
     const summary = buildIngestSummary(job({ rows_read: 1000, accepted: 801, rejected: 199 }));
     expect(summary.highRejectionWarning).toBeNull();
