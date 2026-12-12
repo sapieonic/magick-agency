@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0](https://github.com/sapieonic/magick-agency/compare/e2e-v0.3.4...e2e-v0.4.0) (2026-12-12)
+
+
+### Features
+
+* **server,console,contracts,mobile,db,e2e:** predictive dialling phase 3: choose the mode in the console, monitor it, the station and app, answering-machine detection ([#156](https://github.com/sapieonic/magick-agency/issues/156)) ([9269107](https://github.com/sapieonic/magick-agency/commit/9269107b1cf1151582420cdfb460752edbb4a7d2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @magick-agency/server bumped to 0.44.0
+
 ## [0.3.4](https://github.com/sapieonic/magick-agency/compare/e2e-v0.3.3...e2e-v0.3.4) (2026-12-07)
 
 
