@@ -9,6 +9,7 @@ import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../core/api/api_error.dart';
 import '../../core/auth/app_gate.dart';
 import '../../core/flags/feature_flags.dart';
+import '../../core/softphone/softphone_view.dart' show liveCampaignSessionProvider;
 import '../../core/station/station_signals.dart';
 import '../../core/station/station_view.dart' show stationViewProvider;
 import '../../ui/primitives.dart';
@@ -241,12 +242,15 @@ class _CampaignCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final t = context.tokens;
-    final entry = assignmentEntry(assignment);
+    final held = ref.watch(tenantOnHoldProvider);
+    final entry = assignmentEntry(assignment, onHold: held);
     final name = campaignDisplayName(assignment);
     final isOnDutyHere = onDutyCampaign == assignment.campaignId;
-    // The organisation's account is on hold: joining is refused, so Enter station is off
+    // The organisation's account is on hold: a new join is refused, so Enter station is off
     // (docs/tenant-access.md). Back to your station stays: leaving and finishing a call are allowed.
-    final onHold = ref.watch(tenantOnHoldProvider);
+    // So does Enter station for the campaign the agent's live session is on (an app restarted
+    // mid-call): that join rehydrates the session (TA48).
+    final onHold = held && ref.watch(liveCampaignSessionProvider) != assignment.campaignId;
     // Contact assignment: the agent's own contacts here, on the console's
     // rule, which reads the join bootstrap: only while on duty on this
     // campaign, and only when it assigns contacts or lets agents retry

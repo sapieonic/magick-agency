@@ -19,8 +19,9 @@ import '../station_providers.dart';
 
 /// The organisation's account is on hold: the agent's line (or, for a user who is staff in this
 /// workspace, the super admin's message and since when). It cannot be dismissed and stays while
-/// the hold does; it goes the moment access is restored ([tenantAccessProvider]). On the station
-/// (first under the band), My campaigns, the Phone tab, Missed and My contacts.
+/// the hold does; it goes the moment access is restored ([tenantAccessProvider]). On every screen:
+/// the station (first under the band), the pre-flight, My campaigns, the Phone tab, My calls,
+/// Missed, customer history, My contacts, My performance and Me.
 class TenantAccessBanner extends ConsumerWidget {
   const TenantAccessBanner({super.key, this.padding = const EdgeInsets.only(bottom: Space.md)});
 

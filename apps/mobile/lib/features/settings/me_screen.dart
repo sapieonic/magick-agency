@@ -14,6 +14,7 @@ import '../../core/station/station_view.dart';
 import '../../core/telemetry/log.dart';
 import '../../ui/primitives.dart';
 import '../accounts/account_switcher.dart';
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import 'notification_preferences.dart';
 import 'ring_settings_card.dart';
 
@@ -66,6 +67,8 @@ class MeScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xxl),
         children: [
+          // The organisation's account on hold, first (docs/tenant-access.md).
+          const TenantAccessBanner(),
           if (ready != null) ...[
             Text(ready.displayName, style: text.headlineSmall),
             if (ready.email != null && ready.email != ready.displayName) Text(ready.email!, style: text.bodySmall),

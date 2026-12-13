@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../ui/primitives.dart';
+import '../../station/parts/banners.dart' show OnHoldNote;
 import '../my_calls_copy.dart';
 
 /// The colour a call type carries, as the console's Type column does: the
@@ -18,7 +19,7 @@ Color callTypeColor(AppTokens t, CallLogType type) => switch (type) {
 /// One call on My calls, as a card (`docs/call-log.md` §7): the type top left
 /// in its colour and when on the right, who the call was with, then the
 /// campaign, what happened and the talk time. A missed call still to follow
-/// up carries Call back and Mark handled.
+/// up carries Call back and Mark handled (off while the account is on hold, [onHold]).
 ///
 /// The number is shown as it arrived: where the call's campaign hides
 /// numbers from agents the server has already masked it.
@@ -33,6 +34,7 @@ class MyCallCard extends StatelessWidget {
     this.marking = false,
     this.opening = false,
     this.error,
+    this.onHold = false,
   });
 
   final MyCallRow row;
@@ -49,6 +51,10 @@ class MyCallCard extends StatelessWidget {
   /// This row's Call back is reading the number for the pad.
   final bool opening;
   final String? error;
+
+  /// The organisation's account is on hold: the server refuses Call back's soft-phone call and
+  /// Mark handled, so both are off with "Not available while on hold", as on Missed (TA46).
+  final bool onHold;
 
   @override
   Widget build(BuildContext context) {
@@ -145,16 +151,17 @@ class MyCallCard extends StatelessWidget {
                   if (callBackOffered && row.phone != null)
                     FilledButton(
                       key: Key('my-call-back-${row.id}'),
-                      onPressed: onCallBack,
+                      onPressed: onHold ? null : onCallBack,
                       child: Text(opening ? MyCallsCopy.opening : MyCallsCopy.callBack),
                     ),
                   OutlinedButton(
                     key: Key('my-call-handled-${row.id}'),
-                    onPressed: onMarkHandled,
+                    onPressed: onHold ? null : onMarkHandled,
                     child: Text(marking ? MyCallsCopy.marking : MyCallsCopy.markHandled),
                   ),
                 ],
               ),
+              if (onHold) const OnHoldNote(textAlign: TextAlign.start),
             ],
             if (error != null) ...[
               const SizedBox(height: Space.xs),

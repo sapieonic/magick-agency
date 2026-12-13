@@ -463,7 +463,7 @@ final class SoftphoneScreenLoading extends SoftphoneScreenState {
 /// microphone and notification permissions on the tap, then calls
 /// [SoftphoneActions.open].
 final class SoftphoneScreenClosed extends SoftphoneScreenState {
-  const SoftphoneScreenClosed({this.microphoneBlocked = false, this.notice});
+  const SoftphoneScreenClosed({this.microphoneBlocked = false, this.notice, this.liveHere = false});
 
   /// The microphone permission was refused (permanently): the card explains
   /// and offers the system settings instead of Open.
@@ -473,11 +473,19 @@ final class SoftphoneScreenClosed extends SoftphoneScreenState {
   /// or null.
   final String? notice;
 
+  /// The bootstrap names the agent's soft-phone session in this account, last hosted on this
+  /// phone: Open rehydrates it rather than starting one, which an account on hold still allows
+  /// (docs/tenant-access.md TA48), so the call on it can be finished.
+  final bool liveHere;
+
   @override
   bool operator ==(Object other) =>
-      other is SoftphoneScreenClosed && other.microphoneBlocked == microphoneBlocked && other.notice == notice;
+      other is SoftphoneScreenClosed &&
+      other.microphoneBlocked == microphoneBlocked &&
+      other.notice == notice &&
+      other.liveHere == liveHere;
   @override
-  int get hashCode => Object.hash(microphoneBlocked, notice);
+  int get hashCode => Object.hash(microphoneBlocked, notice, liveHere);
 }
 
 /// The open (or the resume) is in flight.
@@ -1404,3 +1412,10 @@ final softphoneActionsProvider = Provider<SoftphoneActions>(
 
 /// Whether the Phone tab shows. Overridden by the soft-phone core; hidden by default.
 final softphoneAvailabilityProvider = Provider<SoftphoneAvailability>((ref) => SoftphoneAvailability.hidden);
+
+/// The campaign of the agent's live campaign session in this account, as the soft phone's last
+/// bootstrap read named it; null for none, a soft-phone session, another account or no answer
+/// yet. A join there rehydrates that session, which an account on hold still allows
+/// (docs/tenant-access.md TA48): My campaigns and the pre-flight keep the way back to it on, so
+/// an agent who restarted the app can finish the call. Overridden by the soft-phone core.
+final liveCampaignSessionProvider = Provider<String?>((ref) => null);

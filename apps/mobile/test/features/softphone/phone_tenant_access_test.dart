@@ -6,7 +6,8 @@ import '../../support/tenant_access_support.dart';
 import 'softphone_harness.dart';
 
 /// The organisation's account on hold on the Phone tab (docs/tenant-access.md): the banner above
-/// whatever it shows, and every way to a call off with "Not available while on hold".
+/// whatever it shows, and every way to a new session or a call off with "Not available while on
+/// hold". What rehydrates the agent's live session stays on (TA48).
 void main() {
   Finder callButton() => find.descendant(of: find.byKey(const Key('dial-call')), matching: find.byType(FilledButton));
   FilledButton button(WidgetTester tester, Finder f) => tester.widget<FilledButton>(f);
@@ -30,15 +31,27 @@ void main() {
     expect(h.actions.calls, ['open']);
   });
 
-  testWidgets('Use it on this phone is off; closing it there is not', (tester) async {
+  testWidgets('Open rehydrates the soft-phone session this phone hosted: on, with no line (TA48)', (tester) async {
+    final h = await pumpSoftphone(tester, const SoftphoneView(screen: SoftphoneScreenClosed(liveHere: true)), phoneScreen: true);
+    await setHold(tester, h.container, heldView());
+    expect(find.text(agentLine), findsOneWidget);
+    expect(button(tester, find.byKey(const Key('softphone-open'))).onPressed, isNotNull);
+    expect(find.byKey(const Key('on-hold-note')), findsNothing);
+    await tester.tap(find.byKey(const Key('softphone-open')));
+    await settle(tester);
+    expect(h.actions.calls, ['open']);
+  });
+
+  testWidgets('Use it on this phone stays on: it rehydrates a live session (TA48); so does closing it there', (tester) async {
     final h = await pumpSoftphone(
       tester,
       const SoftphoneView(screen: SoftphoneScreenOtherDevice(canClose: true)),
       phoneScreen: true,
     );
     await setHold(tester, h.container, heldView());
-    expect(button(tester, find.byKey(const Key('softphone-use-here'))).onPressed, isNull);
-    expect(find.byKey(const Key('on-hold-note')), findsOneWidget);
+    expect(find.text(agentLine), findsOneWidget);
+    expect(button(tester, find.byKey(const Key('softphone-use-here'))).onPressed, isNotNull);
+    expect(find.byKey(const Key('on-hold-note')), findsNothing);
     expect(tester.widget<OutlinedButton>(find.byKey(const Key('softphone-other-device-close'))).onPressed, isNotNull);
   });
 

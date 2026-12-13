@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:agency_wire/agency_wire.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:magick_agency_agent/core/access/tenant_access.dart' show tenantOnHoldProvider;
+import 'package:magick_agency_agent/core/session/session_store.dart';
 import 'package:magick_agency_agent/core/softphone/call_fields.dart' show fieldRequiredCopy;
 import 'package:magick_agency_agent/core/softphone/refusal_copy.dart';
 import 'package:magick_agency_agent/core/softphone/softphone_controller.dart' show resumeRereadAfter;
@@ -1715,6 +1717,100 @@ void main() {
         h.rememberHosted('sess-sp');
         h.routes['GET /proxy/agency/softphone/bootstrap'] = (_) => json(200, bootstrapJson({'session': sessionSummary()}));
       },
+    );
+  });
+
+  group('the account on hold: what rehydrates a live session stays possible (docs/tenant-access.md TA48)', () {
+    void hold(SoftphoneHarness h) {
+      h.container.read(sessionAccessProvider.notifier)
+        ..enter('t1')
+        ..put(
+          't1',
+          TenantAccessView(
+            level: TenantAccessLevel.readOnly,
+            since: DateTime.utc(2026, 12, 13, 9, 30),
+            message: 'Your organisation’s account is on hold. Please speak to your supervisor.',
+            audience: TenantAccessAudience.agent,
+            version: 1,
+          ),
+        );
+    }
+
+    softphoneTest(
+      'a soft-phone session this phone hosted is still reopened by itself',
+      (h) {
+        expect(h.container.read(tenantOnHoldProvider), isTrue);
+        expect(h.host.count('open'), 1);
+        expect(h.view.screen, const SoftphoneScreenActive());
+      },
+      before: (h) {
+        hold(h);
+        h.rememberHosted('sess-sp');
+        h.routes[bootstrapPath] = (_) => json(200, bootstrapJson({'session': sessionSummary()}));
+      },
+    );
+
+    softphoneTest(
+      'a campaign station this phone hosted, on the soft phone with an unsettled call, is still started by itself',
+      (h) => expect(h.launcher.started, ['camp-1']),
+      before: (h) {
+        hold(h);
+        h.rememberHosted('sess-1');
+        h.routes[bootstrapPath] = (_) => json(
+          200,
+          bootstrapJson({
+            'session': sessionSummary(kind: 'campaign', campaignId: 'camp-1', campaignName: 'Home Loan Renewals'),
+            'call': owedJson({'session_id': 'sess-1'}),
+          }),
+        );
+      },
+    );
+
+    softphoneTest(
+      'put off in the background, Open is the session’s rehydrate (liveHere); with nothing named it is a new one',
+      (h) {
+        expect(h.view.screen, const SoftphoneScreenClosed(liveHere: true));
+        h.routes[bootstrapPath] = (_) => json(200, bootstrapJson());
+        h.async.elapse(resumeRereadAfter);
+        h.lifecycle.show();
+        h.pump();
+        expect(h.view.screen, const SoftphoneScreenClosed());
+      },
+      foreground: false,
+      before: (h) {
+        h.rememberHosted('sess-sp');
+        h.routes[bootstrapPath] = (_) => json(200, bootstrapJson({'session': sessionSummary()}));
+      },
+    );
+
+    softphoneTest(
+      'the live campaign session in this account is named for My campaigns and the pre-flight',
+      (h) {
+        expect(h.container.read(liveCampaignSessionProvider), 'camp-1');
+        // Left on the web: the next read names nothing.
+        h.routes[bootstrapPath] = (_) => json(200, bootstrapJson());
+        h.async.elapse(resumeRereadAfter);
+        h.lifecycle.show();
+        h.pump();
+        expect(h.container.read(liveCampaignSessionProvider), isNull);
+      },
+      before: (h) => h.routes[bootstrapPath] = (_) => json(
+        200,
+        bootstrapJson({
+          'session': sessionSummary(kind: 'campaign', campaignId: 'camp-1', campaignName: 'Home Loan Renewals', onSoftphone: false),
+        }),
+      ),
+    );
+
+    softphoneTest(
+      'not one in another account, nor a soft-phone session',
+      (h) => expect(h.container.read(liveCampaignSessionProvider), isNull),
+      before: (h) => h.routes[bootstrapPath] = (_) => json(
+        200,
+        bootstrapJson({
+          'session': sessionSummary(kind: 'campaign', account: 'a2', campaignId: 'camp-1', campaignName: 'Pune', onSoftphone: false),
+        }),
+      ),
     );
   });
 

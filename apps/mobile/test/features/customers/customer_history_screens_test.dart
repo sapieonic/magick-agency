@@ -10,7 +10,9 @@ import 'package:magick_agency_agent/features/calls/my_calls_copy.dart';
 import 'package:magick_agency_agent/features/customers/customer_history_controller.dart';
 import 'package:magick_agency_agent/features/customers/customer_history_copy.dart';
 import 'package:magick_agency_agent/features/customers/customer_history_screen.dart';
+import 'package:magick_agency_agent/features/customers/customer_search_screen.dart';
 
+import '../../support/tenant_access_support.dart';
 import 'support.dart';
 
 void main() {
@@ -26,6 +28,30 @@ void main() {
       pumpCustomer(tester, customerOverrides(api, store), initial: initial);
 
   Finder field() => find.byKey(const Key('customer-number'));
+
+  group('the organisation’s account on hold: the banner, gone once restored (docs/tenant-access.md)', () {
+    testWidgets('the search box', (tester) async {
+      await open(tester);
+      final c = ProviderScope.containerOf(tester.element(find.byType(CustomerSearchScreen)));
+      await setHold(tester, c, heldView());
+      expect(find.text(agentLine), findsOneWidget);
+      await setHold(tester, c, null);
+      expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+    });
+
+    testWidgets('the history', (tester) async {
+      api.autoSearch = answer();
+      await open(tester);
+      await tester.enterText(field(), '9876543210');
+      await tester.tap(find.byKey(const Key('customer-search')));
+      await tester.pumpAndSettle();
+      final c = ProviderScope.containerOf(tester.element(find.byType(CustomerHistoryScreen)));
+      await setHold(tester, c, heldView());
+      expect(find.descendant(of: find.byType(CustomerHistoryScreen), matching: find.text(agentLine)), findsOneWidget);
+      await setHold(tester, c, null);
+      expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+    });
+  });
 
   group('the search box', () {
     testWidgets('helper text always shown, India by default', (tester) async {

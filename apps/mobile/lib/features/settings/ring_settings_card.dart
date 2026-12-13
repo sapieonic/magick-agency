@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme/tokens.dart';
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../core/ring/ring_channel.dart';
 import '../../core/ring/ring_copy.dart';
 import '../../core/ring/ring_overrides.dart';
 import '../../core/ring/ring_registration.dart';
 import '../../core/ring/ring_rules.dart' show RingBlocker;
 import '../../ui/primitives.dart';
+import '../station/parts/banners.dart' show OnHoldNote;
 
 /// Me → Inbound calls (Mode B): "Ring this phone for inbound calls". Shown only where the
 /// account allows ringing (`account_allows_ring`). The toggle is the agent's opt-in on this
@@ -124,7 +126,9 @@ class RingSettingsCard extends ConsumerWidget {
           ),
           if (settings.optIn && offLimits == null) ...[
             const Divider(),
-            _TestRing(phase: settings.testRing, onSend: registration.sendTestRing),
+            // The server refuses a test ring while the account is on hold (TA20); registering this
+            // phone for rings is allowed (TA3).
+            _TestRing(phase: settings.testRing, onSend: registration.sendTestRing, onHold: ref.watch(tenantOnHoldProvider)),
           ],
         ],
       ),
@@ -209,10 +213,13 @@ class _ChecklistRow extends StatelessWidget {
 }
 
 class _TestRing extends StatelessWidget {
-  const _TestRing({required this.phase, required this.onSend});
+  const _TestRing({required this.phase, required this.onSend, required this.onHold});
 
   final TestRingPhase phase;
   final Future<void> Function() onSend;
+
+  /// The organisation's account is on hold: off, with "Not available while on hold".
+  final bool onHold;
 
   @override
   Widget build(BuildContext context) {
@@ -235,10 +242,11 @@ class _TestRing extends StatelessWidget {
         children: [
           OutlinedButton.icon(
             key: const Key('ring-test'),
-            onPressed: busy ? null : onSend,
+            onPressed: busy || onHold ? null : onSend,
             icon: const Icon(Icons.ring_volume_outlined),
             label: const Text(RingCopy.testRing),
           ),
+          if (onHold) const OnHoldNote(),
           if (line != null) ...[
             const SizedBox(height: Space.sm),
             Semantics(

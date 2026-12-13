@@ -3,6 +3,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/access/tenant_access.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
+import 'package:magick_agency_agent/core/softphone/softphone_host.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
 
 import 'controller_harness.dart';
@@ -106,6 +107,60 @@ void main() {
       app.run(app.controller.endBreak());
       expect(app.view!.actionError, _refusal);
       app.dispose();
+    });
+  });
+
+  group('on hold, a live session is rehydrated, never held back here (TA3, TA48)', () {
+    /// Workspace `ten-1` already known to be on hold, as the session or a frame left it.
+    void hold(App app) {
+      app.container.read(sessionAccessProvider.notifier)
+        ..enter('ten-1')
+        ..put('ten-1', TenantAccessView.fromJson(_viewJson()));
+    }
+
+    test('a campaign station whose session is gone: Reconnect joins again (the server rehydrates it)', () {
+      fakeAsync((async) {
+        final app = App(async);
+        hold(app);
+        app.start();
+        app.readyFrame('wrapup');
+        app.socket.serverClose(4404);
+        expect(app.view!.link, StationLink.sessionGone);
+        app.run(app.controller.reconnect());
+        async.flushMicrotasks();
+        expect(app.requests('POST', '/proxy/agency/sessions'), hasLength(2));
+        expect(app.view!.link, StationLink.open);
+        app.dispose();
+      });
+    });
+
+    test('a soft-phone station whose session is gone: Reconnect opens the soft phone again', () {
+      fakeAsync((async) {
+        final app = App(async);
+        hold(app);
+        expect(app.openSoftphone(), isA<SoftphoneOpened>());
+        app.frame({'event': 'ready', 'session_id': 'sess-sp', 'state': 'break', 'break_reason': 'soft_phone'});
+        app.socket.serverClose(4404);
+        async.flushMicrotasks();
+        expect(app.hostView!.link, StationLink.sessionGone);
+        app.run(app.controller.reconnect());
+        async.flushMicrotasks();
+        expect(app.requests('POST', '/proxy/agency/softphone/sessions'), hasLength(2));
+        expect(app.hostView!.link, StationLink.open);
+        app.dispose();
+      });
+    });
+
+    test('a new soft-phone session refused: the server’s words', () {
+      fakeAsync((async) {
+        final app = App(async);
+        hold(app);
+        app.routes['GET /auth/me'] = (_) => json(200, _me({'ten-1': _viewJson()}));
+        app.routes['POST /proxy/agency/softphone/sessions'] = (_) => json(423, _locked());
+        final r = app.openSoftphone() as SoftphoneOpenRefused;
+        expect(r.message, _refusal);
+        app.dispose();
+      });
     });
   });
 

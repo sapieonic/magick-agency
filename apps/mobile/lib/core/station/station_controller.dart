@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 import '../../app/providers.dart';
+import '../access/tenant_access.dart' show tenantOnHoldProvider;
 import '../api/api_client.dart';
 import '../api/api_error.dart';
 import '../audio/audio_orchestrator.dart';
@@ -386,6 +387,13 @@ class StationController extends Notifier<StationView?>
     _notifier = ref.read(stationNotifierProvider);
     _ring = ref.read(stationRingProvider);
     _inboundApi = InboundCallApi(ref.read(apiClientProvider), onUnauthorized: _reportUnauthorized);
+    // Access restored: a ring station's join, held back while on hold, is asked for again.
+    ref.listen<bool>(tenantOnHoldProvider, (was, held) {
+      if (was != true || held) return;
+      _ringJoinRetryAt = null;
+      final s = _s;
+      if (s != null) _maybeFillRingStation(s);
+    });
     ref.onDispose(() {
       _clearRingAnswerHold();
       for (final w in List.of(_inboundWaiters)) {
@@ -2618,7 +2626,12 @@ class StationController extends Notifier<StationView?>
     if (_station.connection != StationConnection.open || !_readySeen) return;
     if (_station.inboundOnScreen != null || isCallPhase(_station.effectiveState)) return;
     final retryAt = _ringJoinRetryAt;
-    if (retryAt != null && _now().isBefore(retryAt)) return;
+    if (retryAt != null) {
+      // On hold the server refuses a join that would start a new session (423, TA48): asking every
+      // 30 s would only be refused and read the session each time. Asked again once restored.
+      if (ref.read(tenantOnHoldProvider)) return;
+      if (_now().isBefore(retryAt)) return;
+    }
     final campaignId = s.hosted.campaignId;
     if (campaignId == null) return;
     _ringJoinInFlight = true;

@@ -11,6 +11,7 @@ import '../../app/theme/tokens.dart';
 import '../../ui/primitives.dart';
 import '../calls/logic/attempt_copy.dart' show attemptOutcomeLabels, outcomeTone;
 import '../performance/logic/en_in_format.dart';
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import 'customer_history_controller.dart';
 import 'customer_history_copy.dart';
 
@@ -69,6 +70,8 @@ class CustomerHistoryScreen extends ConsumerWidget {
         key: const Key('customer-history'),
         padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.xl),
         children: [
+          // The organisation's account on hold, above the history (docs/tenant-access.md).
+          const TenantAccessBanner(),
           if (s.expired) ...[
             _Notice(
               key: const Key('customer-expired'),

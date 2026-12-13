@@ -16,6 +16,7 @@ import 'package:magick_agency_agent/features/settings/me_screen.dart';
 import 'package:magick_agency_agent/features/settings/notification_preferences.dart';
 
 import '../../core/auth/support/harness.dart';
+import '../../support/tenant_access_support.dart';
 
 Map<String, Object?> event(String key, {bool enabled = true, String cadence = 'immediate', String? frequency}) => {
       'key': key,
@@ -50,6 +51,16 @@ void main() {
       'events': [event('agency.campaign.completed')],
     });
     h.server.json('PUT', '/notifications/preferences', {'preferences': <Object?>[]});
+  });
+
+  testWidgets('the organisation’s account on hold: the banner, gone once restored (docs/tenant-access.md)', (tester) async {
+    final c = await started(tester);
+    await pumpScreen(tester, c, const MeScreen());
+    expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+    await setHold(tester, c, heldView());
+    expect(find.text(agentLine), findsOneWidget);
+    await setHold(tester, c, null);
+    expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
   });
 
   testWidgets('who and where: name, address, account', (tester) async {

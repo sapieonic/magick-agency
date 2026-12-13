@@ -6,12 +6,14 @@ import 'package:magick_agency_agent/app/theme/tokens.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
 import 'package:magick_agency_agent/features/station/parts/banners.dart';
 import 'package:magick_agency_agent/features/station/widgets/action_buttons.dart';
+import 'package:magick_agency_agent/features/station/widgets/state_band.dart';
 
 import '../../support/tenant_access_support.dart';
 import 'station_harness.dart';
 
-/// The organisation's account on hold on the station (docs/tenant-access.md): the banner, and the
-/// ready controls off with "Not available while on hold".
+/// The organisation's account on hold on the station (docs/tenant-access.md): the banner, the
+/// ready controls and Call again off with "Not available while on hold", and the hold's line on
+/// No calls right now.
 
 MainActionButton mainAction(WidgetTester tester, String key) => tester.widget<MainActionButton>(find.byKey(Key(key)));
 
@@ -77,6 +79,70 @@ void main() {
       await tester.pump();
       expect(h.actions.calls, isEmpty);
       expect(find.byKey(const Key('leave')), findsOneWidget);
+    });
+
+    testWidgets('What happened?: Call again is off and says why; Save still works; restored, it calls again', (tester) async {
+      final h = await pumpStation(
+        tester,
+        station(
+          phase: AgentPhase.wrapup,
+          call: call(bridgedAt: t0.subtract(const Duration(minutes: 3))),
+          release: hungUpRelease,
+          wrapup: WrapupView(
+            endsAt: t0.add(const Duration(seconds: 30)),
+            secondsTotal: 30,
+            hold: WrapupHold.none,
+            dispositionSubmitted: false,
+            autoReturn: true,
+            redialRemaining: 2,
+          ),
+        ),
+      );
+      SecondaryActionButton redial() => tester.widget<SecondaryActionButton>(find.byKey(const Key('redial')));
+      await setHold(tester, h.container, heldView());
+      expect(find.text(agentLine), findsOneWidget);
+      expect(redial().onPressed, isNull);
+      expect(find.text(onHoldNote), findsOneWidget);
+      await tester.tap(find.byKey(const Key('redial')), warnIfMissed: false);
+      await tester.pump();
+      expect(h.actions.count('redial'), 0);
+      expect(mainAction(tester, 'save-outcome').onPressed, isNotNull, reason: 'finishing the call is allowed (TA3)');
+
+      await setHold(tester, h.container, null);
+      expect(find.byKey(const Key('on-hold-note')), findsNothing);
+      await tester.tap(find.byKey(const Key('redial')));
+      await tester.pump();
+      expect(h.actions.count('redial'), 1);
+    });
+
+    group('No calls right now while on hold (TA50)', () {
+      String? subtitle(WidgetTester tester) =>
+          tester.widget<StateBand>(find.byKey(const Key('band-no-calls'))).subtitle;
+
+      testWidgets('the hold paused the campaign (auto_paused): the hold’s line, not "for a short while"', (tester) async {
+        final h = await pumpStation(tester, station(dialing: false, stopped: CallsStopped.autoPaused));
+        expect(subtitle(tester), 'Calls are paused for a short while. Stay on this screen.');
+        await setHold(tester, h.container, heldView());
+        expect(subtitle(tester), 'Calls are paused while your organisation’s account is on hold.');
+        await setHold(tester, h.container, null);
+        expect(subtitle(tester), 'Calls are paused for a short while. Stay on this screen.');
+      });
+
+      testWidgets('no reason yet (a station rejoined on hold): the hold’s line, not "have not started yet"', (tester) async {
+        final h = await pumpStation(tester, station(dialing: false, stopped: null));
+        await setHold(tester, h.container, heldView());
+        expect(subtitle(tester), 'Calls are paused while your organisation’s account is on hold.');
+      });
+
+      testWidgets('a supervisor’s stop and a finished list still say theirs', (tester) async {
+        final h = await pumpStation(tester, station(dialing: false, stopped: CallsStopped.bySupervisor));
+        await setHold(tester, h.container, heldView());
+        expect(subtitle(tester), 'Your supervisor has stopped calls. Stay on this screen.');
+        await tester.pumpWidget(const SizedBox());
+        final f = await pumpStation(tester, station(dialing: false, stopped: CallsStopped.listFinished));
+        await setHold(tester, f.container, heldView());
+        expect(subtitle(tester), 'Every customer on this list has been called.');
+      });
     });
 
     testWidgets('Paused (left the app): Start calls again is off', (tester) async {

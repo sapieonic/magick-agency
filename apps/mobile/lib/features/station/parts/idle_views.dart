@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/tokens.dart';
 import '../../../core/access/tenant_access.dart' show tenantOnHoldProvider;
+import '../../../core/access/tenant_access_copy.dart';
 import '../../../core/softphone/softphone_view.dart' show softphoneAvailabilityProvider;
 import '../../../core/station/station_copy.dart' show awayRingBreakLabel;
 import '../../../core/station/station_view.dart';
@@ -296,6 +297,14 @@ class ChoiceTile extends StatelessWidget {
 
 // ─── 02 Ready, 02c No calls right now ───────────────────────────────────────
 
+/// Why calls stopped, for No calls right now. While the account is on hold (TA50) the hold paused
+/// the campaign (announced as `auto_paused`) and has no end, so neither "for a short while" nor
+/// "have not started yet" is true; a supervisor's stop and a finished list still say theirs.
+String _callsStoppedLine(CallsStopped? why, {required bool onHold}) => switch (why) {
+      CallsStopped.autoPaused || CallsStopped.notStarted || null when onHold => TenantAccessCopy.callsPausedOnHold,
+      _ => StationCopy.callsStopped(why),
+    };
+
 /// Available. Ready (green): the pulse, "Next call is coming…", how long they have waited, My day
 /// and the call-later list. No calls right now (slate) when the campaign is not dialling or, on a
 /// campaign that assigns contacts, nothing is due for the agent: "Calls will start again" and the
@@ -327,6 +336,7 @@ class _WaitingViewState extends ConsumerState<WaitingView> {
     final queue = ref.watch(stationViewProvider.select((v) => v?.queue));
     final dial = ref.watch(stationViewProvider.select((v) => v?.dialActivity));
     final team = ref.watch(stationViewProvider.select((v) => v?.teamCalls));
+    final onHold = ref.watch(tenantOnHoldProvider);
     final now = ref.watch(stationClockProvider);
     final dialling = dial?.dialling ?? false;
     final teamRinging = dialing && team == TeamCalls.ringing;
@@ -339,7 +349,7 @@ class _WaitingViewState extends ConsumerState<WaitingView> {
     if (quiet) {
       final next = queue?.nextDueAt;
       final reason = !dialing
-          ? StationCopy.callsStopped(stopped)
+          ? _callsStoppedLine(stopped, onHold: onHold)
           : switch (queue?.reason ?? QueueIdle.other) {
               QueueIdle.queueEmpty => StationCopy.noCustomersWaiting,
               QueueIdle.callbacksLater => next == null ? StationCopy.callsStartLater : StationCopy.nextCallAt(formatTime12(next)),

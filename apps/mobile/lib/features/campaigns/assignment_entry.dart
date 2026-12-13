@@ -1,6 +1,7 @@
 import 'package:agency_wire/agency_wire.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/access/tenant_access_copy.dart';
 import '../../ui/primitives.dart';
 
 /// How a campaign row reads: its status pill, what to say about it, and
@@ -34,11 +35,17 @@ class AssignmentEntry {
 
 /// What a list is doing, in the console's words (`agentHome.ts`'s `workStatus`): one line, as the
 /// pill. An unknown status says nothing it cannot stand behind (AS1) and keeps the way in.
-AssignmentEntry assignmentEntry(Assignment a) {
+///
+/// [onHold]: the organisation's account is on hold (TA50). The assignment carries no pause
+/// reason, and the hold paused every running campaign, so a paused one blames the hold, not the
+/// supervisor.
+AssignmentEntry assignmentEntry(Assignment a, {bool onHold = false}) {
   final raw = a.campaignStatusRaw;
   if (raw == null || raw.isEmpty) return const AssignmentEntry(canEnter: true, note: null, label: null, tone: Tone.neutral);
   return switch (a.campaignStatus ?? CampaignStatus.unknown) {
     CampaignStatus.running => const AssignmentEntry(canEnter: true, note: null, label: 'Calling is on', tone: Tone.ok),
+    CampaignStatus.paused when onHold =>
+      const AssignmentEntry(canEnter: true, note: null, label: TenantAccessCopy.campaignPausedOnHold, tone: Tone.warn),
     CampaignStatus.paused => const AssignmentEntry(canEnter: true, note: null, label: 'Paused by your supervisor', tone: Tone.warn),
     CampaignStatus.draft => const AssignmentEntry(canEnter: true, note: null, label: 'Not started yet', tone: Tone.neutral),
     CampaignStatus.stopping => const AssignmentEntry(canEnter: true, note: null, label: 'Ending now. No new calls.', tone: Tone.warn),

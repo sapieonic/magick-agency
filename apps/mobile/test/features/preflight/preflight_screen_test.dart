@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:magick_agency_agent/app/routes.dart';
@@ -13,6 +14,8 @@ import 'package:magick_agency_agent/features/preflight/preflight_checks.dart';
 import 'package:magick_agency_agent/features/preflight/preflight_copy.dart';
 import 'package:magick_agency_agent/features/preflight/preflight_screen.dart';
 import 'package:magick_agency_agent/features/station/station_providers.dart';
+
+import '../../support/tenant_access_support.dart';
 
 /// Each check is a completer the test resolves when it wants.
 class FakeChecks implements PreflightChecks {
@@ -105,6 +108,7 @@ Future<void> pumpPreflight(
   StationLauncher launcher, {
   double textScale = 1,
   Size size = const Size(390, 844),
+  List<Override> overrides = const [],
 }) async {
   tester.view.devicePixelRatio = 3;
   tester.view.physicalSize = size * 3;
@@ -131,7 +135,12 @@ Future<void> pumpPreflight(
   addTearDown(router.dispose);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [preflightChecksProvider.overrideWithValue(checks), stationLauncherProvider.overrideWithValue(launcher), ...startOfDayOverrides],
+      overrides: [
+        preflightChecksProvider.overrideWithValue(checks),
+        stationLauncherProvider.overrideWithValue(launcher),
+        ...startOfDayOverrides,
+        ...overrides,
+      ],
       child: MaterialApp.router(
         theme: buildTheme(AppTokens.dark, Brightness.dark),
         routerConfig: router,
@@ -306,6 +315,56 @@ void main() {
       // Start work is one press: the station goes on once it is open (startWorkIntentProvider).
       final c = ProviderScope.containerOf(tester.element(find.text('station-c1')));
       expect(c.read(startWorkIntentProvider), (campaignId: 'c1', mode: WorkMode.callsComeToMe));
+    });
+
+    group('the account on hold (docs/tenant-access.md)', () {
+      ProviderContainer containerOf(WidgetTester tester) => ProviderScope.containerOf(tester.element(find.byType(PreflightScreen)));
+
+      testWidgets('Start work is off and says why, under the banner; restored, it joins (TA47)', (tester) async {
+        final checks = FakeChecks()..allGood();
+        final launcher = FakeLauncher([const StationStarted()]);
+        await pumpPreflight(tester, checks, launcher);
+        await settle(tester);
+        await setHold(tester, containerOf(tester), heldView());
+        expect(find.text(agentLine), findsOneWidget);
+        expect(dutyEnabled(tester), isFalse);
+        expect(find.text(onHoldNote), findsOneWidget);
+        await tester.tap(goOnDuty, warnIfMissed: false);
+        await settle(tester);
+        expect(launcher.calls, isEmpty);
+
+        await setHold(tester, containerOf(tester), null);
+        expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+        expect(find.text(onHoldNote), findsNothing);
+        await tester.tap(goOnDuty);
+        await settle(tester);
+        expect(launcher.calls, ['start:c1']);
+      });
+
+      testWidgets('the campaign the agent’s live session is on: Start work rehydrates it, and goes no further (TA48)', (tester) async {
+        final checks = FakeChecks()..allGood();
+        final launcher = FakeLauncher([const StationStarted()]);
+        await pumpPreflight(tester, checks, launcher, overrides: [liveCampaignSessionProvider.overrideWithValue('c1')]);
+        await settle(tester);
+        await setHold(tester, containerOf(tester), heldView());
+        expect(find.text(agentLine), findsOneWidget);
+        expect(dutyEnabled(tester), isTrue);
+        expect(find.text(onHoldNote), findsNothing);
+        await tester.tap(goOnDuty);
+        await settle(tester);
+        expect(launcher.calls, ['start:c1']);
+        expect(find.text('station-c1'), findsOneWidget);
+        final c = ProviderScope.containerOf(tester.element(find.text('station-c1')));
+        expect(c.read(startWorkIntentProvider), isNull, reason: 'going ready would be refused on hold');
+      });
+
+      testWidgets('a live session on another campaign: Start work is still off here', (tester) async {
+        final checks = FakeChecks()..allGood();
+        await pumpPreflight(tester, checks, FakeLauncher([]), overrides: [liveCampaignSessionProvider.overrideWithValue('c9')]);
+        await settle(tester);
+        await setHold(tester, containerOf(tester), heldView());
+        expect(dutyEnabled(tester), isFalse);
+      });
     });
 
     testWidgets('a refused join leaves no Start work behind', (tester) async {

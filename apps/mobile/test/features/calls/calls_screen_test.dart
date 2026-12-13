@@ -12,6 +12,7 @@ import 'package:magick_agency_agent/core/station/station_signals.dart';
 import 'package:magick_agency_agent/features/calls/calls_screen.dart';
 
 import '../../core/auth/support/harness.dart' show testSignalsProvider;
+import '../../support/tenant_access_support.dart';
 import '../softphone/softphone_harness.dart' show FakeSoftphoneActions;
 import 'support.dart';
 
@@ -106,6 +107,21 @@ void main() {
     await flush(tester);
   }
 
+  testWidgets('the organisation’s account on hold: the banner, gone once restored (docs/tenant-access.md)', (tester) async {
+    await open(tester);
+    final c = ProviderScope.containerOf(tester.element(find.byType(CallsScreen)));
+    expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+    await setHold(tester, c, heldView());
+    await flush(tester);
+    expect(find.text(agentLine), findsOneWidget);
+    // Above the chips.
+    expect(tester.getTopLeft(find.byKey(const Key('tenant-access-banner'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const Key('calls-chips'))).dy));
+    await setHold(tester, c, null);
+    await flush(tester);
+    expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+  });
+
   testWidgets('chips in place of the segments: To follow up first with what is owed, then All and the types', (tester) async {
     await open(tester);
     final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).map((c) => (c.key! as ValueKey<String>).value).toList();
@@ -161,6 +177,35 @@ void main() {
     expect(find.text('Diwali EMI Collections · you booked it for 2:45 AM'), findsOneWidget);
     // The Missed list (the team's calls to claim, voicemails) is one tap away.
     expect(find.byKey(const Key('calls-open-missed-list')), findsOneWidget);
+  });
+
+  testWidgets('the account on hold: Call back and Mark handled are off and say why, sending nothing; restored, on (TA46)', (tester) async {
+    await open(tester);
+    await choose(tester, 'to_follow_up');
+    final c = ProviderScope.containerOf(tester.element(find.byType(CallsScreen)));
+    FilledButton back() => tester.widget<FilledButton>(find.byKey(const Key('my-call-back-m1')));
+    OutlinedButton handled() => tester.widget<OutlinedButton>(find.byKey(const Key('my-call-handled-m1')));
+    expect(find.text(onHoldNote), findsNothing);
+    await setHold(tester, c, heldView());
+    await flush(tester);
+    expect(back().onPressed, isNull);
+    expect(handled().onPressed, isNull);
+    expect(find.text(onHoldNote), findsNWidgets(2), reason: 'on each row still to follow up');
+    await tester.tap(find.byKey(const Key('my-call-back-m1')), warnIfMissed: false);
+    await tester.tap(find.byKey(const Key('my-call-handled-m1')), warnIfMissed: false);
+    await flush(tester);
+    expect(missed.read, isEmpty);
+    expect(missed.handled, isEmpty);
+    expect(actions.calls, isEmpty);
+
+    await setHold(tester, c, null);
+    await flush(tester);
+    expect(find.text(onHoldNote), findsNothing);
+    expect(back().onPressed, isNotNull);
+    await tester.tap(find.byKey(const Key('my-call-handled-m1')));
+    await flush(tester);
+    await flush(tester);
+    expect(missed.handled, ['m1']);
   });
 
   testWidgets('nobody waiting: the proposal\'s words', (tester) async {

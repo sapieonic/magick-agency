@@ -193,9 +193,10 @@ class ClosedCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.tokens;
-    // The organisation's account is on hold: a soft-phone session would only be refused, and no
-    // call starts (docs/tenant-access.md).
-    final onHold = ref.watch(tenantOnHoldProvider);
+    // The organisation's account is on hold: a new soft-phone session would only be refused, and
+    // no call starts (docs/tenant-access.md). Open stays on when it rehydrates the agent's live
+    // session here (TA48), so its call can be finished.
+    final onHold = ref.watch(tenantOnHoldProvider) && !state.liveHere;
     if (state.microphoneBlocked) {
       return SessionCard(
         key: const Key('softphone-mic-blocked'),
@@ -431,8 +432,8 @@ class OtherDeviceCard extends ConsumerWidget {
     final using = askingPermission || busy == SoftphoneSessionBusy.opening;
     final closing = busy == SoftphoneSessionBusy.closing;
     final idle = !using && !closing;
-    // Taking it over opens it here, which an account on hold refuses; closing it there is allowed.
-    final onHold = ref.watch(tenantOnHoldProvider);
+    // Taking it over rehydrates the agent's live session here, which an account on hold still
+    // allows (docs/tenant-access.md TA48): no new session starts, and a call on it can be finished.
     return SessionCard(
       key: const Key('softphone-other-device'),
       icon: Icons.devices_other,
@@ -441,12 +442,11 @@ class OtherDeviceCard extends ConsumerWidget {
       notes: [
         if (permissionNote case final note?) CardNote(note, danger: true, live: true),
         const SessionErrorNote(),
-        if (onHold) const CardNote(TenantAccessCopy.notAvailable, key: Key('on-hold-note')),
       ],
       actions: [
         FilledButton(
           key: const Key('softphone-use-here'),
-          onPressed: idle && !onHold ? onUse : null,
+          onPressed: idle ? onUse : null,
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           child: BusyLabel(label: OtherDeviceCopy.useHere, busy: using, color: t.onAccent),
         ),
