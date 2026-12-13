@@ -34,7 +34,7 @@ import { forkServerChild } from './fork.js';
 import { probeSocketReadStop } from './socket-pause.js';
 import { slotFor } from './roles.js';
 import { onMembershipChanged } from '../rbac/membership-changed.js';
-import { getTenantAccessService, stateToWire } from '../tenant-access/index.js';
+import { getTenantAccessService } from '../tenant-access/index.js';
 
 export interface PrepareMediaPrimaryOptions {
   /** Tests: how a media child is forked. */
@@ -179,8 +179,7 @@ export async function startMediaWorkers(cluster: MediaCluster): Promise<() => Pr
   const offListen = onMembershipChanged((tenantId, userId, change) => cluster.revokeListens(tenantId, userId, change));
   // A tenant's access change made here (the super-admin routes, or this process's reload) is
   // applied in every worker at once (docs/tenant-access.md TA15). Workers never broadcast.
-  const offTenantAccess = getTenantAccessService().onChange((tenantId, state) =>
-    cluster.broadcastTenantAccess(tenantId, state ? stateToWire(state) : null));
+  const offTenantAccess = getTenantAccessService().onChange((tenantId, state) => cluster.broadcastTenantAccess(tenantId, state));
 
   await cluster.start();
   logger.info({ mediaWorkers: cluster.count }, 'Media worker processes started');

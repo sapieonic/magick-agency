@@ -236,18 +236,18 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
       return reply.code(404).send({ error: 'Not Found', message: 'Tenant not found' });
     }
 
-    const pool = getPool();
-    const membersResult = await pool.query(
-      `SELECT m.*, u.email, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
-       FROM memberships m
-       JOIN users u ON u.id = m.user_id
-       WHERE m.tenant_id = $1 AND m.status = 'active'
-       ORDER BY m.created_at ASC`,
-      [id],
-    );
-
-    // The hold, if any (docs/tenant-access.md TA1): no row is active.
-    const access = await tenantAccessRepository.findByTenant(id);
+    // The members and the hold, if any (docs/tenant-access.md TA1: no row is active).
+    const [membersResult, access] = await Promise.all([
+      getPool().query(
+        `SELECT m.*, u.email, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
+         FROM memberships m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.tenant_id = $1 AND m.status = 'active'
+         ORDER BY m.created_at ASC`,
+        [id],
+      ),
+      tenantAccessRepository.findByTenant(id),
+    ]);
 
     return reply.send({
       tenant: { ...tenant, access_level: access?.level ?? 'active' },

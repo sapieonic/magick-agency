@@ -74,12 +74,13 @@ describe('a media worker applies the primary\'s invalidations', () => {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
     const { channel, child } = start();
-    const wire = {
+    // As the decoder hands it over: the dates revived.
+    const state = {
       tenantId: 't-1', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.',
-      agentMessage: null, internalNote: null, since: '2026-12-01T04:30:00.000Z',
-      setBy: null, setByEmail: null, updatedAt: '2026-12-01T04:30:00.000Z',
+      agentMessage: null, internalNote: null, since: new Date('2026-12-01T04:30:00.000Z'),
+      setBy: null, setByEmail: null, updatedAt: new Date('2026-12-01T04:30:00.000Z'),
     };
-    channel.events.get('tenant_access.changed')!({ tenant_id: 't-1', state: wire });
+    channel.events.get('tenant_access.changed')!({ tenant_id: 't-1', state });
     expect(svc.refusesOutbound('t-1')).toBe(true);
     expect(svc.get('t-1')?.updatedAt.toISOString()).toBe('2026-12-01T04:30:00.000Z');
     channel.events.get('tenant_access.changed')!({ tenant_id: 't-1', state: null });
@@ -134,8 +135,8 @@ describe('a media worker applies the primary\'s invalidations', () => {
         tenant_id: 't-1',
         state: {
           tenantId: 't-1', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.',
-          agentMessage: null, internalNote: null, since: '2026-12-01T04:30:00.000Z',
-          setBy: null, setByEmail: null, updatedAt: '2026-12-01T04:30:00.000Z',
+          agentMessage: null, internalNote: null, since: new Date('2026-12-01T04:30:00.000Z'),
+          setBy: null, setByEmail: null, updatedAt: new Date('2026-12-01T04:30:00.000Z'),
         },
       });
       release([]); // the read began before the hold was committed

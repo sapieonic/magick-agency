@@ -24,7 +24,7 @@ import type {
 } from '@magick-agency/contracts/api/platform/super-admin';
 import type { TenantAccessLevel } from '@magick-agency/contracts/api/platform/tenant-access';
 import { SYSTEM_AUDIT_ACTOR } from '../audit/platform/audit-actor.js';
-import { canonicalUuid } from '../utils/uuid.js';
+import { canonicalUuidOrNull } from '../utils/uuid.js';
 import type { PlatformCreateAuditLogInput } from '../audit/platform/audit-logger.js';
 import { recordSuperAdminAudit } from '../audit/super-admin-audit.js';
 import {
@@ -41,7 +41,7 @@ import {
  * key no gate reads. Not a uuid at all: no such tenant.
  */
 function canonicalTenantId(raw: string): string {
-  const id = canonicalUuid(raw);
+  const id = canonicalUuidOrNull(raw);
   if (id === null) throw new TenantNotFoundError(raw);
   return id;
 }
@@ -246,19 +246,9 @@ export class TenantAccessService {
       return { previous: prev, state: after };
     }, { pool: this.deps.pool });
 
-    void recordSuperAdminAudit({
-      admin_id: actor.superAdminId,
-      admin_email: actor.email,
-      action: 'tenant_access_set',
-      resource_type: 'tenant',
-      resource_id: tenantId,
-      details: {
-        tenant_id: tenantId,
-        before: previous ? auditSnapshot(previous) : null,
-        after: auditSnapshot(state),
-        ip: actor.ip,
-        user_agent: actor.userAgent,
-      },
+    recordAccessAudit('tenant_access_set', tenantId, actor, {
+      before: previous ? auditSnapshot(previous) : null,
+      after: auditSnapshot(state),
     });
 
     this.apply(tenantId, state);
@@ -270,7 +260,6 @@ export class TenantAccessService {
       } catch (err) {
         // The pacing reconciler pauses whatever this missed (TA7).
         this.deps.logger.error({ tenantId, err: errText(err) }, 'Could not pause running campaigns for an account hold; the hold stands');
-        campaignsPaused = [];
       }
     }
     return { state, previous, campaignsPaused };
@@ -292,29 +281,33 @@ export class TenantAccessService {
     }, { pool: this.deps.pool });
 
     // An active tenant: nothing was restored, so no `tenant_access_restored` row says it was.
-    if (previous === null) {
-      this.apply(tenantId, null);
-      return { previous };
-    }
-
-    void recordSuperAdminAudit({
-      admin_id: actor.superAdminId,
-      admin_email: actor.email,
-      action: 'tenant_access_restored',
-      resource_type: 'tenant',
-      resource_id: tenantId,
-      details: {
-        tenant_id: tenantId,
+    if (previous !== null) {
+      recordAccessAudit('tenant_access_restored', tenantId, actor, {
         before: auditSnapshot(previous),
         internal_note: internalNote,
-        ip: actor.ip,
-        user_agent: actor.userAgent,
-      },
-    });
+      });
+    }
 
     this.apply(tenantId, null);
     return { previous };
   }
+}
+
+/** The super-admin audit row of a hold change (fire-and-forget): `details` between the tenant id and who, from where. */
+function recordAccessAudit(
+  action: 'tenant_access_set' | 'tenant_access_restored',
+  tenantId: string,
+  actor: TenantAccessActor,
+  details: Record<string, unknown>,
+): void {
+  void recordSuperAdminAudit({
+    admin_id: actor.superAdminId,
+    admin_email: actor.email,
+    action,
+    resource_type: 'tenant',
+    resource_id: tenantId,
+    details: { tenant_id: tenantId, ...details, ip: actor.ip, user_agent: actor.userAgent },
+  });
 }
 
 /** Lock the tenant row against a concurrent delete; throws `TenantNotFoundError` when it is gone or deleted. */

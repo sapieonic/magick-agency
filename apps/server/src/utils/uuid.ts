@@ -20,7 +20,7 @@ export function isUuid(value: unknown): value is string {
  * For keying an in-memory map on the same tenant a `uuid` lookup resolved: a raw header string
  * keyed as-is misses the entry the database's own (canonical) output was stored under.
  */
-export function canonicalUuid(value: unknown): string | null {
+export function canonicalUuidOrNull(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const inner = value.startsWith('{') && value.endsWith('}') ? value.slice(1, -1) : value;
   const hex = inner.replace(/-/g, '').toLowerCase();

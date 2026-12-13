@@ -25,7 +25,7 @@ import type { TwilioCallbackKind } from '../api/routes/webhooks/twilio.js';
 import { PLIVO_SIGNATURE_V3_HEADER, PLIVO_SIGNATURE_V3_NONCE_HEADER } from '../telephony/plivo/plivo-signature.js';
 import { CHILD_ROLES, type ChildRole } from './roles.js';
 import { decodeDialCommand, decodeManualCallRecord } from './record-codecs.js';
-import { stateFromWire, type TenantAccessWire } from '../tenant-access/types.js';
+import { stateFromWire, type TenantAccessState } from '../tenant-access/types.js';
 
 export const IPC_PROTOCOL_VERSION = 1 as const;
 
@@ -323,11 +323,12 @@ export interface ListenRevokeBody {
 }
 /**
  * Primary → every media worker: a tenant's access changed (docs/tenant-access.md TA15). `state`
- * null: the account is active again. The body is snake_case `tenant_id` and the state's wire form (docs/tenant-access.md §5).
+ * null: the account is active again. The body is snake_case `tenant_id` and the state, whose dates
+ * cross as ISO strings (`TenantAccessWire`, docs/tenant-access.md §5) and are revived on decode.
  */
 export interface TenantAccessChangedBody {
   tenant_id: string;
-  state: TenantAccessWire | null;
+  state: TenantAccessState | null;
 }
 /** A media worker took or gave back a call's slots (`docs/scaling.md` §6.1). */
 export type CallLeaseBody = { op: 'held'; lease: CallLease } | { op: 'released'; concurrencyKey: string };
@@ -570,13 +571,14 @@ export function parseTenantAccessChanged(raw: unknown): TenantAccessChangedBody 
   if (!isRecord(raw) || !isId(raw['tenant_id'])) return null;
   const state = raw['state'];
   if (state === null) return { tenant_id: raw['tenant_id'], state: null };
+  let decoded: TenantAccessState;
   try {
-    const decoded = stateFromWire(state);
-    if (decoded.tenantId !== raw['tenant_id']) return null;
+    decoded = stateFromWire(state);
   } catch {
     return null;
   }
-  return { tenant_id: raw['tenant_id'], state: state as TenantAccessWire };
+  if (decoded.tenantId !== raw['tenant_id']) return null;
+  return { tenant_id: raw['tenant_id'], state: decoded };
 }
 
 // ─── The catalogue ──────────────────────────────────────────────────────────

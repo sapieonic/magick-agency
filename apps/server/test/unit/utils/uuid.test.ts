@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalUuid, isUuid } from '../../../src/utils/uuid.js';
+import { canonicalUuidOrNull, isUuid } from '../../../src/utils/uuid.js';
 
 describe('isUuid', () => {
   it('takes a UUID in either case and nothing else', () => {
@@ -11,16 +11,16 @@ describe('isUuid', () => {
   });
 });
 
-describe('canonicalUuid', () => {
+describe('canonicalUuidOrNull', () => {
   const C = '0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9';
   it('spells every form Postgres reads as the same uuid the one way Postgres writes it', () => {
     for (const v of [C, C.toUpperCase(), `{${C}}`, `{${C.toUpperCase()}}`, C.replace(/-/g, ''), C.replace(/-/g, '').replace(/(.{4})(?!$)/g, '$1-')]) {
-      expect(canonicalUuid(v), v).toBe(C);
+      expect(canonicalUuidOrNull(v), v).toBe(C);
     }
   });
   it('answers null for anything that is not a uuid', () => {
     for (const v of ['', 'x', 'not-a-uuid', `{${C}`, `${C}0`, ` ${C}`, null, undefined, 42]) {
-      expect(canonicalUuid(v), String(v)).toBeNull();
+      expect(canonicalUuidOrNull(v), String(v)).toBeNull();
     }
   });
 });

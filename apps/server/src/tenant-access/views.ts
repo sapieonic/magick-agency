@@ -10,35 +10,23 @@ import {
 import type { SuperAdminTenantAccess } from '@magick-agency/contracts/api/platform/super-admin';
 import { versionOf, type TenantAccessState } from './types.js';
 
-/** What an agent sees (TA13): the agent message or the standard line, never the reason. */
-export function agentView(s: TenantAccessState): TenantAccessView {
-  return {
-    level: s.level,
-    since: s.since.toISOString(),
-    message: s.agentMessage ?? TENANT_ACCESS_STANDARD_AGENT_MESSAGE,
-    reason: null,
-    audience: 'agent',
-    version: versionOf(s),
-  };
-}
-
-/** What every other role sees (TA13): the super-admin's message and the reason. */
-export function staffView(s: TenantAccessState): TenantAccessView {
-  return {
-    level: s.level,
-    since: s.since.toISOString(),
-    message: s.message,
-    reason: s.reason,
-    audience: 'staff',
-    version: versionOf(s),
-  };
-}
+/**
+ * What each audience is shown of the hold's text (TA13): an agent the agent message or the
+ * standard line, never the reason; every other role the super-admin's message and the reason.
+ * Neither the internal note. A `Record` over the audiences, so a new one is a compile error here.
+ */
+const SHOWN: Readonly<Record<TenantAccessAudience, (s: TenantAccessState) => Pick<TenantAccessView, 'message' | 'reason'>>> = {
+  agent: (s) => ({ message: s.agentMessage ?? TENANT_ACCESS_STANDARD_AGENT_MESSAGE, reason: null }),
+  staff: (s) => ({ message: s.message, reason: s.reason }),
+};
 
 export function viewFor(s: TenantAccessState, audience: TenantAccessAudience): TenantAccessView {
-  switch (audience) {
-    case 'staff': return staffView(s);
-    case 'agent': return agentView(s);
-  }
+  return { level: s.level, since: s.since.toISOString(), ...SHOWN[audience](s), audience, version: versionOf(s) };
+}
+
+/** What an agent sees (TA13): the station and the socket's frame. */
+export function agentView(s: TenantAccessState): TenantAccessView {
+  return viewFor(s, 'agent');
 }
 
 /** The fields of a membership the audience is read from. */

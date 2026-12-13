@@ -5,7 +5,6 @@ import {
   agentView,
   audienceFor,
   formatTenantAccessHeader,
-  staffView,
   superAdminAccessOf,
   viewFor,
 } from '../../../src/tenant-access/views.js';
@@ -37,13 +36,12 @@ describe('views', () => {
   });
 
   it('staff see the super admin message and the reason; neither view ever carries the internal note', () => {
-    const v = staffView(state());
+    const v = viewFor(state(), 'staff');
     expect(v).toEqual({
       level: 'read_only', since: '2026-12-01T04:30:00.000Z', message: 'Payment is overdue. Pay the invoice to continue.',
       reason: 'payment_due', audience: 'staff', version: UPDATED.getTime(),
     });
     expect(JSON.stringify([v, agentView(state())])).not.toContain('Finance ticket');
-    expect(viewFor(state(), 'staff')).toEqual(v);
     expect(viewFor(state(), 'agent')).toEqual(agentView(state()));
   });
 

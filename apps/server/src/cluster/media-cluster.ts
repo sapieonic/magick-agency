@@ -44,7 +44,7 @@ import type { CallLease, ReaperSnapshotBody, WsHandoff } from './ipc-protocol.js
 import { IpcDialDispatcher } from './ipc-dial-dispatcher.js';
 import { slotFor } from './roles.js';
 import { StationDirectory } from './station-directory.js';
-import type { TenantAccessWire } from '../tenant-access/types.js';
+import type { TenantAccessState } from '../tenant-access/types.js';
 import type { WsHandoffTarget, WsOwnerConfig } from './ws-handoff.plugin.js';
 
 const log = createChildLogger({ component: 'media-cluster' });
@@ -461,8 +461,9 @@ export class MediaCluster implements WsHandoffTarget {
   /**
    * Broadcast a tenant's access change (docs/tenant-access.md TA15) so every worker's
    * `TenantAccessService` applies it at once, not at its next 30 s reload. `state` null: active.
+   * The JSON channel sends its dates as ISO strings (`TenantAccessWire`).
    */
-  broadcastTenantAccess(tenantId: string, state: TenantAccessWire | null): void {
+  broadcastTenantAccess(tenantId: string, state: TenantAccessState | null): void {
     this.supervisor.broadcast('tenant_access.changed', { tenant_id: tenantId, state });
   }
 

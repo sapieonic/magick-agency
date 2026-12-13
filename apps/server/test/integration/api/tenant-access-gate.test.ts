@@ -64,7 +64,7 @@ import {
   resetTenantAccessServiceForTests,
   type TenantAccessService,
 } from '../../../src/tenant-access/index.js';
-import { TENANT_WRITE_ALLOW_LIST } from '../../../src/tenant-access/write-allow-list.js';
+import { ROUTES_THAT_DECIDE_ON_HOLD, TENANT_WRITE_ALLOW_LIST } from '../../../src/tenant-access/write-allow-list.js';
 import { setTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
 import { DENIED_EXPECTED } from '../../helpers/tenant-access-write-classification.js';
 
@@ -209,6 +209,21 @@ function send(method: string, url: string, who: Who, body: unknown = {}, tenant 
 
 const heldHeader = () => `read_only; v=${svc.get(w.held)!.updatedAt.getTime()}`;
 
+type Res = Awaited<ReturnType<typeof send>>;
+
+/** The hold's refusal: 423 with exactly the gate's body, and the held tenant's header. */
+function expectHeldRefusal(res: Res): void {
+  expect(res.statusCode, res.body).toBe(423);
+  expect(res.json()).toEqual(REFUSAL);
+  expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+}
+
+/** Served on hold (a 2xx), with the held tenant's header. */
+function expectHeldServed(res: Res): void {
+  expect(res.statusCode, res.body).toBeLessThan(300);
+  expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+}
+
 async function count(sql: string, params: unknown[]): Promise<number> {
   const { rows } = await getTestPool().query<{ n: number }>(sql, params);
   return rows[0]!.n;
@@ -220,18 +235,14 @@ describe('a tenant on hold: refused writes', () => {
     // Live on another campaign, so this is a new session, not a rehydrate: refused before the
     // staffing check (the agent is not staffed here), so the reason given is the hold.
     const res = await send('POST', '/proxy/agency/sessions', w.agent, { campaign_id: w.pausedCampaign });
-    expect(res.statusCode, res.body).toBe(423);
-    expect(res.json()).toEqual(REFUSAL);
+    expectHeldRefusal(res);
     expect(res.body).not.toContain(HOLD_MESSAGE);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
     expect(await count('SELECT count(*)::int AS n FROM agency_agent_sessions WHERE tenant_id = $1', [w.held])).toBe(before);
   });
 
   it('resume a campaign: 423 and the campaign stays paused (TA8)', async () => {
     const res = await send('POST', `/proxy/agency/campaigns/${w.pausedCampaign}/resume`, w.owner);
-    expect(res.statusCode, res.body).toBe(423);
-    expect(res.json()).toEqual(REFUSAL);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+    expectHeldRefusal(res);
     const { rows } = await getTestPool().query('SELECT status FROM agency_campaigns WHERE id = $1', [w.pausedCampaign]);
     expect(rows[0].status).toBe('paused');
   });
@@ -239,24 +250,18 @@ describe('a tenant on hold: refused writes', () => {
   it('open a soft-phone session anew: 423 from the route (TA48), no session written', async () => {
     const before = await count('SELECT count(*)::int AS n FROM agency_agent_sessions WHERE tenant_id = $1', [w.held]);
     const res = await send('POST', '/proxy/agency/softphone/sessions', w.agent, {});
-    expect(res.statusCode, res.body).toBe(423);
-    expect(res.json()).toEqual(REFUSAL);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+    expectHeldRefusal(res);
     expect(await count('SELECT count(*)::int AS n FROM agency_agent_sessions WHERE tenant_id = $1', [w.held])).toBe(before);
   });
 
   it('place a manual call: 423 (TA6)', async () => {
     const res = await send('POST', '/proxy/agency/softphone/calls', w.agent, { session_id: w.session, phone: '+919811100009' });
-    expect(res.statusCode, res.body).toBe(423);
-    expect(res.json()).toEqual(REFUSAL);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+    expectHeldRefusal(res);
   });
 
   it('invite a user: 423 and no invite written', async () => {
     const res = await send('POST', '/users/invite', w.owner, { email: 'new@corp.test', role: 'agent', account_id: w.heldAccount }, w.held, null);
-    expect(res.statusCode, res.body).toBe(423);
-    expect(res.json()).toEqual(REFUSAL);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+    expectHeldRefusal(res);
     expect(await count('SELECT count(*)::int AS n FROM membership_invites WHERE tenant_id = $1', [w.held])).toBe(0);
   });
 });
@@ -288,8 +293,7 @@ describe('a held tenant\'s id in another spelling', () => {
   it('the canonical id of the held tenant is 423, and so is its upper-case hyphenated spelling (lower-cased)', async () => {
     for (const tenant of [w.held, w.held.toUpperCase()]) {
       const res = await send('POST', '/users/invite', w.owner, { email: 'canon@corp.test', role: 'agent', account_id: w.heldAccount }, tenant, null);
-      expect(res.statusCode, res.body).toBe(423);
-      expect(res.json()).toEqual(REFUSAL);
+      expectHeldRefusal(res);
     }
   });
 
@@ -316,16 +320,14 @@ describe('a held tenant\'s id in another spelling', () => {
 describe('a tenant on hold: allowed writes and reads', () => {
   it('the outcome of a call in wrap-up is saved (TA3)', async () => {
     const res = await send('POST', `/proxy/agency/attempts/${w.attempt}/disposition`, w.agent, { disposition_code: 'interested' });
-    expect(res.statusCode, res.body).toBeLessThan(300);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+    expectHeldServed(res);
     const { rows } = await getTestPool().query('SELECT disposition_code FROM agency_call_attempts WHERE id = $1', [w.attempt]);
     expect(rows[0].disposition_code).toBe('interested');
   });
 
   it('pause a running campaign (TA3)', async () => {
     const res = await send('POST', `/proxy/agency/campaigns/${w.campaign}/pause`, w.owner);
-    expect(res.statusCode, res.body).toBeLessThan(300);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+    expectHeldServed(res);
     const { rows } = await getTestPool().query('SELECT status, pause_reason FROM agency_campaigns WHERE id = $1', [w.campaign]);
     expect(rows[0]).toEqual({ status: 'paused', pause_reason: 'supervisor' });
   });
@@ -349,9 +351,8 @@ describe('a tenant on hold: allowed writes and reads', () => {
 
   it('a station reloaded in wrap-up rejoins its live session to finish the call (TA48)', async () => {
     const res = await send('POST', '/proxy/agency/sessions', w.agent, { campaign_id: w.campaign });
-    expect(res.statusCode, res.body).toBeLessThan(300);
+    expectHeldServed(res);
     expect(res.json().session_id).toBe(w.session);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
     expect(await count('SELECT count(*)::int AS n FROM agency_agent_sessions WHERE tenant_id = $1 AND left_at IS NULL', [w.held])).toBe(1);
   });
 
@@ -362,9 +363,8 @@ describe('a tenant on hold: allowed writes and reads', () => {
       kind: 'softphone', state: 'break', break_reason: 'soft_phone',
     })).id as string;
     const res = await send('POST', '/proxy/agency/softphone/sessions', caller, {});
-    expect(res.statusCode, res.body).toBeLessThan(300);
+    expectHeldServed(res);
     expect(res.json()).toMatchObject({ session_id: live, kind: 'softphone' });
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
   });
 
   it('every GET is served, with the header', async () => {
@@ -410,9 +410,7 @@ describe('invite claim into a held tenant (TA17)', () => {
       headers: { 'content-type': 'application/json' },
       payload: JSON.stringify({ id_token: `tok:claimer-${randomUUID()}` }),
     });
-    expect(res.statusCode, res.body).toBe(423);
-    expect(res.json()).toEqual(REFUSAL);
-    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+    expectHeldRefusal(res);
     // Refused before the identity check: nothing spent, nothing bound.
     expect(mocks.verifyIdToken).not.toHaveBeenCalledWith(expect.stringMatching(/^tok:claimer-/));
     const { rows } = await getTestPool().query('SELECT claimed_at, revoked_at FROM membership_invites WHERE id = $1', [invite.id]);
@@ -435,11 +433,10 @@ describe('the sweep: the classification is true of the real app', () => {
   });
 
   /**
-   * The gate lets these through and the route itself refuses a NEW session 423 (TA48): the owner
-   * here has no live session, so they answer 423 by design. Their rehydrate is pinned above.
+   * `ROUTES_THAT_DECIDE_ON_HOLD`: the gate lets them through and the route itself refuses a NEW
+   * session 423 (TA48): the owner here has no live session, so they answer 423 by design. Their
+   * rehydrate is pinned above.
    */
-  const ROUTE_DECIDES = new Set(['POST /proxy/agency/sessions', 'POST /proxy/agency/softphone/sessions']);
-
   it('no allow-listed write answers 423 (but the two routes that refuse a new session themselves)', async () => {
     const refused: string[] = [];
     for (const key of TENANT_WRITE_ALLOW_LIST) {
@@ -447,10 +444,9 @@ describe('the sweep: the classification is true of the real app', () => {
       const [method, pattern] = key.split(' ') as [string, string];
       const res = await send(method, urlOf(pattern), w.owner);
       expect(res.headers[TENANT_ACCESS_HEADER], key).toBe(heldHeader());
-      if (res.statusCode === 423 && !ROUTE_DECIDES.has(key)) refused.push(key);
+      if (res.statusCode === 423 && !ROUTES_THAT_DECIDE_ON_HOLD.has(key)) refused.push(key);
     }
     expect(refused).toEqual([]);
-    for (const key of ROUTE_DECIDES) expect(TENANT_WRITE_ALLOW_LIST.has(key), key).toBe(true);
   });
 });
 

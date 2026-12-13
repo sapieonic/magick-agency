@@ -14,10 +14,8 @@ import type {
 import { softphoneRefusalMessage, type SoftphoneRefusal } from '../../../agency/softphone/types.js';
 import { takeAuditMarker } from '../helpers/audit-marker.js';
 import type { AgencyInboundCallLiveRefusal } from '@magick-agency/contracts/api/agency/inbound';
-import {
-  TENANT_ACCESS_REFUSAL_MESSAGE,
-  type TenantAccessRefusalBody,
-} from '@magick-agency/contracts/api/platform/tenant-access';
+import type { TenantAccessRefusalBody } from '@magick-agency/contracts/api/platform/tenant-access';
+import { TENANT_ACCESS_REFUSAL_BODY } from '../../../tenant-access/request-gate.js';
 
 /**
  * The HTTP status of every soft-phone refusal, as `errors.ts` states it beside each code.
@@ -110,8 +108,7 @@ export function softphoneRefusalBody(
   body: (AgencySoftphoneErrorResponse | AgencyInboundCallLiveRefusal | TenantAccessRefusalBody) & Record<string, unknown>;
 } {
   if (refusal.code === 'tenant_read_only') {
-    const body: TenantAccessRefusalBody = { error: 'Locked', code: 'tenant_read_only', message: TENANT_ACCESS_REFUSAL_MESSAGE };
-    return { status: 423, body: { ...body } };
+    return { status: 423, body: { ...TENANT_ACCESS_REFUSAL_BODY } };
   }
   // `inbound_call_live` is the inbound family's code (409), answered by the return from the
   // soft phone on a session that owes an inbound call's outcome.

@@ -83,20 +83,21 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
 
   const { tenantId, accountId } = facts;
 
+  // ── The tenant's account on hold (docs/tenant-access.md TA10): no new analysis, and so no
+  //    talking style reading (it rides this enqueue). NULL analysis_status, as gates 1/2: not a
+  //    verdict on the call. Jobs already queued are untouched. Through the seam; an in-memory
+  //    read, so ahead of the flag's awaited one. ──
+  if (!getTenantAccessGate().allowsBackground(tenantId)) {
+    log.debug({ callId, tenantId }, 'analysis skipped: account on hold');
+    return;
+  }
+
   // ── Gate 2: tenant/account flag. NULL when off (feature absent). ──
   // Through `analysisFlagFor` rather than a literal here, so this gate and the
   // request-time checks cannot disagree about which flag owns a product.
   const analysisFlag = analysisFlagFor('agency');
   const flagOn = await getFeatureFlagService().isEnabled(analysisFlag, { tenantId, accountId });
   if (!flagOn) return;
-
-  // ── The tenant's account on hold (docs/tenant-access.md TA10): no new analysis, and so no
-  //    talking style reading (it rides this enqueue). NULL analysis_status, as gates 1/2: not a
-  //    verdict on the call. Jobs already queued are untouched. Through the seam. ──
-  if (!getTenantAccessGate().allowsBackground(tenantId)) {
-    log.debug({ callId, tenantId }, 'analysis skipped: account on hold');
-    return;
-  }
 
   // Load the persisted row: it carries the answer anchor, recording_url, and the
   // immutable analysis_profile_id / analysis_language set at intake.

@@ -22,7 +22,8 @@ const { insertAgencyCampaign, insertAgencyContact, insertAgentSession } = await 
 const { PacingEngine } = await import('../../../src/agency/pacing-engine.js');
 const { PacingHistoryAccumulator } = await import('../../../src/agency/pacing/pacing-history.js');
 const { InProcessPacingInvalidationBus } = await import('../../../src/agency/pacing/invalidation-bus.js');
-const { setTenantAccessGate, resetTenantAccessGate } = await import('../../../src/seams/tenant-access-gate.js');
+const { resetTenantAccessGate } = await import('../../../src/seams/tenant-access-gate.js');
+const { holdTenants } = await import('../../helpers/tenant-access.js');
 
 /**
  * The account-hold reconciler (docs/tenant-access.md TA6, TA8), on real Postgres: the real
@@ -85,11 +86,7 @@ async function attemptCount(campaignId: string): Promise<number> {
 beforeEach(async () => {
   await truncateAll();
   audit.log.mockClear();
-  setTenantAccessGate({
-    refusesOutbound: (t) => t === HELD,
-    refusesInbound: (t) => t === HELD,
-    allowsBackground: (t) => t !== HELD,
-  });
+  holdTenants(HELD);
 });
 afterEach(() => resetTenantAccessGate());
 afterAll(closeTestPool);

@@ -14,12 +14,16 @@ import {
 
 const roundTrip = (v: unknown): unknown => JSON.parse(JSON.stringify(v));
 
-/** A hold as the primary broadcasts it (`stateToWire`). */
+/** A hold as it crosses the channel (`TenantAccessWire`: the state with its dates as ISO strings). */
 const TENANT_ACCESS_WIRE = {
   tenantId: 't', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.',
   agentMessage: null, internalNote: 'Finance ticket 12', since: '2026-12-01T04:30:00.000Z',
   setBy: 'sa-1', setByEmail: 'ops@example.com', updatedAt: '2026-12-02T05:00:00.000Z',
 } as const;
+/** The same hold as the primary broadcasts it and the decoder hands it back: the dates revived. */
+const TENANT_ACCESS_STATE = {
+  ...TENANT_ACCESS_WIRE, since: new Date(TENANT_ACCESS_WIRE.since), updatedAt: new Date(TENANT_ACCESS_WIRE.updatedAt),
+};
 
 describe('parseIpcEnvelope', () => {
   it('decodes each kind', () => {
@@ -236,7 +240,7 @@ describe('body decoders', () => {
       'voice.wake_self_heal': {},
       'call.lease': { op: 'held', lease: { callId: 'c', concurrencyKey: 'k', tenantId: 't', accountId: 'a', provider: 'voicelink', credentialId: 'cred-1' } },
       'listen.revoke': { tenantId: 't', userId: 'u', reason: 'superseded', listenIds: ['l1'] },
-      'tenant_access.changed': { tenant_id: 't', state: TENANT_ACCESS_WIRE },
+      'tenant_access.changed': { tenant_id: 't', state: TENANT_ACCESS_STATE },
     };
     for (const [type, decode] of Object.entries(IPC_EVENT_DECODERS)) {
       const sample = samples[type];
@@ -265,8 +269,10 @@ describe('call.lease carries the carrier account the slots were admitted on (CR1
 
 describe('tenant_access.changed (docs/tenant-access.md TA15)', () => {
   const decode = IPC_EVENT_DECODERS['tenant_access.changed'];
-  it('carries a hold, or null for a restore', () => {
-    expect(decode({ tenant_id: 't', state: TENANT_ACCESS_WIRE })).toEqual({ tenant_id: 't', state: TENANT_ACCESS_WIRE });
+  it('carries a hold, revived, or null for a restore', () => {
+    expect(decode({ tenant_id: 't', state: TENANT_ACCESS_WIRE })).toEqual({ tenant_id: 't', state: TENANT_ACCESS_STATE });
+    // The wire is exactly the state's JSON: the primary sends the state as it is.
+    expect(roundTrip(TENANT_ACCESS_STATE)).toEqual(TENANT_ACCESS_WIRE);
     expect(decode({ tenant_id: 't', state: null })).toEqual({ tenant_id: 't', state: null });
   });
   it('refuses a missing tenant, a missing state, a state of another tenant and a bad state', () => {

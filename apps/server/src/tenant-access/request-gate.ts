@@ -18,7 +18,7 @@ import {
   type TenantAccessLevel,
   type TenantAccessRefusalBody,
 } from '@magick-agency/contracts/api/platform/tenant-access';
-import { canonicalUuid } from '../utils/uuid.js';
+import { canonicalUuidOrNull } from '../utils/uuid.js';
 import { peekTenantAccessService } from './index.js';
 import { formatTenantAccessHeader } from './views.js';
 import { TENANT_WRITE_ALLOW_LIST } from './write-allow-list.js';
@@ -65,26 +65,29 @@ export function sendTenantAccessRefusal(reply: FastifyReply): FastifyReply {
 /**
  * Header the reply, and refuse it when the tenant's level does not allow this route. Answers
  * whether the request may go on; on false the 423 is already sent. No service in this process
- * (a unit test that never built it): allow, with no header.
+ * (a unit test that never built it): allow, with no header. The route key is built only for a
+ * write on a tenant whose level blocks writes (TA4, `blocksWrites`), the one case it decides.
  */
-export async function applyTenantAccessGate(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+export function applyTenantAccessGate(request: FastifyRequest, reply: FastifyReply): boolean {
   const svc = peekTenantAccessService();
   const raw = request.tenantId;
   if (!svc || !raw) return true;
-  const routeKey = routeKeyOf(request);
+  const isRead = READ_METHODS.has(request.method.toUpperCase());
   // Keyed on the canonical spelling, the one the cache holds (Postgres's own output): the
   // middleware already refuses any other, and a raw string keyed as-is would miss a held tenant's
   // entry and read it as active. One that is not a uuid at all never resolved a tenant: no write.
-  const tenantId = canonicalUuid(raw);
+  const tenantId = canonicalUuidOrNull(raw);
   if (tenantId === null) {
-    if (READ_METHODS.has(request.method.toUpperCase())) return true;
-    log.warn({ routeKey }, 'Refused a write: the tenant id is not a uuid');
+    if (isRead) return true;
+    log.warn({ routeKey: routeKeyOf(request) }, 'Refused a write: the tenant id is not a uuid');
     sendTenantAccessRefusal(reply);
     return false;
   }
   const state = svc.get(tenantId);
   reply.header(TENANT_ACCESS_HEADER, formatTenantAccessHeader(state));
-  if (evaluateTenantRequest(state?.level ?? 'active', request.method, routeKey) === 'allow') return true;
+  if (isRead || state === null || !svc.blocksWrites(tenantId)) return true;
+  const routeKey = routeKeyOf(request);
+  if (evaluateTenantRequest(state.level, request.method, routeKey) === 'allow') return true;
   log.info({ tenantId, routeKey }, 'Refused a write: the account is on hold');
   sendTenantAccessRefusal(reply);
   return false;

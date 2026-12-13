@@ -22,7 +22,8 @@ import { TEST_DB_URL } from '../../../../../packages/db/test/helpers/test-db.js'
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
 import { DEFAULTS, OTHER_ACCOUNT, OTHER_TENANT, insertAccount, insertTenant, insertWebrtcCall } from '../setup/factories.js';
 import { insertAgencyAttempt, insertAgencyCampaign, insertAgencyContact } from './agency-factories.js';
-import { resetTenantAccessGate, setTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
+import { resetTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
+import { holdTenants } from '../../helpers/tenant-access.js';
 import { initFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { createBridgeAnalysisHooks } from '../../../src/analysis/bridge-analysis-hooks.js';
 import { createReportTick } from '../../../src/agency/reports/tick.js';
@@ -65,14 +66,6 @@ const Y = OTHER_TENANT; // active
 const YA = OTHER_ACCOUNT;
 const NOW = new Date('2026-11-09T09:00:00Z');
 const pool = () => getTestPool();
-
-function holdTenants(...held: string[]): void {
-  setTenantAccessGate({
-    refusesOutbound: (t) => held.includes(t),
-    refusesInbound: (t) => held.includes(t),
-    allowsBackground: (t) => !held.includes(t),
-  });
-}
 
 beforeAll(() => {
   initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 5 });

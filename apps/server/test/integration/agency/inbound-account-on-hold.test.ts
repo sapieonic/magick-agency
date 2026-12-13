@@ -8,7 +8,8 @@ import { writeTtsFile } from '../../../src/tts/tts-file-cache.js';
 import { parseInboundRouteCreate } from '../../../src/agency/inbound/route-config.js';
 import { AgencyInboundCallRouter } from '../../../src/agency/inbound/inbound-call-router.js';
 import { agencyInboundRouteRepository, type AgencyInboundCallRecord } from '../../../src/db/repositories/agency.repository.js';
-import { resetTenantAccessGate, setTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
+import { resetTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
+import { holdTenants } from '../../helpers/tenant-access.js';
 import type { InboundCallArrival } from '../../../src/seams/inbound-call-router.js';
 import type { WebRtcInboundAcceptance } from '../../../src/core/webrtc-bridge-manager.js';
 
@@ -98,15 +99,6 @@ const arrival = (toE164: string, o: Partial<InboundCallArrival> = {}): InboundCa
 async function spine(carrierCallId: string): Promise<AgencyInboundCallRecord> {
   const { rows } = await pool().query<AgencyInboundCallRecord>('SELECT * FROM agency_inbound_calls WHERE provider_call_id = $1', [carrierCallId]);
   return rows[0]!;
-}
-
-/** The gate as the service answers it, with only `held` on hold. */
-function holdTenants(...held: string[]): void {
-  setTenantAccessGate({
-    refusesOutbound: (t) => held.includes(t),
-    refusesInbound: (t) => held.includes(t),
-    allowsBackground: (t) => !held.includes(t),
-  });
 }
 
 const MISSED_ON_HOLD = { state: 'ended', outcome: 'closed', follow_up_status: 'open', follow_up_reason: 'closed', closed_cause: 'account_on_hold', voicemail_key: null };

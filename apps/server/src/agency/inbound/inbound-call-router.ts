@@ -390,6 +390,11 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     });
     const match = identity.match;
     const accountId = match?.accountId ?? route?.account_id ?? null;
+    // The tenant's account on hold (docs/tenant-access.md TA9), checked before every other closed
+    // cause: the carrier speaks the on-hold message (nothing streams, no queue, no voicemail), and a
+    // Missed row says why (`account_on_hold`). An in-memory read through the seam, made before the
+    // reads below so a held call skips the flag read, whose answer it never uses.
+    const onHold = getTenantAccessGate().refusesInbound(arrival.tenantId);
     // Independent reads, together. A failure surfaces as it would read one after another: the DNC
     // read's first, then the members' (the flag read never fails: `inboundFlag`).
     const [dncRead, membersRead, flagRead] = await Promise.allSettled([
@@ -397,8 +402,8 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
       accountId && identity.candidates.length > 0
         ? agencyInboundAnswerRepository.filterAccountMembers(arrival.tenantId, accountId, identity.candidates.map((c) => c.userId))
         : null,
-      // The flag only matters for an account's route (the kill switch and P2, below).
-      accountId !== null && route !== null ? this.inboundFlag(arrival.tenantId, accountId) : 'unknown' as const,
+      // The flag only matters for an account's route (the kill switch and P2, below), and not on hold.
+      !onHold && accountId !== null && route !== null ? this.inboundFlag(arrival.tenantId, accountId) : 'unknown' as const,
     ]);
     if (dncRead.status === 'rejected') throw dncRead.reason;
     if (membersRead.status === 'rejected') throw membersRead.reason;
@@ -426,11 +431,6 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     // Past the budget before anything is written: the fallback answered the caller, and the call
     // leaves nothing behind (as a call the fallback URL answers while we are down).
     if (signal?.aborted) return { kind: 'fallback' };
-
-    // The tenant's account on hold (docs/tenant-access.md TA9), checked before every other closed
-    // cause: the carrier speaks the on-hold message (nothing streams, no queue, no voicemail), and a
-    // Missed row says why (`account_on_hold`). An in-memory read through the seam.
-    const onHold = getTenantAccessGate().refusesInbound(arrival.tenantId);
 
     if (accountId === null) {
       // The tenant default (§8.3): no account, so no leg and nothing to stream; the carrier speaks

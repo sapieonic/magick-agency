@@ -26,7 +26,7 @@ vi.hoisted(() => {
 });
 
 import { buildApp } from '../../../src/app.js';
-import { TENANT_WRITE_ALLOW_LIST } from '../../../src/tenant-access/write-allow-list.js';
+import { ROUTES_THAT_DECIDE_ON_HOLD, TENANT_WRITE_ALLOW_LIST } from '../../../src/tenant-access/write-allow-list.js';
 import { evaluateTenantRequest } from '../../../src/tenant-access/request-gate.js';
 import { DENIED_EXPECTED, NOT_TENANT_SCOPED, isNotTenantScoped } from '../../helpers/tenant-access-write-classification.js';
 
@@ -118,6 +118,11 @@ describe('the tenant write allow-list', () => {
 
   it('is the pinned list: a change to it is reviewed here', () => {
     expect([...TENANT_WRITE_ALLOW_LIST].sort()).toEqual(PINNED);
+  });
+
+  it('the routes that decide on hold themselves (TA48) are allow-listed', () => {
+    expect(ROUTES_THAT_DECIDE_ON_HOLD.size).toBeGreaterThan(0);
+    expect([...ROUTES_THAT_DECIDE_ON_HOLD].filter((k) => !TENANT_WRITE_ALLOW_LIST.has(k))).toEqual([]);
   });
 
   it('allows nothing that is not tenant-scoped (the gate never sees those) and denies nothing it allows', () => {

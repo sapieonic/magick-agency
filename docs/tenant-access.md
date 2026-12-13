@@ -236,9 +236,10 @@ loaded, its reload started and registered on the seam, before `startVoice`, `sta
 after the flag service, before the runtime. Analysis children build none.
 
 **The relay.** `cluster/primary.ts` subscribes to the primary's `onChange` and broadcasts
-`tenant_access.changed { tenant_id, state }` (`state` the `TenantAccessWire`, dates as ISO strings,
-null on restore; `media-cluster.ts` `broadcastTenantAccess`). Each worker's `media-child.ts` applies it.
-The decoder refuses a body whose state does not read back (`stateFromWire`) or names another tenant.
+`tenant_access.changed { tenant_id, state }` (`state` the `TenantAccessState`, its dates crossing as
+ISO strings in the `TenantAccessWire` form, null on restore; `media-cluster.ts` `broadcastTenantAccess`).
+The decoder revives the state once (`stateFromWire`) and refuses a body whose state does not read back
+or names another tenant; each worker's `media-child.ts` applies the decoded state.
 Workers never broadcast.
 
 **The seam.** `seams/tenant-access-gate.ts` (`docs/seams.md` §3.7): the voice engine, inbound

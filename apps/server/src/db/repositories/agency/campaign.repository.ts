@@ -1027,6 +1027,26 @@ export class AgencyCampaignRepository {
    * else), stopping or terminal. The caller then writes no audit row.
    */
   async pauseForCarrierAccount(campaignId: string, reason: CarrierAccountPauseReason): Promise<AgencyCampaignRecord | null> {
+    return this.pauseRunningUnattended(campaignId, reason);
+  }
+
+  /**
+   * Pause a RUNNING campaign because its tenant's account was put on hold (docs/tenant-access.md
+   * TA7, `account-hold-pause.ts`). Written like {@link pauseForCarrierAccount}: no human behind
+   * it, so the transition actor is cleared, and it never resumes on its own (restore resumes
+   * nothing; a supervisor resumes once access is back). Zero rows (null) when the campaign is
+   * not running: already paused, `stopping` (it drains as normal) or terminal.
+   */
+  async pauseForAccountHold(campaignId: string): Promise<AgencyCampaignRecord | null> {
+    // The automation gate reads the tenant as on hold by now (TA10), so no rule runs.
+    return this.pauseRunningUnattended(campaignId, 'account_on_hold');
+  }
+
+  /** The UPDATE behind {@link pauseForCarrierAccount} and {@link pauseForAccountHold}: only `reason` differs. */
+  private async pauseRunningUnattended(
+    campaignId: string,
+    reason: CarrierAccountPauseReason | 'account_on_hold',
+  ): Promise<AgencyCampaignRecord | null> {
     // The campaign.paused trigger rides on it (MV130, `moveStatus`), its reason the row's.
     return this.moveStatus(campaignId, 'paused', async (db) => (await db.query<AgencyCampaignRecord>(
       `UPDATE agency_campaigns
@@ -1040,31 +1060,6 @@ export class AgencyCampaignRepository {
         WHERE id = $1 AND status = 'running'
       RETURNING *`,
       [campaignId, reason],
-    )).rows);
-  }
-
-  /**
-   * Pause a RUNNING campaign because its tenant's account was put on hold (docs/tenant-access.md
-   * TA7, `account-hold-pause.ts`). Written like {@link pauseForCarrierAccount}: no human behind
-   * it, so the transition actor is cleared, and it never resumes on its own (restore resumes
-   * nothing; a supervisor resumes once access is back). Zero rows (null) when the campaign is
-   * not running: already paused, `stopping` (it drains as normal) or terminal.
-   */
-  async pauseForAccountHold(campaignId: string): Promise<AgencyCampaignRecord | null> {
-    // The campaign.paused trigger rides on it (MV130, `moveStatus`); the automation gate reads
-    // the tenant as on hold by now (TA10), so no rule runs.
-    return this.moveStatus(campaignId, 'paused', async (db) => (await db.query<AgencyCampaignRecord>(
-      `UPDATE agency_campaigns
-          SET status = 'paused',
-              pause_reason = 'account_on_hold',
-              paused_at = now(),
-              pause_abandonment_rate_pct = NULL,
-              last_transition_by_user_id = NULL,
-              last_transition_by_name = NULL,
-              updated_at = now()
-        WHERE id = $1 AND status = 'running'
-      RETURNING *`,
-      [campaignId],
     )).rows);
   }
 

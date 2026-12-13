@@ -65,7 +65,7 @@ describe('applyTenantAccessGate on a route', () => {
     app = Fastify();
     const gate = async (request: FastifyRequest, reply: FastifyReply) => {
       request.tenantId = request.headers['x-tenant-id'] as string | undefined;
-      if (!(await applyTenantAccessGate(request, reply))) return reply;
+      if (!applyTenantAccessGate(request, reply)) return reply;
       return undefined;
     };
     const handler = async (request: FastifyRequest) => {

@@ -97,3 +97,13 @@ export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
   // The agent app's push device: removed on sign-out.
   'DELETE /proxy/agency/push-devices/:deviceId',
 ]);
+
+/**
+ * The two allow-listed join routes whose handlers decide on hold themselves (TA48): the gate lets
+ * them through, and the route rehydrates the agent's live session it names but refuses a new one
+ * 423 (`refuseNewSessionOnHold`, `api/routes/agency/helpers.ts`). A subset of the allow-list.
+ */
+export const ROUTES_THAT_DECIDE_ON_HOLD: ReadonlySet<string> = new Set([
+  'POST /proxy/agency/sessions',
+  'POST /proxy/agency/softphone/sessions',
+]);

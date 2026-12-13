@@ -28,18 +28,7 @@ export interface TenantAccessState {
 }
 
 /** {@link TenantAccessState} with its dates as ISO strings: the `tenant_access.changed` IPC body's `state`. */
-export interface TenantAccessWire {
-  tenantId: string;
-  level: StoredTenantAccessLevel;
-  reason: TenantAccessReason;
-  message: string;
-  agentMessage: string | null;
-  internalNote: string | null;
-  since: string;
-  setBy: string | null;
-  setByEmail: string | null;
-  updatedAt: string;
-}
+export type TenantAccessWire = Omit<TenantAccessState, 'since' | 'updatedAt'> & { since: string; updatedAt: string };
 
 /** The super-admin acting, for the audit rows. */
 export interface TenantAccessActor {
@@ -78,18 +67,7 @@ export function stateFromRow(row: TenantAccessRow): TenantAccessState {
 }
 
 export function stateToWire(s: TenantAccessState): TenantAccessWire {
-  return {
-    tenantId: s.tenantId,
-    level: s.level,
-    reason: s.reason,
-    message: s.message,
-    agentMessage: s.agentMessage,
-    internalNote: s.internalNote,
-    since: s.since.toISOString(),
-    setBy: s.setBy,
-    setByEmail: s.setByEmail,
-    updatedAt: s.updatedAt.toISOString(),
-  };
+  return { ...s, since: s.since.toISOString(), updatedAt: s.updatedAt.toISOString() };
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

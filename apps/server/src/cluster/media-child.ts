@@ -37,7 +37,7 @@ import { DialGrants } from './ipc-dial-dispatcher.js';
 import { adoptUpgrade } from './ws-adopt.js';
 import { createLoopSampler } from './loop-sampler.js';
 import { supersedeTargets } from '../agency/listen/listen-revocation.js';
-import { getTenantAccessService, peekTenantAccessService, stateFromWire } from '../tenant-access/index.js';
+import { getTenantAccessService, peekTenantAccessService } from '../tenant-access/index.js';
 
 const log = createChildLogger({ component: 'media-child' });
 
@@ -215,9 +215,9 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
 
   // A tenant's account went on hold, changed or was restored in the primary (TA15): applied here
   // at once, so this worker's bridge, station sockets and requests read it before the next
-  // 30 s reload. The decoder already checked the state's shape.
+  // 30 s reload. The decoder already checked the state's shape and revived it.
   channel.onEvent('tenant_access.changed', ({ tenant_id, state }) => {
-    getTenantAccessService().apply(tenant_id, state ? stateFromWire(state) : null);
+    getTenantAccessService().apply(tenant_id, state);
   });
 
   const health = (): HealthBody => {
