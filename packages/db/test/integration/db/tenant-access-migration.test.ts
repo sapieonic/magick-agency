@@ -170,7 +170,7 @@ describe('0101 — tenant_access', () => {
   it('down rewrites an account_on_hold inbound row to switched_off, and the row can still be updated', async () => {
     // A NOT VALID CHECK is enforced on UPDATE: a row left with a cause the old CHECK refuses would
     // refuse every later write (Missed's handled, reopen, assign). Mutation-checked: without the
-    // Down's rewrite the update below is 23514.
+    // Down's rewrite this goes red (the row keeps account_on_hold).
     const row = await missed({ closed_cause: 'account_on_hold' });
     const other = await missed({ closed_cause: 'hours' });
     await whileDown(async () => {

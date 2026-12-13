@@ -250,7 +250,8 @@ describe('a tenant on hold: refused writes', () => {
  * Postgres reads `{uuid}`, the hyphen-less form and other spellings as the same uuid. The membership
  * lookup on such an X-Tenant-Id used to succeed while the gate keyed the raw string, missed the held
  * tenant's entry and let the write through. Mutation-checked: without the shape check in
- * `tenantContextMiddleware` the braced and hyphen-less invites answer 2xx.
+ * `tenantContextMiddleware` these go red on the gate's 423 (it keys on the canonical id); without
+ * that as well, the braced invite answers 201.
  */
 describe('a held tenant\'s id in another spelling', () => {
   const spellings = () => [
