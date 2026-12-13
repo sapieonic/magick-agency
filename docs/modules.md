@@ -3398,7 +3398,7 @@ Files: `station/call_autosave.dart`, `station/close_softphone.dart`, `station/co
 
 ### `apps/mobile/lib/core/access/` (tenant access)
 
-How the app shows an organisation's account on hold (docs/tenant-access.md §8.3): `tenant_access.dart` (`tenantAccessProvider`, `tenantOnHoldProvider`, `TenantAccessSync` keeping the session's `access` current from the station frame, the `x-tenant-access` header and a 423, the header grammar ported from the contract), `tenant_access_copy.dart` (`TenantAccessCopy`, the fixed line and the since format). The session's map is `SessionAccessStore` in `core/session/session_store.dart`, memory only; a 423 is read by `ApiHttpError.isTenantReadOnly` and `onHoldRefusal` (`core/api/api_error.dart`) and reported by `ApiClient.onTenantAccess`; the banner is `TenantAccessBanner` in `features/station/parts/banners.dart`.
+How the app shows an organisation's account on hold (docs/tenant-access.md §8.3): `tenant_access.dart` (`tenantAccessProvider`, `tenantOnHoldProvider`, `TenantAccessSync` keeping the session's `access` current from the station frame, the `x-tenant-access` header and a 423, the header grammar mirrored from the contract), `tenant_access_copy.dart` (`TenantAccessCopy`, the fixed line and the since format). The session's map is `SessionAccessStore` in `core/session/session_store.dart`, memory only; a 423 is read by `ApiHttpError.isTenantReadOnly` and `onHoldRefusal` (`core/api/api_error.dart`) and reported by `ApiClient.onTenantAccess`; the banner is `TenantAccessBanner` in `features/station/parts/banners.dart`.
 
 Files: `tenant_access.dart`, `tenant_access_copy.dart`
 
