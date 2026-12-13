@@ -31,6 +31,7 @@ import { CountLink, Kpi, Panel, rateFigure } from './InsightsParts';
 import styles from './Insights.module.css';
 import { carrierPauseCopy } from '../../../../utils/agencyCarriers';
 import { StatGrid } from '../../../../components/common/StatGrid';
+import { ACCOUNT_HOLD_PAUSE } from '../../../../utils/tenantAccessCopy';
 
 /**
  * The status-aware block at the top of the Insights tab: one component per
@@ -239,16 +240,18 @@ export function PausedHeadline({
   // it is no longer active): nobody pressed Pause, and the fix is support's (PL15). The
   // panel is titled "Paused", so the sub says when and why, never "Paused:" again.
   const carrierCopy = carrierPauseCopy(paused.reason);
+  // The account hold paused it (docs/tenant-access.md TA7): nobody pressed Pause either.
+  const automatic = carrierCopy ?? (paused.reason === 'account_on_hold' ? ACCOUNT_HOLD_PAUSE : null);
   return (
     <Panel id="headline" title="Paused" sub={`Paused for ${longDuration(secondsSince(paused.paused_at, now))}`} testId="headline-paused">
       <StatGrid>
         <Kpi
           label="Paused by"
-          value={auto ? 'The abandonment guardrail' : carrierCopy ? carrierCopy.by : actorName(paused.actor)}
+          value={auto ? 'The abandonment guardrail' : automatic ? automatic.by : actorName(paused.actor)}
           sub={auto
             ? `Abandonment reached ${paused.abandonment_rate_pct_at_pause === null ? 'the ceiling' : pct(paused.abandonment_rate_pct_at_pause)} (ceiling ${ceilingPctText(summary.settings.abandonment_ceiling_pct)}), ${formatZoned(paused.paused_at, zone)}`
-            : carrierCopy
-              ? `Automatic, ${formatZoned(paused.paused_at, zone)}: ${carrierCopy.cause}. ${carrierCopy.action}`
+            : automatic
+              ? `Automatic, ${formatZoned(paused.paused_at, zone)}: ${automatic.cause}. ${automatic.action}`
               : `Supervisor pause, ${formatZoned(paused.paused_at, zone)}`}
           testId="kpi-paused-by"
         />

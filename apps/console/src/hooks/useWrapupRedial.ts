@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { redialFromWrapup } from '../api/agency';
 import { useLatestRef } from './useLatestRef';
+import { useTenantAccess } from '../contexts/TenantAccessContext';
 import { errorCode, errorStatus } from '../utils/agencyErrors';
 import { PERMANENT_REDIAL_REFUSALS } from '../utils/agencyRedialCopy';
 import { STATION_COPY, redialRefusedLine } from '../utils/agency/stationCopy';
@@ -38,6 +39,10 @@ import type { AgencyActionErrorCode, AgencySessionBootstrap } from '../types/age
  * that holds for the rest of the wrap-up (`PERMANENT_REDIAL_REFUSALS`) keeps it
  * off until the next one.
  *
+ * While the tenant's account is on hold (docs/tenant-access.md TA4) a redial would be refused:
+ * `enabled` is false and `held` true, and the station shows it disabled with
+ * `ON_HOLD_CONTROL_HINT` rather than hiding it, so the agent sees why it is gone.
+ *
  * The result is tagged with the wrap-up's attempt and read only while that wrap-up
  * is the one on screen with no call live, the same lifetime rule `useDncAction`
  * applies: a new wrap-up (a redial that failed before connecting opens one on the
@@ -50,6 +55,8 @@ export interface WrapupRedialState {
   remaining: number | null;
   /** The button may be pressed now. */
   enabled: boolean;
+  /** Offered, but the account is on hold: shown disabled with the hold's hint. */
+  held: boolean;
   /** A redial request is out, or placed and waiting for its `reserved`. */
   inFlight: boolean;
   /** The refusal of the last press, stated. Null when there is none. */
@@ -126,8 +133,11 @@ export function useWrapupRedial(options: {
    * so placing one while it is reconnecting dials a customer the agent cannot hear.
    * The server refuses that case too (`redial_blocked`); this keeps the press away.
    */
+  const { readOnly } = useTenantAccess();
+  const held = offered && readOnly;
   const enabled =
     offered
+    && !held
     && !current.inFlight
     && (remaining ?? 0) > 0
     && !current.blocked
@@ -198,6 +208,7 @@ export function useWrapupRedial(options: {
     offered,
     remaining,
     enabled,
+    held,
     inFlight: current.inFlight,
     refusal: current.refusal,
     countdownStopped: current.placed,

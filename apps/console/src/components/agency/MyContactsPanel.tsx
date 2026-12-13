@@ -26,6 +26,8 @@ import {
 import { AGENCY_OVERRIDE_NOTE_MAX, AGENCY_OVERRIDE_NOTE_MIN } from '@magick-agency/contracts/agency';
 import type { AgencyAgentState, AgencyQueueState } from '../../types/agency';
 import { phoneForDisplay } from '../../utils/agency/stationFormat';
+import { useTenantAccess } from '../../contexts/TenantAccessContext';
+import { ON_HOLD_CONTROL_HINT } from '../../utils/tenantAccessCopy';
 import type {
   AgencyAgentRetryErrorCode,
   AgencyAssignmentMode,
@@ -141,6 +143,9 @@ export function MyContactsPanel({
 
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [confirmRetry, setConfirmRetry] = useState(false);
+  // On hold (docs/tenant-access.md TA4) neither Call nor Retry can go through: both are disabled.
+  const { readOnly } = useTenantAccess();
+  const heldTitle = readOnly ? ON_HOLD_CONTROL_HINT : undefined;
   const [busy, setBusy] = useState<string | null>(null);
   // Escape closes the panel, except while a call or retry is in flight.
   useDialogFocus({ open: true, dialogRef: panelRef, onEscape: () => { if (busy === null) onClose(); } });
@@ -407,7 +412,8 @@ export function MyContactsPanel({
                   type="button"
                   className="btn-primary"
                   onClick={() => void onRetry()}
-                  disabled={busy !== null}
+                  disabled={busy !== null || readOnly}
+                  title={heldTitle}
                   data-testid="my-retry-confirm-yes"
                 >
                   {busy === 'retry' ? 'Retrying…' : 'Retry'}
@@ -421,7 +427,8 @@ export function MyContactsPanel({
                 type="button"
                 className="btn-secondary"
                 onClick={() => setConfirmRetry(true)}
-                disabled={busy !== null}
+                disabled={busy !== null || readOnly}
+                title={heldTitle}
                 data-testid="my-retry"
               >
                 <RotateCcw size={14} aria-hidden="true" />
@@ -481,7 +488,8 @@ export function MyContactsPanel({
                 type="button"
                 className="btn-primary"
                 onClick={() => void placeCall(notePrompt.contact, note)}
-                disabled={overrideNoteBlock(note) !== null || busy !== null}
+                disabled={overrideNoteBlock(note) !== null || busy !== null || readOnly}
+                title={heldTitle}
                 data-testid="my-note-call"
               >
                 Call with this note
@@ -558,7 +566,8 @@ export function MyContactsPanel({
                         type="button"
                         className="btn-secondary"
                         onClick={() => onCall(contact)}
-                        disabled={!gate.ok || busy !== null}
+                        disabled={!gate.ok || busy !== null || readOnly}
+                        title={heldTitle}
                         aria-describedby={gate.ok ? undefined : reasonId}
                         data-testid={`my-call-${contact.id}`}
                       >

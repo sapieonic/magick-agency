@@ -1,5 +1,6 @@
 import { API_BASE } from '../config';
-import { apiFetch } from './client';
+import { apiFetch, isTenantReadOnlyError } from './client';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import { errorBody, errorCode, errorStatus } from '../utils/agencyErrors';
 import { finalRefusalMessage, finalRefusalOf, type FinalRefusal } from '../utils/integrations/integrationsCopy';
 import {
@@ -60,6 +61,8 @@ function parseRefusal(err: unknown): IntegrationRefusal {
   const code = errorCode(err);
   const final = finalRefusalOf(status, code);
   if (final) return { code: final, status, message: finalRefusalMessage(final)! };
+  // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence.
+  if (isTenantReadOnlyError(err)) return { code: 'unknown', status, message: TENANT_ACCESS_REFUSAL_MESSAGE };
   if (code === null || !CODES.has(code)) return { code: 'unknown', status, message: FALLBACK };
   const message: unknown = errorBody(err)?.message;
   return { code: code as AgencyIntegrationErrorCode, status, message: typeof message === 'string' && message.trim() ? message : FALLBACK };

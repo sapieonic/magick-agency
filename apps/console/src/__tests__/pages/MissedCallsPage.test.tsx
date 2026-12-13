@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   assignMissedInboundCall: vi.fn(),
   getMissedInboundCount: vi.fn(),
   claimMissedInboundCall: vi.fn(),
+  heldAccount: false,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -40,6 +41,9 @@ vi.mock('../../hooks/useFeatureFlagEnabled', () => ({
 }));
 vi.mock('../../contexts/FeatureFlagsContext', () => ({
   useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flags[flag] !== false }),
+}));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: mocks.heldAccount, applyStationAccess: () => {} }),
 }));
 vi.mock('../../contexts/GovernanceContext', () => ({ useGovernance: () => ({ isEnabled: () => true }) }));
 vi.mock('../../hooks/useReportsAccess', () => ({ useReportsAccess: () => ({ enabled: false, canSelf: false, canSupervise: false, userId: null }) }));
@@ -108,6 +112,7 @@ async function renderAt(path: string, role: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.heldAccount = false;
   mocks.flags = { agency_inbound_enabled: true, agency_softphone_enabled: true };
   resetMissedCallsCountForTests();
   mocks.getMissedInboundCount.mockResolvedValue({ open: 1, open_capped: false, has_rows: true });
@@ -681,5 +686,64 @@ describe('IQ49: the Team view and Claim (agents); IQ57: the badge', () => {
     expect(within(screen.getByTestId('missed-row-t-1')).getByText('The account')).toBeTruthy();
     expect(mocks.getMissedInboundCount).toHaveBeenCalledWith('tenant-1', 'account-1', {});
     expect(mocks.getMissedInboundCount).not.toHaveBeenCalledWith('tenant-1', 'account-1', { assignee: 'me' });
+  });
+});
+
+describe('while the account is on hold (docs/tenant-access.md TA15)', () => {
+  it('Call back, Mark handled and Reassign are off with the reason; the row stays readable', async () => {
+    mocks.heldAccount = true;
+    await renderAt('/agency/inbound/missed', 'account_admin');
+    const row = within(screen.getByTestId('missed-row-m-1'));
+    for (const id of ['missed-call-back', 'missed-mark-handled', 'missed-reassign']) {
+      const control = row.getByTestId(id) as HTMLButtonElement;
+      expect(control.disabled).toBe(true);
+      expect(control.getAttribute('title')).toBe('Not available while on hold');
+    }
+    expect(row.getByTestId('missed-reason')).toBeTruthy();
+  });
+
+  it('Reopen and Claim are off with the reason too', async () => {
+    mocks.heldAccount = true;
+    mocks.listMissedInboundCalls.mockResolvedValue({
+      rows: [missed({ status: 'handled', handled_by_user_id: 'u-2', handled_by_name: 'Ravi', handled_at: '2026-11-08T10:00:00Z' })],
+      next_cursor: null, limit: 50,
+    });
+    await renderAt('/agency/inbound/missed', 'account_admin');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('missed-tab-handled'));
+    });
+    const reopen = within(screen.getByTestId('missed-row-m-1')).getByTestId('missed-reopen') as HTMLButtonElement;
+    expect(reopen.disabled).toBe(true);
+    expect(reopen.getAttribute('title')).toBe('Not available while on hold');
+
+    cleanup();
+    mocks.listMissedInboundCalls.mockResolvedValue({
+      rows: [missed({ id: 't-1', assignee_user_id: null, assignee_name: null, matched_contact_id: null })],
+      next_cursor: null, limit: 50,
+    });
+    await renderAt('/dialer/missed', 'operator');
+    await act(async () => { fireEvent.click(screen.getByTestId('missed-view-team')); });
+    const claim = within(screen.getByTestId('missed-row-t-1')).getByTestId('missed-claim') as HTMLButtonElement;
+    expect(claim.disabled).toBe(true);
+    expect(claim.getAttribute('title')).toBe('Not available while on hold');
+  });
+
+  it('a refused write shows the hold’s words, not the action’s own', async () => {
+    // The hold began after the page loaded: the control was live, the server refused.
+    const { ApiError } = await import('../../api/client');
+    const { parseInboundRefusal } = await vi.importActual<typeof import('../../api/inbound')>('../../api/inbound');
+    mocks.markMissedInboundCallHandled.mockResolvedValue({
+      ok: false,
+      refusal: parseInboundRefusal(
+        new ApiError(423, { error: 'Locked', code: 'tenant_read_only', message: 'Not available while your organisation’s account is on hold.' }),
+      ),
+    });
+    await renderAt('/agency/inbound/missed', 'account_admin');
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('missed-row-m-1')).getByTestId('missed-mark-handled'));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Not available while your organisation’s account is on hold.')).toBeTruthy();
+    });
   });
 });

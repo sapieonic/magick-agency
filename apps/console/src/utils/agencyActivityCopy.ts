@@ -13,6 +13,7 @@ import { shortName } from './listen/listenCopy';
 import { PHONE_DISPLAY_LABELS } from './agency/stationSettings';
 import { graceSecondsText } from './agency/abandonmentGrace';
 import { liveCallPagePath } from './listen/liveCallsTable';
+import { ACCOUNT_HOLD_PAUSE } from './tenantAccessCopy';
 
 /**
  * The copy decisions for the campaign Activity view, kept pure so the ones that
@@ -319,6 +320,8 @@ export function activityDetailSummary(row: ActivityRow): string | null {
     // active: what to do is the whole content.
     const carrierCopy = carrierAccountPauseCopy(str(detail['reason']));
     if (carrierCopy) return carrierCopy;
+    // The tenant's account was put on hold (docs/tenant-access.md TA7): never the raw code.
+    if (str(detail['reason']) === 'account_on_hold') return `Paused: ${ACCOUNT_HOLD_PAUSE.cause}. ${ACCOUNT_HOLD_PAUSE.action}`;
     const measured = num(detail['measured_pct']);
     const ceiling = num(detail['ceiling_pct']);
     if (measured !== null && ceiling !== null) {

@@ -1,6 +1,7 @@
 import type { AgencySoftphoneErrorCode } from '../../types/softphone';
 import type { SoftphoneRefusal } from '../../api/softphone';
 import { STATION_BLOCK_COPY, STATION_COPY } from '../agency/stationCopy';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /**
  * The console's sentence for every soft-phone refusal code, in the station's words (AS15: simple
@@ -79,7 +80,10 @@ export const SOFTPHONE_STATUS_REFUSAL_COPY: Partial<Record<AgencySoftphoneErrorC
 
 /** The line to show for a refusal: ours for a known code, a safe line of ours otherwise (AS15). */
 export function refusalCopy(refusal: SoftphoneRefusal, context: SoftphoneRefusalContext = 'call'): string {
-  if (refusal.code === 'unknown') return SOFTPHONE_UNKNOWN_REFUSAL_COPY;
+  if (refusal.code === 'unknown') {
+    // The account is on hold (docs/tenant-access.md TA5): not a soft-phone code, but ours to word.
+    return refusal.raw_code === 'tenant_read_only' ? TENANT_ACCESS_REFUSAL_MESSAGE : SOFTPHONE_UNKNOWN_REFUSAL_COPY;
+  }
   // A promise to pay the server refused (PT8): its reason, in the pad's own words.
   if (refusal.code === 'disposition_invalid' && 'reason' in refusal && refusal.reason) {
     const promise = PROMISE_REFUSAL_COPY[refusal.reason];

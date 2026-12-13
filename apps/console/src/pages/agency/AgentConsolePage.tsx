@@ -76,6 +76,8 @@ import { findDisposition } from '../../utils/agencyDispositionForm';
 import { SOFTPHONE_BREAK_REASON } from '../../types/softphone';
 import { reservedBreakReasonLabel } from '../../utils/agency/reservedBreakReason';
 import { brand } from '../../brand';
+import { TenantAccessBanner } from '../../components/layout/TenantAccessBanner';
+import { ON_HOLD_CONTROL_HINT } from '../../utils/tenantAccessCopy';
 import {
   STATION_BLOCK_COPY,
   STATION_COPY,
@@ -432,7 +434,8 @@ function StationScreen({
   // ── Actions ─────────────────────────────────────────────────────────────────
   /** Start work (01): Enter, `A` and the button alike, the way of working the agent chose included. */
   const startWork = (method: 'click' | 'shortcut' = 'click') => {
-    if (cons.presenceBusy) return;
+    // On hold (docs/tenant-access.md TA4) no work starts, the soft phone's included.
+    if (cons.presenceBusy || cons.readOnly) return;
     if (workMode === 'dial_myself' && softphone.available) {
       // The press is the gesture the audio path needs, as Start work's own preflight is.
       audio.preflight();
@@ -545,7 +548,8 @@ function StationScreen({
   };
 
   const enterFor: Partial<Record<StationView['screen'], () => void>> = {
-    start: () => startWork('shortcut'),
+    // On hold Enter does nothing on Start of day, as Start work does nothing (TA4).
+    ...(cons.readOnly ? {} : { start: () => startWork('shortcut') }),
     check_failed: checkAgain,
     happened: () => void trySave(),
     other_device: joinOtherDevice ? join.useThisWindow : station.reconnect,
@@ -556,7 +560,7 @@ function StationScreen({
     m: audio.sending ? audio.toggleMute : null,
     // `A` on Start of day is Start work, never a bare "go available": it honours How will you
     // work?, and on 01b (a check failed) it does nothing, as Start work is not on that screen.
-    startWork: screen === 'start' ? () => startWork('shortcut') : null,
+    startWork: screen === 'start' && !cons.readOnly ? () => startWork('shortcut') : null,
     // While the leave is in flight the question stays: a failure must land on a screen that is there.
     escape: screen === 'finish' ? () => { if (!exit.leaving) setFinishOpen(false); } : null,
   };
@@ -788,7 +792,17 @@ function StationScreen({
   switch (shownView.main) {
     case 'start_work':
       mainButton = (
-        <button type="button" className={`${big} ${stationStyles.btnGo}`} onClick={() => startWork('click')} aria-disabled={cons.presenceBusy || undefined} aria-keyshortcuts="Enter A" data-testid="start-work">
+        <button
+          type="button"
+          className={`${big} ${stationStyles.btnGo}`}
+          onClick={() => startWork('click')}
+          // On hold it stays in place, disabled, and says why (docs/tenant-access.md §8).
+          disabled={cons.readOnly || undefined}
+          aria-disabled={cons.presenceBusy || undefined}
+          title={cons.readOnly ? ON_HOLD_CONTROL_HINT : undefined}
+          aria-keyshortcuts="Enter A"
+          data-testid="start-work"
+        >
           <Play size={24} aria-hidden="true" />{cons.presenceBusy ? STATION_COPY.starting : STATION_COPY.startWork}{keyHint('start_work')}
         </button>
       );
@@ -839,8 +853,10 @@ function StationScreen({
         <button
           type="button"
           className={`${big} ${stationStyles.btnGo}`}
-          onClick={() => !cons.presenceBusy && cons.endBreak('click')}
+          onClick={() => !cons.presenceBusy && !cons.readOnly && cons.endBreak('click')}
+          disabled={cons.readOnly || undefined}
           aria-disabled={cons.presenceBusy || undefined}
+          title={cons.readOnly ? ON_HOLD_CONTROL_HINT : undefined}
           aria-keyshortcuts="A"
           data-testid="start-calls"
         >
@@ -939,12 +955,14 @@ function StationScreen({
             <Coffee size={22} aria-hidden="true" />{STATION_COPY.saveAndBreak}
           </button>
         ) : null}
-        {redial.offered && (redial.enabled || redial.inFlight) ? (
+        {redial.offered && (redial.enabled || redial.inFlight || redial.held) ? (
           <button
             type="button"
             className={stationStyles.btn}
             onClick={() => redial.enabled && redial.redial()}
+            disabled={redial.held || undefined}
             aria-disabled={!redial.enabled || undefined}
+            title={redial.held ? ON_HOLD_CONTROL_HINT : undefined}
             data-testid="wrapup-redial"
           >
             <RefreshCw size={22} aria-hidden="true" />
@@ -1248,7 +1266,7 @@ function StationScreen({
       {STATION_COPY.otherDeviceSubtitle}
     </StationBanner>
   ) : null;
-  const sideBanners = <>{micBannerNode}{connectionBanner}{supervisorBanner}<StationListenFirstNotice /></>;
+  const sideBanners = <><TenantAccessBanner appearance="station" />{micBannerNode}{connectionBanner}{supervisorBanner}<StationListenFirstNotice /></>;
 
   const sideFrameProps: SideFrameProps = {
     agentName,
@@ -1308,7 +1326,7 @@ function StationScreen({
         menu={menu}
         bandSide={bandSideWithFlash}
         bandSubtitle={bandSubtitle}
-        banners={<>{micBannerNode}{stateBanner}{supervisorBanner}<StationListenFirstNotice />{greetNow}</>}
+        banners={<><TenantAccessBanner appearance="station" />{micBannerNode}{stateBanner}{supervisorBanner}<StationListenFirstNotice />{greetNow}</>}
         bodyClassName={bodyClass}
         bodyRef={bodyRef}
         connectFlash={cons.connectFlashAttemptId !== null}

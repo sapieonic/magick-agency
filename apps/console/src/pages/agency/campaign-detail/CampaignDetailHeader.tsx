@@ -31,6 +31,8 @@ import { formatClockTime } from '../../../utils/format/date';
 import { archivedLine, canArchiveCampaign, isArchivedCampaign } from '../../../utils/agencyCampaignArchive';
 import type { CampaignArchive } from './useCampaignArchive';
 import type { AgencyCampaign, AgencyCampaignConcurrency } from '../../../types/agency-campaign';
+import { useTenantAccess } from '../../../contexts/TenantAccessContext';
+import { ON_HOLD_CONTROL_HINT } from '../../../utils/tenantAccessCopy';
 import styles from '../AgencyCampaignDetailPage.module.css';
 
 const ACTION_META: Record<Action, { label: string; icon: typeof Play; danger?: boolean }> = {
@@ -120,7 +122,15 @@ export function CampaignDetailHeader({
   const linesInUse = concurrencyLine(campaign.status, concurrency);
   const archived = isArchivedCampaign(campaign);
   // An archived draft's Start is refused beside its reason (restore it first); see the controls.
-  const controls = agencyCampaignControls(campaign.status, { archived });
+  /*
+    On hold (docs/tenant-access.md TA8) Start and Resume would be refused: each stays in place,
+    disabled, with the hold's hint as its reason. Pause and Stop stay enabled (TA3).
+  */
+  const { readOnly } = useTenantAccess();
+  const controls = agencyCampaignControls(campaign.status, { archived }).map((control) =>
+    readOnly && control.disabledReason === null && (control.action === 'start' || control.action === 'resume')
+      ? { ...control, disabledReason: ON_HOLD_CONTROL_HINT }
+      : control);
   const archivedText = archivedLine(campaign);
   const anyBusy = busy !== null || (archive?.busy ?? null) !== null;
   /*
@@ -166,7 +176,7 @@ export function CampaignDetailHeader({
       <div className={styles.headerCopy}>
         <div className={styles.headerMain}>
           <h1 className={styles.title}>{campaign.name}</h1>
-          <AgencyCampaignStatusBadge status={campaign.status} />
+          <AgencyCampaignStatusBadge status={campaign.status} pauseReason={campaign.pause_reason} />
         </div>
         <p className={styles.updated}>
           {lastUpdatedAt

@@ -36,6 +36,7 @@ import type { SoftphoneState } from '../../hooks/useSoftphone';
 import type { ServerClock } from '../../hooks/useServerClock';
 import type { StationConnection } from '../../hooks/agencyStation/types';
 import type { AgencyManualCall } from '../../types/softphone';
+import { ON_HOLD_CONTROL_HINT } from '../../utils/tenantAccessCopy';
 import styles from '../agency/station/Station.module.css';
 import side from '../agency/station/SideView.module.css';
 
@@ -456,6 +457,8 @@ export function SoftphoneScreen({
 
 /** Why Call cannot dial yet, keyed on what the soft phone says is missing; null when it can. */
 function dialReason(sp: SoftphoneState, connection: StationConnection): string | null {
+  // The account is on hold (docs/tenant-access.md TA4): said first, since nothing else can fix it.
+  if (sp.onHold && !sp.call) return ON_HOLD_CONTROL_HINT;
   if (connection === 'connecting' || connection === 'idle') return SIDE_COPY.connectingPhone;
   if (connection !== 'open') return SIDE_COPY.notConnected;
   if (!sp.bootstrap) return SIDE_COPY.loading;
@@ -552,6 +555,7 @@ function DialCard({
         className={`${styles.btn} ${styles.btnBig} ${styles.btnGo} ${side.callButton}`}
         // Faded, never `disabled`: a press that cannot dial says why, and focus stays here.
         aria-disabled={!sp.canDial || undefined}
+        title={sp.onHold && !sp.call ? ON_HOLD_CONTROL_HINT : undefined}
         aria-describedby={reason || sp.dialError ? reasonId : undefined}
         aria-keyshortcuts="Enter"
         onClick={(event) => {

@@ -34,6 +34,7 @@ import type { ServerClock } from './useServerClock';
 import type { StationConnection } from './agencyStation/types';
 import type { AgencyDisposition } from '../types/agency';
 import type { AgencyInboundCall, AgencyInboundCallCampaignOption } from '../types/inbound';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /**
  * The agent's inbound call (P2, `docs/inbound.md` §6), on top of a station someone else owns.
@@ -673,6 +674,8 @@ function useInboundFiling({ call, phase, tenantId, accountId, reconcile, onRefil
 }
 
 export function inboundCallRefusalWords(refusal: InboundRefusal): string {
+  // The account is on hold (docs/tenant-access.md TA5): the hold's sentence, never a code's.
+  if (refusal.held) return TENANT_ACCESS_REFUSAL_MESSAGE;
   return INBOUND_CALL_REFUSAL_WORDS[refusal.code] ?? STATION_COPY.somethingWentWrong;
 }
 

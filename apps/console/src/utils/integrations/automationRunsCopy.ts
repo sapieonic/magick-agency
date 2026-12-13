@@ -115,7 +115,7 @@ export const AUTOMATION_PAUSE_REASON_WORDS: Readonly<Record<AgencyAutomationPaus
   carrier_auth: 'paused because the carrier did not accept the account’s details',
   carrier_account_unavailable: 'paused because the carrier account is not available',
   carrier_refusing_calls: 'paused because the carrier was refusing calls',
-  account_on_hold: 'paused because the account is on hold',
+  account_on_hold: 'paused because the account was put on hold',
 };
 
 /**
@@ -142,8 +142,9 @@ export const AUTOMATION_RUN_REASON_WORDS: Readonly<Record<AgencyActionRunReason,
   // The worker's own.
   tries_exhausted: 'It could not be sent after every try.',
   automations_disabled: 'Automations were switched off before it was sent.',
-  // The tenant's account was put on hold before it was sent (docs/tenant-access.md TA8).
-  account_on_hold: 'The account was put on hold before it was sent.',
+  // Cancelled in the queue: the tenant's account was put on hold (docs/tenant-access.md TA10).
+  // The pinned "Not run: account on hold", said in the past, as the run log reads after a restore.
+  account_on_hold: 'Not run: the account was on hold.',
   integration_not_linked: 'This account is not connected to MagickVoice.',
   integration_link_failed: 'The MagickVoice link is not working. Fix it in Settings › Integrations.',
   integration_key_unreadable: 'The saved MagickVoice key could not be read here.',
