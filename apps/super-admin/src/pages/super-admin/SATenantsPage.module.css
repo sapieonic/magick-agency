@@ -87,3 +87,11 @@
   color: var(--text-secondary);
   font-size: 13px;
 }
+
+/* Status, and the "On hold" chip beside it when the account is on hold. */
+.statusCell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

@@ -1190,6 +1190,34 @@
     },
     {
       "method": "GET",
+      "path": "/super-admin/tenants/:id/access",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "tenant access (docs/tenant-access.md TA1): the Access tab reads the tenant's hold, internal note included"
+    },
+    {
+      "method": "GET",
+      "path": "/super-admin/tenants/:id/access/impact",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "tenant access (TA7): what a hold would stop, shown before it is confirmed"
+    },
+    {
+      "method": "PUT",
+      "path": "/super-admin/tenants/:id/access",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "tenant access (TA11): put the account on hold or change the hold's text; audited"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/tenants/:id/access/restore",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "tenant access (TA11): restore full access; nothing is resumed; audited"
+    },
+    {
+      "method": "GET",
       "path": "/super-admin/tenants/:id/byoc-phone-numbers",
       "status": "not_served",
       "reason": "super-admin telephony providers / credentials / BYOC: not served (out of scope)"

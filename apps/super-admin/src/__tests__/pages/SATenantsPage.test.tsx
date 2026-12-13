@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 /**
@@ -15,10 +15,11 @@ import { MemoryRouter } from 'react-router-dom';
 const mocks = vi.hoisted(() => ({
   createTenant: vi.fn(),
   reload: vi.fn(),
+  tenants: [] as unknown[],
 }));
 
 vi.mock('../../hooks/useSuperAdminTenants', () => ({
-  useSuperAdminTenants: () => ({ tenants: [], loading: false, error: null, reload: mocks.reload }),
+  useSuperAdminTenants: () => ({ tenants: mocks.tenants, loading: false, error: null, reload: mocks.reload }),
 }));
 vi.mock('../../api/super-admin', () => ({ createTenant: mocks.createTenant }));
 
@@ -34,7 +35,7 @@ async function create() {
   fireEvent.click(screen.getByRole('button', { name: 'Create tenant' }));
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => { vi.clearAllMocks(); mocks.tenants = []; });
 afterEach(() => cleanup());
 
 describe('creating a tenant', () => {
@@ -78,5 +79,24 @@ describe('creating a tenant', () => {
     const note = await screen.findByRole('status');
     expect(note.textContent).toBe('Created Fresh Start with founder@fresh.test as its owner.');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('the On hold chip (docs/tenant-access.md)', () => {
+  const row = (id: string, name: string, access_level: string) => ({
+    id, name, slug: id, status: 'active', settings: null, created_at: '2026-12-01T00:00:00.000Z',
+    updated_at: '2026-12-01T00:00:00.000Z', member_count: 2, access_level,
+  });
+
+  it('marks a tenant whose access level is not active, beside its status, and no other', () => {
+    mocks.tenants = [row('t-held', 'Held Co', 'read_only'), row('t-ok', 'Fine Co', 'active')];
+    render(<MemoryRouter><SATenantsPage /></MemoryRouter>);
+
+    const held = screen.getByText('Held Co').closest('tr')!;
+    const fine = screen.getByText('Fine Co').closest('tr')!;
+    expect(within(held).getByText('On hold')).toBeTruthy();
+    expect(within(held).getByText('Active')).toBeTruthy();
+    expect(within(fine).queryByText('On hold')).toBeNull();
+    expect(screen.getAllByText('On hold')).toHaveLength(1);
   });
 });

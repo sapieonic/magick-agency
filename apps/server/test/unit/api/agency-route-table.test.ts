@@ -117,12 +117,6 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /super-admin/telephony-credentials/:_/revoke', 'carrier credential revoke (BYOC, B20)'],
   // The super-admin UI's "Sync numbers" action lands with the UI workstream (saRoutes.ts then lists it).
   ['POST /super-admin/telephony-credentials/:_/sync-numbers', 'carrier account number sync (BYOC, B18; audited)'],
-  // Tenant access (docs/tenant-access.md §5): the super-admin Organisation page's access panel
-  // lands with its UI package; saRoutes.ts then lists these and they move out of this list.
-  ['GET /super-admin/tenants/:_/access', 'tenant access level read (TA1)'],
-  ['GET /super-admin/tenants/:_/access/impact', 'what a hold would stop, counted before it is set (TA7)'],
-  ['PUT /super-admin/tenants/:_/access', 'tenant access level set: hold, read only (TA1; audited)'],
-  ['POST /super-admin/tenants/:_/access/restore', 'tenant access restored (TA1; audited)'],
   // Read by the console's campaign builder once its carrier choice lands (B18).
   ['GET /proxy/agency/carriers', 'carrier accounts a campaign may dial on (BYOC, B18)'],
   // The console's old `/proxy/feature-flags` path is not served. The flag map stays at
