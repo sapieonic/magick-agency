@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.1](https://github.com/sapieonic/magick-agency/compare/console-v0.43.0...console-v0.43.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **console,mobile:** say a call is not saved yet when its wrap-up time is over ([#163](https://github.com/sapieonic/magick-agency/issues/163)) ([c117a66](https://github.com/sapieonic/magick-agency/commit/c117a6600b4a37eb6674c1680e2cc249fae32ae0))
+
 ## [0.43.0](https://github.com/sapieonic/magick-agency/compare/console-v0.42.0...console-v0.43.0) (2026-12-13)
 
 
