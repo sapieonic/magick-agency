@@ -54,6 +54,9 @@ export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
   'POST /proxy/agency/inbound/calls/:id/dnc',
   // Tag the inbound call with a campaign during wrap-up.
   'POST /proxy/agency/inbound/calls/:id/campaign',
+  // Take an away ring already offered before the hold (no new inbound reaches a held tenant, TA9;
+  // a web station connects the same call with no HTTP call).
+  'POST /proxy/agency/inbound/calls/:id/ring/accept',
 
   // ── Campaigns (TA3: pause or stop; start and resume are refused, TA8) ──
   'POST /proxy/agency/campaigns/:id/pause',

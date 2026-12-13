@@ -59,6 +59,7 @@ const PINNED = [
   'POST /proxy/agency/inbound/calls/:id/disposition',
   'POST /proxy/agency/inbound/calls/:id/dnc',
   'POST /proxy/agency/inbound/calls/:id/hangup',
+  'POST /proxy/agency/inbound/calls/:id/ring/accept',
   'POST /proxy/agency/live-calls/:callId/listen',
   'POST /proxy/agency/reports',
   'POST /proxy/agency/reports/:id/retry',

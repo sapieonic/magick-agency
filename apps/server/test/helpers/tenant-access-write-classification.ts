@@ -23,8 +23,6 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
   ['POST /proxy/agency/softphone/calls', 'place a manual call'],
   ['POST /proxy/agency/my-contacts/:contactId/call', 'call one of my contacts: places a call'],
   ['POST /proxy/agency/my-contacts/retry', 'retry my contacts: queues new calls'],
-  ['POST /proxy/agency/inbound/calls/:id/ring/accept',
-    'take an away ring: starts an inbound call on the phone (no new inbound reaches a held tenant, TA9; lead to confirm)'],
   ['POST /proxy/agency/push-devices/:deviceId/test-ring', 'send a test ring to the phone: no call can be taken while on hold'],
   // ── Campaign lifecycle and setup (TA8: start and resume refused) ──
   ['POST /proxy/agency/campaigns', 'create a campaign'],

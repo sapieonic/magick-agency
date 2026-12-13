@@ -272,6 +272,14 @@ describe('a tenant on hold: allowed writes and reads', () => {
     expect(exported.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
   });
 
+  it('taking an away ring offered before the hold is not refused (TA3: finishing a call in progress)', async () => {
+    const res = await send('POST', `/proxy/agency/inbound/calls/${randomUUID()}/ring/accept`, w.agent, {});
+    // A made-up call: the route answers what it answers for one, but never the hold's refusal.
+    expect(res.statusCode, res.body).not.toBe(423);
+    expect(res.body).not.toContain('tenant_read_only');
+    expect(res.headers[TENANT_ACCESS_HEADER]).toBe(heldHeader());
+  });
+
   it('every GET is served, with the header', async () => {
     for (const url of [`/proxy/agency/campaigns/${w.campaign}`, '/proxy/agency/campaigns']) {
       const res = await send('GET', url, w.owner);
