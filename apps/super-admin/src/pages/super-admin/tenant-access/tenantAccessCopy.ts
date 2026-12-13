@@ -5,20 +5,11 @@
  * users, so the default messages follow the console's copy rules: simple Indian English, British
  * spelling. Labels shown only to the operator may stay operational.
  */
-import {
-  TENANT_ACCESS_AGENT_MESSAGE_MAX,
-  TENANT_ACCESS_INTERNAL_NOTE_MAX,
-  TENANT_ACCESS_MESSAGE_MAX,
-  TENANT_ACCESS_STANDARD_AGENT_MESSAGE,
-  type TenantAccessReason,
-} from '@magick-agency/contracts/api/platform/tenant-access';
+import type { TenantAccessReason } from '@magick-agency/contracts/api/platform/tenant-access';
 import type {
   SuperAdminTenantAccess,
   SuperAdminTenantAccessImpact,
 } from '@magick-agency/contracts/api/platform/super-admin';
-
-export { TENANT_ACCESS_AGENT_MESSAGE_MAX, TENANT_ACCESS_INTERNAL_NOTE_MAX, TENANT_ACCESS_MESSAGE_MAX };
-export { TENANT_ACCESS_STANDARD_AGENT_MESSAGE };
 
 export const REASON_LABELS: Record<TenantAccessReason, string> = {
   payment_due: 'Payment due',

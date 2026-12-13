@@ -17,7 +17,9 @@ import {
  * attempts drain. Showing "Stopped" while calls are still connected would be
  * telling them the opposite of what is happening on the phones.
  */
-const STATUS_META: Record<AgencyCampaignStatus, { label: string; color: string; tooltip: string }> = {
+type StatusMeta = { label: string; color: string; tooltip: string };
+
+const STATUS_META: Record<AgencyCampaignStatus, StatusMeta> = {
   draft: {
     label: 'Draft',
     color: 'var(--text-muted)',
@@ -55,20 +57,26 @@ function isKnown(status: string): status is AgencyCampaignStatus {
 }
 
 /**
+ * A status's label, colour and tooltip; null for a status this build does not know.
+ *
  * A paused campaign the account hold paused (`pause_reason = 'account_on_hold'`, docs/tenant-access.md
  * TA7) says so. It stays paused after a restore until a supervisor resumes it, so the badge keeps
  * saying why: "Paused: account on hold" while the hold lasts, "Paused while on hold" once access is
  * restored (TA50). Every other pause is "Paused".
  */
-function heldPause(status: string, pauseReason: AgencyCampaignPauseReason | null | undefined): boolean {
-  return status === 'paused' && pauseReason === 'account_on_hold';
-}
-
-/** A held pause's label and tooltip, by whether the account is still on hold (TA50). */
-function heldPauseMeta(onHold: boolean): { label: string; tooltip: string } {
-  return onHold
-    ? { label: ON_HOLD_CAMPAIGN_STATUS, tooltip: ON_HOLD_CAMPAIGN_TOOLTIP }
-    : { label: RESTORED_CAMPAIGN_STATUS, tooltip: RESTORED_CAMPAIGN_TOOLTIP };
+function statusMeta(
+  status: string,
+  pauseReason: AgencyCampaignPauseReason | null | undefined,
+  onHold: boolean,
+): StatusMeta | null {
+  if (!isKnown(status)) return null;
+  if (status === 'paused' && pauseReason === 'account_on_hold') {
+    const color = STATUS_META.paused.color;
+    return onHold
+      ? { label: ON_HOLD_CAMPAIGN_STATUS, color, tooltip: ON_HOLD_CAMPAIGN_TOOLTIP }
+      : { label: RESTORED_CAMPAIGN_STATUS, color, tooltip: RESTORED_CAMPAIGN_TOOLTIP };
+  }
+  return STATUS_META[status];
 }
 
 /**
@@ -80,8 +88,7 @@ export function agencyCampaignStatusLabel(
   pauseReason?: AgencyCampaignPauseReason | null,
   onHold = false,
 ): string {
-  if (heldPause(status, pauseReason)) return heldPauseMeta(onHold).label;
-  return isKnown(status) ? STATUS_META[status].label : status;
+  return statusMeta(status, pauseReason, onHold)?.label ?? status;
 }
 
 export function AgencyCampaignStatusBadge({
@@ -93,17 +100,13 @@ export function AgencyCampaignStatusBadge({
   pauseReason?: AgencyCampaignPauseReason | null;
 }) {
   const { readOnly } = useTenantAccess();
+  const meta = statusMeta(status, pauseReason, readOnly);
   // An unrecognised status is shown as-is rather than mapped to a default.
   // The API's CHECK constraint is the authority on this column; if it grows a value
   // this build has never heard of, showing it raw is honest and showing
   // "Draft" would be a fabrication.
-  if (!isKnown(status)) {
+  if (!meta) {
     return <StatusBadge label={status} status={status} />;
   }
-  if (heldPause(status, pauseReason)) {
-    const { label, tooltip } = heldPauseMeta(readOnly);
-    return <StatusBadge label={label} color={STATUS_META.paused.color} tooltip={tooltip} status={status} />;
-  }
-  const meta = STATUS_META[status];
   return <StatusBadge label={meta.label} color={meta.color} tooltip={meta.tooltip} status={status} />;
 }

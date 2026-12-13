@@ -16,18 +16,7 @@ vi.mock('../../contexts/TenantAccessContext', () => ({
 import { TenantAccessBanner } from '../../components/layout/TenantAccessBanner';
 import { AgencyCampaignStatusBadge, agencyCampaignStatusLabel } from '../../pages/agency/AgencyCampaignStatusBadge';
 import { formatOnHoldSince, tenantAccessBannerLines } from '../../utils/tenantAccessCopy';
-
-function view(over: Partial<TenantAccessView> = {}): TenantAccessView {
-  return {
-    level: 'read_only',
-    since: '2026-12-13T15:00:00.000Z',
-    message: 'Billing is overdue. Please contact your account manager.',
-    reason: 'payment_due',
-    audience: 'staff',
-    version: 1765638000000,
-    ...over,
-  };
-}
+import { heldView as view } from '../helpers/tenantAccess';
 
 beforeEach(() => { mocks.view = null; });
 afterEach(() => { cleanup(); });

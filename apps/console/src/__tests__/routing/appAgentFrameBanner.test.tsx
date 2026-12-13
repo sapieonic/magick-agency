@@ -2,7 +2,6 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Outlet } from 'react-router-dom';
-import type { TenantAccessView } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /**
  * The agent's `/dialer/*` pages render outside the console shell, so `App.tsx`'s `AgentFrame` draws
@@ -29,21 +28,13 @@ vi.mock('../../contexts/GovernanceContext', () => ({
   GovernanceProvider: mocks.passThrough,
   useGovernance: () => ({ isEnabled: () => true, loading: false }),
 }));
-vi.mock('../../contexts/TenantAccessContext', () => ({
-  TenantAccessProvider: mocks.passThrough,
-  useTenantAccess: () => ({
-    view: {
-      level: 'read_only',
-      since: '2026-12-13T15:00:00.000Z',
-      message: 'Calling is paused for now. Please check with your supervisor.',
-      reason: null,
-      audience: 'agent',
-      version: 1,
-    } satisfies TenantAccessView,
-    readOnly: true,
-    applyStationAccess: () => {},
-  }),
-}));
+vi.mock('../../contexts/TenantAccessContext', async () => {
+  const { heldAgentView } = await import('../helpers/tenantAccess');
+  return {
+    TenantAccessProvider: mocks.passThrough,
+    useTenantAccess: () => ({ view: heldAgentView(), readOnly: true, applyStationAccess: () => {} }),
+  };
+});
 vi.mock('../../contexts/ThemeContext', () => ({ ThemeProvider: mocks.passThrough }));
 vi.mock('../../contexts/UrlScopeContext', () => ({ UrlScopeProvider: mocks.passThrough }));
 vi.mock('../../components/routing/ScopedRouter', () => ({

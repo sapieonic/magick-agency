@@ -71,11 +71,15 @@ export function levelBlocksWrites(level: TenantAccessLevel): boolean {
  * an agent reads the agent line (`view.message` is already it, TA13), with no date.
  */
 export function tenantAccessBannerLines(view: TenantAccessView): { message: string; since: string | null } {
+  return { message: view.message, since: bannerSince(view) };
+}
+
+function bannerSince(view: TenantAccessView): string | null {
   switch (view.audience) {
     case 'staff':
-      return { message: view.message, since: formatOnHoldSince(view.since) };
+      return formatOnHoldSince(view.since);
     case 'agent':
-      return { message: view.message, since: null };
+      return null;
     default: {
       const unreachable: never = view.audience;
       return unreachable;

@@ -1,6 +1,11 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
+  TENANT_ACCESS_AGENT_MESSAGE_MAX,
+  TENANT_ACCESS_INTERNAL_NOTE_MAX,
+  TENANT_ACCESS_MESSAGE_MAX,
   TENANT_ACCESS_REASONS,
+  TENANT_ACCESS_STANDARD_AGENT_MESSAGE,
+  type TenantAccessLevel,
   type TenantAccessReason,
 } from '@magick-agency/contracts/api/platform/tenant-access';
 import type {
@@ -11,15 +16,12 @@ import type {
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
+import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
 import { getTenantAccessImpact, restoreTenantAccess, setTenantAccess } from '../../../api/super-admin';
 import { TenantAccessImpact } from './TenantAccessImpact';
 import {
   REASON_LABELS,
   RESTORE_CONFIRM,
-  TENANT_ACCESS_AGENT_MESSAGE_MAX,
-  TENANT_ACCESS_INTERNAL_NOTE_MAX,
-  TENANT_ACCESS_MESSAGE_MAX,
-  TENANT_ACCESS_STANDARD_AGENT_MESSAGE,
   agentMessageFor,
   counterAnnouncement,
   inferAgentMessageMode,
@@ -29,7 +31,12 @@ import {
 import pageStyles from '../SATenantDetailPage.module.css';
 import styles from './TenantAccess.module.css';
 
-type Level = 'active' | 'read_only';
+/** The agent message options, in the order they are offered. */
+const AGENT_MODES: { mode: AgentMessageMode; label: string; sub?: string }[] = [
+  { mode: 'standard', label: 'Standard', sub: TENANT_ACCESS_STANDARD_AGENT_MESSAGE },
+  { mode: 'same', label: 'Same as above' },
+  { mode: 'custom', label: 'Custom' },
+];
 
 const errorMessage = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
@@ -63,7 +70,7 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
   const onHold = access.level !== 'active';
   const initialMode: AgentMessageMode = onHold ? inferAgentMessageMode(access) : 'standard';
 
-  const [level, setLevel] = useState<Level>(onHold ? 'read_only' : 'active');
+  const [level, setLevel] = useState<TenantAccessLevel>(onHold ? 'read_only' : 'active');
   const [reason, setReason] = useState<TenantAccessReason | ''>(access.reason ?? '');
   const [message, setMessage] = useState(access.message ?? '');
   // A hold's own text counts as written: a new reason never replaces it unless it is still
@@ -77,27 +84,17 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
   const [error, setError] = useState<string | null>(null);
 
   const [confirmHold, setConfirmHold] = useState(false);
-  const [impact, setImpact] = useState<SuperAdminTenantAccessImpact | null>(null);
-  const [impactLoading, setImpactLoading] = useState(false);
-  const [impactError, setImpactError] = useState<string | null>(null);
-  const impactSequence = useRef(0);
+  // Read while the hold's confirm is open; closing it drops the answer and any read still out.
+  const fetchImpact = useCallback(() => getTenantAccessImpact(tenantId), [tenantId]);
+  const {
+    data: impact,
+    loading: impactLoading,
+    error: impactError,
+    reload: reloadImpact,
+  } = useAsyncResource<SuperAdminTenantAccessImpact | null>(fetchImpact, { initialData: null, enabled: confirmHold });
+  const closeHoldConfirm = () => setConfirmHold(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
-  const levelRefs = useRef<Partial<Record<Level, HTMLButtonElement | null>>>({});
-
-  const loadImpact = async () => {
-    const seq = ++impactSequence.current;
-    setImpact(null);
-    setImpactError(null);
-    setImpactLoading(true);
-    try {
-      const res = await getTenantAccessImpact(tenantId);
-      if (seq === impactSequence.current) setImpact(res);
-    } catch (err) {
-      if (seq === impactSequence.current) setImpactError(errorMessage(err, 'Failed to load'));
-    } finally {
-      if (seq === impactSequence.current) setImpactLoading(false);
-    }
-  };
+  const levelRefs = useRef<Partial<Record<TenantAccessLevel, HTMLButtonElement | null>>>({});
 
   const onReasonChange = (next: TenantAccessReason) => {
     setMessage(messageAfterReasonChange({
@@ -171,7 +168,6 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
     if (p) { setError(p); return; }
     if (onHold) { void submitHold(); return; }
     setConfirmHold(true);
-    void loadImpact();
   };
 
   const submitRestore = async () => {
@@ -189,7 +185,7 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
     }
   };
 
-  const levelRadio = (value: Level, label: string) => (
+  const levelRadio = (value: TenantAccessLevel, label: string) => (
     <button
       type="button"
       role="radio"
@@ -202,7 +198,7 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
           e.preventDefault();
           // A radiogroup's arrows move focus with the selection, so focus stays on the checked radio.
-          const next: Level = level === 'active' ? 'read_only' : 'active';
+          const next: TenantAccessLevel = level === 'active' ? 'read_only' : 'active';
           setLevel(next);
           levelRefs.current[next]?.focus();
         }
@@ -294,36 +290,22 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
 
           <fieldset className={styles.radios}>
             <legend>Message to agents</legend>
-            <label className={styles.radioLabel}>
-              <input
-                type="radio"
-                name="tenant-access-agent-mode"
-                checked={agentMode === 'standard'}
-                onChange={() => { setAgentMode('standard'); setError(null); }}
-              />
-              <span>
-                Standard
-                <span className={styles.radioSub}>{TENANT_ACCESS_STANDARD_AGENT_MESSAGE}</span>
-              </span>
-            </label>
-            <label className={styles.radioLabel}>
-              <input
-                type="radio"
-                name="tenant-access-agent-mode"
-                checked={agentMode === 'same'}
-                onChange={() => { setAgentMode('same'); setError(null); }}
-              />
-              <span>Same as above</span>
-            </label>
-            <label className={styles.radioLabel}>
-              <input
-                type="radio"
-                name="tenant-access-agent-mode"
-                checked={agentMode === 'custom'}
-                onChange={() => { setAgentMode('custom'); setError(null); }}
-              />
-              <span>Custom</span>
-            </label>
+            {AGENT_MODES.map(({ mode, label, sub }) => (
+              <label key={mode} className={styles.radioLabel}>
+                <input
+                  type="radio"
+                  name="tenant-access-agent-mode"
+                  checked={agentMode === mode}
+                  onChange={() => { setAgentMode(mode); setError(null); }}
+                />
+                {sub === undefined ? <span>{label}</span> : (
+                  <span>
+                    {label}
+                    <span className={styles.radioSub}>{sub}</span>
+                  </span>
+                )}
+              </label>
+            ))}
           </fieldset>
 
           {agentMode === 'custom' && (
@@ -370,16 +352,12 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
 
       <Modal
         open={confirmHold}
-        onClose={() => { impactSequence.current += 1; setConfirmHold(false); }}
+        onClose={closeHoldConfirm}
         title={`Put ${tenantName} on hold?`}
         subtitle="Its users can still sign in, view and export their data."
         footer={
           <>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => { impactSequence.current += 1; setConfirmHold(false); }}
-            >
+            <button type="button" className="btn-secondary" onClick={closeHoldConfirm}>
               Cancel
             </button>
             <button
@@ -397,7 +375,7 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
           impact={impact}
           loading={impactLoading}
           error={impactError}
-          onRetry={() => void loadImpact()}
+          onRetry={() => void reloadImpact()}
         />
       </Modal>
 

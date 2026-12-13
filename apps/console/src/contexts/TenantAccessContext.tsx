@@ -5,6 +5,8 @@ import {
 } from '@magick-agency/contracts/api/platform/tenant-access';
 import { useAuth } from './AuthContext';
 import { useTenant } from './TenantContext';
+import { useLatestRef } from '../hooks/useLatestRef';
+import { useRefetchOnReturn } from '../hooks/useRefetchOnReturn';
 import { forgetTenantAccessHeader, onTenantAccessSignal, type TenantAccessSignal } from '../api/tenantAccessSignal';
 import { levelBlocksWrites } from '../utils/tenantAccessCopy';
 
@@ -65,6 +67,28 @@ export function signalDisagrees(signal: TenantAccessSignal, view: TenantAccessVi
   return view === null || view.level !== parsed.level || view.version !== parsed.version;
 }
 
+/** Whether two views say the same thing: every field a consumer can read. */
+function sameView(a: TenantAccessView | null, b: TenantAccessView | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return a.level === b.level
+    && a.since === b.since
+    && a.message === b.message
+    && a.reason === b.reason
+    && a.audience === b.audience
+    && a.version === b.version;
+}
+
+/**
+ * The view, kept as the same object while what it says is unchanged: every session read builds a
+ * new `access` map, and a new object would re-render every consumer of the context.
+ */
+function useStableView(view: TenantAccessView | null): TenantAccessView | null {
+  const kept = useRef(view);
+  if (!sameView(kept.current, view)) kept.current = view;
+  return kept.current;
+}
+
 export function TenantAccessProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const { refreshSession, user } = auth;
@@ -89,20 +113,18 @@ export function TenantAccessProvider({ children }: { children: ReactNode }) {
   const override = stationOverride && stationOverride.tenantId === tenantId && landedRead <= stationOverride.after
     ? stationOverride
     : null;
-  const view = override ? override.view : sessionView;
+  const view = useStableView(override ? override.view : sessionView);
   const readOnly = view !== null && levelBlocksWrites(view.level);
 
   // Read at signal time: a signal must be judged against the view on screen now.
-  const latest = useRef({ view, tenantId, signedIn });
-  latest.current = { view, tenantId, signedIn };
+  const latest = useLatestRef({ view, tenantId, signedIn });
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Session reads started here; each read takes the next number. */
   const readsStarted = useRef(0);
   /** Bumped on sign-out: a read started before it is ignored when it lands. */
   const signOuts = useRef(0);
-  const refreshRef = useRef(refreshSession);
-  refreshRef.current = refreshSession;
+  const refreshRef = useLatestRef(refreshSession);
   const cancelScheduled = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
@@ -148,19 +170,9 @@ export function TenantAccessProvider({ children }: { children: ReactNode }) {
   );
 
   // While on hold, coming back to the window checks for a restore.
-  useEffect(() => {
-    if (!readOnly) return undefined;
-    const onFocus = () => scheduleRefresh();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') scheduleRefresh();
-    };
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [readOnly, scheduleRefresh]);
+  useRefetchOnReturn(() => {
+    if (readOnly) scheduleRefresh();
+  });
 
   const applyStationAccess = useCallback(
     (next: TenantAccessView | null) => {

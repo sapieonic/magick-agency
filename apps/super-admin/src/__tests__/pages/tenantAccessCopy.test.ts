@@ -33,40 +33,43 @@ describe('copy tables', () => {
   });
 });
 
+const TYPED = 'Your account is on hold until the March invoice is paid.';
+const EDITED = `${DEFAULT_MESSAGES.payment_due} Thanks.`;
+
 describe('messageAfterReasonChange: a reason fills the message only while it is untouched', () => {
-  it('fills an untouched message with the new reason’s default', () => {
-    expect(messageAfterReasonChange({ message: '', touched: false, previousReason: null, nextReason: 'trial_ended' }))
-      .toBe(DEFAULT_MESSAGES.trial_ended);
-  });
-
-  it('replaces the previous reason’s default, even once marked touched', () => {
-    expect(messageAfterReasonChange({
+  it.each([
+    {
+      name: 'fills an untouched message with the new reason’s default',
+      message: '', touched: false, previousReason: null, nextReason: 'trial_ended', expected: DEFAULT_MESSAGES.trial_ended,
+    },
+    {
+      name: 'replaces the previous reason’s default, even once marked touched',
       message: DEFAULT_MESSAGES.payment_due, touched: true, previousReason: 'payment_due', nextReason: 'other',
-    })).toBe(DEFAULT_MESSAGES.other);
-  });
-
-  it('keeps text the operator wrote', () => {
-    const typed = 'Your account is on hold until the March invoice is paid.';
-    expect(messageAfterReasonChange({ message: typed, touched: true, previousReason: 'payment_due', nextReason: 'other' }))
-      .toBe(typed);
-  });
-
-  it('keeps an edited default (one changed word is still the operator’s text)', () => {
-    const edited = `${DEFAULT_MESSAGES.payment_due} Thanks.`;
-    expect(messageAfterReasonChange({ message: edited, touched: true, previousReason: 'payment_due', nextReason: 'other' }))
-      .toBe(edited);
-  });
-
-  it('keeps another reason’s default when it is not the previous one', () => {
-    expect(messageAfterReasonChange({
+      expected: DEFAULT_MESSAGES.other,
+    },
+    {
+      name: 'keeps text the operator wrote',
+      message: TYPED, touched: true, previousReason: 'payment_due', nextReason: 'other', expected: TYPED,
+    },
+    {
+      name: 'keeps an edited default (one changed word is still the operator’s text)',
+      message: EDITED, touched: true, previousReason: 'payment_due', nextReason: 'other', expected: EDITED,
+    },
+    {
+      name: 'keeps another reason’s default when it is not the previous one',
       message: DEFAULT_MESSAGES.trial_ended, touched: true, previousReason: 'payment_due', nextReason: 'other',
-    })).toBe(DEFAULT_MESSAGES.trial_ended);
-  });
-
-  it('fills a message the operator cleared (nothing to lose)', () => {
-    expect(messageAfterReasonChange({ message: '  ', touched: true, previousReason: 'payment_due', nextReason: 'other' }))
-      .toBe(DEFAULT_MESSAGES.other);
-  });
+      expected: DEFAULT_MESSAGES.trial_ended,
+    },
+    {
+      name: 'fills a message the operator cleared (nothing to lose)',
+      message: '  ', touched: true, previousReason: 'payment_due', nextReason: 'other', expected: DEFAULT_MESSAGES.other,
+    },
+  ] satisfies (Parameters<typeof messageAfterReasonChange>[0] & { name: string; expected: string })[])(
+    '$name',
+    ({ name: _name, expected, ...input }) => {
+      expect(messageAfterReasonChange(input)).toBe(expected);
+    },
+  );
 });
 
 describe('inferAgentMessageMode: the mode a stored hold implies', () => {

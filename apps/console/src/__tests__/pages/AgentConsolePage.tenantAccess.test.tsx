@@ -48,7 +48,7 @@ vi.mock('../../contexts/AuthContext', () => ({
 import AgentConsolePage from '../../pages/agency/AgentConsolePage';
 import { TenantAccessProvider } from '../../contexts/TenantAccessContext';
 import { resetTenantAccessSignal } from '../../api/tenantAccessSignal';
-import type { TenantAccessView } from '@magick-agency/contracts/api/platform/tenant-access';
+import { heldAgentView } from '../helpers/tenantAccess';
 import { FakeSocket, latestSocket as latest } from '../helpers/fakeSocket';
 import { stubStationMicrophone } from '../helpers/stationDevices';
 import { ApiError } from '../../api/client';
@@ -61,14 +61,7 @@ import type { AgencyReservedAttempt, AgencySessionBootstrap } from '../../types/
  * same way, and re-reads the session behind it. Real frames on a fake socket, the real provider.
  */
 
-const AGENT_VIEW: TenantAccessView = {
-  level: 'read_only',
-  since: '2026-12-13T15:00:00.000Z',
-  message: 'Calling is paused for now. Please check with your supervisor.',
-  reason: null,
-  audience: 'agent',
-  version: 1765638000000,
-};
+const AGENT_VIEW = heldAgentView();
 
 const ATTEMPT: AgencyReservedAttempt = {
   attempt_id: 'att-1',

@@ -5,6 +5,7 @@ import { clearSessionStart } from '../utils/session';
 import { isLoginPath, sessionExpiredLoginUrl } from '../utils/returnPath';
 import { parseApiErrorBody } from '@magick-agency/web-ui/apiErrorBody';
 import { retryAfterSecondsFromUnknown } from '../utils/poll-backoff';
+import { errorCode, errorStatus } from '../utils/agencyErrors';
 import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import { emitTenantAccessSignal, noteTenantAccessHeader } from './tenantAccessSignal';
 
@@ -135,7 +136,7 @@ export async function apiFetch<T>(
 export function signalTenantAccess(res: Response, tenantId: string | null | undefined, body?: unknown): void {
   const header = readTenantAccessHeader(res);
   noteTenantAccessHeader(header, tenantId ?? null);
-  if (!res.ok && isTenantReadOnlyBody(res.status, body)) emitTenantAccessSignal(header, tenantId ?? null);
+  if (!res.ok && isTenantReadOnlyError({ statusCode: res.status, details: body })) emitTenantAccessSignal(header, tenantId ?? null);
 }
 
 /**
@@ -151,22 +152,13 @@ function readTenantAccessHeader(res: Response): string | null {
   }
 }
 
-function isTenantReadOnlyBody(status: number, body: unknown): boolean {
-  return status === 423
-    && typeof body === 'object'
-    && body !== null
-    && (body as { code?: unknown }).code === 'tenant_read_only';
-}
-
 /**
  * Whether an error is the server refusing a write because the tenant's account is on hold
  * (423 `tenant_read_only`, docs/tenant-access.md TA5).
  */
 export function isTenantReadOnlyError(err: unknown): boolean {
-  // Read by shape, as `utils/agencyErrors` reads codes: an `ApiError`, or anything carrying its fields.
-  if (!err || typeof err !== 'object') return false;
-  const { statusCode, details } = err as { statusCode?: unknown; details?: unknown };
-  return typeof statusCode === 'number' && isTenantReadOnlyBody(statusCode, details);
+  // Read by shape (`utils/agencyErrors`): an `ApiError`, or anything carrying its fields.
+  return errorStatus(err) === 423 && errorCode(err) === 'tenant_read_only';
 }
 
 /**

@@ -27,15 +27,9 @@ vi.mock('../../components/layout/SupervisorAlerts', () => ({ SupervisorAlerts: (
 vi.mock('../../components/common/GlobalSearch', () => ({ GlobalSearch: () => null }));
 
 import { ConsoleLayout } from '../../components/layout/ConsoleLayout';
+import { heldView } from '../helpers/tenantAccess';
 
-const HELD: TenantAccessView = {
-  level: 'read_only',
-  since: '2026-12-13T15:00:00.000Z',
-  message: 'Billing is overdue. Please contact your account manager.',
-  reason: 'payment_due',
-  audience: 'staff',
-  version: 1765638000000,
-};
+const HELD = heldView();
 
 function renderShell() {
   return render(

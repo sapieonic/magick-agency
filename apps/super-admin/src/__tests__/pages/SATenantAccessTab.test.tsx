@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   restoreTenantAccess: vi.fn(),
   useTenant: vi.fn(),
   reload: vi.fn(),
+  setAccessLevel: vi.fn(),
 }));
 
 vi.mock('../../api/super-admin', async (importOriginal) => {
@@ -60,7 +61,7 @@ function tenantDetail(accessLevel: 'active' | 'read_only') {
       },
       members: [],
     },
-    loading: false, error: null, refreshError: null, reload: mocks.reload,
+    loading: false, error: null, refreshError: null, reload: mocks.reload, setAccessLevel: mocks.setAccessLevel,
   };
 }
 
@@ -237,8 +238,26 @@ describe('putting an account on hold', () => {
       agent_message: null, internal_note: 'Finance ticket 42',
     }));
     expect((await screen.findByRole('status')).textContent).toBe('Account put on hold. 3 campaigns paused.');
-    // The page refreshes its header chip.
-    expect(mocks.reload).toHaveBeenCalledWith({ silent: true });
+    // The page's header chip takes the saved level, with no second read of the tenant.
+    expect(mocks.setAccessLevel).toHaveBeenCalledWith('read_only');
+    expect(mocks.reload).not.toHaveBeenCalled();
+    expect(mocks.getTenantAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the impact when the confirm is closed, and reads it afresh when it opens again', async () => {
+    await fillHold();
+    let answerFirst!: (impact: unknown) => void;
+    mocks.getTenantAccessImpact.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Put on hold' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The first read lands after the confirm closed: it must not be what the next confirm shows.
+    answerFirst({ running_campaigns: 9, calls_in_progress: 9, agents_online: 9, inbound_numbers: 9 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Put on hold' }));
+    const impact = await within(await screen.findByRole('dialog')).findByTestId('tenant-access-impact');
+    expect(impact.textContent).toContain('3 running campaigns will be paused.');
+    expect(mocks.getTenantAccessImpact).toHaveBeenCalledTimes(2);
   });
 
   it('sends the message itself for Same as above', async () => {
@@ -374,6 +393,8 @@ describe('restoring access', () => {
     await waitFor(() => expect(mocks.restoreTenantAccess).toHaveBeenCalledWith('t-1', { internal_note: 'Paid in full' }));
     expect((await screen.findByRole('status')).textContent).toMatch(/^Full access restored\./);
     expect(screen.getByTestId('tenant-access-summary').textContent).toContain('Full access.');
+    expect(mocks.setAccessLevel).toHaveBeenCalledWith('active');
+    expect(mocks.reload).not.toHaveBeenCalled();
   });
 
   it('sends a null note when none is given, and nothing when the confirm is cancelled', async () => {

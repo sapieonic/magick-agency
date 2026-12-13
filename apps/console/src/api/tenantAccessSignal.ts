@@ -23,7 +23,7 @@ type Listener = (signal: TenantAccessSignal) => void;
 const listeners = new Set<Listener>();
 
 /** The last header value seen per tenant (`''` for a request sent without one). */
-const lastSeen = new Map<string, string | null>();
+const lastSeen = new Map<string, string>();
 
 export function emitTenantAccessSignal(header: string | null, tenantId: string | null = null): void {
   for (const listener of [...listeners]) {
@@ -49,7 +49,7 @@ export function onTenantAccessSignal(fn: Listener): () => void {
 export function noteTenantAccessHeader(header: string | null, tenantId: string | null): void {
   if (header === null) return;
   const key = tenantId ?? '';
-  if (lastSeen.has(key) && lastSeen.get(key) === header) return;
+  if (lastSeen.get(key) === header) return;
   lastSeen.set(key, header);
   emitTenantAccessSignal(header, tenantId);
 }

@@ -231,7 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       error: null,
       pendingEmailVerification: false,
       settings: session.settings ?? {},
-      access: { ...(session.access ?? {}) },
+      access: session.access ?? {},
       sessionRefusal: null,
     });
   }, [endJoin]);
@@ -456,7 +456,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       error: null,
       pendingEmailVerification: false,
       settings: session.settings ?? {},
-      access: { ...(session.access ?? {}) },
+      access: session.access ?? {},
       sessionRefusal: null,
     });
     return session;
@@ -512,7 +512,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           tenants: me.tenants,
           memberships: me.memberships,
           settings: me.settings ?? {},
-          access: { ...(me.access ?? {}) },
+          access: me.access ?? {},
         };
       });
       return true;

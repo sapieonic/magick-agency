@@ -24,21 +24,11 @@ import {
   useTenantAccess,
 } from '../../contexts/TenantAccessContext';
 import { emitTenantAccessSignal, noteTenantAccessHeader, resetTenantAccessSignal } from '../../api/tenantAccessSignal';
+import { HELD_VERSION, heldView } from '../helpers/tenantAccess';
 
 const T1 = 'ten_1';
-const VERSION = 1765638000000;
-
-function held(over: Partial<TenantAccessView> = {}): TenantAccessView {
-  return {
-    level: 'read_only',
-    since: '2026-12-13T15:00:00.000Z',
-    message: 'Your organisation’s account is on hold.',
-    reason: null,
-    audience: 'staff',
-    version: VERSION,
-    ...over,
-  };
-}
+const VERSION = HELD_VERSION;
+const held = heldView;
 
 let refreshSession: ReturnType<typeof vi.fn>;
 
@@ -99,6 +89,30 @@ describe('TenantAccessContext — the view', () => {
     mocks.useAuth.mockReturnValue(auth(undefined));
     mount();
     expect(screen.getByTestId('readOnly').textContent).toBe('false');
+  });
+
+  it('keeps the same value while a new session map says the same thing, and moves when it does not', () => {
+    const seen: ReturnType<typeof useTenantAccess>[] = [];
+    function Capture() {
+      seen.push(useTenantAccess());
+      return null;
+    }
+    // A new element each time, so the provider renders again and reads the new map.
+    const tree = () => (
+      <TenantAccessProvider>
+        <Capture />
+      </TenantAccessProvider>
+    );
+    mocks.useAuth.mockReturnValue(auth({ [T1]: held() }));
+    const { rerender } = render(tree());
+    const first = seen.at(-1)!;
+    mocks.useAuth.mockReturnValue(auth({ [T1]: held() }));
+    rerender(tree());
+    expect(seen.at(-1)).toBe(first);
+    mocks.useAuth.mockReturnValue(auth({ [T1]: held({ message: 'Something else.' }) }));
+    rerender(tree());
+    expect(seen.at(-1)).not.toBe(first);
+    expect(seen.at(-1)!.view?.message).toBe('Something else.');
   });
 
   it('answers "not on hold" outside the provider', () => {

@@ -26,7 +26,7 @@ import { TenantServiceTab } from './tenant-detail/TenantServiceTab';
 import { TenantMembersTab } from './tenant-detail/TenantMembersTab';
 import { CreateAccountModal } from './tenant-detail/CreateAccountModal';
 import { SATenantAccessTab } from './tenant-access/SATenantAccessTab';
-import { ON_HOLD_LABEL, ON_HOLD_TOOLTIP } from './tenant-access/tenantAccessCopy';
+import { OnHoldBadge } from './tenant-access/OnHoldBadge';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import styles from './SATenantDetailPage.module.css';
 
@@ -42,7 +42,7 @@ const TABS: Array<{ id: TenantTab; label: string }> = [
 
 export default function SATenantDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { data, loading, error, refreshError, reload } = useSuperAdminTenant(id);
+  const { data, loading, error, refreshError, reload, setAccessLevel } = useSuperAdminTenant(id);
 
   // Active tab — splits the long single-scroll page so each concern (and the
   // Feature Flags table in particular) gets its own surface. Backed by a URL
@@ -214,7 +214,7 @@ export default function SATenantDetailPage() {
               status={tenant.status}
             />
             {tenant.access_level && tenant.access_level !== 'active' && (
-              <StatusBadge label={ON_HOLD_LABEL} color="var(--warning)" tooltip={ON_HOLD_TOOLTIP} />
+              <OnHoldBadge />
             )}
             {/* From every tab: the Service, Flags and Members tabs all list the
                 accounts, and each reloads with `loadAccounts`. */}
@@ -311,7 +311,7 @@ export default function SATenantDetailPage() {
         <SATenantAccessTab
           tenantId={id}
           tenantName={tenant.name}
-          onChanged={() => { void reload({ silent: true }); }}
+          onChanged={setAccessLevel}
         />
       )}
 
