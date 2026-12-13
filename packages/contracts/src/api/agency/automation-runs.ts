@@ -70,6 +70,8 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   // not one it listens for (`event_not_accepted`), or its conditions did not match (`conditions_not_met`).
   'automation_event_not_accepted',
   'automation_conditions_not_met',
+  // docs/tenant-access.md TA10: a queued run cancelled because the tenant's account is on hold.
+  'account_on_hold',
 ] as const;
 
 /**
@@ -141,6 +143,7 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'automation_cancelled',
   'automation_event_not_accepted',
   'automation_conditions_not_met',
+  'account_on_hold',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...INTEGRATION_VALIDATION_REASONS,

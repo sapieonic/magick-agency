@@ -5,6 +5,7 @@ import type {
   AgencyLiveCall,
   AgencyLiveCallNotListenableReason,
 } from '../../types/live-calls';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /**
  * Every word live call listening shows (`docs/listening.md` §9, decisions LS2, LS3, LS4, LS6), in
@@ -351,6 +352,8 @@ export function shortName(name: string): string {
  */
 export function listenRefusalMessage(refusal: { status: number | null; code: string | null }, listenerCount?: number): string {
   const code = refusal.code;
+  // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence.
+  if (code === 'tenant_read_only') return TENANT_ACCESS_REFUSAL_MESSAGE;
   if (code === 'listen_limit_call') {
     const already = alreadyListeningLabel(listenerCount);
     if (already) return `${already} to that call.`;

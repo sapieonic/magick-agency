@@ -486,7 +486,7 @@ export function AgencyAnalyticsPage() {
                         <Link to={`/agency/campaigns/${campaign.id}`} className={styles.campaignLink}>
                           {campaign.name}
                         </Link>
-                        <AgencyCampaignStatusBadge status={campaign.status} />
+                        <AgencyCampaignStatusBadge status={campaign.status} pauseReason={campaign.pause_reason} />
                       </div>
                     </div>
 

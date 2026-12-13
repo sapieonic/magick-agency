@@ -78,6 +78,10 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
  *    it may have been placed after all (`outcomeUnknown`) and the HTTP status it answered
  *    (`httpStatus`, null when the adapter's error carries none: a timeout, a network fault,
  *    a carrier whose adapter does not say);
+ *  - `tenant_read_only`: the tenant's account is on hold (docs/tenant-access.md TA6): the
+ *    bridge's bottom guard refused the leg before any slot, row or carrier request. Says
+ *    nothing about the contact or the carrier: the paced dialler returns the contact at once,
+ *    uncharged; the soft phone answers 423; the refusal breaker never counts it;
  *  - `other`: anything else (a bridge failure before the carrier, or not a bridge rejection).
  */
 export type DialRefusal =
@@ -87,12 +91,14 @@ export type DialRefusal =
   | { kind: 'not_sent'; reason: CarrierDialNotSentReason }
   | { kind: 'carrier_api_refused' }
   | { kind: 'carrier_refused'; outcomeUnknown: boolean; httpStatus: number | null }
+  | { kind: 'tenant_read_only' }
   | { kind: 'other' };
 
 /** Classify a dial's rejection ({@link DialRefusal}); the one reading every caller shares. */
 export function classifyDialRefusal(err: unknown): DialRefusal {
   if (!(err instanceof WebRtcCallError)) return { kind: 'other' };
   if (err.code === 'station_socket_unavailable') return { kind: 'station_unavailable' };
+  if (err.code === 'tenant_read_only') return { kind: 'tenant_read_only' };
   if (CAPACITY_REFUSAL_CODES.has(err.code)) return { kind: 'capacity' };
   const pause = CARRIER_ACCOUNT_PAUSES.get(err.code);
   if (pause) return { kind: 'carrier_account', pause };

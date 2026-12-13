@@ -30,6 +30,9 @@ const ACTION_LABELS: Record<string, string> = {
   'telephony_credential.inbound_repointed': 'Re-pointed the inbound app',
   'phone_number.inbound_linked': 'Linked number to inbound',
   'phone_number.inbound_unlinked': 'Unlinked number from inbound',
+  // A tenant's account hold (docs/tenant-access.md TA12).
+  tenant_access_set: 'Account put on hold',
+  tenant_access_restored: 'Account access restored',
 };
 
 function formatAction(action: string): string {

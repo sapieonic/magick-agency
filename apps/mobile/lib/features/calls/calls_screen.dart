@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../core/softphone/softphone_view.dart';
 import '../../ui/primitives.dart';
 import '../customers/customer_history_copy.dart' show CustomerHistoryCopy;
@@ -17,6 +18,7 @@ import '../missed/missed_calls_copy.dart';
 import '../missed/missed_calls_list.dart';
 import '../performance/agent_workspace.dart';
 import '../performance/performance_controller.dart' show statsClockProvider;
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import 'my_calls_controller.dart';
 import 'my_calls_copy.dart';
 import 'widgets/my_call_card.dart';
@@ -101,6 +103,8 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // The organisation's account on hold, above the chips (docs/tenant-access.md).
+          const TenantAccessBanner(padding: EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm)),
           // Wrapped, not scrolled: every chip is on screen, on a second line at large text.
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm),
@@ -246,6 +250,7 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
     final state = ref.watch(myCallsControllerProvider);
     final controller = ref.read(myCallsControllerProvider.notifier);
     final canCallBack = callBackOffered(ref.watch(softphoneAvailabilityProvider));
+    final onHold = ref.watch(tenantOnHoldProvider);
     final missed = ref.watch(missedCallsAccessProvider);
     final now = ref.watch(statsClockProvider)();
     final text = Theme.of(context).textTheme;
@@ -339,6 +344,7 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
                   marking: state.marking == row.id,
                   opening: _opening == row.id,
                   error: state.rowError?.id == row.id ? state.rowError!.message : null,
+                  onHold: onHold,
                 );
               },
               childCount: rows.length,

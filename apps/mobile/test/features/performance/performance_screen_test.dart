@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/features/performance/logic/bucket_series.dart';
 import 'package:magick_agency_agent/features/performance/performance_screen.dart';
 
+import '../../support/tenant_access_support.dart';
 import 'support.dart';
 
 void main() {
@@ -23,6 +24,18 @@ void main() {
   );
 
   setUp(() => api = FakePerformanceApi(campaigns: [staffing('c1', 'Q4 Card Renewals')]));
+
+  testWidgets('the organisation’s account on hold: the banner, gone once restored (docs/tenant-access.md)', (tester) async {
+    await setPhoneSize(tester);
+    await tester.pumpWidget(harness(const PerformanceScreen(), perfOverrides(api)));
+    await flush(tester);
+    final c = ProviderScope.containerOf(tester.element(find.byType(PerformanceScreen)));
+    expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+    await setHold(tester, c, heldView());
+    expect(find.text(agentLine), findsOneWidget);
+    await setHold(tester, c, null);
+    expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+  });
 
   Future<void> open(WidgetTester tester) async {
     await setPhoneSize(tester);

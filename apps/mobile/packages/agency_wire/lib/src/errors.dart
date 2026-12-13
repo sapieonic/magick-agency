@@ -168,6 +168,7 @@ final class ErrorBody {
        inboundCode = InboundErrorCode.fromWire(codeRaw),
        awayRingCode = AwayRingRefusalCode.fromWire(codeRaw),
        floorAssistCode = FloorAssistErrorCode.fromWire(codeRaw),
+       tenantAccessCode = TenantAccessErrorCode.fromWire(codeRaw),
        allowedCodes = allowedCodes == null ? null : List.unmodifiable(allowedCodes),
        details = details == null ? null : List.unmodifiable(details),
        raw = frozenMap(raw);
@@ -231,6 +232,12 @@ final class ErrorBody {
   /// [FloorAssistErrorCode.unknown] when absent or not one. Read this on the
   /// help route; its `session_ended` is [code]'s.
   final FloorAssistErrorCode floorAssistCode;
+
+  /// [codeRaw] as a tenant access refusal: `tenant_read_only` on any write
+  /// while the organisation's account is on hold (423, docs/tenant-access.md);
+  /// [TenantAccessErrorCode.unknown] when absent or not one. Read it on every
+  /// route the app writes through.
+  final TenantAccessErrorCode tenantAccessCode;
 
   /// The values that ARE accepted; read against [code], never generically.
   final List<String>? allowedCodes;

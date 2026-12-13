@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/tokens.dart';
 import '../../ui/primitives.dart';
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import 'agent_workspace.dart';
 import 'campaign_names.dart';
 import 'logic/performance_view.dart';
@@ -78,6 +79,8 @@ class _PerformanceScreenState extends ConsumerState<PerformanceScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xxl),
           children: const [
+            // The organisation's account on hold, above the figures (docs/tenant-access.md).
+            TenantAccessBanner(),
             _WindowSelector(),
             _RefreshBar(),
             SizedBox(height: Space.sm),

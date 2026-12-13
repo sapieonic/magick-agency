@@ -42,9 +42,14 @@ const mocks = vi.hoisted(() => ({
   getAgencyCampaign: vi.fn(),
   getAgencyCampaignStats: vi.fn(),
   getAgencyHomeBoard: vi.fn(),
+  /** Whether the account is on hold now (`useTenantAccess().readOnly`). */
+  readOnly: false,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: mocks.readOnly, applyStationAccess: () => {} }),
+}));
 vi.mock('../../api/agencyCampaigns', () => ({
   listAgencyCampaignsPage: mocks.listAgencyCampaignsPage,
   listArchivedAgencyCampaignsPage: mocks.listArchivedAgencyCampaignsPage,
@@ -144,6 +149,7 @@ function metric(name: string, label: string): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.readOnly = false;
   mocks.useTenant.mockReturnValue(tenant());
   mocks.listAgencyCampaigns.mockResolvedValue([]);
   mocks.getAgencyHomeBoard.mockResolvedValue(board([]));
@@ -358,6 +364,27 @@ describe('AgencyCampaignsPage — active campaigns', () => {
     renderPage();
     await waitFor(() =>
       expect(within(card('Monsoon offers')).getByText(/lines/i)).toBeTruthy(),
+    );
+  });
+
+  it('words a campaign the account hold paused as its badge does: on hold, then access restored (TA50)', async () => {
+    const held: AgencyCampaign = { ...PAUSED, pause_reason: 'account_on_hold' };
+    mocks.listAgencyCampaignsPage.mockResolvedValue(listing([held]));
+    mocks.getAgencyHomeBoard.mockResolvedValue(boardOf([held], {
+      'c-paused': homeStats({ stall: { code: 'auto_paused_account_on_hold', paused_at: '2026-12-13T09:30:00Z' } }),
+    }));
+    mocks.readOnly = true;
+    renderPage();
+    // The card's own stall line, not the badge beside it (whose tooltip says the same once restored).
+    const stallLine = () => within(card('Gold loan pilot')).getByTestId('active-campaign-stall').textContent;
+    await waitFor(() => expect(stallLine()).toBe('Paused automatically — your organisation’s account is on hold.'));
+    cleanup();
+    mocks.readOnly = false;
+    renderPage();
+    await waitFor(() =>
+      expect(stallLine()).toBe(
+        'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.',
+      ),
     );
   });
 

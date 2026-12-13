@@ -11,7 +11,7 @@ import {
   type AgencyHomeCampaignStats,
   type AgencyHomeStatusChange,
 } from '@magick-agency/contracts/api/agency/home';
-import { AGENCY_STALL_LABELS, stallCopy } from '../agencyHealthStrip';
+import { stallCopy, stallLabel } from '../agencyHealthStrip';
 import { campaignTabHref, type CampaignTabId } from '../agencyCampaignTabs';
 import { plural } from '../format/number';
 import { badgeText } from '../badgeText';
@@ -207,6 +207,8 @@ export interface HomeMissed {
  * the guardrail, the carrier, caller IDs, the DNC check and the lines, Overview otherwise.
  */
 const STALL_ROUTE: Record<AgencyStallCode, { tone: HomeTone; tab: CampaignTabId; action: string }> = {
+  // The account hold (docs/tenant-access.md TA7): resumed by hand once access is restored.
+  auto_paused_account_on_hold: { tone: 'danger', tab: 'health', action: 'Review and resume' },
   auto_paused_abandonment: { tone: 'danger', tab: 'health', action: 'Review and resume' },
   auto_paused_carrier: { tone: 'danger', tab: 'health', action: 'Review and resume' },
   no_dialable_caller_ids: { tone: 'danger', tab: 'health', action: 'Check caller IDs' },
@@ -300,11 +302,15 @@ export function homeAttentionFacts(read: HomeCampaignRead): CampaignAttentionFac
  *
  * The page splits it ({@link homeNeeds}, {@link homeWaiting}); the badge counts
  * {@link homeBadgeCount}.
+ *
+ * `onHold` is whether the account is on hold now (`useTenantAccess().readOnly`): a campaign the hold
+ * paused keeps its stall after a restore, and its row then says access is back (TA50).
  */
 export function homeAttention(
   reads: readonly HomeCampaignRead[],
   missed: HomeMissed,
   formatInstant: (iso: string) => string,
+  onHold: boolean,
 ): HomeAttentionItem[] {
   const items: HomeAttentionItem[] = [];
 
@@ -319,8 +325,8 @@ export function homeAttention(
         id: `stall:${campaign.id}`,
         tone: route.tone,
         campaign: about,
-        title: AGENCY_STALL_LABELS[stall.code],
-        detail: stallCopy(stall, formatInstant).headline,
+        title: stallLabel(stall.code, onHold),
+        detail: stallCopy(stall, formatInstant, { onHold }).headline,
         at: 'paused_at' in stall ? stall.paused_at : null,
         action: route.action,
         to: campaignTabHref(route.tab, campaign.id),

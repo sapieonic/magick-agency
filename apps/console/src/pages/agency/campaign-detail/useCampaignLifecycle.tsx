@@ -20,6 +20,8 @@ import type { AgencyCampaign } from '../../../types/agency-campaign';
 import { agencyCampaignStatusLabel } from '../AgencyCampaignStatusBadge';
 import { useUnknownCallerRoutes } from '../../../hooks/useUnknownCallerRoutes';
 import { unknownCallersWarning } from '../../../utils/callSettingsCopy';
+import { useTenantAccess } from '../../../contexts/TenantAccessContext';
+import { ON_HOLD_CONTROL_HINT } from '../../../utils/tenantAccessCopy';
 import {
   resumeWarning,
   type ResumeWarning,
@@ -82,6 +84,12 @@ export interface CampaignLifecycle {
   onAction: (action: Action) => void;
   /** The Stop confirmation or the Resume warning, while open; render it anywhere on the page. */
   confirmDialog: ReactNode;
+  /**
+   * Why an action is not offered now beyond the campaign's status, or null: while the tenant's
+   * account is on hold (docs/tenant-access.md TA8) Start and Resume are refused, so their
+   * buttons are disabled with `ON_HOLD_CONTROL_HINT`. Pause and Stop are never held (TA3).
+   */
+  heldReason: (action: Action) => string | null;
 }
 
 /**
@@ -108,6 +116,9 @@ export function useCampaignLifecycle({
   fromTab,
 }: CampaignLifecycleSource): CampaignLifecycle {
   const { showToast, showErrorToast } = useToast();
+  const { readOnly } = useTenantAccess();
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const [busy, setBusy] = useState<Action | null>(null);
   /*
     With the campaign it was asked for: the routes have no `key`, so a confirmation left open
@@ -182,6 +193,8 @@ export function useCampaignLifecycle({
     async (action: Action, warned: ResumeWarning | null = null) => {
       if (!id || !tenantId || !accountId) return;
       if (busyRef.current) return;
+      // On hold Start and Resume would be refused (TA8); their buttons are disabled, so nothing is sent.
+      if (readOnlyRef.current && isHeldAction(action)) return;
       busyRef.current = true;
       setBusy(action);
       // Captured before the request fires — `updated.status` below is the
@@ -229,7 +242,7 @@ export function useCampaignLifecycle({
         // `stopping`, and a toast saying "Stopped" while calls are still up
         // would contradict the badge rendered directly beneath it. In the badge's words, never
         // the wire code.
-        showToast(`Campaign status: ${agencyCampaignStatusLabel(updated.status)}.`, 'success');
+        showToast(`Campaign status: ${agencyCampaignStatusLabel(updated.status, updated.pause_reason, readOnlyRef.current)}.`, 'success');
         const fromStatus = from?.status;
         if (fromStatus && isKnownCampaignStatus(fromStatus) && isKnownCampaignStatus(updated.status)) {
           trackAgencyCampaignLifecycleAction({
@@ -341,5 +354,21 @@ export function useCampaignLifecycle({
   ) : null;
   const confirmDialog = stopDialog ?? warningDialog;
 
-  return { busy, onAction, confirmDialog };
+  const heldReason = useCallback((action: Action) => lifecycleHeldReason(readOnly, action), [readOnly]);
+
+  return { busy, onAction, confirmDialog, heldReason };
+}
+
+/**
+ * The rule behind {@link CampaignLifecycle.heldReason}, for a component that shows the controls
+ * without running them (the campaign header): `ON_HOLD_CONTROL_HINT` for an action the hold
+ * refuses, else null.
+ */
+export function lifecycleHeldReason(readOnly: boolean, action: Action): string | null {
+  return readOnly && isHeldAction(action) ? ON_HOLD_CONTROL_HINT : null;
+}
+
+/** The lifecycle actions an account hold refuses (TA8): those that start calls. */
+function isHeldAction(action: Action): boolean {
+  return action === 'start' || action === 'resume';
 }

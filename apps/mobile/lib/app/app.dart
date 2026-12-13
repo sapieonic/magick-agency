@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/access/tenant_access.dart' show tenantAccessResumeProvider;
 import '../core/ring/ring_overrides.dart';
 import '../core/session/local_preferences.dart';
 import '../core/telemetry/gate_telemetry.dart';
@@ -21,6 +22,7 @@ class AgentApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(gateTelemetryProvider);
     ref.watch(ringServicesProvider);
+    ref.watch(tenantAccessResumeProvider);
     final darkTheme = ref.watch(localPreferencesProvider.select((p) => p.darkTheme));
     return MaterialApp.router(
       title: 'Magick Agency',

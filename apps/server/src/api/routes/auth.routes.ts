@@ -8,6 +8,7 @@ import { membershipRepository } from '@magick-agency/db/repositories/membership.
 import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
 import { adoptFirebaseIdentity, PENDING_UID_PREFIX } from '../../auth/firebase-identity.js';
 import {
+  buildAccessMap,
   buildSessionPayload,
   resolveSettingsSafe,
 } from '../../auth/session-payload.js';
@@ -262,6 +263,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       tenants,
       memberships,
       settings,
+      // The tenants on hold (docs/tenant-access.md TA14), as the session body carries them.
+      access: buildAccessMap(memberships),
     });
   });
 }

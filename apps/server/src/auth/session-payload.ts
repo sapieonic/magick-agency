@@ -5,6 +5,8 @@ import { createChildLogger } from '@magick-agency/observability';
 import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
 import type { TenantRecord } from '@magick-agency/db/models/tenant.model';
 import type { AgencyAccountSettingsMap } from '@magick-agency/contracts/api/platform/settings';
+import type { TenantAccessView } from '@magick-agency/contracts/api/platform/tenant-access';
+import { accessMapFor, peekTenantAccessService } from '../tenant-access/index.js';
 
 const log = createChildLogger({ component: 'session-payload' });
 
@@ -32,7 +34,21 @@ export interface SessionPayload {
   memberships: MembershipRecord[];
   /** Effective per-account settings, keyed by `account_id`. */
   settings: AgencyAccountSettingsMap;
+  /**
+   * The tenants of these memberships whose account is on hold, each in the user's audience there
+   * (docs/tenant-access.md TA13, TA14); `{}` when every one is active.
+   */
+  access: Record<string, TenantAccessView>;
   is_new: false;
+}
+
+/**
+ * The session's `access` map, shared by `POST /auth/session`, the invite claim and `GET /auth/me`:
+ * read from this process's tenant access cache, so it costs no query. No service (a unit test
+ * that never booted it) is `{}`.
+ */
+export function buildAccessMap(memberships: readonly MembershipRecord[]): Record<string, TenantAccessView> {
+  return accessMapFor(memberships, peekTenantAccessService());
 }
 
 /**
@@ -99,5 +115,5 @@ export async function buildSessionPayload(
   const memberships = await membershipRepository.findAllByUserId(userId);
   const tenants = await tenantRepository.listByUserId(userId);
   const settings = await resolveSettingsSafe(memberships);
-  return { user, tenants, memberships, settings, is_new: false };
+  return { user, tenants, memberships, settings, access: buildAccessMap(memberships), is_new: false };
 }

@@ -1,3 +1,4 @@
+import 'package:agency_wire/agency_wire.dart' show TenantAccessErrorCode;
 import 'package:flutter/foundation.dart';
 
 /// Everything an API call can fail with. Callers switch on the subtype:
@@ -41,6 +42,12 @@ final class ApiHttpError extends ApiError {
 
   bool get isConflict => status == 409;
   bool get isServerError => status >= 500;
+
+  /// The write was refused because the organisation's account is on hold (423
+  /// `tenant_read_only`, docs/tenant-access.md TA5). Its [message] is the
+  /// server's sentence, and it is what the agent is shown ([userMessage]),
+  /// never a screen's own words for another code.
+  bool get isTenantReadOnly => status == 423 && code == TenantAccessErrorCode.tenantReadOnly.wire;
 
   @override
   String get userMessage {
@@ -98,6 +105,12 @@ final class ApiDecodeError extends ApiError {
   @override
   String toString() => 'ApiDecodeError(${loggableApiPath(path)}, $cause)';
 }
+
+/// The server's sentence when [error] is a write refused because the
+/// organisation's account is on hold ([ApiHttpError.isTenantReadOnly]), else
+/// null. Screens that word refusals by code ask this first, so a hold is said
+/// in the server's words, not as a refusal the agent could fix.
+String? onHoldRefusal(Object? error) => error is ApiHttpError && error.isTenantReadOnly ? error.userMessage : null;
 
 /// [path] as a log line may carry it. An invitation's token is a credential
 /// (whoever holds it can claim the seat) and the diagnostics log is exported

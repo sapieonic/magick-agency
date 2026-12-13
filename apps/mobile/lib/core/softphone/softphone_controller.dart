@@ -99,22 +99,35 @@ final List<Override> softphoneOverrides = [
   softphoneAvailabilityProvider.overrideWith(
     (ref) => ref.watch(softphoneControllerProvider.select((s) => s.availability)),
   ),
+  liveCampaignSessionProvider.overrideWith(
+    (ref) => ref.watch(softphoneControllerProvider.select((s) => s.liveCampaignId)),
+  ),
 ];
 
 /// The controller's state: what the screens render, and whether the Phone tab shows.
 @immutable
 class SoftphoneCoreState {
-  const SoftphoneCoreState({this.view = const SoftphoneView(), this.availability = SoftphoneAvailability.hidden});
+  const SoftphoneCoreState({
+    this.view = const SoftphoneView(),
+    this.availability = SoftphoneAvailability.hidden,
+    this.liveCampaignId,
+  });
 
   final SoftphoneView view;
   final SoftphoneAvailability availability;
 
-  @override
-  bool operator ==(Object other) =>
-      other is SoftphoneCoreState && other.view == view && other.availability == availability;
+  /// [liveCampaignSessionProvider]'s value.
+  final String? liveCampaignId;
 
   @override
-  int get hashCode => Object.hash(view, availability);
+  bool operator ==(Object other) =>
+      other is SoftphoneCoreState &&
+      other.view == view &&
+      other.availability == availability &&
+      other.liveCampaignId == liveCampaignId;
+
+  @override
+  int get hashCode => Object.hash(view, availability, liveCampaignId);
 }
 
 /// How long a bootstrap read on return to the app is good for.
@@ -843,7 +856,8 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
           await _openSession(takeOver: false);
           return;
         }
-        _screen = const SoftphoneScreenClosed();
+        // Open rehydrates this session, so the hold leaves it on (TA48).
+        _screen = const SoftphoneScreenClosed(liveHere: true);
         return;
       }
       final name = _accountName(s.accountId, null);
@@ -972,7 +986,9 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
     final host = _host;
     if (host == null) {
       final s = _screen;
-      return s is SoftphoneScreenClosed ? SoftphoneScreenClosed(microphoneBlocked: _micBlocked, notice: s.notice) : s;
+      return s is SoftphoneScreenClosed
+          ? SoftphoneScreenClosed(microphoneBlocked: _micBlocked, notice: s.notice, liveHere: s.liveHere)
+          : s;
     }
     if (host.kind == SessionKind.softphone) return const SoftphoneScreenActive();
     return SoftphoneScreenOnCampaign(
@@ -2211,7 +2227,14 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
       announcementSeq: _announcementSeq,
       callBackWaiting: _callBackWaiting,
     );
-    return SoftphoneCoreState(view: view, availability: _availability());
+    return SoftphoneCoreState(view: view, availability: _availability(), liveCampaignId: _liveCampaignId(b));
+  }
+
+  /// The campaign of the live campaign session the bootstrap names in this account, or null.
+  String? _liveCampaignId(SoftphoneBootstrap? b) {
+    final s = b?.session;
+    if (s == null || s.kind != SessionKind.campaign || s.accountId != _accountId) return null;
+    return s.campaignId;
   }
 
   static SoftphoneTagOption _tagOption(SoftphoneCampaign c) => SoftphoneTagOption(

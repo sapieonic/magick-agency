@@ -11,6 +11,12 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../../api/agency', () => mocks);
 
+// The account hold, as `useTenantAccess` gives it; not on hold unless a test says so.
+const hold = vi.hoisted(() => ({ readOnly: false }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: hold.readOnly, applyStationAccess: () => {} }),
+}));
+
 const analyticsMocks = vi.hoisted(() => ({
   trackAgencyDispositionSubmitted: vi.fn(),
   trackAgencyAttemptReleased: vi.fn(),
@@ -562,5 +568,47 @@ describe('useAgencyConsole — the 3s reconciliation window', () => {
     // one: `Ctrl+Enter` reaches `submit()` without going near the button.
     await submitSale(view);
     expect(mocks.submitDisposition).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useAgencyConsole — the account hold (TA4)', () => {
+  beforeEach(() => {
+    FakeSocket.instances = [];
+    Object.values(mocks).forEach((m) => m.mockReset());
+    mocks.saveAttemptNotes.mockResolvedValue({ saved: false, refusal: 'not_hydrated' });
+    mocks.setAgentAvailable.mockResolvedValue(undefined);
+    vi.stubGlobal('WebSocket', FakeSocket as unknown as typeof WebSocket);
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    hold.readOnly = false;
+    vi.unstubAllGlobals();
+  });
+
+  async function opened() {
+    const view = renderHook(() => useAgencyConsole(BOOTSTRAP, 'tenant-1', 'account-1'));
+    await act(async () => {});
+    act(() => latest().open());
+    return view;
+  }
+
+  it('goAvailable and endBreak send nothing while the account is on hold, whatever called them', async () => {
+    hold.readOnly = true;
+    const view = await opened();
+    expect(view.result.current.readOnly).toBe(true);
+    await act(async () => {
+      view.result.current.goAvailable('click');
+      view.result.current.endBreak('shortcut');
+    });
+    expect(mocks.setAgentAvailable).not.toHaveBeenCalled();
+  });
+
+  it('with the account active, goAvailable sends', async () => {
+    const view = await opened();
+    await act(async () => {
+      view.result.current.goAvailable('click');
+    });
+    expect(mocks.setAgentAvailable).toHaveBeenCalledTimes(1);
   });
 });

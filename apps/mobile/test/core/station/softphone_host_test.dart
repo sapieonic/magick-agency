@@ -763,6 +763,21 @@ void main() {
       });
     });
 
+    test('return refused 423 on hold once the break has started: the hold\'s sentence, never a generic one (TA51)', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        app.readyFrame('break', extra: {'break_reason': 'soft_phone'});
+        const held = 'Not available while your organisation’s account is on hold.';
+        app.routes['POST $returnPath'] =
+            (_) => json(423, {'error': 'Locked', 'code': 'tenant_read_only', 'message': held});
+        final refused = app.run(app.controller.returnToCampaign()) as SoftphoneSwitchRefused;
+        expect(refused.message, held);
+        expect(refused.code, isNull);
+        expect(app.hostView!.onSoftphone, isTrue);
+        app.dispose();
+      });
+    });
+
     test('a soft-phone session has no campaign to switch from or return to', () {
       fakeAsync((async) {
         final app = _softphone(async);

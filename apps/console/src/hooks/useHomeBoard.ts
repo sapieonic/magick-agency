@@ -6,6 +6,7 @@ import { homeAttention, homeBadgeCount, type HomeCampaignRead, type HomeMissed }
 import { splitAcknowledged } from '../utils/agency/homeAcks';
 import { lateCallbacksFigure } from '../utils/agency/liveFloor';
 import { useHomeAcks } from './useHomeAcks';
+import { useTenantAccess } from '../contexts/TenantAccessContext';
 import { useRefetchOnReturn } from './useRefetchOnReturn';
 import { MISSED_COUNT_POLL_MS } from './useMissedCallsCount';
 
@@ -343,9 +344,10 @@ export function useHomeBadgeCount(
 ): HomeBadge {
   const board = useHomeBoard({ tenantId, accountId, role, enabled: true, intervalMs: HOME_SLOW_MS });
   const { acks } = useHomeAcks(tenantId, accountId);
+  const { readOnly: onHold } = useTenantAccess();
   return {
     count: board.status === 'ready'
-      ? homeBadgeCount(splitAcknowledged(homeAttention(board.reads, missed, () => ''), acks).open)
+      ? homeBadgeCount(splitAcknowledged(homeAttention(board.reads, missed, () => '', onHold), acks).open)
       : null,
     stale: board.status === 'ready' && board.stale,
   };

@@ -1735,9 +1735,10 @@ export type ActionRunFailureClass =
 /**
  * Why a run was dropped before a send: the account's automations switched off (MV39), its
  * campaign stopped (MV48, MV55), or its campaign stopped and its unclear send was not confirmed
- * within `AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS` (MV98).
+ * within `AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS` (MV98), or the tenant's account on hold
+ * (docs/tenant-access.md TA10).
  */
-export type ActionRunCancelReason = 'automations_disabled' | 'campaign_stopped' | 'unclear_send_after_stop';
+export type ActionRunCancelReason = 'automations_disabled' | 'campaign_stopped' | 'unclear_send_after_stop' | 'account_on_hold';
 /** Where a safety check stopped or held a run (MV49): as it was written, or just before its send. */
 export type ActionRunSafetyStage = 'enqueue' | 'send';
 /** Why a safety check skipped a run (MV49–MV55): a closed list, the run's `reason`. */
@@ -1791,7 +1792,7 @@ export const agencyActionRunsRetriedTotal = counter<'action' | 'reason'>(meter, 
 });
 
 export const agencyActionRunsCancelledTotal = counter<'reason'>(meter, 'agency_action_runs_cancelled_total', {
-  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off, the campaign stopped, or the campaign stopped and an unclear send was not confirmed in time)',
+  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off, the campaign stopped, the campaign stopped and an unclear send was not confirmed in time, or the tenant\'s account on hold)',
 });
 
 export const agencyActionRunsSkippedTotal = counter<'stage' | 'reason'>(meter, 'agency_action_runs_skipped_total', {

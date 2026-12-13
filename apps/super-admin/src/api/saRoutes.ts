@@ -19,6 +19,12 @@ export const SA_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
   { method: 'DELETE', path: '/super-admin/tenants/:id/memberships/:membershipId' },
   { method: 'GET', path: '/super-admin/users' },
 
+  // Tenant access (docs/tenant-access.md): the tenant page's Access tab.
+  { method: 'GET', path: '/super-admin/tenants/:id/access' },
+  { method: 'GET', path: '/super-admin/tenants/:id/access/impact' },
+  { method: 'PUT', path: '/super-admin/tenants/:id/access' },
+  { method: 'POST', path: '/super-admin/tenants/:id/access/restore' },
+
   { method: 'GET', path: '/super-admin/tenants/:id/accounts' },
   { method: 'POST', path: '/super-admin/tenants/:id/accounts' },
   { method: 'GET', path: '/super-admin/tenants/:id/accounts/:accountId/concurrency' },

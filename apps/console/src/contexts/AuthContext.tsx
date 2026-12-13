@@ -28,6 +28,7 @@ import { isJoinInProgress, isThisTabsJoin } from '../utils/inviteJoin';
 import type { User, Tenant, Membership, SessionResponse, SessionRefusalCode } from '../types/auth';
 import { sessionRefusalCode } from '../utils/sessionRefusal';
 import type { AgencyAccountSettingsMap } from '@magick-agency/contracts/api/platform/settings';
+import type { TenantAccessView } from '@magick-agency/contracts/api/platform/tenant-access';
 import { useInviteJoin, useInviteCredentialFlow } from './authInvite';
 import type { InviteCredentialRequest, InviteCredential } from './authInvite';
 import { useSessionWatchdog } from './useSessionWatchdog';
@@ -116,6 +117,13 @@ interface AuthState {
   pendingEmailVerification: boolean;
   /** Per-account settings for every account the memberships reach, keyed by account id. */
   settings: AgencyAccountSettingsMap;
+  /**
+   * The account hold of every held tenant the memberships reach, keyed by tenant id; `{}` when
+   * none is held (`SessionResponse.access`, docs/tenant-access.md TA14). `TenantAccessContext`
+   * reads the current tenant's. A new object on every session read, so its identity says a read
+   * landed.
+   */
+  access: Record<string, TenantAccessView>;
   /** Why the last `POST /auth/session` was refused (403), or `null`. */
   sessionRefusal: SessionRefusalCode | null;
 }
@@ -124,7 +132,11 @@ interface AuthContextValue extends AuthState {
   signInEmail: (email: string, password: string) => Promise<SessionResponse | null>;
   signInGoogle: (phoneNumber?: string) => Promise<SessionResponse>;
   logout: () => Promise<void>;
-  refreshSession: () => Promise<void>;
+  /**
+   * Re-reads the session (`GET /auth/me`); never throws. False when the read failed. An answer that
+   * lands after the person who asked signed out is dropped.
+   */
+  refreshSession: () => Promise<boolean>;
   resendVerificationEmail: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   /** Call after the user verifies their email to sync session with backend */
@@ -164,6 +176,7 @@ const SIGNED_OUT: AuthState = {
   error: null,
   pendingEmailVerification: false,
   settings: {},
+  access: {},
   sessionRefusal: null,
 };
 
@@ -218,6 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       error: null,
       pendingEmailVerification: false,
       settings: session.settings ?? {},
+      access: session.access ?? {},
       sessionRefusal: null,
     });
   }, [endJoin]);
@@ -442,6 +456,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       error: null,
       pendingEmailVerification: false,
       settings: session.settings ?? {},
+      access: session.access ?? {},
       sessionRefusal: null,
     });
     return session;
@@ -480,18 +495,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState(SIGNED_OUT);
   }, [endJoin]);
 
+  // Who a session read started for: read when it lands, so a sign-out (or another person signing
+  // in) while it was out is not undone by it.
+  const userIdRef = useRef<string | null>(null);
+  userIdRef.current = state.user?.id ?? null;
+
   const refreshSession = useCallback(async () => {
+    const startedFor = userIdRef.current;
     try {
       const me = await getMe();
-      setState(prev => ({
-        ...prev,
-        user: me.user,
-        tenants: me.tenants,
-        memberships: me.memberships,
-        settings: me.settings ?? {},
-      }));
+      setState(prev => {
+        if (prev.user === null || prev.user.id !== startedFor) return prev;
+        return {
+          ...prev,
+          user: me.user,
+          tenants: me.tenants,
+          memberships: me.memberships,
+          settings: me.settings ?? {},
+          access: me.access ?? {},
+        };
+      });
+      return true;
     } catch {
-      // silently fail refresh
+      // Silently: a caller that must react (TenantAccessContext) reads the false.
+      return false;
     }
   }, []);
 

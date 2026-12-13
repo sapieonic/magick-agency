@@ -140,6 +140,7 @@ const ALL_MIGRATIONS = [
   '0098_machine_auto_disposition',
   '0099_analysis_bulk_retry',
   '0100_analysis_retry_index',
+  '0101_tenant_access',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

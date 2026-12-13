@@ -1,5 +1,5 @@
 import { API_BASE } from '../config';
-import { apiFetch } from './client';
+import { apiErrorMessage, apiFetch } from './client';
 import { errorCode, errorStatus } from '../utils/agencyErrors';
 import type {
   AgencyAnalysisBulkRetryRequest,
@@ -52,9 +52,12 @@ const BULK_COPY: Record<string, string> = {
 
 /** The refusal's own sentence from `copy`, else a permission refusal's, else a general one. */
 function refusalMessage(err: unknown, copy: Record<string, string>, forbidden: string, otherwise: string): string {
-  const code = errorCode(err);
-  if (code && Object.hasOwn(copy, code)) return copy[code]!;
-  return errorStatus(err) === 403 ? forbidden : otherwise;
+  // The account is on hold (docs/tenant-access.md TA5, TA10): no new summary is asked for.
+  return apiErrorMessage(err, () => {
+    const code = errorCode(err);
+    if (code && Object.hasOwn(copy, code)) return copy[code]!;
+    return errorStatus(err) === 403 ? forbidden : otherwise;
+  });
 }
 
 /** The sentence for a failed retry of one call. */

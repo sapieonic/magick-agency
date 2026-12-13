@@ -40,6 +40,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import cors, { type FastifyCorsOptions } from '@fastify/cors';
+import { TENANT_ACCESS_HEADER } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /** The response headers a cross-origin console must be able to read (lower case). */
 export const CORS_EXPOSED_HEADERS = [
@@ -58,6 +59,10 @@ export const CORS_EXPOSED_HEADERS = [
   // The customer-history export's file name (`proxy-agency-customers/export.ts`): the console
   // names the download from it (it carries the date, never the number).
   'content-disposition',
+  // The tenant's account access on every authenticated answer (docs/tenant-access.md TA14): the
+  // console refetches the session when its version changes. The console must read it as the
+  // literal `'x-tenant-access'` for the guard test (e) to see it.
+  TENANT_ACCESS_HEADER,
 ] as const;
 
 /** Every method a console route uses. */

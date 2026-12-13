@@ -5,6 +5,8 @@ import type {
 } from '@magick-agency/contracts/agency';
 import type { AgencyAgentState, AgencyAttemptOutcome } from '../../types/agency';
 import { clockTime, runningClock, weekdayDayMonth } from './stationFormat';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
+import { ON_HOLD_STATION_PAUSED } from '../tenantAccessCopy';
 
 /**
  * The agent station's own words (AS15, spec §3 and §6.6). Simple Indian English, short sentences,
@@ -362,14 +364,21 @@ export const NO_CALLS_STOPPED_WORDS: Record<AgencyCampaignChangeReason | 'none',
   none: 'Calls have not started yet. Stay on this screen.',
 };
 
-/** 02c's subtitle (spec §3 02c): why calls stopped, else why nothing is due for this agent. */
+/**
+ * 02c's subtitle (spec §3 02c): why calls stopped, else why nothing is due for this agent. While
+ * the account is on hold the hold is the reason, whatever `campaign_state` said: the pacing engine
+ * reports the hold's pause as `auto_paused`, whose "for a short while" a hold would make untrue (TA50).
+ */
 export function noCallsSubtitle(input: {
   campaignReason: AgencyCampaignChangeReason | null;
   dialing: boolean;
   queueReason: AgencyQueueIdleReason | null;
   nextDueAt: string | null;
+  /** The account is on hold (`useTenantAccess().readOnly`). */
+  onHold?: boolean;
 }): string {
   const { campaignReason, dialing, queueReason, nextDueAt } = input;
+  if (input.onHold) return ON_HOLD_STATION_PAUSED;
   if (!dialing) return NO_CALLS_STOPPED_WORDS[campaignReason ?? 'none'] ?? NO_CALLS_STOPPED_WORDS.none;
   const at = nextDueAt ? Date.parse(nextDueAt) : NaN;
   const time = Number.isFinite(at) ? clockTime(at) : null;
@@ -505,6 +514,9 @@ export function leaveRefusedLine(code: string | null): string {
 /** Start calls (or Back to calls) refused: `POST /sessions/:id/available`. */
 export function presenceRefusedLine(code: string | null): string {
   switch (code) {
+    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
+    case 'tenant_read_only':
+      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'attempt_not_dispositionable':
       return 'Save what happened on your last call first.';
     case 'inbound_call_live':
@@ -534,6 +546,9 @@ export function presenceRefusedLine(code: string | null): string {
 export function joinRefusedLine(input: { code: string | null; status: number | null; placeName?: string | null }): string {
   const place = input.placeName?.trim() || null;
   switch (input.code) {
+    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
+    case 'tenant_read_only':
+      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'no_campaign':
       return 'No work was chosen. Go back and choose your work.';
     case 'not_staffed':
@@ -568,6 +583,10 @@ export function joinRefusedLine(input: { code: string | null; status: number | n
  * what is true now: nothing changed, it is still open, or it is closed and this one did not open.
  */
 export function switchFailedLine(stage: 'resume' | 'leave' | 'rejoin', name: string, code: string | null): string {
+  // The account is on hold (docs/tenant-access.md TA5): the hold's sentence, after what is true now.
+  if (code === 'tenant_read_only') {
+    return stage === 'rejoin' ? `You left ${name}, but this work did not open. ${TENANT_ACCESS_REFUSAL_MESSAGE}` : TENANT_ACCESS_REFUSAL_MESSAGE;
+  }
   switch (stage) {
     case 'resume':
       if (code === 'station_on_other_device') return `${name} is open on another device. Finish work there, then come back here.`;
@@ -594,6 +613,9 @@ export const SOFTPHONE_CLOSE_COPY = {
 /** Dial a number myself refused: `POST /sessions/:id/softphone`. Nothing changed. */
 export function softphoneSwitchRefusedLine(code: string | null): string {
   switch (code) {
+    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
+    case 'tenant_read_only':
+      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'softphone_disabled':
       return 'Dialling a number yourself is turned off. Ask your supervisor.';
     case 'manual_call_live':
@@ -612,6 +634,10 @@ export function softphoneSwitchRefusedLine(code: string | null): string {
 /** Back to my calls refused: `POST /sessions/:id/softphone/return`. The soft phone stays. */
 export function backToCallsRefusedLine(code: string | null): string {
   switch (code) {
+    // The account is on hold and the soft-phone break has started (docs/tenant-access.md TA51):
+    // ending it would ask for calls. The hold's own sentence.
+    case 'tenant_read_only':
+      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'manual_call_live':
     case 'outcome_pending':
       return STATION_COPY.finishCallFirst;
@@ -684,6 +710,9 @@ export function dncFailedLine(code: string | null): string {
 /** Call again refused (wrap-up redial). `status` null or 5xx: no answer, so it may still ring. */
 export function redialRefusedLine(code: string | null, status: number | null): string {
   switch (code) {
+    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
+    case 'tenant_read_only':
+      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'redial_not_allowed':
       return 'You cannot call this number again now. Choose what happened.';
     case 'redial_limit_reached':
@@ -744,6 +773,9 @@ export function savedLine(input: { label: string; nextAttemptAt: string | null; 
 /** Save refused, by code. The answer the agent chose stays on screen. */
 export function saveRefusedLine(code: string | null): string {
   switch (code) {
+    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
+    case 'tenant_read_only':
+      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'unknown_disposition_code':
       return 'The list of outcomes changed. Choose again.';
     case 'note_required':

@@ -1,0 +1,49 @@
+/*
+  The account hold's banner (docs/tenant-access.md TA13): between the top bar and the page in the
+  shell, and on top of the agent's own full-viewport pages. It cannot be dismissed. Sticky, so it
+  stays in view on a page that scrolls.
+*/
+.banner {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--warning);
+  background: var(--warning-subtle);
+  color: var(--text-primary);
+}
+
+.icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.message {
+  font-weight: 600;
+}
+
+.since {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .banner {
+    padding: 8px 16px;
+  }
+}

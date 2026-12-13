@@ -5,9 +5,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../core/api/api_error.dart';
 import '../../core/auth/app_gate.dart';
 import '../../core/flags/feature_flags.dart';
+import '../../core/softphone/softphone_view.dart' show liveCampaignSessionProvider;
 import '../../core/station/station_signals.dart';
 import '../../core/station/station_view.dart' show stationViewProvider;
 import '../../ui/primitives.dart';
@@ -15,6 +17,7 @@ import '../accounts/account_switcher.dart';
 // "Enter station" goes to pre-flight with the campaign's name in the query,
 // the way pre-flight reads it.
 import '../preflight/preflight_screen.dart' show preflightLocation;
+import '../station/parts/banners.dart' show OnHoldNote, TenantAccessBanner;
 import 'assignment_entry.dart';
 import 'campaigns_providers.dart';
 
@@ -79,6 +82,7 @@ class CampaignsScreen extends ConsumerWidget {
             children: [
               const _Header(),
               const SizedBox(height: Space.lg),
+              const TenantAccessBanner(padding: EdgeInsets.only(bottom: Space.lg)),
               if (onDutyCampaign != null) ...[
                 _OnDutyBanner(campaignId: onDutyCampaign, name: _nameFor(assignments?.value, onDutyCampaign)),
                 const SizedBox(height: Space.lg),
@@ -238,9 +242,15 @@ class _CampaignCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final t = context.tokens;
-    final entry = assignmentEntry(assignment);
+    final held = ref.watch(tenantOnHoldProvider);
+    final entry = assignmentEntry(assignment, onHold: held);
     final name = campaignDisplayName(assignment);
     final isOnDutyHere = onDutyCampaign == assignment.campaignId;
+    // The organisation's account is on hold: a new join is refused, so Enter station is off
+    // (docs/tenant-access.md). Back to your station stays: leaving and finishing a call are allowed.
+    // So does Enter station for the campaign the agent's live session is on (an app restarted
+    // mid-call): that join rehydrates the session (TA48).
+    final onHold = held && ref.watch(liveCampaignSessionProvider) != assignment.campaignId;
     // Contact assignment: the agent's own contacts here, on the console's
     // rule, which reads the join bootstrap: only while on duty on this
     // campaign, and only when it assigns contacts or lets agents retry
@@ -272,10 +282,12 @@ class _CampaignCard extends ConsumerWidget {
       action = null;
     } else {
       action = FilledButton(
-        onPressed: () => context.push(preflightLocation(assignment.campaignId, name)),
+        key: Key('enter-station-${assignment.campaignId}'),
+        onPressed: onHold ? null : () => context.push(preflightLocation(assignment.campaignId, name)),
         child: Semantics(label: 'Enter station for $name', excludeSemantics: true, child: const Text('Enter station')),
       );
     }
+    final heldOff = onHold && !isOnDutyHere && entry.canEnter && onDutyCampaign == null;
 
     return AppCard(
       child: Column(
@@ -302,6 +314,7 @@ class _CampaignCard extends ConsumerWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [?action, ?contacts],
             ),
+            if (heldOff) const OnHoldNote(textAlign: TextAlign.start),
           ],
         ],
       ),

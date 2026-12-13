@@ -1,7 +1,10 @@
+import 'package:agency_wire/agency_wire.dart' show TenantAccessAudience, TenantAccessView;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/tokens.dart';
+import '../../../core/access/tenant_access.dart';
+import '../../../core/access/tenant_access_copy.dart';
 import '../../../core/station/station_view.dart';
 import '../../../ui/primitives.dart';
 import '../logic/format.dart';
@@ -11,6 +14,95 @@ import '../station_providers.dart';
 /// The small, self-selecting pieces every station phase shares. Each watches
 /// only its own slice of the station, so a notes keystroke or a timer never
 /// rebuilds them.
+
+// ─── The organisation's account on hold (docs/tenant-access.md) ───────────────
+
+/// The organisation's account is on hold: the agent's line (or, for a user who is staff in this
+/// workspace, the super admin's message and since when). It cannot be dismissed and stays while
+/// the hold does; it goes the moment access is restored ([tenantAccessProvider]). On every screen:
+/// the station (first under the band), the pre-flight, My campaigns, the Phone tab, My calls,
+/// Missed, customer history, My contacts, My performance and Me.
+class TenantAccessBanner extends ConsumerWidget {
+  const TenantAccessBanner({super.key, this.padding = const EdgeInsets.only(bottom: Space.md)});
+
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final view = ref.watch(tenantAccessProvider);
+    if (view == null) return const SizedBox.shrink();
+    return Padding(padding: padding, child: TenantAccessCard(view: view));
+  }
+}
+
+/// The banner's card for [view]: its message, and for staff "On hold since …".
+class TenantAccessCard extends StatelessWidget {
+  const TenantAccessCard({super.key, required this.view});
+
+  final TenantAccessView view;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final text = Theme.of(context).textTheme;
+    final since = view.audience == TenantAccessAudience.staff ? TenantAccessCopy.onHoldSince(view.since) : null;
+    // A status, said politely when it appears or its words change (the web's role="status").
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: AppCard(
+        key: const Key('tenant-access-banner'),
+        color: t.warningSubtle,
+        borderColor: t.warning.withValues(alpha: 0.4),
+        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(Icons.pause_circle_outline, size: 20, color: t.warning),
+            ),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(view.message, key: const Key('tenant-access-message'), style: text.titleSmall!.copyWith(color: t.warning)),
+                  if (since != null) ...[
+                    const SizedBox(height: 2),
+                    Text(since, key: const Key('tenant-access-since'), style: text.bodySmall),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Not available while on hold" beside a control the hold turned off: a greyed button alone
+/// reads as broken.
+class OnHoldNote extends StatelessWidget {
+  const OnHoldNote({super.key, this.textAlign = TextAlign.center});
+
+  final TextAlign textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.xs),
+      child: Text(
+        TenantAccessCopy.notAvailable,
+        key: const Key('on-hold-note'),
+        textAlign: textAlign,
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    );
+  }
+}
 
 /// "Slow internet": pings are arriving late (two or more missed) while the line is still open. One
 /// line under the band; a line that is down is a screen of its own (Internet problem, Call problem).

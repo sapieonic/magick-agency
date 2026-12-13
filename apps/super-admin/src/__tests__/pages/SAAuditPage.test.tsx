@@ -36,3 +36,15 @@ describe('SAAuditPage date range', () => {
     expect(to.value).toBe('');
   });
 });
+
+describe('SAAuditPage action labels', () => {
+  it('names the account hold’s actions in words (docs/tenant-access.md TA12)', () => {
+    mocks.useAudit.mockReturnValue({
+      entries: [], total: 0, actions: ['tenant_access_set', 'tenant_access_restored'], loading: false, error: null, reload: vi.fn(),
+    });
+    render(<SAAuditPage />);
+    expect(screen.getByRole('option', { name: 'Account put on hold' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Account access restored' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /tenant access/ })).toBeNull();
+  });
+});

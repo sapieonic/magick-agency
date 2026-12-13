@@ -1,9 +1,11 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { TenantProvider } from './contexts/TenantContext';
 import { FeatureFlagsProvider } from './contexts/FeatureFlagsContext';
 import { GovernanceProvider } from './contexts/GovernanceContext';
+import { TenantAccessProvider } from './contexts/TenantAccessContext';
+import { TenantAccessBanner } from './components/layout/TenantAccessBanner';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { UrlScopeProvider } from './contexts/UrlScopeContext';
 import { ToastProvider } from '@magick-agency/web-ui/contexts/ToastContext';
@@ -34,7 +36,11 @@ import { settingsEntry } from './utils/consoleNav';
  *    that never was one).
  *  - `/settings/call-summaries` is gated on agency's `agency.analytics` capability and
  *    `agency_call_analysis` flag.
- *  - Providers: `GovernanceProvider` derives from the session's settings map.
+ *  - Providers: `GovernanceProvider` derives from the session's settings map, and
+ *    `TenantAccessProvider` the current tenant's account hold from its `access` map
+ *    (docs/tenant-access.md TA14). The agent's full-viewport `/dialer/*` pages render
+ *    outside the shell, so each carries the hold's banner itself (`AgentFrame` below);
+ *    `/station` draws it in its own frame.
  *    There is no metadata provider, and the super-admin console is its own app.
  * Any other path (calls, prompts, IVR, automations, broadcasts, messaging, SIP,
  * escalation, knowledge, schedules, contact lists, accounts, credits, API keys,
@@ -132,6 +138,19 @@ const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsP
 const LegacyAppRedirect = lazy(() => import('./pages/LegacyAppRedirect'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
+/**
+ * An agent's full-viewport `/dialer/*` page, outside the console shell: the account hold's banner
+ * on top (docs/tenant-access.md TA13), since no shell draws it there. Nothing while active.
+ */
+function AgentFrame({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <TenantAccessBanner />
+      {children}
+    </>
+  );
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -141,6 +160,7 @@ export default function App() {
       <TenantProvider>
         <FeatureFlagsProvider>
         <GovernanceProvider>
+        <TenantAccessProvider>
           <ScopedRouter>
             <Suspense fallback={null}>
             <Routes>
@@ -334,9 +354,11 @@ export default function App() {
                               dimension has no layout to come from — see
                               `analytics/ProductSurface`. Inside the gates, so a
                               refused reader never registers a surface. */}
-                          <ProductSurface product="agency">
-                            <AgentHomePage />
-                          </ProductSurface>
+                          <AgentFrame>
+                            <ProductSurface product="agency">
+                              <AgentHomePage />
+                            </ProductSurface>
+                          </AgentFrame>
                         </RequireFlag>
                       </RequireCapability>
                     </RequireAuth>
@@ -371,9 +393,11 @@ export default function App() {
                               dimension has no layout to come from — see
                               `analytics/ProductSurface`. Inside the gates, so a
                               refused reader never registers a surface. */}
-                          <ProductSurface product="agency">
-                            <AgentPerformancePage />
-                          </ProductSurface>
+                          <AgentFrame>
+                            <ProductSurface product="agency">
+                              <AgentPerformancePage />
+                            </ProductSurface>
+                          </AgentFrame>
                         </RequireFlag>
                       </RequireCapability>
                     </RequireAuth>
@@ -418,9 +442,11 @@ export default function App() {
                               dimension has no layout to come from — see
                               `analytics/ProductSurface`. Inside the gates, so a
                               refused reader never registers a surface. */}
-                          <ProductSurface product="agency">
-                            <AgentAttemptsPage />
-                          </ProductSurface>
+                          <AgentFrame>
+                            <ProductSurface product="agency">
+                              <AgentAttemptsPage />
+                            </ProductSurface>
+                          </AgentFrame>
                         </RequireFlag>
                       </RequireCapability>
                     </RequireAuth>
@@ -451,9 +477,11 @@ export default function App() {
                               dimension has no layout to come from — see
                               `analytics/ProductSurface`. Inside the gates, so a
                               refused reader never registers a surface. */}
-                          <ProductSurface product="agency">
-                            <SoftphonePage />
-                          </ProductSurface>
+                          <AgentFrame>
+                            <ProductSurface product="agency">
+                              <SoftphonePage />
+                            </ProductSurface>
+                          </AgentFrame>
                         </RequireFlag>
                       </RequireCapability>
                     </RequireAuth>
@@ -474,9 +502,11 @@ export default function App() {
                       <RequireCapability capability="agency">
                         <RequireFlag flag="agency_dialer_enabled">
                           <RequireFlag flag="agency_reports_enabled">
-                            <ProductSurface product="agency">
-                              <AgentReportsPage />
-                            </ProductSurface>
+                            <AgentFrame>
+                              <ProductSurface product="agency">
+                                <AgentReportsPage />
+                              </ProductSurface>
+                            </AgentFrame>
                           </RequireFlag>
                         </RequireFlag>
                       </RequireCapability>
@@ -490,9 +520,11 @@ export default function App() {
                       <RequireCapability capability="agency">
                         <RequireFlag flag="agency_dialer_enabled">
                           <RequireFlag flag="agency_reports_enabled">
-                            <ProductSurface product="agency">
-                              <AgentReportRunPage />
-                            </ProductSurface>
+                            <AgentFrame>
+                              <ProductSurface product="agency">
+                                <AgentReportRunPage />
+                              </ProductSurface>
+                            </AgentFrame>
                           </RequireFlag>
                         </RequireFlag>
                       </RequireCapability>
@@ -517,9 +549,11 @@ export default function App() {
                           {/* Full-viewport and outside the console shell, so the product
                               dimension has no layout to come from — see
                               `analytics/ProductSurface`. */}
-                          <ProductSurface product="agency">
-                            <AgentCustomerHistoryPage />
-                          </ProductSurface>
+                          <AgentFrame>
+                            <ProductSurface product="agency">
+                              <AgentCustomerHistoryPage />
+                            </ProductSurface>
+                          </AgentFrame>
                         </RequireFlag>
                       </RequireCapability>
                     </RequireAuth>
@@ -538,9 +572,11 @@ export default function App() {
                     <RequireAuth>
                       <RequireCapability capability="agency">
                         <RequireFlag flag="agency_dialer_enabled">
-                          <ProductSurface product="agency">
-                            <AgentMissedCallsPage />
-                          </ProductSurface>
+                          <AgentFrame>
+                            <ProductSurface product="agency">
+                              <AgentMissedCallsPage />
+                            </ProductSurface>
+                          </AgentFrame>
                         </RequireFlag>
                       </RequireCapability>
                     </RequireAuth>
@@ -897,6 +933,7 @@ export default function App() {
             </Routes>
             </Suspense>
           </ScopedRouter>
+        </TenantAccessProvider>
         </GovernanceProvider>
         </FeatureFlagsProvider>
       </TenantProvider>

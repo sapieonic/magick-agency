@@ -50,6 +50,8 @@ import {
   type AgencyInboundMissedListQuery,
 } from '../../../types/inbound';
 import spine from '../SpineListLayout.module.css';
+import { useTenantAccess } from '../../../contexts/TenantAccessContext';
+import { ON_HOLD_CONTROL_HINT } from '../../../utils/tenantAccessCopy';
 import styles from './Inbound.module.css';
 import missedStyles from './MissedCalls.module.css';
 
@@ -125,6 +127,12 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
   /** Agents only: their own rows, or the Team view (supervisors always read the account's). */
   const [view, setView] = useState<MissedView>('mine');
   const [claiming, setClaiming] = useState<string | null>(null);
+  /*
+    On hold (docs/tenant-access.md TA4, R9) every row action writes or dials, so each is disabled
+    with the hold's hint: Call back, Mark handled, Reopen, Reassign and Claim. The rows still read.
+  */
+  const { readOnly } = useTenantAccess();
+  const heldTitle = readOnly ? ON_HOLD_CONTROL_HINT : undefined;
   /** The Team view's last claim, said where the row was: it has moved to the agent's own list. */
   const [claimNote, setClaimNote] = useState<string | null>(null);
   const seq = useRef(0);
@@ -561,7 +569,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
                                   type="button"
                                   className="btn-primary"
                                   onClick={() => void reassign(call, reassigning.to)}
-                                  disabled={assigning !== null || reassigning.to === (call.assignee_user_id ?? '')}
+                                  disabled={assigning !== null || reassigning.to === (call.assignee_user_id ?? '') || readOnly}
+                                  title={heldTitle}
                                   data-testid="missed-reassign-save"
                                 >
                                   {assigning === call.id ? 'Assigning…' : 'Assign'}
@@ -585,6 +594,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
                                 setReassigning({ id: call.id, to: call.assignee_departed ? '' : (call.assignee_user_id ?? '') });
                               }}
                               aria-label={`Reassign the call from ${callerLabel(call)}`}
+                              disabled={readOnly}
+                              title={heldTitle}
                               data-testid="missed-reassign"
                             >
                               <UserRoundPen size={13} aria-hidden="true" />
@@ -606,7 +617,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
                             type="button"
                             className={missedStyles.linkButton}
                             onClick={() => void reopen(call)}
-                            disabled={reopening !== null}
+                            disabled={reopening !== null || readOnly}
+                            title={heldTitle}
                             aria-label={`Reopen the call from ${callerLabel(call)}`}
                             data-testid="missed-reopen"
                           >
@@ -625,7 +637,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
                             type="button"
                             className="btn-secondary"
                             onClick={() => void claim(call)}
-                            disabled={claiming !== null}
+                            disabled={claiming !== null || readOnly}
+                            title={heldTitle}
                             aria-label={`Claim the call from ${callerLabel(call)}`}
                             data-testid="missed-claim"
                           >
@@ -645,8 +658,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
                               type="button"
                               className="btn-secondary"
                               onClick={() => callBack(call)}
-                              disabled={!call.from_e164}
-                              title={call.from_e164 ? undefined : 'The caller withheld their number.'}
+                              disabled={!call.from_e164 || readOnly}
+                              title={readOnly ? ON_HOLD_CONTROL_HINT : call.from_e164 ? undefined : 'The caller withheld their number.'}
                               aria-label={call.from_e164 ? `Call back ${formatDialNumber(call.from_e164)}` : 'Call back (number withheld)'}
                               data-testid="missed-call-back"
                             >
@@ -658,7 +671,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
                             type="button"
                             className="btn-secondary"
                             onClick={() => void markHandled(call)}
-                            disabled={marking !== null}
+                            disabled={marking !== null || readOnly}
+                            title={heldTitle}
                             aria-label={`Mark the call from ${callerLabel(call)} as handled`}
                             data-testid="missed-mark-handled"
                           >

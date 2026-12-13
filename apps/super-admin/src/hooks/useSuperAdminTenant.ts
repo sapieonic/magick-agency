@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getTenantDetail } from '../api/super-admin';
 import type { SuperAdminTenantDetail } from '@magick-agency/contracts/api/platform/super-admin';
+import type { TenantAccessLevel } from '@magick-agency/contracts/api/platform/tenant-access';
 
 export function useSuperAdminTenant(tenantId: string | undefined) {
   const [data, setData] = useState<SuperAdminTenantDetail | null>(null);
@@ -50,5 +51,13 @@ export function useSuperAdminTenant(tenantId: string | undefined) {
 
   useEffect(() => { void load(); }, [load]);
 
-  return { data, loading, error, refreshError, reload: load };
+  /**
+   * The level the Access tab just saved, for the header chip. The save answers the stored row, and
+   * a hold changes nothing else on the page, so there is nothing to refetch.
+   */
+  const setAccessLevel = useCallback((level: TenantAccessLevel) => {
+    setData((prev) => prev && { ...prev, tenant: { ...prev.tenant, access_level: level } });
+  }, []);
+
+  return { data, loading, error, refreshError, reload: load, setAccessLevel };
 }

@@ -17,6 +17,53 @@ void main() {
     expect(s, SessionResponse.fromJson(fixture('platform.json', 'session_response')));
   });
 
+  group('tenant access (docs/tenant-access.md TA13, TA14)', () {
+    test('a session with every tenant active carries an empty access map', () {
+      expect(SessionResponse.fromJson(fixture('platform.json', 'session_response')).access, isEmpty);
+      expect(MeResponse.fromJson(fixture('platform.json', 'me_response')).access, isEmpty);
+    });
+
+    test('a held tenant is keyed by its id, in the agent view: the standard line, no reason', () {
+      final s = SessionResponse.fromJson(fixture('platform.json', 'session_response_on_hold'));
+      final v = s.access['t-1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d']!;
+      expect(v.level, TenantAccessLevel.readOnly);
+      expect(v.audience, TenantAccessAudience.agent);
+      expect(v.reason, isNull);
+      expect(v.message, 'Your organisation’s account is on hold. Please speak to your supervisor.');
+      expect(v.since, DateTime.utc(2026, 12, 1, 4, 30));
+      expect(v.version, 1796099400000);
+      expect(s, SessionResponse.fromJson(fixture('platform.json', 'session_response_on_hold')));
+      expect(s, isNot(SessionResponse.fromJson(fixture('platform.json', 'session_response'))));
+    });
+
+    test('a body without access (an older server) decodes with an empty map', () {
+      final j = Map<String, Object?>.of(fixture('platform.json', 'session_response'))..remove('access');
+      expect(SessionResponse.fromJson(j).access, isEmpty);
+    });
+
+    test('a staff view carries the reason; a later level or reason is unknown with its raw string', () {
+      final v = TenantAccessView.fromJson({
+        'level': 'locked', 'since': '2026-12-01T04:30:00.000Z', 'message': 'Payment is overdue.',
+        'reason': 'audit', 'audience': 'staff', 'version': 1796099400000,
+      });
+      expect([v.level, v.levelRaw, v.reason, v.reasonRaw, v.audience], [
+        TenantAccessLevel.unknown, 'locked', TenantAccessReason.unknown, 'audit', TenantAccessAudience.staff,
+      ]);
+      final staff = TenantAccessView.fromJson({
+        'level': 'read_only', 'since': '2026-12-01T04:30:00.000Z', 'message': 'Payment is overdue.',
+        'reason': 'payment_due', 'audience': 'staff', 'version': 1796099400000,
+      });
+      expect(staff.reason, TenantAccessReason.paymentDue);
+    });
+
+    test('a refused write is a 423 body with the tenant_read_only code', () {
+      final e = ErrorBody.fromJson(fixture('platform.json', 'error_tenant_read_only'));
+      expect(e.error, 'Locked');
+      expect(e.tenantAccessCode, TenantAccessErrorCode.tenantReadOnly);
+      expect(e.message, 'Not available while your organisation’s account is on hold.');
+    });
+  });
+
   test('me response has no is_new and is not a session response', () {
     final me = MeResponse.fromJson(fixture('platform.json', 'me_response'));
     expect(me.user.displayName, isNull);

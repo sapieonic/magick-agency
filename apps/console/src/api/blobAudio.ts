@@ -1,4 +1,4 @@
-import { ApiError } from './client';
+import { ApiError, signalTenantAccess } from './client';
 import { buildAuthHeaders } from './authHeaders';
 import { captureApiError } from './error-analytics';
 
@@ -19,6 +19,8 @@ export async function fetchAudioBlobUrl(
   try {
     const headers = await buildAuthHeaders(tenantId, accountId);
     const res = await fetch(url, { headers });
+    // The account hold's header, as `apiFetch` reads it (TA16).
+    signalTenantAccess(res, tenantId);
     if (!res.ok) {
       captureApiError(url, res);
       return { status: 'unavailable', message: res.status === 404 ? copy.gone : copy.failed };
@@ -56,7 +58,10 @@ export async function postNamedAudioFile<T>(
       details = undefined;
     }
     captureApiError(url, res);
+    // A refusal by the account hold (423) updates the banner as `apiFetch`'s would (TA16).
+    signalTenantAccess(res, tenantId, details);
     throw new ApiError(res.status, details, res.headers.get('x-request-id') ?? undefined);
   }
+  signalTenantAccess(res, tenantId);
   return (await res.json()) as T;
 }

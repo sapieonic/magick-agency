@@ -56,6 +56,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY = [
   // being labelled an assignment rather than an agent.
   { value: 'membership_invite', label: 'Invitation' },
   { value: 'account', label: 'Account' },
+  // The tenant itself: its access level (docs/tenant-access.md TA12), set by a super-admin.
+  { value: 'tenant', label: 'Organisation' },
 ] as const satisfies readonly AuditResourceTypeOption[];
 
 /** {@link PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY}'s labels by wire value. */

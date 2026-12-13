@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/routes.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../core/access/tenant_access.dart' show tenantOnHoldProvider;
+import '../../../core/access/tenant_access_copy.dart';
 import '../../../core/softphone/softphone_view.dart';
 import '../../../ui/primitives.dart';
 import '../../station/parts/banners.dart' show BusyLabel;
@@ -191,6 +193,10 @@ class ClosedCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.tokens;
+    // The organisation's account is on hold: a new soft-phone session would only be refused, and
+    // no call starts (docs/tenant-access.md). Open stays on when it rehydrates the agent's live
+    // session here (TA48), so its call can be finished.
+    final onHold = ref.watch(tenantOnHoldProvider) && !state.liveHere;
     if (state.microphoneBlocked) {
       return SessionCard(
         key: const Key('softphone-mic-blocked'),
@@ -218,11 +224,12 @@ class ClosedCard extends ConsumerWidget {
         if (state.notice case final notice?) CardNote(notice),
         if (permissionNote case final note?) CardNote(note, danger: true, live: true),
         const SessionErrorNote(),
+        if (onHold) const CardNote(TenantAccessCopy.notAvailable, key: Key('on-hold-note')),
       ],
       actions: [
         FilledButton.icon(
           key: const Key('softphone-open'),
-          onPressed: askingPermission ? null : onOpen,
+          onPressed: askingPermission || onHold ? null : onOpen,
           // While the prompts are up the spinner takes the icon's place: one at a time, never both.
           icon: askingPermission
               ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.onAccent))
@@ -425,6 +432,8 @@ class OtherDeviceCard extends ConsumerWidget {
     final using = askingPermission || busy == SoftphoneSessionBusy.opening;
     final closing = busy == SoftphoneSessionBusy.closing;
     final idle = !using && !closing;
+    // Taking it over rehydrates the agent's live session here, which an account on hold still
+    // allows (docs/tenant-access.md TA48): no new session starts, and a call on it can be finished.
     return SessionCard(
       key: const Key('softphone-other-device'),
       icon: Icons.devices_other,

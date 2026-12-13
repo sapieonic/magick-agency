@@ -1,6 +1,7 @@
 import type { AgencyInboundClosedCause, AgencyInboundMissedCall } from '../../types/inbound';
 import type { InboundRefusal } from '../../api/inbound';
 import { INBOUND_REFUSAL_COPY, MISSED_REASON_LABELS } from './inboundCopy';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /**
  * The Missed list's words for who a row is with and how it was handled, beyond the route editor's
@@ -23,6 +24,8 @@ export const CLOSED_CAUSE_LABELS: Record<Exclude<AgencyInboundClosedCause, 'hour
   switched_off: 'Inbound switched off',
   no_route: 'Number not on a route',
   credential_inactive: 'Phone line not active',
+  // The tenant's account was on hold (docs/tenant-access.md TA9).
+  account_on_hold: 'Account on hold',
 };
 
 /** Why a row was missed: the reason's label, or for a closed call the cause when it was not the hours. */
@@ -68,12 +71,14 @@ export const MISSED_REACHED_NOTE = 'Closed on its own: an agent spoke to the cus
 
 /** A Reopen that did not go through. */
 export function reopenRefusalCopy(refusal: InboundRefusal): string {
+  if (refusal.held) return TENANT_ACCESS_REFUSAL_MESSAGE;
   if (refusal.code === 'inbound_missed_call_not_found') return 'This missed call isn’t yours to reopen, or it no longer exists. Refresh the list.';
   return 'We couldn’t reopen this call. Try again in a moment.';
 }
 
 /** A reassign that did not go through, in the supervisor's terms. */
 export function reassignRefusalCopy(refusal: InboundRefusal): string {
+  if (refusal.held) return TENANT_ACCESS_REFUSAL_MESSAGE;
   switch (refusal.code) {
     case 'inbound_assignee_invalid':
     case 'inbound_missed_call_handled':
@@ -124,6 +129,8 @@ export function claimedNotice(callerLabel: string): string {
 
 /** A claim that did not go through, in the other refusals' style. */
 export function claimRefusalCopy(refusal: InboundRefusal): string {
+  // The account is on hold (docs/tenant-access.md TA5), as for Reopen and Reassign.
+  if (refusal.held) return TENANT_ACCESS_REFUSAL_MESSAGE;
   switch (refusal.code) {
     case 'inbound_missed_call_claimed':
       return INBOUND_REFUSAL_COPY.inbound_missed_call_claimed;

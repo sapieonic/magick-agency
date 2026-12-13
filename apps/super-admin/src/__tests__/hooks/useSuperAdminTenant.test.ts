@@ -57,3 +57,20 @@ describe('useSuperAdminTenant — a silent refetch must not blank the page', () 
     expect(result.current.refreshError).toBeNull();
   });
 });
+
+describe('useSuperAdminTenant — setAccessLevel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getTenantDetail.mockResolvedValue(DETAIL);
+  });
+
+  it('patches the tenant’s access level on screen with no second read', async () => {
+    const { result } = renderHook(() => useSuperAdminTenant('t-1'));
+    await waitFor(() => expect(result.current.data).toEqual(DETAIL));
+
+    act(() => { result.current.setAccessLevel('read_only'); });
+
+    expect(result.current.data).toEqual({ ...DETAIL, tenant: { ...DETAIL.tenant, access_level: 'read_only' } });
+    expect(mocks.getTenantDetail).toHaveBeenCalledTimes(1);
+  });
+});

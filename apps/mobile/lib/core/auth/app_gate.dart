@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../access/tenant_access.dart' show TenantAccessSync, tenantAccessSyncProvider;
 import '../api/api_client.dart';
 import '../api/api_error.dart';
 import '../session/account_choice.dart';
@@ -227,6 +228,8 @@ class AppGateNotifier extends Notifier<AppGate> {
   SessionApi get _api => ref.read(sessionApiProvider);
   SessionStore get _store => ref.read(sessionStoreProvider);
   RequestScope get _scope => ref.read(requestScopeProvider);
+  SessionAccessStore get _access => ref.read(sessionAccessProvider.notifier);
+  TenantAccessSync get _accessSync => ref.read(tenantAccessSyncProvider);
 
   @override
   AppGate build() {
@@ -370,6 +373,10 @@ class AppGateNotifier extends Notifier<AppGate> {
 
   Future<void> _adopt(SessionResponse session, int run, {String? preferTenantId}) async {
     _session = session;
+    // Which workspaces are on hold (docs/tenant-access.md TA14), before any screen of one opens.
+    // A session read still out is older than this session and must not land over it.
+    _accessSync.reset();
+    _access.adopt(session.access);
     final choices = await _loadChoices(session);
     if (!_current(run)) return;
     final last = await _store.readLastAccount();
@@ -379,10 +386,12 @@ class AppGateNotifier extends Notifier<AppGate> {
         await _select(choice, choices, run);
       case AccountMustChoose():
         _scope.clear();
+        _access.enter(null);
         state = GateNeedsAccount(choices: choices);
       case AccountNone():
         _log.warn('Signed in with no account to work in');
         _scope.clear();
+        _access.enter(null);
         state = const GateNeedsAccount();
     }
   }
@@ -419,6 +428,8 @@ class AppGateNotifier extends Notifier<AppGate> {
     _scope
       ..tenantId = choice.tenantId
       ..accountId = choice.accountId;
+    if (ref.read(sessionAccessProvider).tenantId != choice.tenantId) _accessSync.reset();
+    _access.enter(choice.tenantId);
     await _store.writeLastAccount(LastAccount(tenantId: choice.tenantId, accountId: choice.accountId));
     if (!_current(run)) return;
     final user = session.user;
@@ -439,6 +450,9 @@ class AppGateNotifier extends Notifier<AppGate> {
     _uid = null;
     _session = null;
     _scope.clear();
+    // A session read still out must not bring the old user's holds back.
+    _accessSync.reset();
+    _access.clear();
   }
 
   // ─── Auth listener ────────────────────────────────────────────────────────
@@ -542,6 +556,7 @@ class AppGateNotifier extends Notifier<AppGate> {
     final match = choices.firstWhereOrNull((c) => c.tenantId == choice.tenantId && c.accountId == choice.accountId);
     if (match == null) {
       _scope.clear();
+      _access.enter(null);
       state = GateNeedsAccount(choices: choices);
       return;
     }

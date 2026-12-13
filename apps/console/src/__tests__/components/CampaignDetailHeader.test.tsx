@@ -14,11 +14,19 @@ import type { AgencyCampaign } from '../../types/agency-campaign';
  * rules are read from the stylesheet and the markup they rely on is checked here.
  */
 
+const hold = vi.hoisted(() => ({ readOnly: false }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: hold.readOnly, applyStationAccess: () => {} }),
+}));
+
 vi.mock('../../api/agencyCampaigns', () => ({
   campaignLineage: async () => ({ root_campaign_id: 'camp-1', campaigns: [] }),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  hold.readOnly = false;
+});
 
 const NAME = 'CD 11TH NOV — Retry 1';
 
@@ -239,5 +247,50 @@ describe('campaign header: archiving (AR1–AR7)', () => {
     cleanup();
     show({ status: 'draft' }, { busy: 'start', archive: archive() });
     expect((screen.getByTestId('campaign-archive-action') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('campaign header: while the account is on hold (docs/tenant-access.md TA8, TA39)', () => {
+  const button = (name: string) => within(screen.getByTestId('campaign-actions')).getByRole('button', { name }) as HTMLButtonElement;
+
+  it('Start is off with the reason beside it', () => {
+    hold.readOnly = true;
+    show({ status: 'draft' });
+    expect(button('Start dialling').disabled).toBe(true);
+    expect(button('Start dialling').getAttribute('title')).toBe('Not available while on hold');
+    expect(screen.getByTestId('control-reason-start').textContent).toBe('Not available while on hold');
+  });
+
+  it('Resume is off; Stop stays on', () => {
+    hold.readOnly = true;
+    show({ status: 'paused' });
+    expect(button('Resume').disabled).toBe(true);
+    expect(button('Resume').getAttribute('title')).toBe('Not available while on hold');
+    expect(button('Stop').disabled).toBe(false);
+    expect(screen.queryByTestId('control-reason-stop')).toBeNull();
+  });
+
+  it('Pause and Stop stay on for a running campaign', () => {
+    hold.readOnly = true;
+    show({ status: 'running' });
+    expect(button('Pause').disabled).toBe(false);
+    expect(button('Stop').disabled).toBe(false);
+    expect(button('Pause').getAttribute('title')).toBeNull();
+  });
+
+  it('with the account active, Resume is on', () => {
+    show({ status: 'paused' });
+    expect(button('Resume').disabled).toBe(false);
+    expect(screen.queryByTestId('control-reason-resume')).toBeNull();
+  });
+
+  it('the badge says the hold paused it while the hold lasts, and "Paused while on hold" after a restore (TA50)', () => {
+    hold.readOnly = true;
+    show({ status: 'paused', pause_reason: 'account_on_hold' });
+    expect(screen.getByText('Paused: account on hold')).toBeTruthy();
+    cleanup();
+    hold.readOnly = false;
+    show({ status: 'paused', pause_reason: 'account_on_hold' });
+    expect(screen.getByText('Paused while on hold')).toBeTruthy();
   });
 });

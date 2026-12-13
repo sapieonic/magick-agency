@@ -10,7 +10,7 @@ import type {
 import type { AgencyAgentState } from '../../../../types/agency';
 import { formatCount, pct } from '../../../../utils/format/number';
 import { abandonmentTone, ceilingPctText } from '../../../../utils/agency/abandonmentCeiling';
-import { stallCopy, AGENCY_STALL_LABELS, sortStallCodes } from '../../../../utils/agencyHealthStrip';
+import { stallCopy, stallLabel, sortStallCodes } from '../../../../utils/agencyHealthStrip';
 import {
   abandonmentRate,
   finishedRate,
@@ -31,6 +31,8 @@ import { CountLink, Kpi, Panel, rateFigure } from './InsightsParts';
 import styles from './Insights.module.css';
 import { carrierPauseCopy } from '../../../../utils/agencyCarriers';
 import { StatGrid } from '../../../../components/common/StatGrid';
+import { accountHoldPause } from '../../../../utils/tenantAccessCopy';
+import { useTenantAccess } from '../../../../contexts/TenantAccessContext';
 
 /**
  * The status-aware block at the top of the Insights tab: one component per
@@ -172,6 +174,8 @@ export function RunningHeadline({
   const ceiling = summary.settings.abandonment_ceiling_pct;
   const abandonTone = abandonment.kind === 'value' ? abandonmentTone(abandonment.pct, ceiling) : undefined;
   const otherStalls = sortStallCodes(live.other_stalls);
+  // Whether the account is on hold now: the hold's stall outlives it until the campaign is resumed (TA50).
+  const { readOnly: onHold } = useTenantAccess();
   const ranFor = summary.started_at ? longDuration(secondsSince(summary.started_at, now)) : null;
 
   return (
@@ -208,7 +212,7 @@ export function RunningHeadline({
       <ul className={styles.callouts} aria-label="What is holding dials back">
         {live.stall ? (
           <li className={styles.callout} data-tone="warn" data-testid="headline-stall">
-            <strong>{stallCopy(live.stall, (iso) => formatZoned(iso, zone)).headline}</strong>
+            <strong>{stallCopy(live.stall, (iso) => formatZoned(iso, zone), { onHold }).headline}</strong>
           </li>
         ) : (
           <li className={styles.callout} data-tone="ok" data-testid="headline-stall">
@@ -216,7 +220,7 @@ export function RunningHeadline({
           </li>
         )}
         {otherStalls.length > 0 ? (
-          <li className={styles.callout} data-tone="warn">Also: {otherStalls.map((code) => AGENCY_STALL_LABELS[code]).join(' · ')}</li>
+          <li className={styles.callout} data-tone="warn">Also: {otherStalls.map((code) => stallLabel(code, onHold)).join(' · ')}</li>
         ) : null}
         <li className={styles.callout} data-tone={abandonTone} data-testid="headline-abandonment">
           Abandonment over the last 24 hours: <strong>{rateText(abandonment)}</strong> against a {ceilingPctText(ceiling)} ceiling
@@ -239,16 +243,20 @@ export function PausedHeadline({
   // it is no longer active): nobody pressed Pause, and the fix is support's (PL15). The
   // panel is titled "Paused", so the sub says when and why, never "Paused:" again.
   const carrierCopy = carrierPauseCopy(paused.reason);
+  // The account hold paused it (docs/tenant-access.md TA7): nobody pressed Pause either. Once access
+  // is restored it is still paused, and the sub says access is back (TA50).
+  const { readOnly: onHold } = useTenantAccess();
+  const automatic = carrierCopy ?? (paused.reason === 'account_on_hold' ? accountHoldPause(onHold) : null);
   return (
     <Panel id="headline" title="Paused" sub={`Paused for ${longDuration(secondsSince(paused.paused_at, now))}`} testId="headline-paused">
       <StatGrid>
         <Kpi
           label="Paused by"
-          value={auto ? 'The abandonment guardrail' : carrierCopy ? carrierCopy.by : actorName(paused.actor)}
+          value={auto ? 'The abandonment guardrail' : automatic ? automatic.by : actorName(paused.actor)}
           sub={auto
             ? `Abandonment reached ${paused.abandonment_rate_pct_at_pause === null ? 'the ceiling' : pct(paused.abandonment_rate_pct_at_pause)} (ceiling ${ceilingPctText(summary.settings.abandonment_ceiling_pct)}), ${formatZoned(paused.paused_at, zone)}`
-            : carrierCopy
-              ? `Automatic, ${formatZoned(paused.paused_at, zone)}: ${carrierCopy.cause}. ${carrierCopy.action}`
+            : automatic
+              ? `Automatic, ${formatZoned(paused.paused_at, zone)}: ${automatic.cause}. ${automatic.action}`
               : `Supervisor pause, ${formatZoned(paused.paused_at, zone)}`}
           testId="kpi-paused-by"
         />

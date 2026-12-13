@@ -208,6 +208,8 @@ export type AgencySupervisorAgentRow =
  * `AGENCY_STALL_PRIORITY`.
  */
 export type AgencyStallCode =
+  /** 0. Auto-paused because the tenant's account is on hold (TA7). */
+  | 'auto_paused_account_on_hold'
   /** 1. Auto-paused by the abandonment guardrail. */
   | 'auto_paused_abandonment'
   /**
@@ -254,6 +256,7 @@ export type AgencyStallCode =
  * diagnosis a supervisor sees.
  */
 export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
+  'auto_paused_account_on_hold',
   'auto_paused_abandonment',
   'auto_paused_carrier',
   'no_dialable_caller_ids',
@@ -298,6 +301,14 @@ export type CarrierAccountPauseReason = (typeof CARRIER_ACCOUNT_PAUSE_REASONS)[n
  * <1024px layout.
  */
 export type AgencyStall =
+  | {
+      /**
+       * Paused with `pause_reason = 'account_on_hold'` (docs/tenant-access.md TA7): calls start
+       * again only after access is restored and a supervisor resumes the campaign.
+       */
+      code: 'auto_paused_account_on_hold';
+      paused_at: string;
+    }
   | {
       code: 'auto_paused_abandonment';
       /** The rate AS MEASURED when the guardrail fired — frozen. */

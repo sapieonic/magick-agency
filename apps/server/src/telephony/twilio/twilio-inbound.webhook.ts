@@ -15,7 +15,7 @@
 // `sip:` identity, or one of Twilio's keypad spellings, `TWILIO_WITHHELD_CALLERS`) is a null
 // caller, never a refusal.
 import { plivoNumberToE164 } from '@magick-agency/domain/plivo-number';
-import { AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
+import { AGENCY_INBOUND_ON_HOLD_WORDS, AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import type { CallEvent } from '../types.js';
 import { TWILIO_ACCOUNT_SID, TWILIO_CALL_SID } from './twilio-ids.js';
 import { xmlEscape } from './twilio.adapter.js';
@@ -173,8 +173,10 @@ const TWIML = (body: string): string => `<?xml version="1.0" encoding="UTF-8"?><
 export const TWILIO_INBOUND_FALLBACK_TWIML = TWIML(`${SAY("Sorry, we can't take your call right now. Please try again shortly.")}<Hangup/>`);
 
 /** The TwiML for a spoken answer (`seams/inbound-call-router.ts`, `InboundSpokenMessage`). */
-export const TWILIO_INBOUND_SPOKEN_TWIML: Readonly<Record<'closed' | 'callback' | 'busy', string>> = Object.freeze({
+export const TWILIO_INBOUND_SPOKEN_TWIML: Readonly<Record<'closed' | 'callback' | 'busy' | 'on_hold', string>> = Object.freeze({
   closed: TWIML(`${SAY(AGENCY_INBOUND_STANDARD_WORDS.closed)}<Hangup/>`),
   callback: TWIML(`${SAY(AGENCY_INBOUND_STANDARD_WORDS.callback)}<Hangup/>`),
   busy: TWIML(`${SAY(AGENCY_INBOUND_STANDARD_WORDS.busy)}<Hangup/>`),
+  // The account on hold (docs/tenant-access.md TA9): try again later; promises nothing.
+  on_hold: TWIML(`${SAY(AGENCY_INBOUND_ON_HOLD_WORDS)}<Hangup/>`),
 });

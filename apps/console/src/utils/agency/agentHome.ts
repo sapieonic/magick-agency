@@ -3,6 +3,7 @@ import type { AgencyAssignment } from '../../types/agency-campaign';
 import type { AgentLandingArrival } from '../agencyStationExit';
 import { assignmentEntry } from '../agencyAssignmentEntry';
 import type { BandIcon, StationTone } from './stationView';
+import { ON_HOLD_CAMPAIGN_STATUS } from '../tenantAccessCopy';
 
 /**
  * The agent's work picker (`AgentHomePage`, `/dialer`): the step before Start of day when the agent
@@ -51,13 +52,16 @@ export interface WorkStatus {
  * The status line by `campaign_status`. Null when the status is unknown (the server's lookup
  * failed, or a status this client has never heard of): the tile says nothing it cannot stand
  * behind (AS1, hide what does not apply), and the way in stays (`assignmentEntry`).
+ *
+ * The assignment carries no pause reason, so while the account is on hold (`onHold`) a paused list
+ * says the hold paused it rather than blaming the supervisor (TA50).
  */
-export function workStatus(status: string | null | undefined): WorkStatus | null {
+export function workStatus(status: string | null | undefined, onHold = false): WorkStatus | null {
   switch (status) {
     case 'running':
       return { tone: 'ready', icon: 'phone', line: 'Calling is on' };
     case 'paused':
-      return { tone: 'quiet', icon: 'pause', line: 'Paused by your supervisor' };
+      return { tone: 'quiet', icon: 'pause', line: onHold ? ON_HOLD_CAMPAIGN_STATUS : 'Paused by your supervisor' };
     case 'draft':
       return { tone: 'quiet', icon: 'clock', line: 'Not started yet' };
     case 'stopping':
@@ -80,13 +84,14 @@ export interface WorkTile {
   status: WorkStatus | null;
 }
 
-export function workTile(assignment: AgencyAssignment): WorkTile {
+/** `onHold`: the account is on hold (`useTenantAccess().readOnly`), for the status line. */
+export function workTile(assignment: AgencyAssignment, onHold = false): WorkTile {
   const name = assignment.campaign_name?.trim() || AGENT_HOME_COPY.unnamed;
   return {
     campaignId: assignment.campaign_id,
     name,
     canOpen: assignmentEntry(assignment.campaign_status).canEnter,
-    status: workStatus(assignment.campaign_status),
+    status: workStatus(assignment.campaign_status, onHold),
   };
 }
 

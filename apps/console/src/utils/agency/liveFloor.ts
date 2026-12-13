@@ -406,16 +406,18 @@ export interface LiveFloorCampaignCard {
   stale: boolean;
 }
 
+/** `onHold` is whether the account is on hold now (`useTenantAccess().readOnly`), for the stall line (TA50). */
 export function campaignCards(
   reads: readonly HomeCampaignRead[],
   formatInstant: (iso: string) => string,
+  onHold: boolean,
 ): LiveFloorCampaignCard[] {
   return reads.map((read) => ({
     campaign: read.campaign,
     statusLine: statusChangeLine(read, formatInstant),
     callsLive: callsLiveText(read.stats),
     list: listDone(read.stats),
-    stall: read.stats?.stall ? stallCopy(read.stats.stall, formatInstant).headline : null,
+    stall: read.stats?.stall ? stallCopy(read.stats.stall, formatInstant, { onHold }).headline : null,
     predictive: predictiveCardLine(read.stats?.predictive, read.stats?.stall),
     action: floorLifecycleAction(read.campaign.status),
     to: `/agency/campaigns/${read.campaign.id}`,

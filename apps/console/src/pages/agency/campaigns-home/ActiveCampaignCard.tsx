@@ -4,6 +4,7 @@ import { LiveDot } from '@magick-agency/web-ui/components/LiveDot';
 import { formatDate } from '@magick-agency/web-ui/format';
 import { listWorkedRing } from '../../../utils/agency/overview/pulse';
 import { stallCopy } from '../../../utils/agencyHealthStrip';
+import { useTenantAccess } from '../../../contexts/TenantAccessContext';
 import { activeCardFigures, concurrencyLine } from '../../../utils/agencyCampaignsHome';
 import { AgencyCampaignStatusBadge } from '../AgencyCampaignStatusBadge';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
@@ -19,7 +20,9 @@ import styles from '../AgencyCampaignsPage.module.css';
 export function ActiveCampaignCard({ campaign, state }: { campaign: AgencyCampaign; state: CardState }) {
   const stats = readyStats(state);
   const dialing = campaign.status === 'running';
-  const stall = stats?.stall ? stallCopy(stats.stall, formatDate) : null;
+  // Whether the account is on hold now, so a campaign the hold paused says access is back after a restore (TA50).
+  const { readOnly: onHold } = useTenantAccess();
+  const stall = stats?.stall ? stallCopy(stats.stall, formatDate, { onHold }) : null;
   const figures = activeCardFigures(stats);
   const worked = listWorkedRing(stats);
   // Its live calls against its share of the account's lines, when other campaigns run too.
@@ -38,7 +41,7 @@ export function ActiveCampaignCard({ campaign, state }: { campaign: AgencyCampai
               </Link>
             </h3>
           </span>
-          <AgencyCampaignStatusBadge status={campaign.status} />
+          <AgencyCampaignStatusBadge status={campaign.status} pauseReason={campaign.pause_reason} />
         </div>
         <Link to={href} className={`btn-secondary ${styles.liveOpen}`} aria-label={`Open ${campaign.name}`}>
           Open
@@ -50,7 +53,7 @@ export function ActiveCampaignCard({ campaign, state }: { campaign: AgencyCampai
           poll ("5 of 10 lines in use"), and announcing it every ten seconds would
           drown the page. The detail page is where a diagnosis is followed. */}
       {stall && (
-        <p className={styles.stall}>
+        <p className={styles.stall} data-testid="active-campaign-stall">
           <TriangleAlert size={15} aria-hidden="true" />
           <span>{stall.headline}</span>
         </p>

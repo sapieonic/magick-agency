@@ -1383,5 +1383,20 @@
         ]
       }
     }
+  },
+  "tenant_access_on": {
+    "event": "tenant_access",
+    "access": {
+      "level": "read_only",
+      "since": "2026-12-01T04:30:00.000Z",
+      "message": "Payments are overdue. Please finish your calls and speak to your supervisor.",
+      "reason": null,
+      "audience": "agent",
+      "version": 1796099400000
+    }
+  },
+  "tenant_access_off": {
+    "event": "tenant_access",
+    "access": null
   }
 }

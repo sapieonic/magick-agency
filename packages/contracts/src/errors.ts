@@ -1288,3 +1288,24 @@ void _allAbandonClipCodesListed;
 export const AGENCY_ABANDON_CLIP_ERROR_STATUS = {
   abandon_clip_name_taken: 409,
 } as const satisfies Record<AgencyAbandonClipErrorCode, number>;
+
+// ─── 14. Tenant access refusals (an account on hold) ────────────────────────
+//
+// docs/tenant-access.md TA4, TA5: a tenant-scoped write refused because a super-admin put the
+// tenant's account on hold (`read_only`). HTTP 423, body `TenantAccessRefusalBody`
+// (`./api/platform/tenant-access`): `{ error: 'Locked', code: 'tenant_read_only', message }`, the
+// message always `TENANT_ACCESS_REFUSAL_MESSAGE`. Its own family, kept out of every other union: any
+// route may answer it, beside its own codes.
+
+/** Why a write was refused while the account is on hold. */
+export type TenantAccessErrorCode =
+  /** 423. The tenant's account is on hold (read-only): only reads and the TA3 writes are allowed. */
+  'tenant_read_only';
+
+/** Runtime list of {@link TenantAccessErrorCode}. */
+export const TENANT_ACCESS_ERROR_CODES = [
+  'tenant_read_only',
+] as const satisfies readonly TenantAccessErrorCode[];
+
+const _allTenantAccessCodesListed: AllListed<TenantAccessErrorCode, typeof TENANT_ACCESS_ERROR_CODES> = true;
+void _allTenantAccessCodesListed;

@@ -25,21 +25,24 @@ import { saStatusColor, saStatusLabel } from '../../utils/saStatus';
 import { TenantServiceTab } from './tenant-detail/TenantServiceTab';
 import { TenantMembersTab } from './tenant-detail/TenantMembersTab';
 import { CreateAccountModal } from './tenant-detail/CreateAccountModal';
+import { SATenantAccessTab } from './tenant-access/SATenantAccessTab';
+import { OnHoldBadge } from './tenant-access/OnHoldBadge';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import styles from './SATenantDetailPage.module.css';
 
-type TenantTab = 'overview' | 'service' | 'flags' | 'members';
+type TenantTab = 'overview' | 'service' | 'flags' | 'members' | 'access';
 
 const TABS: Array<{ id: TenantTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'service', label: 'Service' },
   { id: 'flags', label: 'Feature Flags' },
   { id: 'members', label: 'Members' },
+  { id: 'access', label: 'Access' },
 ];
 
 export default function SATenantDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { data, loading, error, refreshError, reload } = useSuperAdminTenant(id);
+  const { data, loading, error, refreshError, reload, setAccessLevel } = useSuperAdminTenant(id);
 
   // Active tab — splits the long single-scroll page so each concern (and the
   // Feature Flags table in particular) gets its own surface. Backed by a URL
@@ -210,6 +213,9 @@ export default function SATenantDetailPage() {
               color={saStatusColor(tenant.status)}
               status={tenant.status}
             />
+            {tenant.access_level && tenant.access_level !== 'active' && (
+              <OnHoldBadge />
+            )}
             {/* From every tab: the Service, Flags and Members tabs all list the
                 accounts, and each reloads with `loadAccounts`. */}
             <button type="button" className="btn-primary" onClick={() => setShowCreateAccount(true)}>
@@ -297,6 +303,15 @@ export default function SATenantDetailPage() {
           accounts={accountOptions}
           refreshError={refreshError}
           reload={reload}
+        />
+      )}
+
+      {/* ── Access: put the account on hold, change the hold, restore it ── */}
+      {tab === 'access' && id && (
+        <SATenantAccessTab
+          tenantId={id}
+          tenantName={tenant.name}
+          onChanged={setAccessLevel}
         />
       )}
 

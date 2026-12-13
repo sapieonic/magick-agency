@@ -4,6 +4,8 @@ import 'package:agency_wire/agency_wire.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
+import '../../core/access/tenant_access_copy.dart';
 import '../../core/api/api_error.dart';
 import '../../core/auth/app_gate.dart';
 import '../../core/softphone/overrides.dart' show OverrideNoteBlock, overrideNoteBlock;
@@ -190,7 +192,9 @@ class ContactCallGate {
   int get hashCode => Object.hash(sessionId, blocked);
 }
 
-ContactCallGate callGateOf(StationView? view, String campaignId) {
+ContactCallGate callGateOf(StationView? view, String campaignId, {bool onHold = false}) {
+  // The organisation's account is on hold: no call starts, whatever the station (docs/tenant-access.md).
+  if (onHold) return const ContactCallGate.closed(TenantAccessCopy.notAvailable);
   if (view == null ||
       view.campaignId != campaignId ||
       view.sessionId == null ||
@@ -207,7 +211,7 @@ ContactCallGate callGateOf(StationView? view, String campaignId) {
 }
 
 final myContactsCallGateProvider = Provider.autoDispose.family<ContactCallGate, String>(
-  (ref, campaignId) => callGateOf(ref.watch(stationViewProvider), campaignId),
+  (ref, campaignId) => callGateOf(ref.watch(stationViewProvider), campaignId, onHold: ref.watch(tenantOnHoldProvider)),
 );
 
 /// Whether [c] is one the agent may call now (the server decides; this keeps

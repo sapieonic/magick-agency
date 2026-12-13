@@ -8,8 +8,9 @@ import type { AgencyInboundSummary } from '@magick-agency/contracts/api/agency/i
  * pair of dates, cut at local midnights (TZ is pinned to UTC for the run); the tiles and the
  * per-agent table as the server's numbers say; nothing yet is "no calls"; a bad custom range is
  * refused before any read. "Nobody free to answer" and "All lines busy" are their own tiles, in
- * the Missed list's meaning; calls answered closed while inbound was off or to a number not on a
- * route are counted apart from out of hours. And the range helper on its own.
+ * the Missed list's meaning; calls answered closed while inbound was off, to a number not on a
+ * route or while the account was on hold are counted apart from out of hours. And the range
+ * helper on its own.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -37,7 +38,7 @@ const NOW = new Date('2026-11-09T15:30:00Z');
 function summary(o: Partial<AgencyInboundSummary> = {}): AgencyInboundSummary {
   return {
     from: '2026-11-03T00:00:00.000Z', to: '2026-11-10T00:00:00.000Z', calls: 14, open_hours_calls: 11, after_hours: 2,
-    switched_off: 0, no_route: 0, nobody_free: 1, lines_busy: 1,
+    switched_off: 0, no_route: 0, account_on_hold: 0, nobody_free: 1, lines_busy: 1,
     answered: 5, answer_rate_pct: 45.5, abandoned: 2, abandon_rate_pct: 18.2, avg_answer_seconds: 40, p90_answer_seconds: 76,
     voicemails: 2, overflow: 2, not_served: 0, sticky_calls: 4, sticky_answered: 2, sticky_hit_rate_pct: 50, missed: 8,
     missed_handled: 1,
@@ -163,6 +164,18 @@ describe('the page', () => {
       '1711 while open · 2 out of hours · 2 while inbound was off · 1 to a number not on a route');
     expect(screen.getByTestId('summary-switched-off').textContent).toBe('2inbound was switched off, so they heard the closed message');
     expect(screen.getByTestId('summary-no-route').textContent).toBe('1rang a number no inbound route answers, so they heard the closed message');
+  });
+
+  it('counts calls while the account was on hold apart, so the Calls tile adds up, only when there were any', async () => {
+    await renderPage();
+    expect(screen.queryByTestId('summary-account-on-hold')).toBeNull();
+    expect(screen.getByTestId('summary-calls').textContent).not.toContain('on hold');
+    cleanup();
+    mocks.getInboundSummary.mockResolvedValue(summary({ calls: 150, open_hours_calls: 100, after_hours: 10, account_on_hold: 40 }));
+    await renderPage();
+    expect(screen.getByTestId('summary-calls').textContent).toBe('150100 while open · 10 out of hours · 40 while on hold');
+    expect(screen.getByTestId('summary-account-on-hold').textContent).toBe(
+      '40your organisation’s account was on hold, so they heard the service is not available');
   });
 
   it('a dash, not 0%, when a rate has nothing to divide by', async () => {

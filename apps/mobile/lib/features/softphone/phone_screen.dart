@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 
+import '../../app/theme/tokens.dart';
 import '../../core/softphone/softphone_view.dart';
 import '../preflight/preflight_checks.dart';
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import '../station/station_providers.dart';
 import 'parts/session_cards.dart';
 import 'softphone_copy.dart';
@@ -138,7 +140,14 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
             // Landscape and tablets: a readable column, not a 1000 px line.
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
-              child: KeyedSubtree(key: ValueKey(screen.runtimeType), child: body),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // The organisation's account on hold (docs/tenant-access.md): above whatever the tab shows.
+                  const TenantAccessBanner(padding: EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 0)),
+                  Expanded(child: KeyedSubtree(key: ValueKey(screen.runtimeType), child: body)),
+                ],
+              ),
             ),
           ),
         ),

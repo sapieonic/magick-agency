@@ -19,6 +19,7 @@ import type {
 } from './floor-assist';
 import type { AllListed } from '../primitives';
 import type { AgencyDiallingMode } from './predictive';
+import type { TenantAccessView } from '../api/platform/tenant-access';
 
 // ─── Which client is on the other end ───────────────────────────────────────
 
@@ -252,7 +253,25 @@ export type AgencyStationServerFrame =
   // (`AGENCY_STATION_FLOOR_ASSIST_EVENTS`): every console, a phone that declared `caps=floor_assist`.
   | AgencyStationSupervisorMessageFrame
   | AgencyStationHelpAnsweredFrame
-  | AgencyStationHelpClearedFrame;
+  | AgencyStationHelpClearedFrame
+  // Tenant access (docs/tenant-access.md TA14, TA16): the account put on hold or restored. To
+  // every station, whatever its capabilities.
+  | AgencyStationTenantAccessFrame;
+
+/**
+ * The tenant's account was put on hold, its hold message changed, or access was restored
+ * (docs/tenant-access.md TA14, TA16). Sent right after `ready` when the account is on hold, and
+ * to every live station of the tenant on each change. Never capability-filtered: every agent
+ * must be told.
+ *
+ * `access` is always the AGENT view (`audience: 'agent'`, `reason: null`), whoever holds the
+ * station; a supervisor's console refreshes its session for the staff view. `null` means access
+ * was restored.
+ */
+export interface AgencyStationTenantAccessFrame {
+  event: 'tenant_access';
+  access: TenantAccessView | null;
+}
 
 /**
  * The inbound call frames: sent only to a station that can take inbound calls

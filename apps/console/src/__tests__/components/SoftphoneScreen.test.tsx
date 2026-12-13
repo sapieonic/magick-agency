@@ -11,6 +11,10 @@ const api = vi.hoisted(() => ({
   markManualCallDnc: vi.fn(),
 }));
 vi.mock('../../api/softphone', () => api);
+const hold = vi.hoisted(() => ({ readOnly: false }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: hold.readOnly, applyStationAccess: () => {} }),
+}));
 
 import { SOFTPHONE_MUTED_AT_ANSWER_COPY } from '../../hooks/useSoftphone';
 import { callFromHint } from '../../components/softphone/StationSoftphone';
@@ -49,7 +53,10 @@ beforeEach(() => {
   ringback = fakeRingback();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  hold.readOnly = false;
+});
 
 describe('the customer card follows the call’s campaign’s number setting (AS19 S3(b))', () => {
   const bootstrapWith = (phoneDisplay: 'full' | 'masked' | undefined) => ({
@@ -1191,5 +1198,37 @@ describe('promise outcomes need a contact the call claimed (PT13)', () => {
     });
     await mount();
     expect(screen.getByText('Promised to pay')).toBeTruthy();
+  });
+});
+
+describe('while the account is on hold (docs/tenant-access.md TA4, TA39)', () => {
+  const type = (number: string) => fireEvent.change(screen.getByTestId('dial-number'), { target: { value: number } });
+
+  it('Call stays off with the reason, as its title and under the pad, and neither a click nor Enter dials', async () => {
+    hold.readOnly = true;
+    api.placeManualCall.mockResolvedValue({ ok: true, value: manualCall() });
+    await mount();
+    type('9820461733');
+    const call = screen.getByTestId('dial-call');
+    expect(call.getAttribute('aria-disabled')).toBe('true');
+    expect(call.getAttribute('title')).toBe('Not available while on hold');
+    expect(screen.getByTestId('dial-reason').textContent).toBe('Not available while on hold');
+    await act(async () => {
+      fireEvent.click(call);
+      press('Enter');
+    });
+    expect(api.placeManualCall).not.toHaveBeenCalled();
+  });
+
+  it('with the account active, the same number dials', async () => {
+    api.placeManualCall.mockResolvedValue({ ok: true, value: manualCall() });
+    await mount();
+    type('9820461733');
+    expect(screen.getByTestId('dial-call').getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId('dial-call').getAttribute('title')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('dial-call'));
+    });
+    expect(api.placeManualCall).toHaveBeenCalledTimes(1);
   });
 });

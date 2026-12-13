@@ -278,6 +278,8 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   // Under Team: the group is the workspace's administration, and an account is
   // where a team works.
   { value: 'account.created', label: 'Account created', group: 'Team', product: 'platform' },
+  // Under Team, with the account: the hold is on the whole organisation (docs/tenant-access.md).
+  { value: 'tenant.access_changed', label: 'Account access changed', group: 'Team', product: 'platform' },
 ] as const satisfies readonly AuditActionOption[];
 
 /**

@@ -152,6 +152,12 @@ export function useStationShortcuts(
       if (key === 'a') {
         // One key for two verbs, because the rail says which one is on offer and
         // the agent is never asked to remember.
+        // On hold (docs/tenant-access.md TA4) going available is refused: the key does nothing,
+        // as the disabled Start work and Start calls again do nothing.
+        if (cons.readOnly) {
+          shortcutUsed('a', false);
+          return;
+        }
         if (agentState === 'offline') {
           // The redesigned station: Start work as its button does it, and nothing on a screen
           // without it (01b, a check failed). Without screen keys, the older bare go-available.

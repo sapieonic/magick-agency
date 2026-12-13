@@ -590,10 +590,15 @@ type AgencyCampaignStatsShapedField =
 /**
  * Why a campaign is paused (`agency_campaigns.pause_reason`): `supervisor`, a person pressed
  * Pause; `abandonment_ceiling`, the abandonment guardrail paused it; otherwise one of
- * `CARRIER_ACCOUNT_PAUSE_REASONS`, its carrier account cannot dial. The column's CHECK is the
+ * `CARRIER_ACCOUNT_PAUSE_REASONS`, its carrier account cannot dial; `account_on_hold`, a super-admin
+ * put the tenant's account on hold (docs/tenant-access.md TA7). The column's CHECK is the
  * authority; a console reads an unknown value as "not the guardrail's".
  */
-export type AgencyCampaignPauseReason = 'supervisor' | 'abandonment_ceiling' | Core.CarrierAccountPauseReason;
+export type AgencyCampaignPauseReason =
+  | 'supervisor'
+  | 'abandonment_ceiling'
+  | Core.CarrierAccountPauseReason
+  | 'account_on_hold';
 
 export interface AgencyCampaign {
   id: string;

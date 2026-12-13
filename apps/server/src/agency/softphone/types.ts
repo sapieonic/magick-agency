@@ -17,6 +17,8 @@ import type {
   AgencySoftphoneDncListedRefusal,
   AgencySoftphoneErrorCode,
 } from '@magick-agency/contracts/agency';
+import type { TenantAccessErrorCode } from '@magick-agency/contracts/errors';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import type { CallFieldIssue } from './call-fields.js';
 import { promiseRefusalMessage } from '../disposition.js';
 
@@ -71,6 +73,13 @@ export type SoftphoneRefusal =
   | { code: 'station_unavailable' }
   | { code: 'dial_failed' }
   | { code: 'carrier_account_unavailable' }
+  /**
+   * The tenant's account is on hold: the bridge's bottom guard refused the dial
+   * (docs/tenant-access.md TA6), or the return from the soft phone would end a started break
+   * as `available` (TA51). The tenant access family's code, not a soft-phone one. The API
+   * layer answers it 423 with `TenantAccessRefusalBody`, as the request gate does.
+   */
+  | { code: 'tenant_read_only' }
   | { code: 'call_not_found' }
   | { code: 'call_settled'; call: AgencyManualCall }
   | {
@@ -83,8 +92,12 @@ export type SoftphoneRefusal =
 
 // Every refusal code is a contract code (the reverse is not required: the API
 // layer owns `softphone_disabled`, `session_on_campaign`, `session_on_softphone`
-// and `settings_invalid`).
-type _UnlistedRefusal = Exclude<SoftphoneRefusal['code'], AgencySoftphoneErrorCode | 'inbound_call_live'>;
+// and `settings_invalid`). Two come from other families: `inbound_call_live` (inbound) and
+// `tenant_read_only` (tenant access).
+type _UnlistedRefusal = Exclude<
+  SoftphoneRefusal['code'],
+  AgencySoftphoneErrorCode | 'inbound_call_live' | TenantAccessErrorCode
+>;
 const _everyRefusalIsAContractCode: _UnlistedRefusal extends never ? true : _UnlistedRefusal = true;
 void _everyRefusalIsAContractCode;
 
@@ -126,6 +139,7 @@ export function softphoneRefusalMessage(refusal: SoftphoneRefusal): string {
     case 'concurrency_limit': return 'All lines are busy. Try again shortly.';
     case 'station_unavailable': return 'Your station is not connected.';
     case 'dial_failed': return 'That could not be done just now. Nothing was dialled or changed; try again.';
+    case 'tenant_read_only': return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'carrier_account_unavailable': return 'The carrier account this caller ID is on cannot place calls: it needs attention. Nothing was dialled. Contact support, or use another caller ID.';
     case 'call_not_found': return 'Call not found.';
     case 'call_settled': return 'This call\'s outcome is already saved or has lapsed.';

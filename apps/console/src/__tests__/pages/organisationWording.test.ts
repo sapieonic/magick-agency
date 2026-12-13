@@ -69,7 +69,8 @@ describe('the organisation, in so many words', () => {
       copySayingIt(path, readFileSync(path, 'utf8')).map((copy) => `${path.slice(SRC.length + 1)}: ${copy}`),
     );
     expect(said).toEqual([]);
-  });
+  // It parses every console source file with the TypeScript compiler: about 5 s on a CI runner, past Vitest's default.
+  }, 60_000);
 
   it('reads copy, not identifiers or comments', () => {
     const sample = [

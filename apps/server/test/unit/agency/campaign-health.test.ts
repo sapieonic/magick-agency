@@ -173,6 +173,28 @@ describe('the health strip shows one diagnosis, and it is the right one', () => 
   });
 });
 
+describe('the account-on-hold diagnosis (docs/tenant-access.md TA7)', () => {
+  it('a campaign paused for the account hold is named, with when, and outranks every other diagnosis', () => {
+    const pausedAt = new Date('2026-12-01T04:30:00Z');
+    const inputs = everythingWrong();
+    const { stall, other_stalls } = campaignHealth({
+      ...inputs,
+      campaign: campaign({ status: 'paused', pause_reason: 'account_on_hold', paused_at: pausedAt }),
+    });
+    expect(stall).toEqual({ code: 'auto_paused_account_on_hold', paused_at: pausedAt.toISOString() });
+    expect(other_stalls).not.toContain('auto_paused_abandonment');
+    expect(other_stalls).not.toContain('auto_paused_carrier');
+  });
+
+  it('no other pause is an account hold', () => {
+    for (const reason of ['supervisor', 'abandonment_ceiling', ...CARRIER_ACCOUNT_PAUSE_REASONS] as const) {
+      const codes = diagnoseAll(healthy({ campaign: campaign({ status: 'paused', pause_reason: reason, paused_at: new Date() }) }))
+        .map((s) => s.code);
+      expect(codes).not.toContain('auto_paused_account_on_hold');
+    }
+  });
+});
+
 describe('the carrier-account diagnoses', () => {
   it.each(CARRIER_ACCOUNT_PAUSE_REASONS)('an automatic `%s` pause is named, with its reason and when', (reason) => {
     const pausedAt = new Date('2026-11-04T09:00:00Z');

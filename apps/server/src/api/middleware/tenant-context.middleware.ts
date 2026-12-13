@@ -8,6 +8,8 @@ import {
 } from '../../services/tenant-name-resolver.js';
 import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
 import { selectMembership } from '../../rbac/select-membership.js';
+import { applyTenantAccessGate } from '../../tenant-access/request-gate.js';
+import { malformedScopeHeader } from './scope-header-shape.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -89,10 +91,15 @@ async function accountBelongsToTenant(accountId: string, tenantId: string): Prom
  * and attaches tenantId, accountId, and membership to the request.
  */
 export async function tenantContextMiddleware(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-  // Lower-cased once, here: the ids are compared as strings below (`selectMembership`'s account
-  // seat, the account's tenant) and form the membership cache key, while Postgres reads a uuid in
-  // any case. An upper-case X-Account-Id must not miss an account seat and fall back to a wider
-  // tenant-wide role, nor cache under a key the invalidation never deletes.
+  // The ids must be hyphenated uuids, refused before any lookup (`malformedScopeHeader`, the
+  // agency plugin's answer too), then lower-cased once, here, which makes them canonical: they are
+  // compared as strings below (`selectMembership`'s account seat, the account's tenant), form the
+  // membership cache key and key the tenant access gate, while Postgres reads a uuid in any case
+  // and in other spellings (`{…}`, no hyphens). Another spelling must not miss an account seat and
+  // fall back to a wider tenant-wide role, cache under a key the invalidation never deletes, nor
+  // miss the gate's entry for a held tenant and write as if it were active.
+  const malformed = malformedScopeHeader(request.headers);
+  if (malformed) return reply.code(malformed.status).send(malformed.body);
   const tenantId = lowerHeader(request.headers['x-tenant-id']);
   const accountId = lowerHeader(request.headers['x-account-id']);
 
@@ -149,6 +156,10 @@ export async function tenantContextMiddleware(request: FastifyRequest, reply: Fa
   request.accountId = accountId;
   request.membership = membership;
   await attachTenantAccountNames(request, tenantId, accountId);
+  // Tenant access (docs/tenant-access.md TA4, TA14): the `x-tenant-access` header on every
+  // tenant-scoped answer, and 423 for a write the tenant's level does not allow. Last, so the
+  // tenant is proved first; every tenant-scoped route runs this middleware exactly once.
+  if (!applyTenantAccessGate(request, reply)) return reply;
 }
 
 /** A header's value lower-cased; undefined when absent or empty. */

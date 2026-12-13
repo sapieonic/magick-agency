@@ -78,6 +78,8 @@ final Map<String, Map<String, Decoder>> decoders = {
       'reserved_call_later',
       'ready_help_open_ready',
       'reserved_facts_chosen',
+      'tenant_access_on',
+      'tenant_access_off',
     ])
       name: (j) => StationFrame.decode(jsonEncode(j)),
   },
@@ -291,6 +293,8 @@ final Map<String, Map<String, Decoder>> decoders = {
     'client_config': ClientConfig.fromJson,
     'uplink_probe_response': (j) => j['received_bytes']! as int,
     'error_not_staffed': ErrorBody.fromJson,
+    'session_response_on_hold': SessionResponse.fromJson,
+    'error_tenant_read_only': ErrorBody.fromJson,
   },
   'floor-assist.json': {
     'help_response_raised': HelpResponse.fromJson,
@@ -467,6 +471,8 @@ Iterable<WireEnum?> enumsOf(Object o) => switch (o) {
   // `session_refusal` is a sign-in code, not an agency one.
   final ErrorBody e when e.codeRaw == null || SessionRefusalCode.fromWire(e.codeRaw) != SessionRefusalCode.unknown =>
     const [],
+  // A refusal while the account is on hold is read through `tenantAccessCode`.
+  final ErrorBody e when e.tenantAccessCode != TenantAccessErrorCode.unknown => [e.tenantAccessCode],
   // A floor assist refusal is read through `floorAssistCode`.
   final ErrorBody e when e.floorAssistCode != FloorAssistErrorCode.unknown => [e.floorAssistCode],
   // An away-ring refusal is read through `awayRingCode`.

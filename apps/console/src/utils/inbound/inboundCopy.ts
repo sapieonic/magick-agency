@@ -1,5 +1,6 @@
 import type { InboundRefusal } from '../../api/inbound';
 import { statClock } from '../format/duration';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import {
   AGENCY_INBOUND_CLIP_UPLOAD_LIMITS,
   AGENCY_INBOUND_ROUTE_LIMITS,
@@ -67,6 +68,8 @@ export const RECORDING_UPLOAD_REFUSAL_COPY: Record<AgencyInboundClipInvalidReaso
 
 /** A refusal in the console's words, naming the number when there is one. */
 export function inboundRefusalCopy(refusal: InboundRefusal, numberLabel?: (id: string) => string | null): string {
+  // The account is on hold (docs/tenant-access.md TA5): the hold's sentence, never a code's.
+  if (refusal.held) return TENANT_ACCESS_REFUSAL_MESSAGE;
   if (refusal.code === 'unknown') return refusal.message;
   const base = INBOUND_REFUSAL_COPY[refusal.code];
   const label = refusal.phoneNumberId ? numberLabel?.(refusal.phoneNumberId) : null;

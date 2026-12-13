@@ -29,14 +29,20 @@ import type { PoolClient } from 'pg';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { enqueueRunsForAttempt, underSavepoint, type ActionRunEnqueueSummary } from './action-run-enqueue.js';
 import { automationsEnabled } from './gate.js';
+import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
 
 const log = createChildLogger({ component: 'agency-automation-hook' });
 
 /**
- * The flag for the account, failing open (module note). Never throws. `at` names where it was read
+ * The flag for the account, failing open (module note), and false for a tenant whose account is on
+ * hold. Never throws. `at` names where it was read
  * for the log: an outcome save (the default) or a campaign transition (`transition-hook.ts`).
  */
 export async function readAutomationGate(tenantId: string, accountId: string, at: 'outcome_save' | 'campaign_transition' = 'outcome_save'): Promise<boolean> {
+  // The tenant's account on hold (docs/tenant-access.md TA10): no new runs, at an outcome save or a
+  // campaign transition (the hold's own auto-pause included). Not failing open: an in-memory read
+  // through the seam that cannot throw. The worker cancels any run already queued.
+  if (!getTenantAccessGate().allowsBackground(tenantId)) return false;
   try {
     return await automationsEnabled(tenantId, accountId);
   } catch (err) {

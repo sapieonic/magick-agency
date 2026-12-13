@@ -1,11 +1,12 @@
 import 'dart:async';
 
-import 'package:agency_wire/agency_wire.dart' show StationFrame;
+import 'package:agency_wire/agency_wire.dart' show StationFrame, TenantAccessView;
 import 'package:agent_audio/agent_audio.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../access/tenant_access.dart' show tenantAccessSyncProvider;
 import '../audio/audio_engine.dart';
 import '../auth/app_gate.dart';
 import '../lifecycle/app_lifecycle.dart';
@@ -71,6 +72,12 @@ final stationFrameDecoderProvider = Provider<StationFrame Function(String)>((ref
 /// signs out only once no call or wrap-up is live.
 final stationUnauthorizedSinkProvider = Provider<void Function(Object error)>(
   (ref) => (error) => ref.read(appGateProvider.notifier).reportError(error),
+);
+
+/// Where the station's `tenant_access` frame goes (docs/tenant-access.md TA14): the app's tenant
+/// access, which the banner and the controls the hold turns off read. Null is restored.
+final stationTenantAccessSinkProvider = Provider<void Function(TenantAccessView? access)>(
+  (ref) => (access) => ref.read(tenantAccessSyncProvider).applyStationFrame(access),
 );
 
 /// Whether the agent wants sounds on this phone (Me → Sounds: "Ring and call tones on this

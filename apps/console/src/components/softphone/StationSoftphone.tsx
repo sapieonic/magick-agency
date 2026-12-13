@@ -36,6 +36,7 @@ import type { SoftphoneState } from '../../hooks/useSoftphone';
 import type { ServerClock } from '../../hooks/useServerClock';
 import type { StationConnection } from '../../hooks/agencyStation/types';
 import type { AgencyManualCall } from '../../types/softphone';
+import { ON_HOLD_CONTROL_HINT } from '../../utils/tenantAccessCopy';
 import styles from '../agency/station/Station.module.css';
 import side from '../agency/station/SideView.module.css';
 
@@ -454,14 +455,18 @@ export function SoftphoneScreen({
   );
 }
 
-/** Why Call cannot dial yet, keyed on what the soft phone says is missing; null when it can. */
+/**
+ * Why Call cannot dial yet; null when it can. The soft phone's own reason
+ * (`dialUnavailableReason`, in its order: the account hold first, since nothing else can fix it,
+ * then the line, the setup, the work and the numbers), with the station's word for a line still
+ * coming up, then what is wrong with the number typed.
+ */
 function dialReason(sp: SoftphoneState, connection: StationConnection): string | null {
-  if (connection === 'connecting' || connection === 'idle') return SIDE_COPY.connectingPhone;
-  if (connection !== 'open') return SIDE_COPY.notConnected;
-  if (!sp.bootstrap) return SIDE_COPY.loading;
-  // The account asks for a work on every call: Call stays off until one is chosen.
-  if (sp.campaignRequired && sp.tagCampaignId === null) return SIDE_COPY.chooseWorkHint;
-  if (sp.callerIdOptions.length === 0) return SIDE_COPY.noCallerId;
+  const reason = sp.dialUnavailableReason;
+  if (reason === SIDE_COPY.notConnected && (connection === 'connecting' || connection === 'idle')) {
+    return SIDE_COPY.connectingPhone;
+  }
+  if (reason !== null) return reason;
   if (sp.number.length > 0 && sp.dialBlock) return DIAL_BLOCK_WORDS[sp.dialBlock];
   return null;
 }
@@ -552,6 +557,7 @@ function DialCard({
         className={`${styles.btn} ${styles.btnBig} ${styles.btnGo} ${side.callButton}`}
         // Faded, never `disabled`: a press that cannot dial says why, and focus stays here.
         aria-disabled={!sp.canDial || undefined}
+        title={sp.onHold && !sp.call ? ON_HOLD_CONTROL_HINT : undefined}
         aria-describedby={reason || sp.dialError ? reasonId : undefined}
         aria-keyshortcuts="Enter"
         onClick={(event) => {

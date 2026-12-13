@@ -1,5 +1,5 @@
 import { API_BASE } from '../config';
-import { apiFetch } from './client';
+import { apiFetch, isTenantReadOnlyError } from './client';
 import { fetchAudioBlobUrl, type BlobAudio } from './blobAudio';
 import { errorCode, errorStatus } from '../utils/agencyErrors';
 import {
@@ -122,6 +122,8 @@ export interface InboundRefusal {
   allowedCodes: string[] | null;
   /** `inbound_disposition_invalid`: which rule refused. */
   reason: InboundDispositionRule | null;
+  /** Refused because the tenant's account is on hold (423 `tenant_read_only`, docs/tenant-access.md TA5). */
+  held?: boolean;
 }
 
 /** Which rule refused an outcome (`inbound_disposition_invalid`). */
@@ -168,6 +170,7 @@ export function parseInboundRefusal(err: unknown): InboundRefusal {
     reason: typeof body['reason'] === 'string' && DISPOSITION_RULES.has(body['reason'])
       ? (body['reason'] as InboundDispositionRule)
       : null,
+    held: isTenantReadOnlyError(err),
   };
 }
 

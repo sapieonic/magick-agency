@@ -1562,7 +1562,8 @@ an unlinked one, or one on another route answers its own 409 with `phone_number_
 malformed id is the family's 404. Missed rows carry `assignee_departed` (the public layer's: the
 assignee is no longer an active member who can work the account's rows), `handled_reason`
 (`marked`, `reached`; null while open) and, on a `closed` row, `closed_cause` (`hours`,
-`switched_off`, `no_route`, `credential_inactive`; 0030). Audit: `agency_inbound_route.created` (`numbers_added`),
+`switched_off`, `no_route`, `credential_inactive`; 0030; and `account_on_hold`, 0101,
+`tenant-access.md` TA9). Audit: `agency_inbound_route.created` (`numbers_added`),
 `.updated` (`fields`, `numbers_added`, `numbers_removed`; not written when nothing changed),
 `.deleted` (`numbers_removed`), `agency_inbound_call.handled` (`reason`; only when this request
 marked it), `agency_inbound_call.reassigned` (`from`, `to`; only when it changed),
@@ -1732,8 +1733,9 @@ holds are `packages/contracts/src/agency/inbound.ts`, pinned by
   `idx_agency_inbound_calls_account_arrived` (the summary's range). Inventory:
   `packages/db/BASELINE.md` "0028", "0030".
 - **`closed_cause`** (0030): why the answer treated the caller as closed, stamped by the router at
-  arrival: `hours`, `switched_off` (the kill switch), `no_route`, `credential_inactive`; NULL when
-  the route was open. Backfilled for the closed calls before it (`no_route` without a route, else
+  arrival: `hours`, `switched_off` (the kill switch), `no_route`, `credential_inactive`, and
+  `account_on_hold` (0101: the tenant's account on hold, checked first; `tenant-access.md` TA9);
+  NULL when the route was open. Backfilled for the closed calls before it (`no_route` without a route, else
   `hours`).
 - **`agency_calls.origin`** += `inbound` with `inbound_call_id`; the origin CHECK is rewritten; the
   manual-correlation CHECK (0005) needed no change, since its arms already keep an inbound leg's
@@ -1945,10 +1947,13 @@ arrived in `[from, to)` and have ENDED (a live call counts once it ends), two st
 
 - **calls**; the calls answered with the closed message (or a voicemail taken out of hours: Missed
   reason `closed`), by why (`closed_cause`, 0030): **after hours** (out of the route's hours or a
-  holiday), **switched off** (the kill switch), **no route** (the number reaches none), and an
-  inactive credential, which counts as not served; a closed call with no cause recorded is after
-  hours with a route, no route without one. **Open-hours calls**: the rest less `rejected` (turned
-  away at the answer), the denominator of every rate;
+  holiday), **switched off** (the kill switch), **no route** (the number reaches none), **account on
+  hold** (`account_on_hold`, 0101: the organisation's account was on hold, `tenant-access.md` TA9),
+  and an inactive credential, which counts as not served; a closed call with no cause recorded is
+  after hours with a route, no route without one. **Open-hours calls**: the rest less `rejected`
+  (turned away at the answer), the denominator of every rate. The console's Calls tile breaks the
+  calls down as while open and out of hours, then while inbound was off, to a number not on a route
+  and while on hold ("40 while on hold"), each only when there were any;
 - **answered** and the **answer rate** (answered ÷ open-hours calls); **abandoned**
   (`abandoned_in_queue`) and the **abandon rate** (÷ open-hours calls);
 - **time to answer**: arrival to being put through (`bridged_at - arrived_at`, the greeting

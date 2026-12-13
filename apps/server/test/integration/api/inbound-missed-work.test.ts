@@ -658,6 +658,8 @@ describe('GET /inbound/summary', () => {
     await ended(day(5), { outcome: 'closed', follow_up_status: 'open', follow_up_reason: 'closed', closed_cause: 'no_route' });
     await ended(day(5), { outcome: 'closed', follow_up_status: 'open', follow_up_reason: 'closed' });
     await ended(day(5), { outcome: 'closed', follow_up_status: 'open', follow_up_reason: 'closed', closed_cause: 'credential_inactive', route_id: routeId });
+    // The account on hold (docs/tenant-access.md TA9): closed, counted apart, outside the rates.
+    await ended(day(5), { outcome: 'closed', follow_up_status: 'open', follow_up_reason: 'closed', closed_cause: 'account_on_hold', route_id: routeId });
     // Not served: failed and refused.
     await ended(day(4), { outcome: 'failed', follow_up_status: 'open', follow_up_reason: 'failed' });
     await ended(day(4), { outcome: 'rejected' });
@@ -675,11 +677,12 @@ describe('GET /inbound/summary', () => {
     expect(res.json()).toEqual({
       from: day(0).toISOString(),
       to: day(7).toISOString(),
-      calls: 20,
+      calls: 21,
       open_hours_calls: 11,
       after_hours: 3,
       switched_off: 2,
       no_route: 2,
+      account_on_hold: 1,
       answered: 5,
       answer_rate_pct: 45.5,
       abandoned: 2,
@@ -695,7 +698,7 @@ describe('GET /inbound/summary', () => {
       sticky_calls: 4,
       sticky_answered: 2,
       sticky_hit_rate_pct: 50,
-      missed: 14,
+      missed: 15,
       missed_handled: 2,
       agents: [
         { user_id: agent(0).id, name: 'agent 0.0', answered: 3, talk_seconds: 180 },
@@ -720,7 +723,7 @@ describe('GET /inbound/summary', () => {
     await withFlagOff(async () => {
       const res = await call('GET', range(day(0), day(7)), sup());
       expect(res.statusCode, res.body).toBe(200);
-      expect(res.json().calls).toBe(20);
+      expect(res.json().calls).toBe(21);
     });
   });
 });

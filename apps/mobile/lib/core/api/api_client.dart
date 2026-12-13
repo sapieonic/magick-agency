@@ -4,6 +4,7 @@ import 'dart:io' show SocketException, HandshakeException;
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:http/http.dart' as http;
 
 import '../env.dart';
@@ -32,6 +33,37 @@ class RequestScope {
   }
 }
 
+/// What one tenant-scoped answer said about its organisation's account
+/// (docs/tenant-access.md TA14, TA16): the `x-tenant-access` header, and
+/// whether the request was refused because the account is on hold (423
+/// `tenant_read_only`). [tenantId] is the workspace the request was sent for.
+@immutable
+class TenantAccessSeen {
+  const TenantAccessSeen({required this.tenantId, this.header, this.refused = false});
+
+  final String tenantId;
+
+  /// `active` or `read_only; v=<version>`; null when the answer had none (an
+  /// older server, or a route that is not tenant-scoped).
+  final String? header;
+  final bool refused;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TenantAccessSeen && other.tenantId == tenantId && other.header == header && other.refused == refused;
+  @override
+  int get hashCode => Object.hash(tenantId, header, refused);
+  @override
+  String toString() => 'TenantAccessSeen($tenantId, $header, refused=$refused)';
+}
+
+/// Told of every [TenantAccessSeen]; it must not throw (the client also
+/// swallows anything it does).
+typedef TenantAccessSink = void Function(TenantAccessSeen seen);
+
+/// The answer's header for the organisation's account access.
+const tenantAccessHeader = 'x-tenant-access';
+
 /// The one HTTP client for the agency API.
 ///
 /// Every request carries a fresh Firebase bearer, the tenant/account scope,
@@ -47,6 +79,7 @@ class ApiClient {
     required this._identity,
     required this._scope,
     this.defaultTimeout = const Duration(seconds: 15),
+    this.onTenantAccess,
     Random? random,
   }) : _random = random ?? Random.secure();
 
@@ -57,6 +90,10 @@ class ApiClient {
   final RequestScope _scope;
   final Random _random;
   final Duration defaultTimeout;
+
+  /// Told what each tenant-scoped answer said about the account's access
+  /// ([TenantAccessSeen]); the app's tenant access sync (`core/access/`).
+  final TenantAccessSink? onTenantAccess;
 
   static final _log = Log('api');
 
@@ -90,6 +127,8 @@ class ApiClient {
     final uri = _env.apiBase.replace(path: path, queryParameters: (query == null || query.isEmpty) ? null : query);
     final requestId = _newRequestId();
     final logged = loggableApiPath(path);
+    // The workspace the headers name (read once: the scope can change while the request is out).
+    final scopedTenant = scoped ? _scope.tenantId : null;
     // A Uint8List goes as raw octets (the pre-flight upload probe); anything else as JSON.
     final bytesBody = body is Uint8List ? body : null;
     final encodedBody = body == null || bytesBody != null ? null : jsonEncode(body);
@@ -119,7 +158,7 @@ class ApiClient {
         headers['authorization'] = 'Bearer $token';
       }
       if (scoped) {
-        final tenant = _scope.tenantId;
+        final tenant = scopedTenant;
         if (tenant != null) headers['x-tenant-id'] = tenant;
         final account = _scope.accountId;
         if (account != null) headers['x-account-id'] = account;
@@ -155,6 +194,9 @@ class ApiClient {
     final status = response.statusCode;
     _log.debug('$method $logged → $status in ${ms}ms', {'request_id': requestId});
 
+    final header = response.headers[tenantAccessHeader];
+    if (scopedTenant != null && header != null && status != 423) _tellAccess(TenantAccessSeen(tenantId: scopedTenant, header: header));
+
     final decoded = _decode(response, path);
     if (status >= 200 && status < 300) return decoded;
     if (status == 401) throw const ApiUnauthorized();
@@ -172,7 +214,20 @@ class ApiClient {
     if (error.isServerError) {
       _log.error('$method $logged failed', {'status': status, 'request_id': error.requestId});
     }
+    if (scopedTenant != null && status == 423) {
+      _tellAccess(TenantAccessSeen(tenantId: scopedTenant, header: header, refused: error.isTenantReadOnly));
+    }
     throw error;
+  }
+
+  void _tellAccess(TenantAccessSeen seen) {
+    final sink = onTenantAccess;
+    if (sink == null) return;
+    try {
+      sink(seen);
+    } catch (e) {
+      _log.warn('tenant access sink failed', {'error': e.runtimeType.toString()});
+    }
   }
 
   Object? _decode(http.Response response, String path) {

@@ -67,6 +67,8 @@ import type { ServerClock } from './useServerClock';
 import { useLatestRef } from './useLatestRef';
 import { useCallNotesAutosave, type NotesSaveSettled } from './useCallNotesAutosave';
 import type { StationConnection } from './agencyStation/types';
+import { useTenantAccess } from '../contexts/TenantAccessContext';
+import { ON_HOLD_CONTROL_HINT } from '../utils/tenantAccessCopy';
 import type { AgencyDisposition } from '../types/agency';
 import type {
   AgencyCallField,
@@ -221,6 +223,12 @@ export interface SoftphoneState {
   canDial: boolean;
   /** Why Call is unavailable beyond the number itself (not connected, a call in progress). */
   dialUnavailableReason: string | null;
+  /**
+   * The tenant's account is on hold (docs/tenant-access.md TA4): Call stays faded with
+   * `ON_HOLD_CONTROL_HINT` as its reason and title, and nothing is dialled. A call already on
+   * goes on and is saved as usual.
+   */
+  onHold: boolean;
   placing: boolean;
   dialError: string | null;
   dial: () => void;
@@ -713,23 +721,27 @@ export function useSoftphone(options: UseSoftphoneOptions): SoftphoneState {
   );
 
   const dialBlock = dialBlockReason(number);
+  const { readOnly: onHold } = useTenantAccess();
   const dialUnavailableReason = finishNotice ?? (
-    connection !== 'open'
-      ? SIDE_COPY.notConnected
-      : !bootstrap || !sessionId
-        ? SIDE_COPY.loading
-        : call
-          ? phase === 'outcome'
-            ? SOFTPHONE_REFUSAL_COPY.outcome_pending
-            : SIDE_COPY.callGoingOn
-          // Before the numbers: with no work chosen the list of numbers is not the call's own.
-          : noWorkToDial
-            ? SIDE_COPY.noRunningWorkTitle
-            : campaignRequired && tagDraft === null
-              ? SIDE_COPY.chooseWorkHint
-              : callerIdOptions.length === 0
-                ? SIDE_COPY.noCallerId
-                : null);
+    // Before the call's own reasons: on hold, no call starts (TA4), but one already on finishes.
+    onHold && !call
+      ? ON_HOLD_CONTROL_HINT
+      : connection !== 'open'
+        ? SIDE_COPY.notConnected
+        : !bootstrap || !sessionId
+          ? SIDE_COPY.loading
+          : call
+            ? phase === 'outcome'
+              ? SOFTPHONE_REFUSAL_COPY.outcome_pending
+              : SIDE_COPY.callGoingOn
+            // Before the numbers: with no work chosen the list of numbers is not the call's own.
+            : noWorkToDial
+              ? SIDE_COPY.noRunningWorkTitle
+              : campaignRequired && tagDraft === null
+                ? SIDE_COPY.chooseWorkHint
+                : callerIdOptions.length === 0
+                  ? SIDE_COPY.noCallerId
+                  : null);
   const canDial = dialUnavailableReason === null && dialBlock === null && !placing;
 
   /**
@@ -1175,6 +1187,7 @@ export function useSoftphone(options: UseSoftphoneOptions): SoftphoneState {
     dialBlock,
     canDial,
     dialUnavailableReason,
+    onHold,
     placing,
     dialError,
     dial,

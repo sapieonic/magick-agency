@@ -6,6 +6,7 @@ import 'package:magick_agency_agent/core/station/station_view.dart';
 import 'package:magick_agency_agent/features/contacts/my_contacts_copy.dart';
 import 'package:magick_agency_agent/features/contacts/my_contacts_screen.dart';
 
+import '../../support/tenant_access_support.dart';
 import 'support.dart';
 
 void main() {
@@ -213,5 +214,35 @@ void main() {
     await pump(tester, size: const Size(360, 640), textScale: 2);
     expect(tester.takeException(), isNull);
     expect(find.text(MyContactsCopy.title), findsOneWidget);
+  });
+
+  group('the account on hold (docs/tenant-access.md)', () {
+    testWidgets('the banner first; no Call and no Retry, and the screen says why; restored, they come back', (tester) async {
+      final c = await pump(tester);
+      await setHold(tester, c, heldView());
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('tenant-access-banner')), findsOneWidget);
+      expect(find.text(agentLine), findsOneWidget);
+      expect(find.byKey(const Key('call-k1')), findsNothing);
+      expect(find.byKey(const Key('call-k4')), findsNothing);
+      expect(tester.widget<Text>(find.byKey(const Key('call-gate'))).data, onHoldNote);
+      expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('retry-all'))).onPressed, isNull);
+
+      await setHold(tester, c, null);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+      expect(find.byKey(const Key('call-k1')), findsOneWidget);
+      expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('retry-all'))).onPressed, isNotNull);
+    });
+
+    testWidgets('a call refused for the hold says the server’s words', (tester) async {
+      const words = 'Not available while your organisation’s account is on hold.';
+      api.callAnswers.add(refusal('tenant_read_only', status: 423, message: words));
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('call-k1')));
+      await tester.pumpAndSettle();
+      expect(find.text(words), findsOneWidget);
+    });
   });
 }

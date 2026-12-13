@@ -12,7 +12,8 @@
  * Its IPC surface (`ipc-protocol.ts`): it serves `dial.execute`, `core.inject`,
  * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`, `agent.return_reserved`, `reaper.snapshot`,
  * `softphone.closed_by_sweep`, `health.ping` and `shutdown`, applies `pacing.revoke`, `station.broadcast`, `station.send`,
- * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded` and `listen.revoke`, and tells the primary
+ * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded`, `listen.revoke` and
+ * `tenant_access.changed` (applied to this process's `TenantAccessService`, docs/tenant-access.md TA15), and tells the primary
  * `ready`, `station.attached` / `.detached` / `.ended` / `.snapshot`, `pacing.invalidate`,
  * `cache.invalidate`, `voice.wake_self_heal`, `analysis.wake` and `listen.revoke` (a supersede).
  */
@@ -36,6 +37,7 @@ import { DialGrants } from './ipc-dial-dispatcher.js';
 import { adoptUpgrade } from './ws-adopt.js';
 import { createLoopSampler } from './loop-sampler.js';
 import { supersedeTargets } from '../agency/listen/listen-revocation.js';
+import { getTenantAccessService, peekTenantAccessService } from '../tenant-access/index.js';
 
 const log = createChildLogger({ component: 'media-child' });
 
@@ -211,6 +213,13 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   // process's cache (PL13).
   channel.onEvent('dialable.invalidate', () => clearDialableCallerIdCache());
 
+  // A tenant's account went on hold, changed or was restored in the primary (TA15): applied here
+  // at once, so this worker's bridge, station sockets and requests read it before the next
+  // 30 s reload. The decoder already checked the state's shape and revived it.
+  channel.onEvent('tenant_access.changed', ({ tenant_id, state }) => {
+    getTenantAccessService().apply(tenant_id, state);
+  });
+
   const health = (): HealthBody => {
     return {
       role: 'media', slot, pid: process.pid,
@@ -241,6 +250,17 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   };
 
   channel.emit('ready', { role: 'media', slot, pid: process.pid, replicaId: runtime.replicaId });
+  // Tenant access (TA15): the primary broadcasts `tenant_access.changed` to READY slots only, so a
+  // change committed between this worker's boot load and its `ready` reached nobody here. One more
+  // load, started after `ready` (its read begins now, synchronously), reads every change committed
+  // before it; every change after `ready` is broadcast here, and a broadcast applied while this
+  // read is in flight wins over it. A failed reload keeps the boot load (the 30 s reload retries).
+  const tenantAccess = peekTenantAccessService();
+  if (tenantAccess) {
+    void tenantAccess.load().catch((err: unknown) => {
+      log.warn({ err, slot }, 'Tenant access reload after ready failed; keeping the boot load');
+    });
+  }
   snapshot();
   log.info({ slot, replicaId: runtime.replicaId }, 'Media worker process ready');
   return { shutdown, health };

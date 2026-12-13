@@ -5,6 +5,9 @@ import { clearSessionStart } from '../utils/session';
 import { isLoginPath, sessionExpiredLoginUrl } from '../utils/returnPath';
 import { parseApiErrorBody } from '@magick-agency/web-ui/apiErrorBody';
 import { retryAfterSecondsFromUnknown } from '../utils/poll-backoff';
+import { errorCode, errorStatus } from '../utils/agencyErrors';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
+import { emitTenantAccessSignal, noteTenantAccessHeader } from './tenantAccessSignal';
 
 export class ApiError extends Error {
   /**
@@ -114,9 +117,56 @@ export async function apiFetch<T>(
         window.location.href = sessionExpiredLoginUrl();
       }
     }
+    signalTenantAccess(res, tenantId, details);
     throw new ApiError(res.status, details, requestId, retryAfterSeconds);
   }
 
+  signalTenantAccess(res, tenantId);
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+/**
+ * Tell `TenantAccessContext` what a response says about the tenant's account access
+ * (docs/tenant-access.md TA14, TA16): a change in the `x-tenant-access` header, and a 423
+ * `tenant_read_only` refusal (`body`, the parsed error body), which is said even when the header did
+ * not change, since the session may still think the account is active (TA5, TA40). `apiFetch` calls
+ * it on every answer; a request that cannot use `apiFetch` (a multipart upload, a blob) calls it too.
+ */
+export function signalTenantAccess(res: Response, tenantId: string | null | undefined, body?: unknown): void {
+  const header = readTenantAccessHeader(res);
+  noteTenantAccessHeader(header, tenantId ?? null);
+  if (!res.ok && isTenantReadOnlyError({ statusCode: res.status, details: body })) emitTenantAccessSignal(header, tenantId ?? null);
+}
+
+/**
+ * The `x-tenant-access` header, or null. Read as the literal name so the server's CORS guard test
+ * (`cors.test.ts` (e)) sees it against `CORS_EXPOSED_HEADERS`. A stubbed response with no headers
+ * reads as none.
+ */
+function readTenantAccessHeader(res: Response): string | null {
+  try {
+    return res.headers && typeof res.headers.get === 'function' ? res.headers.get('x-tenant-access') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether an error is the server refusing a write because the tenant's account is on hold
+ * (423 `tenant_read_only`, docs/tenant-access.md TA5).
+ */
+export function isTenantReadOnlyError(err: unknown): boolean {
+  // Read by shape (`utils/agencyErrors`): an `ApiError`, or anything carrying its fields.
+  return errorStatus(err) === 423 && errorCode(err) === 'tenant_read_only';
+}
+
+/**
+ * What a catch path shows: the hold's refusal (`TENANT_ACCESS_REFUSAL_MESSAGE`) for a write the
+ * account hold refused, whatever the path would otherwise say; else `otherwise`, a line or a
+ * function of the error (for a path that words the error's code its own way).
+ */
+export function apiErrorMessage(err: unknown, otherwise: string | ((err: unknown) => string)): string {
+  if (isTenantReadOnlyError(err)) return TENANT_ACCESS_REFUSAL_MESSAGE;
+  return typeof otherwise === 'function' ? otherwise(err) : otherwise;
 }

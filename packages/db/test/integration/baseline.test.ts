@@ -98,6 +98,8 @@ const EXPECTED_TABLES = [
   // talking style coaching: each call's reading, the coaching plans, "Not right?" and the facets it
   // demoted (0090–0092, docs/talking-style.md §10.2)
   'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions',
+  // tenant access: one row per tenant on hold (0101, docs/tenant-access.md)
+  'tenant_access',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [

@@ -6,9 +6,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
-import '../../core/softphone/softphone_view.dart' show softphoneAvailabilityProvider;
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
+import '../../core/softphone/softphone_view.dart' show liveCampaignSessionProvider, softphoneAvailabilityProvider;
 import '../../core/station/station_view.dart';
 import '../../ui/primitives.dart';
+import '../station/parts/banners.dart' show OnHoldNote, TenantAccessBanner;
 import '../station/parts/idle_views.dart' show WorkCard;
 import '../station/parts/layouts.dart';
 import '../station/station_copy.dart';
@@ -235,7 +237,8 @@ class _PreflightScreenState extends ConsumerState<PreflightScreen> with WidgetsB
     if (!mounted) return;
     if (result is StationStarted) {
       setState(() => _starting = false);
-      ref.read(startWorkIntentProvider.notifier).set(widget.campaignId, _intent);
+      // On hold the join only rehydrated a live session (TA48): going ready would be refused.
+      if (!ref.read(tenantOnHoldProvider)) ref.read(startWorkIntentProvider.notifier).set(widget.campaignId, _intent);
       context.go(Routes.station(widget.campaignId));
       return;
     }
@@ -337,6 +340,17 @@ class _PreflightScreenState extends ConsumerState<PreflightScreen> with WidgetsB
         kind: ActionKind.stop,
         onPressed: _starting ? null : _runAll,
       );
+    } else if (ref.watch(tenantOnHoldProvider) && ref.watch(liveCampaignSessionProvider) != widget.campaignId) {
+      // The organisation's account is on hold: a new join is refused (docs/tenant-access.md, TA47).
+      // The join that rehydrates the agent's live session on this campaign is not (TA48).
+      action = const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          MainActionButton(key: Key('go-on-duty'), label: PreflightCopy.goOnDuty, icon: Icons.play_arrow_rounded, onPressed: null),
+          OnHoldNote(),
+        ],
+      );
     } else {
       action = MainActionButton(
         key: const Key('go-on-duty'),
@@ -407,6 +421,8 @@ class _PreflightScreenState extends ConsumerState<PreflightScreen> with WidgetsB
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                // Why Start work is off while the account is on hold.
+                                const TenantAccessBanner(),
                                 if (outcome != null) ...[
                                   _OutcomePanel(
                                     key: const Key('start-outcome'),

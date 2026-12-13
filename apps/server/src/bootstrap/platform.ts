@@ -8,6 +8,9 @@ import { auditLogger } from '../audit/audit-logger.js';
 import { createPushSender } from '../notifications/push/push-sender.js';
 import { getPushSender, setPushSender } from '../seams/push-sender.js';
 import { warnOfEnvDefaultsPastPolicy } from '../feature-flags/flag-policies.js';
+import { TenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
+import { initTenantAccessService } from '../tenant-access/index.js';
+import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
 
 /**
  * The platform's background work:
@@ -35,6 +38,11 @@ import { warnOfEnvDefaultsPastPolicy } from '../feature-flags/flag-policies.js';
  *     Cleared and closed in this stop, after every other area has stopped ringing.
  *  5. A warning line for a flag's env default that turns it on for every tenant past its handling
  *     policy (`FF_AGENCY_LIVE_LISTEN=true`, dev and staging only: `feature-flags/flag-policies.ts`).
+ *  6. Tenant access (docs/tenant-access.md TA15): the process's `TenantAccessService` is built,
+ *     loaded from `tenant_access` and registered on the seam `seams/tenant-access-gate.ts`, here,
+ *     before `startVoice` and `startAgency` and before `listen`, so no call, request or socket is
+ *     served before the holds are known. The boot load is allowed to throw: a process that cannot
+ *     read the holds does not start. It then reloads every 30 s; its timer stops in this stop.
  *
  * Returns a stop function the process awaits on shutdown.
  */
@@ -43,6 +51,12 @@ export async function startPlatform(ctx: AppContext): Promise<() => Promise<void
   platformAuditLogger.start();
   auditLogger.start();
   warnOfEnvDefaultsPastPolicy();
+
+  const tenantAccess = initTenantAccessService({ repo: new TenantAccessRepository(ctx.pool), pool: ctx.pool, logger });
+  await tenantAccess.load();
+  tenantAccess.start();
+  setTenantAccessGate(tenantAccess);
+
   let subscriber: Redis | null = null;
 
   const push = createPushSender(config.push);
@@ -94,6 +108,7 @@ export async function startPlatform(ctx: AppContext): Promise<() => Promise<void
   }
 
   return async () => {
+    tenantAccess.stop();
     if (timer) clearInterval(timer);
     await running?.catch(() => {});
     // Flush both audit buffers (HTTP is already closed; see the header).

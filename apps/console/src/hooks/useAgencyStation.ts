@@ -47,6 +47,8 @@ import type {
 import { isCallLive } from '../utils/softphone/callState';
 import type { AgencyInboundCall } from '../types/inbound';
 import { useLatestRef } from './useLatestRef';
+import { useTenantAccess } from '../contexts/TenantAccessContext';
+import { isTenantAccessFrameView } from '../utils/tenantAccessFrame';
 
 /**
  * The agent's station socket: one long-lived connection per shift.
@@ -185,6 +187,11 @@ export function useAgencyStation(
   const socketFormatRef = useRef<AgencyStationMediaFormat>(preferredFormatRef.current);
   const [socketFormat, setSocketFormat] = useState<AgencyStationMediaFormat>(preferredFormatRef.current);
   const cues = options.cues;
+  /*
+    The account hold's frame (docs/tenant-access.md TA14) goes straight to `TenantAccessContext`,
+    read at frame time through a ref so the frame handler keeps one identity for the shift.
+  */
+  const tenantAccessRef = useLatestRef(useTenantAccess().applyStationAccess);
 
   /**
    * Every field the console renders, moved by one pure transition per frame —
@@ -1185,6 +1192,23 @@ export function useAgencyStation(
           return;
         }
 
+        case 'tenant_access': {
+          /*
+            The tenant's account was put on hold or restored (docs/tenant-access.md TA14, TA16): the
+            agent view, or null on restore. Shown at once (the banner, and every control that would
+            start a call), and the session is read again behind it. Checked field by field, as the
+            other shown frames are; a malformed one is dropped and the next request's header still
+            carries the change.
+          */
+          if (frame.access !== null && !isTenantAccessFrameView(frame.access)) {
+            logDiagnostic('tenant_access_malformed', JSON.stringify(frame).slice(0, 200));
+            return;
+          }
+          tenantAccessRef.current(frame.access);
+          logDiagnostic('tenant_access', frame.access === null ? 'active' : `${frame.access.level} v=${frame.access.version}`);
+          return;
+        }
+
         case 'error': {
           // Non-fatal by contract; the socket stays open.
           dispatch({ type: 'error', frame });
@@ -1204,7 +1228,7 @@ export function useAgencyStation(
         }
       }
     },
-    [logDiagnostic, cues, audioRef, bootstrapRef, liveRef],
+    [logDiagnostic, cues, audioRef, bootstrapRef, liveRef, tenantAccessRef],
   );
 
   const connect = useCallback(async () => {

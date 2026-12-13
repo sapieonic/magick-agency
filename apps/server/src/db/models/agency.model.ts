@@ -194,14 +194,16 @@ export interface AgencyCampaignRecord {
   /**
    * Why the campaign is currently paused, or NULL when it is not paused.
    *
-   * Five values are writable (CHECK-constrained): `supervisor`,
+   * Six values are writable (CHECK-constrained): `supervisor`,
    * `abandonment_ceiling`, (0019) `carrier_auth`: the carrier refused the
    * campaign's credential, (0020) `carrier_account_unavailable`: the campaign's
    * credential is no longer active, and (0021) `carrier_refusing_calls`: the carrier
-   * refused the campaign's dials several times in a row (PL11). The WS enum's `auto_paused` is deliberately
-   * absent — its two emit sites are transient broadcasts that write no row.
+   * refused the campaign's dials several times in a row (PL11), and (0101) `account_on_hold`: the
+   * tenant's account was put on hold (docs/tenant-access.md TA7; restore resumes nothing). The WS
+   * enum's `auto_paused` is deliberately absent — its two emit sites are transient broadcasts that
+   * write no row.
    */
-  pause_reason: 'supervisor' | 'abandonment_ceiling' | CarrierAccountPauseReason | null;
+  pause_reason: 'supervisor' | 'abandonment_ceiling' | CarrierAccountPauseReason | 'account_on_hold' | null;
   /** When the current pause began. Cleared on resume/start. */
   paused_at: Date | null;
   /**

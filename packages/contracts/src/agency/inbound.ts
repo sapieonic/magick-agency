@@ -94,9 +94,11 @@ export type AgencyInboundHandledReason = (typeof AGENCY_INBOUND_HANDLED_REASONS)
  * at arrival; NULL when the route was open. `hours`: outside the route's opening hours or on a
  * holiday; `switched_off`: the account's inbound flag is off (the kill switch, §8.1); `no_route`:
  * the number reaches no route; `credential_inactive`: the carrier credential the call arrived on
- * is not active (§10). The inbound summary counts them apart (§11).
+ * is not active (§10); `account_on_hold`: the tenant's account is on hold (docs/tenant-access.md TA9,
+ * checked before every other cause; no voicemail). The inbound summary counts the first four apart
+ * (§11).
  */
-export const AGENCY_INBOUND_CLOSED_CAUSES = ['hours', 'switched_off', 'no_route', 'credential_inactive'] as const;
+export const AGENCY_INBOUND_CLOSED_CAUSES = ['hours', 'switched_off', 'no_route', 'credential_inactive', 'account_on_hold'] as const;
 export type AgencyInboundClosedCause = (typeof AGENCY_INBOUND_CLOSED_CAUSES)[number];
 
 /**

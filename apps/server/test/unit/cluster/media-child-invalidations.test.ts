@@ -12,6 +12,7 @@ vi.mock('../../../src/agency/campaign-dialability.js', () => dialability);
 const { installIpcCacheInvalidation, startMediaChild } = await import('../../../src/cluster/media-child.js');
 const cacheChannel = await import('../../../src/cache/cache-invalidation.js');
 const { agencyListenSessionRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const tenantAccess = await import('../../../src/tenant-access/index.js');
 
 /** Just what `startMediaChild` registers on, with each event handler kept. */
 function fakeChannel() {
@@ -63,6 +64,95 @@ describe('a media worker applies the primary\'s invalidations', () => {
     channel.events.get('dialable.invalidate')!({});
     expect(dialability.clearDialableCallerIdCache).toHaveBeenCalledTimes(1);
     await child.shutdown();
+  });
+
+  it('`tenant_access.changed` applies the hold, then the restore, to this worker\'s service (TA15)', async () => {
+    tenantAccess.resetTenantAccessServiceForTests();
+    const svc = tenantAccess.initTenantAccessService({
+      repo: { listAll: vi.fn(async () => []) } as any,
+      pool: {} as any,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    const { channel, child } = start();
+    // As the decoder hands it over: the dates revived.
+    const state = {
+      tenantId: 't-1', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.',
+      agentMessage: null, internalNote: null, since: new Date('2026-12-01T04:30:00.000Z'),
+      setBy: null, setByEmail: null, updatedAt: new Date('2026-12-01T04:30:00.000Z'),
+    };
+    channel.events.get('tenant_access.changed')!({ tenant_id: 't-1', state });
+    expect(svc.refusesOutbound('t-1')).toBe(true);
+    expect(svc.get('t-1')?.updatedAt.toISOString()).toBe('2026-12-01T04:30:00.000Z');
+    channel.events.get('tenant_access.changed')!({ tenant_id: 't-1', state: null });
+    expect(svc.level('t-1')).toBe('active');
+    await child.shutdown();
+    tenantAccess.resetTenantAccessServiceForTests();
+  });
+
+  /**
+   * The primary broadcasts only to READY slots, so a hold committed after this worker's boot load
+   * and before its `ready` reached no one here (docs/tenant-access.md TA15). After `ready` the worker loads once more.
+   * Mutation-checked: without that load the first case reads `active`.
+   */
+  describe('the reload after ready (TA15)', () => {
+    const HELD_ROW = {
+      tenant_id: 't-1', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.', agent_message: null,
+      internal_note: null, since: new Date('2026-12-01T04:30:00Z'), set_by: null, set_by_email: null,
+      created_at: new Date('2026-12-01T04:30:00Z'), updated_at: new Date('2026-12-01T04:30:00Z'),
+    };
+
+    it('reads a hold committed between the boot load and `ready`, after `ready` is sent', async () => {
+      tenantAccess.resetTenantAccessServiceForTests();
+      let table: unknown[] = [];
+      const listAll = vi.fn(async () => table);
+      const svc = tenantAccess.initTenantAccessService({
+        repo: { listAll } as any, pool: {} as any, logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      });
+      await svc.load(); // the boot load: nothing on hold
+      table = [HELD_ROW]; // the primary puts t-1 on hold now; its broadcast skips this booting slot
+      const { channel, child } = start();
+      await vi.waitFor(() => expect(svc.level('t-1')).toBe('read_only'));
+      // The load began after `ready` was sent: any change after it is the broadcast's.
+      const readyAt = channel.emit.mock.invocationCallOrder[channel.emit.mock.calls.findIndex((c: unknown[]) => c[0] === 'ready')]!;
+      expect(listAll).toHaveBeenCalledTimes(2);
+      expect(readyAt).toBeLessThan(listAll.mock.invocationCallOrder[1]!);
+      await child.shutdown();
+      tenantAccess.resetTenantAccessServiceForTests();
+    });
+
+    it('a broadcast that lands while that load is in flight wins over it', async () => {
+      tenantAccess.resetTenantAccessServiceForTests();
+      let release!: (rows: unknown[]) => void;
+      const listAll = vi.fn(async () => [] as unknown[]);
+      const svc = tenantAccess.initTenantAccessService({
+        repo: { listAll } as any, pool: {} as any, logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      });
+      await svc.load();
+      listAll.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+      const { channel, child } = start();
+      expect(listAll).toHaveBeenCalledTimes(2); // the reload after ready has started its read
+      channel.events.get('tenant_access.changed')!({
+        tenant_id: 't-1',
+        state: {
+          tenantId: 't-1', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.',
+          agentMessage: null, internalNote: null, since: new Date('2026-12-01T04:30:00.000Z'),
+          setBy: null, setByEmail: null, updatedAt: new Date('2026-12-01T04:30:00.000Z'),
+        },
+      });
+      release([]); // the read began before the hold was committed
+      // The reload's read resolves, then every continuation of `load` runs before the check.
+      await listAll.mock.results[1]!.value;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(svc.level('t-1')).toBe('read_only');
+      await child.shutdown();
+      tenantAccess.resetTenantAccessServiceForTests();
+    });
+
+    it('a worker with no service (a unit test that never built it) starts without one', async () => {
+      tenantAccess.resetTenantAccessServiceForTests();
+      const { child } = start();
+      await child.shutdown();
+    });
   });
 
   it('`concurrency.invalidate` drops both guards\' cached limits for the account', async () => {

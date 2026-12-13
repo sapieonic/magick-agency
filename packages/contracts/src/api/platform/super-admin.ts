@@ -17,6 +17,7 @@ import type { InviteEmailResult } from './team';
 import type { Role } from '../../rbac';
 import type { TelephonyNumberSource } from './super-admin-telephony-credentials';
 import type { AllListed } from '../../primitives';
+import type { StoredTenantAccessLevel, TenantAccessLevel, TenantAccessReason } from './tenant-access';
 
 // ─── Super-admins and login ─────────────────────────────────────────────────
 
@@ -67,6 +68,8 @@ export interface SuperAdminTenant {
   created_at: string;
   updated_at: string;
   member_count: number;
+  /** The tenant's access level (docs/tenant-access.md): `active` when it has no `tenant_access` row. */
+  access_level: TenantAccessLevel;
 }
 
 export interface SuperAdminTenantMember {
@@ -96,6 +99,67 @@ export interface SuperAdminTenantDetail {
 /** `GET /super-admin/tenants`. */
 export interface SuperAdminTenantsResponse {
   tenants: SuperAdminTenant[];
+}
+
+// ─── Tenant access (docs/tenant-access.md) ──────────────────────────────────
+
+/**
+ * `GET /super-admin/tenants/:id/access`, and the `access` of the set and restore answers: the whole
+ * row, the internal note and who set it included (super-admins only, TA13). `level` is `active`
+ * and every other field null when the tenant has no row.
+ */
+export interface SuperAdminTenantAccess {
+  tenant_id: string;
+  level: TenantAccessLevel;
+  reason: TenantAccessReason | null;
+  message: string | null;
+  /** Null: agents see the standard line (`TENANT_ACCESS_STANDARD_AGENT_MESSAGE`). */
+  agent_message: string | null;
+  internal_note: string | null;
+  /** ISO: when the current level began. */
+  since: string | null;
+  /** The super-admin who last set it; null when active, or when that super-admin was deleted. */
+  set_by: { id: string; email: string } | null;
+  updated_at: string | null;
+}
+
+/**
+ * `PUT /super-admin/tenants/:id/access`: put the account on hold, or change the hold's text while
+ * it is on hold (`since` is kept, TA11). Text is trimmed. `message` 1..`TENANT_ACCESS_MESSAGE_MAX`;
+ * `agent_message` null (the standard line) or 1..`TENANT_ACCESS_AGENT_MESSAGE_MAX`; `internal_note`
+ * null or up to `TENANT_ACCESS_INTERNAL_NOTE_MAX` (an empty note is null). A bad body is
+ * `400 { error: 'Bad Request', details }`; an unknown tenant `404`.
+ */
+export interface SetTenantAccessBody {
+  level: StoredTenantAccessLevel;
+  reason: TenantAccessReason;
+  message: string;
+  agent_message: string | null;
+  internal_note: string | null;
+}
+
+/** The 200 of the PUT. `campaigns_paused`: the running campaigns paused by this change (TA7), ids. */
+export interface SetTenantAccessResponse {
+  access: SuperAdminTenantAccess;
+  campaigns_paused: string[];
+}
+
+/** `POST /super-admin/tenants/:id/access/restore`: the note goes on the super-admin audit row only. */
+export interface RestoreTenantAccessBody {
+  internal_note: string | null;
+}
+
+/** The 200 of the restore: `access.level` is `active`. Nothing is resumed (TA7). */
+export interface RestoreTenantAccessResponse {
+  access: SuperAdminTenantAccess;
+}
+
+/** `GET /super-admin/tenants/:id/access/impact`: what a hold would touch now, for the form's preview. */
+export interface SuperAdminTenantAccessImpact {
+  running_campaigns: number;
+  calls_in_progress: number;
+  agents_online: number;
+  inbound_numbers: number;
 }
 
 /** `POST /super-admin/tenants` — `createTenantSchema` (name 1..200, owner_name 1..100). */

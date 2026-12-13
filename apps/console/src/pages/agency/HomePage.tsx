@@ -5,6 +5,7 @@ import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { formatDate, formatTime } from '@magick-agency/web-ui/format';
 import { useTenant } from '../../contexts/TenantContext';
+import { useTenantAccess } from '../../contexts/TenantAccessContext';
 import { useMissedCallsAccess } from '../../hooks/useMissedCallsAccess';
 import { HOME_FAST_MS, useHomeBoard } from '../../hooks/useHomeBoard';
 import { useTodaySoFar } from '../../hooks/useTodaySoFar';
@@ -112,9 +113,12 @@ export default function HomePage() {
   // clock, which also keeps break rows counting while the floor's reads fail (marked stale then).
   const floorNowMs = useNow(5_000) + agentFloor.clockOffsetMs;
   const ranked = useMemo(() => (floorRows ? rankFloorCards(floorRows, floorNowMs) : null), [floorRows, floorNowMs]);
+  // Whether the account is on hold now: a campaign the hold paused reads "Paused while on hold" once
+  // access is restored (TA50).
+  const { readOnly: onHold } = useTenantAccess();
   const attention = useMemo(
-    () => homeAttention(board.reads, { available: missed.available, count: missed.count }, formatDate),
-    [board.reads, missed.available, missed.count],
+    () => homeAttention(board.reads, { available: missed.available, count: missed.count }, formatDate, onHold),
+    [board.reads, missed.available, missed.count, onHold],
   );
   const breaks = useMemo(
     () => (ranked ? breakOverrunItems(ranked, board.reads.map((r) => r.campaign), agentFloor.stale) : []),

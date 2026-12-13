@@ -74,6 +74,9 @@ vi.mock('../../../src/cache/redis-cache.js', () => ({
 
 const { authRoutes } = await import('../../../src/api/routes/auth.routes.js');
 const { userRepository } = await import('@magick-agency/db/repositories/user.repository');
+const { TenantAccessRepository } = await import('@magick-agency/db/repositories/tenant-access.repository');
+const tenantAccess = await import('../../../src/tenant-access/index.js');
+const { getPool } = await import('@magick-agency/db');
 
 // ── Test suite ─────────────────────────────────────────────────────────────
 
@@ -192,6 +195,8 @@ describe('auth routes (integration)', () => {
       expect(body.tenants).toHaveLength(1);
       expect(body.tenants[0].id).toBe(tenant.id);
       expect(body.memberships).toHaveLength(1);
+      // No tenant on hold (docs/tenant-access.md TA14).
+      expect(body.access).toEqual({});
 
       // There is no API key to provision. Nothing new was written.
       expect(await identityRowCounts()).toMatchObject({ users: 1, tenants: 1, memberships: 1 });
@@ -714,6 +719,85 @@ describe('auth routes (integration)', () => {
       expect(body.error).toBe('Unauthorized');
 
       await app.close();
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────────
+  // The session's `access` (docs/tenant-access.md TA13, TA14)
+  // ────────────────────────────────────────────────────────────────────────
+
+  describe('access: the tenants on hold, each in the user audience there', () => {
+    async function hold(tenantId: string, agentMessage: string | null) {
+      await getTestPool().query(
+        `INSERT INTO tenant_access (tenant_id, level, reason, message, agent_message, internal_note)
+         VALUES ($1, 'read_only', 'payment_due', 'Payment is overdue. Pay the invoice to continue.', $2, 'Finance ticket 12')`,
+        [tenantId, agentMessage],
+      );
+    }
+
+    beforeEach(async () => {
+      tenantAccess.resetTenantAccessServiceForTests();
+    });
+    afterAll(() => tenantAccess.resetTenantAccessServiceForTests());
+
+    async function loadService() {
+      const svc = tenantAccess.initTenantAccessService({
+        repo: new TenantAccessRepository(getPool()), pool: getPool(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      });
+      await svc.load();
+      return svc;
+    }
+
+    it('POST /session: an agent gets the agent view of the held tenant (the standard line, no reason, no note); an active tenant is absent', async () => {
+      const held = await insertTenant();
+      const active = await insertTenant();
+      const user = await insertUser({ firebase_uid: 'fb-held-agent', email: 'agent@example.com' });
+      await insertMembership({ user_id: user.id, tenant_id: held.id, role: 'agent' });
+      await insertMembership({ user_id: user.id, tenant_id: active.id, role: 'agent' });
+      await hold(held.id, null);
+      const svc = await loadService();
+      mocks.verifyIdToken.mockResolvedValue({ uid: 'fb-held-agent', email: 'agent@example.com', email_verified: true });
+
+      const app = Fastify();
+      await app.register(authRoutes, { prefix: '/auth' });
+      await app.ready();
+      const res = await app.inject({ method: 'POST', url: '/auth/session', payload: { id_token: 't' } });
+      await app.close();
+
+      expect(res.statusCode).toBe(200);
+      const access = res.json().access;
+      expect(Object.keys(access)).toEqual([held.id]);
+      expect(access[held.id]).toEqual({
+        level: 'read_only', since: expect.any(String), reason: null, audience: 'agent',
+        message: 'Your organisation’s account is on hold. Please speak to your supervisor.',
+        version: svc.get(held.id)!.updatedAt.getTime(),
+      });
+      expect(JSON.stringify(res.json())).not.toContain('Finance ticket');
+    });
+
+    it('GET /me: an operator gets the staff view (the message and the reason); restored, the map is empty', async () => {
+      const held = await insertTenant();
+      const user = await insertUser({ firebase_uid: 'fb-held-sup', email: 'sup@example.com' });
+      await insertMembership({ user_id: user.id, tenant_id: held.id, role: 'operator' });
+      await hold(held.id, 'Please finish your calls.');
+      const svc = await loadService();
+      mocks.sessionMiddleware.mockImplementation(async (request: any) => {
+        request.user = (await getTestPool().query('SELECT * FROM users WHERE id = $1', [request.headers['x-test-user-id']])).rows[0];
+      });
+
+      const app = Fastify();
+      await app.register(authRoutes, { prefix: '/auth' });
+      await app.ready();
+      const res = await app.inject({ method: 'GET', url: '/auth/me', headers: { 'x-test-user-id': user.id } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().access[held.id]).toMatchObject({
+        level: 'read_only', audience: 'staff', reason: 'payment_due', message: 'Payment is overdue. Pay the invoice to continue.',
+      });
+
+      svc.apply(held.id, null);
+      const after = await app.inject({ method: 'GET', url: '/auth/me', headers: { 'x-test-user-id': user.id } });
+      await app.close();
+      expect(after.json().access).toEqual({});
     });
   });
 });

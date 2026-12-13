@@ -16,6 +16,12 @@ import { CARRIER_PAUSE_COPY } from '../../utils/agencyCarriers';
 
 const NOW = new Date('2026-11-04T10:12:00.000Z');
 
+/** Whether the account is on hold now (`useTenantAccess().readOnly`); not on hold unless a test says so. */
+const hold = vi.hoisted(() => ({ readOnly: false }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: hold.readOnly, applyStationAccess: () => {} }),
+}));
+
 function resource(data: AgencyInsightsReadiness | null, error: string | null = null): AsyncResource<AgencyInsightsReadiness | null> {
   return { data, loading: data === null && error === null, error, reload: vi.fn(async () => {}) };
 }
@@ -34,7 +40,10 @@ function renderHeadline(
 
 const kpi = (id: string) => screen.getByTestId(id).textContent ?? '';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  hold.readOnly = false;
+});
 
 describe('draft: the launch checklist', () => {
   it('lists every check with its result, and a Fix link to the right screen for each that does not pass', () => {
@@ -122,6 +131,24 @@ describe('running: live now', () => {
     expect(screen.getByTestId('headline-abandonment').textContent).toContain('Not enough calls yet');
   });
 
+  it('names the account hold’s stall by whether the hold is still on (TA50)', () => {
+    const s = summary('running');
+    s.headline.running = {
+      ...s.headline.running!,
+      stall: { code: 'auto_paused_account_on_hold', paused_at: '2026-11-04T08:35:00.000Z' },
+      other_stalls: [],
+    };
+    hold.readOnly = true;
+    renderHeadline(s);
+    expect(screen.getByTestId('headline-stall').textContent).toBe('Paused automatically — your organisation’s account is on hold.');
+    cleanup();
+    hold.readOnly = false;
+    renderHeadline(s);
+    expect(screen.getByTestId('headline-stall').textContent).toBe(
+      'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.',
+    );
+  });
+
   it('draws the progress bar to scale', () => {
     renderHeadline(summary('running'));
     const bar = screen.getByTestId('roster-progress');
@@ -169,6 +196,24 @@ describe('paused', () => {
     expect(text).toMatch(new RegExp(`Automatic, [^.]*\\d: ${copy.cause}\\. ${copy.action.replace(/[.,]/g, '\\$&')}$`));
     expect(text).toMatch(/Contact support/);
     expect(text).not.toMatch(/The dialler|Paused:|Supervisor pause|administrator/);
+  });
+
+  it('says the account hold paused it: wait for a restore while it lasts, resume once access is back (TA50)', () => {
+    const s = summary('paused');
+    s.headline.paused = { ...s.headline.paused!, reason: 'account_on_hold', actor: null, abandonment_rate_pct_at_pause: null, callbacks_missed_while_paused: 0 };
+    hold.readOnly = true;
+    renderHeadline(s);
+    expect(kpi('kpi-paused-by')).toContain('The account hold');
+    expect(kpi('kpi-paused-by')).toMatch(
+      /Automatic, [^.]*\d: your organisation’s account was put on hold\. Calls start again only after access is restored and you resume the campaign\.$/,
+    );
+    cleanup();
+    hold.readOnly = false;
+    renderHeadline(s);
+    expect(kpi('kpi-paused-by')).toMatch(
+      /Automatic, [^.]*\d: your organisation’s account was put on hold\. Access is restored: resume the campaign to start calls again\.$/,
+    );
+    expect(kpi('kpi-paused-by')).not.toContain('only after access is restored');
   });
 
   it('says the carrier refused the account’s credentials, or that the account is no longer active', () => {

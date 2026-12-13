@@ -3290,6 +3290,29 @@ Not verified: a real carrier recording measured (the frame walk is tested on syn
 MPEG-2.5 8 kHz 32 kbps frames, the carriers' shape in the staging logs, and the committed LAME
 fixture), Twilio's and Plivo's WAV and MP3 recordings in particular.
 
+### Tenant access, phase 1 2026-12-13 (TA1–TA51, [`tenant-access.md`](tenant-access.md))
+
+A super admin can put an organisation's account on hold (read-only) from the tenant page's Access
+tab, with a reason, a message to supervisors and admins, a message to agents and an internal note,
+after a preview of what it touches. While on hold its people can sign in, read, export and finish
+what is in progress; every other tenant-scoped write is refused 423 by a fixed allow-list
+(`apps/server/src/tenant-access/write-allow-list.ts`); running campaigns pause `account_on_hold`
+and nothing resumes on restore; no outbound leg is placed (the bottom guard in `placeOutboundLeg`);
+inbound callers hear the closed message; new summaries, scheduled report sends and automation runs
+stop. The session's `access`, the `x-tenant-access` header and the station frame carry the hold to
+the console and the agent app, which show a banner and turn off what would be refused. Migration
+`0101`; seam `seams/tenant-access-gate.ts` ([`seams.md`](seams.md) §3.7).
+
+| Part | What |
+|---|---|
+| Foundation | Contracts, `0101_tenant_access.sql`, the repository, `TenantAccessService` with its cache, IPC relay and 30 s reload, the seam, the super-admin routes and both audit rows, the session's `access`, the Dart mirror |
+| Server gates | The request gate and its allow-list, the invite claim refusal, the hold hook's auto-pause, the pacing reconciler, the station frame; the bottom guard, inbound on hold, background work on hold |
+| Apps | The super-admin Access tab and On hold chip; the console's signals, banner, turned-off controls and refusal copy; the agent app's banner, turned-off controls and signals |
+
+The test counts are in the PR. Three independent reviews were fixed ([`tenant-access.md`](tenant-access.md)
+§10), and every ruling, TA1–TA51, is decided. Not verified: a real carrier, a real Firebase
+sign-in, a phone or a deployed environment.
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon
@@ -3309,6 +3332,13 @@ pre-processes each day's figures per account and campaign, the page reading thos
 live read only on a forced refresh. Ruled by Manas on 2026-11-27 as the follow-up to keeping the
 live read, which on a tenant as busy as the cost seed reads All campaigns over a month at the 8 s
 budget (§4). Also not built: a team-performance report kind (TP19's later phase); clickable rows.
+
+**Tenant access** ([`tenant-access.md`](tenant-access.md) §11): phases 2–4 of the proposal the
+owner approved. Phase 2: a notice-only level and freezing an account at a set time. Phase 3: feature
+entitlements, a separate commercial switch alongside the rollout flags. Phase 4: an IP allow-list,
+with three things to settle first: agents on the phone app, the real client address behind the proxy
+(`TRUST_PROXY_HOPS`) and carrier callbacks never blocked. Also not built: the `locked` level, an
+`account_on_hold` counter on the inbound summary (R7).
 
 **Launch work** (phase 10):
 
@@ -3431,6 +3461,7 @@ The full list is [`decisions.md`](decisions.md), §5. In short, all with Manas:
 | Staging reports (2026-11-19) | Ratify AD1–AD2 (a summary reads "delayed" server-wide while the AI vendor's newest answer is a refusal) and TR1 (identical audio transcribed at most twice across attempts that end short, at worst 2 per attempt); run `terraform apply` in `grafana/` so `agy-analysis-vendor-refusing` exists; decide P3 soft-phone pickup, and a note on the agent app's Phone tab meanwhile |
 | Staging run (2026-12-05) | Ratify TR2 (a recording judged truncated by its file's own length, not its speech; a short file not transcribed; the same truncated bytes found again fail the job with no requeue, a file's only on the next attempt, so it is requeued at most once); decide whether to store the carrier's reported recording duration (`recording_duration_seconds` is never written, so the expected length is the talk time) |
 | Predictive dialling (2026-12-06) | PD1–PD12 decided ([`predictive.md`](predictive.md)); PR1–PR15 decided (Manas, 2026-12-06; PR2 amends PD3: any carrier declaring `cancelsRinging` qualifies, Twilio included). Phase 1 built; Manas gave the go for phase 2 on the go/no-go's staging figures (§9). Phase 2 (the engine, behind the flag) built and reviewed (§11). Open for Manas: rulings PR16–PR34 (§12), in particular PR17 (a picked agent whose station fails at the bind is `station_lost`/`bind_failed`, not `no_agent_available`), PR21 (surplus cancel above one agent's slack, after 2 s), PR23 (a no-agent abandon charged to the customer's allowance) and PR31 (a fall back to 1:1 holds agents for the calls still ringing); still his to make: the go/no-go's exact database run on staging (§9); phase 3 built on branch `predictive/phase-3` (§13), the pilot not started; open for Manas from phase 3: rulings PR35–PR53 (§14), the question PR52 (the answering-machine switch for power campaigns), the two proposals PR21-alt and PR23-alt (§13), CS27–CS38 (`campaign-setup.md`), AS21, CP19, TP21, RP17, IN15, OD2 as amended and PL17; before any pilot, the checklist in `operations.md` ("Predictive: the pilot runbook") |
+| Tenant access (2026-12-13) | Phase 1 built and reviewed; every ruling is decided. Open for Manas: whether VoiceLink can withdraw a queued lead (`tenant-access.md` §10, "Accepted as they are"). Phases 2–4 (§11) are not started; phase 4's IP allow-list needs its three questions settled first |
 
 ## Deployment invariants
 

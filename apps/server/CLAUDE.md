@@ -16,8 +16,8 @@ runtime, voice engine, analysis), `docs/seams.md` (where files go, the seams), `
 | Metrics | `packages/observability/src/metrics/<area>.ts` |
 
 - **platform**: identity (Firebase), tenancy, super-admin auth, RBAC, invites, settings, flags,
-  notifications, audit (`src/auth`, `src/rbac`, `src/invites`, `src/settings`,
-  `src/feature-flags`, `src/notifications`, `src/audit`).
+  notifications, audit, tenant access (`src/auth`, `src/rbac`, `src/invites`, `src/settings`,
+  `src/feature-flags`, `src/notifications`, `src/audit`, `src/tenant-access`).
 - **agency** (`src/agency/`): the dialer runtime (pacing engine, dial dispatcher, agent state
   machine, station socket, wrap-up, reaper) and campaign management (roster ingest, dispositions,
   DNC, retries, staffing, stats). The soft phone (manual calls outside pacing) is
@@ -51,7 +51,8 @@ validation, enrichment) call the dialer's handlers in-process through `callCore`
 member set, pinned by a type-level test), bridge → analysis hooks, super-admin → concurrency
 control, super-admin credential routes → carrier credential service, inbound carrier callbacks → the
 agency inbound router (`seams/inbound-call-router.ts`), agency → the push senders that ring an away
-agent's phone (`seams/push-sender.ts`, Mode B). Change a seam in one commit
+agent's phone (`seams/push-sender.ts`, Mode B), voice engine / inbound / background work / the join
+routes → tenant access (`seams/tenant-access-gate.ts`, docs/tenant-access.md). Change a seam in one commit
 with its consumers and its pinning test, never by adapting one side to the other.
 
 **Large route plugins:** the plugin function, its hooks and module note stay in
@@ -70,6 +71,9 @@ on the live socket (`StationRegistry`'s `caps`), never the session row (IQ46,
 
 ## Rules
 
+- Tenant access (on hold): every tenant-scoped non-GET is refused 423 on a read-only tenant unless
+  it is in `src/tenant-access/write-allow-list.ts` (docs/tenant-access.md). A new write route is
+  refused by default.
 - Enumerate routes from Fastify's `onRoute` hook (`buildApp({ onRoute })`), never by grep.
 - Validate ids at the edge: a non-UUID string reaching a `uuid` cast is `22P02`.
 - Zod `.refine` runs on a dirty result: guard `BigInt` / `JSON.parse` inside it.

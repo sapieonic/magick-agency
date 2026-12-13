@@ -231,6 +231,16 @@ injections, in the primary only, and stopped with them. It adds the agency block
 `eventsFlowing` injection of the worker and the status check (MV125), and `0088` (with `0089`, MV157); no route, plugin
 or seam.
 
+The platform area's super-admin routes (`api/routes/super-admin.routes.ts`) register one family per
+file under `api/routes/super-admin/`, each inside the one authenticated scope. The newest is
+`super-admin/tenant-access.ts` (docs/tenant-access.md TA11, TA12): `GET`/`PUT
+/super-admin/tenants/:id/access`, `GET /super-admin/tenants/:id/access/impact` and `POST
+/super-admin/tenants/:id/access/restore`, writing through the platform's `TenantAccessService`
+(`apps/server/src/tenant-access/`); `tenants.ts`'s list and detail carry each tenant's
+`access_level`. That service's background work (its boot load and 30 s reload) is started and
+stopped by `bootstrap/platform.ts`, and by the media child's boot in a worker; migration `0101`. Its
+seam is §3.7.
+
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on
 the `away_ring` break may last. It is the Redis key's TTL, and the away-ring reconcile
@@ -590,6 +600,52 @@ Tests: `test/unit/seams/push-sender.test.ts` (the interface at type level, the u
 and reset), `test/unit/notifications/push/*.test.ts` (the senders against the mock carrier, the
 routing, the JWTs), `test/unit/config/push-config.test.ts`, `test/unit/bootstrap/platform.test.ts`
 (the wiring).
+
+### 3.7 Voice engine, inbound and background work → platform (tenant access)
+
+`apps/server/src/seams/tenant-access-gate.ts` (docs/tenant-access.md TA6, TA8–TA10, TA15). Whether a
+tenant's account is on hold is the platform area's (`apps/server/src/tenant-access/`: the
+`tenant_access` table, its cache, the super-admin writes); the voice engine (`core/`), the inbound
+router and the background workers ask only through `TenantAccessGate`:
+
+- `refusesOutbound(tenantId)`: no new outbound call may start (TA6).
+- `refusesInbound(tenantId)`: an inbound call is answered with the closed message (TA9).
+- `allowsBackground(tenantId)`: automations, report periods and new summaries may run (TA10).
+
+Each is a synchronous read of the process's in-memory copy, safe on the bridge's hot path.
+`setTenantAccessGate` / `getTenantAccessGate` / `resetTenantAccessGate` (tests), as §3.5's router.
+Until an implementation is registered the default allows everything, the behaviour of a tenant with
+no hold.
+
+The implementation is the process's `TenantAccessService`, registered by `bootstrap/platform.ts`
+after its boot load (before `startVoice` and `startAgency`, so before any call or `listen`) and, in a
+media worker, by `cluster/media-child-main.ts` after its own load. The primary relays every change to
+its workers (`tenant_access.changed` over IPC, `cluster/primary.ts` → `media-child.ts`); each process
+also reloads the table every 30 s. The request gate and the session payload read the service itself
+(`peekTenantAccessService()`, null = allow), since they are in the platform area.
+
+Call sites (docs/tenant-access.md §7): the bottom guard, the first statement of
+`core/webrtc-bridge-manager.ts` `placeOutboundLeg`; the inbound router's decision
+(`agency/inbound/inbound-call-router.ts` `decide`); the analysis enqueue
+(`analysis/bridge-analysis-hooks.ts` `maybeEnqueueAnalysis`); the automation gate
+(`agency/integrations/outcome-hook.ts` `readAutomationGate`) and worker
+(`agency/integrations/action-run-worker.ts`); the reports tick (`agency/reports/tick.ts`); the
+join routes' rehydrate-only check (`api/routes/agency/helpers.ts` `refuseNewSessionOnHold`, TA48);
+the return from the soft phone (`agency/softphone/softphone-service.ts` `returnFromSoftphone`,
+TA51); and the pacing reconciler (`agency/pacing-engine.ts` `superviseInner`), so pacing tests can
+stub it. The
+agency area's other two links use the service itself, through `tenant-access/index.ts`:
+`bootstrap/agency.ts` registers the hold hook (`setTenantHoldHook`, the auto-pause in
+`agency/account-hold-pause.ts`), and the station relay (`ensureTenantAccessStationRelay`,
+`agency/station-registry.ts`, called by `startAgency` and by `agency/station-socket.ts` at each
+attach) sends the `tenant_access` frame. The request gate (`tenant-access/request-gate.ts`) runs as
+the last step of `api/middleware/tenant-context.middleware.ts`.
+
+Tests: `test/unit/seams/tenant-access-gate.test.ts` (the default, set and reset),
+`test/unit/bootstrap/platform.test.ts` and `test/unit/cluster/child-mains.test.ts` (the wiring and
+its order), `test/unit/cluster/media-child-invalidations.test.ts` and
+`test/unit/cluster/ipc-protocol.test.ts` (the relay), `test/unit/bootstrap/agency-tenant-access-wiring.test.ts`
+(the hold hook and the station relay); each call site's tests are in docs/tenant-access.md §9.
 
 ## 4. Shared infrastructure
 

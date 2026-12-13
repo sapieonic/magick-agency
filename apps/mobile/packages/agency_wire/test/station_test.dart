@@ -514,6 +514,25 @@ void main() {
     });
   });
 
+  group('tenant access (docs/tenant-access.md TA14)', () {
+    test('tenant_access: the agent view while on hold, null once restored', () {
+      final on = StationFrame.decode(fixtureText('station.json', 'tenant_access_on')) as TenantAccessFrame;
+      expect(on.event, StationEvent.tenantAccess);
+      expect(on.access!.level, TenantAccessLevel.readOnly);
+      expect(on.access!.audience, TenantAccessAudience.agent);
+      expect(on.access!.reason, isNull);
+      expect(on.access!.message, 'Payments are overdue. Please finish your calls and speak to your supervisor.');
+      expect(on.access!.version, 1796099400000);
+      final off = StationFrame.decode(fixtureText('station.json', 'tenant_access_off')) as TenantAccessFrame;
+      expect(off.access, isNull);
+    });
+
+    test('a tenant_access frame with a malformed view is an UnknownFrame, never a throw', () {
+      final f = StationFrame.decode('{"event":"tenant_access","access":{"level":"read_only"}}');
+      expect(f, isA<UnknownFrame>());
+    });
+  });
+
   group('floor assist (LF4, LF5, LF15)', () {
     final raisedAt = DateTime.utc(2026, 11, 19, 10, 4, 12, 512);
 

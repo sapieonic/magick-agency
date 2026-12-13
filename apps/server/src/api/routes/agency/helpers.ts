@@ -38,6 +38,8 @@ import {
 // agent reads and the query that produced their roster cannot disagree. A leaf
 // module — see its header.
 import { renderSelectionSummary } from '@magick-agency/domain/retry-summary';
+import { getTenantAccessGate } from '../../../seams/tenant-access-gate.js';
+import { sendTenantAccessRefusal } from '../../../tenant-access/request-gate.js';
 
 const log = createChildLogger({ component: 'agency-routes' });
 
@@ -379,6 +381,19 @@ export function stationDeviceFields(body: unknown): StationDevice {
   return { deviceId, takeOver: deviceId !== null && b.take_over === true };
 }
 
+/** The agent's live session in the tenant (`findLiveForAgent`), read on first call and shared after. */
+export type LiveSessionReader = () => Promise<AgencyAgentSessionRecord | null>;
+
+/**
+ * One read of the agent's live session for a join's or a soft-phone open's pre-checks (the hold,
+ * staffing, `rehydrate_only`, OS3): each reads it only when it needs it, and nothing between them
+ * writes, so they share the first read instead of repeating it.
+ */
+export function liveSessionReader(tenantId: string, agentUserId: string): LiveSessionReader {
+  let read: Promise<AgencyAgentSessionRecord | null> | undefined;
+  return () => (read ??= agencyAgentSessionRepository.findLiveForAgent(tenantId, agentUserId));
+}
+
 /**
  * The read-only pre-check of a join or a soft-phone open (OS3): when the agent's live session in
  * this tenant is the one the request would rehydrate (`isSameSession`) and another device holds its
@@ -390,16 +405,36 @@ export function stationDeviceFields(body: unknown): StationDevice {
  */
 export async function refuseIfHeldElsewhere(
   reply: FastifyReply,
-  tenantId: string,
-  agentUserId: string,
+  readLive: LiveSessionReader,
   device: StationDevice,
   isSameSession: (live: AgencyAgentSessionRecord) => boolean,
 ): Promise<boolean> {
   if (device.deviceId === null || device.takeOver) return false;
-  const live = await agencyAgentSessionRepository.findLiveForAgent(tenantId, agentUserId);
+  const live = await readLive();
   if (!live || !isSameSession(live)) return false;
   if (live.station_device_id === null || live.station_device_id === device.deviceId) return false;
   await sendStationOnOtherDevice(reply, live.id, live.client_kind);
+  return true;
+}
+
+/**
+ * Tenant access (docs/tenant-access.md TA48): while the tenant's account is on hold, a join or a
+ * soft-phone open only rehydrates the agent's live session it names (`isSameSession`), so a
+ * station reloaded or reconnected mid-call or in wrap-up can finish the call (TA3); a new session
+ * is refused 423 `tenant_read_only`, the request gate's refusal (a held tenant places no call, so
+ * a new station would have nothing to do). The request gate lets both routes through for this.
+ * True: refused (the reply is sent). Reads nothing when the account is not on hold.
+ */
+export async function refuseNewSessionOnHold(
+  reply: FastifyReply,
+  tenantId: string,
+  readLive: LiveSessionReader,
+  isSameSession: (live: AgencyAgentSessionRecord) => boolean,
+): Promise<boolean> {
+  if (!getTenantAccessGate().refusesOutbound(tenantId)) return false;
+  const live = await readLive();
+  if (live && isSameSession(live)) return false;
+  void sendTenantAccessRefusal(reply);
   return true;
 }
 

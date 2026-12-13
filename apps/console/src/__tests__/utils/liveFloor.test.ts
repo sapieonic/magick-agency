@@ -85,6 +85,7 @@ describe('the campaign filter', () => {
       [read('c1', { overdue: 2 }), read('c2', { overdue: 1, settings: DEFAULT_HOURS })],
       { available: true, count: { open: 3, open_capped: false, has_rows: true } },
       fmt,
+      false,
     );
     const { open, elsewhere } = attentionFor(items, 'c1');
     expect(open.map((i) => i.id)).toEqual(['callbacks-overdue:c1']);
@@ -114,6 +115,7 @@ describe('"Got it" on the grouped calling-hours row', () => {
     [read('c1', { name: 'Q4', settings: DEFAULT_HOURS }), read('c2', { name: 'Gold', settings: DEFAULT_HOURS }), read('c3', { name: 'Card', settings: DEFAULT_HOURS })],
     NO_MISSED,
     fmt,
+    false,
   );
   const ackParts = (row: HomeAttentionItem) =>
     Object.fromEntries(row.parts!.map((part) => [part.id, ackOf(part)]));
@@ -138,6 +140,7 @@ describe('"Got it" on the grouped calling-hours row', () => {
       [read('c1', { settings: DEFAULT_HOURS }), read('c2', { settings: DEFAULT_HOURS }), read('c3', { settings: DEFAULT_HOURS }), read('c4', { name: 'New', settings: DEFAULT_HOURS })],
       NO_MISSED,
       fmt,
+      false,
     );
     const back = attentionFor(more, null, acks);
     expect(back.open.map((i) => i.review!.map((c) => c.name))).toEqual([['New']]);
@@ -155,6 +158,7 @@ describe('the default calling hours, grouped', () => {
       [read('c1', { name: 'Q4', settings: DEFAULT_HOURS, overdue: 1 }), read('c2', { name: 'Gold', settings: DEFAULT_HOURS }), read('c3', { name: 'Card', settings: DEFAULT_HOURS })],
       NO_MISSED,
       fmt,
+      false,
     );
     const grouped = groupCallingHours(items);
     expect(grouped.map((i) => i.id)).toEqual(['callbacks-overdue:c1', 'calling-hours-default']);
@@ -181,14 +185,14 @@ describe('the default calling hours, grouped', () => {
   });
 
   it('says one campaign in the singular, and leaves a list without such rows as it was', () => {
-    const one = groupCallingHours(homeAttention([read('c1', { settings: DEFAULT_HOURS })], NO_MISSED, fmt));
+    const one = groupCallingHours(homeAttention([read('c1', { settings: DEFAULT_HOURS })], NO_MISSED, fmt, false));
     expect(one.map((i) => i.title)).toEqual(['1 campaign still uses the default calling hours']);
-    const none = homeAttention([read('c1', { overdue: 2 })], NO_MISSED, fmt);
+    const none = homeAttention([read('c1', { overdue: 2 })], NO_MISSED, fmt, false);
     expect(groupCallingHours(none)).toEqual(none);
   });
 
   it('is stale when any campaign it stands for is', () => {
-    const items = homeAttention([read('c1', { settings: DEFAULT_HOURS }), read('c2', { settings: DEFAULT_HOURS, stale: true })], NO_MISSED, fmt);
+    const items = homeAttention([read('c1', { settings: DEFAULT_HOURS }), read('c2', { settings: DEFAULT_HOURS, stale: true })], NO_MISSED, fmt, false);
     expect(groupCallingHours(items)[0]!.stale).toBe(true);
   });
 });
@@ -254,10 +258,19 @@ describe('the campaign cards', () => {
     const [card] = campaignCards(
       [read('c1', { status: 'paused', stale: true, stats: stats({ stall: { code: 'auto_paused_carrier', reason: 'carrier_auth', paused_at: '2026-11-11T08:00:00Z' } }) })],
       fmt,
+      false,
     );
     expect(card).toMatchObject({ action: 'resume', stale: true, to: '/agency/campaigns/c1' });
     expect(card!.stall).toMatch(/Paused automatically/);
     expect(card!.predictive).toBeNull();
+  });
+
+  it('a campaign the account hold paused: its stall line follows the hold, as the status badge does (TA50)', () => {
+    const reads = [read('c1', { status: 'paused', stats: stats({ stall: { code: 'auto_paused_account_on_hold', paused_at: '2026-12-13T09:30:00Z' } }) })];
+    expect(campaignCards(reads, fmt, true)[0]!.stall).toBe('Paused automatically — your organisation’s account is on hold.');
+    expect(campaignCards(reads, fmt, false)[0]!.stall).toBe(
+      'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.',
+    );
   });
 
   it('a predictive campaign\'s card carries its brake now, or why it dials 1:1 when the stall line does not say it', () => {
@@ -272,7 +285,7 @@ describe('the campaign cards', () => {
           stall: { code: 'predictive_one_to_one', reason: 'flag_off', agents_on_campaign: 12, min_agents: 10 },
         }),
       }),
-    ], fmt);
+    ], fmt, false);
     expect(ringing!.predictive).toBe('Predictive · 1.4 calls per free agent (most 2.5)');
     expect(flagOff!.predictive).toBeNull();
     expect(flagOff!.stall).toBe('Dialling 1:1: predictive dialling is not turned on for this account.');

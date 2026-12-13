@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   useAuth: vi.fn(),
   getMyAssignments: vi.fn(),
   getMyDay: vi.fn(),
+  readOnly: false,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -40,6 +41,9 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
   useAuth: mocks.useAuth,
 }));
 vi.mock('../../api/agency', () => ({ getMyAssignments: mocks.getMyAssignments }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: mocks.readOnly, applyStationAccess: () => {} }),
+}));
 vi.mock('../../api/agencyStats', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/agencyStats')>()),
   getMyDay: mocks.getMyDay,
@@ -96,6 +100,7 @@ beforeEach(() => {
   });
   mocks.getMyAssignments.mockResolvedValue([]);
   mocks.getMyDay.mockRejectedValue(new Error('no my-day here'));
+  mocks.readOnly = false;
 });
 
 afterEach(() => cleanup());
@@ -215,6 +220,24 @@ describe('AgentHomePage — several assignments', () => {
       '/station?campaign=camp-1',
       '/station?campaign=camp-2',
     ]);
+  });
+
+  it('says a paused list was paused by the account hold while the account is on hold (TA50)', async () => {
+    const two = [
+      assignment({ campaign_status: 'paused' }),
+      assignment({ campaign_id: 'camp-2', campaign_name: 'Collections' }),
+    ];
+    mocks.getMyAssignments.mockResolvedValue(two);
+    mocks.readOnly = true;
+    const { unmount } = renderAt();
+    await screen.findByText('Renewals');
+    expect(screen.getAllByTestId('work-tile-status').map((el) => el.textContent)).toEqual(['Paused: account on hold', 'Calling is on']);
+    unmount();
+
+    mocks.readOnly = false;
+    renderAt();
+    await screen.findByText('Renewals');
+    expect(screen.getAllByTestId('work-tile-status')[0]!.textContent).toBe('Paused by your supervisor');
   });
 
   it('says that only one list can be worked at a time', async () => {

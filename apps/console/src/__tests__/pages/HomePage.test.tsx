@@ -22,12 +22,16 @@ const mocks = vi.hoisted(() => ({
   getAgencyFloor: vi.fn(),
   showToast: vi.fn(),
   showErrorToast: vi.fn(),
+  readOnly: false,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({
   useTenant: () => ({ role: mocks.role, tenantId: 't-1', accountId: 'a-1', accounts: [{ id: 'a-1', name: 'Pune Collections' }] }),
 }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: mocks.userId } }) }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: mocks.readOnly, applyStationAccess: () => {} }),
+}));
 vi.mock('../../api/agencyHome', () => ({ getAgencyHomeBoard: mocks.getAgencyHomeBoard }));
 vi.mock('../../api/agencyStats', () => ({ getAgencyGroupedStats: mocks.getAgencyGroupedStats }));
 vi.mock('../../api/agencyCampaigns', () => ({
@@ -94,6 +98,7 @@ beforeEach(() => {
   resetHomeAcksForTests();
   mocks.role = 'account_admin';
   mocks.userId = 'u-1';
+  mocks.readOnly = false;
   mocks.missed = { available: false, count: null };
   mocks.getAgencyHomeBoard.mockResolvedValue(board([], { any_campaign: true }));
   mocks.getAgencyGroupedStats.mockResolvedValue({ rows: [], total_groups: 0 });
@@ -388,6 +393,39 @@ describe('the campaign filter', () => {
   });
 });
 
+describe('a campaign the account hold paused (TA50)', () => {
+  const held = () => board([
+    onBoard('c1', {
+      status: 'paused',
+      name: 'Card follow-up',
+      stats: stats({ stall: { code: 'auto_paused_account_on_hold', paused_at: '2026-12-13T09:30:00Z' } }),
+    }),
+  ]);
+  const RESTORED = 'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.';
+
+  it('reads as on hold, in Needs you now and on its card, while the hold lasts', async () => {
+    mocks.getAgencyHomeBoard.mockResolvedValue(held());
+    mocks.readOnly = true;
+    renderHome();
+    const row = await screen.findByTestId('home-attention-stall:c1');
+    expect(row.textContent).toContain('Paused: account on hold');
+    expect(row.textContent).toContain('Paused automatically — your organisation’s account is on hold.');
+    expect((await screen.findByTestId('home-campaign-c1')).textContent).toContain('Paused automatically — your organisation’s account is on hold.');
+  });
+
+  it('says access is back and to resume it, as the badge does, once access is restored', async () => {
+    mocks.getAgencyHomeBoard.mockResolvedValue(held());
+    renderHome();
+    const row = await screen.findByTestId('home-attention-stall:c1');
+    expect(row.textContent).toContain('Paused while on hold');
+    expect(row.textContent).toContain(RESTORED);
+    expect(row.textContent).not.toContain('account is on hold');
+    const card = await screen.findByTestId('home-campaign-c1');
+    expect(card.textContent).toContain(RESTORED);
+    expect(card.textContent).not.toContain('account is on hold');
+  });
+});
+
 describe('the campaign cards', () => {
   it('show status, calls live and how much of the list is done', async () => {
     mocks.getAgencyHomeBoard.mockResolvedValue(board([
@@ -453,6 +491,24 @@ describe('the campaign cards', () => {
     expect(mocks.showToast).toHaveBeenCalledWith('Campaign status: Paused.', 'success');
     // Pause asks for no confirmation, as on the campaign header.
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keep Resume in place while the account is on hold, disabled with the reason; Pause stays on (TA8)', async () => {
+    mocks.readOnly = true;
+    mocks.getAgencyHomeBoard.mockResolvedValue(board([
+      onBoard('c1', { name: 'Q4' }),
+      onBoard('c2', { name: 'Card', status: 'paused' }),
+    ]));
+    renderHome();
+    const resume = within(await screen.findByTestId('home-campaign-c2')).getByRole('button', { name: 'Resume Card' }) as HTMLButtonElement;
+    expect(resume.disabled).toBe(true);
+    expect(resume.getAttribute('title')).toBe('Not available while on hold');
+    fireEvent.click(resume);
+    const pause = within(screen.getByTestId('home-campaign-c1')).getByRole('button', { name: 'Pause Q4' }) as HTMLButtonElement;
+    expect(pause.disabled).toBe(false);
+    expect(pause.getAttribute('title')).toBeNull();
+    await act(async () => {});
+    expect(mocks.transitionAgencyCampaign).not.toHaveBeenCalled();
   });
 
   it('resume a paused one, re-reading it first as the header does', async () => {

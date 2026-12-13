@@ -1,5 +1,6 @@
 import { UUID_RE } from '../utils/uuid.js';
 import type { FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
+import { malformedScopeHeader } from './middleware/scope-header-shape.js';
 
 /**
  * Refuse a malformed id in a route param BEFORE it reaches a `$n::uuid` / `uuid[]` cast.
@@ -52,22 +53,20 @@ function refuseMalformed(answers: Readonly<Record<string, MalformedIdAnswer>>, r
 }
 
 /**
- * `X-Tenant-Id` must be a UUID before `tenantContextMiddleware` passes it to
- * `membershipRepository.findByUserAndTenant` (a `uuid` column; a malformed value is a
- * `22P02` → 500). Refused as the caller's error, alongside that middleware's own 400 for a
- * missing header. Absent is left to the middleware, which answers it. `X-Account-Id` needs
- * no twin: the middleware already maps its `22P02` to the ownership refusal (403).
+ * `X-Tenant-Id` and `X-Account-Id` must be hyphenated UUIDs before `tenantContextMiddleware`
+ * passes them to a lookup (a `uuid` column; a malformed value is a `22P02` → 500, and another
+ * spelling Postgres accepts, such as `{…}`, slips past every string comparison downstream).
+ * Refused as the caller's error, alongside that middleware's own 400 for a missing header.
+ * Absent is left to the middleware, which answers it.
  *
- * Scoped to the agency API (registered in `agencyPlugin`); the platform routes keep the
- * middleware's own behaviour.
+ * The check and its answer are `malformedScopeHeader`, which the middleware runs too, so the
+ * platform routes answer a malformed id exactly as these do. Here it runs first, ahead of the
+ * session, so an agency route answers it even to an unauthenticated caller.
  */
 export function rejectMalformedTenantHeader(): preHandlerHookHandler {
   return async (request: FastifyRequest, reply: FastifyReply) => {
-    const tenantId = request.headers['x-tenant-id'];
-    if (tenantId === undefined || tenantId === '') return undefined;
-    if (typeof tenantId !== 'string' || !UUID_RE.test(tenantId)) {
-      return reply.code(400).send({ error: 'Bad Request', message: 'X-Tenant-Id must be a UUID' });
-    }
+    const refusal = malformedScopeHeader(request.headers);
+    if (refusal) return reply.code(refusal.status).send(refusal.body);
     return undefined;
   };
 }

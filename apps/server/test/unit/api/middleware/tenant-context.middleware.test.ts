@@ -34,8 +34,16 @@ import {
   invalidateTenantMembershipCache,
 } from '../../../../src/api/middleware/tenant-context.middleware.js';
 
+const T1 = '10000000-0000-4000-8000-000000000001';
+const T2 = '10000000-0000-4000-8000-000000000002';
+const A1 = 'a0000000-0000-4000-8000-000000000001';
+const A2 = 'a0000000-0000-4000-8000-000000000002';
+const A_FOREIGN = 'a0000000-0000-4000-8000-0000000000f0';
+const A_OTHER = 'a0000000-0000-4000-8000-0000000000e0';
+const A_GONE = 'a0000000-0000-4000-8000-0000000000d0';
+
 const activeMembership = (overrides = {}) => ({
-  id: 'm-1', user_id: 'u-1', tenant_id: 't-1', account_id: null,
+  id: 'm-1', user_id: 'u-1', tenant_id: T1, account_id: null,
   role: 'operator', status: 'active', invited_by: null,
   created_at: new Date(), updated_at: new Date(),
   ...overrides,
@@ -58,7 +66,7 @@ describe('tenantContextMiddleware', () => {
     // Default: the named account really is in the named tenant. The cases that
     // matter override this — a middleware whose default was "no account exists"
     // would make every pre-existing test pass for the wrong reason.
-    mocks.getCachedAccountRecord.mockResolvedValue({ id: 'a-1', tenant_id: 't-1', name: 'Acct' });
+    mocks.getCachedAccountRecord.mockResolvedValue({ id: A1, tenant_id: T1, name: 'Acct' });
   });
 
   describe('missing X-Tenant-Id header', () => {
@@ -72,7 +80,7 @@ describe('tenantContextMiddleware', () => {
 
   describe('Firebase user authentication path', () => {
     it('should return 401 when there is no user on request', async () => {
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 } });
       const reply = makeReply();
       await tenantContextMiddleware(req, reply);
       expect(reply.code).toHaveBeenCalledWith(401);
@@ -80,7 +88,7 @@ describe('tenantContextMiddleware', () => {
 
     it('should return 403 when user has no memberships in tenant', async () => {
       mocks.findByUserAndTenant.mockResolvedValue([]);
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       const reply = makeReply();
       await tenantContextMiddleware(req, reply);
       expect(reply.code).toHaveBeenCalledWith(403);
@@ -90,15 +98,15 @@ describe('tenantContextMiddleware', () => {
     it('should attach tenantId and membership when membership found', async () => {
       const m = activeMembership();
       mocks.findByUserAndTenant.mockResolvedValue([m]);
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
-      expect(req.tenantId).toBe('t-1');
+      expect(req.tenantId).toBe(T1);
       expect(req.membership).toEqual(m);
     });
 
     it('should return 403 when matched membership is not active', async () => {
       mocks.findByUserAndTenant.mockResolvedValue([activeMembership({ status: 'revoked' })]);
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       const reply = makeReply();
       await tenantContextMiddleware(req, reply);
       expect(reply.code).toHaveBeenCalledWith(403);
@@ -108,11 +116,11 @@ describe('tenantContextMiddleware', () => {
       mocks.findByUserAndTenant.mockResolvedValue([activeMembership()]);
       mocks.resolveTenantAccountNames.mockResolvedValue({ tenantName: 'Acme', accountName: 'West' });
       const req = makeRequest({
-        headers: { 'x-tenant-id': 't-1', 'x-account-id': 'a-1' },
+        headers: { 'x-tenant-id': T1, 'x-account-id': A1 },
         user: { id: 'u-1' },
       });
       await tenantContextMiddleware(req, makeReply());
-      expect(mocks.resolveTenantAccountNames).toHaveBeenCalledWith('t-1', 'a-1');
+      expect(mocks.resolveTenantAccountNames).toHaveBeenCalledWith(T1, A1);
       expect(req.tenantName).toBe('Acme');
       expect(req.accountName).toBe('West');
     });
@@ -121,21 +129,21 @@ describe('tenantContextMiddleware', () => {
   describe('membership selection with accountId', () => {
     it('should prefer account-level membership over tenant-level when X-Account-Id provided', async () => {
       const tenantMembership = activeMembership({ id: 'm-tenant', account_id: null });
-      const accountMembership = activeMembership({ id: 'm-account', account_id: 'a-1' });
+      const accountMembership = activeMembership({ id: 'm-account', account_id: A1 });
       mocks.findByUserAndTenant.mockResolvedValue([tenantMembership, accountMembership]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1', 'x-account-id': 'a-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1, 'x-account-id': A1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
       expect(req.membership?.id).toBe('m-account');
-      expect(req.accountId).toBe('a-1');
+      expect(req.accountId).toBe(A1);
     });
 
     it('should fall back to tenant-level membership (account_id=null) when no account membership found', async () => {
       const tenantMembership = activeMembership({ id: 'm-tenant', account_id: null });
       mocks.findByUserAndTenant.mockResolvedValue([tenantMembership]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1', 'x-account-id': 'a-other' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1, 'x-account-id': A_OTHER }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
       expect(req.membership?.id).toBe('m-tenant');
@@ -145,20 +153,20 @@ describe('tenantContextMiddleware', () => {
   describe('membership selection without accountId', () => {
     it('should use tenant-level membership (account_id=null) when no X-Account-Id', async () => {
       const tenantMembership = activeMembership({ id: 'm-tenant', account_id: null });
-      const accountMembership = activeMembership({ id: 'm-account', account_id: 'a-1' });
+      const accountMembership = activeMembership({ id: 'm-account', account_id: A1 });
       mocks.findByUserAndTenant.mockResolvedValue([accountMembership, tenantMembership]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
       expect(req.membership?.id).toBe('m-tenant');
     });
 
     it('should fall back to first membership when no tenant-level membership exists', async () => {
-      const accountMembership = activeMembership({ id: 'm-account', account_id: 'a-1' });
+      const accountMembership = activeMembership({ id: 'm-account', account_id: A1 });
       mocks.findByUserAndTenant.mockResolvedValue([accountMembership]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
       expect(req.membership?.id).toBe('m-account');
@@ -172,12 +180,12 @@ describe('tenantContextMiddleware', () => {
      * created under A would 404 for its own creator once they resolved to B).
      */
     it('picks the OLDEST account-scoped membership regardless of the order rows arrive in', async () => {
-      const older = activeMembership({ id: 'm-older', account_id: 'a-1', created_at: new Date('2026-01-01T00:00:00Z') });
-      const newer = activeMembership({ id: 'm-newer', account_id: 'a-2', created_at: new Date('2026-06-01T00:00:00Z') });
+      const older = activeMembership({ id: 'm-older', account_id: A1, created_at: new Date('2026-01-01T00:00:00Z') });
+      const newer = activeMembership({ id: 'm-newer', account_id: A2, created_at: new Date('2026-06-01T00:00:00Z') });
 
       for (const rows of [[older, newer], [newer, older]]) {
         mocks.findByUserAndTenant.mockResolvedValueOnce(rows);
-        const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+        const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
         await tenantContextMiddleware(req, makeReply());
         expect(req.membership?.id).toBe('m-older');
       }
@@ -187,10 +195,10 @@ describe('tenantContextMiddleware', () => {
       // Arrays cached before the repository gained its ORDER BY are unordered,
       // and anything cached went through JSON, so `created_at` is a string.
       mocks.cacheGet.mockResolvedValueOnce([
-        { ...activeMembership({ id: 'm-newer', account_id: 'a-2' }), created_at: '2026-06-01T00:00:00.000Z' },
-        { ...activeMembership({ id: 'm-older', account_id: 'a-1' }), created_at: '2026-01-01T00:00:00.000Z' },
+        { ...activeMembership({ id: 'm-newer', account_id: A2 }), created_at: '2026-06-01T00:00:00.000Z' },
+        { ...activeMembership({ id: 'm-older', account_id: A1 }), created_at: '2026-01-01T00:00:00.000Z' },
       ]);
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
       expect(req.membership?.id).toBe('m-older');
       expect(mocks.findByUserAndTenant).not.toHaveBeenCalled();
@@ -198,10 +206,10 @@ describe('tenantContextMiddleware', () => {
 
     it('breaks a created_at tie on id, so equal timestamps are still deterministic', async () => {
       const at = new Date('2026-01-01T00:00:00Z');
-      const b = activeMembership({ id: 'm-b', account_id: 'a-2', created_at: at });
-      const a = activeMembership({ id: 'm-a', account_id: 'a-1', created_at: at });
+      const b = activeMembership({ id: 'm-b', account_id: A2, created_at: at });
+      const a = activeMembership({ id: 'm-a', account_id: A1, created_at: at });
       mocks.findByUserAndTenant.mockResolvedValueOnce([b, a]);
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
       expect(req.membership?.id).toBe('m-a');
     });
@@ -222,14 +230,14 @@ describe('tenantContextMiddleware', () => {
    * This is the door that needed none.
    */
   describe('X-Account-Id tenant ownership', () => {
-    const foreignAccount = { id: 'a-foreign', tenant_id: 't-2', name: "Someone else's" };
+    const foreignAccount = { id: A_FOREIGN, tenant_id: T2, name: "Someone else's" };
 
     it('refuses an account belonging to another tenant', async () => {
       mocks.findByUserAndTenant.mockResolvedValue([activeMembership()]);
       mocks.getCachedAccountRecord.mockResolvedValue(foreignAccount);
 
       const req = makeRequest({
-        headers: { 'x-tenant-id': 't-1', 'x-account-id': 'a-foreign' },
+        headers: { 'x-tenant-id': T1, 'x-account-id': A_FOREIGN },
         user: { id: 'u-1' },
       });
       const reply = makeReply();
@@ -250,7 +258,7 @@ describe('tenantContextMiddleware', () => {
       mocks.getCachedAccountRecord.mockResolvedValue(foreignAccount);
 
       const req = makeRequest({
-        headers: { 'x-tenant-id': 't-1', 'x-account-id': 'a-foreign' },
+        headers: { 'x-tenant-id': T1, 'x-account-id': A_FOREIGN },
         user: { id: 'u-1' },
       });
       const reply = makeReply();
@@ -264,7 +272,7 @@ describe('tenantContextMiddleware', () => {
       mocks.getCachedAccountRecord.mockResolvedValue(null);
 
       const req = makeRequest({
-        headers: { 'x-tenant-id': 't-1', 'x-account-id': 'a-gone' },
+        headers: { 'x-tenant-id': T1, 'x-account-id': A_GONE },
         user: { id: 'u-1' },
       });
       const reply = makeReply();
@@ -273,16 +281,30 @@ describe('tenantContextMiddleware', () => {
       expect(reply.code).toHaveBeenCalledWith(403);
     });
 
-    it('refuses a malformed id instead of 500ing on Postgres 22P02', async () => {
-      // The header is client-supplied and the column is UUID, so a junk value
-      // raises `invalid_text_representation`. That must not become a 500 — and it
-      // must certainly not skip the check on its way there.
+    it('refuses a malformed id before any lookup, instead of 500ing on Postgres 22P02', async () => {
+      // The header is client-supplied and the column is UUID, so a junk value would raise
+      // `invalid_text_representation`. It is refused by its shape first (400, the agency
+      // plugin's answer), and the 22P02 mapping stays as the backstop.
+      const req = makeRequest({
+        headers: { 'x-tenant-id': T1, 'x-account-id': 'not-a-uuid' },
+        user: { id: 'u-1' },
+      });
+      const reply = makeReply();
+      await tenantContextMiddleware(req, reply);
+
+      expect(reply.code).toHaveBeenCalledWith(400);
+      expect(reply.send).toHaveBeenCalledWith({ error: 'Bad Request', message: 'X-Account-Id must be a UUID' });
+      expect(mocks.findByUserAndTenant).not.toHaveBeenCalled();
+      expect(mocks.getCachedAccountRecord).not.toHaveBeenCalled();
+    });
+
+    it('maps a 22P02 from the ownership lookup to the refusal (the backstop)', async () => {
       mocks.findByUserAndTenant.mockResolvedValue([activeMembership()]);
       const err = Object.assign(new Error('invalid input syntax for type uuid'), { code: '22P02' });
       mocks.getCachedAccountRecord.mockRejectedValue(err);
 
       const req = makeRequest({
-        headers: { 'x-tenant-id': 't-1', 'x-account-id': 'not-a-uuid' },
+        headers: { 'x-tenant-id': T1, 'x-account-id': A1 },
         user: { id: 'u-1' },
       });
       const reply = makeReply();
@@ -298,7 +320,7 @@ describe('tenantContextMiddleware', () => {
       mocks.getCachedAccountRecord.mockRejectedValue(new Error('Connection terminated'));
 
       const req = makeRequest({
-        headers: { 'x-tenant-id': 't-1', 'x-account-id': 'a-1' },
+        headers: { 'x-tenant-id': T1, 'x-account-id': A1 },
         user: { id: 'u-1' },
       });
       await expect(tenantContextMiddleware(req, makeReply())).rejects.toThrow('Connection terminated');
@@ -308,11 +330,11 @@ describe('tenantContextMiddleware', () => {
       // The overwhelmingly common request shape; it must not add a lookup.
       mocks.findByUserAndTenant.mockResolvedValue([activeMembership()]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
       expect(mocks.getCachedAccountRecord).not.toHaveBeenCalled();
-      expect(req.tenantId).toBe('t-1');
+      expect(req.tenantId).toBe(T1);
     });
   });
 
@@ -321,7 +343,7 @@ describe('tenantContextMiddleware', () => {
       const m = activeMembership();
       mocks.cacheGet.mockResolvedValue([m]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
       expect(req.membership).toEqual(m);
@@ -334,11 +356,11 @@ describe('tenantContextMiddleware', () => {
       mocks.cacheGet.mockResolvedValue(null);
       mocks.findByUserAndTenant.mockResolvedValue([m]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
       expect(mocks.cacheSet).toHaveBeenCalledWith(
-        'cache:membership:u-1:t-1',
+        `cache:membership:u-1:${T1}`,
         [m],
         30 * 60,
       );
@@ -348,7 +370,7 @@ describe('tenantContextMiddleware', () => {
       mocks.cacheGet.mockResolvedValue(null);
       mocks.findByUserAndTenant.mockResolvedValue([]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       const reply = makeReply();
       await tenantContextMiddleware(req, reply);
 
@@ -361,11 +383,48 @@ describe('tenantContextMiddleware', () => {
       const m = activeMembership();
       mocks.findByUserAndTenant.mockResolvedValue([m]);
 
-      const req = makeRequest({ headers: { 'x-tenant-id': 't-1' }, user: { id: 'u-1' } });
+      const req = makeRequest({ headers: { 'x-tenant-id': T1 }, user: { id: 'u-1' } });
       await tenantContextMiddleware(req, makeReply());
 
-      expect(mocks.findByUserAndTenant).toHaveBeenCalledWith('u-1', 't-1');
+      expect(mocks.findByUserAndTenant).toHaveBeenCalledWith('u-1', T1);
       expect(req.membership).toEqual(m);
+    });
+  });
+
+  /**
+   * Postgres reads `{uuid}`, the hyphen-less form and other spellings as the same uuid, so a
+   * membership lookup on one succeeded while the tenant access gate keyed the raw string and read a
+   * held tenant as active. Every spelling but the hyphenated one is refused before any lookup.
+   */
+  describe('a uuid in another spelling', () => {
+    const SPELLINGS = (id: string) => [
+      ['braced', `{${id}}`],
+      ['hyphen-less', id.replace(/-/g, '')],
+      ['upper-case braced', `{${id.toUpperCase()}}`],
+      ['hyphens after every four', id.replace(/-/g, '').replace(/(.{4})(?!$)/g, '$1-')],
+    ] as const;
+
+    it.each(SPELLINGS(T1))('refuses a %s X-Tenant-Id: 400, nothing looked up or attached', async (_name, spelt) => {
+      mocks.findByUserAndTenant.mockResolvedValue([activeMembership()]);
+      const req = makeRequest({ headers: { 'x-tenant-id': spelt }, user: { id: 'u-1' } });
+      const reply = makeReply();
+      await tenantContextMiddleware(req, reply);
+      expect(reply.code).toHaveBeenCalledWith(400);
+      expect(reply.send).toHaveBeenCalledWith({ error: 'Bad Request', message: 'X-Tenant-Id must be a UUID' });
+      expect(mocks.cacheGet).not.toHaveBeenCalled();
+      expect(mocks.findByUserAndTenant).not.toHaveBeenCalled();
+      expect(req.tenantId).toBeUndefined();
+    });
+
+    it.each(SPELLINGS(A1))('refuses a %s X-Account-Id: 400, nothing looked up or attached', async (_name, spelt) => {
+      mocks.findByUserAndTenant.mockResolvedValue([activeMembership()]);
+      const req = makeRequest({ headers: { 'x-tenant-id': T1, 'x-account-id': spelt }, user: { id: 'u-1' } });
+      const reply = makeReply();
+      await tenantContextMiddleware(req, reply);
+      expect(reply.code).toHaveBeenCalledWith(400);
+      expect(reply.send).toHaveBeenCalledWith({ error: 'Bad Request', message: 'X-Account-Id must be a UUID' });
+      expect(mocks.findByUserAndTenant).not.toHaveBeenCalled();
+      expect(req.accountId).toBeUndefined();
     });
   });
 

@@ -240,6 +240,14 @@ export const AGENCY_INBOUND_STANDARD_WORDS: Readonly<Record<AgencyInboundStandar
 });
 
 /**
+ * What the carrier says to a caller of an organisation whose account is on hold
+ * (docs/tenant-access.md TA9): no agent, no voicemail, no promise of a callback and no "opening
+ * hours", since calling back in opening hours would not help while the hold lasts. Spoken only by
+ * the carrier (nothing streams to a held account), so there is no recording of it.
+ */
+export const AGENCY_INBOUND_ON_HOLD_WORDS = 'Thank you for calling. This service is not available right now. Please try again later. Goodbye.';
+
+/**
  * The standard recording that stands in for each clip slot when the route leaves it unset; null:
  * none (an unset hold slot plays the built-in hold tone). The greeting's stand-in, "please hold",
  * is played only to a caller who will wait for an agent; before a closed, busy or call-back
@@ -738,7 +746,8 @@ export interface AgencyInboundSummary {
   calls: number;
   /**
    * Rang while the line was open: not answered with the closed message (after hours, switched off,
-   * no route, an inactive credential), not refused at the answer. The rates' denominator.
+   * no route, an inactive credential, the account on hold), not refused at the answer. The rates'
+   * denominator.
    */
   open_hours_calls: number;
   /**
@@ -750,6 +759,11 @@ export interface AgencyInboundSummary {
   switched_off: number;
   /** Rang a number of the account that reaches no route: answered with the closed message. */
   no_route: number;
+  /**
+   * Rang while the organisation's account was on hold (`closed_cause = 'account_on_hold'`): told
+   * the service is not available and the call ended (docs/tenant-access.md TA9, TA49).
+   */
+  account_on_hold: number;
   answered: number;
   /** answered ÷ open_hours_calls. */
   answer_rate_pct: number | null;

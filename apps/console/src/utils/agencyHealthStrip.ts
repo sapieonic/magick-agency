@@ -1,6 +1,7 @@
 import type { AgencyStall, AgencyStallCode } from '../types/agency-campaign';
 import { ONE_TO_ONE_ADVICE, oneToOneHeadline } from './agency/predictive';
 import { carrierPauseCopy, type CarrierPauseCopy } from './agencyCarriers';
+import { ON_HOLD_CAMPAIGN_STATUS, RESTORED_CAMPAIGN_STATUS, RESTORED_CAMPAIGN_TOOLTIP } from './tenantAccessCopy';
 import { formatCount, pct, plural } from './format/number';
 import { ceilingPctText, rateOverCeilingText } from './agency/abandonmentCeiling';
 
@@ -34,6 +35,8 @@ import { ceilingPctText, rateOverCeilingText } from './agency/abandonmentCeiling
  * changes what a supervisor reads, with nothing here going red.
  */
 export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
+  // The tenant's account is on hold (docs/tenant-access.md TA7): nothing else can be fixed first.
+  'auto_paused_account_on_hold',
   'auto_paused_abandonment',
   'auto_paused_carrier',
   'no_dialable_caller_ids',
@@ -49,8 +52,11 @@ export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
   'predictive_one_to_one',
 ] as const;
 
-/** Short names for the "more issues" disclosure. One line each, no evidence. */
-export const AGENCY_STALL_LABELS: Record<AgencyStallCode, string> = {
+/**
+ * Short names for the "more issues" disclosure. One line each, no evidence. Not exported: the
+ * account hold's label depends on whether the hold is still on, so read them with {@link stallLabel}.
+ */
+const AGENCY_STALL_LABELS: Record<Exclude<AgencyStallCode, 'auto_paused_account_on_hold'>, string> = {
   auto_paused_abandonment: 'Paused by the abandonment limit',
   auto_paused_carrier: 'Paused: the carrier account cannot place calls',
   no_dialable_caller_ids: 'No caller ID available on the carrier account',
@@ -63,6 +69,19 @@ export const AGENCY_STALL_LABELS: Record<AgencyStallCode, string> = {
   elevated_failure_rate: 'Unusually many failed calls',
   predictive_one_to_one: 'Predictive campaign dialling 1:1',
 };
+
+/**
+ * A stall's short name. `onHold` is whether the account is on hold now (`useTenantAccess().readOnly`).
+ *
+ * The server sends `auto_paused_account_on_hold` from the campaign's `pause_reason` alone, so it
+ * still sends it after a restore, until someone resumes the campaign. The label then follows the
+ * status badge (TA50): "Paused: account on hold" while the hold lasts, "Paused while on hold" once
+ * access is restored.
+ */
+export function stallLabel(code: AgencyStallCode, onHold: boolean): string {
+  if (code === 'auto_paused_account_on_hold') return onHold ? ON_HOLD_CAMPAIGN_STATUS : RESTORED_CAMPAIGN_STATUS;
+  return AGENCY_STALL_LABELS[code];
+}
 
 /**
  * Sort codes into the priority order and drop anything unrecognised.
@@ -174,6 +193,16 @@ const CARRIER_PAUSE_FALLBACK: Pick<CarrierPauseCopy, 'cause' | 'action'> = {
   action: 'Contact support about the campaign’s carrier account, then resume the campaign.',
 };
 
+/** What {@link stallCopy} needs beyond the stall itself. */
+export interface StallCopyOptions {
+  /**
+   * Whether the account is on hold now (`useTenantAccess().readOnly`). Required, so no caller can
+   * forget it: `auto_paused_account_on_hold` outlives the hold (see {@link stallLabel}).
+   */
+  onHold: boolean;
+  agentsOnShift?: number | null;
+}
+
 /**
  * The diagnosis for one stall, derived only from that arm's own evidence.
  *
@@ -190,9 +219,28 @@ const CARRIER_PAUSE_FALLBACK: Pick<CarrierPauseCopy, 'cause' | 'action'> = {
 export function stallCopy(
   stall: AgencyStall,
   formatInstant: (iso: string) => string,
-  options: { agentsOnShift?: number | null } = {},
+  options: StallCopyOptions,
 ): StallCopy {
   switch (stall.code) {
+    case 'auto_paused_account_on_hold': {
+      const pausedAt = formatInstant(stall.paused_at);
+      // After a restore the campaign is still paused, and nothing resumes it by itself: the strip
+      // says access is back, in the badge's own words (TA50), so nobody waits for a restore that
+      // has already happened.
+      if (!options.onHold) {
+        return diagnosis({
+          headline: RESTORED_CAMPAIGN_TOOLTIP,
+          facts: [{ text: `Paused at ${pausedAt}. No calls are placed until it is resumed.`, emphasis: pausedAt }],
+          advice: 'It does not restart by itself.',
+        });
+      }
+      return diagnosis({
+        headline: 'Paused automatically — your organisation’s account is on hold.',
+        facts: [{ text: `Paused at ${pausedAt}. No calls are placed while the account is on hold.`, emphasis: pausedAt }],
+        advice: 'Calls start again only after access is restored and you resume the campaign. It does not restart by itself.',
+      });
+    }
+
     case 'auto_paused_abandonment': {
       const pausedAt = formatInstant(stall.paused_at);
       return diagnosis({

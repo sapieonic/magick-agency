@@ -13,3 +13,17 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value);
 }
+
+/**
+ * The canonical spelling (lower-case, hyphenated 8-4-4-4-12) of a uuid Postgres would accept in
+ * any of its other spellings (`{…}` braces, no hyphens, upper case); null when it is not a uuid.
+ * For keying an in-memory map on the same tenant a `uuid` lookup resolved: a raw header string
+ * keyed as-is misses the entry the database's own (canonical) output was stored under.
+ */
+export function canonicalUuidOrNull(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const inner = value.startsWith('{') && value.endsWith('}') ? value.slice(1, -1) : value;
+  const hex = inner.replace(/-/g, '').toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(hex)) return null;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}

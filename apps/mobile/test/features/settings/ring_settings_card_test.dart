@@ -23,6 +23,7 @@ import '../../core/inbound/inbound_fixtures.dart' show pushSample;
 import '../../core/ring/fake_ring_channel.dart';
 import '../../core/ring/ring_harness.dart' show RingGate, devicePath, ready, ringDeviceId;
 import '../../core/station/controller_harness.dart' show FakeLifecycle, FakeTokens, testEnv;
+import '../../support/tenant_access_support.dart';
 
 /// Me → Inbound calls (Mode B): shown only where the account allows ringing; the toggle, the
 /// checklist with its fixes, the miss rule and the test ring.
@@ -151,6 +152,28 @@ void main() {
     channel.emit(const RingTestReceived());
     await tester.pumpAndSettle();
     expect(find.text('Your phone rang. Ringing works on this phone.'), findsOneWidget);
+  });
+
+  testWidgets('the account on hold: Send a test ring is off and says why, sending nothing; restored, it sends (TA20)', (tester) async {
+    await pump(tester);
+    final c = ProviderScope.containerOf(tester.element(find.byType(RingSettingsSection)));
+    OutlinedButton test() => tester.widget<OutlinedButton>(find.byKey(const Key('ring-test')));
+    expect(find.text(onHoldNote), findsNothing);
+    await setHold(tester, c, heldView());
+    expect(test().onPressed, isNull);
+    expect(find.text(onHoldNote), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(find.byKey(const Key('ring-toggle'))).onChanged, isNotNull,
+        reason: 'registering this phone for rings is allowed (TA3)');
+    await tester.ensureVisible(find.byKey(const Key('ring-test')));
+    await tester.tap(find.byKey(const Key('ring-test')), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(requests.where((r) => r.url.path == '$devicePath/test-ring'), isEmpty);
+
+    await setHold(tester, c, null);
+    expect(find.text(onHoldNote), findsNothing);
+    await tester.tap(find.byKey(const Key('ring-test')));
+    await tester.pumpAndSettle();
+    expect(requests.where((r) => r.url.path == '$devicePath/test-ring'), hasLength(1));
   });
 
   testWidgets('a test ring that reached the phone but could not be shown says to check notifications', (tester) async {

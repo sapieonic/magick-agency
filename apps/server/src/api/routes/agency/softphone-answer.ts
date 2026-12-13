@@ -14,6 +14,8 @@ import type {
 import { softphoneRefusalMessage, type SoftphoneRefusal } from '../../../agency/softphone/types.js';
 import { takeAuditMarker } from '../helpers/audit-marker.js';
 import type { AgencyInboundCallLiveRefusal } from '@magick-agency/contracts/api/agency/inbound';
+import type { TenantAccessRefusalBody } from '@magick-agency/contracts/api/platform/tenant-access';
+import { TENANT_ACCESS_REFUSAL_BODY } from '../../../tenant-access/request-gate.js';
 
 /**
  * The HTTP status of every soft-phone refusal, as `errors.ts` states it beside each code.
@@ -93,10 +95,22 @@ function isApiRefusal(refusal: SoftphoneRefusal | SoftphoneApiRefusal): refusal 
   return API_REFUSAL_CODES.has(refusal.code);
 }
 
-/** `{ error, code, message, ...refusal }` with the contract status. */
+/**
+ * `{ error, code, message, ...refusal }` with the contract status. `tenant_read_only` (the
+ * tenant's account is on hold: the bridge's bottom guard refused the dial, or the return from
+ * the soft phone would end a started break, TA51) is the tenant access family's: 423 with
+ * exactly `TenantAccessRefusalBody` (docs/tenant-access.md TA5), the body the request gate
+ * answers every other held write with.
+ */
 export function softphoneRefusalBody(
   refusal: SoftphoneRefusal | SoftphoneApiRefusal,
-): { status: number; body: (AgencySoftphoneErrorResponse | AgencyInboundCallLiveRefusal) & Record<string, unknown> } {
+): {
+  status: number;
+  body: (AgencySoftphoneErrorResponse | AgencyInboundCallLiveRefusal | TenantAccessRefusalBody) & Record<string, unknown>;
+} {
+  if (refusal.code === 'tenant_read_only') {
+    return { status: 423, body: { ...TENANT_ACCESS_REFUSAL_BODY } };
+  }
   // `inbound_call_live` is the inbound family's code (409), answered by the return from the
   // soft phone on a session that owes an inbound call's outcome.
   const status = refusal.code === 'inbound_call_live' ? 409 : SOFTPHONE_REFUSAL_STATUS[refusal.code];

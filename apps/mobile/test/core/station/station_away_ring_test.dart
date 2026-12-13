@@ -9,6 +9,7 @@ import 'package:magick_agency_agent/core/ring/ring_channel.dart';
 import 'package:magick_agency_agent/core/ring/ring_copy.dart';
 import 'package:magick_agency_agent/core/ring/ring_rules.dart' show RingBlocker;
 import 'package:magick_agency_agent/core/ring/station_ring.dart';
+import 'package:magick_agency_agent/core/session/session_store.dart';
 import 'package:magick_agency_agent/core/station/away_return.dart';
 import 'package:magick_agency_agent/core/station/station_controller.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
@@ -16,6 +17,7 @@ import 'package:magick_agency_agent/core/station/station_view.dart';
 import '../inbound/inbound_fixtures.dart';
 import '../ring/fake_ring_channel.dart';
 import 'controller_harness.dart';
+import 'fixtures.dart' show bootstrapJson;
 
 /// Mode B on the station core (IQ58–IQ74): leaving the app asks `away_ring` when this phone can
 /// ring; once it applies the socket parks and the on-duty service stops; coming back reopens
@@ -1021,6 +1023,102 @@ void main() {
         async.elapse(const Duration(seconds: 2));
         expect(app.view!.inbound, isNull);
         expect(r.channel.named('reportEnded'), ['reportEnded:$_pushCallId:cancelled']);
+        app.dispose();
+      });
+    });
+  });
+
+  group('the account on hold (docs/tenant-access.md TA48)', () {
+    const joinPath = '/proxy/agency/sessions';
+    final heldJson = <String, Object?>{
+      'level': 'read_only',
+      'since': '2026-11-01T08:00:00.000Z',
+      'message': 'Your organisation’s account is on hold. Please speak to your supervisor.',
+      'reason': null,
+      'audience': 'agent',
+      'version': 1,
+    };
+    final held = TenantAccessView.fromJson(heldJson);
+    final me = {
+      'user': {
+        'id': 'u1',
+        'firebase_uid': 'fb-u1',
+        'email': 'sunita@example.in',
+        'display_name': 'Sunita',
+        'avatar_url': null,
+        'status': 'active',
+        'created_at': '2026-10-01T10:00:00.000Z',
+        'updated_at': '2026-10-01T10:00:00.000Z',
+      },
+      'tenants': <Object?>[],
+      'memberships': <Object?>[],
+      'settings': <String, Object?>{},
+      'access': {'ten-1': heldJson},
+    };
+    final locked = {
+      'error': 'Locked',
+      'code': 'tenant_read_only',
+      'message': 'Not available while your organisation’s account is on hold.',
+    };
+
+    /// A station opened from a ring on a held workspace, its call done: the join is due.
+    App ringStationDone(FakeAsync async) {
+      final app = _Ring(async).app;
+      app.container.read(sessionAccessProvider.notifier)
+        ..enter('ten-1')
+        ..put('ten-1', held);
+      app.routes['GET /auth/me'] = (_) => json(200, me);
+      app.run(app.controller.resumeForRing(_accept()));
+      async.flushMicrotasks();
+      app.readyFrame('reserved');
+      app.frame(_pushFrame('inbound_call_push_accepted'));
+      app.frame(agentStateFrameJson('on_call', '2026-11-01T09:00:17.000Z'));
+      app.frame(_pushFrame('inbound_call_connected', call: {'bridged_at': '2026-11-01T09:00:17.000Z'}));
+      app.frame(agentStateFrameJson('wrapup', '2026-11-01T09:03:00.000Z'));
+      app.frame(_pushFrame('inbound_call_outcome_owed', call: {'bridged_at': '2026-11-01T09:00:17.000Z'}));
+      return app;
+    }
+
+    void settled(App app) {
+      app.frame(agentStateFrameJson('available', '2026-11-01T09:04:00.000Z'));
+      app.frame(_pushFrame('inbound_call_settled', call: {'bridged_at': '2026-11-01T09:00:17.000Z'}));
+      app.async.flushMicrotasks();
+    }
+
+    test('the join that fills the ring station is still asked for (it rehydrates the session)', () {
+      fakeAsync((async) {
+        final app = ringStationDone(async);
+        settled(app);
+        expect(app.requests('POST', joinPath), hasLength(1));
+        expect(app.view!.campaignName, 'Renewals');
+        app.dispose();
+      });
+    });
+
+    test('a join refused 423 is not asked again every 30 s while on hold; it is once access is restored', () {
+      fakeAsync((async) {
+        final app = ringStationDone(async);
+        app.routes['POST $joinPath'] = (_) => json(423, locked);
+        settled(app);
+        expect(app.requests('POST', joinPath), hasLength(1));
+        final reads = app.requests('GET', '/auth/me').length;
+        expect(reads, 1, reason: 'the refusal read the session once');
+
+        // Two minutes on an open socket, every ping answered (each pong looks at the join again).
+        for (var i = 0; i < 4 * StationController.ringJoinRetry.inSeconds; i++) {
+          async.elapse(const Duration(seconds: 1));
+          if (app.socket.pings.isNotEmpty) app.socket.serverPong();
+        }
+        expect(app.view!.link, StationLink.open);
+        expect(app.requests('POST', joinPath), hasLength(1), reason: 'no retry while on hold');
+        expect(app.requests('GET', '/auth/me'), hasLength(reads), reason: 'and no session read every 30 s');
+
+        // Restored (the frame, the header or a session read): the join is asked for again.
+        app.routes['POST $joinPath'] = (_) => json(200, bootstrapJson());
+        app.container.read(sessionAccessProvider.notifier).put('ten-1', null);
+        async.elapse(Duration.zero);
+        expect(app.requests('POST', joinPath), hasLength(2));
+        expect(app.view!.campaignName, 'Renewals');
         app.dispose();
       });
     });

@@ -16,10 +16,11 @@ const _consoleArmNoCredits: 'credits_low' extends AgencyApi.AgencyStall['code'] 
 const _sameCodes: Equals<AgencyStallCode, AgencyApi.AgencyStallCode> = true;
 const _armsCoverCodes: Equals<AgencyStall['code'], AgencyStallCode> = true;
 // The carrier-account pauses are the Insights headline's automatic non-guardrail pause
-// reasons, exactly: a new automatic carrier pause added to one and not the other fails here.
+// reasons other than the account hold (docs/tenant-access.md TA7), exactly: a new automatic
+// carrier pause added to one and not the other fails here.
 type InsightsPauseReason = NonNullable<AgencyApi.AgencyInsightsHeadline['paused']>['reason'];
 const _carrierPausesMatchInsights: Equals<
-  CarrierAccountPauseReason, Exclude<InsightsPauseReason, 'supervisor' | 'abandonment_ceiling'>
+  CarrierAccountPauseReason, Exclude<InsightsPauseReason, 'supervisor' | 'abandonment_ceiling' | 'account_on_hold'>
 > = true;
 void [_coreNoCredits, _consoleNoCredits, _coreArmNoCredits, _consoleArmNoCredits, _sameCodes, _armsCoverCodes, _carrierPausesMatchInsights];
 
@@ -28,8 +29,9 @@ describe('stall vocabulary', () => {
     expect(AGENCY_STALL_PRIORITY as readonly string[]).not.toContain('credits_low');
   });
 
-  it('keeps the priority order: the automatic pauses and the carrier-account stops first', () => {
+  it('keeps the priority order: the account hold, the automatic pauses and the carrier-account stops first', () => {
     expect([...AGENCY_STALL_PRIORITY]).toEqual([
+      'auto_paused_account_on_hold',
       'auto_paused_abandonment',
       'auto_paused_carrier',
       'no_dialable_caller_ids',

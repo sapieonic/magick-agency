@@ -2290,7 +2290,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Inbound calls ended per minute, by outcome: answered (an agent took it), overflow (nobody free before the route's maximum wait), overflow_no_capacity (over the route's max_concurrent, or no stream capacity), abandoned_in_queue (the caller hung up waiting), closed (out of hours, no route, a credential not active, or inbound switched off for the account), voicemail, rejected (a number not linked) and failed (answered, never got its media). `agy-inbound-calls-failed` warns on failed; `agy-inbound-unanswered-share` on the open-hours share that reached nobody.",
+      "description": "Inbound calls ended per minute, by outcome: answered (an agent took it), overflow (nobody free before the route's maximum wait), overflow_no_capacity (over the route's max_concurrent, or no stream capacity), abandoned_in_queue (the caller hung up waiting), closed (out of hours, no route, a credential not active, inbound switched off for the account, or the tenant's account on hold), voicemail, rejected (a number not linked) and failed (answered, never got its media). `agy-inbound-calls-failed` warns on failed; `agy-inbound-unanswered-share` on the open-hours share that reached nobody.",
       "fieldConfig": {
         "defaults": {
           "color": {

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 import '../../app/providers.dart';
+import '../access/tenant_access.dart' show tenantOnHoldProvider;
 import '../api/api_client.dart';
 import '../api/api_error.dart';
 import '../audio/audio_orchestrator.dart';
@@ -386,6 +387,13 @@ class StationController extends Notifier<StationView?>
     _notifier = ref.read(stationNotifierProvider);
     _ring = ref.read(stationRingProvider);
     _inboundApi = InboundCallApi(ref.read(apiClientProvider), onUnauthorized: _reportUnauthorized);
+    // Access restored: a ring station's join, held back while on hold, is asked for again.
+    ref.listen<bool>(tenantOnHoldProvider, (was, held) {
+      if (was != true || held) return;
+      _ringJoinRetryAt = null;
+      final s = _s;
+      if (s != null) _maybeFillRingStation(s);
+    });
     ref.onDispose(() {
       _clearRingAnswerHold();
       for (final w in List.of(_inboundWaiters)) {
@@ -407,6 +415,7 @@ class StationController extends Notifier<StationView?>
       scope: RequestScope()
         ..tenantId = base.scope.tenantId
         ..accountId = accountId,
+      onTenantAccess: base.onTenantAccess,
     );
   }
 
@@ -493,6 +502,8 @@ class StationController extends Notifier<StationView?>
   StationStart _joinRefusal(ApiError e) {
     if (e is ApiNetworkError) return StationRefused(joinRefusedCopy());
     if (e is! ApiHttpError) return StationRefused(e.userMessage);
+    // The organisation's account is on hold: the server's sentence (docs/tenant-access.md TA5).
+    if (e.isTenantReadOnly) return StationRefused(e.userMessage, code: e.code);
     final body = ErrorBody.fromJson(e.body);
     StationRefused refused() => StationRefused(
           joinRefusedCopy(code: body.codeRaw, status: e.status, placeName: body.raw['tenant_name'] as String?),
@@ -969,6 +980,13 @@ class StationController extends Notifier<StationView?>
         _log.info('help cleared', {'reason': frame.reasonRaw});
         if (_assist.holds(frame.raisedAt)) _helpEnded(frame);
         _setAssist(_assist.onCleared(frame));
+      case TenantAccessFrame(:final access):
+        // The organisation's account went on hold, its hold changed, or it was restored (null):
+        // the banner and the controls the hold turns off follow at once (docs/tenant-access.md
+        // TA14, TA16). Nothing on the station changes here: a call in progress finishes, and the
+        // server refuses going ready again.
+        _log.info('tenant access', {'level': access?.levelRaw ?? 'active'});
+        ref.read(stationTenantAccessSinkProvider)(access);
       case UnknownFrame(:final eventRaw, :final reason):
         // Expected after a server deploy; never logged whole (it can hold contact data).
         _log.debug('unknown frame', {'event': eventRaw ?? '', 'reason': reason});
@@ -2608,7 +2626,12 @@ class StationController extends Notifier<StationView?>
     if (_station.connection != StationConnection.open || !_readySeen) return;
     if (_station.inboundOnScreen != null || isCallPhase(_station.effectiveState)) return;
     final retryAt = _ringJoinRetryAt;
-    if (retryAt != null && _now().isBefore(retryAt)) return;
+    if (retryAt != null) {
+      // On hold the server refuses a join that would start a new session (423, TA48): asking every
+      // 30 s would only be refused and read the session each time. Asked again once restored.
+      if (ref.read(tenantOnHoldProvider)) return;
+      if (_now().isBefore(retryAt)) return;
+    }
     final campaignId = s.hosted.campaignId;
     if (campaignId == null) return;
     _ringJoinInFlight = true;
@@ -2794,8 +2817,9 @@ class StationController extends Notifier<StationView?>
           final r = await _api.available(s.id);
           if (_live(s)) _reconcile(r);
         } on ApiError catch (e) {
-          // The station's words keyed on the code (AS15), never the server's sentence.
-          if (_live(s)) _actionError = e is ApiHttpError ? presenceRefusedCopy(e.code) : stationErrorCopy(e, presenceFailedCopy);
+          // The station's words keyed on the code (AS15), never the server's sentence, but for an
+          // account on hold, which is the server's (docs/tenant-access.md TA5).
+          if (_live(s)) _actionError = _presenceRefusal(e);
         }
       });
 
@@ -2805,9 +2829,12 @@ class StationController extends Notifier<StationView?>
           final r = await _api.available(s.id);
           if (_live(s)) _reconcile(r);
         } on ApiError catch (e) {
-          if (_live(s)) _actionError = e is ApiHttpError ? presenceRefusedCopy(e.code) : stationErrorCopy(e, presenceFailedCopy);
+          if (_live(s)) _actionError = _presenceRefusal(e);
         }
       });
+
+  static String _presenceRefusal(ApiError e) =>
+      onHoldRefusal(e) ?? (e is ApiHttpError ? presenceRefusedCopy(e.code) : stationErrorCopy(e, presenceFailedCopy));
 
   @override
   Future<void> takeBreak(String code) => _run(StationBusy.takingBreak, (s) async {
@@ -3067,7 +3094,7 @@ class StationController extends Notifier<StationView?>
               _redialOverride = (attemptId: target, remaining: null);
             }
           }
-          _actionError = redialRefusalCopy(code);
+          _actionError = onHoldRefusal(e) ?? redialRefusalCopy(code);
         } else if (e is ApiUnauthorized) {
           _actionError = e.userMessage;
         } else {

@@ -1,3 +1,4 @@
+import 'package:agency_wire/agency_wire.dart' show TenantAccessView;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -111,3 +112,60 @@ class SessionStore {
 }
 
 final sessionStoreProvider = Provider<SessionStore>((ref) => SessionStore(ref.watch(keyValueStoreProvider)));
+
+/// The session's `access` (docs/tenant-access.md TA14): which of the agent's
+/// workspaces have their organisation's account on hold, each as the agent is
+/// shown it there, and the workspace they are in now ([tenantId]).
+@immutable
+class SessionAccess {
+  const SessionAccess({this.tenantId, this.byTenant = const {}});
+
+  /// The workspace the app is working in (the gate's pick); null when none.
+  final String? tenantId;
+
+  /// The held workspaces, keyed by tenant id; one that is active has no entry.
+  final Map<String, TenantAccessView> byTenant;
+
+  /// The hold on the workspace the agent is in, or null when it is active.
+  TenantAccessView? get current => tenantId == null ? null : byTenant[tenantId];
+
+  @override
+  bool operator ==(Object other) => other is SessionAccess && other.tenantId == tenantId && mapEquals(other.byTenant, byTenant);
+  @override
+  int get hashCode => Object.hash(tenantId, Object.hashAllUnordered(byTenant.entries.map((e) => Object.hash(e.key, e.value))));
+  @override
+  String toString() => 'SessionAccess($tenantId, ${byTenant.keys.toList()})';
+}
+
+/// Keeps the session's `access` in memory, never on the device: a hold read
+/// back from a stale copy would keep a restored agent locked out. The app
+/// gate writes it from the session and the workspace it picks; the tenant
+/// access sync (`core/access/tenant_access.dart`) from `GET /auth/me` and the
+/// station's `tenant_access` frame.
+class SessionAccessStore extends Notifier<SessionAccess> {
+  @override
+  SessionAccess build() => const SessionAccess();
+
+  /// The access map of a session or `GET /auth/me`, whole.
+  void adopt(Map<String, TenantAccessView> access) =>
+      state = SessionAccess(tenantId: state.tenantId, byTenant: Map.unmodifiable(access));
+
+  /// The workspace the app now works in (null: none picked).
+  void enter(String? tenantId) => state = SessionAccess(tenantId: tenantId, byTenant: state.byTenant);
+
+  /// One workspace's hold ([view]), or its restore (null).
+  void put(String tenantId, TenantAccessView? view) {
+    final next = {...state.byTenant};
+    if (view == null) {
+      if (next.remove(tenantId) == null) return;
+    } else {
+      next[tenantId] = view;
+    }
+    state = SessionAccess(tenantId: state.tenantId, byTenant: Map.unmodifiable(next));
+  }
+
+  /// Signed out: nobody's access.
+  void clear() => state = const SessionAccess();
+}
+
+final sessionAccessProvider = NotifierProvider<SessionAccessStore, SessionAccess>(SessionAccessStore.new);

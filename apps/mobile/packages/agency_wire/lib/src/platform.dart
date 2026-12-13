@@ -254,6 +254,89 @@ Map<String, AccountSettings> _settingsMap(Map<String, Object?> j) {
   });
 }
 
+Map<String, TenantAccessView> _accessMap(Map<String, Object?> j) {
+  final raw = j.objOrNull('access');
+  if (raw == null) return const {};
+  return Map.unmodifiable(<String, TenantAccessView>{
+    for (final e in raw.entries) e.key: TenantAccessView.fromJson(asJsonMap(e.value, 'access.${e.key}')),
+  });
+}
+
+/// One tenant's hold as a user of it is shown it (docs/tenant-access.md
+/// TA13): an agent gets the agent message and no reason; staff get the
+/// super admin's message and the reason. [version] changes on every change
+/// and is the `x-tenant-access` header's `v=`.
+///
+/// Contract: `TenantAccessView` (`api/platform/tenant-access.ts`).
+@immutable
+final class TenantAccessView {
+  TenantAccessView({
+    required this.level,
+    String? levelRaw,
+    required this.since,
+    required this.message,
+    this.reason,
+    String? reasonRaw,
+    required this.audience,
+    String? audienceRaw,
+    required this.version,
+  }) : levelRaw = levelRaw ?? level.wire,
+       reasonRaw = reasonRaw ?? reason?.wire,
+       audienceRaw = audienceRaw ?? audience.wire;
+
+  factory TenantAccessView.fromJson(Map<String, Object?> j) {
+    final level = j.str('level');
+    final reason = j.strOrNull('reason');
+    final audience = j.str('audience');
+    return TenantAccessView(
+      level: TenantAccessLevel.fromWire(level),
+      levelRaw: level,
+      since: j.time('since'),
+      message: j.str('message'),
+      reason: reason == null ? null : TenantAccessReason.fromWire(reason),
+      reasonRaw: reason,
+      audience: TenantAccessAudience.fromWire(audience),
+      audienceRaw: audience,
+      version: j.epochMs('version'),
+    );
+  }
+
+  final TenantAccessLevel level;
+  final String levelRaw;
+
+  /// When the current level began.
+  final DateTime since;
+
+  /// What to show: the agent message (or the standard line) for an agent, the
+  /// super admin's message for staff.
+  final String message;
+
+  /// Null for an agent.
+  final TenantAccessReason? reason;
+  final String? reasonRaw;
+  final TenantAccessAudience audience;
+  final String audienceRaw;
+
+  /// Epoch milliseconds of the hold's last change.
+  final int version;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TenantAccessView &&
+      other.levelRaw == levelRaw &&
+      other.since == since &&
+      other.message == message &&
+      other.reasonRaw == reasonRaw &&
+      other.audienceRaw == audienceRaw &&
+      other.version == version;
+
+  @override
+  int get hashCode => Object.hash(levelRaw, since, message, reasonRaw, audienceRaw, version);
+
+  @override
+  String toString() => 'TenantAccessView($levelRaw, v=$version, $audienceRaw)';
+}
+
 /// `GET /auth/me`.
 ///
 /// Contract: `MeResponse` (`api/platform/auth.ts`).
@@ -264,15 +347,18 @@ class MeResponse {
     required List<Tenant> tenants,
     required List<Membership> memberships,
     required Map<String, AccountSettings> settings,
+    Map<String, TenantAccessView> access = const {},
   }) : tenants = List.unmodifiable(tenants),
        memberships = List.unmodifiable(memberships),
-       settings = Map.unmodifiable(settings);
+       settings = Map.unmodifiable(settings),
+       access = Map.unmodifiable(access);
 
   factory MeResponse.fromJson(Map<String, Object?> j) => MeResponse(
     user: User.fromJson(j.obj('user')),
     tenants: j.list('tenants', Tenant.fromJson),
     memberships: j.list('memberships', Membership.fromJson),
     settings: _settingsMap(j),
+    access: _accessMap(j),
   );
 
   final User user;
@@ -282,6 +368,11 @@ class MeResponse {
   /// Keyed by account id: one entry per account the memberships reach.
   final Map<String, AccountSettings> settings;
 
+  /// The tenants whose account is on hold, keyed by tenant id, each in the
+  /// user's audience there (docs/tenant-access.md TA14). Empty when every one
+  /// is active, or from a server that predates tenant access.
+  final Map<String, TenantAccessView> access;
+
   @override
   bool operator ==(Object other) =>
       other is MeResponse &&
@@ -289,10 +380,11 @@ class MeResponse {
       other.user == user &&
       listEquals(other.tenants, tenants) &&
       listEquals(other.memberships, memberships) &&
-      mapEquals(other.settings, settings);
+      mapEquals(other.settings, settings) &&
+      mapEquals(other.access, access);
 
   @override
-  int get hashCode => Object.hash(user, listHash(tenants), listHash(memberships), mapHash(settings));
+  int get hashCode => Object.hash(user, listHash(tenants), listHash(memberships), mapHash(settings), mapHash(access));
 }
 
 /// `POST /auth/session` and `POST /invites/:token/claim` (the same body).
@@ -304,6 +396,7 @@ final class SessionResponse extends MeResponse {
     required super.tenants,
     required super.memberships,
     required super.settings,
+    super.access,
     this.isNew = false,
   });
 
@@ -314,6 +407,7 @@ final class SessionResponse extends MeResponse {
       tenants: me.tenants,
       memberships: me.memberships,
       settings: me.settings,
+      access: me.access,
       isNew: j.boolean('is_new'),
     );
   }

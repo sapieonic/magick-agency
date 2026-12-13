@@ -39,6 +39,8 @@ import {
   type AgencySoftphoneErrorCode,
   type AgencyStationErrorCode,
   type AgencyTeamPerformanceErrorCode,
+  TENANT_ACCESS_ERROR_CODES,
+  type TenantAccessErrorCode,
 } from '../src/errors';
 import type * as Core from '../src/agency';
 import { AGENCY_AWAY_RING_REFUSAL_CODES, type AgencyAwayRingRefusalCode } from '../src/agency';
@@ -843,5 +845,27 @@ describe('abandon clip codes', () => {
 
   it('the upload limits are the inbound recording’s, the same object', () => {
     expect(AgencyApi.AGENCY_ABANDON_CLIP_UPLOAD_LIMITS).toBe(AgencyApi.AGENCY_INBOUND_CLIP_UPLOAD_LIMITS);
+  });
+});
+
+// ── Tenant access (src/errors.ts §14, docs/tenant-access.md TA5): its own family, beside every other.
+const _tenantAccessExact: Equals<(typeof TENANT_ACCESS_ERROR_CODES)[number], TenantAccessErrorCode> = true;
+void _tenantAccessExact;
+
+describe('tenant access codes', () => {
+  it('equal the snapshot, in order, distinct (SNAPSHOT, written out by hand)', () => {
+    expect([...TENANT_ACCESS_ERROR_CODES]).toEqual(['tenant_read_only']);
+  });
+
+  it('overlap no other union: any route may answer it beside its own codes', () => {
+    const others = new Set<string>([
+      ...AGENCY_ACTION_ERROR_CODES, ...AGENCY_SOFTPHONE_ERROR_CODES, ...AGENCY_REPORT_ERROR_CODES, ...AGENCY_INBOUND_ERROR_CODES,
+      ...AGENCY_LISTEN_ERROR_CODES, ...AGENCY_FLOOR_ASSIST_ERROR_CODES, ...AGENCY_COMPARE_ERROR_CODES,
+      ...AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES, ...AGENCY_CAMPAIGN_LIFECYCLE_ERROR_CODES, ...AGENCY_CAMPAIGN_TEMPLATE_ERROR_CODES,
+      ...AGENCY_ROSTER_REFUSAL_CODES, ...AGENCY_LIVE_CALL_NUMBER_ERROR_CODES, ...AGENCY_TEAM_PERFORMANCE_ERROR_CODES,
+      ...AGENCY_INTEGRATION_ERROR_CODES, ...AGENCY_COACHING_ERROR_CODES, ...AGENCY_PREDICTIVE_REFUSAL_CODES,
+      ...AGENCY_ABANDON_CLIP_ERROR_CODES, ...AGENCY_AWAY_RING_REFUSAL_CODES,
+    ]);
+    for (const code of TENANT_ACCESS_ERROR_CODES) expect(others.has(code), code).toBe(false);
   });
 });

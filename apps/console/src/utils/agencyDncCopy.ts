@@ -1,5 +1,7 @@
 import type { AgencyDncResponse } from '../types/agency';
 import { errorCode } from './agencyErrors';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
+import { apiErrorMessage, isTenantReadOnlyError } from '../api/client';
 
 /**
  * Mark-DNC copy — the scope statement, and the promise the console is
@@ -166,17 +168,19 @@ export function dncBlockReason(input: {
  * on an agent's screen between live calls is indistinguishable from an outage.
  */
 export function dncFailureCopy(err: unknown): string {
-  const code = errorCode(err);
-
-  if (code === 'not_your_attempt') {
-    return 'This call has moved on — it isn’t yours to mark any more.';
-  }
-  if (code === 'unknown_attempt') {
-    return 'That call has already ended. Nothing was marked.';
-  }
-  return err instanceof Error && err.message
-    ? `Couldn’t mark Do Not Call: ${err.message}`
-    : 'Couldn’t mark Do Not Call. Nothing was changed.';
+  // The account is on hold (docs/tenant-access.md TA5): its sentence alone, not after "Couldn’t".
+  return apiErrorMessage(err, () => {
+    const code = errorCode(err);
+    if (code === 'not_your_attempt') {
+      return 'This call has moved on — it isn’t yours to mark any more.';
+    }
+    if (code === 'unknown_attempt') {
+      return 'That call has already ended. Nothing was marked.';
+    }
+    return err instanceof Error && err.message
+      ? `Couldn’t mark Do Not Call: ${err.message}`
+      : 'Couldn’t mark Do Not Call. Nothing was changed.';
+  });
 }
 
 /**
@@ -197,6 +201,7 @@ export function dncFailureCopy(err: unknown): string {
  */
 export function hangupFailureCopy(err: unknown): string {
   const code = errorCode(err);
+  if (isTenantReadOnlyError(err)) return `${TENANT_ACCESS_REFUSAL_MESSAGE} You are still connected.`;
 
   if (code === 'not_your_attempt') {
     return 'This call has moved on — it isn’t yours to end any more.';

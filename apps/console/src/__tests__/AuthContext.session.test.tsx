@@ -91,6 +91,7 @@ const SESSION: SessionResponse = {
   is_new: false,
   // `settings` is the per-account settings map.
   settings: {},
+  access: {},
 };
 
 // ─── helpers ─────────────────────────────────────────────────────────────────

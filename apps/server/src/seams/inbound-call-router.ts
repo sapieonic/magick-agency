@@ -40,8 +40,13 @@ export interface InboundCallArrival {
  *  - `callback`: everyone is busy, we will call you back;
  *  - `busy`: all our lines are busy, try again shortly (also, in opening hours, instead of
  *    `callback` to a caller who may not be promised a callback: withheld, or on DNC).
+ * `InboundSpokenAnswer` adds `on_hold`: the organisation's account is on hold, try again later
+ * (docs/tenant-access.md TA9); never a route's message, so never a clip slot.
  */
 export type InboundSpokenMessage = 'closed' | 'callback' | 'busy';
+
+/** What the carrier may be asked to say: a route's message, or the account on hold (TA9). */
+export type InboundSpokenAnswer = InboundSpokenMessage | 'on_hold';
 
 /**
  * How to answer an arriving call:
@@ -54,7 +59,7 @@ export type InboundSpokenMessage = 'closed' | 'callback' | 'busy';
  */
 export type InboundAnswerDecision =
   | { kind: 'stream'; callId: string; streamUrl: string; maxDurationSeconds: number }
-  | { kind: 'spoken'; message: InboundSpokenMessage }
+  | { kind: 'spoken'; message: InboundSpokenAnswer }
   | { kind: 'hangup' }
   | { kind: 'fallback' };
 

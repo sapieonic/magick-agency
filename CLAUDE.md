@@ -28,6 +28,7 @@ their docs or their paths.
 | `docs/customer-history.md` | you work on the customer-history search (one number across campaigns), the inbound calls in it included |
 | `docs/call-log.md` | you work on a list of calls (the campaign Call log, My calls, All calls), a call's type or campaign, a campaign's figures by call type (Calls by type, the inbound figures, "Outbound connect rate") or the "Every call must belong to a campaign" setting, Export with fields (the call analysis and call details added to the campaign call export, §10), or retrying a call's summary (one call or a list's failed ones, supervisors only, §11): the model, phases P1–P6 and their status (all built; §9 says what waits for Manas), rulings CL1–CL60 |
 | `docs/integrations.md` | you work on the account's link to MagickVoice (Settings › Integrations, the sealed key, the transport port and its fetch and fake transports, `agency_automations_enabled`; rulings MV1–MV19) or the automations built on it (the rules, their run log and outbox, the worker; rulings MV20–MV41) |
+| `docs/tenant-access.md` | you work on a tenant's access level (a super-admin's hold: read-only, its message, the request gate and its allow-list, auto-pause, the bottom guard); rulings TA1–TA51 |
 | `docs/carriers.md` | you add or change a carrier, or touch which carrier account a campaign, number or call is on (service account vs a tenant's own; rulings CR1–CR15) |
 | `docs/twilio.md` | you work on Twilio as a carrier (the service's account and tenants' own, outbound and inbound, the path-token stream, its callbacks, signatures and recordings); rulings TW1–TW33, the build plan as built, the staging check (TW30) that gates setting `TWILIO_WEBHOOK_BASE_URL` in production |
 | `docs/inbound.md` | you work on inbound calls (Plivo and Twilio callbacks to agency numbers, sticky agent, queue, follow-ups); §12 is the build plan and status |
@@ -93,6 +94,9 @@ tooling/             test-env resolver, release-please guard, contract-literal e
   the consumers include the hand-written Dart wire types in `apps/mobile/packages/agency_wire`:
   run its `dart test` before committing a contract change. Never edit or renumber an applied
   migration; add a new one.
+- **Tenant access (on hold):** every tenant-scoped non-GET is refused 423 on a read-only tenant
+  unless it is in `apps/server/src/tenant-access/write-allow-list.ts` (docs/tenant-access.md). A
+  new write route is refused by default.
 - **Mutation-check guard tests.** When a test is claimed to guard something, break the code, watch
   it go red, restore. Commit before mutating, so restoring with `git checkout` cannot lose work.
 - **Releases are release-please's** (B24, `docs/operations.md` "Releases and versioning"). PR

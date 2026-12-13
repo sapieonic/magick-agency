@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
 import '../../ui/primitives.dart';
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import 'customer_history_controller.dart';
 import 'customer_history_copy.dart';
 
@@ -113,6 +114,8 @@ class _CustomerSearchScreenState extends ConsumerState<CustomerSearchScreen> {
       body: ListView(
         padding: const EdgeInsets.all(Space.lg),
         children: [
+          // The organisation's account on hold, above the search (docs/tenant-access.md).
+          const TenantAccessBanner(),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

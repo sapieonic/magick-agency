@@ -12,10 +12,11 @@
  *  - **Answered closed**: the closed message (`closed`, or a voicemail taken out of hours: its
  *    Missed reason is `closed`), counted by why (`closed_cause`, 0030): **after hours** (`hours`:
  *    out of the route's hours, or a holiday), **switched off** (the kill switch), **no route** (the
- *    number reaches none), and an **inactive credential**, which the handler counts as not served
- *    with `failed` and `rejected`. A closed call with no cause recorded is after hours with a
- *    route, no route without one (0030 backfills the calls before it). Nobody could have answered
- *    any of them, so they are outside the rates.
+ *    number reaches none), an **inactive credential**, which the handler counts as not served
+ *    with `failed` and `rejected`, and the **account on hold** (0101, docs/tenant-access.md TA9).
+ *    A closed call with no cause recorded is after hours with a route, no route without one (0030
+ *    backfills the calls before it). Nobody could have answered any of them, so they are outside
+ *    the rates.
  *  - **Refused**: `rejected` (turned away at the answer). Outside the rates too.
  *  - **Open-hours calls**: everything else. The denominator of the answer rate, the abandon rate
  *    and the sticky hit rate: every caller who rang while the line was open, whether they waited,
@@ -54,6 +55,7 @@ export interface InboundSummaryTotalsRow {
   switched_off: number;
   no_route: number;
   credential_inactive: number;
+  account_on_hold: number;
   answered: number;
   abandoned: number;
   nobody_free: number;
@@ -88,6 +90,7 @@ export class AgencyInboundReportRepository {
               COUNT(*) FILTER (WHERE ${closedFor('switched_off')})::int AS switched_off,
               COUNT(*) FILTER (WHERE ${closedFor('no_route')})::int AS no_route,
               COUNT(*) FILTER (WHERE ${closedFor('credential_inactive')})::int AS credential_inactive,
+              COUNT(*) FILTER (WHERE ${closedFor('account_on_hold')})::int AS account_on_hold,
               COUNT(*) FILTER (WHERE c.outcome = 'answered')::int AS answered,
               COUNT(*) FILTER (WHERE c.outcome = 'abandoned_in_queue')::int AS abandoned,
               COUNT(*) FILTER (WHERE c.outcome = 'overflow')::int AS nobody_free,
