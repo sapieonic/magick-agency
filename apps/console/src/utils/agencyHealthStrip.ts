@@ -1,6 +1,7 @@
 import type { AgencyStall, AgencyStallCode } from '../types/agency-campaign';
 import { ONE_TO_ONE_ADVICE, oneToOneHeadline } from './agency/predictive';
 import { carrierPauseCopy, type CarrierPauseCopy } from './agencyCarriers';
+import { ON_HOLD_CAMPAIGN_STATUS } from './tenantAccessCopy';
 import { formatCount, pct, plural } from './format/number';
 import { ceilingPctText, rateOverCeilingText } from './agency/abandonmentCeiling';
 
@@ -53,7 +54,7 @@ export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
 
 /** Short names for the "more issues" disclosure. One line each, no evidence. */
 export const AGENCY_STALL_LABELS: Record<AgencyStallCode, string> = {
-  auto_paused_account_on_hold: 'Paused: account on hold',
+  auto_paused_account_on_hold: ON_HOLD_CAMPAIGN_STATUS,
   auto_paused_abandonment: 'Paused by the abandonment limit',
   auto_paused_carrier: 'Paused: the carrier account cannot place calls',
   no_dialable_caller_ids: 'No caller ID available on the carrier account',

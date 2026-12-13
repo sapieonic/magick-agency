@@ -4,8 +4,6 @@ import { ApiError } from '../../api/client';
 import { parseSoftphoneRefusal } from '../../api/softphone';
 import { parseInboundRefusal } from '../../api/inbound';
 import {
-  hangupFailedLine,
-  helpRefusedLine,
   presenceRefusedLine,
   redialRefusedLine,
   saveRefusedLine,
@@ -31,10 +29,8 @@ describe('refusal copy for the account hold', () => {
     expect(presenceRefusedLine('tenant_read_only')).toBe(MSG);
     expect(redialRefusedLine('tenant_read_only', 423)).toBe(MSG);
     expect(saveRefusedLine('tenant_read_only')).toBe(MSG);
-    expect(helpRefusedLine({ action: 'raise', code: 'tenant_read_only', status: 423 })).toBe(MSG);
     expect(switchFailedLine('resume', 'Renewals', 'tenant_read_only')).toBe(MSG);
     expect(switchFailedLine('rejoin', 'Renewals', 'tenant_read_only')).toBe(`You left Renewals, but this work did not open. ${MSG}`);
-    expect(hangupFailedLine('tenant_read_only')).toBe(MSG);
   });
 
   it('the soft phone, My contacts and missed calls', () => {

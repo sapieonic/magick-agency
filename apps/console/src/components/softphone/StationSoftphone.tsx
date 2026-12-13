@@ -455,16 +455,18 @@ export function SoftphoneScreen({
   );
 }
 
-/** Why Call cannot dial yet, keyed on what the soft phone says is missing; null when it can. */
+/**
+ * Why Call cannot dial yet; null when it can. The soft phone's own reason
+ * (`dialUnavailableReason`, in its order: the account hold first, since nothing else can fix it,
+ * then the line, the setup, the work and the numbers), with the station's word for a line still
+ * coming up, then what is wrong with the number typed.
+ */
 function dialReason(sp: SoftphoneState, connection: StationConnection): string | null {
-  // The account is on hold (docs/tenant-access.md TA4): said first, since nothing else can fix it.
-  if (sp.onHold && !sp.call) return ON_HOLD_CONTROL_HINT;
-  if (connection === 'connecting' || connection === 'idle') return SIDE_COPY.connectingPhone;
-  if (connection !== 'open') return SIDE_COPY.notConnected;
-  if (!sp.bootstrap) return SIDE_COPY.loading;
-  // The account asks for a work on every call: Call stays off until one is chosen.
-  if (sp.campaignRequired && sp.tagCampaignId === null) return SIDE_COPY.chooseWorkHint;
-  if (sp.callerIdOptions.length === 0) return SIDE_COPY.noCallerId;
+  const reason = sp.dialUnavailableReason;
+  if (reason === SIDE_COPY.notConnected && (connection === 'connecting' || connection === 'idle')) {
+    return SIDE_COPY.connectingPhone;
+  }
+  if (reason !== null) return reason;
   if (sp.number.length > 0 && sp.dialBlock) return DIAL_BLOCK_WORDS[sp.dialBlock];
   return null;
 }

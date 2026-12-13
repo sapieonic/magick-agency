@@ -132,7 +132,8 @@ interface AuthContextValue extends AuthState {
   signInEmail: (email: string, password: string) => Promise<SessionResponse | null>;
   signInGoogle: (phoneNumber?: string) => Promise<SessionResponse>;
   logout: () => Promise<void>;
-  refreshSession: () => Promise<void>;
+  /** Re-reads the session (`GET /auth/me`); never throws. False when the read failed. */
+  refreshSession: () => Promise<boolean>;
   resendVerificationEmail: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   /** Call after the user verifies their email to sync session with backend */
@@ -502,8 +503,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         settings: me.settings ?? {},
         access: { ...(me.access ?? {}) },
       }));
+      return true;
     } catch {
-      // silently fail refresh
+      // Silently: a caller that must react (TenantAccessContext) reads the false.
+      return false;
     }
   }, []);
 

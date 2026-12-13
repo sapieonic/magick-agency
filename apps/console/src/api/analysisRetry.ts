@@ -1,5 +1,5 @@
 import { API_BASE } from '../config';
-import { apiFetch, isTenantReadOnlyError } from './client';
+import { apiErrorMessage, apiFetch } from './client';
 import { errorCode, errorStatus } from '../utils/agencyErrors';
 import type {
   AgencyAnalysisBulkRetryRequest,
@@ -8,7 +8,6 @@ import type {
   AgencyAnalysisRetryErrorCode,
   AgencyAnalysisRetryResponse,
 } from '../types/analysis-retry';
-import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /**
  * Retrying a call's AI analysis (`docs/call-log.md` §11). Supervisors and above
@@ -54,10 +53,11 @@ const BULK_COPY: Record<string, string> = {
 /** The refusal's own sentence from `copy`, else a permission refusal's, else a general one. */
 function refusalMessage(err: unknown, copy: Record<string, string>, forbidden: string, otherwise: string): string {
   // The account is on hold (docs/tenant-access.md TA5, TA10): no new summary is asked for.
-  if (isTenantReadOnlyError(err)) return TENANT_ACCESS_REFUSAL_MESSAGE;
-  const code = errorCode(err);
-  if (code && Object.hasOwn(copy, code)) return copy[code]!;
-  return errorStatus(err) === 403 ? forbidden : otherwise;
+  return apiErrorMessage(err, () => {
+    const code = errorCode(err);
+    if (code && Object.hasOwn(copy, code)) return copy[code]!;
+    return errorStatus(err) === 403 ? forbidden : otherwise;
+  });
 }
 
 /** The sentence for a failed retry of one call. */

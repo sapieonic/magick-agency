@@ -53,6 +53,15 @@ export function noteTenantAccessHeader(header: string | null, tenantId: string |
   emitTenantAccessSignal(header, tenantId);
 }
 
+/**
+ * Forget the value last seen for a tenant, so the next answer carrying it signals again. Called
+ * when the session read a signal asked for failed: the same header would otherwise never ask
+ * again, and the hold on screen would stay stale.
+ */
+export function forgetTenantAccessHeader(tenantId: string | null): void {
+  lastSeen.delete(tenantId ?? '');
+}
+
 /** Tests only: forget every value seen and every listener. */
 export function resetTenantAccessSignal(): void {
   lastSeen.clear();

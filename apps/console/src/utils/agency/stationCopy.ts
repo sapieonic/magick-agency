@@ -431,9 +431,6 @@ export function helpAnsweredLine(byName: string | null, how: 'listen' | 'message
 /** The station's words for a refused raise or cancel (AS15), by the server's code, then its status. */
 export function helpRefusedLine(refusal: { action: 'raise' | 'cancel'; code: string | null; status: number | null }): string {
   switch (refusal.code) {
-    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
-    case 'tenant_read_only':
-      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'floor_assist_disabled':
       return 'Need help is not turned on. Call your supervisor to your desk.';
     case 'help_not_on_call':
@@ -497,9 +494,6 @@ export function missedReleaseLine(reason: string): string {
  */
 export function leaveRefusedLine(code: string | null): string {
   switch (code) {
-    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
-    case 'tenant_read_only':
-      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'agent_on_live_call':
     case 'inbound_call_live':
     case 'manual_call_live':
@@ -632,9 +626,6 @@ export function softphoneSwitchRefusedLine(code: string | null): string {
 /** Back to my calls refused: `POST /sessions/:id/softphone/return`. The soft phone stays. */
 export function backToCallsRefusedLine(code: string | null): string {
   switch (code) {
-    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
-    case 'tenant_read_only':
-      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'manual_call_live':
     case 'outcome_pending':
       return STATION_COPY.finishCallFirst;
@@ -655,9 +646,6 @@ export function backToCallsRefusedLine(code: string | null): string {
  */
 export function breakRefusedLine(code: string | null): string {
   switch (code) {
-    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
-    case 'tenant_read_only':
-      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'unknown_break_reason':
       return 'You cannot take that break now. Choose another.';
     case 'manual_call_live':
@@ -679,9 +667,6 @@ export function breakRefusedLine(code: string | null): string {
 /** End call refused or failed: `POST /attempts/:id/hangup`. The call is still on. */
 export function hangupFailedLine(code: string | null): string {
   switch (code) {
-    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
-    case 'tenant_read_only':
-      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'not_your_attempt':
       return 'This call has moved on. You cannot end it from here.';
     case 'attempt_not_live':
@@ -701,9 +686,6 @@ export function dncDoneLine(recorded: boolean): string {
 /** Stop calling this number: refused or failed. Nothing was changed. */
 export function dncFailedLine(code: string | null): string {
   switch (code) {
-    // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence, on every refusal.
-    case 'tenant_read_only':
-      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'not_your_attempt':
       return 'This call has moved on. Nothing was changed.';
     case 'unknown_attempt':

@@ -8,8 +8,7 @@ import type {
 } from '@magick-agency/contracts/api/agency/assignment';
 import type { AgencyAgentState } from '../types/agency';
 import { errorCode, errorDetails } from './agencyErrors';
-import { isTenantReadOnlyError } from '../api/client';
-import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
+import { apiErrorMessage } from '../api/client';
 import { formatSpineTimestamp } from './agencySpineCopy';
 import { plural } from './format/number';
 
@@ -69,7 +68,10 @@ export const MY_CONTACT_BUCKET_LABELS: Record<AgencyMyContactBucket, string> = {
 /** A refusal in the agent's words, with its detail filled in where the body carries one. */
 export function agentRetryRefusal(err: unknown, fallback: string): string {
   // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence.
-  if (isTenantReadOnlyError(err)) return TENANT_ACCESS_REFUSAL_MESSAGE;
+  return apiErrorMessage(err, () => retryRefusalByCode(err, fallback));
+}
+
+function retryRefusalByCode(err: unknown, fallback: string): string {
   const code = errorCode(err) as AgencyAgentRetryErrorCode | null;
   // A code this client has no words for: the caller's own line, never the server's sentence (AS15).
   if (code === null || !Object.prototype.hasOwnProperty.call(AGENT_RETRY_REFUSAL_COPY, code)) return fallback;

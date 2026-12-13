@@ -5,7 +5,7 @@ import {
 } from '@magick-agency/contracts/api/platform/tenant-access';
 import { useAuth } from './AuthContext';
 import { useTenant } from './TenantContext';
-import { onTenantAccessSignal, type TenantAccessSignal } from '../api/tenantAccessSignal';
+import { forgetTenantAccessHeader, onTenantAccessSignal, type TenantAccessSignal } from '../api/tenantAccessSignal';
 import { levelBlocksWrites } from '../utils/tenantAccessCopy';
 
 /**
@@ -18,7 +18,8 @@ import { levelBlocksWrites } from '../utils/tenantAccessCopy';
  *   1. Every tenant-scoped answer carries `x-tenant-access`; `apiFetch` signals a change, and a
  *      423 `tenant_read_only` refusal always signals. A signal that disagrees with the view (a
  *      level or a version the view does not have) re-reads the session, once, {@link REFRESH_DEBOUNCE_MS}
- *      after the first such signal; signals in that second join the same read.
+ *      after the first such signal; signals in that second join the same read. A read that fails
+ *      forgets the tenant's last header (`forgetTenantAccessHeader`), so the same header asks again.
  *   2. The agent station's `tenant_access` frame (`useAgencyStation`) calls
  *      {@link TenantAccessContextValue.applyStationAccess}: the frame's view shows at once and the
  *      session is re-read behind it. The frame always carries the agent view (R3), so it holds only
@@ -85,6 +86,10 @@ export function TenantAccessProvider({ children }: { children: ReactNode }) {
   const view = override ? override.view : sessionView;
   const readOnly = view !== null && levelBlocksWrites(view.level);
 
+  // Read at signal time: a signal must be judged against the view on screen now.
+  const latest = useRef({ view, tenantId, signedIn: user !== null });
+  latest.current = { view, tenantId, signedIn: user !== null };
+
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshRef = useRef(refreshSession);
   refreshRef.current = refreshSession;
@@ -92,17 +97,17 @@ export function TenantAccessProvider({ children }: { children: ReactNode }) {
     if (timer.current !== null) return;
     timer.current = setTimeout(() => {
       timer.current = null;
-      void refreshRef.current();
+      const forTenant = latest.current.tenantId;
+      void (async () => {
+        // A failed read forgets the tenant's last header, so the next answer signals again.
+        if ((await refreshRef.current()) === false) forgetTenantAccessHeader(forTenant);
+      })();
     }, REFRESH_DEBOUNCE_MS);
   }, []);
   useEffect(() => () => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
   }, []);
-
-  // Read at signal time: a signal must be judged against the view on screen now.
-  const latest = useRef({ view, tenantId, signedIn: user !== null });
-  latest.current = { view, tenantId, signedIn: user !== null };
 
   useEffect(
     () => onTenantAccessSignal((signal) => {

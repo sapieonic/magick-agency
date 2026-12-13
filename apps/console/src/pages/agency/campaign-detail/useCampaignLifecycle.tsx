@@ -354,12 +354,18 @@ export function useCampaignLifecycle({
   ) : null;
   const confirmDialog = stopDialog ?? warningDialog;
 
-  const heldReason = useCallback(
-    (action: Action) => (readOnly && isHeldAction(action) ? ON_HOLD_CONTROL_HINT : null),
-    [readOnly],
-  );
+  const heldReason = useCallback((action: Action) => lifecycleHeldReason(readOnly, action), [readOnly]);
 
   return { busy, onAction, confirmDialog, heldReason };
+}
+
+/**
+ * The rule behind {@link CampaignLifecycle.heldReason}, for a component that shows the controls
+ * without running them (the campaign header): `ON_HOLD_CONTROL_HINT` for an action the hold
+ * refuses, else null.
+ */
+export function lifecycleHeldReason(readOnly: boolean, action: Action): string | null {
+  return readOnly && isHeldAction(action) ? ON_HOLD_CONTROL_HINT : null;
 }
 
 /** The lifecycle actions an account hold refuses (TA8): those that start calls. */

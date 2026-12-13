@@ -22,7 +22,7 @@ import {
   signalDisagrees,
   useTenantAccess,
 } from '../../contexts/TenantAccessContext';
-import { emitTenantAccessSignal, resetTenantAccessSignal } from '../../api/tenantAccessSignal';
+import { emitTenantAccessSignal, noteTenantAccessHeader, resetTenantAccessSignal } from '../../api/tenantAccessSignal';
 
 const T1 = 'ten_1';
 const VERSION = 1765638000000;
@@ -69,7 +69,7 @@ function mount() {
 beforeEach(() => {
   vi.useFakeTimers();
   resetTenantAccessSignal();
-  refreshSession = vi.fn(async () => {});
+  refreshSession = vi.fn(async () => true);
   mocks.useTenant.mockReturnValue({ tenantId: T1 });
   mocks.useAuth.mockReturnValue(auth({}));
   stationApply = null;
@@ -156,6 +156,25 @@ describe('TenantAccessContext — the debounced refresh', () => {
     act(() => { emitTenantAccessSignal(`read_only; v=${VERSION}`, T1); });
     act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS * 2); });
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('a failed read forgets the tenant’s last header, so the same header asks again', async () => {
+    mount();
+    const HEADER = `read_only; v=${VERSION}`;
+    refreshSession.mockResolvedValueOnce(false);
+    act(() => { noteTenantAccessHeader(HEADER, T1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_DEBOUNCE_MS); });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+
+    // The same header on the next answer: the read failed, so it signals and reads again.
+    act(() => { noteTenantAccessHeader(HEADER, T1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_DEBOUNCE_MS); });
+    expect(refreshSession).toHaveBeenCalledTimes(2);
+
+    // That read succeeded: the same header again is the one already seen and asks nothing.
+    act(() => { noteTenantAccessHeader(HEADER, T1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_DEBOUNCE_MS * 2); });
+    expect(refreshSession).toHaveBeenCalledTimes(2);
   });
 
   it('re-reads on window focus only while held', () => {
