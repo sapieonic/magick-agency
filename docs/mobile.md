@@ -441,8 +441,9 @@ None of this has been checked on a real phone yet.
   says who makes it (AS8, as Ready's list); the note with Speak a note (it puts the cursor in the note, so the
   keyboard's own microphone dictates, AS13). Don't call again asks on a bottom sheet. Save & take break
   asks which break (queued behind this screen) and then saves; a break picked after the screen has
-  gone is still sent and saves nothing. The time running out with nothing picked turns the band
-  red-orange, "Time is over" (05d); nothing is ever picked for the agent.
+  gone is still sent and saves nothing. The time running out with nothing saved turns the band
+  red-orange, "Time is over", with the banner "This call is not saved yet. …" (05d); nothing is
+  ever picked or saved for the agent, a picked tile included.
 - **Read aloud (AS13)** uses the phone's own text-to-speech (`flutter_tts`, `core/speech/read_aloud.dart`):
   the speaker on each What happened? tile and on the opening line before the call connects. Never
   while a customer is on the line (Call coming once connected, On call): speech on the phone's

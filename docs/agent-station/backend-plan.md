@@ -664,7 +664,8 @@ So anything fast must use the tap. That is the key architectural fact.
    - The wrap-up timer running out never files a suggestion. `WrapupManager.onExpiry` already
      holds the agent with `disposition_required`; that stays.
    - The designer notes that today a picked outcome is saved when the timer ends. I did not
-     find that in the code (**to verify**; the server only holds the agent). Whatever the
+     find that in the code (**checked 2026-12-13: not built**; neither the server nor either
+     client saves at expiry, and the spec's 05d now says so). Whatever the
      client does, an AI-picked tile the agent has not touched must not count as "picked" for
      it.
    - The server records what was suggested and what was saved, so we can report agreement
@@ -948,7 +949,7 @@ above is safe in that order because the server only adds.
 | `getMyStats` gives calls today and talk time | **Correct.** The window is client-supplied. |
 | AI analysis is post-call only and returns no outcome code | **Correct.** |
 | "No calls right now": "all four reasons exist today" | **Wrong for pool campaigns.** The `queue` frame and its four reasons are sent only on `strict` and `preferred`. On pool the station gets only `campaign_state` (BE-5). |
-| "If they had already picked and the timer ends, it saves (today's behaviour)" | **Not found on the server.** The server returns the agent only when an outcome was submitted; otherwise it holds them (`disposition_required`). If the console saves a picked tile at expiry, that is client code I did not find. To verify before the AI pick is built. |
+| "If they had already picked and the timer ends, it saves (today's behaviour)" | **Not built (checked 2026-12-13).** The server returns the agent only when an outcome was submitted; otherwise it holds them (`disposition_required`). Neither client saves a picked tile at expiry: the console and the app save only when the agent presses Save. The spec's 05d now says so. |
 | "Finish work: another agent will make it" | **True only** on pool campaigns or with `callback_fallback = 'pool'`. With `wait` the call waits for the same agent. |
 | Agent dropped: "an alert on the floor is NEW" | **Partly exists.** The card already has a `disconnected` risk. The chime and the off-page alert are new. |
 

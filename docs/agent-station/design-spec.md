@@ -194,7 +194,7 @@ Copy is exact. Sample data in the mock-ups: agent Sunita Yadav, work "Sahyadri F
 - **Note:** typed, or **Speak a note**. With AI: pre-written, tagged "AI wrote this", and editable.
 - **Don't call again** (`05c`): the only outcome that asks. **"Stop calling this customer?"** / "Ramesh Goud · 98••• ••321" / "We will not call this number again for this work. You cannot change this later." / **No, go back** · **Yes, stop calls**.
 - **Actions:** **Save & next call** (main). **Save & take break** (opens Which break?). **Call again · 2 left** (only when the campaign allows a redial; hidden otherwise).
-- **`05d` the timer runs out with nothing picked:** nothing is picked for the agent. The ring turns red and reads "Time is over 0:00", a banner says **"Time is over. Choose one now. Your supervisor can see that you are still on this screen."** The agent stays here until they save. If they had already picked and the timer ends, it saves and goes to Ready (today's behaviour).
+- **`05d` the timer runs out with nothing saved:** nothing is picked or saved for the agent, whether or not they had picked a tile. The ring turns red and reads "Time is over 0:00", a banner says **"This call is not saved yet. Choose one, then press Save. Your supervisor can see that you are still here."** (the ring already says the time is over, so the banner does not). The call is held, with no time limit, until the agent saves, a supervisor steps in or the agent leaves; it never moves on to the next call by itself (`WrapupManager.onExpiry`, docs/architecture.md "No upper bound").
 - **After a line drop:** a banner **"The call was cut. Choose what happened, or call again."**
 
 ### 06 Which break? (`06-which-break`)
@@ -258,7 +258,7 @@ Copy is exact. Sample data in the mock-ups: agent Sunita Yadav, work "Sahyadri F
 | Finish work refused, as built | A live call (`agent_on_live_call`, `inbound_call_live`, `manual_call_live`): "Finish your call first. Leaving now would cut the customer off."; anything else, "Your work is still open. Try again." A session already ended (`session_ended`) is finished: the agent goes as when it succeeds. A 404 is not: it carries no code and also answers a session the server cannot match to the agent, so it stays "Your work is still open. Try again." | The app's `leaveRefusedCopy` (same words); the app still counts a 404 as left (`_alreadyLeft`, not changed here) |
 | A break that is refused, as built | Which break? stays open with the station's words for the refusal (by its code) and the list as the server re-read it. On Save & take break the outcome is saved only once the break is booked, so a refusal saves nothing and the agent picks again or cancels | The app's own (not changed here) |
 | No calls right now's reason, as built (02c) | Not dialling: "Your supervisor has stopped calls." only for a supervisor's pause or stop; the system's own pause (too many dropped calls) "Calls are paused for a short while."; a finished list "Every customer on this list has been called."; no reason yet (a list not started) "Calls have not started yet." One table (`NO_CALLS_STOPPED_WORDS`) for the app to mirror | The app mirrors the table |
-| 05d, as built | When the time runs out the server sends a wrap-up with no deadline held for an outcome: the ring stays, red, "Time is over 0:00" | The app's own (not changed here) |
+| 05d, as built | When the time runs out the server sends a wrap-up with no deadline held for an outcome: the ring stays, red, "Time is over 0:00", with the banner "This call is not saved yet. …" | The app's own (not changed here) |
 | 08's subtitle, as built | "You are 2:05 late. Start calls now." on screen; a screen reader hears "You are late from your break. Start calls now." once, never a counting number | The app's own (not changed here) |
 | The customer's number, as built (AS9) | One format everywhere, the app's: `+91 98765 43321` in full, `98••• ••321` masked, on every screen, My customers, My calls today (opened from ⋮ More) and campaign Settings' preview | `stationPhone`, the same |
 | Amounts, as built | ₹ only on a fact the server typed `money`. An older server's guessed amount shows as written; Full and Half propose a promised amount, so they carry no ₹ (PT5) | The same rule |
@@ -417,7 +417,7 @@ Only two: **Don't call again** and **Finish work for today**. End call is one pr
 |---|---|
 | Waiting (Ready) | Counts up. Nothing happens. |
 | Call coming | No visible timer. If not answered → Ready with the "did not connect" banner. |
-| What happened? time left | Outcome picked → saves and moves on. Nothing picked → stays, turns red, banner (`05d`). Never auto-picks. |
+| What happened? time left | Nothing is saved at the end, picked or not → stays, turns red, banner (`05d`). Never auto-picks, never auto-saves. |
 | Break | Counts up against the limit. At the limit: screen 08. No auto-return. |
 | Internet retry | Retries, then counts down to the next try. |
 | Call kept (line drop) | At 0:00 the call ends → What happened? with "The call was cut." |

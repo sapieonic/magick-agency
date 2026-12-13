@@ -194,7 +194,7 @@ export const STATION_COPY = {
   happenedSubtitle: 'Choose one. Then press Save.',
   timeLeft: 'Time left',
   timeOver: 'Time is over',
-  timeOverBanner: 'Time is over. Choose one now. Your supervisor can see that you are still on this screen.',
+  timeOverBanner: 'This call is not saved yet. Choose one, then press Save. Your supervisor can see that you are still here.',
   heldBySupervisor: 'Your supervisor is holding this screen. Choose one when you are ready.',
   callWasCut: 'The call was cut. Choose what happened, or call again.',
   readAloud: (label: string) => `Read “${label}” aloud`,
