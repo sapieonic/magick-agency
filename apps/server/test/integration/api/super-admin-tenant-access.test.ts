@@ -207,9 +207,21 @@ describe('super-admin tenant access (integration)', () => {
     expect(sa.map((r) => r.action)).toEqual(['tenant_access_set', 'tenant_access_restored']);
     expect(sa[1].details).toMatchObject({ internal_note: 'Paid in full', before: { level: 'read_only' } });
 
-    const again = await restore(tenantId);
+    // Restoring it again changes nothing, so it writes nothing: no platform row, no super-admin row.
+    const again = await restore(tenantId, { internal_note: 'Again' });
     expect(again.statusCode).toBe(200);
+    expect(again.json().access).toMatchObject({ tenant_id: tenantId, level: 'active' });
     expect((await platformRows())).toHaveLength(2);
+    expect((await superAdminRows()).map((r) => r.action)).toEqual(['tenant_access_set', 'tenant_access_restored']);
+  });
+
+  it('restore needs its body: none is a 400 in the platform dialect, and nothing is written', async () => {
+    await put(tenantId, HOLD);
+    const res = await app.inject({ method: 'POST', url: `/super-admin/tenants/${tenantId}/access/restore`, headers: auth() });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: 'Bad Request' });
+    expect(tenantAccess.getTenantAccessService().level(tenantId)).toBe('read_only');
+    expect((await superAdminRows()).map((r) => r.action)).toEqual(['tenant_access_set']);
   });
 
   it('impact counts what a hold would touch now', async () => {

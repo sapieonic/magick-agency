@@ -1,14 +1,14 @@
 /**
- * Tenant access (docs/tenant-access.md TA3, TA10–TA12): the in-memory copy of `tenant_access`
+ * Tenant access (docs/tenant-access.md TA3, TA11, TA12, TA15): the in-memory copy of `tenant_access`
  * every process reads on its hot paths, and the one writer of the table.
  *
  *  - Reads are synchronous Map lookups (`get`, `level`, `blocksWrites`, ...). No row: active.
  *  - The Map is replaced from the table at boot (`load`, which may throw: a process that cannot
- *    read the table does not start, TA10) and every `refreshMs` after (`start`; a failed refresh
+ *    read the table does not start, TA15) and every `refreshMs` after (`start`; a failed refresh
  *    keeps the cache and logs at warn). A refresh emits `onChange` for every tenant whose version
  *    changed, except on the first load.
  *  - The primary's writes (`set`, `restore`) apply locally at once and emit `onChange`; the
- *    primary broadcasts that to its media workers, which `apply` it (TA10). Workers never write.
+ *    primary broadcasts that to its media workers, which `apply` it (TA15). Workers never write.
  *
  * `set()` order is pinned (TA7): the transaction (row + platform audit row), the super-admin audit
  * row, `apply` (so every gate already reads "on hold"), then the hold hook that pauses the
@@ -249,8 +249,8 @@ export class TenantAccessService {
 
   /**
    * Restore the account (TA11): delete the row. A tenant with no row is a no-op that still
-   * answers. Throws `TenantNotFoundError` for an unknown or deleted tenant. Never resumes a
-   * campaign (TA7).
+   * answers and writes no audit row of either kind: nothing changed. Throws
+   * `TenantNotFoundError` for an unknown or deleted tenant. Never resumes a campaign (TA7).
    */
   async restore(tenantId: string, internalNote: string | null, actor: TenantAccessActor): Promise<{ previous: TenantAccessState | null }> {
     const previous = await withTransaction(async (client) => {
@@ -261,6 +261,12 @@ export class TenantAccessService {
       return prev;
     }, { pool: this.deps.pool });
 
+    // An active tenant: nothing was restored, so no `tenant_access_restored` row says it was.
+    if (previous === null) {
+      this.apply(tenantId, null);
+      return { previous };
+    }
+
     void recordSuperAdminAudit({
       admin_id: actor.superAdminId,
       admin_email: actor.email,
@@ -269,7 +275,7 @@ export class TenantAccessService {
       resource_id: tenantId,
       details: {
         tenant_id: tenantId,
-        before: previous ? auditSnapshot(previous) : null,
+        before: auditSnapshot(previous),
         internal_note: internalNote,
         ip: actor.ip,
         user_agent: actor.userAgent,

@@ -10,7 +10,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
  *  2. A change of the hold (the service's reload sees a new version) reaches the open socket.
  *  3. Restore reaches it as `access: null`.
  *  4. A station of an active tenant is sent no such frame.
- * Mutation-checked: without the send after `ready` (1) goes red; without the relay (2) and (3) do.
+ * Each count is exact, read after a ping round trip, so a duplicated frame fails it. The relay is
+ * registered twice on the registry, as one process does it (`startAgency`, then the attach).
+ * Mutation-checked: without the send after `ready` (1) goes red; without the relay (2) and (3) do;
+ * without the relay's once-per-registry check (2) and (3) go red on a second frame.
  */
 
 const mocks = vi.hoisted(() => {
@@ -39,7 +42,8 @@ import { insertAgencyCampaign, insertAgentSession } from '../agency/agency-facto
 import { config } from '../../../src/config/index.js';
 import { buildApp } from '../../../src/app.js';
 import type { AppContext } from '../../../src/app-context.js';
-import { resetAgencyRuntimeForTests } from '../../../src/bootstrap/agency.js';
+import { getAgencyRuntime, resetAgencyRuntimeForTests } from '../../../src/bootstrap/agency.js';
+import { ensureTenantAccessStationRelay } from '../../../src/agency/station-registry.js';
 import { resetVoiceEngineForTests } from '../../../src/bootstrap/voice.js';
 import { redisCache } from '../../../src/cache/redis-cache.js';
 import {
@@ -156,9 +160,13 @@ describe('the tenant_access station frame', () => {
   it('follows `ready` on a held tenant\'s station, in the agent view; then each change; then null on restore', async () => {
     const f = await floor();
     await hold(f.tenant, null);
+    // `startAgency`'s registration; the station's attach registers again (one relay must result).
+    ensureTenantAccessStationRelay(getAgencyRuntime()!.stations);
     const { ws, frames } = await openStation(f);
 
     await vi.waitFor(() => expect(accessFrames(frames)).toHaveLength(1), { timeout: 5_000 });
+    await roundTrip(ws, frames);
+    expect(accessFrames(frames)).toHaveLength(1);
     const readyAt = frames.findIndex((x) => x.event === 'ready');
     const firstAt = frames.findIndex((x) => x.event === 'tenant_access');
     expect(firstAt).toBe(readyAt + 1);
@@ -179,13 +187,17 @@ describe('the tenant_access station frame', () => {
       [f.tenant],
     );
     await svc.load();
-    await vi.waitFor(() => expect(accessFrames(frames)).toHaveLength(2), { timeout: 5_000 });
+    await vi.waitFor(() => expect(accessFrames(frames).length).toBeGreaterThanOrEqual(2), { timeout: 5_000 });
+    await roundTrip(ws, frames);
+    expect(accessFrames(frames)).toHaveLength(2);
     expect(accessFrames(frames)[1]!.access).toMatchObject({ message: 'Calls are paused for now.', audience: 'agent', reason: null });
 
     // Restore.
     await getTestPool().query('DELETE FROM tenant_access WHERE tenant_id = $1', [f.tenant]);
     await svc.load();
-    await vi.waitFor(() => expect(accessFrames(frames)).toHaveLength(3), { timeout: 5_000 });
+    await vi.waitFor(() => expect(accessFrames(frames).length).toBeGreaterThanOrEqual(3), { timeout: 5_000 });
+    await roundTrip(ws, frames);
+    expect(accessFrames(frames)).toHaveLength(3);
     expect(accessFrames(frames)[2]).toEqual({ event: 'tenant_access', access: null });
 
     await closeAndSettle(ws, f.session);

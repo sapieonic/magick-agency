@@ -94,12 +94,13 @@ export async function registerSuperAdminTenantAccessRoutes(authApp: FastifyInsta
 
   /**
    * POST /super-admin/tenants/:id/access/restore — the account is active again. Nothing is
-   * resumed (TA7). Restoring an active tenant is a no-op that still answers 200.
+   * resumed (TA7). Restoring an active tenant is a no-op that still answers 200 and writes no
+   * audit row. The body is required (`internal_note`, null allowed): a missing one is a 400.
    */
   authApp.post('/tenants/:id/access/restore', async (request: IdRequest, reply: FastifyReply) => {
     const { id } = request.params;
     if (!UUID_RE.test(id)) return reply.code(404).send(NOT_FOUND);
-    const parsed = parseOr400(restoreTenantAccessSchema, request.body ?? {}, reply, 'platform');
+    const parsed = parseOr400(restoreTenantAccessSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
     try {
       await getTenantAccessService().restore(id, parsed.data.internal_note, actorOf(request));

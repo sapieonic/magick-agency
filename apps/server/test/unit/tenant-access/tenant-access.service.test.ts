@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
- * The tenant access service (docs/tenant-access.md TA7, TA10–TA12): the cache, its reload and
+ * The tenant access service (docs/tenant-access.md TA7, TA11, TA12, TA15): the cache, its reload and
  * change events, and the write order `set()` pins — the transaction (row + platform audit row),
  * the super-admin audit row, `apply` (every gate reads "on hold"), and only then the hold hook.
  * The repository and the two audit writers are fakes; the SQL is covered by the integration
@@ -258,12 +258,13 @@ describe('restore (TA7, TA11)', () => {
     expect(h.superAdminAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'tenant_access_restored', details: expect.objectContaining({ internal_note: 'Paid in full' }) }));
   });
 
-  it('restoring an active tenant writes no platform row and still answers', async () => {
+  it('restoring an active tenant writes no audit row of either kind and still answers', async () => {
     const { svc } = setup();
-    const out = await svc.restore('t1', null, ACTOR);
+    const out = await svc.restore('t1', 'Nothing to restore', ACTOR);
     expect(out.previous).toBeNull();
+    expect(svc.level('t1')).toBe('active');
     expect(h.insertBatch).not.toHaveBeenCalled();
-    expect(h.superAdminAudit).toHaveBeenCalledTimes(1);
+    expect(h.superAdminAudit).not.toHaveBeenCalled();
   });
 
   it('an unknown tenant throws TenantNotFoundError', async () => {
