@@ -26,7 +26,7 @@ export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
   'POST /proxy/agency/sessions/:id/break/cancel',
   // Return from the soft phone to the campaign session (no dial follows: pacing is paused).
   'POST /proxy/agency/sessions/:id/softphone/return',
-  // Need help: ask (communication, not work; D3).
+  // Need help: ask (communication, not work; D3 in docs/tenant-access.md §2.3).
   'POST /proxy/agency/sessions/:id/help',
   // Need help: withdraw.
   'DELETE /proxy/agency/sessions/:id/help',

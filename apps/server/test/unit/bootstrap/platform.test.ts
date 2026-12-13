@@ -79,7 +79,7 @@ describe('startPlatform', () => {
     await stop();
   });
 
-  it('loads tenant access, starts its reload and puts it on the seam before returning; stop stops the reload (TA10)', async () => {
+  it('loads tenant access, starts its reload and puts it on the seam before returning; stop stops the reload (TA15)', async () => {
     resetTenantAccessGate();
     tenantAccess.load.mockClear(); tenantAccess.start.mockClear(); tenantAccess.stop.mockClear();
     const stop = await startPlatform(ctx({ enabled: false }));

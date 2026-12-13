@@ -38,7 +38,7 @@ import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
  *     Cleared and closed in this stop, after every other area has stopped ringing.
  *  5. A warning line for a flag's env default that turns it on for every tenant past its handling
  *     policy (`FF_AGENCY_LIVE_LISTEN=true`, dev and staging only: `feature-flags/flag-policies.ts`).
- *  6. Tenant access (docs/tenant-access.md TA10): the process's `TenantAccessService` is built,
+ *  6. Tenant access (docs/tenant-access.md TA15): the process's `TenantAccessService` is built,
  *     loaded from `tenant_access` and registered on the seam `seams/tenant-access-gate.ts`, here,
  *     before `startVoice` and `startAgency` and before `listen`, so no call, request or socket is
  *     served before the holds are known. The boot load is allowed to throw: a process that cannot

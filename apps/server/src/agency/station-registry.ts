@@ -924,7 +924,7 @@ const tenantAccessRelays = new WeakMap<StationRegistry, { svc: TenantAccessServi
  * Tenant access (docs/tenant-access.md TA14, TA16): send `{ event: 'tenant_access', access }` to
  * every station of a tenant this process holds whenever its access changes: the agent view on a
  * hold or a change of its text, `null` on restore. Always the agent view, whoever is on the
- * station (R3); the frame needs no capability, so every station gets it.
+ * station (TA14, R3 in docs/tenant-access.md §2.3); the frame needs no capability, so every station gets it.
  *
  * Idempotent per registry and service. Called by `startAgency` (the primary, or the single
  * process) and by the station socket at attach (`handleStationSocket`), which covers a media

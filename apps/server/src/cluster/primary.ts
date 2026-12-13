@@ -178,7 +178,7 @@ export async function startMediaWorkers(cluster: MediaCluster): Promise<() => Pr
   // A membership change re-checks the supervisor's listens in every worker (LS10).
   const offListen = onMembershipChanged((tenantId, userId, change) => cluster.revokeListens(tenantId, userId, change));
   // A tenant's access change made here (the super-admin routes, or this process's reload) is
-  // applied in every worker at once (docs/tenant-access.md TA10). Workers never broadcast.
+  // applied in every worker at once (docs/tenant-access.md TA15). Workers never broadcast.
   const offTenantAccess = getTenantAccessService().onChange((tenantId, state) =>
     cluster.broadcastTenantAccess(tenantId, state ? stateToWire(state) : null));
 

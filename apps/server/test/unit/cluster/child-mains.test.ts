@@ -135,7 +135,7 @@ describe('a media worker process', () => {
     await runMediaChildProcess({ slot: 1 });
     expect(h.calls).toEqual(expect.arrayContaining(['pool:7', 'initAnalytics', 'startShard', 'startMediaChild']));
     expect(h.calls).not.toContain('shutdownAnalytics');
-    // Tenant access (TA10): loaded and on the seam before the runtime is built or a call served.
+    // Tenant access (TA15): loaded and on the seam before the runtime is built or a call served.
     expect(h.calls.indexOf('tenantAccess.load')).toBeGreaterThan(-1);
     expect(h.calls.indexOf('tenantAccess.load')).toBeLessThan(h.calls.indexOf('setTenantAccessGate'));
     expect(h.calls.indexOf('setTenantAccessGate')).toBeLessThan(h.calls.indexOf('ensureAgencyRuntime'));

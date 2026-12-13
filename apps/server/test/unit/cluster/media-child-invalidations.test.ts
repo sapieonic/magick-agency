@@ -66,7 +66,7 @@ describe('a media worker applies the primary\'s invalidations', () => {
     await child.shutdown();
   });
 
-  it('`tenant_access.changed` applies the hold, then the restore, to this worker\'s service (TA10)', async () => {
+  it('`tenant_access.changed` applies the hold, then the restore, to this worker\'s service (TA15)', async () => {
     tenantAccess.resetTenantAccessServiceForTests();
     const svc = tenantAccess.initTenantAccessService({
       repo: { listAll: vi.fn(async () => []) } as any,
@@ -93,7 +93,7 @@ describe('a media worker applies the primary\'s invalidations', () => {
    * and before its `ready` reached no one here (F3). After `ready` the worker loads once more.
    * Mutation-checked: without that load the first case reads `active`.
    */
-  describe('the reload after ready (TA10)', () => {
+  describe('the reload after ready (TA15)', () => {
     const HELD_ROW = {
       tenant_id: 't-1', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.', agent_message: null,
       internal_note: null, since: new Date('2026-12-01T04:30:00Z'), set_by: null, set_by_email: null,

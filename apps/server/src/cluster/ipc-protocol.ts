@@ -322,8 +322,8 @@ export interface ListenRevokeBody {
   change?: 'added' | 'revoked';
 }
 /**
- * Primary → every media worker: a tenant's access changed (docs/tenant-access.md TA10). `state`
- * null: the account is active again. The body is as the plan pinned it (snake_case `tenant_id`).
+ * Primary → every media worker: a tenant's access changed (docs/tenant-access.md TA15). `state`
+ * null: the account is active again. The body is snake_case `tenant_id` and the state's wire form (docs/tenant-access.md §5).
  */
 export interface TenantAccessChangedBody {
   tenant_id: string;
@@ -607,7 +607,7 @@ export interface IpcEventMap {
   'call.lease': CallLeaseBody;
   /** Either way: end a supervisor's listens (revoked, or superseded by a listen elsewhere). */
   'listen.revoke': ListenRevokeBody;
-  /** Primary → every media worker: a tenant's account went on hold, changed, or was restored (TA10). */
+  /** Primary → every media worker: a tenant's account went on hold, changed, or was restored (TA15). */
   'tenant_access.changed': TenantAccessChangedBody;
 }
 

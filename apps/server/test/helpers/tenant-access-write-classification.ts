@@ -52,7 +52,7 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
   ['POST /proxy/agency/campaign-templates/:id/restore', 'restore a template'],
   ['POST /proxy/agency/campaign-templates/:id/default', 'make a template the default'],
   ['DELETE /proxy/agency/campaign-templates/:id/default', 'clear the default template'],
-  // ── Inbound setup and the Missed list (R9: supervisors cannot clear Missed while on hold) ──
+  // ── Inbound setup and the Missed list (R9 in docs/tenant-access.md §2.3: supervisors cannot clear Missed while on hold) ──
   ['POST /proxy/agency/inbound/missed/:id/handled', 'mark a missed call handled (R9)'],
   ['POST /proxy/agency/inbound/missed/:id/reopen', 'reopen a missed call (R9)'],
   ['POST /proxy/agency/inbound/missed/:id/assign', 'assign a missed call (R9)'],

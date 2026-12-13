@@ -263,7 +263,7 @@ describe('call.lease carries the carrier account the slots were admitted on (CR1
   });
 });
 
-describe('tenant_access.changed (docs/tenant-access.md TA10)', () => {
+describe('tenant_access.changed (docs/tenant-access.md TA15)', () => {
   const decode = IPC_EVENT_DECODERS['tenant_access.changed'];
   it('carries a hold, or null for a restore', () => {
     expect(decode({ tenant_id: 't', state: TENANT_ACCESS_WIRE })).toEqual({ tenant_id: 't', state: TENANT_ACCESS_WIRE });

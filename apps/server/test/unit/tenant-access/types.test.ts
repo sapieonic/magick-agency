@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { stateFromRow, stateFromWire, stateToWire, versionOf, type TenantAccessState } from '../../../src/tenant-access/types.js';
 
-/** The IPC form of a hold (docs/tenant-access.md TA10): a round trip keeps every field. */
+/** The IPC form of a hold (docs/tenant-access.md TA15): a round trip keeps every field. */
 const S: TenantAccessState = {
   tenantId: 't1', level: 'read_only', reason: 'compliance_review', message: 'Under review.', agentMessage: null,
   internalNote: 'KYC', since: new Date('2026-12-01T04:30:00.000Z'), setBy: 'sa-1', setByEmail: 'ops@example.com',

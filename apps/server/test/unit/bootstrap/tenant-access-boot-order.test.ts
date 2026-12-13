@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /**
- * Tenant access (docs/tenant-access.md TA10): the seam (`seams/tenant-access-gate.ts`) and the
+ * Tenant access (docs/tenant-access.md TA15): the seam (`seams/tenant-access-gate.ts`) and the
  * request gate fail OPEN while the process has no service, which unit tests and early boot depend
  * on. So the service must be built and loaded before anything that reads it can serve: in the
  * primary (or single process) before the voice engine, the agency runtime (pacing) and `listen`;
@@ -26,7 +26,7 @@ function at(text: string, needle: string): number {
   return i;
 }
 
-describe('tenant access is loaded before anything reads it (TA10)', () => {
+describe('tenant access is loaded before anything reads it (TA15)', () => {
   it('the primary: startPlatform, then voice, agency (pacing), the media workers, then listen', () => {
     const text = source('src/index.ts');
     const platform = at(text, 'await startPlatform(ctx)');

@@ -459,7 +459,7 @@ export class MediaCluster implements WsHandoffTarget {
   }
 
   /**
-   * Broadcast a tenant's access change (docs/tenant-access.md TA10) so every worker's
+   * Broadcast a tenant's access change (docs/tenant-access.md TA15) so every worker's
    * `TenantAccessService` applies it at once, not at its next 30 s reload. `state` null: active.
    */
   broadcastTenantAccess(tenantId: string, state: TenantAccessWire | null): void {

@@ -22,7 +22,7 @@ import type { WebRtcInboundAcceptance } from '../../../src/core/webrtc-bridge-ma
  * a voicemail action, or with an inactive credential). Another tenant's gate reading does not
  * touch this one, and with the hold lifted the same route answers as before.
  *
- * Mutation-checked (plan §10.7 item 7): dropping the inbound check from `decide` turns these red.
+ * Mutation-checked (docs/tenant-access.md §9.7): dropping the inbound check from `decide` turns these red.
  */
 
 const X = DEFAULTS.tenantId;

@@ -145,7 +145,7 @@ async function boot(
   // no-op unless analytics is enabled; flushed by the stop.
   initAnalytics();
   initFeatureFlagService(redis, config.redis.keyPrefix);
-  // Tenant access (docs/tenant-access.md TA10): loaded before the bridge or the station socket
+  // Tenant access (docs/tenant-access.md TA15): loaded before the bridge or the station socket
   // can serve anything; then kept by the primary's `tenant_access.changed` broadcasts
   // (`media-child.ts`) and this process's own 30 s reload. The load may throw: boot fails.
   const tenantAccess = initTenantAccessService({ repo: new TenantAccessRepository(pool), pool, logger: log });

@@ -544,7 +544,7 @@ export class ActionRunWorker {
 
 
     // The tenant's account on hold (docs/tenant-access.md TA10): a queued run is cancelled, never
-    // deferred, so nothing stale is sent after the restore (R5). Before the flag: no flag read and no
+    // deferred, so nothing stale is sent after the restore (TA10, R5 in docs/tenant-access.md §2.3). Before the flag: no flag read and no
     // key opened for a held tenant. An in-memory read through the seam.
     if (!getTenantAccessGate().allowsBackground(run.tenant_id)) {
       return counted(await this.repo.markCancelled(run.id, run.tries, 'account_on_hold',
