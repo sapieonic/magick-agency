@@ -689,7 +689,7 @@ describe('IQ49: the Team view and Claim (agents); IQ57: the badge', () => {
   });
 });
 
-describe('while the account is on hold (docs/tenant-access.md TA15)', () => {
+describe('while the account is on hold (docs/tenant-access.md TA4, TA39)', () => {
   it('Call back, Mark handled and Reassign are off with the reason; the row stays readable', async () => {
     mocks.heldAccount = true;
     await renderAt('/agency/inbound/missed', 'account_admin');

@@ -1201,7 +1201,7 @@ describe('promise outcomes need a contact the call claimed (PT13)', () => {
   });
 });
 
-describe('while the account is on hold (docs/tenant-access.md TA15)', () => {
+describe('while the account is on hold (docs/tenant-access.md TA4, TA39)', () => {
   const type = (number: string) => fireEvent.change(screen.getByTestId('dial-number'), { target: { value: number } });
 
   it('Call stays off with the reason, as its title and under the pad, and neither a click nor Enter dials', async () => {

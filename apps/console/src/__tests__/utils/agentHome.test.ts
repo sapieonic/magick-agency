@@ -38,6 +38,13 @@ describe('workStatus', () => {
   it.each([null, undefined, '', 'draining', 'toString'])('says nothing it cannot stand behind for %p', (status) => {
     expect(workStatus(status)).toBeNull();
   });
+
+  it('says the account hold paused a paused list while the account is on hold, and only a paused one (TA50)', () => {
+    expect(workStatus('paused', true)).toMatchObject({ tone: 'quiet', line: 'Paused: account on hold' });
+    expect(workStatus('paused', false)?.line).toBe('Paused by your supervisor');
+    expect(workStatus('running', true)?.line).toBe('Calling is on');
+    expect(workStatus('stopped', true)?.line).toBe('Ended by your supervisor. No more calls.');
+  });
 });
 
 describe('workTile', () => {
@@ -47,6 +54,11 @@ describe('workTile', () => {
     for (const status of STATUSES) {
       expect(workTile(a({ campaign_status: status })).canOpen, String(status)).toBe(status !== 'stopped' && status !== 'completed');
     }
+  });
+
+  it('carries the hold into the status line', () => {
+    expect(workTile(a({ campaign_status: 'paused' }), true).status?.line).toBe('Paused: account on hold');
+    expect(workTile(a({ campaign_status: 'paused' })).status?.line).toBe('Paused by your supervisor');
   });
 
   it('names a list with no name, never a hole', () => {

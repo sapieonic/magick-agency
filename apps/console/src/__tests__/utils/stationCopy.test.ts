@@ -133,12 +133,25 @@ const ALL = [
       noCallsSubtitle({ campaignReason, dialing: true, queueReason, nextDueAt: '2026-11-20T09:30:00Z' }),
     ]),
   ),
+  noCallsSubtitle({ campaignReason: 'auto_paused', dialing: false, queueReason: null, nextDueAt: null, onHold: true }),
 ].filter(Boolean);
 
 describe('02c: why calls stopped, one table (spec §3 02c)', () => {
   it('blames the supervisor only for a supervisor’s pause or stop', () => {
     const blaming = Object.entries(NO_CALLS_STOPPED_WORDS).filter(([, line]) => /supervisor/i.test(line)).map(([reason]) => reason);
     expect(blaming.sort()).toEqual(['paused_by_supervisor', 'stopped_by_supervisor']);
+  });
+
+  it('says the account hold, not "a short while", while the account is on hold, whatever stopped calls (TA50)', () => {
+    const held = 'Calls are paused while your organisation’s account is on hold.';
+    expect(noCallsSubtitle({ campaignReason: 'auto_paused', dialing: false, queueReason: null, nextDueAt: null }))
+      .toBe('Calls are paused for a short while. Stay on this screen.');
+    expect(noCallsSubtitle({ campaignReason: 'auto_paused', dialing: false, queueReason: null, nextDueAt: null, onHold: true }))
+      .toBe(held);
+    expect(noCallsSubtitle({ campaignReason: 'paused_by_supervisor', dialing: false, queueReason: null, nextDueAt: null, onHold: true }))
+      .toBe(held);
+    expect(noCallsSubtitle({ campaignReason: null, dialing: true, queueReason: 'queue_empty', nextDueAt: null, onHold: true }))
+      .toBe(held);
   });
 });
 

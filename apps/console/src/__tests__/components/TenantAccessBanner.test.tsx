@@ -75,18 +75,32 @@ describe('tenantAccessBannerLines and formatOnHoldSince', () => {
 });
 
 describe('AgencyCampaignStatusBadge — the account hold', () => {
-  it('says "Paused: account on hold" for a pause the hold made, and "Paused" for any other', () => {
+  it('says "Paused: account on hold" for a pause the hold made while the hold lasts, and "Paused" for any other', () => {
+    mocks.view = view();
     render(<AgencyCampaignStatusBadge status="paused" pauseReason="account_on_hold" />);
     expect(screen.getByText('Paused: account on hold')).toBeTruthy();
+    expect(screen.getByText(/^Paused because your organisation’s account is on hold\./)).toBeTruthy();
     cleanup();
     render(<AgencyCampaignStatusBadge status="paused" pauseReason="supervisor" />);
     expect(screen.getByText('Paused')).toBeTruthy();
     expect(screen.queryByText('Paused: account on hold')).toBeNull();
   });
 
-  it('labels the same in words, and only a paused campaign', () => {
-    expect(agencyCampaignStatusLabel('paused', 'account_on_hold')).toBe('Paused: account on hold');
-    expect(agencyCampaignStatusLabel('paused', null)).toBe('Paused');
-    expect(agencyCampaignStatusLabel('running', 'account_on_hold')).toBe('Running');
+  it('says "Paused while on hold", and to resume it, once access is restored (TA50)', () => {
+    mocks.view = null;
+    render(<AgencyCampaignStatusBadge status="paused" pauseReason="account_on_hold" />);
+    expect(screen.getByText('Paused while on hold')).toBeTruthy();
+    expect(screen.queryByText('Paused: account on hold')).toBeNull();
+    expect(screen.getByText(
+      'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.',
+    )).toBeTruthy();
+  });
+
+  it('labels the same in words, by whether the account is on hold, and only a paused campaign', () => {
+    expect(agencyCampaignStatusLabel('paused', 'account_on_hold', true)).toBe('Paused: account on hold');
+    expect(agencyCampaignStatusLabel('paused', 'account_on_hold', false)).toBe('Paused while on hold');
+    expect(agencyCampaignStatusLabel('paused', 'account_on_hold')).toBe('Paused while on hold');
+    expect(agencyCampaignStatusLabel('paused', null, true)).toBe('Paused');
+    expect(agencyCampaignStatusLabel('running', 'account_on_hold', true)).toBe('Running');
   });
 });

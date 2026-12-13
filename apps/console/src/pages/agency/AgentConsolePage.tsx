@@ -390,6 +390,7 @@ function StationScreen({
     helpEverywhere: help.everywhere,
     softphoneAvailable: softphone.available,
     myContactsOffered,
+    onHold: cons.readOnly,
   });
   // The other-device screen the JOIN decided (OS3): the same 12, with the join's own way back.
   const joinOtherDevice = join.onOtherDevice;

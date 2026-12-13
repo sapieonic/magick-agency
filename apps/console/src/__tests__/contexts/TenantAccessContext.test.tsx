@@ -5,8 +5,9 @@ import type { TenantAccessView } from '@magick-agency/contracts/api/platform/ten
 /**
  * TenantAccessContext (docs/tenant-access.md TA14, TA16): the current tenant's hold from the
  * session's `access` map; a disagreeing signal re-reads the session ONCE, debounced; an agreeing
- * one does not; the station frame shows at once and holds until the next session read; focus
- * re-reads while held; outside the provider the hook answers "not on hold".
+ * one does not; the station frame shows at once and holds until a session read started after it
+ * lands; focus and visibility re-read while held; sign-out cancels a scheduled read; outside the
+ * provider the hook answers "not on hold".
  */
 const mocks = vi.hoisted(() => ({
   useAuth: vi.fn(),
@@ -177,6 +178,45 @@ describe('TenantAccessContext — the debounced refresh', () => {
     expect(refreshSession).toHaveBeenCalledTimes(2);
   });
 
+  it('re-reads when the page becomes visible, only while held', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      visibility.mockReturnValue('visible');
+      mount();
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS * 2); });
+      expect(refreshSession).not.toHaveBeenCalled();
+      cleanup();
+      mocks.useAuth.mockReturnValue(auth({ [T1]: held() }));
+      mount();
+      // Hidden says nothing; visible again re-reads.
+      visibility.mockReturnValue('hidden');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS * 2); });
+      expect(refreshSession).not.toHaveBeenCalled();
+      visibility.mockReturnValue('visible');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS); });
+      expect(refreshSession).toHaveBeenCalledTimes(1);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it('sign-out cancels a scheduled read', () => {
+    const { rerender } = mount();
+    act(() => { emitTenantAccessSignal(`read_only; v=${VERSION}`, T1); });
+    act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS / 2); });
+    mocks.useAuth.mockReturnValue(auth({}, null));
+    rerender(
+      <TenantAccessProvider>
+        <Probe />
+      </TenantAccessProvider>,
+    );
+    act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS * 2); });
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
   it('re-reads on window focus only while held', () => {
     mount();
     act(() => { window.dispatchEvent(new Event('focus')); });
@@ -192,21 +232,73 @@ describe('TenantAccessContext — the debounced refresh', () => {
 });
 
 describe('TenantAccessContext — the station frame', () => {
-  it('shows the frame’s view at once, re-reads behind it, and yields to the next session read', () => {
+  const tree = (
+    <TenantAccessProvider>
+      <Probe />
+    </TenantAccessProvider>
+  );
+
+  it('shows the frame’s view at once, re-reads behind it, and yields to that read', async () => {
     const { rerender } = mount();
     expect(screen.getByTestId('readOnly').textContent).toBe('false');
     act(() => { stationApply!(held({ audience: 'agent' })); });
     expect(screen.getByTestId('readOnly').textContent).toBe('true');
-    act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS); });
-    expect(refreshSession).toHaveBeenCalledTimes(1);
 
     // The read lands with a new map (still active, say): the session is the answer again.
+    refreshSession.mockImplementationOnce(async () => {
+      mocks.useAuth.mockReturnValue(auth({}));
+      return true;
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_DEBOUNCE_MS); });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    rerender(tree);
+    expect(screen.getByTestId('readOnly').textContent).toBe('false');
+  });
+
+  it('a read already in flight when the frame came does not undo it; the next one does (TA38)', async () => {
+    const answers: Array<(ok: boolean) => void> = [];
+    refreshSession.mockImplementation(() => new Promise<boolean>((resolve) => { answers.push(resolve); }));
+    const { rerender } = mount();
+
+    // A read starts (a header disagreed), and is still out when the frame comes.
+    act(() => { emitTenantAccessSignal(`read_only; v=${VERSION}`, T1); });
+    act(() => { vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS); });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    act(() => { stationApply!(held({ audience: 'agent' })); });
+    expect(screen.getByTestId('readOnly').textContent).toBe('true');
+
+    // It lands with the session as it was before the hold: the frame stays.
     mocks.useAuth.mockReturnValue(auth({}));
-    rerender(
-      <TenantAccessProvider>
-        <Probe />
-      </TenantAccessProvider>,
-    );
+    await act(async () => { answers[0]!(true); });
+    rerender(tree);
+    expect(screen.getByTestId('readOnly').textContent).toBe('true');
+
+    // The read the frame started lands: now the session is the answer.
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_DEBOUNCE_MS); });
+    expect(refreshSession).toHaveBeenCalledTimes(2);
+    mocks.useAuth.mockReturnValue(auth({ [T1]: held({ version: VERSION + 1 }) }));
+    await act(async () => { answers[1]!(true); });
+    rerender(tree);
+    expect(screen.getByTestId('readOnly').textContent).toBe('true');
+    expect(screen.getByTestId('version').textContent).toBe(String(VERSION + 1));
+  });
+
+  it('a failed read leaves the frame on screen', async () => {
+    refreshSession.mockResolvedValue(false);
+    const { rerender } = mount();
+    act(() => { stationApply!(held({ audience: 'agent' })); });
+    mocks.useAuth.mockReturnValue(auth({}));
+    await act(async () => { await vi.advanceTimersByTimeAsync(REFRESH_DEBOUNCE_MS); });
+    rerender(tree);
+    expect(screen.getByTestId('readOnly').textContent).toBe('true');
+  });
+
+  it('is dropped on sign-out', () => {
+    const { rerender } = mount();
+    act(() => { stationApply!(held({ audience: 'agent' })); });
+    expect(screen.getByTestId('readOnly').textContent).toBe('true');
+    mocks.useAuth.mockReturnValue(auth({}, null));
+    rerender(tree);
     expect(screen.getByTestId('readOnly').textContent).toBe('false');
   });
 });

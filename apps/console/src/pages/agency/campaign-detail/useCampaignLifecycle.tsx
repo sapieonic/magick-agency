@@ -242,7 +242,7 @@ export function useCampaignLifecycle({
         // `stopping`, and a toast saying "Stopped" while calls are still up
         // would contradict the badge rendered directly beneath it. In the badge's words, never
         // the wire code.
-        showToast(`Campaign status: ${agencyCampaignStatusLabel(updated.status, updated.pause_reason)}.`, 'success');
+        showToast(`Campaign status: ${agencyCampaignStatusLabel(updated.status, updated.pause_reason, readOnlyRef.current)}.`, 'success');
         const fromStatus = from?.status;
         if (fromStatus && isKnownCampaignStatus(fromStatus) && isKnownCampaignStatus(updated.status)) {
           trackAgencyCampaignLifecycleAction({

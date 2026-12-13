@@ -84,11 +84,6 @@ export async function apiFetch<T>(
 
   const res = await fetch(url, { ...options, headers });
 
-  // The tenant's account access (docs/tenant-access.md TA14, TA16): a change in the header, or a
-  // 423 refusal below, tells `TenantAccessContext` to re-read the session.
-  const tenantAccess = readTenantAccessHeader(res);
-  noteTenantAccessHeader(tenantAccess, tenantId ?? null);
-
   if (!res.ok) {
     let details: unknown;
     try {
@@ -121,14 +116,26 @@ export async function apiFetch<T>(
         window.location.href = sessionExpiredLoginUrl();
       }
     }
-    // A write refused because the account is on hold (TA5): said to the context even when the
-    // header did not change, since the session may still think the account is active.
-    if (isTenantReadOnlyBody(res.status, details)) emitTenantAccessSignal(tenantAccess, tenantId ?? null);
+    signalTenantAccess(res, tenantId, details);
     throw new ApiError(res.status, details, requestId, retryAfterSeconds);
   }
 
+  signalTenantAccess(res, tenantId);
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+/**
+ * Tell `TenantAccessContext` what a response says about the tenant's account access
+ * (docs/tenant-access.md TA14, TA16): a change in the `x-tenant-access` header, and a 423
+ * `tenant_read_only` refusal (`body`, the parsed error body), which is said even when the header did
+ * not change, since the session may still think the account is active (TA5, TA40). `apiFetch` calls
+ * it on every answer; a request that cannot use `apiFetch` (a multipart upload, a blob) calls it too.
+ */
+export function signalTenantAccess(res: Response, tenantId: string | null | undefined, body?: unknown): void {
+  const header = readTenantAccessHeader(res);
+  noteTenantAccessHeader(header, tenantId ?? null);
+  if (!res.ok && isTenantReadOnlyBody(res.status, body)) emitTenantAccessSignal(header, tenantId ?? null);
 }
 
 /**

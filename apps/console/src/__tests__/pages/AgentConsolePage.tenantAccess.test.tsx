@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   submitDisposition: vi.fn(),
   saveAttemptNotes: vi.fn(),
   hangupAttempt: vi.fn(),
+  redialFromWrapup: vi.fn(),
   useTenant: vi.fn(),
   getMyStats: vi.fn(),
   getMyDay: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('../../api/agency', () => ({
   submitDisposition: mocks.submitDisposition,
   saveAttemptNotes: mocks.saveAttemptNotes,
   hangupAttempt: mocks.hangupAttempt,
+  redialFromWrapup: mocks.redialFromWrapup,
 }));
 vi.mock('../../api/agencyStats', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/agencyStats')>()),
@@ -205,6 +207,64 @@ describe('the station while the account is on hold', () => {
     await frames({ event: 'tenant_access', access: { level: 'read_only' } });
     expect(screen.queryByTestId('tenant-access-banner')).toBeNull();
     expect(startWork().disabled).toBe(false);
+  });
+
+  it('says the hold, not "a short while", when the hold paused the list (TA50)', async () => {
+    hold.access = { 'tenant-1': AGENT_VIEW };
+    await mounted();
+    await frames(
+      { event: 'agent_state', state: 'available', since: '2026-12-13T15:00:00.000Z' },
+      { event: 'campaign_state', campaign_id: 'camp-1', status: 'paused', reason: 'auto_paused', dialing: false, message: '' },
+    );
+    expect(screen.getByTestId('band-subtitle').textContent).toBe('Calls are paused while your organisation’s account is on hold.');
+  });
+
+  it('with the account active, the same pause says "a short while"', async () => {
+    await mounted();
+    await frames(
+      { event: 'agent_state', state: 'available', since: '2026-12-13T15:00:00.000Z' },
+      { event: 'campaign_state', campaign_id: 'camp-1', status: 'paused', reason: 'auto_paused', dialing: false, message: '' },
+    );
+    expect(screen.getByTestId('band-subtitle').textContent).toBe('Calls are paused for a short while. Stay on this screen.');
+  });
+
+  it('keeps Start calls again in place after a break, disabled, with the reason; A does nothing', async () => {
+    hold.access = { 'tenant-1': AGENT_VIEW };
+    await mounted();
+    await frames({ event: 'agent_state', state: 'break', since: '2026-12-13T15:00:00.000Z', break_reason: 'tea' });
+    const startCalls = screen.getByTestId('start-calls') as HTMLButtonElement;
+    expect(startCalls.disabled).toBe(true);
+    expect(startCalls.getAttribute('title')).toBe('Not available while on hold');
+    act(() => { fireEvent.keyDown(document.body, { key: 'a' }); });
+    await act(async () => {});
+    expect(mocks.setAgentAvailable).not.toHaveBeenCalled();
+  });
+
+  it('shows the wrap-up Redial disabled with the reason, and pressing it sends nothing (TA4)', async () => {
+    hold.access = { 'tenant-1': AGENT_VIEW };
+    await mounted();
+    await frames(
+      { event: 'reserved', attempt: ATTEMPT },
+      { event: 'agent_state', state: 'reserved', since: '2026-12-13T15:00:00.000Z' },
+      { event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-12-13T15:00:04.000Z' },
+      { event: 'agent_state', state: 'on_call', since: '2026-12-13T15:00:04.000Z' },
+    );
+    await frames(
+      { event: 'released', attempt_id: 'att-1', reason: 'remote_hangup', requires_disposition: true, message: 'Call ended.' },
+      { event: 'agent_state', state: 'wrapup', since: '2026-12-13T15:00:30.000Z' },
+      {
+        event: 'wrapup',
+        wrapup: {
+          attempt_id: 'att-1', ends_at: null, requires_disposition: true, disposition_submitted: false,
+          auto_return: false, held_reason: 'disposition_required', redial_remaining: 2,
+        },
+      },
+    );
+    const redial = screen.getByTestId('wrapup-redial') as HTMLButtonElement;
+    expect(redial.disabled).toBe(true);
+    expect(redial.getAttribute('title')).toBe('Not available while on hold');
+    await act(async () => { fireEvent.click(redial); });
+    expect(mocks.redialFromWrapup).not.toHaveBeenCalled();
   });
 
   it('with the account active, Start work is on and starts work', async () => {

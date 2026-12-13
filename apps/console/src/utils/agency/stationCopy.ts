@@ -6,6 +6,7 @@ import type {
 import type { AgencyAgentState, AgencyAttemptOutcome } from '../../types/agency';
 import { clockTime, runningClock, weekdayDayMonth } from './stationFormat';
 import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
+import { ON_HOLD_STATION_PAUSED } from '../tenantAccessCopy';
 
 /**
  * The agent station's own words (AS15, spec §3 and §6.6). Simple Indian English, short sentences,
@@ -363,14 +364,21 @@ export const NO_CALLS_STOPPED_WORDS: Record<AgencyCampaignChangeReason | 'none',
   none: 'Calls have not started yet. Stay on this screen.',
 };
 
-/** 02c's subtitle (spec §3 02c): why calls stopped, else why nothing is due for this agent. */
+/**
+ * 02c's subtitle (spec §3 02c): why calls stopped, else why nothing is due for this agent. While
+ * the account is on hold the hold is the reason, whatever `campaign_state` said: the pacing engine
+ * reports the hold's pause as `auto_paused`, whose "for a short while" a hold would make untrue (TA50).
+ */
 export function noCallsSubtitle(input: {
   campaignReason: AgencyCampaignChangeReason | null;
   dialing: boolean;
   queueReason: AgencyQueueIdleReason | null;
   nextDueAt: string | null;
+  /** The account is on hold (`useTenantAccess().readOnly`). */
+  onHold?: boolean;
 }): string {
   const { campaignReason, dialing, queueReason, nextDueAt } = input;
+  if (input.onHold) return ON_HOLD_STATION_PAUSED;
   if (!dialing) return NO_CALLS_STOPPED_WORDS[campaignReason ?? 'none'] ?? NO_CALLS_STOPPED_WORDS.none;
   const at = nextDueAt ? Date.parse(nextDueAt) : NaN;
   const time = Number.isFinite(at) ? clockTime(at) : null;

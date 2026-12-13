@@ -1,5 +1,4 @@
 import type { TenantAccessLevel, TenantAccessView } from '@magick-agency/contracts/api/platform/tenant-access';
-import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import { formatDayMonthYear } from './format/date';
 import { clockTime } from './agency/stationFormat';
 
@@ -11,15 +10,25 @@ import { clockTime } from './agency/stationFormat';
 /** The hint, tooltip and `title` of every control the hold disables. */
 export const ON_HOLD_CONTROL_HINT = 'Not available while on hold';
 
-/** What a refused write says (the server's 423 body carries the same sentence). */
-export { TENANT_ACCESS_REFUSAL_MESSAGE };
-
-/** The campaign status badge on a campaign the hold paused (`pause_reason = 'account_on_hold'`). */
+/**
+ * The campaign status badge on a campaign the hold paused (`pause_reason = 'account_on_hold'`) while
+ * the hold lasts; also the agent work picker's line for a paused list while on hold (TA50).
+ */
 export const ON_HOLD_CAMPAIGN_STATUS = 'Paused: account on hold';
 
 /** The badge's tooltip on that campaign. */
 export const ON_HOLD_CAMPAIGN_TOOLTIP =
   'Paused because your organisation’s account is on hold. Calls start again only after access is restored and you resume the campaign.';
+
+/** The badge on a campaign the hold paused, once access is restored and nobody has resumed it yet (TA50). */
+export const RESTORED_CAMPAIGN_STATUS = 'Paused while on hold';
+
+/** The badge's tooltip on that campaign. */
+export const RESTORED_CAMPAIGN_TOOLTIP =
+  'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.';
+
+/** The station's "no calls" subtitle while the account is on hold, whatever paused the list (TA50). */
+export const ON_HOLD_STATION_PAUSED = 'Calls are paused while your organisation’s account is on hold.';
 
 /**
  * A campaign the account hold paused, in the pieces the carrier pause's copy has (`CarrierPauseCopy`):

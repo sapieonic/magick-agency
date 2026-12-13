@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import type { SuperAdminTenantAccess } from '@magick-agency/contracts/api/platform/super-admin';
@@ -87,6 +87,19 @@ beforeEach(() => {
   });
 });
 
+describe('the level radiogroup', () => {
+  it('moves focus with the selection on the arrow keys', async () => {
+    await openTab(ACTIVE);
+    level('Active').focus();
+    fireEvent.keyDown(level('Active'), { key: 'ArrowRight' });
+    expect(level('Read-only').getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(level('Read-only'));
+    fireEvent.keyDown(level('Read-only'), { key: 'ArrowLeft' });
+    expect(level('Active').getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(level('Active'));
+  });
+});
+
 describe('the Access tab', () => {
   it('is a tab of the tenant page, and an active tenant starts on Active with no hold fields', async () => {
     await openTab(ACTIVE);
@@ -149,6 +162,18 @@ describe('the reason pre-fills the message only while it is untouched', () => {
     fireEvent.click(level('Read-only'));
     fireEvent.change(messageBox(), { target: { value: 'x'.repeat(501) } });
     expect(screen.getByText('501 / 500')).toBeTruthy();
+  });
+
+  it('keeps the visible count out of the live region, which speaks only near the limit', async () => {
+    await openTab(ACTIVE);
+    fireEvent.click(level('Read-only'));
+    fireEvent.change(messageBox(), { target: { value: 'x'.repeat(10) } });
+    const count = screen.getByText('10 / 500');
+    expect(count.closest('[aria-live]')).toBeNull();
+    const live = count.parentElement!.querySelector('[aria-live="polite"]')!;
+    expect(live.textContent).toBe('');
+    fireEvent.change(messageBox(), { target: { value: 'x'.repeat(490) } });
+    expect(live.textContent).toBe('10 characters left');
   });
 });
 
@@ -272,6 +297,34 @@ describe('putting an account on hold', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Put on hold' }));
     expect(await screen.findByText('message: Too big')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('the server’s 400, through saFetch', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('turns the 400 response body into the field sentence on the form', async () => {
+    const real = await vi.importActual<typeof import('../../api/super-admin')>('../../api/super-admin');
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ error: 'Bad Request', details: [{ path: ['message'], message: 'Too big' }] }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.setTenantAccess.mockImplementation(real.setTenantAccess);
+
+    await openTab(ACTIVE);
+    fireEvent.click(level('Read-only'));
+    fireEvent.change(reasonSelect(), { target: { value: 'payment_due' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Put on hold' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByTestId('tenant-access-impact');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Put on hold' }));
+
+    expect(await screen.findByText('message: Too big')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/super-admin\/tenants\/t-1\/access$/);
+    expect(init.method).toBe('PUT');
   });
 });
 

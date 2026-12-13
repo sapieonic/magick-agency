@@ -22,12 +22,16 @@ const mocks = vi.hoisted(() => ({
   getAgencyFloor: vi.fn(),
   showToast: vi.fn(),
   showErrorToast: vi.fn(),
+  readOnly: false,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({
   useTenant: () => ({ role: mocks.role, tenantId: 't-1', accountId: 'a-1', accounts: [{ id: 'a-1', name: 'Pune Collections' }] }),
 }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: mocks.userId } }) }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: mocks.readOnly, applyStationAccess: () => {} }),
+}));
 vi.mock('../../api/agencyHome', () => ({ getAgencyHomeBoard: mocks.getAgencyHomeBoard }));
 vi.mock('../../api/agencyStats', () => ({ getAgencyGroupedStats: mocks.getAgencyGroupedStats }));
 vi.mock('../../api/agencyCampaigns', () => ({
@@ -94,6 +98,7 @@ beforeEach(() => {
   resetHomeAcksForTests();
   mocks.role = 'account_admin';
   mocks.userId = 'u-1';
+  mocks.readOnly = false;
   mocks.missed = { available: false, count: null };
   mocks.getAgencyHomeBoard.mockResolvedValue(board([], { any_campaign: true }));
   mocks.getAgencyGroupedStats.mockResolvedValue({ rows: [], total_groups: 0 });
@@ -453,6 +458,24 @@ describe('the campaign cards', () => {
     expect(mocks.showToast).toHaveBeenCalledWith('Campaign status: Paused.', 'success');
     // Pause asks for no confirmation, as on the campaign header.
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keep Resume in place while the account is on hold, disabled with the reason; Pause stays on (TA8)', async () => {
+    mocks.readOnly = true;
+    mocks.getAgencyHomeBoard.mockResolvedValue(board([
+      onBoard('c1', { name: 'Q4' }),
+      onBoard('c2', { name: 'Card', status: 'paused' }),
+    ]));
+    renderHome();
+    const resume = within(await screen.findByTestId('home-campaign-c2')).getByRole('button', { name: 'Resume Card' }) as HTMLButtonElement;
+    expect(resume.disabled).toBe(true);
+    expect(resume.getAttribute('title')).toBe('Not available while on hold');
+    fireEvent.click(resume);
+    const pause = within(screen.getByTestId('home-campaign-c1')).getByRole('button', { name: 'Pause Q4' }) as HTMLButtonElement;
+    expect(pause.disabled).toBe(false);
+    expect(pause.getAttribute('title')).toBeNull();
+    await act(async () => {});
+    expect(mocks.transitionAgencyCampaign).not.toHaveBeenCalled();
   });
 
   it('resume a paused one, re-reading it first as the header does', async () => {

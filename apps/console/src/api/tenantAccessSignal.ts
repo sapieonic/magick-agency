@@ -2,7 +2,8 @@
  * The account-hold signal (docs/tenant-access.md TA14, TA16): how a response tells the console the
  * tenant's access may have changed, with no socket of its own.
  *
- * `apiFetch` emits when a tenant-scoped answer carries an `x-tenant-access` value other than the
+ * `apiFetch` (and every raw-fetch request, through `signalTenantAccess` in `client.ts`) emits when a
+ * tenant-scoped answer carries an `x-tenant-access` value other than the
  * last one it saw for that tenant, and on every 423 `tenant_read_only` refusal. The one listener
  * is `TenantAccessContext`, which compares what the signal says with the session's view and, when
  * they differ, re-reads the session (`GET /auth/me`) once, debounced.

@@ -24,6 +24,8 @@ vi.mock('../../analytics/events', () => ({
 }));
 
 import { apiFetch, ApiError, apiErrorMessage, isTenantReadOnlyError } from '../../api/client';
+import { uploadCustomerFile } from '../../api/agencyCampaigns';
+import { fetchAudioBlobUrl, postNamedAudioFile } from '../../api/blobAudio';
 import {
   onTenantAccessSignal,
   resetTenantAccessSignal,
@@ -141,6 +143,41 @@ describe('apiFetch — the tenant access signal', () => {
     mocks.fetch.mockResolvedValueOnce(ok(HELD));
     await expect(apiFetch('/agency/x', {}, TENANT)).resolves.toEqual({});
     expect(after).toHaveBeenCalledWith({ header: HELD, tenantId: TENANT });
+  });
+});
+
+describe('the raw-fetch requests signal as apiFetch does (TA16)', () => {
+  const file = () => new File(['a,b'], 'list.csv', { type: 'text/csv' });
+
+  it('the customer file upload: a 423 refusal signals, and so does a changed header on success', async () => {
+    mocks.fetch.mockResolvedValueOnce(refused(HELD));
+    await expect(uploadCustomerFile(file(), TENANT, 'acc_1')).rejects.toBeInstanceOf(ApiError);
+    mocks.fetch.mockResolvedValueOnce(ok('active'));
+    await uploadCustomerFile(file(), TENANT, 'acc_1');
+    // The new header, the refusal itself, then the restore's header.
+    expect(seen).toEqual([
+      { header: HELD, tenantId: TENANT },
+      { header: HELD, tenantId: TENANT },
+      { header: 'active', tenantId: TENANT },
+    ]);
+  });
+
+  it('a named audio upload: a 423 refusal with no header still signals', async () => {
+    mocks.fetch.mockResolvedValueOnce(refused());
+    await expect(postNamedAudioFile('/agency/clips', file(), 'Greeting', TENANT, 'acc_1')).rejects.toBeInstanceOf(ApiError);
+    expect(seen).toEqual([{ header: null, tenantId: TENANT }]);
+  });
+
+  it('an audio read: the header signals', async () => {
+    const was = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:x';
+    try {
+      mocks.fetch.mockResolvedValueOnce(ok(HELD));
+      await fetchAudioBlobUrl('/agency/clips/1/audio', TENANT, 'acc_1', { gone: 'Gone.', failed: 'Failed.' });
+      expect(seen).toEqual([{ header: HELD, tenantId: TENANT }]);
+    } finally {
+      URL.createObjectURL = was;
+    }
   });
 });
 

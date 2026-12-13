@@ -388,6 +388,28 @@ describe('refreshSession', () => {
     expect(result.current.user?.display_name).toBe('Updated');
   });
 
+  it('an answer that lands after sign-out does not sign the person back in', async () => {
+    vi.mocked(signInWithPopup).mockResolvedValue({ user: VERIFIED_GOOGLE } as any);
+    vi.mocked(createSession).mockResolvedValue(SESSION);
+    let answer!: (me: MeResponse) => void;
+    vi.mocked(getMe).mockReturnValue(new Promise<MeResponse>((resolve) => { answer = resolve; }));
+
+    const { result } = await renderSettled();
+    await act(async () => { await result.current.signInGoogle(); });
+    let refreshed!: Promise<boolean>;
+    act(() => { refreshed = result.current.refreshSession(); });
+    await act(async () => { await result.current.logout(); });
+    expect(result.current.user).toBeNull();
+
+    await act(async () => {
+      answer({ ...ME_RESPONSE, access: { t1: { level: 'read_only' } as never } });
+      await refreshed;
+    });
+    expect(result.current.user).toBeNull();
+    expect(result.current.tenants).toEqual([]);
+    expect(result.current.access).toEqual({});
+  });
+
   it('silently fails without setting an error', async () => {
     vi.mocked(getMe).mockRejectedValue(new Error('network'));
 

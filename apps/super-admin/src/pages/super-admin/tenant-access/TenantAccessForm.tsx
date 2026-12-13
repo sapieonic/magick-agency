@@ -21,6 +21,7 @@ import {
   TENANT_ACCESS_MESSAGE_MAX,
   TENANT_ACCESS_STANDARD_AGENT_MESSAGE,
   agentMessageFor,
+  counterAnnouncement,
   inferAgentMessageMode,
   messageAfterReasonChange,
   type AgentMessageMode,
@@ -32,10 +33,17 @@ type Level = 'active' | 'read_only';
 
 const errorMessage = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
+/**
+ * The visible count is not a live region (it would be read out on every keystroke); a hidden one
+ * beside it speaks only near the limit or past it.
+ */
 function Counter({ length, max }: { length: number; max: number }) {
   return (
-    <span className={length > max ? styles.counterOver : undefined} aria-live="polite">
-      {length.toLocaleString('en-IN')} / {max.toLocaleString('en-IN')}
+    <span>
+      <span className={length > max ? styles.counterOver : undefined}>
+        {length.toLocaleString('en-IN')} / {max.toLocaleString('en-IN')}
+      </span>
+      <span className="sr-only" aria-live="polite">{counterAnnouncement(length, max)}</span>
     </span>
   );
 }
@@ -74,6 +82,7 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
   const [impactError, setImpactError] = useState<string | null>(null);
   const impactSequence = useRef(0);
   const [confirmRestore, setConfirmRestore] = useState(false);
+  const levelRefs = useRef<Partial<Record<Level, HTMLButtonElement | null>>>({});
 
   const loadImpact = async () => {
     const seq = ++impactSequence.current;
@@ -186,12 +195,16 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
       role="radio"
       aria-checked={level === value}
       tabIndex={level === value ? 0 : -1}
+      ref={(el) => { levelRefs.current[value] = el; }}
       className={styles.seg}
       onClick={() => { setLevel(value); setError(null); }}
       onKeyDown={(e) => {
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
           e.preventDefault();
-          setLevel(level === 'active' ? 'read_only' : 'active');
+          // A radiogroup's arrows move focus with the selection, so focus stays on the checked radio.
+          const next: Level = level === 'active' ? 'read_only' : 'active';
+          setLevel(next);
+          levelRefs.current[next]?.focus();
         }
       }}
     >

@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CircleCheck, Clock, Ear, OctagonX, Pause, Phone, RefreshCw } from 'lucide-react';
 import { useTenant } from '../../contexts/TenantContext';
 import { useOptionalAuth } from '../../contexts/AuthContext';
+import { useTenantAccess } from '../../contexts/TenantAccessContext';
 import { getMyAssignments } from '../../api/agency';
 import { getMyDay } from '../../api/agencyStats';
 import { AccountUnavailable } from '../../components/common/AccountUnavailable';
@@ -88,6 +89,8 @@ export function AgentHomePage() {
   const user = useOptionalAuth()?.user ?? null;
   const agentName = user?.display_name?.trim() || user?.email || 'Agent';
   const firstName = (user?.display_name ?? '').trim().split(/\s+/)[0] || null;
+  // A paused list's line names the hold while the account is on hold (TA50).
+  const { readOnly } = useTenantAccess();
   /**
    * Whether to offer a way back to the rest of the product.
    *
@@ -271,7 +274,7 @@ export function AgentHomePage() {
         {list.map((assignment) => (
           <WorkTileCard
             key={assignment.campaign_id}
-            tile={workTile(assignment)}
+            tile={workTile(assignment, readOnly)}
             callLater={callLaterLine(callLaters[assignment.campaign_id])}
           />
         ))}

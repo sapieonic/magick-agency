@@ -24,8 +24,11 @@ import { levelBlocksWrites } from '../utils/tenantAccessCopy';
  *      {@link TenantAccessContextValue.applyStationAccess}: the frame's view shows at once and the
  *      session is re-read behind it. The frame always carries the agent view (R3), so it holds only
  *      until that read lands, after which the session (a staff view for staff) is the answer again.
+ *      Reads are counted as they start: a read started before the latest frame (one already in
+ *      flight when it came) never undoes the frame, only one started after it does (TA38).
  *   3. While the account is on hold, the window regaining focus re-reads the session too, so a
  *      restore shows promptly on a page that makes no request of its own.
+ * - **Sign-out** cancels a scheduled read, and a read that lands after it changes nothing here.
  * - **Outside the provider** (a component test, a page mounted alone) the hook answers "not on
  *   hold": this is UX gating, and the server's 423 is the enforcement.
  */
@@ -71,43 +74,68 @@ export function TenantAccessProvider({ children }: { children: ReactNode }) {
   const sessionView = tenantId ? (access[tenantId] ?? null) : null;
 
   /*
-    The station frame's view, for the tenant it came for, held while the session still is the one
-    it was applied over (`base`: the `access` map then). A session read that lands replaces the
-    map, and the session is the answer again.
+    The station frame's view, for the tenant it came for. `after` is the count of session reads
+    started when it came: it holds until a read numbered above that lands (TA38), so a read already
+    in flight cannot take it off screen.
   */
   const [stationOverride, setStationOverride] = useState<{
     tenantId: string;
     view: TenantAccessView | null;
-    base: Record<string, TenantAccessView>;
+    after: number;
   } | null>(null);
-  const override = stationOverride && stationOverride.tenantId === tenantId && stationOverride.base === access
+  /** The number of the latest session read (started here) that landed. */
+  const [landedRead, setLandedRead] = useState(0);
+  const signedIn = user !== null;
+  const override = stationOverride && stationOverride.tenantId === tenantId && landedRead <= stationOverride.after
     ? stationOverride
     : null;
   const view = override ? override.view : sessionView;
   const readOnly = view !== null && levelBlocksWrites(view.level);
 
   // Read at signal time: a signal must be judged against the view on screen now.
-  const latest = useRef({ view, tenantId, signedIn: user !== null });
-  latest.current = { view, tenantId, signedIn: user !== null };
+  const latest = useRef({ view, tenantId, signedIn });
+  latest.current = { view, tenantId, signedIn };
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Session reads started here; each read takes the next number. */
+  const readsStarted = useRef(0);
+  /** Bumped on sign-out: a read started before it is ignored when it lands. */
+  const signOuts = useRef(0);
   const refreshRef = useRef(refreshSession);
   refreshRef.current = refreshSession;
+  const cancelScheduled = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
   const scheduleRefresh = useCallback(() => {
     if (timer.current !== null) return;
     timer.current = setTimeout(() => {
       timer.current = null;
       const forTenant = latest.current.tenantId;
+      const read = ++readsStarted.current;
+      const epoch = signOuts.current;
       void (async () => {
+        const ok = await refreshRef.current();
+        // Signed out while it was out: nothing it says applies any more.
+        if (epoch !== signOuts.current) return;
         // A failed read forgets the tenant's last header, so the next answer signals again.
-        if ((await refreshRef.current()) === false) forgetTenantAccessHeader(forTenant);
+        if (ok === false) {
+          forgetTenantAccessHeader(forTenant);
+          return;
+        }
+        setLandedRead((was) => Math.max(was, read));
       })();
     }, REFRESH_DEBOUNCE_MS);
   }, []);
-  useEffect(() => () => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
+  useEffect(() => cancelScheduled, [cancelScheduled]);
+
+  // Sign-out: no read is left scheduled, none in flight counts, and no frame is held.
+  useEffect(() => {
+    if (signedIn) return;
+    signOuts.current += 1;
+    cancelScheduled();
+    setStationOverride(null);
+  }, [signedIn, cancelScheduled]);
 
   useEffect(
     () => onTenantAccessSignal((signal) => {
@@ -134,13 +162,11 @@ export function TenantAccessProvider({ children }: { children: ReactNode }) {
     };
   }, [readOnly, scheduleRefresh]);
 
-  const accessRef = useRef(access);
-  accessRef.current = access;
   const applyStationAccess = useCallback(
     (next: TenantAccessView | null) => {
-      const forTenant = latest.current.tenantId;
-      if (!forTenant) return;
-      setStationOverride({ tenantId: forTenant, view: next, base: accessRef.current });
+      const now = latest.current;
+      if (!now.tenantId || !now.signedIn) return;
+      setStationOverride({ tenantId: now.tenantId, view: next, after: readsStarted.current });
       scheduleRefresh();
     },
     [scheduleRefresh],

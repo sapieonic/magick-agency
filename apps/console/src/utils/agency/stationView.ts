@@ -118,6 +118,8 @@ export interface StationViewInput {
   helpEverywhere?: boolean;
   softphoneAvailable: boolean;
   myContactsOffered: boolean;
+  /** The account is on hold: 02c's subtitle says so (TA50). Absent means not on hold. */
+  onHold?: boolean;
 }
 
 export interface StationView {
@@ -237,6 +239,7 @@ function bandFor(screen: StationScreen, input: StationViewInput): Pick<StationVi
           dialing: input.dialing,
           queueReason: input.queue?.reason ?? null,
           nextDueAt: input.queue?.next_due_at ?? null,
+          onHold: input.onHold,
         }),
       };
     case 'coming':

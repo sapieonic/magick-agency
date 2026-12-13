@@ -250,7 +250,7 @@ describe('campaign header: archiving (AR1–AR7)', () => {
   });
 });
 
-describe('campaign header: while the account is on hold (docs/tenant-access.md TA8, TA15)', () => {
+describe('campaign header: while the account is on hold (docs/tenant-access.md TA8, TA39)', () => {
   const button = (name: string) => within(screen.getByTestId('campaign-actions')).getByRole('button', { name }) as HTMLButtonElement;
 
   it('Start is off with the reason beside it', () => {
@@ -284,8 +284,13 @@ describe('campaign header: while the account is on hold (docs/tenant-access.md T
     expect(screen.queryByTestId('control-reason-resume')).toBeNull();
   });
 
-  it('the badge says the hold paused it', () => {
+  it('the badge says the hold paused it while the hold lasts, and "Paused while on hold" after a restore (TA50)', () => {
+    hold.readOnly = true;
     show({ status: 'paused', pause_reason: 'account_on_hold' });
     expect(screen.getByText('Paused: account on hold')).toBeTruthy();
+    cleanup();
+    hold.readOnly = false;
+    show({ status: 'paused', pause_reason: 'account_on_hold' });
+    expect(screen.getByText('Paused while on hold')).toBeTruthy();
   });
 });

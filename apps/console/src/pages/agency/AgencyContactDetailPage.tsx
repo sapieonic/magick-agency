@@ -270,7 +270,7 @@ export function AgencyContactDetailPage() {
           <span className={styles.state} data-state={contact.state}>
             {contactStateLabel(contact.state)}
           </span>
-          {campaign && <AgencyCampaignStatusBadge status={campaign.status} />}
+          {campaign && <AgencyCampaignStatusBadge status={campaign.status} pauseReason={campaign.pause_reason} />}
         </div>
       </header>
 

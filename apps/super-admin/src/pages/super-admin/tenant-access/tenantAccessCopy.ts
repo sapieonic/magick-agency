@@ -107,3 +107,17 @@ export function holdStartedNote(campaignsPaused: number): string {
     ? 'Account put on hold. Any running campaigns are paused within a few seconds.'
     : `Account put on hold. ${plural(campaignsPaused, 'campaign', 'campaigns')} paused.`;
 }
+
+/** How close to its limit a field must be before a screen reader is told (characters left). */
+const COUNTER_ANNOUNCE_WITHIN = 20;
+
+/**
+ * What a field counter's live region says: nothing until the text is within 20 characters of its
+ * limit, then how many are left, or how many over.
+ */
+export function counterAnnouncement(length: number, max: number): string {
+  const n = (count: number) => `${count.toLocaleString('en-IN')} ${count === 1 ? 'character' : 'characters'}`;
+  if (length > max) return `${n(length - max)} over the limit`;
+  if (max - length <= COUNTER_ANNOUNCE_WITHIN) return `${n(max - length)} left`;
+  return '';
+}

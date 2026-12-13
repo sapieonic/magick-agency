@@ -1,6 +1,12 @@
 import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
 import type { AgencyCampaignPauseReason, AgencyCampaignStatus } from '../../types/agency-campaign';
-import { ON_HOLD_CAMPAIGN_STATUS, ON_HOLD_CAMPAIGN_TOOLTIP } from '../../utils/tenantAccessCopy';
+import { useTenantAccess } from '../../contexts/TenantAccessContext';
+import {
+  ON_HOLD_CAMPAIGN_STATUS,
+  ON_HOLD_CAMPAIGN_TOOLTIP,
+  RESTORED_CAMPAIGN_STATUS,
+  RESTORED_CAMPAIGN_TOOLTIP,
+} from '../../utils/tenantAccessCopy';
 
 /**
  * Campaign status, in the operator's words.
@@ -50,16 +56,31 @@ function isKnown(status: string): status is AgencyCampaignStatus {
 
 /**
  * A paused campaign the account hold paused (`pause_reason = 'account_on_hold'`, docs/tenant-access.md
- * TA7) says so: "Paused: account on hold". It stays paused after a restore until a supervisor
- * resumes it, so the badge keeps saying why. Every other pause is "Paused".
+ * TA7) says so. It stays paused after a restore until a supervisor resumes it, so the badge keeps
+ * saying why: "Paused: account on hold" while the hold lasts, "Paused while on hold" once access is
+ * restored (TA50). Every other pause is "Paused".
  */
 function heldPause(status: string, pauseReason: AgencyCampaignPauseReason | null | undefined): boolean {
   return status === 'paused' && pauseReason === 'account_on_hold';
 }
 
-/** A status in the badge's words (`Stopping`); one this build does not know, as sent. */
-export function agencyCampaignStatusLabel(status: string, pauseReason?: AgencyCampaignPauseReason | null): string {
-  if (heldPause(status, pauseReason)) return ON_HOLD_CAMPAIGN_STATUS;
+/** A held pause's label and tooltip, by whether the account is still on hold (TA50). */
+function heldPauseMeta(onHold: boolean): { label: string; tooltip: string } {
+  return onHold
+    ? { label: ON_HOLD_CAMPAIGN_STATUS, tooltip: ON_HOLD_CAMPAIGN_TOOLTIP }
+    : { label: RESTORED_CAMPAIGN_STATUS, tooltip: RESTORED_CAMPAIGN_TOOLTIP };
+}
+
+/**
+ * A status in the badge's words (`Stopping`); one this build does not know, as sent. `onHold` is
+ * whether the account is on hold now (`useTenantAccess().readOnly`).
+ */
+export function agencyCampaignStatusLabel(
+  status: string,
+  pauseReason?: AgencyCampaignPauseReason | null,
+  onHold = false,
+): string {
+  if (heldPause(status, pauseReason)) return heldPauseMeta(onHold).label;
   return isKnown(status) ? STATUS_META[status].label : status;
 }
 
@@ -71,6 +92,7 @@ export function AgencyCampaignStatusBadge({
   /** The campaign's `pause_reason`, where the caller has it. */
   pauseReason?: AgencyCampaignPauseReason | null;
 }) {
+  const { readOnly } = useTenantAccess();
   // An unrecognised status is shown as-is rather than mapped to a default.
   // The API's CHECK constraint is the authority on this column; if it grows a value
   // this build has never heard of, showing it raw is honest and showing
@@ -79,8 +101,8 @@ export function AgencyCampaignStatusBadge({
     return <StatusBadge label={status} status={status} />;
   }
   if (heldPause(status, pauseReason)) {
-    const paused = STATUS_META.paused;
-    return <StatusBadge label={ON_HOLD_CAMPAIGN_STATUS} color={paused.color} tooltip={ON_HOLD_CAMPAIGN_TOOLTIP} status={status} />;
+    const { label, tooltip } = heldPauseMeta(readOnly);
+    return <StatusBadge label={label} color={STATUS_META.paused.color} tooltip={tooltip} status={status} />;
   }
   const meta = STATUS_META[status];
   return <StatusBadge label={meta.label} color={meta.color} tooltip={meta.tooltip} status={status} />;

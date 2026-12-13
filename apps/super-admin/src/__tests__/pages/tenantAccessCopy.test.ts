@@ -4,6 +4,7 @@ import {
   DEFAULT_MESSAGES,
   REASON_LABELS,
   agentMessageFor,
+  counterAnnouncement,
   holdStartedNote,
   impactSentences,
   inferAgentMessageMode,
@@ -120,5 +121,17 @@ describe('holdStartedNote', () => {
 
   it('promises no count when the list is empty: the reconciler may have paused them first', () => {
     expect(holdStartedNote(0)).toBe('Account put on hold. Any running campaigns are paused within a few seconds.');
+  });
+});
+
+describe('counterAnnouncement', () => {
+  it('says nothing until 20 or fewer characters are left, then counts down, then counts over', () => {
+    expect(counterAnnouncement(0, 500)).toBe('');
+    expect(counterAnnouncement(479, 500)).toBe('');
+    expect(counterAnnouncement(480, 500)).toBe('20 characters left');
+    expect(counterAnnouncement(499, 500)).toBe('1 character left');
+    expect(counterAnnouncement(500, 500)).toBe('0 characters left');
+    expect(counterAnnouncement(501, 500)).toBe('1 character over the limit');
+    expect(counterAnnouncement(3000, 2000)).toBe('1,000 characters over the limit');
   });
 });

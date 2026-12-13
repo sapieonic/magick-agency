@@ -18,9 +18,13 @@ const mocks = vi.hoisted(() => ({
   listMyContacts: vi.fn(),
   retryMyContacts: vi.fn(),
   callMyContact: vi.fn(),
+  readOnly: false,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: mocks.readOnly, applyStationAccess: () => {} }),
+}));
 vi.mock('../../api/agencyAssignment', () => ({
   getMyContactsSummary: mocks.getMyContactsSummary,
   listMyContacts: mocks.listMyContacts,
@@ -85,6 +89,7 @@ function renderPanel(over: Partial<Parameters<typeof MyContactsPanel>[0]> = {}) 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.readOnly = false;
   mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'agent' });
   mocks.getMyContactsSummary.mockResolvedValue(SUMMARY);
   mocks.listMyContacts.mockResolvedValue({ rows: [DUE, MISSED, LATE_HOURS], next_cursor: 'cur-2', limit: 25 });
@@ -366,5 +371,66 @@ describe('the header lock', () => {
     expect(myContactsLockReason('available', false)).toBe('Your screen is not connected.');
     expect(myContactsLockReason('available', true)).toBeNull();
     expect(myContactsLockReason('break', true)).toBeNull();
+  });
+});
+
+describe('while the account is on hold (TA4, TA39)', () => {
+  const HINT = 'Not available while on hold';
+  const button = (id: string) => screen.getByTestId(id) as HTMLButtonElement;
+  const heldOff = (id: string) => {
+    expect(button(id).disabled, id).toBe(true);
+    expect(button(id).getAttribute('title'), id).toBe(HINT);
+  };
+
+  it('keeps Call and Retry in place, disabled, with the reason, and sends nothing', async () => {
+    mocks.readOnly = true;
+    renderPanel();
+    await screen.findByTestId('my-row-c-due');
+    heldOff('my-call-c-due');
+    heldOff('my-retry');
+    fireEvent.click(button('my-call-c-due'));
+    fireEvent.click(button('my-retry'));
+    expect(mocks.callMyContact).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('my-retry-confirm')).toBeNull();
+  });
+
+  it('turns off the Retry confirm and "Call with this note" when the hold starts with either open', async () => {
+    const outside = { due: false, reason: 'outside_calling_hours', next_due_at: null } as const;
+    const view = renderPanel({ queue: outside });
+    await screen.findByTestId('my-row-c-due');
+    fireEvent.click(button('my-retry'));
+    fireEvent.click(button('my-call-c-hours'));
+    fireEvent.change(screen.getByTestId('my-note'), { target: { value: 'Customer asked for an evening call.' } });
+    expect(button('my-retry-confirm-yes').disabled).toBe(false);
+    expect(button('my-note-call').disabled).toBe(false);
+
+    mocks.readOnly = true;
+    view.rerender(
+      <MyContactsPanel
+        campaignId="camp-1"
+        campaignName="Collections"
+        assignmentMode="strict"
+        sessionId="sess-1"
+        agentState="available"
+        dialing
+        queue={outside}
+        onClose={onClose}
+        onCalled={onCalled}
+        now={() => NOW}
+      />,
+    );
+    heldOff('my-retry-confirm-yes');
+    heldOff('my-note-call');
+    fireEvent.click(button('my-retry-confirm-yes'));
+    fireEvent.click(button('my-note-call'));
+    expect(mocks.retryMyContacts).not.toHaveBeenCalled();
+    expect(mocks.callMyContact).not.toHaveBeenCalled();
+  });
+
+  it('with the account active, no control carries the hold’s reason', async () => {
+    renderPanel();
+    await screen.findByTestId('my-row-c-due');
+    expect(button('my-call-c-due').getAttribute('title')).toBeNull();
+    expect(button('my-retry').getAttribute('title')).toBeNull();
   });
 });
