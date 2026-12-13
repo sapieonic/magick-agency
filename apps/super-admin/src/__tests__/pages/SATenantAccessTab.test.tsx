@@ -5,7 +5,7 @@ import type { SuperAdminTenantAccess } from '@magick-agency/contracts/api/platfo
 import { SuperAdminApiError } from '../../api/super-admin';
 
 /**
- * The tenant page's Access tab (docs/tenant-access.md, plan §8.1): the reason pre-fill, the agent
+ * The tenant page's Access tab (docs/tenant-access.md §8.1): the reason pre-fill, the agent
  * message mode read back from a stored hold, the impact confirm before a hold, Save changes, the
  * restore confirm, and the server's 400 and 404 shown as the neighbouring tabs show them.
  */

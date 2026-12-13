@@ -12,7 +12,7 @@ import pageStyles from '../SATenantDetailPage.module.css';
 import styles from './TenantAccess.module.css';
 
 /**
- * The tenant page's Access tab (docs/tenant-access.md, plan §8.1): where the account stands,
+ * The tenant page's Access tab (docs/tenant-access.md §8.1): where the account stands,
  * and the form that puts it on hold, changes the hold's text or restores it. Every save
  * answers the stored row, which replaces what is shown; `onChanged` lets the page refresh
  * its header chip.

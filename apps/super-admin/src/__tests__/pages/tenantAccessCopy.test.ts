@@ -11,7 +11,7 @@ import {
 } from '../../pages/super-admin/tenant-access/tenantAccessCopy';
 
 /**
- * The Access tab's rules, as pure functions (plan §8.1): the reason pre-fill, the agent-message
+ * The Access tab's rules, as pure functions (docs/tenant-access.md §8.1): the reason pre-fill, the agent-message
  * mode a stored hold implies and what each mode sends, and the impact preview's sentences.
  */
 
@@ -25,7 +25,7 @@ describe('copy tables', () => {
     expect(Object.keys(DEFAULT_MESSAGES).sort()).toEqual([...TENANT_ACCESS_REASONS].sort());
   });
 
-  it('pins the payment-due default (plan §8.1)', () => {
+  it('pins the payment-due default (docs/tenant-access.md §8.1)', () => {
     expect(DEFAULT_MESSAGES.payment_due).toBe(
       'Your account is on hold because a payment is due. You can still sign in, view and export your data. Please contact us to restore full access.',
     );

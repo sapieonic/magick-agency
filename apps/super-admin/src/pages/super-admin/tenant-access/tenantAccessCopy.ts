@@ -1,5 +1,5 @@
 /**
- * Copy and the small rules of the tenant page's Access tab (docs/tenant-access.md, plan §8.1).
+ * Copy and the small rules of the tenant page's Access tab (docs/tenant-access.md §8.1).
  *
  * The super-admin is a technical operator, but the message it types is shown to the tenant's
  * users, so the default messages follow the console's copy rules: simple Indian English, British
@@ -46,7 +46,7 @@ export const ON_HOLD_TOOLTIP = 'Read-only: its users can sign in, view and expor
 export const RESTORE_CONFIRM = 'Restore full access? Paused campaigns stay paused until a supervisor resumes them.';
 
 /**
- * What the reason select does to the message (plan §8.1): a new reason fills in its default
+ * What the reason select does to the message (docs/tenant-access.md §8.1): a new reason fills in its default
  * only while the message is untouched (or blank), or still reads exactly as the previous
  * reason's default. Text the operator wrote, or a hold's own text loaded from the server, is
  * never replaced.

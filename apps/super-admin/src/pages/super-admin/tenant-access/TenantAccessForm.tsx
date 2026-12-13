@@ -41,7 +41,7 @@ function Counter({ length, max }: { length: number; max: number }) {
 }
 
 /**
- * The Access tab's form (plan §8.1). The level control picks what the account should be:
+ * The Access tab's form (docs/tenant-access.md §8.1). The level control picks what the account should be:
  * Read-only shows the hold's fields and "Put on hold" (or "Save changes" while already on
  * hold); Active, while on hold, shows "Restore access". The parent remounts this form on every
  * saved change (keyed on `updated_at`), so its state always starts from the stored hold.

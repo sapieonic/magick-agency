@@ -55,7 +55,7 @@ skipped, no catch-up) included (§2.3).
 | TA9 | Inbound | The caller hears the closed message and the call ends. A Missed row is written with `closed_cause = 'account_on_hold'`; no voicemail is taken. This cause is checked before every other closed cause | **Decided** |
 | TA10 | Background | No new call summary or talking style enqueue (queued jobs finish). No scheduled report sends: the period is skipped, no catch-up; on-demand exports still run. No new automation runs; queued runs are cancelled with the server reason `account_on_hold` | **Decided** (R5, R6) |
 | TA11 | Who | Any super admin may set or restore. A reason is required to set. Changing the message while already read-only is a set, and `since` is kept | **Decided** |
-| TA12 | Audit | Every set or restore writes a `super_admin_audit_log` row (`tenant_access_set` / `tenant_access_restored`) with the whole before and after, the internal note included, and a `platform_audit_log` row (`tenant.access_changed`, resource `tenant`, the system actor) with the level, reason and message, never the internal note or who | **Decided** (R4) |
+| TA12 | Audit | Every set or restore writes a `super_admin_audit_log` row (`tenant_access_set` / `tenant_access_restored`) with the whole before and after, the internal note included, and a `platform_audit_log` row (`tenant.access_changed`, resource `tenant`, the system actor) with the level, reason and message, never the internal note or who. A restore of a tenant that is already active writes neither | **Decided** (R4) |
 | TA13 | Audiences | `message` goes to every role but agents. `agent_message` goes to agents; when it is null they get `TENANT_ACCESS_STANDARD_AGENT_MESSAGE`. `internal_note` and `set_by` never leave the super-admin API. A user with any non-agent membership in a tenant is `staff` there | **Decided** |
 | TA14 | Wire | `SessionResponse.access` and `MeResponse.access` carry a `TenantAccessView` for every non-active tenant of the user, `{}` when all are active. Every tenant-scoped answer carries `x-tenant-access: active` or `read_only; v=<version>`. Agent stations get `{ event: 'tenant_access', access }`, always the agent view (R3) | **Decided** |
 | TA15 | Propagation | The process serving the super-admin API applies a change at once. Media workers get it over IPC (`tenant_access.changed`). Every process also reloads the whole table every 30 s (other hosts, a lost message). An unwired seam allows everything | **Decided** |
@@ -66,40 +66,39 @@ skipped, no catch-up) included (§2.3).
 ### 2.2 The build's rulings (TA19–TA47)
 
 The calls each work package made while building, numbered on from TA18 in one sequence; the
-package's own ID is kept in brackets. TA19 and TA46 are the lead's decisions; the rest are the
-build's defaults, pending the lead.
+package's own ID is kept in brackets. The lead reviewed every one and accepted it; the owner may still overturn any of them.
 
 | ID | Topic | Rule | Status |
 |---|---|---|---|
 | TA19 (TA-B1) | The away ring | `POST /proxy/agency/inbound/calls/:id/ring/accept` is **allowed** under TA3's "finishing calls already in progress". Gate 3 refuses every new inbound call for a held tenant, so the only ring it can accept was offered before the hold; a web station connects such a call with no HTTP call, so refusing it on the phone would be inconsistent and leave a waiting caller unanswered | **Decided** (lead) |
-| TA20 (TA-B2) | Writes near the line | `POST …/push-devices/:deviceId/test-ring`, `…/integrations/magickvoice/verify` (writes its result), `…/campaign-templates/:id/apply` (writes campaigns), saved Compare views and "Not right?" feedback are denied: none is TA3 | Default, pending the lead |
-| TA21 (TA-B3) | The reconciler's pause | The pacing reconciler awaits the pause (it never throws) rather than `void`ing it, and announces the pause itself, because the campaign is relinquished in the same pass and no tick would announce it | Default, pending the lead |
-| TA22 (TA-B4) | `pauseForAccountHold`'s answer | It answers the row (or null), like its neighbours `pauseForCarrierAccount` and `pauseForAbandonment`, not a boolean: the audit row needs the account | Default, pending the lead |
-| TA23 (TA-B5) | Where the station relay starts | The station relay is registered in `startAgency` and at each station attach, not only in `startAgency`, which never runs in a media worker | Default, pending the lead |
-| TA24 (TA-B6) | The invite claim's metric | A refused invite claim is not counted in `invite_claims_total` (a new result would change the observability package and the Grafana guard); it is logged at info | Default, pending the lead |
-| TA25 (TA-B7) | What the allow-list test covers | It classifies every registered write, not only the console's: the agent app's routes (push devices, the ring) are classified too | Default, pending the lead |
-| TA26 (package c) | The automation worker's check | The worker reads the seam directly rather than through a new dependency in `agency/integrations/index.ts` (`defaultAutomationWorkerDeps`), so every way the worker is built, tests included, gets the check and `index.ts` is unchanged. The hold check comes before the `isEnabled` branch, so a held tenant's flag is never read | Default, pending the lead |
-| TA27 (package c) | The soft phone's 423 | `SoftphoneRefusal` (`agency/softphone/types.ts`) gains `{ code: 'tenant_read_only' }` with the message `TENANT_ACCESS_REFUSAL_MESSAGE`, so the soft-phone service can answer the hold's refusal | Default, pending the lead |
-| TA28 (package c) | The cancelled-run label | `ActionRunCancelReason` (`packages/observability/src/metrics/agency.ts`) gains `'account_on_hold'`, so the cancelled counter has a label for it. A type-only change | Default, pending the lead |
-| TA29 (package c) | Inbound on hold is the kill switch | Beyond "settle closed, speak closed", inbound on hold takes the kill switch's two arms: the carrier speaks the closed message (never the route's closed recording) and the route's `max_concurrent` does not turn it into "all lines are busy". Without them a route with a closed recording would stream it, and a route at its cap would say busy | Default, pending the lead |
-| TA30 (D-d1) | The level control | The super-admin level control picks the target level; Restore lives under Active, so a held tenant opens on Read-only with its stored text | Default, pending the lead |
-| TA31 (D-d2) | A blank message | "Untouched" includes a blank message: a cleared box is filled by the next reason, as there is nothing to lose | Default, pending the lead |
-| TA32 (D-d3) | A stored message | A stored hold's message counts as touched, so changing its reason keeps it unless it is still that reason's default | Default, pending the lead |
-| TA33 (D-d4) | When the impact confirm shows | The impact confirm is for Put on hold only; Save changes on a held tenant sends at once | Default, pending the lead |
-| TA34 (D-d5) | The impact sentences | They take the singular for a count of one ("1 running campaign will be paused."); the fixed copy is otherwise unchanged | Default, pending the lead |
-| TA35 (D-d6) | The super admin's routes | `saRoutes.ts` is a list of `{ method, path }`, not named functions; the four access routes are entries there. They left `SERVER_ONLY_ALLOWLIST` (super-admin) and the server-only list of `agency-route-table.test.ts`, and are now `served` entries in `apps/server/test/fixtures/console-paths.json`, as every other route the super-admin UI calls | Default, pending the lead |
-| TA36 (E1) | Fail open outside the provider | The console's gating is only how it looks; the server's 423 is the enforcement. Outside the provider `useTenantAccess()` answers "not on hold" | Default, pending the lead |
-| TA37 (E2) | The header's last value | The console keeps the last header value per tenant, not once, so a person switching between a held and an active organisation does not re-read on every switch's first answer | Default, pending the lead |
-| TA38 (E3) | The station frame in the console | The frame holds until the next session read, then the session wins (the frame carries the agent view, R3; staff see their own once the read lands) | Default, pending the lead |
-| TA39 (E4) | How a control is turned off | `disabled` where the control is a plain button; `aria-disabled` on the soft phone's Call, which already works that way (AS1, "say why, don't hide"); every one carries the title | Default, pending the lead |
-| TA40 (E5) | A 423 with no header | It still signals (a null header), and disagrees only with a null view | Default, pending the lead |
-| TA41 (E6) | The foundation's copy polished | The automation run reason reads "Not run: the account was on hold." (was "The account was put on hold before it was sent."; its comment cited TA8, now TA10), and the pause words read "paused because the account was put on hold". The stall label, `STALL_ROUTE` and the missed closed-cause label are unchanged | Default, pending the lead |
-| TA42 (F1) | The app keeps access in memory | The session's access lives in memory in `session_store.dart`, never in `shared_preferences`: a stale copy would keep a restored agent locked out | Default, pending the lead |
-| TA43 (F2) | The app reads the header | The app reads the header too, not only the frame and 423s: without it an agent off the station would keep the banner and the turned-off controls after a restore until the app restarted | Default, pending the lead |
-| TA44 (F3) | The frame in the app | The frame applies at once and is followed by a session read (R3) | Default, pending the lead |
-| TA45 (F4) | Off, not hidden | Controls the hold refuses are turned off rather than hidden, with the fixed line beside them; My contacts' Call follows its own gate, which hides the button and says the reason | Default, pending the lead |
+| TA20 (TA-B2) | Writes near the line | `POST …/push-devices/:deviceId/test-ring`, `…/integrations/magickvoice/verify` (writes its result), `…/campaign-templates/:id/apply` (writes campaigns), saved Compare views and "Not right?" feedback are denied: none is TA3 | Decided (lead) |
+| TA21 (TA-B3) | The reconciler's pause | The pacing reconciler awaits the pause (it never throws) rather than `void`ing it, and announces the pause itself, because the campaign is relinquished in the same pass and no tick would announce it | Decided (lead) |
+| TA22 (TA-B4) | `pauseForAccountHold`'s answer | It answers the row (or null), like its neighbours `pauseForCarrierAccount` and `pauseForAbandonment`, not a boolean: the audit row needs the account | Decided (lead) |
+| TA23 (TA-B5) | Where the station relay starts | The station relay is registered in `startAgency` and at each station attach, not only in `startAgency`, which never runs in a media worker | Decided (lead) |
+| TA24 (TA-B6) | The invite claim's metric | A refused invite claim is not counted in `invite_claims_total` (a new result would change the observability package and the Grafana guard); it is logged at info | Decided (lead) |
+| TA25 (TA-B7) | What the allow-list test covers | It classifies every registered write, not only the console's: the agent app's routes (push devices, the ring) are classified too | Decided (lead) |
+| TA26 (package c) | The automation worker's check | The worker reads the seam directly rather than through a new dependency in `agency/integrations/index.ts` (`defaultAutomationWorkerDeps`), so every way the worker is built, tests included, gets the check and `index.ts` is unchanged. The hold check comes before the `isEnabled` branch, so a held tenant's flag is never read | Decided (lead) |
+| TA27 (package c) | The soft phone's 423 | `SoftphoneRefusal` (`agency/softphone/types.ts`) gains `{ code: 'tenant_read_only' }` with the message `TENANT_ACCESS_REFUSAL_MESSAGE`, so the soft-phone service can answer the hold's refusal | Decided (lead) |
+| TA28 (package c) | The cancelled-run label | `ActionRunCancelReason` (`packages/observability/src/metrics/agency.ts`) gains `'account_on_hold'`, so the cancelled counter has a label for it. A type-only change | Decided (lead) |
+| TA29 (package c) | Inbound on hold is the kill switch | Beyond "settle closed, speak closed", inbound on hold takes the kill switch's two arms: the carrier speaks the closed message (never the route's closed recording) and the route's `max_concurrent` does not turn it into "all lines are busy". Without them a route with a closed recording would stream it, and a route at its cap would say busy | Decided (lead) |
+| TA30 (D-d1) | The level control | The super-admin level control picks the target level; Restore lives under Active, so a held tenant opens on Read-only with its stored text | Decided (lead) |
+| TA31 (D-d2) | A blank message | "Untouched" includes a blank message: a cleared box is filled by the next reason, as there is nothing to lose | Decided (lead) |
+| TA32 (D-d3) | A stored message | A stored hold's message counts as touched, so changing its reason keeps it unless it is still that reason's default | Decided (lead) |
+| TA33 (D-d4) | When the impact confirm shows | The impact confirm is for Put on hold only; Save changes on a held tenant sends at once | Decided (lead) |
+| TA34 (D-d5) | The impact sentences | They take the singular for a count of one ("1 running campaign will be paused."); the fixed copy is otherwise unchanged | Decided (lead) |
+| TA35 (D-d6) | The super admin's routes | `saRoutes.ts` is a list of `{ method, path }`, not named functions; the four access routes are entries there. They left `SERVER_ONLY_ALLOWLIST` (super-admin) and the server-only list of `agency-route-table.test.ts`, and are now `served` entries in `apps/server/test/fixtures/console-paths.json`, as every other route the super-admin UI calls | Decided (lead) |
+| TA36 (E1) | Fail open outside the provider | The console's gating is only how it looks; the server's 423 is the enforcement. Outside the provider `useTenantAccess()` answers "not on hold" | Decided (lead) |
+| TA37 (E2) | The header's last value | The console keeps the last header value per tenant, not once, so a person switching between a held and an active organisation does not re-read on every switch's first answer | Decided (lead) |
+| TA38 (E3) | The station frame in the console | The frame holds until the next session read, then the session wins (the frame carries the agent view, R3; staff see their own once the read lands) | Decided (lead) |
+| TA39 (E4) | How a control is turned off | `disabled` where the control is a plain button; `aria-disabled` on the soft phone's Call, which already works that way (AS1, "say why, don't hide"); every one carries the title | Decided (lead) |
+| TA40 (E5) | A 423 with no header | It still signals (a null header), and disagrees only with a null view | Decided (lead) |
+| TA41 (E6) | The foundation's copy polished | The automation run reason reads "Not run: the account was on hold." (was "The account was put on hold before it was sent."; its comment cited TA8, now TA10), and the pause words read "paused because the account was put on hold". The stall label, `STALL_ROUTE` and the missed closed-cause label are unchanged | Decided (lead) |
+| TA42 (F1) | The app keeps access in memory | The session's access lives in memory in `session_store.dart`, never in `shared_preferences`: a stale copy would keep a restored agent locked out | Decided (lead) |
+| TA43 (F2) | The app reads the header | The app reads the header too, not only the frame and 423s: without it an agent off the station would keep the banner and the turned-off controls after a restore until the app restarted | Decided (lead) |
+| TA44 (F3) | The frame in the app | The frame applies at once and is followed by a session read (R3) | Decided (lead) |
+| TA45 (F4) | Off, not hidden | Controls the hold refuses are turned off rather than hidden, with the fixed line beside them; My contacts' Call follows its own gate, which hides the button and says the reason | Decided (lead) |
 | TA46 (F5) | Missed in the app | Missed's Mark handled, Reopen and Claim are off too: the server refuses all three and the console turns them off, so the app matches. The soft phone's Close stays on | **Decided** (lead) |
-| TA47 (F6) | Joining on the pre-flight | Joining is turned off on the pre-flight too (its Start work is the join), not only on My campaigns | Default, pending the lead |
+| TA47 (F6) | Joining on the pre-flight | Joining is turned off on the pre-flight too (its Start work is the join), not only on My campaigns | Decided (lead) |
 
 ### 2.3 The plan's review IDs (D1–D3, R1–R13)
 
@@ -957,9 +956,41 @@ test red, and restored:
 Not yet run against a real carrier, a real Firebase sign-in or a deployed environment, like the
 rest of the application.
 
-**Review fixes (in progress).** A review-fix round is under way. The lead fills this list in:
+**Review fixes.** Two independent reviews (one hunting for ways round the hold, one for
+correctness everywhere else) were fixed before hand-over:
 
-- _(to be filled by the lead)_
+- A non-canonical `X-Tenant-Id` (`{uuid}`, no hyphens) found the membership but missed the
+  access cache, so platform writes went through for a held tenant. `tenantContextMiddleware` now
+  refuses a malformed `X-Tenant-Id` or `X-Account-Id` with the agency plugin's 400
+  (`api/middleware/scope-header-shape.ts`, shared by both plugins), and the gate keys on the
+  canonical id. A malformed `X-Account-Id` on agency routes is now 400, not 403.
+- The 30 s reload skipped the tenant applied last (`>=` for `>`), so a row changed out of band for
+  it was never picked up.
+- A media worker reloads once more after it reports ready, so a change broadcast while it started
+  is not missed.
+- `0101`'s Down rewrites an `account_on_hold` inbound row to `switched_off`; a NOT VALID CHECK is
+  still enforced on UPDATE, so the row would otherwise refuse every later update.
+- A restore of a tenant that is already active writes no audit row.
+- The super-admin form refuses "Same as above" when the message is over the agents' 300
+  characters; with no campaign in `campaigns_paused` it says "Any running campaigns are paused
+  within a few seconds." (the reconciler may have paused them first).
+- The console and the agent app re-read after a failed session read instead of ignoring the next
+  identical header; the app re-reads on resume while held, drops a read started before sign-out,
+  and treats only `read_only` as on hold (an unknown future level leaves its controls on).
+
+**Accepted as they are.**
+
+- While an account is on hold, notes and Do Not Call can still be changed on its earlier calls. A
+  note is a harmless edit to the tenant's own records, and adding a number to Do Not Call only
+  protects the customer, so neither is refused.
+- A dial already sent to the carrier when the hold lands is not recalled. VoiceLink queues a lead
+  and gives no way to withdraw it (`VoicelinkAdapter` has no `cancelDialRequest`), so a customer
+  may still be rung after the hold, and that call goes ahead like any call in progress. Open for
+  the owner: if VoiceLink can delete a queued lead, keep its queue id as the leg's provider request
+  id and cancel queued legs on hold.
+- The tenant access seam and the request gate let everything through while the process has no
+  service; boot builds and loads it before voice, agency, the media workers and `listen`, and a
+  media worker loads it again after it reports ready (`tenant-access-boot-order.test.ts`).
 
 ## 11. Not built yet
 
