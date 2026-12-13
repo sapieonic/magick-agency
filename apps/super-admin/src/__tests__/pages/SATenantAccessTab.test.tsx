@@ -138,6 +138,12 @@ describe('the reason pre-fills the message only while it is untouched', () => {
     expect(messageBox().value).toBe(HELD.message);
   });
 
+  it('follows the reason when a stored hold’s message is still its reason’s default', async () => {
+    await openTab({ ...HELD, message: DEFAULT_MESSAGES.payment_due });
+    fireEvent.change(reasonSelect(), { target: { value: 'compliance_review' } });
+    expect(messageBox().value).toBe(DEFAULT_MESSAGES.compliance_review);
+  });
+
   it('counts the message against its 500-character limit', async () => {
     await openTab(ACTIVE);
     fireEvent.click(level('Read-only'));
