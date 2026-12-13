@@ -284,11 +284,10 @@ abstract final class MissedCopy {
       };
 
   /// A Reopen that did not go through (`reopenRefusalCopy`).
-  static String reopenRefusal(Object error) => switch (_code(error)) {
+  // The organisation's account is on hold: the server's sentence (docs/tenant-access.md TA5).
+  static String reopenRefusal(Object error) => onHoldRefusal(error) ?? switch (_code(error)) {
         InboundErrorCode.inboundMissedCallNotFound =>
           'This missed call isn’t yours to reopen, or it no longer exists. Refresh the list.',
-        // The organisation's account is on hold: the server's sentence (docs/tenant-access.md TA5).
-        _ when onHoldRefusal(error) != null => onHoldRefusal(error)!,
         _ => error is ApiHttpError || error is ApiDecodeError
             ? 'We couldn’t reopen this call. Try again in a moment.'
             : _fallback(error, 'We couldn’t reopen this call. Try again in a moment.'),

@@ -86,15 +86,14 @@ class TenantAccessCard extends StatelessWidget {
 /// "Not available while on hold" beside a control the hold turned off: a greyed button alone
 /// reads as broken.
 class OnHoldNote extends StatelessWidget {
-  const OnHoldNote({super.key, this.padding = const EdgeInsets.only(top: Space.xs), this.textAlign = TextAlign.center});
+  const OnHoldNote({super.key, this.textAlign = TextAlign.center});
 
-  final EdgeInsetsGeometry padding;
   final TextAlign textAlign;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: padding,
+      padding: const EdgeInsets.only(top: Space.xs),
       child: Text(
         TenantAccessCopy.notAvailable,
         key: const Key('on-hold-note'),

@@ -1,3 +1,5 @@
+import '../../features/station/logic/format.dart';
+
 /// The app's words for an organisation's account on hold: the fixed copy of
 /// docs/tenant-access.md §8, which the console and super-admin keep too (TA18).
 /// The banner's main line is the server's (`TenantAccessView.message`: the
@@ -19,12 +21,5 @@ abstract final class TenantAccessCopy {
   static String onHoldSince(DateTime since) => 'On hold since ${formatOnHoldSince(since)}';
 }
 
-const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /// `13 Dec 2026, 3:00 PM` (d MMM yyyy, h:mm a) in the phone's zone.
-String formatOnHoldSince(DateTime t) {
-  final l = t.toLocal();
-  final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
-  final m = l.minute.toString().padLeft(2, '0');
-  return '${l.day} ${_months[l.month - 1]} ${l.year}, $h:$m ${l.hour < 12 ? 'AM' : 'PM'}';
-}
+String formatOnHoldSince(DateTime t) => '${formatDay(t)} ${t.toLocal().year}, ${formatTime12(t)}';
