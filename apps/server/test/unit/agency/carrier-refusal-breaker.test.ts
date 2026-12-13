@@ -199,6 +199,8 @@ describe('refusalStreakOf', () => {
     expect(refusalStreakOf(wrap('telephony_init_failed', new CarrierDialRefusedError('plivo', 403, 'x')))).toBe('account');
     expect(refusalStreakOf(wrap('telephony_init_failed', new Error('VoiceLink /v1/add_lead error 401')))).toBeNull();
     expect(refusalStreakOf(wrap('carrier_auth_rejected', new Error('401')))).toBeNull();
+    // The tenant's account on hold (TA6) counts in neither streak.
+    expect(refusalStreakOf(wrap('tenant_read_only', new Error('on hold')))).toBeNull();
     // A 401 refusal whose outcome is somehow unknown is not counted as an API refusal.
     expect(refusalStreakOf(wrap('telephony_init_failed',
       Object.assign(new CarrierApiRefusedError('voicelink', 401, 'x'), { cause: new CarrierRequestTimeoutError('op', 1, true) })))).toBeNull();
@@ -219,6 +221,8 @@ describe('countsTowardBreaker', () => {
     ['a dial not sent for the network', wrap('carrier_dial_not_sent', new CarrierDialNotSentError('plivo', 'network', 'x')), false],
     ['a 401', wrap('carrier_auth_rejected', new Error('401')), false],
     ['a rate limit', wrap('carrier_rate_limited', new Error('429')), false],
+    // The tenant's account on hold (TA6) is our refusal, not the carrier's, whatever it carries.
+    ['the tenant on hold', wrap('tenant_read_only', new CarrierDialRefusedError('plivo', 403, 'x')), false],
     ['a plain error', new Error('boom'), false],
   ])('%s → %s', (_what, err, want) => {
     expect(countsTowardBreaker(err)).toBe(want);

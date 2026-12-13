@@ -8,13 +8,14 @@
  *
  * The gate ladder:
  *   1. Feature configured (config + a constructible transcriber).
- *   2. `agency_call_analysis` on for {tenant, account}.
+ *   2. `agency_call_analysis` on for {tenant, account}; then the tenant's account not on hold
+ *      (`seams/tenant-access-gate.ts`, docs/tenant-access.md TA10).
  *      (There is no gate 3: no per-account opt-out exists, so account settings are
  *      never read here.)
  *   4. The call was answered.
  *   5. Talk time >= minTalkTimeSeconds.
  *   6. Consent — recording implies opt-in (the row was recorded).
- * Failing 4/5/6 writes `analysis_status='skipped'`; failing 1/2 leaves it NULL
+ * Failing 4/5/6 writes `analysis_status='skipped'`; failing 1/2 (or the hold) leaves it NULL
  * (feature absent, not "we chose not to"). On pass, the profile is resolved
  * (explicit row id -> account default -> common-only), snapshotted, and the job
  * enqueued (queued vs awaiting_recording derived in-SQL from recording_url);
@@ -45,6 +46,7 @@ import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
 import { createTranscriber } from '../transcription/index.js';
 import { getDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.js';
 import type { BridgeAnalysisHooks, BridgeCallFinalizedFacts } from '../seams/bridge-analysis-hooks.js';
+import { getTenantAccessGate } from '../seams/tenant-access-gate.js';
 import { agencyCallStyleRepository } from '../db/repositories/agency.repository.js';
 import { isTranscriptOnly } from '../config/blocks/analysis.js';
 import { decideTalkingStyle, type StyleGateDecision, type StyleGateDeps } from './talking-style-gate.js';
@@ -87,6 +89,14 @@ async function maybeEnqueueAnalysis(facts: BridgeCallFinalizedFacts): Promise<vo
   const analysisFlag = analysisFlagFor('agency');
   const flagOn = await getFeatureFlagService().isEnabled(analysisFlag, { tenantId, accountId });
   if (!flagOn) return;
+
+  // ── The tenant's account on hold (docs/tenant-access.md TA10): no new analysis, and so no
+  //    talking style reading (it rides this enqueue). NULL analysis_status, as gates 1/2: not a
+  //    verdict on the call. Jobs already queued are untouched. Through the seam. ──
+  if (!getTenantAccessGate().allowsBackground(tenantId)) {
+    log.debug({ callId, tenantId }, 'analysis skipped: account on hold');
+    return;
+  }
 
   // Load the persisted row: it carries the answer anchor, recording_url, and the
   // immutable analysis_profile_id / analysis_language set at intake.

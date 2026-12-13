@@ -180,7 +180,8 @@ type CoreRejectReason =
   | 'telephony_credential_unavailable'
   | 'carrier_rate_limited'
   | 'carrier_auth_rejected'
-  | 'carrier_dial_not_sent';
+  | 'carrier_dial_not_sent'
+  | 'tenant_read_only';
 
 describe('WebRtcBridgeManager — the docs/seams.md seam (type-level)', () => {
   it('has exactly the seam member signatures', () => {

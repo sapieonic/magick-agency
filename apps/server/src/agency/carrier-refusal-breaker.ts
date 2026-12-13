@@ -93,6 +93,9 @@ export const CARRIER_REFUSAL_BREAKER_TTL_SECONDS = 15 * 60;
  */
 export function refusalStreakOf(err: unknown): RefusalStreak | null {
   const refusal = classifyDialRefusal(err);
+  // The tenant's account on hold (docs/tenant-access.md TA6) is our refusal, not the
+  // carrier's: it never counts toward either streak.
+  if (refusal.kind === 'tenant_read_only') return null;
   if (refusal.kind === 'carrier_api_refused') return 'api';
   if (refusal.kind === 'carrier_refused') {
     return !refusal.outcomeUnknown && refusal.httpStatus !== null && refusal.httpStatus >= 400 && refusal.httpStatus < 500

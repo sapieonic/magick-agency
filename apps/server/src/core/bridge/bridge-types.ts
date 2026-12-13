@@ -41,7 +41,10 @@ export type WebRtcRejectReason =
   // The adapter refused the dial before sending anything to the carrier
   // (`CarrierDialNotSentError`): no webhook base, a malformed number or caller ID, the
   // carrier's API unreachable. Nothing was placed.
-  | 'carrier_dial_not_sent';
+  | 'carrier_dial_not_sent'
+  // The tenant's account is on hold (docs/tenant-access.md TA6): the bottom guard of
+  // `placeOutboundLeg` refused the leg before any slot, row or carrier request. HTTP 423.
+  | 'tenant_read_only';
 
 export class WebRtcCallError extends Error {
   constructor(

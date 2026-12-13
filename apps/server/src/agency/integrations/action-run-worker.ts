@@ -13,6 +13,8 @@
  *  1. A run claimed past {@link ACTION_RUN_MAX_TRIES} (its last send's worker died mid-send, the
  *     lease lapsed) is `failed` without a send, always `tries_exhausted` (never the reason an earlier
  *     try left, such as a deferral's), its line saying that last send may have gone through.
+ *  1b. The tenant's account on hold (`seams/tenant-access-gate.ts`, docs/tenant-access.md TA10) →
+ *     `cancelled` (`account_on_hold`): as with the flag off, a stop; nothing is replayed on restore.
  *  2. The tenant's automations off (`isEnabled`: the `agency_automations_enabled` flag for the
  *     run's tenant and account, `defaultAutomationWorkerDeps` in `index.ts`) → `cancelled`
  *     (`automations_disabled`, MV39): switching them off is a stop, never a pause that sends a
@@ -95,6 +97,7 @@ import {
   type IntegrationTransport,
 } from './integration-transport.js';
 import type { OpenedIntegrationKey } from './integration-link-service.js';
+import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
 
 const log = createChildLogger({ component: 'agency-action-run-worker' });
 
@@ -256,6 +259,9 @@ export function closingDetail(run: Pick<ClaimedActionRun, 'send_unclear'> & { ac
   const mayHaveGone = run.action_kind === 'run_automation' ? EARLIER_START_MAY_HAVE_GONE : EARLIER_SEND_MAY_HAVE_GONE;
   return `${line.charAt(0).toUpperCase()}${line.slice(1)}. ${mayHaveGone}`;
 }
+
+/** The line of a run cancelled because the tenant's account is on hold (TA10). */
+export const ACCOUNT_ON_HOLD_DETAIL = 'the account is on hold';
 
 /** The line of a run claimed past its last try (MV37): that send's worker died mid-send. */
 export function triesExhaustedDetail(maxTries: number): string {
@@ -536,6 +542,14 @@ export class ActionRunWorker {
         () => trackActionRunFailed(action, 'tries_exhausted'));
     }
 
+
+    // The tenant's account on hold (docs/tenant-access.md TA10): a queued run is cancelled, never
+    // deferred, so nothing stale is sent after the restore (R5). Before the flag: no flag read and no
+    // key opened for a held tenant. An in-memory read through the seam.
+    if (!getTenantAccessGate().allowsBackground(run.tenant_id)) {
+      return counted(await this.repo.markCancelled(run.id, run.tries, 'account_on_hold',
+        closingDetail(run, ACCOUNT_ON_HOLD_DETAIL)), 'cancelled', () => trackActionRunCancelled('account_on_hold'));
+    }
 
     // The key is read only once the gate is on: no key is opened for an account whose automations are off.
     const account = `${run.tenant_id}:${run.account_id}`;

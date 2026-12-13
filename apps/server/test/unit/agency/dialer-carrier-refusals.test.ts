@@ -219,6 +219,18 @@ describe('a carrier refusal that placed nothing', () => {
     expectUncharged();
   });
 
+  it('the tenant`s account on hold (the bridge`s bottom guard, TA6) returns the contact at once, uncharged, pauses nothing and is not counted by the breaker', async () => {
+    const breaker = new CarrierRefusalBreaker(null, '');
+    const noted = vi.spyOn(breaker, 'noteRefusal');
+    await dialWith(new WebRtcCallError('on hold', 'tenant_read_only', 423), breaker);
+    expect(persistedOutcome()).toBe('failed');
+    expect(repos.contact.unclaim).toHaveBeenCalledTimes(1);
+    expect((repos.contact.unclaim.mock.calls[0]![1] as Date).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(repos.campaign.pauseForCarrierAccount).not.toHaveBeenCalled();
+    expect(noted).not.toHaveBeenCalled();
+    expectUncharged();
+  });
+
   it('a keyring fault (a master key missing on this server) pauses nothing and holds the contact a minute, uncounted by the breaker (PL3 addendum)', async () => {
     const breaker = new CarrierRefusalBreaker(null, '');
     const noted = vi.spyOn(breaker, 'noteRefusal');

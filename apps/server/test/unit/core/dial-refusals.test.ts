@@ -65,6 +65,13 @@ describe('classifyDialRefusal', () => {
     }
   });
 
+  it('reads the tenant access bottom guard as tenant_read_only, never capacity or a carrier refusal (TA6)', () => {
+    const held = new WebRtcCallError('Not available while your organisation’s account is on hold.', 'tenant_read_only', 423);
+    expect(classifyDialRefusal(held)).toEqual({ kind: 'tenant_read_only' });
+    expect(CAPACITY_REFUSAL_CODES.has('tenant_read_only')).toBe(false);
+    expect(CARRIER_ACCOUNT_PAUSES.has('tenant_read_only')).toBe(false);
+  });
+
   it('reads anything else as other', () => {
     expect(classifyDialRefusal(new Error('boom'))).toEqual({ kind: 'other' });
     expect(classifyDialRefusal(null)).toEqual({ kind: 'other' });

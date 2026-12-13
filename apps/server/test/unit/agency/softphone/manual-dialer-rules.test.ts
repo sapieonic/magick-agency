@@ -3,6 +3,7 @@ import { manualDialFailureFor, manualEndReasonFor } from '../../../../src/agency
 import { WebRtcCallError } from '../../../../src/core/webrtc-bridge-manager.js';
 import { softphoneRefusalMessage } from '../../../../src/agency/softphone/types.js';
 import { DncRegistry } from '../../../../src/agency/dnc-registry.js';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 describe('manualEndReasonFor — why a manual call ended', () => {
   it('a hang-up names who asked for it', () => {
@@ -90,6 +91,11 @@ describe('manualDialFailureFor — what a dial the bridge refused before the car
     expect(manualDialFailureFor(notSent('configuration'))).toBe('carrier_account_unavailable');
     expect(manualDialFailureFor(notSent('destination'))).toBe('dial_failed');
     expect(manualDialFailureFor(notSent('network'))).toBe('dial_failed');
+  });
+
+  it('the tenant\'s account on hold (the bridge\'s bottom guard) is tenant_read_only, never dial_failed (TA6)', () => {
+    expect(manualDialFailureFor(refused('tenant_read_only', 423))).toBe('tenant_read_only');
+    expect(softphoneRefusalMessage({ code: 'tenant_read_only' })).toBe(TENANT_ACCESS_REFUSAL_MESSAGE);
   });
 
   it('a missing station is the station; anything else is the platform\'s dial_failed', () => {

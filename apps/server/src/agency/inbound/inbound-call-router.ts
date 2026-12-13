@@ -40,6 +40,7 @@ import { resolveInboundClips, routeClipId, type InboundClipPart } from './inboun
 import type { InboundCallEnd, InboundCallExits, InboundConnector } from './inbound-connector.js';
 import { discardVoicemail, takeVoicemail, voicemailAvailable, type InboundVoicemailDeps } from './inbound-voicemail.js';
 import type { AgencyDialer } from '../agency-dialer.js';
+import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
 
 const log = createChildLogger({ component: 'agency-inbound-router' });
 
@@ -426,11 +427,17 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     // leaves nothing behind (as a call the fallback URL answers while we are down).
     if (signal?.aborted) return { kind: 'fallback' };
 
+    // The tenant's account on hold (docs/tenant-access.md TA9), checked before every other closed
+    // cause: the carrier speaks the closed message (nothing streams, no queue, no voicemail), and a
+    // Missed row says why (`account_on_hold`). An in-memory read through the seam.
+    const onHold = getTenantAccessGate().refusesInbound(arrival.tenantId);
+
     if (accountId === null) {
       // The tenant default (§8.3): no account, so no leg and nothing to stream; the carrier speaks
       // the closed message. The Missed row is the tenant default's.
       const { call } = await agencyInboundCallRepository.insertArrival({
-        ...arrivalRow, accountId: null, routeId: null, recordingRequested: false, analysisProfileId: null, closedCause: 'no_route',
+        ...arrivalRow, accountId: null, routeId: null, recordingRequested: false, analysisProfileId: null,
+        closedCause: onHold ? 'account_on_hold' : 'no_route',
       });
       if (!call) return this.refuseForeign(arrival);
       if (call.state !== 'ended') await this.settle(call, 'closed');
@@ -442,8 +449,9 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     // A flag that could not be read is not off (the call is answered as P1, with no agent connected).
     const switchedOff = flag === 'off';
     // Why the route is closed now, on the row (`closed_cause`, 0030): the inbound summary counts
-    // each apart (§11). Null: open.
-    const closedCause: AgencyInboundClosedCause | null = arrival.credentialStatus !== 'active' ? 'credential_inactive'
+    // each apart (§11). Null: open. The account on hold first (TA9).
+    const closedCause: AgencyInboundClosedCause | null = onHold ? 'account_on_hold'
+      : arrival.credentialStatus !== 'active' ? 'credential_inactive'
       : !route ? 'no_route'
         : switchedOff ? 'switched_off'
           : inboundScheduleState(route, at) !== 'open' ? 'hours'
@@ -504,7 +512,8 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     // Turned away at the route's `max_concurrent`: "all lines are busy". Not under the kill switch
     // (SWE-F4): a switched-off account's caller is told the route is closed whatever its load
     // (spoken by the carrier, nothing streams, so no capacity is used), and ends `closed`.
-    if (!admitted && !switchedOff) planned = 'overflow_no_capacity';
+    // The same for an account on hold (TA9): told the route is closed, whatever its load.
+    if (!admitted && !switchedOff && !onHold) planned = 'overflow_no_capacity';
 
     if (signal?.aborted) {
       // Written, then given up on: the caller heard the fallback. No stream is taken.
@@ -541,7 +550,9 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     const prompt = voicemailPrompt(route, messageSlot, call);
     const voicemail = !queue && unconnectedCase !== null
       && takesVoicemail(route, unconnectedCase, voicemailAvailable({ storage: this.deps.voicemailStorage }));
-    if (!queue && !voicemail && (switchedOff || !routeClipId(route, messageSlot))) {
+    // Switched off or on hold (TA9): the carrier speaks the closed message, never the route's
+    // recording, so nothing streams.
+    if (!queue && !voicemail && (switchedOff || onHold || !routeClipId(route, messageSlot))) {
       await this.endLeg(legId, { status: 'completed', outcome: `inbound_${planned}` });
       await this.settle(call, planned);
       return { kind: 'spoken', message: messageSlotFor(planned, call) };

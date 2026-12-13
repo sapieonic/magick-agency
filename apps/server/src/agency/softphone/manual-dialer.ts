@@ -90,6 +90,10 @@ export function manualDialFailureFor(err: unknown): ManualDialFailure {
     // the platform's `dial_failed`.
     case 'not_sent':
       return refusal.reason === 'configuration' ? 'carrier_account_unavailable' : 'dial_failed';
+    // The tenant's account is on hold (the bridge's bottom guard, docs/tenant-access.md TA6):
+    // the route answers 423 with the refusal body every other held write gets.
+    case 'tenant_read_only':
+      return 'tenant_read_only';
     default:
       return 'dial_failed';
   }
@@ -150,7 +154,12 @@ interface LiveManualCall {
   dialSettled: Promise<boolean>;
 }
 
-export type ManualDialFailure = 'concurrency_limit' | 'station_unavailable' | 'carrier_account_unavailable' | 'dial_failed';
+export type ManualDialFailure =
+  | 'concurrency_limit'
+  | 'station_unavailable'
+  | 'carrier_account_unavailable'
+  | 'dial_failed'
+  | 'tenant_read_only';
 
 export class ManualDialer {
   /** manualCallId → the call, from the dial until its `ended` is handled. */

@@ -1046,9 +1046,13 @@ export class AgencyDialer implements PooledDialer {
     // holding the contact a minute would only stall a floor that frees capacity within
     // seconds (`integration/load/concurrency-cap.test.ts`). A dial not sent for the
     // carrier's configuration that tripped the breaker: the campaign is paused, so its
-    // contact goes back at once like any carrier-account pause's.
+    // contact goes back at once like any carrier-account pause's. The tenant's account on
+    // hold (the bridge's bottom guard, docs/tenant-access.md TA6): nothing was placed and the
+    // contact did nothing wrong, so it goes back at once, uncharged; the pacing reconciler
+    // pauses the campaign (`account_on_hold`) within one supervise pass.
     const capacityRefused =
-      refusal.kind === 'capacity' || refusal.kind === 'carrier_account' || refusalStreakTripped;
+      refusal.kind === 'capacity' || refusal.kind === 'carrier_account' || refusal.kind === 'tenant_read_only'
+      || refusalStreakTripped;
     // The carrier cannot dial this contact's number at all (it passed our E.164 gate but
     // not the carrier's own check): terminal for the contact, as the pre-dial gate's
     // `phone_invalid` is, never a minute's hold that repeats for as long as the campaign runs.
