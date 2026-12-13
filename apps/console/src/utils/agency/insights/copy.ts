@@ -305,9 +305,12 @@ export function notDialledSub(cb: Pick<CallbackFigures, 'pending_future' | 'pend
   return `${formatCount(cb.pending_future)} not due yet · ${formatCount(cb.pending_due)} past their booked time`;
 }
 
+/** The start of the line under "Overdue now". */
+export const OVERDUE_NOW_LEAD = 'Contacts waiting on one, whatever the range';
+
 /** Under "Overdue now", whose number is `open_overdue`. */
 export function overdueNowSub(cb: Pick<CallbackFigures, 'open_due_today'>): string {
-  return `Contacts waiting on one, whatever the range · ${formatCount(cb.open_due_today)} more due later today`;
+  return `${OVERDUE_NOW_LEAD} · ${formatCount(cb.open_due_today)} more due later today`;
 }
 
 /** Why "past their booked time" and "Overdue now" differ, or null when they agree. */

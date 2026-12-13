@@ -186,6 +186,27 @@ describe('Insights — first paint', () => {
     await waitFor(() => expect(onCallbacksOverdue).toHaveBeenLastCalledWith(4, rows.campaign_id));
   });
 
+  it('links the Callbacks tab to the account’s Callbacks list on an active campaign, with the polled overdue count', async () => {
+    const rows = allocation();
+    rows.totals.callbacks_overdue = 7;
+    rows.totals.callbacks_due_today = 3;
+    api.getInsightsAllocation.mockResolvedValue(rows);
+    // The range read says 4: the figure is the polled allocation's, the tab badge's.
+    renderPanel('', { view: 'callbacks', shellStatus: 'paused' });
+    const card = await screen.findByTestId('kpi-callbacks-open');
+    await waitFor(() => expect(within(card).getByRole('link', { name: /overdue callbacks/ }).textContent).toBe('7'));
+    expect(within(card).getByRole('link', { name: /overdue callbacks/ }).getAttribute('href')).toBe('/agency/callbacks?campaign=camp-1');
+    expect(within(card).getByRole('link', { name: /due later today/ }).getAttribute('href')).toBe('/agency/callbacks?campaign=camp-1&due=today');
+    expect(screen.getByTestId('callbacks-see-list').getAttribute('href')).toBe('/agency/callbacks?campaign=camp-1');
+  });
+
+  it('links nowhere from the Callbacks tab once the campaign is no longer active', async () => {
+    renderPanel('', { view: 'callbacks', shellStatus: 'completed' });
+    const card = await screen.findByTestId('kpi-callbacks-open');
+    expect(within(card).queryAllByRole('link')).toEqual([]);
+    expect(screen.queryByTestId('callbacks-see-list')).toBeNull();
+  });
+
   it('does not start a range read before the summary has answered', async () => {
     let answer: (value: unknown) => void = () => {};
     api.getInsightsSummary.mockReturnValue(new Promise((resolve) => { answer = resolve; }));

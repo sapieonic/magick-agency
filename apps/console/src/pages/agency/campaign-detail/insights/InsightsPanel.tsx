@@ -234,6 +234,10 @@ export function InsightsPanel({ campaignId, canRetry, onRetry, refreshToken, she
     inboundEnabled,
     predictive: liveStats?.predictive != null,
     campaignStatus: shellStatus,
+    // Only this campaign's: for a moment after the route moves, the allocation is the last one's.
+    callbacksNow: allocation && allocation.campaign_id === campaignId
+      ? { open_overdue: allocation.totals.callbacks_overdue, open_due_today: allocation.totals.callbacks_due_today }
+      : null,
   };
   const staffedAgents = allocation ? allocation.agents.filter((a) => a.staffed).length : null;
   const zone = range?.timezone ?? summary.settings.timezone;
