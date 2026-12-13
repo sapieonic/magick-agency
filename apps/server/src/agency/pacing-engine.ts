@@ -115,6 +115,8 @@ import { holdBackForInbound, pooledPickCandidates, type InboundHold } from './pa
 import { pacingStrategyFor, type PacingStrategyLookup } from './pacing/pacing-strategy.js';
 import { getFeatureFlagService, FLAGS } from '../feature-flags/index.js';
 import { auditLogger } from '../audit/audit-logger.js';
+import { getTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { pauseCampaignForAccountHold } from './account-hold-pause.js';
 import { ownerModeOf, queueStateKey, readAgentQueues, readPoolQueueState, type AgentQueueReading } from './pacing/agent-queue.js';
 import { PredictivePacing } from '@magick-agency/domain/predictive/predictive-pacing';
 import { agencyPredictiveBrakeRepository, type BrakeCounts } from '../db/repositories/agency.repository.js';
@@ -1175,6 +1177,25 @@ export class PacingEngine {
         if (campaign.status === 'stopping') {
           this.drainOnly.add(campaign.id);
           campaigns.push(campaign);
+          continue;
+        }
+        // ── The account-hold reconciler (docs/tenant-access.md TA6, TA8) ──────
+        //
+        // A running campaign of a tenant whose account is on hold is paused (`account_on_hold`)
+        // and left out of `active`, so it is relinquished in this pass as a flag-gated one is.
+        // The backstop under the hold hook, which paused the tenant's running campaigns when the
+        // hold was set: this catches one the hook missed (it failed, or another host resumed
+        // it inside the 30 s refresh window). Idempotent: the pause matches `running` only.
+        // Read through the seam, so pacing tests can stub it; a `stopping` campaign (above)
+        // drains as normal.
+        if (campaign.status === 'running' && getTenantAccessGate().refusesOutbound(campaign.tenant_id)) {
+          if (await pauseCampaignForAccountHold(campaign.id, campaign.tenant_id)) {
+            // Told here: the campaign is relinquished below, so no tick of it may load the
+            // paused row and announce it. The status is noted so a tick that does announces
+            // nothing twice.
+            this.announceCampaignState({ ...campaign, status: 'paused', pause_reason: 'account_on_hold' }, 'auto_paused');
+            this.lastStatus.set(campaign.id, 'paused');
+          }
           continue;
         }
         // A running predictive campaign's own flag (PD10) is read here too, so its ticks find it

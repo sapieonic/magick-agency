@@ -29,6 +29,9 @@ import { createChildLogger } from '@magick-agency/observability';
 import type { MembershipInviteRecord } from '../../db/models/membership-invite.model.js';
 import type { MembershipRole } from '@magick-agency/db/models/membership.model';
 import { parseOr400 } from './helpers/parse-or-400.js';
+import { peekTenantAccessService, formatTenantAccessHeader } from '../../tenant-access/index.js';
+import { sendTenantAccessRefusal } from '../../tenant-access/request-gate.js';
+import { TENANT_ACCESS_HEADER } from '@magick-agency/contracts/api/platform/tenant-access';
 
 const log = createChildLogger({ component: 'invite-routes' });
 
@@ -482,6 +485,20 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         message: INVITE_CONFLICT_MESSAGES[status],
         status,
       });
+    }
+
+    /**
+     * Tenant access (docs/tenant-access.md TA17, D2): no one joins an organisation whose
+     * account is on hold. Checked off the invite's own tenant, after it is known to be live
+     * and before the Firebase call or the bind, so nothing is spent: the invite stays pending
+     * and can be claimed once access is restored. This route runs no tenant context, so the
+     * request gate never sees it; the refusal is the gate's 423 body.
+     */
+    const access = peekTenantAccessService();
+    if (access?.blocksWrites(invite.tenant_id)) {
+      log.info({ inviteId: invite.id, tenantId: invite.tenant_id }, 'Invite claim refused: the account is on hold');
+      reply.header(TENANT_ACCESS_HEADER, formatTenantAccessHeader(access.get(invite.tenant_id)));
+      return sendTenantAccessRefusal(reply);
     }
 
     let decoded;

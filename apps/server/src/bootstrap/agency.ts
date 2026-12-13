@@ -20,6 +20,9 @@ import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-c
 import { IntegrationEventSweep } from '../agency/integrations/integration-event-sweep.js';
 import { campaignTransitionHook } from '../agency/integrations/transition-hook.js';
 import { setCampaignTransitionHook } from '../db/repositories/agency/campaign.repository.js';
+import { setTenantHoldHook } from '../tenant-access/index.js';
+import { pauseCampaignsForAccountHold } from '../agency/account-hold-pause.js';
+import { ensureTenantAccessStationRelay } from '../agency/station-registry.js';
 
 /**
  * The agency background work, and the agency runtime's process-wide singleton.
@@ -183,6 +186,13 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
   // The campaign triggers (MV130): every status change that reaches paused, stopped or completed
   // asks this hook, registered before anything can change a campaign's status.
   setCampaignTransitionHook(campaignTransitionHook);
+  // Tenant access (docs/tenant-access.md TA7): putting an account on hold pauses the tenant's
+  // running campaigns through this hook (the service in `bootstrap/platform.ts` is built before
+  // this runs; it calls the hook only on active → on hold). The stop clears it.
+  setTenantHoldHook(pauseCampaignsForAccountHold);
+  // TA14: every change of a tenant's access reaches its stations in this process as the
+  // `tenant_access` frame (a media worker's stations register it at attach).
+  ensureTenantAccessStationRelay(agencyRuntime.stations);
 
   // Fail every agency ingest actually orphaned by a restart,
   // BEFORE accepting new ones — plus keep sweeping for the same thing periodically. The
@@ -265,6 +275,7 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
 
   const stop = async (): Promise<void> => {
     if (activeStop === stop) activeStop = null;
+    setTenantHoldHook(null);
     offListenRevocation();
     if (agencyIngestReapInterval) clearInterval(agencyIngestReapInterval);
     // Mode B: no new reconcile pass from here (its timer stops before any await).
