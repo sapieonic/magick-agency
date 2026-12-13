@@ -84,6 +84,7 @@ import { registerSoftphoneRoutes } from '../../../src/api/routes/agency/softphon
 import { SOFTPHONE_REFUSAL_STATUS } from '../../../src/api/routes/agency/softphone-answer.js';
 import type { SoftphoneRefusal } from '../../../src/agency/softphone/types.js';
 import { AGENCY_SOFTPHONE_ERROR_CODES } from '@magick-agency/contracts/errors';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 const HEADERS = { 'x-mgkvc-tenant': TENANT, 'x-mgkvc-account': ACCOUNT };
 
@@ -183,8 +184,19 @@ describe('POST /softphone/calls', () => {
   it.each(refusals.map((r) => [r.code, r] as const))('maps %s to its status with its fields', async (code, refusal) => {
     runtime.softphone.placeCall.mockResolvedValue({ ok: false, refusal });
     const res = await post('/softphone/calls', body);
-    expect(res.statusCode).toBe(code === 'inbound_call_live' ? 409 : SOFTPHONE_REFUSAL_STATUS[code]);
+    expect(res.statusCode).toBe(
+      code === 'inbound_call_live' ? 409 : SOFTPHONE_REFUSAL_STATUS[code as Exclude<typeof code, 'tenant_read_only'>],
+    );
     expect(res.json()).toEqual({ error: expect.any(String), message: expect.any(String), ...refusal });
+  });
+
+  // The bridge's bottom guard refused the dial: the tenant's account is on hold
+  // (docs/tenant-access.md TA5, TA6). The tenant access family's 423 and its exact body.
+  it('maps tenant_read_only to 423 with exactly the tenant access refusal body', async () => {
+    runtime.softphone.placeCall.mockResolvedValue({ ok: false, refusal: { code: 'tenant_read_only' } });
+    const res = await post('/softphone/calls', body);
+    expect(res.statusCode).toBe(423);
+    expect(res.json()).toEqual({ error: 'Locked', code: 'tenant_read_only', message: TENANT_ACCESS_REFUSAL_MESSAGE });
   });
 
   it('answers 201 with the envelope: the call, and the audit facts (overrides, campaign)', async () => {

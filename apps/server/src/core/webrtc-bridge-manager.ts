@@ -26,6 +26,8 @@ import { holdTonePcm16, recordBeepPcm16 } from './bridge/hold-tone.js';
 import { webrtcCallRepository } from '@magick-agency/db/repositories/agency-call.repository';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { getBridgeAnalysisHooks } from '../seams/bridge-analysis-hooks.js';
+import { getTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import { auditLogger } from '../audit/audit-logger.js';
 import {
   trackWebrtcCallInitiated, trackWebrtcCallCompleted,
@@ -739,6 +741,12 @@ export class WebRtcBridgeManager {
     /** Borrowed sockets only: re-attach window on close. 0/absent ⇒ hang up now. */
     browserCloseGraceMs?: number;
   }): Promise<{ record: WebRtcCallRecord; session: WebRtcBridgeSession }> {
+    // The bottom guard (docs/tenant-access.md TA6): no outbound leg for a tenant whose
+    // account is on hold, whichever caller asked. FIRST, before any read, slot or row, so
+    // there is nothing to release or tear down. An in-memory read through the seam.
+    if (getTenantAccessGate().refusesOutbound(params.tenantId)) {
+      throw new WebRtcCallError(TENANT_ACCESS_REFUSAL_MESSAGE, 'tenant_read_only', 423);
+    }
     // No provider named: the service's own VoiceLink account.
     const provider = params.provider || 'voicelink';
     // Per-account recording ceiling: an account with allow_recording=false cannot
