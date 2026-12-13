@@ -14,6 +14,7 @@ import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { saStatusColor, saStatusLabel } from '../../utils/saStatus';
 import { inviteEmailNotice, type InviteEmailNotice } from '../../utils/inviteEmailNotice';
+import { ON_HOLD_LABEL, ON_HOLD_TOOLTIP } from './tenant-access/tenantAccessCopy';
 import styles from './SATenantsPage.module.css';
 
 export default function SATenantsPage() {
@@ -82,7 +83,13 @@ export default function SATenantsPage() {
       key: 'status',
       label: 'Status',
       render: t => (
-        <StatusBadge label={saStatusLabel(t.status)} color={saStatusColor(t.status)} status={t.status} />
+        <div className={styles.statusCell}>
+          <StatusBadge label={saStatusLabel(t.status)} color={saStatusColor(t.status)} status={t.status} />
+          {/* A hold is separate from `status` (docs/tenant-access.md TA1). */}
+          {t.access_level && t.access_level !== 'active' && (
+            <StatusBadge label={ON_HOLD_LABEL} color="var(--warning)" tooltip={ON_HOLD_TOOLTIP} />
+          )}
+        </div>
       ),
     },
     {

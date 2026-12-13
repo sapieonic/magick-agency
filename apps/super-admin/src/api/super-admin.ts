@@ -34,6 +34,12 @@ import type {
   PinPhoneNumberResponse,
   UpdatePhoneNumberBody,
   AssignPhoneNumberBody,
+  SuperAdminTenantAccess,
+  SuperAdminTenantAccessImpact,
+  SetTenantAccessBody,
+  SetTenantAccessResponse,
+  RestoreTenantAccessBody,
+  RestoreTenantAccessResponse,
 } from '@magick-agency/contracts/api/platform/super-admin';
 import type {
   AgencyAccountSettingsResponse,
@@ -203,6 +209,37 @@ export async function changeMembershipRole(
 /** NEW: revoke a membership; the server also closes its campaign staffing. */
 export async function revokeMembership(tenantId: string, membershipId: string): Promise<RevokeMembershipResponse> {
   return saFetch(`${SA_BASE}/tenants/${tenantId}/memberships/${membershipId}`, { method: 'DELETE' });
+}
+
+// ── Tenant access (docs/tenant-access.md) ───────────────
+
+/** The tenant's access row, internal note included; `level` is `active` when there is no hold. */
+export async function getTenantAccess(tenantId: string): Promise<SuperAdminTenantAccess> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/access`);
+}
+
+/** What a hold would touch now: the counts the form's confirm shows. */
+export async function getTenantAccessImpact(tenantId: string): Promise<SuperAdminTenantAccessImpact> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/access/impact`);
+}
+
+/** Put the account on hold, or change the hold's text (`since` is kept). */
+export async function setTenantAccess(tenantId: string, body: SetTenantAccessBody): Promise<SetTenantAccessResponse> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/access`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+}
+
+/** Restore full access. Nothing is resumed: paused campaigns stay paused. */
+export async function restoreTenantAccess(
+  tenantId: string,
+  body: RestoreTenantAccessBody,
+): Promise<RestoreTenantAccessResponse> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/access/restore`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 }
 
 // ── Users ─────────────────────────────────────────────────

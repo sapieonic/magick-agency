@@ -43,6 +43,12 @@ const CALLS: Record<string, () => Promise<unknown>> = {
   changeMembershipRole: () => api.changeMembershipRole('t1', 'm1', { role: 'viewer' }),
   revokeMembership: () => api.revokeMembership('t1', 'm1'),
   listAllUsers: () => api.listAllUsers(),
+  getTenantAccess: () => api.getTenantAccess('t1'),
+  getTenantAccessImpact: () => api.getTenantAccessImpact('t1'),
+  setTenantAccess: () => api.setTenantAccess('t1', {
+    level: 'read_only', reason: 'payment_due', message: 'm', agent_message: null, internal_note: null,
+  }),
+  restoreTenantAccess: () => api.restoreTenantAccess('t1', { internal_note: null }),
   getTenantAccounts: () => api.getTenantAccounts('t1'),
   createTenantAccount: () => api.createTenantAccount('t1', 'Outbound'),
   updateAccountConcurrency: () => api.updateAccountConcurrency('t1', 'a1', 5),
@@ -173,12 +179,6 @@ function serverSuperAdminRoutes(): Set<string> {
  */
 const SERVER_ONLY_ALLOWLIST: Record<string, string> = {
   'GET /super-admin/feature-flags/:p': 'single-flag read; the catalog (GET /feature-flags) already carries every flag and its override',
-  // Tenant access (docs/tenant-access.md §5): the Organisation page's access panel lands with its
-  // UI package, which wires these into saRoutes.ts and removes them from this list.
-  'GET /super-admin/tenants/:p/access': 'tenant access read; its UI panel is not built yet',
-  'GET /super-admin/tenants/:p/access/impact': 'what a hold would stop; its UI panel is not built yet',
-  'PUT /super-admin/tenants/:p/access': 'tenant access set; its UI panel is not built yet',
-  'POST /super-admin/tenants/:p/access/restore': 'tenant access restore; its UI panel is not built yet',
 };
 
 describe('SA_ROUTES ↔ server route table', () => {

@@ -1,0 +1,121 @@
+import { describe, it, expect } from 'vitest';
+import { TENANT_ACCESS_REASONS } from '@magick-agency/contracts/api/platform/tenant-access';
+import {
+  DEFAULT_MESSAGES,
+  REASON_LABELS,
+  agentMessageFor,
+  holdStartedNote,
+  impactSentences,
+  inferAgentMessageMode,
+  messageAfterReasonChange,
+} from '../../pages/super-admin/tenant-access/tenantAccessCopy';
+
+/**
+ * The Access tab's rules, as pure functions (plan §8.1): the reason pre-fill, the agent-message
+ * mode a stored hold implies and what each mode sends, and the impact preview's sentences.
+ */
+
+describe('copy tables', () => {
+  it('has a label and a default message for every reason, each fitting the message limit', () => {
+    for (const r of TENANT_ACCESS_REASONS) {
+      expect(REASON_LABELS[r].length).toBeGreaterThan(0);
+      expect(DEFAULT_MESSAGES[r].length).toBeGreaterThan(0);
+      expect(DEFAULT_MESSAGES[r].length).toBeLessThanOrEqual(500);
+    }
+    expect(Object.keys(DEFAULT_MESSAGES).sort()).toEqual([...TENANT_ACCESS_REASONS].sort());
+  });
+
+  it('pins the payment-due default (plan §8.1)', () => {
+    expect(DEFAULT_MESSAGES.payment_due).toBe(
+      'Your account is on hold because a payment is due. You can still sign in, view and export your data. Please contact us to restore full access.',
+    );
+  });
+});
+
+describe('messageAfterReasonChange: a reason fills the message only while it is untouched', () => {
+  it('fills an untouched message with the new reason’s default', () => {
+    expect(messageAfterReasonChange({ message: '', touched: false, previousReason: null, nextReason: 'trial_ended' }))
+      .toBe(DEFAULT_MESSAGES.trial_ended);
+  });
+
+  it('replaces the previous reason’s default, even once marked touched', () => {
+    expect(messageAfterReasonChange({
+      message: DEFAULT_MESSAGES.payment_due, touched: true, previousReason: 'payment_due', nextReason: 'other',
+    })).toBe(DEFAULT_MESSAGES.other);
+  });
+
+  it('keeps text the operator wrote', () => {
+    const typed = 'Your account is on hold until the March invoice is paid.';
+    expect(messageAfterReasonChange({ message: typed, touched: true, previousReason: 'payment_due', nextReason: 'other' }))
+      .toBe(typed);
+  });
+
+  it('keeps an edited default (one changed word is still the operator’s text)', () => {
+    const edited = `${DEFAULT_MESSAGES.payment_due} Thanks.`;
+    expect(messageAfterReasonChange({ message: edited, touched: true, previousReason: 'payment_due', nextReason: 'other' }))
+      .toBe(edited);
+  });
+
+  it('keeps another reason’s default when it is not the previous one', () => {
+    expect(messageAfterReasonChange({
+      message: DEFAULT_MESSAGES.trial_ended, touched: true, previousReason: 'payment_due', nextReason: 'other',
+    })).toBe(DEFAULT_MESSAGES.trial_ended);
+  });
+
+  it('fills a message the operator cleared (nothing to lose)', () => {
+    expect(messageAfterReasonChange({ message: '  ', touched: true, previousReason: 'payment_due', nextReason: 'other' }))
+      .toBe(DEFAULT_MESSAGES.other);
+  });
+});
+
+describe('inferAgentMessageMode: the mode a stored hold implies', () => {
+  it('null is Standard', () => {
+    expect(inferAgentMessageMode({ message: 'Hold.', agent_message: null })).toBe('standard');
+  });
+  it('equal to the message is Same as above', () => {
+    expect(inferAgentMessageMode({ message: 'Hold.', agent_message: 'Hold.' })).toBe('same');
+  });
+  it('anything else is Custom', () => {
+    expect(inferAgentMessageMode({ message: 'Hold.', agent_message: 'Speak to Priya.' })).toBe('custom');
+  });
+});
+
+describe('agentMessageFor: what each mode sends', () => {
+  it('Standard sends null, Same sends the message, Custom the custom text, each trimmed', () => {
+    expect(agentMessageFor('standard', ' Hold. ', ' Own. ')).toBeNull();
+    expect(agentMessageFor('same', ' Hold. ', ' Own. ')).toBe('Hold.');
+    expect(agentMessageFor('custom', ' Hold. ', ' Own. ')).toBe('Own.');
+  });
+});
+
+describe('impactSentences', () => {
+  it('reads the pinned confirm copy for plural counts', () => {
+    expect(impactSentences({ running_campaigns: 3, calls_in_progress: 2, agents_online: 12, inbound_numbers: 4 }).join(' '))
+      .toBe('3 running campaigns will be paused. 2 calls in progress will finish. 12 agents online cannot take new calls. '
+        + 'Callers to 4 inbound numbers will hear the closed message.');
+  });
+
+  it('says one of each in the singular, and zero in the plural', () => {
+    expect(impactSentences({ running_campaigns: 1, calls_in_progress: 1, agents_online: 1, inbound_numbers: 1 })).toEqual([
+      '1 running campaign will be paused.',
+      '1 call in progress will finish.',
+      '1 agent online cannot take new calls.',
+      'Callers to 1 inbound number will hear the closed message.',
+    ]);
+    expect(impactSentences({ running_campaigns: 0, calls_in_progress: 0, agents_online: 0, inbound_numbers: 0 })[0])
+      .toBe('0 running campaigns will be paused.');
+  });
+
+  it('groups large counts the Indian way', () => {
+    expect(impactSentences({ running_campaigns: 0, calls_in_progress: 125000, agents_online: 0, inbound_numbers: 0 })[1])
+      .toBe('1,25,000 calls in progress will finish.');
+  });
+});
+
+describe('holdStartedNote', () => {
+  it('counts the campaigns the hold paused', () => {
+    expect(holdStartedNote(0)).toBe('Account put on hold. No campaigns were running.');
+    expect(holdStartedNote(1)).toBe('Account put on hold. 1 campaign paused.');
+    expect(holdStartedNote(4)).toBe('Account put on hold. 4 campaigns paused.');
+  });
+});
