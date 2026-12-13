@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { TENANT_ACCESS_REASONS } from '@magick-agency/contracts/api/platform/tenant-access';
+import { AGENCY_INBOUND_ON_HOLD_WORDS, AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import {
   DEFAULT_MESSAGES,
   REASON_LABELS,
@@ -96,7 +97,7 @@ describe('impactSentences', () => {
   it('reads the pinned confirm copy for plural counts', () => {
     expect(impactSentences({ running_campaigns: 3, calls_in_progress: 2, agents_online: 12, inbound_numbers: 4 }).join(' '))
       .toBe('3 running campaigns will be paused. 2 calls in progress will finish. 12 agents online cannot take new calls. '
-        + 'Callers to 4 inbound numbers will hear the closed message.');
+        + 'Callers to 4 inbound numbers will hear “Thank you for calling. This service is not available right now. Please try again later. Goodbye.”');
   });
 
   it('says one of each in the singular, and zero in the plural', () => {
@@ -104,10 +105,17 @@ describe('impactSentences', () => {
       '1 running campaign will be paused.',
       '1 call in progress will finish.',
       '1 agent online cannot take new calls.',
-      'Callers to 1 inbound number will hear the closed message.',
+      'Callers to 1 inbound number will hear “Thank you for calling. This service is not available right now. Please try again later. Goodbye.”',
     ]);
     expect(impactSentences({ running_campaigns: 0, calls_in_progress: 0, agents_online: 0, inbound_numbers: 0 })[0])
       .toBe('0 running campaigns will be paused.');
+  });
+
+  it('names the line a held tenant’s callers hear (TA49), from the contract, never the opening-hours one', () => {
+    const [, , , inbound] = impactSentences({ running_campaigns: 0, calls_in_progress: 0, agents_online: 0, inbound_numbers: 2 });
+    expect(inbound).toBe(`Callers to 2 inbound numbers will hear “${AGENCY_INBOUND_ON_HOLD_WORDS}”`);
+    expect(inbound).not.toMatch(/closed message|opening hours/);
+    expect(inbound).not.toContain(AGENCY_INBOUND_STANDARD_WORDS.closed);
   });
 
   it('groups large counts the Indian way', () => {

@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
-  AGENCY_STALL_LABELS,
   AGENCY_STALL_PRIORITY,
   sortStallCodes,
   splitFact,
   stallCopy,
+  stallLabel,
 } from '../../utils/agencyHealthStrip';
+import { RESTORED_CAMPAIGN_STATUS } from '../../utils/tenantAccessCopy';
 import { AGENCY_STALL_PRIORITY as CONTRACT_STALL_PRIORITY, CARRIER_ACCOUNT_PAUSE_REASONS } from '@magick-agency/contracts/agency';
 import type { AgencyStall, AgencyStallCode } from '../../types/agency-campaign';
 import { CARRIER_PAUSE_COPY } from '../../utils/agencyCarriers';
@@ -49,9 +50,10 @@ describe('stall priority', () => {
     expect([...AGENCY_STALL_PRIORITY]).toEqual([...CONTRACT_STALL_PRIORITY]);
   });
 
-  it('labels every code, so a disclosure can never render an empty line', () => {
+  it('labels every code, on hold or not, so a disclosure can never render an empty line', () => {
     for (const code of AGENCY_STALL_PRIORITY) {
-      expect(AGENCY_STALL_LABELS[code]).toBeTruthy();
+      expect(stallLabel(code, true)).toBeTruthy();
+      expect(stallLabel(code, false)).toBeTruthy();
     }
   });
 });
@@ -95,13 +97,13 @@ describe('stallCopy — the abandonment guardrail’s pause', () => {
   });
 
   it('says it as the Resume warning and the header line do: "the dialler", "the 3% limit"', () => {
-    const copy = stallCopy(pause(4.24), at);
+    const copy = stallCopy(pause(4.24), at, { onHold: false });
     expect(copy.headline).toBe('Paused automatically — abandonment reached 4.2%, over the 3% limit.');
     expect(copy.advice).toBe('Get more agents on shift before resuming, or the dialler will pause it again.');
   });
 
   it('never says a rate over the limit as the limit itself', () => {
-    expect(stallCopy(pause(3.03), at).headline).toBe('Paused automatically — abandonment reached 3.03%, over the 3% limit.');
+    expect(stallCopy(pause(3.03), at, { onHold: false }).headline).toBe('Paused automatically — abandonment reached 3.03%, over the 3% limit.');
   });
 });
 
@@ -109,7 +111,7 @@ describe('stallCopy — the carrier-account diagnoses', () => {
   const VENDOR = /plivo|voicelink|vobiz/i;
 
   it.each(CARRIER_ACCOUNT_PAUSE_REASONS)('an automatic `%s` pause says what happened, when, and to contact support', (reason) => {
-    const copy = stallCopy({ code: 'auto_paused_carrier', reason, paused_at: '2026-11-04T09:00:00.000Z' }, at);
+    const copy = stallCopy({ code: 'auto_paused_carrier', reason, paused_at: '2026-11-04T09:00:00.000Z' }, at, { onHold: false });
     // The strip says the same cause and action as Insights and Activity, from the one table.
     expect(copy.headline).toBe(`Paused automatically — ${CARRIER_PAUSE_COPY[reason].cause}.`);
     expect(copy.advice).toBe(CARRIER_PAUSE_COPY[reason].action);
@@ -123,14 +125,14 @@ describe('stallCopy — the carrier-account diagnoses', () => {
 
   it('a reason this build has no sentence for still says it is the carrier account, and what to do', () => {
     const copy = stallCopy(
-      { code: 'auto_paused_carrier', reason: 'carrier_from_the_future' as never, paused_at: '2026-11-04T09:00:00.000Z' }, at,
+      { code: 'auto_paused_carrier', reason: 'carrier_from_the_future' as never, paused_at: '2026-11-04T09:00:00.000Z' }, at, { onHold: false },
     );
     expect(copy.headline).toMatch(/carrier account cannot place calls/);
     expect(copy.advice).toMatch(/Contact support/);
   });
 
   it('no_dialable_caller_ids counts the stored pool and says how to fix it', () => {
-    const copy = stallCopy({ code: 'no_dialable_caller_ids', caller_ids_stored: 3 }, at);
+    const copy = stallCopy({ code: 'no_dialable_caller_ids', caller_ids_stored: 3 }, at, { onHold: false });
     expect(copy.headline).toMatch(/none of this campaign’s caller IDs is available/);
     expect(copy.evidence).toBe('3 caller IDs chosen, none still available.');
     expect(copy.advice).toMatch(/campaign’s settings.*contact support/);
@@ -138,7 +140,7 @@ describe('stallCopy — the carrier-account diagnoses', () => {
   });
 
   it('no_carrier_capacity names support as the fix', () => {
-    const copy = stallCopy({ code: 'no_carrier_capacity' }, at);
+    const copy = stallCopy({ code: 'no_carrier_capacity' }, at, { onHold: false });
     expect(copy.headline).toMatch(/no call capacity on the campaign’s carrier/);
     expect(copy.advice).toMatch(/^Contact support to add capacity for this carrier/);
     expect(`${copy.headline} ${copy.advice}`).not.toMatch(/administrator/i);
@@ -153,7 +155,7 @@ describe('stallCopy — each arm names its own evidence', () => {
       ceiling_pct: 3,
       paused_at: '2026-08-15T09:30:00.000Z',
     };
-    const copy = stallCopy(stall, at);
+    const copy = stallCopy(stall, at, { onHold: false });
 
     expect(copy.headline).toContain('3.4%');
     expect(copy.headline).toContain('3%');
@@ -166,7 +168,7 @@ describe('stallCopy — each arm names its own evidence', () => {
   });
 
   it('dnc_unavailable says the whole organisation is affected', () => {
-    const copy = stallCopy({ code: 'dnc_unavailable', tenant_wide: true }, at);
+    const copy = stallCopy({ code: 'dnc_unavailable', tenant_wide: true }, at, { onHold: false });
     expect(copy.evidence).toMatch(/whole organisation/i);
     expect(copy.evidence).toMatch(/every campaign/i);
   });
@@ -181,6 +183,7 @@ describe('stallCopy — each arm names its own evidence', () => {
         last_dial_at: '2026-08-15T10:00:00.000Z',
       },
       at,
+      { onHold: false },
     );
     expect(copy.evidence).toContain('6 agents on shift');
     expect(copy.evidence).toContain('2 on a call');
@@ -205,11 +208,11 @@ describe('stallCopy — each arm names its own evidence', () => {
       on_call: 0,
       last_dial_at: null,
     };
-    expect(stallCopy(stall, at, { agentsOnShift: 0 }).evidence).toMatch(/^0 agents on shift/);
-    expect(stallCopy(stall, at, { agentsOnShift: 1 }).facts[0]).toEqual({ text: '1 agent on shift', emphasis: '1' });
+    expect(stallCopy(stall, at, { onHold: false, agentsOnShift: 0 }).evidence).toMatch(/^0 agents on shift/);
+    expect(stallCopy(stall, at, { onHold: false, agentsOnShift: 1 }).facts[0]).toEqual({ text: '1 agent on shift', emphasis: '1' });
     // No rows in the payload ("not known"): the server's figure is all there is.
-    expect(stallCopy(stall, at, { agentsOnShift: null }).evidence).toMatch(/^2 agents on shift/);
-    expect(stallCopy(stall, at).evidence).toMatch(/^2 agents on shift/);
+    expect(stallCopy(stall, at, { onHold: false, agentsOnShift: null }).evidence).toMatch(/^2 agents on shift/);
+    expect(stallCopy(stall, at, { onHold: false }).evidence).toMatch(/^2 agents on shift/);
   });
 
   it('no_agents_available distinguishes “never dialed” from “stopped dialing”', () => {
@@ -222,6 +225,7 @@ describe('stallCopy — each arm names its own evidence', () => {
         last_dial_at: null,
       },
       at,
+      { onHold: false },
     );
     // Two different problems with two different fixes; a missing timestamp must
     // not silently render as a blank where a time would go.
@@ -229,18 +233,57 @@ describe('stallCopy — each arm names its own evidence', () => {
     expect(copy.evidence).not.toMatch(/on break/i);
   });
 
+  describe('auto_paused_account_on_hold follows the hold, as the status badge does (TA50)', () => {
+    const held: AgencyStall = { code: 'auto_paused_account_on_hold', paused_at: '2026-12-13T09:30:00.000Z' };
+
+    it('while the account is on hold, says so and that calls wait for a restore', () => {
+      const copy = stallCopy(held, at, { onHold: true });
+      expect(copy.headline).toBe('Paused automatically — your organisation’s account is on hold.');
+      expect(copy.facts).toEqual([
+        { text: 'Paused at «2026-12-13T09:30:00.000Z». No calls are placed while the account is on hold.', emphasis: '«2026-12-13T09:30:00.000Z»' },
+      ]);
+      expect(copy.advice).toBe('Calls start again only after access is restored and you resume the campaign. It does not restart by itself.');
+      expect(stallLabel('auto_paused_account_on_hold', true)).toBe('Paused: account on hold');
+    });
+
+    it('once access is restored, says access is back and to resume it, never that the account is on hold', () => {
+      // The server still sends this stall from `pause_reason` alone, until someone resumes the campaign.
+      const copy = stallCopy(held, at, { onHold: false });
+      expect(copy.headline).toBe(
+        'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.',
+      );
+      expect(copy.facts).toEqual([
+        { text: 'Paused at «2026-12-13T09:30:00.000Z». No calls are placed until it is resumed.', emphasis: '«2026-12-13T09:30:00.000Z»' },
+      ]);
+      expect(copy.advice).toBe('It does not restart by itself.');
+      expect(`${copy.headline} ${copy.evidence} ${copy.advice}`).not.toMatch(/is on hold|after access is restored/);
+      // The badge's own label, word for word.
+      expect(stallLabel('auto_paused_account_on_hold', false)).toBe(RESTORED_CAMPAIGN_STATUS);
+      expect(RESTORED_CAMPAIGN_STATUS).toBe('Paused while on hold');
+    });
+
+    it('the hold changes no other stall’s words', () => {
+      for (const code of AGENCY_STALL_PRIORITY) {
+        if (code === 'auto_paused_account_on_hold') continue;
+        expect(stallLabel(code, false)).toBe(stallLabel(code, true));
+      }
+      const stall: AgencyStall = { code: 'concurrency_saturated', limit: 5, in_use: 5 };
+      expect(stallCopy(stall, at, { onHold: true })).toEqual(stallCopy(stall, at, { onHold: false }));
+    });
+  });
+
   it('concurrency_saturated names the numbers and says who can change the limit', () => {
-    const copy = stallCopy({ code: 'concurrency_saturated', limit: 5, in_use: 5 }, at);
+    const copy = stallCopy({ code: 'concurrency_saturated', limit: 5, in_use: 5 }, at, { onHold: false });
     expect(copy.headline).toContain('5 of 5');
     // `shift_seconds`: read-only. The advice must not imply the supervisor can raise it.
     expect(copy.advice).toMatch(/support/i);
   });
 
   it('concurrency_saturated says "lines", not "concurrency", in its label and headline (the strip and Home share both)', () => {
-    expect(AGENCY_STALL_LABELS.concurrency_saturated).toBe('All lines in use');
-    const copy = stallCopy({ code: 'concurrency_saturated', limit: 5, in_use: 5 }, at);
+    expect(stallLabel('concurrency_saturated', false)).toBe('All lines in use');
+    const copy = stallCopy({ code: 'concurrency_saturated', limit: 5, in_use: 5 }, at, { onHold: false });
     expect(copy.headline).toBe('All your lines are in use: 5 of 5.');
-    expect(`${AGENCY_STALL_LABELS.concurrency_saturated} ${copy.headline}`).not.toMatch(/concurrency/i);
+    expect(`${stallLabel('concurrency_saturated', false)} ${copy.headline}`).not.toMatch(/concurrency/i);
   });
 
   it('outside_calling_hours falls back honestly when no window resolves', () => {
@@ -251,6 +294,7 @@ describe('stallCopy — each arm names its own evidence', () => {
         next_window_opens_at: '2026-08-16T03:30:00.000Z',
       },
       at,
+      { onHold: false },
     );
     expect(withWindow.evidence).toContain('412 contacts');
     expect(withWindow.advice).toContain('«2026-08-16T03:30:00.000Z»');
@@ -258,6 +302,7 @@ describe('stallCopy — each arm names its own evidence', () => {
     const noWindow = stallCopy(
       { code: 'outside_calling_hours', contacts_waiting: 1, next_window_opens_at: null },
       at,
+      { onHold: false },
     );
     expect(noWindow.evidence).toContain('1 contact ');
     expect(noWindow.advice).toMatch(/no upcoming window/i);
@@ -267,6 +312,7 @@ describe('stallCopy — each arm names its own evidence', () => {
     const one = stallCopy(
       { code: 'list_exhausted_retries_pending', retries_pending: 1, next_retry_at: null },
       at,
+      { onHold: false },
     );
     expect(one.evidence).toContain('1 retry');
     expect(one.advice).toMatch(/no retry time is set/i);
@@ -278,6 +324,7 @@ describe('stallCopy — each arm names its own evidence', () => {
         next_retry_at: '2026-08-15T14:00:00.000Z',
       },
       at,
+      { onHold: false },
     );
     expect(many.evidence).toContain('12 retries');
     expect(many.advice).toContain('«2026-08-15T14:00:00.000Z»');
@@ -290,10 +337,11 @@ describe('stallCopy — each arm names its own evidence', () => {
     // a declared-but-unproducible code is a trap. This is that absence's test.
     const removed = 'credits_low' as AgencyStallCode;
     expect(AGENCY_STALL_PRIORITY).not.toContain(removed);
-    expect(Object.keys(AGENCY_STALL_LABELS)).not.toContain('credits_low');
+    expect(stallLabel(removed, false)).toBeUndefined();
     expect(sortStallCodes([removed, 'dnc_unavailable'])).toEqual(['dnc_unavailable']);
-    for (const label of Object.values(AGENCY_STALL_LABELS)) {
-      expect(label.toLowerCase()).not.toContain('credit');
+    for (const code of AGENCY_STALL_PRIORITY) {
+      expect(stallLabel(code, true).toLowerCase()).not.toContain('credit');
+      expect(stallLabel(code, false).toLowerCase()).not.toContain('credit');
     }
   });
 
@@ -301,6 +349,7 @@ describe('stallCopy — each arm names its own evidence', () => {
     const copy = stallCopy(
       { code: 'elevated_failure_rate', failed_pct: 62.5, attempts: 80, window_minutes: 15 },
       at,
+      { onHold: false },
     );
     expect(copy.headline).toContain('62.5%');
     expect(copy.evidence).toContain('80 attempts');
@@ -331,7 +380,7 @@ describe('the evidence run — facts, and the numbers inside them', () => {
       { code: 'elevated_failure_rate', failed_pct: 62.5, attempts: 80, window_minutes: 15 },
     ];
     for (const stall of arms) {
-      const copy = stallCopy(stall, at);
+      const copy = stallCopy(stall, at, { onHold: false });
       expect(copy.facts.length).toBeGreaterThan(0);
       expect(copy.facts.map((fact) => fact.text).join(' · ')).toBe(copy.evidence);
     }
@@ -351,6 +400,7 @@ describe('the evidence run — facts, and the numbers inside them', () => {
         last_dial_at: '2026-08-15T10:00:00.000Z',
       },
       at,
+      { onHold: false },
     );
     for (const fact of copy.facts) {
       if (!fact.emphasis) continue;
@@ -390,33 +440,33 @@ describe('predictive_one_to_one copy', () => {
   const stall = (reason: string, agents_on_campaign = 6, min_agents = 10) =>
     ({ code: 'predictive_one_to_one', reason, agents_on_campaign, min_agents }) as AgencyStall;
   it('says why it dials 1:1, and only promises a return on its own where that is true', () => {
-    const below = stallCopy(stall('agents_below_minimum'), fmt);
+    const below = stallCopy(stall('agents_below_minimum'), fmt, { onHold: false });
     // PD9: the agents on and the minimum, named.
     expect(below.headline).toBe('Dialling 1:1: 6 agents on the campaign, predictive needs 10.');
     expect(below.advice).toMatch(/on its own/);
-    expect(stallCopy(stall('agents_below_minimum', 1, 2), fmt).headline)
+    expect(stallCopy(stall('agents_below_minimum', 1, 2), fmt, { onHold: false }).headline)
       .toBe('Dialling 1:1: 1 agent on the campaign, predictive needs 2.');
-    const off = stallCopy(stall('flag_off'), fmt);
+    const off = stallCopy(stall('flag_off'), fmt, { onHold: false });
     expect(off.headline).toBe('Dialling 1:1: predictive dialling is not turned on for this account.');
     expect(off.advice).not.toMatch(/on its own/);
     expect(off.advice).toMatch(/support/);
     // PD10's own example. Neither a server setting nor a carrier changes by itself.
-    const server = stallCopy(stall('media_workers'), fmt);
+    const server = stallCopy(stall('media_workers'), fmt, { onHold: false });
     expect(server.headline).toBe('Dialling 1:1: this service cannot dial predictively yet.');
     expect(server.advice).not.toMatch(/on its own/);
     expect(server.advice).toMatch(/support/);
-    const carrier = stallCopy(stall('carrier_not_capable'), fmt);
+    const carrier = stallCopy(stall('carrier_not_capable'), fmt, { onHold: false });
     expect(carrier.headline).toBe('Dialling 1:1: this campaign’s carrier account cannot stop a call while it rings.');
     expect(carrier.advice).not.toMatch(/on its own/);
     expect(carrier.advice).toMatch(/choose another carrier account on Name & Number, or switch it to Power\./i);
     // A reason this build does not know: no promise either way.
-    const unknown = stallCopy(stall('something_new'), fmt);
+    const unknown = stallCopy(stall('something_new'), fmt, { onHold: false });
     expect(unknown.headline).toBe('Dialling 1:1: predictive dialling cannot run now.');
     expect(unknown.advice).toBe('The campaign keeps dialling, one call for each free agent.');
   });
 
   it('an older server\'s stall with no agents: the minimum is stated without numbers', () => {
     const old = { code: 'predictive_one_to_one', reason: 'agents_below_minimum' } as unknown as AgencyStall;
-    expect(stallCopy(old, fmt).headline).toBe('Dialling 1:1: fewer agents are on the campaign than its minimum.');
+    expect(stallCopy(old, fmt, { onHold: false }).headline).toBe('Dialling 1:1: fewer agents are on the campaign than its minimum.');
   });
 });

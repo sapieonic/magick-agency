@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import {
-  AGENCY_STALL_LABELS,
   sortStallCodes,
   splitFact,
   stallCopy,
+  stallLabel,
 } from '../../utils/agencyHealthStrip';
+import { useTenantAccess } from '../../contexts/TenantAccessContext';
 import { formatDate } from '@magick-agency/web-ui/format';
 import { agentsOnShift } from '../../utils/agencyAgentFloor';
 import { isKnownCampaignStatus } from '../../utils/agencyCampaignControls';
@@ -89,6 +90,9 @@ export function CampaignHealthStrip({
   role,
 }: CampaignHealthStripProps) {
   const [showOthers, setShowOthers] = useState(false);
+  // Whether the account is on hold now: a campaign the hold paused stays paused after a restore,
+  // and the strip then says access is back, as the status badge does (TA50).
+  const { readOnly: onHold } = useTenantAccess();
   const stall = stats?.stall ?? null;
   // Sorted here, never trusted from the array. The API does send them in priority
   // order; relying on that would let a producer-side reorder silently change
@@ -96,7 +100,7 @@ export function CampaignHealthStrip({
   const others = sortStallCodes(stats?.other_stalls ?? []);
 
   // "N agents on shift" by the floor's own count, so it agrees with the floor and the tab badge.
-  const copy = stall ? stallCopy(stall, formatDate, { agentsOnShift: agentsOnShift(stats?.agents) }) : null;
+  const copy = stall ? stallCopy(stall, formatDate, { onHold, agentsOnShift: agentsOnShift(stats?.agents) }) : null;
 
   // The API's own floors on the two destinations, checked before the link exists
   // rather than after the supervisor has followed it. See the `role` prop.
@@ -197,7 +201,7 @@ export function CampaignHealthStrip({
               {showOthers && (
                 <ul className={styles.othersList} data-testid="health-strip-others">
                   {others.map((code) => (
-                    <li key={code}>{AGENCY_STALL_LABELS[code]}</li>
+                    <li key={code}>{stallLabel(code, onHold)}</li>
                   ))}
                 </ul>
               )}

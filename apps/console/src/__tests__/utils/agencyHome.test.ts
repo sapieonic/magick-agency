@@ -17,7 +17,7 @@ import {
   type HomeCampaignRead,
   type HomeMissed,
 } from '../../utils/agency/home';
-import { AGENCY_STALL_LABELS, AGENCY_STALL_PRIORITY } from '../../utils/agencyHealthStrip';
+import { AGENCY_STALL_PRIORITY, stallLabel } from '../../utils/agencyHealthStrip';
 import { ackOf, stillAcknowledged } from '../../utils/agency/homeAcks';
 import type { AgencyStall, AgencyStallCode } from '../../types/agency-campaign';
 import type { AgencyGroupPage, AgencyGroupRow } from '../../types/agency-stats';
@@ -88,21 +88,34 @@ const EXPECTED: Record<AgencyStallCode, { tone: string; to: string }> = {
 
 describe('a stalled campaign', () => {
   it.each(AGENCY_STALL_PRIORITY)('%s is one row, in the health strip’s words, linking to its fix', (code) => {
-    const items = homeAttention([read('c1', { stats: stats({ stall: STALLS[code] }) })], NO_MISSED, fmt);
+    const items = homeAttention([read('c1', { stats: stats({ stall: STALLS[code] }) })], NO_MISSED, fmt, false);
     expect(items).toHaveLength(1);
     const [item] = items;
-    expect(item!.title).toBe(AGENCY_STALL_LABELS[code]);
+    expect(item!.title).toBe(stallLabel(code, false));
     expect(item!.campaign).toEqual({ id: 'c1', name: 'Campaign c1' });
     expect(item!.tone).toBe(EXPECTED[code].tone);
     expect(item!.to).toBe(EXPECTED[code].to);
     expect(item!.detail.length).toBeGreaterThan(10);
   });
 
+  it('a campaign the account hold paused reads as the badge does: on hold, then "Paused while on hold" after a restore (TA50)', () => {
+    const reads = [read('c1', { status: 'paused', stats: stats({ stall: STALLS.auto_paused_account_on_hold }) })];
+    const [held] = homeAttention(reads, NO_MISSED, fmt, true);
+    expect(held!.title).toBe('Paused: account on hold');
+    expect(held!.detail).toBe('Paused automatically — your organisation’s account is on hold.');
+    const [restored] = homeAttention(reads, NO_MISSED, fmt, false);
+    expect(restored!.title).toBe('Paused while on hold');
+    expect(restored!.detail).toBe(
+      'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.',
+    );
+    expect(restored!.action).toBe('Review and resume');
+  });
+
   it('carries the time of an automatic pause, and none otherwise', () => {
-    const [paused] = homeAttention([read('c1', { stats: stats({ stall: STALLS.auto_paused_abandonment }) })], NO_MISSED, fmt);
+    const [paused] = homeAttention([read('c1', { stats: stats({ stall: STALLS.auto_paused_abandonment }) })], NO_MISSED, fmt, false);
     expect(paused!.at).toBe('2026-11-11T09:12:00Z');
     expect(paused!.action).toBe('Review and resume');
-    const [floor] = homeAttention([read('c1', { stats: stats({ stall: STALLS.no_agents_available }) })], NO_MISSED, fmt);
+    const [floor] = homeAttention([read('c1', { stats: stats({ stall: STALLS.no_agents_available }) })], NO_MISSED, fmt, false);
     expect(floor!.at).toBeNull();
     expect(floor!.action).toBe('Open the floor');
   });
@@ -112,6 +125,7 @@ describe('a stalled campaign', () => {
       [read('c1', { stats: stats({ stall: { ...STALLS.auto_paused_abandonment, paused_at: at } as AgencyStall }) })],
       NO_MISSED,
       fmt,
+      false,
     )[0]!;
     const first = pausedAt('2026-11-11T09:12:00Z');
     const again = pausedAt('2026-11-11T14:40:00Z');
@@ -120,7 +134,7 @@ describe('a stalled campaign', () => {
     expect(stillAcknowledged(again, ackOf(first))).toBe(false);
     expect(stillAcknowledged(pausedAt('2026-11-11T09:12:00Z'), ackOf(first))).toBe(true);
     // A stall with no instant holds on its code alone.
-    const [floor] = homeAttention([read('c1', { stats: stats({ stall: STALLS.no_carrier_capacity }) })], NO_MISSED, fmt);
+    const [floor] = homeAttention([read('c1', { stats: stats({ stall: STALLS.no_carrier_capacity }) })], NO_MISSED, fmt, false);
     expect(floor!.kind).toBe('stall:no_carrier_capacity');
   });
 
@@ -129,6 +143,7 @@ describe('a stalled campaign', () => {
       [read('c1', { stats: stats({ stall: STALLS.no_agents_available, other_stalls: ['outside_calling_hours'] }) })],
       NO_MISSED,
       fmt,
+      false,
     );
     expect(items.map((i) => i.id)).toEqual(['stall:c1']);
   });
@@ -152,7 +167,7 @@ describe('abandonment against the ceiling', () => {
   });
 
   it('is a row on a running campaign, in the Overview’s words, linking to Health', () => {
-    const near = homeAttention([read('c1', { stats: rate(3, 100) })], NO_MISSED, fmt);
+    const near = homeAttention([read('c1', { stats: rate(3, 100) })], NO_MISSED, fmt, false);
     expect(near).toEqual([expect.objectContaining({
       id: 'abandonment:c1',
       tone: 'warning',
@@ -160,16 +175,17 @@ describe('abandonment against the ceiling', () => {
       detail: 'Over the last 24 hours. Above the ceiling the guardrail pauses the campaign.',
       to: '/agency/campaigns/c1/health',
     })]);
-    const over = homeAttention([read('c1', { stats: rate(4, 100) })], NO_MISSED, fmt);
+    const over = homeAttention([read('c1', { stats: rate(4, 100) })], NO_MISSED, fmt, false);
     expect(over[0]).toMatchObject({ tone: 'danger', title: 'Abandonment 4% is over the 3% ceiling' });
   });
 
   it('is a row on a paused campaign too, as on the Overview, but not beside an abandonment pause', () => {
-    expect(homeAttention([read('c1', { status: 'paused', stats: rate(4, 100) })], NO_MISSED, fmt).map((i) => i.id)).toEqual(['abandonment:c1']);
+    expect(homeAttention([read('c1', { status: 'paused', stats: rate(4, 100) })], NO_MISSED, fmt, false).map((i) => i.id)).toEqual(['abandonment:c1']);
     const paused = homeAttention(
       [read('c1', { stats: { ...rate(4, 100), stall: STALLS.auto_paused_abandonment } })],
       NO_MISSED,
       fmt,
+      false,
     );
     expect(paused.map((i) => i.id)).toEqual(['stall:c1']);
   });
@@ -181,6 +197,7 @@ describe('overdue callbacks', () => {
       [read('c1', { overdue: 7 }), read('c2', { overdue: 0 }), read('c3', { overdue: 1 }), read('c4')],
       NO_MISSED,
       fmt,
+      false,
     );
     expect(items.map((i) => [i.id, i.title, i.to])).toEqual([
       ['callbacks-overdue:c1', '7 callbacks overdue', '/agency/campaigns/c1/callbacks'],
@@ -193,6 +210,7 @@ describe('overdue callbacks', () => {
       [read('c1', { allocation: allocationFacts({ callbacks_overdue: 3, callbacks_overdue_unassigned: 1, callbacks_overdue_absent_owner: 2 }) })],
       NO_MISSED,
       fmt,
+      false,
     );
     expect(item!.detail).toBe('1 has no owner. 2 belong to an agent who is away. Customers were promised these calls.');
     expect(item!.action).toBe('Open callbacks');
@@ -201,21 +219,21 @@ describe('overdue callbacks', () => {
 
 describe('the Overview’s other rows (B28a: Home never disagrees with the page it links to)', () => {
   it('an unstaffed running campaign: "No agents online", a warning the badge counts, opening the floor', () => {
-    const items = homeAttention([read('c1', { staffing: { staffed: 0, online: 0 } })], NO_MISSED, fmt);
+    const items = homeAttention([read('c1', { staffing: { staffed: 0, online: 0 } })], NO_MISSED, fmt, false);
     expect(items).toEqual([expect.objectContaining({
       id: 'no-agents:c1', tone: 'warning', title: 'No agents online', detail: 'Nobody is assigned to this campaign yet.',
       to: '/agency/campaigns/c1/agents', action: 'Open the floor',
     })]);
     expect(homeBadgeCount(items)).toBe(1);
     // Assigned agents who are all signed out: the same row.
-    expect(homeAttention([read('c1', { staffing: { staffed: 2, online: 0 } })], NO_MISSED, fmt)[0]!.detail)
+    expect(homeAttention([read('c1', { staffing: { staffed: 2, online: 0 } })], NO_MISSED, fmt, false)[0]!.detail)
       .toBe('None of the 2 assigned agents is on the floor. Nothing dials until one joins.');
     // Paused: nothing dials anyway, so an empty floor is not a problem.
-    expect(homeAttention([read('c1', { status: 'paused', staffing: { staffed: 0, online: 0 } })], NO_MISSED, fmt)).toEqual([]);
+    expect(homeAttention([read('c1', { status: 'paused', staffing: { staffed: 0, online: 0 } })], NO_MISSED, fmt, false)).toEqual([]);
   });
 
   it('contacts held by agents who are away', () => {
-    const [item] = homeAttention([read('c1', { allocation: allocationFacts({ held_by_absent: 4 }) })], NO_MISSED, fmt);
+    const [item] = homeAttention([read('c1', { allocation: allocationFacts({ held_by_absent: 4 }) })], NO_MISSED, fmt, false);
     expect(item).toMatchObject({ id: 'held-by-absent:c1', tone: 'warning', title: '4 due contacts held by agents who are away' });
     expect(homeBadgeCount([item!])).toBe(1);
   });
@@ -228,6 +246,7 @@ describe('the Overview’s other rows (B28a: Home never disagrees with the page 
       })],
       NO_MISSED,
       fmt,
+      false,
     );
     expect(items.map((i) => [i.id, i.tone, i.title, i.to, homeBadgeCount([i]) === 1])).toEqual([
       ['carrier-failures:c1', 'info', '3 dials failed at the carrier', '/agency/campaigns/c1/health?range=today', false],
@@ -238,13 +257,13 @@ describe('the Overview’s other rows (B28a: Home never disagrees with the page 
   });
 
   it('calling hours left at the default, as information', () => {
-    const items = homeAttention([read('c1', { settings: settingsFacts({ calling_hours_default: true }) })], NO_MISSED, fmt);
+    const items = homeAttention([read('c1', { settings: settingsFacts({ calling_hours_default: true }) })], NO_MISSED, fmt, false);
     expect(items).toEqual([expect.objectContaining({ id: 'calling-hours-default:c1', tone: 'info', to: '/agency/campaigns/c1/settings' })]);
     expect(homeBadgeCount(items)).toBe(0);
   });
 
   it('a part not known yet says nothing (no guess)', () => {
-    expect(homeAttention([read('c1', { staffing: null, allocation: null, today: null, settings: null })], NO_MISSED, fmt)).toEqual([]);
+    expect(homeAttention([read('c1', { staffing: null, allocation: null, today: null, settings: null })], NO_MISSED, fmt, false)).toEqual([]);
   });
 
   it('every row the Overview lists for a campaign is on Home, in its tone and words', () => {
@@ -265,7 +284,7 @@ describe('the Overview’s other rows (B28a: Home never disagrees with the page 
         allocation: attentionAllocation(a),
         today: attentionRangeFigures(h),
         settings: attentionSettings(s.settings),
-      })], NO_MISSED, fmt);
+      })], NO_MISSED, fmt, false);
       expect(overview.length).toBeGreaterThan(3);
       expect(home.map((i) => [i.id, i.tone, i.title])).toEqual(overview.map((i) => [`${i.id}:c1`, i.tone, i.title]));
     }
@@ -276,32 +295,32 @@ describe('missed inbound calls', () => {
   const count = (open: number, capped = false) => ({ open, open_capped: capped, has_rows: true });
 
   it('is a row when the reader gets the Missed list and calls are open', () => {
-    const [item] = homeAttention([], { available: true, count: count(3) }, fmt);
+    const [item] = homeAttention([], { available: true, count: count(3) }, fmt, false);
     expect(item).toMatchObject({
       id: 'missed', tone: 'warning', title: '3 missed inbound calls to follow up', to: '/agency/inbound/missed', campaign: null,
     });
-    expect(homeAttention([], { available: true, count: count(150, true) }, fmt)[0]!.title).toBe(
+    expect(homeAttention([], { available: true, count: count(150, true) }, fmt, false)[0]!.title).toBe(
       'More than 99 missed inbound calls to follow up',
     );
   });
 
   it('offers "Got it" until the count is capped, which can no longer grow to bring it back', () => {
-    expect(homeAttention([], { available: true, count: count(99) }, fmt)[0]!.ackable).toBe(true);
-    const capped = homeAttention([], { available: true, count: count(99, true) }, fmt)[0]!;
+    expect(homeAttention([], { available: true, count: count(99) }, fmt, false)[0]!.ackable).toBe(true);
+    const capped = homeAttention([], { available: true, count: count(99, true) }, fmt, false)[0]!;
     expect(capped.ackable).toBe(false);
     expect(stillAcknowledged(capped, ackOf(capped))).toBe(false);
   });
 
   it('is no row without access, with none open, or before the count answers', () => {
-    expect(homeAttention([], { available: false, count: count(3) }, fmt)).toEqual([]);
-    expect(homeAttention([], { available: true, count: count(0) }, fmt)).toEqual([]);
-    expect(homeAttention([], { available: true, count: null }, fmt)).toEqual([]);
+    expect(homeAttention([], { available: false, count: count(3) }, fmt, false)).toEqual([]);
+    expect(homeAttention([], { available: true, count: count(0) }, fmt, false)).toEqual([]);
+    expect(homeAttention([], { available: true, count: null }, fmt, false)).toEqual([]);
   });
 });
 
 describe('the list', () => {
   it('is empty when nothing holds (the "Nothing needs you right now" state)', () => {
-    expect(homeAttention([read('c1'), read('c2', { status: 'paused' })], NO_MISSED, fmt)).toEqual([]);
+    expect(homeAttention([read('c1'), read('c2', { status: 'paused' })], NO_MISSED, fmt, false)).toEqual([]);
   });
 
   it('puts what stopped a campaign first, then late callbacks, the other dangers, warnings (missed calls last among them), then information (LF9), keeping campaign order within a rank', () => {
@@ -315,6 +334,7 @@ describe('the list', () => {
       ],
       { available: true, count: { open: 1, open_capped: false, has_rows: true } },
       fmt,
+      false,
     );
     expect(items.map((i) => [i.id, homeRank(i)])).toEqual([
       ['stall:c', 'stop'],
@@ -344,9 +364,9 @@ describe('the list', () => {
   });
 
   it('marks late callbacks whose owner is away, which a supervisor could give to free agents', () => {
-    const [late] = homeAttention([read('c1', { allocation: allocationFacts({ callbacks_overdue: 4, callbacks_overdue_absent_owner: 3 }) })], NO_MISSED, fmt);
+    const [late] = homeAttention([read('c1', { allocation: allocationFacts({ callbacks_overdue: 4, callbacks_overdue_absent_owner: 3 }) })], NO_MISSED, fmt, false);
     expect(late).toMatchObject({ id: 'callbacks-overdue:c1', handOff: true });
-    const [owned] = homeAttention([read('c1', { allocation: allocationFacts({ callbacks_overdue: 4 }) })], NO_MISSED, fmt);
+    const [owned] = homeAttention([read('c1', { allocation: allocationFacts({ callbacks_overdue: 4 }) })], NO_MISSED, fmt, false);
     expect(owned!.handOff).toBeUndefined();
   });
 
@@ -359,6 +379,7 @@ describe('the list', () => {
       ],
       { available: true, count: { open: 2, open_capped: false, has_rows: true } },
       fmt,
+      false,
     );
     expect(homeNeeds(items).map((i) => i.id)).toEqual(['stall:c', 'missed']);
     expect(homeWaiting(items).map((i) => i.id)).toEqual(['stall:a', 'stall:b']);
@@ -369,7 +390,7 @@ describe('what the Home badge counts', () => {
   const missed = { available: true, count: { open: 5, open_capped: false, has_rows: true } };
 
   it.each(AGENCY_STALL_PRIORITY)('%s counts only when it is a danger or a warning', (code) => {
-    const items = homeAttention([read('c1', { stats: stats({ stall: STALLS[code] }) })], NO_MISSED, fmt);
+    const items = homeAttention([read('c1', { stats: stats({ stall: STALLS[code] }) })], NO_MISSED, fmt, false);
     expect(homeBadgeCount(items)).toBe(EXPECTED[code].tone === 'info' ? 0 : 1);
   });
 
@@ -383,6 +404,7 @@ describe('what the Home badge counts', () => {
       ],
       missed,
       fmt,
+      false,
     );
     // callbacks-overdue:b, stall:b, stall:c, abandonment:c, abandonment:d — not stall:a, not missed.
     expect(items).toHaveLength(7);
@@ -393,7 +415,7 @@ describe('what the Home badge counts', () => {
   });
 
   it('is zero when only missed calls and waiting campaigns are on the list', () => {
-    const items = homeAttention([read('a', { stats: stats({ stall: STALLS.outside_calling_hours }) })], missed, fmt);
+    const items = homeAttention([read('a', { stats: stats({ stall: STALLS.outside_calling_hours }) })], missed, fmt, false);
     expect(items).toHaveLength(2);
     expect(homeBadgeCount(items)).toBe(0);
   });

@@ -42,6 +42,17 @@ export const ACCOUNT_HOLD_PAUSE = {
   action: 'Calls start again only after access is restored and you resume the campaign.',
 } as const;
 
+/**
+ * {@link ACCOUNT_HOLD_PAUSE} for a campaign paused now, where the reader is told what to do next:
+ * while the hold lasts, as it is; once access is restored (the campaign stays paused until someone
+ * resumes it), the action says access is back, as the badge's tooltip does (TA50). `onHold` is
+ * `useTenantAccess().readOnly`. A record of a past pause (the activity log, the lifecycle) keeps
+ * {@link ACCOUNT_HOLD_PAUSE}.
+ */
+export function accountHoldPause(onHold: boolean): { by: string; cause: string; action: string } {
+  return onHold ? ACCOUNT_HOLD_PAUSE : { ...ACCOUNT_HOLD_PAUSE, action: 'Access is restored: resume the campaign to start calls again.' };
+}
+
 /** "On hold since 13 Dec 2026, 3:00 PM", on the reader’s clock; null when `since` does not parse. */
 export function formatOnHoldSince(since: string): string | null {
   const at = new Date(since);

@@ -6,6 +6,7 @@
  * spelling. Labels shown only to the operator may stay operational.
  */
 import type { TenantAccessReason } from '@magick-agency/contracts/api/platform/tenant-access';
+import { AGENCY_INBOUND_ON_HOLD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import type {
   SuperAdminTenantAccess,
   SuperAdminTenantAccessImpact,
@@ -78,13 +79,17 @@ export function agentMessageFor(mode: AgentMessageMode, message: string, custom:
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
 
-/** The impact preview shown before a hold is confirmed, one sentence per count. */
+/**
+ * The impact preview shown before a hold is confirmed, one sentence per count. A held tenant's
+ * callers hear the on-hold words (docs/tenant-access.md TA49), not the closed message's "call again
+ * during our opening hours", so the line quotes them from the contract the router speaks from.
+ */
 export function impactSentences(impact: SuperAdminTenantAccessImpact): string[] {
   return [
     `${plural(impact.running_campaigns, 'running campaign', 'running campaigns')} will be paused.`,
     `${plural(impact.calls_in_progress, 'call in progress', 'calls in progress')} will finish.`,
     `${plural(impact.agents_online, 'agent online', 'agents online')} cannot take new calls.`,
-    `Callers to ${plural(impact.inbound_numbers, 'inbound number', 'inbound numbers')} will hear the closed message.`,
+    `Callers to ${plural(impact.inbound_numbers, 'inbound number', 'inbound numbers')} will hear “${AGENCY_INBOUND_ON_HOLD_WORDS}”`,
   ];
 }
 

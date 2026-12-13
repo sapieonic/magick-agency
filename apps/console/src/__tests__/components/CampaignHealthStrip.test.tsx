@@ -20,6 +20,12 @@ const mocks = vi.hoisted(() => ({
   trackAgencyCampaignStallExpanded: vi.fn(),
 }));
 
+/** Whether the account is on hold now (`useTenantAccess().readOnly`); not on hold unless a test says so. */
+const hold = vi.hoisted(() => ({ readOnly: false }));
+vi.mock('../../contexts/TenantAccessContext', () => ({
+  useTenantAccess: () => ({ view: null, readOnly: hold.readOnly, applyStationAccess: () => {} }),
+}));
+
 vi.mock('../../analytics/events', () => ({
   trackAgencyCampaignStallSurfaced: mocks.trackAgencyCampaignStallSurfaced,
   trackAgencyCampaignStallExpanded: mocks.trackAgencyCampaignStallExpanded,
@@ -72,6 +78,7 @@ function renderStrip(props: Partial<Parameters<typeof CampaignHealthStrip>[0]> =
 beforeEach(() => {
   vi.clearAllMocks();
   resetSurfacedStallsForTests();
+  hold.readOnly = false;
 });
 afterEach(cleanup);
 
@@ -114,6 +121,45 @@ describe('the diagnosis banner', () => {
     const items = within(list).getAllByRole('listitem').map((li) => li.textContent);
     expect(items).toEqual(['Do Not Call check unavailable', 'Unusually many failed calls']);
     expect(mocks.trackAgencyCampaignStallExpanded).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a campaign the account hold paused (TA50)', () => {
+  const HELD = stats({ stall: { code: 'auto_paused_account_on_hold', paused_at: '2026-12-13T09:30:00.000Z' } });
+
+  it('while the account is on hold, says so', () => {
+    hold.readOnly = true;
+    renderStrip({ stats: HELD });
+    const banner = screen.getByTestId('health-strip-diagnosis');
+    expect(within(banner).getByText('Paused automatically — your organisation’s account is on hold.')).toBeTruthy();
+    expect(banner.textContent).toContain('No calls are placed while the account is on hold.');
+    expect(banner.textContent).toContain('Calls start again only after access is restored and you resume the campaign.');
+  });
+
+  it('once access is restored, says access is back and to resume it, as the badge does', () => {
+    renderStrip({ stats: HELD });
+    const banner = screen.getByTestId('health-strip-diagnosis');
+    expect(
+      within(banner).getByText('Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.'),
+    ).toBeTruthy();
+    expect(banner.textContent).toContain('No calls are placed until it is resumed.');
+    expect(banner.textContent).not.toMatch(/is on hold|after access is restored/);
+  });
+
+  it('names it in the disclosure by whether the hold is still on', () => {
+    // Its own label in the list, wherever it is ranked: "Paused: account on hold", then the badge's words.
+    const withHold = stats({ ...STALLED, other_stalls: ['auto_paused_account_on_hold', 'dnc_unavailable'] });
+    hold.readOnly = true;
+    renderStrip({ stats: withHold });
+    fireEvent.click(screen.getByRole('button', { name: /2 additional blockers/ }));
+    expect(within(screen.getByTestId('health-strip-others')).getAllByRole('listitem').map((li) => li.textContent))
+      .toEqual(['Paused: account on hold', 'Do Not Call check unavailable']);
+    cleanup();
+    hold.readOnly = false;
+    renderStrip({ stats: withHold });
+    fireEvent.click(screen.getByRole('button', { name: /2 additional blockers/ }));
+    expect(within(screen.getByTestId('health-strip-others')).getAllByRole('listitem').map((li) => li.textContent))
+      .toEqual(['Paused while on hold', 'Do Not Call check unavailable']);
   });
 });
 

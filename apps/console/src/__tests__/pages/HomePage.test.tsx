@@ -393,6 +393,39 @@ describe('the campaign filter', () => {
   });
 });
 
+describe('a campaign the account hold paused (TA50)', () => {
+  const held = () => board([
+    onBoard('c1', {
+      status: 'paused',
+      name: 'Card follow-up',
+      stats: stats({ stall: { code: 'auto_paused_account_on_hold', paused_at: '2026-12-13T09:30:00Z' } }),
+    }),
+  ]);
+  const RESTORED = 'Paused while your organisation’s account was on hold. Access is restored: resume the campaign to start calls again.';
+
+  it('reads as on hold, in Needs you now and on its card, while the hold lasts', async () => {
+    mocks.getAgencyHomeBoard.mockResolvedValue(held());
+    mocks.readOnly = true;
+    renderHome();
+    const row = await screen.findByTestId('home-attention-stall:c1');
+    expect(row.textContent).toContain('Paused: account on hold');
+    expect(row.textContent).toContain('Paused automatically — your organisation’s account is on hold.');
+    expect((await screen.findByTestId('home-campaign-c1')).textContent).toContain('Paused automatically — your organisation’s account is on hold.');
+  });
+
+  it('says access is back and to resume it, as the badge does, once access is restored', async () => {
+    mocks.getAgencyHomeBoard.mockResolvedValue(held());
+    renderHome();
+    const row = await screen.findByTestId('home-attention-stall:c1');
+    expect(row.textContent).toContain('Paused while on hold');
+    expect(row.textContent).toContain(RESTORED);
+    expect(row.textContent).not.toContain('account is on hold');
+    const card = await screen.findByTestId('home-campaign-c1');
+    expect(card.textContent).toContain(RESTORED);
+    expect(card.textContent).not.toContain('account is on hold');
+  });
+});
+
 describe('the campaign cards', () => {
   it('show status, calls live and how much of the list is done', async () => {
     mocks.getAgencyHomeBoard.mockResolvedValue(board([

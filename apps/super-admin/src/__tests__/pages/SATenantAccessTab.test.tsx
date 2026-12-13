@@ -227,7 +227,7 @@ describe('putting an account on hold', () => {
     const impact = await within(dialog).findByTestId('tenant-access-impact');
     expect(impact.textContent).toBe(
       '3 running campaigns will be paused.2 calls in progress will finish.12 agents online cannot take new calls.'
-      + 'Callers to 4 inbound numbers will hear the closed message.',
+      + 'Callers to 4 inbound numbers will hear “Thank you for calling. This service is not available right now. Please try again later. Goodbye.”',
     );
     expect(mocks.getTenantAccessImpact).toHaveBeenCalledWith('t-1');
     expect(mocks.setTenantAccess).not.toHaveBeenCalled();

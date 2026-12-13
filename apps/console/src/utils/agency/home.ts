@@ -11,7 +11,7 @@ import {
   type AgencyHomeCampaignStats,
   type AgencyHomeStatusChange,
 } from '@magick-agency/contracts/api/agency/home';
-import { AGENCY_STALL_LABELS, stallCopy } from '../agencyHealthStrip';
+import { stallCopy, stallLabel } from '../agencyHealthStrip';
 import { campaignTabHref, type CampaignTabId } from '../agencyCampaignTabs';
 import { plural } from '../format/number';
 import { badgeText } from '../badgeText';
@@ -302,11 +302,15 @@ export function homeAttentionFacts(read: HomeCampaignRead): CampaignAttentionFac
  *
  * The page splits it ({@link homeNeeds}, {@link homeWaiting}); the badge counts
  * {@link homeBadgeCount}.
+ *
+ * `onHold` is whether the account is on hold now (`useTenantAccess().readOnly`): a campaign the hold
+ * paused keeps its stall after a restore, and its row then says access is back (TA50).
  */
 export function homeAttention(
   reads: readonly HomeCampaignRead[],
   missed: HomeMissed,
   formatInstant: (iso: string) => string,
+  onHold: boolean,
 ): HomeAttentionItem[] {
   const items: HomeAttentionItem[] = [];
 
@@ -321,8 +325,8 @@ export function homeAttention(
         id: `stall:${campaign.id}`,
         tone: route.tone,
         campaign: about,
-        title: AGENCY_STALL_LABELS[stall.code],
-        detail: stallCopy(stall, formatInstant).headline,
+        title: stallLabel(stall.code, onHold),
+        detail: stallCopy(stall, formatInstant, { onHold }).headline,
         at: 'paused_at' in stall ? stall.paused_at : null,
         action: route.action,
         to: campaignTabHref(route.tab, campaign.id),

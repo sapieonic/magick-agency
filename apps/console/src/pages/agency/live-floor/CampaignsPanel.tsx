@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Pause, Play, Send, TriangleAlert } from 'lucide-react';
 import { getAgencyCampaign } from '../../../api/agencyCampaigns';
 import { useTenant } from '../../../contexts/TenantContext';
+import { useTenantAccess } from '../../../contexts/TenantAccessContext';
 import { campaignCards, type LiveFloorCampaignCard } from '../../../utils/agency/liveFloor';
 import type { HomeCampaignRead } from '../../../utils/agency/home';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
@@ -41,7 +42,8 @@ export const CampaignsPanel = memo(function CampaignsPanel({
   onChanged: () => void;
   willPay?: Readonly<Record<string, number>>;
 }) {
-  const cards = useMemo(() => campaignCards(reads, whenShort), [reads]);
+  const { readOnly: onHold } = useTenantAccess();
+  const cards = useMemo(() => campaignCards(reads, whenShort, onHold), [reads, onHold]);
   const running = reads.filter((r) => r.campaign.status === 'running').length;
   return (
     <FloorPane
