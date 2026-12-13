@@ -8,6 +8,8 @@ vi.hoisted(() => {
   process.env['DIALER_ANALYSIS_ENABLED'] = 'true';
   process.env['DIALER_TRANSCRIBE_API_KEY'] = 'tenant-access-not-a-real-key';
   process.env['DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS'] = '0';
+  // Automations on, so the hooks' gate answering false can only be the hold.
+  process.env['FF_AGENCY_AUTOMATIONS'] = 'true';
 });
 
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
@@ -53,8 +55,8 @@ import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
  *    the outcome hook's gate answers false for the held tenant;
  *  - an on-demand report export of the held tenant still runs: assembled and sent to the renderer.
  *
- * Mutation-checked: dropping each of the three skips (analysis, report tick, automation worker)
- * turns its case red.
+ * Mutation-checked: dropping each of the four skips (the analysis enqueue, the report tick, the
+ * automation worker, the hooks' `readAutomationGate`) turns its case red.
  */
 
 const X = DEFAULTS.tenantId; // on hold
@@ -281,13 +283,12 @@ describe('automations on hold (TA10)', () => {
     expect(isEnabled).not.toHaveBeenCalledWith(X, XA);
   });
 
-  it('the outcome and transition hooks` gate answers false for the held tenant, the flag for the active one', async () => {
+  it('the outcome and transition hooks` gate answers false for the held tenant with automations on; true for the active one', async () => {
     expect(await readAutomationGate(X, XA)).toBe(false);
     expect(await readAutomationGate(X, XA, 'campaign_transition')).toBe(false);
-    // The active tenant reads `agency_automations_enabled` as before (whatever it answers here).
+    expect(await readAutomationGate(Y, YA)).toBe(true);
+    // Restored: the flag answers again.
     resetTenantAccessGate();
-    const unheld = await readAutomationGate(X, XA);
-    holdTenants(X);
-    expect(await readAutomationGate(Y, YA)).toBe(unheld);
+    expect(await readAutomationGate(X, XA)).toBe(true);
   });
 });
