@@ -41,7 +41,7 @@ file they changed keeps its earlier count. The files predictive dialling's phase
 show `—` too (their printed counts are in the PR); a unit file it changed shows the count Vitest
 printed that day, which also corrects an older stale count. So do the files its phase 2 added
 (2026-12-06, the counts in the PR); a file it changed keeps its earlier count. The files tenant
-access phase 1 (TA1–TA47, 2026-12-13) added show `—` (their printed counts are in the PR); a file it
+access phase 1 (TA1–TA50, 2026-12-13) added show `—` (their printed counts are in the PR); a file it
 changed keeps its earlier count.
 
 For how the pieces fit together, read [`architecture.md`](architecture.md); for boundaries,
@@ -1466,7 +1466,7 @@ Files: `bridge-analysis-hooks.ts`, `concurrency-control.ts`, `inbound-call-route
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/seams/push-sender.test.ts` | 3 |
-| `apps/server/test/unit/seams/tenant-access-gate.test.ts` | 2 |
+| `apps/server/test/unit/seams/tenant-access-gate.test.ts` | — |
 
 ### `apps/server/src/services/`
 
@@ -1594,7 +1594,7 @@ Files: `gemini-transcriber.ts`, `index.ts`, `recording-fetcher.ts`, `sarvam-tran
 
 ### `apps/server/src/tenant-access/`
 
-Tenant access (docs/tenant-access.md): a super admin puts an organisation's account on hold. `types.ts` (the cached state, its IPC form, `TenantNotFoundError`), `views.ts` (what an agent and staff are shown, TA13; the `x-tenant-access` header, TA14; the session's `access` map; the super admin's view), `tenant-access.service.ts` (`TenantAccessService`: the whole `tenant_access` table in memory, the boot load and 30 s reload, `onChange`, the gates' reads, and the one writer, `set` and `restore`, in the pinned order of TA7 with both audit rows of TA12; `setTenantHoldHook`, registered by the agency area), `index.ts` (one service per process: `initTenantAccessService`, `getTenantAccessService`, `peekTenantAccessService`), `request-gate.ts` (gate 1, the last step of `tenantContextMiddleware`: `applyTenantAccessGate`, `evaluateTenantRequest`, `routeKeyOf`, the 423 body; TA3–TA5, docs/tenant-access.md §7.1), `write-allow-list.ts` (`TENANT_WRITE_ALLOW_LIST`, the writes allowed on hold, each with its TA3 reason). It imports the db repository, contracts and the audit writers. The platform bootstrap, the media child's boot, the cluster relay, the super-admin routes, the session payload, the tenant-context middleware and the invite claim import it, and so do the agency area's hold hook (`bootstrap/agency.ts`, `agency/account-hold-pause.ts`) and station relay (`agency/station-registry.ts`, `agency/station-socket.ts`); the voice engine, inbound, analysis, the automations and the reports tick read only the seam `seams/tenant-access-gate.ts`. The SQL is `packages/db/src/repositories/tenant-access.repository.ts` (0101).
+Tenant access (docs/tenant-access.md): a super admin puts an organisation's account on hold. `types.ts` (the cached state, its IPC form, `TenantNotFoundError`), `views.ts` (what an agent and staff are shown, TA13; the `x-tenant-access` header, TA14; the session's `access` map; the super admin's view), `tenant-access.service.ts` (`TenantAccessService`: the whole `tenant_access` table in memory, the boot load and 30 s reload, `onChange`, the gates' reads, and the one writer, `set` and `restore`, in the pinned order of TA7 with both audit rows of TA12; `setTenantHoldHook`, registered by the agency area), `index.ts` (one service per process: `initTenantAccessService`, `getTenantAccessService`, `peekTenantAccessService`), `request-gate.ts` (gate 1, the last step of `tenantContextMiddleware`: `applyTenantAccessGate`, `evaluateTenantRequest`, `routeKeyOf`, the 423 body; TA3–TA5, docs/tenant-access.md §7.1), `write-allow-list.ts` (`TENANT_WRITE_ALLOW_LIST`, the writes allowed on hold, each with its TA3 reason). It imports the db repository, contracts and the audit writers. The platform bootstrap, the media child's boot, the cluster relay, the super-admin routes, the session payload, the tenant-context middleware and the invite claim import it, and so do the agency area's hold hook (`bootstrap/agency.ts`, `agency/account-hold-pause.ts`) and station relay (`agency/station-registry.ts`, `agency/station-socket.ts`); the voice engine, inbound, analysis, the automations, the reports tick and the join routes' rehydrate-only check (`api/routes/agency/helpers.ts` `refuseNewSessionOnHold`, TA48) read only the seam `seams/tenant-access-gate.ts`. The SQL is `packages/db/src/repositories/tenant-access.repository.ts` (0101).
 
 Files: `index.ts`, `request-gate.ts`, `tenant-access.service.ts`, `types.ts`, `views.ts`, `write-allow-list.ts`
 
@@ -2679,7 +2679,7 @@ Files: `AuthContext.tsx`, `FeatureFlagsContext.tsx`, `GovernanceContext.tsx`, `T
 
 ### Tenant access in the console (`contexts/TenantAccessContext.tsx` and its parts)
 
-What the console shows while the organisation's account is on hold (docs/tenant-access.md §8.2): `api/tenantAccessSignal.ts` (the pub-sub `apiFetch` feeds from every `x-tenant-access` header and every 423 `tenant_read_only`), `contexts/TenantAccessContext.tsx` (the one listener: the view from the session's `access`, one debounced session re-read on a signal that disagrees, the station frame shown at once, a re-read on focus while held; `useTenantAccess`, failing open outside the provider), `components/layout/TenantAccessBanner.tsx` (the banner on the shell, the station and the `/dialer/*` pages), `utils/tenantAccessCopy.ts` (the fixed copy, `ON_HOLD_CONTROL_HINT`, `formatOnHoldSince`, `levelBlocksWrites`), `utils/tenantAccessFrame.ts` (the frame's view validated). The controls the hold turns off and the refusal copy live in their own components and copy files (the doc's §8.2 lists them).
+What the console shows while the organisation's account is on hold (docs/tenant-access.md §8.2): `api/tenantAccessSignal.ts` (the pub-sub `apiFetch` feeds from every `x-tenant-access` header and every 423 `tenant_read_only`), `contexts/TenantAccessContext.tsx` (the one listener: the view from the session's `access`, one debounced session re-read on a signal that disagrees, the station frame shown at once until a read started after it lands, a re-read on focus while held, sign-out dropping both; `useTenantAccess`, failing open outside the provider), `components/layout/TenantAccessBanner.tsx` (the banner on the shell, the station and the `/dialer/*` pages), `utils/tenantAccessCopy.ts` (the fixed copy, `ON_HOLD_CONTROL_HINT`, `formatOnHoldSince`, `levelBlocksWrites`), `utils/tenantAccessFrame.ts` (the frame's view validated). The controls the hold turns off and the refusal copy live in their own components and copy files (the doc's §8.2 lists them).
 
 | Test file | Cases |
 |---|---|
@@ -2687,6 +2687,8 @@ What the console shows while the organisation's account is on hold (docs/tenant-
 | `apps/console/src/__tests__/contexts/TenantAccessContext.test.tsx` | — |
 | `apps/console/src/__tests__/components/TenantAccessBanner.test.tsx` (with the "Paused: account on hold" badge) | — |
 | `apps/console/src/__tests__/pages/AgentConsolePage.tenantAccess.test.tsx` | — |
+| `apps/console/src/__tests__/components/ConsoleLayout.tenantAccess.test.tsx` (the banner in the shell) | — |
+| `apps/console/src/__tests__/routing/appAgentFrameBanner.test.tsx` (the banner on every `/dialer/*` route) | — |
 | `apps/console/src/__tests__/utils/tenantAccessCopy.test.ts` (the refusal copy and the activity log's auto-pause) | — |
 
 ### `apps/console/src/hooks/`

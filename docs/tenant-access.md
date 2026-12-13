@@ -4,7 +4,7 @@ A super admin can put an organisation's account **on hold**. While it is on hold
 organisation's people can still sign in, read everything and finish what is already in progress,
 but they cannot change anything, no new call starts, the running campaigns pause, and nothing
 resumes by itself when access is restored. Phase 1 ("Tenant access controls, phase 1") is built
-(2026-12-13); the lead's rulings on the plan are binding. This doc holds the rulings TA1–TA47, the
+(2026-12-13); the lead's rulings on the plan are binding. This doc holds the rulings TA1–TA50, the
 storage, the wire, how a change reaches every process, the server's gates, the three apps, the
 tests, where the work stands and what is not built yet.
 
@@ -63,7 +63,7 @@ skipped, no catch-up) included (§2.3).
 | TA17 | Invite claim | `POST /invites/:token/claim` into a read-only tenant is refused with the 423 body | **Decided** (D2) |
 | TA18 | Copy | Simple Indian English, British spelling. The fixed strings are the contract's (§4.1) and the apps' (§8) | **Decided** |
 
-### 2.2 The build's rulings (TA19–TA47)
+### 2.2 The build's rulings (TA19–TA50)
 
 The calls each work package made while building, numbered on from TA18 in one sequence; the
 package's own ID is kept in brackets. The lead reviewed every one and accepted it; the owner may still overturn any of them.
@@ -99,6 +99,9 @@ package's own ID is kept in brackets. The lead reviewed every one and accepted i
 | TA45 (F4) | Off, not hidden | Controls the hold refuses are turned off rather than hidden, with the fixed line beside them; My contacts' Call follows its own gate, which hides the button and says the reason | Decided (lead) |
 | TA46 (F5) | Missed in the app | Missed's Mark handled, Reopen and Claim are off too: the server refuses all three and the console turns them off, so the app matches. The soft phone's Close stays on | **Decided** (lead) |
 | TA47 (F6) | Joining on the pre-flight | Joining is turned off on the pre-flight too (its Start work is the join), not only on My campaigns | Decided (lead) |
+| TA48 (G1) | Rejoin to finish a call | The join (`POST /proxy/agency/sessions`) and the soft-phone open (`POST /proxy/agency/softphone/sessions`) pass the request gate. While on hold their routes rehydrate only the agent's live session they name (`refuseNewSessionOnHold`, `api/routes/agency/helpers.ts`), so a station reloaded or reconnected mid-call or in wrap-up gets its call back and files the outcome (TA3). A new session is refused 423 with the gate's body, before staffing and before the soft-phone flag, so the reason given is the hold | Decided (lead) |
+| TA49 (G2) | The on-hold inbound words | A caller to a held organisation hears "Thank you for calling. This service is not available right now. Please try again later. Goodbye." (`AGENCY_INBOUND_ON_HOLD_WORDS`, the proposal's sentence), not the closed message: "call again during our opening hours" would not help while the hold lasts. Spoken by the carrier only (`{ kind: 'spoken', message: 'on_hold' }`), so no recording of it exists | Decided (lead) |
+| TA50 (G3) | The hold's words where pacing speaks | While on hold the station's paused line reads "Calls are paused while your organisation’s account is on hold." (not "for a short while"), and a paused campaign on the agent's home (console and app) reads "Paused: account on hold". After a restore, a campaign the hold paused shows **Paused while on hold** until it is resumed | Decided (lead) |
 
 ### 2.3 The plan's review IDs (D1–D3, R1–R13)
 
@@ -141,13 +144,15 @@ plan.
 | `internal_note` | NULL or up to 2000 |
 | `since` | When the current level began; kept when only the text changes (TA11) |
 | `set_by` | `REFERENCES super_admins ON DELETE SET NULL` |
-| `created_at`, `updated_at` | `updated_at` is set by the repository on every write (no trigger). Its epoch milliseconds are the view's `version` and the header's `v=` |
+| `created_at`, `updated_at` | `updated_at` is set by the repository on every write (no trigger): the clock at the write, and at least a millisecond past the previous value, so every write changes the version. Its epoch milliseconds are the view's `version` and the header's `v=` |
 
 The same migration adds `account_on_hold` to `agency_campaigns.pause_reason` (a small table: the
 CHECK dropped and added again, validated) and to `agency_inbound_calls.closed_cause` (`NOT VALID`,
 as 0098: widening cannot make a row invalid). Its down deletes the table, writes
 `supervisor` over any `account_on_hold` pause (the nearest reason the old CHECK knows: still paused,
-a supervisor resumes it) and restores both CHECKs as 0021 and 0030 left them.
+a supervisor resumes it), writes `switched_off` over any `account_on_hold` inbound row (a NOT VALID
+CHECK still applies on UPDATE, so the row would otherwise refuse every later update) and restores
+both CHECKs as 0021 and 0030 left them.
 
 The repository's reads and writes all join the setter's email (`set_by_email`). `lockByTenant`
 locks an existing row `FOR UPDATE`; `upsert` keeps `since` when the level is unchanged; `delete`
@@ -297,11 +302,15 @@ The same holds the other way round on restore: for up to about 30 s a process ma
 1. Add it to `TENANT_ACCESS_LEVELS` (contracts) and regenerate `literals.json`; add it to the Dart
    `TenantAccessLevel`.
 2. A new migration widens `ck_tenant_access_level` (never edit 0101).
-3. Build and fix every place the compiler then names: `formatTenantAccessHeader` (its switch is
-   exhaustive over the stored levels), the gates in `TenantAccessService` (today every non-active
-   level refuses everything), `evaluateTenantRequest` (the request gate), `stateFromWire`, the
-   super-admin schema's `level`, the console's `levelBlocksWrites` and the apps' copy.
-4. Decide what the new level allows, as a ruling here.
+3. Build and fix every place the compiler then names, each exhaustive over the levels:
+   `LEVEL_POLICY` in `tenant-access.service.ts` (what the level allows at each gate),
+   `formatTenantAccessHeader`, `evaluateTenantRequest` (the request gate), `SETTABLE_LEVELS` in
+   `api/validators/super-admin.validator.ts` (whether a super admin can set it) and the console's
+   `levelBlocksWrites`.
+4. By hand, since no compiler sees them: `stateFromWire` accepts any listed level as it is; the
+   apps' copy; the Dart app treats only `read_only` as on hold, so decide what it shows; the
+   super-admin form's level control.
+5. Decide what the new level allows, as a ruling here.
 
 ## 7. The server's gates
 
@@ -342,6 +351,8 @@ Default-deny: a write not here is refused. Each key is copied from the route tab
 
 | Route | TA3 reason |
 |---|---|
+| `POST /proxy/agency/sessions` | Finishing a call in progress: the route rehydrates the agent's live session on this campaign only; a new join is refused 423 by the route (TA48) |
+| `POST /proxy/agency/softphone/sessions` | The same for the soft phone: its live session in this account only (TA48) |
 | `POST /proxy/agency/sessions/:id/station-token` | Finishing a call in progress: a dropped station re-mints its token to reattach mid-call |
 | `POST /proxy/agency/sessions/:id/leave` | Leave |
 | `POST /proxy/agency/sessions/:id/break` | Break |
@@ -391,7 +402,7 @@ tests hold true of the real app (TA25).
 
 | Area | Routes | Why not TA3 |
 |---|---|---|
-| Starting work or a call (TA6) | `POST /proxy/agency/sessions` (join), `…/sessions/:id/available`, `…/sessions/:id/force-available`, `…/sessions/:id/redial`, `…/sessions/:id/softphone`, `POST /proxy/agency/softphone/sessions`, `POST /proxy/agency/softphone/calls`, `POST /proxy/agency/my-contacts/:contactId/call`, `POST /proxy/agency/my-contacts/retry`, `POST /proxy/agency/push-devices/:deviceId/test-ring` | Each starts a session, asks for calls or places one |
+| Starting work or a call (TA6) | `…/sessions/:id/available`, `…/sessions/:id/force-available`, `…/sessions/:id/redial`, `…/sessions/:id/softphone`, `POST /proxy/agency/softphone/calls`, `POST /proxy/agency/my-contacts/:contactId/call`, `POST /proxy/agency/my-contacts/retry`, `POST /proxy/agency/push-devices/:deviceId/test-ring` | Each starts a session, asks for calls or places one |
 | Campaign lifecycle and setup (TA8) | `POST /proxy/agency/campaigns`, `PATCH …/campaigns/:id`, `…/:id/start`, `…/:id/resume`, `…/:id/archive`, `…/:id/unarchive`, `…/:id/retry`, `…/:id/agents` (POST; DELETE `…/:id/agents/:userId`), `…/:id/agents/:userId/caller-id` (PUT, DELETE), `…/:id/assignments`, `POST /proxy/agency/abandon-clips` | Start and resume refused (TA8); the rest change setup |
 | Roster ingest | `…/ingest/upload`, `…/ingest/analyze`, `…/ingest/jobs`, `…/ingest/jobs/:id/import`, `…/ingest/jobs/:id/cancel` | Adding customers; `analyze` is its first step |
 | Campaign templates | create, `PUT`, `apply`, `archive`, `restore`, `default` (POST, DELETE) | `apply` writes the campaigns (TA20) |
@@ -529,12 +540,12 @@ anything is written. It is checked first in both branches:
 
 - **No account** (the tenant default, `docs/inbound.md` §8.3): the Missed row's `closed_cause` is
   `account_on_hold` instead of `no_route`, the call settles `closed`, and the carrier speaks the
-  closed message.
+  on-hold words (TA49).
 - **An account's route**: `account_on_hold` heads the closed-cause chain, ahead of
   `credential_inactive`, `no_route`, `switched_off` and `hours`. The plan is then `closed`. It is
   treated like the kill switch (TA29):
-  - the carrier speaks the closed message (`{ kind: 'spoken', message: 'closed' }`), never the
-    route's own closed recording, so nothing streams and no capacity is used;
+  - the carrier speaks the on-hold words (`{ kind: 'spoken', message: 'on_hold' }`, TA49), never
+    the route's own closed recording, so nothing streams and no capacity is used;
   - the route's `max_concurrent` does not turn it into "all lines are busy";
   - no queue, no agent and no recording;
   - no voicemail: only `hours` takes the after-hours voicemail, and an `overflow` voicemail needs an
@@ -671,13 +682,18 @@ No socket of its own and no request of its own. Four sources, one place that dec
   signal (`REFRESH_DEBOUNCE_MS`); signals in that second join the same read. A signal that agrees
   does nothing, so a held account's every answer does not re-read. A value this build cannot
   parse says nothing. A signal for another tenant, or while signed out, is ignored.
-- **The station frame** shows at once: its view replaces the session's until the next session
-  read lands (the override remembers the `access` map it was applied over, and yields as soon as
-  that map is replaced), and it schedules that read (TA38). The frame always carries the agent
+- **The station frame** shows at once: its view replaces the session's until a session read
+  started after it lands, and it schedules that read (TA38). The provider numbers each read it
+  starts; the frame holds until a higher-numbered read lands, so a read already in flight when it
+  came (from before the hold) never takes it off screen, and a failed read leaves it. The frame always carries the agent
   view (R3), so a staff member at the station sees the agent line for about a second, then their
   own.
 - **Focus while held:** `window` `focus` and `visibilitychange` to visible schedule a read, so a
   restore shows on a page that makes no request of its own (still no new socket, TA16).
+- **Sign-out** cancels a scheduled read and drops the frame; a read that lands after it changes
+  nothing (`AuthContext`'s `refreshSession` keeps its answer only for the person it started for).
+- **Raw fetches** (the customer file upload, the audio upload and read) report through
+  `signalTenantAccess` (`api/client.ts`), as `apiFetch` does.
 - **Outside the provider** (a component test, a page mounted alone) `useTenantAccess()` answers
   "not on hold" (fail open, TA36): the server still refuses.
 
@@ -702,9 +718,12 @@ applyStationAccess }`; `readOnly` is `levelBlocksWrites(view.level)`, exhaustive
 
 #### What is off while on hold (TA3, TA4, TA6, TA8)
 
-Every control that would write or dial stays in place, disabled, with the title **"Not available
-while on hold"** (`ON_HOLD_CONTROL_HINT`; TA39). Leaving, hanging up, saving an outcome, Pause and
-Stop stay on (TA3).
+The controls that start a call or work (the table) stay in place, disabled, with the title **"Not
+available while on hold"** (`ON_HOLD_CONTROL_HINT`; TA39). Other writes (settings, New campaign,
+contact upload, invites, templates, the DNC upload) stay enabled and answer with the refusal's
+sentence when used (§8.2, "A refused write"): the server's 423 is the enforcement, and turning off
+every form would add nothing. Leaving, hanging up, saving an outcome, Pause and Stop stay on
+(TA3).
 
 | Control | File | How |
 |---|---|---|
@@ -739,10 +758,12 @@ right. The paths that word a refusal by its code (AS15) or show fixed copy answe
 #### "Paused: account on hold" (TA7)
 
 - `pages/agency/AgencyCampaignStatusBadge.tsx`: a paused campaign with `pause_reason =
-  'account_on_hold'` reads **Paused: account on hold**, with a tooltip saying it stays paused after
-  a restore until someone resumes it; `agencyCampaignStatusLabel(status, pauseReason)` gives the
-  same words (the lifecycle toast). Passed by the campaign header, the campaigns list row and the
-  active campaign card. The live floor's card has no `pause_reason` on its read, so it says Paused.
+  'account_on_hold'` reads **Paused: account on hold** while the account is on hold, with a tooltip
+  saying it stays paused after a restore until someone resumes it, and **Paused while on hold**
+  once access is restored ("Access is restored: resume the campaign to start calls again.", TA50);
+  `agencyCampaignStatusLabel(status, pauseReason, onHold)` gives the same words (the lifecycle
+  toast). Passed by the campaign header, the campaigns list row, the active campaign card,
+  Analytics and the contact page. The live floor's card has no `pause_reason` on its read, so it says Paused.
 - Insights: `CampaignFacts` ("Paused automatically: your organisation’s account was put on hold.
   Calls start again only after access is restored and you resume the campaign.") and
   `InsightsHeadline` ("Paused by The account hold").
@@ -750,6 +771,9 @@ right. The paths that word a refusal by its code (AS15) or show fixed copy answe
   "Reason: account_on_hold".
 - The health strip's stall label and advice (from the foundation) and `STALL_ROUTE` were reviewed
   and kept.
+- The station's No calls right now line reads "Calls are paused while your organisation’s account
+  is on hold." while held (`ON_HOLD_STATION_PAUSED`, `noCallsSubtitle`), and the agent's home reads
+  a paused campaign as "Paused: account on hold" (`workStatus`, `workTile`; TA50).
 
 ### 8.3 The agent app
 
@@ -766,28 +790,37 @@ agent starting work it would only be refused. Root `apps/mobile/lib`. The wire t
   3:00 PM" (d MMM yyyy, h:mm a, the phone's zone). Amber, a live region (the web's
   `role="status"`), with no close button: it stays while the hold does and goes the moment access
   is restored. Never the reason, never the internal note (the server sends neither to an agent).
-- **Where it shows:** first under the band on every station screen (`StationPage`), and on the
-  soft phone when the station is switched to it; My campaigns (under the header); the Phone tab
-  (above whatever it shows); Missed (above the filters, in the Calls tab and the on-duty sheet);
-  My contacts (above the counts).
+- **Where it shows:** on every screen: first under the band on every station screen
+  (`StationPage`), and on the soft phone when the station is switched to it; My campaigns (under
+  the header); the pre-flight (first in the body); the Phone tab (above whatever it shows); Missed
+  (above the filters, in the Calls tab and the on-duty sheet); My contacts (above the counts); My
+  calls (above the chips); customer search and customer history; My performance; Me.
 - **Controls turned off**, each with "Not available while on hold" beside it (`OnHoldNote`, or the
   screen's own reason line where it has one; TA45):
 
 | Screen | Control | Why |
 |---|---|---|
-| My campaigns | Enter station (Back to your station stays) | Joining (`POST /proxy/agency/sessions`) is refused |
-| Pre-flight | Start work | Join and go ready (TA47) |
+| My campaigns | Enter station (Back to your station stays; so does Enter station for the campaign the agent is live on, TA48) | A new join is refused (TA48) |
+| Pre-flight | Start work (on for the campaign the agent is live on: it rejoins without going ready, TA48) | Join and go ready (TA47) |
 | Station: Start of day | Start work | `available` is refused |
 | Station: On break, Break over | Start calls again (Finish work for today stays) | `available` |
 | Station: Paused (left the app) | Start calls again (Take a break instead stays) | `available` |
 | Station: What happened? | Call again (Save stays) | `redial` is refused |
-| Phone tab | Open the soft phone; Use it on this phone (Close it there stays) | Soft-phone session create |
+| Station: No calls right now | (the line) "Calls are paused while your organisation’s account is on hold." in place of "for a short while" or "have not started yet" (TA50) | The hold has no end |
+| Phone tab | Open the soft phone, unless the agent's live soft-phone session in this account is named (`liveHere`; Use it on this phone and Close it there stay on: both rehydrate or end a live session, TA48) | A new soft-phone session is refused |
 | Soft phone (Phone tab and station) | Call, and the pad's Go | Soft-phone call create |
 | Missed | Call back, Mark handled (Open tab), Reopen (Handled tab), Claim (Team view); the line shows on every row | Call back starts a soft-phone call; the server refuses handled, reopen and claim (§7.1, "Denied by default"), and the console turns them off (TA46) |
 | My contacts | Call (the call gate closes with the line; the buttons go, as for any closed gate), Retry not reached, Retry selected | `POST /proxy/agency/my-contacts/:contactId/call`, `POST /proxy/agency/my-contacts/retry` |
+| My calls, To follow up | Call back, Mark handled; the line on each row | As Missed (TA46) |
+| My campaigns | (the line) a paused campaign reads "Paused: account on hold" (TA50) | The wire has no pause reason; on hold, the hold is why |
+| Me, ring settings | Send a test ring (the ring toggle stays: registering the phone is allowed) | `…/push-devices/:deviceId/test-ring` is refused |
 
   Everything TA3 allows stays on: hang up, mute, notes, outcome and Save, Don't call again, a
-  break, leave, Need help, an inbound call's campaign. Missed's actions are all off, as on the
+  break, leave, Need help, an inbound call's campaign. A live session is rehydrated whatever the
+  hold (TA48): the session-gone reconnect, the soft phone's resume at start or return, and the
+  ring station's first join all still go out. A ring station whose join failed is not retried
+  every 30 s while on hold (each would be refused and read the session); it is asked for again on
+  restore. Missed's actions are all off, as on the
   console: a button the server always refuses is not offered.
 - **A refusal says the server's words.** A 423 `tenant_read_only` shows
   `ApiHttpError.userMessage`, which is the server's `TENANT_ACCESS_REFUSAL_MESSAGE`. Screens that
@@ -898,9 +931,11 @@ lane" run in `INTEGRATION_LANE=rest`.
 | What | Where |
 |---|---|
 | `apiFetch` signals on a header change (per tenant, not on a repeat, not with no header) and on every 423 `tenant_read_only`, not on another 423; a throwing listener breaks nothing; `isTenantReadOnlyError`, `apiErrorMessage` | `apps/console/src/__tests__/api/tenantAccessSignal.test.ts` |
-| The view from the session; one debounced re-read; no re-read for an agreeing signal; restore and version change re-read; another tenant and signed out ignored; focus only while held; the station frame at once and yielding to the next read; `signalDisagrees`; fail open | `apps/console/src/__tests__/contexts/TenantAccessContext.test.tsx` |
-| Banner: nothing while active, staff message and "On hold since 13 Dec 2026, 3:00 PM", agent line with no date, the station form; badge "Paused: account on hold" | `apps/console/src/__tests__/components/TenantAccessBanner.test.tsx` |
-| Station: banner, Start work disabled with the title, Enter and A inert; the `tenant_access` frame holds and lifts it and re-reads; a malformed frame ignored | `apps/console/src/__tests__/pages/AgentConsolePage.tenantAccess.test.tsx` |
+| The view from the session; one debounced re-read; no re-read for an agreeing signal; restore and version change re-read; another tenant and signed out ignored; focus and `visibilitychange` only while held; the station frame at once, kept through a read already in flight and a failed read, yielding to the next read; sign-out cancels the scheduled read and drops the frame; `signalDisagrees`; fail open | `apps/console/src/__tests__/contexts/TenantAccessContext.test.tsx` |
+| Banner: nothing while active, staff message and "On hold since 13 Dec 2026, 3:00 PM", agent line with no date, the station form; badge "Paused: account on hold", and "Paused while on hold" after a restore | `apps/console/src/__tests__/components/TenantAccessBanner.test.tsx` |
+| Station: banner, Start work and Start calls again disabled with the title, Enter and A inert, wrap-up Redial off; the hold's No calls line; the `tenant_access` frame holds and lifts it and re-reads; a malformed frame ignored |
+| The banner in the shell and on all eight `/dialer/*` routes (the real route table) | `apps/console/src/__tests__/components/ConsoleLayout.tenantAccess.test.tsx`, `apps/console/src/__tests__/routing/appAgentFrameBanner.test.tsx` |
+| My contacts' Call, Retry, Retry confirm and Call with this note; the live floor's Resume; `goAvailable` and `endBreak` send nothing; agent home's paused line; a refresh after sign-out does not sign back in; raw fetches signal | `MyContactsPanel.test.tsx`, `HomePage.test.tsx`, `useAgencyConsole.test.ts`, `agentHome.test.ts`, `AgentHomePage.test.tsx`, `AuthContext.test.tsx`, `tenantAccessSignal.test.ts` | `apps/console/src/__tests__/pages/AgentConsolePage.tenantAccess.test.tsx` |
 | Soft phone Call off with the title and the reason, click and Enter do not dial | `apps/console/src/__tests__/components/SoftphoneScreen.test.tsx` ("while the account is on hold") |
 | Campaign Start and Resume off with the reason, Pause and Stop on; the badge | `apps/console/src/__tests__/components/CampaignDetailHeader.test.tsx` ("while the account is on hold") |
 | Missed calls: Call back, Mark handled, Reassign, Reopen, Claim off with the title; a refused write reads the hold's sentence | `apps/console/src/__tests__/pages/MissedCallsPage.test.tsx` ("while the account is on hold") |
@@ -913,9 +948,14 @@ lane" run in `INTEGRATION_LANE=rest`.
 |---|---|
 | `isTenantReadOnly`, `onHoldRefusal`, the client's sink (header, 423, unscoped, a throwing sink), the header grammar, agreement, the session's access through the real gate (adopt, another workspace, switch, sign-out), header-driven and 423-driven reads (and no read for an agreeing or repeated header), a failed read, the frame (at once, null restores, a staff view after the read, an older read dropped, no workspace), `SessionApi.me`, the since format | `apps/mobile/test/core/access/tenant_access_test.dart` |
 | The frame through the real station core reaches the app's access; a refused Start work, end of break and join show the server's sentence and read the session | `apps/mobile/test/core/station/station_tenant_access_test.dart` |
-| The banner's audiences (agent line only; staff message and since), live region, no close; the station's Start work, Start calls again (break and paused) off with the line, and on again after a restore | `apps/mobile/test/features/station/station_tenant_access_test.dart` |
-| The Phone tab: Open and Use it on this phone off, Close it there on; the soft phone's Call and the pad's Go do nothing; restored, they work | `apps/mobile/test/features/softphone/phone_tenant_access_test.dart` |
-| My campaigns from a session on hold: banner, Enter station off; restored, on | `apps/mobile/test/features/campaigns/campaigns_tenant_access_test.dart` |
+| The banner's audiences (agent line only; staff message and since), live region, no close; the station's Start work, Start calls again (break and paused) and wrap-up Call again off with the line, and on again after a restore; the paused line on hold (TA50) | `apps/mobile/test/features/station/station_tenant_access_test.dart` |
+| The Phone tab: Open off, but on with a live session here; Use it on this phone and Close it there on; the soft phone's Call and the pad's Go do nothing; restored, they work | `apps/mobile/test/features/softphone/phone_tenant_access_test.dart` |
+| My campaigns from a session on hold: banner, Enter station off (on for the live campaign), the paused line; restored, on | `apps/mobile/test/features/campaigns/campaigns_tenant_access_test.dart` |
+| On hold a live session is rehydrated: the campaign and soft-phone reconnects; a new soft-phone session shows the server's words | `apps/mobile/test/core/station/station_tenant_access_test.dart` (group "on hold, a live session is rehydrated…") |
+| The ring station on hold: the first join goes out, no retry after a 423, a join on restore | `apps/mobile/test/core/station/station_away_ring_test.dart` (group "the account on hold") |
+| The soft phone's resume on hold; `liveHere`; the live campaign named, not another account's | `apps/mobile/test/core/softphone/softphone_controller_test.dart` (group "the account on hold…") |
+| Pre-flight: Start work off with the banner (TA47) and on after restore; on for the live campaign with no go-ready intent | `apps/mobile/test/features/preflight/preflight_screen_test.dart` |
+| My calls' follow-up Call back and Mark handled; Me's test ring; the banner on My calls, performance, customer search and history, Me | `calls_screen_test.dart`, `ring_settings_card_test.dart`, `performance_screen_test.dart`, `customer_history_screens_test.dart`, `me_screen_test.dart` |
 | Missed: banner; Call back and Mark handled (Open), Reopen (Handled) and Claim (Team) off with the line, sending nothing; on again after a restore; before the app knows, a refused Mark handled or Reopen shows the server's sentence | `apps/mobile/test/features/missed/missed_calls_screen_test.dart` (group "the account on hold") |
 | My contacts: banner, the gate's line, no Call, Retry off; a refused Call shows the server's sentence | `apps/mobile/test/features/contacts/my_contacts_screen_test.dart` (group "the account on hold") |
 
@@ -978,7 +1018,44 @@ correctness everywhere else) were fixed before hand-over:
   identical header; the app re-reads on resume while held, drops a read started before sign-out,
   and treats only `read_only` as on hold (an unknown future level leaves its controls on).
 
+**The third review.** Four fresh reviews (the proposal traced to the build, the server, the
+three apps, the tests and CI) were fixed:
+
+- A station reloaded or reconnected mid-call or in wrap-up could not get its call back: the join
+  and the soft-phone open were refused. Both now pass the gate and rehydrate only a live session
+  (TA48); the agent app lets its reconnects, Open with a live session, Use it on this phone and the
+  live campaign's Enter station through, and stops retrying a ring station's join while held.
+- A caller to a held organisation was told to call again in opening hours; they now hear the
+  proposal's words (TA49).
+- "Calls are paused for a short while" on the station, "Paused by your supervisor" on the agent's
+  home and "Paused: account on hold" after a restore are now the hold's words (TA50).
+- An upper-case tenant id in a super-admin route cached the hold under a key no gate read: the
+  service and the routes key the canonical id.
+- Two writes in one millisecond shared a version, so the second looked like no change: each write
+  moves `updated_at` on by at least a millisecond.
+- A restore that landed while the hold hook was pausing campaigns let it go on: each pause
+  re-reads the gate.
+- The gates and the super-admin schema are exhaustive over the levels (§6), so a new level does
+  not compile until decided.
+- The console's station frame could be undone by a read already in flight; a refresh landing
+  after sign-out could sign the person back in; raw fetches skipped the signal.
+- The banner shows on every screen of the agent app; My calls' follow-up actions and Me's test
+  ring are off on hold.
+- The super-admin form moves focus with the arrow keys and announces its counters only near the
+  limit; the audit page names the two actions.
+- Guard tests added for the banner's placement and the controls that had none; stale ruling
+  citations and docs corrected.
+
 **Accepted as they are.**
+
+- Someone invited before the hold who signs in with Google using the invited address adopts the
+  invite's pending identity (`POST /auth/session`) without the claim's check (TA17 covers the
+  token claim only). Their membership was made active when they were invited, so they read like
+  any member of a held organisation and can change nothing: the gate refuses every write.
+- The console's read-only raw fetches (exports, recordings) do not report the header; the next
+  `apiFetch` does.
+- The agent app knows of a live session from its last session read (at most five minutes old on
+  return to the app); a stale one shows the server's refusal when used.
 
 - While an account is on hold, notes and Do Not Call can still be changed on its earlier calls. A
   note is a harmless edit to the tenant's own records, and adding a number to Do Not Call only

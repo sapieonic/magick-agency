@@ -389,7 +389,7 @@ or four times its compute time.
 | `dnc_marked` | agent DNC entries scoped to the campaign, created in range (`idx_dnc_entries_tenant_created`): Mark DNC presses on the station, the soft phone's and inbound's marks, and (since DS8) every station outcome that suppresses, which writes the same entry; an agent's tenant-wide escalation names no campaign and is not counted |
 | `trends.buckets`, `best_hours` | the rollup's `trends` read; `agents_online_peak` from `agentsOnlinePeak`, joined on the bucket label |
 | `health.abandonment.rolling_24h` | the guardrail's window for this campaign (`abandonmentWindowStatement`: ended, answered in the last 24 h; read as a day of the campaign's dials) |
-| `health.abandonment.auto_pauses` | the guardrail's `agency_campaign.auto_paused` audit rows in range (at most 200): reason `abandonment_ceiling`, or none (its oldest rows); the carrier-account pause's rows (`carrier_auth`, `carrier_account_unavailable`, `carrier_refusing_calls`) share the event and are left out |
+| `health.abandonment.auto_pauses` | the guardrail's `agency_campaign.auto_paused` audit rows in range (at most 200): reason `abandonment_ceiling`, or none (its oldest rows); the carrier-account pause's rows (`carrier_auth`, `carrier_account_unavailable`, `carrier_refusing_calls`) share the event and are left out, as are the account hold's (`account_on_hold`, `tenant-access.md` TA7) |
 | `predial_blocks`, `concurrency_limit_minutes`, `our_fault_retired`, `stalls`, `pacing_history_since` | `pacingHistory` |
 | `caller_ids`, `carrier_failures`, `recording` | the rollup |
 | `health.analysis` | null: not served (no index-driven read of a range's analysed calls exists; a rollup facet or an index on `agency_calls (campaign_id, created_at)` would make one) |
