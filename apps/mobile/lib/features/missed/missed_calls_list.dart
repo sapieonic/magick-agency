@@ -8,9 +8,11 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme/tokens.dart';
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../core/softphone/softphone_view.dart';
 import '../../ui/primitives.dart';
 import '../performance/agent_workspace.dart';
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import 'call_back.dart';
 import 'missed_access.dart';
 import 'missed_call_tile.dart';
@@ -121,6 +123,8 @@ class _MissedCallsListState extends ConsumerState<MissedCallsList> {
     final controller = ref.read(missedCallsControllerProvider.notifier);
     final inboundOn = ref.watch(missedCallsAccessProvider.select((a) => a.inboundOn));
     final offered = callBackOffered(ref.watch(softphoneAvailabilityProvider));
+    // The organisation's account is on hold: Call back would start a call (docs/tenant-access.md).
+    final onHold = ref.watch(tenantOnHoldProvider);
     final userId = workspaceUserId(ref.watch(agentWorkspaceProvider));
     final now = ref.watch(missedClockProvider)();
     final t = context.tokens;
@@ -129,6 +133,7 @@ class _MissedCallsListState extends ConsumerState<MissedCallsList> {
     final rows = state.rows;
 
     final header = <Widget>[
+      const TenantAccessBanner(padding: EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 0)),
       _Filters(filters: filters, onChanged: (f) => unawaited(controller.applyFilters(f))),
       if (!inboundOn) const _Notice(key: Key('missed-inbound-off'), message: MissedCopy.inboundOff),
       if (filters.team)
@@ -219,7 +224,8 @@ class _MissedCallsListState extends ConsumerState<MissedCallsList> {
                 now: now,
                 userId: userId,
                 callBackOffered: offered,
-                onCallBack: () => unawaited(startCallBack(context, call, onLeave: widget.onLeave)),
+                onHold: onHold,
+                onCallBack: onHold ? null : () => unawaited(startCallBack(context, call, onLeave: widget.onLeave)),
                 onMarkHandled: state.marking == null ? () => unawaited(_markHandled(call)) : null,
                 onReopen: state.reopening == null ? () => unawaited(_reopen(call)) : null,
                 marking: state.marking == call.id,

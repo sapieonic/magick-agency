@@ -8,12 +8,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/tokens.dart';
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
+import '../../core/access/tenant_access_copy.dart';
 import '../../core/softphone/softphone_view.dart';
 import '../../core/station/station_view.dart';
 import '../../ui/keyboard.dart' show KeepTypingInView;
 import '../../ui/primitives.dart';
 import '../station/logic/facts.dart' show firstFactLine;
-import '../station/parts/banners.dart' show BusyLabel, ListenFirstNoticeCard, ListenInfoButton;
+import '../station/parts/banners.dart' show BusyLabel, ListenFirstNoticeCard, ListenInfoButton, TenantAccessBanner;
 import '../station/parts/need_help.dart' show NeedHelpCard;
 import '../station/parts/top_bar.dart' show NeedHelpButton;
 import '../station/station_copy.dart';
@@ -104,6 +106,8 @@ class _SoftphonePanelState extends ConsumerState<SoftphonePanel> {
     if (_dialing) return;
     final view = ref.read(softphoneViewProvider);
     if (!view.canDial || view.placing || view.finishOnly) return;
+    // The organisation's account is on hold: no call starts (docs/tenant-access.md). The pad's Enter too.
+    if (ref.read(tenantOnHoldProvider)) return;
     _dialing = true;
     unawaited(HapticFeedback.mediumImpact());
     try {
@@ -166,6 +170,8 @@ class _SoftphonePanelState extends ConsumerState<SoftphonePanel> {
     final callKey = callId ?? 'idle';
     final body = <Widget>[
       _Header(surface: widget.surface),
+      // The organisation's account on hold; the Phone tab shows it above the panel already.
+      if (widget.surface == SoftphoneSurface.station) const TenantAccessBanner(),
       // Need help on both soft phones (AS5; the Phone tab, LF39): its notice or refusal under the header.
       const NeedHelpCard(),
       const ListenFirstNoticeCard(),
@@ -565,9 +571,11 @@ class _CallArea extends ConsumerWidget {
         ),
       ),
     );
+    // The organisation's account is on hold: Call is off and says why (docs/tenant-access.md).
+    final onHold = ref.watch(tenantOnHoldProvider);
     final t = context.tokens;
     final text = Theme.of(context).textTheme;
-    final reason = s.unavailable ?? s.block;
+    final reason = onHold ? TenantAccessCopy.notAvailable : (s.unavailable ?? s.block);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -599,7 +607,7 @@ class _CallArea extends ConsumerWidget {
         else if (reason != null)
           Padding(
             padding: const EdgeInsets.only(bottom: Space.sm),
-            child: Text(reason, key: const Key('dial-reason'), style: text.bodySmall),
+            child: Text(reason, key: Key(onHold ? 'on-hold-note' : 'dial-reason'), style: text.bodySmall),
           ),
         Semantics(
           key: const Key('dial-call'),
@@ -607,7 +615,7 @@ class _CallArea extends ConsumerWidget {
           child: FilledButton.icon(
             key: buttonKey,
             focusNode: focusNode,
-            onPressed: s.canDial && !s.placing ? onDial : null,
+            onPressed: s.canDial && !s.placing && !onHold ? onDial : null,
             icon: s.placing
                 ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.onAccent))
                 : const Icon(Icons.call),

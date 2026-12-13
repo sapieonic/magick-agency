@@ -134,10 +134,13 @@ const actionFailedCopy = 'That did not go through. Try again in a moment.';
 const noInternetCopy = 'That did not go through. Check your internet and try again.';
 
 /// A failed action in the station's words: no internet, an ended sign-in (the app's own line), else
-/// [fallback]. Never the server's sentence (AS15): it writes for logs and supervisors.
+/// [fallback]. Never the server's sentence (AS15): it writes for logs and supervisors. The one
+/// exception is a write refused because the organisation's account is on hold: the server's own
+/// sentence, written for the agent (docs/tenant-access.md TA5, [onHoldRefusal]).
 String stationErrorCopy(Object error, [String fallback = actionFailedCopy]) => switch (error) {
       ApiNetworkError() => noInternetCopy,
       ApiUnauthorized() => error.userMessage,
+      ApiHttpError(isTenantReadOnly: true) => error.userMessage,
       _ => fallback,
     };
 

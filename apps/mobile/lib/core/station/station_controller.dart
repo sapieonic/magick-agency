@@ -407,6 +407,7 @@ class StationController extends Notifier<StationView?>
       scope: RequestScope()
         ..tenantId = base.scope.tenantId
         ..accountId = accountId,
+      onTenantAccess: base.onTenantAccess,
     );
   }
 
@@ -493,6 +494,8 @@ class StationController extends Notifier<StationView?>
   StationStart _joinRefusal(ApiError e) {
     if (e is ApiNetworkError) return StationRefused(joinRefusedCopy());
     if (e is! ApiHttpError) return StationRefused(e.userMessage);
+    // The organisation's account is on hold: the server's sentence (docs/tenant-access.md TA5).
+    if (e.isTenantReadOnly) return StationRefused(e.userMessage, code: e.code);
     final body = ErrorBody.fromJson(e.body);
     StationRefused refused() => StationRefused(
           joinRefusedCopy(code: body.codeRaw, status: e.status, placeName: body.raw['tenant_name'] as String?),
@@ -969,10 +972,13 @@ class StationController extends Notifier<StationView?>
         _log.info('help cleared', {'reason': frame.reasonRaw});
         if (_assist.holds(frame.raisedAt)) _helpEnded(frame);
         _setAssist(_assist.onCleared(frame));
-      case TenantAccessFrame():
-        // The organisation's account went on hold or was restored (docs/tenant-access.md). Only
-        // logged here; showing it is the agent app's own change (work package f).
-        _log.info('tenant access', {'level': frame.access?.levelRaw ?? 'active'});
+      case TenantAccessFrame(:final access):
+        // The organisation's account went on hold, its hold changed, or it was restored (null):
+        // the banner and the controls the hold turns off follow at once (docs/tenant-access.md
+        // TA14, TA16). Nothing on the station changes here: a call in progress finishes, and the
+        // server refuses going ready again.
+        _log.info('tenant access', {'level': access?.levelRaw ?? 'active'});
+        ref.read(stationTenantAccessSinkProvider)(access);
       case UnknownFrame(:final eventRaw, :final reason):
         // Expected after a server deploy; never logged whole (it can hold contact data).
         _log.debug('unknown frame', {'event': eventRaw ?? '', 'reason': reason});
@@ -2798,8 +2804,9 @@ class StationController extends Notifier<StationView?>
           final r = await _api.available(s.id);
           if (_live(s)) _reconcile(r);
         } on ApiError catch (e) {
-          // The station's words keyed on the code (AS15), never the server's sentence.
-          if (_live(s)) _actionError = e is ApiHttpError ? presenceRefusedCopy(e.code) : stationErrorCopy(e, presenceFailedCopy);
+          // The station's words keyed on the code (AS15), never the server's sentence, but for an
+          // account on hold, which is the server's (docs/tenant-access.md TA5).
+          if (_live(s)) _actionError = _presenceRefusal(e);
         }
       });
 
@@ -2809,9 +2816,12 @@ class StationController extends Notifier<StationView?>
           final r = await _api.available(s.id);
           if (_live(s)) _reconcile(r);
         } on ApiError catch (e) {
-          if (_live(s)) _actionError = e is ApiHttpError ? presenceRefusedCopy(e.code) : stationErrorCopy(e, presenceFailedCopy);
+          if (_live(s)) _actionError = _presenceRefusal(e);
         }
       });
+
+  static String _presenceRefusal(ApiError e) =>
+      onHoldRefusal(e) ?? (e is ApiHttpError ? presenceRefusedCopy(e.code) : stationErrorCopy(e, presenceFailedCopy));
 
   @override
   Future<void> takeBreak(String code) => _run(StationBusy.takingBreak, (s) async {
@@ -3071,7 +3081,7 @@ class StationController extends Notifier<StationView?>
               _redialOverride = (attemptId: target, remaining: null);
             }
           }
-          _actionError = redialRefusalCopy(code);
+          _actionError = onHoldRefusal(e) ?? redialRefusalCopy(code);
         } else if (e is ApiUnauthorized) {
           _actionError = e.userMessage;
         } else {

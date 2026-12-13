@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/tokens.dart';
 import '../../ui/primitives.dart';
+import '../station/parts/banners.dart' show OnHoldNote;
 import 'missed_calls_copy.dart';
 
 /// One Missed row: who rang (the matched contact's name above their number,
@@ -20,6 +21,7 @@ class MissedCallTile extends StatelessWidget {
     required this.userId,
     required this.callBackOffered,
     this.onCallBack,
+    this.onHold = false,
     this.onMarkHandled,
     this.onReopen,
     this.marking = false,
@@ -39,6 +41,10 @@ class MissedCallTile extends StatelessWidget {
   /// The soft phone may start a call for this agent ([callBackOffered] in call_back.dart).
   final bool callBackOffered;
   final VoidCallback? onCallBack;
+
+  /// The organisation's account is on hold: Call back is off and says why
+  /// (docs/tenant-access.md). Mark handled and Claim stay; the server answers them.
+  final bool onHold;
 
   /// Null while another row's action of the same kind is in flight.
   final VoidCallback? onMarkHandled;
@@ -199,7 +205,7 @@ class MissedCallTile extends StatelessWidget {
                       if (callBackOffered)
                         OutlinedButton.icon(
                           key: const Key('missed-call-back'),
-                          onPressed: call.isWithheld ? null : onCallBack,
+                          onPressed: call.isWithheld || onHold ? null : onCallBack,
                           icon: const Icon(Icons.call, size: 18),
                           label: Semantics(
                             label: call.isWithheld ? MissedCopy.callBackWithheldLabel : MissedCopy.callBackLabel(caller, name: name),
@@ -223,6 +229,8 @@ class MissedCallTile extends StatelessWidget {
                       ),
                     ],
             ),
+            if (!team && call.isOpen && callBackOffered && onHold && !call.isWithheld)
+              const OnHoldNote(textAlign: TextAlign.start),
             if (!team && call.isOpen && callBackOffered && call.isWithheld)
               Text(MissedCopy.withheldCallBack, key: const Key('missed-withheld-note'), style: small.copyWith(color: t.textMuted)),
             // IQ55: calling a DNC number back still goes through the soft phone's DNC note

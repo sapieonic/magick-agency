@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:magick_agency_agent/app/routes.dart';
 import 'package:magick_agency_agent/app/theme/app_theme.dart';
 import 'package:magick_agency_agent/app/theme/tokens.dart';
+import 'package:magick_agency_agent/core/api/api_error.dart';
 import 'package:magick_agency_agent/core/softphone/softphone_host.dart';
 import 'package:magick_agency_agent/core/softphone/softphone_view.dart';
 import 'package:magick_agency_agent/core/station/station_signals.dart';
@@ -21,6 +22,7 @@ import '../../core/auth/support/harness.dart' show testSignalsProvider;
 import '../../core/softphone/fake_softphone_host.dart'
     show FakeSoftphoneHost, campaignHost, copyHost, hostView, softphoneCoreOverrides;
 import '../../core/softphone/manual_calls.dart' show bootstrapJson, manualCallJson;
+import '../../support/tenant_access_support.dart';
 import '../softphone/softphone_harness.dart' show FakeSoftphoneActions;
 import 'support.dart';
 
@@ -559,5 +561,55 @@ void main() {
     await tester.tap(find.text('Any reason').last);
     await tester.pumpAndSettle();
     expect(api.queries.last.toQuery(), {'status': 'open', 'assignee': 'me', 'limit': '50'});
+  });
+
+  group('the account on hold (docs/tenant-access.md)', () {
+    const refusal = 'Not available while your organisation’s account is on hold.';
+    const held = ApiHttpError(
+      status: 423,
+      code: 'tenant_read_only',
+      message: refusal,
+      body: {'error': 'Locked', 'code': 'tenant_read_only', 'message': refusal},
+      requestId: null,
+    );
+    ProviderContainer containerOf(WidgetTester tester) => ProviderScope.containerOf(tester.element(find.byType(MissedCallsList)));
+
+    testWidgets('the banner first; Call back off and says why; Mark handled stays; restored, it works again', (tester) async {
+      await open(tester, [missed('m1'), missed('w', {'from_e164': null})]);
+      expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+      await setHold(tester, containerOf(tester), heldView());
+
+      expect(find.byKey(const Key('tenant-access-banner')), findsOneWidget);
+      expect(find.text(agentLine), findsOneWidget);
+      expect(tester.widget<ButtonStyleButton>(inRow('m1', find.byKey(const Key('missed-call-back')))).onPressed, isNull);
+      expect(inRow('m1', find.text(onHoldNote)), findsOneWidget);
+      // A withheld caller keeps its own reason, not two.
+      expect(inRow('w', find.text(onHoldNote)), findsNothing);
+      expect(tester.widget<ButtonStyleButton>(inRow('m1', find.byKey(const Key('missed-mark-handled')))).onPressed, isNotNull);
+      await tester.tap(inRow('m1', find.byKey(const Key('missed-call-back'))), warnIfMissed: false);
+      await flush(tester);
+      expect(actions.calls, isEmpty);
+
+      await setHold(tester, containerOf(tester), null);
+      expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+      expect(inRow('m1', find.text(onHoldNote)), findsNothing);
+      expect(tester.widget<ButtonStyleButton>(inRow('m1', find.byKey(const Key('missed-call-back')))).onPressed, isNotNull);
+    });
+
+    testWidgets('a refused Mark handled or Reopen says the server’s words on the row', (tester) async {
+      await open(tester, [missed('m1')]);
+      api.handledAnswer = held;
+      await tester.tap(inRow('m1', find.byKey(const Key('missed-mark-handled'))));
+      await flush(tester);
+      expect(inRow('m1', find.text(refusal)), findsOneWidget);
+
+      api.autoPage = missedPage([handledCopy(missed('h1'))]);
+      await tester.tap(find.byKey(const Key('missed-tab-handled')));
+      await flush(tester);
+      api.reopenAnswer = held;
+      await tester.tap(inRow('h1', find.byKey(const Key('missed-reopen'))));
+      await flush(tester);
+      expect(inRow('h1', find.text(refusal)), findsOneWidget);
+    });
   });
 }

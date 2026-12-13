@@ -29,7 +29,8 @@ import 'top_bar.dart';
 /// to choose an outcome is in view while the agent types; on the shortest ([keyboardTinyPage]) it
 /// scrolls with the content, as it does at large text with the keyboard down.
 ///
-/// Under the band, in this order and at most one line each: the one-time listening notice, "your
+/// Under the band, in this order and at most one line each: the organisation's account on hold
+/// ([TenantAccessBanner]), the one-time listening notice, "your
 /// customer is waiting", a slow internet line, the microphone, what ended while away, and how the
 /// last Need help ended.
 class StationPage extends StatelessWidget {
@@ -83,6 +84,7 @@ class StationPage extends StatelessWidget {
     final t = context.tokens;
     final content = [
       if (banners) ...[
+        const TenantAccessBanner(),
         ListenFirstNoticeCard(onCall: onCall),
         const StationTopNotices(),
         const WeakConnectionLine(),

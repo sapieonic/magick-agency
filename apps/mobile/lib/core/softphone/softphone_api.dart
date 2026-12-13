@@ -191,6 +191,7 @@ final softphoneApiProvider = Provider<SoftphoneApi>((ref) {
       scope: RequestScope()
         ..tenantId = client.scope.tenantId
         ..accountId = accountId,
+      onTenantAccess: client.onTenantAccess,
     ),
     onUnauthorized: (error) => ref.read(stationUnauthorizedSinkProvider)(error),
     // OS3: an open through this instance names this install too (it never sends a body without it).

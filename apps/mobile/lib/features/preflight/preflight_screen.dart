@@ -6,9 +6,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../core/softphone/softphone_view.dart' show softphoneAvailabilityProvider;
 import '../../core/station/station_view.dart';
 import '../../ui/primitives.dart';
+import '../station/parts/banners.dart' show OnHoldNote;
 import '../station/parts/idle_views.dart' show WorkCard;
 import '../station/parts/layouts.dart';
 import '../station/station_copy.dart';
@@ -336,6 +338,16 @@ class _PreflightScreenState extends ConsumerState<PreflightScreen> with WidgetsB
         icon: Icons.refresh,
         kind: ActionKind.stop,
         onPressed: _starting ? null : _runAll,
+      );
+    } else if (ref.watch(tenantOnHoldProvider)) {
+      // The organisation's account is on hold: joining is refused (docs/tenant-access.md).
+      action = const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          MainActionButton(key: Key('go-on-duty'), label: PreflightCopy.goOnDuty, icon: Icons.play_arrow_rounded, onPressed: null),
+          OnHoldNote(),
+        ],
       );
     } else {
       action = MainActionButton(
