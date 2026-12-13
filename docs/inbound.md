@@ -1947,10 +1947,13 @@ arrived in `[from, to)` and have ENDED (a live call counts once it ends), two st
 
 - **calls**; the calls answered with the closed message (or a voicemail taken out of hours: Missed
   reason `closed`), by why (`closed_cause`, 0030): **after hours** (out of the route's hours or a
-  holiday), **switched off** (the kill switch), **no route** (the number reaches none), and an
-  inactive credential, which counts as not served; a closed call with no cause recorded is after
-  hours with a route, no route without one. **Open-hours calls**: the rest less `rejected` (turned
-  away at the answer), the denominator of every rate;
+  holiday), **switched off** (the kill switch), **no route** (the number reaches none), **account on
+  hold** (`account_on_hold`, 0101: the organisation's account was on hold, `tenant-access.md` TA9),
+  and an inactive credential, which counts as not served; a closed call with no cause recorded is
+  after hours with a route, no route without one. **Open-hours calls**: the rest less `rejected`
+  (turned away at the answer), the denominator of every rate. The console's Calls tile breaks the
+  calls down as while open and out of hours, then while inbound was off, to a number not on a route
+  and while on hold ("40 while on hold"), each only when there were any;
 - **answered** and the **answer rate** (answered ÷ open-hours calls); **abandoned**
   (`abandoned_in_queue`) and the **abandon rate** (÷ open-hours calls);
 - **time to answer**: arrival to being put through (`bridged_at - arrived_at`, the greeting

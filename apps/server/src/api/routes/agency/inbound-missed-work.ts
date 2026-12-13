@@ -162,6 +162,7 @@ export async function registerInboundMissedWorkRoutes(sub: FastifyInstance): Pro
       after_hours: t.after_hours,
       switched_off: t.switched_off,
       no_route: t.no_route,
+      account_on_hold: t.account_on_hold,
       answered: t.answered,
       answer_rate_pct: pct(t.answered, t.open_hours),
       abandoned: t.abandoned,

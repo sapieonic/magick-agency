@@ -746,7 +746,8 @@ export interface AgencyInboundSummary {
   calls: number;
   /**
    * Rang while the line was open: not answered with the closed message (after hours, switched off,
-   * no route, an inactive credential), not refused at the answer. The rates' denominator.
+   * no route, an inactive credential, the account on hold), not refused at the answer. The rates'
+   * denominator.
    */
   open_hours_calls: number;
   /**
@@ -758,6 +759,11 @@ export interface AgencyInboundSummary {
   switched_off: number;
   /** Rang a number of the account that reaches no route: answered with the closed message. */
   no_route: number;
+  /**
+   * Rang while the organisation's account was on hold (`closed_cause = 'account_on_hold'`): told
+   * the service is not available and the call ended (docs/tenant-access.md TA9, TA49).
+   */
+  account_on_hold: number;
   answered: number;
   /** answered ÷ open_hours_calls. */
   answer_rate_pct: number | null;

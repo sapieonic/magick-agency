@@ -4,9 +4,11 @@ import { ApiError } from '../../api/client';
 import { parseSoftphoneRefusal } from '../../api/softphone';
 import { parseInboundRefusal } from '../../api/inbound';
 import {
+  backToCallsRefusedLine,
   presenceRefusedLine,
   redialRefusedLine,
   saveRefusedLine,
+  softphoneSwitchRefusedLine,
   switchFailedLine,
 } from '../../utils/agency/stationCopy';
 import { refusalCopy } from '../../utils/softphone/refusalCopy';
@@ -30,6 +32,9 @@ describe('refusal copy for the account hold', () => {
     expect(redialRefusedLine('tenant_read_only', 423)).toBe(MSG);
     expect(saveRefusedLine('tenant_read_only')).toBe(MSG);
     expect(switchFailedLine('resume', 'Renewals', 'tenant_read_only')).toBe(MSG);
+    // Return to campaign once the soft-phone break has started (TA51), and Dial a number myself.
+    expect(backToCallsRefusedLine('tenant_read_only')).toBe(MSG);
+    expect(softphoneSwitchRefusedLine('tenant_read_only')).toBe(MSG);
     expect(switchFailedLine('rejoin', 'Renewals', 'tenant_read_only')).toBe(`You left Renewals, but this work did not open. ${MSG}`);
   });
 

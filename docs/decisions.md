@@ -1277,8 +1277,9 @@ The ones that shape the code most:
 - **Background stops, nothing is replayed** (TA10, R5, R6): queued automation runs are cancelled,
   not deferred; scheduled report periods are skipped with no catch-up.
 
-TA19–TA50 are the build's own calls, numbered on in one sequence with each work package's ID kept
+TA19–TA51 are the build's own calls, numbered on in one sequence with each work package's ID kept
 in brackets (TA-B1–TA-B7, package c's four, D-d1–D-d6, E1–E6, F1–F6, and G1–G3 from the third
-review). All are the lead's decisions. TA48 lets a station rejoin its live session on hold to
-finish a call, TA49 gives a caller to a held organisation its own words, and TA50 puts the hold's
-words where pacing speaks.
+review, and TA51 from the PR's review). All are the lead's decisions. TA48 lets a station rejoin
+its live session on hold to finish a call, TA49 gives a caller to a held organisation its own
+words, TA50 puts the hold's words where pacing speaks, and TA51 lets the return from the soft
+phone withdraw a queued switch on hold but refuses (423) to end a break that has started.

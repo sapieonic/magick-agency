@@ -71,6 +71,7 @@ import { withDialableCallerIds } from '../campaign-dialability.js';
 import type { SoftphoneActor, SoftphoneRefusal, SoftphoneResult } from './types.js';
 import { callbackBookerOf } from '../call-later.js';
 import { findTaggableCampaign } from './taggable-campaign.js';
+import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -869,7 +870,12 @@ export class SoftphoneService {
    * outcome; `not_on_softphone`; `station_unavailable` (no station socket here —
    * going available needs one, as `POST /sessions/:id/available` does); `dial_failed`
    * when the agent state store cannot answer the write (nothing is written to the
-   * session row and no frame is sent: the agent is still on the soft phone).
+   * session row and no frame is sent: the agent is still on the soft phone);
+   * `tenant_read_only` when the break has started and the tenant's account is on hold
+   * (docs/tenant-access.md TA51): ending it would make the agent `available`, which asks
+   * pacing for calls, the transition `POST /sessions/:id/available` is refused for. Nothing
+   * is written; the agent stays on the soft-phone break. Withdrawing a switch still queued
+   * changes no state, so it is answered on hold as ever.
    */
   async returnFromSoftphone(sessionId: string, actor: SoftphoneActor): Promise<SoftphoneResult<SessionSwitchSuccess>> {
     const session = await this.ownSession(sessionId, actor);
@@ -894,6 +900,10 @@ export class SoftphoneService {
     if (!onSoftphoneBreak(live, session)) {
       return refuse({ code: 'not_on_softphone' });
     }
+    // TA51: the break has started (decided from the same reads as the write below), so the
+    // return would land on `available`. On hold no new call may start, so it is refused before
+    // anything is written, and the agent stays on the soft-phone break.
+    if (getTenantAccessGate().refusesOutbound(session.tenant_id)) return refuse({ code: 'tenant_read_only' });
     if (!this.deps.stations.isLocallyOwned(session.id)) return refuse({ code: 'station_unavailable' });
 
     const set = await setAvailableGuarded(this.deps.agents, session.id);

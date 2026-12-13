@@ -4,7 +4,7 @@ A super admin can put an organisation's account **on hold**. While it is on hold
 organisation's people can still sign in, read everything and finish what is already in progress,
 but they cannot change anything, no new call starts, the running campaigns pause, and nothing
 resumes by itself when access is restored. Phase 1 ("Tenant access controls, phase 1") is built
-(2026-12-13); the lead's rulings on the plan are binding. This doc holds the rulings TA1–TA50, the
+(2026-12-13); the lead's rulings on the plan are binding. This doc holds the rulings TA1–TA51, the
 storage, the wire, how a change reaches every process, the server's gates, the three apps, the
 tests, where the work stands and what is not built yet.
 
@@ -63,7 +63,7 @@ skipped, no catch-up) included (§2.3).
 | TA17 | Invite claim | `POST /invites/:token/claim` into a read-only tenant is refused with the 423 body | **Decided** (D2) |
 | TA18 | Copy | Simple Indian English, British spelling. The fixed strings are the contract's (§4.1) and the apps' (§8) | **Decided** |
 
-### 2.2 The build's rulings (TA19–TA50)
+### 2.2 The build's rulings (TA19–TA51)
 
 The calls each work package made while building, numbered on from TA18 in one sequence; the
 package's own ID is kept in brackets. The lead reviewed every one and accepted it; the owner may still overturn any of them.
@@ -101,7 +101,8 @@ package's own ID is kept in brackets. The lead reviewed every one and accepted i
 | TA47 (F6) | Joining on the pre-flight | Joining is turned off on the pre-flight too (its Start work is the join), not only on My campaigns | Decided (lead) |
 | TA48 (G1) | Rejoin to finish a call | The join (`POST /proxy/agency/sessions`) and the soft-phone open (`POST /proxy/agency/softphone/sessions`) pass the request gate. While on hold their routes rehydrate only the agent's live session they name (`refuseNewSessionOnHold`, `api/routes/agency/helpers.ts`), so a station reloaded or reconnected mid-call or in wrap-up gets its call back and files the outcome (TA3). A new session is refused 423 with the gate's body, before staffing and before the soft-phone flag, so the reason given is the hold | Decided (lead) |
 | TA49 (G2) | The on-hold inbound words | A caller to a held organisation hears "Thank you for calling. This service is not available right now. Please try again later. Goodbye." (`AGENCY_INBOUND_ON_HOLD_WORDS`, the proposal's sentence), not the closed message: "call again during our opening hours" would not help while the hold lasts. Spoken by the carrier only (`{ kind: 'spoken', message: 'on_hold' }`), so no recording of it exists | Decided (lead) |
-| TA50 (G3) | The hold's words where pacing speaks | While on hold the station's paused line reads "Calls are paused while your organisation’s account is on hold." (not "for a short while"), and a paused campaign on the agent's home (console and app) reads "Paused: account on hold". After a restore, a campaign the hold paused shows **Paused while on hold** until it is resumed | Decided (lead) |
+| TA50 (G3) | The hold's words where pacing speaks | While on hold the station's paused line reads "Calls are paused while your organisation’s account is on hold." (not "for a short while"), and a paused campaign on the agent's home (console and app) reads "Paused: account on hold". After a restore, a campaign the hold paused shows **Paused while on hold** until it is resumed; the health strip, Home's Needs you now, the floor and campaign cards and Insights' stall line follow the badge | Decided (lead) |
+| TA51 (PR review) | Return from the soft phone on hold | `POST /proxy/agency/sessions/:id/softphone/return` stays on the allow-list, but while the tenant's outbound is refused (`refusesOutbound`) it only withdraws a switch still queued (no state changes). Once the soft-phone break has started, the return would make the agent `available`, which asks pacing for calls (the transition `…/sessions/:id/available` is refused for), so `returnFromSoftphone` answers `{ code: 'tenant_read_only' }`, the route 423 with the gate's body, before anything is written: the agent stays on the soft-phone break. Decided in the service, from the same reads the write would act on, after the queued branch and the call-in-progress refusal. The console's Return to campaign and the app's show the hold's sentence; neither turns the button off, so a queued switch can still be withdrawn | Decided (lead) |
 
 ### 2.3 The plan's review IDs (D1–D3, R1–R13)
 
@@ -120,7 +121,7 @@ plan.
 | R4 | Both audit logs, the internal note only in the super admin's | TA12 |
 | R5 | Queued automations are cancelled, not deferred; nothing is replayed on restore | TA10, §7.4 |
 | R6 | Scheduled report periods are skipped with no catch-up; a weekly report due during the hold is lost | TA10, §7.4 |
-| R7 | The inbound summary has no `account_on_hold` counter in phase 1; Missed rows show the cause | §7.3, §11 |
+| R7 | The inbound summary had no `account_on_hold` counter at first, so its Calls tile did not add up; the PR's review added one (`AgencyInboundSummary.account_on_hold`, "40 while on hold"). Missed rows show the cause | §7.3 |
 | R8 | The propagation window: immediate within a host, up to about 30 s elsewhere | §5.2 |
 | R9 | Supervisors cannot clear Missed (handled, reopen, assign, claim) while on hold, by default-deny. Intended | §7.1, §8.2, TA46 |
 | R10 | After an outcome the server may put an agent back to available. Harmless: no campaign is running, no inbound call comes, and the bottom guard covers any dial | §7.2 |
@@ -358,7 +359,7 @@ Default-deny: a write not here is refused. Each key is copied from the route tab
 | `POST /proxy/agency/sessions/:id/leave` | Leave |
 | `POST /proxy/agency/sessions/:id/break` | Break |
 | `POST /proxy/agency/sessions/:id/break/cancel` | Cancel a queued break |
-| `POST /proxy/agency/sessions/:id/softphone/return` | Return from the soft phone (no dial follows: pacing is paused) |
+| `POST /proxy/agency/sessions/:id/softphone/return` | Return from the soft phone: a switch still queued is withdrawn; ending a break that has started is refused 423 by the route, since the agent would become `available` (TA51) |
 | `POST /proxy/agency/sessions/:id/help` | Need help (D3) |
 | `DELETE /proxy/agency/sessions/:id/help` | Need help withdrawn (D3) |
 | `POST /proxy/agency/sessions/:id/messages` | A supervisor's message to an agent (D3) |
@@ -463,13 +464,21 @@ guard (§7.2) covers any dial whatever the route.
 
 `apps/server/src/agency/account-hold-pause.ts`, written like `carrier-account-pause.ts`:
 
-- `pauseCampaignForAccountHold(campaignId, tenantId)`: `agencyCampaignRepository.pauseForAccountHold`
-  (`UPDATE … SET status='paused', pause_reason='account_on_hold', paused_at=now(), actor cleared
-  … WHERE id=$1 AND status='running'`, through `moveStatus`, so the transition hook and the pacing
-  invalidation ride on it; it answers the row or null, TA22), a WARN `campaign auto-paused: account
-  on hold`, and an `agency_campaign.auto_paused` audit row (`severity 'warn'`, `actor
-  'system:tenant-access'`, `eventData { campaign_id, reason: 'account_on_hold', tenant_id }`).
+- `pauseCampaignForAccountHold(campaignId, tenantId)`: the gate first (an in-memory read: a
+  restore this process has applied pauses nothing and runs no query), then
+  `agencyCampaignRepository.pauseForAccountHold` (`UPDATE … SET status='paused',
+  pause_reason='account_on_hold', paused_at=now(), actor cleared … WHERE id=$1 AND
+  status='running' AND EXISTS (SELECT 1 FROM tenant_access ta WHERE ta.tenant_id =
+  agency_campaigns.tenant_id AND ta.level = 'read_only')`, through `moveStatus`, so the transition
+  hook and the pacing invalidation ride on it; it answers the row or null, TA22), a WARN `campaign
+  auto-paused: account on hold`, and an `agency_campaign.auto_paused` audit row (`severity 'warn'`,
+  `actor 'system:tenant-access'`, `eventData { campaign_id, reason: 'account_on_hold', tenant_id }`).
   Answers whether it paused. Never throws.
+- **The hold is in the pause's own statement.** The gate read alone left a window: a restore could
+  commit after it and before the UPDATE (the hook still walking its list, a reconciler pass whose
+  cache was older, a restore made on another host), and a supervisor resuming straight after the
+  restore would then be paused again. With the `EXISTS`, a restore that has committed is never
+  overwritten. `pauseForCarrierAccount` shares the UPDATE without the condition.
 - `pauseCampaignsForAccountHold(tenantId)`: `listRunningIdsForTenant` (every account), then the
   above for each; answers the ids it paused. Never throws (a failed listing answers none; the
   reconciler is the backstop).
@@ -527,7 +536,7 @@ How each caller shows it:
 |---|---|---|
 | Paced dialler (early, late-bound and pooled dials, wrap-up redials) | The same as an admission refusal: fate `return_now`. The attempt ends `failed` and the contact is unclaimed at once and **uncharged** (no `chargeAttempt`, no `chargeOurFaultAttempt`). Nothing is paused here: the pacing reconciler pauses the campaign `account_on_hold` within one supervise pass | `agency/agency-dialer.ts` `settleRejectedDial` |
 | Carrier refusal breaker (PL11, CR4) | Never counted in either streak (`refusalStreakOf` answers null): it is our refusal, not the carrier's, so it must never pause a campaign `carrier_refusing_calls` | `agency/carrier-refusal-breaker.ts` |
-| Soft phone | `ManualDialFailure` gains `'tenant_read_only'` (`manualDialFailureFor`). The call is abandoned unplaced as for any refusal before the carrier. The service's refusal `{ code: 'tenant_read_only' }` (a tenant access family code, allowed beside `inbound_call_live` by the `SoftphoneRefusal` type guard, TA27) is answered **423** with exactly `TenantAccessRefusalBody` by `softphoneRefusalBody`. The public route passes it on unmasked (`sendCoreRefusal`) | `agency/softphone/manual-dialer.ts`, `agency/softphone/types.ts`, `api/routes/agency/softphone-answer.ts` |
+| Soft phone | `ManualDialFailure` gains `'tenant_read_only'` (`manualDialFailureFor`). The call is abandoned unplaced as for any refusal before the carrier. The service's refusal `{ code: 'tenant_read_only' }` (a tenant access family code, allowed beside `inbound_call_live` by the `SoftphoneRefusal` type guard, TA27) is answered **423** with exactly `TenantAccessRefusalBody` by `softphoneRefusalBody`. The public route passes it on unmasked (`sendCoreRefusal`). The return from the soft phone answers the same refusal, from the seam, for a break that has started (TA51) | `agency/softphone/manual-dialer.ts`, `agency/softphone/types.ts`, `api/routes/agency/softphone-answer.ts` |
 | Wrap-up redial, my-contact call | No change. They dispatch asynchronously; the request gate refuses their routes, and the guard catches any dispatch already queued, which then settles as the paced dialler's row above | |
 
 In normal running the request gate refuses the soft phone's `POST …/softphone/calls` before the
@@ -556,8 +565,10 @@ anything is written. It is checked first in both branches:
   (`follow_up_reason = 'closed'`).
 
 An unlinked number is still refused with a hang-up, as before: the hold changes nothing there. The
-inbound summary has no `account_on_hold` counter in phase 1 (R7): its per-cause `FILTER` counts
-just do not match the new cause, so nothing throws. Missed rows show the cause.
+inbound summary counts these calls apart (`account_on_hold` in `AgencyInboundSummary`, a `FILTER`
+in `summaryTotals` beside the other closed causes; outside the rates, as every closed call is), and
+its Calls tile says "· 40 while on hold" with a While on hold tile, when there were any (R7). Missed
+rows show the cause.
 
 ### 7.4 Background work on hold (gate 4; TA10)
 
@@ -645,7 +656,10 @@ allowed, with the error on screen, so a hold is never blocked by a count. The se
 with the singular for a count of one (TA34):
 
 > 3 running campaigns will be paused. 2 calls in progress will finish. 12 agents online cannot take
-> new calls. Callers to 4 inbound numbers will hear the closed message.
+> new calls. Callers to 4 inbound numbers will hear “Thank you for calling. This service is not
+> available right now. Please try again later. Goodbye.”
+
+The last sentence quotes `AGENCY_INBOUND_ON_HOLD_WORDS` (TA49), so it cannot drift from what callers hear.
 
 After a hold the success line counts `campaigns_paused` ("Account put on hold. 3 campaigns
 paused."); after a text change "Changes saved."; after a restore "Full access restored. Paused
@@ -770,8 +784,13 @@ right. The paths that word a refusal by its code (AS15) or show fixed copy answe
   `InsightsHeadline` ("Paused by The account hold").
 - Activity log: `agency_campaign.auto_paused` with that reason reads in those words, never
   "Reason: account_on_hold".
-- The health strip's stall label and advice (from the foundation) and `STALL_ROUTE` were reviewed
-  and kept.
+- The health strip's stall label and advice follow the hold (TA50): "Paused: account on hold" and
+  "Paused automatically — your organisation’s account is on hold." while it lasts, then "Paused
+  while on hold" and "Paused while your organisation’s account was on hold. Access is restored:
+  resume the campaign to start calls again." (`stallLabel`, `stallCopy`'s `onHold`), on the strip,
+  Home's Needs you now, the floor and campaign cards and Insights' stall line. Insights' Paused panel
+  says "Access is restored: resume the campaign to start calls again." in place of "Calls start again
+  only after access is restored…" (`accountHoldPause`). `STALL_ROUTE` was reviewed and kept.
 - The station's No calls right now line reads "Calls are paused while your organisation’s account
   is on hold." while held (`ON_HOLD_STATION_PAUSED`, `noCallsSubtitle`), and the agent's home reads
   a paused campaign as "Paused: account on hold" (`workStatus`, `workTile`; TA50).
@@ -901,7 +920,8 @@ lane" run in `INTEGRATION_LANE=rest`.
 | `startAgency` registers the hook and the relay; the stop clears the hook | `test/unit/bootstrap/agency-tenant-access-wiring.test.ts` |
 | Through the real app: 423 on join, resume, a manual call, an invite; 2xx on an outcome in wrap-up, pause, customer search and export; ring accept not refused; GETs; the header on both; an active tenant unaffected; invite claim 423; every denied route 423 and no allowed route 423; `/auth/me` audiences | `test/integration/api/tenant-access-gate.test.ts` (rest lane) |
 | The frame after `ready`, on a change, `null` on restore; none for an active tenant | `test/integration/api/tenant-access-station-frame.test.ts` (rest lane) |
-| The hold hook: running campaigns paused `account_on_hold` (every account), stopping, a supervisor pause and another tenant untouched; a text change pauses nothing; restore resumes nothing | `test/integration/agency/account-hold-pause.test.ts` (rest lane) |
+| The hold hook: running campaigns paused `account_on_hold` (every account), stopping, a supervisor pause and another tenant untouched; a text change pauses nothing; restore resumes nothing; the pause's UPDATE changes nothing without the `tenant_access` row, so a restore committed elsewhere and a resume after it are not overwritten | `test/integration/agency/account-hold-pause.test.ts` (rest lane) |
+| The return from the soft phone on hold (TA51): a queued switch withdrawn (200, state unchanged); a started break refused 423 with the gate's body, still `break` in Redis and the row, no audit row, no frame; active again, it returns | `test/integration/api/softphone-routes.test.ts` (rest lane) |
 | The reconciler: paused and relinquished in one pass, agents told, audited, no dial; idempotent; re-paused after a resume; led again once restored and resumed | `test/integration/agency/tenant-access-pacing.test.ts` (rest lane) |
 
 ### 9.3 The bottom guard, inbound and background
@@ -940,7 +960,8 @@ lane" run in `INTEGRATION_LANE=rest`.
 | Soft phone Call off with the title and the reason, click and Enter do not dial | `apps/console/src/__tests__/components/SoftphoneScreen.test.tsx` ("while the account is on hold") |
 | Campaign Start and Resume off with the reason, Pause and Stop on; the badge | `apps/console/src/__tests__/components/CampaignDetailHeader.test.tsx` ("while the account is on hold") |
 | Missed calls: Call back, Mark handled, Reassign, Reopen, Claim off with the title; a refused write reads the hold's sentence | `apps/console/src/__tests__/pages/MissedCallsPage.test.tsx` ("while the account is on hold") |
-| Refusal copy (station lines, soft phone, My contacts, inbound) and the activity log's auto-pause | `apps/console/src/__tests__/utils/tenantAccessCopy.test.ts` |
+| Refusal copy (station lines, Return to campaign (TA51), soft phone, My contacts, inbound) and the activity log's auto-pause | `apps/console/src/__tests__/utils/tenantAccessCopy.test.ts` |
+| The inbound summary's Calls tile counts calls while on hold apart ("· 40 while on hold"), with its tile, only when there were any (R7); the server's count | `apps/console/src/__tests__/pages/InboundSummaryPage.test.tsx`, `test/integration/api/inbound-missed-work.test.ts` (rest lane) |
 | `x-tenant-access` is exposed to a cross-origin console | `test/unit/api/middleware/cors.test.ts` |
 
 ### 9.6 The agent app
@@ -955,6 +976,7 @@ lane" run in `INTEGRATION_LANE=rest`.
 | On hold a live session is rehydrated: the campaign and soft-phone reconnects; a new soft-phone session shows the server's words | `apps/mobile/test/core/station/station_tenant_access_test.dart` (group "on hold, a live session is rehydrated…") |
 | The ring station on hold: the first join goes out, no retry after a 423, a join on restore | `apps/mobile/test/core/station/station_away_ring_test.dart` (group "the account on hold") |
 | The soft phone's resume on hold; `liveHere`; the live campaign named, not another account's | `apps/mobile/test/core/softphone/softphone_controller_test.dart` (group "the account on hold…") |
+| Return to campaign refused 423 on hold once the break has started (TA51): the server's sentence, the soft phone kept | `apps/mobile/test/core/station/softphone_host_test.dart` |
 | Pre-flight: Start work off with the banner (TA47) and on after restore; on for the live campaign with no go-ready intent | `apps/mobile/test/features/preflight/preflight_screen_test.dart` |
 | My calls' follow-up Call back and Mark handled; Me's test ring; the banner on My calls, performance, customer search and history, Me | `calls_screen_test.dart`, `ring_settings_card_test.dart`, `performance_screen_test.dart`, `customer_history_screens_test.dart`, `me_screen_test.dart` |
 | Missed: banner; Call back and Mark handled (Open), Reopen (Handled) and Claim (Team) off with the line, sending nothing; on again after a restore; before the app knows, a refused Mark handled or Reopen shows the server's sentence | `apps/mobile/test/features/missed/missed_calls_screen_test.dart` (group "the account on hold") |
@@ -980,6 +1002,11 @@ test red, and restored:
 | `classifyDialRefusal`'s arm removed | `dial-refusals` |
 | `manualDialFailureFor`'s arm removed | `manual-dialer-rules` |
 | The breaker mapping `tenant_read_only` to `account` | `carrier-refusal-breaker` and `dialer-carrier-refusals`. Removing its explicit `null` arm changes no behaviour: the classification falls through to null anyway |
+| The hold check dropped from `returnFromSoftphone` (TA51) | `softphone-routes` (the TA51 case: the started break's return answered 200 `available`) |
+| The `EXISTS` on `tenant_access` dropped from `pauseForAccountHold` | `account-hold-pause` (the statement case and the restore-then-resume case) |
+| `backToCallsRefusedLine`'s `tenant_read_only` arm dropped (console) | `tenantAccessCopy` (the station's lines) |
+| The app's soft-phone status refusal no longer falling back to the server's sentence | `softphone_host_test` (the TA51 case) |
+| The on-hold part dropped from the inbound summary's Calls tile (console) | `InboundSummaryPage` (the on-hold case) |
 
 ## 10. Build status
 
@@ -1047,6 +1074,20 @@ three apps, the tests and CI) were fixed:
 - Guard tests added for the banner's placement and the controls that had none; stale ruling
   citations and docs corrected.
 
+**The PR's review.** Three findings on the server's side were fixed:
+
+- The return from the soft phone is on the allow-list for withdrawing a queued switch, but once the
+  soft-phone break had started it made the agent `available` on hold, the transition the
+  `available` route is refused for, while a campaign the hold had not paused yet could still offer
+  them a call. It now refuses 423 in that case, before anything is written (TA51); the console's
+  Return to campaign now shows the hold's sentence (it showed a generic line), and the app's
+  already did.
+- The hold's pause read the gate and then ran an UPDATE that did not look at `tenant_access`, so a
+  restore committing between the two (and a supervisor resuming straight after it) could be
+  overwritten. The UPDATE now requires the hold row in the same statement (§7.2).
+- The inbound summary counted calls closed `account_on_hold` in `calls` but in none of its parts.
+  It now counts them apart, end to end (R7, §7.3).
+
 **Accepted as they are.**
 
 - Someone invited before the hold who signs in with Google using the invited address adopts the
@@ -1083,7 +1124,6 @@ Phases 2–4 of the proposal the owner approved:
 Also not built:
 
 - `locked`, the other level TA2 reserves; none of the phases above builds it yet.
-- An `account_on_hold` counter on the inbound summary (R7); Missed rows show the cause meanwhile.
 - A refused invite claim in `invite_claims_total` (TA24).
 - The live floor's campaign card reads Paused, not "Paused: account on hold": its read has no
   `pause_reason` (§8.2).

@@ -19,7 +19,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
  *  5. cancel of a queued switch through `break/cancel`;
  *  6. `PUT /settings`: RBAC, `settings_invalid` paths, a valid write audited;
  *  7. tenant and account isolation: another tenant's / account's call id is a 404;
- *  8. the recording route's gates; the flag (`softphone_disabled`).
+ *  8. the recording route's gates; the flag (`softphone_disabled`);
+ *  9. on hold (docs/tenant-access.md TA51): the return withdraws a queued switch but refuses 423
+ *     to end a started soft-phone break.
  */
 
 const mocks = vi.hoisted(() => {
@@ -77,6 +79,9 @@ import { StationTokenUnavailableError } from '../../../src/agency/station-token.
 import type { AgencyRuntime } from '../../../src/agency/runtime.js';
 import { agencyAgentSessionRepository, agencyInboundCallRepository, agencySoftphoneSettingsRepository } from '../../../src/db/repositories/agency.repository.js';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
+import { resetTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
+import { TENANT_ACCESS_REFUSAL_BODY } from '../../../src/tenant-access/request-gate.js';
+import { holdTenants } from '../../helpers/tenant-access.js';
 
 const CATALOG = JSON.stringify([
   { code: 'interested', label: 'Interested', is_success: true, terminal: true },
@@ -887,6 +892,61 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     expect(join.statusCode).toBe(409);
     expect(join.json()).toMatchObject({ code: 'session_on_softphone', session_id: spSession });
     expect((await post(`/proxy/agency/sessions/${spSession}/leave`, agent)).statusCode).toBe(200);
+  }, 30_000);
+
+  // TA51 (docs/tenant-access.md): on hold the return is allowed by the request gate, but only a
+  // switch still queued is withdrawn; ending a started break would make the agent `available`.
+  // The gate is stubbed through its seam (`holdTenants`) after the join, which it would refuse.
+  // Mutation-checked: without the hold check in `returnFromSoftphone` the second return answers
+  // 200 `available`.
+  it('on hold (TA51): a queued switch is withdrawn; a started soft-phone break is refused 423, nothing written; active, it returns', async () => {
+    const agent = await user(tenant, account, 'agent');
+    const campaign = await insertAgencyCampaign({ status: 'paused', tenant_id: tenant, account_id: account });
+    const joined = await joinStaffed(agent, campaign.id);
+    expect(joined.statusCode, joined.body).toBe(201);
+    const sessionId = joined.json().session_id as string;
+    const station = await connect(joined.json().station_ws_url);
+    const returnUrl = `/proxy/agency/sessions/${sessionId}/softphone/return`;
+    try {
+      // A switch queued behind wrap-up, then the hold: Return withdraws it, the state untouched.
+      await runtime.agents.set(sessionId, 'wrapup', { leaseMs: AGENT_LEASE_MS.wrapup });
+      expect((await post(`/proxy/agency/sessions/${sessionId}/softphone`, agent)).json().pending_state).toBe('break');
+      holdTenants(tenant);
+      const withdrawn = await post(returnUrl, agent);
+      expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+      expect(withdrawn.json()).toMatchObject({ state: 'wrapup', campaign_id: campaign.id });
+      expect(withdrawn.json().pending_state).toBeUndefined();
+      expect(runtime.breaks.peek(sessionId)).toBeNull();
+      expect((await runtime.agents.get(sessionId))?.state).toBe('wrapup');
+
+      // The break started (switched while active), then the hold: Return is refused with the
+      // hold's body, and the agent stays on the soft-phone break in Redis and in the row.
+      resetTenantAccessGate();
+      await runtime.agents.set(sessionId, 'break');
+      const switched = await post(`/proxy/agency/sessions/${sessionId}/softphone`, agent);
+      expect(switched.json()).toMatchObject({ state: 'break', break_reason: 'soft_phone' });
+      const endedBefore = (await auditRows('agency_session.softphone_ended', sessionId)).length;
+      const framesBefore = station.frames.length;
+      holdTenants(tenant);
+      const refused = await post(returnUrl, agent);
+      expect(refused.statusCode, refused.body).toBe(423);
+      expect(refused.json()).toEqual(TENANT_ACCESS_REFUSAL_BODY);
+      expect((await runtime.agents.get(sessionId))?.state).toBe('break');
+      expect(await sessionRow(sessionId)).toEqual({ state: 'break', break_reason: 'soft_phone' });
+      expect(await auditRows('agency_session.softphone_ended', sessionId)).toHaveLength(endedBefore);
+      expect(station.frames.slice(framesBefore).filter((f) => f['event'] === 'agent_state')).toEqual([]);
+
+      // Active again: the same Return ends the break, as ever.
+      resetTenantAccessGate();
+      const back = await post(returnUrl, agent);
+      expect(back.statusCode, back.body).toBe(200);
+      expect(back.json()).toMatchObject({ state: 'available', campaign_id: campaign.id });
+      expect((await runtime.agents.get(sessionId))?.state).toBe('available');
+    } finally {
+      resetTenantAccessGate();
+    }
+    await runtime.agents.set(sessionId, 'break');
+    expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, agent)).statusCode).toBe(200);
   }, 30_000);
 
   it('every way off the soft phone is audited once, with how; a repeated switch is not audited again', async () => {

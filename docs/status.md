@@ -3290,7 +3290,7 @@ Not verified: a real carrier recording measured (the frame walk is tested on syn
 MPEG-2.5 8 kHz 32 kbps frames, the carriers' shape in the staging logs, and the committed LAME
 fixture), Twilio's and Plivo's WAV and MP3 recordings in particular.
 
-### Tenant access, phase 1 2026-12-13 (TA1–TA50, [`tenant-access.md`](tenant-access.md))
+### Tenant access, phase 1 2026-12-13 (TA1–TA51, [`tenant-access.md`](tenant-access.md))
 
 A super admin can put an organisation's account on hold (read-only) from the tenant page's Access
 tab, with a reason, a message to supervisors and admins, a message to agents and an internal note,
@@ -3310,7 +3310,7 @@ the console and the agent app, which show a banner and turn off what would be re
 | Apps | The super-admin Access tab and On hold chip; the console's signals, banner, turned-off controls and refusal copy; the agent app's banner, turned-off controls and signals |
 
 The test counts are in the PR. Three independent reviews were fixed ([`tenant-access.md`](tenant-access.md)
-§10), and every ruling, TA1–TA50, is decided. Not verified: a real carrier, a real Firebase
+§10), and every ruling, TA1–TA51, is decided. Not verified: a real carrier, a real Firebase
 sign-in, a phone or a deployed environment.
 
 ## Not built

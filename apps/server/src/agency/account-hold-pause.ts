@@ -21,12 +21,18 @@ const log = createChildLogger({ component: 'agency-account-hold-pause' });
  *    `running` for a held tenant (the hook failed, another host resumed it inside the refresh
  *    window) is paused within one supervise pass (TA8).
  *
- * Each pause first re-reads the gate: a restore that lands while the hook is still walking the
- * list stops it, so no campaign of an active tenant is left `account_on_hold`.
+ * Each pause first re-reads the gate (an in-memory read): a restore this process has already
+ * applied stops the walk without a query. The gate alone is not enough: a restore can commit
+ * between that read and the UPDATE (the hook still walking, a reconciler pass that read the
+ * cache first), and a supervisor can resume straight after it. So the UPDATE itself requires
+ * the hold: `pauseForAccountHold` matches only a `running` campaign whose tenant still has its
+ * `tenant_access` row, in the same statement. A restore that has committed is never overwritten,
+ * and no campaign of an active tenant is left `account_on_hold` by this walk.
  *
  * Written like the carrier account pause (`carrier-account-pause.ts`): the row
- * (`pauseForAccountHold`, running campaigns only, so a second caller racing the first writes
- * nothing), a WARN line, and an `agency_campaign.auto_paused` audit row whose `reason` says why.
+ * (`pauseForAccountHold`, running campaigns of a held tenant only, so a second caller racing the
+ * first writes nothing), a WARN line, and an `agency_campaign.auto_paused` audit row whose
+ * `reason` says why.
  * The agents are told by the pacing tick, which announces any pause it did not make from
  * `pause_reason` (`campaignChangeReasonFor`: `auto_paused`).
  *
@@ -36,8 +42,9 @@ const log = createChildLogger({ component: 'agency-account-hold-pause' });
 /** Pause one campaign of a held tenant. Answers whether this call paused it. */
 export async function pauseCampaignForAccountHold(campaignId: string, tenantId: string): Promise<boolean> {
   try {
-    // A restore that landed meanwhile (the hook still walking the list, a reconciler pass reading
-    // an older cache): the tenant is active again, so nothing more is paused for the hold.
+    // A restore this process has applied (the hook still walking the list): nothing more is
+    // paused for the hold. One that committed but is not applied here yet is caught by the
+    // UPDATE, which requires the hold row in the same statement.
     if (!getTenantAccessGate().refusesOutbound(tenantId)) return false;
     const paused = await agencyCampaignRepository.pauseForAccountHold(campaignId);
     if (!paused) return false;

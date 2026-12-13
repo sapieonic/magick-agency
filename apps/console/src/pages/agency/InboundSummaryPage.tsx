@@ -36,6 +36,7 @@ function callsNote(data: AgencyInboundSummary): string {
   const parts = [`${formatCount(data.open_hours_calls)} while open`, `${formatCount(data.after_hours)} out of hours`];
   if (data.switched_off > 0) parts.push(`${formatCount(data.switched_off)} while inbound was off`);
   if (data.no_route > 0) parts.push(`${formatCount(data.no_route)} to a number not on a route`);
+  if (data.account_on_hold > 0) parts.push(`${formatCount(data.account_on_hold)} while on hold`);
   return parts.join(' · ');
 }
 
@@ -51,7 +52,7 @@ function seconds(value: number | null): string {
  * what became of them (answer and abandon rates over the calls that rang while the line was open,
  * time to answer, voicemails, nobody free to answer and all lines busy (the Missed list's words),
  * out of hours with the calls closed for another reason apart (inbound switched off, a number not
- * on a route), the sticky hit rate, the Missed calls they left and how many are handled), then
+ * on a route, the account on hold), the sticky hit rate, the Missed calls they left and how many are handled), then
  * each agent's answered calls and talk time.
  *
  * Shown, like the Missed list, while inbound is on or there is inbound history to read: turning
@@ -273,6 +274,15 @@ export default function InboundSummaryPage() {
                   <dd data-testid="summary-no-route">
                     {formatCount(data.no_route)}
                     <span className={summary.tileNote}>rang a number no inbound route answers, so they heard the closed message</span>
+                  </dd>
+                </div>
+              ) : null}
+              {data.account_on_hold > 0 ? (
+                <div className={summary.tile}>
+                  <dt>While on hold</dt>
+                  <dd data-testid="summary-account-on-hold">
+                    {formatCount(data.account_on_hold)}
+                    <span className={summary.tileNote}>your organisation’s account was on hold, so they heard the service is not available</span>
                   </dd>
                 </div>
               ) : null}

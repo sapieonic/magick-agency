@@ -28,7 +28,8 @@ export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
   'POST /proxy/agency/sessions/:id/break',
   // Cancel a queued break.
   'POST /proxy/agency/sessions/:id/break/cancel',
-  // Return from the soft phone to the campaign session (no dial follows: pacing is paused).
+  // Return from the soft phone: withdrawing a switch still queued is allowed. Ending a break that
+  // has started would make the agent `available`, so the route refuses that 423 itself (TA51).
   'POST /proxy/agency/sessions/:id/softphone/return',
   // Need help: ask (communication, not work; D3 in docs/tenant-access.md §2.3).
   'POST /proxy/agency/sessions/:id/help',
@@ -102,6 +103,8 @@ export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
  * The two allow-listed join routes whose handlers decide on hold themselves (TA48): the gate lets
  * them through, and the route rehydrates the agent's live session it names but refuses a new one
  * 423 (`refuseNewSessionOnHold`, `api/routes/agency/helpers.ts`). A subset of the allow-list.
+ * (The return from the soft phone decides on hold too, TA51, but only for a session on a started
+ * soft-phone break; for anyone else it answers as ever, so the gate test's sweep still checks it.)
  */
 export const ROUTES_THAT_DECIDE_ON_HOLD: ReadonlySet<string> = new Set([
   'POST /proxy/agency/sessions',

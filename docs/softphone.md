@@ -284,7 +284,9 @@ dashboard's capacity panel stacks them on the attempts.
   hands a reserved agent back unused (surplus, a deferred or suppressed contact), so a switch or
   break queued while reserved is never stranded.
 - `POST /proxy/agency/sessions/:id/softphone/return` → refuses `manual_call_live` while a manual
-  call is live or awaiting an outcome; otherwise ends the break (`available`).
+  call is live or awaiting an outcome; while the organisation's account is on hold it refuses 423
+  `tenant_read_only` rather than end a break that has started (`tenant-access.md` TA51; a queued
+  switch is still withdrawn); otherwise ends the break (`available`).
 - `available` and another break from the soft phone refuse `manual_call_live` the same way. A
   break to another reason checks the owed call and writes the reason under the session row's
   lock (`setBreakLeavingSoftphone`), which the dial's transaction takes too and re-checks the
@@ -393,7 +395,7 @@ from `audit` (a success without the envelope is a 502).
 | `GET /softphone/settings` | `softphone.dial` | `{ settings, campaign_required, outcomes_template }`: `campaign_required` is the account's "Every call must belong to a campaign", under which the untagged settings are not used and the page greys them; `outcomes_template` is what "Follow campaign template" gives (the template it follows, or null for the built-in outcomes, and the catalog), sent whenever campaign templates are on, whether or not the soft phone sets its own list; `null` while they are off (CT11, CT21) |
 | `PUT /softphone/settings` | `softphone.manage` | the whole row; answers `{ settings, outcomes_template }`; 400 `settings_invalid` with `details[].path` (`disposition_catalog[i].code`, `call_fields[i].key`, `default_caller_id` not one of the account's numbers, `analysis_profile_id` not an active profile of the account, …) |
 | `POST /sessions/:id/softphone` | `softphone.dial` | switch a campaign session to the soft phone (§4.2), queued while reserved, on a call or in wrap-up; `wrong_session_kind` on a soft-phone session |
-| `POST /sessions/:id/softphone/return` | `softphone.dial` | back to `available`, or withdraw a queued switch; 409 `manual_call_live` (with the call) while a call is live or awaiting its outcome |
+| `POST /sessions/:id/softphone/return` | `softphone.dial` | back to `available`, or withdraw a queued switch; 409 `manual_call_live` (with the call) while a call is live or awaiting its outcome; 423 `tenant_read_only` for a started break while the account is on hold (`tenant-access.md` TA51) |
 
 The two switch routes take the session routes' guard (`requireOwnedSession`: the caller's own
 session, else 404; a left session 409 `session_ended`). The campaign session routes answer 409

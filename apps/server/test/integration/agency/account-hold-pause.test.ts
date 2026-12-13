@@ -15,7 +15,11 @@ import bcrypt from 'bcryptjs';
  *    active → on hold);
  *  - restore resumes nothing;
  *  - a pause re-reads the gate first: for a tenant that is active again (a restore that landed
- *    while the hook was still walking its list) nothing is paused.
+ *    while the hook was still walking its list) nothing is paused;
+ *  - the UPDATE itself requires the hold row (`pauseForAccountHold`): with none it changes
+ *    nothing, so a restore committed elsewhere (this process's gate still reading "on hold") and
+ *    a supervisor's resume after it are never overwritten. Mutation-checked: without the
+ *    `EXISTS` on `tenant_access` both of those cases go red.
  * The seam's gate is the real service, as `bootstrap/platform.ts` sets it.
  * Mutation-checked: without `account_on_hold` in the migration's pause CHECK the pause fails
  * (the hook answers none, the campaigns stay running) and the first case goes red.
@@ -34,7 +38,8 @@ vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: audit }));
 const { insertAgencyCampaign } = await import('./agency-factories.js');
 const tenantAccess = await import('../../../src/tenant-access/index.js');
 const { setTenantAccessGate } = await import('../../../src/seams/tenant-access-gate.js');
-const { pauseCampaignsForAccountHold } = await import('../../../src/agency/account-hold-pause.js');
+const { pauseCampaignForAccountHold, pauseCampaignsForAccountHold } = await import('../../../src/agency/account-hold-pause.js');
+const { agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
 
 const HOLD = { level: 'read_only' as const, reason: 'payment_due' as const, message: 'Payment is overdue.', agent_message: null, internal_note: 'ticket 12' };
 
@@ -145,6 +150,34 @@ describe('the hold pause (TA7)', () => {
     expect((await svc.set({ tenantId: tenant, ...HOLD }, actor)).campaignsPaused).toEqual([run]);
     expect(await pauseCampaignsForAccountHold(tenant)).toEqual([]);
     expect(audit.log).toHaveBeenCalledTimes(1);
+  });
+
+  it('the pause requires the hold in its own statement: no tenant_access row, nothing changes; with the row, paused', async () => {
+    const run = await campaign(tenant, accountA, 'running');
+    expect(await agencyCampaignRepository.pauseForAccountHold(run)).toBeNull();
+    expect(await rowOf(run)).toEqual({ status: 'running', pause_reason: null, last_transition_by_user_id: null });
+    await getTestPool().query(
+      `INSERT INTO tenant_access (tenant_id, level, reason, message) VALUES ($1, 'read_only', 'payment_due', 'Payment is overdue.')`,
+      [tenant],
+    );
+    expect(await agencyCampaignRepository.pauseForAccountHold(run)).toMatchObject({ id: run, status: 'paused', pause_reason: 'account_on_hold' });
+    expect(await rowOf(run)).toEqual({ status: 'paused', pause_reason: 'account_on_hold', last_transition_by_user_id: null });
+  });
+
+  it('a restore committed but not yet applied here, then a supervisor\'s resume: a pause decided before it writes nothing', async () => {
+    const run = await campaign(tenant, accountA, 'running');
+    expect((await svc.set({ tenantId: tenant, ...HOLD }, actor)).campaignsPaused).toEqual([run]);
+    // Restored on another host: the row is gone, but this process's gate still reads "on hold".
+    await getTestPool().query('DELETE FROM tenant_access WHERE tenant_id = $1', [tenant]);
+    expect(svc.refusesOutbound(tenant)).toBe(true);
+    // The supervisor resumes straight after the restore.
+    await getTestPool().query(`UPDATE agency_campaigns SET status = 'running', pause_reason = NULL, paused_at = NULL WHERE id = $1`, [run]);
+    audit.log.mockClear();
+    // The walk (or a reconciler pass) reaches it with the stale gate: the UPDATE sees no hold.
+    expect(await pauseCampaignForAccountHold(run, tenant)).toBe(false);
+    expect(await pauseCampaignsForAccountHold(tenant)).toEqual([]);
+    expect(await rowOf(run)).toMatchObject({ status: 'running', pause_reason: null });
+    expect(audit.log).not.toHaveBeenCalled();
   });
 
   it('a tenant active again (restored while the hook walked its list) has nothing paused', async () => {

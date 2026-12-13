@@ -97,9 +97,10 @@ function isApiRefusal(refusal: SoftphoneRefusal | SoftphoneApiRefusal): refusal 
 
 /**
  * `{ error, code, message, ...refusal }` with the contract status. `tenant_read_only` (the
- * bridge's bottom guard refused the dial: the tenant's account is on hold) is the tenant access
- * family's: 423 with exactly `TenantAccessRefusalBody` (docs/tenant-access.md TA5), the body
- * the request gate answers every other held write with.
+ * tenant's account is on hold: the bridge's bottom guard refused the dial, or the return from
+ * the soft phone would end a started break, TA51) is the tenant access family's: 423 with
+ * exactly `TenantAccessRefusalBody` (docs/tenant-access.md TA5), the body the request gate
+ * answers every other held write with.
  */
 export function softphoneRefusalBody(
   refusal: SoftphoneRefusal | SoftphoneApiRefusal,

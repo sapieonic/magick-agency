@@ -629,8 +629,11 @@ Call sites (docs/tenant-access.md §7): the bottom guard, the first statement of
 (`agency/inbound/inbound-call-router.ts` `decide`); the analysis enqueue
 (`analysis/bridge-analysis-hooks.ts` `maybeEnqueueAnalysis`); the automation gate
 (`agency/integrations/outcome-hook.ts` `readAutomationGate`) and worker
-(`agency/integrations/action-run-worker.ts`); the reports tick (`agency/reports/tick.ts`); and the
-pacing reconciler (`agency/pacing-engine.ts` `superviseInner`), so pacing tests can stub it. The
+(`agency/integrations/action-run-worker.ts`); the reports tick (`agency/reports/tick.ts`); the
+join routes' rehydrate-only check (`api/routes/agency/helpers.ts` `refuseNewSessionOnHold`, TA48);
+the return from the soft phone (`agency/softphone/softphone-service.ts` `returnFromSoftphone`,
+TA51); and the pacing reconciler (`agency/pacing-engine.ts` `superviseInner`), so pacing tests can
+stub it. The
 agency area's other two links use the service itself, through `tenant-access/index.ts`:
 `bootstrap/agency.ts` registers the hold hook (`setTenantHoldHook`, the auto-pause in
 `agency/account-hold-pause.ts`), and the station relay (`ensureTenantAccessStationRelay`,

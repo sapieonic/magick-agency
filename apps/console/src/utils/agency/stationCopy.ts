@@ -634,6 +634,10 @@ export function softphoneSwitchRefusedLine(code: string | null): string {
 /** Back to my calls refused: `POST /sessions/:id/softphone/return`. The soft phone stays. */
 export function backToCallsRefusedLine(code: string | null): string {
   switch (code) {
+    // The account is on hold and the soft-phone break has started (docs/tenant-access.md TA51):
+    // ending it would ask for calls. The hold's own sentence.
+    case 'tenant_read_only':
+      return TENANT_ACCESS_REFUSAL_MESSAGE;
     case 'manual_call_live':
     case 'outcome_pending':
       return STATION_COPY.finishCallFirst;

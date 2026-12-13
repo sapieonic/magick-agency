@@ -28,7 +28,8 @@ const { holdTenants } = await import('../../helpers/tenant-access.js');
 /**
  * The account-hold reconciler (docs/tenant-access.md TA6, TA8), on real Postgres: the real
  * pacing engine's supervise pass over the real campaign repository. A RUNNING campaign of a
- * tenant whose account is on hold (the seam stubbed to say so) is paused with
+ * tenant whose account is on hold (its `tenant_access` row stored, the seam stubbed to say so)
+ * is paused with
  * `pause_reason = 'account_on_hold'` and relinquished in ONE pass, its agents are told, an
  * `agency_campaign.auto_paused` audit row is written, and no dial attempt is created. A
  * `stopping` campaign of the same tenant drains as normal (led, not paused), and an active
@@ -86,6 +87,13 @@ async function attemptCount(campaignId: string): Promise<number> {
 beforeEach(async () => {
   await truncateAll();
   audit.log.mockClear();
+  // The hold as the service's set leaves it: the row the pause's UPDATE requires (TA7), and the
+  // gate (stubbed through its seam) that the reconciler reads.
+  await getTestPool().query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Held', $2)`, [HELD, `held-${HELD.slice(0, 8)}`]);
+  await getTestPool().query(
+    `INSERT INTO tenant_access (tenant_id, level, reason, message) VALUES ($1, 'read_only', 'payment_due', 'Payment is overdue.')`,
+    [HELD],
+  );
   holdTenants(HELD);
 });
 afterEach(() => resetTenantAccessGate());
@@ -154,6 +162,7 @@ describe('the account-hold reconciler', () => {
     const held = await campaignWithAgent(HELD, 'running');
     const { engine } = engineFor([held.session.id]);
     await (engine as never as { superviseOnce(): Promise<void> }).superviseOnce();
+    await getTestPool().query('DELETE FROM tenant_access WHERE tenant_id = $1', [HELD]);
     resetTenantAccessGate();
     await (engine as never as { superviseOnce(): Promise<void> }).superviseOnce();
     expect(await row(held.campaign.id)).toMatchObject({ status: 'paused', pause_reason: 'account_on_hold' });

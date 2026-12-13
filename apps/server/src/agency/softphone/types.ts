@@ -74,9 +74,10 @@ export type SoftphoneRefusal =
   | { code: 'dial_failed' }
   | { code: 'carrier_account_unavailable' }
   /**
-   * The tenant's account is on hold and the bridge's bottom guard refused the dial
-   * (docs/tenant-access.md TA6): the tenant access family's code, not a soft-phone one. The
-   * API layer answers it 423 with `TenantAccessRefusalBody`, as the request gate does.
+   * The tenant's account is on hold: the bridge's bottom guard refused the dial
+   * (docs/tenant-access.md TA6), or the return from the soft phone would end a started break
+   * as `available` (TA51). The tenant access family's code, not a soft-phone one. The API
+   * layer answers it 423 with `TenantAccessRefusalBody`, as the request gate does.
    */
   | { code: 'tenant_read_only' }
   | { code: 'call_not_found' }

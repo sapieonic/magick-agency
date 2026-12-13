@@ -178,6 +178,16 @@ function campaignUpdateStatement(id: string, patch: Record<string, unknown>): { 
   return { text: `UPDATE agency_campaigns SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, values };
 }
 
+/**
+ * The hold's pause condition (docs/tenant-access.md TA7): the campaign's tenant still has its
+ * hold row (`0101_tenant_access.sql`; no row means active). Read in the pause's own statement, so
+ * the pause and the hold agree: a pause decided from a gate read that a restore has since
+ * overtaken writes nothing.
+ */
+const HELD_TENANT_CONDITION = `
+          AND EXISTS (SELECT 1 FROM tenant_access ta
+                       WHERE ta.tenant_id = agency_campaigns.tenant_id AND ta.level = 'read_only')`;
+
 export class AgencyCampaignRepository {
   /**
    * Agent station AS9: the stored `phone_display` of each of `ids` in the tenant and account (the
@@ -1035,17 +1045,24 @@ export class AgencyCampaignRepository {
    * TA7, `account-hold-pause.ts`). Written like {@link pauseForCarrierAccount}: no human behind
    * it, so the transition actor is cleared, and it never resumes on its own (restore resumes
    * nothing; a supervisor resumes once access is back). Zero rows (null) when the campaign is
-   * not running: already paused, `stopping` (it drains as normal) or terminal.
+   * not running: already paused, `stopping` (it drains as normal) or terminal, and when its
+   * tenant's hold is no longer in `tenant_access`: the hold is checked in the same statement, so
+   * a restore that has committed is never overwritten by a pause decided before it (and a
+   * supervisor's resume after that restore is not paused again).
    */
   async pauseForAccountHold(campaignId: string): Promise<AgencyCampaignRecord | null> {
     // The automation gate reads the tenant as on hold by now (TA10), so no rule runs.
-    return this.pauseRunningUnattended(campaignId, 'account_on_hold');
+    return this.pauseRunningUnattended(campaignId, 'account_on_hold', HELD_TENANT_CONDITION);
   }
 
-  /** The UPDATE behind {@link pauseForCarrierAccount} and {@link pauseForAccountHold}: only `reason` differs. */
+  /**
+   * The UPDATE behind {@link pauseForCarrierAccount} and {@link pauseForAccountHold}: only `reason`
+   * differs, and the hold's pause adds {@link HELD_TENANT_CONDITION} to the WHERE.
+   */
   private async pauseRunningUnattended(
     campaignId: string,
     reason: CarrierAccountPauseReason | 'account_on_hold',
+    extraCondition = '',
   ): Promise<AgencyCampaignRecord | null> {
     // The campaign.paused trigger rides on it (MV130, `moveStatus`), its reason the row's.
     return this.moveStatus(campaignId, 'paused', async (db) => (await db.query<AgencyCampaignRecord>(
@@ -1057,7 +1074,7 @@ export class AgencyCampaignRepository {
               last_transition_by_user_id = NULL,
               last_transition_by_name = NULL,
               updated_at = now()
-        WHERE id = $1 AND status = 'running'
+        WHERE id = $1 AND status = 'running'${extraCondition}
       RETURNING *`,
       [campaignId, reason],
     )).rows);
