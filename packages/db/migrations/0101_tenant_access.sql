@@ -19,8 +19,16 @@
 -- Down drops the table and puts 0021's and 0030's lists back (the closed_cause one NOT VALID). A
 -- campaign paused `account_on_hold` would block the pause_reason re-add, so Down first rewrites
 -- it to `supervisor` (still paused; a supervisor resumes it, as this pause asks too), as 0021's
--- Down does. An inbound row stamped `account_on_hold` keeps its cause: NOT VALID does not
--- re-check it.
+-- Down does. An inbound row stamped `account_on_hold` is rewritten to `switched_off`, the nearest
+-- cause 0030 knows (the tenant's inbound was turned off): NOT VALID would spare it the re-add's
+-- scan, but a NOT VALID CHECK is still enforced on every UPDATE, so the row would refuse every
+-- later write (Missed's handled, reopen and assign). That UPDATE scans agency_inbound_calls,
+-- under the ACCESS EXCLUSIVE the ALTER after it takes anyway; Down is not run on a live server.
+--
+-- Locks, held to the commit: SHARE ROW EXCLUSIVE on tenants and super_admins (the new FKs), then
+-- ACCESS EXCLUSIVE on agency_campaigns and agency_inbound_calls; the window in which campaign
+-- reads and inbound answers queue is the small campaigns scan plus at most lock_timeout (10 s)
+-- waiting for each lock, after which the migration fails rather than queueing them longer.
 --
 -- Runs as one node-pg-migrate SQL migration in one transaction; split on the up/down marker
 -- comments (see 0001_baseline.sql's header for the regex).
@@ -102,6 +110,9 @@ ALTER TABLE agency_campaigns
 COMMENT ON COLUMN agency_campaigns.pause_reason IS
   'Why the campaign is paused: supervisor action, the abandonment guardrail, the carrier refusing the campaign''s credential (carrier_auth), the campaign''s carrier credential no longer being active (carrier_account_unavailable), or the carrier refusing the campaign''s dials several times in a row (carrier_refusing_calls). NULL whenever the campaign is not paused.';
 
+-- The nearest cause 0030's CHECK knows: the tenant's inbound switched off. NOT VALID spares the
+-- re-add's scan, not a later UPDATE of the row, so the row must not keep a cause the CHECK refuses.
+UPDATE agency_inbound_calls SET closed_cause = 'switched_off' WHERE closed_cause = 'account_on_hold';
 ALTER TABLE agency_inbound_calls
   DROP CONSTRAINT IF EXISTS ck_agency_inbound_calls_closed_cause,
   ADD CONSTRAINT ck_agency_inbound_calls_closed_cause CHECK (

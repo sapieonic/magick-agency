@@ -1,7 +1,8 @@
 // Real Postgres: migrations/0101_tenant_access.sql (docs/tenant-access.md TA1, TA2, TA7, TA9).
 // globalSetup has applied every migration. Pins the table (its CHECKs, its FKs' delete rules), the
 // widened pause_reason and closed_cause CHECKs, then down (an account_on_hold pause rewritten to
-// supervisor, the table gone, both CHECKs back) and up again.
+// supervisor, an account_on_hold inbound row to switched_off and still writable, the table gone,
+// both CHECKs back) and up again.
 import { readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { runner } from 'node-pg-migrate';
@@ -164,5 +165,28 @@ describe('0101 — tenant_access', () => {
     });
     await pool().query(`UPDATE agency_campaigns SET pause_reason = 'account_on_hold' WHERE id = $1`, [campaign.id]);
     expect((await pool().query(`SELECT to_regclass('public.tenant_access') AS t`)).rows[0].t).toBe('tenant_access');
+  });
+
+  it('down rewrites an account_on_hold inbound row to switched_off, and the row can still be updated', async () => {
+    // A NOT VALID CHECK is enforced on UPDATE: a row left with a cause the old CHECK refuses would
+    // refuse every later write (Missed's handled, reopen, assign). Mutation-checked: without the
+    // Down's rewrite the update below is 23514.
+    const row = await missed({ closed_cause: 'account_on_hold' });
+    const other = await missed({ closed_cause: 'hours' });
+    await whileDown(async () => {
+      const { rows } = await pool().query<{ id: string; closed_cause: string }>(
+        'SELECT id, closed_cause FROM agency_inbound_calls WHERE id = ANY($1::uuid[]) ORDER BY closed_cause',
+        [[row['id'], other['id']]],
+      );
+      expect(rows).toEqual([
+        { id: other['id'], closed_cause: 'hours' },
+        { id: row['id'], closed_cause: 'switched_off' },
+      ]);
+      await expect(pool().query(
+        `UPDATE agency_inbound_calls SET follow_up_status = 'handled', handled_reason = 'marked', handled_at = now() WHERE id = $1`, [row['id']],
+      )).resolves.toMatchObject({ rowCount: 1 });
+      await expect(pool().query(`UPDATE agency_inbound_calls SET closed_cause = 'account_on_hold' WHERE id = $1`, [row['id']]))
+        .rejects.toMatchObject({ code: '23514', constraint: 'ck_agency_inbound_calls_closed_cause' });
+    });
   });
 });
