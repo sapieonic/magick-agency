@@ -13,11 +13,13 @@ import 'package:magick_agency_agent/core/api/api_client.dart';
 import 'package:magick_agency_agent/core/api/api_error.dart';
 import 'package:magick_agency_agent/core/api/client_identity.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
+import 'package:magick_agency_agent/core/auth/auth_service.dart' show AuthUser;
 import 'package:magick_agency_agent/core/auth/fake_auth_service.dart';
 import 'package:magick_agency_agent/core/session/session_api.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
 
 import '../auth/support/harness.dart';
+import '../station/controller_harness.dart' show FakeLifecycle;
 
 /// The organisation's account on hold (docs/tenant-access.md): the refusal, the header, the
 /// session's `access`, and the sync that keeps [tenantAccessProvider] current.
@@ -142,6 +144,28 @@ void main() {
     expect(tenantAccessAgrees(v5, null), isFalse);
   });
 
+  group('on hold is decided by the hold’s level', () {
+    test('read_only turns the controls off; active and a level this build does not know do not', () {
+      expect(levelBlocksWrites(TenantAccessLevel.readOnly), isTrue);
+      expect(levelBlocksWrites(TenantAccessLevel.active), isFalse);
+      expect(levelBlocksWrites(TenantAccessLevel.unknown), isFalse);
+    });
+
+    test('a hold at an unknown level shows its banner but leaves the controls on (the server still refuses)', () {
+      final c = ProviderContainer.test();
+      final future = TenantAccessView.fromJson({...viewJson(), 'level': 'suspended'});
+      expect(future.level, TenantAccessLevel.unknown);
+      c.read(sessionAccessProvider.notifier)
+        ..enter('t1')
+        ..put('t1', future);
+      expect(c.read(tenantAccessProvider), future);
+      expect(c.read(tenantOnHoldProvider), isFalse);
+
+      c.read(sessionAccessProvider.notifier).put('t1', view());
+      expect(c.read(tenantOnHoldProvider), isTrue);
+    });
+  });
+
   group('the app’s tenant access', () {
     late Harness h;
     late ProviderContainer c;
@@ -247,6 +271,96 @@ void main() {
       await settle();
       expect(h.server.calls('GET', '/auth/me'), hasLength(1));
       expect(current(), view());
+    });
+
+    test('a failed read after a header change forgets the header, so the same header asks again', () async {
+      await signIn();
+      h.server.on('GET', '/proxy/agency/my-assignments',
+          (_) => _json(200, {'assignments': <Object?>[]}, headers: {'x-tenant-access': 'read_only; v=9'}));
+      h.server.json('GET', '/auth/me', {'error': 'boom'}, status: 500);
+      final api = c.read(apiClientProvider);
+
+      await api.get('/proxy/agency/my-assignments');
+      await settle();
+      expect(h.server.calls('GET', '/auth/me'), hasLength(1));
+      expect(current(), isNull, reason: 'the read failed');
+
+      h.server.json('GET', '/auth/me', meJson({'t1': viewJson(version: 9)}));
+      await api.get('/proxy/agency/my-assignments');
+      await settle();
+      expect(h.server.calls('GET', '/auth/me'), hasLength(2), reason: 'the same header asks again');
+      expect(current(), view(version: 9));
+
+      await api.get('/proxy/agency/my-assignments');
+      await settle();
+      expect(h.server.calls('GET', '/auth/me'), hasLength(2), reason: 'settled: the header is not chased');
+    });
+
+    test('coming back to the app while on hold reads the session, so a restore shows', () async {
+      final lifecycle = FakeLifecycle();
+      h = Harness(auth: FakeAuthService(signedIn: meera));
+      h.server.json('POST', '/auth/session', {
+        ...sessionJson(tenants: [tenantJson('t1', 'Acme Collections')], memberships: [membershipJson('t1', accountId: 'a1')]),
+        'access': {'t1': viewJson()},
+      });
+      c = h.container(extra: [tenantAccessLifecycleSourceProvider.overrideWithValue(lifecycle)]);
+      expect(await startGate(c), isA<GateReady>());
+      c.listen(tenantAccessResumeProvider, (_, _) {});
+      expect(current(), view());
+
+      h.server.json('GET', '/auth/me', meJson({}));
+      lifecycle
+        ..hide()
+        ..show();
+      await settle();
+      expect(h.server.calls('GET', '/auth/me'), hasLength(1));
+      expect(current(), isNull);
+
+      // Active now: coming back again reads nothing.
+      lifecycle
+        ..hide()
+        ..show();
+      await settle();
+      expect(h.server.calls('GET', '/auth/me'), hasLength(1));
+    });
+
+    test('a session read out at sign-out never brings the old holds back', () async {
+      await signIn(access: {'t1': viewJson()});
+      final me = Completer<http.Response>();
+      h.server.on('GET', '/auth/me', (_) => me.future);
+      unawaited(c.read(tenantAccessSyncProvider).refresh());
+      await settle();
+      await c.read(appGateProvider.notifier).signOut();
+      await settle();
+      me.complete(_json(200, meJson({'t1': viewJson()})));
+      await settle();
+      expect(c.read(sessionAccessProvider), const SessionAccess());
+    });
+
+    test('a session read started before sign-out that lands after the next sign-in leaves the new session’s access', () async {
+      await signIn(access: {'t1': viewJson()});
+      final me = Completer<http.Response>();
+      h.server.on('GET', '/auth/me', (_) => me.future);
+      unawaited(c.read(tenantAccessSyncProvider).refresh());
+      await settle();
+      await c.read(appGateProvider.notifier).signOut();
+      await settle();
+
+      // Someone else signs in on this phone; their workspace is active.
+      h.auth.googleUser = const AuthUser(uid: 'fb-u2', email: 'ravi@acmecollect.in', emailVerified: true);
+      h.server.json('POST', '/auth/session', {
+        ...sessionJson(tenants: [tenantJson('t1', 'Acme Collections')], memberships: [membershipJson('t1', accountId: 'a1')]),
+        'access': <String, Object?>{},
+      });
+      await c.read(appGateProvider.notifier).signInWithGoogle();
+      await settle();
+      expect(c.read(appGateProvider), isA<GateReady>());
+      expect(current(), isNull);
+
+      me.complete(_json(200, meJson({'t1': viewJson()})));
+      await settle();
+      expect(current(), isNull, reason: 'the old read is dropped');
+      expect(c.read(tenantOnHoldProvider), isFalse);
     });
 
     test('a failed read changes nothing and is tried again on the next signal', () async {

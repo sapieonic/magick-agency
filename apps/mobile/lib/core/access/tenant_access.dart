@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/api_client.dart';
 import '../api/api_error.dart';
 import '../auth/app_gate.dart' show reportToGate;
+import '../lifecycle/app_lifecycle.dart';
 import '../session/session_api.dart';
 import '../session/session_store.dart';
 import '../telemetry/log.dart';
@@ -21,7 +22,9 @@ import '../telemetry/log.dart';
 ///   the agent is in ([TenantAccessSync.applyStationFrame]); null is restored.
 /// * Every tenant-scoped answer's `x-tenant-access` header that disagrees with
 ///   what the app holds, and every 423 `tenant_read_only`, reads the session
-///   again (TA16). There is no socket of its own and no polling.
+///   again (TA16). There is no socket of its own and no polling; coming back
+///   to the app while on hold reads it once ([tenantAccessResumeProvider]), so
+///   a restore made while the phone was away is caught.
 ///
 /// Screens read only [tenantAccessProvider] (the banner) and
 /// [tenantOnHoldProvider] (the controls the hold turns off).
@@ -31,8 +34,22 @@ import '../telemetry/log.dart';
 final tenantAccessProvider = Provider<TenantAccessView?>((ref) => ref.watch(sessionAccessProvider.select((s) => s.current)));
 
 /// Whether the workspace the agent is in is on hold: the controls that would
-/// start work are off, with "Not available while on hold" beside them.
-final tenantOnHoldProvider = Provider<bool>((ref) => ref.watch(tenantAccessProvider) != null);
+/// start work are off, with "Not available while on hold" beside them. Decided
+/// by the hold's level ([levelBlocksWrites]), as the console decides it.
+final tenantOnHoldProvider = Provider<bool>((ref) {
+  final view = ref.watch(tenantAccessProvider);
+  return view != null && levelBlocksWrites(view.level);
+});
+
+/// Whether a hold at [level] turns the controls off. Exhaustive, so a new
+/// level is a decision here. A level this build does not know fails open:
+/// the controls stay on and the server, which knows it, still refuses what
+/// the level forbids (423 `tenant_read_only`, shown as its message).
+bool levelBlocksWrites(TenantAccessLevel level) => switch (level) {
+      TenantAccessLevel.readOnly => true,
+      TenantAccessLevel.active => false,
+      TenantAccessLevel.unknown => false,
+    };
 
 /// The `x-tenant-access` header, read (the contract's `parseTenantAccessHeader`).
 @immutable
@@ -92,13 +109,15 @@ class TenantAccessSync {
 
   /// The last header seen per workspace: only a change is looked at, so a
   /// header the session read does not settle is not chased on every answer.
+  /// A failed read forgets them all, so the same header asks again.
   final Map<String, String> _lastHeader = {};
 
   Future<void>? _inFlight;
   bool _again = false;
 
-  /// Bumped by every frame applied: a read of the session that started before
-  /// it is older than it and is dropped (the read the frame asks for follows).
+  /// Bumped by every frame applied and by [reset]: a read of the session that
+  /// started before it is older than it and is dropped (the read the frame
+  /// asks for follows).
   int _generation = 0;
 
   SessionAccessStore get _store => _ref.read(sessionAccessProvider.notifier);
@@ -134,6 +153,22 @@ class TenantAccessSync {
     unawaited(refresh());
   }
 
+  /// Signed out, or a new session or workspace adopted: a session read still
+  /// out belongs to what came before and is dropped when it lands, and every
+  /// header is looked at afresh.
+  void reset() {
+    _generation++;
+    _again = false;
+    _lastHeader.clear();
+  }
+
+  /// The app is on screen again: while the workspace is on hold, the session
+  /// is read once, so a restore made while the phone was away shows.
+  void onResumed() {
+    if (_ref.read(sessionAccessProvider).current == null) return;
+    unawaited(refresh());
+  }
+
   /// Reads `GET /auth/me` and adopts its `access`. Calls while one is out
   /// share it and run once more after it; failures are logged and dropped
   /// (the next header, refusal or frame tries again).
@@ -157,6 +192,9 @@ class TenantAccessSync {
           if (generation == _generation) _store.adopt(me.access);
         } catch (e) {
           if (!_ref.mounted) return;
+          // The header that asked for this read is forgotten, or the same one
+          // would never ask again and the hold shown would stay stale.
+          _lastHeader.clear();
           _log.warn('reading the session for tenant access failed', {'error': e.runtimeType.toString()});
           if (e is ApiUnauthorized) reportToGate(_ref, e);
           return;
@@ -169,6 +207,17 @@ class TenantAccessSync {
 }
 
 final tenantAccessSyncProvider = Provider<TenantAccessSync>(TenantAccessSync.new);
+
+/// The sync's own app-lifecycle source: one source keeps one listener.
+final tenantAccessLifecycleSourceProvider = Provider<AppLifecycleSource>((ref) => FlutterAppLifecycleSource());
+
+/// Coming back to the app tells the sync ([TenantAccessSync.onResumed]).
+/// Watched by the root widget for the app's life.
+final tenantAccessResumeProvider = Provider<void>((ref) {
+  final source = ref.watch(tenantAccessLifecycleSourceProvider);
+  source.attach(onHide: () {}, onShow: () => ref.read(tenantAccessSyncProvider).onResumed());
+  ref.onDispose(source.detach);
+});
 
 /// The API client's [TenantAccessSink]: every [TenantAccessSeen] to the sync.
 final tenantAccessSinkProvider = Provider<TenantAccessSink>(
