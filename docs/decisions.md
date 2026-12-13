@@ -1256,3 +1256,28 @@ the pause limit on a predictive campaign only (PR26); machine detection judged o
 a retry inheriting predictive with the flag off (PR28); the template section `dialling` (PR29); the
 ceiling's precision (PR30); a fall back to 1:1 holding agents for the calls still ringing, a paused campaign's
 ringing calls still answered (PR31); the pick's deadline (PR32); the conditions and the target judged again under the campaign row's lock (PR33); and the near-target alert's threshold (PR34).
+
+## Tenant access (TA)
+
+A super admin puts an organisation's account on hold (read-only). Built 2026-12-13 as phase 1;
+the full table is in [`tenant-access.md`](tenant-access.md) §2. TA1–TA18 are the plan's rulings,
+accepted as written by the lead with its owner decisions and risks (D1–D3, R1–R13, kept in §2.3).
+The ones that shape the code most:
+
+- **423, not 403** (TA5, D1): 403 `feature_disabled` already drives console branches, so a hold
+  answers `423 { error: 'Locked', code: 'tenant_read_only' }`, never carrying the super admin's
+  message.
+- **A table, not `tenants.status`** (TA1): one row per held tenant in `tenant_access`; no row is
+  `active`, and `suspended` stays a separate thing. `notice` and `locked` are reserved levels (TA2).
+- **Default-deny by route pattern** (TA4): every tenant-scoped write is refused unless its exact
+  route key is in `apps/server/src/tenant-access/write-allow-list.ts`, one reviewable file pinned
+  by its test, rather than a setting on each route.
+- **Nothing resumes by itself** (TA7): the hold pauses every running campaign `account_on_hold`;
+  a restore resumes none.
+- **Background stops, nothing is replayed** (TA10, R5, R6): queued automation runs are cancelled,
+  not deferred; scheduled report periods are skipped with no catch-up.
+
+TA19–TA47 are the build's own calls, numbered on in one sequence with each work package's ID kept
+in brackets (TA-B1–TA-B7, package c's four, D-d1–D-d6, E1–E6, F1–F6). TA19 (the away ring is
+allowed on hold) and TA46 (the app turns off Missed's Mark handled, Reopen and Claim) are the
+lead's decisions; the rest are **default, pending the lead**.

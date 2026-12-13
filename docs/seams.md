@@ -624,15 +624,25 @@ its workers (`tenant_access.changed` over IPC, `cluster/primary.ts` → `media-c
 also reloads the table every 30 s. The request gate and the session payload read the service itself
 (`peekTenantAccessService()`, null = allow), since they are in the platform area.
 
-Call sites (built by later work packages; none reads the seam yet): the bottom guard in
-`core/webrtc-bridge-manager.ts` `placeOutboundLeg`, the inbound router's decision, the analysis
-enqueue (`analysis/bridge-analysis-hooks.ts`), the automation worker and the reports tick; the pacing
-reconciler reads it too, so pacing tests can stub it.
+Call sites (docs/tenant-access.md §7): the bottom guard, the first statement of
+`core/webrtc-bridge-manager.ts` `placeOutboundLeg`; the inbound router's decision
+(`agency/inbound/inbound-call-router.ts` `decide`); the analysis enqueue
+(`analysis/bridge-analysis-hooks.ts` `maybeEnqueueAnalysis`); the automation gate
+(`agency/integrations/outcome-hook.ts` `readAutomationGate`) and worker
+(`agency/integrations/action-run-worker.ts`); the reports tick (`agency/reports/tick.ts`); and the
+pacing reconciler (`agency/pacing-engine.ts` `superviseInner`), so pacing tests can stub it. The
+agency area's other two links use the service itself, through `tenant-access/index.ts`:
+`bootstrap/agency.ts` registers the hold hook (`setTenantHoldHook`, the auto-pause in
+`agency/account-hold-pause.ts`), and the station relay (`ensureTenantAccessStationRelay`,
+`agency/station-registry.ts`, called by `startAgency` and by `agency/station-socket.ts` at each
+attach) sends the `tenant_access` frame. The request gate (`tenant-access/request-gate.ts`) runs as
+the last step of `api/middleware/tenant-context.middleware.ts`.
 
 Tests: `test/unit/seams/tenant-access-gate.test.ts` (the default, set and reset),
 `test/unit/bootstrap/platform.test.ts` and `test/unit/cluster/child-mains.test.ts` (the wiring and
 its order), `test/unit/cluster/media-child-invalidations.test.ts` and
-`test/unit/cluster/ipc-protocol.test.ts` (the relay).
+`test/unit/cluster/ipc-protocol.test.ts` (the relay), `test/unit/bootstrap/agency-tenant-access-wiring.test.ts`
+(the hold hook and the station relay); each call site's tests are in docs/tenant-access.md §9.
 
 ## 4. Shared infrastructure
 
