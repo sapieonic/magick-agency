@@ -5,7 +5,8 @@
  *  (a) **subscriptions → runs** through `claimDue`: each due subscription in its own transaction.
  *      With `agency_reports_enabled` off for its tenant and account the period is skipped: no
  *      run, the schedule advances, and turning the flag back on resumes it (the `flag_off`
- *      metric). Its subject is probed next (`subscription-subject.ts`): one that is gone disables
+ *      metric). The same skip for a tenant whose account is on hold (docs/tenant-access.md
+ *      TA10, logged `reason: 'on_hold'`): no catch-up after the restore. Its subject is probed next (`subscription-subject.ts`): one that is gone disables
  *      the subscription (no run, no failure email every period). A campaign subscription takes
  *      the campaign's CURRENT zone as the builder and the Insights reads take it (`campaignZone`,
  *      RP3), stored back on the subscription when it changed. A zone Postgres does not know is
@@ -62,6 +63,7 @@ import type { ReportSubscriptionSubject } from './subscription-subject.js';
 import { campaignZone } from '../insights/range.js';
 import { countTerminalRun, type RenderOutcomeResult } from './apply.js';
 import { withTimeout } from '../../utils/with-timeout.js';
+import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
 
 const log = createChildLogger({ component: 'agency-reports-tick' });
 
@@ -127,6 +129,8 @@ export interface ReportTickResult {
 /** What a due subscription's handler decided; counted only after its transaction commits. */
 type SubscriptionDecided =
   | { result: 'created' | 'duplicate' | 'flag_off' }
+  /** The tenant's account on hold (TA10): skipped like `flag_off`; logged, not a metric result. */
+  | { result: 'on_hold' }
   | { result: 'disabled'; kind: ReportSubscriptionRecord['kind']; reason: string };
 
 /** The send a due subscription's run is for: its due time, or the latest missed one (catch-up). */
@@ -151,6 +155,13 @@ export function createReportTick(options: ReportTickOptions, deps: ReportTickDep
       // flag back on resumes the schedule (from its next send, not a catch-up of the gap).
       if (!(await deps.reportsEnabled({ tenantId: claimed.tenant_id, accountId: claimed.account_id }))) {
         decided.set(claimed.id, { result: 'flag_off' });
+        return { nextRunAt: nextRunAt(claimed, now) };
+      }
+      // The tenant's account on hold (docs/tenant-access.md TA10): the same skip, no run and the
+      // schedule advanced. No catch-up after the restore: the next send is the next period's.
+      // Read through the seam (an unwired gate allows everything).
+      if (!getTenantAccessGate().allowsBackground(claimed.tenant_id)) {
+        decided.set(claimed.id, { result: 'on_hold' });
         return { nextRunAt: nextRunAt(claimed, now) };
       }
       // Then the subject: one that is gone would only produce a run failing
@@ -206,6 +217,10 @@ export function createReportTick(options: ReportTickOptions, deps: ReportTickDep
       if (d.result === 'disabled') {
         result.subscriptions.disabled += 1;
         log.warn({ subscriptionId: outcome.subscriptionId, kind: d.kind, reason: d.reason }, 'Report subscription disabled: its subject is gone');
+        continue;
+      }
+      if (d.result === 'on_hold') {
+        log.info({ subscriptionId: outcome.subscriptionId, reason: 'on_hold' }, 'Report subscription period skipped: the account is on hold');
         continue;
       }
       if (d.result === 'flag_off') result.subscriptions.flagOff += 1;
