@@ -228,6 +228,23 @@ describe('putting an account on hold', () => {
     expect(mocks.setTenantAccess.mock.calls[0]![1].agent_message).toBe(DEFAULT_MESSAGES.payment_due);
   });
 
+  it('refuses Same as above when the message is over the agents’ 300-character limit', async () => {
+    await fillHold();
+    fireEvent.change(messageBox(), { target: { value: 'x'.repeat(301) } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Same as above' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Put on hold' }));
+    expect(await screen.findByText(
+      "Agents' message can be at most 300 characters. Shorten the message or write a separate one for agents.",
+    )).toBeTruthy();
+    expect(mocks.getTenantAccessImpact).not.toHaveBeenCalled();
+    expect(mocks.setTenantAccess).not.toHaveBeenCalled();
+
+    // The same message is fine for staff alone: Standard goes on to the confirm.
+    fireEvent.click(screen.getByRole('radio', { name: /^Standard/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Put on hold' }));
+    await within(await screen.findByRole('dialog')).findByTestId('tenant-access-impact');
+  });
+
   it('refuses an empty custom agent message, and sends the custom text once given', async () => {
     await fillHold();
     fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));

@@ -109,6 +109,11 @@ export function TenantAccessForm({ tenantId, tenantName, access, onSaved }: {
     if (messageLength > TENANT_ACCESS_MESSAGE_MAX) {
       return `The message to supervisors and admins is longer than ${TENANT_ACCESS_MESSAGE_MAX} characters.`;
     }
+    // Same as above sends the staff message to agents, whose limit is shorter.
+    if (agentMode === 'same' && messageLength > TENANT_ACCESS_AGENT_MESSAGE_MAX) {
+      return `Agents' message can be at most ${TENANT_ACCESS_AGENT_MESSAGE_MAX} characters. `
+        + 'Shorten the message or write a separate one for agents.';
+    }
     if (agentMode === 'custom' && customLength === 0) return 'Enter the message to agents, or choose another option.';
     if (agentMode === 'custom' && customLength > TENANT_ACCESS_AGENT_MESSAGE_MAX) {
       return `The message to agents is longer than ${TENANT_ACCESS_AGENT_MESSAGE_MAX} characters.`;

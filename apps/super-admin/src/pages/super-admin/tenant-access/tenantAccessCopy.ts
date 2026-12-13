@@ -97,9 +97,13 @@ export function impactSentences(impact: SuperAdminTenantAccessImpact): string[] 
   ];
 }
 
-/** The success line after a PUT that started a hold. */
+/**
+ * The success line after a PUT that started a hold. An empty `campaigns_paused` does not mean
+ * nothing was running: the pacing reconciler may pause a campaign first, or the pause hook may
+ * fail and leave it to the reconciler, so zero promises only that they will be paused.
+ */
 export function holdStartedNote(campaignsPaused: number): string {
   return campaignsPaused === 0
-    ? 'Account put on hold. No campaigns were running.'
+    ? 'Account put on hold. Any running campaigns are paused within a few seconds.'
     : `Account put on hold. ${plural(campaignsPaused, 'campaign', 'campaigns')} paused.`;
 }

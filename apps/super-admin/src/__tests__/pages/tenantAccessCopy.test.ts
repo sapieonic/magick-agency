@@ -114,8 +114,11 @@ describe('impactSentences', () => {
 
 describe('holdStartedNote', () => {
   it('counts the campaigns the hold paused', () => {
-    expect(holdStartedNote(0)).toBe('Account put on hold. No campaigns were running.');
     expect(holdStartedNote(1)).toBe('Account put on hold. 1 campaign paused.');
     expect(holdStartedNote(4)).toBe('Account put on hold. 4 campaigns paused.');
+  });
+
+  it('promises no count when the list is empty: the reconciler may have paused them first', () => {
+    expect(holdStartedNote(0)).toBe('Account put on hold. Any running campaigns are paused within a few seconds.');
   });
 });
