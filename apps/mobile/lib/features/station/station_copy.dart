@@ -139,7 +139,7 @@ abstract final class StationCopy {
   static const chooseOneThenSave = 'Choose one. Then press Save.';
   static const timeLeft = 'Time left';
   static const timeOver = 'Time is over';
-  static const timeOverBanner = 'Time is over. Choose one now. Your supervisor can see that you are still on this screen.';
+  static const timeOverBanner = 'Time is over. This call is not saved yet. Choose what happened and press Save to move on. Your supervisor can see that you are still on this screen.';
   static const heldBanner = 'Your supervisor is holding this screen. Choose one, then press Save.';
   static const callWasCut = 'The call was cut. Choose what happened, or call again.';
   static const saveAndNext = 'Save & next call';

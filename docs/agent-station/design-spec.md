@@ -194,7 +194,7 @@ Copy is exact. Sample data in the mock-ups: agent Sunita Yadav, work "Sahyadri F
 - **Note:** typed, or **Speak a note**. With AI: pre-written, tagged "AI wrote this", and editable.
 - **Don't call again** (`05c`): the only outcome that asks. **"Stop calling this customer?"** / "Ramesh Goud · 98••• ••321" / "We will not call this number again for this work. You cannot change this later." / **No, go back** · **Yes, stop calls**.
 - **Actions:** **Save & next call** (main). **Save & take break** (opens Which break?). **Call again · 2 left** (only when the campaign allows a redial; hidden otherwise).
-- **`05d` the timer runs out with nothing picked:** nothing is picked for the agent. The ring turns red and reads "Time is over 0:00", a banner says **"Time is over. Choose one now. Your supervisor can see that you are still on this screen."** The agent stays here until they save. If they had already picked and the timer ends, it saves and goes to Ready (today's behaviour).
+- **`05d` the timer runs out with nothing picked:** nothing is picked for the agent. The ring turns red and reads "Time is over 0:00", a banner says **"Time is over. This call is not saved yet. Choose what happened and press Save to move on. Your supervisor can see that you are still on this screen."** The agent stays here until they save. If they had already picked and the timer ends, it saves and goes to Ready (today's behaviour).
 - **After a line drop:** a banner **"The call was cut. Choose what happened, or call again."**
 
 ### 06 Which break? (`06-which-break`)
