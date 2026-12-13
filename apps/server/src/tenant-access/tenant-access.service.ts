@@ -103,7 +103,10 @@ export class TenantAccessService {
     const changed: Array<[string, TenantAccessState | null]> = [];
     const tenants = new Set<string>([...this.states.keys(), ...next.keys()]);
     for (const tenantId of tenants) {
-      if ((this.touchedAt.get(tenantId) ?? -1) >= startEpoch) continue;
+      // Strictly after: only an apply made while this read was in flight (epoch bumped past
+      // `startEpoch`) wins over it. One made before the read started is older than the read, so the
+      // table's answer stands (the most recent apply before a reload must not be skipped forever).
+      if ((this.touchedAt.get(tenantId) ?? -1) > startEpoch) continue;
       const before = this.states.get(tenantId) ?? null;
       const after = next.get(tenantId) ?? null;
       if (sameVersion(before, after)) continue;

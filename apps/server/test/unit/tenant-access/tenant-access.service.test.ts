@@ -131,6 +131,17 @@ describe('the cache', () => {
     expect(svc.level('t1')).toBe('read_only');
   });
 
+  it('a load after an apply reads the table again for that tenant: the most recent apply is not skipped forever', async () => {
+    const { svc, setTable } = setup([]);
+    await svc.load();
+    // The broadcast put the tenant on hold; the row is then gone (a restore this process missed).
+    svc.apply('t1', { ...stateOf(row()), tenantId: 't1' });
+    expect(svc.level('t1')).toBe('read_only');
+    setTable([]);
+    await svc.load();
+    expect(svc.level('t1')).toBe('active');
+  });
+
   it('apply emits only when the version changes; a throwing listener is logged and the others still run', () => {
     const { svc, logger } = setup();
     const seen: string[] = [];

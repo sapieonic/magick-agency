@@ -132,6 +132,22 @@ describe('applyTenantAccessGate on a route', () => {
       expect(res.headers[TENANT_ACCESS_HEADER]).toBe('active');
     });
 
+    it('keys on the canonical id: a held tenant in another spelling is still refused (belt and braces)', async () => {
+      for (const spelt of [`{${HELD}}`, HELD.replace(/-/g, ''), HELD.toUpperCase()]) {
+        const res = await app.inject({ method: 'POST', url: `/proxy/agency/campaigns/${HELD}/resume`, headers: { 'x-tenant-id': spelt } });
+        expect(res.statusCode, spelt).toBe(423);
+        expect(res.headers[TENANT_ACCESS_HEADER]).toBe(`read_only; v=${UPDATED.getTime()}`);
+      }
+      expect(reached).toEqual([]);
+    });
+
+    it('refuses a write for a tenant id that is not a uuid at all, and lets a read through', async () => {
+      const write = await app.inject({ method: 'POST', url: `/proxy/agency/campaigns/${HELD}/resume`, headers: { 'x-tenant-id': 'not-a-uuid' } });
+      expect(write.statusCode).toBe(423);
+      const read = await app.inject({ method: 'GET', url: `/proxy/agency/campaigns/${HELD}`, headers: { 'x-tenant-id': 'not-a-uuid' } });
+      expect(read.statusCode).toBe(200);
+    });
+
     it('does nothing for a request with no tenant (it never reaches the gate in the app)', async () => {
       const res = await app.inject({ method: 'POST', url: `/proxy/agency/campaigns/${HELD}/resume` });
       expect(res.statusCode).toBe(200);

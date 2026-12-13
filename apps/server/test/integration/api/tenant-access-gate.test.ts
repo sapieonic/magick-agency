@@ -246,6 +246,57 @@ describe('a tenant on hold: refused writes', () => {
   });
 });
 
+/**
+ * Postgres reads `{uuid}`, the hyphen-less form and other spellings as the same uuid. The membership
+ * lookup on such an X-Tenant-Id used to succeed while the gate keyed the raw string, missed the held
+ * tenant's entry and let the write through. Mutation-checked: without the shape check in
+ * `tenantContextMiddleware` the braced and hyphen-less invites answer 2xx.
+ */
+describe('a held tenant\'s id in another spelling', () => {
+  const spellings = () => [
+    ['braced', `{${w.held}}`],
+    ['hyphen-less', w.held.replace(/-/g, '')],
+    ['upper-case braced', `{${w.held.toUpperCase()}}`],
+  ] as const;
+  const MALFORMED_TENANT = { error: 'Bad Request', message: 'X-Tenant-Id must be a UUID' };
+
+  it('an invite with the X-Tenant-Id in another spelling is refused as malformed, and nothing is written', async () => {
+    for (const [name, spelt] of spellings()) {
+      const res = await send('POST', '/users/invite', w.owner, { email: `new-${name.replace(/\W/g, '')}@corp.test`, role: 'agent', account_id: w.heldAccount }, spelt, null);
+      expect(res.statusCode, `${name}: ${res.body}`).toBe(400);
+      expect(res.json()).toEqual(MALFORMED_TENANT);
+    }
+    expect(await count('SELECT count(*)::int AS n FROM membership_invites WHERE tenant_id = $1', [w.held])).toBe(0);
+  });
+
+  it('the canonical id of the held tenant is 423, and so is its upper-case hyphenated spelling (lower-cased)', async () => {
+    for (const tenant of [w.held, w.held.toUpperCase()]) {
+      const res = await send('POST', '/users/invite', w.owner, { email: 'canon@corp.test', role: 'agent', account_id: w.heldAccount }, tenant, null);
+      expect(res.statusCode, res.body).toBe(423);
+      expect(res.json()).toEqual(REFUSAL);
+    }
+  });
+
+  it('an X-Account-Id in another spelling is refused as malformed too', async () => {
+    const res = await send('POST', '/users/invite', w.owner, { email: 'acct@corp.test', role: 'agent', account_id: w.heldAccount }, w.held, `{${w.heldAccount}}`);
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toEqual({ error: 'Bad Request', message: 'X-Account-Id must be a UUID' });
+  });
+
+  it('the platform plugin and the agency plugin answer a malformed id identically', async () => {
+    for (const [tenant, account] of [
+      [`{${w.held}}`, null], [w.held.replace(/-/g, ''), null], ['not-a-uuid', null],
+      [w.held, `{${w.heldAccount}}`], [w.held, 'not-a-uuid'],
+    ] as const) {
+      const platform = await send('POST', '/users/invite', w.owner, { email: 'same@corp.test', role: 'agent', account_id: w.heldAccount }, tenant, account);
+      const agency = await send('POST', '/proxy/agency/sessions', w.owner, { campaign_id: w.campaign }, tenant, account);
+      expect(platform.statusCode, `${tenant} ${account}: ${platform.body}`).toBe(400);
+      expect(agency.statusCode, `${tenant} ${account}: ${agency.body}`).toBe(400);
+      expect(agency.json()).toEqual(platform.json());
+    }
+  });
+});
+
 describe('a tenant on hold: allowed writes and reads', () => {
   it('the outcome of a call in wrap-up is saved (TA3)', async () => {
     const res = await send('POST', `/proxy/agency/attempts/${w.attempt}/disposition`, w.agent, { disposition_code: 'interested' });

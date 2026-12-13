@@ -18,6 +18,7 @@ import {
   type TenantAccessLevel,
   type TenantAccessRefusalBody,
 } from '@magick-agency/contracts/api/platform/tenant-access';
+import { canonicalUuid } from '../utils/uuid.js';
 import { peekTenantAccessService } from './index.js';
 import { formatTenantAccessHeader } from './views.js';
 import { TENANT_WRITE_ALLOW_LIST } from './write-allow-list.js';
@@ -68,11 +69,21 @@ export function sendTenantAccessRefusal(reply: FastifyReply): FastifyReply {
  */
 export async function applyTenantAccessGate(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
   const svc = peekTenantAccessService();
-  const tenantId = request.tenantId;
-  if (!svc || !tenantId) return true;
+  const raw = request.tenantId;
+  if (!svc || !raw) return true;
+  const routeKey = routeKeyOf(request);
+  // Keyed on the canonical spelling, the one the cache holds (Postgres's own output): the
+  // middleware already refuses any other, and a raw string keyed as-is would miss a held tenant's
+  // entry and read it as active. One that is not a uuid at all never resolved a tenant: no write.
+  const tenantId = canonicalUuid(raw);
+  if (tenantId === null) {
+    if (READ_METHODS.has(request.method.toUpperCase())) return true;
+    log.warn({ routeKey }, 'Refused a write: the tenant id is not a uuid');
+    sendTenantAccessRefusal(reply);
+    return false;
+  }
   const state = svc.get(tenantId);
   reply.header(TENANT_ACCESS_HEADER, formatTenantAccessHeader(state));
-  const routeKey = routeKeyOf(request);
   if (evaluateTenantRequest(state?.level ?? 'active', request.method, routeKey) === 'allow') return true;
   log.info({ tenantId, routeKey }, 'Refused a write: the account is on hold');
   sendTenantAccessRefusal(reply);
