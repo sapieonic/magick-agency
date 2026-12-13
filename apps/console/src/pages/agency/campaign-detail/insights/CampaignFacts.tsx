@@ -11,6 +11,7 @@ import { Panel, SectionBody } from './InsightsParts';
 import { UploadsSection } from './UploadsSection';
 import styles from './Insights.module.css';
 import { carrierPauseCopy } from '../../../../utils/agencyCarriers';
+import { ACCOUNT_HOLD_PAUSE } from '../../../../utils/tenantAccessCopy';
 
 const STATUS_WORDS: Record<string, string> = {
   draft: 'Created',
@@ -74,6 +75,8 @@ export function LifecyclePanel({ summary }: { summary: AgencyInsightsSummary }) 
 /** Who or what made a lifecycle transition, as the end of "Paused 7 Nov, 10:00 …". */
 function transitionBy(t: AgencyInsightsTransition): string {
   if (t.reason === 'abandonment_ceiling') return 'by the abandonment guardrail';
+  // The tenant's account was put on hold (docs/tenant-access.md TA7): nobody pressed Pause.
+  if (t.reason === 'account_on_hold') return `automatically: ${ACCOUNT_HOLD_PAUSE.cause}. ${ACCOUNT_HOLD_PAUSE.action}`;
   // Nobody pressed Pause: the campaign's carrier account could not dial (refused by the
   // carrier, or no longer active). Every such reason has its copy in `CARRIER_PAUSE_COPY`.
   const carrier = carrierPauseCopy(t.reason);

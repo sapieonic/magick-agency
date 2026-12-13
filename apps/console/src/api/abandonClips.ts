@@ -1,5 +1,5 @@
 import { API_BASE } from '../config';
-import { apiFetch } from './client';
+import { apiFetch, isTenantReadOnlyError } from './client';
 import { fetchAudioBlobUrl, postNamedAudioFile, type BlobAudio } from './blobAudio';
 import { NETWORK_ERROR_MESSAGE } from './errorFamily';
 import { errorCode, errorStatus } from '../utils/agencyErrors';
@@ -11,6 +11,7 @@ import {
   type AgencyAbandonClipResponse,
   type AgencyAbandonClipsResponse,
 } from '@magick-agency/contracts/api/agency/abandon-clips';
+import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 
 /**
  * The account's abandon clips (`docs/predictive.md` PR16): the recordings a campaign may name in
@@ -99,6 +100,8 @@ export function abandonClipRefusal(err: unknown): AbandonClipRefusal {
   if (status === 403) {
     return { code: 'unknown', status, uploadReason: null, message: 'You don’t have permission to add clips. Ask an account admin.' };
   }
+  // The account is on hold (docs/tenant-access.md TA5): the hold's own sentence.
+  if (isTenantReadOnlyError(err)) return { code: 'unknown', status, uploadReason: null, message: TENANT_ACCESS_REFUSAL_MESSAGE };
   // A code we do not know: our own words, never the server's sentence (AS15).
   return { code: 'unknown', status, uploadReason: null, message: ABANDON_CLIP_UNKNOWN_REFUSAL_COPY };
 }

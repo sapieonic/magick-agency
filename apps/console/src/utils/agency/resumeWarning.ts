@@ -16,7 +16,8 @@ import { clockTime, dayMonth, sameDay } from './stationFormat';
  *
  *  - `abandonment_pause` (AW1): the guardrail paused it (`pause_reason = 'abandonment_ceiling'`).
  *    Asked every time, whatever the rate is now: the supervisor is undoing a compliance stop.
- *  - `over_ceiling` (AW2): paused for any other reason (a supervisor, the carrier account) while
+ *  - `over_ceiling` (AW2): paused for any other reason (a supervisor, the carrier account, the
+ *    account hold once access is restored: Resume is disabled while it lasts) while
  *    the rolling 24-hour rate is over the ceiling by the guardrail's own rule, so resuming would
  *    be paused again within about a minute.
  *  - `unchecked` (AW1): the Resume preflight could not re-read the campaign, so why it is paused

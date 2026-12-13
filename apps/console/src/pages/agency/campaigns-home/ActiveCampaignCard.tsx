@@ -38,7 +38,7 @@ export function ActiveCampaignCard({ campaign, state }: { campaign: AgencyCampai
               </Link>
             </h3>
           </span>
-          <AgencyCampaignStatusBadge status={campaign.status} />
+          <AgencyCampaignStatusBadge status={campaign.status} pauseReason={campaign.pause_reason} />
         </div>
         <Link to={href} className={`btn-secondary ${styles.liveOpen}`} aria-label={`Open ${campaign.name}`}>
           Open

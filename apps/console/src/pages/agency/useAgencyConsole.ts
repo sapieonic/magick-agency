@@ -23,6 +23,7 @@ import { NOTES_DISABLED_COPY, PAD_DISABLED_COPY, padGate } from '../../utils/age
 import type { DispositionFormState, DispositionBlockReason } from '../../utils/agencyDispositionForm';
 import type { NotesStatus } from '../../utils/agencyNotes';
 import { trackAgencyPresenceChanged, trackAgencyPresenceRefused } from '../../analytics/events';
+import { useTenantAccess } from '../../contexts/TenantAccessContext';
 import type {
   AgencyBreakReason,
   AgencyDisposition,
@@ -126,6 +127,13 @@ export interface AgencyConsoleState {
   notesDisabledReason: string | null;
 
   presenceBusy: boolean;
+  /**
+   * The tenant's account is on hold (docs/tenant-access.md TA3, TA4): nothing that starts a call
+   * is offered. Start work, Start calls again and Call again are disabled with
+   * `ON_HOLD_CONTROL_HINT`, their keys do nothing, and `goAvailable` sends nothing. Ending a call,
+   * saving it, breaks and Finish work stay.
+   */
+  readOnly: boolean;
   /**
    * The API's refusal of a presence change, stated. Non-null is a *response* the
    * agent can act on — most importantly 409 `attempt_not_dispositionable`, the
@@ -287,6 +295,7 @@ export function useAgencyConsole(
 
   const [announcement, setAnnouncement] = useState('');
   const [presenceBusy, setPresenceBusy] = useState(false);
+  const { readOnly } = useTenantAccess();
   const [presenceRefusal, setPresenceRefusal] = useState<string | null>(null);
 
   /**
@@ -409,6 +418,8 @@ export function useAgencyConsole(
       action: 'go_available' | 'end_break' = 'go_available',
     ) => {
     if (!bootstrap) return;
+    // On hold, going available is refused (423): the control is disabled and its key does nothing.
+    if (readOnly) return;
     /**
      * **The microphone pre-flight, on the shift's one reliable user gesture.**
      *
@@ -472,7 +483,7 @@ export function useAgencyConsole(
       setPresenceBusy(false);
     }
     },
-    [bootstrap, tenantId, accountId, audio.preflight, cues.unlock, breaks.clearBreakAlreadyStarted],
+    [bootstrap, tenantId, accountId, readOnly, audio.preflight, cues.unlock, breaks.clearBreakAlreadyStarted],
   );
 
   const labelFor = (code: string | null) =>
@@ -525,6 +536,7 @@ export function useAgencyConsole(
     notesEnabled,
     notesDisabledReason: notesEnabled ? null : NOTES_DISABLED_COPY,
     presenceBusy,
+    readOnly,
     presenceRefusal,
     goAvailable: (method?: 'shortcut' | 'click') => void goAvailable(method),
     endBreak: (method?: 'shortcut' | 'click') => void goAvailable(method, 'end_break'),

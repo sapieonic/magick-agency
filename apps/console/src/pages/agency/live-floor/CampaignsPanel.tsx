@@ -131,7 +131,9 @@ function CampaignCard({ card, onChanged, willPay }: {
               type="button"
               className={`btn-secondary ${styles.smallButton}`}
               onClick={() => lifecycle.onAction(card.action!)}
-              disabled={lifecycle.busy !== null}
+              // Resume is held while the account is on hold (docs/tenant-access.md TA8); Pause never is.
+              disabled={lifecycle.busy !== null || lifecycle.heldReason(card.action) !== null}
+              title={lifecycle.heldReason(card.action) ?? undefined}
               aria-label={`${card.action === 'pause' ? 'Pause' : 'Resume'} ${campaign.name}`}
             >
               {card.action === 'pause' ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}

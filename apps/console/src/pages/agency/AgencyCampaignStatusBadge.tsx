@@ -1,5 +1,6 @@
 import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
-import type { AgencyCampaignStatus } from '../../types/agency-campaign';
+import type { AgencyCampaignPauseReason, AgencyCampaignStatus } from '../../types/agency-campaign';
+import { ON_HOLD_CAMPAIGN_STATUS, ON_HOLD_CAMPAIGN_TOOLTIP } from '../../utils/tenantAccessCopy';
 
 /**
  * Campaign status, in the operator's words.
@@ -47,18 +48,39 @@ function isKnown(status: string): status is AgencyCampaignStatus {
   return status in STATUS_META;
 }
 
+/**
+ * A paused campaign the account hold paused (`pause_reason = 'account_on_hold'`, docs/tenant-access.md
+ * TA7) says so: "Paused: account on hold". It stays paused after a restore until a supervisor
+ * resumes it, so the badge keeps saying why. Every other pause is "Paused".
+ */
+function heldPause(status: string, pauseReason: AgencyCampaignPauseReason | null | undefined): boolean {
+  return status === 'paused' && pauseReason === 'account_on_hold';
+}
+
 /** A status in the badge's words (`Stopping`); one this build does not know, as sent. */
-export function agencyCampaignStatusLabel(status: string): string {
+export function agencyCampaignStatusLabel(status: string, pauseReason?: AgencyCampaignPauseReason | null): string {
+  if (heldPause(status, pauseReason)) return ON_HOLD_CAMPAIGN_STATUS;
   return isKnown(status) ? STATUS_META[status].label : status;
 }
 
-export function AgencyCampaignStatusBadge({ status }: { status: string }) {
+export function AgencyCampaignStatusBadge({
+  status,
+  pauseReason,
+}: {
+  status: string;
+  /** The campaign's `pause_reason`, where the caller has it. */
+  pauseReason?: AgencyCampaignPauseReason | null;
+}) {
   // An unrecognised status is shown as-is rather than mapped to a default.
   // The API's CHECK constraint is the authority on this column; if it grows a value
   // this build has never heard of, showing it raw is honest and showing
   // "Draft" would be a fabrication.
   if (!isKnown(status)) {
     return <StatusBadge label={status} status={status} />;
+  }
+  if (heldPause(status, pauseReason)) {
+    const paused = STATUS_META.paused;
+    return <StatusBadge label={ON_HOLD_CAMPAIGN_STATUS} color={paused.color} tooltip={ON_HOLD_CAMPAIGN_TOOLTIP} status={status} />;
   }
   const meta = STATUS_META[status];
   return <StatusBadge label={meta.label} color={meta.color} tooltip={meta.tooltip} status={status} />;

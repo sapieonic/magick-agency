@@ -37,7 +37,7 @@ export function CampaignRow({ campaign, lead }: { campaign: AgencyCampaign; lead
         {meta && <span className={styles.rowMeta}>{meta}</span>}
       </div>
       <div className={styles.rowStatus}>
-        <AgencyCampaignStatusBadge status={campaign.status} />
+        <AgencyCampaignStatusBadge status={campaign.status} pauseReason={campaign.pause_reason} />
       </div>
       <div className={styles.rowDetail}>
         {/* Every campaign has calling hours (the columns are NOT NULL with
