@@ -42,8 +42,9 @@ class MissedCallTile extends StatelessWidget {
   final bool callBackOffered;
   final VoidCallback? onCallBack;
 
-  /// The organisation's account is on hold: Call back is off and says why
-  /// (docs/tenant-access.md). Mark handled and Claim stay; the server answers them.
+  /// The organisation's account is on hold: Call back, Mark handled, Reopen and
+  /// Claim are off, and the row says why (docs/tenant-access.md; the server
+  /// refuses all four, and the console greys them out).
   final bool onHold;
 
   /// Null while another row's action of the same kind is in flight.
@@ -191,7 +192,7 @@ class MissedCallTile extends StatelessWidget {
                   ? [
                       FilledButton.tonalIcon(
                         key: const Key('missed-claim'),
-                        onPressed: onClaim,
+                        onPressed: onHold ? null : onClaim,
                         icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
                         label: Semantics(
                           label: MissedCopy.claimLabel(call),
@@ -215,7 +216,7 @@ class MissedCallTile extends StatelessWidget {
                         ),
                       OutlinedButton.icon(
                         key: const Key('missed-mark-handled'),
-                        onPressed: onMarkHandled,
+                        onPressed: onHold ? null : onMarkHandled,
                         icon: const Icon(Icons.check, size: 18),
                         label: Text(marking ? MissedCopy.marking : MissedCopy.markHandled),
                       ),
@@ -223,14 +224,13 @@ class MissedCallTile extends StatelessWidget {
                   : [
                       TextButton.icon(
                         key: const Key('missed-reopen'),
-                        onPressed: onReopen,
+                        onPressed: onHold ? null : onReopen,
                         icon: const Icon(Icons.replay, size: 18),
                         label: Text(reopening ? MissedCopy.reopening : MissedCopy.reopen),
                       ),
                     ],
             ),
-            if (!team && call.isOpen && callBackOffered && onHold && !call.isWithheld)
-              const OnHoldNote(textAlign: TextAlign.start),
+            if (onHold) const OnHoldNote(textAlign: TextAlign.start),
             if (!team && call.isOpen && callBackOffered && call.isWithheld)
               Text(MissedCopy.withheldCallBack, key: const Key('missed-withheld-note'), style: small.copyWith(color: t.textMuted)),
             // IQ55: calling a DNC number back still goes through the soft phone's DNC note

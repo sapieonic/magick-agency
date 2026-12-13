@@ -123,7 +123,8 @@ class _MissedCallsListState extends ConsumerState<MissedCallsList> {
     final controller = ref.read(missedCallsControllerProvider.notifier);
     final inboundOn = ref.watch(missedCallsAccessProvider.select((a) => a.inboundOn));
     final offered = callBackOffered(ref.watch(softphoneAvailabilityProvider));
-    // The organisation's account is on hold: Call back would start a call (docs/tenant-access.md).
+    // The organisation's account is on hold: Call back, Mark handled, Reopen and Claim are off
+    // (docs/tenant-access.md).
     final onHold = ref.watch(tenantOnHoldProvider);
     final userId = workspaceUserId(ref.watch(agentWorkspaceProvider));
     final now = ref.watch(missedClockProvider)();
@@ -226,12 +227,12 @@ class _MissedCallsListState extends ConsumerState<MissedCallsList> {
                 callBackOffered: offered,
                 onHold: onHold,
                 onCallBack: onHold ? null : () => unawaited(startCallBack(context, call, onLeave: widget.onLeave)),
-                onMarkHandled: state.marking == null ? () => unawaited(_markHandled(call)) : null,
-                onReopen: state.reopening == null ? () => unawaited(_reopen(call)) : null,
+                onMarkHandled: !onHold && state.marking == null ? () => unawaited(_markHandled(call)) : null,
+                onReopen: !onHold && state.reopening == null ? () => unawaited(_reopen(call)) : null,
                 marking: state.marking == call.id,
                 reopening: state.reopening == call.id,
                 team: filters.team,
-                onClaim: state.claiming == null && !state.taken.contains(call.id) ? () => unawaited(_claim(call)) : null,
+                onClaim: !onHold && state.claiming == null && !state.taken.contains(call.id) ? () => unawaited(_claim(call)) : null,
                 claiming: state.claiming == call.id,
                 error: error != null && error.id == call.id ? error.message : null,
               );

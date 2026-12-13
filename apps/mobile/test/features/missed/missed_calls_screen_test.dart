@@ -574,29 +574,62 @@ void main() {
     );
     ProviderContainer containerOf(WidgetTester tester) => ProviderScope.containerOf(tester.element(find.byType(MissedCallsList)));
 
-    testWidgets('the banner first; Call back off and says why; Mark handled stays; restored, it works again', (tester) async {
+    bool on(WidgetTester tester, String id, String key) =>
+        tester.widget<ButtonStyleButton>(inRow(id, find.byKey(Key(key)))).onPressed != null;
+
+    testWidgets('the banner first; Call back and Mark handled off, and the row says why; restored, they work again', (tester) async {
       await open(tester, [missed('m1'), missed('w', {'from_e164': null})]);
       expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
+      expect(find.text(onHoldNote), findsNothing);
       await setHold(tester, containerOf(tester), heldView());
 
       expect(find.byKey(const Key('tenant-access-banner')), findsOneWidget);
       expect(find.text(agentLine), findsOneWidget);
-      expect(tester.widget<ButtonStyleButton>(inRow('m1', find.byKey(const Key('missed-call-back')))).onPressed, isNull);
+      expect(on(tester, 'm1', 'missed-call-back'), isFalse);
+      expect(on(tester, 'm1', 'missed-mark-handled'), isFalse);
+      expect(on(tester, 'w', 'missed-mark-handled'), isFalse);
       expect(inRow('m1', find.text(onHoldNote)), findsOneWidget);
-      // A withheld caller keeps its own reason, not two.
-      expect(inRow('w', find.text(onHoldNote)), findsNothing);
-      expect(tester.widget<ButtonStyleButton>(inRow('m1', find.byKey(const Key('missed-mark-handled')))).onPressed, isNotNull);
+      expect(inRow('w', find.text(onHoldNote)), findsOneWidget, reason: 'its Mark handled is off for the hold');
       await tester.tap(inRow('m1', find.byKey(const Key('missed-call-back'))), warnIfMissed: false);
+      await tester.tap(inRow('m1', find.byKey(const Key('missed-mark-handled'))), warnIfMissed: false);
       await flush(tester);
       expect(actions.calls, isEmpty);
+      expect(api.handled, isEmpty);
 
       await setHold(tester, containerOf(tester), null);
       expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
-      expect(inRow('m1', find.text(onHoldNote)), findsNothing);
-      expect(tester.widget<ButtonStyleButton>(inRow('m1', find.byKey(const Key('missed-call-back')))).onPressed, isNotNull);
+      expect(find.text(onHoldNote), findsNothing);
+      expect(on(tester, 'm1', 'missed-call-back'), isTrue);
+      expect(on(tester, 'm1', 'missed-mark-handled'), isTrue);
     });
 
-    testWidgets('a refused Mark handled or Reopen says the server’s words on the row', (tester) async {
+    testWidgets('the Handled tab: Reopen off, and the row says why', (tester) async {
+      await open(tester, [missed('m1')]);
+      api.autoPage = missedPage([handledCopy(missed('h1'))]);
+      await tester.tap(find.byKey(const Key('missed-tab-handled')));
+      await flush(tester);
+      await setHold(tester, containerOf(tester), heldView());
+      expect(on(tester, 'h1', 'missed-reopen'), isFalse);
+      expect(inRow('h1', find.text(onHoldNote)), findsOneWidget);
+      await tester.tap(inRow('h1', find.byKey(const Key('missed-reopen'))), warnIfMissed: false);
+      await flush(tester);
+      expect(api.reopened, isEmpty);
+    });
+
+    testWidgets('the Team view: Claim off, and the row says why', (tester) async {
+      await open(tester, [missed('t1', {'assignee_user_id': null})]);
+      await tester.tap(find.byKey(const Key('missed-scope-team')));
+      await flush(tester);
+      await setHold(tester, containerOf(tester), heldView());
+      expect(on(tester, 't1', 'missed-claim'), isFalse);
+      expect(inRow('t1', find.text(onHoldNote)), findsOneWidget);
+      await tester.tap(inRow('t1', find.byKey(const Key('missed-claim'))), warnIfMissed: false);
+      await flush(tester);
+      expect(api.claimed, isEmpty);
+    });
+
+    // The app may not know of the hold yet (no frame, no header seen): the server refuses.
+    testWidgets('before the app knows, a refused Mark handled or Reopen says the server’s words on the row', (tester) async {
       await open(tester, [missed('m1')]);
       api.handledAnswer = held;
       await tester.tap(inRow('m1', find.byKey(const Key('missed-mark-handled'))));
