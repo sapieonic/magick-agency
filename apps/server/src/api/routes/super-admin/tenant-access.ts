@@ -16,7 +16,7 @@ import type {
 } from '@magick-agency/contracts/api/platform/super-admin';
 import { tenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
-import { UUID_RE } from '../../../utils/uuid.js';
+import { canonicalUuid } from '../../../utils/uuid.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
 import { restoreTenantAccessSchema, setTenantAccessSchema } from '../../validators/super-admin.validator.js';
 import {
@@ -43,7 +43,6 @@ function actorOf(request: FastifyRequest): TenantAccessActor {
 
 /** The tenant exists and is not deleted. */
 async function liveTenant(id: string): Promise<boolean> {
-  if (!UUID_RE.test(id)) return false;
   const tenant = await tenantRepository.findById(id);
   return !!tenant && tenant.status !== 'deleted';
 }
@@ -54,8 +53,9 @@ export async function registerSuperAdminTenantAccessRoutes(authApp: FastifyInsta
    * cache), internal note included.
    */
   authApp.get('/tenants/:id/access', async (request: IdRequest, reply: FastifyReply) => {
-    const { id } = request.params;
-    if (!(await liveTenant(id))) return reply.code(404).send(NOT_FOUND);
+    // Canonical, so the cache, the gates and the broadcast key the tenant as the database does.
+    const id = canonicalUuid(request.params.id);
+    if (id === null || !(await liveTenant(id))) return reply.code(404).send(NOT_FOUND);
     const row = await tenantAccessRepository.findByTenant(id);
     const body: SuperAdminTenantAccess = superAdminAccessOf(id, row ? stateFromRow(row) : null);
     return reply.send(body);
@@ -63,8 +63,9 @@ export async function registerSuperAdminTenantAccessRoutes(authApp: FastifyInsta
 
   /** GET /super-admin/tenants/:id/access/impact — `SuperAdminTenantAccessImpact`, for the form's preview. */
   authApp.get('/tenants/:id/access/impact', async (request: IdRequest, reply: FastifyReply) => {
-    const { id } = request.params;
-    if (!(await liveTenant(id))) return reply.code(404).send(NOT_FOUND);
+    // Canonical, so the cache, the gates and the broadcast key the tenant as the database does.
+    const id = canonicalUuid(request.params.id);
+    if (id === null || !(await liveTenant(id))) return reply.code(404).send(NOT_FOUND);
     const body: SuperAdminTenantAccessImpact = await tenantAccessRepository.impact(id);
     return reply.send(body);
   });
@@ -75,8 +76,9 @@ export async function registerSuperAdminTenantAccessRoutes(authApp: FastifyInsta
    * active → on hold (TA7).
    */
   authApp.put('/tenants/:id/access', async (request: IdRequest, reply: FastifyReply) => {
-    const { id } = request.params;
-    if (!UUID_RE.test(id)) return reply.code(404).send(NOT_FOUND);
+    // Canonical, so the cache, the gates and the broadcast key the tenant as the database does.
+    const id = canonicalUuid(request.params.id);
+    if (id === null) return reply.code(404).send(NOT_FOUND);
     const parsed = parseOr400(setTenantAccessSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
     try {
@@ -98,8 +100,9 @@ export async function registerSuperAdminTenantAccessRoutes(authApp: FastifyInsta
    * audit row. The body is required (`internal_note`, null allowed): a missing one is a 400.
    */
   authApp.post('/tenants/:id/access/restore', async (request: IdRequest, reply: FastifyReply) => {
-    const { id } = request.params;
-    if (!UUID_RE.test(id)) return reply.code(404).send(NOT_FOUND);
+    // Canonical, so the cache, the gates and the broadcast key the tenant as the database does.
+    const id = canonicalUuid(request.params.id);
+    if (id === null) return reply.code(404).send(NOT_FOUND);
     const parsed = parseOr400(restoreTenantAccessSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
     try {

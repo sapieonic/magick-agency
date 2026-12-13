@@ -1792,7 +1792,7 @@ export const agencyActionRunsRetriedTotal = counter<'action' | 'reason'>(meter, 
 });
 
 export const agencyActionRunsCancelledTotal = counter<'reason'>(meter, 'agency_action_runs_cancelled_total', {
-  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off, the campaign stopped, or the campaign stopped and an unclear send was not confirmed in time)',
+  description: 'Automation runs dropped before a send, by reason (the tenant\'s automations switched off, the campaign stopped, the campaign stopped and an unclear send was not confirmed in time, or the tenant\'s account on hold)',
 });
 
 export const agencyActionRunsSkippedTotal = counter<'stage' | 'reason'>(meter, 'agency_action_runs_skipped_total', {

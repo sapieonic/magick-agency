@@ -240,6 +240,14 @@ export const AGENCY_INBOUND_STANDARD_WORDS: Readonly<Record<AgencyInboundStandar
 });
 
 /**
+ * What the carrier says to a caller of an organisation whose account is on hold
+ * (docs/tenant-access.md TA9): no agent, no voicemail, no promise of a callback and no "opening
+ * hours", since calling back in opening hours would not help while the hold lasts. Spoken only by
+ * the carrier (nothing streams to a held account), so there is no recording of it.
+ */
+export const AGENCY_INBOUND_ON_HOLD_WORDS = 'Thank you for calling. This service is not available right now. Please try again later. Goodbye.';
+
+/**
  * The standard recording that stands in for each clip slot when the route leaves it unset; null:
  * none (an unset hold slot plays the built-in hold tone). The greeting's stand-in, "please hold",
  * is played only to a caller who will wait for an agent; before a closed, busy or call-back

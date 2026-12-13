@@ -43,7 +43,9 @@ describe('evaluateTenantRequest', () => {
     ['read_only', 'POST', 'POST /proxy/agency/attempts/:id/disposition', 'allow'],
     ['read_only', 'POST', 'POST /proxy/agency/campaigns/:id/pause', 'allow'],
     ['read_only', 'POST', 'POST /proxy/agency/customers/search', 'allow'],
-    ['read_only', 'POST', 'POST /proxy/agency/sessions', 'refuse'],
+    // Through the gate to the route, which only rehydrates the agent's live session (TA48).
+    ['read_only', 'POST', 'POST /proxy/agency/sessions', 'allow'],
+    ['read_only', 'POST', 'POST /proxy/agency/sessions/:id/available', 'refuse'],
     ['read_only', 'POST', 'POST /proxy/agency/campaigns/:id/resume', 'refuse'],
     ['read_only', 'PATCH', 'PATCH /proxy/agency/campaigns/:id', 'refuse'],
     // The key is exact: another param name is another route, refused by default.

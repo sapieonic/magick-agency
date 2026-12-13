@@ -49,7 +49,7 @@ describe('parseTenantAccessHeader', () => {
     expect(parseTenantAccessHeader('read_only;v=7')).toEqual({ level: 'read_only', version: 7 });
   });
 
-  it('round-trips what the server writes', () => {
+  it('accepts the shape the server writes', () => {
     // The server's `formatTenantAccessHeader` writes exactly these two forms.
     for (const [header, want] of [
       ['active', { level: 'active', version: null }],

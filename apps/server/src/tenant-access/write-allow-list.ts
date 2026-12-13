@@ -16,6 +16,10 @@
  */
 export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
   // ── Agent session (TA3: leave, break, return, Need help, a supervisor's message) ──
+  // Rehydrate only (TA48): a station reloaded or reconnected mid-call gets its live session back
+  // to finish the call; the route itself refuses a new join or soft-phone session 423.
+  'POST /proxy/agency/sessions',
+  'POST /proxy/agency/softphone/sessions',
   // Reattach mid-call: a dropped station re-mints its token to finish the call it was on.
   'POST /proxy/agency/sessions/:id/station-token',
   // Leave the session.

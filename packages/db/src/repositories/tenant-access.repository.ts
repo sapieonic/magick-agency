@@ -27,7 +27,9 @@ const SELECT_ROW = `ta.tenant_id, ta.level, ta.reason, ta.message, ta.agent_mess
  * inside its own transaction.
  *
  * `updated_at` is set here on every write (there is no trigger): its epoch milliseconds are the
- * view's `version` and the `x-tenant-access` header's `v=`.
+ * view's `version` and the `x-tenant-access` header's `v=`. So each write moves it on by at least
+ * a millisecond (`upsert`): two writes in one millisecond would otherwise share a version, and
+ * every process would take the second for no change.
  */
 export class TenantAccessRepository {
   constructor(private readonly pool: Pick<Pool, 'query'> | null = null) {}
@@ -77,14 +79,16 @@ export class TenantAccessRepository {
 
   /**
    * Set the row (TA11): insert, or overwrite every field. `since` is kept when the level is
-   * unchanged (only the text changed) and restarts when it changes; `updated_at` is always now.
+   * unchanged (only the text changed) and restarts when it changes. `updated_at` is the clock
+   * at the write (after the caller's tenant lock, not the transaction's start), and always at
+   * least a millisecond past the row's previous value, so the version always changes.
    */
   async upsert(client: Queryable, input: UpsertTenantAccessInput): Promise<TenantAccessRow> {
     const { rows } = await client.query<TenantAccessRow>(
       `WITH ta AS (
          INSERT INTO tenant_access AS t
            (tenant_id, level, reason, message, agent_message, internal_note, set_by, since, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now(), now())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now(), clock_timestamp())
          ON CONFLICT (tenant_id) DO UPDATE SET
            level = EXCLUDED.level,
            reason = EXCLUDED.reason,
@@ -92,7 +96,7 @@ export class TenantAccessRepository {
            agent_message = EXCLUDED.agent_message,
            internal_note = EXCLUDED.internal_note,
            set_by = EXCLUDED.set_by,
-           updated_at = now(),
+           updated_at = GREATEST(clock_timestamp(), t.updated_at + interval '1 millisecond'),
            since = CASE WHEN t.level = EXCLUDED.level THEN t.since ELSE now() END
          RETURNING *
        )

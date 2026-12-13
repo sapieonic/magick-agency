@@ -38,6 +38,8 @@ import {
 // agent reads and the query that produced their roster cannot disagree. A leaf
 // module — see its header.
 import { renderSelectionSummary } from '@magick-agency/domain/retry-summary';
+import { TENANT_ACCESS_REFUSAL_MESSAGE, type TenantAccessRefusalBody } from '@magick-agency/contracts/api/platform/tenant-access';
+import { getTenantAccessGate } from '../../../seams/tenant-access-gate.js';
 
 const log = createChildLogger({ component: 'agency-routes' });
 
@@ -400,6 +402,28 @@ export async function refuseIfHeldElsewhere(
   if (!live || !isSameSession(live)) return false;
   if (live.station_device_id === null || live.station_device_id === device.deviceId) return false;
   await sendStationOnOtherDevice(reply, live.id, live.client_kind);
+  return true;
+}
+
+/**
+ * Tenant access (docs/tenant-access.md TA48): while the tenant's account is on hold, a join or a
+ * soft-phone open only rehydrates the agent's live session it names (`isSameSession`), so a
+ * station reloaded or reconnected mid-call or in wrap-up can finish the call (TA3); a new session
+ * is refused 423 `tenant_read_only`, the request gate's refusal (a held tenant places no call, so
+ * a new station would have nothing to do). The request gate lets both routes through for this.
+ * True: refused (the reply is sent). Reads nothing when the account is not on hold.
+ */
+export async function refuseNewSessionOnHold(
+  reply: FastifyReply,
+  tenantId: string,
+  agentUserId: string,
+  isSameSession: (live: AgencyAgentSessionRecord) => boolean,
+): Promise<boolean> {
+  if (!getTenantAccessGate().refusesOutbound(tenantId)) return false;
+  const live = await agencyAgentSessionRepository.findLiveForAgent(tenantId, agentUserId);
+  if (live && !live.left_at && isSameSession(live)) return false;
+  const refusal: TenantAccessRefusalBody = { error: 'Locked', code: 'tenant_read_only', message: TENANT_ACCESS_REFUSAL_MESSAGE };
+  void reply.code(423).send(refusal);
   return true;
 }
 

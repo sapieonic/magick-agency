@@ -7,7 +7,8 @@
  * inbound, analysis) or `peekTenantAccessService()` (the request gate, the session payload: null
  * means allow, as in a unit test that never booted it).
  */
-import { TenantAccessService, type TenantAccessServiceDeps } from './tenant-access.service.js';
+import { resetTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { TenantAccessService, setTenantHoldHook, type TenantAccessServiceDeps } from './tenant-access.service.js';
 
 export { TenantAccessService, setTenantHoldHook } from './tenant-access.service.js';
 export type {
@@ -39,8 +40,14 @@ export function peekTenantAccessService(): TenantAccessService | null {
   return service;
 }
 
-/** Tests only: stop and forget the service. */
+/**
+ * Tests only: stop and forget the service, and clear what pointed at it: the seam's gate (back
+ * to allow-all) and the hold hook. A test that wants either sets it again after building the
+ * next service.
+ */
 export function resetTenantAccessServiceForTests(): void {
   service?.stop();
   service = null;
+  resetTenantAccessGate();
+  setTenantHoldHook(null);
 }

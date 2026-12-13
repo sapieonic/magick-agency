@@ -19,7 +19,7 @@ vi.mock('@magick-agency/db/utils/transaction', () => ({
     h.calls.push('begin');
     const client = {
       query: async (sql: string) => {
-        if (/FROM tenants/.test(sql)) return { rows: h.tenantExists ? [{ id: 't1' }] : [] };
+        if (/FROM tenants/.test(sql)) return { rows: h.tenantExists ? [{ id: T1 }] : [] };
         return { rows: [] };
       },
     };
@@ -39,11 +39,13 @@ import type { TenantAccessRow } from '@magick-agency/db/models/tenant-access.mod
 import { TenantAccessService, setTenantHoldHook } from '../../../src/tenant-access/tenant-access.service.js';
 import { TenantNotFoundError, type TenantAccessActor, type TenantAccessState } from '../../../src/tenant-access/types.js';
 
+/** A tenant id as Postgres writes it (canonical: lower-case, hyphenated). */
+const T1 = 'a1b2c3d4-0000-4000-8000-0000000000a1';
 const ACTOR: TenantAccessActor = { superAdminId: 'sa-1', email: 'ops@example.com', ip: '10.0.0.1', userAgent: 'test' };
 
 function row(patch: Partial<TenantAccessRow> = {}): TenantAccessRow {
   return {
-    tenant_id: 't1', level: 'read_only', reason: 'payment_due', message: 'Payment is overdue.', agent_message: null,
+    tenant_id: T1, level: 'read_only', reason: 'payment_due', message: 'Payment is overdue.', agent_message: null,
     internal_note: 'Finance ticket 12', since: new Date('2026-12-01T04:30:00Z'), set_by: 'sa-1', set_by_email: 'ops@example.com',
     created_at: new Date('2026-12-01T04:30:00Z'), updated_at: new Date('2026-12-01T04:30:00Z'),
     ...patch,
@@ -93,16 +95,16 @@ afterEach(() => {
 describe('the cache', () => {
   it('an unknown tenant is active: every gate allows', () => {
     const { svc } = setup();
-    expect(svc.get('t1')).toBeNull();
-    expect(svc.level('t1')).toBe('active');
-    expect([svc.blocksWrites('t1'), svc.refusesOutbound('t1'), svc.refusesInbound('t1'), svc.allowsBackground('t1')]).toEqual([false, false, false, true]);
+    expect(svc.get(T1)).toBeNull();
+    expect(svc.level(T1)).toBe('active');
+    expect([svc.blocksWrites(T1), svc.refusesOutbound(T1), svc.refusesInbound(T1), svc.allowsBackground(T1)]).toEqual([false, false, false, true]);
   });
 
   it('a held tenant refuses writes, outbound and inbound, and background work', async () => {
     const { svc } = setup([row()]);
     await svc.load();
-    expect(svc.level('t1')).toBe('read_only');
-    expect([svc.blocksWrites('t1'), svc.refusesOutbound('t1'), svc.refusesInbound('t1'), svc.allowsBackground('t1')]).toEqual([true, true, true, false]);
+    expect(svc.level(T1)).toBe('read_only');
+    expect([svc.blocksWrites(T1), svc.refusesOutbound(T1), svc.refusesInbound(T1), svc.allowsBackground(T1)]).toEqual([true, true, true, false]);
   });
 
   it('the first load emits nothing; a later load emits each changed version, and nothing for an unchanged one', async () => {
@@ -115,7 +117,7 @@ describe('the cache', () => {
     expect(seen).toEqual([]);
     setTable([row({ tenant_id: 't2', message: 'Trial ended.' })]);
     await svc.load();
-    expect(seen.sort()).toEqual([['t1', null], ['t2', 'Trial ended.']]);
+    expect(seen.sort()).toEqual([[T1, null], ['t2', 'Trial ended.']]);
   });
 
   it('a load that read the table before an apply leaves the applied tenant alone', async () => {
@@ -125,21 +127,21 @@ describe('the cache', () => {
     repo.listAll.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve([]); }));
     const pending = svc.load();
     // The primary's broadcast lands while the read is in flight.
-    svc.apply('t1', { ...stateOf(row()), tenantId: 't1' });
+    svc.apply(T1, { ...stateOf(row()), tenantId: T1 });
     release();
     await pending;
-    expect(svc.level('t1')).toBe('read_only');
+    expect(svc.level(T1)).toBe('read_only');
   });
 
   it('a load after an apply reads the table again for that tenant: the most recent apply is not skipped forever', async () => {
     const { svc, setTable } = setup([]);
     await svc.load();
     // The broadcast put the tenant on hold; the row is then gone (a restore this process missed).
-    svc.apply('t1', { ...stateOf(row()), tenantId: 't1' });
-    expect(svc.level('t1')).toBe('read_only');
+    svc.apply(T1, { ...stateOf(row()), tenantId: T1 });
+    expect(svc.level(T1)).toBe('read_only');
     setTable([]);
     await svc.load();
-    expect(svc.level('t1')).toBe('active');
+    expect(svc.level(T1)).toBe('active');
   });
 
   it('apply emits only when the version changes; a throwing listener is logged and the others still run', () => {
@@ -148,16 +150,16 @@ describe('the cache', () => {
     svc.onChange(() => { throw new Error('boom'); });
     const off = svc.onChange((t) => seen.push(t));
     const s = stateOf(row());
-    svc.apply('t1', s);
-    svc.apply('t1', { ...s });
-    expect(seen).toEqual(['t1']);
+    svc.apply(T1, s);
+    svc.apply(T1, { ...s });
+    expect(seen).toEqual([T1]);
     expect(logger.error).toHaveBeenCalledTimes(1);
-    svc.apply('t1', null);
-    svc.apply('t1', null);
-    expect(seen).toEqual(['t1', 't1']);
+    svc.apply(T1, null);
+    svc.apply(T1, null);
+    expect(seen).toEqual([T1, T1]);
     off();
-    svc.apply('t1', s);
-    expect(seen).toEqual(['t1', 't1']);
+    svc.apply(T1, s);
+    expect(seen).toEqual([T1, T1]);
   });
 
   it('a failed reload keeps the cache and logs at warn; stop ends the reloads', async () => {
@@ -168,7 +170,7 @@ describe('the cache', () => {
     svc.start();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(svc.level('t1')).toBe('read_only');
+    expect(svc.level(T1)).toBe('read_only');
     const calls = repo.listAll.mock.calls.length;
     svc.stop();
     await vi.advanceTimersByTimeAsync(5_000);
@@ -188,27 +190,27 @@ describe('set (TA7, TA11, TA12)', () => {
     let gateAtHook: boolean | null = null;
     setTenantHoldHook(async (t) => { h.calls.push('hook'); gateAtHook = svc.refusesOutbound(t); return ['c1', 'c2']; });
     svc.onChange(() => h.calls.push('change'));
-    const result = await svc.set({ tenantId: 't1', ...BODY }, ACTOR);
+    const result = await svc.set({ tenantId: T1, ...BODY }, ACTOR);
     expect(h.calls).toEqual(['begin', 'upsert', 'platform_audit', 'commit', 'super_admin_audit', 'change', 'hook']);
     expect(gateAtHook).toBe(true);
     expect(result.campaignsPaused).toEqual(['c1', 'c2']);
     expect(result.previous).toBeNull();
-    expect(svc.level('t1')).toBe('read_only');
+    expect(svc.level(T1)).toBe('read_only');
   });
 
   it('the platform audit row is the system actor, filed under the tenant, without the internal note or who; the super-admin row has both', async () => {
     const { svc } = setup();
-    await svc.set({ tenantId: 't1', ...BODY }, ACTOR);
+    await svc.set({ tenantId: T1, ...BODY }, ACTOR);
     const [events, client] = h.insertBatch.mock.calls[0]!;
     expect(client).toBeDefined();
     expect(events).toEqual([expect.objectContaining({
-      tenant_id: 't1', actor_type: 'system', action: 'tenant.access_changed', resource_type: 'tenant', resource_id: 't1',
+      tenant_id: T1, actor_type: 'system', action: 'tenant.access_changed', resource_type: 'tenant', resource_id: T1,
       details: expect.objectContaining({ level: 'read_only', previous_level: 'active', reason: 'payment_due', message: 'Payment is overdue.', agent_message: null }),
     })]);
     expect(JSON.stringify(events)).not.toContain('Finance ticket');
     expect(JSON.stringify(events)).not.toContain('ops@example.com');
     expect(h.superAdminAudit).toHaveBeenCalledWith(expect.objectContaining({
-      admin_id: 'sa-1', admin_email: 'ops@example.com', action: 'tenant_access_set', resource_type: 'tenant', resource_id: 't1',
+      admin_id: 'sa-1', admin_email: 'ops@example.com', action: 'tenant_access_set', resource_type: 'tenant', resource_id: T1,
       details: expect.objectContaining({ before: null, after: expect.objectContaining({ internal_note: 'Finance ticket 12' }) }),
     }));
   });
@@ -218,26 +220,41 @@ describe('set (TA7, TA11, TA12)', () => {
     await svc.load();
     const hook = vi.fn(async () => ['c1']);
     setTenantHoldHook(hook);
-    const changed = await svc.set({ tenantId: 't1', ...BODY, message: 'Pay by Friday.' }, ACTOR);
+    const changed = await svc.set({ tenantId: T1, ...BODY, message: 'Pay by Friday.' }, ACTOR);
     expect(hook).not.toHaveBeenCalled();
     expect(changed.previous?.message).toBe('Payment is overdue.');
     expect(changed.campaignsPaused).toEqual([]);
 
     const { svc: other, logger } = setup();
     setTenantHoldHook(async () => { throw new Error('pause failed'); });
-    const held = await other.set({ tenantId: 't1', ...BODY }, ACTOR);
+    const held = await other.set({ tenantId: T1, ...BODY }, ACTOR);
     expect(held.campaignsPaused).toEqual([]);
-    expect(other.level('t1')).toBe('read_only');
-    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 't1', err: 'pause failed' }), expect.any(String));
+    expect(other.level(T1)).toBe('read_only');
+    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ tenantId: T1, err: 'pause failed' }), expect.any(String));
+  });
+
+  it('keys the cache on the canonical id whatever spelling it was given; a non-uuid is no tenant', async () => {
+    const { svc, repo } = setup();
+    const seen: string[] = [];
+    svc.onChange((tenantId) => seen.push(tenantId));
+    await svc.set({ tenantId: T1.toUpperCase(), ...BODY }, ACTOR);
+    expect(svc.level(T1)).toBe('read_only');
+    expect(seen).toEqual([T1]);
+    await svc.restore(`{${T1.toUpperCase()}}`, null, ACTOR);
+    expect(svc.level(T1)).toBe('active');
+    expect(seen).toEqual([T1, T1]);
+    repo.upsert.mockClear();
+    await expect(svc.set({ tenantId: 'not-a-uuid', ...BODY }, ACTOR)).rejects.toBeInstanceOf(TenantNotFoundError);
+    expect(repo.upsert).not.toHaveBeenCalled();
   });
 
   it('an unknown tenant throws TenantNotFoundError and changes nothing', async () => {
     const { svc, repo } = setup();
     h.tenantExists = false;
-    await expect(svc.set({ tenantId: 't1', ...BODY }, ACTOR)).rejects.toBeInstanceOf(TenantNotFoundError);
+    await expect(svc.set({ tenantId: T1, ...BODY }, ACTOR)).rejects.toBeInstanceOf(TenantNotFoundError);
     expect(repo.upsert).not.toHaveBeenCalled();
     expect(h.superAdminAudit).not.toHaveBeenCalled();
-    expect(svc.level('t1')).toBe('active');
+    expect(svc.level(T1)).toBe('active');
   });
 });
 
@@ -247,11 +264,11 @@ describe('restore (TA7, TA11)', () => {
     await svc.load();
     const seen: Array<TenantAccessState | null> = [];
     svc.onChange((_t, s) => seen.push(s));
-    const out = await svc.restore('t1', 'Paid in full', ACTOR);
+    const out = await svc.restore(T1, 'Paid in full', ACTOR);
     expect(h.calls).toEqual(['begin', 'delete', 'platform_audit', 'commit', 'super_admin_audit']);
     expect(out.previous?.level).toBe('read_only');
     expect(seen).toEqual([null]);
-    expect(svc.level('t1')).toBe('active');
+    expect(svc.level(T1)).toBe('active');
     expect(h.insertBatch.mock.calls[0]![0]).toEqual([expect.objectContaining({
       details: expect.objectContaining({ level: 'active', previous_level: 'read_only', reason: null, message: null }),
     })]);
@@ -260,9 +277,9 @@ describe('restore (TA7, TA11)', () => {
 
   it('restoring an active tenant writes no audit row of either kind and still answers', async () => {
     const { svc } = setup();
-    const out = await svc.restore('t1', 'Nothing to restore', ACTOR);
+    const out = await svc.restore(T1, 'Nothing to restore', ACTOR);
     expect(out.previous).toBeNull();
-    expect(svc.level('t1')).toBe('active');
+    expect(svc.level(T1)).toBe('active');
     expect(h.insertBatch).not.toHaveBeenCalled();
     expect(h.superAdminAudit).not.toHaveBeenCalled();
   });
@@ -270,7 +287,7 @@ describe('restore (TA7, TA11)', () => {
   it('an unknown tenant throws TenantNotFoundError', async () => {
     const { svc } = setup();
     h.tenantExists = false;
-    await expect(svc.restore('t1', null, ACTOR)).rejects.toBeInstanceOf(TenantNotFoundError);
+    await expect(svc.restore(T1, null, ACTOR)).rejects.toBeInstanceOf(TenantNotFoundError);
   });
 });
 

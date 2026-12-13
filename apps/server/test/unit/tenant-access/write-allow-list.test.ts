@@ -63,6 +63,7 @@ const PINNED = [
   'POST /proxy/agency/live-calls/:callId/listen',
   'POST /proxy/agency/reports',
   'POST /proxy/agency/reports/:id/retry',
+  'POST /proxy/agency/sessions',
   'POST /proxy/agency/sessions/:id/break',
   'POST /proxy/agency/sessions/:id/break/cancel',
   'POST /proxy/agency/sessions/:id/help',
@@ -73,6 +74,7 @@ const PINNED = [
   'POST /proxy/agency/softphone/calls/:id/disposition',
   'POST /proxy/agency/softphone/calls/:id/dnc',
   'POST /proxy/agency/softphone/calls/:id/hangup',
+  'POST /proxy/agency/softphone/sessions',
   'PUT /notifications/preferences',
   'PUT /proxy/agency/push-devices/:deviceId',
 ];

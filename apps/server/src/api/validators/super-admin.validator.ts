@@ -5,6 +5,7 @@ import {
   TENANT_ACCESS_INTERNAL_NOTE_MAX,
   TENANT_ACCESS_MESSAGE_MAX,
   TENANT_ACCESS_REASONS,
+  type StoredTenantAccessLevel,
 } from '@magick-agency/contracts/api/platform/tenant-access';
 import {
   WEBRTC_MAX_DURATION_MAX_SECONDS,
@@ -163,11 +164,18 @@ export const usageCountsQuerySchema = z.object({
  * level only (`active` is the restore route, not a level to set). An empty or blank
  * `internal_note` is null; `agent_message` null means the standard line.
  */
+/**
+ * Which stored levels a super admin may set. A `Record` over the stored levels, so a new level
+ * (`notice`, `locked`) is a compile error here until it is decided whether it can be set.
+ */
+const SETTABLE_LEVELS: Readonly<Record<StoredTenantAccessLevel, true>> = { read_only: true };
+const settableLevels = Object.keys(SETTABLE_LEVELS) as [StoredTenantAccessLevel, ...StoredTenantAccessLevel[]];
+
 const trimmedNullable = (max: number) =>
   z.union([z.string().trim().max(max), z.null()]).transform((v) => (v === null || v === '' ? null : v));
 
 export const setTenantAccessSchema = z.object({
-  level: z.enum(['read_only']),
+  level: z.enum(settableLevels),
   reason: z.enum(TENANT_ACCESS_REASONS),
   message: z.string().trim().min(1).max(TENANT_ACCESS_MESSAGE_MAX),
   agent_message: z.union([z.string().trim().min(1).max(TENANT_ACCESS_AGENT_MESSAGE_MAX), z.null()]),

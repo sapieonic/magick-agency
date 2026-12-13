@@ -1,6 +1,6 @@
 /**
  * SEAM: voice engine / inbound router / background work → tenant access (decision B11: seams
- * are fixed files; docs/tenant-access.md TA6, TA8, TA9).
+ * are fixed files; docs/tenant-access.md TA6, TA9, TA10).
  *
  * The bridge, the inbound router and the background workers do not import `tenant-access/`; they
  * ask this gate whether a tenant's account is on hold. `bootstrap/platform.ts` (and the media
@@ -16,7 +16,7 @@ export interface TenantAccessGate {
   refusesOutbound(tenantId: string): boolean;
   /** TA9: true when an inbound call to the tenant is answered with the closed message. */
   refusesInbound(tenantId: string): boolean;
-  /** TA8: true when background work (automations, report periods, summaries) may run. */
+  /** TA10: true when background work (automations, report periods, summaries) may run. */
   allowsBackground(tenantId: string): boolean;
 }
 

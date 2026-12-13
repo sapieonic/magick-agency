@@ -2393,11 +2393,12 @@ CASCADE), `level` (`read_only` only; `notice` and `locked` reserved), `reason` (
 `message` (1–500 after trim), `agent_message` (NULL = the standard line, else 1–300 after trim),
 `internal_note` (≤ 2000, super-admins only), `since` (kept when only the text changes), `set_by`
 (super-admin, ON DELETE SET NULL), `created_at`, `updated_at` (no trigger: the repository sets it,
-and its epoch ms are the view's `version`). `ck_agency_campaign_pause_reason` gains
+at least a millisecond past its previous value, and its epoch ms are the view's `version`). `ck_agency_campaign_pause_reason` gains
 `account_on_hold` (plain drop and re-add on the small campaigns table, validated) and
 `ck_agency_inbound_calls_closed_cause` gains it NOT VALID (widening, no scan). `lock_timeout` 10 s.
-**Down** drops the table, rewrites an `account_on_hold` pause to `supervisor` and puts 0021's and
-0030's lists back (the closed cause NOT VALID). **Tests**:
+**Down** drops the table, rewrites an `account_on_hold` pause to `supervisor` and an
+`account_on_hold` inbound row to `switched_off` (a NOT VALID CHECK still applies on UPDATE), and
+puts 0021's and 0030's lists back (the closed cause NOT VALID). **Tests**:
 `test/integration/db/tenant-access-migration.test.ts`,
 `test/integration/repositories/tenant-access.repository.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.

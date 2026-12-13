@@ -19,7 +19,7 @@
 // neither: an answer needs a `CallUUID` and a `To`, and refuses only a `Direction` that names
 // another direction.
 import { plivoNumberToE164 } from '@magick-agency/domain/plivo-number';
-import { AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
+import { AGENCY_INBOUND_ON_HOLD_WORDS, AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import type { CallEvent } from '../types.js';
 import { xmlEscape } from './plivo.adapter.js';
 import { PLIVO_TERMINAL_STATUSES } from './plivo.webhook.js';
@@ -175,9 +175,14 @@ export const PLIVO_INBOUND_CALLBACK_XML =
 export const PLIVO_INBOUND_BUSY_XML =
   `<Response>${SPEAK(AGENCY_INBOUND_STANDARD_WORDS.busy)}<Hangup/></Response>`;
 
+/** The account on hold (docs/tenant-access.md TA9): try again later; promises nothing. The Missed row is written. */
+export const PLIVO_INBOUND_ON_HOLD_XML =
+  `<Response>${SPEAK(AGENCY_INBOUND_ON_HOLD_WORDS)}<Hangup/></Response>`;
+
 /** The XML for a spoken answer (`seams/inbound-call-router.ts`, `InboundSpokenMessage`). */
-export const PLIVO_INBOUND_SPOKEN_XML: Readonly<Record<'closed' | 'callback' | 'busy', string>> = Object.freeze({
+export const PLIVO_INBOUND_SPOKEN_XML: Readonly<Record<'closed' | 'callback' | 'busy' | 'on_hold', string>> = Object.freeze({
   closed: PLIVO_INBOUND_CLOSED_XML,
   callback: PLIVO_INBOUND_CALLBACK_XML,
   busy: PLIVO_INBOUND_BUSY_XML,
+  on_hold: PLIVO_INBOUND_ON_HOLD_XML,
 });

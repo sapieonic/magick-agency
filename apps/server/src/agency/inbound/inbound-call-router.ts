@@ -428,7 +428,7 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     if (signal?.aborted) return { kind: 'fallback' };
 
     // The tenant's account on hold (docs/tenant-access.md TA9), checked before every other closed
-    // cause: the carrier speaks the closed message (nothing streams, no queue, no voicemail), and a
+    // cause: the carrier speaks the on-hold message (nothing streams, no queue, no voicemail), and a
     // Missed row says why (`account_on_hold`). An in-memory read through the seam.
     const onHold = getTenantAccessGate().refusesInbound(arrival.tenantId);
 
@@ -441,7 +441,7 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
       });
       if (!call) return this.refuseForeign(arrival);
       if (call.state !== 'ended') await this.settle(call, 'closed');
-      return { kind: 'spoken', message: 'closed' };
+      return { kind: 'spoken', message: onHold ? 'on_hold' : 'closed' };
     }
 
     // The kill switch (§8.1): with the account's `agency_inbound_enabled` off, a caller is told
@@ -550,12 +550,12 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
     const prompt = voicemailPrompt(route, messageSlot, call);
     const voicemail = !queue && unconnectedCase !== null
       && takesVoicemail(route, unconnectedCase, voicemailAvailable({ storage: this.deps.voicemailStorage }));
-    // Switched off or on hold (TA9): the carrier speaks the closed message, never the route's
-    // recording, so nothing streams.
+    // Switched off or on hold (TA9): the carrier speaks the closed (or on-hold) message, never the
+    // route's recording, so nothing streams.
     if (!queue && !voicemail && (switchedOff || onHold || !routeClipId(route, messageSlot))) {
       await this.endLeg(legId, { status: 'completed', outcome: `inbound_${planned}` });
       await this.settle(call, planned);
-      return { kind: 'spoken', message: messageSlotFor(planned, call) };
+      return { kind: 'spoken', message: onHold ? 'on_hold' : messageSlotFor(planned, call) };
     }
 
     const accepted = await this.deps.bridge.acceptInboundCall({

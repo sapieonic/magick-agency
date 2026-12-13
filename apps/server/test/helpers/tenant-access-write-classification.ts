@@ -14,12 +14,10 @@
  */
 export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
   // ── Starting work or a call (TA6: no new call) ──
-  ['POST /proxy/agency/sessions', 'join a campaign: starts a session that would dial'],
   ['POST /proxy/agency/sessions/:id/available', 'go ready: asks pacing for calls'],
   ['POST /proxy/agency/sessions/:id/force-available', 'a supervisor puts an agent back to ready: asks pacing for calls'],
   ['POST /proxy/agency/sessions/:id/redial', 'wrap-up redial: places a new call'],
   ['POST /proxy/agency/sessions/:id/softphone', 'move a session to the soft phone: to place manual calls'],
-  ['POST /proxy/agency/softphone/sessions', 'open a soft-phone session: to place manual calls'],
   ['POST /proxy/agency/softphone/calls', 'place a manual call'],
   ['POST /proxy/agency/my-contacts/:contactId/call', 'call one of my contacts: places a call'],
   ['POST /proxy/agency/my-contacts/retry', 'retry my contacts: queues new calls'],

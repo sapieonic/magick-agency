@@ -24,6 +24,7 @@ import type {
 } from '@magick-agency/contracts/api/platform/super-admin';
 import type { TenantAccessLevel } from '@magick-agency/contracts/api/platform/tenant-access';
 import { SYSTEM_AUDIT_ACTOR } from '../audit/platform/audit-actor.js';
+import { canonicalUuid } from '../utils/uuid.js';
 import type { PlatformCreateAuditLogInput } from '../audit/platform/audit-logger.js';
 import { recordSuperAdminAudit } from '../audit/super-admin-audit.js';
 import {
@@ -33,6 +34,34 @@ import {
   type TenantAccessActor,
   type TenantAccessState,
 } from './types.js';
+
+/**
+ * The tenant id as the cache, the gates, the broadcast and the stations key it: Postgres's own
+ * spelling. An upper-case id would write the right row (the SQL casts it) but cache it under a
+ * key no gate reads. Not a uuid at all: no such tenant.
+ */
+function canonicalTenantId(raw: string): string {
+  const id = canonicalUuid(raw);
+  if (id === null) throw new TenantNotFoundError(raw);
+  return id;
+}
+
+/** What one level allows, for the gates below. */
+interface LevelPolicy {
+  readonly blocksWrites: boolean;
+  readonly refusesOutbound: boolean;
+  readonly refusesInbound: boolean;
+  readonly allowsBackground: boolean;
+}
+
+/**
+ * Every level's answer to each gate (docs/tenant-access.md §6). A `Record` over the levels, so a
+ * new level (`notice`, `locked`) is a compile error here until its row says what it allows.
+ */
+const LEVEL_POLICY: Readonly<Record<TenantAccessLevel, LevelPolicy>> = Object.freeze({
+  active: { blocksWrites: false, refusesOutbound: false, refusesInbound: false, allowsBackground: true },
+  read_only: { blocksWrites: true, refusesOutbound: true, refusesInbound: true, allowsBackground: false },
+});
 
 /** The logger calls the service makes (pino's shape). */
 export interface TenantAccessLogger {
@@ -143,24 +172,24 @@ export class TenantAccessService {
     return this.states.get(tenantId)?.level ?? 'active';
   }
 
-  /** TA5: the tenant's users may not change anything (the request gate's question). */
+  /** TA4: the tenant's users may not change anything (the request gate's question). */
   blocksWrites(tenantId: string): boolean {
-    return this.level(tenantId) !== 'active';
+    return LEVEL_POLICY[this.level(tenantId)].blocksWrites;
   }
 
   /** TA6: no new outbound call may start. */
   refusesOutbound(tenantId: string): boolean {
-    return this.level(tenantId) !== 'active';
+    return LEVEL_POLICY[this.level(tenantId)].refusesOutbound;
   }
 
   /** TA9: an inbound call is answered with the closed message, not routed. */
   refusesInbound(tenantId: string): boolean {
-    return this.level(tenantId) !== 'active';
+    return LEVEL_POLICY[this.level(tenantId)].refusesInbound;
   }
 
-  /** TA8: background work (automations, report periods, summaries) may run for the tenant. */
+  /** TA10: background work (automations, report periods, summaries) may run for the tenant. */
   allowsBackground(tenantId: string): boolean {
-    return this.level(tenantId) === 'active';
+    return LEVEL_POLICY[this.level(tenantId)].allowsBackground;
   }
 
   /** Replace one tenant's entry (a write here, or the primary's broadcast). Emits only when the version changed. */
@@ -198,7 +227,7 @@ export class TenantAccessService {
    * an unknown or deleted tenant. Order pinned: transaction, super-admin audit, apply, hold hook.
    */
   async set(input: SetTenantAccessInput, actor: TenantAccessActor): Promise<SetTenantAccessResult> {
-    const { tenantId } = input;
+    const tenantId = canonicalTenantId(input.tenantId);
     const { previous, state } = await withTransaction(async (client) => {
       await lockLiveTenant(client, tenantId);
       const before = await this.deps.repo.lockByTenant(client, tenantId);
@@ -252,7 +281,8 @@ export class TenantAccessService {
    * answers and writes no audit row of either kind: nothing changed. Throws
    * `TenantNotFoundError` for an unknown or deleted tenant. Never resumes a campaign (TA7).
    */
-  async restore(tenantId: string, internalNote: string | null, actor: TenantAccessActor): Promise<{ previous: TenantAccessState | null }> {
+  async restore(rawTenantId: string, internalNote: string | null, actor: TenantAccessActor): Promise<{ previous: TenantAccessState | null }> {
+    const tenantId = canonicalTenantId(rawTenantId);
     const previous = await withTransaction(async (client) => {
       await lockLiveTenant(client, tenantId);
       const row = await this.deps.repo.delete(client, tenantId);

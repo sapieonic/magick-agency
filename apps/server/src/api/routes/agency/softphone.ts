@@ -38,7 +38,7 @@ import {
   agencySoftphoneSettingsRepository,
   validateSoftphoneSettings,
 } from '../../../db/repositories/agency.repository.js';
-import type { AgencyCampaignRecord, AgencyManualCallRecord } from '../../../db/models/agency.model.js';
+import type { AgencyAgentSessionRecord, AgencyCampaignRecord, AgencyManualCallRecord } from '../../../db/models/agency.model.js';
 import type { AgencyRuntime } from '../../../agency/runtime.js';
 import type { SoftphoneActor } from '../../../agency/softphone/types.js';
 import { resolveManualCatalog } from '../../../agency/softphone/manual-disposition.js';
@@ -58,7 +58,7 @@ import { UUID_RE } from '../../../utils/uuid.js';
 import { readKeysetCursor } from '../helpers/read-cursor.js';
 import { SOFTPHONE_LIST_DEFAULT_LIMIT, softphoneListFilters, softphoneListQuerySchema } from '../helpers/softphone-list-query.js';
 import {
-  accountNameInTenant, claimStationOrReply, joinEndingIdleElsewhere, mintStationTokenOr503, refuseIfHeldElsewhere,
+  accountNameInTenant, claimStationOrReply, joinEndingIdleElsewhere, mintStationTokenOr503, refuseIfHeldElsewhere, refuseNewSessionOnHold,
   requireOwnedSession, sendActionError, sendSessionInOtherTenant, stationDeviceFields, stationIntervalsFor,
 } from './helpers.js';
 import {
@@ -320,6 +320,12 @@ export async function registerSoftphoneRoutes(sub: FastifyInstance, runtime: Age
   sub.post('/softphone/sessions', async (request, reply) => {
     const actor = bodyActor(request, reply);
     if (!actor) return reply;
+    const isThisSession = (live: AgencyAgentSessionRecord): boolean =>
+      live.kind === 'softphone' && live.account_id === actor.accountId;
+    // TA48, as on the campaign join: the account on hold rehydrates the agent's soft-phone session
+    // in this account only (a reloaded console finishing its call); a new one is refused 423,
+    // whatever `agency_softphone_enabled` says, so the reason given is the hold.
+    if (await refuseNewSessionOnHold(reply, actor.tenantId, actor.userId, isThisSession)) return reply;
     // `rehydrate_only` (the public layer, with `agency_softphone_enabled` off): only the
     // agent's existing live soft-phone session in this account comes back, so a
     // reloaded console can finish its call; nothing new is opened.
@@ -333,8 +339,7 @@ export async function registerSoftphoneRoutes(sub: FastifyInstance, runtime: Age
     // another device than the one holding its station, without `take_over`, is refused before
     // the upsert writes anything; the claim after it is the atomic check.
     const device = stationDeviceFields(request.body);
-    if (await refuseIfHeldElsewhere(reply, actor.tenantId, actor.userId, device,
-      (live) => live.kind === 'softphone' && live.account_id === actor.accountId)) {
+    if (await refuseIfHeldElsewhere(reply, actor.tenantId, actor.userId, device, isThisSession)) {
       return reply;
     }
     const joinInput = {

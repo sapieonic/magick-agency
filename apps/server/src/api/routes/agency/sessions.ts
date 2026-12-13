@@ -27,10 +27,10 @@ import type {
   AgencySoftphoneSessionOnSoftphoneRefusal,
   AgencyStationTokenResponse,
 } from '@magick-agency/contracts/agency';
-import { isCampaignSession } from '../../../db/models/agency.model.js';
+import { isCampaignSession, type AgencyAgentSessionRecord } from '../../../db/models/agency.model.js';
 import { agencyCampaignAgentRepository } from '@magick-agency/db/repositories/agency-campaign-agent.repository';
 import {
-  accountNameInTenant, claimStationOrReply, joinEndingIdleElsewhere, mintStationTokenOr503, refuseIfHeldElsewhere,
+  accountNameInTenant, claimStationOrReply, joinEndingIdleElsewhere, mintStationTokenOr503, refuseIfHeldElsewhere, refuseNewSessionOnHold,
   leaveSession, requireOwnedSession, resolveRetryContext, sendActionError, sendSessionInOtherTenant, stationDeviceFields,
   stationIntervalsFor,
 } from './helpers.js';
@@ -121,6 +121,13 @@ export async function registerSessionRoutes(sub: FastifyInstance, runtime: Agenc
       return reply.code(404).send({ error: 'Not Found', message: 'Campaign not found' });
     }
 
+    const isThisSession = (live: AgencyAgentSessionRecord): boolean =>
+      live.kind === 'campaign' && live.campaign_id === campaign.id && live.account_id === accountId;
+    // TA48: the account on hold rehydrates the agent's session on this campaign only (a reloaded
+    // station finishing its call); a new join is refused 423, before staffing and before anything
+    // is written, so the reason given is the hold.
+    if (await refuseNewSessionOnHold(reply, tenantId, body.agent_user_id, isThisSession)) return reply;
+
     // Staffing gates a NEW session (`not_staffed`), after the flag and the campaign so an
     // unknown campaign is still the 404. `supervise` is the public API layer's reading of
     // the caller's role; absent is `false`, so a caller that forgets it gets the check.
@@ -138,8 +145,7 @@ export async function registerSessionRoutes(sub: FastifyInstance, runtime: Agenc
     // station, without `take_over`, is refused before the upsert writes anything (a device that
     // resumes on its own must not take the station back); the claim after it is the atomic check.
     const device = stationDeviceFields(body);
-    if (await refuseIfHeldElsewhere(reply, tenantId, body.agent_user_id, device,
-      (live) => live.kind === 'campaign' && live.campaign_id === campaign.id && live.account_id === accountId)) {
+    if (await refuseIfHeldElsewhere(reply, tenantId, body.agent_user_id, device, isThisSession)) {
       return reply;
     }
 

@@ -90,7 +90,7 @@ describe('a media worker applies the primary\'s invalidations', () => {
 
   /**
    * The primary broadcasts only to READY slots, so a hold committed after this worker's boot load
-   * and before its `ready` reached no one here (F3). After `ready` the worker loads once more.
+   * and before its `ready` reached no one here (docs/tenant-access.md TA15). After `ready` the worker loads once more.
    * Mutation-checked: without that load the first case reads `active`.
    */
   describe('the reload after ready (TA15)', () => {
@@ -139,8 +139,9 @@ describe('a media worker applies the primary\'s invalidations', () => {
         },
       });
       release([]); // the read began before the hold was committed
-      await vi.waitFor(() => expect(listAll.mock.results[1]?.type).toBe('return'));
-      await Promise.resolve();
+      // The reload's read resolves, then every continuation of `load` runs before the check.
+      await listAll.mock.results[1]!.value;
+      await new Promise((resolve) => setImmediate(resolve));
       expect(svc.level('t-1')).toBe('read_only');
       await child.shutdown();
       tenantAccess.resetTenantAccessServiceForTests();

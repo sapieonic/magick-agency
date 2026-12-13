@@ -14,8 +14,8 @@ import type { WebRtcInboundAcceptance } from '../../../src/core/webrtc-bridge-ma
 
 /**
  * Inbound to a tenant whose account is on hold (docs/tenant-access.md TA9) on real Postgres, the
- * bridge faked and the tenant access gate set through its seam: the caller hears the closed
- * message, spoken by the carrier (no stream, no queue, no voicemail), and the call ends `closed`
+ * bridge faked and the tenant access gate set through its seam: the caller hears the on-hold
+ * message (`on_hold`: try again later), spoken by the carrier (no stream, no queue, no voicemail), and the call ends `closed`
  * with a Missed row whose `closed_cause` is `account_on_hold`. The hold is checked before every
  * other closed cause, in both branches of the answer: a caller with no account (the tenant
  * default, which would otherwise be `no_route`) and a route of an account (open, out of hours with
@@ -135,23 +135,23 @@ afterAll(async () => {
 });
 
 describe('inbound to a tenant whose account is on hold (TA9)', () => {
-  it('no account (the tenant default): the closed message spoken, a Missed row with account_on_hold, not no_route', async () => {
+  it('no account (the tenant default): the on-hold message spoken, a Missed row with account_on_hold, not no_route', async () => {
     holdTenants(X);
     const bare = await linkedNumber();
     const { bridge, router } = harness();
     const a = arrival(bare.e164);
-    expect(await router.answer(a)).toEqual({ kind: 'spoken', message: 'closed' });
+    expect(await router.answer(a)).toEqual({ kind: 'spoken', message: 'on_hold' });
     await router.drain();
     expect(await spine(a.carrierCallId)).toMatchObject({ ...MISSED_ON_HOLD, account_id: null });
     expect(bridge.acceptInboundCall).not.toHaveBeenCalled();
   });
 
-  it('an open route of an account: the closed message spoken by the carrier, no stream, no queue; its leg ends inbound_closed', async () => {
+  it('an open route of an account: the on-hold message spoken by the carrier, no stream, no queue; its leg ends inbound_closed', async () => {
     holdTenants(X);
     const to = await routedNumber();
     const { bridge, router } = harness();
     const a = arrival(to);
-    expect(await router.answer(a)).toEqual({ kind: 'spoken', message: 'closed' });
+    expect(await router.answer(a)).toEqual({ kind: 'spoken', message: 'on_hold' });
     await router.drain();
     const row = await spine(a.carrierCallId);
     expect(row).toMatchObject({ ...MISSED_ON_HOLD, account_id: XA, queued_at: null, recording_requested: false });
@@ -168,7 +168,7 @@ describe('inbound to a tenant whose account is on hold (TA9)', () => {
     const open = await routedNumber();
     const { bridge, router } = harness();
     for (const a of [arrival(afterHours), arrival(overflowVoicemail), arrival(open, { credentialStatus: 'disabled' })]) {
-      expect(await router.answer(a)).toEqual({ kind: 'spoken', message: 'closed' });
+      expect(await router.answer(a)).toEqual({ kind: 'spoken', message: 'on_hold' });
       expect(await spine(a.carrierCallId)).toMatchObject(MISSED_ON_HOLD);
     }
     await router.drain();

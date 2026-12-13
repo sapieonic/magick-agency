@@ -13,7 +13,10 @@ import bcrypt from 'bcryptjs';
  *    tenant's running campaign is untouched;
  *  - a change of the hold's text is a set that pauses nothing (the hook runs only on
  *    active → on hold);
- *  - restore resumes nothing.
+ *  - restore resumes nothing;
+ *  - a pause re-reads the gate first: for a tenant that is active again (a restore that landed
+ *    while the hook was still walking its list) nothing is paused.
+ * The seam's gate is the real service, as `bootstrap/platform.ts` sets it.
  * Mutation-checked: without `account_on_hold` in the migration's pause CHECK the pause fails
  * (the hook answers none, the campaigns stay running) and the first case goes red.
  */
@@ -30,6 +33,7 @@ vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: audit }));
 
 const { insertAgencyCampaign } = await import('./agency-factories.js');
 const tenantAccess = await import('../../../src/tenant-access/index.js');
+const { setTenantAccessGate } = await import('../../../src/seams/tenant-access-gate.js');
 const { pauseCampaignsForAccountHold } = await import('../../../src/agency/account-hold-pause.js');
 
 const HOLD = { level: 'read_only' as const, reason: 'payment_due' as const, message: 'Payment is overdue.', agent_message: null, internal_note: 'ticket 12' };
@@ -67,6 +71,7 @@ describe('the hold pause (TA7)', () => {
       repo: new TenantAccessRepository(getPool()), pool: getPool(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
     await svc.load();
+    setTenantAccessGate(svc);
     tenantAccess.setTenantHoldHook(pauseCampaignsForAccountHold);
   });
 
@@ -137,8 +142,16 @@ describe('the hold pause (TA7)', () => {
 
   it('the pause of one campaign is idempotent: a campaign no longer running is not paused again', async () => {
     const run = await campaign(tenant, accountA, 'running');
-    expect(await pauseCampaignsForAccountHold(tenant)).toEqual([run]);
+    expect((await svc.set({ tenantId: tenant, ...HOLD }, actor)).campaignsPaused).toEqual([run]);
     expect(await pauseCampaignsForAccountHold(tenant)).toEqual([]);
     expect(audit.log).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tenant active again (restored while the hook walked its list) has nothing paused', async () => {
+    const run = await campaign(tenant, accountA, 'running');
+    expect(svc.level(tenant)).toBe('active');
+    expect(await pauseCampaignsForAccountHold(tenant)).toEqual([]);
+    expect(await rowOf(run)).toMatchObject({ status: 'running', pause_reason: null });
+    expect(audit.log).not.toHaveBeenCalled();
   });
 });

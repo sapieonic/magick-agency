@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
+import { AGENCY_INBOUND_ON_HOLD_WORDS, AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import { PLIVO_INBOUND_SPOKEN_XML } from '../../../../src/telephony/plivo/plivo-inbound.webhook.js';
 
 /**
@@ -26,5 +26,12 @@ describe('the spoken messages', () => {
     expect(spoken(PLIVO_INBOUND_SPOKEN_XML.callback)).toMatch(/we’ll call you back/);
     expect(spoken(PLIVO_INBOUND_SPOKEN_XML.closed)).not.toMatch(/call you back/);
     expect(spoken(PLIVO_INBOUND_SPOKEN_XML.busy)).not.toMatch(/call you back/);
+    expect(spoken(PLIVO_INBOUND_SPOKEN_XML.on_hold)).not.toMatch(/call you back/);
+  });
+
+  it('the account on hold (docs/tenant-access.md TA9): try again later, never "opening hours"', () => {
+    expect(spoken(PLIVO_INBOUND_SPOKEN_XML.on_hold)).toBe(AGENCY_INBOUND_ON_HOLD_WORDS);
+    expect(AGENCY_INBOUND_ON_HOLD_WORDS).toMatch(/not available right now\. Please try again later\./);
+    expect(AGENCY_INBOUND_ON_HOLD_WORDS).not.toMatch(/opening hours|closed/i);
   });
 });

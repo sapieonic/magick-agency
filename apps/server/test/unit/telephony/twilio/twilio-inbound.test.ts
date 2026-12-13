@@ -11,7 +11,7 @@ vi.mock('@magick-agency/observability', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), isLevelEnabled: () => false },
 }));
 
-import { AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
+import { AGENCY_INBOUND_ON_HOLD_WORDS, AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
 import { DEFAULT_TWILIO_SETTINGS, TwilioAdapter, TwilioApiError, type TwilioFetch } from '../../../../src/telephony/twilio/twilio.adapter.js';
 import { Secret } from '../../../../src/telephony/credentials/secret.js';
 import { PLIVO_INBOUND_FALLBACK_XML } from '../../../../src/telephony/plivo/plivo-inbound.webhook.js';
@@ -344,6 +344,10 @@ describe('Twilio inbound callbacks', () => {
       const said = /<Say[^>]*>(.*)<\/Say>/.exec(twiml)![1]!;
       expect(said.replace(/&apos;|&#39;/g, "'"), k).toBe(AGENCY_INBOUND_STANDARD_WORDS[k].replace(/’/g, "'"));
     }
+    // The account on hold (docs/tenant-access.md TA9): its own words, then a hangup.
+    expect(TWILIO_INBOUND_SPOKEN_TWIML.on_hold).toBe(
+      `<?xml version="1.0" encoding="UTF-8"?><Response><Say language="en-GB">${AGENCY_INBOUND_ON_HOLD_WORDS}</Say><Hangup/></Response>`,
+    );
     expect(TWILIO_INBOUND_FALLBACK_TWIML).toContain('<Hangup/>');
     expect(TWILIO_INBOUND_FALLBACK_TWIML).not.toMatch(/call you back/i);
     expect(TWILIO_INBOUND_FALLBACK_TWIML.toLowerCase()).not.toContain('twilio');

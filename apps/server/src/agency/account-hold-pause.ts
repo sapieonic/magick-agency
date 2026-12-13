@@ -1,6 +1,7 @@
 import { createChildLogger } from '@magick-agency/observability';
 import { agencyCampaignRepository } from '../db/repositories/agency.repository.js';
 import { auditLogger } from '../audit/audit-logger.js';
+import { getTenantAccessGate } from '../seams/tenant-access-gate.js';
 
 const log = createChildLogger({ component: 'agency-account-hold-pause' });
 
@@ -20,6 +21,9 @@ const log = createChildLogger({ component: 'agency-account-hold-pause' });
  *    `running` for a held tenant (the hook failed, another host resumed it inside the refresh
  *    window) is paused within one supervise pass (TA8).
  *
+ * Each pause first re-reads the gate: a restore that lands while the hook is still walking the
+ * list stops it, so no campaign of an active tenant is left `account_on_hold`.
+ *
  * Written like the carrier account pause (`carrier-account-pause.ts`): the row
  * (`pauseForAccountHold`, running campaigns only, so a second caller racing the first writes
  * nothing), a WARN line, and an `agency_campaign.auto_paused` audit row whose `reason` says why.
@@ -32,6 +36,9 @@ const log = createChildLogger({ component: 'agency-account-hold-pause' });
 /** Pause one campaign of a held tenant. Answers whether this call paused it. */
 export async function pauseCampaignForAccountHold(campaignId: string, tenantId: string): Promise<boolean> {
   try {
+    // A restore that landed meanwhile (the hook still walking the list, a reconciler pass reading
+    // an older cache): the tenant is active again, so nothing more is paused for the hold.
+    if (!getTenantAccessGate().refusesOutbound(tenantId)) return false;
     const paused = await agencyCampaignRepository.pauseForAccountHold(campaignId);
     if (!paused) return false;
     log.warn({ campaignId, tenantId, accountId: paused.account_id }, 'campaign auto-paused: account on hold');
