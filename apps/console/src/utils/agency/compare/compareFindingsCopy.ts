@@ -18,7 +18,7 @@ import { joinAnd } from '../../agencyCampaignConfigForm';
 import { addDaysToDay, zoneDayStart } from '../insights/range';
 import { attemptsLink } from '../insights/links';
 import { firstName } from '../stationScript';
-import { CALLBACKS_CAMPAIGN_PARAM } from '../accountCallbacks';
+import { campaignCallbacksHref } from '../accountCallbacks';
 import { formatMetricValue, formatRate, infoLabel, infoLabelInSentence, infoNoun, isNoneDue, perWords } from './compareMetrics';
 
 /**
@@ -137,7 +137,7 @@ export function findingAction(finding: AgencyCompareFinding, ctx: FindingContext
       return {
         step,
         label: 'See this campaign’s late call-backs',
-        to: `/agency/callbacks?${CALLBACKS_CAMPAIGN_PARAM}=${encodeURIComponent(response.campaign_id)}`,
+        to: campaignCallbacksHref(response.campaign_id),
       };
   }
 }

@@ -519,10 +519,9 @@ describe('callbacks', () => {
     // The owner table is the range's family, so it says so in its own words.
     expect(within(table).getByText('Not dialled yet')).toBeTruthy();
     expect(within(table).getByText('Past booked time')).toBeTruthy();
-    // Not links: the open-by-owner counts are callbacks BOOKED in range (due ones included), and
-    // "overdue now" is no contacts filter's set; a link would open a list whose total is another number.
+    // Not links: the open-by-owner counts are callbacks BOOKED in range (due ones included), which
+    // no list selects; a link would open a list whose total is another number.
     expect(within(table).queryAllByRole('link')).toEqual([]);
-    expect(within(screen.getByTestId('kpi-callbacks-open')).queryAllByRole('link')).toEqual([]);
   });
 
   it('leads "Overdue now" with the overdue count the tab badge shows, not the ones due later today', () => {
@@ -533,6 +532,38 @@ describe('callbacks', () => {
     expect(card.querySelector('[data-withheld]')?.textContent).toBe('4');
     expect(card.textContent).toContain('10 more due later today');
     expect(card.textContent).not.toContain('Open now');
+  });
+
+  it('opens the Callbacks list on this campaign from "Overdue now" and "See the callbacks" while it is active', () => {
+    // QA: the tab showed only counts, with no way to the callbacks behind them.
+    show(<CallbacksSection ctx={{ ...ctx, campaignStatus: 'running' }} activity={activity()} />);
+    const overdue = within(screen.getByTestId('kpi-callbacks-open')).getByRole('link');
+    expect(overdue.getAttribute('href')).toBe('/agency/callbacks?campaign=camp-1');
+    expect(overdue.textContent).toBe('4');
+    expect(overdue.getAttribute('aria-label')).toBe('4 overdue callbacks: open the list');
+    expect(screen.getByTestId('callbacks-see-list').getAttribute('href')).toBe('/agency/callbacks?campaign=camp-1');
+    expect(screen.getByTestId('callbacks-see-list').textContent).toBe('See the callbacks');
+    // The range's own figures still open nothing: no list selects callbacks booked in a range.
+    expect(within(screen.getByTestId('callbacks-table')).queryAllByRole('link')).toEqual([]);
+    expect(within(screen.getByTestId('kpi-callbacks-pending')).queryAllByRole('link')).toEqual([]);
+
+    cleanup();
+    // Nothing overdue but some due later today: the button opens that tab, not an empty one.
+    const later = activity();
+    later.callbacks.open_overdue = 0;
+    show(<CallbacksSection ctx={{ ...ctx, campaignStatus: 'paused' }} activity={later} />);
+    expect(screen.getByTestId('callbacks-see-list').getAttribute('href')).toBe('/agency/callbacks?campaign=camp-1&due=today');
+    expect(within(screen.getByTestId('kpi-callbacks-open')).getByRole('link').getAttribute('href')).toBe('/agency/callbacks?campaign=camp-1');
+  });
+
+  it('links nowhere for a campaign the Callbacks list does not hold (ended, or not known)', () => {
+    for (const campaignStatus of ['completed', 'stopped', 'draft', undefined]) {
+      show(<CallbacksSection ctx={{ ...ctx, campaignStatus }} activity={activity()} />);
+      expect(within(screen.getByTestId('kpi-callbacks-open')).queryAllByRole('link')).toEqual([]);
+      expect(screen.getByTestId('kpi-callbacks-open').querySelector('[data-withheld]')?.textContent).toBe('4');
+      expect(screen.queryByTestId('callbacks-see-list')).toBeNull();
+      cleanup();
+    }
   });
 
   it('says why the two overdue figures differ, and only when they do', () => {

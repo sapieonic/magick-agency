@@ -466,9 +466,14 @@ wrap-up redials)" and its link sends `outcome=connected` with no `redial` filter
 connected dial, redials included; adding `redial=0` there would open a shorter list than the number
 beside it. The line under that tile, and under the Overview connect-rate tile, is the rate's own
 fraction in the Performance card's words (IN10): "N people answered, of M first dials placed", one
-person and one dial agreeing, not the tile's count over dials. Numbers
+person and one dial agreeing, not the tile's count over dials. The Callbacks
+tab's "Overdue now" (the allocation's `callbacks_overdue`, as of now) opens the account's Callbacks list
+on the campaign's Overdue tab (`/agency/callbacks?campaign=<id>`), whose rows are that same set (LF22),
+and the panel's "See the callbacks" opens the same list (on Due later today when nothing is overdue and
+something is due later); both only while the campaign is running, stopping or paused, the list's set
+(`callbacksListCovers`): an ended campaign's would open an empty list. Numbers
 with no list whose total is theirs are not linked: callbacks due today (due before local midnight),
-the callbacks' open-by-owner counts (booked in range, due ones included), the Unassigned row's dial
+the callbacks' open-by-owner counts and "Not dialled yet" (booked in range, due ones included), the Unassigned row's dial
 counters (dials with no session), overrides by outcome (counted by the granting outcome, which no
 filter selects) and carrier failures by error code (the Call attempts list has no error-code filter).
 The table includes disposition rows (a redial chain carries its code only on its last attempt, so
