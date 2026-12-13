@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.23.0...mobile-v0.24.0) (2026-12-13)
+
+
+### Features
+
+* **server,console,super-admin,mobile,contracts,db:** put an organisation's account on hold (tenant access phase 1) ([#162](https://github.com/sapieonic/magick-agency/issues/162)) ([bb20290](https://github.com/sapieonic/magick-agency/commit/bb202903043cf1a7d704a9c033a9caacb1a0a1e1))
+
 ## [0.23.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.22.1...mobile-v0.23.0) (2026-12-12)
 
 

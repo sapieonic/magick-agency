@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.36.0](https://github.com/sapieonic/magick-agency/compare/db-v0.35.0...db-v0.36.0) (2026-12-13)
+
+
+### Features
+
+* **server,console,contracts,db:** retry a call's failed summary, one call or a list's, for supervisors ([#161](https://github.com/sapieonic/magick-agency/issues/161)) ([4e83eaa](https://github.com/sapieonic/magick-agency/commit/4e83eaa7c9876794099e95b0ee74c63e8cd88758))
+* **server,console,super-admin,mobile,contracts,db:** put an organisation's account on hold (tenant access phase 1) ([#162](https://github.com/sapieonic/magick-agency/issues/162)) ([bb20290](https://github.com/sapieonic/magick-agency/commit/bb202903043cf1a7d704a9c033a9caacb1a0a1e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.40.0
+    * @magick-agency/domain bumped to 0.22.1
+    * @magick-agency/observability bumped to 0.26.0
+
 ## [0.35.0](https://github.com/sapieonic/magick-agency/compare/db-v0.34.0...db-v0.35.0) (2026-12-12)
 
 

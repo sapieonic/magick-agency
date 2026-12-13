@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.11.0](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.10.3...super-admin-v0.11.0) (2026-12-13)
+
+
+### Features
+
+* **server,console,super-admin,mobile,contracts,db:** put an organisation's account on hold (tenant access phase 1) ([#162](https://github.com/sapieonic/magick-agency/issues/162)) ([bb20290](https://github.com/sapieonic/magick-agency/commit/bb202903043cf1a7d704a9c033a9caacb1a0a1e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.40.0
+
 ## [0.10.3](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.10.2...super-admin-v0.10.3) (2026-12-12)
 
 
