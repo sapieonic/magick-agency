@@ -86,7 +86,7 @@ describe('TenantAccessRepository', () => {
     // A previous write stamped later than this write's clock (the same millisecond, or a clock
     // step back): the version still moves on, or every process would see "no change".
     await pool().query(`UPDATE tenant_access SET updated_at = now() + interval '1 hour'`);
-    const { rows: [{ at }] } = await pool().query<{ at: Date }>('SELECT updated_at AS at FROM tenant_access');
+    const at = (await pool().query<{ at: Date }>('SELECT updated_at AS at FROM tenant_access')).rows[0]!.at;
     const next = await inTx((c) => repo().upsert(c, input(tenant.id, admin.id, { message: 'Still due.' })));
     expect(next.updated_at.getTime()).toBe(at.getTime() + 1);
   });
