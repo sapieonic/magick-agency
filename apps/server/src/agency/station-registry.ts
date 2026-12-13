@@ -22,6 +22,7 @@ import {
 import { closeForSendBacklog, sendVerdict, STATION_PCM16_LIMITS } from '../utils/ws-backpressure.js';
 import { stationCaps } from './station-upgrade.js';
 import { StationDetachTimes, type StationDetachScope, type StationDisconnectsReader } from './station-detach-times.js';
+import { agentView, peekTenantAccessService, type TenantAccessService } from '../tenant-access/index.js';
 
 const log = createChildLogger({ component: 'agency-station-registry' });
 
@@ -781,6 +782,16 @@ export class StationRegistry implements StationDisconnectsReader {
   }
 
   /**
+   * Every locally-owned station of a tenant, campaign and soft-phone sessions alike: the
+   * `tenant_access` frame's reach (docs/tenant-access.md TA14, {@link ensureTenantAccessStationRelay}).
+   */
+  sessionIdsForTenant(tenantId: string): string[] {
+    const out: string[] = [];
+    for (const [id, e] of this.stations) if (e.tenantId === tenantId) out.push(id);
+    return out;
+  }
+
+  /**
    * Push a control frame to an agent.
    *
    * Synchronous by design — `reserved` in particular must reach the wire inside
@@ -905,3 +916,32 @@ const CAPABILITY_REFUSAL_LOG: Readonly<Record<AgencyStationCapability, string>> 
   // No event needs it (a pool campaign's `queue` frame is filtered by pacing, AS18): never logged.
   queue_pool: 'Pool queue frame not sent to a station that did not declare queue_pool',
 };
+
+/** The relay each registry has on the process's tenant access service (one per pair). */
+const tenantAccessRelays = new WeakMap<StationRegistry, { svc: TenantAccessService; off: () => void }>();
+
+/**
+ * Tenant access (docs/tenant-access.md TA14, TA16): send `{ event: 'tenant_access', access }` to
+ * every station of a tenant this process holds whenever its access changes: the agent view on a
+ * hold or a change of its text, `null` on restore. Always the agent view, whoever is on the
+ * station (R3); the frame needs no capability, so every station gets it.
+ *
+ * Idempotent per registry and service. Called by `startAgency` (the primary, or the single
+ * process) and by the station socket at attach (`handleStationSocket`), which covers a media
+ * worker, whose stations live there and whose service the primary's relay updates over IPC. No
+ * service in this process (unit tests): nothing to relay.
+ */
+export function ensureTenantAccessStationRelay(registry: StationRegistry): void {
+  const svc = peekTenantAccessService();
+  if (!svc) return;
+  const current = tenantAccessRelays.get(registry);
+  if (current?.svc === svc) return;
+  current?.off();
+  const off = svc.onChange((tenantId, state) => {
+    const access = state ? agentView(state) : null;
+    for (const sessionId of registry.sessionIdsForTenant(tenantId)) {
+      registry.send(sessionId, { event: 'tenant_access', access });
+    }
+  });
+  tenantAccessRelays.set(registry, { svc, off });
+}

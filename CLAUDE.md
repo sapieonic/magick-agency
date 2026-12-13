@@ -93,6 +93,9 @@ tooling/             test-env resolver, release-please guard, contract-literal e
   the consumers include the hand-written Dart wire types in `apps/mobile/packages/agency_wire`:
   run its `dart test` before committing a contract change. Never edit or renumber an applied
   migration; add a new one.
+- **Tenant access (on hold):** every tenant-scoped non-GET is refused 423 on a read-only tenant
+  unless it is in `apps/server/src/tenant-access/write-allow-list.ts` (docs/tenant-access.md). A
+  new write route is refused by default.
 - **Mutation-check guard tests.** When a test is claimed to guard something, break the code, watch
   it go red, restore. Commit before mutating, so restoring with `git checkout` cannot lose work.
 - **Releases are release-please's** (B24, `docs/operations.md` "Releases and versioning"). PR

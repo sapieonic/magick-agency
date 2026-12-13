@@ -70,6 +70,9 @@ on the live socket (`StationRegistry`'s `caps`), never the session row (IQ46,
 
 ## Rules
 
+- Tenant access (on hold): every tenant-scoped non-GET is refused 423 on a read-only tenant unless
+  it is in `src/tenant-access/write-allow-list.ts` (docs/tenant-access.md). A new write route is
+  refused by default.
 - Enumerate routes from Fastify's `onRoute` hook (`buildApp({ onRoute })`), never by grep.
 - Validate ids at the edge: a non-UUID string reaching a `uuid` cast is `22P02`.
 - Zod `.refine` runs on a dirty result: guard `BigInt` / `JSON.parse` inside it.

@@ -8,6 +8,7 @@ import {
 } from '../../services/tenant-name-resolver.js';
 import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
 import { selectMembership } from '../../rbac/select-membership.js';
+import { applyTenantAccessGate } from '../../tenant-access/request-gate.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -149,6 +150,10 @@ export async function tenantContextMiddleware(request: FastifyRequest, reply: Fa
   request.accountId = accountId;
   request.membership = membership;
   await attachTenantAccountNames(request, tenantId, accountId);
+  // Tenant access (docs/tenant-access.md TA4, TA14): the `x-tenant-access` header on every
+  // tenant-scoped answer, and 423 for a write the tenant's level does not allow. Last, so the
+  // tenant is proved first; every tenant-scoped route runs this middleware exactly once.
+  if (!(await applyTenantAccessGate(request, reply))) return reply;
 }
 
 /** A header's value lower-cased; undefined when absent or empty. */

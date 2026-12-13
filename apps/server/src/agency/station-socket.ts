@@ -24,7 +24,8 @@ import { publishPacingInvalidation } from './pacing/invalidation-bus.js';
 import { withTimeoutOr } from '../utils/with-timeout.js';
 import { WEB_STATION_PRESENCE_RENEW_MS } from '@magick-agency/domain/timers';
 import { workingState } from './working-state.js';
-import type { StationRegistry } from './station-registry.js';
+import { ensureTenantAccessStationRelay, type StationRegistry } from './station-registry.js';
+import { agentView, peekTenantAccessService } from '../tenant-access/index.js';
 
 /**
  * The agent's station WebSocket: {@link handleStationSocket}, in this runtime-owned
@@ -633,6 +634,10 @@ export async function handleStationSocket(
   // (LF4, LF5) whether it is sent the floor assist frames and `ready.help`.
   const caps = stationCaps(upgrade);
   const canTakeInbound = caps.has('inbound');
+  // Tenant access (docs/tenant-access.md TA14): this process relays every change of the tenant's
+  // access to its stations. Before the attach, so a change landing while this run sets up
+  // reaches the socket; `ready` is followed by the state as it is then (below).
+  ensureTenantAccessStationRelay(runtime.stations);
   await runtime.stations.attach({
     sessionId,
     campaignId: session.campaign_id,
@@ -838,6 +843,13 @@ export async function handleStationSocket(
   if (readySent && campaignId && wantsQueue) {
     publishPacingInvalidation({ type: 'station_ready', sessionId, campaignId });
   }
+
+  // Tenant access (docs/tenant-access.md TA14, TA16): an account on hold is said right after
+  // `ready` (which has no field for it), always in the agent view, to this socket only. Nothing
+  // is sent for an active account: the console starts from its session's `access`, and a later
+  // change arrives through the relay.
+  const onHold = readySent ? peekTenantAccessService()?.get(session.tenant_id) ?? null : null;
+  if (onHold) runtime.stations.send(sessionId, { event: 'tenant_access', access: agentView(onHold) }, socket);
 
   // The gate the message listener above waits on. Opened after `ready` rather
   // than immediately after `attach`, so a ping can never interleave with the
