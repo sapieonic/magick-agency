@@ -13,6 +13,15 @@ vi.mock('../../../src/audit/audit-partition-maintenance.js', () => ({
 vi.mock('../../../src/cache/redis-cache.js', () => ({
   redisCache: { attachInvalidationSubscriber: mocks.attach, clearLocal: vi.fn() },
 }));
+const tenantAccess = vi.hoisted(() => ({
+  load: vi.fn(async () => {}),
+  start: vi.fn(),
+  stop: vi.fn(),
+  refusesOutbound: vi.fn(() => false),
+  refusesInbound: vi.fn(() => false),
+  allowsBackground: vi.fn(() => true),
+}));
+vi.mock('../../../src/tenant-access/index.js', () => ({ initTenantAccessService: vi.fn(() => tenantAccess) }));
 
 import { logger } from '@magick-agency/observability';
 import { startPlatform } from '../../../src/bootstrap/platform.js';
@@ -20,6 +29,7 @@ import type { AppContext } from '../../../src/app-context.js';
 import { getPushSender, resetPushSender, setPushSender, type PushSender } from '../../../src/seams/push-sender.js';
 import type { PushConfig } from '../../../src/notifications/push/push-sender.js';
 import { MockPushCarrier } from '../../mocks/push/index.js';
+import { getTenantAccessGate, resetTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
 
 function ctx(overrides: { enabled?: boolean; localCache?: boolean; push?: PushConfig } = {}): AppContext {
   const sub = { on: vi.fn(), quit: vi.fn().mockResolvedValue('OK') };
@@ -67,6 +77,23 @@ describe('startPlatform', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(mocks.run).toHaveBeenCalledTimes(2);
     await stop();
+  });
+
+  it('loads tenant access, starts its reload and puts it on the seam before returning; stop stops the reload (TA10)', async () => {
+    resetTenantAccessGate();
+    tenantAccess.load.mockClear(); tenantAccess.start.mockClear(); tenantAccess.stop.mockClear();
+    const stop = await startPlatform(ctx({ enabled: false }));
+    expect(tenantAccess.load).toHaveBeenCalledTimes(1);
+    expect(tenantAccess.start).toHaveBeenCalledTimes(1);
+    expect(getTenantAccessGate()).toBe(tenantAccess);
+    await stop();
+    expect(tenantAccess.stop).toHaveBeenCalledTimes(1);
+    resetTenantAccessGate();
+  });
+
+  it('a boot whose tenant access load fails does not start (fail closed)', async () => {
+    tenantAccess.load.mockRejectedValueOnce(new Error('relation "tenant_access" does not exist'));
+    await expect(startPlatform(ctx({ enabled: false }))).rejects.toThrow('tenant_access');
   });
 
   it('does nothing when the job is disabled', async () => {

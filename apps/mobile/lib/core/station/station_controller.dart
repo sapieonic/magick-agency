@@ -969,6 +969,10 @@ class StationController extends Notifier<StationView?>
         _log.info('help cleared', {'reason': frame.reasonRaw});
         if (_assist.holds(frame.raisedAt)) _helpEnded(frame);
         _setAssist(_assist.onCleared(frame));
+      case TenantAccessFrame():
+        // The organisation's account went on hold or was restored (docs/tenant-access.md). Only
+        // logged here; showing it is the agent app's own change (work package f).
+        _log.info('tenant access', {'level': frame.access?.levelRaw ?? 'active'});
       case UnknownFrame(:final eventRaw, :final reason):
         // Expected after a server deploy; never logged whole (it can hold contact data).
         _log.debug('unknown frame', {'event': eventRaw ?? '', 'reason': reason});

@@ -118,8 +118,12 @@ export async function computeSummary(campaign: AgencyCampaignRecord, deps: Summa
     name: names.get(transitionBy) ?? campaign.last_transition_by_name ?? null,
   };
   // The headline's actor and instants need the transitions and names read above.
-  // An automatic pause (the guardrail, or the carrier-account pause) has no actor.
-  if (headline.paused) headline.paused.actor = campaign.pause_reason === 'abandonment_ceiling' || isCarrierAccountPauseReason(campaign.pause_reason) ? null : transitionActor;
+  // An automatic pause (the guardrail, the carrier-account pause, or the account hold, TA7) has
+  // no actor.
+  if (headline.paused) {
+    headline.paused.actor = campaign.pause_reason === 'abandonment_ceiling' || campaign.pause_reason === 'account_on_hold'
+      || isCarrierAccountPauseReason(campaign.pause_reason) ? null : transitionActor;
+  }
   if (headline.stopping) {
     const pressed = [...transitions].reverse().find((t) => t.to_status === 'stopping');
     headline.stopping.actor = transitionActor;

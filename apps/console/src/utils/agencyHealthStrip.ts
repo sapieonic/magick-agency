@@ -34,6 +34,8 @@ import { ceilingPctText, rateOverCeilingText } from './agency/abandonmentCeiling
  * changes what a supervisor reads, with nothing here going red.
  */
 export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
+  // The tenant's account is on hold (docs/tenant-access.md TA7): nothing else can be fixed first.
+  'auto_paused_account_on_hold',
   'auto_paused_abandonment',
   'auto_paused_carrier',
   'no_dialable_caller_ids',
@@ -51,6 +53,7 @@ export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
 
 /** Short names for the "more issues" disclosure. One line each, no evidence. */
 export const AGENCY_STALL_LABELS: Record<AgencyStallCode, string> = {
+  auto_paused_account_on_hold: 'Paused: account on hold',
   auto_paused_abandonment: 'Paused by the abandonment limit',
   auto_paused_carrier: 'Paused: the carrier account cannot place calls',
   no_dialable_caller_ids: 'No caller ID available on the carrier account',
@@ -193,6 +196,15 @@ export function stallCopy(
   options: { agentsOnShift?: number | null } = {},
 ): StallCopy {
   switch (stall.code) {
+    case 'auto_paused_account_on_hold': {
+      const pausedAt = formatInstant(stall.paused_at);
+      return diagnosis({
+        headline: 'Paused automatically — your organisation’s account is on hold.',
+        facts: [{ text: `Paused at ${pausedAt}. No calls are placed while the account is on hold.`, emphasis: pausedAt }],
+        advice: 'Calls start again only after access is restored and you resume the campaign. It does not restart by itself.',
+      });
+    }
+
     case 'auto_paused_abandonment': {
       const pausedAt = formatInstant(stall.paused_at);
       return diagnosis({

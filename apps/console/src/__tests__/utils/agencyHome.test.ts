@@ -57,6 +57,7 @@ function read(id: string, over: ReadOver = {}): HomeCampaignRead {
 }
 
 const STALLS: Record<AgencyStallCode, AgencyStall> = {
+  auto_paused_account_on_hold: { code: 'auto_paused_account_on_hold', paused_at: '2026-12-01T04:30:00Z' },
   auto_paused_abandonment: { code: 'auto_paused_abandonment', measured_pct: 3.4, ceiling_pct: 3, paused_at: '2026-11-11T09:12:00Z' },
   auto_paused_carrier: { code: 'auto_paused_carrier', reason: 'carrier_auth', paused_at: '2026-11-11T08:00:00Z' },
   no_dialable_caller_ids: { code: 'no_dialable_caller_ids', caller_ids_stored: 2 },
@@ -71,6 +72,7 @@ const STALLS: Record<AgencyStallCode, AgencyStall> = {
 };
 
 const EXPECTED: Record<AgencyStallCode, { tone: string; to: string }> = {
+  auto_paused_account_on_hold: { tone: 'danger', to: '/agency/campaigns/c1/health' },
   auto_paused_abandonment: { tone: 'danger', to: '/agency/campaigns/c1/health' },
   auto_paused_carrier: { tone: 'danger', to: '/agency/campaigns/c1/health' },
   no_dialable_caller_ids: { tone: 'danger', to: '/agency/campaigns/c1/health' },

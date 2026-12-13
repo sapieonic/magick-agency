@@ -59,6 +59,7 @@ function session(id: string): SessionResponse {
     memberships: [{ id: `m-${id}`, user_id: id, tenant_id: 't1', account_id: null, role: 'tenant_owner', status: 'active', invited_by: null, created_at: '', updated_at: '' }],
     is_new: false,
     settings: {},
+    access: {},
   };
 }
 

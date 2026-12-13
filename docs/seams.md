@@ -231,6 +231,16 @@ injections, in the primary only, and stopped with them. It adds the agency block
 `eventsFlowing` injection of the worker and the status check (MV125), and `0088` (with `0089`, MV157); no route, plugin
 or seam.
 
+The platform area's super-admin routes (`api/routes/super-admin.routes.ts`) register one family per
+file under `api/routes/super-admin/`, each inside the one authenticated scope. The newest is
+`super-admin/tenant-access.ts` (docs/tenant-access.md TA11, TA12): `GET`/`PUT
+/super-admin/tenants/:id/access`, `GET /super-admin/tenants/:id/access/impact` and `POST
+/super-admin/tenants/:id/access/restore`, writing through the platform's `TenantAccessService`
+(`apps/server/src/tenant-access/`); `tenants.ts`'s list and detail carry each tenant's
+`access_level`. That service's background work (its boot load and 30 s reload) is started and
+stopped by `bootstrap/platform.ts`, and by the media child's boot in a worker; migration `0101`. Its
+seam is §3.7.
+
 Keys inside a block are the block's own. One the seams below rely on: `agency.awayRingMaxMs`
 (`AGENCY_AWAY_RING_MAX_MS`, default 4 h, 1 min to 24 h; Mode B, IQ67), how long one absence on
 the `away_ring` break may last. It is the Redis key's TTL, and the away-ring reconcile
@@ -590,6 +600,39 @@ Tests: `test/unit/seams/push-sender.test.ts` (the interface at type level, the u
 and reset), `test/unit/notifications/push/*.test.ts` (the senders against the mock carrier, the
 routing, the JWTs), `test/unit/config/push-config.test.ts`, `test/unit/bootstrap/platform.test.ts`
 (the wiring).
+
+### 3.7 Voice engine, inbound and background work → platform (tenant access)
+
+`apps/server/src/seams/tenant-access-gate.ts` (docs/tenant-access.md TA6, TA8–TA10, TA15). Whether a
+tenant's account is on hold is the platform area's (`apps/server/src/tenant-access/`: the
+`tenant_access` table, its cache, the super-admin writes); the voice engine (`core/`), the inbound
+router and the background workers ask only through `TenantAccessGate`:
+
+- `refusesOutbound(tenantId)`: no new outbound call may start (TA6).
+- `refusesInbound(tenantId)`: an inbound call is answered with the closed message (TA9).
+- `allowsBackground(tenantId)`: automations, report periods and new summaries may run (TA10).
+
+Each is a synchronous read of the process's in-memory copy, safe on the bridge's hot path.
+`setTenantAccessGate` / `getTenantAccessGate` / `resetTenantAccessGate` (tests), as §3.5's router.
+Until an implementation is registered the default allows everything, the behaviour of a tenant with
+no hold.
+
+The implementation is the process's `TenantAccessService`, registered by `bootstrap/platform.ts`
+after its boot load (before `startVoice` and `startAgency`, so before any call or `listen`) and, in a
+media worker, by `cluster/media-child-main.ts` after its own load. The primary relays every change to
+its workers (`tenant_access.changed` over IPC, `cluster/primary.ts` → `media-child.ts`); each process
+also reloads the table every 30 s. The request gate and the session payload read the service itself
+(`peekTenantAccessService()`, null = allow), since they are in the platform area.
+
+Call sites (built by later work packages; none reads the seam yet): the bottom guard in
+`core/webrtc-bridge-manager.ts` `placeOutboundLeg`, the inbound router's decision, the analysis
+enqueue (`analysis/bridge-analysis-hooks.ts`), the automation worker and the reports tick; the pacing
+reconciler reads it too, so pacing tests can stub it.
+
+Tests: `test/unit/seams/tenant-access-gate.test.ts` (the default, set and reset),
+`test/unit/bootstrap/platform.test.ts` and `test/unit/cluster/child-mains.test.ts` (the wiring and
+its order), `test/unit/cluster/media-child-invalidations.test.ts` and
+`test/unit/cluster/ipc-protocol.test.ts` (the relay).
 
 ## 4. Shared infrastructure
 

@@ -1457,13 +1457,14 @@ Files: `membership-changed.ts`, `rbac.middleware.ts`, `select-membership.ts`
 
 ### `apps/server/src/seams/`
 
-The cross-module seams: bridge → analysis hooks, super-admin → concurrency control, inbound carrier callbacks → the agency inbound router, and (Mode B) agency → the push senders that ring an away agent's phone (see `docs/seams.md` §3).
+The cross-module seams: bridge → analysis hooks, super-admin → concurrency control, inbound carrier callbacks → the agency inbound router, (Mode B) agency → the push senders that ring an away agent's phone, and the voice engine, inbound and background work → tenant access (whether a tenant's account is on hold) (see `docs/seams.md` §3).
 
-Files: `bridge-analysis-hooks.ts`, `concurrency-control.ts`, `inbound-call-router.ts`, `push-sender.ts`
+Files: `bridge-analysis-hooks.ts`, `concurrency-control.ts`, `inbound-call-router.ts`, `push-sender.ts`, `tenant-access-gate.ts`
 
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/seams/push-sender.test.ts` | 3 |
+| `apps/server/test/unit/seams/tenant-access-gate.test.ts` | 2 |
 
 ### `apps/server/src/services/`
 
@@ -1588,6 +1589,21 @@ Files: `gemini-transcriber.ts`, `index.ts`, `recording-fetcher.ts`, `sarvam-tran
 | `apps/server/test/unit/transcription/index.test.ts` | 15 |
 | `apps/server/test/unit/transcription/recording-fetcher.test.ts` (with RC3's failure counter by reason, and Plivo's regional media hosts on the real access) | 47 |
 | `apps/server/test/unit/transcription/sarvam-transcriber.test.ts` | 7 |
+
+### `apps/server/src/tenant-access/`
+
+Tenant access (docs/tenant-access.md): a super admin puts an organisation's account on hold. `types.ts` (the cached state, its IPC form, `TenantNotFoundError`), `views.ts` (what an agent and staff are shown, TA13; the `x-tenant-access` header, TA14; the session's `access` map; the super admin's view), `tenant-access.service.ts` (`TenantAccessService`: the whole `tenant_access` table in memory, the boot load and 30 s reload, `onChange`, the gates' reads, and the one writer, `set` and `restore`, in the pinned order of TA7 with both audit rows of TA12; `setTenantHoldHook`, registered by the agency area), `index.ts` (one service per process: `initTenantAccessService`, `getTenantAccessService`, `peekTenantAccessService`). It imports the db repository, contracts and the audit writers. The platform bootstrap, the media child's boot, the cluster relay, the super-admin routes and the session payload import it; the voice engine, inbound and analysis read only the seam `seams/tenant-access-gate.ts`. The SQL is `packages/db/src/repositories/tenant-access.repository.ts` (0101).
+
+Files: `index.ts`, `tenant-access.service.ts`, `types.ts`, `views.ts`
+
+| Test file | Cases |
+|---|---|
+| `apps/server/test/unit/tenant-access/tenant-access.service.test.ts` | 14 |
+| `apps/server/test/unit/tenant-access/types.test.ts` | 11 |
+| `apps/server/test/unit/tenant-access/views.test.ts` | 7 |
+| `apps/server/test/integration/api/super-admin-tenant-access.test.ts` (the super-admin routes, both audit rows, the list's `access_level`) | 16 |
+| `apps/server/test/integration/api/auth.routes.test.ts` (the session's and `/me`'s `access`) | 2 of 21 |
+| `packages/db/test/integration/repositories/tenant-access.repository.test.ts`, `packages/db/test/integration/db/tenant-access-migration.test.ts` | see `packages/db` |
 
 ### `apps/server/src/tts/`
 

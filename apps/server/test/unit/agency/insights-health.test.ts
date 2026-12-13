@@ -113,6 +113,8 @@ describe('isGuardrailPause', () => {
     expect(isGuardrailPause({ reason: 'carrier_auth' })).toBe(false);
     expect(isGuardrailPause({ reason: 'carrier_account_unavailable' })).toBe(false);
     expect(isGuardrailPause({ reason: 'carrier_refusing_calls' })).toBe(false);
+    // The account hold measured no rate either (docs/tenant-access.md TA7).
+    expect(isGuardrailPause({ reason: 'account_on_hold' })).toBe(false);
   });
 });
 

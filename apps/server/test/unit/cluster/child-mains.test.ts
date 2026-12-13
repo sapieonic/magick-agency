@@ -52,6 +52,14 @@ vi.mock('../../../src/analytics/posthog.js', () => ({
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { start: vi.fn(), shutdown: vi.fn(async () => {}) } }));
 vi.mock('../../../src/audit/platform/audit-logger.js', () => ({ platformAuditLogger: { start: vi.fn(), shutdown: vi.fn(async () => {}) } }));
 vi.mock('../../../src/feature-flags/index.js', () => ({ initFeatureFlagService: vi.fn() }));
+vi.mock('../../../src/tenant-access/index.js', () => ({
+  initTenantAccessService: vi.fn(() => ({
+    load: vi.fn(async () => { h.calls.push('tenantAccess.load'); }),
+    start: vi.fn(),
+    stop: vi.fn(),
+  })),
+}));
+vi.mock('../../../src/seams/tenant-access-gate.js', () => ({ setTenantAccessGate: vi.fn(() => { h.calls.push('setTenantAccessGate'); }) }));
 vi.mock('../../../src/storage/s3.js', () => ({ initS3Client: vi.fn() }));
 vi.mock('../../../src/tts/tts-file-cache.js', () => ({ initTtsFileCache: vi.fn() }));
 vi.mock('../../../src/core/telephony-release.js', () => ({ setTelephonyReleaseObserver: vi.fn() }));
@@ -127,6 +135,10 @@ describe('a media worker process', () => {
     await runMediaChildProcess({ slot: 1 });
     expect(h.calls).toEqual(expect.arrayContaining(['pool:7', 'initAnalytics', 'startShard', 'startMediaChild']));
     expect(h.calls).not.toContain('shutdownAnalytics');
+    // Tenant access (TA10): loaded and on the seam before the runtime is built or a call served.
+    expect(h.calls.indexOf('tenantAccess.load')).toBeGreaterThan(-1);
+    expect(h.calls.indexOf('tenantAccess.load')).toBeLessThan(h.calls.indexOf('setTenantAccessGate'));
+    expect(h.calls.indexOf('setTenantAccessGate')).toBeLessThan(h.calls.indexOf('ensureAgencyRuntime'));
     // A worker is never the sole counter of a campaign's carrier refusals (PL11): told so
     // before its runtime is built.
     const configured = h.calls.indexOf('configureAgencyRuntime:{"refusalCountShared":true}');

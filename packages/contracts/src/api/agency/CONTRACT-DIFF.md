@@ -280,6 +280,13 @@ dialer's `AgencyStationServerFrame` and this one, as the dialer's types unchange
 outside both until the app could decode them (LF16), and `AgencyStationCapability` gained
 `floor_assist` with them (the app's station declares `caps=floor_assist`).
 
+Tenant access (docs/tenant-access.md TA14). The station frame `AgencyStationTenantAccessFrame`
+(`{ event: 'tenant_access', access: TenantAccessView | null }`, `../../agency/station.ts`) and the
+view it carries, `TenantAccessView` (`../platform/tenant-access.ts`), exist only on the dialer and
+platform side and are identical wherever they appear: the frame is a member of both server-frame
+unions, the dialer's and this one, unchanged, with no console twin. It is sent to every station
+whatever its capabilities.
+
 Agent station, the number display on the agent's own lists (AS9). `AgencyAttempt.phone_display?` and
 `AgencyMyContact.phone_display?` (optional, AS18): the row's campaign's `phone_display`, read as the
 session bootstrap reads it (anything unexpected is `full`). `AgencyAttempt`'s is added by the public

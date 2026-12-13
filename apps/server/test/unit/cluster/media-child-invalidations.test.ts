@@ -12,6 +12,7 @@ vi.mock('../../../src/agency/campaign-dialability.js', () => dialability);
 const { installIpcCacheInvalidation, startMediaChild } = await import('../../../src/cluster/media-child.js');
 const cacheChannel = await import('../../../src/cache/cache-invalidation.js');
 const { agencyListenSessionRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const tenantAccess = await import('../../../src/tenant-access/index.js');
 
 /** Just what `startMediaChild` registers on, with each event handler kept. */
 function fakeChannel() {
@@ -63,6 +64,28 @@ describe('a media worker applies the primary\'s invalidations', () => {
     channel.events.get('dialable.invalidate')!({});
     expect(dialability.clearDialableCallerIdCache).toHaveBeenCalledTimes(1);
     await child.shutdown();
+  });
+
+  it('`tenant_access.changed` applies the hold, then the restore, to this worker\'s service (TA10)', async () => {
+    tenantAccess.resetTenantAccessServiceForTests();
+    const svc = tenantAccess.initTenantAccessService({
+      repo: { listAll: vi.fn(async () => []) } as any,
+      pool: {} as any,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    const { channel, child } = start();
+    const wire = {
+      tenantId: 't-1', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.',
+      agentMessage: null, internalNote: null, since: '2026-12-01T04:30:00.000Z',
+      setBy: null, setByEmail: null, updatedAt: '2026-12-01T04:30:00.000Z',
+    };
+    channel.events.get('tenant_access.changed')!({ tenant_id: 't-1', state: wire });
+    expect(svc.refusesOutbound('t-1')).toBe(true);
+    expect(svc.get('t-1')?.updatedAt.toISOString()).toBe('2026-12-01T04:30:00.000Z');
+    channel.events.get('tenant_access.changed')!({ tenant_id: 't-1', state: null });
+    expect(svc.level('t-1')).toBe('active');
+    await child.shutdown();
+    tenantAccess.resetTenantAccessServiceForTests();
   });
 
   it('`concurrency.invalidate` drops both guards\' cached limits for the account', async () => {

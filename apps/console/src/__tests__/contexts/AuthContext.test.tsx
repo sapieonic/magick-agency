@@ -92,6 +92,7 @@ const SESSION: SessionResponse = {
   memberships: [{ id: 'm1', user_id: 'u1', tenant_id: 't1', account_id: null, role: 'tenant_owner', status: 'active', invited_by: null, created_at: '', updated_at: '' }],
   is_new: false,
   settings: {},
+  access: {},
 };
 
 const ME_RESPONSE: MeResponse = {
@@ -99,6 +100,7 @@ const ME_RESPONSE: MeResponse = {
   tenants: SESSION.tenants,
   memberships: SESSION.memberships,
   settings: {},
+  access: {},
 };
 
 // ─── helpers ─────────────────────────────────────────────────────────────────

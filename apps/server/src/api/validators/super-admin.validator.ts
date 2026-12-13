@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { ROLES } from '@magick-agency/contracts/rbac';
 import {
+  TENANT_ACCESS_AGENT_MESSAGE_MAX,
+  TENANT_ACCESS_INTERNAL_NOTE_MAX,
+  TENANT_ACCESS_MESSAGE_MAX,
+  TENANT_ACCESS_REASONS,
+} from '@magick-agency/contracts/api/platform/tenant-access';
+import {
   WEBRTC_MAX_DURATION_MAX_SECONDS,
   WEBRTC_MAX_DURATION_MIN_SECONDS,
 } from '../../settings/agency-account-settings.js';
@@ -150,3 +156,25 @@ export const usageCountsQuerySchema = z.object({
   },
   { message: `The window may span at most ${USAGE_COUNTS_MAX_WINDOW_DAYS} days`, path: ['to'] },
 );
+
+/**
+ * `PUT /super-admin/tenants/:id/access` (`SetTenantAccessBody`, docs/tenant-access.md TA11).
+ * Text is trimmed before it is measured, as the table's CHECKs measure it. `level` is a stored
+ * level only (`active` is the restore route, not a level to set). An empty or blank
+ * `internal_note` is null; `agent_message` null means the standard line.
+ */
+const trimmedNullable = (max: number) =>
+  z.union([z.string().trim().max(max), z.null()]).transform((v) => (v === null || v === '' ? null : v));
+
+export const setTenantAccessSchema = z.object({
+  level: z.enum(['read_only']),
+  reason: z.enum(TENANT_ACCESS_REASONS),
+  message: z.string().trim().min(1).max(TENANT_ACCESS_MESSAGE_MAX),
+  agent_message: z.union([z.string().trim().min(1).max(TENANT_ACCESS_AGENT_MESSAGE_MAX), z.null()]),
+  internal_note: trimmedNullable(TENANT_ACCESS_INTERNAL_NOTE_MAX),
+});
+
+/** `POST /super-admin/tenants/:id/access/restore` (`RestoreTenantAccessBody`). */
+export const restoreTenantAccessSchema = z.object({
+  internal_note: trimmedNullable(TENANT_ACCESS_INTERNAL_NOTE_MAX),
+});

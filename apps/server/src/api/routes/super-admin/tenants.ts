@@ -9,6 +9,7 @@ import { sendRevocationCacheUnavailable } from '../../../cache/revocation-unavai
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { getPool } from '@magick-agency/db';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
+import { tenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
 import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import { agencyCampaignAgentRepository } from '@magick-agency/db/repositories/agency-campaign-agent.repository';
 import type { MembershipRole } from '@magick-agency/db/models/membership.model';
@@ -117,14 +118,17 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
   /**
    * GET /super-admin/tenants
    * List all tenants with member count. No credit columns (no credits in v1).
+   * `access_level`: `active`, or the level of the tenant's hold (docs/tenant-access.md TA1).
    */
   authApp.get('/tenants', async (_request: FastifyRequest, reply: FastifyReply) => {
     const pool = getPool();
     const result = await pool.query(`
       SELECT
         t.*,
-        COALESCE(mc.member_count, 0)::int AS member_count
+        COALESCE(mc.member_count, 0)::int AS member_count,
+        COALESCE(ta.level, 'active') AS access_level
       FROM tenants t
+      LEFT JOIN tenant_access ta ON ta.tenant_id = t.id
       LEFT JOIN (
         SELECT tenant_id, COUNT(*)::int AS member_count
         FROM memberships
@@ -242,8 +246,11 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
       [id],
     );
 
+    // The hold, if any (docs/tenant-access.md TA1): no row is active.
+    const access = await tenantAccessRepository.findByTenant(id);
+
     return reply.send({
-      tenant,
+      tenant: { ...tenant, access_level: access?.level ?? 'active' },
       members: membersResult.rows,
     });
   });

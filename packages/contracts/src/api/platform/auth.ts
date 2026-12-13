@@ -5,6 +5,7 @@
 import type { Role } from '../../rbac';
 import type { AgencyAccountSettingsMap } from './settings';
 import type { AllListed } from '../../primitives';
+import type { TenantAccessView } from './tenant-access';
 
 // `Role` is declared once, in `../../rbac`, and re-exported so this file's
 // consumers can import it from here.
@@ -148,6 +149,10 @@ export interface Membership {
  *      body cannot occur.
  *   3. There is no `needs_phone` or `default_account`: both belong to the
  *      self-signup path, which does not exist.
+ *   4. `access` (docs/tenant-access.md TA14): a {@link TenantAccessView} for every
+ *      tenant the user belongs to whose account is on hold, keyed by tenant id, each in
+ *      the user's audience for that tenant (TA13); `{}` when every one is active. The
+ *      invite claim answers the same body, so it carries it too.
  */
 export interface SessionResponse {
   user: User;
@@ -155,16 +160,18 @@ export interface SessionResponse {
   memberships: Membership[];
   is_new: false;
   settings: AgencyAccountSettingsMap;
+  access: Record<string, TenantAccessView>;
 }
 
 /**
- * `GET /auth/me`. Carries `settings`, as on {@link SessionResponse}.
+ * `GET /auth/me`. Carries `settings` and `access`, as on {@link SessionResponse}.
  */
 export interface MeResponse {
   user: User;
   tenants: Tenant[];
   memberships: Membership[];
   settings: AgencyAccountSettingsMap;
+  access: Record<string, TenantAccessView>;
 }
 
 /** `POST /auth/session` request — the public API layer `auth.validator.ts` (`sessionRequestSchema`). */

@@ -49,6 +49,7 @@ import type {
   AgencyStationSupervisorMessageFrame,
   AgencyStationHelpAnsweredFrame,
   AgencyStationHelpClearedFrame,
+  AgencyStationTenantAccessFrame,
   AgencyQueueIdleReason,
   AgencyQueueState,
   AgencyWrapupHoldReason,
@@ -437,7 +438,10 @@ export type AgencyStationServerFrame =
   // ended; declared in `../../agency/floor-assist`, unchanged (no console twin).
   | AgencyStationSupervisorMessageFrame
   | AgencyStationHelpAnsweredFrame
-  | AgencyStationHelpClearedFrame;
+  | AgencyStationHelpClearedFrame
+  // Tenant access (docs/tenant-access.md TA14): the account on hold or restored; declared in
+  // `../../agency/station` with `TenantAccessView` from `../platform/tenant-access`, unchanged.
+  | AgencyStationTenantAccessFrame;
 
 /**
  * The station socket's close codes (re-mint and retry versus re-bootstrap), declared

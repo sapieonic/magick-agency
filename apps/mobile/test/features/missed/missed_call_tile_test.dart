@@ -64,6 +64,7 @@ void main() {
     'Inbound switched off': {'closed_cause': 'switched_off'},
     'Number not on a route': {'closed_cause': 'no_route'},
     'Phone line not active': {'closed_cause': 'credential_inactive'},
+    'Account on hold': {'closed_cause': 'account_on_hold'},
     'Hung up while waiting': {'reason': 'abandoned_in_queue', 'closed_cause': null},
     'Nobody free to answer': {'reason': 'overflow', 'closed_cause': null},
     'All lines busy': {'reason': 'overflow_no_capacity', 'closed_cause': null},

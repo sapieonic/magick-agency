@@ -11,7 +11,7 @@
  * | console `agency_campaign.paused` | paused | the user | `supervisor` |
  * | console `agency_campaign.resumed` | running | the user | `supervisor` |
  * | console `agency_campaign.stopped` (Stop pressed: the campaign drains) | stopping | the user | `supervisor` |
- * | dialer `agency_campaign.auto_paused` | paused | system | the row's `detail.reason`: `carrier_auth` (the carrier refused the campaign's credential), `carrier_account_unavailable` (the credential is no longer active) or `carrier_refusing_calls` (the carrier refused several dials in a row, PL11), all `carrier-account-pause.ts`, else `abandonment_ceiling` |
+ * | dialer `agency_campaign.auto_paused` | paused | system | the row's `detail.reason`: `carrier_auth` (the carrier refused the campaign's credential), `carrier_account_unavailable` (the credential is no longer active) or `carrier_refusing_calls` (the carrier refused several dials in a row, PL11), all `carrier-account-pause.ts`, `account_on_hold` (the tenant's account was put on hold, `account-hold-pause.ts`), else `abandonment_ceiling` |
  * | dialer `agency_campaign.stopped` (the drain finished) | stopped | system | `calls_drained` |
  * | dialer `agency_campaign.completed` | completed | system | `completed_by_dialler` |
  *
@@ -50,11 +50,13 @@ export function transitionOf(row: Pick<ActivityRow, 'source' | 'action' | 'at' |
     }
   }
   switch (row.action) {
-    // Two writers: the abandonment guardrail (no `reason` on its oldest rows, and
-    // `abandonment_ceiling` since) and the carrier-account pause, which says
-    // `carrier_auth`, `carrier_account_unavailable` or `carrier_refusing_calls`.
+    // Three writers: the abandonment guardrail (no `reason` on its oldest rows, and
+    // `abandonment_ceiling` since), the carrier-account pause, which says
+    // `carrier_auth`, `carrier_account_unavailable` or `carrier_refusing_calls`, and the account
+    // hold (`account-hold-pause.ts`, `account_on_hold`, docs/tenant-access.md TA7).
     case 'agency_campaign.auto_paused': {
       const reason = row.detail?.['reason'];
+      if (reason === 'account_on_hold') return make('paused', 'account_on_hold', null);
       return make('paused', isCarrierAccountPauseReason(reason) ? reason : 'abandonment_ceiling', null);
     }
     case 'agency_campaign.stopped': return make('stopped', 'calls_drained', null);

@@ -23,6 +23,8 @@ export const CLOSED_CAUSE_LABELS: Record<Exclude<AgencyInboundClosedCause, 'hour
   switched_off: 'Inbound switched off',
   no_route: 'Number not on a route',
   credential_inactive: 'Phone line not active',
+  // The tenant's account was on hold (docs/tenant-access.md TA9).
+  account_on_hold: 'Account on hold',
 };
 
 /** Why a row was missed: the reason's label, or for a closed call the cause when it was not the hours. */

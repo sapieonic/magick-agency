@@ -173,6 +173,8 @@ abstract final class MissedCopy {
           return 'Number not on a route';
         case InboundClosedCause.credentialInactive:
           return 'Phone line not active';
+        case InboundClosedCause.accountOnHold:
+          return 'Account on hold';
         case InboundClosedCause.hours || InboundClosedCause.unknown || null:
           break;
       }

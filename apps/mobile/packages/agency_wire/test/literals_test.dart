@@ -116,6 +116,11 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'my_call_later_left_goes_to': CallLaterLeftGoesTo.values,
   // A campaign's mode on the station's `campaign_state` (AS21).
   'dialling_modes': DiallingMode.values,
+  // Tenant access (`api/platform/tenant-access.ts`, `errors.ts`; docs/tenant-access.md).
+  'tenant_access_levels': TenantAccessLevel.values,
+  'tenant_access_reasons': TenantAccessReason.values,
+  'tenant_access_audiences': TenantAccessAudience.values,
+  'tenant_access_error_codes': TenantAccessErrorCode.values,
 };
 
 /// The vocabularies whose Dart enum is NOT a one-to-one mirror, so the

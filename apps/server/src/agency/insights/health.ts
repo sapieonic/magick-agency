@@ -9,8 +9,8 @@
  *    audit rows in range with the rate it measured and the ceiling it held (at most
  *    {@link AUTO_PAUSES_MAX}, oldest first). The carrier-account pause writes the same event
  *    (`carrier-account-pause.ts`, reason `carrier_auth`, `carrier_account_unavailable` or
- *    `carrier_refusing_calls`); its rows are not the guardrail's and are left out
- *    ({@link isGuardrailPause}).
+ *    `carrier_refusing_calls`), and so does the account hold (`account_on_hold`, docs/tenant-access.md
+ *    TA7); their rows are not the guardrail's and are left out ({@link isGuardrailPause}).
  *  - `predial_blocks`, `concurrency_limit_minutes`, `our_fault_retired`, `stalls`,
  *    `pacing_history_since`: `pacingHistory` (the stall rule is its module header). It starts the
  *    day the pacing history shipped; `pacing_history_since` says when.
@@ -40,8 +40,8 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 /**
  * Whether an `agency_campaign.auto_paused` row is the abandonment guardrail's: reason
  * `abandonment_ceiling`, or no reason at all (the guardrail's oldest rows predate it). Any other
- * reason is another writer's (the carrier-account pause), which measured no rate and held no
- * ceiling.
+ * reason is another writer's (the carrier-account pause, the account hold), which measured no
+ * rate and held no ceiling.
  */
 export function isGuardrailPause(eventData: Record<string, unknown>): boolean {
   const reason = eventData['reason'];

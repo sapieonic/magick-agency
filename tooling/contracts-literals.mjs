@@ -489,6 +489,21 @@ const VOCABULARIES = {
   ],
   // A campaign's dialling mode, on the station's `campaign_state` frame (AS21).
   dialling_modes: ['agency/predictive.ts#AGENCY_DIALLING_MODES', () => constList('agency/predictive.ts', 'AGENCY_DIALLING_MODES')],
+  // Tenant access (docs/tenant-access.md TA2, TA13, TA5): the level and audience on the session's
+  // `access` and the `tenant_access` frame, why the account is on hold, and the 423's code.
+  tenant_access_levels: [
+    'api/platform/tenant-access.ts#TENANT_ACCESS_LEVELS',
+    () => constList('api/platform/tenant-access.ts', 'TENANT_ACCESS_LEVELS'),
+  ],
+  tenant_access_reasons: [
+    'api/platform/tenant-access.ts#TENANT_ACCESS_REASONS',
+    () => constList('api/platform/tenant-access.ts', 'TENANT_ACCESS_REASONS'),
+  ],
+  tenant_access_audiences: [
+    'api/platform/tenant-access.ts#TENANT_ACCESS_AUDIENCES',
+    () => constList('api/platform/tenant-access.ts', 'TENANT_ACCESS_AUDIENCES'),
+  ],
+  tenant_access_error_codes: ['errors.ts#TENANT_ACCESS_ERROR_CODES', () => constList('errors.ts', 'TENANT_ACCESS_ERROR_CODES')],
 };
 
 /** Each label map the app shows as it is: where it is declared, and how to read it. */

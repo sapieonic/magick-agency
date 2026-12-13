@@ -295,6 +295,13 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // creation; `details` carry `{ name, slug }`. An account a super admin creates is
   // recorded in `super_admin_audit_log` (`create_account`), not here.
   'account.created',
+  // Tenant access (docs/tenant-access.md TA12): a super admin put the tenant's account on hold,
+  // changed the hold's text, or restored it. The SYSTEM actor (a super admin is not a platform
+  // user), filed under the tenant (`resource_id` is the tenant id, no account); `details` carry
+  // `{ level, previous_level, reason, message, agent_message, since }`. Never the internal note
+  // and never who: those are on the `super_admin_audit_log` row (`tenant_access_set`,
+  // `tenant_access_restored`). Written in the same transaction as the `tenant_access` change.
+  'tenant.access_changed',
 ] as const;
 
 export type PlatformAuditAction = (typeof PLATFORM_AUDIT_ACTIONS)[number];
@@ -348,6 +355,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'membership_invite',
   // An account of the tenant (`accounts.id`).
   'account',
+  // The tenant itself (`tenants.id`): its account access (docs/tenant-access.md TA12).
+  'tenant',
 ] as const;
 
 export type PlatformAuditResourceType = (typeof PLATFORM_AUDIT_RESOURCE_TYPES)[number];

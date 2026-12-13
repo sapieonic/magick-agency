@@ -14,6 +14,13 @@ import {
 
 const roundTrip = (v: unknown): unknown => JSON.parse(JSON.stringify(v));
 
+/** A hold as the primary broadcasts it (`stateToWire`). */
+const TENANT_ACCESS_WIRE = {
+  tenantId: 't', level: 'read_only', reason: 'payment_due', message: 'Payments are overdue.',
+  agentMessage: null, internalNote: 'Finance ticket 12', since: '2026-12-01T04:30:00.000Z',
+  setBy: 'sa-1', setByEmail: 'ops@example.com', updatedAt: '2026-12-02T05:00:00.000Z',
+} as const;
+
 describe('parseIpcEnvelope', () => {
   it('decodes each kind', () => {
     expect(parseIpcEnvelope({ v: 1, kind: 'event', type: 'analysis.wake', body: {} }))
@@ -229,6 +236,7 @@ describe('body decoders', () => {
       'voice.wake_self_heal': {},
       'call.lease': { op: 'held', lease: { callId: 'c', concurrencyKey: 'k', tenantId: 't', accountId: 'a', provider: 'voicelink', credentialId: 'cred-1' } },
       'listen.revoke': { tenantId: 't', userId: 'u', reason: 'superseded', listenIds: ['l1'] },
+      'tenant_access.changed': { tenant_id: 't', state: TENANT_ACCESS_WIRE },
     };
     for (const [type, decode] of Object.entries(IPC_EVENT_DECODERS)) {
       const sample = samples[type];
@@ -252,6 +260,23 @@ describe('call.lease carries the carrier account the slots were admitted on (CR1
   it('the credential invalidation names one credential', () => {
     expect(IPC_EVENT_DECODERS['concurrency.invalidate_credential']({ credentialId: 'cred-1' })).toEqual({ credentialId: 'cred-1' });
     expect(IPC_EVENT_DECODERS['concurrency.invalidate_credential']({})).toBeNull();
+  });
+});
+
+describe('tenant_access.changed (docs/tenant-access.md TA10)', () => {
+  const decode = IPC_EVENT_DECODERS['tenant_access.changed'];
+  it('carries a hold, or null for a restore', () => {
+    expect(decode({ tenant_id: 't', state: TENANT_ACCESS_WIRE })).toEqual({ tenant_id: 't', state: TENANT_ACCESS_WIRE });
+    expect(decode({ tenant_id: 't', state: null })).toEqual({ tenant_id: 't', state: null });
+  });
+  it('refuses a missing tenant, a missing state, a state of another tenant and a bad state', () => {
+    expect(decode({ state: null })).toBeNull();
+    expect(decode({ tenant_id: 't' })).toBeNull();
+    expect(decode({ tenant_id: 'other', state: TENANT_ACCESS_WIRE })).toBeNull();
+    expect(decode({ tenant_id: 't', state: { ...TENANT_ACCESS_WIRE, level: 'active' } })).toBeNull();
+    expect(decode({ tenant_id: 't', state: { ...TENANT_ACCESS_WIRE, reason: 'late' } })).toBeNull();
+    expect(decode({ tenant_id: 't', state: { ...TENANT_ACCESS_WIRE, updatedAt: 'yesterday' } })).toBeNull();
+    expect(decode({ tenant_id: 't', state: { ...TENANT_ACCESS_WIRE, agentMessage: 3 } })).toBeNull();
   });
 });
 

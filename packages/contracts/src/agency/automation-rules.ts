@@ -167,7 +167,9 @@ export const AGENCY_AUTOMATION_PAUSED_FACTS = ['pause_reason'] as const satisfie
  * own codes (`agency_campaigns.pause_reason`, its CHECK the authority), never respelled.
  * `supervisor`: a person pressed Pause; `abandonment_ceiling`: the abandonment guardrail paused it;
  * `carrier_auth`, `carrier_account_unavailable`, `carrier_refusing_calls`: its carrier account
- * cannot dial (`CARRIER_ACCOUNT_PAUSE_REASONS`). A new automatic pause is added here and there.
+ * cannot dial (`CARRIER_ACCOUNT_PAUSE_REASONS`); `account_on_hold`: the tenant's account was put on
+ * hold (docs/tenant-access.md TA7; no automation runs for a held tenant, TA10, but the value is the
+ * column's). A new automatic pause is added here and there.
  */
 export const AGENCY_AUTOMATION_PAUSE_REASONS = [
   'supervisor',
@@ -175,6 +177,7 @@ export const AGENCY_AUTOMATION_PAUSE_REASONS = [
   'carrier_auth',
   'carrier_account_unavailable',
   'carrier_refusing_calls',
+  'account_on_hold',
 ] as const;
 export type AgencyAutomationPauseReason = (typeof AGENCY_AUTOMATION_PAUSE_REASONS)[number];
 

@@ -159,6 +159,16 @@ export function diagnoseAll(input: CampaignHealthInputs): AgencyStall[] {
   const { campaign, stats } = input;
   const found = new Map<AgencyStallCode, AgencyStall>();
 
+  // 0 — the tenant's account is on hold (docs/tenant-access.md TA7). Ranked first: nothing on
+  // this campaign can be fixed until access is restored, and restore resumes nothing, so the
+  // supervisor must resume it then. `pause_reason` is non-null only while paused.
+  if (campaign.pause_reason === 'account_on_hold') {
+    found.set('auto_paused_account_on_hold', {
+      code: 'auto_paused_account_on_hold',
+      paused_at: (campaign.paused_at ?? new Date()).toISOString(),
+    });
+  }
+
   // 1 — the compliance stop. Reads the FROZEN evidence on the campaign row, not a
   // live rate: the 24h window keeps sliding while the campaign sits paused, so a
   // live read would eventually render "2.1% is over your 3% limit".

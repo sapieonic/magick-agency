@@ -25,6 +25,7 @@ import type { TwilioCallbackKind } from '../api/routes/webhooks/twilio.js';
 import { PLIVO_SIGNATURE_V3_HEADER, PLIVO_SIGNATURE_V3_NONCE_HEADER } from '../telephony/plivo/plivo-signature.js';
 import { CHILD_ROLES, type ChildRole } from './roles.js';
 import { decodeDialCommand, decodeManualCallRecord } from './record-codecs.js';
+import { stateFromWire, type TenantAccessWire } from '../tenant-access/types.js';
 
 export const IPC_PROTOCOL_VERSION = 1 as const;
 
@@ -320,6 +321,14 @@ export interface ListenRevokeBody {
   /** How the membership changed: on `permission_revoked` only. */
   change?: 'added' | 'revoked';
 }
+/**
+ * Primary → every media worker: a tenant's access changed (docs/tenant-access.md TA10). `state`
+ * null: the account is active again. The body is as the plan pinned it (snake_case `tenant_id`).
+ */
+export interface TenantAccessChangedBody {
+  tenant_id: string;
+  state: TenantAccessWire | null;
+}
 /** A media worker took or gave back a call's slots (`docs/scaling.md` §6.1). */
 export type CallLeaseBody = { op: 'held'; lease: CallLease } | { op: 'released'; concurrencyKey: string };
 
@@ -557,6 +566,19 @@ export function parseManualCallRows(raw: unknown): ManualCallRowsBody | null {
   return { rows };
 }
 
+export function parseTenantAccessChanged(raw: unknown): TenantAccessChangedBody | null {
+  if (!isRecord(raw) || !isId(raw['tenant_id'])) return null;
+  const state = raw['state'];
+  if (state === null) return { tenant_id: raw['tenant_id'], state: null };
+  try {
+    const decoded = stateFromWire(state);
+    if (decoded.tenantId !== raw['tenant_id']) return null;
+  } catch {
+    return null;
+  }
+  return { tenant_id: raw['tenant_id'], state: state as TenantAccessWire };
+}
+
 // ─── The catalogue ──────────────────────────────────────────────────────────
 
 /** Fire-and-forget messages, either direction. */
@@ -585,6 +607,8 @@ export interface IpcEventMap {
   'call.lease': CallLeaseBody;
   /** Either way: end a supervisor's listens (revoked, or superseded by a listen elsewhere). */
   'listen.revoke': ListenRevokeBody;
+  /** Primary → every media worker: a tenant's account went on hold, changed, or was restored (TA10). */
+  'tenant_access.changed': TenantAccessChangedBody;
 }
 
 /** Request and response bodies, by request type. */
@@ -626,6 +650,7 @@ export const IPC_EVENT_DECODERS: { readonly [K in IpcEventType]: Decoder<IpcEven
   'voice.wake_self_heal': parseEmptyBody,
   'call.lease': parseCallLease,
   'listen.revoke': parseListenRevoke,
+  'tenant_access.changed': parseTenantAccessChanged,
 };
 
 export const IPC_REQUEST_DECODERS: {

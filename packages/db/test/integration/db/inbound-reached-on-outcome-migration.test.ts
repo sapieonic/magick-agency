@@ -289,7 +289,8 @@ describe('0030 — the digits index', () => {
 
 describe('0030 — closed_cause', () => {
   it('is NULL or one of the contract`s causes', async () => {
-    expect(AGENCY_INBOUND_CLOSED_CAUSES).toEqual(['hours', 'switched_off', 'no_route', 'credential_inactive']);
+    // 0101 added `account_on_hold` (docs/tenant-access.md TA9); the migrated database takes every cause.
+    expect(AGENCY_INBOUND_CLOSED_CAUSES).toEqual(['hours', 'switched_off', 'no_route', 'credential_inactive', 'account_on_hold']);
     for (const cause of [null, ...AGENCY_INBOUND_CLOSED_CAUSES]) {
       expect((await missed({ closed_cause: cause }))['closed_cause']).toBe(cause);
     }

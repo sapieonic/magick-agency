@@ -211,6 +211,9 @@ const STATION = {
   // AS19: the supervisor's chosen facts, labelled and keyed, one highlighted, one of each new type.
   reserved_facts_chosen: fits<Core.AgencyStationReservedFrame>()(station.reserved_facts_chosen),
   ready_help_open_ready: fits<Core.AgencyStationReadyFrame>()(station.ready_help_open_ready),
+  // Tenant access (docs/tenant-access.md TA14): the account on hold (the agent view), and restored.
+  tenant_access_on: fits<Core.AgencyStationTenantAccessFrame>()(station.tenant_access_on),
+  tenant_access_off: fits<Core.AgencyStationTenantAccessFrame>()(station.tenant_access_off),
 };
 
 const STATION_CLIENT = {
@@ -404,6 +407,8 @@ const READS = {
 const PLATFORM = {
   session_request: fits<PlatformApi.SessionRequest>()(platform.session_request),
   session_response: fits<PlatformApi.SessionResponse>()(platform.session_response),
+  // Tenant access (TA14): the agent's tenant on hold, its view in the agent audience.
+  session_response_on_hold: fits<PlatformApi.SessionResponse>()(platform.session_response_on_hold),
   me_response: fits<PlatformApi.MeResponse>()(platform.me_response),
   session_refusal: fits<PlatformApi.SessionRefusal>()(platform.session_refusal),
   my_accounts: fits<PlatformApi.MyAccountsResponse>()(platform.my_accounts),
@@ -422,6 +427,8 @@ const PLATFORM = {
   client_config: fits<PlatformApi.ClientConfigResponse>()(platform.client_config),
   uplink_probe_response: fits<PlatformApi.UplinkProbeResponse>()(platform.uplink_probe_response),
   error_not_staffed: fits<Core.AgencyActionErrorResponse>()(platform.error_not_staffed),
+  // TA5: the 423 any tenant-scoped write may answer while the account is on hold.
+  error_tenant_read_only: fits<PlatformApi.TenantAccessRefusalBody>()(platform.error_tenant_read_only),
 };
 
 // ── The runtime checks ───────────────────────────────────────────────────────
@@ -712,6 +719,12 @@ const INBOUND_LITERAL_FIELDS: InboundField[] = [
   ),
   ...['my_day', 'my_day_pool_no_target', 'my_day_calls_taken'].map((s): InboundField => ['reads', s, 'call_later.left_today_goes_to', 'my_call_later_left_goes_to']),
   ['reads', 'my_day', 'target.metric', 'my_day_target_metrics'],
+  // Tenant access (docs/tenant-access.md TA14).
+  ['station', 'tenant_access_on', 'access.level', 'tenant_access_levels'],
+  ['station', 'tenant_access_on', 'access.audience', 'tenant_access_audiences'],
+  ['platform', 'session_response_on_hold', `access.${platform.session_response_on_hold.tenants[0]!.id}.level`, 'tenant_access_levels'],
+  ['platform', 'session_response_on_hold', `access.${platform.session_response_on_hold.tenants[0]!.id}.audience`, 'tenant_access_audiences'],
+  ['platform', 'error_tenant_read_only', 'code', 'tenant_access_error_codes'],
 ];
 
 const FILES: Record<string, Record<string, unknown>> = {

@@ -150,7 +150,8 @@
       "customer_waiting",
       "supervisor_message",
       "help_answered",
-      "help_cleared"
+      "help_cleared",
+      "tenant_access"
     ]
   },
   "wrapup_hold_reasons": {
@@ -667,7 +668,8 @@
       "hours",
       "switched_off",
       "no_route",
-      "credential_inactive"
+      "credential_inactive",
+      "account_on_hold"
     ]
   },
   "inbound_error_codes": {
@@ -937,6 +939,36 @@
     "values": [
       "power",
       "predictive"
+    ]
+  },
+  "tenant_access_levels": {
+    "source": "packages/contracts/src/api/platform/tenant-access.ts#TENANT_ACCESS_LEVELS",
+    "values": [
+      "active",
+      "read_only"
+    ]
+  },
+  "tenant_access_reasons": {
+    "source": "packages/contracts/src/api/platform/tenant-access.ts#TENANT_ACCESS_REASONS",
+    "values": [
+      "payment_due",
+      "trial_ended",
+      "compliance_review",
+      "customer_request",
+      "other"
+    ]
+  },
+  "tenant_access_audiences": {
+    "source": "packages/contracts/src/api/platform/tenant-access.ts#TENANT_ACCESS_AUDIENCES",
+    "values": [
+      "staff",
+      "agent"
+    ]
+  },
+  "tenant_access_error_codes": {
+    "source": "packages/contracts/src/errors.ts#TENANT_ACCESS_ERROR_CODES",
+    "values": [
+      "tenant_read_only"
     ]
   }
 }

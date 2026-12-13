@@ -1102,6 +1102,9 @@ enum InboundClosedCause implements WireEnum {
 
   /// The carrier credential the call arrived on is not active.
   credentialInactive('credential_inactive'),
+
+  /// The tenant's account is on hold (docs/tenant-access.md TA9).
+  accountOnHold('account_on_hold'),
   unknown('');
 
   const InboundClosedCause(this.wire);
@@ -1309,4 +1312,76 @@ enum MyCallsTypeFilter implements WireEnum {
   const MyCallsTypeFilter(this.wire);
   @override
   final String wire;
+}
+
+// ─── Tenant access (docs/tenant-access.md) ──────────────────────────────────
+
+/// A tenant's account access. `active` is never stored: no hold is active.
+///
+/// Contract: `TenantAccessLevel` / `TENANT_ACCESS_LEVELS` (`api/platform/tenant-access.ts`).
+enum TenantAccessLevel implements WireEnum {
+  active('active'),
+
+  /// On hold: the organisation's users can read but not change anything, and
+  /// no call starts (TA4–TA9).
+  readOnly('read_only'),
+  unknown('');
+
+  const TenantAccessLevel(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static TenantAccessLevel fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
+/// Why a super admin put the account on hold. Staff are shown it; agents never.
+///
+/// Contract: `TenantAccessReason` / `TENANT_ACCESS_REASONS`.
+enum TenantAccessReason implements WireEnum {
+  paymentDue('payment_due'),
+  trialEnded('trial_ended'),
+  complianceReview('compliance_review'),
+  customerRequest('customer_request'),
+  other('other'),
+  unknown('');
+
+  const TenantAccessReason(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static TenantAccessReason fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
+/// Which view of a hold the user is sent: `agent` (the agent message, no
+/// reason) or `staff` (every other role: the message and the reason).
+///
+/// Contract: `TenantAccessAudience` / `TENANT_ACCESS_AUDIENCES`.
+enum TenantAccessAudience implements WireEnum {
+  staff('staff'),
+  agent('agent'),
+  unknown('');
+
+  const TenantAccessAudience(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static TenantAccessAudience fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
+/// The code of a write refused because the account is on hold (423).
+///
+/// Contract: `TenantAccessErrorCode` / `TENANT_ACCESS_ERROR_CODES` (`errors.ts`).
+enum TenantAccessErrorCode implements WireEnum {
+  tenantReadOnly('tenant_read_only'),
+  unknown('');
+
+  const TenantAccessErrorCode(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static TenantAccessErrorCode fromWire(String? raw) => _byWire[raw] ?? unknown;
 }

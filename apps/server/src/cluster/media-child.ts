@@ -12,7 +12,8 @@
  * Its IPC surface (`ipc-protocol.ts`): it serves `dial.execute`, `core.inject`,
  * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`, `agent.return_reserved`, `reaper.snapshot`,
  * `softphone.closed_by_sweep`, `health.ping` and `shutdown`, applies `pacing.revoke`, `station.broadcast`, `station.send`,
- * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded` and `listen.revoke`, and tells the primary
+ * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded`, `listen.revoke` and
+ * `tenant_access.changed` (applied to this process's `TenantAccessService`, docs/tenant-access.md TA10), and tells the primary
  * `ready`, `station.attached` / `.detached` / `.ended` / `.snapshot`, `pacing.invalidate`,
  * `cache.invalidate`, `voice.wake_self_heal`, `analysis.wake` and `listen.revoke` (a supersede).
  */
@@ -36,6 +37,7 @@ import { DialGrants } from './ipc-dial-dispatcher.js';
 import { adoptUpgrade } from './ws-adopt.js';
 import { createLoopSampler } from './loop-sampler.js';
 import { supersedeTargets } from '../agency/listen/listen-revocation.js';
+import { getTenantAccessService, stateFromWire } from '../tenant-access/index.js';
 
 const log = createChildLogger({ component: 'media-child' });
 
@@ -210,6 +212,13 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   // agent's own call, the wrap-up redial, the tagged soft phone) must not use it from this
   // process's cache (PL13).
   channel.onEvent('dialable.invalidate', () => clearDialableCallerIdCache());
+
+  // A tenant's account went on hold, changed or was restored in the primary (TA10): applied here
+  // at once, so this worker's bridge, station sockets and requests read it before the next
+  // 30 s reload. The decoder already checked the state's shape.
+  channel.onEvent('tenant_access.changed', ({ tenant_id, state }) => {
+    getTenantAccessService().apply(tenant_id, state ? stateFromWire(state) : null);
+  });
 
   const health = (): HealthBody => {
     return {

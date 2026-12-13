@@ -30,6 +30,9 @@ import { redisClientOptions } from '../utils/redis-options.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { platformAuditLogger } from '../audit/platform/audit-logger.js';
 import { initFeatureFlagService } from '../feature-flags/index.js';
+import { TenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
+import { initTenantAccessService } from '../tenant-access/index.js';
+import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
 import { initS3Client } from '../storage/s3.js';
 import { initTtsFileCache } from '../tts/tts-file-cache.js';
 import { setTelephonyReleaseObserver } from '../core/telephony-release.js';
@@ -127,7 +130,7 @@ async function boot(
   stopRequested: () => boolean,
   onRedis: (redis: Redis) => void,
 ): Promise<MediaChild | null> {
-  initDbPool({
+  const pool = initDbPool({
     url: config.db.url,
     poolMin: 0,
     // Its own pool, sized for its own calls' writes (`MEDIA_WORKER_DB_POOL_MAX`): every
@@ -142,6 +145,13 @@ async function boot(
   // no-op unless analytics is enabled; flushed by the stop.
   initAnalytics();
   initFeatureFlagService(redis, config.redis.keyPrefix);
+  // Tenant access (docs/tenant-access.md TA10): loaded before the bridge or the station socket
+  // can serve anything; then kept by the primary's `tenant_access.changed` broadcasts
+  // (`media-child.ts`) and this process's own 30 s reload. The load may throw: boot fails.
+  const tenantAccess = initTenantAccessService({ repo: new TenantAccessRepository(pool), pool, logger: log });
+  await tenantAccess.load();
+  tenantAccess.start();
+  setTenantAccessGate(tenantAccess);
   platformAuditLogger.start();
   auditLogger.start();
   if (config.s3) initS3Client(config.s3);

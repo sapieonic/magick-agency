@@ -207,6 +207,8 @@ export interface HomeMissed {
  * the guardrail, the carrier, caller IDs, the DNC check and the lines, Overview otherwise.
  */
 const STALL_ROUTE: Record<AgencyStallCode, { tone: HomeTone; tab: CampaignTabId; action: string }> = {
+  // The account hold (docs/tenant-access.md TA7): resumed by hand once access is restored.
+  auto_paused_account_on_hold: { tone: 'danger', tab: 'health', action: 'Review and resume' },
   auto_paused_abandonment: { tone: 'danger', tab: 'health', action: 'Review and resume' },
   auto_paused_carrier: { tone: 'danger', tab: 'health', action: 'Review and resume' },
   no_dialable_caller_ids: { tone: 'danger', tab: 'health', action: 'Check caller IDs' },

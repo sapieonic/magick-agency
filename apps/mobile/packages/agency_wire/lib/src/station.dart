@@ -20,6 +20,7 @@ import 'equality.dart';
 import 'floor_assist.dart';
 import 'inbound.dart';
 import 'json.dart';
+import 'platform.dart';
 import 'softphone.dart';
 
 /// The `event` discriminant of a server frame.
@@ -68,6 +69,10 @@ enum StationEvent implements WireEnum {
 
   /// The agent's Need help ended. See [HelpClearedFrame].
   helpCleared('help_cleared'),
+
+  /// The organisation's account went on hold, changed, or was restored. Sent
+  /// to every station (no capability). See [TenantAccessFrame].
+  tenantAccess('tenant_access'),
   unknown('');
 
   const StationEvent(this.wire);
@@ -133,6 +138,7 @@ sealed class StationFrame {
         'supervisor_message' => SupervisorMessageFrame.fromJson(decoded),
         'help_answered' => HelpAnsweredFrame.fromJson(decoded),
         'help_cleared' => HelpClearedFrame.fromJson(decoded),
+        'tenant_access' => TenantAccessFrame.fromJson(decoded),
         _ => UnknownFrame(raw: text, eventRaw: event, reason: 'unknown event'),
       };
       // Any failure, including a TypeError this package did not anticipate,
@@ -1969,4 +1975,33 @@ final class MediaClientFrame extends StationClientFrame {
 
   @override
   int get hashCode => payload.hashCode;
+}
+
+/// The organisation's account went on hold, its hold changed, or it was
+/// restored ([access] null). Always the agent's view (docs/tenant-access.md
+/// TA13, TA14): the agent message, never the reason.
+///
+/// Contract: `AgencyStationTenantAccessFrame` (`agency/station.ts`).
+final class TenantAccessFrame extends StationFrame {
+  const TenantAccessFrame({this.access});
+
+  factory TenantAccessFrame.fromJson(Map<String, Object?> j) {
+    final raw = j.objOrNull('access');
+    return TenantAccessFrame(access: raw == null ? null : TenantAccessView.fromJson(raw));
+  }
+
+  /// Null: the account is active again.
+  final TenantAccessView? access;
+
+  @override
+  StationEvent get event => StationEvent.tenantAccess;
+
+  @override
+  bool operator ==(Object other) => other is TenantAccessFrame && other.access == access;
+
+  @override
+  int get hashCode => access.hashCode;
+
+  @override
+  String toString() => 'TenantAccessFrame(${access?.levelRaw ?? 'active'})';
 }

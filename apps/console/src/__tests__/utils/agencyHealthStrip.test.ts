@@ -29,6 +29,7 @@ describe('stall priority', () => {
     // that a reorder is a decision someone made — it should break a test, not
     // quietly change which diagnosis a supervisor sees.
     expect([...AGENCY_STALL_PRIORITY]).toEqual([
+      'auto_paused_account_on_hold',
       'auto_paused_abandonment',
       'auto_paused_carrier',
       'no_dialable_caller_ids',
