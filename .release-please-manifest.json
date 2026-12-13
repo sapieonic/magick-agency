@@ -1,6 +1,6 @@
 {
   "apps/server": "0.45.0",
-  "apps/console": "0.43.0",
+  "apps/console": "0.43.1",
   "apps/super-admin": "0.11.0",
   "apps/report-renderer": "0.7.1",
   "apps/e2e": "0.4.1",
@@ -9,5 +9,5 @@
   "packages/domain": "0.22.1",
   "packages/observability": "0.26.0",
   "packages/web-ui": "0.6.0",
-  "apps/mobile": "0.24.0"
+  "apps/mobile": "0.24.1"
 }
