@@ -52,6 +52,14 @@ class SessionApi {
     return _decode(path, body, SessionResponse.fromJson);
   }
 
+  /// `GET /auth/me`: the session again, read to learn which workspaces are on
+  /// hold now (docs/tenant-access.md TA14, TA16). Not tenant-scoped, so it
+  /// carries no `x-tenant-access` header of its own.
+  Future<MeResponse> me() async {
+    const path = '/auth/me';
+    return _decode(path, await _api.get(path, scoped: false), MeResponse.fromJson);
+  }
+
   /// `GET /accounts/mine` for one tenant. Uses its own scope, so listing the
   /// accounts of another workspace never touches the app's live
   /// [RequestScope] (a request in flight keeps the headers it started with).
@@ -99,8 +107,10 @@ final sessionApiProvider = Provider<SessionApi>((ref) {
   final env = ref.watch(envProvider);
   final tokens = ref.watch(idTokenSourceProvider);
   final identity = ref.watch(clientIdentityProvider);
+  final api = ref.watch(apiClientProvider);
   return SessionApi(
-    api: ref.watch(apiClientProvider),
-    scopedClient: (scope) => ApiClient(http: http, env: env, tokens: tokens, identity: identity, scope: scope),
+    api: api,
+    scopedClient: (scope) =>
+        ApiClient(http: http, env: env, tokens: tokens, identity: identity, scope: scope, onTenantAccess: api.onTenantAccess),
   );
 });

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/access/tenant_access.dart' show tenantAccessSinkProvider;
 import '../core/api/api_client.dart';
 import '../core/api/client_identity.dart';
 import '../core/env.dart';
@@ -36,5 +37,8 @@ final apiClientProvider = Provider<ApiClient>(
     tokens: ref.watch(idTokenSourceProvider),
     identity: ref.watch(clientIdentityProvider),
     scope: ref.watch(requestScopeProvider),
+    // Each answer's account access (docs/tenant-access.md TA16), read lazily: the sync reads the
+    // session through this client.
+    onTenantAccess: (seen) => ref.read(tenantAccessSinkProvider)(seen),
   ),
 );

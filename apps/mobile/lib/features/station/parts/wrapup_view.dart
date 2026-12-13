@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/tokens.dart';
+import '../../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../../core/station/promise_rules.dart' show formatPromiseAmount;
 import '../../../core/station/station_view.dart';
 import '../../missed/missed_on_duty.dart';
@@ -527,6 +528,8 @@ class _SaveArea extends ConsumerWidget {
     final autoReturn = ref.watch(stationViewProvider.select((v) => v?.wrapup?.autoReturn ?? true));
     final busy = ref.watch(stationViewProvider.select((v) => v?.busy ?? StationBusy.none));
     final remaining = ref.watch(stationViewProvider.select(_redialRemaining));
+    // The organisation's account is on hold: Call again would place a call (docs/tenant-access.md).
+    final onHold = ref.watch(tenantOnHoldProvider);
     final saving = busy == StationBusy.savingDisposition;
     final redialing = busy == StationBusy.redialing;
     final clock = ref.watch(stationClockProvider);
@@ -576,7 +579,7 @@ class _SaveArea extends ConsumerWidget {
                 icon: Icons.replay,
                 busy: redialing,
                 semanticsLabel: redialing ? StationCopy.redialling : StationCopy.callAgainLeft(remaining),
-                onPressed: busy == StationBusy.none ? onRedial : null,
+                onPressed: busy == StationBusy.none && !onHold ? onRedial : null,
               )
             : null;
         final saveBreak = SecondaryActionButton(
@@ -610,6 +613,7 @@ class _SaveArea extends ConsumerWidget {
             ),
             const SizedBox(height: Space.sm),
             if (redial == null) saveBreak else ButtonPair(first: saveBreak, second: redial),
+            if (redial != null && onHold) const OnHoldNote(),
           ],
         );
       },

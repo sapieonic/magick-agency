@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/tokens.dart';
+import '../../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../../core/softphone/softphone_view.dart' show softphoneAvailabilityProvider;
 import '../../../core/station/station_copy.dart' show awayRingBreakLabel;
 import '../../../core/station/station_view.dart';
@@ -61,6 +62,8 @@ class _StartOfDayViewState extends ConsumerState<StartOfDayView> {
     final softphone = ref.watch(softphoneAvailabilityProvider.select((a) => a.startAllowed));
     final mode = softphone ? _mode : WorkMode.callsComeToMe;
     final starting = busy == StationBusy.goingAvailable || _switching;
+    // The organisation's account is on hold: no new calls, so no starting work (docs/tenant-access.md).
+    final onHold = ref.watch(tenantOnHoldProvider);
     return StationPage(
       band: StateBand(
         key: const Key('band-start'),
@@ -78,14 +81,21 @@ class _StartOfDayViewState extends ConsumerState<StartOfDayView> {
           onMode: (m) => setState(() => _mode = m),
         ),
       ],
-      actions: LinkGate(
-        child: MainActionButton(
-          key: const Key('go-available'),
-          label: starting ? StationCopy.starting : StationCopy.startWork,
-          icon: Icons.play_arrow_rounded,
-          busy: starting,
-          onPressed: busy == StationBusy.none ? _start : null,
-        ),
+      actions: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LinkGate(
+            child: MainActionButton(
+              key: const Key('go-available'),
+              label: starting ? StationCopy.starting : StationCopy.startWork,
+              icon: Icons.play_arrow_rounded,
+              busy: starting,
+              onPressed: busy == StationBusy.none && !onHold ? _start : null,
+            ),
+          ),
+          if (onHold) const OnHoldNote(),
+        ],
       ),
     );
   }
@@ -695,6 +705,7 @@ class BreakView extends ConsumerWidget {
     final now = ref.watch(stationClockProvider);
     final ending = busy == StationBusy.endingBreak || busy == StationBusy.goingAvailable || busy == StationBusy.cancellingBreak;
     final limit = onBreak?.limitMinutes;
+    final onHold = ref.watch(tenantOnHoldProvider);
 
     Widget page(DateTime at) {
       final used = since == null ? Duration.zero : at.difference(since);
@@ -733,9 +744,10 @@ class BreakView extends ConsumerWidget {
                 label: ending ? StationCopy.endingBreak : StationCopy.startCallsAgain,
                 icon: Icons.play_arrow_rounded,
                 busy: ending,
-                onPressed: busy == StationBusy.none ? () => ref.read(stationActionsProvider).endBreak() : null,
+                onPressed: busy == StationBusy.none && !onHold ? () => ref.read(stationActionsProvider).endBreak() : null,
               ),
             ),
+            if (onHold) const OnHoldNote(),
             const SizedBox(height: Space.xs),
             LeaveStationButton(busy: busy),
           ],
@@ -865,6 +877,7 @@ class AwayView extends ConsumerWidget {
     final t = context.tokens;
     final text = Theme.of(context).textTheme;
     final resuming = busy == StationBusy.endingBreak || busy == StationBusy.goingAvailable || busy == StationBusy.cancellingBreak;
+    final onHold = ref.watch(tenantOnHoldProvider);
 
     return StationPage(
       band: StateBand(
@@ -910,10 +923,11 @@ class AwayView extends ConsumerWidget {
               label: resuming ? StationCopy.starting : StationCopy.startCallsAgain,
               icon: Icons.play_arrow_rounded,
               busy: resuming,
-              // The end of the away pause is `/available`.
-              onPressed: busy == StationBusy.none ? () => ref.read(stationActionsProvider).endBreak() : null,
+              // The end of the away pause is `/available`, which an account on hold refuses.
+              onPressed: busy == StationBusy.none && !onHold ? () => ref.read(stationActionsProvider).endBreak() : null,
             ),
           ),
+          if (onHold) const OnHoldNote(),
           const SizedBox(height: Space.xs),
           LinkGate(
             child: QuietActionButton(

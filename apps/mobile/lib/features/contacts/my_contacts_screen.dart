@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
+import '../../core/access/tenant_access.dart' show tenantOnHoldProvider;
 import '../../core/auth/app_gate.dart';
 import '../../core/flags/feature_flags.dart';
 import '../../core/station/station_view.dart';
@@ -18,6 +19,7 @@ import '../campaigns/campaigns_providers.dart';
 import '../performance/logic/en_in_format.dart';
 import '../performance/performance_controller.dart' show statsClockProvider;
 import '../station/logic/format.dart' show formatDueAt, stationPhone;
+import '../station/parts/banners.dart' show TenantAccessBanner;
 import '../station/station_copy.dart';
 import 'my_contacts_controller.dart';
 import 'my_contacts_copy.dart';
@@ -199,6 +201,8 @@ class _BodyState extends ConsumerState<_Body> {
   Widget build(BuildContext context) {
     final state = ref.watch(myContactsControllerProvider(widget.campaignId));
     final gate = ref.watch(myContactsCallGateProvider(widget.campaignId));
+    // The organisation's account is on hold: Call (through the gate) and Retry are off (docs/tenant-access.md).
+    final onHold = ref.watch(tenantOnHoldProvider);
     final now = ref.read(statsClockProvider)();
     final rows = state.rows;
     final summary = state.summary;
@@ -284,6 +288,9 @@ class _BodyState extends ConsumerState<_Body> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (state.refreshing) const SliverToBoxAdapter(child: LinearProgressIndicator(minHeight: 2)),
+          const SliverToBoxAdapter(
+            child: TenantAccessBanner(padding: EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 0)),
+          ),
           SliverToBoxAdapter(
             child: _SummaryCard(
               summary: summary,
@@ -306,6 +313,7 @@ class _BodyState extends ConsumerState<_Body> {
               summary: summary,
               selected: state.selected.length,
               retrying: state.retrying,
+              onHold: onHold,
               onRetryAll: (n) => unawaited(_retry(selectedOnly: false, count: n)),
               onRetrySelected: (n) => unawaited(_retry(selectedOnly: true, count: n)),
               onClearSelection: _controller.clearSelection,
@@ -428,6 +436,7 @@ class _RetryBar extends StatelessWidget {
     required this.summary,
     required this.selected,
     required this.retrying,
+    this.onHold = false,
     required this.onRetryAll,
     required this.onRetrySelected,
     required this.onClearSelection,
@@ -436,6 +445,9 @@ class _RetryBar extends StatelessWidget {
   final MyContactsSummary? summary;
   final int selected;
   final bool retrying;
+
+  /// The organisation's account is on hold: Retry would start calls; the gate's line says why.
+  final bool onHold;
   final void Function(int) onRetryAll;
   final void Function(int) onRetrySelected;
   final VoidCallback onClearSelection;
@@ -448,14 +460,14 @@ class _RetryBar extends StatelessWidget {
       if (selected > 0) ...[
         FilledButton(
           key: const Key('retry-selected'),
-          onPressed: retrying ? null : () => onRetrySelected(selected),
+          onPressed: retrying || onHold ? null : () => onRetrySelected(selected),
           child: Text(retrying ? MyContactsCopy.retrying : MyContactsCopy.retrySelected(selected)),
         ),
         TextButton(key: const Key('clear-selection'), onPressed: onClearSelection, child: const Text(MyContactsCopy.clearSelection)),
       ] else if (s.offersRetry)
         FilledButton.icon(
           key: const Key('retry-all'),
-          onPressed: retrying ? null : () => onRetryAll(s.retry.eligible),
+          onPressed: retrying || onHold ? null : () => onRetryAll(s.retry.eligible),
           icon: const Icon(Icons.replay),
           label: Text(retrying ? MyContactsCopy.retrying : MyContactsCopy.retryAll(s.retry.eligible)),
         ),
