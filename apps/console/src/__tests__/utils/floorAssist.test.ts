@@ -31,6 +31,9 @@ import {
   callbacksDueOf,
   callbacksEmptyText,
   callbacksErrorText,
+  callbacksListCovers,
+  campaignCallbacksHref,
+  campaignCallbacksTab,
 } from '../../utils/agency/accountCallbacks';
 import { CALLBACKS_ERROR, CALLBACKS_REFUSED } from '../../utils/agency/liveFloor';
 import { formatTimeOrDate } from '../../utils/format/date';
@@ -294,6 +297,31 @@ describe('the Callbacks page’s paging (LF32)', () => {
       r('c1', 'k1'), r('c1', 'k2'), r('c2', 'k2'), r('c1', 'k3'),
     ]);
     expect(appendCallbackRows(held, [])).toEqual(held);
+  });
+});
+
+describe('a campaign’s link to the Callbacks page', () => {
+  it('opens the page filtered to the campaign, on Overdue unless asked for later today', () => {
+    expect(campaignCallbacksHref('camp-1')).toBe('/agency/callbacks?campaign=camp-1');
+    expect(campaignCallbacksHref('camp-1', 'overdue')).toBe('/agency/callbacks?campaign=camp-1');
+    expect(campaignCallbacksHref('camp-1', 'today')).toBe('/agency/callbacks?campaign=camp-1&due=today');
+    // The page reads its filter back from the same params.
+    const query = new URLSearchParams(campaignCallbacksHref('a b&c', 'today').split('?')[1]);
+    expect(query.get('campaign')).toBe('a b&c');
+    expect(callbacksDueOf(query.get('due'))).toBe('today');
+  });
+
+  it('is offered only for the campaigns the list holds: running, stopping or paused (LF22)', () => {
+    for (const status of ['running', 'stopping', 'paused']) expect(callbacksListCovers(status)).toBe(true);
+    for (const status of ['draft', 'completed', 'stopped', '', 'archived']) expect(callbacksListCovers(status)).toBe(false);
+    expect(callbacksListCovers(undefined)).toBe(false);
+    expect(callbacksListCovers(null)).toBe(false);
+  });
+
+  it('opens Due later today only when nothing is overdue and something is due later', () => {
+    expect(campaignCallbacksTab({ open_overdue: 3, open_due_today: 5 })).toBe('overdue');
+    expect(campaignCallbacksTab({ open_overdue: 0, open_due_today: 5 })).toBe('today');
+    expect(campaignCallbacksTab({ open_overdue: 0, open_due_today: 0 })).toBe('overdue');
   });
 });
 

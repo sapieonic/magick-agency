@@ -466,9 +466,20 @@ wrap-up redials)" and its link sends `outcome=connected` with no `redial` filter
 connected dial, redials included; adding `redial=0` there would open a shorter list than the number
 beside it. The line under that tile, and under the Overview connect-rate tile, is the rate's own
 fraction in the Performance card's words (IN10): "N people answered, of M first dials placed", one
-person and one dial agreeing, not the tile's count over dials. Numbers
-with no list whose total is theirs are not linked: callbacks due today (due before local midnight),
-the callbacks' open-by-owner counts (booked in range, due ones included), the Unassigned row's dial
+person and one dial agreeing, not the tile's count over dials.
+The Callbacks tab links outside that table, to the account's Callbacks list (LF22, LF32), not a
+contacts or attempts list: "Overdue now" opens it on the campaign's Overdue tab
+(`/agency/callbacks?campaign=<id>`), the line's "due later today" on its Due later today tab
+(`&due=today`), and "See the callbacks" on Overdue, or on Due later today when nothing is overdue and
+something is due later. Both figures are the polled allocation's `callbacks_overdue` and
+`callbacks_due_today` (the tab badge's read, every 10 s; the range read's copy only until it is in),
+and the list's rows are those same sets as of its own read:
+`apps/server/test/integration/agency/callbacks-list.test.ts` pages the list for each campaign and
+checks it against the allocation. None of them links unless the campaign is running, stopping or
+paused (`callbacksListCovers`), the only campaigns the list holds. Numbers
+with no list whose total is theirs are not linked: the allocation table's callbacks per agent, today
+(due before local midnight) and overdue (the Callbacks list has no owner filter),
+the callbacks' open-by-owner counts and "Not dialled yet" (booked in range, due ones included), the Unassigned row's dial
 counters (dials with no session), overrides by outcome (counted by the granting outcome, which no
 filter selects) and carrier failures by error code (the Call attempts list has no error-code filter).
 The table includes disposition rows (a redial chain carries its code only on its last attempt, so

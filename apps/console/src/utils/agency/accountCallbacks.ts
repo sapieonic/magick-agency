@@ -3,6 +3,8 @@ import type {
   AgencyCallbackSource,
   AgencyCallbacksDue,
 } from '@magick-agency/contracts/api/agency/callbacks';
+import { AGENCY_HOME_ACTIVE_STATUSES } from '@magick-agency/contracts/api/agency/home';
+import { CALLBACKS_PATH } from '../consoleNav';
 import { errorStatus } from '../agencyErrors';
 import { CALLBACKS_ERROR, CALLBACKS_REFUSED } from './liveFloor';
 
@@ -15,6 +17,34 @@ import { CALLBACKS_ERROR, CALLBACKS_REFUSED } from './liveFloor';
 /** The page's `?due=` (the tab) and `?campaign=` (the filter). */
 export const CALLBACKS_DUE_PARAM = 'due';
 export const CALLBACKS_CAMPAIGN_PARAM = 'campaign';
+
+/**
+ * The Callbacks page on one campaign's callbacks: the Overdue tab (the page's default, so no
+ * `?due=`) or Due later today. Overdue is the allocation's `callbacks_overdue` (LF22), the number a
+ * campaign's "Overdue now" and its tab badge show, so the list and the figure agree.
+ */
+export function campaignCallbacksHref(campaignId: string, due: AgencyCallbacksDue = 'overdue'): string {
+  const query = new URLSearchParams({ [CALLBACKS_CAMPAIGN_PARAM]: campaignId });
+  if (due === 'today') query.set(CALLBACKS_DUE_PARAM, 'today');
+  return `${CALLBACKS_PATH}?${query.toString()}`;
+}
+
+/**
+ * Whether the Callbacks page lists a campaign's callbacks: only an active campaign's (running,
+ * stopping or paused, LF22's set, `AGENCY_HOME_ACTIVE_STATUSES`). Any other campaign's link would
+ * open an empty list whatever its figures say, so it is not offered.
+ */
+export function callbacksListCovers(status: string | null | undefined): boolean {
+  return status != null && (AGENCY_HOME_ACTIVE_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * The tab a campaign's "See the callbacks" opens: Overdue, unless none is overdue and some are
+ * due later today, when the Overdue tab would only say there are none.
+ */
+export function campaignCallbacksTab(cb: { open_overdue: number; open_due_today: number }): AgencyCallbacksDue {
+  return cb.open_overdue === 0 && cb.open_due_today > 0 ? 'today' : 'overdue';
+}
 
 /** The tab a `?due=` names: `today` only when it says so, otherwise overdue (the read's default). */
 export function callbacksDueOf(value: string | null): AgencyCallbacksDue {

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { ATTEMPT_OUTCOME_LABELS } from '@magick-agency/contracts/api/agency/agency-spine';
 import { LabelWithHint } from '@magick-agency/web-ui/components/HelpTooltip';
 import type { AgencyAttemptOutcome } from '../../../../types/agency';
@@ -19,6 +20,7 @@ import {
   rateValue,
 } from '../../../../utils/agency/insights/rates';
 import { attemptsLink } from '../../../../utils/agency/insights/links';
+import { callbacksListCovers, campaignCallbacksHref, campaignCallbacksTab } from '../../../../utils/agency/accountCallbacks';
 import { insightsCsvFilename } from '../../../../utils/agency/insights/csv';
 import {
   CONNECTED_TILE_HINT,
@@ -28,6 +30,7 @@ import {
   connectRateLine,
   keptOnTimeSub,
   notDialledSub,
+  OVERDUE_NOW_LEAD,
   overdueNowSub,
 } from '../../../../utils/agency/insights/copy';
 import {
@@ -70,6 +73,19 @@ export interface RangeSectionContext {
    * tab's no-agent row is the team's ring-first dials, named "Rung for the team" (CP19).
    */
   predictive?: boolean;
+  /**
+   * The campaign's status as the page shows it. The Callbacks tab links to the account's Callbacks
+   * list only while the campaign is active (`callbacksListCovers`): that list holds no other
+   * campaign's callbacks. Left out, nothing links there.
+   */
+  campaignStatus?: string;
+  /**
+   * The callbacks overdue and due later today as of now, from the polled allocation (the tab
+   * badge's and the Overview tile's read), so "Overdue now" moves with them and with the list it
+   * opens. Null or left out while that read is not in: the range read's copy stands in, which is
+   * the same figure as of when the range was read.
+   */
+  callbacksNow?: { open_overdue: number; open_due_today: number } | null;
 }
 
 /** Outcome order on the page: the connected first, then by how often they happen in a dialler. */
@@ -275,7 +291,11 @@ export function CallbacksSection({ ctx, activity }: { ctx: RangeSectionContext; 
   const cb = activity.callbacks;
   const resolved = cb.kept_on_time + cb.kept_late + cb.missed;
   const onTime = rateFigure(insightsRate(cb.kept_on_time, resolved));
-  const gapNote = callbacksGapNote(cb);
+  // As of now: the polled allocation when it is in, else the range read's copy of it.
+  const now = ctx.callbacksNow ?? { open_overdue: cb.open_overdue, open_due_today: cb.open_due_today };
+  const gapNote = callbacksGapNote({ pending_due: cb.pending_due, open_overdue: now.open_overdue });
+  // The account's Callbacks list, on this campaign: only for an active campaign, the list's set.
+  const listed = callbacksListCovers(ctx.campaignStatus);
   type Owner = AgencyInsightsActivity['callbacks']['by_owner'][number];
   const columns: InsightsColumn<Owner>[] = [
     { key: 'owner', header: 'Owner', render: (row) => (row.agent_user_id === null ? 'Unassigned' : ctx.agentName(row.agent_user_id)), csv: (row) => (row.agent_user_id === null ? 'Unassigned' : ctx.agentName(row.agent_user_id)) },
@@ -296,7 +316,20 @@ export function CallbacksSection({ ctx, activity }: { ctx: RangeSectionContext; 
       id="callbacks"
       title="Callbacks"
       sub={`${ctx.rangeLabel} · on time means dialled within 15 minutes of the booked time`}
-      actions={<CsvButton filename={insightsCsvFilename(ctx.campaignName, 'callbacks', ctx.campaignId)} build={() => tableCsv(columns, cb.by_owner)} />}
+      actions={
+        <>
+          {listed ? (
+            <Link
+              to={campaignCallbacksHref(ctx.campaignId, campaignCallbacksTab(now))}
+              className={`btn-secondary ${styles.toolButton}`}
+              data-testid="callbacks-see-list"
+            >
+              See the callbacks
+            </Link>
+          ) : null}
+          <CsvButton filename={insightsCsvFilename(ctx.campaignName, 'callbacks', ctx.campaignId)} build={() => tableCsv(columns, cb.by_owner)} />
+        </>
+      }
     >
       <StatGrid>
         <Kpi label="Booked" value={formatCount(cb.booked)} sub="In this range" testId="kpi-callbacks-booked" />
@@ -311,14 +344,42 @@ export function CallbacksSection({ ctx, activity }: { ctx: RangeSectionContext; 
           testId="kpi-callbacks-pending"
         />
         {/*
-          As of now, whatever the range: the number the tab badge and the Overview tile show.
-          It led with the callbacks due later today under "Open now", which read as all the
-          open callbacks. Not a link: no contacts filter selects "overdue callbacks".
+          As of now, whatever the range: the number the tab badge and the Overview tile show, from
+          the same polled read. It led with the callbacks due later today under "Open now", which
+          read as all the open callbacks. While the campaign is running, stopping or paused, the
+          figure opens the account's Callbacks list on this campaign's Overdue tab and the line's
+          "due later today" its Due later today tab: the same sets as of their read (LF22, the
+          allocation's `callbacks_overdue` and `callbacks_due_today`). Otherwise neither links, as
+          that list holds those campaigns only.
         */}
         <Kpi
           label="Overdue now"
-          value={formatCount(cb.open_overdue)}
-          sub={overdueNowSub(cb)}
+          value={
+            listed ? (
+              <CountLink
+                to={campaignCallbacksHref(ctx.campaignId)}
+                value={now.open_overdue}
+                label={`${now.open_overdue === 1 ? 'overdue callback' : 'overdue callbacks'}: open the list`}
+              />
+            ) : (
+              formatCount(now.open_overdue)
+            )
+          }
+          sub={
+            listed ? (
+              <>
+                {OVERDUE_NOW_LEAD} ·{' '}
+                <CountLink
+                  to={campaignCallbacksHref(ctx.campaignId, 'today')}
+                  value={now.open_due_today}
+                  label={`${now.open_due_today === 1 ? 'callback' : 'callbacks'} due later today: open the list`}
+                />{' '}
+                more due later today
+              </>
+            ) : (
+              overdueNowSub(now)
+            )
+          }
           testId="kpi-callbacks-open"
         />
       </StatGrid>

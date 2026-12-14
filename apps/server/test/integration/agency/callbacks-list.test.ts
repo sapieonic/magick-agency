@@ -16,6 +16,11 @@ const { proxyAgencyCallbacksRoutes } = await import('../../../src/api/routes/pro
 const { agencyCallbacksRepository, callbacksPageStatement } = await import('../../../src/db/repositories/agency.repository.js');
 const { callbackCodes } = await import('../../../src/db/repositories/agency/assignment-sql.js');
 const { localDayEnd } = await import('../../../src/agency/calling-hours.js');
+const { agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { computeAllocation } = await import('../../../src/agency/insights/allocation.js');
+// The allocation also reads through `packages/db`'s own repositories, which use that package's pool.
+const { initDbPool, closePool } = await import('@magick-agency/db');
+const { TEST_DB_URL } = await import('../../../../../packages/db/test/helpers/test-db.js');
 
 type Page = import('@magick-agency/contracts/api/agency/callbacks').AgencyCallbacksPage;
 type Deps = import('../../../src/api/routes/proxy-agency-callbacks.routes.js').CallbacksRouteDeps;
@@ -61,6 +66,7 @@ async function callback(name: string, campaign: Id, minutesFromNow: number, over
 const owned = (owner: string) => ({ assigned_user_id: owner, assigned_at: new Date() });
 
 beforeAll(async () => {
+  initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 3 });
   await truncateAll();
   await insertTenant({ id: T });
   await insertAccount({ id: A, tenant_id: T });
@@ -118,6 +124,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app?.close();
+  await closePool();
   await closeTestPool();
 });
 
@@ -179,6 +186,31 @@ describe('GET /callbacks on Postgres', () => {
     const { rows } = await getTestPool().query<{ id: string }>(
       `SELECT campaign_id::text AS id FROM agency_contacts WHERE id = ANY($1::uuid[])`, [[ids['closedCampaign'], ids['otherAccount'], ids['otherTenant']]]);
     for (const r of rows) expect((await list(`campaign_id=${r.id}`)).rows).toEqual([]);
+  });
+
+  it('one campaign\'s list is the set its Insights figures count: overdue and due later today (the Callbacks tab links one to the other)', async () => {
+    // A campaign's Callbacks tab shows the allocation's `callbacks_overdue` ("Overdue now") and
+    // `callbacks_due_today`, and links each to this list filtered to the campaign; they must agree.
+    const all = async (query: string) => {
+      const rows: Page['rows'] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Page = await list(`${query}&limit=1${cursor ? `&cursor=${cursor}` : ''}`);
+        rows.push(...page.rows);
+        cursor = page.next_cursor;
+      } while (cursor);
+      return rows;
+    };
+    for (const campaign of [c1, c2]) {
+      const record = (await agencyCampaignRepository.findById(campaign.id))!;
+      const { totals } = await computeAllocation(record);
+      const overdue = await all(`campaign_id=${campaign.id}`);
+      const today = await all(`campaign_id=${campaign.id}&due=today`);
+      expect(overdue.length, `${record.name} overdue`).toBe(totals.callbacks_overdue);
+      expect(today.length, `${record.name} due later today`).toBe(totals.callbacks_due_today);
+    }
+    // Not vacuous: owned, pool and inbound-booked callbacks are all in the overdue count.
+    expect((await computeAllocation((await agencyCampaignRepository.findById(c1.id))!)).totals).toMatchObject({ callbacks_overdue: 4, callbacks_due_today: 1 });
   });
 
   it('another account, and another tenant, see none of these', async () => {

@@ -151,8 +151,12 @@ jobs:
             apps/*/node_modules/.cache/tsc
             packages/*/node_modules/.cache/tsc
           key: tsc-${{ runner.os }}-${{ github.sha }}
+      # One package at a time: each suite already runs its files on every core, and the console and
+      # server suites side by side starve each other (8 min for the server's, not 3, and its timing
+      # guards and 5 s timeouts fail). With every package in scope the order kept them apart; a
+      # diff reaching only those two (and e2e) started them together.
       - if: needs.changes.outputs.any == 'true'
-        run: pnpm --workspace-concurrency=4 $FILTERS run test
+        run: pnpm --workspace-concurrency=1 $FILTERS run test
       # The server tests that read the web UIs, docker/ and the whole repository (docs/
       # included), when the server's own suite is not in scope.
       - name: Server repository guards
