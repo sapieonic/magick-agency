@@ -804,6 +804,37 @@ describe('DialerAnalysisRunner.run', () => {
       expect(transcribe).toHaveBeenCalledOnce();
     });
 
+    // TR3 (ClickUp 14ygtkjhkvn): a recording that starts before the answer is longer than the
+    // talk time by its ringing. Bounded by the talk time, the transcript of a 20 s call that
+    // rang for 25 s held the ringing and the greeting and stopped before the rest.
+    it('a file longer than the talk time (ringing before the answer) is transcribed whole, not cut at the talk time', async () => {
+      mockWebrtcRepo.findById.mockResolvedValue(makeCall({ recording_duration_seconds: null, talk_time_seconds: 20 }));
+      filesReturn(mp3(45.3));
+      const transcribe = vi.fn().mockResolvedValue(spokenUntil(44));
+
+      expect(await runner(transcribe, retries(2)).run(makeJob({ attempts: 1 }))).toBe('completed');
+
+      expect(transcribe).toHaveBeenCalledOnce();
+      expect(transcribe.mock.calls[0]![0]).toMatchObject({ expectedDurationSeconds: 46 });
+      expect(mockJobRepo.completeWithAnalysis).toHaveBeenCalledOnce();
+    });
+
+    it('a file a little shorter than the talk time is still read to the call\'s end', async () => {
+      filesReturn(mp3(98.6));
+      const transcribe = vi.fn().mockResolvedValue(spokenUntil(90));
+
+      expect(await runner(transcribe, retries(2)).run(makeJob({ attempts: 1 }))).toBe('completed');
+      expect(transcribe.mock.calls[0]![0]).toMatchObject({ expectedDurationSeconds: 100 });
+    });
+
+    it('a file whose length cannot be read is transcribed against the talk time, as before', async () => {
+      fetchReturns('not an mp3 or a wav');
+      const transcribe = vi.fn().mockResolvedValue(FULL);
+
+      expect(await runner(transcribe, retries(2)).run(makeJob({ attempts: 1 }))).toBe('completed');
+      expect(transcribe.mock.calls[0]![0]).toMatchObject({ expectedDurationSeconds: 100 });
+    });
+
     it('a WAV holding the call is analysed though its speech ends early', async () => {
       filesReturn(wav(99));
       const transcribe = vi.fn().mockResolvedValue(spokenUntil(20));
