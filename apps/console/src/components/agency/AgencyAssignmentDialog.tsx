@@ -414,7 +414,7 @@ export function AgencyAssignmentDialog({
                     checked={draft.unassignSource === 'agent'}
                     onChange={() => update({ unassignSource: 'agent' })}
                   />
-                  One agent’s open contacts
+                  One agent’s open and out-of-attempts contacts
                 </label>
                 <label className={styles.option}>
                   <input
@@ -430,7 +430,7 @@ export function AgencyAssignmentDialog({
               {draft.unassignSource === 'agent' ? (
                 <>
                   {agentPicker('Agent', draft.fromId, (fromId) => update({ fromId }), sources, 'assign-from')}
-                  {countBox('How many (blank for all their open contacts)', 'All')}
+                  {countBox('How many (blank for all of them)', 'All')}
                 </>
               ) : null}
             </>

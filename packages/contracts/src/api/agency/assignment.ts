@@ -160,8 +160,9 @@ export interface AgencyAssignmentReassign extends AgencyAssignmentGrouping {
 }
 
 /**
- * Back to the pool: one agent's open contacts (`from_user_id`, optionally the first `count`), or
- * the given contacts (`contact_ids`). Exactly one of `from_user_id` / `contact_ids`.
+ * Back to the pool: one agent's open and exhausted contacts (`from_user_id`, optionally the first
+ * `count`), or the given contacts (`contact_ids`). Exactly one of `from_user_id` / `contact_ids`.
+ * Exhausted ones move too, since `filter` can hand them out; reached and suppressed ones stay.
  */
 export interface AgencyAssignmentUnassign extends AgencyAssignmentGrouping {
   kind: 'unassign';

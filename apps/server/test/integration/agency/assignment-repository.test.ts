@@ -371,6 +371,33 @@ describe('reassign, unassign, rebalance', () => {
     expect(await ownerOf(ids[5]!)).toBe(agents[0]);
   });
 
+  it('unassign takes back exhausted contacts a filter handed out; reached and suppressed ones stay', async () => {
+    const ids = await seed(6);
+    await getTestPool().query(`UPDATE agency_contacts SET state = 'exhausted', attempt_count = 3, last_outcome = 'no_answer' WHERE id = ANY($1::uuid[])`, [ids.slice(0, 4)]);
+    // "By filter" on the exhausted state: pool contacts in any state go to the agent.
+    const given = await commitPreviewed(op({ kind: 'filter', agent_user_ids: [agents[0]], filter: { states: ['exhausted'] } }));
+    expect(given.outcome.ok && given.outcome.result.moved).toBe(4);
+    await getTestPool().query(`UPDATE agency_contacts SET state = 'completed', assigned_user_id = $2 WHERE id = $1`, [ids[4], agents[0]]);
+    await getTestPool().query(`UPDATE agency_contacts SET state = 'suppressed', assigned_user_id = $2 WHERE id = $1`, [ids[5], agents[0]]);
+
+    // By agent: the exhausted ones go back, the reached and suppressed ones stay.
+    const byAgent = await commitPreviewed(op({ kind: 'unassign', from_user_id: agents[0], count: 3 }));
+    expect(byAgent.preview).toMatchObject({ matched: 4, moving: 3, to_pool: 3 });
+    expect(byAgent.outcome.ok && byAgent.outcome.result.moved).toBe(3);
+    for (const i of [0, 1, 2]) expect(await ownerOf(ids[i]!)).toBeNull();
+
+    // By ticked rows: the exhausted one goes back; the reached and suppressed ids are skipped.
+    const byIds = await commitPreviewed(op({ kind: 'unassign', contact_ids: [ids[3], ids[4], ids[5]] }));
+    expect(byIds.preview).toMatchObject({ matched: 1, moving: 1, to_pool: 1 });
+    expect(byIds.outcome.ok && byIds.outcome.result.moved).toBe(1);
+    expect(await ownerOf(ids[3]!)).toBeNull();
+    expect(await ownerOf(ids[4]!)).toBe(agents[0]);
+    expect(await ownerOf(ids[5]!)).toBe(agents[0]);
+    const { rows } = await getTestPool().query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM agency_contact_assignment_events WHERE reason = 'unassign' AND to_user_id IS NULL`);
+    expect(rows[0]!.n).toBe(4);
+  });
+
   it('rebalance: never-attempted contacts move from above the average to below, attempted ones stay', async () => {
     const ids = await seed(12);
     await give(agents[0]!, ids.slice(0, 11));
