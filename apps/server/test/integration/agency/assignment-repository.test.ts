@@ -377,12 +377,12 @@ describe('reassign, unassign, rebalance', () => {
     // "By filter" on the exhausted state: pool contacts in any state go to the agent.
     const given = await commitPreviewed(op({ kind: 'filter', agent_user_ids: [agents[0]], filter: { states: ['exhausted'] } }));
     expect(given.outcome.ok && given.outcome.result.moved).toBe(4);
-    await getTestPool().query(`UPDATE agency_contacts SET state = 'completed', assigned_user_id = $2 WHERE id = $1`, [ids[4], agents[0]]);
-    await getTestPool().query(`UPDATE agency_contacts SET state = 'suppressed', assigned_user_id = $2 WHERE id = $1`, [ids[5], agents[0]]);
+    await getTestPool().query(`UPDATE agency_contacts SET state = 'completed', assigned_user_id = $2, assigned_at = now() WHERE id = $1`, [ids[4], agents[0]]);
+    await getTestPool().query(`UPDATE agency_contacts SET state = 'suppressed', assigned_user_id = $2, assigned_at = now() WHERE id = $1`, [ids[5], agents[0]]);
 
     // By agent: the exhausted ones go back, the reached and suppressed ones stay.
     const byAgent = await commitPreviewed(op({ kind: 'unassign', from_user_id: agents[0], count: 3 }));
-    expect(byAgent.preview).toMatchObject({ matched: 4, moving: 3, to_pool: 3 });
+    expect(byAgent.preview).toMatchObject({ matched: 3, moving: 3, to_pool: 3 });
     expect(byAgent.outcome.ok && byAgent.outcome.result.moved).toBe(3);
     for (const i of [0, 1, 2]) expect(await ownerOf(ids[i]!)).toBeNull();
 
