@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2](https://github.com/sapieonic/magick-agency/compare/e2e-v0.4.1...e2e-v0.4.2) (2026-12-14)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @magick-agency/server bumped to 0.45.1
+
 ## [0.4.1](https://github.com/sapieonic/magick-agency/compare/e2e-v0.4.0...e2e-v0.4.1) (2026-12-13)
 
 

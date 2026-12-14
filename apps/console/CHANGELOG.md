@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.44.0](https://github.com/sapieonic/magick-agency/compare/console-v0.43.1...console-v0.44.0) (2026-12-14)
+
+
+### Features
+
+* **console:** link a campaign's Callbacks tab to its callbacks list ([#164](https://github.com/sapieonic/magick-agency/issues/164)) ([25d3ad5](https://github.com/sapieonic/magick-agency/commit/25d3ad5d607695715c43f781ca50b1de60c707e1))
+
+
+### Bug Fixes
+
+* **console:** drop the press-save banner once a save is refused for good ([#169](https://github.com/sapieonic/magick-agency/issues/169)) ([8da41a4](https://github.com/sapieonic/magick-agency/commit/8da41a4ee5a4eefa47411f72e4deaea38fcb6133))
+* **server,console,contracts:** hide the AI vendor and model on call summaries ([#168](https://github.com/sapieonic/magick-agency/issues/168)) ([d14e2a7](https://github.com/sapieonic/magick-agency/commit/d14e2a73aa8829091cc86232299c8ccb888501a3))
+* **server,console:** let unassign return exhausted contacts to the pool ([#166](https://github.com/sapieonic/magick-agency/issues/166)) ([eb45934](https://github.com/sapieonic/magick-agency/commit/eb45934631b27a08885a84fd15bf24426c3699bf))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.40.1
+    * @magick-agency/domain bumped to 0.22.2
+
 ## [0.43.1](https://github.com/sapieonic/magick-agency/compare/console-v0.43.0...console-v0.43.1) (2026-12-13)
 
 

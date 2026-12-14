@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.45.1](https://github.com/sapieonic/magick-agency/compare/server-v0.45.0...server-v0.45.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **server,console,contracts:** hide the AI vendor and model on call summaries ([#168](https://github.com/sapieonic/magick-agency/issues/168)) ([d14e2a7](https://github.com/sapieonic/magick-agency/commit/d14e2a73aa8829091cc86232299c8ccb888501a3))
+* **server,console:** let unassign return exhausted contacts to the pool ([#166](https://github.com/sapieonic/magick-agency/issues/166)) ([eb45934](https://github.com/sapieonic/magick-agency/commit/eb45934631b27a08885a84fd15bf24426c3699bf))
+* **server:** transcribe a call's whole recording, not only its first talk-time seconds ([#167](https://github.com/sapieonic/magick-agency/issues/167)) ([6c39bee](https://github.com/sapieonic/magick-agency/commit/6c39bee5e3d6edd96b43ed6020015e102c30b622))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.40.1
+    * @magick-agency/db bumped to 0.36.1
+    * @magick-agency/domain bumped to 0.22.2
+  * devDependencies
+    * @magick-agency/report-renderer bumped to 0.7.2
+
 ## [0.45.0](https://github.com/sapieonic/magick-agency/compare/server-v0.44.0...server-v0.45.0) (2026-12-13)
 
 

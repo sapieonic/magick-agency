@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.40.1](https://github.com/sapieonic/magick-agency/compare/contracts-v0.40.0...contracts-v0.40.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **server,console,contracts:** hide the AI vendor and model on call summaries ([#168](https://github.com/sapieonic/magick-agency/issues/168)) ([d14e2a7](https://github.com/sapieonic/magick-agency/commit/d14e2a73aa8829091cc86232299c8ccb888501a3))
+* **server,console:** let unassign return exhausted contacts to the pool ([#166](https://github.com/sapieonic/magick-agency/issues/166)) ([eb45934](https://github.com/sapieonic/magick-agency/commit/eb45934631b27a08885a84fd15bf24426c3699bf))
+
 ## [0.40.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.39.0...contracts-v0.40.0) (2026-12-13)
 
 
