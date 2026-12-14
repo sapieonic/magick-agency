@@ -140,14 +140,15 @@ export interface RecordingRedirectBody {
   redirect_url: string;
 }
 
-/** Provenance of the transcription pass that produced `conversation_log`. */
-export interface TranscriptMeta {
-  provider: 'gemini' | 'sarvam';
-  model: string;
+/**
+ * What a tenant is told about the transcription pass that produced `conversation_log`. The
+ * stored meta also names the transcriber's vendor and model, its latency and the recording URL it
+ * read; the server never sends those (`tenantTranscriptMeta`, an allow-list).
+ */
+export interface TenantTranscriptMeta {
   detected_language: string;
   duration_seconds: number;
   turn_count: number;
-  latency_ms: number;
   transcribed_at: string;
   /**
    * True when diarization was unavailable and every turn is `unknown`. The UI
@@ -155,7 +156,6 @@ export interface TranscriptMeta {
    * than no labels at all.
    */
   diarization_failed?: boolean;
-  source_url?: string;
 }
 
 /**
@@ -215,8 +215,8 @@ export interface WebRtcCallRecord {
   call_analysis?: CallAnalysisResult | null;
   /** Detail-only. The diarized transcript. */
   conversation_log?: DialerTranscriptEntry[] | null;
-  /** Detail-only. Transcription provenance. */
-  transcript_meta?: TranscriptMeta | null;
+  /** Detail-only. Transcription provenance, without the vendor or model. */
+  transcript_meta?: TenantTranscriptMeta | null;
   created_at: string;
   updated_at: string;
 }

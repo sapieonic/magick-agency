@@ -869,13 +869,17 @@ Files: `agency-error-handler.ts`, `auth.middleware.ts`, `client-log-context.ts`,
 Response serialisers for campaigns and calls. A tenant-facing call's `error_message` is the
 vendor-free sentence for its `error_code` (`call-error-message.ts`), never the row's raw text
 (kept in the row and the logs). `formatWebRtcCallResponse` takes the call's `analysis_delay` as a
-required argument (decision AD1) and serves it only beside `pending`.
+required argument (decision AD1) and serves it only beside `pending`. No AI vendor or model reaches
+a tenant: `call_analysis` goes out without `_meta` (`tenantCallAnalysis`) and `transcript_meta`
+as an allow-list (`tenantTranscriptMeta`: language, duration, turn count, time, diarization),
+so the transcriber's vendor, model and `source_url` stay in the row.
 
 Files: `agency-campaign.response.ts`, `call-error-message.ts`, `webrtc-call.response.ts`
 
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/branding/call-error-message.test.ts` | 13 |
+| `apps/server/test/unit/api/webrtc-call-response-ai-vendor.test.ts` | 5 |
 
 ### `apps/server/src/api/routes/`
 
@@ -2376,7 +2380,7 @@ Campaign setup's presentation pieces (CS, `docs/campaign-setup.md` §2), with no
 | `apps/console/src/__tests__/components/AudioWaveform.test.tsx` | 9 |
 | `apps/console/src/__tests__/components/BestHours.test.tsx` | 22 |
 | `apps/console/src/__tests__/components/BestHoursMatrix.test.tsx` | 17 |
-| `apps/console/src/__tests__/components/CallDetailSections.analysis.test.tsx` | 15 |
+| `apps/console/src/__tests__/components/CallDetailSections.analysis.test.tsx` | 16 |
 | `apps/console/src/__tests__/components/CallDetailView.test.tsx` | 21 |
 | `apps/console/src/__tests__/components/CallFieldsForm.test.tsx` | 4 |
 | `apps/console/src/__tests__/components/CallerIdPicker.test.tsx` | ~7 |
@@ -3026,6 +3030,7 @@ Scenario, flow, guard and setup tests that span several modules.
 | `apps/console/src/__tests__/AuthContext.session.test.tsx` | 8 |
 | `apps/console/src/__tests__/agencyBucketDates.timezone.test.tsx` | 8 |
 | `apps/console/src/__tests__/analysisProfileForm.test.ts` | 15 |
+| `apps/console/src/__tests__/branding/noAiVendor.test.ts` (no AI vendor or model name in shipped source) | 2 |
 | `apps/console/src/__tests__/branding/noParentBrand.test.ts` | 5 |
 | `apps/console/src/__tests__/client.test.ts` | 26 |
 | `apps/console/src/__tests__/devProxyPrefixes.test.ts` | 2 |

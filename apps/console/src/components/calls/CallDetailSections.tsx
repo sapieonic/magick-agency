@@ -47,7 +47,6 @@ export function AnalysisSection({ analysis, source }: { analysis: CallAnalysisRe
   const topics = common?.key_topics ?? analysis.key_topics;
   const quality = common?.conversation_quality ?? analysis.conversation_quality;
   const custom = analysis.custom ?? analysis.custom_dimensions;
-  const meta = analysis._meta;
 
   return (
     <div className={styles.card}>
@@ -59,11 +58,6 @@ export function AnalysisSection({ analysis, source }: { analysis: CallAnalysisRe
             {source}
           </span>
         ) : null}
-        {meta?.model && (
-          <span className={styles.analysisMeta}>
-            {meta.provider}/{meta.model} &middot; {meta.latency_ms ? `${(meta.latency_ms / 1000).toFixed(1)}s` : ''}
-          </span>
-        )}
       </h3>
 
       {summary && (
