@@ -680,9 +680,11 @@ function StationScreen({
       return <StationBanner tone="quiet" icon={<Info size={22} />} testId="inbound-notice">{inbound.notice}</StationBanner>;
     }
     // The supervisor's hold outlives Save (the screen stays until they let go); 05d's time-over
-    // goes with it (the save is on its way).
+    // goes with it (the save is on its way), and with a final refusal too: Save is then
+    // disabled, so "press Save" would be wrong, and the refusal under the pad says what
+    // happened to the call.
     const supervisorHeld = wrapup?.heldReason === 'supervisor_hold';
-    if (screen === 'happened' && (supervisorHeld || (holding && !cons.dispositionSubmitted))) {
+    if (screen === 'happened' && (supervisorHeld || (holding && !cons.dispositionSubmitted && !cons.saveClosed))) {
       const supervisor = supervisorHeld;
       return (
         <StationBanner tone="over" icon={<TriangleAlert size={22} />} testId={supervisor ? 'supervisor-hold' : 'time-over'}>
