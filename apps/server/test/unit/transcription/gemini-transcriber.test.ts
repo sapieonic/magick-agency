@@ -21,7 +21,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-const { GeminiTranscriber } = await import('../../../src/transcription/gemini-transcriber.js');
+const { GeminiTranscriber, NOT_SPEECH_LINE } = await import('../../../src/transcription/gemini-transcriber.js');
 const { TranscriptionError } = await import('../../../src/transcription/types.js');
 const { createAiClient } = await import('../../../src/ai/index.js');
 
@@ -383,5 +383,26 @@ describe('GeminiTranscriber', () => {
     const prompt = mocks.generateContent.mock.calls[0]![0].contents[0].parts[1].text as string;
     expect(prompt).toContain('channel 0 = agent');
     expect(prompt).toContain('channel 1 = customer');
+  });
+
+  // TR3 (ClickUp 14ygtkjhkvn): a recording can open with ringing or a caller tune before the answer.
+  it('tells the model that ringing, caller tunes and announcements before the answer are not turns', async () => {
+    mocks.generateContent.mockResolvedValueOnce(turnsResp([{ speaker: 'agent', text: 'Hi' }]));
+
+    await makeTranscriber(CFG).transcribe({ audio: makeAudio(), mimeType: 'audio/mpeg', expectedDurationSeconds: 10 });
+
+    const prompt = mocks.generateContent.mock.calls[0]![0].contents[0].parts[1].text as string;
+    expect(prompt).toContain(NOT_SPEECH_LINE);
+    expect(NOT_SPEECH_LINE).toMatch(/ringing/);
+    expect(NOT_SPEECH_LINE).toMatch(/caller tunes/);
+  });
+
+  it('asks for the whole file it is told the length of, so speech after the talk time is not cut', async () => {
+    mocks.generateContent.mockResolvedValueOnce(turnsResp([{ speaker: 'agent', text: 'Hi' }]));
+
+    await makeTranscriber(CFG).transcribe({ audio: makeAudio(), mimeType: 'audio/mpeg', expectedDurationSeconds: 46 });
+
+    const prompt = mocks.generateContent.mock.calls[0]![0].contents[0].parts[1].text as string;
+    expect(prompt).toContain('from 0 to 46 seconds');
   });
 });

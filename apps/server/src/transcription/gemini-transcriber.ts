@@ -368,6 +368,16 @@ function coerceRole(raw: unknown): DialerSpeakerRole {
 }
 
 /**
+ * What is not a turn. A carrier's recording can start before the customer answers, so it
+ * may open with ringing, a caller tune or a network announcement; none of that is either
+ * party speaking (TR3).
+ */
+export const NOT_SPEECH_LINE =
+  'The recording may begin before the call is answered: ringing, ringback tones, caller tunes, music and ' +
+  'recorded network or operator announcements are not turns. Do not transcribe them; start with the first ' +
+  'words the agent or the customer speaks.';
+
+/**
  * The diarization prompt. Getting agent vs. customer backwards
  * inverts every per-speaker insight, so the situation is stated explicitly.
  */
@@ -382,6 +392,7 @@ function diarizationPrompt(win: Window, contextTurns: DialerTranscriptEntry[], l
   );
   lines.push('');
   lines.push('Transcribe the spoken turns faithfully. Do NOT summarize, translate, or add commentary.');
+  lines.push(NOT_SPEECH_LINE);
   if (languageHint) lines.push(`The primary language is likely "${languageHint}", but transcribe what is actually spoken.`);
   if (win.end !== undefined) {
     lines.push(
@@ -417,6 +428,7 @@ function channelPrompt(channelRoles: Record<number, DialerSpeakerRole>, win: Win
       'speakers — use the channel mapping.',
   );
   lines.push('Transcribe the spoken turns faithfully. Do NOT summarize, translate, or add commentary.');
+  lines.push(NOT_SPEECH_LINE);
   if (languageHint) lines.push(`The primary language is likely "${languageHint}", but transcribe what is actually spoken.`);
   if (win.end !== undefined) {
     lines.push(

@@ -614,9 +614,12 @@ export class DialerAnalysisRunner {
       let truncated: TruncatedAudio;
       if (fileLength) {
         if (!fileIsShort(fileLength.seconds, expectedSeconds)) {
-          // The file holds the call: analysed, however early the speech in it ends.
+          // The file holds the call: analysed, however early the speech in it ends. The
+          // transcriber is given the file's length, not the talk time: a recording can start
+          // before the answer (ringing, a caller tune), and a transcript bounded by the talk
+          // time would stop that much before the call's end (TR3).
           transcriptions++;
-          const done = await this.transcribeFetched(ctx, fetched);
+          const done = await this.transcribeFetched(ctx, fetched, transcribeSeconds(fileLength.seconds, expectedSeconds));
           succeeded(done, { lengthFrom: 'file', fileSeconds: roundSeconds(fileLength.seconds), recordingFormat: fileLength.format });
           return done;
         }
@@ -673,6 +676,8 @@ export class DialerAnalysisRunner {
   private async transcribeFetched(
     ctx: { jobId: string; generation: number; recordingDurationSeconds: number | null; languageHint: string | undefined },
     fetched: FetchedRecording,
+    /** The audio to transcribe, in seconds: the file's measured length when known, else the call's. */
+    audioSeconds: number | undefined = ctx.recordingDurationSeconds ?? undefined,
   ): Promise<{ result: TranscriptionResult; audio: AnalysisAudio }> {
     const transcribeStart = Date.now();
     const result: TranscriptionResult = await this.transcriber.transcribe(
@@ -682,7 +687,7 @@ export class DialerAnalysisRunner {
         languageHint: ctx.languageHint,
         // Mono carrier recording today; forward-looking — no channel map.
         channelRoles: undefined,
-        expectedDurationSeconds: ctx.recordingDurationSeconds ?? undefined,
+        expectedDurationSeconds: audioSeconds,
       },
       async () => {
         await this.assertClaimActive(ctx.jobId, ctx.generation);
@@ -963,6 +968,15 @@ function coveredSeconds(entries: DialerTranscriptEntry[], fallback: number): num
 }
 
 /** analysis_audio_seconds = min(recording duration, transcriber-reported duration); recorded, not charged. */
+/**
+ * The seconds of a measured file to transcribe: the whole file, rounded up so its last
+ * fraction of a second is not cut off, and never less than the call's expected length (a
+ * file within the truncation grace is still read to the call's end, as before TR3).
+ */
+export function transcribeSeconds(fileSeconds: number, expectedSeconds: number): number {
+  return Math.max(Math.ceil(fileSeconds), expectedSeconds);
+}
+
 function billableAudioSeconds(recordingDurationSeconds: number | undefined, transcriberDurationSeconds: number): number {
   const t = Math.max(0, Math.round(transcriberDurationSeconds));
   if (recordingDurationSeconds == null || recordingDurationSeconds <= 0) return t;
