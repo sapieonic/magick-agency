@@ -380,7 +380,7 @@ describe('reassign, unassign, rebalance', () => {
     await getTestPool().query(`UPDATE agency_contacts SET state = 'completed', assigned_user_id = $2, assigned_at = now() WHERE id = $1`, [ids[4], agents[0]]);
     await getTestPool().query(`UPDATE agency_contacts SET state = 'suppressed', assigned_user_id = $2, assigned_at = now() WHERE id = $1`, [ids[5], agents[0]]);
 
-    // By agent: the exhausted ones go back, the reached and suppressed ones stay.
+    // By agent, the first 3 in roster order: exhausted ones go back.
     const byAgent = await commitPreviewed(op({ kind: 'unassign', from_user_id: agents[0], count: 3 }));
     expect(byAgent.preview).toMatchObject({ matched: 3, moving: 3, to_pool: 3 });
     expect(byAgent.outcome.ok && byAgent.outcome.result.moved).toBe(3);
@@ -393,6 +393,10 @@ describe('reassign, unassign, rebalance', () => {
     expect(await ownerOf(ids[3]!)).toBeNull();
     expect(await ownerOf(ids[4]!)).toBe(agents[0]);
     expect(await ownerOf(ids[5]!)).toBe(agents[0]);
+
+    // By agent, all of them: only the reached and suppressed ones are left, and none of them moves.
+    const rest = await repo.agencyAssignmentRepository.preview(op({ kind: 'unassign', from_user_id: agents[0] }), scope());
+    expect(rest).toMatchObject({ matched: 0, moving: 0, to_pool: 0 });
     const { rows } = await getTestPool().query<{ n: number }>(
       `SELECT count(*)::int AS n FROM agency_contact_assignment_events WHERE reason = 'unassign' AND to_user_id IS NULL`);
     expect(rows[0]!.n).toBe(4);

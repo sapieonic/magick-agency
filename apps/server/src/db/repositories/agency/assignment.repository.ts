@@ -184,7 +184,8 @@ function specFor(op: Exclude<CanonicalAssignment, { kind: 'rebalance' | typeof A
     case 'unassign': {
       // Back to the pool: open contacts and exhausted ones (CA2). `filter` hands out pool contacts
       // in any state, so an exhausted contact can be given to an agent, and unassign must be able
-      // to take it back. Reached and suppressed rows stay put; live ones are `skipped_live`.
+      // to take it back. Reached and suppressed rows stay put. By ids, a live one is counted
+      // `skipped_live`; by agent, live ones are not selected at all.
       const back = `c.state IN ${UNASSIGNABLE_STATES_SQL}`;
       if (op.contactIds) {
         return {
