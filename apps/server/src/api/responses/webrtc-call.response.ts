@@ -23,13 +23,14 @@ export function tenantCallAnalysis(analysis: CallAnalysisResult | null): Omit<Ca
  * in the row. A key added to the stored meta is withheld until it is added here.
  */
 export function tenantTranscriptMeta(meta: TranscriptMeta | null): TenantTranscriptMeta | null {
-  if (!meta || typeof meta !== 'object') return null;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
   return {
     detected_language: meta.detected_language,
     duration_seconds: meta.duration_seconds,
     turn_count: meta.turn_count,
     transcribed_at: meta.transcribed_at,
-    ...(meta.diarization_failed !== undefined ? { diarization_failed: meta.diarization_failed } : {}),
+    // Only a boolean: a stored null or other stray value is left out, as on older rows.
+    ...(typeof meta.diarization_failed === 'boolean' ? { diarization_failed: meta.diarization_failed } : {}),
   };
 }
 

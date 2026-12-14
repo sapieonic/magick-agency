@@ -990,7 +990,9 @@ every account the caller belongs to (CH2) where every internal handler is single
   `call_analysis_profiles`, served at `/proxy/call-analysis-profiles`. The stored analysis's
   `_meta` has `prompt_tokens`, `completion_tokens` and, when the provider reports them,
   `thinking_tokens` (absent on older rows; Gemini bills them as output on top of
-  `completion_tokens`). Every answered request logs one line, "Post-call analysis response"
+  `completion_tokens`). `_meta` is the service's own: a tenant's call detail gets the analysis
+  without it, and `transcript_meta` without the transcriber's provider, model and `source_url`
+  (`webrtc-call.response.ts`). Every answered request logs one line, "Post-call analysis response"
   (component `post-call-analysis`: `callId`, `provider`, `model`, `modelVersion`, `purpose`,
   `input`, `outcome`, `finishReason`, `durationMs`, `promptTokens`, `candidateTokens`,
   `thoughtTokens`, `totalTokens`; with a fallback configured, `fallback` and the provider and

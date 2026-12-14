@@ -95,8 +95,11 @@ describe('a call`s summary and transcript, as a tenant sees them', () => {
     expect(body.transcript_meta).toBeNull();
   });
 
-  it('leave out `diarization_failed` when the stored meta has none', () => {
+  it('leave out `diarization_failed` when the stored meta has none, or not a boolean', () => {
     const { diarization_failed: _d, ...rest } = TRANSCRIPT_META;
     expect(tenantTranscriptMeta(rest)).not.toHaveProperty('diarization_failed');
+    const stray = { ...TRANSCRIPT_META, diarization_failed: null } as unknown as TranscriptMeta;
+    expect(tenantTranscriptMeta(stray)).not.toHaveProperty('diarization_failed');
+    expect(tenantTranscriptMeta([] as unknown as TranscriptMeta)).toBeNull();
   });
 });

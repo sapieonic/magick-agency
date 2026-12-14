@@ -4,7 +4,8 @@ import { gitIgnoredFilter } from '../../../../../tooling/git-ignored.mjs';
 
 /**
  * The source scanner the branding guards share (`noParentBrand.test.ts`,
- * `britishSpelling.test.ts`): which files ship, and their code with comments out.
+ * `britishSpelling.test.ts`, `noAiVendor.test.ts`): which files ship, and their code with
+ * comments out.
  * Test helpers stay within one app, so super-admin has its own copy.
  */
 

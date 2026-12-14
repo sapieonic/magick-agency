@@ -208,7 +208,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/agency-ingest-audit.test.ts` | 5 |
 | `apps/server/test/unit/agency/agency-actor.test.ts` | 6 |
 | `apps/server/test/unit/agency/agency-agent-identity.test.ts` | 9 |
-| `apps/server/test/unit/agency/agency-call-read-routes.test.ts` | 33 |
+| `apps/server/test/unit/agency/agency-call-read-routes.test.ts` | 34 |
 | `apps/server/test/unit/agency/agency-campaign-config.test.ts` | 92 |
 | `apps/server/test/unit/agency/agency-column-analysis.test.ts` (and the header rule shared with the Excel conversion) | 17 |
 | `apps/server/test/unit/agency/agency-csv-ingest.isolation.test.ts` | 4 |

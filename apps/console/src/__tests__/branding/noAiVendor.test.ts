@@ -8,8 +8,10 @@ import { shippedFiles, stripComments } from './sourceScan';
  * The console never names the AI vendor or model behind a summary, a transcript or a coaching
  * reading (ClickUp 14ygtkjhm1u: the Call Analysis card showed `gemini/gemini-2.5-flash`). Which
  * vendor runs the analysis is the service's business. The server strips it from what it sends
- * (`tenantCallAnalysis`, `tenantTranscriptMeta`); this scan stops a screen from printing one
- * of its own.
+ * (`tenantCallAnalysis`, `tenantTranscriptMeta`) and the wire types no longer carry it, so a
+ * screen cannot read one. This scan covers the rest: a vendor or model written into the
+ * console's own copy. Bare model words that are also plain English ("flash", "sonnet") are
+ * not in the pattern; they would fire on ordinary copy.
  *
  * A source scan, like `noParentBrand.test.ts`: every non-test file under `src/` with comments
  * stripped, so a note about which vendor a module once called is documentation, not product.
@@ -18,7 +20,7 @@ import { shippedFiles, stripComments } from './sourceScan';
 const srcRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const appRoot = dirname(srcRoot);
 
-const AI_VENDOR = /gemini|sarvam|open_?ai|anthropic|claude|chatgpt|deepgram|\bgpt-?[0-9o]/i;
+const AI_VENDOR = /gemini|sarvam|saarika|\bopen_?ai(?![a-z])|anthropic|claude|chatgpt|deepgram|\bgpt-?[0-9o]/i;
 
 function vendorMentions(): string[] {
   return shippedFiles(srcRoot, new Set(['.ts', '.tsx', '.css', '.json', '.html'])).flatMap((path) => {
@@ -39,5 +41,6 @@ describe('no AI vendor or model name ships in the console', () => {
       expect(AI_VENDOR.test(leak), leak).toBe(true);
     }
     expect(AI_VENDOR.test('The AI service is not available right now.')).toBe(false);
+    expect(AI_VENDOR.test('openAiring')).toBe(false);
   });
 });
