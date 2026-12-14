@@ -69,19 +69,11 @@
   display: flex;
 }
 
-.analysisMeta {
-  font-weight: 400;
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-left: auto;
-  font-family: var(--font-mono);
-}
-
 /*
  * Where a card's values came from — "Agent" (typed or picked on the call) or
- * "AI" (extracted from the recording). A badge, not the muted mono meta beside
- * it: telling the two apart is the point of the label, and as 11px muted text it
- * was the faintest thing on the card.
+ * "AI" (extracted from the recording). A badge, not muted mono text: telling the
+ * two apart is the point of the label, and as 11px muted text it was the faintest
+ * thing on the card.
  */
 .sourceBadge {
   margin-left: auto;

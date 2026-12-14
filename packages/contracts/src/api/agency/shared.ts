@@ -38,23 +38,11 @@ export interface StoredAnalyticsDimension {
   options?: (string | null)[] | null;
 }
 
+/**
+ * A call's summary on the wire. The stored result's `_meta` (which AI vendor and model wrote it,
+ * tokens, latency) is never sent: the server strips it (`tenantCallAnalysis`).
+ */
 export interface CallAnalysisResult {
-  _meta?: {
-    model?: string;
-    provider?: string;
-    /** `transcript` or `audio`: whether the recording itself was analysed. */
-    input?: 'transcript' | 'audio';
-    latency_ms?: number;
-    analyzed_at?: string;
-    prompt_tokens?: number;
-    completion_tokens?: number;
-    /** Thinking tokens, when the provider reported them (absent on older rows). */
-    thinking_tokens?: number;
-    /** Whether a fallback provider produced this result; present only when one is configured. */
-    fallback_used?: boolean;
-    /** With `fallback_used`: the primary that failed and how (an AI error kind, or `error`). */
-    primary?: { provider: string; model: string; failure: string };
-  };
   common?: {
     summary?: string;
     key_topics?: string[];

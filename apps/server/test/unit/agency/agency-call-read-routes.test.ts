@@ -301,6 +301,35 @@ describe('agency call read — the three availability states', () => {
     await app.close();
   });
 
+  it('serves the summary and transcript meta without the AI vendor or model (ClickUp 14ygtkjhm1u)', async () => {
+    webrtc.findByIdScoped.mockResolvedValue({
+      ...CALL,
+      analysis_status: 'completed',
+      call_analysis: {
+        common: { summary: 'Agreed to pay on Friday' },
+        custom: {},
+        _meta: { provider: 'gemini', model: 'gemini-2.5-flash', latency_ms: 1840 },
+      },
+      transcript_meta: {
+        provider: 'sarvam', model: 'saarika:v2.5', detected_language: 'hi-IN', duration_seconds: 40,
+        turn_count: 6, latency_ms: 900, transcribed_at: '2026-08-01T10:00:00.000Z',
+        source_url: 'https://carrier/rec.wav', diarization_failed: false,
+      },
+    });
+    const app = await makeApp();
+    const res = await app.inject({ method: 'GET', url: BASE, headers: HEADERS });
+
+    expect(res.statusCode).toBe(200);
+    const { call } = res.json();
+    expect(call.call_analysis).toEqual({ common: { summary: 'Agreed to pay on Friday' }, custom: {} });
+    expect(call.transcript_meta).toEqual({
+      detected_language: 'hi-IN', duration_seconds: 40, turn_count: 6,
+      transcribed_at: '2026-08-01T10:00:00.000Z', diarization_failed: false,
+    });
+    expect(res.body).not.toMatch(/gemini|sarvam|saarika/i);
+    await app.close();
+  });
+
   /**
    * The requirement this route exists to satisfy. The attempt outlived its call,
    * and the reader must still get the attempt — the disposition, the notes, who

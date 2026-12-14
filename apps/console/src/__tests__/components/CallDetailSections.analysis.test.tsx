@@ -210,4 +210,15 @@ describe('AnalysisSection — nested and legacy compatibility', () => {
     expect(screen.getByText('No custom values')).toBeTruthy();
     expect(screen.queryByText('Custom Dimensions')).toBeNull();
   });
+
+  it('never names the AI vendor or model, even when a payload still carries the run`s meta', () => {
+    const analysis = {
+      common: { summary: 'Agreed to pay on Friday' },
+      _meta: { provider: 'gemini', model: 'gemini-2.5-flash', latency_ms: 1840 },
+    } as unknown as CallAnalysisResult;
+    const { container } = render(<AnalysisSection analysis={analysis} />);
+
+    expect(screen.getByText('Agreed to pay on Friday')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/gemini|flash|1\.8s/i);
+  });
 });
