@@ -24,7 +24,7 @@ import { formatCount } from './format/number';
  * the two selection-based ones carry ids (at most {@link AGENCY_ASSIGNMENT_RANGE_MAX}).
  */
 
-/** How "Unassign" picks its contacts: one agent's open contacts, or the ticked rows. */
+/** How "Unassign" picks its contacts: one agent's open and exhausted contacts, or the ticked rows. */
 export type UnassignSource = 'agent' | 'selected';
 
 /** The dialog's form, one shape for every kind (each kind reads its own fields). */

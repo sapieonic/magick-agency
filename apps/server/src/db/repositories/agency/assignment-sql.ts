@@ -20,6 +20,14 @@ import { promiseFollowUpDays } from '../../../agency/promise-to-pay.js';
 export const LIVE_STATES_SQL = `('in_flight', 'connected')`;
 
 /**
+ * The states a supervisor's `unassign` returns to the pool, as an `IN` list: `pending` and
+ * `exhausted` (out of attempts, still work its agent may retry, CA7). `filter` hands out pool
+ * contacts in any state, so an exhausted contact can reach an agent and must be able to leave
+ * again. Never a live state, a reached (`completed`) or a `suppressed` one (CA2).
+ */
+export const UNASSIGNABLE_STATES_SQL = `('pending', 'exhausted')`;
+
+/**
  * Whether contact `c` is open (CA2): `pending` and not DNC-suppressed, a contact something will
  * still dial. `IS DISTINCT FROM`, never `<> 'dnc'`: the column is NULL for almost every row.
  * Unparenthesised: wrap it inside an `OR`.

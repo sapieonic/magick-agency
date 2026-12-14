@@ -990,7 +990,7 @@ app.
     `humaniseCode`.
 - **Left as found by that pass (each would change behaviour or reach well past the feature):**
   - **DNC rows can be moved.** Reassign, unassign, the unstaff return and both owner sweeps move
-    any `pending` contact, including a DNC-marked one. Count and range moves take open rows only.
+    any `pending` contact, including a DNC-marked one (unassign also moves `exhausted` ones, CA2). Count and range moves take open rows only.
     Whether a DNC row should keep or change its owner is undecided.
   - **Wrap-up redial and the kill switch.** Redial (`wrapup-redial-rules.ts`) checks only that
     the campaign is `running`, not `agency_dialer_enabled`. This predates this feature. The fix

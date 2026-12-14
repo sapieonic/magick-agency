@@ -69,7 +69,9 @@ import {
   type RebalanceLoad,
   type RebalanceQuotas,
 } from '../../../agency/assignment/operation.js';
-import { contactBucketSql, lateCallbackSql, LIVE_STATES_SQL, openContactSql, presentSessionSql, returnToPoolSql } from './assignment-sql.js';
+import {
+  contactBucketSql, lateCallbackSql, LIVE_STATES_SQL, openContactSql, presentSessionSql, returnToPoolSql, UNASSIGNABLE_STATES_SQL,
+} from './assignment-sql.js';
 import { params } from './query-builders.js';
 import { iso } from './projections.js';
 import { contactPhoneDigitsSql } from './sql-fragments.js';
@@ -179,26 +181,31 @@ function specFor(op: Exclude<CanonicalAssignment, { kind: 'rebalance' | typeof A
         group: op.group,
         writeGuard: `c.state = 'pending'`,
       };
-    case 'unassign':
+    case 'unassign': {
+      // Back to the pool: open contacts and exhausted ones (CA2). `filter` hands out pool contacts
+      // in any state, so an exhausted contact can be given to an agent, and unassign must be able
+      // to take it back. Reached and suppressed rows stay put. By ids, a live one is counted
+      // `skipped_live`; by agent, live ones are not selected at all.
+      const back = `c.state IN ${UNASSIGNABLE_STATES_SQL}`;
       if (op.contactIds) {
-        // Only open contacts go back to the pool (CA2); on-call ones are counted as skipped.
         return {
-          selection: [`c.id = ANY(${bind.add(op.contactIds)}::uuid[])`, `c.state IN ('pending', 'in_flight', 'connected')`],
+          selection: [`c.id = ANY(${bind.add(op.contactIds)}::uuid[])`, `(${back} OR c.state IN ${LIVE_STATES_SQL})`],
           order: { kind: 'none' },
           limit: null,
           target: { kind: 'pool' },
           group: op.group,
-          writeGuard: `c.state = 'pending'`,
+          writeGuard: back,
         };
       }
       return {
-        selection: [`c.assigned_user_id = ${bind.add(op.from)}::uuid`, `c.state = 'pending'`],
+        selection: [`c.assigned_user_id = ${bind.add(op.from)}::uuid`, back],
         order: op.count === null ? { kind: 'none' } : { kind: 'roster' },
         limit: op.count,
         target: { kind: 'pool' },
         group: op.group,
-        writeGuard: `c.state = 'pending'`,
+        writeGuard: back,
       };
+    }
   }
 }
 
