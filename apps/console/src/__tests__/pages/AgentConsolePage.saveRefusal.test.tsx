@@ -225,6 +225,25 @@ describe('a save the server refuses for good', () => {
     );
   });
 
+  it('time over, then a final refusal: the banner no longer says to press Save', async () => {
+    mocks.submitDisposition.mockRejectedValue(
+      new ApiError(409, { error: 'Conflict', code: 'already_dispositioned', message: 'x', disposition_code: 'refused' }),
+    );
+    await readyToSave();
+    // The time runs out: the server ends the countdown and says why the agent is held.
+    await frames({
+      event: 'wrapup',
+      wrapup: { attempt_id: 'att-1', ends_at: null, requires_disposition: true, disposition_submitted: false, auto_return: false, held_reason: 'disposition_required' },
+    });
+    expect(screen.getByTestId('time-over').textContent).toBe(STATION_COPY.timeOverBanner);
+
+    await pressSave();
+
+    expect(save().disabled).toBe(true);
+    expect(screen.getByTestId('pad-rejection').textContent).toBe('What happened is already saved for this call: Refused.');
+    expect(screen.queryByTestId('time-over')).toBeNull();
+  });
+
   it('the same outcome already saved (another tab, a lost answer) is a save, not a refusal', async () => {
     mocks.submitDisposition.mockRejectedValue(
       new ApiError(409, { error: 'Conflict', code: 'already_dispositioned', message: 'x', disposition_code: 'later' }),
