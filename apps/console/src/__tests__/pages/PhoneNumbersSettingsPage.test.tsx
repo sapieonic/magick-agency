@@ -160,6 +160,30 @@ describe('Phone numbers — the list', () => {
     expect(dedicated.getByText('Sales desk')).toBeTruthy();
   });
 
+  it('lists a number dedicated only to deleted accounts as dedicated to no account, never as shared', async () => {
+    const orphan = number({ assignment_id: 'as-orphan', phone_number: '+912200000009', used_by: 'accounts', accounts: [] });
+    mocks.listOrganisationPhoneNumbers.mockResolvedValue({ phone_numbers: [SHARED, orphan] });
+    setup();
+    const dedicated = within(await screen.findByTestId('numbers-dedicated'));
+    expect(within(dedicated.getByTestId('number-row-as-orphan')).getByText('No account')).toBeTruthy();
+    expect(within(screen.getByTestId('numbers-shared')).queryByText('+91 22000 00009')).toBeNull();
+  });
+
+  it('opens such a number on "Only these accounts" with none ticked, and saves once one is', async () => {
+    const orphan = number({ assignment_id: 'as-orphan', phone_number: '+912200000009', used_by: 'accounts', accounts: [] });
+    mocks.listOrganisationPhoneNumbers.mockResolvedValue({ phone_numbers: [SHARED, orphan] });
+    mocks.updateNumberAccounts.mockResolvedValue({ phone_number: { ...orphan, accounts: [{ account_id: 'acct-3', account_name: 'Pune', is_default: false }] } });
+    setup();
+    const dialog = await openEdit('+91 22000 00009');
+    expect((dialog.getByLabelText('Only these accounts') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(dialog.getByLabelText('Pune'));
+    await dialog.findByTestId('number-impact-none');
+    fireEvent.click(dialog.getByTestId('number-accounts-save'));
+    await waitFor(() => expect(mocks.updateNumberAccounts).toHaveBeenCalledWith(TENANT, 'as-orphan', {
+      used_by: 'accounts', accounts: [{ account_id: 'acct-3', is_default: false }],
+    }));
+  });
+
   it('names carriers by their customer-facing names only', async () => {
     setup();
     await screen.findByTestId('numbers-shared');

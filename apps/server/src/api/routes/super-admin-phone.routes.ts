@@ -264,7 +264,7 @@ export async function superAdminPhoneRoutes(
       list.push({
         tenant_id: row.tenant_id,
         tenant_name: row.tenant_name,
-        used_by: row.accounts.length === 0 ? 'all' : 'accounts',
+        used_by: row.tagged ? 'accounts' : 'all',
         accounts: row.accounts,
       });
       usedBy.set(row.phone_number_id, list);

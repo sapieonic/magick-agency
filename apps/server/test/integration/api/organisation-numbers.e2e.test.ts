@@ -259,6 +259,150 @@ describe('organisation phone numbers through the real middleware (integration)',
     });
   });
 
+  describe('saves that race other writes', () => {
+    let phoneNumberId: string;
+    let westRoute: string;
+
+    const pending = async (p: Promise<unknown>, ms = 300) => {
+      let settled = false;
+      void p.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise((r) => setTimeout(r, ms));
+      return !settled;
+    };
+
+    beforeEach(async () => {
+      const { rows: [cred] } = await getPool().query<{ id: string }>(
+        `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Own', 'acct-own') RETURNING id`,
+        [tenant.id]);
+      const inbound = await number('+915550010040', cred!.id);
+      dedicated = inbound.assignmentId;
+      phoneNumberId = inbound.phoneNumberId;
+      await getPool().query(`INSERT INTO phone_account_tags (assignment_id, account_id) VALUES ($1, $2)`, [dedicated, west.id]);
+      westRoute = await route(west.id, 'West queue');
+    });
+
+    it('an attach in progress holds the save back, which then sees the route and asks (AN11)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const { agencyInboundRouteRepository } = await import('../../../src/db/repositories/agency/inbound-route.repository.js');
+      const c = await getPool().connect();
+      try {
+        await c.query('BEGIN');
+        const attached = await agencyInboundRouteRepository.attachInTransaction(c, {
+          tenantId: tenant.id, accountId: west.id, routeId: westRoute, phoneNumberId, attachedBy: null,
+        });
+        expect(attached.ok).toBe(true);
+
+        const save = put(admin, dedicated, { used_by: 'accounts', accounts: [{ account_id: north.id, is_default: false }] });
+        expect(await pending(save)).toBe(true);
+        await c.query('COMMIT');
+
+        const res = await save;
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json().code).toBe('inbound_route_affected');
+      } finally {
+        c.release();
+      }
+    });
+
+    it('a save in progress holds an attach back, which then sees the account has lost the number', async () => {
+      const { agencyInboundRouteRepository } = await import('../../../src/db/repositories/agency/inbound-route.repository.js');
+      const c = await getPool().connect();
+      try {
+        // What the save does under its locks: the number's row FOR UPDATE, then West's tag moved to North.
+        await c.query('BEGIN');
+        await c.query(`SELECT 1 FROM phone_numbers WHERE id = $1 FOR UPDATE`, [phoneNumberId]);
+        await c.query(`UPDATE phone_account_tags SET account_id = $1 WHERE assignment_id = $2`, [north.id, dedicated]);
+
+        const attach = agencyInboundRouteRepository.attachNumber({
+          tenantId: tenant.id, accountId: west.id, routeId: westRoute, phoneNumberId, attachedBy: null,
+        });
+        expect(await pending(attach)).toBe(true);
+        await c.query('COMMIT');
+
+        expect(await attach).toMatchObject({ ok: false, reason: 'number_not_found' });
+      } finally {
+        c.release();
+      }
+    });
+
+    it('two saves making one account\'s default two numbers queue: the later wins, no 500 (AN8)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const c = await getPool().connect();
+      try {
+        // Another save, mid-way: West's row held, the shared number made West's default.
+        await c.query('BEGIN');
+        await c.query(`SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, [west.id]);
+        await c.query(`INSERT INTO phone_account_tags (assignment_id, account_id, is_default) VALUES ($1, $2, true)`, [shared, west.id]);
+
+        const save = put(admin, dedicated, { used_by: 'accounts', accounts: [{ account_id: west.id, is_default: true }] });
+        expect(await pending(save)).toBe(true);
+        await c.query('COMMIT');
+
+        const res = await save;
+        expect(res.statusCode, res.body).toBe(200);
+      } finally {
+        c.release();
+      }
+      const { rows } = await getPool().query<{ assignment_id: string }>(
+        `SELECT assignment_id FROM phone_account_tags WHERE account_id = $1 AND is_default`, [west.id]);
+      expect(rows).toEqual([{ assignment_id: dedicated }]);
+    });
+
+    it('answers from the save itself, so a retire committed just after cannot fail it, and still audits', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const { tenantPhoneAssignmentRepository } = await import('@magick-agency/db/repositories/tenant-phone-assignment.repository');
+      const real = tenantPhoneAssignmentRepository.listOrganisationNumbers.bind(tenantPhoneAssignmentRepository);
+      // Any read after the commit finds the number retired.
+      const spy = vi.spyOn(tenantPhoneAssignmentRepository, 'listOrganisationNumbers')
+        .mockImplementation(async (t, a, db) => (db ? real(t, a, db) : []));
+      try {
+        const res = await put(admin, dedicated, { used_by: 'accounts', accounts: [{ account_id: west.id, is_default: false }, { account_id: north.id, is_default: false }] });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().phone_number).toMatchObject({ assignment_id: dedicated, phone_number: '+915550010040', used_by: 'accounts' });
+      } finally {
+        spy.mockRestore();
+      }
+      const { platformAuditLogger } = await import('../../../src/audit/platform/audit-logger.js');
+      await platformAuditLogger.flush();
+      const { rows } = await getPool().query(
+        `SELECT account_id FROM platform_audit_log WHERE action = 'phone_number.accounts_changed' AND tenant_id = $1`, [tenant.id]);
+      expect(rows).toEqual([{ account_id: north.id }]);
+    });
+  });
+
+  describe('a tag on a deleted account (AN15)', () => {
+    let gone: { id: string };
+
+    beforeEach(async () => {
+      gone = await insertAccount({ tenant_id: tenant.id, name: 'Old branch', slug: 'old' });
+      await getPool().query(`UPDATE accounts SET status = 'deleted' WHERE id = $1`, [gone.id]);
+    });
+
+    it('is not shown as an account the number serves; a number tagged only to it is dedicated to no account', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      await getPool().query(
+        `INSERT INTO phone_account_tags (assignment_id, account_id) VALUES ($1, $2), ($1, $3), ($4, $3)`,
+        [dedicated, west.id, gone.id, shared]);
+
+      const res = await as(admin, 'GET', '/phone-numbers/organisation');
+
+      const byId = new Map(res.json().phone_numbers.map((n: { assignment_id: string }) => [n.assignment_id, n]));
+      expect(byId.get(dedicated)).toMatchObject({ used_by: 'accounts', accounts: [{ account_id: west.id, account_name: 'Sales West', is_default: false }] });
+      expect(byId.get(shared)).toMatchObject({ used_by: 'accounts', accounts: [] });
+    });
+
+    it('a save replaces it: the deleted account\'s tag goes with the others', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      await getPool().query(`INSERT INTO phone_account_tags (assignment_id, account_id) VALUES ($1, $2)`, [dedicated, gone.id]);
+
+      const res = await put(admin, dedicated, { used_by: 'accounts', accounts: [{ account_id: north.id, is_default: false }] });
+
+      expect(res.statusCode, res.body).toBe(200);
+      const { rows } = await getPool().query(`SELECT account_id FROM phone_account_tags WHERE assignment_id = $1`, [dedicated]);
+      expect(rows).toEqual([{ account_id: north.id }]);
+    });
+  });
+
   it('writes phone_number.accounts_changed under the accounts that gained or lost it', async () => {
     const admin = await person([{ role: 'tenant_admin', account_id: null }]);
     await put(admin, dedicated, { used_by: 'accounts', accounts: [{ account_id: west.id, is_default: false }] });

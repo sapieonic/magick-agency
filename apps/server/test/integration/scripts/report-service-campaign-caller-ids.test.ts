@@ -90,6 +90,30 @@ describe('scripts/report-service-campaign-caller-ids (integration)', () => {
     ]);
   });
 
+  it('judges and counts the caller IDs as the dial reads them: trimmed, blanks dropped, once each', async () => {
+    // ' +915550019999 ' twice and a blank: one number the dial would use, and it is refused.
+    const messy = await campaign(north, 'Messy', 'running', [' +915550019999 ', '+915550019999', '  ', '+915550010021']);
+    // Only blanks: nothing the dial would use, so nothing to report.
+    await campaign(north, 'Blank', 'running', ['  ']);
+
+    const summary = await reportServiceCampaignCallerIds();
+
+    expect(summary.campaigns.map((c) => [c.campaign_id, c.caller_ids, c.refused, c.remaining])).toEqual([
+      [messy, ['+915550019999', '+915550010021'], [{ phone_number: '+915550019999', reason: 'not_in_inventory' }], 1],
+    ]);
+    expect(summary.left_empty).toBe(0);
+  });
+
+  it('reports a formatting variant of a number dedicated to another account as dedicated (AN15)', async () => {
+    const variant = await campaign(north, 'Variant', 'running', ['91 5550 010023', '+915550010021']);
+
+    const summary = await reportServiceCampaignCallerIds();
+
+    expect(summary.campaigns.map((c) => [c.campaign_id, c.refused])).toEqual([
+      [variant, [{ phone_number: '91 5550 010023', reason: 'other_accounts' }]],
+    ]);
+  });
+
   it('parses its two flags and nothing else', () => {
     expect(parseArgs(['--json'])).toEqual({ json: true, help: false, unknown: [] });
     expect(parseArgs(['-h', '--apply'])).toEqual({ json: false, help: true, unknown: ['--apply'] });

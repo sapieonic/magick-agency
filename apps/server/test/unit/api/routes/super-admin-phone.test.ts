@@ -22,6 +22,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // ── Hoisted mocks ─────────────────────────────────────────────────────────────
 
 const mocks = vi.hoisted(() => ({
+  usedByForNumbers: vi.fn(),
   findAllProviders: vi.fn().mockResolvedValue([]),
   findPhoneById: vi.fn(),
   findAllPhones: vi.fn().mockResolvedValue([]),
@@ -50,6 +51,7 @@ beforeEach(() => {
   carriers['voicelink'] = SERVICE_ONLY;
   carriers['acme'] = TENANT_ONLY;
   carriers['plivo'] = undefined;
+  mocks.usedByForNumbers.mockResolvedValue([]);
 });
 
 vi.mock('../../../../src/auth/super-admin.middleware.js', () => ({
@@ -95,7 +97,7 @@ vi.mock('@magick-agency/db/repositories/tenant-phone-assignment.repository', asy
     unassign: mocks.unassign,
     findByTenantId: vi.fn().mockResolvedValue([]),
     findTagsForAssignment: vi.fn().mockResolvedValue([]),
-    usedByForNumbers: vi.fn().mockResolvedValue([]),
+    usedByForNumbers: mocks.usedByForNumbers,
   },
 }));
 
@@ -298,6 +300,22 @@ describe('phone-number pool_eligible passthrough (removed in agency)', () => {
     ]);
     expect(detail.statusCode).toBe(200);
     expect(detail.json().phone_number).toEqual({ id: 'pn-1', phone_number: '+12025550100', status: 'active' });
+  });
+
+  it('reads "Used by" from whether the number has any tag: one tagged only to deleted accounts is dedicated, not "all" (AN15)', async () => {
+    mocks.findAllPhones.mockResolvedValue([{ id: 'pn-1', phone_number: '+12025550100', status: 'active' }]);
+    mocks.usedByForNumbers.mockResolvedValueOnce([
+      { phone_number_id: 'pn-1', tenant_id: 't-1', tenant_name: 'Acme', tagged: true, accounts: [] },
+      { phone_number_id: 'pn-1', tenant_id: 't-2', tenant_name: 'Zen', tagged: false, accounts: [] },
+    ]);
+
+    const app = await buildApp();
+    const list = await app.inject({ method: 'GET', url: '/super-admin/phone-numbers' });
+
+    expect(list.json().phone_numbers[0].used_by).toEqual([
+      { tenant_id: 't-1', tenant_name: 'Acme', used_by: 'accounts', accounts: [] },
+      { tenant_id: 't-2', tenant_name: 'Zen', used_by: 'all', accounts: [] },
+    ]);
   });
 });
 

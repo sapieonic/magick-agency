@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import { withTransaction } from '../utils/transaction.js';
 import { LIVE_CAMPAIGN } from './live-campaign.js';
+import { digitsSql } from './phone-digits.js';
 import type {
   PhoneNumberRecord,
   CreatePhoneNumberInput,
@@ -326,17 +327,29 @@ export class PhoneNumberRepository {
   /**
    * Which of `phoneNumbers` are pinned to a tenant credential (`telephony_credential_id` set),
    * whatever their status or tenant: numbers of an organisation's own carrier account, which a
-   * campaign on the service's own account may not take as caller IDs (CR9).
+   * campaign on the service's own account may not take as caller IDs (CR9). Matched by digits
+   * and answered in the caller's own spelling (AN15), so "919876543210" is pinned when
+   * "+919876543210" is.
    */
   async findPinnedAmong(phoneNumbers: readonly string[]): Promise<string[]> {
+    return (await this.findPinnedTenantsAmong(phoneNumbers)).map((r) => r.phone_number).filter((n, i, all) => all.indexOf(n) === i);
+  }
+
+  /**
+   * {@link findPinnedAmong} with the tenant of each pinned number's credential: whether a number
+   * a campaign may not dial is on the organisation's own carrier account or another's (AN7).
+   */
+  async findPinnedTenantsAmong(phoneNumbers: readonly string[]): Promise<Array<{ phone_number: string; tenant_id: string }>> {
     if (phoneNumbers.length === 0) return [];
-    const result = await getPool().query<{ phone_number: string }>(
-      `SELECT phone_number FROM phone_numbers
-        WHERE phone_number = ANY($1::varchar[]) AND telephony_credential_id IS NOT NULL
-        ORDER BY phone_number`,
-      [[...phoneNumbers]],
+    const result = await getPool().query<{ phone_number: string; tenant_id: string }>(
+      `SELECT DISTINCT n.num AS phone_number, c.tenant_id
+         FROM unnest($1::varchar[]) AS n(num)
+         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         JOIN telephony_credentials c ON c.id = pn.telephony_credential_id
+        ORDER BY n.num, c.tenant_id`,
+      [[...new Set(phoneNumbers)]],
     );
-    return result.rows.map((r) => r.phone_number);
+    return result.rows;
   }
 
   /**
@@ -352,17 +365,18 @@ export class PhoneNumberRepository {
    */
   async lockPinnedAmong(client: PoolClient, phoneNumbers: readonly string[]): Promise<string[]> {
     if (phoneNumbers.length === 0) return [];
-    const result = await client.query<{ phone_number: string; telephony_credential_id: string | null }>(
-      `SELECT phone_number, telephony_credential_id FROM phone_numbers
-        WHERE phone_number = ANY($1::varchar[])
+    // Every row with a judged number's digits (AN15), held in `id` order; answered in the
+    // caller's own spelling of each number that matched a pinned row.
+    const wanted = [...new Set(phoneNumbers)];
+    const result = await client.query<{ digits: string; telephony_credential_id: string | null }>(
+      `SELECT ${digitsSql('phone_number')} AS digits, telephony_credential_id FROM phone_numbers
+        WHERE ${digitsSql('phone_number')} = ANY(ARRAY(SELECT ${digitsSql('x')} FROM unnest($1::varchar[]) AS u(x) WHERE ${digitsSql('x')} <> ''))
         ORDER BY id
           FOR SHARE`,
-      [[...phoneNumbers]],
+      [wanted],
     );
-    return result.rows
-      .filter((r) => r.telephony_credential_id !== null)
-      .map((r) => r.phone_number)
-      .sort();
+    const pinnedDigits = new Set(result.rows.filter((r) => r.telephony_credential_id !== null).map((r) => r.digits));
+    return wanted.filter((n) => pinnedDigits.has(n.replace(/[^0-9]/g, ''))).sort();
   }
 
   /**

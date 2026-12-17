@@ -177,7 +177,10 @@ export default function PhoneNumbersSettingsPage() {
                     <div className={styles.chips}>
                       {n.used_by === 'all'
                         ? <span className={`${styles.chip} ${styles.chipShared}`}>All accounts</span>
-                        : n.accounts.map((a) => (
+                        : n.accounts.length === 0
+                          // Dedicated only to accounts since deleted: no live account may use it.
+                          ? <span className={styles.chip}>No account</span>
+                          : n.accounts.map((a) => (
                           <span key={a.account_id} className={styles.chip}>
                             {a.account_name}{a.is_default ? ' · default' : ''}
                           </span>

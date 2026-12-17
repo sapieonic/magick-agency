@@ -130,9 +130,12 @@ export type NumberAccountsErrorCode = (typeof NUMBER_ACCOUNTS_ERROR_CODES)[numbe
  *  - `other_accounts`: the number is dedicated to other accounts of the organisation;
  *  - `not_in_inventory`: the number is not one of the organisation's active numbers on the
  *    service's carrier account (enforced only when the service caller-ID check is on, AN2);
- *  - `retired`: the number is no longer usable on its carrier account.
+ *  - `retired`: the number is no longer usable on its carrier account;
+ *  - `own_carrier_account`: the campaign dials on the service's carrier account and the number
+ *    is on one of the organisation's own carrier accounts (CR9): it is dialled only by a
+ *    campaign on that carrier account.
  */
-export type CallerIdStandingReason = 'other_accounts' | 'not_in_inventory' | 'retired';
+export type CallerIdStandingReason = 'other_accounts' | 'not_in_inventory' | 'retired' | 'own_carrier_account';
 
 export interface CampaignCallerIdStanding {
   phone_number: string;

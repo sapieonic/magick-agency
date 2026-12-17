@@ -1,6 +1,8 @@
 import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
 import { tenantPhoneAssignmentRepository, type ServiceNumberStanding } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
+import type { CampaignCallerIdStanding } from '@magick-agency/contracts/api/agency/phone-numbers';
 import { config } from '../config/index.js';
+import { usableCallerIds } from './pacing/caller-id-pool.js';
 
 /**
  * The caller-ID rule for a campaign on the service's own carrier account in one account
@@ -66,8 +68,9 @@ export async function callerIdStanding(campaign: {
   account_id: string;
   caller_ids: readonly string[];
   telephony_credential_id: string | null;
-}): Promise<Array<{ phone_number: string; dialable: boolean; reason?: 'other_accounts' | 'not_in_inventory' | 'retired' }>> {
-  const numbers = [...new Set(campaign.caller_ids)];
+}): Promise<CampaignCallerIdStanding[]> {
+  // The numbers the dial reads (`usableCallerIds`: trimmed, blanks dropped), once each.
+  const numbers = [...new Set(usableCallerIds({ caller_ids: [...campaign.caller_ids] }))];
   if (numbers.length === 0) return [];
   const elsewhere = new Set(await tenantPhoneAssignmentRepository.dedicatedElsewhere(campaign.tenant_id, campaign.account_id, numbers));
   if (campaign.telephony_credential_id) {
@@ -79,12 +82,17 @@ export async function callerIdStanding(campaign: {
       : { phone_number: n, dialable: false, reason: elsewhere.has(n) ? 'other_accounts' : 'retired' });
   }
   const [pinned, refused] = await Promise.all([
-    phoneNumberRepository.findPinnedAmong(numbers),
+    phoneNumberRepository.findPinnedTenantsAmong(numbers),
     serviceCallerIdsRefused(campaign.tenant_id, campaign.account_id, numbers),
   ]);
-  const pinnedSet = new Set(pinned);
+  // A pinned number is never dialled on the service's account (CR9). On the organisation's own
+  // carrier account it is its own number on the wrong carrier account; on another's, not its.
+  const pinnedTo = new Map<string, boolean>();
+  for (const p of pinned) pinnedTo.set(p.phone_number, (pinnedTo.get(p.phone_number) ?? false) || p.tenant_id === campaign.tenant_id);
   return numbers.map((n) => {
-    if (pinnedSet.has(n)) return { phone_number: n, dialable: false, reason: 'not_in_inventory' as const };
+    if (pinnedTo.has(n)) {
+      return { phone_number: n, dialable: false, reason: pinnedTo.get(n) ? 'own_carrier_account' as const : 'not_in_inventory' as const };
+    }
     const why = refused.get(n);
     return why ? { phone_number: n, dialable: false, reason: why } : { phone_number: n, dialable: true };
   });

@@ -21,9 +21,13 @@ import { invalidateDialableCallerIds } from './campaign-dialability.js';
  * here which accounts may call from each: every account (no tags) or only the ticked ones
  * (tags), with an account's default among them.
  *
- * An edit is one transaction: the assignment row is locked, the inbound route on the number is
- * dealt with as the body says (never silently, AN11), and the tags are replaced. The dialable
- * caller-ID cache is then cleared, so every campaign's next dial follows the new set (AN5).
+ * An edit is one transaction. Locks are taken in one order: the route a move names (as an
+ * attach takes it), the number's row `FOR UPDATE` (an attach holds it `FOR SHARE`, so the two
+ * queue, AN11), the assignment row, then the accounts whose default it sets (AN8). The inbound
+ * route on the number is then dealt with as the body says (never silently, AN11), the tags are
+ * replaced, and the answer is read in the same transaction, so a retire committing just after
+ * cannot leave it with nothing to answer. The dialable caller-ID cache is then cleared, so every
+ * campaign's next dial follows the new set (AN5).
  */
 
 export type NumberAccountsResult =
@@ -59,7 +63,9 @@ export function toOrganisationNumber(row: OrganisationNumberRow, campaigns: read
     label: row.label,
     provider_name: row.provider_name,
     telephony_credential_id: row.telephony_credential_id,
-    used_by: row.accounts.length === 0 ? 'all' : 'accounts',
+    // Dedicated by any tag, even when none of its tagged accounts is live any more (AN15): the
+    // pickers and the dial count every tag, so it is never shown as shared.
+    used_by: row.tagged ? 'accounts' : 'all',
     accounts: row.accounts,
     campaigns: campaigns.filter((c) => c.phone_number === row.phone_number).map(toCampaignUse),
     inbound_route: row.inbound_route,
@@ -125,14 +131,27 @@ export async function updateNumberAccounts(input: {
   const tags = body.used_by === 'all' ? [] : body.accounts;
 
   const result = await withTransaction(async (client, tx): Promise<NumberAccountsResult> => {
+    // The route a move names, locked first, as an attach locks its route before the number.
+    const moveTo = body.inbound?.action === 'move' ? body.inbound.route_id : null;
+    if (moveTo !== null) {
+      await client.query(
+        `SELECT 1 FROM agency_inbound_routes WHERE id = $1::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL FOR UPDATE`,
+        [moveTo, tenantId],
+      );
+    }
+    if (!await tenantPhoneAssignmentRepository.lockAssignmentNumber(client, tenantId, assignmentId)) {
+      await tx.rollback();
+      return { ok: false, status: 404, code: 'not_found' };
+    }
     const locked = await tenantPhoneAssignmentRepository.lockAssignment(client, tenantId, assignmentId);
     if (!locked) {
       await tx.rollback();
       return { ok: false, status: 404, code: 'not_found' };
     }
+    await tenantPhoneAssignmentRepository.lockAccountsForDefault(client, tags.filter((t) => t.is_default).map((t) => t.account_id));
 
-    // The number's inbound route, read under the assignment's lock: if its account loses the
-    // number, the body must say what happens to it (AN11).
+    // The number's inbound route, read with the number's row held: an attach of it either
+    // committed before (and is seen here) or waits for this save (AN11).
     const { rows: routes } = await client.query<{ route_id: string; route_name: string; account_id: string }>(
       `SELECT r.id AS route_id, r.name AS route_name, r.account_id
          FROM agency_inbound_route_numbers rn
@@ -180,9 +199,28 @@ export async function updateNumberAccounts(input: {
       }
     }
 
+    // The answer, read in this transaction: the number's row is still held, so it is there.
+    const [row] = await tenantPhoneAssignmentRepository.listOrganisationNumbers(tenantId, assignmentId, client);
+    const campaigns = row ? await tenantPhoneAssignmentRepository.campaignsUsingNumbers(tenantId, [row.phone_number], client) : [];
+    const number: OrganisationPhoneNumber = row
+      ? toOrganisationNumber(row, campaigns)
+      : {
+        assignment_id: assignmentId,
+        phone_number_id: locked.phone_number_id,
+        phone_number: locked.phone_number,
+        label: null,
+        provider_name: '',
+        telephony_credential_id: null,
+        used_by: after.length === 0 ? 'all' : 'accounts',
+        accounts: [],
+        campaigns: [],
+        inbound_route: null,
+        inbound_linked: false,
+      };
+
     return {
       ok: true,
-      number: null as unknown as OrganisationPhoneNumber,
+      number,
       before: before.map((t) => t.account_id),
       after: after.map((t) => t.account_id),
       inbound,
@@ -191,7 +229,5 @@ export async function updateNumberAccounts(input: {
 
   if (!result.ok) return result;
   invalidateDialableCallerIds();
-  const [row] = await tenantPhoneAssignmentRepository.listOrganisationNumbers(tenantId, assignmentId);
-  const campaigns = await tenantPhoneAssignmentRepository.campaignsUsingNumbers(tenantId, row ? [row.phone_number] : []);
-  return { ...result, number: toOrganisationNumber(row!, campaigns) };
+  return result;
 }

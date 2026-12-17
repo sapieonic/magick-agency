@@ -164,3 +164,79 @@ describe('numbers the organisation does not have (AN2): behind the switch', () =
     expect(res.statusCode).toBe(400);
   });
 });
+
+describe('a number is matched by its digits, as the carriers dial it (AN15)', () => {
+  const VARIANTS = ['919000000003', '+91 90000 00003', '+91-9000-000003'];
+
+  it.each(VARIANTS)('refuses %s, a formatting variant of a number dedicated to another account, with the check off', async (variant) => {
+    const res = await create([SHARED, variant]);
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.body).toContain(`${variant} (dedicated to other accounts)`);
+  });
+
+  it('never dials a stored variant of a number dedicated to another account, and says why', async () => {
+    const { rows: [row] } = await (await db()).query(
+      `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, telephony_provider)
+       VALUES ($1, $2, 'Stored before', ARRAY[$3, $4], 'voicelink') RETURNING *`,
+      [TENANT, ACCOUNT, SHARED, '919000000003']);
+    expect(await dialableCallerIds(row)).toEqual([SHARED]);
+    expect(await callerIdStanding(row)).toEqual([
+      { phone_number: SHARED, dialable: true },
+      { phone_number: '919000000003', dialable: false, reason: 'other_accounts' },
+    ]);
+  });
+
+  it('takes a variant of a number dedicated to this account, as the number itself', async () => {
+    setServiceCallerIdInventoryCheckForTests(true);
+    const res = await create(['919000000002']);
+    expect(res.statusCode, res.body).toBe(201);
+  });
+
+  describe('numbers on a carrier account of an organisation (CR9)', () => {
+    const PINNED = '+919000000004';
+    const FOREIGN_PINNED = '+919000000005';
+    const OTHER_TENANT = '00000000-0000-4000-8000-0000000000c3';
+
+    beforeEach(async () => {
+      const pool = await db();
+      const { rows: [provider] } = await pool.query<{ id: string }>(`SELECT id FROM telephony_providers WHERE name = 'voicelink'`);
+      await pool.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Other', $2)`, [OTHER_TENANT, `o-${randomUUID().slice(0, 8)}`]);
+      const { rows: [own] } = await pool.query<{ id: string }>(
+        `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Own', 'acct-own') RETURNING id`, [TENANT]);
+      const { rows: [theirs] } = await pool.query<{ id: string }>(
+        `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Theirs', 'acct-theirs') RETURNING id`, [OTHER_TENANT]);
+      await pool.query(`INSERT INTO phone_numbers (phone_number, provider_id, telephony_credential_id) VALUES ($1, $2, $3), ($4, $2, $5)`,
+        [PINNED, provider!.id, own!.id, FOREIGN_PINNED, theirs!.id]);
+      invalidateDialableCallerIds();
+    });
+
+    it('refuses a formatting variant of a pinned number at the write', async () => {
+      const res = await create(['919000000004']);
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.body).toContain('cannot use a number of an organisation’s own carrier account; not: 919000000004');
+    });
+
+    it('says a number on the organisation’s own carrier account is that, and another’s is not its number', async () => {
+      const { rows: [row] } = await (await db()).query(
+        `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, telephony_provider)
+         VALUES ($1, $2, 'Stored before', ARRAY[$3, $4, $5], 'voicelink') RETURNING *`,
+        [TENANT, ACCOUNT, SHARED, '91 9000 000004', FOREIGN_PINNED]);
+      expect(await dialableCallerIds(row)).toEqual([SHARED]);
+      expect(await callerIdStanding(row)).toEqual([
+        { phone_number: SHARED, dialable: true },
+        { phone_number: '91 9000 000004', dialable: false, reason: 'own_carrier_account' },
+        { phone_number: FOREIGN_PINNED, dialable: false, reason: 'not_in_inventory' },
+      ]);
+    });
+  });
+});
+
+describe('the standing reads the caller IDs as the dial does', () => {
+  it('trims them, drops blanks and names each once', async () => {
+    const { rows: [row] } = await (await db()).query(
+      `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, telephony_provider)
+       VALUES ($1, $2, 'Messy', ARRAY[$3, $4, '  '], 'voicelink') RETURNING *`,
+      [TENANT, ACCOUNT, ` ${SHARED} `, SHARED]);
+    expect(await callerIdStanding(row)).toEqual([{ phone_number: SHARED, dialable: true }]);
+  });
+});

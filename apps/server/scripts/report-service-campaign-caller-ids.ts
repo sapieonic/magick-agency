@@ -28,6 +28,7 @@ import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/
 import { LIVE_CAMPAIGN } from '@magick-agency/db/repositories/live-campaign';
 import { baseConfigSchema, readBaseEnv } from '../src/config/blocks/base.js';
 import { dbTlsOptions } from '../src/db-tls.js';
+import { usableCallerIds } from '../src/agency/pacing/caller-id-pool.js';
 import { DB_APPLICATION_NAMES } from '../src/db-session.js';
 import type { Env } from '../src/config/env.js';
 
@@ -64,7 +65,11 @@ export async function reportServiceCampaignCallerIds(): Promise<ReportSummary> {
       ORDER BY t.name, a.name, c.name`,
   );
   const campaigns: ReportedCampaign[] = [];
-  for (const row of rows) {
+  for (const stored of rows) {
+    // The caller IDs as the dial reads them (`usableCallerIds`: trimmed, blanks dropped), once
+    // each, so the counts are of numbers the campaign would really dial.
+    const row = { ...stored, caller_ids: [...new Set(usableCallerIds(stored))] };
+    if (row.caller_ids.length === 0) continue;
     const standing = await tenantPhoneAssignmentRepository.serviceNumberStanding(row.tenant_id, row.account_id, row.caller_ids);
     const refused = row.caller_ids
       .map((n) => ({ phone_number: n, standing: standing.get(n) ?? 'not_in_inventory' }))

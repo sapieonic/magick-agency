@@ -650,13 +650,17 @@ export class AgencyInboundRouteRepository {
     client: Db,
     input: { tenantId: string; accountId: string; routeId: string; phoneNumberId: string; attachedBy: string | null },
   ): Promise<{ ok: true; attached: boolean } | ({ ok: false } & AgencyInboundAttachRefusal)> {
+    // The number's row `FOR SHARE` first, in a statement of its own: an edit of the number's
+    // accounts holds it `FOR UPDATE` (`organisation-numbers.ts`, AN11), and a statement that waited
+    // for that lock would still read the tags as they were when it started. The check below runs
+    // after the wait, so it reads the tags the edit committed.
+    await client.query(`SELECT 1 FROM phone_numbers WHERE id = $1::uuid FOR SHARE`, [input.phoneNumberId]);
     const { rows: found } = await client.query<{ usable: boolean; linked: boolean }>(
       `SELECT (pn.status = 'active' AND ${accountMayUseSql('tpa', '$3::uuid')}) AS usable,
               pn.inbound_linked_at IS NOT NULL AS linked
          FROM phone_numbers pn
          JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $2::uuid
-        WHERE pn.id = $1::uuid
-          FOR SHARE OF pn`,
+        WHERE pn.id = $1::uuid`,
       [input.phoneNumberId, input.tenantId, input.accountId],
     );
     const number = found[0];

@@ -937,6 +937,19 @@ describe('SAPhoneNumbersPage — Used by (AN13)', () => {
     expect(screen.getByTestId('used-by-t-zen').textContent).toBe('Zen: Sales West (default), Collections');
   });
 
+  it('says "No live account" for a tenant whose tags are all on deleted accounts, never "All accounts"', async () => {
+    mocks.listPhoneNumbers.mockResolvedValue([
+      makePhone({
+        id: 'pn-orphan',
+        phone_number: '+910000000013',
+        used_by: [{ tenant_id: 't-old', tenant_name: 'Old', used_by: 'accounts', accounts: [] }],
+      }),
+    ]);
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => screen.getByText('+910000000013'));
+    expect(screen.getByTestId('used-by-t-old').textContent).toBe('Old: No live account');
+  });
+
   it('shows — for a number on no tenant, and for an older server that sends no used_by', async () => {
     mocks.listPhoneNumbers.mockResolvedValue([
       makePhone({ id: 'pn-free', phone_number: '+910000000021', used_by: [] }),

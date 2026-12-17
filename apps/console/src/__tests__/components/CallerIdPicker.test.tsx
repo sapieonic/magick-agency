@@ -346,6 +346,19 @@ describe('a stored number the campaign may not dial (caller-ID standing, AN6, AN
     expect(screen.getByTestId('caller-id-standing').textContent).toBe('No longer one of your organisation’s numbers. It’s skipped when dialling.');
   });
 
+  it('words a number on the organisation’s own carrier account, which a service-account campaign does not dial', () => {
+    render(
+      <CallerIdPicker
+        selected={['+912200000066']}
+        onChange={vi.fn()}
+        carrier={SERVICE_CARRIER}
+        standing={new Map([['+912200000066', 'own_carrier_account']])}
+      />,
+    );
+    expect(screen.getByTestId('caller-id-standing').textContent)
+      .toBe('This number is on your own carrier account, not the one this campaign dials on. It’s skipped when dialling.');
+  });
+
   it('without a standing, keeps the generic "No longer available" for a number the account does not list', () => {
     render(<CallerIdPicker selected={['+912200000099']} onChange={vi.fn()} carrier={SERVICE_CARRIER} standing={new Map()} />);
     expect(screen.getByTestId('caller-id-unavailable').textContent).toContain('No longer available');

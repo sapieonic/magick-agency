@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import { withTransaction } from '../utils/transaction.js';
 import { LIVE_CAMPAIGN } from './live-campaign.js';
+import { digitsSql } from './phone-digits.js';
 import type {
   TenantPhoneAssignmentRecord,
   PhoneAccountTagRecord,
@@ -27,6 +28,9 @@ export interface OrganisationNumberRow {
   provider_name: string;
   telephony_credential_id: string | null;
   inbound_linked: boolean;
+  /** Any account tag at all: dedicated, even when none of its tagged accounts is live (AN15). */
+  tagged: boolean;
+  /** The live accounts it is dedicated to (a deleted account's tag is left out). */
   accounts: Array<{ account_id: string; account_name: string; is_default: boolean }>;
   inbound_route: { route_id: string; route_name: string; account_id: string; account_name: string } | null;
 }
@@ -41,13 +45,22 @@ export interface NumberCampaignRow {
   status: string;
 }
 
-/** The tags SQL of one assignment row aliased `tpa`, as JSON. */
+/**
+ * The tags SQL of one assignment row aliased `tpa`, as JSON: its live accounts only. A tag on a
+ * deleted account (`accounts.status = 'deleted'`) is not shown as one the number serves; the
+ * number still counts as dedicated ({@link TAGGED_SQL}), because the tag rule the pickers and the
+ * dial read counts every tag (AN15).
+ */
 const TAGS_JSON = `COALESCE((
   SELECT json_agg(json_build_object('account_id', pat.account_id, 'account_name', a.name, 'is_default', pat.is_default)
                   ORDER BY a.created_at, a.id)
     FROM phone_account_tags pat JOIN accounts a ON a.id = pat.account_id
-   WHERE pat.assignment_id = tpa.id
+   WHERE pat.assignment_id = tpa.id AND a.status <> 'deleted'
 ), '[]'::json)`;
+
+/** Whether the assignment `tpa` has any tag at all: dedicated, even when no tagged account is live. */
+const TAGGED_SQL = `EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)`;
+
 
 /**
  * The number is pinned to a tenant's own carrier account (`phone_numbers.telephony_credential_id`,
@@ -294,18 +307,25 @@ export class TenantPhoneAssignmentRepository {
     credentialId: string,
     phoneNumbers: readonly string[],
   ): Promise<string[]> {
+    if (phoneNumbers.length === 0) return [];
+    // Matched by digits (AN15), answered in the caller's own spelling of each number. A number
+    // is allowed only when every inventory row with its digits allows it: a formatting variant
+    // of a number the account may not use is never let through by another row.
     const pool = getPool();
     const result = await pool.query<{ phone_number: string }>(
-      `SELECT pn.phone_number
-       FROM tenant_phone_assignments tpa
-       JOIN phone_numbers pn ON pn.id = tpa.phone_number_id
-       WHERE tpa.tenant_id = $1 AND pn.telephony_credential_id = $3 AND pn.status = 'active'
-         AND pn.phone_number = ANY($4::varchar[])
-         AND (
-           NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
-           OR EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2)
-         )`,
-      [tenantId, accountId, credentialId, [...phoneNumbers]],
+      `SELECT n.num AS phone_number
+         FROM unnest($4::varchar[]) AS n(num)
+         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1
+        GROUP BY n.num
+       HAVING bool_and(
+                tpa.id IS NOT NULL AND pn.telephony_credential_id = $3 AND pn.status = 'active'
+                AND (
+                  NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
+                  OR EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2)
+                )
+              )`,
+      [tenantId, accountId, credentialId, [...new Set(phoneNumbers)]],
     );
     return result.rows.map((r) => r.phone_number);
   }
@@ -313,6 +333,9 @@ export class TenantPhoneAssignmentRepository {
   /**
    * Where each of `phoneNumbers` stands for a service-account campaign of `accountId`
    * ({@link ServiceNumberStanding}). One statement; numbers not found are `not_in_inventory`.
+   * Matched by digits (AN15): when several inventory rows share a number's digits, the strictest
+   * answer wins (dedicated to other accounts, then available, then not in the inventory), so a
+   * formatting variant of a dedicated number is `other_accounts`, never `not_in_inventory`.
    */
   async serviceNumberStanding(
     tenantId: string,
@@ -321,27 +344,31 @@ export class TenantPhoneAssignmentRepository {
   ): Promise<Map<string, ServiceNumberStanding>> {
     const out = new Map<string, ServiceNumberStanding>();
     if (phoneNumbers.length === 0) return out;
-    const { rows } = await getPool().query<{ phone_number: string; standing: ServiceNumberStanding }>(
+    const { rows } = await getPool().query<{ phone_number: string; rank: number }>(
       `SELECT n.num AS phone_number,
-              CASE
-                WHEN tpa.id IS NULL OR pn.status <> 'active' OR pn.telephony_credential_id IS NOT NULL THEN 'not_in_inventory'
-                WHEN NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
-                  OR EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2::uuid)
-                  THEN 'available'
-                ELSE 'other_accounts'
-              END AS standing
+              MAX(CASE
+                    WHEN tpa.id IS NULL THEN 0
+                    WHEN EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
+                     AND NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2::uuid)
+                      THEN 2
+                    WHEN pn.status <> 'active' OR pn.telephony_credential_id IS NOT NULL THEN 0
+                    ELSE 1
+                  END)::int AS rank
          FROM unnest($3::varchar[]) AS n(num)
-         LEFT JOIN phone_numbers pn ON pn.phone_number = n.num
-         LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1::uuid`,
+         LEFT JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1::uuid
+        GROUP BY n.num`,
       [tenantId, accountId, [...new Set(phoneNumbers)]],
     );
-    for (const row of rows) out.set(row.phone_number, row.standing);
+    const standing: Record<number, ServiceNumberStanding> = { 0: 'not_in_inventory', 1: 'available', 2: 'other_accounts' };
+    for (const row of rows) out.set(row.phone_number, standing[row.rank] ?? 'not_in_inventory');
     return out;
   }
 
   /**
    * Which of `phoneNumbers` are the organisation's numbers dedicated to other accounts only:
-   * never dialled by, nor offered to, `accountId` (AN5), on any carrier account.
+   * never dialled by, nor offered to, `accountId` (AN5), on any carrier account. Matched by
+   * digits and answered in the caller's own spelling (AN15).
    */
   async dedicatedElsewhere(
     tenantId: string,
@@ -350,11 +377,11 @@ export class TenantPhoneAssignmentRepository {
   ): Promise<string[]> {
     if (phoneNumbers.length === 0) return [];
     const { rows } = await getPool().query<{ phone_number: string }>(
-      `SELECT pn.phone_number
-         FROM tenant_phone_assignments tpa
-         JOIN phone_numbers pn ON pn.id = tpa.phone_number_id
-        WHERE tpa.tenant_id = $1::uuid AND pn.phone_number = ANY($3::varchar[])
-          AND EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
+      `SELECT DISTINCT n.num AS phone_number
+         FROM unnest($3::varchar[]) AS n(num)
+         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1::uuid
+        WHERE EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
           AND NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2::uuid)`,
       [tenantId, accountId, [...new Set(phoneNumbers)]],
     );
@@ -366,11 +393,16 @@ export class TenantPhoneAssignmentRepository {
    * every account) and the live inbound route answering it (AN9). Oldest account first in
    * each number's list; numbers in order.
    */
-  async listOrganisationNumbers(tenantId: string, assignmentId?: string): Promise<OrganisationNumberRow[]> {
-    const { rows } = await getPool().query<OrganisationNumberRow>(
+  async listOrganisationNumbers(
+    tenantId: string,
+    assignmentId?: string,
+    db: Pick<PoolClient, 'query'> = getPool(),
+  ): Promise<OrganisationNumberRow[]> {
+    const { rows } = await db.query<OrganisationNumberRow>(
       `SELECT tpa.id AS assignment_id, pn.id AS phone_number_id, pn.phone_number, pn.label,
               tp.name AS provider_name, pn.telephony_credential_id,
               pn.inbound_linked_at IS NOT NULL AS inbound_linked,
+              ${TAGGED_SQL} AS tagged,
               ${TAGS_JSON} AS accounts,
               (SELECT json_build_object('route_id', r.id, 'route_name', r.name, 'account_id', r.account_id, 'account_name', a.name)
                  FROM agency_inbound_route_numbers rn
@@ -393,9 +425,13 @@ export class TenantPhoneAssignmentRepository {
    * The organisation's live campaigns (draft to stopping) holding any of `phoneNumbers` as a
    * caller ID, in their pool or as an agent's dedicated caller ID (0018), by number.
    */
-  async campaignsUsingNumbers(tenantId: string, phoneNumbers: readonly string[]): Promise<NumberCampaignRow[]> {
+  async campaignsUsingNumbers(
+    tenantId: string,
+    phoneNumbers: readonly string[],
+    db: Pick<PoolClient, 'query'> = getPool(),
+  ): Promise<NumberCampaignRow[]> {
     if (phoneNumbers.length === 0) return [];
-    const { rows } = await getPool().query<NumberCampaignRow>(
+    const { rows } = await db.query<NumberCampaignRow>(
       `SELECT DISTINCT n.num AS phone_number, c.id AS campaign_id, c.name AS campaign_name,
               c.account_id, a.name AS account_name, c.status
          FROM unnest($2::varchar[]) AS n(num)
@@ -407,6 +443,43 @@ export class TenantPhoneAssignmentRepository {
       [tenantId, [...new Set(phoneNumbers)]],
     );
     return rows;
+  }
+
+  /**
+   * Lock the number's own row (`phone_numbers`) `FOR UPDATE` in the caller's transaction, ahead of
+   * the assignment (the order an assign takes them in: the number first). An inbound attach holds
+   * the number's row `FOR SHARE` while it checks and writes (`attachLocked`), so an edit of the
+   * number's accounts and an attach of it queue: the edit reads the route only once an attach has
+   * committed, and an attach reads the tags only once the edit has (AN11). Null when the
+   * organisation has no such assignment.
+   */
+  async lockAssignmentNumber(
+    client: Pick<PoolClient, 'query'>,
+    tenantId: string,
+    assignmentId: string,
+  ): Promise<{ phone_number_id: string } | null> {
+    const { rows } = await client.query<{ phone_number_id: string }>(
+      `SELECT pn.id AS phone_number_id
+         FROM phone_numbers pn
+        WHERE pn.id = (SELECT tpa.phone_number_id FROM tenant_phone_assignments tpa WHERE tpa.id = $1::uuid AND tpa.tenant_id = $2::uuid)
+          FOR UPDATE`,
+      [assignmentId, tenantId],
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Lock the accounts whose default a save sets, `FOR NO KEY UPDATE` in id order, before any tag
+   * row is touched: two saves making one account's default two different numbers queue, and the
+   * second clears the first's default instead of colliding with it on `idx_phone_account_default`
+   * (23505) or deadlocking (AN8).
+   */
+  async lockAccountsForDefault(client: Pick<PoolClient, 'query'>, accountIds: readonly string[]): Promise<void> {
+    if (accountIds.length === 0) return;
+    await client.query(
+      `SELECT 1 FROM accounts WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
+      [[...new Set(accountIds)]],
+    );
   }
 
   /**
@@ -480,11 +553,12 @@ export class TenantPhoneAssignmentRepository {
     phone_number_id: string;
     tenant_id: string;
     tenant_name: string;
+    tagged: boolean;
     accounts: Array<{ account_id: string; account_name: string; is_default: boolean }>;
   }>> {
     if (phoneNumberIds.length === 0) return [];
     const { rows } = await getPool().query(
-      `SELECT tpa.phone_number_id, tpa.tenant_id, t.name AS tenant_name, ${TAGS_JSON} AS accounts
+      `SELECT tpa.phone_number_id, tpa.tenant_id, t.name AS tenant_name, ${TAGGED_SQL} AS tagged, ${TAGS_JSON} AS accounts
          FROM tenant_phone_assignments tpa
          JOIN tenants t ON t.id = tpa.tenant_id
         WHERE tpa.phone_number_id = ANY($1::uuid[])

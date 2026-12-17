@@ -14,9 +14,12 @@ export function UsedByCell({ usedBy }: { usedBy: PhoneNumber['used_by'] }) {
       {usedBy.map((t) => (
         <div key={t.tenant_id} className={styles.usedByRow} data-testid={`used-by-${t.tenant_id}`}>
           <span className={styles.usedByTenant}>{t.tenant_name}:</span>{' '}
-          {t.used_by === 'all' || t.accounts.length === 0
+          {t.used_by === 'all'
             ? <span>All accounts</span>
-            : (
+            : t.accounts.length === 0
+              // Dedicated only to accounts since deleted: no live account of the tenant may use it.
+              ? <span>No live account</span>
+              : (
               <span>
                 {t.accounts.map((a, i) => (
                   <span key={a.account_id}>
