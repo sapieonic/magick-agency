@@ -667,6 +667,7 @@ void main() {
         app.onCall('a1');
         // The call's own get-ready tone, on its `reserved`: not a message's.
         final callTones = app.engine.chimes;
+        expect(callTones, 1);
         app.frame(message('m1'));
         async.elapse(const Duration(seconds: 5));
         app.frame(message('m2'));

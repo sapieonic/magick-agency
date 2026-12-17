@@ -21,6 +21,10 @@
  * is why states the budget as a **measurement** rather than an
  * instruction: the lag is written to the diagnostics buffer on every connect, so
  * a regression shows up as data instead of as an argument.
+ *
+ * **The one deliberate exception is `get_ready`** ({@link GET_READY_HOLD_MS}): it is
+ * held 300 ms so that a `bridged` right behind it (predictive, late binding) is heard
+ * as connect alone. Connect itself is never held.
  */
 
 /**
@@ -187,7 +191,10 @@ export function visualCueSignature(cue: VisualCueName): string {
  * tests rather than audio captures ( "What QA can assert").
  */
 export interface CueSink {
-  /** Schedule the cue now. Called synchronously, from the frame handler. */
+  /**
+   * Schedule the cue now. Called synchronously from the frame handler, except `get_ready`,
+   * which is called from its hold's timer ({@link GET_READY_HOLD_MS}).
+   */
   play: (cue: CueName, peakScale: number) => void;
   /**
    * Whether sound can be produced **right now** — the `AudioContext` is running.
@@ -236,11 +243,14 @@ export interface CueDispatcherOptions {
  *
  * On a predictive campaign, and on a power campaign with late binding (`agency_late_binding`),
  * the customer has already answered when the agent is picked: `reserved` and `bridged` arrive
- * 2–9 ms apart. Played as they came, the three get-ready knocks (~0.3 s) and the rising connect
+ * 2–9 ms apart. Played as they came, the three get-ready knocks (~0.4 s) and the rising connect
  * pair sounded on top of each other. Held for this window, a `bridged` that lands inside it
  * cancels the knocks and the agent hears connect alone, which is the true cue: the customer is
  * already on the line (AS22, "Greet them now"). On early binding (the default) `reserved` comes
- * seconds before `bridged`, so the knocks still play, this much later.
+ * seconds before `bridged`, so the knocks still play, this much later. Not covered: a `bridged`
+ * 300–400 ms after `reserved` still overlaps the knocks' tail; and a socket that drops inside the
+ * hold, whose new `ready` restates the call as bridged, cancels the knocks with no connect after
+ * them (a rehydrate is silent), so that agent hears nothing (AS23).
  */
 export const GET_READY_HOLD_MS = 300;
 
@@ -276,6 +286,8 @@ function remember(set: Set<string>, key: string): void {
  * Deliberately a class with mutable sets rather than React state: the decision
  * has to be made **synchronously inside the frame handler**, and state read
  * through a closure would be the value from the render that built the handler.
+ * The one deliberate deferral is `get_ready`'s hold ({@link GET_READY_HOLD_MS}): the
+ * decision to hold is made in the handler, and only the sound waits.
  */
 export class CueDispatcher {
   private readonly opts: CueDispatcherOptions;
@@ -313,12 +325,11 @@ export class CueDispatcher {
     this.pendingReady.set(attemptId, handle);
   }
 
-  /** Drop a held `get_ready`; true when one was held. */
-  private cancelReady(attemptId: string): boolean {
-    if (!this.pendingReady.has(attemptId)) return false;
+  /** Drop a held `get_ready`, if one is held. */
+  private cancelReady(attemptId: string): void {
+    if (!this.pendingReady.has(attemptId)) return;
     this.timer.clear(this.pendingReady.get(attemptId));
     this.pendingReady.delete(attemptId);
-    return true;
   }
 
   /** Drop every held cue. Call when the dispatcher's owner goes away (the page unmounts). */
@@ -334,13 +345,13 @@ export class CueDispatcher {
    *   read back off the clock it is supposed to be checking.
    */
   onBridged(attemptId: string, frameReceivedAt: number): void {
+    // The customer is already on the line: the knocks still held would only overlap connect.
+    this.cancelReady(attemptId);
     /**
      * **One cue per attempt, ever.** A socket reconnect can re-deliver state, and
      * a "customer connected" cue four minutes into a call is worse than silence:
      * it tells the agent something happened when nothing did.
      */
-    // The customer is already on the line: the knocks still held would only overlap connect.
-    this.cancelReady(attemptId);
     if (this.connected.has(attemptId)) return;
     remember(this.connected, attemptId);
     this.fire('connect', attemptId, frameReceivedAt);

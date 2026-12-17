@@ -249,6 +249,19 @@ describe('the connect cue is wired to the console, not just to a test', () => {
     expect(ctx.oscillators.slice(3).map((o) => o.hz)).toEqual([660, 990]);
   });
 
+  it('a get-ready still held when the console unmounts never sounds', async () => {
+    // The outcome, not the mechanism: the hook lets go of its context on unmount, so a
+    // held cue has nothing to play into, and it also drops the held cue (`dispose`,
+    // belt and braces; removing it alone leaves this green).
+    const view = await opened();
+    await goAvailable(view);
+    const ctx = FakeAudioContext.cueContexts()[0]!;
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    view.unmount();
+    await pastGetReadyHold();
+    expect(ctx.oscillators).toEqual([]);
+  });
+
   it('records the connect lag, which is what a supervisor is answered with', async () => {
     // Logged whether or not the cue was audible — "muted" is itself the answer to
     // "did the agent get told about this call".

@@ -29,7 +29,7 @@ abstract final class StationCopy {
   static const sound = 'Sound';
   static const soundTitle = 'Sound and screen';
   static const soundCalls = 'Sounds';
-  static const soundCallsDetail = 'A sound when a call comes and ends.';
+  static const soundCallsDetail = 'A tone when a call is coming to you.';
   static const vibration = 'Vibration';
   static const vibrationDetail = 'Feel a call come and connect, and a message from your supervisor.';
   static const darkScreen = 'Dark screen';

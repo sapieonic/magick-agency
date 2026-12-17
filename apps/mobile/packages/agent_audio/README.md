@@ -50,7 +50,7 @@ sides enforce the same table. `stop` is safe in any phase and repeatable. Every 
 failure is an `AgentAudioException` with an `AgentAudioErrorCode`.
 
 Also: `setRingback` (the ringback tone on a ringing soft-phone call; see below), `playChime`
-(the inbound chime, once, when an inbound caller is offered; see below), `setMuted`
+(the chime, once: when an inbound caller is offered, and as a campaign call's get-ready tone; see below), `setMuted`
 (uplink keeps flowing as encoded silence, so the far end keeps its timing),
 `routes` / `currentRoute` / `setRoute`, `setInputLevelMetering` (≈10 `InputLevel` events/s),
 `loopbackTest` (pre-flight), `configureCallSystem(useCallKit:)`, `startOnDutyService` /
@@ -195,8 +195,9 @@ hears the offer before the caller's audio binds at `connects_at` (about 1.5 s la
   and silences one playing; a restart after a device error does not replay it; a loopback test
   never chimes. On Android the request goes through `EngineSlot` (`chimePending`), checked by
   `ChimeTest.kt` with a fake engine; Swift keeps `chimePending` in `VoiceEngine.swift`.
-- The app decides when (once per offer: the call id and `offered_at`) and whether (the Sounds
-  setting); this package only plays it.
+- The app decides when (once per offer: the call id and `offered_at`; and once per campaign
+  attempt on its `reserved` frame, as the call's get-ready tone, `docs/agent-station.md` AS23) and
+  whether (the Sounds setting); this package only plays it.
 
 ## Codec and resampling
 

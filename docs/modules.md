@@ -2842,7 +2842,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/agencyRoutes.test.tsx` | 14 |
 | `apps/console/src/__tests__/pages/dialerEntryRoutes.test.tsx` | 15 |
 | `apps/console/src/__tests__/pages/joinRoutes.test.tsx` | 6 |
-| `apps/console/src/__tests__/pages/useAgencyConsole.cues.test.ts` | 12 |
+| `apps/console/src/__tests__/pages/useAgencyConsole.cues.test.ts` | 13 |
 | `apps/console/src/__tests__/pages/useAgencyConsole.test.ts` | 12 |
 | `apps/console/src/__tests__/pages/useAgencyConsole.wrapup.test.ts` | 16 |
 
@@ -2925,7 +2925,7 @@ Campaign setup's rules (CS, `docs/campaign-setup.md`), pure, in `campaignSetup/`
 | `apps/console/src/__tests__/utils/agencyCompareTray.test.ts` | 23 |
 | `apps/console/src/__tests__/utils/agencyContext.test.ts` (the contact panel's reading of `context_display`; with AS19's facts the name and all four facts pinned (R2)) | 16 |
 | `apps/console/src/__tests__/utils/agencyCuePrefs.test.ts` | 6 |
-| `apps/console/src/__tests__/utils/agencyCues.test.ts` (with the inbound chime) | 28 |
+| `apps/console/src/__tests__/utils/agencyCues.test.ts` (with the inbound chime, and the get-ready hold of AS23) | 37 |
 | `apps/console/src/__tests__/utils/agencyDiagnostics.test.ts` | 4 |
 | `apps/console/src/__tests__/utils/agencyDispositionForm.test.ts` | 26 |
 | `apps/console/src/__tests__/utils/agencyDispositionSubmit.test.ts` | 36 |
@@ -3398,6 +3398,7 @@ Files: `station/call_autosave.dart`, `station/close_softphone.dart`, `station/co
 | `apps/mobile/test/core/station/station_socket_test.dart` (with `caps=inbound,floor_assist`, `floor_assist` alone while a ring must not be answered) | ~31 |
 | `apps/mobile/test/core/station/station_floor_assist_test.dart` (LF34–LF38: `FloorAssistState` pure, a request matched by `raised_at`, each cleared reason's notice, a null name's words, `ready`'s restatement, a stale `ready.help` for a request seen to end (shown or not) ignored, a raise in flight whose request ends before its reply, a cancel that lost the race to an answer (its frames before, around and after the cancel's `help: null`: who answered is said), the expiry's minutes from `agencyHelpExpiryMs`, messages once per id, bounded; the refusals' words; through the controller from the server's frames and the help routes: the capability, raise, answer by a listen and by a message (then raised again), cancel, a cancel that lost the race (`help_answered` before the reply, `help_cleared` too, both after it), expiry, a late frame for another request, a slow raise reply after the answer and `help_cleared` (with and without a reconnect's `ready` between), `help_cleared` with nothing shown then a `ready` still naming it, `ready.help`, every refusal of the raise and the cancel, messages on the shell's seam for a campaign and a soft-phone session, forgotten on leave; a call arriving on the shell's seam (LF36, decided 2026-11-26), from the server's frames: a campaign call as it comes and as it connects, keyed by its attempt, nothing for wrap-up; an inbound call offered and connected, nothing while its outcome is owed; a soft-phone call only once it connects; a break's limit by its code, none on a reserved code) | 38 |
 | `apps/mobile/test/core/station/station_floor_assist_events_test.dart` (LF39: the Phone tab's help through `sessionHelpProvider`; each Need help event once per request, in the server's real orders only; `on_call` on the soft phone; the message vibration once per id and per burst, gated by Vibration; `wait_bucket` under a real clock offset; the 60 s in-flight window; inbound `on_call` while offered and connected; the press on the server-aligned clock; every cancel remembered; an unreadable reply refused `other`, an offline token `network`) | 34 |
+| `apps/mobile/test/core/station/station_get_ready_tone_test.dart` (AS23: a campaign call's get-ready tone, the engine's chime, once per attempt on `reserved`, in the server's frame orders only: early binding, back to back, a reconnect onto a bridged call or during the ring, Sounds off) | 6 |
 | `apps/mobile/test/core/station/station_agent_station_test.dart` (stream F's fields through the real core from the contract's samples: the script, the masked number and tile pictures on the bootstrap, a booked call-later and the typed facts on `reserved` and after `bridged`; none of them from an older server; an older server's `help_not_on_call` off a call narrowing Need help) | 5 |
 | `apps/mobile/test/core/speech/read_aloud_test.dart` (read aloud on `flutter_tts`'s channel, faked: `en-IN` where there is one, a stop before each read, nothing for nothing, a refusing engine swallowed; Android's `{text, focus}` form; `canSpeak`: an engine (Android) and a language) | 9 |
 | `apps/mobile/test/core/telemetry/log_print_test.dart` (a burst of log lines inside `fakeAsync` leaves no timer: `test/flutter_test_config.dart` prints synchronously) | 1 |

@@ -817,6 +817,8 @@ class StationController extends Notifier<StationView?>
         final active = frame.activeAttempt;
         if (active != null) _carryNotes(active);
         // A resync restating a call is not a call arriving: never a tone for it, now or later.
+        // Defensive: the server sends `reserved` once per attempt and restates a call only in
+        // `ready.active_attempt`, so no `reserved` follows this for the same attempt today.
         if (active != null) _markReadied(active.attemptId);
         final first = !_readySeen;
         _readySeen = true;
@@ -3342,10 +3344,13 @@ class StationController extends Notifier<StationView?>
 
   /// The get-ready tone for a campaign call: once per attempt, on its `reserved` frame, so the
   /// agent hears a call coming while looking anywhere in the app. Never on a resync (`ready`
-  /// restating the attempt marks it told) nor on a restated `reserved`. One tone per call: the
+  /// restating the attempt marks it told) nor on a restated `reserved` (both defensive: the server
+  /// sends `reserved` once per attempt and never after a `ready` for it). One tone per call: the
   /// connect (`on_call`) plays none, so a `bridged` right behind `reserved` (predictive, late
-  /// binding) cannot overlap it. The engine's chime, mixed into the playout after the jitter
-  /// buffer, so the customer never hears it. The Sounds setting can silence it; the vibration is
+  /// binding) cannot overlap it; there the customer is already on the line and the agent hears
+  /// the chime over their first words (the console plays connect alone then: AS23, pending
+  /// Manas). The engine's chime (the inbound one, so the two are not told apart by ear on the
+  /// app), mixed into the playout after the jitter buffer, so the customer never hears it. The Sounds setting can silence it; the vibration is
   /// the station screen's and stays.
   void _getReadyFor(String attemptId) {
     final s = _s;

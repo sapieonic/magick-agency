@@ -247,7 +247,8 @@ export function useAgencyCues(
   useEffect(
     () => () => {
       if (flashTimer.current !== null) clearTimeout(flashTimer.current);
-      // A get-ready still held must not sound after the agent has left the page.
+      // A get-ready still held must not sound after the agent has left the page. Belt and
+      // braces: the context goes below, so the sink would play nothing anyway.
       dispatcherRef.current?.dispose();
       const ctx = ctxRef.current;
       ctxRef.current = null;

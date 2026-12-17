@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'controller_harness.dart';
 
-/// The get-ready tone for a campaign call: the engine's chime, once per attempt, on the attempt's
-/// `reserved` frame (the console's `get_ready`, `apps/console/src/utils/agencyCues.ts`). Never on
+/// The get-ready tone for a campaign call (AS23): the engine's chime (the inbound one; the console
+/// plays its own `get_ready` knocks), once per attempt, on the attempt's `reserved` frame. Never on
 /// a resync, never twice for one call, and one tone when `bridged` follows `reserved` at once
 /// (predictive, late binding), because the connect plays none. Me → Sounds silences it.
 ///
@@ -51,11 +51,10 @@ void main() {
       });
     });
 
-    test('once per attempt: a restated reserved is silent, the next call rings again', () {
+    test('once per attempt: one tone a call, and the next call rings again', () {
       fakeAsync((async) {
         final app = App(async)..start();
         app.readyFrame('available');
-        app.reserved('att-1');
         app.reserved('att-1');
         expect(app.engine.chimes, 1);
         app.bridged('att-1');
@@ -81,7 +80,7 @@ void main() {
       });
     });
 
-    test('a reconnect during the ring, then a restated reserved: nothing more', () {
+    test('a reconnect during the ring, then the bridge: nothing more', () {
       fakeAsync((async) {
         final app = App(async)..start();
         app.readyFrame('available');
@@ -92,7 +91,6 @@ void main() {
           'bridged_at': null,
           'state': 'ringing',
         });
-        app.reserved('att-1');
         app.bridged('att-1');
         expect(app.engine.chimes, 1);
         app.dispose();
