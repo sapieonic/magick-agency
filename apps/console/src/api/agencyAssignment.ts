@@ -232,6 +232,8 @@ export async function listMyContacts(
     bucket: query.bucket,
     phone: query.phone?.trim(),
     q: query.q?.trim(),
+    // What agents can see AV8: the latest outcome, where the campaign offers the filter.
+    last_disposition: query.last_disposition,
   };
   return apiFetch<AgencyKeysetPage<AgencyMyContact>>(
     `${AGENCY_BASE}/my-contacts${toQuery(filters, extra)}`,

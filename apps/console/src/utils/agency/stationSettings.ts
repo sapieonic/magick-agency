@@ -16,6 +16,7 @@ import {
   type AgencyFactField,
   type AgencyPhoneDisplay,
 } from '@magick-agency/contracts/agency';
+import { agentVisibilityFormOf, agentVisibilityPayload, sameAgentVisibility, type AgentVisibilityForm } from './agentVisibility';
 import { fold, isNonBlankString } from '@magick-agency/domain/context-columns';
 import { parseContextFact } from '@magick-agency/domain/context-facts';
 import { guessNameColumn, guessPlaceColumn } from '@magick-agency/domain/customer-name';
@@ -77,6 +78,8 @@ export interface StationSettingsForm {
   phoneDisplay: AgencyPhoneDisplay;
   /** AS24: whether the campaign's calls play their call tones for its agents (absent: on). */
   callTones: boolean;
+  /** What agents can see (AV): every choice of Settings › What agents can see. Absent: the defaults. */
+  agentVisibility?: AgentVisibilityForm;
   script: ScriptForm;
   facts: FactsForm;
 }
@@ -221,6 +224,7 @@ export function stationSettingsOf(campaign: AgencyCampaign, columns: readonly st
     dailyTarget: typeof target === 'number' ? String(target) : '',
     phoneDisplay: campaign.phone_display === 'masked' ? 'masked' : AGENCY_PHONE_DISPLAY_DEFAULT,
     callTones: campaign.call_tones !== false,
+    agentVisibility: agentVisibilityFormOf(campaign.agent_visibility),
     script: {
       opening: typeof script.opening === 'string' ? script.opening : '',
       steps: steps.map((step) => (isRecord(step) && typeof step.text === 'string' ? step.text : '')),
@@ -976,6 +980,9 @@ export function stationChanges(saved: StationSettingsForm, now: StationSettingsF
   if (saved.dailyTarget.trim() !== now.dailyTarget.trim()) changed.push('dailyTarget');
   if (saved.phoneDisplay !== now.phoneDisplay) changed.push('phoneDisplay');
   if (saved.callTones !== now.callTones) changed.push('callTones');
+  if (!sameAgentVisibility(saved.agentVisibility ?? agentVisibilityFormOf({}), now.agentVisibility ?? agentVisibilityFormOf({}))) {
+    changed.push('agentVisibility');
+  }
   if (!same(scriptPayload(saved.script), scriptPayload(now.script))) changed.push('script');
   if (factsChanged(saved.facts, now.facts)) changed.push('customerFacts');
   return changed;
@@ -1053,6 +1060,8 @@ export function stationPayload(
     ...(changed.has('dailyTarget') ? { daily_target_calls: dailyTargetPayload(now.dailyTarget) } : {}),
     ...(changed.has('phoneDisplay') ? { phone_display: now.phoneDisplay } : {}),
     ...(changed.has('callTones') ? { call_tones: now.callTones } : {}),
+    // AV: replaced whole, only the choices off their default (`agentVisibilityPayload`).
+    ...(changed.has('agentVisibility') ? { agent_visibility: agentVisibilityPayload(now.agentVisibility ?? agentVisibilityFormOf({})) } : {}),
     ...(plan.scriptSent ? { agent_script: scriptPayload(now.script) } : {}),
     ...(plan.displaySent
       ? {

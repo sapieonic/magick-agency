@@ -67,6 +67,8 @@ interface AppliedFilters {
   bucket: AgencyMyContactBucket | '';
   phone: string;
   q: string;
+  /** AV8: an outcome code the campaign lets its agents filter by; '' for every outcome. */
+  outcome?: string;
 }
 
 /** The list read for `applied`; with `cursor`, the page after it. */
@@ -76,6 +78,7 @@ function queryOf(campaignId: string, applied: AppliedFilters, cursor?: string): 
     ...(applied.bucket ? { bucket: [applied.bucket] } : {}),
     ...(applied.phone ? { phone: applied.phone } : {}),
     ...(applied.q ? { q: applied.q } : {}),
+    ...(applied.outcome ? { last_disposition: [applied.outcome] } : {}),
     ...(cursor ? { cursor } : {}),
     limit: PAGE_SIZE,
   };
@@ -140,6 +143,8 @@ export function MyContactsPanel({
   const [phone, setPhone] = useState('');
   const [text, setText] = useState('');
   const [applied, setApplied] = useState<AppliedFilters>({ bucket: '', phone: '', q: '' });
+  /** AV8: the outcome chosen in the form (applied with Search). */
+  const [outcome, setOutcome] = useState('');
 
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [confirmRetry, setConfirmRetry] = useState(false);
@@ -217,7 +222,7 @@ export function MyContactsPanel({
 
   const onSearch = (event: FormEvent) => {
     event.preventDefault();
-    setApplied({ bucket, phone: phone.trim(), q: text.trim() });
+    setApplied({ bucket, phone: phone.trim(), q: text.trim(), outcome });
   };
 
   const pickBucket = (next: AgencyMyContactBucket) => {
@@ -341,6 +346,8 @@ export function MyContactsPanel({
   const station = useMemo(() => ({ sessionId, agentState, dialing }), [sessionId, agentState, dialing]);
   // The row checkboxes pick what "Retry" sends, so they exist only while it is offered.
   const retryOffered = summary !== null && showRetryNotReached(summary);
+  // AV8: the outcomes the campaign lets its agents filter by, with their counts; none when it does not.
+  const outcomeFilter = summary?.outcome_filter && summary.outcome_filter.outcomes.length > 0 ? summary.outcome_filter : null;
   const nowMs = now();
   const noteLength = overrideNoteLength(note);
 
@@ -458,6 +465,17 @@ export function MyContactsPanel({
               ))}
             </select>
           </label>
+          {outcomeFilter ? (
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Outcome</span>
+              <select value={outcome} onChange={(e) => setOutcome(e.target.value)} data-testid="my-outcome-filter">
+                <option value="">Every outcome</option>
+                {outcomeFilter.outcomes.map((o) => (
+                  <option key={o.code} value={o.code}>{`${o.label} (${formatCount(o.count)})`}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <button type="submit" className="btn-secondary">
             <Search size={14} aria-hidden="true" /> Search
           </button>
@@ -511,7 +529,7 @@ export function MyContactsPanel({
           {loading ? <p className={styles.muted}>Getting your customers…</p> : null}
           {!loading && !error && rows.length === 0 ? (
             <p className={styles.muted} data-testid="my-empty">
-              {applied.bucket || applied.phone || applied.q
+              {applied.bucket || applied.phone || applied.q || applied.outcome
                 ? 'Nothing matches. Clear the search to see all your customers.'
                 : 'No customers are given to you on this work yet.'}
             </p>

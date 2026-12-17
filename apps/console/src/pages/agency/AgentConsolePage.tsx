@@ -248,7 +248,7 @@ function StationScreen({
     return { opening: script.opening ? fillScriptLine(script.opening, fill) : null, steps: script.steps.map((line) => fillScriptLine(line, fill)) };
   }, [script, panelAttempt, card, user?.display_name, bootstrap?.campaign_name, bootstrap?.context_display, bootstrap?.phone_display]);
   const lastCalls = useMemo(
-    () => (panelAttempt ? lastCallRows(panelAttempt, bootstrap?.disposition_catalog) : []),
+    () => (panelAttempt ? lastCallRows(panelAttempt, bootstrap?.disposition_catalog, Number.POSITIVE_INFINITY) : []),
     [panelAttempt, bootstrap?.disposition_catalog],
   );
 

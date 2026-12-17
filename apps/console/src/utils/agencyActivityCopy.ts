@@ -187,6 +187,8 @@ export const CONFIG_FIELD_LABEL: Readonly<Record<string, string>> = {
   phone_display: 'customer’s number on screen',
   // AS24: "Call tones", in campaign Settings › What agents see (New campaign: Agents & timing).
   call_tones: 'call tones',
+  // What agents can see (AV): campaign Settings › What agents can see.
+  agent_visibility: 'what agents can see',
   agent_script: 'script',
   // Predictive dialling (docs/predictive.md §5), as §5 names them.
   dialling_mode: 'dialling mode',

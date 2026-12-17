@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { agentVisibilityFormOf } from '../../utils/agency/agentVisibility';
 import type { AgencyContextFieldType, AgencyFactField } from '@magick-agency/contracts/agency';
 import { parseContextFact } from '@magick-agency/domain/context-facts';
 import { configuredHeroNames } from '@magick-agency/domain/context-hero';
@@ -60,7 +61,12 @@ const facts = (over: Partial<FactsForm> = {}): FactsForm => ({ name: '', place: 
 const ctx = (over: { hidden?: string[]; uploaded?: string[] } = {}) => ({ hidden: [], uploaded: [], ...over });
 
 function form(over: Partial<StationSettingsForm> = {}): StationSettingsForm {
-  return { dailyTarget: '', phoneDisplay: 'full', callTones: true, script: { opening: '', steps: [] }, facts: facts(), ...over };
+  return {
+    dailyTarget: '', phoneDisplay: 'full', callTones: true, script: { opening: '', steps: [] }, facts: facts(),
+    // What agents can see (AV): the defaults, as an untouched campaign stores `{}`.
+    agentVisibility: agentVisibilityFormOf({}),
+    ...over,
+  };
 }
 
 describe('stationSettingsOf', () => {

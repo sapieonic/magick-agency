@@ -740,3 +740,60 @@ describe('the pictures on outcomes and break reasons (BE-13)', () => {
     expect(screen.getByTestId('break-limit-row-lunch').contains(message)).toBe(true);
   });
 });
+
+describe('Settings › Customers: What agents can see (AV)', () => {
+  it('opens on the defaults, sends nothing about it when untouched, and only the choices changed when saved', async () => {
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('contacts');
+    const card = screen.getByTestId('agent-visibility');
+    expect((within(card).getByTestId('visibility-details') as HTMLSelectElement).value).toBe('all');
+    expect((within(card).getByTestId('visibility-history') as HTMLSelectElement).value).toBe('full');
+    expect((within(card).getByTestId('visibility-recordings') as HTMLSelectElement).value).toBe('off');
+    expect((within(card).getByTestId('visibility-search') as HTMLSelectElement).value).toBe('account');
+    expect(within(card).getByRole('switch', { name: 'Past outcomes and notes' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.change(within(card).getByTestId('visibility-details'), { target: { value: 'name_only' } });
+    fireEvent.click(within(card).getByRole('switch', { name: 'Past outcomes and notes' }));
+    expect(within(card).getByTestId('visibility-outcomes-row').textContent).toContain('only their own outcomes and notes');
+    expect((await screen.findAllByText(/^2 unsaved changes$|^1 unsaved change$/)).length).toBeGreaterThan(0);
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sentBody()['agent_visibility']).toEqual({ customer_details: 'name_only', past_outcomes: false });
+    expect(sentBody()).not.toHaveProperty('phone_display');
+  });
+
+  it('the outcome filter offers the campaign\'s outcomes as chips and sends the ones chosen', async () => {
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('contacts');
+    const card = screen.getByTestId('agent-visibility');
+    expect(within(card).queryByTestId('visibility-filter-codes')).toBeNull();
+    fireEvent.click(within(card).getByRole('switch', { name: 'Filter My customers by outcome' }));
+    expect(within(card).getByTestId('visibility-filter-row').textContent).toContain('Choose at least one outcome');
+    fireEvent.click(within(within(card).getByTestId('visibility-filter-codes')).getByRole('button', { name: 'Will pay' }));
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sentBody()['agent_visibility']).toEqual({ outcome_filter: true, outcome_filter_codes: ['will_pay'] });
+  });
+
+  it('says when nothing could be played because the campaign does not record, and shows a stored choice', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ record_calls: false, agent_visibility: { recordings: 'own', number_search: 'off' } }));
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('contacts');
+    const card = screen.getByTestId('agent-visibility');
+    expect((within(card).getByTestId('visibility-recordings') as HTMLSelectElement).value).toBe('own');
+    expect((within(card).getByTestId('visibility-search') as HTMLSelectElement).value).toBe('off');
+    expect(within(card).getByTestId('visibility-recordings-row').textContent).toContain('does not record its calls');
+  });
+
+  it('shows the server\'s refusal on its row', async () => {
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(refusal({ 'agent_visibility.recordings': 'Choose which recordings agents can play.' }));
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('contacts');
+    fireEvent.change(within(screen.getByTestId('agent-visibility')).getByTestId('visibility-recordings'), { target: { value: 'all' } });
+    save();
+    expect((await screen.findByTestId('visibility-error-recordings')).textContent).toContain('Choose which recordings agents can play.');
+  });
+});

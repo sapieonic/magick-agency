@@ -40,6 +40,7 @@ export function inboundLastCalls(call: AgencyInboundCall): LastCallRow[] {
   return lastCallRows(
     { campaign_id: match.campaign_id, prior_attempts: match.prior_attempts },
     call.catalog_source === 'campaign' ? call.disposition_catalog : undefined,
+    Number.POSITIVE_INFINITY,
   );
 }
 
@@ -69,7 +70,7 @@ export function softphoneLastCalls(call: AgencyManualCall, campaign: AgencySoftp
   const contact = call.contact;
   const campaignId = campaign?.campaign_id ?? call.tag?.campaign_id ?? null;
   if (!contact?.prior_attempts || campaignId === null) return [];
-  return lastCallRows({ campaign_id: campaignId, prior_attempts: contact.prior_attempts }, campaign?.disposition_catalog);
+  return lastCallRows({ campaign_id: campaignId, prior_attempts: contact.prior_attempts }, campaign?.disposition_catalog, Number.POSITIVE_INFINITY);
 }
 
 /** A soft-phone campaign's `phone_display` as the card reads it: anything but `masked` is full (AS18). */

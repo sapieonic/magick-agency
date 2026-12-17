@@ -434,3 +434,33 @@ describe('while the account is on hold (TA4, TA39)', () => {
     expect(button('my-retry').getAttribute('title')).toBeNull();
   });
 });
+
+describe('the outcome filter (What agents can see, AV8)', () => {
+  it('is not offered when the campaign does not offer it', async () => {
+    renderPanel();
+    await screen.findByTestId('my-row-c-due');
+    expect(screen.queryByTestId('my-outcome-filter')).toBeNull();
+  });
+
+  it('lists only the allowed outcomes with their counts, and searches by the one chosen', async () => {
+    mocks.getMyContactsSummary.mockResolvedValue({
+      ...SUMMARY,
+      outcome_filter: { outcomes: [{ code: 'ptp', label: 'Will pay', count: 4 }, { code: 'rtp', label: 'Refused', count: 1 }] },
+    });
+    renderPanel();
+    const select = (await screen.findByTestId('my-outcome-filter')) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Every outcome', 'Will pay (4)', 'Refused (1)']);
+    fireEvent.change(select, { target: { value: 'ptp' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    await waitFor(() => expect(mocks.listMyContacts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ last_disposition: ['ptp'] }), 'tenant-1', 'account-1',
+    ));
+  });
+
+  it('a number the server sent masked is shown as it came', async () => {
+    mocks.listMyContacts.mockResolvedValue({ rows: [{ ...DUE, phone_e164: '98••• ••001', phone_display: 'masked' }], next_cursor: null, limit: 25 });
+    renderPanel();
+    await screen.findByTestId('my-row-c-due');
+    expect(screen.getByTestId('my-phone-c-due').textContent).toBe('98••• ••001');
+  });
+});
