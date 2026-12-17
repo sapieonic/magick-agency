@@ -32,6 +32,7 @@ const { env } = vi.hoisted(() => {
   return { env: e };
 });
 
+import { WEBRTC_NON_TERMINAL_STATUSES, type WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { AGENCY_UNANSWERED_RETRY_DEFAULTS } from '@magick-agency/contracts/agency';
 import { carrierScripts } from '../../mocks/voicelink/index.js';
@@ -41,7 +42,8 @@ import {
   type VoicelinkTenantRig,
 } from './voicelink-tenant-rig.js';
 
-const TERMINAL = new Set(['completed', 'no_answer', 'busy', 'unreachable', 'canceled', 'failed']);
+/** Settled: any status but the live ones (`WEBRTC_NON_TERMINAL_STATUSES`), so a new terminal status is covered. */
+const isTerminal = (status: string): boolean => !WEBRTC_NON_TERMINAL_STATUSES.includes(status as WebRtcCallStatus);
 
 let rig: VoicelinkTenantRig | null = null;
 const stations: Station[] = [];
@@ -83,7 +85,7 @@ async function dialWith(script: carrierScripts.ScriptedOutcome, opts: { retryPol
     const { rows } = await getTestPool().query<EvidenceRow & { ended_at: Date | null }>(
       'SELECT status, error_message, carrier_hangup_cause, carrier_sip_code, ended_at FROM agency_calls WHERE id = $1', [callId]);
     const got = rows[0];
-    return got && TERMINAL.has(got.status) && got.ended_at ? got : null;
+    return got && isTerminal(got.status) && got.ended_at ? got : null;
   }, 20_000);
   const attempt = await waitFor('the attempt ended', async () => {
     const a = await attemptOf(campaignId);

@@ -351,13 +351,24 @@ function warnIfCancelledCallWasAnswered(
   );
 }
 
+/** How a call settles: what {@link WebRtcBridgeManager.endCall}'s write takes beyond its own options. */
+interface CallSettlement {
+  status: WebRtcCallStatus;
+  outcome?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  /** The carrier's words for the end ({@link carrierEvidence}); absent on an end we decided. */
+  carrierCause?: string;
+  carrierSipCode?: string;
+}
+
 /**
  * The carrier's evidence for a terminal, as the terminal write stores it (0102): its own words
  * (`carrier_hangup_cause`, the classifier's `rawCause`) and its SIP code (`carrier_sip_code`),
  * each bounded (the wire is unvalidated) and '' read as none. Causes only: `rawCause` is built
  * from status, cause and reason fields, never from a number.
  */
-export function carrierEvidence(verdict: Pick<CarrierTerminalOutcome, 'rawCause' | 'sipCode'>): {
+function carrierEvidence(verdict: Pick<CarrierTerminalOutcome, 'rawCause' | 'sipCode'>): {
   carrierCause: string;
   carrierSipCode: string;
 } {
@@ -380,7 +391,7 @@ const CARRIER_SIP_CODE_MAX = 10;
 function ringDeadlineSettlement(
   provider: string,
   state: ProviderCallStatus,
-): { status: WebRtcCallStatus; outcome: string; errorCode?: string; errorMessage?: string; carrierCause?: string; carrierSipCode?: string } | undefined {
+): (CallSettlement & { outcome: string }) | undefined {
   const classifyEndedState = findCarrierModule(provider)?.lifecycle?.classifyEndedState;
   if (classifyEndedState) {
     const verdict = classifyEndedState(state);
@@ -3703,14 +3714,7 @@ export class WebRtcBridgeManager {
    */
   private async endCall(
     callId: string,
-    opts: {
-      status: WebRtcCallStatus;
-      outcome?: string;
-      errorCode?: string;
-      errorMessage?: string;
-      /** The carrier's words for the end ({@link carrierEvidence}); absent on an end we decided. */
-      carrierCause?: string;
-      carrierSipCode?: string;
+    opts: CallSettlement & {
       recordingUrl?: string;
       hangupProvider: boolean;
       announce?: boolean;

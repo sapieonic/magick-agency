@@ -10,7 +10,7 @@
 import querystring from 'node:querystring';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
-import { normalizeVoicelinkWebhook, parseVoicelinkWebhook } from '../../telephony/voicelink/voicelink.webhook.js';
+import { parseVoicelinkWebhook } from '../../telephony/voicelink/voicelink.webhook.js';
 import type { VoicelinkWebhookBody } from '../../telephony/voicelink/voicelink.types.js';
 import type { WebRtcBridgeManager } from '../../core/webrtc-bridge-manager.js';
 import { registerPlivoWebhookRoutes, type PlivoCallbackForwarder } from './webhooks/plivo.js';
@@ -148,13 +148,15 @@ export async function handleVoicelinkStatusWebhook(
   const body = (rawBody || {}) as VoicelinkWebhookBody;
   const event = parseVoicelinkWebhook(body, callId);
   // The carrier's own cause and SIP code, so what VoiceLink sent for a Busy or No answer call is
-  // in the log (0102 keeps it on the row too). Causes only: never the numbers on the call.
-  const n = normalizeVoicelinkWebhook(body);
+  // in the log (0102 keeps it on the row too): the event's metadata already holds them
+  // normalised, so the body is not read again. Causes only: never the numbers on the call.
+  const m = event?.metadata ?? {};
+  const bounded = (v: unknown, max: number): string => String(v ?? '').slice(0, max);
   log.info(
     {
       callId, event: body.event, eventType: event?.eventType,
-      callStatus: n.callStatus.slice(0, 100), hangupCause: n.hangupCause.slice(0, 200),
-      hangupReason: n.hangupReason.slice(0, 200), sipStatus: n.sipStatus.slice(0, 10),
+      callStatus: bounded(m['rawCallStatus'], 100), hangupCause: bounded(m['hangupCause'], 200),
+      hangupReason: bounded(m['hangupReason'], 200), sipStatus: bounded(m['sipStatus'], 10),
     },
     'VoiceLink WebRTC status webhook received',
   );

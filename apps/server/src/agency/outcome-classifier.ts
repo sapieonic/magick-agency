@@ -1,4 +1,5 @@
 import type { WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
+import { isInvalidNumberCause } from '../telephony/invalid-number.js';
 import type {
   AgencyAttemptOutcome,
   AgencyCampaignChangeReason,
@@ -165,7 +166,7 @@ export function classifyAttemptOutcome(opts: {
   // An unroutable / unallocated number is permanently bad. It is classified apart
   // from `failed` because the retry policy treats it as terminal (max_attempts 0)
   // — retrying a number that does not exist burns caller-ID reputation for nothing.
-  if (isInvalidNumber(raw)) return 'invalid';
+  if (isInvalidNumberCause(raw)) return 'invalid';
 
   switch (opts.status) {
     case 'no_answer':
@@ -219,22 +220,6 @@ export function classifyAttemptOutcome(opts: {
     default:
       return 'failed';
   }
-}
-
-/**
- * Carrier signals for a number that will never be reachable. Deliberately
- * conservative: a false `invalid` permanently suppresses a real customer, which
- * is far worse than one wasted retry, so anything ambiguous stays `failed`.
- */
-function isInvalidNumber(raw: string): boolean {
-  return (
-    raw.includes('invalid')
-    || raw.includes('unallocated')
-    || raw.includes('not in service')
-    || raw.includes('no_route')
-    || raw.includes('no route')
-    || raw.includes('unobtainable')
-  );
 }
 
 /**

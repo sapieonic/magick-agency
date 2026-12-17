@@ -1,6 +1,8 @@
 import type { CallEvent } from '../types.js';
 import { createChildLogger } from '@magick-agency/observability';
 import type { VoicelinkWebhookBody, VoicelinkWebhookCall } from './voicelink.types.js';
+import type { CarrierTerminalOutcome } from '../carrier-module.js';
+import { isInvalidNumberCause } from '../invalid-number.js';
 
 const log = createChildLogger({ component: 'voicelink-webhook' });
 
@@ -58,7 +60,7 @@ export function normalizeVoicelinkWebhook(body: VoicelinkWebhookBody): Normalize
     hangupCause: String(first<string | number>(call.hangupCause, body.hangupCause) ?? '') || '',
     // Coerced like `hangupCause`: the unreachable check and the status log line call string
     // methods on it, and a carrier that sends a number here must not throw on the terminal.
-    hangupReason: String(first<string | number>(call.hangupReason, body.hangupReason) ?? '') || '',
+    hangupReason: String(first<string | number>(call.hangupReason, body.hangupReason) ?? ''),
     // `String(...)` because every `sipStatus` consumer compares against a string
     // literal (`sip === '486'`, `'200'`, …). The field is TYPED `string?`, but
     // nothing validates the wire payload — a carrier that JSON-encodes it as the
@@ -123,13 +125,7 @@ export function extractVoicelinkRecordingUrl(body: VoicelinkWebhookBody): string
  * telephony error. `rawCause` and `sipCode` are retained for diagnostics (stored on the call as
  * `carrier_hangup_cause` / `carrier_sip_code`, never used as a status value).
  */
-export interface VoicelinkOutcome {
-  status: 'completed' | 'no_answer' | 'busy' | 'unreachable' | 'canceled' | 'failed';
-  outcome: string;
-  rawCause: string;
-  /** The carrier's SIP response code as sent (`480`, `486`, ...), or ''. */
-  sipCode: string;
-}
+export type VoicelinkOutcome = CarrierTerminalOutcome;
 
 /**
  * Q.850 cause 20 (subscriber absent: the phone is switched off, in flight mode or out of
@@ -157,13 +153,6 @@ const CAUSE_20 = /^\s*20\b(?![:.]\d)|[([]\s*(?:q\.?\s*850\s*)?(?:cause\s*)?[:#-]
  */
 const UNREACHABLE_WORDS = /subscriber absent|switched off|not reachable|(?<!network |destination |host |route )unreachable|out of coverage/;
 
-/**
- * The carrier's words for a number that does not exist. They win over the unreachable words: the
- * attempt classifier suppresses such a number (`invalid`, never redialled) by reading the same
- * words off the `failed` row, and an `unreachable` verdict would redial a dead number instead.
- * The same list as `outcome-classifier.ts`'s `isInvalidNumber`.
- */
-const INVALID_NUMBER_WORDS = /invalid|unallocated|not in service|no route|unobtainable/;
 
 /**
  * Whether a VoiceLink terminal names the phone as switched off or not reachable (SO1). The code
@@ -171,11 +160,11 @@ const INVALID_NUMBER_WORDS = /invalid|unallocated|not in service|no route|unobta
  * `rawCause`, for the reason the cause-16 note gives); the words also from `callStatus`.
  */
 export function voicelinkSaysUnreachable(n: Pick<NormalizedVoicelinkWebhook, 'callStatus' | 'hangupCause' | 'hangupReason'>): boolean {
-  // `?? ''`: the fields are typed strings, but a hand-built input may omit one.
-  const fields = [n.callStatus, n.hangupCause, n.hangupReason].map((f) => String(f ?? ''));
-  const words = fields.map((field) => field.toLowerCase().replace(/[\s_-]+/g, ' '));
-  if (words.some((w) => INVALID_NUMBER_WORDS.test(w))) return false;
-  if (CAUSE_20.test(fields[1]!) || CAUSE_20.test(fields[2]!)) return true;
+  // Defaults: the fields are typed strings, but a hand-built input may omit one.
+  const { callStatus = '', hangupCause = '', hangupReason = '' } = n;
+  const words = [callStatus, hangupCause, hangupReason].map((f) => f.toLowerCase().replace(/[\s_-]+/g, ' '));
+  if (words.some(isInvalidNumberCause)) return false;
+  if (CAUSE_20.test(hangupCause) || CAUSE_20.test(hangupReason)) return true;
   return words.some((w) => UNREACHABLE_WORDS.test(w));
 }
 

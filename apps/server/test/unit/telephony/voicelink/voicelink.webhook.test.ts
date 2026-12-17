@@ -1106,16 +1106,14 @@ describe('classifyVoicelinkOutcome — switched off or not reachable (SO1)', () 
   });
 
   it.each([
-    ['a network fault', { hangupReason: 'Network unreachable', sipStatus: '503' }, 'failed'],
-    ['a destination fault', { hangupReason: 'Destination unreachable', sipStatus: '503' }, 'failed'],
+    ['a network fault', { hangupReason: 'Network unreachable', sipStatus: '503' }],
+    ['a destination fault', { hangupReason: 'Destination unreachable', sipStatus: '503' }],
     // The attempt classifier reads "unallocated" off the failed row and suppresses the number:
     // an `unreachable` verdict would hide it and redial a dead number.
-    ['an unallocated number', { hangupCause: '1 - Unallocated number', hangupReason: 'Destination unreachable', sipStatus: '404' }, 'failed'],
-    ['an unallocated number with cause 20 words', { hangupCause: '1 - Unallocated number', hangupReason: 'not reachable' }, 'failed'],
-  ])('%s is not a switched-off phone', (_label, fields, status) => {
-    const o = cls(fields);
-    expect(o.status).toBe(status);
-    expect(o.status).not.toBe('unreachable');
+    ['an unallocated number', { hangupCause: '1 - Unallocated number', hangupReason: 'Destination unreachable', sipStatus: '404' }],
+    ['an unallocated number with cause 20 words', { hangupCause: '1 - Unallocated number', hangupReason: 'not reachable' }],
+  ])('%s is not a switched-off phone (failed)', (_label, fields) => {
+    expect(cls(fields).status).toBe('failed');
   });
 
   it('a hangupReason that is not a string is read as text, never thrown on', () => {

@@ -8,7 +8,6 @@ describe('isAutoDispositionOutcome (OD2)', () => {
       'agent_disconnected', 'orphaned', 'canceled', 'ringing', ''];
     expect(all.filter(isAutoDispositionOutcome)).toEqual([...AGENCY_AUTO_DISPOSITION_OUTCOMES]);
     expect(isAutoDispositionOutcome('machine')).toBe(true);
-    expect(isAutoDispositionOutcome('unreachable')).toBe(true);
   });
 });
 
