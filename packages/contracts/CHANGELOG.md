@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.41.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.40.1...contracts-v0.41.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server,contracts,db:** agency_calls.status, the attempt outcome, the release reason and the manual call's outcome and end reason have a new value, `unreachable`. A client that switches on them must handle it (the console and the mobile app here do).
+
+### Features
+
+* **console,mobile,server:** a call-coming tone, and a campaign setting to turn call tones off ([#173](https://github.com/sapieonic/magick-agency/issues/173)) ([513a3a3](https://github.com/sapieonic/magick-agency/commit/513a3a3db39a1e4984d87a336930dd639842b7c6))
+* **server,contracts,db:** a switched-off phone gets its own outcome, and every call keeps the carrier's cause ([#171](https://github.com/sapieonic/magick-agency/issues/171)) ([6219d70](https://github.com/sapieonic/magick-agency/commit/6219d704ca4751c75c7e1e3e624217a7adf8e711))
+
 ## [0.40.1](https://github.com/sapieonic/magick-agency/compare/contracts-v0.40.0...contracts-v0.40.1) (2026-12-14)
 
 

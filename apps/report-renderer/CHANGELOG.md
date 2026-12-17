@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0](https://github.com/sapieonic/magick-agency/compare/report-renderer-v0.7.2...report-renderer-v0.8.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server,contracts,db:** agency_calls.status, the attempt outcome, the release reason and the manual call's outcome and end reason have a new value, `unreachable`. A client that switches on them must handle it (the console and the mobile app here do).
+
+### Features
+
+* **server,contracts,db:** a switched-off phone gets its own outcome, and every call keeps the carrier's cause ([#171](https://github.com/sapieonic/magick-agency/issues/171)) ([6219d70](https://github.com/sapieonic/magick-agency/commit/6219d704ca4751c75c7e1e3e624217a7adf8e711))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.41.0
+
 ## [0.7.2](https://github.com/sapieonic/magick-agency/compare/report-renderer-v0.7.1...report-renderer-v0.7.2) (2026-12-14)
 
 

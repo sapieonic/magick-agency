@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.2](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.11.1...super-admin-v0.11.2) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.41.0
+    * @magick-agency/web-ui bumped to 0.7.0
+
 ## [0.11.1](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.11.0...super-admin-v0.11.1) (2026-12-14)
 
 
