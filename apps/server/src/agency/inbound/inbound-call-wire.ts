@@ -21,7 +21,8 @@ import {
   type AgencyInboundCallRecord,
   type RequireCampaign,
 } from '../../db/repositories/agency.repository.js';
-import { DEFAULT_AGENT_VISIBILITY_POLICY, resolveAgentVisibility, type AgentVisibilityPolicy } from '../visibility/policy.js';
+import { resolveAgentVisibility, type AgentVisibilityPolicy } from '../visibility/policy.js';
+import { projectPriorAttempt } from '../../db/repositories/agency/projections.js';
 import { agentInboundMatch, agentPriorAttempts, type PriorAttemptRow } from '../visibility/strip.js';
 import type { AgencyCampaignRecord, AgencyContactRecord } from '../../db/models/agency.model.js';
 import { inboundOutcomeWindowMs } from './inbound-wrapup.js';
@@ -71,8 +72,11 @@ export interface InboundPanelContext {
   match: AgencyInboundCallMatch | null;
   /** The matched contact's earlier dials as read (AV4: with who took each), for the agent's frame. */
   matchPriorRows?: readonly PriorAttemptRow[];
-  /** The matched campaign's "What agents can see" (AV); the defaults when there is no match. */
-  matchPolicy?: AgentVisibilityPolicy;
+  /**
+   * The matched campaign's "What agents can see" (AV). Absent or null with a match (the campaign
+   * row could not be read, or is gone): the agent is shown nothing of the contact (fail closed).
+   */
+  matchPolicy?: AgentVisibilityPolicy | null;
   /** The campaign the call is filed under (`campaign_id`), named; null when it is under none. */
   campaign: AgencyInboundCallCampaign | null;
   /** The account's "Every call must belong to a campaign", as read with the panel (off when unread). */
@@ -210,8 +214,8 @@ export async function loadInboundPanelContext(
     route: route ? { id: route.id, name: route.name } : null,
     match,
     matchPriorRows,
-    // AV: the matched campaign's policy (a row gone reads as the defaults).
-    matchPolicy: resolveAgentVisibility(ownCampaign),
+    // AV: the matched campaign's policy; null when its row could not be read (fail closed).
+    matchPolicy: ownCampaign ? resolveAgentVisibility(ownCampaign) : null,
     campaign: call.campaign_id
       ? { campaign_id: call.campaign_id, campaign_name: filedUnder?.name ?? '', source: call.campaign_source ?? 'contact' }
       : null,
@@ -225,6 +229,15 @@ export async function loadInboundPanelContext(
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
 
 /**
+ * The matched contact whole, as read, its earlier calls projected (no viewer): for a supervisor's
+ * on-behalf answer (`agency.supervise` is not judged by "What agents can see", AV1). Never a frame.
+ */
+export function wholeMatchOf(ctx: Pick<InboundPanelContext, 'match' | 'matchPriorRows'>): AgencyInboundCallMatch | null {
+  if (!ctx.match) return null;
+  return { ...ctx.match, prior_attempts: (ctx.matchPriorRows ?? []).map(projectPriorAttempt) };
+}
+
+/**
  * The matched contact as the agent the call is offered to may see it (docs/decisions.md AV): the
  * matched campaign's customer details, number rule and call history, the agent's own calls named
  * "You". `context` and `prior_attempts` are always sent (`{}` / `[]` at the least): old app builds
@@ -233,8 +246,13 @@ const iso = (d: Date | string | null): string | null => (d === null ? null : new
  */
 export function agentMatchOf(ctx: Pick<InboundPanelContext, 'match' | 'matchPriorRows' | 'matchPolicy'>, agentUserId: string | null): AgencyInboundCallMatch | null {
   if (!ctx.match) return null;
-  const policy = ctx.matchPolicy ?? DEFAULT_AGENT_VISIBILITY_POLICY;
-  return agentInboundMatch({ ...ctx.match, prior_attempts: agentPriorAttempts(ctx.matchPriorRows ?? [], policy, agentUserId) }, policy);
+  const policy = ctx.matchPolicy;
+  // Fail closed (AV): with no policy read, nothing of the contact; both keys still sent (AS18).
+  if (!policy) return { ...ctx.match, context: {}, prior_attempts: [] };
+  // The play hint is the agent's own calls only (an inbound agent need not be staffed on the
+  // matched campaign); the recording route judges again (AV6).
+  const priors = agentPriorAttempts(ctx.matchPriorRows ?? [], policy, agentUserId, { staffed: false });
+  return agentInboundMatch({ ...ctx.match, prior_attempts: priors }, policy);
 }
 
 /**

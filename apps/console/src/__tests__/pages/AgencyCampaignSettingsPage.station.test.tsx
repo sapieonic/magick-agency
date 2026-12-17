@@ -797,3 +797,14 @@ describe('Settings › Customers: What agents can see (AV)', () => {
     expect((await screen.findByTestId('visibility-error-recordings')).textContent).toContain('Choose which recordings agents can play.');
   });
 });
+
+describe('Settings › What agents can see: the outcome filter needs past outcomes (AV8)', () => {
+  it('says agents see the filter only while past outcomes are on', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ agent_visibility: { outcome_filter: true, outcome_filter_codes: ['will_pay'], past_outcomes: false } }));
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('contacts');
+    expect(within(screen.getByTestId('agent-visibility')).getByTestId('visibility-filter-row').textContent)
+      .toContain('only while “Past outcomes and notes” is on');
+  });
+});

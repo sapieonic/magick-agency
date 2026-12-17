@@ -464,3 +464,23 @@ describe('the outcome filter (What agents can see, AV8)', () => {
     expect(screen.getByTestId('my-phone-c-due').textContent).toBe('98••• ••001');
   });
 });
+
+describe('searching a hidden number (What agents can see, AV14)', () => {
+  it('asks for the whole number where numbers are hidden, and does not search by part of one', async () => {
+    mocks.listMyContacts.mockResolvedValue({ rows: [{ ...DUE, phone_e164: '98••• ••001', phone_display: 'masked' }], next_cursor: null, limit: 25 });
+    renderPanel();
+    await screen.findByTestId('my-row-c-due');
+    const field = screen.getByTestId('my-phone-search') as HTMLInputElement;
+    expect(field.placeholder).toBe('Whole number, with +');
+    const calls = mocks.listMyContacts.mock.calls.length;
+    fireEvent.change(field, { target: { value: '43210' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    expect(screen.getByTestId('my-notice').textContent).toContain('Search by the whole number');
+    expect(mocks.listMyContacts.mock.calls.length).toBe(calls);
+    fireEvent.change(field, { target: { value: '+919800000001' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    await waitFor(() => expect(mocks.listMyContacts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ phone: '+919800000001' }), 'tenant-1', 'account-1',
+    ));
+  });
+});

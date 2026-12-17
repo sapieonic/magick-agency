@@ -124,7 +124,9 @@ export function AgentVisibilityCard({
         <SwitchRow
           label="Filter My customers by outcome"
           hint={value.outcome_filter
-            ? filterHint ?? 'Agents can show only their customers whose latest outcome is one of these.'
+            ? !value.past_outcomes
+              ? 'Agents see this filter only while “Past outcomes and notes” is on: a customer’s latest outcome may be another agent’s.'
+              : filterHint ?? 'Agents can show only their customers whose latest outcome is one of these.'
             : 'Agents cannot filter their customers by outcome.'}
           checked={value.outcome_filter}
           onChange={(on) => set({ outcome_filter: on })}

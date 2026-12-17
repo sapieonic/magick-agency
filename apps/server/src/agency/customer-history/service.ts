@@ -185,6 +185,8 @@ export async function loadTimelinePage(
     uploads,
     names,
     callbackNext,
+    // AV14: under an outcome-code filter, a call whose outcome the caller may not see is left out.
+    dispositionFiltered: (filter.dispositionCodes?.length ?? 0) > 0,
   });
   return timelinePage(entries, cut);
 }
@@ -211,9 +213,19 @@ export function agentSummaryRows<C extends { campaign_id: string }, L extends { 
     const byMe = lastPlaced.agent_user_id !== null && lastPlaced.agent_user_id === viewer.userId;
     if (policy && !maySeeOutcomeOf(policy, byMe)) lastPlaced = { ...lastPlaced, disposition_code: null };
   }
+  // AV14: the filter's options are aggregates over every call. Where any campaign of the number's
+  // calls is hidden from this agent, or hides other agents' outcomes, the outcome, outcome-code
+  // and agent options would tell them what the timeline does not: none are offered.
+  const restricted = rows.stats.campaign_ids.some((id) => {
+    const campaign = campaigns.get(id);
+    if (!campaign) return false;
+    const policy = agentPolicyFor(viewer, campaign.account_id, campaign);
+    return policy !== null && (hidden(id) || !policy.pastOutcomes);
+  });
+  const stats = restricted ? { ...rows.stats, outcomes: [], disposition_codes: [], agent_ids: [] } : rows.stats;
   return {
     contacts: rows.contacts.filter((c) => !hidden(c.campaign_id)),
-    stats: { ...rows.stats, campaign_ids: rows.stats.campaign_ids.filter((id) => !hidden(id)) },
+    stats: { ...stats, campaign_ids: rows.stats.campaign_ids.filter((id) => !hidden(id)) },
     lastPlaced,
     liveCalls: rows.liveCalls.filter((l) => !hidden(l.campaign_id)),
     dnc: rows.dnc.filter((d) => !hidden(d.campaign_id)),

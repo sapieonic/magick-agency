@@ -475,6 +475,12 @@ export interface AgencyMyContact {
   /** ISO-8601: the latest attempt on it, or null if never attempted. */
   last_attempt_at: string | null;
   /**
+   * What agents can see AV5: the latest attempt on it was the caller's own. Where the campaign
+   * hides other agents' outcomes and this is false, `last_disposition` and `override` are null.
+   * Absent from an older server.
+   */
+  last_by_me?: boolean;
+  /**
    * The campaign's hero columns for this contact, in order, minus hidden ones: what the agent
    * recognises a customer by. `context_display.hero`; on a campaign that chose its card's facts
    * (`context_display.facts`, agent station AS19), the customer's name (the `name` role's column,

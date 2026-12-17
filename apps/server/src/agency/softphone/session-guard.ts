@@ -28,6 +28,7 @@ import { createChildLogger } from '@magick-agency/observability';
 import { SOFTPHONE_BREAK_REASON, type AgencyAgentState, type AgencyManualCall } from '@magick-agency/contracts/agency';
 import { agencyInboundCallRepository, agencyManualCallRepository } from '../../db/repositories/agency.repository.js';
 import { AGENT_LEASE_MS, type AgentStateMachine } from '../agent-state-machine.js';
+import { manualCallWire } from './manual-call-wire.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -78,9 +79,8 @@ export async function owedSoftphoneCall(
   if (!claim.ok) {
     log.warn({ sessionId, manualCallId: owed.id, claim }, 'Could not re-claim the session\'s unsettled soft-phone call');
   }
-  return agencyManualCallRepository.findWireById(
-    owed.id, { tenantId: owed.tenant_id, accountId: owed.account_id }, { withContext: true },
-  );
+  // As the agent may see it (docs/decisions.md AV): the refusal goes to the session's agent.
+  return manualCallWire(owed);
 }
 
 /**
@@ -129,9 +129,7 @@ export async function setAvailableGuarded(
 
     const unsettled = await agencyManualCallRepository.findUnsettledForSession(sessionId);
     if (unsettled) {
-      const call = await agencyManualCallRepository.findWireById(
-        unsettled.id, { tenantId: unsettled.tenant_id, accountId: unsettled.account_id }, { withContext: true },
-      );
+      const call = await manualCallWire(unsettled);
       if (call) return { ok: false, refusal: { code: 'manual_call_live', call } };
     }
     const held = await agents.manualCallOf(sessionId);
@@ -146,8 +144,6 @@ export async function setAvailableGuarded(
   const unsettledInbound = await agencyInboundCallRepository.findUnsettledForSession(sessionId);
   if (unsettledInbound) return { ok: false, refusal: { code: 'inbound_call_live', inboundCallId: unsettledInbound.id } };
   const unsettled = await agencyManualCallRepository.findUnsettledForSession(sessionId);
-  const call = unsettled
-    ? await agencyManualCallRepository.findWireById(unsettled.id, { tenantId: unsettled.tenant_id, accountId: unsettled.account_id })
-    : null;
+  const call = unsettled ? await manualCallWire(unsettled) : null;
   return call ? { ok: false, refusal: { code: 'manual_call_live', call } } : { ok: false, refusal: { code: 'claim_not_released' } };
 }

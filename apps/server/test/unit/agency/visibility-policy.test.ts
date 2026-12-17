@@ -111,9 +111,11 @@ describe('the rules each reader applies', () => {
 
   it('outcome filter: the allowed codes the catalog still has, in its order; none when off', () => {
     const catalog = [{ code: 'PTP' }, { code: 'RTP' }, { code: 'CB' }];
-    expect(allowedOutcomeCodes({ outcomeFilter: { enabled: true, codes: ['CB', 'PTP', 'GONE'] } }, catalog)).toEqual(['PTP', 'CB']);
-    expect(allowedOutcomeCodes({ outcomeFilter: { enabled: false, codes: ['CB'] } }, catalog)).toEqual([]);
-    expect(allowedOutcomeCodes({ outcomeFilter: { enabled: true, codes: ['CB'] } }, null)).toEqual([]);
+    expect(allowedOutcomeCodes({ pastOutcomes: true, outcomeFilter: { enabled: true, codes: ['CB', 'PTP', 'GONE'] } }, catalog)).toEqual(['PTP', 'CB']);
+    expect(allowedOutcomeCodes({ pastOutcomes: true, outcomeFilter: { enabled: false, codes: ['CB'] } }, catalog)).toEqual([]);
+    expect(allowedOutcomeCodes({ pastOutcomes: true, outcomeFilter: { enabled: true, codes: ['CB'] } }, null)).toEqual([]);
+    // AV8: not offered with other agents' outcomes hidden (a latest outcome may be another agent's).
+    expect(allowedOutcomeCodes({ pastOutcomes: false, outcomeFilter: { enabled: true, codes: ['CB'] } }, catalog)).toEqual([]);
   });
 });
 

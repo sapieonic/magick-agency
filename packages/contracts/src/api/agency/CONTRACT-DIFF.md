@@ -340,7 +340,7 @@ default `true`) also reaches the station on the bootstrap. `agent_visibility?: A
 default) is enforced by the server on what it sends agents; it reaches no client as a setting
 except the campaign object itself. The dialer's `AgencyPriorAttempt` gains optional `attempt_id`,
 `call_type`, `agent_name`, `by_me` and `can_play` (AV4, AV6); the console's `AgencyMyContactsSummary`
-gains `outcome_filter?` (`AgencyMyOutcomeFilter`, AV8), its `AgencyMyContactsQuery`
+gains `outcome_filter?` (`AgencyMyOutcomeFilter`, AV8), `AgencyMyContact` `last_by_me?` (AV5), its `AgencyMyContactsQuery`
 `last_disposition?`, and the customer-history call entries `agent_play?` (AV6). No console twin
 differs. My day (`my-day.ts`,
 `GET /proxy/agency/my-day`, BE-1 to BE-3: `AgencyMyDay`, `AgencyMyDayTarget`, `AgencyMyCallLater`,

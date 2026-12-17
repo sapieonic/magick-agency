@@ -270,6 +270,88 @@ describe('customer history: each call by its own campaign', () => {
   });
 });
 
+describe('customer history: no outcome leaks through filters, options or callbacks (AV5, AV14)', () => {
+  const search = async (actor: Actor) => {
+    const res = await call(app(), 'POST', '/proxy/agency/customers/search', actor, floor, { by: 'phone', value: NUMBER, country: 'IN' });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json();
+  };
+
+  it('past outcomes off: no outcome options, a code filter that skips calls whose outcome is hidden, and no other agent\'s call-later', async () => {
+    const c1 = await contact(ONE(), { phone_e164: NUMBER });
+    const sa = await session(ONE(), A());
+    const sb = await session(ONE(), B());
+    const mine = await attempt(ONE(), c1, sa, { disposition_code: 'voicemail', notes: 'mine' });
+    const theirs = await attempt(ONE(), c1, sb, {
+      disposition_code: 'voicemail', notes: 'theirs', attempt_number: 2, callback_at: new Date(Date.now() + 86_400_000),
+    });
+    await setVisibility(ONE(), { past_outcomes: false });
+
+    const agent = await search(A());
+    expect(agent.summary.filter_options).toMatchObject({ disposition_codes: [], outcomes: [], agents: [] });
+    expect(agent.timeline.entries.filter((e: { kind: string }) => e.kind === 'callback')).toEqual([]);
+    const sup = await search(SUP());
+    expect(sup.summary.filter_options.disposition_codes).toEqual(['voicemail']);
+    expect(sup.timeline.entries.filter((e: { kind: string }) => e.kind === 'callback')).toHaveLength(1);
+
+    const page = await call(app(), 'POST', '/proxy/agency/customers/timeline', A(), floor, {
+      search_id: agent.search_id, filters: { disposition_codes: ['voicemail'] }, limit: 50,
+    });
+    expect(page.statusCode, page.body).toBe(200);
+    const ids = page.json().entries.map((e: { attempt_id?: string }) => e.attempt_id);
+    expect(ids).toContain(mine);
+    expect(ids).not.toContain(theirs);
+  });
+
+  it('contact fields follow the campaign\'s policy: a masked campaign masks a number among them', async () => {
+    await contact(ONE(), { phone_e164: NUMBER, context: JSON.stringify({ name: 'Asha Rao', alt_mobile: '9811122233' }) });
+    await setVisibility(ONE(), {}, {
+      phone_display: 'masked',
+      context_display: JSON.stringify({ roles: { name: 'name' }, facts: [{ column: 'alt_mobile', label: 'Alt mobile', key: 'alt_mobile' }] }),
+    });
+    const agent = await search(A());
+    expect(JSON.stringify(agent.summary.contacts)).not.toContain('9811122233');
+    expect(JSON.stringify((await search(SUP())).summary.contacts)).toContain('9811122233');
+  });
+});
+
+describe('My customers and my-attempts: no probing a hidden value (AV14, AV5)', () => {
+  it('a masked campaign searches only a whole number; "Name only" searches only the name', async () => {
+    await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), phone_e164: NUMBER });
+    // The card's columns are the hero `q` searches: the name, then the loan number.
+    await setVisibility(ONE(), { customer_details: 'name_only' }, {
+      phone_display: 'masked',
+      context_display: JSON.stringify({ roles: { name: 'name' }, facts: [{ column: 'loan_no', label: 'Loan', key: 'loan_no' }] }),
+    });
+    const part = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&phone=43210`, A(), floor);
+    expect(part.statusCode).toBe(400);
+    expect(part.body).toMatch(/whole number/);
+    const whole = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&phone=${encodeURIComponent(NUMBER)}`, A(), floor);
+    expect(whole.json().rows).toHaveLength(1);
+    expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN-42`, A(), floor)).json().rows).toEqual([]);
+    expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=Asha`, A(), floor)).json().rows).toHaveLength(1);
+    // my-attempts: a part of a number is refused while the account has a campaign that masks.
+    const attempts = await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', A(), floor);
+    expect(attempts.statusCode).toBe(400);
+    await pool().query(`UPDATE agency_campaigns SET agent_visibility = '{}'::jsonb, phone_display = 'full' WHERE id = $1`, [ONE()]);
+    expect((await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', A(), floor)).statusCode).toBe(200);
+    expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN-42`, A(), floor)).json().rows).toHaveLength(1);
+  });
+
+  it('past outcomes off: another agent\'s latest outcome is not sent, the agent\'s own is; the outcome filter is not offered', async () => {
+    const theirs = await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), last_disposition: 'interested' });
+    await attempt(ONE(), theirs, await session(ONE(), B()));
+    const own = await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), last_disposition: 'voicemail' });
+    await attempt(ONE(), own, await session(ONE(), A()));
+    await setVisibility(ONE(), { past_outcomes: false, outcome_filter: true, outcome_filter_codes: ['interested'] });
+    const rows = (await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor)).json().rows as Array<Record<string, unknown>>;
+    expect(rows.find((r) => r['id'] === theirs)).toMatchObject({ last_disposition: null, last_by_me: false });
+    expect(rows.find((r) => r['id'] === own)).toMatchObject({ last_disposition: 'voicemail', last_by_me: true });
+    const summary = await call(app(), 'GET', `/proxy/agency/my-contacts/summary?campaign_id=${ONE()}`, A(), floor);
+    expect(summary.json().outcome_filter).toBeNull();
+  });
+});
+
 describe('the soft phone\'s call detail', () => {
   it('the agent\'s own call shows the contact as the tagged campaign lets agents see it; a supervisor sees it whole', async () => {
     const c = await contact(ONE(), { phone_e164: NUMBER });

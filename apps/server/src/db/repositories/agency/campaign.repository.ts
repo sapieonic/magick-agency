@@ -213,6 +213,19 @@ export class AgencyCampaignRepository {
   }
 
   /**
+   * AV14: whether any campaign of the account hides customers' numbers from its agents
+   * (`phone_display = 'masked'`), whatever its status. One probe.
+   */
+  async anyMasksNumbers(tenantId: string, accountId: string): Promise<boolean> {
+    const { rows } = await getPool().query<{ any: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM agency_campaigns
+                       WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND phone_display = 'masked') AS any`,
+      [tenantId, accountId],
+    );
+    return rows[0]?.any === true;
+  }
+
+  /**
    * Whether campaign `id` is the tenant's AND the account's, whatever its status (archived
    * included): one probe on the primary key, no row read. `id` is a UUID (validated at the edge).
    */

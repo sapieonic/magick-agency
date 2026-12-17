@@ -12,8 +12,11 @@ import {
   agentPriorAttempts,
   agentReservedAttempt,
   agentSoftphoneContact,
+  myContactQColumns,
   type PriorAttemptRow,
 } from '../../../src/agency/visibility/strip.js';
+import { agentMatchOf, wholeMatchOf } from '../../../src/agency/inbound/inbound-call-wire.js';
+import { agentContactFields } from '../../../src/agency/customer-history/assemble.js';
 
 const ME = '00000000-0000-4000-8000-0000000000a1';
 const OTHER = '00000000-0000-4000-8000-0000000000a2';
@@ -155,5 +158,73 @@ describe('the inbound match, the soft phone\'s contact and My customers', () => 
 
   it('agentCustomerView with all and full is the row as it came', () => {
     expect(agentCustomerView(CONTEXT, DISPLAY, null, policy()).context).toEqual(CONTEXT);
+  });
+});
+
+describe('review fixes (AV3, AV5, AV7, AV14)', () => {
+  // A card whose chosen facts carry no declared type: such a tile is `text` (fact-tiles.ts).
+  const UNTYPED: AgencyContextDisplay = {
+    roles: { name: 'name' },
+    facts: [{ column: 'loan_no', label: 'Loan', key: 'loan_no' }, { column: 'alt_mobile', label: 'Alt mobile', key: 'alt_mobile' }],
+  };
+
+  it('masks a text tile, a More details tile and a context value that look like a phone number, by one rule', () => {
+    const facts = customerFacts(CONTEXT, UNTYPED);
+    expect(facts.tiles.find((t) => t.column === 'alt_mobile')!.type).toBe('text');
+    const p: AgencyReservedAttempt = { ...panel(), facts };
+    const out = agentReservedAttempt(p, UNTYPED, policy({}, { phone_display: 'masked' }));
+    expect(out.facts!.tiles.find((t) => t.column === 'alt_mobile')).toMatchObject({ raw: '98••• ••233', value: null });
+    expect(JSON.stringify(out)).not.toContain('9811122233');
+    // A text tile that is not a number is untouched.
+    expect(out.facts!.tiles.find((t) => t.column === 'loan_no')!.raw).toBe('LN-42');
+  });
+
+  it('My customers: a hero value that looks like a number is masked; past outcomes off hides another agent\'s latest outcome', () => {
+    const r = {
+      phone_e164: '+919876543210', hero: [{ name: 'name', value: 'Asha Rao' }, { name: 'alt_mobile', value: '9811122233' }],
+      last_disposition: 'PTP', override: { disposition: 'PTP' }, last_by_me: false,
+    };
+    const masked = agentMyContact(r, UNTYPED, policy({}, { phone_display: 'masked' }));
+    expect(masked.hero[1]!.value).toBe('98••• ••233');
+    expect(masked.last_disposition).toBe('PTP');
+    const hidden = agentMyContact(r, UNTYPED, policy({ past_outcomes: false }));
+    expect(hidden).toMatchObject({ last_disposition: null, override: null });
+    expect(agentMyContact({ ...r, last_by_me: true }, UNTYPED, policy({ past_outcomes: false }))).toMatchObject({ last_disposition: 'PTP' });
+  });
+
+  it('My customers\' q searches only what the agent may see', () => {
+    const hero = ['name', 'loan_no', 'alt_mobile'];
+    expect(myContactQColumns(hero, DISPLAY, policy())).toBeNull();
+    expect(myContactQColumns(hero, DISPLAY, policy({ customer_details: 'name_only' }))).toEqual(['name']);
+    expect(myContactQColumns(hero, DISPLAY, policy({}, { phone_display: 'masked' }))).toEqual(['name', 'loan_no']);
+  });
+});
+
+describe('the inbound match fails closed (AV1)', () => {
+  const match = { contact_id: 'c', campaign_id: 'camp', campaign_name: 'C', contact_state: 'pending' as const, context: { ...CONTEXT }, context_display: DISPLAY, prior_attempts: [] };
+
+  it('with no campaign policy read: no context and no history, both keys still sent', () => {
+    for (const matchPolicy of [null, undefined]) {
+      expect(agentMatchOf({ match, matchPriorRows: [row(1, ME)], matchPolicy }, ME)).toEqual({ ...match, context: {}, prior_attempts: [] });
+    }
+  });
+
+  it('a supervisor\'s on-behalf answer has the contact whole', () => {
+    const whole = wholeMatchOf({ match, matchPriorRows: [row(1, OTHER)] })!;
+    expect(whole.context).toEqual(CONTEXT);
+    expect(whole.prior_attempts[0]).toMatchObject({ notes: 'note 1', disposition_code: 'PTP' });
+  });
+});
+
+describe('customer history contact fields (AV2, AV3)', () => {
+  const campaign = { id: 'camp', account_id: 'acc', name: 'C', status: 'running', root_id: 'camp', retry_generation: 0, context_display: DISPLAY, disposition_catalog: [] };
+  const fields = Object.entries(CONTEXT).map(([column, value]) => ({ column, value }));
+
+  it('card facts only keeps the card\'s columns; a masked campaign masks a phone value; a supervisor gets them as they are', () => {
+    const card = agentContactFields(fields, CONTEXT, campaign, policy({ customer_details: 'card_facts' }));
+    expect(card.map((f) => f.column).sort()).toEqual(['amount', 'city', 'loan_no', 'name']);
+    const masked = agentContactFields(fields, CONTEXT, campaign, policy({}, { phone_display: 'masked' }));
+    expect(masked.find((f) => f.column === 'alt_mobile')!.value).toBe('98••• ••233');
+    expect(agentContactFields(fields, CONTEXT, campaign, null)).toBe(fields);
   });
 });

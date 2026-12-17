@@ -42,18 +42,32 @@ export function agentPhone(phone: string, policy: Pick<AgentVisibilityPolicy, 'p
   return policy.phone === 'masked' ? maskFactPhone(phone) : phone;
 }
 
-/** Whether a column's value is a phone number the mask hides: typed `phone`, or looks like one. */
-function isPhoneValue(column: string, raw: string, display: Display): boolean {
+/**
+ * Whether a column's value is a phone number the mask hides: typed `phone`, or a column typed as
+ * nothing or text whose value looks like one. ONE rule for `context`, the card's tiles, More
+ * details and customer history's fields (AV3), so a value hidden in one is never sent in another.
+ */
+export function isPhoneValue(column: string, raw: string, display: Display): boolean {
   const declared = declaredColumnType(column, display?.types);
   if (declared === 'phone') return true;
   if (declared !== undefined && declared !== 'text') return false;
   return looksLikePhoneNumber(raw);
 }
 
-/** A tile as a masking campaign sends it: a phone tile's text masked, its parsed value dropped. */
-function maskedTile(tile: AgencyFactTile): AgencyFactTile {
-  if (tile.type !== 'phone' || tile.raw.length === 0) return tile;
+/**
+ * A tile as a masking campaign sends it: a tile whose value is a phone number by
+ * {@link isPhoneValue} (a `phone` tile, or a text tile whose value looks like one: a chosen fact
+ * with no declared type is `text`) has its text masked and its parsed value dropped.
+ */
+function maskedTile(tile: AgencyFactTile, display: Display): AgencyFactTile {
+  if (tile.raw.length === 0) return tile;
+  if (tile.type !== 'phone' && (tile.type !== 'text' || !isPhoneValue(tile.column, tile.raw, display))) return tile;
   return { ...tile, raw: maskFactPhone(tile.raw), value: null };
+}
+
+/** The name or the line under it as a masking campaign sends it: masked when it looks like a number. */
+function maskedText(text: string | undefined): string | undefined {
+  return text !== undefined && looksLikePhoneNumber(text) ? maskFactPhone(text) : text;
 }
 
 /**
@@ -106,7 +120,15 @@ export function agentCustomerView(
       ? { ...facts, more: [] }
       : { ...(facts.name !== undefined ? { name: facts.name } : {}), tiles: [], more: [] };
   if (policy.phone === 'masked') {
-    shown = { ...shown, tiles: shown.tiles.map(maskedTile), ...(shown.more ? { more: shown.more.map(maskedTile) } : {}) };
+    const name = maskedText(shown.name);
+    const place = maskedText(shown.place);
+    shown = {
+      ...shown,
+      ...(name !== undefined ? { name } : {}),
+      ...(place !== undefined ? { place } : {}),
+      tiles: shown.tiles.map((t) => maskedTile(t, display)),
+      ...(shown.more ? { more: shown.more.map((t) => maskedTile(t, display)) } : {}),
+    };
   }
   return { context: out, facts: shown };
 }
@@ -199,19 +221,55 @@ export function agentSoftphoneContact(
 }
 
 /**
- * A row of My customers as the agent may see it (AV2, AV3): the number masked by the campaign's
- * rule (the key is always sent: old app builds require it), and under "Name only" the hero list cut
- * to the customer's name. The hero is already the card's columns (AS19) and its phone values are
- * already masked by the repository (`ownContactHero`).
+ * A row of My customers as the agent may see it (AV2, AV3, AV5): the number masked by the
+ * campaign's rule (the key is always sent: old app builds require it); every hero value that is a
+ * phone number by {@link isPhoneValue} masked; under "Name only" the hero list cut to the
+ * customer's name; where other agents' outcomes are hidden and the latest attempt was not this
+ * agent's (`last_by_me`), the latest outcome code and the override it granted are null.
  */
-export function agentMyContact<R extends { phone_e164: string; hero: Array<{ name: string; value: string }> }>(
+export function agentMyContact<R extends {
+  phone_e164: string;
+  hero: Array<{ name: string; value: string }>;
+  last_disposition?: string | null;
+  override?: unknown;
+  last_by_me?: boolean;
+}>(
   row: R,
   display: Display,
-  policy: Policy,
+  policy: Policy & Pick<AgentVisibilityPolicy, 'pastOutcomes'>,
 ): R {
   const phone = agentPhone(row.phone_e164, policy);
-  if (policy.customerDetails !== 'name_only') return { ...row, phone_e164: phone };
-  const asRow = Object.fromEntries(row.hero.map((h) => [h.name, h.value]));
-  const name = customerNameColumn(asRow, display);
-  return { ...row, phone_e164: phone, hero: name === undefined ? [] : row.hero.filter((h) => h.name === name) };
+  let hero = policy.phone === 'masked'
+    ? row.hero.map((h) => (isPhoneValue(h.name, h.value, display) ? { name: h.name, value: maskFactPhone(h.value) } : h))
+    : row.hero;
+  if (policy.customerDetails === 'name_only') {
+    const name = myContactNameColumn(row.hero.map((h) => h.name), display);
+    hero = name === undefined ? [] : hero.filter((h) => h.name === name);
+  }
+  const outcomes = maySeeOutcomeOf(policy, row.last_by_me === true);
+  return {
+    ...row,
+    phone_e164: phone,
+    hero,
+    ...(outcomes ? {} : { last_disposition: null, override: null }),
+  };
+}
+
+/** The customer's name column among a row's hero columns (the `name` role, else the guess by column names). */
+export function myContactNameColumn(columns: readonly string[], display: Display): string | undefined {
+  return customerNameColumn(Object.fromEntries(columns.map((c) => [c, 'x'])), display);
+}
+
+/**
+ * AV14: the hero columns My customers' `q` may search for an agent: under "Name only" the name
+ * alone; on a campaign that masks numbers, none typed `phone`. Null: every hero column (as before).
+ */
+export function myContactQColumns(hero: readonly string[], display: Display, policy: Policy): string[] | null {
+  let columns = [...hero];
+  if (policy.customerDetails === 'name_only') {
+    const name = myContactNameColumn(hero, display);
+    columns = name === undefined ? [] : [name];
+  }
+  if (policy.phone === 'masked') columns = columns.filter((c) => declaredColumnType(c, display?.types) !== 'phone');
+  return columns.length === hero.length ? null : columns;
 }

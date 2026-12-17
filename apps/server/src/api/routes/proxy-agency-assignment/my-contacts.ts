@@ -34,8 +34,9 @@ import { settledValue } from '../helpers/settled.js';
 import { resolveMyAgentId } from '../proxy-agency-staffing/my.js';
 import { agentRetryOpen, staffedCampaign } from './shared.js';
 import { phoneDisplayOf } from '../../../agency/station-tiles.js';
-import { allowedOutcomeCodes, resolveAgentVisibility } from '../../../agency/visibility/policy.js';
-import { agentMyContact } from '../../../agency/visibility/strip.js';
+import { allowedOutcomeCodes, MASKED_PHONE_SEARCH_MESSAGE, resolveAgentVisibility } from '../../../agency/visibility/policy.js';
+import { agentMyContact, myContactQColumns } from '../../../agency/visibility/strip.js';
+import { heroColumns } from '../../../db/repositories/agency.repository.js';
 
 const log = createChildLogger({ component: 'proxy-agency-my-contacts' });
 
@@ -221,6 +222,12 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
     if (!campaign) return reply;
     // What agents can see (AV): the campaign's policy, read for this request.
     const policy = resolveAgentVisibility(campaign);
+    // AV14: on a campaign that masks numbers, a search by part of a number would tell the hidden
+    // digits: only the whole number (`+` and its digits) is searched.
+    if (phone && phone.mode !== 'exact' && policy.phone === 'masked') {
+      return fieldError(reply, 'phone', MASKED_PHONE_SEARCH_MESSAGE);
+    }
+    const qColumns = myContactQColumns(heroColumns(campaign), campaign.context_display, policy);
     const lastDispositions = query.data.last_disposition ? [...new Set(query.data.last_disposition)] : undefined;
     if (lastDispositions) {
       // AV8: refused, not ignored: a filter the campaign does not offer, or a code it does not
@@ -238,6 +245,8 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
       ...(query.data.bucket ? { buckets: [...new Set(query.data.bucket)] } : {}),
       ...(phone ? { phone } : {}),
       ...(query.data.q ? { q: query.data.q } : {}),
+      // AV14: `q` searches only the columns the agent may see.
+      ...(qColumns ? { qColumns } : {}),
       ...(lastDispositions ? { lastDispositions } : {}),
       ...(cursor ? { after: cursor } : {}),
       limit: clampLimit(query.data.limit),

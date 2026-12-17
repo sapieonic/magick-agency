@@ -4,6 +4,8 @@
  * whitelist and live in this one file, so a change to the shape of the answer cannot land on
  * one half and miss the other (see `proxy-agency-performance.routes.ts`).
  */
+import { parsePhoneFilter } from '../../../agency/spine-filters.js';
+import { MASKED_PHONE_SEARCH_MESSAGE } from '../../../agency/visibility/policy.js';
 import { maskFactPhone } from '@magick-agency/domain/fact-phone';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -236,6 +238,16 @@ export async function registerPerAgentPerformanceRoutes(app: FastifyInstance): P
 
     const forwarded = forwardAllowedQuery(request.query, AGENT_ATTEMPT_QUERY_PARAMS);
     if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    // AV14: where the account has a campaign that hides numbers from its agents, a search by part
+    // of a number would tell its hidden digits: only the whole number is searched.
+    const phone = parsePhoneFilter(forwarded.query['phone']);
+    if (phone && phone !== 'unusable' && phone.mode !== 'exact' && request.accountId
+      && await agencyCampaignRepository.anyMasksNumbers(request.tenantId!, request.accountId)) {
+      return reply.code(400).send({
+        error: 'Validation Error',
+        details: { formErrors: [], fieldErrors: { phone: [MASKED_PHONE_SEARCH_MESSAGE] } },
+      });
+    }
 
     const result = await callCore({
       method: 'GET',

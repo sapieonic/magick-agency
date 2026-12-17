@@ -141,15 +141,20 @@ export function numberSearchAllows(policy: Pick<AgentVisibilityPolicy, 'numberSe
   return true;
 }
 
-/** AV8: the codes My customers may filter by, those of `catalog` the campaign allows, in the catalog's order. */
+/** AV8: the codes My customers may filter by, those of `catalog` the campaign allows, in the catalog's order; none with past outcomes off. */
 export function allowedOutcomeCodes(
-  policy: Pick<AgentVisibilityPolicy, 'outcomeFilter'>,
+  policy: Pick<AgentVisibilityPolicy, 'outcomeFilter' | 'pastOutcomes'>,
   catalog: ReadonlyArray<{ code: string }> | null | undefined,
 ): string[] {
-  if (!policy.outcomeFilter.enabled) return [];
+  // AV8: with other agents' outcomes hidden (AV5) the filter is not offered: a customer's latest
+  // outcome may be another agent's, and filtering by it would tell it.
+  if (!policy.outcomeFilter.enabled || !policy.pastOutcomes) return [];
   const allowed = new Set(policy.outcomeFilter.codes);
   return (catalog ?? []).map((d) => d.code).filter((code) => allowed.has(code));
 }
+
+/** AV14: a search by part of a number where numbers are hidden from agents. */
+export const MASKED_PHONE_SEARCH_MESSAGE = 'Numbers are hidden from agents here. Search by the whole number, starting with +.';
 
 // ─── The write's rule ──────────────────────────────────────────────────────────
 

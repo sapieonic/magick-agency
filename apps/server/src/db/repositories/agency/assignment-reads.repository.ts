@@ -111,6 +111,8 @@ interface MyContactRaw {
   last_disposition: string | null;
   next_attempt_at: Date;
   last_attempt_at: Date | null;
+  /** The latest attempt was this agent's (AV5); absent on a row read by another statement. */
+  last_by_me?: boolean;
   hero: Array<{ name: string; value: string }>;
   retry_blocked: AgencyAgentRetryBlock | null;
   agent_retry_rounds_used: number;
@@ -271,6 +273,11 @@ export class AgencyAssignmentReadRepository {
     q?: string;
     /** AV8: the contacts whose latest outcome is one of these codes (the route keeps it to the campaign's allowed ones). */
     lastDispositions?: string[];
+    /**
+     * AV14: the hero columns `q` searches, when the agent may not see them all (the name alone under
+     * "Name only", no phone column on a campaign that masks numbers). Absent: every hero column.
+     */
+    qColumns?: readonly string[];
     after?: AgencyKeysetPosition;
     limit: number;
   }): Promise<AgencyKeysetPage<AgencyMyContact>> {
@@ -294,7 +301,8 @@ export class AgencyAssignmentReadRepository {
       conditions.push(`c.last_disposition = ANY(${bind.add(input.lastDispositions)}::varchar[])`);
     }
     if (input.q) {
-      conditions.push(`EXISTS (SELECT 1 FROM unnest(${hero}::text[]) AS hq(name)
+      const searched = input.qColumns ? bind.add([...input.qColumns]) : hero;
+      conditions.push(`EXISTS (SELECT 1 FROM unnest(${searched}::text[]) AS hq(name)
                         WHERE strpos(lower(c.context ->> hq.name), lower(${bind.add(input.q)}::text)) > 0)`);
     }
     if (input.after) {
@@ -304,6 +312,7 @@ export class AgencyAssignmentReadRepository {
       `SELECT c.id, c.campaign_id, c.phone_e164, ${bucket} AS bucket, c.state, c.attempt_count,
               c.last_outcome, c.last_disposition, c.next_attempt_at,
               ${lastAttemptAt} AS last_attempt_at,
+              (la.by_user IS NOT DISTINCT FROM ${bind.add(input.userId)}::uuid AND la.by_user IS NOT NULL) AS last_by_me,
               (SELECT COALESCE(json_agg(json_build_object('name', h.name, 'value', c.context ->> h.name) ORDER BY h.ord), '[]'::json)
                  FROM unnest(${hero}::text[]) WITH ORDINALITY AS h(name, ord)
                 WHERE NULLIF(btrim(c.context ->> h.name), '') IS NOT NULL) AS hero,
@@ -317,7 +326,14 @@ export class AgencyAssignmentReadRepository {
                 ORDER BY c.next_attempt_at ASC, c.id ASC
                 LIMIT ${bind.add(input.limit + 1)}) c
          LEFT JOIN LATERAL (
-           SELECT max(a.created_at) AS at FROM agency_call_attempts a WHERE a.contact_id = c.id
+           -- The latest attempt, and who took it (AV5: another agent's outcome is not shown
+           -- where the campaign hides other agents' outcomes).
+           SELECT a.created_at AS at, s.agent_user_id AS by_user
+             FROM agency_call_attempts a
+             LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
+            WHERE a.contact_id = c.id
+            ORDER BY a.created_at DESC
+            LIMIT 1
          ) la ON true
         ORDER BY c.next_attempt_at ASC, c.id ASC`,
       bind.values,
@@ -373,6 +389,7 @@ export function projectMyContact(r: MyContactRaw): AgencyMyContact {
     last_disposition: r.last_disposition,
     next_attempt_at: iso(r.next_attempt_at)!,
     last_attempt_at: iso(r.last_attempt_at),
+    ...(r.last_by_me !== undefined ? { last_by_me: r.last_by_me } : {}),
     hero: r.hero,
     retry: {
       eligible: r.retry_blocked === null,

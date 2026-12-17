@@ -62,6 +62,9 @@ import styles from './MyContactsPanel.module.css';
 
 const PAGE_SIZE = 25;
 
+/** AV14: what a search by part of a hidden number is told (the server refuses it too). */
+export const MASKED_PHONE_SEARCH_COPY = 'Numbers are hidden on this campaign. Search by the whole number, starting with +.';
+
 /** The search the list shows: what the filter form held when Search (or a count) was pressed. */
 interface AppliedFilters {
   bucket: AgencyMyContactBucket | '';
@@ -220,8 +223,16 @@ export function MyContactsPanel({
     }
   }, [cursor, campaignId, tenantId, accountId, applied]);
 
+  /** AV3: this campaign hides customers' numbers from its agents (the server sends them masked). */
+  const numbersHidden = rows.some((row) => row.phone_display === 'masked');
+
   const onSearch = (event: FormEvent) => {
     event.preventDefault();
+    // AV14: where numbers are hidden the server searches only a whole number (`+` and its digits).
+    if (numbersHidden && phone.trim() !== '' && !phone.trim().startsWith('+')) {
+      setNotice({ tone: 'error', text: MASKED_PHONE_SEARCH_COPY });
+      return;
+    }
     setApplied({ bucket, phone: phone.trim(), q: text.trim(), outcome });
   };
 
@@ -450,7 +461,13 @@ export function MyContactsPanel({
         <form className={styles.filters} onSubmit={onSearch} role="search">
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Phone</span>
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Digits" inputMode="tel" />
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder={numbersHidden ? 'Whole number, with +' : 'Digits'}
+              inputMode="tel"
+              data-testid="my-phone-search"
+            />
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Name or details</span>

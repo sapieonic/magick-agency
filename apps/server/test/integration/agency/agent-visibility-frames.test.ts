@@ -21,6 +21,7 @@ const { WrapupManager } = await import('../../../src/agency/wrapup-manager.js');
 const { BreakRegistry } = await import('@magick-agency/domain/break-manager');
 const { agencyAttemptRepository } = await import('../../../src/db/repositories/agency.repository.js');
 const { loadInboundPanelContext, inboundCallToWire } = await import('../../../src/agency/inbound/inbound-call-wire.js');
+const { owedSoftphoneCall, setAvailableGuarded } = await import('../../../src/agency/softphone/session-guard.js');
 
 class FakeStationSocket extends EventEmitter {
   readyState = 1;
@@ -224,5 +225,25 @@ describe('an inbound call\'s matched contact', () => {
     const { wire, priorMine, priorTheirs } = await inboundFrame({ past_outcomes: false });
     expect(wire.match!.prior_attempts.find((p) => p.attempt_id === priorTheirs.id)).toMatchObject({ notes: null, disposition_code: null });
     expect(wire.match!.prior_attempts.find((p) => p.attempt_id === priorMine.id)).toMatchObject({ notes: 'my note' });
+  });
+});
+
+describe('the soft phone\'s 409 manual_call_live (the session routes\' refusal)', () => {
+  it('carries the contact as the tagged campaign lets agents see it, never whole', async () => {
+    const { campaign, contact } = await seed({ customer_details: 'name_only', call_history: 'off' }, { phone_display: 'masked' });
+    const session = await insertAgentSession(campaign.id, { agent_user_id: ME, state: 'break', kind: 'softphone', campaign_id: null });
+    const { rows: [call] } = await getTestPool().query(
+      `INSERT INTO agency_manual_calls (tenant_id, account_id, session_id, agent_user_id, destination_e164, caller_id, campaign_id, contact_id, state)
+       VALUES ($1, $2, $3, $4, $5, '+919000000001', $6, $7, 'ringing') RETURNING id`,
+      [campaign.tenant_id, campaign.account_id, session.id, ME, NUMBER, campaign.id, contact.id],
+    );
+    const agents = new AgentStateMachine(getTestRedis(), '');
+    const owed = await owedSoftphoneCall(agents, session.id);
+    expect(owed!.id).toBe(call.id);
+    expect(owed!.contact).toMatchObject({ context: { name: 'Asha Rao' }, prior_attempts: [] });
+    expect(JSON.stringify(owed)).not.toContain('LN-42');
+    const refused = await setAvailableGuarded(agents, session.id);
+    expect(refused).toMatchObject({ ok: false, refusal: { code: 'manual_call_live' } });
+    expect(JSON.stringify(refused)).not.toContain('LN-42');
   });
 });
