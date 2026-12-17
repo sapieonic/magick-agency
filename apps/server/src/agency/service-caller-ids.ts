@@ -21,7 +21,9 @@ import { config } from '../config/index.js';
 let inventoryCheckOverride: boolean | null = null;
 
 export function serviceCallerIdInventoryCheckOn(): boolean {
-  return inventoryCheckOverride ?? config.agency.serviceCallerIdInventoryCheck;
+  // Read as "on only when set true": a partial config (a test double, an older block) is off,
+  // which is the default the switch ships with.
+  return inventoryCheckOverride ?? (config.agency?.serviceCallerIdInventoryCheck === true);
 }
 
 /** Tests only: force the switch; `null` reads the config again. */
