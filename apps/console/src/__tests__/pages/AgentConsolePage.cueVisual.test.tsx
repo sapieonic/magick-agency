@@ -24,7 +24,7 @@ vi.mock('../../contexts/AuthContext', () => ({
 
 import AgentConsolePage from '../../pages/agency/AgentConsolePage';
 import { stubStationMicrophone } from '../helpers/stationDevices';
-import { VISUAL_CUE_SPECS, visualCueSignature } from '../../utils/agencyCues';
+import { GET_READY_HOLD_MS, VISUAL_CUE_SPECS, visualCueSignature } from '../../utils/agencyCues';
 import { CUE_PREFS_STORAGE_KEY } from '../../utils/agencyCuePrefs';
 import type { AgencyReservedAttempt, AgencySessionBootstrap } from '../../types/agency';
 
@@ -204,7 +204,10 @@ beforeEach(() => {
    * cleared. Under real timers a test that changes a setting and re-emits would still
    * be looking at the *previous* cue's element, so "no flash after `Never`" would
    * either pass for the wrong reason or fail for one. The clock is advanced
-   * explicitly wherever a window has to expire.
+   * explicitly wherever a window has to expire, the get-ready hold included: these
+   * tests play early binding, where the customer is rung seconds after `reserved`, so
+   * each `reserved` is followed by `GET_READY_HOLD_MS` (the back-to-back case is in
+   * `utils/agencyCues.test.ts`).
    */
   vi.useFakeTimers();
 });
@@ -322,6 +325,7 @@ async function reserved() {
   const view = await mounted();
   await act(async () => {
     latest().emit({ event: 'reserved', attempt: ATTEMPT });
+    vi.advanceTimersByTime(GET_READY_HOLD_MS);
   });
   return view;
 }
@@ -368,6 +372,7 @@ describe('criterion (a) — with audio off, the three cues are three different s
 
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     const getReadySeen = seenTreatment();
     expect(flash()!.dataset['cueFlash']).toBe('get_ready');
@@ -418,6 +423,7 @@ describe('criterion (a) — with audio off, the three cues are three different s
     const seen: Record<string, { pulses: string; travel: string }> = {};
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     seen['get_ready'] = {
       pulses: flash()!.dataset['cuePulses']!,
@@ -459,6 +465,7 @@ describe('criterion (a) — with audio off, the three cues are three different s
     setVolume(0);
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
 
     const element = flash()!;
@@ -553,6 +560,7 @@ describe('the connect visual rides `bridged` and nothing else', () => {
 
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     bridge('att-2');
     release('att-2');
@@ -635,6 +643,7 @@ describe('criterion (b) — haptics stay inside the escalated branch, on connect
     await goAvailable();
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     bridge();
 
@@ -663,6 +672,7 @@ describe('criterion (c) — the preference is settable, not just readable', () =
 
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     bridge('att-2');
     expect(flash()).toBeNull();
@@ -686,6 +696,7 @@ describe('criterion (c) — the preference is settable, not just readable', () =
 
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     bridge();
 
@@ -706,6 +717,7 @@ describe('criterion (c) — the preference is settable, not just readable', () =
 
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     // Silent, on hardware that is running — so this is the setting, not the browser.
     expect(ctx.oscillators).toEqual([]);
@@ -721,6 +733,7 @@ describe('criterion (c) — the preference is settable, not just readable', () =
     setVolume(70);
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     expect(ctx.oscillators.map((o) => o.hz)).toEqual([523, 523, 523]);
   });
@@ -766,6 +779,7 @@ describe('criterion (c) — the preference is settable, not just readable', () =
 
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     // `always`, restored from storage, on audible hardware.
     expect(flash()!.dataset['cueFlash']).toBe('get_ready');
@@ -944,6 +958,7 @@ describe('criterion (d) — the settings surface is reachable without a mouse', 
     await mounted();
     await act(async () => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
     });
     const element = flash()!;
     expect(element.style.getPropertyValue('--cue-pulses')).toBe(

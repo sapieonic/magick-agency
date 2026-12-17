@@ -227,7 +227,33 @@ export interface CueDispatcherOptions {
    * `fireEscalatedVisual`.
    */
   onEscalatedVisual?: (signal: EscalatedVisual) => void;
+  /** The hold's timer ({@link GET_READY_HOLD_MS}). Defaults to `setTimeout`. */
+  timer?: CueTimer;
 }
+
+/**
+ * How long `get_ready` is held before it sounds, so a `bridged` right behind it can cancel it.
+ *
+ * On a predictive campaign, and on a power campaign with late binding (`agency_late_binding`),
+ * the customer has already answered when the agent is picked: `reserved` and `bridged` arrive
+ * 2–9 ms apart. Played as they came, the three get-ready knocks (~0.3 s) and the rising connect
+ * pair sounded on top of each other. Held for this window, a `bridged` that lands inside it
+ * cancels the knocks and the agent hears connect alone, which is the true cue: the customer is
+ * already on the line (AS22, "Greet them now"). On early binding (the default) `reserved` comes
+ * seconds before `bridged`, so the knocks still play, this much later.
+ */
+export const GET_READY_HOLD_MS = 300;
+
+/** The timer the hold runs on. Injectable so tests drive it with fake timers or by hand. */
+export interface CueTimer {
+  set: (fn: () => void, ms: number) => unknown;
+  clear: (handle: unknown) => void;
+}
+
+const DEFAULT_TIMER: CueTimer = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
 
 /**
  * Bounded so an eight-hour shift cannot grow the dedupe sets without limit.
@@ -260,16 +286,44 @@ export class CueDispatcher {
   private readonly rung = new Set<string>();
   /** Inbound calls seen `offered` in this tab: only those may sound connect. */
   private readonly inboundOffered = new Set<string>();
+  /** `get_ready` cues held for {@link GET_READY_HOLD_MS}, by attempt. */
+  private readonly pendingReady = new Map<string, unknown>();
+  private readonly timer: CueTimer;
 
   constructor(options: CueDispatcherOptions) {
     this.opts = options;
+    this.timer = options.timer ?? DEFAULT_TIMER;
   }
 
-  /** `reserved` — three even pips. The agent has ~4s to read the panel. */
+  /**
+   * `reserved` — three even pips. The agent has ~4s to read the panel.
+   *
+   * Held for {@link GET_READY_HOLD_MS} first: a `bridged` for the same attempt inside that window
+   * cancels it, so back-to-back frames (predictive, late binding) sound connect alone. The visual
+   * flash rides the same `fire`, so it follows the same rule. Still once per attempt: the attempt
+   * is marked readied now, so a restated `reserved` holds nothing new.
+   */
   onReserved(attemptId: string): void {
     if (this.readied.has(attemptId)) return;
     remember(this.readied, attemptId);
-    this.fire('get_ready', attemptId, null);
+    const handle = this.timer.set(() => {
+      if (!this.pendingReady.delete(attemptId)) return;
+      this.fire('get_ready', attemptId, null);
+    }, GET_READY_HOLD_MS);
+    this.pendingReady.set(attemptId, handle);
+  }
+
+  /** Drop a held `get_ready`; true when one was held. */
+  private cancelReady(attemptId: string): boolean {
+    if (!this.pendingReady.has(attemptId)) return false;
+    this.timer.clear(this.pendingReady.get(attemptId));
+    this.pendingReady.delete(attemptId);
+    return true;
+  }
+
+  /** Drop every held cue. Call when the dispatcher's owner goes away (the page unmounts). */
+  dispose(): void {
+    for (const id of [...this.pendingReady.keys()]) this.cancelReady(id);
   }
 
   /**
@@ -285,6 +339,8 @@ export class CueDispatcher {
      * a "customer connected" cue four minutes into a call is worse than silence:
      * it tells the agent something happened when nothing did.
      */
+    // The customer is already on the line: the knocks still held would only overlap connect.
+    this.cancelReady(attemptId);
     if (this.connected.has(attemptId)) return;
     remember(this.connected, attemptId);
     this.fire('connect', attemptId, frameReceivedAt);
@@ -292,6 +348,8 @@ export class CueDispatcher {
 
   /** `released` — falling pair, **only if this attempt actually bridged**. */
   onReleased(attemptId: string): void {
+    // Released inside the hold (cancelled before the customer was put through): nothing to ready for.
+    this.cancelReady(attemptId);
     if (!this.connected.has(attemptId)) return;
     if (this.disconnected.has(attemptId)) return;
     remember(this.disconnected, attemptId);
@@ -307,6 +365,7 @@ export class CueDispatcher {
    * nothing — and a `released` for this attempt must still be able to fall.
    */
   onRehydrated(attemptId: string, bridged: boolean): void {
+    if (bridged) this.cancelReady(attemptId);
     if (bridged) remember(this.connected, attemptId);
     remember(this.readied, attemptId);
   }

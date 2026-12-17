@@ -10,8 +10,10 @@ import {
   fireEscalatedVisualHaptics,
   visualCueSignature,
   CUE_SPECS,
+  GET_READY_HOLD_MS,
   VISUAL_CUE_SPECS,
   type CueName,
+  type CueTimer,
   type VisualCueName,
 } from '../../utils/agencyCues';
 import { WebAudioCueSink, type CueAudioContext } from '../../utils/agencyWebAudioCueSink';
@@ -113,6 +115,39 @@ interface Harness {
    * attempt ids alone cannot tell three identical flashes from three different ones.
    */
   escalations: Array<{ cue: CueName; attemptId: string }>;
+  /**
+   * Let time pass on the dispatcher's own timer, which is what the get-ready hold
+   * ({@link GET_READY_HOLD_MS}) runs on. A hand-driven timer rather than fake timers, so
+   * the socket and React see the real clock.
+   */
+  elapse: (ms: number) => void;
+}
+
+/** A timer the test moves by hand: `elapse` runs whatever falls due, in order. */
+function manualTimer(): { timer: CueTimer; elapse: (ms: number) => void } {
+  let now = 0;
+  let seq = 0;
+  const due = new Map<number, { at: number; fn: () => void }>();
+  return {
+    timer: {
+      set: (fn, ms) => {
+        seq += 1;
+        due.set(seq, { at: now + ms, fn });
+        return seq;
+      },
+      clear: (handle) => {
+        due.delete(handle as number);
+      },
+    },
+    elapse: (ms) => {
+      now += ms;
+      const ready = [...due.entries()].filter(([, t]) => t.at <= now).sort((a, b) => a[1].at - b[1].at);
+      for (const [id, t] of ready) {
+        due.delete(id);
+        t.fn();
+      }
+    },
+  };
 }
 
 function buildDispatcher(
@@ -136,8 +171,10 @@ function buildDispatcher(
   const escalations: Array<{ cue: CueName; attemptId: string }> = [];
   const volume = overrides.volume ?? 70;
   const audible = overrides.audible ?? true;
+  const { timer, elapse } = manualTimer();
 
   const dispatcher = new CueDispatcher({
+    timer,
     sink: { play: (cue, peakScale) => played.push({ cue, peakScale }), audible: () => audible },
     volume: () => volume,
     escalated: () =>
@@ -169,7 +206,7 @@ function buildDispatcher(
       if (cue === 'connect') fireEscalatedVisualHaptics(overrides.nav);
     },
   });
-  return { dispatcher, h: { played, logs, escalations } };
+  return { dispatcher, h: { played, logs, escalations, elapse } };
 }
 
 beforeEach(() => {
@@ -217,8 +254,11 @@ describe('the six required assertions, through the frame handler', () => {
       cuesAtEmitReturn = h.played.map((p) => p.cue);
     });
 
-    expect(cuesAtEmitReturn).toEqual(['get_ready', 'connect']);
-    expect(h.played.map((p) => p.cue)).toEqual(['get_ready', 'connect']);
+    // Back to back (predictive, late binding): connect alone, and already played when
+    // `emit()` returns. The get-ready held for the window was cancelled by the bridge.
+    expect(cuesAtEmitReturn).toEqual(['connect']);
+    h.elapse(GET_READY_HOLD_MS);
+    expect(h.played.map((p) => p.cue)).toEqual(['connect']);
 
     /**
      * The lag entry is the artefact QA asserts against and the answer to "did the
@@ -296,6 +336,8 @@ describe('the six required assertions, through the frame handler', () => {
 
     act(() => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      // Early binding: the customer is rung after the reservation, seconds later.
+      h.elapse(GET_READY_HOLD_MS);
       latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });
     });
 
@@ -318,6 +360,8 @@ describe('the six required assertions, through the frame handler', () => {
 
     act(() => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      // Early binding: the customer is rung after the reservation, seconds later.
+      h.elapse(GET_READY_HOLD_MS);
       latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });
     });
 
@@ -329,12 +373,172 @@ describe('the six required assertions, through the frame handler', () => {
   });
 });
 
+describe('get-ready is held, so a bridge right behind it is heard as connect alone', () => {
+  /**
+   * On a predictive campaign, and with late binding, the customer has already answered
+   * when the agent is picked: `reserved` and `bridged` arrive 2–9 ms apart. Played as they
+   * came, the three knocks and the rising pair sounded on top of each other.
+   */
+  const BRIDGED = { event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' };
+
+  it('back to back: one cue, connect, and one flash, connect', async () => {
+    const { dispatcher, h } = buildDispatcher({ setting: 'always' });
+    await station(dispatcher);
+
+    act(() => {
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      h.elapse(9);
+      latest().emit(BRIDGED);
+    });
+    h.elapse(GET_READY_HOLD_MS * 10);
+
+    expect(h.played.map((p) => p.cue)).toEqual(['connect']);
+    expect(h.escalations.map((e) => e.cue)).toEqual(['connect']);
+  });
+
+  it('a bridge just inside the window still cancels it', async () => {
+    const { dispatcher, h } = buildDispatcher();
+    await station(dispatcher);
+
+    act(() => {
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      h.elapse(GET_READY_HOLD_MS - 1);
+      latest().emit(BRIDGED);
+    });
+    h.elapse(GET_READY_HOLD_MS);
+
+    expect(h.played.map((p) => p.cue)).toEqual(['connect']);
+  });
+
+  it('early binding sounds as before: get-ready after the hold, then connect on the bridge', async () => {
+    const { dispatcher, h } = buildDispatcher({ setting: 'always' });
+    await station(dispatcher);
+
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    // Held, not dropped.
+    expect(h.played).toEqual([]);
+    h.elapse(GET_READY_HOLD_MS);
+    expect(h.played.map((p) => p.cue)).toEqual(['get_ready']);
+    expect(h.escalations.map((e) => e.cue)).toEqual(['get_ready']);
+
+    h.elapse(4000);
+    act(() => latest().emit(BRIDGED));
+    expect(h.played.map((p) => p.cue)).toEqual(['get_ready', 'connect']);
+    expect(h.escalations.map((e) => e.cue)).toEqual(['get_ready', 'connect']);
+  });
+
+  it('a restated reserved inside the window holds no second get-ready', async () => {
+    const { dispatcher, h } = buildDispatcher();
+    await station(dispatcher);
+
+    act(() => {
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      h.elapse(100);
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+    });
+    h.elapse(GET_READY_HOLD_MS * 2);
+
+    expect(h.played.map((p) => p.cue)).toEqual(['get_ready']);
+  });
+
+  it('a reconnect inside the window onto a call already bridged plays nothing', async () => {
+    const { dispatcher, h } = buildDispatcher();
+    await station(dispatcher);
+
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    h.elapse(50);
+    // The socket came back: `ready` restates the attempt, bridged meanwhile. The API
+    // sends no `bridged` for it, so nothing may sound, the held get-ready included.
+    act(() =>
+      latest().emit({
+        event: 'ready',
+        session_id: 'sess-1',
+        state: 'on_call',
+        active_attempt: { ...ATTEMPT, bridged_at: '2026-08-11T10:00:04Z', state: 'bridged' },
+      }),
+    );
+    h.elapse(GET_READY_HOLD_MS * 2);
+
+    expect(h.played).toEqual([]);
+  });
+
+  it('a reconnect restating an attempt not yet bridged plays nothing more', async () => {
+    const { dispatcher, h } = buildDispatcher();
+    await station(dispatcher);
+
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    h.elapse(GET_READY_HOLD_MS);
+    act(() =>
+      latest().emit({
+        event: 'ready',
+        session_id: 'sess-1',
+        state: 'available',
+        active_attempt: { ...ATTEMPT, bridged_at: null, state: 'ringing' },
+      }),
+    );
+    h.elapse(GET_READY_HOLD_MS * 2);
+
+    expect(h.played.map((p) => p.cue)).toEqual(['get_ready']);
+  });
+
+  it('a release inside the window plays nothing', async () => {
+    const { dispatcher, h } = buildDispatcher();
+    await station(dispatcher);
+
+    act(() => {
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      latest().emit({
+        event: 'released',
+        attempt_id: 'att-1',
+        reason: 'canceled',
+        requires_disposition: false,
+        message: 'Call cancelled.',
+      });
+    });
+    h.elapse(GET_READY_HOLD_MS * 2);
+
+    expect(h.played).toEqual([]);
+  });
+
+  it('dispose drops a held get-ready, so nothing sounds after the page is gone', () => {
+    const { dispatcher, h } = buildDispatcher();
+    dispatcher.onReserved('att-1');
+    dispatcher.dispose();
+    h.elapse(GET_READY_HOLD_MS * 2);
+    expect(h.played).toEqual([]);
+  });
+
+  it('holds on the real timer by default', () => {
+    vi.useFakeTimers();
+    const played: CueName[] = [];
+    const dispatcher = new CueDispatcher({
+      sink: { play: (cue) => played.push(cue), audible: () => true },
+      volume: () => 70,
+      escalated: () => false,
+      now: () => 0,
+      log: () => {},
+    });
+    dispatcher.onReserved('att-1');
+    vi.advanceTimersByTime(GET_READY_HOLD_MS - 1);
+    expect(played).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(played).toEqual(['get_ready']);
+
+    dispatcher.onReserved('att-2');
+    dispatcher.onBridged('att-2', 0);
+    vi.advanceTimersByTime(GET_READY_HOLD_MS * 2);
+    expect(played).toEqual(['get_ready', 'connect']);
+  });
+});
+
 describe('the disconnect cue only reports something that happened', () => {
   it('falls after a call that bridged', async () => {
     const { dispatcher, h } = buildDispatcher();
     await station(dispatcher);
     act(() => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      // Early binding: the customer is rung after the reservation, seconds later.
+      h.elapse(GET_READY_HOLD_MS);
       latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });
       latest().emit({
         event: 'released',
@@ -353,6 +557,8 @@ describe('the disconnect cue only reports something that happened', () => {
     await station(dispatcher);
     act(() => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      // Early binding: the customer is rung after the reservation, seconds later.
+      h.elapse(GET_READY_HOLD_MS);
       // No answer: rang out and was released without ever bridging.
       latest().emit({
         event: 'released',
@@ -400,6 +606,8 @@ describe('haptics sit inside the escalated-visual branch', () => {
 
     act(() => {
       latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      // Early binding: the customer is rung after the reservation, seconds later.
+      h.elapse(GET_READY_HOLD_MS);
       latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });
       // A duplicate must not buzz again, for the same reason it must not re-cue.
       latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });

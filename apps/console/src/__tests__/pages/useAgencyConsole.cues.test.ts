@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api/agency', () => mocks);
 
 import { useAgencyConsole } from '../../pages/agency/useAgencyConsole';
+import { GET_READY_HOLD_MS } from '../../utils/agencyCues';
 import type { AgencyReservedAttempt, AgencySessionBootstrap } from '../../types/agency';
 
 /**
@@ -210,6 +211,14 @@ async function goAvailable(view: Awaited<ReturnType<typeof opened>>) {
   });
 }
 
+/**
+ * Let the get-ready hold pass on the real clock, as it does between `reserved` and `bridged`
+ * on early binding (the customer is rung after the reservation, seconds later).
+ */
+async function pastGetReadyHold() {
+  await act(() => new Promise<void>((r) => setTimeout(r, GET_READY_HOLD_MS + 20)));
+}
+
 const cueEntries = (view: Awaited<ReturnType<typeof opened>>) =>
   view.result.current.station.diagnostics.filter((d) => d.event === 'cue:connect');
 
@@ -219,6 +228,7 @@ describe('the connect cue is wired to the console, not just to a test', () => {
     await goAvailable(view);
 
     act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    await pastGetReadyHold();
     const ctx = FakeAudioContext.cueContexts()[0]!;
     // Three even knocks at ONE pitch — get-ready is a rhythm, not a melody, so it
     // cannot be confused with the rising connect.
@@ -296,8 +306,9 @@ describe('the connect cue is wired to the console, not just to a test', () => {
 
     // A reservation that never bridged, released: a cue for the end of a call that
     // never happened is a report of something that did not happen.
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    await pastGetReadyHold();
     act(() => {
-      latest().emit({ event: 'reserved', attempt: ATTEMPT });
       latest().emit({
         event: 'released',
         attempt_id: 'att-1',
@@ -445,8 +456,9 @@ describe('the connect cue is wired to the console, not just to a test', () => {
       };
       await goAvailable(view);
 
+      act(() => latest().emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } }));
+      await pastGetReadyHold();
       act(() => {
-        latest().emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
         latest().emit({
           event: 'bridged',
           attempt_id: 'att-2',
