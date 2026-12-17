@@ -250,7 +250,7 @@ describe('the agent\'s own contacts', () => {
     expect(badBucket.statusCode).toBe(400);
   });
 
-  it('AS19 S3(d): a phone-typed hero is masked on a masked campaign, server-side; q still searches the stored value', async () => {
+  it('AS19 S3(d): a phone-typed hero is masked on a masked campaign, server-side; q does not search it there (AV14)', async () => {
     const { rows } = await getTestPool().query<{ id: string; context: Record<string, unknown> }>(
       `SELECT id, context FROM agency_contacts WHERE campaign_id = $1 AND assigned_user_id = $2 ORDER BY csv_line_number LIMIT 1`,
       [A(), agent(0).id]);
@@ -262,18 +262,23 @@ describe('the agent\'s own contacts', () => {
               context_display = '{"hero": ["Name", "Alt Mobile"], "types": {"alt mobile": "phone"}}'::jsonb WHERE id = $1`, [A()]);
     const search = (q: string) => call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${A()}&q=${encodeURIComponent(q)}`, agent(0), floor);
     try {
-      // The search reads the stored value: digits the agent typed find the row.
-      const masked = await search('98765-432');
-      expect(masked.statusCode, masked.body).toBe(200);
-      expect(masked.json().rows.map((r: { id: string }) => r.id)).toEqual([mine.id]);
-      expect(masked.json().rows[0].hero).toEqual([
+      // What agents can see AV14: where numbers are hidden, q does not search a phone column, or
+      // the digits an agent typed would tell them the hidden ones.
+      const probe = await search('98765-432');
+      expect(probe.statusCode, probe.body).toBe(200);
+      expect(probe.json().rows).toEqual([]);
+      const masked = await search(String(mine.context['Name']));
+      expect(masked.json().rows.map((r: { id: string }) => r.id)).toContain(mine.id);
+      expect(masked.json().rows.find((r: { id: string }) => r.id === mine.id).hero).toEqual([
         { name: 'Name', value: mine.context['Name'] },
         { name: 'Alt Mobile', value: '98••• ••210' },
       ]);
       expect(masked.body).not.toContain('43210');
       // A campaign that shows numbers in full: as stored.
       await getTestPool().query(`UPDATE agency_campaigns SET phone_display = 'full' WHERE id = $1`, [A()]);
+      // A campaign that shows numbers in full: q searches the stored value again.
       const full = await search('98765-432');
+      expect(full.json().rows.map((r: { id: string }) => r.id)).toEqual([mine.id]);
       expect(full.json().rows[0].hero).toEqual([
         { name: 'Name', value: mine.context['Name'] },
         { name: 'Alt Mobile', value: '+91 98765-43210' },
