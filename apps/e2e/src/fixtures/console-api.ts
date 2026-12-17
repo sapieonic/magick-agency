@@ -142,6 +142,7 @@ export class ConsoleApi {
       break_reasons: [],
       agent_script: {},
       phone_display: 'full',
+      call_tones: true,
       daily_target_calls: null,
       ...opts.fields,
     });

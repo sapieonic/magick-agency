@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { AGENCY_TILE_ICONS } from '@magick-agency/contracts/agency';
 import {
+  callTonesIssues,
+  callTonesOf,
   dispositionsWithKnownIcons,
   phoneDisplayIssues,
   phoneDisplayOf,
@@ -55,6 +57,29 @@ describe('phone_display, the write (AS9)', () => {
   });
 });
 
+describe('call_tones, the write (AS24)', () => {
+  const REFUSAL = [{ field: 'call_tones', message: 'Choose whether call tones play for this campaign’s agents: on or off.' }];
+
+  it('true or false, or absent; anything else refused, null included', () => {
+    expect(callTonesIssues({})).toEqual([]);
+    expect(callTonesIssues({ call_tones: true })).toEqual([]);
+    expect(callTonesIssues({ call_tones: false })).toEqual([]);
+    // FALSIFIED: with the `typeof value === 'boolean'` check removed, these return no issues and red.
+    for (const v of [null, 'false', 'off', 0, 1, {}]) {
+      expect(callTonesIssues({ call_tones: v }), String(v)).toEqual(REFUSAL);
+    }
+    expect(stationTileIssues({ call_tones: 'no', phone_display: 'x' }).map((i) => i.field)).toEqual(['phone_display', 'call_tones']);
+  });
+
+  it('both campaign-config validators refuse it, with the same field and words', () => {
+    for (const issues of [internalValidate({ call_tones: 'off' }), publicValidate({ call_tones: 'off' })]) {
+      expect(issues).toEqual(expect.arrayContaining(REFUSAL));
+    }
+    expect(internalValidate({ call_tones: false }).filter((i) => i.field === 'call_tones')).toEqual([]);
+    expect(publicValidate({ call_tones: false }).filter((i) => i.field === 'call_tones')).toEqual([]);
+  });
+});
+
 describe('the reads', () => {
   it('an outcome keeps a listed icon, loses an unknown one (no icon at all), and is otherwise untouched', () => {
     const catalog = [
@@ -71,5 +96,13 @@ describe('the reads', () => {
     expect(phoneDisplayOf('full')).toBe('full');
     expect(phoneDisplayOf(undefined)).toBe('full');
     expect(phoneDisplayOf('blur')).toBe('full');
+  });
+
+  it('call_tones: always a boolean; an unknown or missing value reads as on (AGENCY_CALL_TONES_DEFAULT)', () => {
+    expect(callTonesOf(false)).toBe(false);
+    expect(callTonesOf(true)).toBe(true);
+    expect(callTonesOf(undefined)).toBe(true);
+    expect(callTonesOf(null)).toBe(true);
+    expect(callTonesOf('false')).toBe(true);
   });
 });

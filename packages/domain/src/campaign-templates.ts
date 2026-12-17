@@ -54,6 +54,7 @@ import {
   AGENCY_CONTACT_ASSIGNMENT_DEFAULTS,
   AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
   AGENCY_DEFAULT_DISPOSITION_CATALOG,
+  AGENCY_CALL_TONES_DEFAULT,
   AGENCY_PHONE_DISPLAY_DEFAULT,
   AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
   type AgencyCampaignTemplateConfig,
@@ -175,7 +176,9 @@ const BUILTIN: CompleteTemplateSections = deepFreeze({
   },
   breaks: { break_reasons: [] },
   recording: { record_calls: AGENCY_CAMPAIGN_COLUMN_DEFAULTS.record_calls, analysis_profile_id: null },
-  agent_screen: { agent_script: {}, phone_display: AGENCY_PHONE_DISPLAY_DEFAULT, daily_target_calls: null },
+  agent_screen: {
+    agent_script: {}, phone_display: AGENCY_PHONE_DISPLAY_DEFAULT, call_tones: AGENCY_CALL_TONES_DEFAULT, daily_target_calls: null,
+  },
   safety: {
     abandonment_ceiling_pct: AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
     abandonment_grace_ms: DEFAULT_ABANDONMENT_GRACE_MS,

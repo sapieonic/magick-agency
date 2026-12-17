@@ -8,6 +8,7 @@ import {
   AGENCY_CONTACT_ASSIGNMENT_DEFAULTS,
   AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
   AGENCY_DEFAULT_DISPOSITION_CATALOG,
+  AGENCY_CALL_TONES_DEFAULT,
   AGENCY_PHONE_DISPLAY_DEFAULT,
   AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
   type AgencyCampaignTemplateSectionKey as Key,
@@ -64,7 +65,7 @@ const ORG_VALUES: Required<AgencyCampaignTemplateSections> = {
   wrapup: { wrapup_seconds: 45, wrapup_auto_return: false, allow_wrapup_redial: true },
   breaks: { break_reasons: [{ code: 'lunch', label: 'Lunch', limit_minutes: 30 }] },
   recording: { record_calls: true, analysis_profile_id: '11111111-1111-4111-8111-111111111111' },
-  agent_screen: { agent_script: { opening: 'Hello' }, phone_display: 'masked', daily_target_calls: 40 },
+  agent_screen: { agent_script: { opening: 'Hello' }, phone_display: 'masked', call_tones: false, daily_target_calls: 40 },
   safety: { abandonment_ceiling_pct: 2, abandonment_grace_ms: 4000 },
   assignment: {
     assignment_mode: 'strict', on_unstaff: 'keep', callback_owner_grace_minutes: 60, callback_fallback: 'wait',
@@ -91,7 +92,7 @@ const ACCOUNT_VALUES: Required<AgencyCampaignTemplateSections> = {
   wrapup: { wrapup_seconds: 20, wrapup_auto_return: true, allow_wrapup_redial: false },
   breaks: { break_reasons: [{ code: 'tea', label: 'Tea' }] },
   recording: { record_calls: false, analysis_profile_id: '33333333-3333-4333-8333-333333333333' },
-  agent_screen: { agent_script: { steps: [{ text: 'Ask' }] }, phone_display: 'full', daily_target_calls: 25 },
+  agent_screen: { agent_script: { steps: [{ text: 'Ask' }] }, phone_display: 'full', call_tones: false, daily_target_calls: 25 },
   safety: { abandonment_ceiling_pct: 2.5, abandonment_grace_ms: 2000 },
   assignment: {
     assignment_mode: 'preferred', on_unstaff: 'return_to_pool', callback_owner_grace_minutes: 15, callback_fallback: 'pool',
@@ -152,7 +153,9 @@ describe('builtinTemplateSections', () => {
       wrapup: { wrapup_seconds: 30, wrapup_auto_return: true, allow_wrapup_redial: false },
       breaks: { break_reasons: [] },
       recording: { record_calls: false, analysis_profile_id: null },
-      agent_screen: { agent_script: {}, phone_display: AGENCY_PHONE_DISPLAY_DEFAULT, daily_target_calls: null },
+      agent_screen: {
+        agent_script: {}, phone_display: AGENCY_PHONE_DISPLAY_DEFAULT, call_tones: AGENCY_CALL_TONES_DEFAULT, daily_target_calls: null,
+      },
       safety: { abandonment_ceiling_pct: AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT, abandonment_grace_ms: 3000 },
       assignment: { ...AGENCY_CONTACT_ASSIGNMENT_DEFAULTS },
       dialling: { ...AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS },
@@ -427,6 +430,15 @@ describe('diffSections', () => {
     expect(diffSections(only(ACCOUNT_VALUES, 'outcomes'), swapped)).toEqual([
       { section: 'outcomes', change: 'changed', fields: ['disposition_catalog'] },
     ]);
+  });
+
+  it('call tones (AS24): turning them off is a change to agent_screen; a section that leaves them out reads as on', () => {
+    const off = { agent_screen: { ...BUILTIN.agent_screen, call_tones: false } };
+    expect(diffSections({ agent_screen: { ...BUILTIN.agent_screen } }, off)).toEqual([
+      { section: 'agent_screen', change: 'changed', fields: ['call_tones'] },
+    ]);
+    expect(diffSections({ agent_screen: { phone_display: 'full' } }, { agent_screen: { ...BUILTIN.agent_screen } })).toEqual([]);
+    expect(sectionsFromCampaign({ call_tones: false }, 'account', ['agent_screen']).agent_screen).toMatchObject({ call_tones: false });
   });
 
   it('a top-level false or null is a value, not an absence', () => {

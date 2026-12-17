@@ -156,6 +156,13 @@ export interface AgencyCampaignRecord {
    * PATCH (`src/agency/station-tiles.ts` checks it); served on the bootstrap as `phone_display`.
    */
   phone_display: AgencyPhoneDisplay;
+  /**
+   * Agent station (AS24, 0102): whether the campaign's call tones play, `true` (the column default:
+   * each agent's own sound setting decides) or `false` (silent for every agent on it). Written by
+   * the create and the PATCH (`src/agency/station-tiles.ts` checks it); served on the bootstrap as
+   * `call_tones`.
+   */
+  call_tones: boolean;
   record_calls: boolean;
   analysis_profile_id: string | null;
   status: AgencyCampaignStatus;

@@ -2403,6 +2403,15 @@ puts 0021's and 0030's lists back (the closed cause NOT VALID). **Tests**:
 `test/integration/repositories/tenant-access.repository.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0102 — `migrations/0102_campaign_call_tones.sql`
+
+A campaign's call tones, on or off (docs/agent-station.md AS24). **`call_tones`** `BOOLEAN NOT NULL
+DEFAULT true` on `agency_campaigns`: `true` leaves each agent's own sound setting to decide, `false`
+silences the campaign's call tones for every agent on it (served on the session bootstrap). A
+catalog-only add on a small table after `SET LOCAL lock_timeout = '10s'`. **Down** drops the column.
+**Tests**: `test/integration/db/campaign-call-tones-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

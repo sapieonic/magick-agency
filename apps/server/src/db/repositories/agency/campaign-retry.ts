@@ -15,7 +15,7 @@ import { withTransaction } from '@magick-agency/db/utils/transaction';
 import type { PoolClient } from 'pg';
 import type { AgencyCampaignConfigColumns, AgencyCampaignRecord } from '../../models/agency.model.js';
 import type { CampaignCarrierRefusal } from '../../../agency/campaign-carrier.js';
-import type { AgencyRetryPreview, AgencyRetrySelector } from '@magick-agency/contracts/agency';
+import { AGENCY_CALL_TONES_DEFAULT, type AgencyRetryPreview, type AgencyRetrySelector } from '@magick-agency/contracts/agency';
 // The shared retry bounds. A leaf module, imported rather
 // than restated, so the number the API publishes as `max_seed_rows` and the number
 // the transaction refuses on are the same token.
@@ -403,7 +403,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
               parent_campaign_id, root_campaign_id, retry_generation, retry_selector,
               retry_idempotency_key,
               daily_target_calls, phone_display, agent_script,
-              automation_rules)
+              automation_rules, call_tones)
            VALUES ($1,$2,$3,$4,$5,
                    $6,$7,$8,$9,
                    $10,$11,$12::jsonb,$13::jsonb,
@@ -414,7 +414,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
                    $39,$40,$41,$42::jsonb,
                    $43,
                    $44,$45,$46::jsonb,
-                   $47::jsonb)
+                   $47::jsonb, $48::boolean)
            RETURNING *`,
         [
           input.parent.tenant_id, input.parent.account_id, input.name,
@@ -471,6 +471,9 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
           // Automation rules (0079, MV33): the merged config's (the parent's, or the override, checked
           // against the catalog the child gets). Outside the shared column list, as the station's are.
           JSON.stringify(input.config.automation_rules ?? []),
+          // Agent station (0102, AS24): the parent's call tones, copied as the station's other
+          // settings are (not a `config_overrides` key; edited on the child afterwards).
+          input.parent.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
         ],
       );
       const campaign = created.rows[0]!;

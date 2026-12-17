@@ -13,6 +13,7 @@ import { contextDisplayIssues } from '../../../src/agency/customer-facts.js';
 const bad: Array<[string, Record<string, unknown>]> = [
   ['daily target', { daily_target_calls: 0 }],
   ['number display', { phone_display: 'hidden' }],
+  ['call tones', { call_tones: 'off' }],
   ['an outcome\'s picture', { disposition_catalog: [{ code: 'paid', label: 'Paid', icon: 'unicorn' }] }],
   ['a break\'s picture', { break_reasons: [{ code: 'tea', label: 'Tea', icon: null }] }],
   ['script not an object', { agent_script: [] }],

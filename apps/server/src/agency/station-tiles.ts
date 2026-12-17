@@ -1,7 +1,7 @@
 /**
  * Agent station campaign settings of stream S2 (docs/agent-station.md): the tile pictures of a
  * campaign's outcomes and break reasons (BE-13) and how the station shows the customer's number
- * (AS9, `phone_display`). The write's rules (both campaign-config validators call
+ * (AS9, `phone_display`) and whether its call tones play (AS24, `call_tones`). The write's rules (both campaign-config validators call
  * {@link stationTileIssues}, so the wizard and the internal handler refuse alike) and the reads'.
  *
  *  - **Icons (BE-13).** `disposition_catalog[i].icon` and `break_reasons[i].icon`, optional, one of
@@ -14,8 +14,13 @@
  *  - **Phone display (AS9).** `phone_display`, `full` (the column default, today's behaviour) or
  *    `masked`: a display choice the station applies (the number is still sent in full). Refused
  *    when anything else; served on the session bootstrap ({@link phoneDisplayOf}).
+ *  - **Call tones (AS24).** `call_tones`, `true` (the column default, today's behaviour: each
+ *    agent's own sound setting decides) or `false` (silent for every agent on the campaign).
+ *    Refused when anything else, `null` included; served on the session bootstrap
+ *    ({@link callTonesOf}).
  */
 import {
+  AGENCY_CALL_TONES_DEFAULT,
   AGENCY_PHONE_DISPLAY_DEFAULT,
   AGENCY_PHONE_DISPLAYS,
   AGENCY_TILE_ICONS,
@@ -59,9 +64,16 @@ export function phoneDisplayIssues(record: Record<string, unknown>): StationTile
   return [{ field: 'phone_display', message: 'Choose how agents see the customer’s number: in full, or with the middle digits hidden.' }];
 }
 
-/** Both rules: what each campaign-config validator adds for these settings. */
+/** AS24: `call_tones`, when the body carries it, is `true` or `false`. */
+export function callTonesIssues(record: Record<string, unknown>): StationTileIssue[] {
+  const value = record['call_tones'];
+  if (value === undefined || typeof value === 'boolean') return [];
+  return [{ field: 'call_tones', message: 'Choose whether call tones play for this campaign’s agents: on or off.' }];
+}
+
+/** The three rules: what each campaign-config validator adds for these settings. */
 export function stationTileIssues(record: Record<string, unknown>): StationTileIssue[] {
-  return [...tileIconIssues(record), ...phoneDisplayIssues(record)];
+  return [...tileIconIssues(record), ...phoneDisplayIssues(record), ...callTonesIssues(record)];
 }
 
 /**
@@ -82,4 +94,9 @@ export function dispositionsWithKnownIcons(catalog: readonly AgencyDisposition[]
 /** AS9: the campaign's setting as the bootstrap serves it; anything unexpected reads as the default. */
 export function phoneDisplayOf(value: unknown): AgencyPhoneDisplay {
   return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : AGENCY_PHONE_DISPLAY_DEFAULT;
+}
+
+/** AS24: the campaign's setting as the bootstrap serves it, always a boolean; anything unexpected reads as the default. */
+export function callTonesOf(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : AGENCY_CALL_TONES_DEFAULT;
 }

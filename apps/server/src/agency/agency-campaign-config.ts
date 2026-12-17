@@ -710,8 +710,8 @@ export function validateAgencyCampaignConfig(body: unknown): ConfigIssue[] {
   // layer holds no stored campaign (`null`), so the keys (AS19, per campaign) are checked here only
   // when the body carries `context_display`; the internal handler checks every body against the row.
   issues.push(...agentScriptIssues(record, null));
-  // Agent station (BE-13, AS9): the outcomes' and break reasons' icons, and `phone_display`: the
-  // internal handler's rules, imported (`station-tiles.ts`).
+  // Agent station (BE-13, AS9, AS24): the outcomes' and break reasons' icons, `phone_display` and
+  // `call_tones`: the internal handler's rules, imported (`station-tiles.ts`).
   issues.push(...stationTileIssues(record));
   // Predictive dialling (0096, docs/predictive.md §5): the six settings' bounds, the internal
   // handler's rule, imported. This layer holds no stored campaign (`null`), so the target is held

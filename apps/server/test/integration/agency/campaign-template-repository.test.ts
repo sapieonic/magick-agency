@@ -20,6 +20,7 @@ import {
   AGENCY_CONTACT_ASSIGNMENT_DEFAULTS,
   AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
   AGENCY_NEW_CAMPAIGN_TIMEZONE,
+  AGENCY_CALL_TONES_DEFAULT,
   AGENCY_PHONE_DISPLAY_DEFAULT,
 } from '@magick-agency/contracts/agency';
 import { AGENCY_CAMPAIGN_TEMPLATE_LIVE_MAX, type AgencyCampaignTemplateSource } from '@magick-agency/contracts/api/agency/campaign-templates';
@@ -380,6 +381,7 @@ describe('the campaign side', () => {
       calling_days: [...AGENCY_CAMPAIGN_COLUMN_DEFAULTS.calling_days],
       ...AGENCY_CONTACT_ASSIGNMENT_DEFAULTS,
       phone_display: AGENCY_PHONE_DISPLAY_DEFAULT,
+      call_tones: AGENCY_CALL_TONES_DEFAULT,
       abandonment_ceiling_pct: AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
     });
     const viaRepo = await agencyCampaignRepository.create(minimal);
